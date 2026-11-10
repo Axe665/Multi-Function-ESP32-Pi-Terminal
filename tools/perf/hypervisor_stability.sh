@@ -10,7 +10,8 @@ set -euo pipefail
 HOURS="${1:-72}"
 INTERVAL="${2:-300}"
 PID="${3:-}"
-DURATION=$((HOURS * 3600))
+# ORPI_STABILITY_SECONDS 可直接指定总时长（冒烟用），否则按小时换算。
+DURATION="${ORPI_STABILITY_SECONDS:-$((HOURS * 3600))}"
 END=$((SECONDS + DURATION))
 OUT="${ORPI_STABILITY_OUT:-/tmp/hypervisor-stability.csv}"
 

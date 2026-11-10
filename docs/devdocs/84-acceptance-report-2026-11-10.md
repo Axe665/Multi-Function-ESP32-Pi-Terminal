@@ -40,7 +40,7 @@
 | 双网切换 | 🟡 | 既有 `ConnectionManager`；outbox 60 s 重试 |
 | 三台终端上线 | ❌ | 无真机 |
 | 无头 10 用户 | ✅ | `orange_pi_terminal_headless`：10 用户 × 1 轮、10 个隔离库（85） |
-| 72 h 稳定性 | 🟡 | 脚本就绪（`tools/perf/hypervisor_stability.sh`），未在目标机长跑 |
+| 72 h 稳定性 | 🟡 | 脚本就绪 + 本机 10 min 冒烟 PASS（18 MB，-2%；86）；未在目标机长跑 |
 | 备份恢复 | ✅ | 既有 `backup_test`/`backup_async_job`（全量中通过） |
 
 ## 3. §11.2 性能（开发机 Release，`hypervisor_perf`）
