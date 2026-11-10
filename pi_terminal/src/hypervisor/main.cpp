@@ -69,6 +69,9 @@ int main(int argc, char **argv)
     QCommandLineOption auditOption(QStringLiteral("audit-log"),
         QStringLiteral("DB 只读直连审计 JSONL（默认状态目录/audit.jsonl）"),
         QStringLiteral("path"));
+    QCommandLineOption modulesOption(QStringLiteral("modules-dir"),
+        QStringLiteral("模块包目录（默认 /usr/lib/orange-pi-terminal/modules；用于 schema 复核）"),
+        QStringLiteral("dir"), QStringLiteral("/usr/lib/orange-pi-terminal/modules"));
     parser.addOption(systemdOption);
     parser.addOption(noPeerOption);
     parser.addOption(socketOption);
@@ -89,6 +92,7 @@ int main(int argc, char **argv)
     parser.addOption(mqttCaOption);
     parser.addOption(mqttCertOption);
     parser.addOption(mqttKeyOption);
+    parser.addOption(modulesOption);
     parser.process(app);
 
     hypervisor::HypervisorEngine engine;
@@ -115,6 +119,7 @@ int main(int argc, char **argv)
             qWarning("mt-hypervisor: state dir unusable: %s", qPrintable(identityError));
     }
     if (parser.isSet(requireSigOption)) engine.setRequireHelloSignature(true);
+    engine.setModulesDir(parser.value(modulesOption));
     {
         // 审计默认跟随 state-dir，避免测试/部署把审计写到别的用户目录。
         const QString stateDir = parser.isSet(stateOption)

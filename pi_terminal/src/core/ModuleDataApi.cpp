@@ -559,6 +559,12 @@ QVariantList ModuleDataApi::recentReadings(int limit) const
 
 bool ModuleDataApi::setValue(const QString &key, const QVariant &value) {
     if (!checkReady() || writesBlocked() || !keyIsValid(key) || instance_.isEmpty()) return false;
+    // 方案 §3.3：只允许 data_schema.kv_keys 内的键；未声明则全部拒绝。
+    if (!schema_.kvKeys().contains(key)) {
+        lastError_ = QStringLiteral("KV_UNDECLARED");
+        emit lastErrorChanged();
+        return false;
+    }
     const QJsonValue json = QJsonValue::fromVariant(value);
     const QByteArray encoded = QJsonDocument(QJsonArray{json}).toJson(QJsonDocument::Compact);
     if (!database_->setModuleValue(moduleId_, instance_, key, encoded)) return false;
@@ -567,7 +573,8 @@ bool ModuleDataApi::setValue(const QString &key, const QVariant &value) {
 }
 
 QVariant ModuleDataApi::value(const QString &key, const QVariant &fallback) const {
-    if (!checkReady() || !keyIsValid(key)) return fallback;
+    // 读同样只看声明内的键：未声明的键不存在，返回 fallback。
+    if (!checkReady() || !keyIsValid(key) || !schema_.kvKeys().contains(key)) return fallback;
     const QByteArray encoded = database_->moduleValue(moduleId_, instance_, key);
     if (encoded.isEmpty()) return fallback;
     const QJsonDocument document = QJsonDocument::fromJson(encoded);
@@ -577,6 +584,7 @@ QVariant ModuleDataApi::value(const QString &key, const QVariant &fallback) cons
 
 bool ModuleDataApi::removeValue(const QString &key) {
     if (!checkReady() || writesBlocked() || !keyIsValid(key)) return false;
+    if (!schema_.kvKeys().contains(key)) return false;
     const bool ok = database_->removeModuleValue(moduleId_, instance_, key);
     if (ok) emit dataChanged();
     return ok;

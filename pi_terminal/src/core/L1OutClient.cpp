@@ -94,6 +94,22 @@ bool L1OutClient::throttled(qint64 nowMs, qint64 lastSentMs, const QByteArray &l
     return nowMs - lastSentMs < minIntervalMs;
 }
 
+QDateTime L1OutClient::certificateExpiry() const
+{
+    if (config_.certFile.isEmpty()) return {};
+    QFile file(config_.certFile);
+    if (!file.open(QIODevice::ReadOnly)) return {};
+    const QList<QSslCertificate> chain = QSslCertificate::fromData(file.readAll(), QSsl::Pem);
+    if (chain.isEmpty()) return {};
+    return chain.first().expiryDate();
+}
+
+int L1OutClient::daysUntil(const QDateTime &expiry, const QDateTime &now)
+{
+    if (!expiry.isValid()) return -1;
+    return static_cast<int>(now.date().daysTo(expiry.date()));
+}
+
 void L1OutClient::request(const QJsonArray &metrics, const QString &locale,
                           const QString &requestId)
 {

@@ -23,6 +23,7 @@ class ModuleAdviceApi;
 #include "core/PrivacySettings.h"
 #include "core/DemoMode.h"
 #include "core/EdgeDiscovery.h"
+#include "core/EdgePairing.h"
 #include "core/SecurityService.h"
 #include "core/SecurityStatus.h"
 #include "security/AuthService.h"
@@ -78,6 +79,7 @@ private:
     PrivacySettings privacySettings_;
     DemoMode demoMode_;
     EdgeDiscovery edgeDiscovery_;
+    EdgePairing edgePairing_;
     MusicService musicService_;
     ViperBrowserController browserController_;
 

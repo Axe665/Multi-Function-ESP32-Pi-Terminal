@@ -230,7 +230,9 @@ add_library(terminal_hypervisor STATIC
     src/hypervisor/HypervisorServer.cpp src/hypervisor/HypervisorServer.h
     src/hypervisor/HypervisorTypes.h
     src/hypervisor/RuleEngine.cpp src/hypervisor/RuleEngine.h
-    src/hypervisor/ServerSideAggregator.cpp src/hypervisor/ServerSideAggregator.h)
+    src/hypervisor/ServerSideAggregator.cpp src/hypervisor/ServerSideAggregator.h
+    # 方案 §4.2：daemon 按包内 schema 复核 record（与宿主共用同一套解析）。
+    src/core/DataSchema.cpp src/core/DataSchema.h)
 target_include_directories(terminal_hypervisor PUBLIC src)
 target_link_libraries(terminal_hypervisor PUBLIC Qt6::Core Qt6::Network OpenSSL::Crypto ${SQLCIPHER_LIB})
 target_include_directories(terminal_hypervisor PRIVATE ${SQLCIPHER_INCLUDE_DIR})
@@ -241,7 +243,6 @@ target_compile_options(terminal_hypervisor PRIVATE -Wall -Wextra -Wpedantic)
 
 # 方案 §11.1：无头核心（不创建 QML 引擎），用于 10 用户轮换验收。
 qt_add_executable(orange_pi_terminal_headless src/app/HeadlessMain.cpp)
-target_link_libraries(orange_pi_terminal_headless PRIVATE terminal_core)
 target_compile_definitions(orange_pi_terminal_headless PRIVATE ORANGE_PI_VERSION="${PROJECT_VERSION}")
 
 qt_add_executable(hypervisord src/hypervisor/main.cpp)
@@ -265,7 +266,9 @@ add_custom_target(build_info ALL
     COMMENT "Stamping build date"
     VERBATIM)
 
-add_library(terminal_core STATIC
+# 方案 §0.2-7：headless 不链接 QtQuick/Qml。core 拆成 base（Core/Network）
+# 与 UI（ModulePageHost/AppNetworkApi）；headless 只链 base。
+add_library(terminal_core_base STATIC
     src/core/MachineInfo.cpp src/core/MachineInfo.h
     src/core/DataSchema.cpp src/core/DataSchema.h
     src/core/DeveloperProbe.cpp src/core/DeveloperProbe.h
@@ -283,9 +286,7 @@ add_library(terminal_core STATIC
     src/core/WorkerIpc.cpp src/core/WorkerIpc.h
     src/core/ModuleWorkerLauncher.cpp src/core/ModuleWorkerLauncher.h
     src/core/ModuleWorkerClient.cpp src/core/ModuleWorkerClient.h
-    src/core/ModulePageHost.cpp src/core/ModulePageHost.h
     src/core/AppNetworkBroker.cpp src/core/AppNetworkBroker.h
-    src/core/AppNetworkApi.cpp src/core/AppNetworkApi.h
     src/core/FileApiBroker.cpp src/core/FileApiBroker.h
     src/core/FileApi.cpp src/core/FileApi.h
     src/files/FileProtocol.h
@@ -297,6 +298,7 @@ add_library(terminal_core STATIC
     src/core/L1OutClient.cpp src/core/L1OutClient.h
     src/core/DemoMode.cpp src/core/DemoMode.h
     src/core/EdgeDiscovery.cpp src/core/EdgeDiscovery.h
+    src/core/EdgePairing.cpp src/core/EdgePairing.h
     src/core/ModuleDataApi.cpp src/core/ModuleDataApi.h
     src/core/FetchBudget.cpp src/core/FetchBudget.h
     src/net/NetPolicy.cpp src/net/NetPolicy.h src/net/NetChannels.h
@@ -304,13 +306,13 @@ add_library(terminal_core STATIC
     src/net/NetworkPolicy.cpp src/net/NetworkPolicy.h
     src/net/NetworkPolicyController.cpp src/net/NetworkPolicyController.h
     src/app/OnboardingController.cpp src/app/OnboardingController.h)
-target_include_directories(terminal_core PUBLIC src src/modules/api)
+target_include_directories(terminal_core_base PUBLIC src src/modules/api)
 # build-info.h 由 build_info 目标生成（build 日期），只给需要它的源码用。
-target_include_directories(terminal_core PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
-add_dependencies(terminal_core build_info)
-target_link_libraries(terminal_core PUBLIC terminal_gate terminal_transports terminal_security terminal_routing terminal_hypervisor Qt6::Core Qt6::Network Qt6::StateMachine Qt6::Qml Qt6::Quick)
-target_compile_definitions(terminal_core PRIVATE PI_PACKAGE_TOOL="${CMAKE_INSTALL_PREFIX}/libexec/orange-pi-terminal/package_tool.py")
-target_compile_definitions(terminal_core PRIVATE PI_MODULE_INSTALL_HELPER="${CMAKE_INSTALL_PREFIX}/libexec/orange-pi-terminal/module_install_helper.py")
+target_include_directories(terminal_core_base PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+add_dependencies(terminal_core_base build_info)
+target_link_libraries(terminal_core_base PUBLIC terminal_gate terminal_transports terminal_security terminal_routing terminal_hypervisor Qt6::Core Qt6::Network Qt6::StateMachine)
+target_compile_definitions(terminal_core_base PRIVATE PI_PACKAGE_TOOL="${CMAKE_INSTALL_PREFIX}/libexec/orange-pi-terminal/package_tool.py")
+target_compile_definitions(terminal_core_base PRIVATE PI_MODULE_INSTALL_HELPER="${CMAKE_INSTALL_PREFIX}/libexec/orange-pi-terminal/module_install_helper.py")
 # helper / package_tool 的绝对路径在**配置期**就烘焙进二进制，polkit 策略同理。
 # deploy.sh 只用 --prefix /usr 安装、不改配置，两者不一致时 helper 会指向
 # /usr/local/...（历史事故：装到 /usr 后 polkit 找不到 helper，网络策略失效）。
@@ -319,7 +321,21 @@ if(NOT CMAKE_INSTALL_PREFIX STREQUAL "/usr")
                     "package_tool 的路径会按此前缀烘焙；部署到 /usr 的构建必须配置 "
                     "-DCMAKE_INSTALL_PREFIX=/usr，否则 helper 路径对不上。")
 endif()
+target_compile_options(terminal_core_base PRIVATE -Wall -Wextra -Wpedantic)
+# 界面接点需要在没有 mbedtls 的构建里也能编译：身份那一块按此宏降级为
+# "unavailable"，而不是让整个 core 依赖 mbedtls。
+if(TERMINAL_SECURITY_HAVE_MBEDTLS)
+    target_compile_definitions(terminal_core_base PRIVATE TERMINAL_HAVE_MBEDTLS=1)
+endif()
+
+add_library(terminal_core STATIC
+    src/core/ModulePageHost.cpp src/core/ModulePageHost.h
+    src/core/AppNetworkApi.cpp src/core/AppNetworkApi.h)
+target_link_libraries(terminal_core PUBLIC terminal_core_base Qt6::Qml Qt6::Quick)
 target_compile_options(terminal_core PRIVATE -Wall -Wextra -Wpedantic)
+
+# 方案 §0.2-7：无头核心只链 base（不引入 QtQuick/Qml）。
+target_link_libraries(orange_pi_terminal_headless PRIVATE terminal_core_base)
 # 界面接点需要在没有 mbedtls 的构建里也能编译：身份那一块按此宏降级为
 # "unavailable"，而不是让整个 terminal_core 依赖 mbedtls。
 if(TERMINAL_SECURITY_HAVE_MBEDTLS)
@@ -349,7 +365,7 @@ set(NET_POLICY_HELPER_INSTALL_PATH
     "${CMAKE_INSTALL_FULL_LIBEXECDIR}/orange-pi-terminal/net-policy-helper")
 configure_file(packaging/com.orangepi.terminal.network-policy.policy.in
     "${CMAKE_CURRENT_BINARY_DIR}/com.orangepi.terminal.network-policy.policy" @ONLY)
-target_compile_definitions(terminal_core PRIVATE
+target_compile_definitions(terminal_core_base PRIVATE
     PI_NET_POLICY_HELPER="${NET_POLICY_HELPER_INSTALL_PATH}")
 add_executable(net_policy_helper src/net/net_policy_helper.cpp src/net/NetworkPolicy.cpp
     src/net/NetworkPolicy.h)
@@ -855,6 +871,10 @@ if(BUILD_TESTING)
     add_test(NAME mqtt_client COMMAND mqtt_client_test)
     # 纯协议单测，不应依赖桌面会话的 DISPLAY。
     set_tests_properties(mqtt_client PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    add_executable(edge_pairing_test tests/edge_pairing_test.cpp)
+    target_link_libraries(edge_pairing_test PRIVATE terminal_core_base Qt6::Test)
+    add_test(NAME edge_pairing COMMAND edge_pairing_test)
 
     add_executable(edge_discovery_test tests/edge_discovery_test.cpp)
     target_link_libraries(edge_discovery_test PRIVATE terminal_core Qt6::Test)

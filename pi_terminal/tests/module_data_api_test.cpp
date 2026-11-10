@@ -1,4 +1,5 @@
 // 报告 §6.1 / §12.2：模块 QML 能访问**当前用户**的数据，但拿不到 DB/SQL。
+#include "core/DataSchema.h"
 #include "core/ModuleDataApi.h"
 #include "security/UserDatabase.h"
 
@@ -7,6 +8,30 @@
 #include <QtTest>
 
 using namespace security;
+
+namespace {
+// 方案 §3.3：kv 只允许 data_schema.kv_keys 内的键。
+DataSchema kvSchema(const QStringList &keys)
+{
+    const QJsonObject record{
+        {QStringLiteral("kind"), QStringLiteral("measurement")},
+        {QStringLiteral("fields"), QJsonObject{
+            {QStringLiteral("value"), QJsonObject{{QStringLiteral("type"), QStringLiteral("int")}}}}},
+    };
+    const QJsonObject schema{
+        {QStringLiteral("version"), 1},
+        {QStringLiteral("records"), QJsonObject{{QStringLiteral("measurement.kv"), record}}},
+        {QStringLiteral("kv_keys"), QJsonArray::fromStringList(keys)},
+    };
+    QString error;
+    return DataSchema::parseManifest(QJsonObject{{QStringLiteral("data_schema"), schema}}, &error);
+}
+
+void applyKv(ModuleDataApi *api, const QStringList &keys)
+{
+    api->setDataSchema(kvSchema(keys));
+}
+}  // namespace
 
 class ModuleDataApiTest : public QObject {
     Q_OBJECT
@@ -64,7 +89,10 @@ private slots:
         ModuleDataApi a(80, QStringLiteral("inst-1"));
         ModuleDataApi b(80, QStringLiteral("inst-2"));
         ModuleDataApi other(81, QStringLiteral("inst-1"));
-        for (auto *api : {&a, &b, &other}) api->setDatabase(&db);
+        for (auto *api : {&a, &b, &other}) {
+            api->setDatabase(&db);
+            applyKv(api, {QStringLiteral("theme")});
+        }
 
         QVERIFY(a.setValue(QStringLiteral("theme"), QStringLiteral("dark")));
         QCOMPARE(a.value(QStringLiteral("theme")).toString(), QStringLiteral("dark"));
@@ -84,6 +112,7 @@ private slots:
         QVERIFY(userA.openForSession(QStringLiteral("usera"), keyOf('a')));
         ModuleDataApi api(80, QStringLiteral("inst-1"));
         api.setDatabase(&userA);
+        applyKv(&api, {QStringLiteral("secret")});
         QVERIFY(api.setValue(QStringLiteral("secret"), QStringLiteral("a-only")));
         userA.close();
 
@@ -104,12 +133,14 @@ private slots:
         QVERIFY(db.openForSession(QStringLiteral("usera"), keyOf('a')));
         ModuleDataApi api(80, QStringLiteral("inst-1"));
         api.setDatabase(&db);
+        applyKv(&api, {QStringLiteral("good_key_1")});
 
         QVERIFY(!api.setValue(QString(), 1));
         QVERIFY(!api.setValue(QString(65, QLatin1Char('k')), 1));
         QVERIFY(!api.setValue(QStringLiteral("bad key"), 1));
         QVERIFY(!api.setValue(QStringLiteral("bad/key"), 1));
-        QVERIFY(api.setValue(QStringLiteral("good.key_1-2"), 1));
+        // data_schema 的 kv 键模式比 keyIsValid 更严（不含 . 与 -）。
+        QVERIFY(api.setValue(QStringLiteral("good_key_1"), 1));
     }
 
     // 历史曲线走聚合，返回的桶带 low/high/count，不能被压成单个平均值。
@@ -171,12 +202,34 @@ private slots:
         QVERIFY(db.openForSession(QStringLiteral("usera"), keyOf('a')));
         ModuleDataApi api(80, QStringLiteral("inst-1"));
         api.setDatabase(&db);
+        applyKv(&api, {QStringLiteral("k")});
 
         QSignalSpy spy(&api, &ModuleDataApi::dataChanged);
         QVERIFY(api.setValue(QStringLiteral("k"), 1));
         QCOMPARE(spy.count(), 1);
         QVERIFY(api.appendSample(QVariantMap{{QStringLiteral("temperature_c"), 20.0}}));
         QCOMPARE(spy.count(), 2);
+    }
+
+    // 方案 §3.3：未声明 kv_keys 时 kv 全部拒绝；声明后才放行。
+    void kvKeysAreEnforced()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        UserDatabase db(dir.path());
+        QVERIFY(db.openForSession(QStringLiteral("usera"), keyOf('a')));
+        ModuleDataApi api(80, QStringLiteral("inst-1"));
+        api.setDatabase(&db);
+
+        QVERIFY(!api.setValue(QStringLiteral("undeclared"), 1));
+        QCOMPARE(api.lastError(), QStringLiteral("KV_UNDECLARED"));
+        QVERIFY(api.value(QStringLiteral("undeclared"), 42).toInt() == 42);
+
+        applyKv(&api, {QStringLiteral("declared")});
+        QVERIFY(api.setValue(QStringLiteral("declared"), 7));
+        QCOMPARE(api.value(QStringLiteral("declared")).toInt(), 7);
+        QVERIFY(!api.setValue(QStringLiteral("undeclared"), 1));
+        QVERIFY(!api.removeValue(QStringLiteral("undeclared")));
     }
 
     // 设备来源与手工来源必须真的区分开（报告 §12.1）。

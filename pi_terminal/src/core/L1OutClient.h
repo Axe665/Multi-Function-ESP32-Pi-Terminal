@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QDateTime>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QObject>
@@ -44,6 +45,10 @@ public:
     static QByteArray payloadSignature(const QJsonArray &metrics);
     static bool throttled(qint64 nowMs, qint64 lastSentMs, const QByteArray &lastSignature,
                           const QByteArray &signature, qint64 minIntervalMs = kMinIntervalMs);
+
+    // 方案 §0.2-12：设备证书到期检查（续期接口待边侧契约）。
+    QDateTime certificateExpiry() const;
+    static int daysUntil(const QDateTime &expiry, const QDateTime &now);
 
     // 异步；无配置/网络失败都通过 completed(items=空, error) 回退到本地。
     // requestId 由调用方指定时回显到 completed，用于丢弃过期响应（切模块）。

@@ -6,8 +6,10 @@
 #include "hypervisor/HypervisorReadStore.h"
 #include "hypervisor/FeatureStore.h"
 #include "hypervisor/RuleEngine.h"
+#include "core/DataSchema.h"
 #include "hypervisor/ServerSideAggregator.h"
 
+#include <QHash>
 #include <QJsonObject>
 #include <QPair>
 #include <QString>
@@ -51,6 +53,10 @@ public:
     QString auditLogPath() const { return auditPath_; }
     // 测试/部署可覆盖 analytics.db 路径；默认 <state-dir>/analytics.db。
     void setAnalyticsPath(const QString &path);
+    // 方案 §4.2：按模块包内 data_schema 复核 record（防篡改宿主）。
+    // 目录布局 <dir>/<module_id>/manifest.json；目录不存在时回退通用校验。
+    void setModulesDir(const QString &dir);
+    QString modulesDir() const { return modulesDir_; }
     // 方案 §4.6：server-side 出端（边侧 ingest）；未配置时只留在本地 outbox。
     void setEdgeConfig(const QUrl &endpoint, const QString &caFile = {},
                        const QString &certFile = {}, const QString &keyFile = {});
@@ -91,6 +97,7 @@ private:
     bool openAnalytics(const QString &stateDir);
     void appendAudit(const Session &session, const QString &event, int moduleId, int rows,
                      const QString &result, qint64 nowMs);
+    const DataSchema *schemaForModule(int moduleId);
     static QJsonObject withAck(QJsonObject result);
     QJsonObject adviceFor(const QString &requestId, int moduleId, const QVector<AdviceItem> &items,
                           qint64 nowMs) const;
@@ -111,6 +118,9 @@ private:
     int clockJumps_ = 0;
     int backfilledRows_ = 0;
     QString auditPath_;
+    QString modulesDir_ = QStringLiteral("/usr/lib/orange-pi-terminal/modules");
+    // module_id → (manifest mtime, schema)；模块升级后 mtime 变化会重新解析。
+    QHash<int, QPair<qint64, DataSchema>> schemaCache_;
     bool analyticsRecovered_ = false;
     QVector<QPair<qint64, QJsonObject>> memoryOutbox_;
     int outboxDropped_ = 0;

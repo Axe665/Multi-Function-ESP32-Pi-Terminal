@@ -27,6 +27,9 @@ public:
     void reset() { buckets_.clear(); }
     bool enabled() const { return !path_.isEmpty(); }
     QString outboxPath() const { return path_; }
+    // 方案 §12：监控 k 抑制原因（k<5 / 无数据），health 暴露。
+    int suppressedBuckets() const { return suppressedBuckets_; }
+    QString lastSuppressedReason() const { return lastSuppressedReason_; }
 
     // 每次最多写一条 telemetry.v1；k<5 或没有数据时返回 0。
     // force=true 供测试/手动刷新使用；默认按 5min 节流。
@@ -51,6 +54,8 @@ private:
         bool emitted = false;
     };
     QHash<QString, HourBucket> buckets_;
+    int suppressedBuckets_ = 0;
+    QString lastSuppressedReason_;
     AnalyticsStore *analytics_ = nullptr;
     OutboxQueue outboxQueue_;
     qint64 lastPruneMs_ = 0;

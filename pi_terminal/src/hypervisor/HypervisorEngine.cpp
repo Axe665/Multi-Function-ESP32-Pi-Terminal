@@ -181,6 +181,51 @@ void HypervisorEngine::drainMemoryOutbox(qint64 nowMs)
     }
 }
 
+void HypervisorEngine::setModulesDir(const QString &dir)
+{
+    modulesDir_ = dir;
+    schemaCache_.clear();
+}
+
+const DataSchema *HypervisorEngine::schemaForModule(int moduleId)
+{
+    if (moduleId <= 0 || moduleId > 255 || modulesDir_.isEmpty()) return nullptr;
+    const QString path = modulesDir_ + QStringLiteral("/%1/manifest.json").arg(moduleId);
+    const QFileInfo info(path);
+    if (!info.isFile()) {
+        schemaCache_.remove(moduleId);
+        return nullptr;
+    }
+    const qint64 mtime = info.lastModified().toMSecsSinceEpoch();
+    const auto cached = schemaCache_.constFind(moduleId);
+    if (cached != schemaCache_.constEnd() && cached->first == mtime) {
+        return cached->second.isValid() ? &cached->second : nullptr;
+    }
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        schemaCache_.insert(moduleId, qMakePair(mtime, DataSchema{}));
+        return nullptr;
+    }
+    QJsonParseError parseError{};
+    const QJsonObject manifest = QJsonDocument::fromJson(file.readAll(), &parseError).object();
+    if (parseError.error != QJsonParseError::NoError) {
+        qWarning("hypervisor: module %d manifest unreadable: %s", moduleId,
+                 qPrintable(parseError.errorString()));
+        schemaCache_.insert(moduleId, qMakePair(mtime, DataSchema{}));
+        return nullptr;
+    }
+    QString schemaError;
+    const DataSchema schema = DataSchema::parseManifest(manifest, &schemaError);
+    if (!schema.isValid()) {
+        qWarning("hypervisor: module %d data_schema invalid: %s", moduleId,
+                 qPrintable(schemaError));
+        schemaCache_.insert(moduleId, qMakePair(mtime, DataSchema{}));
+        return nullptr;
+    }
+    schemaCache_.insert(moduleId, qMakePair(mtime, schema));
+    return &schemaCache_[moduleId].second;
+}
+
 void HypervisorEngine::setAnalyticsPath(const QString &path)
 {
     analytics_.close();
@@ -364,6 +409,16 @@ QJsonObject HypervisorEngine::record(const QJsonObject &params, Session *session
     if (input.tsMs <= 0 || input.tsMs > nowMs + 5LL * 60 * 1000 || input.tsMs < windowStart)
         return ipc::failure(QString(), QStringLiteral("INVALID_ARGUMENT"), QStringLiteral("recorded_at outside window"));
     input.payload = params.value(QStringLiteral("payload")).toObject();
+    // 方案 §4.2：即使宿主已校验，daemon 仍按模块包内 schema 再验一次。
+    if (const DataSchema *schema = schemaForModule(input.moduleId)) {
+        const QString schemaError = schema->validateRecord(input.record, input.payload);
+        if (!schemaError.isEmpty()) {
+            const int separator = schemaError.indexOf(QLatin1Char(':'));
+            const QString code = separator > 0 ? schemaError.left(separator) : schemaError;
+            const QString detail = separator > 0 ? schemaError.mid(separator + 1) : QString();
+            return ipc::failure(QString(), code, detail.isEmpty() ? code : detail);
+        }
+    }
     QString payloadError;
     if (!validatePayload(input.record, input.payload, &payloadError))
         return ipc::failure(QString(), QStringLiteral("INVALID_ARGUMENT"), payloadError);
@@ -451,6 +506,8 @@ QJsonObject HypervisorEngine::health(qint64 nowMs) const
             {QStringLiteral("salt_path"), identity_.saltPath()},
         }},
         {QStringLiteral("outbox"), serverSide_.enabled()},
+        {QStringLiteral("agg_suppressed"), serverSide_.suppressedBuckets()},
+        {QStringLiteral("agg_suppressed_reason"), serverSide_.lastSuppressedReason()},
         {QStringLiteral("group_analytics"), groupAnalyticsEnabled_},
         {QStringLiteral("outbox_pending"), analytics_.pendingOutboxCount(nowMs)},
         {QStringLiteral("outbox_sent"), outboxSender_.delivered()},

@@ -366,6 +366,16 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
     edgeDiscovery_.setTrustedFingerprint(
         qEnvironmentVariable("ORANGE_PI_EDGE_CA_FINGERPRINT").trimmed());
     engine_.rootContext()->setContextProperty("edgeDiscovery", &edgeDiscovery_);
+    // 方案 §0.1-10/§0.2-4：端↔边配对（端侧流程；码的校验由边侧 API 回填）。
+    edgePairing_.setCertificateFile(qEnvironmentVariable("ORANGE_PI_L1OUT_CERT").trimmed());
+    engine_.rootContext()->setContextProperty("edgePairing", &edgePairing_);
+    // 边侧配对 API 未定：codeSubmitted 之后由宿主调边校验并 confirm()。
+    // 演示环境（ORANGE_PI_PAIRING_DEMO=1）自动确认，便于走通 UI。
+    QObject::connect(&edgePairing_, &EdgePairing::codeSubmitted, &edgePairing_,
+                     [this](const QString &, const QString &) {
+        if (qEnvironmentVariableIsSet("ORANGE_PI_PAIRING_DEMO"))
+            edgePairing_.confirm(true);
+    });
     engine_.rootContext()->setContextProperty("desktopDebug", options.isSet("demo"));
     // 登录/锁屏：QML 只调这些方法，服务端再做会话与权限校验。
     engine_.rootContext()->setContextProperty("sessionManager", &session_);

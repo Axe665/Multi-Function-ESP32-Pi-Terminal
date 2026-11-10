@@ -318,6 +318,65 @@ private slots:
         QVERIFY(!engine.groupAnalyticsEnabled());
     }
 
+    // 方案 §4.2：daemon 按模块包内 schema 复核 record（防篡改宿主）。
+    void schemaRecheckRejectsTamperedRecord()
+    {
+        QTemporaryDir modules;
+        QVERIFY(modules.isValid());
+        QVERIFY(QDir().mkpath(modules.filePath(QStringLiteral("83"))));
+        const QByteArray manifest = R"({
+            "id":"com.orpi.bp","module_id":83,"platform_api":2,
+            "data_schema":{
+              "version":1,
+              "records":{
+                "measurement.blood_pressure":{
+                  "kind":"measurement",
+                  "fields":{
+                    "systolic":{"type":"int","min":40,"max":260,"required":true},
+                    "diastolic":{"type":"int","min":20,"max":200,"required":true},
+                    "pulse":{"type":"int","min":20,"max":250},
+                    "unit":{"type":"string"}
+                  }
+                }
+              }
+            }})";
+        QFile file(modules.filePath(QStringLiteral("83/manifest.json")));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(manifest);
+        file.close();
+
+        HypervisorEngine engine;
+        QVERIFY(engine.loadDefaultRules());
+        engine.setModulesDir(modules.path());
+        HypervisorEngine::Session session;
+        session.bound = true;
+        session.userKey = fakeSubject(0);
+
+        const auto record = [&](const QJsonObject &payload, const QString &recordName = {}) {
+            QJsonObject params = recordParams(83, kNow, payload);
+            if (!recordName.isEmpty()) params.insert(QStringLiteral("record"), recordName);
+            return engine.handle(request(QStringLiteral("record"), params), &session, kNow);
+        };
+        const auto codeOf = [](const QJsonObject &response) {
+            return response.value(QStringLiteral("error")).toObject()
+                           .value(QStringLiteral("code")).toString();
+        };
+
+        QVERIFY2(record(payload(150, 95, 105)).value(QStringLiteral("ok")).toBool(),
+                 qPrintable(QJsonDocument(record(payload(150, 95, 105))).toJson(QJsonDocument::Compact)));
+        QJsonObject evil = payload(150, 95, 105);
+        evil.insert(QStringLiteral("injected"), 1);
+        QCOMPARE(codeOf(record(evil)), QStringLiteral("SCHEMA_UNKNOWN_FIELD"));
+        QCOMPARE(codeOf(record(QJsonObject{{QStringLiteral("pulse"), 80}})),
+                 QStringLiteral("SCHEMA_REQUIRED_MISSING"));
+        QCOMPARE(codeOf(record(payload(400, 95, 105))), QStringLiteral("SCHEMA_OUT_OF_RANGE"));
+        QCOMPARE(codeOf(record(payload(150, 95, 105), QStringLiteral("measurement.unknown"))),
+                 QStringLiteral("SCHEMA_UNKNOWN_RECORD"));
+        // 没有 manifest 的模块回退通用校验，不因缺包而拒收。
+        QVERIFY(engine.handle(request(QStringLiteral("record"), recordParams(84, kNow)),
+                              &session, kNow).value(QStringLiteral("ok")).toBool());
+    }
+
     // 方案 §4.6-4：边/云返回的建议只接受白名单字段与取值域。
     void edgeAdviceResponseIsSanitized()
     {
@@ -935,16 +994,29 @@ private slots:
         QVERIFY(store.insertAdvice(fakeSubject(1), 83, item, QStringLiteral("rule"), kNow - 400 * day));
         QVERIFY(store.insertAdvice(fakeSubject(1), 83, item, QStringLiteral("rule"), kNow - 40 * day));
         QVERIFY(store.insertAdvice(fakeSubject(1), 83, item, QStringLiteral("rule"), kNow));
+        // L2 批次：已发送 30 天保留、断网未发送 7 天。
         QVERIFY(store.enqueueOutbox(QStringLiteral("telemetry"),
                                     QJsonObject{{QStringLiteral("k"), 5}}, kNow));
+        const qint64 oldSentId = store.pendingOutbox(kNow, 10).first().id;
+        QVERIFY(store.markOutboxSent(oldSentId, kNow - 40 * day));
+        QVERIFY(store.enqueueOutbox(QStringLiteral("telemetry"),
+                                    QJsonObject{{QStringLiteral("k"), 5}}, kNow));
+        const qint64 recentSentId = store.pendingOutbox(kNow, 10).first().id;
+        QVERIFY(store.markOutboxSent(recentSentId, kNow - 10 * day));
+        QVERIFY(store.enqueueOutbox(QStringLiteral("telemetry"),
+                                    QJsonObject{{QStringLiteral("k"), 5}}, kNow - 8 * day));
+        QCOMPARE(store.count(QStringLiteral("outbox")), 3);
 
-        QCOMPARE(store.prune(kNow), 2);  // 过期 agg 1 + 400 天前 advice 1
+        QCOMPARE(store.prune(kNow), 4);  // agg + advice + 已发送 40 天 + 未发送 8 天
         QCOMPARE(store.count(QStringLiteral("agg")), 1);
         QCOMPARE(store.count(QStringLiteral("advice")), 2);
+        // 10 天前发送（30 天内）与 8 天前未发送（7 天外）都会被处理：
+        // 前者保留；后者按断网队列 7 天丢弃。
         QCOMPARE(store.count(QStringLiteral("outbox")), 1);
-        // 显式传旧口径（30 天）时仍按参数执行。
-        QCOMPARE(store.prune(kNow, 90, 30, 7), 1);
+        // 显式传旧口径（30 天 advice、7 天已发送 outbox）时仍按参数执行。
+        QCOMPARE(store.prune(kNow, 90, 30, 7), 2);
         QCOMPARE(store.count(QStringLiteral("advice")), 1);
+        QCOMPARE(store.count(QStringLiteral("outbox")), 0);
     }
 
     // 方案 §4.8：聚合库损坏时重建空库，坏文件留备份。

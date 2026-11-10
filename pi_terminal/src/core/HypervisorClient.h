@@ -9,6 +9,7 @@
 #include <QObject>
 #include <QString>
 #include <QVariantList>
+#include <QVariantMap>
 
 #include <functional>
 
@@ -39,6 +40,8 @@ class HypervisorClient : public QObject {
     Q_PROPERTY(QString lastError READ lastError NOTIFY stateChanged)
     Q_PROPERTY(QVariantList advice READ advice NOTIFY adviceChanged)
     Q_PROPERTY(int lastModuleId READ lastModuleId NOTIFY stateChanged)
+    // 方案 §0.2-12：边证书状态（到期前 30 天告警）。
+    Q_PROPERTY(QVariantMap l1outCertificate READ l1outCertificate NOTIFY stateChanged)
 
 public:
     explicit HypervisorClient(QObject *parent = nullptr);
@@ -60,6 +63,7 @@ public:
     QString lastError() const { return lastError_; }
     QVariantList advice() const { return advice_; }
     int lastModuleId() const { return lastModuleId_; }
+    QVariantMap l1outCertificate() const { return l1outCert_; }
 
     // windowMs 只影响 L1-out 的 features 窗口；只接受 5m/1h/24h 三档。
     Q_INVOKABLE void refresh(int moduleId, int windowMs = 300000);
@@ -122,6 +126,7 @@ private:
     // 方案 §4.5：L1-out 出端节流（相同指标不重复、至少 5 min 一次）。
     qint64 lastL1OutMs_ = 0;
     QByteArray lastL1OutSignature_;
+    QVariantMap l1outCert_;
     // 方案 §4.1：断线按 1 s / 5 s / 30 s 退避，连接成功后清零。
     int reconnectAttempts_ = 0;
     QByteArray buffer_;

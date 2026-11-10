@@ -1,0 +1,68 @@
+#pragma once
+
+#include <QObject>
+#include <QString>
+#include <QVariantMap>
+
+// 方案 §0.1-10 / §0.2-4：端↔边配对。
+// 端侧负责：显示设备公钥指纹、接收 6 位配对码、10 min 窗口、5 次失败锁定 10 min、
+// 一次性会话；配对码的真正校验由边侧 API 完成（宿主拿到 code 后调用边，
+// 再用 confirm() 回填结果）。配对成功后记 QSettings，掉电不丢。
+class EdgePairing : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(bool paired READ paired NOTIFY changed)
+    Q_PROPERTY(QString edgeAddress READ edgeAddress NOTIFY changed)
+    Q_PROPERTY(QString deviceFingerprint READ deviceFingerprint NOTIFY changed)
+    Q_PROPERTY(int attemptsLeft READ attemptsLeft NOTIFY changed)
+    Q_PROPERTY(qint64 lockedUntilMs READ lockedUntilMs NOTIFY changed)
+    Q_PROPERTY(bool waitingConfirmation READ waitingConfirmation NOTIFY changed)
+
+public:
+    explicit EdgePairing(QObject *parent = nullptr);
+
+    // 设备证书（mTLS 客户端证书）路径；指纹来自其公钥。
+    void setCertificateFile(const QString &path);
+    void setClockForTest(qint64 nowMs) { nowOverrideMs_ = nowMs; }
+
+    bool paired() const { return paired_; }
+    QString edgeAddress() const { return pairedAddress_; }
+    QString deviceFingerprint() const;
+    int attemptsLeft() const;
+    qint64 lockedUntilMs() const;
+    bool waitingConfirmation() const { return waitingConfirmation_; }
+
+    // 开始一次配对（10 min 窗口）。锁定中或已在配对中返回 false。
+    Q_INVOKABLE bool begin(const QString &edgeAddress, int windowSeconds = 600);
+    // 提交 6 位码：格式/锁定/窗口校验；通过后进入 waiting_confirmation，
+    // 发 codeSubmitted，由宿主调用边 API 后再 confirm()。
+    Q_INVOKABLE QVariantMap submit(const QString &code);
+    // 边侧结果回填：true 表示配对成功，false 记一次失败。
+    Q_INVOKABLE QVariantMap confirm(bool accepted);
+    Q_INVOKABLE void cancel();
+
+    static constexpr int kMaxAttempts = 5;
+    static constexpr qint64 kLockMs = 10LL * 60 * 1000;
+
+signals:
+    void changed();
+    void codeSubmitted(const QString &edgeAddress, const QString &code);
+    void pairedChanged(bool paired);
+    void failed(const QString &errorCode);
+
+private:
+    qint64 nowMs() const;
+    void load();
+    void save() const;
+    void recordFailure();
+    void clearPending();
+
+    QString certificateFile_;
+    QString pendingAddress_;
+    QString pairedAddress_;
+    bool paired_ = false;
+    bool waitingConfirmation_ = false;
+    int attempts_ = 0;
+    qint64 lockedUntil_ = 0;
+    qint64 windowDeadlineMs_ = 0;
+    qint64 nowOverrideMs_ = 0;
+};

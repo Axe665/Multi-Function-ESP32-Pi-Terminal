@@ -2804,6 +2804,20 @@ ApplicationWindow {
                                 onClicked:privacySettings.l1OutEnabled=!privacySettings.l1OutEnabled
                             }
                             CarText {text:I18n.t("关闭个性化后只做本地建议；关闭 L1-out 后不出端任何趋势。群体分析默认关闭，仅演示环境显式开启并记审计。");subdued:true;Layout.fillWidth:true;wrapMode:Text.Wrap}
+                            // 方案 §0.2-12：边证书到期前 30 天告警。
+                            CarText {
+                                objectName:"l1outCertificate"
+                                visible:hypervisorClient.l1outCertificate.configured
+                                text:{
+                                    const cert=hypervisorClient.l1outCertificate
+                                    if(cert.days_left<0) return I18n.t("边证书到期时间未知")
+                                    if(cert.warning) return I18n.t("边证书剩余 %1 天，请尽快续期").arg(cert.days_left)
+                                    return I18n.t("边证书剩余 %1 天").arg(cert.days_left)
+                                }
+                                color:hypervisorClient.l1outCertificate.warning ? "#ffdaa0" : "#6e9abb"
+                                subdued:!hypervisorClient.l1outCertificate.warning
+                                Layout.fillWidth:true;wrapMode:Text.Wrap
+                            }
                             CarButton {
                                 objectName:"exportAdviceReport";text:I18n.t("导出建议报告")
                                 onClicked:win.pendingExport="advice"
@@ -2889,12 +2903,53 @@ ApplicationWindow {
                                         text:I18n.t("建议端点：")+"https://"+modelData.address+":"+modelData.port+"/v1/model/trend"
                                         subdued:true;maximumLineCount:1;elide:Text.ElideMiddle
                                     }
+                                    CarButton {
+                                        text:I18n.t("配对此边")
+                                        onClicked:edgePairing.begin(modelData.address+":"+modelData.port)
+                                    }
                                 }
                             }
                             CarText {
                                 visible:edgeDiscovery.edges.length>0
                                 text:I18n.t("端侧不自动改写 endpoint；用 ORANGE_PI_L1OUT_ENDPOINT 配置部署，证书仍走 mTLS。")
                                 subdued:true;Layout.fillWidth:true;wrapMode:Text.Wrap
+                            }
+                            // 方案 §0.1-10/§0.2-4：配对码（6 位、10 min、5 次锁定、一次性）。
+                            CarText {
+                                objectName:"deviceFingerprint"
+                                visible:edgePairing.deviceFingerprint.length>0
+                                text:I18n.t("本机设备公钥指纹：%1").arg(edgePairing.deviceFingerprint)
+                                subdued:true;Layout.fillWidth:true;wrapMode:Text.Wrap
+                            }
+                            RowLayout {
+                                Layout.fillWidth:true
+                                spacing:Theme.gap/2
+                                TextField {
+                                    id:pairingCodeField
+                                    objectName:"pairingCodeField"
+                                    Layout.fillWidth:true
+                                    Layout.preferredHeight:Theme.hit
+                                    placeholderText:I18n.t("6 位配对码")
+                                    inputMethodHints:Qt.ImhDigitsOnly
+                                    maximumLength:6
+                                }
+                                CarButton {
+                                    objectName:"pairingSubmit"
+                                    text:I18n.t("提交配对码")
+                                    onClicked:{
+                                        const r=edgePairing.submit(pairingCodeField.text)
+                                        if(r.ok) notify(I18n.t("已提交"),I18n.t("等待边确认配对码"),false,I18n.t("配对"),"radar")
+                                        else if(r.error==="LOCKED") notify(I18n.t("已锁定"),I18n.t("失败次数过多，请 10 分钟后再试"),true,I18n.t("配对"),"radar")
+                                        else notify(I18n.t("配对失败"),String(r.error||""),true,I18n.t("配对"),"radar")
+                                    }
+                                }
+                            }
+                            CarText {
+                                objectName:"pairingStatus"
+                                visible:edgePairing.paired
+                                text:I18n.t("已配对：%1").arg(edgePairing.edgeAddress)
+                                color:"#57c7a3"
+                                Layout.fillWidth:true;wrapMode:Text.Wrap
                             }
                         }
 

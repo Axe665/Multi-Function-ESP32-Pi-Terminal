@@ -69,7 +69,12 @@ int ServerSideAggregator::flush(const FeatureStore &store, qint64 nowMs, bool fo
             slopeSum += feature.slope;
             zSum += feature.z;
         }
-        if (subjects < kAnonymity || samples < kAnonymity) continue;
+        if (subjects < kAnonymity || samples < kAnonymity) {
+            ++suppressedBuckets_;
+            lastSuppressedReason_ = samples < kAnonymity ? QStringLiteral("samples_too_small")
+                                                         : QStringLiteral("k_too_small");
+            continue;
+        }
         // 方案 §4.6/§0.2-14：subject 只保留前 16 hex 用于边内去重（64-bit，不可还原）。
         QStringList prefixes;
         prefixes.reserve(bucket.subjects.size());

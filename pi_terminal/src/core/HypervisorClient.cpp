@@ -368,6 +368,16 @@ void HypervisorClient::setL1OutConfig(const L1OutClient::Config &config)
 {
     if (!l1out_) l1out_ = new L1OutClient(this);
     l1out_->setConfig(config);
+    // 方案 §0.2-12：证书到期检查；续期接口待边侧契约，先做告警。
+    const QDateTime expiry = l1out_->certificateExpiry();
+    const int days = L1OutClient::daysUntil(expiry, QDateTime::currentDateTime());
+    l1outCert_ = QVariantMap{
+        {QStringLiteral("configured"), !config.certFile.isEmpty()},
+        {QStringLiteral("expiry"), expiry.isValid() ? expiry.toMSecsSinceEpoch() : 0},
+        {QStringLiteral("days_left"), days},
+        {QStringLiteral("warning"), days >= 0 && days <= 30},
+    };
+    emit stateChanged();
 }
 
 void HypervisorClient::sendDbGrant()
@@ -673,6 +683,9 @@ void HypervisorClient::requestAdvice(int generation)
                 row.insert(QStringLiteral("risk"), item.value(QStringLiteral("risk")).toString());
                 row.insert(QStringLiteral("confidence"), item.value(QStringLiteral("confidence")).toDouble());
                 row.insert(QStringLiteral("metric"), item.value(QStringLiteral("metric")).toString());
+                // 方案 §4.5 payload：items 带 generated_at（ms）。
+                row.insert(QStringLiteral("generated_at"),
+                           item.value(QStringLiteral("generated_at")).toDouble());
                 items.append(row);
             }
             advice_ = items;
