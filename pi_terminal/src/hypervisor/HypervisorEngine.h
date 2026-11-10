@@ -48,6 +48,9 @@ public:
     int ruleCount() const { return rules_.ruleCount(); }
 
     QJsonObject handle(const QJsonObject &request, Session *session, qint64 nowMs);
+    // 单调校准后的当前时间：窗口/冷却用它；健康检查暴露跳变次数。
+    qint64 currentTimeMs();
+    int clockJumps() const { return clockJumps_; }
 
 private:
     QJsonObject hello(const QJsonObject &params, Session *session, qint64 nowMs);
@@ -74,6 +77,9 @@ private:
     ReadOnlyDb readDb_;
     AnalyticsStore analytics_;
     qint64 grantExpiresAtMs_ = 0;
+    qint64 monoBaseMs_ = 0;
+    qint64 wallBaseMs_ = 0;
+    int clockJumps_ = 0;
     int backfilledRows_ = 0;
     QString auditPath_;
 };

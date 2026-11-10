@@ -76,3 +76,5 @@ device-salt 后会按新路径重开（salt 变了密钥必须变）。
 | 删除权（per-subject token） | ❌ C6 |
 | L1-out 出端与隐私开关 | ❌ C1 |
 | 文本二次脱敏（正则+词典） | ❌ C7 |
+
+> 本轮之后：payload 复核与单调时钟已由 `70-alignment-residuals-2026-11-10.md` 完成。

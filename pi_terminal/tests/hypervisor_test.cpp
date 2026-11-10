@@ -411,6 +411,64 @@ private slots:
                      .value(QStringLiteral("code")).toString(), QStringLiteral("INVALID_ARGUMENT"));
     }
 
+    // 方案 §4.2 第 1 条：daemon 侧按包内 schema 再验一次 payload。
+    void recordPayloadIsRevalidated()
+    {
+        HypervisorEngine engine;
+        QVERIFY(engine.loadDefaultRules());
+        HypervisorEngine::Session session;
+        QVERIFY(engine.handle(request(QStringLiteral("hello"),
+                                      {{QStringLiteral("user_id"), QStringLiteral("u-payload")}}),
+                              &session, kNow).value(QStringLiteral("ok")).toBool());
+        const auto code = [&engine, &session](const QJsonObject &params, qint64 now) {
+            return engine.handle(request(QStringLiteral("record"), params), &session, now)
+                .value(QStringLiteral("error")).toObject()
+                .value(QStringLiteral("code")).toString();
+        };
+
+        QJsonObject nested = recordParams(83, kNow + 1000);
+        nested.insert(QStringLiteral("payload"),
+                      QJsonObject{{QStringLiteral("systolic"), 150},
+                                  {QStringLiteral("diastolic"), 95},
+                                  {QStringLiteral("nested"), QJsonObject{{QStringLiteral("x"), 1}}}});
+        QCOMPARE(code(nested, kNow + 1000), QStringLiteral("INVALID_ARGUMENT"));
+
+        QJsonObject missing = recordParams(83, kNow + 2000);
+        missing.insert(QStringLiteral("payload"),
+                       QJsonObject{{QStringLiteral("systolic"), 150}});
+        QCOMPARE(code(missing, kNow + 2000), QStringLiteral("INVALID_ARGUMENT"));
+
+        QJsonObject outOfRange = recordParams(83, kNow + 3000);
+        outOfRange.insert(QStringLiteral("payload"),
+                          QJsonObject{{QStringLiteral("systolic"), 900},
+                                      {QStringLiteral("diastolic"), 95}});
+        QCOMPARE(code(outOfRange, kNow + 3000), QStringLiteral("INVALID_ARGUMENT"));
+
+        QJsonObject longText = recordParams(83, kNow + 4000);
+        longText.insert(QStringLiteral("payload"),
+                        QJsonObject{{QStringLiteral("systolic"), 150},
+                                    {QStringLiteral("diastolic"), 95},
+                                    {QStringLiteral("note"), QString(600, QLatin1Char('x'))}});
+        QCOMPARE(code(longText, kNow + 4000), QStringLiteral("INVALID_ARGUMENT"));
+
+        // 合法载荷继续通过。
+        QVERIFY(engine.handle(request(QStringLiteral("record"), recordParams(83, kNow + 5000)),
+                              &session, kNow + 5000)
+                    .value(QStringLiteral("ok")).toBool());
+    }
+
+    void healthReportsMonotonicClock()
+    {
+        HypervisorEngine engine;
+        QVERIFY(engine.loadDefaultRules());
+        const QJsonObject health = engine.handle(request(QStringLiteral("health"), {}), nullptr, kNow);
+        const QJsonObject clock = health.value(QStringLiteral("result")).toObject()
+                                      .value(QStringLiteral("clock")).toObject();
+        QCOMPARE(clock.value(QStringLiteral("source")).toString(), QStringLiteral("steady_clock"));
+        QCOMPARE(clock.value(QStringLiteral("jumps")).toInt(), 0);
+        QVERIFY(engine.currentTimeMs() > 0);
+    }
+
     // 方案 §4.1：advice.req 的 request_id / record / window_ms 都要生效。
     void adviceReqAppliesRecordAndWindow()
     {
@@ -698,6 +756,31 @@ private slots:
         const QJsonObject again = engine.handle(request(QStringLiteral("hello"),
             {{QStringLiteral("user_id"), QStringLiteral("user-2")}}), &session, kNow);
         QVERIFY(!again.value(QStringLiteral("ok")).toBool());
+    }
+
+    // 方案 §4.1：宿主要能读到同一份 device-key 才能签 hello。
+    void deviceKeyFileRoundTrips()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        DeviceIdentity identity;
+        QString error;
+        QVERIFY2(identity.loadOrCreate(dir.path(), &error), qPrintable(error));
+        QVERIFY2(identity.writeDeviceKeyFile(&error), qPrintable(error));
+        const QByteArray loaded = DeviceIdentity::readDeviceKeyFile(identity.deviceKeyPath(), &error);
+        QVERIFY2(!loaded.isEmpty(), qPrintable(error));
+        QCOMPARE(loaded, identity.deviceKey());
+        // 文件权限：同组可读，其他用户不可读（0640）。
+        const QFile::Permissions permissions = QFile::permissions(identity.deviceKeyPath());
+        QVERIFY(permissions.testFlag(QFile::ReadOwner));
+        QVERIFY(permissions.testFlag(QFile::ReadGroup));
+        QVERIFY(!permissions.testFlag(QFile::ReadOther));
+
+        const QString session = QStringLiteral("session-12345678");
+        const qint64 exp = kNow + 60000;
+        const QString sig = DeviceIdentity::signHello(loaded, session, QStringLiteral("u1"), exp);
+        QVERIFY(DeviceIdentity::verifyHello(identity.deviceKey(), session, QStringLiteral("u1"), exp, sig));
+        QVERIFY(!DeviceIdentity::verifyHello(loaded, session, QStringLiteral("u2"), exp, sig));
     }
 
     // 方案 §4.1：hello {session, uid, exp, sig}，sig=HMAC(device_key, session|uid|exp)。

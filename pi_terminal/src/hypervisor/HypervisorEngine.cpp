@@ -16,6 +16,7 @@
 #include <QRegularExpression>
 #include <QStringList>
 #include <QUuid>
+#include <chrono>
 #include <cmath>
 
 namespace hypervisor {
@@ -38,6 +39,51 @@ QString localeOf(const QJsonValue &value)
     const QString locale = value.toString().trimmed().toLower();
     return locale.startsWith(QLatin1String("en")) ? QStringLiteral("en") : QStringLiteral("zh");
 }
+
+// 方案 §4.2 第 1 条：daemon 侧再验一次 payload（不信任宿主已校验）。
+// 记录载荷是扁平键值；嵌套对象/数组一律拒绝，避免结构膨胀与后续解析歧义。
+bool validatePayload(const QString &record, const QJsonObject &payload, QString *error)
+{
+    const auto fail = [error](const QString &message) {
+        if (error) *error = message;
+        return false;
+    };
+    if (payload.isEmpty()) return fail(QStringLiteral("payload required"));
+    if (payload.size() > 32) return fail(QStringLiteral("payload has too many fields"));
+    for (auto it = payload.constBegin(); it != payload.constEnd(); ++it) {
+        if (it.key().isEmpty() || it.key().size() > 64)
+            return fail(QStringLiteral("payload key length invalid"));
+        const QJsonValue value = it.value();
+        if (value.isObject() || value.isArray())
+            return fail(QStringLiteral("payload must be flat"));
+        if (value.isDouble()) {
+            if (!std::isfinite(value.toDouble()))
+                return fail(QStringLiteral("payload number is not finite"));
+        } else if (value.isString()) {
+            if (value.toString().size() > 512)
+                return fail(QStringLiteral("payload string too long"));
+        } else if (!value.isBool() && !value.isNull()) {
+            return fail(QStringLiteral("payload value type unsupported"));
+        }
+    }
+    // 已知记录：必填数值 + 生理范围（防脏数据进特征库）。
+    if (record == QLatin1String("measurement.blood_pressure")) {
+        for (const char *field : {"systolic", "diastolic"}) {
+            const QJsonValue value = payload.value(QLatin1String(field));
+            if (!value.isDouble())
+                return fail(QStringLiteral("payload requires numeric %1").arg(QLatin1String(field)));
+            const double number = value.toDouble();
+            if (number < 20.0 || number > 300.0)
+                return fail(QStringLiteral("payload %1 out of range").arg(QLatin1String(field)));
+        }
+        if (payload.contains(QLatin1String("pulse"))) {
+            const QJsonValue value = payload.value(QLatin1String("pulse"));
+            if (!value.isDouble() || value.toDouble() < 20.0 || value.toDouble() > 250.0)
+                return fail(QStringLiteral("payload pulse out of range"));
+        }
+    }
+    return true;
+}
 }  // namespace
 
 HypervisorEngine::HypervisorEngine() : startedAtMs_(QDateTime::currentMSecsSinceEpoch())
@@ -47,6 +93,9 @@ HypervisorEngine::HypervisorEngine() : startedAtMs_(QDateTime::currentMSecsSince
     QString identityError;
     const QString stateDir = DeviceIdentity::defaultStateDir();
     if (identity_.loadOrCreate(stateDir, &identityError)) {
+        QString keyError;
+        if (!identity_.writeDeviceKeyFile(&keyError))
+            qWarning("hypervisor: device-key unavailable: %s", qPrintable(keyError));
         if (!openAnalytics(stateDir))
             qWarning("hypervisor: analytics.db unavailable");
     } else {
@@ -96,6 +145,9 @@ bool HypervisorEngine::loadDefaultRules(QString *error)
 bool HypervisorEngine::configureIdentity(const QString &stateDir, QString *error)
 {
     if (!identity_.loadOrCreate(stateDir, error)) return false;
+    QString keyError;
+    if (!identity_.writeDeviceKeyFile(&keyError))
+        qWarning("hypervisor: device-key unavailable: %s", qPrintable(keyError));
     // 方案 §4.2：analytics.db 的密钥派生自 device_salt，salt 变了必须重开。
     openAnalytics(stateDir);
     return true;
@@ -223,8 +275,9 @@ QJsonObject HypervisorEngine::record(const QJsonObject &params, Session *session
     if (input.tsMs <= 0 || input.tsMs > nowMs + 5LL * 60 * 1000 || input.tsMs < windowStart)
         return ipc::failure(QString(), QStringLiteral("INVALID_ARGUMENT"), QStringLiteral("recorded_at outside window"));
     input.payload = params.value(QStringLiteral("payload")).toObject();
-    if (input.payload.isEmpty())
-        return ipc::failure(QString(), QStringLiteral("INVALID_ARGUMENT"), QStringLiteral("payload required"));
+    QString payloadError;
+    if (!validatePayload(input.record, input.payload, &payloadError))
+        return ipc::failure(QString(), QStringLiteral("INVALID_ARGUMENT"), payloadError);
 
     const FeatureStore::IngestResult ingested = store_.ingest(session->userKey, input, nowMs, backfill);
     if (!ingested.accepted)
@@ -309,6 +362,10 @@ QJsonObject HypervisorEngine::health(qint64 nowMs) const
             {QStringLiteral("salt_path"), identity_.saltPath()},
         }},
         {QStringLiteral("outbox"), serverSide_.enabled()},
+        {QStringLiteral("clock"), QJsonObject{
+            {QStringLiteral("source"), QStringLiteral("steady_clock")},
+            {QStringLiteral("jumps"), clockJumps_},
+        }},
         {QStringLiteral("hello_signature"),
          requireHelloSignature_ ? QStringLiteral("required") : QStringLiteral("optional")},
         {QStringLiteral("analytics"), QJsonObject{
@@ -341,6 +398,26 @@ QJsonObject HypervisorEngine::reportNow(const QString &reason, qint64 nowMs)
         {QStringLiteral("pruned"), pruned},
         {QStringLiteral("reason"), reason},
     }));
+}
+
+qint64 HypervisorEngine::currentTimeMs()
+{
+    // 方案 §4.8：窗口/冷却用单调时钟，墙钟大跳变（NTP/手动改时间）不带动窗口。
+    const auto steady = std::chrono::steady_clock::now().time_since_epoch();
+    const qint64 mono = std::chrono::duration_cast<std::chrono::milliseconds>(steady).count();
+    const qint64 wall = QDateTime::currentMSecsSinceEpoch();
+    if (monoBaseMs_ == 0) {
+        monoBaseMs_ = mono;
+        wallBaseMs_ = wall;
+        return wall;
+    }
+    const qint64 projected = wallBaseMs_ + (mono - monoBaseMs_);
+    if (std::llabs(wall - projected) > 60000) {
+        // 墙钟跳变超过 60 s：按单调推进，记录跳变次数供 health 观察。
+        ++clockJumps_;
+        return projected;
+    }
+    return wall;
 }
 
 QJsonObject HypervisorEngine::withAck(QJsonObject result)

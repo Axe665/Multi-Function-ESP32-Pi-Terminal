@@ -72,4 +72,5 @@ python3 /tmp/hv_health.py /run/orpi-hypervisor/hypervisord.sock
 
 > §4.1 的 hello 会话签名与 IPC 分片已由 `67-ipc-parity-2026-11-10.md` 完成（1.2 项）；
 > §4.2 的 DB 只读直连已由 `68-db-readonly-2026-11-10.md` 完成（1.2 项的直连部分）；
-> 设备聚合库已由 `69-analytics-store-2026-11-10.md` 完成。
+> 设备聚合库已由 `69-analytics-store-2026-11-10.md` 完成；
+> 残余（payload 复核、单调时钟、共享 device-key、mt- 路径）由 `70-alignment-residuals-2026-11-10.md` 完成。

@@ -203,9 +203,9 @@ private slots:
                  qPrintable(QJsonDocument(hello).toJson(QJsonDocument::Compact)));
 
         QJsonObject params = recordParams(QDateTime::currentMSecsSinceEpoch(), 150);
-        QJsonObject body = params.value(QStringLiteral("payload")).toObject();
-        body.insert(QStringLiteral("note"), QString(80 * 1024, QLatin1Char('x')));
-        params.insert(QStringLiteral("payload"), body);
+        // 分片靠消息总大小触发；payload 本身保持合法（daemon 会做 schema 复核），
+        // 大字段放在 params 顶层的忽略字段里。
+        params.insert(QStringLiteral("filler"), QString(80 * 1024, QLatin1Char('x')));
         params.insert(QStringLiteral("instance"), QStringLiteral("bp-frag"));
         params.remove(QStringLiteral("module_instance"));
 

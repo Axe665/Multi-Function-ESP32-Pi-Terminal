@@ -26,6 +26,10 @@ public:
     QByteArray deviceKey() const;
     // 方案 §4.2：analytics.db 的 SQLCipher 密钥（32 字节），由 device_salt 派生。
     QByteArray analyticsKey() const;
+    // 方案 §4.1：hello 签名密钥要能被宿主读取；派生值写成 0640 的 device-key 文件。
+    QString deviceKeyPath() const;
+    bool writeDeviceKeyFile(QString *error = nullptr);
+    static QByteArray readDeviceKeyFile(const QString &path, QString *error = nullptr);
 
     // 方案 §4.1：sig = HMAC-SHA256(device_key, "session|uid|exp")，小写 hex。
     static QString signHello(const QByteArray &deviceKey, const QString &session,

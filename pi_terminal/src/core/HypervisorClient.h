@@ -86,6 +86,7 @@ private:
     // 方案 §4.1：分片重组与 hello 签名（device-key 与 daemon 同源）。
     hypervisor::ipc::FragmentAssembler assembler_;
     hypervisor::DeviceIdentity identity_;
+    QByteArray deviceKey_;
     QString lastRecord_;
     // 方案 §4.1：断线按 1 s / 5 s / 30 s 退避，连接成功后清零。
     int reconnectAttempts_ = 0;

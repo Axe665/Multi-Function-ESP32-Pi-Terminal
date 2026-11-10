@@ -14,6 +14,7 @@
 
 | 文件 | 主题 |
 |---|---|
+| `70-alignment-residuals-2026-11-10.md` | §4.1/§4.2 残余：payload 复核、单调时钟、共享 device-key、mt- 路径 |
 | `69-analytics-store-2026-11-10.md` | §4.2 设备聚合库：analytics.db 三表、k 抑制、保留期、outbox |
 | `68-db-readonly-2026-11-10.md` | §4.2 对齐（A1）：DB 只读直连、短时密钥、7 天补读、审计 |
 | `67-ipc-parity-2026-11-10.md` | §4.1 对齐：hello 会话签名、IPC 分片、record 字段、advice.req/report.now/ack |

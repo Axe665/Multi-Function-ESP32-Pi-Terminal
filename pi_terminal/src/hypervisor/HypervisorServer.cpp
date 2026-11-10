@@ -143,7 +143,7 @@ void HypervisorServer::readClient(QLocalSocket *socket)
         }
         if (!complete) continue;
         const QJsonObject response = engine_->handle(request, &client.session,
-                                                      QDateTime::currentMSecsSinceEpoch());
+                                                      engine_->currentTimeMs());
         send(socket, response);
     }
 }

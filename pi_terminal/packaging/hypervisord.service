@@ -12,8 +12,10 @@ Restart=on-failure
 RestartSec=5
 StateDirectory=orpi-hypervisor
 StateDirectoryMode=0700
-RuntimeDirectory=orpi-hypervisor
+RuntimeDirectory=mt-hypervisor
 RuntimeDirectoryMode=0755
+# socket unit 把 hypervisor.sock 放在同一目录；service 停止时不要删掉它。
+RuntimeDirectoryPreserve=yes
 NoNewPrivileges=yes
 PrivateTmp=yes
 # 方案 §4.1 要求“HV 不直连外网、只走 34007 本地代理”。

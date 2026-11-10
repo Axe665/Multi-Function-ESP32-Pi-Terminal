@@ -5,6 +5,9 @@
 #include <QFileInfo>
 #include <QRandomGenerator>
 
+#include <grp.h>
+#include <unistd.h>
+
 #include <openssl/evp.h>
 #include <openssl/hmac.h>
 
@@ -101,6 +104,56 @@ QByteArray DeviceIdentity::analyticsKey() const
 {
     if (!valid()) return {};
     return hmacSha256(salt_, QByteArrayLiteral("orpi-hv-analytics-key-v1"));
+}
+
+QString DeviceIdentity::deviceKeyPath() const
+{
+    return stateDir_.isEmpty() ? QString() : stateDir_ + QStringLiteral("/device-key");
+}
+
+bool DeviceIdentity::writeDeviceKeyFile(QString *error)
+{
+    if (!valid()) {
+        if (error) *error = QStringLiteral("device-salt unavailable");
+        return false;
+    }
+    const QString path = deviceKeyPath();
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        if (error) *error = QStringLiteral("cannot write device-key");
+        return false;
+    }
+    file.write(deviceKey().toHex());
+    file.close();
+    // 0640：宿主需要读它来签 hello；其他用户不可读。
+    QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                                    | QFileDevice::ReadGroup);
+    // 系统级：交给 orpi-hypervisor 组读取（组不存在时保持 root:root）。
+    if (::getuid() == 0) {
+        if (const struct group *entry = ::getgrnam("orpi-hypervisor"))
+            ::chown(path.toUtf8().constData(), 0, entry->gr_gid);
+    }
+    return true;
+}
+
+QByteArray DeviceIdentity::readDeviceKeyFile(const QString &path, QString *error)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        if (error) *error = QStringLiteral("cannot read device-key");
+        return {};
+    }
+    const QByteArray hex = file.readAll().trimmed();
+    if (hex.size() != 64) {
+        if (error) *error = QStringLiteral("device-key has wrong size");
+        return {};
+    }
+    const QByteArray key = QByteArray::fromHex(hex);
+    if (key.size() != 32) {
+        if (error) *error = QStringLiteral("device-key is not 32 bytes");
+        return {};
+    }
+    return key;
 }
 
 QString DeviceIdentity::signHello(const QByteArray &deviceKey, const QString &session,

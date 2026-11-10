@@ -12,7 +12,8 @@ NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectSystem=strict
 ProtectHome=read-only
-ReadWritePaths=%h/.local/share/orange-pi-terminal/hypervisor
+# state 目录放 device-salt / device-key / analytics.db / audit.jsonl，必须可写。
+ReadWritePaths=%h/.local/share/orange-pi-terminal/hypervisor %h/.local/state/orange-pi-terminal
 MemoryMax=128M
 
 [Install]

@@ -18,11 +18,16 @@
 #include <QTimer>
 #include <QtEndian>
 
+#include <unistd.h>
+
 namespace {
 QString systemdSocketPath()
 {
     const QString override = qEnvironmentVariable("ORANGE_PI_HYPERVISOR_SOCKET").trimmed();
     if (!override.isEmpty()) return override;
+    // 方案 §4.1 的 mt- 路径优先；迁移期回退旧路径。
+    const QString next = QStringLiteral("/run/mt-hypervisor/hypervisor.sock");
+    if (QFileInfo::exists(next)) return next;
     return QStringLiteral("/run/orpi-hypervisor/hypervisord.sock");
 }
 
@@ -129,20 +134,22 @@ void HypervisorClient::stop()
 
 void HypervisorClient::ensureProcess()
 {
-    if (stopping_ || socketPath_.isEmpty()) {
-        socketPath_ = systemdSocketPath();
-        if (!QFileInfo::exists(socketPath_)) socketPath_ = hypervisor::defaultSocketPath();
-    }
-    // systemd socket 存在时由 socket activation 拉起服务，宿主不再自己 spawn。
-    if (QFileInfo::exists(systemdSocketPath())) {
-        socketPath_ = systemdSocketPath();
+    if (stopping_) return;
+    // 系统级 socket 存在时由 socket activation 拉起服务，宿主不再自己 spawn。
+    const QString systemSocket = systemdSocketPath();
+    if (QFileInfo::exists(systemSocket)) {
+        socketPath_ = systemSocket;
         return;
     }
-    // 用户级 systemd socket 与本地回退共用 XDG_RUNTIME_DIR 路径；
-    // 已存在就交给 systemd/前一个 daemon，避免重复 spawn 抢 socket。
+    // 用户级 systemd socket：mt- 新路径优先，旧 orpi- 路径回退。
     const QString userSocket = hypervisor::defaultSocketPath();
     if (QFileInfo::exists(userSocket)) {
         socketPath_ = userSocket;
+        return;
+    }
+    const QString legacySocket = hypervisor::legacySocketPathForUid(static_cast<quint32>(::getuid()));
+    if (QFileInfo::exists(legacySocket)) {
+        socketPath_ = legacySocket;
         return;
     }
     if (process_ && process_->state() != QProcess::NotRunning) return;
@@ -229,10 +236,30 @@ void HypervisorClient::onSocketDisconnected(const QString &error)
 
 void HypervisorClient::ensureIdentity()
 {
-    if (identity_.valid()) return;
+    if (!deviceKey_.isEmpty()) return;
     QString error;
-    if (!identity_.loadOrCreate(hypervisor::DeviceIdentity::defaultStateDir(), &error))
-        qWarning("hypervisor client: device-salt unavailable: %s", qPrintable(error));
+    // 1) 显式文件；2) 系统级共享文件（root 写、组读）；3) 本地 device-key；4) 本地 salt 派生。
+    const QString explicitPath = qEnvironmentVariable("ORANGE_PI_HV_DEVICE_KEY_FILE").trimmed();
+    if (!explicitPath.isEmpty())
+        deviceKey_ = hypervisor::DeviceIdentity::readDeviceKeyFile(explicitPath, &error);
+    if (deviceKey_.isEmpty()) {
+        const QString systemKey = QStringLiteral("/var/lib/orpi-hypervisor/device-key");
+        if (QFileInfo::exists(systemKey))
+            deviceKey_ = hypervisor::DeviceIdentity::readDeviceKeyFile(systemKey, &error);
+    }
+    if (deviceKey_.isEmpty()) {
+        const QString localKey =
+            hypervisor::DeviceIdentity::defaultStateDir() + QStringLiteral("/device-key");
+        if (QFileInfo::exists(localKey))
+            deviceKey_ = hypervisor::DeviceIdentity::readDeviceKeyFile(localKey, &error);
+    }
+    if (deviceKey_.isEmpty() && identity_.valid()) deviceKey_ = identity_.deviceKey();
+    if (deviceKey_.isEmpty()
+        && identity_.loadOrCreate(hypervisor::DeviceIdentity::defaultStateDir(), &error)) {
+        deviceKey_ = identity_.deviceKey();
+    }
+    if (deviceKey_.isEmpty())
+        qWarning("hypervisor client: device-key unavailable: %s", qPrintable(error));
 }
 
 void HypervisorClient::sendHello()
@@ -251,8 +278,7 @@ void HypervisorClient::sendHello()
                        {QStringLiteral("protocol_versions"), QJsonArray{1}},
                        {QStringLiteral("locale"), QStringLiteral("zh-CN")},
                        {QStringLiteral("client"), QStringLiteral("terminal_core")}};
-    const QString sig = hypervisor::DeviceIdentity::signHello(identity_.deviceKey(), sessionId,
-                                                              userId_, exp);
+    const QString sig = hypervisor::DeviceIdentity::signHello(deviceKey_, sessionId, userId_, exp);
     if (!sig.isEmpty()) {
         params.insert(QStringLiteral("session"), sessionId);
         params.insert(QStringLiteral("exp"), static_cast<double>(exp));
