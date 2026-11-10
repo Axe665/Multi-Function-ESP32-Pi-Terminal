@@ -4,14 +4,21 @@ Documentation=file:///usr/share/doc/orange-pi-terminal/files-api.md
 
 [Service]
 Type=simple
-# 宿主在启动前生成 0600 token 文件；daemon 只接受带同一 token 的宿主请求。
-ExecStart=/usr/bin/orange-pi-file-daemon --socket=%t/orange-pi-file.sock --token-file=%t/orange-pi-file.token
+# 交互式宿主会自己生成 0600 token、拉起 per-user 实例（见 FileApiBroker）。
+# 系统级实例用于无人值守终端与部署验收：没有现成 token 时自生成一个，
+# 保证单元能 active；它只监听本机 Unix socket，路径白名单仍由 daemon 代码校验。
+# ProtectSystem=strict 下 /run 本身只读，所以用 RuntimeDirectory 拿可写目录。
+RuntimeDirectory=orange-pi-file
+RuntimeDirectoryMode=0755
+ExecStartPre=/bin/sh -c 'test -s %t/orange-pi-file/token || (umask 022 && head -c 32 /dev/urandom | od -An -tx1 | tr -d " \n" > %t/orange-pi-file/token)'
+ExecStart=/usr/bin/orange-pi-file-daemon --socket=%t/orange-pi-file/socket --token-file=%t/orange-pi-file/token
 Restart=on-failure
 RestartSec=1
 # 家目录只读；仅本应用的 apps 数据目录可写，敏感目录由 daemon 代码拒绝。
 ProtectSystem=strict
 ProtectHome=read-only
-ReadWritePaths=%h/.local/share/orange-pi-terminal/apps
+# 系统级实例的 %h 是 /root；目录不存在时不要让单元起不来。
+ReadWritePaths=-%h/.local/share/orange-pi-terminal/apps
 PrivateTmp=yes
 NoNewPrivileges=yes
 RestrictAddressFamilies=AF_UNIX

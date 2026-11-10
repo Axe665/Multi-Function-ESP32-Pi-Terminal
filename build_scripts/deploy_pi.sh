@@ -32,6 +32,41 @@ fi
 echo "== 1/6 安装到 $PREFIX =="
 cmake --install "$BUILD" --prefix "$PREFIX"
 
+# 开发机 Qt 在 /opt（目标机是发行版系统 Qt，ldconfig 直接可见）。
+# cmake --install 只保留 INSTALL_RPATH（$ORIGIN/...），Qt 路径会丢；
+# 这里统一补齐，否则 network_proxy / file-daemon / 主程序都起不来。
+QT_LIB="${ORPI_QT_LIB:-/opt/Qt/6.5.3/gcc_64/lib}"
+ensure_qt_rpath() {
+    local file="$1"
+    [ -f "$file" ] || return 0
+    [ -L "$file" ] && return 0
+    if ! command -v patchelf >/dev/null 2>&1; then
+        if ldd "$file" 2>/dev/null | grep -q "not found"; then
+            echo "  警告：$file 缺共享库，且没有 patchelf（目标机需系统 Qt）" >&2
+        fi
+        return 0
+    fi
+    if [ -d "$QT_LIB" ]; then
+        local current
+        current="$(patchelf --print-rpath "$file" 2>/dev/null || true)"
+        if ! printf '%s' "$current" | tr ':' '\n' | grep -qx "$QT_LIB"; then
+            patchelf --set-rpath "${current:+$current:}$QT_LIB" "$file"
+            echo "  rpath += $QT_LIB  $file"
+        fi
+    elif ldd "$file" 2>/dev/null | grep -q "not found"; then
+        echo "  警告：$file 缺共享库；未找到 $QT_LIB（可用 ORPI_QT_LIB 指定）" >&2
+    fi
+}
+for bin in "$PREFIX/bin/orange_pi_terminal" "$PREFIX/bin/network_proxy" \
+           "$PREFIX/bin/orange-pi-file-daemon" \
+           "$PREFIX/libexec/orange-pi-terminal/hypervisord" \
+           "$PREFIX/libexec/orange-pi-terminal/module_worker"; do
+    ensure_qt_rpath "$bin"
+done
+for lib in "$PREFIX/lib/x86_64-linux-gnu/orange-pi-terminal"/libterminal_*.so.*; do
+    ensure_qt_rpath "$lib"
+done
+
 echo "== 2/6 systemd 单元 =="
 UNITS=/etc/systemd/system
 install -Dm644 "$ROOT/pi_terminal/packaging/orange-pi-worker@.service"     "$UNITS/orange-pi-worker@.service"
@@ -76,9 +111,15 @@ install -d -m 0750 -o "$DB_OWNER" -g "$DB_OWNER" /var/lib/orange-pi-terminal/use
 install -d -m 0750 -o "$DB_OWNER" -g "$DB_OWNER" /var/lib/orange-pi-terminal/exports
 
 echo "== 5/6 启用服务 =="
-systemctl enable --now orange-pi-net-proxy.service  || echo "  net-proxy 启动失败，见 journalctl -u orange-pi-net-proxy"
-systemctl enable --now orange-pi-file-daemon.service || echo "  file-daemon 启动失败，见 journalctl -u orange-pi-file-daemon"
-systemctl enable --now orpi-egress.service || echo "  orpi-egress 加载失败（nft 规则未生效），见 journalctl -u orpi-egress"
+# 旧版本曾在缺库/缺 token 时反复重启，systemd 会留下 restart 计数并拒绝再启；
+# 每次部署先 reset-failed，避免“修好了但仍显示 failed”。
+for unit in orange-pi-net-proxy.service orange-pi-file-daemon.service orpi-egress.service; do
+    systemctl enable "$unit" >/dev/null 2>&1 || true
+    systemctl reset-failed "$unit" >/dev/null 2>&1 || true
+done
+systemctl restart orange-pi-net-proxy.service  || echo "  net-proxy 启动失败，见 journalctl -u orange-pi-net-proxy"
+systemctl restart orange-pi-file-daemon.service || echo "  file-daemon 启动失败，见 journalctl -u orange-pi-file-daemon"
+systemctl restart orpi-egress.service || echo "  orpi-egress 加载失败（nft 规则未生效），见 journalctl -u orpi-egress"
 
 echo "== 6/6 自检 =="
 ok=0
