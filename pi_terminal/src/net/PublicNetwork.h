@@ -9,4 +9,8 @@
 namespace PublicNetwork {
 bool isPublicAddress(const QHostAddress &address);
 bool isPublicHost(const QString &host);
+// 方案 §4.7：advice 通道只允许局域网（私网 / 链路本地 / 回环 / 局域网域名）。
+// 与 isPublicAddress 正好互补，用于「端不直连公网」的反向判定。
+bool isPrivateAddress(const QHostAddress &address);
+bool isPrivateHost(const QString &host);
 }  // namespace PublicNetwork

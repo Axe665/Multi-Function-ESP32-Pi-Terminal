@@ -32,6 +32,8 @@ public:
     // 方案 §8.5：演示环境由初始化脚本显式开启群体分析并写审计；
     // 这里只提供可审计的显式入口，不改变默认值。
     Q_INVOKABLE bool enableDemoGroupAnalytics(const QString &operatorId);
+    // 仅本次进程生效、不落盘：演示模式用这个，退出演示后回到默认关（方案 §8.5）。
+    void setGroupAnalyticsEnabledForSession(bool enabled);
 
 signals:
     void changed();

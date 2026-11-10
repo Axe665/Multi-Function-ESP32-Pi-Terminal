@@ -92,6 +92,8 @@ private:
     // 方案 §4.8：写库失败（磁盘满）时进内存队列，1 h 超时丢弃并计数。
     bool enqueueOutbox(const QJsonObject &batch, qint64 nowMs);
     void drainMemoryOutbox(qint64 nowMs);
+    // 方案 §8.3：含被删 subject 的内存批次整批丢弃（无法精确重算聚合值）。
+    void dropSubjectFromMemoryOutbox(const QString &subject);
     int outboxDropped() const { return outboxDropped_; }
     // 方案 §4.2：宿主下发短时只读密钥，daemon 以 mode=ro 打开并补读 7 天。
     QJsonObject dbGrant(const QJsonObject &params, Session *session, qint64 nowMs);

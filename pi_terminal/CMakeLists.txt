@@ -587,6 +587,9 @@ endforeach()
 file(RELATIVE_PATH TERMINAL_LIBRARY_FROM_BIN "${CMAKE_INSTALL_FULL_BINDIR}" "${CMAKE_INSTALL_FULL_LIBDIR}/orange-pi-terminal")
 set_target_properties(orange_pi_terminal PROPERTIES
     BUILD_RPATH_USE_ORIGIN TRUE INSTALL_RPATH "$ORIGIN/${TERMINAL_LIBRARY_FROM_BIN}")
+# v16：无头产物也必须带 RUNPATH，否则安装后缺 Qt/sqlcipher 起不来（两台无头机）。
+set_target_properties(orange_pi_terminal_headless PROPERTIES
+    BUILD_RPATH_USE_ORIGIN TRUE INSTALL_RPATH "$ORIGIN/${TERMINAL_LIBRARY_FROM_BIN}")
 set(UI_QML_FILES qml/Main.qml qml/Theme.qml qml/I18n.qml qml/GlassSurface.qml qml/CarText.qml qml/CarButton.qml qml/CarField.qml qml/MaterialIcon.qml qml/IconButton.qml qml/AppIcon.qml qml/PaintToolButton.qml qml/AppLauncher.qml qml/ApplicationDrawer.qml qml/StatusDock.qml qml/SettingsGroup.qml qml/FloatingKeyboard.qml qml/MusicPlayer.qml qml/VideoPlayer.qml)
 list(APPEND UI_QML_FILES qml/RightSlidePage.qml)
 list(APPEND UI_QML_FILES qml/ReadOnlyTextView.qml)
@@ -943,6 +946,12 @@ if(BUILD_TESTING)
     target_include_directories(net_policy_test PRIVATE src)
     target_link_libraries(net_policy_test PRIVATE Qt6::Test Qt6::Core)
     add_test(NAME net_policy_contract COMMAND net_policy_test)
+    add_executable(public_network_test tests/public_network_test.cpp
+        src/net/PublicNetwork.cpp src/net/PublicNetwork.h)
+    target_include_directories(public_network_test PRIVATE src)
+    target_link_libraries(public_network_test PRIVATE Qt6::Test Qt6::Core Qt6::Network)
+    add_test(NAME public_network_contract COMMAND public_network_test)
+    set_tests_properties(public_network_contract PROPERTIES TIMEOUT 30)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
     add_test(NAME module_devkit_sync_check
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../tools/sync_module_devkit.py --check)

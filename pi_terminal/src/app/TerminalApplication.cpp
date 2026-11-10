@@ -472,6 +472,12 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
 
     // 模块页的数据接口（§6.1）：每次加载页面按当前会话新建一个，
     // 作用域是 moduleId + instance + 当前登录用户。
+    // 注意：factory 必须交给 ModulePageHost，由 load() 在注入 context 前调用；
+    // 只赋值给 ConnectionManager 而无人调用，是 v16 发现的生产装配断链。
+    modulePageHost_.setDataApiFactory([this](int moduleId, const QString &instance) -> QObject * {
+        if (!connection_.moduleDataApiFactory) return nullptr;
+        return connection_.moduleDataApiFactory(moduleId, instance);
+    });
     connection_.moduleDataApiFactory = [this](int moduleId, const QString &instance) -> QObject * {
         delete moduleDataApi_;
         // TerminalApplication 不是 QObject，父对象挂在 modulePageHost_ 上。

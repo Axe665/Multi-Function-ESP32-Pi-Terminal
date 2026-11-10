@@ -29,6 +29,36 @@ bool isPublicAddress(const QHostAddress &address)
     return true;
 }
 
+bool isPrivateAddress(const QHostAddress &address)
+{
+    if (address.isNull()) return false;
+    // 不用 isSiteLocal：Qt6 对 IPv4 私有网段的行为与 Qt5 不同，直接按前缀判断更稳。
+    if (address.protocol() == QAbstractSocket::IPv4Protocol) {
+        const quint32 ip = address.toIPv4Address();
+        return (ip >> 24) == 10 || (ip >> 24) == 127
+            || (ip & 0xfff00000U) == 0xac100000U      // 172.16/12
+            || (ip & 0xffff0000U) == 0xc0a80000U      // 192.168/16
+            || (ip & 0xffff0000U) == 0xa9fe0000U;     // link-local 169.254/16
+    }
+    return address.isLoopback() || address.isLinkLocal() || address.isUniqueLocalUnicast();
+}
+
+bool isPrivateHost(const QString &host)
+{
+    const QString normalized = host.trimmed().toLower();
+    if (normalized.isEmpty()) return false;
+    if (normalized == QLatin1String("localhost")) return true;
+    QHostAddress literal;
+    if (literal.setAddress(normalized))
+        return isPrivateAddress(literal);
+    const QHostInfo info = QHostInfo::fromName(normalized);
+    if (info.error() != QHostInfo::NoError || info.addresses().isEmpty())
+        return false;
+    for (const QHostAddress &address : info.addresses())
+        if (!isPrivateAddress(address)) return false;
+    return true;
+}
+
 bool isPublicHost(const QString &host)
 {
     const QString normalized = host.trimmed().toLower();

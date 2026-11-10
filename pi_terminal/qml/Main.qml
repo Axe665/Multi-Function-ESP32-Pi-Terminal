@@ -1197,6 +1197,7 @@ ApplicationWindow {
             applyModulePermissions()
             modulePageHost.setNetworkInstance(entry.instance)
             modulePageHost.setPackageId(connectionManager.modulePackageId(entry.instance))
+            modulePageHost.setModuleId(entry.moduleId)
             modulePageHost.load(Qt.url(connectionManager.pageProvider.page(entry.instance)),
                                 connectionManager.pageProvider.model(entry.instance),
                                 {background:Theme.background, surface:Theme.surface,

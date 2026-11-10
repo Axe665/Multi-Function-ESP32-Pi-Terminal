@@ -25,6 +25,8 @@ public:
     void setOutboxQueue(OutboxQueue queue) { outboxQueue_ = std::move(queue); }
     // 方案 §0.2：群体分析关闭时丢弃未满 k 的中间态（不保留跨关闭期的收集结果）。
     void reset() { buckets_.clear(); }
+    // 方案 §8.3：删除某个 subject 后，未出端的桶里也不能再留它的贡献。
+    void eraseSubject(const QString &subject);
     bool enabled() const { return !path_.isEmpty(); }
     QString outboxPath() const { return path_; }
     // 方案 §12：监控 k 抑制原因（k<5 / 无数据），health 暴露。

@@ -1,6 +1,7 @@
 #include "core/L1OutClient.h"
 
 #include "hypervisor/HypervisorIdentity.h"
+#include "hypervisor/HypervisorTextFilter.h"
 
 #include "net/NetChannels.h"
 
@@ -316,8 +317,12 @@ void L1OutClient::request(const QJsonArray &metrics, const QString &locale,
         QVariantList out;
         for (const QJsonValue &value : items) {
             const QJsonObject item = itemOf(value);
-            if (item.value(QStringLiteral("text")).toString().isEmpty()) continue;
-            out.append(item.toVariantMap());
+            const QString text = item.value(QStringLiteral("text")).toString();
+            if (text.isEmpty()) continue;
+            // 方案 §8.2/§8.4：边/云返回的是不可信自由文本，必须和本地建议一样过二次脱敏。
+            QVariantMap row = item.toVariantMap();
+            row.insert(QStringLiteral("text"), hypervisor::redactText(text));
+            out.append(row);
         }
         if (out.isEmpty()) {
             ++failures_;

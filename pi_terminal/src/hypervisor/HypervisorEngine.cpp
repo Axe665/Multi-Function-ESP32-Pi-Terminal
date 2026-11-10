@@ -175,6 +175,31 @@ void HypervisorEngine::tickOutbox(qint64 nowMs)
     outboxSender_.flush(analytics_, nowMs);
 }
 
+void HypervisorEngine::dropSubjectFromMemoryOutbox(const QString &subject)
+{
+    const QString prefix = subject.left(16);
+    for (auto it = memoryOutbox_.begin(); it != memoryOutbox_.end();) {
+        bool hit = false;
+        const QJsonArray aggregates = it->second.value(QStringLiteral("aggregates")).toArray();
+        for (const QJsonValue &aggregate : aggregates) {
+            for (const QJsonValue &candidate :
+                 aggregate.toObject().value(QStringLiteral("subjects")).toArray()) {
+                if (candidate.toString() == prefix) {
+                    hit = true;
+                    break;
+                }
+            }
+            if (hit) break;
+        }
+        if (hit) {
+            it = memoryOutbox_.erase(it);
+            ++outboxDropped_;
+        } else {
+            ++it;
+        }
+    }
+}
+
 void HypervisorEngine::drainMemoryOutbox(qint64 nowMs)
 {
     const qint64 cutoff = nowMs - 3600000LL;
@@ -680,6 +705,11 @@ QJsonObject HypervisorEngine::deleteAnalytics(Session *session, qint64 nowMs)
     if (session->expiresAtMs > 0 && nowMs > session->expiresAtMs)
         return ipc::failure(QString(), QStringLiteral("NO_SESSION"), QStringLiteral("session expired"));
     const int removed = analytics_.deleteSubject(session->userKey);
+    // 方案 §8.3：只删库不够——内存里的 5m 特征和未出端的小时桶也要清，
+    // 否则下一个 5 min 窗口会把这个 subject 重新聚合成批次。
+    store_.erase(session->userKey);
+    serverSide_.eraseSubject(session->userKey);
+    dropSubjectFromMemoryOutbox(session->userKey);
     appendAudit(*session, QStringLiteral("privacy.delete"), 0, removed, QStringLiteral("OK"), nowMs);
     return ipc::success(QString(), withAck(QJsonObject{
         {QStringLiteral("removed"), removed},

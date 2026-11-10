@@ -30,6 +30,16 @@ public:
 
     int seriesCount() const { return series_.size(); }
     void clear() { series_.clear(); }
+    // 方案 §8.3 删除权：按 subject 清掉该用户的 5m 桶，避免删除后仍被聚合成出端批次。
+    // series_ 的 key 是 userKey|moduleId|metric，必须按前缀删。
+    void erase(const QString &userKey)
+    {
+        const QString prefix = userKey + QLatin1Char('|');
+        for (auto it = series_.begin(); it != series_.end();) {
+            if (it.key().startsWith(prefix)) it = series_.erase(it);
+            else ++it;
+        }
+    }
 
 private:
     struct Sample {

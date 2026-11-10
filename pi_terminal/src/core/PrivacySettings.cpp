@@ -74,11 +74,19 @@ void PrivacySettings::resetToDefaults()
     setL1OutEnabled(true);
 }
 
+void PrivacySettings::setGroupAnalyticsEnabledForSession(bool enabled)
+{
+    if (groupAnalytics_ == enabled) return;
+    groupAnalytics_ = enabled;
+    emit changed();
+}
+
 bool PrivacySettings::enableDemoGroupAnalytics(const QString &operatorId)
 {
     // 只允许显式调用；默认值不动，审计由上层写（包含时间、操作者、构建号）。
     if (operatorId.trimmed().isEmpty()) return false;
-    setGroupAnalyticsEnabled(true);
+    // v16：演示模式不能把群体分析永久写进 QSettings，否则退出演示后真实用户仍在出端。
+    setGroupAnalyticsEnabledForSession(true);
     // 第二参数只放操作者；时间由审计表自己记，避免 detail 拼串后无法解析。
     emit auditRequested(QStringLiteral("privacy.group_analytics.enable"), operatorId.trimmed());
     return true;

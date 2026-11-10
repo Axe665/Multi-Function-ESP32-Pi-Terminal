@@ -1587,6 +1587,22 @@ private slots:
         }
     }
 
+    // v16：删除权必须同时清内存特征，否则下一个窗口会重新聚合出端。
+    void featureStoreErasesSubject()
+    {
+        FeatureStore store;
+        RecordInput input;
+        input.record = QStringLiteral("measurement.blood_pressure");
+        input.moduleId = 83;
+        input.moduleInstance = QStringLiteral("bp-1");
+        input.payload = payload(150, 95, 105);
+        input.tsMs = kNow;
+        QVERIFY(store.ingest(QStringLiteral("subject-a"), input, kNow).accepted);
+        QVERIFY(store.seriesCount() > 0);
+        store.erase(QStringLiteral("subject-a"));
+        QCOMPARE(store.seriesCount(), 0);
+    }
+
     // 方案 §0.1-20：端→边 5 min 批次；同一 1h 桶里新到的 subject 必须能再出一批。
     void serverSideEmitsNewSubjectsAfterFirstBatch()
     {

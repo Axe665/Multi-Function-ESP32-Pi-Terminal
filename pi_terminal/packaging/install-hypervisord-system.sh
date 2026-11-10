@@ -56,6 +56,21 @@ install -Dm644 "$ROOT/pi_terminal/config/hypervisor-rules.default.json" \
 # 方案 §8.2：文本脱敏词典；之前只有正则，词典缺失。
 install -Dm644 "$ROOT/pi_terminal/packaging/redact-dict.txt" \
     /usr/share/orange-pi-terminal/redact-dict.txt
+# 方案 §4.6：边端地址占位文件；部署时填 ORPI_HV_EDGE_ENDPOINT / ORPI_HV_MQTT_HOST。
+install -d /etc/orange-pi-terminal
+if [ ! -f /etc/orange-pi-terminal/hypervisor.env ]; then
+    cat > /etc/orange-pi-terminal/hypervisor.env <<'ENVEOF'
+# 端→边上报地址（留空则只写本地 outbox.jsonl）
+# ORPI_HV_EDGE_ENDPOINT=https://edge.local:8443/v1/ingest
+# ORPI_HV_EDGE_CA=/etc/orange-pi-terminal/edge-ca.pem
+# ORPI_HV_MQTT_HOST=edge.local
+# ORPI_HV_MQTT_PORT=8883
+# ORPI_HV_MQTT_CA=/etc/orange-pi-terminal/edge-ca.pem
+# ORPI_HV_MQTT_CERT=/etc/orange-pi-terminal/device.pem
+# ORPI_HV_MQTT_KEY=/etc/orange-pi-terminal/device-key.pem
+ENVEOF
+    chmod 0644 /etc/orange-pi-terminal/hypervisor.env
+fi
 # 方案 §4.1 的单元名与 socket 路径统一为 mt-hypervisor；旧 hypervisord.* 只做迁移清理。
 install -Dm644 "$ROOT/pi_terminal/packaging/mt-hypervisor.socket" \
     /etc/systemd/system/mt-hypervisor.socket

@@ -17,6 +17,19 @@
 
 namespace hypervisor {
 
+void ServerSideAggregator::eraseSubject(const QString &subject)
+{
+    if (subject.isEmpty()) return;
+    for (auto it = buckets_.begin(); it != buckets_.end();) {
+        HourBucket &bucket = it.value();
+        bucket.subjects.remove(subject);
+        bucket.emitted.remove(subject);
+        // 桶里没有别的 subject 就整桶丢弃，避免空桶继续参与抑制统计。
+        if (bucket.subjects.isEmpty()) it = buckets_.erase(it);
+        else ++it;
+    }
+}
+
 void ServerSideAggregator::setOutbox(const QString &path, const QString &deviceId,
                                      const QString &edgeId)
 {

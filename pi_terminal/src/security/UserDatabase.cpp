@@ -890,7 +890,9 @@ QVector<UserDatabase::ModuleRecord> UserDatabase::queryModuleRecords(
     QString sql = QStringLiteral(
         "SELECT id, module_id, instance, record, kind, schema_version, retention_days,"
         " recorded_at, received_at, source, payload, valid FROM module_records"
-        " WHERE module_id=? AND recorded_at<=?");
+        // v16：迁移行统一 module_id=0（旧表无 module_id），查询要能一并读到，
+        // 否则旧数据在 30 天 DROP 后对 UI 永久不可见。
+        " WHERE (module_id=? OR module_id=0) AND recorded_at<=?");
     if (fromMs >= 0) sql += QStringLiteral(" AND recorded_at>=?");
     if (!record.isEmpty()) sql += QStringLiteral(" AND record=?");
     if (!instance.isEmpty()) sql += QStringLiteral(" AND instance=?");

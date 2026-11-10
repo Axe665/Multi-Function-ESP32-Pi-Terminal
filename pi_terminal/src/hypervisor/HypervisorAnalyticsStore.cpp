@@ -335,6 +335,7 @@ int AnalyticsStore::deleteSubject(const QString &subject, int kAnonymity)
 
 int AnalyticsStore::deleteSubjectOutbox(const QString &subject, int kAnonymity)
 {
+    Q_UNUSED(kAnonymity);
     if (!db_ || subject.isEmpty()) return 0;
     const QString prefix = subject.left(16);
     struct Row {
@@ -355,53 +356,29 @@ int AnalyticsStore::deleteSubjectOutbox(const QString &subject, int kAnonymity)
     }
     sqlite3_finalize(statement);
 
+    // 方案 §8.3：出端 payload 只有聚合值，删掉一个 subject 无法精确重算
+    // mean/slope/z/n_samples，含它的未发批次只能整批丢弃。
     int removed = 0;
     for (const Row &row : rows) {
-        const QJsonArray aggregates = row.payload.value(QStringLiteral("aggregates")).toArray();
-        bool touched = false;
-        bool remaining = false;
-        QJsonArray kept;
-        for (const QJsonValue &value : aggregates) {
-            QJsonObject aggregate = value.toObject();
-            const QJsonArray subjects = aggregate.value(QStringLiteral("subjects")).toArray();
-            QJsonArray filtered;
-            for (const QJsonValue &candidate : subjects) {
-                if (candidate.toString() != prefix) filtered.append(candidate);
+        bool hit = false;
+        for (const QJsonValue &value : row.payload.value(QStringLiteral("aggregates")).toArray()) {
+            for (const QJsonValue &candidate :
+                 value.toObject().value(QStringLiteral("subjects")).toArray()) {
+                if (candidate.toString() == prefix) {
+                    hit = true;
+                    break;
+                }
             }
-            if (filtered.size() == subjects.size()) {
-                kept.append(aggregate);
-                remaining = true;
-                continue;
-            }
-            touched = true;
-            if (filtered.size() < qMax(2, kAnonymity)) continue;  // 剩余不足 k：整桶丢弃
-            aggregate.insert(QStringLiteral("subjects"), filtered);
-            aggregate.insert(QStringLiteral("n_subjects"), filtered.size());
-            kept.append(aggregate);
-            remaining = true;
+            if (hit) break;
         }
-        if (!touched) continue;
-        if (!remaining) {
-            sqlite3_stmt *del = nullptr;
-            if (sqlite3_prepare_v2(db_, "DELETE FROM outbox WHERE id = ?", -1, &del, nullptr)
-                != SQLITE_OK)
-                continue;
-            sqlite3_bind_int64(del, 1, row.id);
-            if (sqlite3_step(del) == SQLITE_DONE) removed += sqlite3_changes(db_);
-            sqlite3_finalize(del);
-            continue;
-        }
-        QJsonObject updated = row.payload;
-        updated.insert(QStringLiteral("aggregates"), kept);
-        const QByteArray encoded = QJsonDocument(updated).toJson(QJsonDocument::Compact);
-        sqlite3_stmt *upd = nullptr;
-        if (sqlite3_prepare_v2(db_, "UPDATE outbox SET payload = ? WHERE id = ?", -1, &upd, nullptr)
+        if (!hit) continue;
+        sqlite3_stmt *del = nullptr;
+        if (sqlite3_prepare_v2(db_, "DELETE FROM outbox WHERE id = ?", -1, &del, nullptr)
             != SQLITE_OK)
             continue;
-        sqlite3_bind_text(upd, 1, encoded.constData(), -1, SQLITE_TRANSIENT);
-        sqlite3_bind_int64(upd, 2, row.id);
-        if (sqlite3_step(upd) == SQLITE_DONE) removed += sqlite3_changes(db_);
-        sqlite3_finalize(upd);
+        sqlite3_bind_int64(del, 1, row.id);
+        if (sqlite3_step(del) == SQLITE_DONE) removed += sqlite3_changes(db_);
+        sqlite3_finalize(del);
     }
     return removed;
 }

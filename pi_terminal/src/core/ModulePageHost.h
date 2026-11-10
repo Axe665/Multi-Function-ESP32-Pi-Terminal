@@ -1,6 +1,8 @@
 #pragma once
 #include <QObject>
 #include <QUrl>
+
+#include <functional>
 #include <QVariantMap>
 
 class QQmlEngine;
@@ -47,6 +49,12 @@ public:
     // 注入模块的数据接口（§6.1：QML 不持有 DB/SQL，只能用语义化接口）。
     // api 的生命周期由宿主管理；为 nullptr 时模块页拿不到数据接口。
     void setModuleDataApi(QObject *api);
+    // 方案 §6.1：数据接口按 moduleId + instance + 当前用户新建。
+    // 宿主只注册工厂，由 load() 在页面加载前调用，避免"工厂没人调"的装配断链。
+    using DataApiFactory = std::function<QObject *(int moduleId, const QString &instance)>;
+    void setDataApiFactory(DataApiFactory factory) { dataApiFactory_ = std::move(factory); }
+    // QML 在 load() 前设置本次页面的 moduleId（来自 module card）。
+    Q_INVOKABLE void setModuleId(int moduleId) { moduleId_ = moduleId; }
     // 模块页的 user-side 建议入口（方案 §4.5）；nullptr 时不注入。
     void setModuleAdviceApi(QObject *api);
     // 网络 broker 的权限来源与当前模块实例；必须在 load() 前设置。
@@ -92,12 +100,14 @@ private:
     QString networkInstance_;
     QString packageId_;
     bool attachments_ = false;
+    DataApiFactory dataApiFactory_;
     AppNetworkBroker *appNetworkBroker_ = nullptr;
     AppNetworkApi *appNetworkApi_ = nullptr;
     FileApiBroker *fileApiBroker_ = nullptr;
     FileApi *fileApi_ = nullptr;
     QObject *moduleAdviceApi_ = nullptr;
     int moduleId_ = 0;
+    QString dataApiInstance_;
     QString lastError_;
     UserContext userContext_;
 };

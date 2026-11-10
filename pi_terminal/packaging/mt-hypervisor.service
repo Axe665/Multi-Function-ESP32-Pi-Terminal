@@ -11,6 +11,9 @@ Type=simple
 ExecStart=/usr/libexec/orange-pi-terminal/mt-hypervisor --systemd-socket --no-peer-uid-check --require-hello-sig --rules /usr/share/orange-pi-terminal/hypervisor-rules.default.json --outbox /var/lib/orange-pi-terminal/outbox.jsonl --state-dir /var/lib/orange-pi-terminal
 Restart=on-failure
 RestartSec=5
+# 方案 §4.6：边端地址由部署写入 /etc/orange-pi-terminal/hypervisor.env，
+# 没有该文件时 daemon 只把批次留在本地 outbox（联调模式）。
+EnvironmentFile=-/etc/orange-pi-terminal/hypervisor.env
 StateDirectory=orange-pi-terminal
 # 宿主（终端运行用户）要用同一份 device-key 签 hello：目录组可遍历、key 组可读。
 StateDirectoryMode=0755

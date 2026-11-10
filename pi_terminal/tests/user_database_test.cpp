@@ -313,6 +313,20 @@ private slots:
 
     // 报告 §6.1：模块历史必须落在每用户加密库里，不再写明文 JSON。
     // 方案 §8.3 可携带：导出本人 L0，缺失指标不伪造 0，不含 audit。
+    // v16：迁移行 module_id=0，模块查询必须能读到，否则 30 天 DROP 后数据不可见。
+    void migratedLegacyRowsAreVisibleToModuleQueries()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        UserDatabase db(dir.path());
+        QVERIFY(db.openForSession(QStringLiteral("legacyuser"), keyOf('a')));
+        QVERIFY(db.appendManualReading(120.0, QStringLiteral("mmHg"), QStringLiteral("manual")));
+        QVERIFY(db.migrateLegacyRecords());
+        const auto rows = db.queryModuleRecords(83, QStringLiteral("manual"),
+                                                QStringLiteral("reading.generic"), -1, 0, 50);
+        QVERIFY2(!rows.isEmpty(), "migrated legacy reading is invisible to module query");
+    }
+
     // 方案 §3.7：迁移是一次性的，但用户之后仍会写旧表；再迁移必须能补上。
     void legacyRowsWrittenAfterMigrationAreMigrated()
     {

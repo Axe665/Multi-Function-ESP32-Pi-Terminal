@@ -452,6 +452,10 @@ bool ProxyServer::targetAllowed(const QString &channel, const QString &host, qui
         QHostAddress literal;
         if (literal.setAddress(host) && literal.isLoopback()) return true;
     }
+    // 方案 §4.7：advice 通道只允许局域网（边/云内网），公有 API 由云端出网。
+    // 之前这里对 advice 也走 isPublicHost，结果端→局域网边必被拒、反而放行公网。
+    if (channel == QLatin1String(NetChannels::Advice))
+        return PublicNetwork::isPrivateHost(host);
     return PublicNetwork::isPublicHost(host);
 }
 

@@ -72,7 +72,8 @@ ensure_qt_rpath() {
         echo "  警告：$file 缺共享库；未找到 $QT_LIB（可用 ORPI_QT_LIB 指定）" >&2
     fi
 }
-for bin in "$PREFIX/bin/orange_pi_terminal" "$PREFIX/bin/network_proxy" \
+for bin in "$PREFIX/bin/orange_pi_terminal" "$PREFIX/bin/orange_pi_terminal_headless" \
+           "$PREFIX/bin/network_proxy" \
            "$PREFIX/bin/orange-pi-file-daemon" \
            "$PREFIX/libexec/orange-pi-terminal/mt-hypervisor" \
            "$PREFIX/libexec/orange-pi-terminal/module_worker"; do

@@ -138,9 +138,14 @@ int main(int argc, char **argv)
         engine.setAuditLogPath(parser.isSet(auditOption) ? parser.value(auditOption)
                                                          : stateDir + QStringLiteral("/audit.jsonl"));
     }
-    if (parser.isSet(mqttHostOption)) {
+    // 方案 §4.6：生产单元用 EnvironmentFile 下发地址；CLI 参数优先，便于联调。
+    const QString envMqttHost = qEnvironmentVariable("ORPI_HV_MQTT_HOST").trimmed();
+    if (parser.isSet(mqttHostOption) || !envMqttHost.isEmpty()) {
         bool portOk = false;
-        const quint16 port = parser.value(mqttPortOption).toUShort(&portOk);
+        const QString portText = parser.isSet(mqttPortOption)
+                                     ? parser.value(mqttPortOption)
+                                     : qEnvironmentVariable("ORPI_HV_MQTT_PORT");
+        const quint16 port = portText.toUShort(&portOk);
         // 方案附录 C：orpi/v1/{deviceId}/telemetry；未显式指定时按 device_id 生成。
         QString mqttTopic = parser.value(mqttTopicOption);
         if (mqttTopic.isEmpty()) {
@@ -148,15 +153,39 @@ int main(int argc, char **argv)
             mqttTopic = QStringLiteral("orpi/v1/%1/telemetry")
                             .arg(device.isEmpty() ? QStringLiteral("orpi-terminal") : device);
         }
-        engine.setEdgeMqttConfig(parser.value(mqttHostOption), portOk ? port : 8883,
-                                 mqttTopic, parser.value(mqttCaOption),
-                                 parser.value(mqttCertOption), parser.value(mqttKeyOption),
-                                 parser.value(mqttAdviceTopicOption),
-                                 parser.value(mqttCertPinOption));
+        const QString host = parser.isSet(mqttHostOption)
+                                 ? parser.value(mqttHostOption) : envMqttHost;
+        const QString ca = parser.isSet(mqttCaOption)
+                               ? parser.value(mqttCaOption)
+                               : qEnvironmentVariable("ORPI_HV_MQTT_CA");
+        const QString cert = parser.isSet(mqttCertOption)
+                                 ? parser.value(mqttCertOption)
+                                 : qEnvironmentVariable("ORPI_HV_MQTT_CERT");
+        const QString key = parser.isSet(mqttKeyOption)
+                                ? parser.value(mqttKeyOption)
+                                : qEnvironmentVariable("ORPI_HV_MQTT_KEY");
+        const QString adviceTopic = parser.isSet(mqttAdviceTopicOption)
+                                        ? parser.value(mqttAdviceTopicOption)
+                                        : qEnvironmentVariable("ORPI_HV_MQTT_ADVICE_TOPIC");
+        const QString pin = parser.isSet(mqttCertPinOption)
+                                ? parser.value(mqttCertPinOption)
+                                : qEnvironmentVariable("ORPI_HV_MQTT_CERT_PIN");
+        engine.setEdgeMqttConfig(host, portOk ? port : 8883, mqttTopic, ca, cert, key,
+                                 adviceTopic, pin);
     }
-    if (parser.isSet(edgeUrlOption)) {
-        engine.setEdgeConfig(QUrl(parser.value(edgeUrlOption)), parser.value(edgeCaOption),
-                             parser.value(edgeCertOption), parser.value(edgeKeyOption));
+    const QString envEndpoint = qEnvironmentVariable("ORPI_HV_EDGE_ENDPOINT").trimmed();
+    if (parser.isSet(edgeUrlOption) || !envEndpoint.isEmpty()) {
+        const QString url = parser.isSet(edgeUrlOption) ? parser.value(edgeUrlOption) : envEndpoint;
+        const QString ca = parser.isSet(edgeCaOption)
+                               ? parser.value(edgeCaOption)
+                               : qEnvironmentVariable("ORPI_HV_EDGE_CA");
+        const QString cert = parser.isSet(edgeCertOption)
+                                 ? parser.value(edgeCertOption)
+                                 : qEnvironmentVariable("ORPI_HV_EDGE_CERT");
+        const QString key = parser.isSet(edgeKeyOption)
+                                ? parser.value(edgeKeyOption)
+                                : qEnvironmentVariable("ORPI_HV_EDGE_KEY");
+        engine.setEdgeConfig(QUrl(url), ca, cert, key);
     }
     if (parser.isSet(outboxOption))
         engine.setServerSideOutbox(parser.value(outboxOption), parser.value(deviceOption),

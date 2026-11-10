@@ -262,6 +262,40 @@ Item {
         QCOMPARE(host.page()->property("apiScope").toString(), api.scope());
     }
 
+    // 回归：v16 发现 factory 只赋值不调用，生产路径 appData/appAdvice 永不注册。
+    void dataApiFactoryIsUsedOnLoad()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QFile page(dir.filePath("Factory.qml"));
+        QVERIFY(page.open(QIODevice::WriteOnly));
+        page.write(R"(
+import QtQuick
+Item {
+    property bool apiVisible: typeof appData !== "undefined" && appData !== null
+    property string apiScope: apiVisible ? appData.scope : ""
+}
+)");
+        page.close();
+
+        ModulePageHost host;
+        ModuleDataApi api(82, QStringLiteral("fence-slot0"));
+        int calls = 0;
+        host.setDataApiFactory([&](int moduleId, const QString &instance) -> QObject * {
+            ++calls;
+            if (moduleId == 82 && instance == QLatin1String("fence-slot0")) return &api;
+            return nullptr;
+        });
+        host.setNetworkInstance(QStringLiteral("fence-slot0"));
+        host.setModuleId(82);
+        QObject model;
+        QVERIFY2(host.load(QUrl::fromLocalFile(dir.filePath("Factory.qml")), &model, {}),
+                 qPrintable(host.lastError()));
+        QCOMPARE(calls, 1);
+        QCOMPARE(host.page()->property("apiVisible").toBool(), true);
+        QCOMPARE(host.page()->property("apiScope").toString(), api.scope());
+    }
+
     // 回归：SessionModel 更新必须真的驱动模块页绑定。
     // 曾经因页面声明同名属性遮蔽 context property，页面永远拿到 null。
     void sessionModelUpdateReachesPageBinding()
