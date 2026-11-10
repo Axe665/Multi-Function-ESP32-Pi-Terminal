@@ -77,6 +77,8 @@ public:
     Q_INVOKABLE QVariantMap exportL0();
     // 方案 §8.3 删除权：按当前会话 subject 删除聚合贡献（不影响其他用户）。
     Q_INVOKABLE QVariantMap deleteMyAnalytics();
+    // 方案 §0.2-12：证书续期占位（边侧 API 未定）。
+    Q_INVOKABLE QVariantMap renewL1OutCertificate();
 
 signals:
     void stateChanged();

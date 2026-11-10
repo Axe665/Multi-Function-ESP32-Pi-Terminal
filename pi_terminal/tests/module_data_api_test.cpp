@@ -40,6 +40,7 @@ private:
     static QByteArray keyOf(char c) { return QByteArray(32, c); }
 
 private slots:
+    void init() { ModuleDataApi::resetRateLimitsForTest(); }
     // 未登录（无库）时全部失败关闭，不落到任何临时存储。
     void unauthenticatedFailsClosed()
     {
@@ -230,6 +231,39 @@ private slots:
         QCOMPARE(api.value(QStringLiteral("declared")).toInt(), 7);
         QVERIFY(!api.setValue(QStringLiteral("undeclared"), 1));
         QVERIFY(!api.removeValue(QStringLiteral("undeclared")));
+    }
+
+    // 方案 §3.3：写入限流按 module_id 共享，同模块多实例不能各自 100/s。
+    void rateLimitIsPerModule()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        UserDatabase db(dir.path());
+        QVERIFY(db.openForSession(QStringLiteral("usera"), keyOf('a')));
+        ModuleDataApi first(80, QStringLiteral("inst-1"));
+        ModuleDataApi second(80, QStringLiteral("inst-2"));
+        ModuleDataApi other(81, QStringLiteral("inst-1"));
+        for (auto *api : {&first, &second, &other}) {
+            api->setDatabase(&db);
+            applyKv(api, {QStringLiteral("k")});
+        }
+        // 放宽窗口，避免两次批量写入跨越 1 s 窗口导致计数重置。
+        const QByteArray previousWindow = qgetenv("ORPI_RATE_WINDOW_MS");
+        qputenv("ORPI_RATE_WINDOW_MS", "60000");
+        ModuleDataApi::resetRateLimitsForTest();
+        QVariantList rows;
+        for (int i = 0; i < 64; ++i) rows.append(QVariantMap{{QStringLiteral("value"), i}});
+        QVERIFY(first.appendBatch(QStringLiteral("measurement.kv"), rows)
+                    .value(QStringLiteral("ok")).toBool());
+        // 同模块第二个实例：共享计数（64 + 64 > 100），拒绝。
+        QVERIFY(!second.appendBatch(QStringLiteral("measurement.kv"), rows)
+                     .value(QStringLiteral("ok")).toBool());
+        // 另一个模块不受影响。
+        QVERIFY(other.appendBatch(QStringLiteral("measurement.kv"),
+                                  QVariantList{QVariantMap{{QStringLiteral("value"), 1}}})
+                    .value(QStringLiteral("ok")).toBool());
+        if (previousWindow.isEmpty()) qunsetenv("ORPI_RATE_WINDOW_MS");
+        else qputenv("ORPI_RATE_WINDOW_MS", previousWindow);
     }
 
     // 设备来源与手工来源必须真的区分开（报告 §12.1）。

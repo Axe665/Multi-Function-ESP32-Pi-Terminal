@@ -373,6 +373,16 @@ void HypervisorClient::pushPrivacy()
                 nullptr);
 }
 
+QVariantMap HypervisorClient::renewL1OutCertificate()
+{
+    if (!l1out_)
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("l1out not configured")}};
+    const bool ok = l1out_->requestCertificateRenewal();
+    return {{QStringLiteral("ok"), ok},
+            {QStringLiteral("error"), ok ? QString() : l1out_->lastError()},
+            {QStringLiteral("certificate"), l1outCert_}};
+}
+
 void HypervisorClient::setL1OutConfig(const L1OutClient::Config &config)
 {
     if (!l1out_) l1out_ = new L1OutClient(this);

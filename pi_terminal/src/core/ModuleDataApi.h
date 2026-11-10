@@ -109,6 +109,11 @@ signals:
     // 任何写入成功后发出，模块页据此刷新自己的视图。
     void dataChanged();
 
+public:
+    // 方案 §3.3：限流按 module_id 共享（同模块多实例共用 100 条/秒）。
+    // 测试用：清空进程级计数。
+    static void resetRateLimitsForTest();
+
 private:
     static bool keyIsValid(const QString &key);
     bool checkReady() const;
@@ -125,7 +130,4 @@ private:
     DataSchema schema_;
     int retentionDays_ = 0;
     QString lastError_;
-    QElapsedTimer writeClock_;
-    qint64 writeWindowStart_ = 0;
-    int writeCount_ = 0;
 };

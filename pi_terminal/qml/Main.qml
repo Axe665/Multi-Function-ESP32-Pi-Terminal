@@ -2818,6 +2818,16 @@ ApplicationWindow {
                                 subdued:!hypervisorClient.l1outCertificate.warning
                                 Layout.fillWidth:true;wrapMode:Text.Wrap
                             }
+                            CarButton {
+                                objectName:"renewL1outCertificate"
+                                visible:hypervisorClient.l1outCertificate.configured
+                                text:I18n.t("请求续期")
+                                onClicked:{
+                                    const r=hypervisorClient.renewL1OutCertificate()
+                                    if(r.ok) notify(I18n.t("续期已提交"),I18n.t("等待边侧签发新证书"),false,I18n.t("证书"),"shield")
+                                    else notify(I18n.t("续期不可用"),I18n.t("边侧续期接口尚未配置（%1）").arg(String(r.error||"")),true,I18n.t("证书"),"shield")
+                                }
+                            }
                             // 方案 §11.1：证书吊销/握手失败端侧靠失败回退，连续失败要可见。
                             CarText {
                                 objectName:"l1outFailure"

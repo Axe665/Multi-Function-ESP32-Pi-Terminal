@@ -132,6 +132,24 @@ private slots:
     }
 
     // 未就绪时入队，连上后自动发出。
+    // 方案 §4.6-4：订阅包占位（SUBSCRIBE QoS1），实际订阅等边侧契约。
+    void encodesSubscribe()
+    {
+        const QByteArray frame = MqttClient::encodeSubscribe(QStringLiteral("orpi/advice"), 7);
+        QVERIFY(frame.size() > 4);
+        QCOMPARE(static_cast<quint8>(frame.at(0)), quint8(0x82));
+        int offset = 1;
+        const int remaining = MqttClient::decodeRemainingLength(frame, &offset);
+        // packetId(2) + topicLen(2) + topic(11) + qos(1)
+        QCOMPARE(remaining, 2 + 2 + 11 + 1);
+        QCOMPARE(static_cast<quint8>(frame.at(offset)), quint8(0));
+        QCOMPARE(static_cast<quint8>(frame.at(offset + 1)), quint8(7));
+        QCOMPARE(static_cast<quint8>(frame.at(offset + 2)), quint8(0));
+        QCOMPARE(static_cast<quint8>(frame.at(offset + 3)), quint8(11));
+        QCOMPARE(frame.mid(offset + 4, 11), QByteArray("orpi/advice"));
+        QCOMPARE(static_cast<quint8>(frame.at(offset + 15)), quint8(1));
+    }
+
     void queuesBeforeReady()
     {
         FakeBroker broker;

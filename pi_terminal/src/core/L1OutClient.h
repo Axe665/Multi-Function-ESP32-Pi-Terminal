@@ -51,6 +51,8 @@ public:
     // 方案 §11.1：证书吊销/握手失败可观测（端侧靠握手失败回退）。
     int consecutiveFailures() const { return failures_; }
     QString lastError() const { return lastError_; }
+    // 方案 §0.2-12：证书续期占位（边侧 API 未定，不发起网络请求）。
+    bool requestCertificateRenewal();
     static int daysUntil(const QDateTime &expiry, const QDateTime &now);
 
     // 异步；无配置/网络失败都通过 completed(items=空, error) 回退到本地。

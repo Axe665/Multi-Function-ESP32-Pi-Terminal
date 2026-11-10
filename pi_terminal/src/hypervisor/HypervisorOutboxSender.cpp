@@ -59,6 +59,7 @@ void OutboxSender::setConfig(const Config &config)
     mqtt.host = config_.mqttHost;
     mqtt.port = config_.mqttPort == 0 ? 8883 : config_.mqttPort;
     mqtt.topic = config_.mqttTopic;
+    mqtt.adviceTopic = config_.mqttAdviceTopic;
     mqtt.caFile = config_.mqttCaFile;
     mqtt.certFile = config_.mqttCertFile;
     mqtt.keyFile = config_.mqttKeyFile;

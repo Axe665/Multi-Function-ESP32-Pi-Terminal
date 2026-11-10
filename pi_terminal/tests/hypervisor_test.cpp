@@ -1206,8 +1206,15 @@ private slots:
         QVERIFY(session.bound);
         QVERIFY(!session.userKey.isEmpty());
         QVERIFY(!session.userKey.contains(QStringLiteral("user-1")));
-        QCOMPARE(response.value(QStringLiteral("result")).toObject()
-                     .value(QStringLiteral("protocol")).toInt(), 1);
+        const QJsonObject helloResult = response.value(QStringLiteral("result")).toObject();
+        QCOMPARE(helloResult.value(QStringLiteral("protocol")).toInt(), 1);
+        QCOMPARE(helloResult.value(QStringLiteral("server")).toString(),
+                 QStringLiteral("mt-hypervisor"));
+        const QJsonArray capabilities = helloResult.value(QStringLiteral("capabilities")).toArray();
+        for (const char *capability : {"record", "advice.req", "features.req", "db.grant",
+                                       "privacy.set", "privacy.delete", "health"}) {
+            QVERIFY2(capabilities.contains(QLatin1String(capability)), capability);
+        }
         // 同一连接再次 hello 必须拒绝。
         const QJsonObject again = engine.handle(request(QStringLiteral("hello"),
             {{QStringLiteral("user_id"), QStringLiteral("user-2")}}), &session, kNow);

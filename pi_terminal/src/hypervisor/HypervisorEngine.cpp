@@ -348,7 +348,7 @@ QJsonObject HypervisorEngine::hello(const QJsonObject &params, Session *session,
     if (!supported)
         return ipc::failure(QString(), QStringLiteral("INVALID_ARGUMENT"),
                             QStringLiteral("protocol version unsupported"));
-    // 方案 §4.2：subject = HMAC-SHA256(device_salt, userId)[0:16]（32 hex）。
+    // 方案 §4.2：subject = HMAC-SHA256(device_salt, userId)[0:8]（16 hex / 64-bit）。
     // device-salt 不可用时回退旧 SHA-256，并在 health 标注 fallback。
     session->userKey = identity_.valid() ? identity_.subjectFor(userId) : userKeyForId(userId);
     session->locale = localeOf(params.value(QStringLiteral("locale")));
@@ -359,9 +359,15 @@ QJsonObject HypervisorEngine::hello(const QJsonObject &params, Session *session,
     session->signedHello = signedHello;
     session->bound = true;
     return ipc::success(QString(), QJsonObject{
-        {QStringLiteral("server"), QStringLiteral("hypervisord")},
+        {QStringLiteral("server"), QStringLiteral("mt-hypervisor")},
         {QStringLiteral("protocol"), ipc::kProtocolVersion},
-        {QStringLiteral("capabilities"), QJsonArray{QStringLiteral("record"), QStringLiteral("advise"), QStringLiteral("advice.req"), QStringLiteral("report.now"), QStringLiteral("health"), QStringLiteral("hello.sig"), QStringLiteral("frag")}},
+        {QStringLiteral("capabilities"),
+         QJsonArray{QStringLiteral("record"), QStringLiteral("advise"),
+                    QStringLiteral("advice.req"), QStringLiteral("features.req"),
+                    QStringLiteral("db.grant"), QStringLiteral("report.now"),
+                    QStringLiteral("privacy.set"), QStringLiteral("privacy.delete"),
+                    QStringLiteral("health"), QStringLiteral("hello.sig"),
+                    QStringLiteral("frag")}},
         {QStringLiteral("locale"), session->locale},
         {QStringLiteral("session"), session->sessionId},
         {QStringLiteral("expires_at"), static_cast<double>(session->expiresAtMs)},

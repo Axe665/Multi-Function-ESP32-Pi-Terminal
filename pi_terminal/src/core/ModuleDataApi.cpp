@@ -1,5 +1,7 @@
 #include "core/ModuleDataApi.h"
 
+#include <QHash>
+
 #include "security/UserDatabase.h"
 #include "security/SessionManager.h"
 
@@ -61,21 +63,52 @@ QString ModuleDataApi::validateRecord(const QString &record, const QVariantMap &
     return schema_.validateRecord(record, QJsonObject::fromVariantMap(fields));
 }
 
+namespace {
+struct RateWindow {
+    // -1 表示未开始；用 0 作哨兵会在 elapsed()==0 时每次重置计数。
+    qint64 startMs = -1;
+    int count = 0;
+};
+QHash<int, RateWindow> &rateWindows()
+{
+    static QHash<int, RateWindow> table;
+    return table;
+}
+QElapsedTimer &rateClock()
+{
+    static QElapsedTimer clock;
+    return clock;
+}
+qint64 rateWindowMs()
+{
+    bool ok = false;
+    const qint64 value = qgetenv("ORPI_RATE_WINDOW_MS").toLongLong(&ok);
+    return ok && value > 0 ? value : 1000;
+}
+}  // namespace
+
+void ModuleDataApi::resetRateLimitsForTest()
+{
+    rateWindows().clear();
+    rateClock().invalidate();
+}
+
 bool ModuleDataApi::allowWrite(int count)
 {
     if (count <= 0) return false;
-    if (!writeClock_.isValid()) writeClock_.start();
-    const qint64 now = writeClock_.elapsed();
-    if (writeWindowStart_ == 0 || now - writeWindowStart_ >= 1000) {
-        writeWindowStart_ = now;
-        writeCount_ = 0;
+    if (!rateClock().isValid()) rateClock().start();
+    const qint64 now = rateClock().elapsed();
+    RateWindow &window = rateWindows()[moduleId_];
+    if (window.startMs < 0 || now - window.startMs >= rateWindowMs()) {
+        window.startMs = now;
+        window.count = 0;
     }
-    if (writeCount_ + count > 100) {
+    if (window.count + count > 100) {
         lastError_ = QStringLiteral("RATE_LIMITED");
         emit lastErrorChanged();
         return false;
     }
-    writeCount_ += count;
+    window.count += count;
     return true;
 }
 

@@ -14,6 +14,7 @@
 
 | 文件 | 主题 |
 |---|---|
+| `96-v9-fixes-2026-11-11.md` | v9 收尾：hello.server/capabilities、按模块限流、证书续期与 MQTT 订阅占位 |
 | `95-v8-notes-2026-11-11.md` | v8 收尾：§2.3 会话绑定口径、NTP 边界、证书吊销握手失败可观测（含方案修订建议） |
 | `94-v8-fixes-2026-11-11.md` | v8 端侧修复：record 的 kind/schema_version、advice.req request_id、磁盘水位保护与 health.storage |
 | `93-v7-fixes-2026-11-11.md` | v7 端侧修复：record 拒绝可见、配对 UI/端点闭环、旧表 30 天清理、词典脱敏、terminal_schema 独立库 |

@@ -152,7 +152,7 @@ private slots:
         QVERIFY2(hello.value(QStringLiteral("ok")).toBool(),
                  qPrintable(QJsonDocument(hello).toJson(QJsonDocument::Compact)));
         QCOMPARE(hello.value(QStringLiteral("result")).toObject()
-                     .value(QStringLiteral("server")).toString(), QStringLiteral("hypervisord"));
+                     .value(QStringLiteral("server")).toString(), QStringLiteral("mt-hypervisor"));
 
         const qint64 now = QDateTime::currentMSecsSinceEpoch();
         QJsonObject last;

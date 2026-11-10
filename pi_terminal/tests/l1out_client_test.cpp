@@ -121,6 +121,20 @@ private slots:
         QVERIFY(!L1OutClient::allowed(true, false, false));
     }
 
+    // 方案 §0.2-12：续期接口未定，端侧明确返回不可用，不伪造成功。
+    void certificateRenewalIsExplicitlyUnavailable()
+    {
+        L1OutClient client;
+        QVERIFY(!client.requestCertificateRenewal());
+        QCOMPARE(client.lastError(), QStringLiteral("renewal_unavailable"));
+        L1OutClient::Config config;
+        config.endpoint = QUrl(QStringLiteral("https://edge.example:8443/v1/model/trend"));
+        config.certFile = QStringLiteral("/nonexistent/cert.pem");
+        client.setConfig(config);
+        QVERIFY(!client.requestCertificateRenewal());
+        QCOMPARE(client.lastError(), QStringLiteral("renewal_api_pending"));
+    }
+
     void unconfiguredClientFallsBackToLocal()
     {
         L1OutClient client;

@@ -89,6 +89,23 @@ QByteArray MqttClient::encodePublish(const QString &topic, const QByteArray &pay
     return frame;
 }
 
+QByteArray MqttClient::encodeSubscribe(const QString &topic, quint16 packetId)
+{
+    const QByteArray name = topic.toUtf8();
+    QByteArray body;
+    body.append(static_cast<char>((packetId >> 8) & 0xFF));
+    body.append(static_cast<char>(packetId & 0xFF));
+    body.append(static_cast<char>((name.size() >> 8) & 0xFF));
+    body.append(static_cast<char>(name.size() & 0xFF));
+    body.append(name);
+    body.append(static_cast<char>(0x01));   // requested QoS 1
+    QByteArray frame;
+    frame.append(static_cast<char>(0x82));  // SUBSCRIBE
+    frame.append(encodeRemainingLength(body.size()));
+    frame.append(body);
+    return frame;
+}
+
 QByteArray MqttClient::encodePing()
 {
     return QByteArrayLiteral("\xC0\x00");

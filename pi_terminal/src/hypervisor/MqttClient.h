@@ -22,6 +22,8 @@ public:
         QString caFile;
         QString certFile;
         QString keyFile;
+        // 方案 §4.6-4：边/云返回建议的订阅主题（契约未定，先占位）。
+        QString adviceTopic;
         bool useTls = true;
         int keepAliveSeconds = 60;
     };
@@ -39,6 +41,8 @@ public:
     static QByteArray encodePublish(const QString &topic, const QByteArray &payload,
                                     quint16 packetId, int qos = 1);
     static QByteArray encodePing();
+    // 方案 §4.6-4：订阅占位（MQTT 3.1.1 SUBSCRIBE，QoS 1）。实际订阅等边侧契约。
+    static QByteArray encodeSubscribe(const QString &topic, quint16 packetId);
     static QByteArray encodeDisconnect();
     static QByteArray encodeRemainingLength(int length);
     static int decodeRemainingLength(const QByteArray &data, int *offset);

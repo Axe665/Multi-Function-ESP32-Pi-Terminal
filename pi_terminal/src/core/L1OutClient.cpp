@@ -110,6 +110,14 @@ int L1OutClient::daysUntil(const QDateTime &expiry, const QDateTime &now)
     return static_cast<int>(now.date().daysTo(expiry.date()));
 }
 
+bool L1OutClient::requestCertificateRenewal()
+{
+    // 边侧续期 endpoint/载荷尚未定义：这里明确返回“不可用”，不伪造成功。
+    lastError_ = config_.certFile.isEmpty() ? QStringLiteral("renewal_unavailable")
+                                            : QStringLiteral("renewal_api_pending");
+    return false;
+}
+
 void L1OutClient::request(const QJsonArray &metrics, const QString &locale,
                           const QString &requestId)
 {
