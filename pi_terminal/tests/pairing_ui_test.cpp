@@ -58,12 +58,25 @@ public:
     }
     Q_INVOKABLE bool createBackup(const QString &, const QString &) { return true; }
     Q_INVOKABLE bool restoreBackup(const QString &, const QString &) { return true; }
+    Q_INVOKABLE bool startBackup(const QString &, const QString &) { return true; }
+    Q_INVOKABLE bool startRestore(const QString &, const QString &) { return true; }
+    Q_INVOKABLE void cancelBackup() {}
+    Q_INVOKABLE int backupVersion(const QString &) const { return 3; }
     Q_INVOKABLE bool purgeOwnData() { return true; }
     Q_INVOKABLE bool exportEncrypted(const QString &, const QString &) { return true; }
     Q_PROPERTY(QString lastMessage READ lastMessage CONSTANT)
+    Q_PROPERTY(bool backupBusy READ backupBusy NOTIFY changed)
+    Q_PROPERTY(int backupProgress READ backupProgress NOTIFY changed)
+    Q_PROPERTY(QString backupStage READ backupStage NOTIFY changed)
+    Q_PROPERTY(QString lastBackupError READ lastBackupError NOTIFY changed)
     QString lastMessage() const { return {}; }
+    bool backupBusy() const { return false; }
+    int backupProgress() const { return 0; }
+    QString backupStage() const { return {}; }
+    QString lastBackupError() const { return {}; }
 signals:
     void changed();
+    void backupFinished(bool ok, int version, int historyCount, int recordCount, bool restore);
 };
 
 // SecurityStatus 桩：只提供 UserSecurityPage 用到的只读字段。

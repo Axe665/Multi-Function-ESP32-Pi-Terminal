@@ -141,6 +141,11 @@ QString SqlCipherStore::columnText(void *statement, int index) const {
 qint64 SqlCipherStore::columnInt(void *statement, int index) const {
     return sqlite3_column_int64(static_cast<sqlite3_stmt *>(statement), index);
 }
+qint64 SqlCipherStore::lastInsertId() const
+{
+    return db_ ? qint64(sqlite3_last_insert_rowid(db_)) : 0;
+}
+
 int SqlCipherStore::changes() const {
     return db_ ? sqlite3_changes(db_) : 0;
 }

@@ -69,10 +69,13 @@ private:
 // 事件 TTL（§6.4）：ttl_ms 必须等于 3000，且按对端时钟判定未过期。
 namespace EventTtl {
 constexpr int kExpectedTtlMs = 3000;
-// 允许的时钟偏差上限；超过判 EVENT_EXPIRED。
-// Pi 3B 冷启动/模块枚举较慢，桥板 attach 常在握手后 3 秒以上才到；
-// 3 秒窗口会把整条事件丢掉，导致模块永远不加载、worker 沙箱不启动。
-constexpr int kMaxAgeMs = 60000;
+// age = 事件生成到 Pi 接收的延迟，上限取规范 §6.4 的 3000 ms。
+//
+// 注意：age 衡量的不是“握手后多久才 attach”。桥板在握手后 5 s 才生成 attach
+// 事件时，事件时间戳同步为当时的 uptime，age 仍接近 0；只有生成时间早于发送
+// 时间（排队/积压）才会推高 age。因此 3000 不会把正常的迟到 attach 判过期，
+// 早前放宽到 60000 的理由不成立，2026-11-10 裁决收回规范值。
+constexpr int kMaxAgeMs = 3000;
 // 允许的负偏移：握手时 offset = 桥板 uptime − Pi 收到 hello_ok 的本地时刻，
 // 而桥板时间戳生成在发送前，串口/USB 的单向时延（实测 CH343 约 34 ms）会被
 // 整体算进 offset，使之后每条事件的 age 稳定为负。要求 age ≥ 0 会把它们全判过期。

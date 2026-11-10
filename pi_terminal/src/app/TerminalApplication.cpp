@@ -333,6 +333,11 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
     engine_.rootContext()->setContextProperty("desktopDebug", options.isSet("demo"));
     // 登录/锁屏：QML 只调这些方法，服务端再做会话与权限校验。
     engine_.rootContext()->setContextProperty("sessionManager", &session_);
+    // HyperVisor：宿主自动拉起/连接；QML 只看建议与状态，不接触数据库。
+    hypervisorClient_.setSessionManager(&session_);
+    hypervisorClient_.setDatabase(session_.database());
+    engine_.rootContext()->setContextProperty("hypervisorClient", &hypervisorClient_);
+    hypervisorClient_.start();
     // 首次开机向导：只在“注册表里没有任何用户”时接管启动。
     // 调试豁免与门禁的 sessionGateBypassed 保持同一组 flag，
     // 否则 --ui-test / --no-login 会被向导挡住。
@@ -394,8 +399,11 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
         delete moduleDataApi_;
         // TerminalApplication 不是 QObject，父对象挂在 modulePageHost_ 上。
         moduleDataApi_ = new ModuleDataApi(moduleId, instance, &modulePageHost_);
+        moduleDataApi_->setDataSchema(connection_.dataSchema(instance));
         moduleDataApi_->setSessionManager(&session_);
         moduleDataApi_->setDatabase(session_.database());
+        moduleDataApi_->setRetentionDays(systemTools_.retentionDays());
+        moduleDataApi_->pruneRecords(systemTools_.retentionDays());
         modulePageHost_.setModuleDataApi(moduleDataApi_);
         return moduleDataApi_;
     };
@@ -422,7 +430,10 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
     QObject::connect(&session_, &security::SessionManager::databaseChanged,
                      &securityService_, [this](security::UserDatabase *database) {
         securityService_.setUserDatabase(database);
-        if (moduleDataApi_) moduleDataApi_->setDatabase(database);
+        if (moduleDataApi_) {
+            moduleDataApi_->setDatabase(database);
+            moduleDataApi_->pruneRecords(systemTools_.retentionDays());
+        }
     });
     securityService_.setUserDatabase(session_.database());
     // 调试/演示：ORANGE_PI_AUTO_LOGIN=<pin> 用第一个用户自动登录（见

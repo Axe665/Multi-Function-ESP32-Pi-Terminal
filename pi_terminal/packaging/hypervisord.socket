@@ -1,0 +1,13 @@
+[Unit]
+Description=Orange Pi HyperVisor socket
+Documentation=file:/usr/share/orange-pi-terminal/devdocs/55-hypervisor-skeleton-2026-11-09.md
+
+[Socket]
+ListenStream=/run/orpi-hypervisor/hypervisord.sock
+SocketMode=0660
+SocketGroup=orpi-hypervisor
+DirectoryMode=0755
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

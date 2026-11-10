@@ -1,5 +1,7 @@
 #pragma once
 #include <QByteArray>
+#include <QHash>
+#include <QJsonObject>
 #include <QString>
 #include <QVector>
 
@@ -61,6 +63,11 @@ public:
     // 当前打开的用户（不透明 ID）。备份用它做归属校验。
     QString openUserId() const { return openUserId_; }
     QString errorCode() const;
+
+    // 备份/恢复期间冻结外部写入。读仍可用；restoreHistoryBucket 等内部
+    // 恢复入口不受影响（调用方必须先持有恢复事务）。
+    void setExternalWritesBlocked(bool blocked) { externalWritesBlocked_ = blocked; }
+    bool externalWritesBlocked() const { return externalWritesBlocked_; }
 
     // 写入归属当前打开的用户；userId 参数不存在，防止越权写入他人库。
     bool appendSample(const SensorSample &sample);
@@ -130,6 +137,74 @@ public:
     };
     QVector<Record> queryRecent(int limit = 50) const;
 
+    // ---- 模块数据 v3：通用记录表（P1）----
+    // module_records 是 v3 的写入目标；旧 samples/measurements/readings 只读保留。
+    // payload 是已按 manifest data_schema 校验过的 JSON object。
+    struct ModuleRecord {
+        qint64 id = 0;
+        int moduleId = 0;
+        QString instance;
+        QString record;
+        QString kind;
+        int schemaVersion = 1;
+        int retentionDays = 365;
+        qint64 recordedAt = 0;   // 模块给的测量时间
+        qint64 receivedAt = 0;   // 宿主接收时间
+        QString source;          // device.auto / device.manual / user.entry / unknown
+        QJsonObject payload;
+        bool valid = true;
+    };
+
+    bool appendModuleRecord(int moduleId, const QString &instance, const QString &record,
+                            const QString &kind, int schemaVersion, int retentionDays,
+                            qint64 recordedAt, qint64 receivedAt, const QString &source,
+                            const QJsonObject &payload, bool valid,
+                            qint64 *idOut = nullptr);
+    // 批量写入：同一事务，任一失败整体回滚；用于 appData.appendBatch。
+    bool appendModuleRecords(const QVector<ModuleRecord> &records);
+
+    // 时间窗查询；record 为空表示该模块全部 record；fromMs < 0 不设下界；
+    // limit 会被夹到 1..5000。
+    QVector<ModuleRecord> queryModuleRecords(int moduleId, const QString &instance,
+                                             const QString &record, qint64 fromMs,
+                                             qint64 toMs, int limit = 500) const;
+
+    // 实际保留期 = userRetentionDays==0 ? retention_days : min(user, retention_days)。
+    // 用记录里的 retention_days，未打开模块也能被正确清理。返回删除行数。
+    int pruneModuleRecords(qint64 nowMs, int userRetentionDays) const;
+
+    // 首次登录迁移旧三表到 module_records；幂等。旧表不删除。
+    bool migrateLegacyRecords();
+
+    // 备份/恢复：当前打开用户的全部 module_records。
+    QVector<ModuleRecord> allModuleRecords() const;
+    int moduleRecordCount() const;
+    // 分页查询，供后台备份按块导出。
+    QVector<ModuleRecord> moduleRecords(int offset, int limit) const;
+    bool clearModuleRecords();
+    bool restoreModuleRecord(const ModuleRecord &record);
+    // 备份恢复：同一事务内清空并写回，失败整体回滚。
+    bool replaceModuleRecords(const QVector<ModuleRecord> &records);
+
+    // 备份恢复的跨表事务：history 与 module_records 必须一起成功或一起失败，
+    // 否则坏文件会让用户看到「历史回来了、记录没回来」的半恢复状态。
+    // 调用顺序：beginRestoreTransaction -> restoreHistoryBucket /
+    // replaceModuleRecordsInTransaction -> commit 或 rollback。
+    bool beginRestoreTransaction();
+    bool commitRestoreTransaction();
+    bool rollbackRestoreTransaction();
+    // 备份导出用：持读事务，保证分块读到的 history/records 是同一时点。
+    bool beginSnapshotRead();
+    bool endSnapshotRead(bool commit);
+    // 事务内版本：不自己 BEGIN/COMMIT。
+    bool replaceModuleRecordsInTransaction(const QVector<ModuleRecord> &records);
+    bool clearModuleRecordsInTransaction();
+    bool clearHistoryInTransaction();
+
+    // 清空当前用户的全部时序数据：module_history、module_records、旧三表与 audit。
+    // 账户、密钥、模块 kv 保留；供“清空本用户数据”使用，单事务提交。
+    bool purgeUserData();
+
     // ---- 模块历史的可信存储（替代模块自己写明文 JSON，报告 §6.1）----
     // 模块只发原始观测；聚合与持久化都在宿主侧完成，模块拿不到 DB。
     struct HistoryBucket {
@@ -145,6 +220,10 @@ public:
     // 直接写入一个已聚合的桶（恢复备份用）。
     // 与 addHistorySample 的区别：不重新聚合，保留原 sum/low/high/count。
     bool restoreHistoryBucket(const HistoryBucket &bucket);
+    // 全部原始分钟桶（v3 完整快照用），不做 365 天/60 秒截断。
+    QVector<HistoryBucket> allHistoryBuckets() const;
+    int historyBucketCount() const;
+    QVector<HistoryBucket> historyBuckets(int offset, int limit) const;
     // 按 [now - span, now] 取聚合序列，stepMs 为分组宽度。
     QVector<HistoryBucket> historySeries(qint64 nowMs, qint64 spanMs, qint64 stepMs) const;
     // 清理早于 nowMs - retentionMs 的桶。
@@ -174,6 +253,7 @@ private:
     class AuditLog *audit_ = nullptr;
     QString openUserId_;
     SqlCipherStore *store_ = nullptr;
+    bool externalWritesBlocked_ = false;
 };
 
 }  // namespace security

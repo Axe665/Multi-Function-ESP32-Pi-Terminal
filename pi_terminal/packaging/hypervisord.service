@@ -1,0 +1,25 @@
+[Unit]
+Description=Orange Pi HyperVisor (local advice + anonymous outbox)
+Documentation=file:/usr/share/orange-pi-terminal/devdocs/55-hypervisor-skeleton-2026-11-09.md
+Requires=hypervisord.socket
+After=hypervisord.socket
+
+[Service]
+Type=simple
+DynamicUser=yes
+ExecStart=/usr/libexec/orange-pi-terminal/hypervisord --systemd-socket --no-peer-uid-check --rules /usr/share/orange-pi-terminal/hypervisor-rules.default.json --outbox /var/lib/orpi-hypervisor/outbox.jsonl
+Restart=on-failure
+RestartSec=5
+StateDirectory=orpi-hypervisor
+StateDirectoryMode=0700
+RuntimeDirectory=orpi-hypervisor
+RuntimeDirectoryMode=0755
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+RestrictAddressFamilies=AF_UNIX
+MemoryMax=128M
+
+[Install]
+WantedBy=multi-user.target

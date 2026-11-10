@@ -1,0 +1,348 @@
+#include <QtTest>
+#include <QJsonArray>
+#include <algorithm>
+#include <QFile>
+#include <QJsonDocument>
+#include <QTemporaryDir>
+
+#include "hypervisor/AdviceModel.h"
+#include "hypervisor/FeatureStore.h"
+#include "hypervisor/HypervisorEngine.h"
+#include "hypervisor/HypervisorIpc.h"
+#include "hypervisor/RuleEngine.h"
+#include "hypervisor/ServerSideAggregator.h"
+
+using namespace hypervisor;
+
+namespace {
+constexpr qint64 kNow = 1762693200000LL;
+
+QJsonObject payload(int systolic, int diastolic, int pulse, int extra = 0)
+{
+    QJsonObject object{{QStringLiteral("systolic"), systolic},
+                       {QStringLiteral("diastolic"), diastolic},
+                       {QStringLiteral("pulse"), pulse},
+                       {QStringLiteral("unit"), QStringLiteral("mmHg")}};
+    if (extra) object.insert(QStringLiteral("extra"), extra);
+    return object;
+}
+
+QJsonObject request(const QString &method, const QJsonObject &params, const QString &id = {})
+{
+    return ipc::request(id.isEmpty() ? ipc::newId() : id, method, params);
+}
+
+QJsonObject recordParams(int moduleId, qint64 ts, const QJsonObject &body = payload(150, 95, 105))
+{
+    return {{QStringLiteral("record"), QStringLiteral("measurement.blood_pressure")},
+            {QStringLiteral("module_id"), moduleId},
+            {QStringLiteral("module_instance"), QStringLiteral("bp-1")},
+            {QStringLiteral("ts_ms"), static_cast<double>(ts)},
+            {QStringLiteral("source"), QStringLiteral("device")},
+            {QStringLiteral("payload"), body}};
+}
+}  // namespace
+
+class HypervisorTest : public QObject {
+    Q_OBJECT
+private slots:
+    void ipcFrameRoundTrip()
+    {
+        const QJsonObject message = request(QStringLiteral("hello"), {});
+        const QByteArray frame = ipc::encode(message);
+        QVERIFY(!frame.isEmpty());
+        const QJsonObject decoded = ipc::decode(frame);
+        QCOMPARE(decoded.value(QStringLiteral("method")).toString(), QStringLiteral("hello"));
+        QVERIFY(decoded.value(QStringLiteral("id")).toString().size() == 36);
+        QVERIFY(ipc::validId(decoded.value(QStringLiteral("id")).toString()));
+    }
+
+    void ipcRejectsBadFrames()
+    {
+        QString error;
+        QVERIFY(ipc::decode(QByteArray("bad"), &error).isEmpty());
+        QVERIFY(!error.isEmpty());
+        QByteArray frame = ipc::encode(request(QStringLiteral("health"), {}));
+        frame[0] = 0;
+        frame[1] = 0;
+        QVERIFY(ipc::decode(frame).isEmpty());
+    }
+
+    void helloBindsSession()
+    {
+        HypervisorEngine engine;
+        QVERIFY(engine.loadDefaultRules());
+        HypervisorEngine::Session session;
+        const QJsonObject response = engine.handle(request(QStringLiteral("hello"),
+            {{QStringLiteral("user_id"), QStringLiteral("user-1")},
+             {QStringLiteral("protocol_versions"), QJsonArray{1}},
+             {QStringLiteral("locale"), QStringLiteral("en-US")}}), &session, kNow);
+        QVERIFY(response.value(QStringLiteral("ok")).toBool());
+        QVERIFY(session.bound);
+        QVERIFY(!session.userKey.isEmpty());
+        QVERIFY(!session.userKey.contains(QStringLiteral("user-1")));
+        QCOMPARE(response.value(QStringLiteral("result")).toObject()
+                     .value(QStringLiteral("protocol")).toInt(), 1);
+        // 同一连接再次 hello 必须拒绝。
+        const QJsonObject again = engine.handle(request(QStringLiteral("hello"),
+            {{QStringLiteral("user_id"), QStringLiteral("user-2")}}), &session, kNow);
+        QVERIFY(!again.value(QStringLiteral("ok")).toBool());
+    }
+
+    void recordRequiresHello()
+    {
+        HypervisorEngine engine;
+        QVERIFY(engine.loadDefaultRules());
+        HypervisorEngine::Session session;
+        const QJsonObject response = engine.handle(request(QStringLiteral("record"),
+            recordParams(83, kNow)), &session, kNow);
+        QVERIFY(!response.value(QStringLiteral("ok")).toBool());
+        QCOMPARE(response.value(QStringLiteral("error")).toObject()
+                     .value(QStringLiteral("code")).toString(), QStringLiteral("NO_SESSION"));
+    }
+
+    void recordAndAdvice()
+    {
+        HypervisorEngine engine;
+        QVERIFY(engine.loadDefaultRules());
+        HypervisorEngine::Session session;
+        QVERIFY(engine.handle(request(QStringLiteral("hello"),
+            {{QStringLiteral("user_id"), QStringLiteral("u")}}), &session, kNow)
+                    .value(QStringLiteral("ok")).toBool());
+        QJsonObject third;
+        for (int i = 3; i >= 1; --i) {
+            third = engine.handle(request(QStringLiteral("record"),
+                recordParams(83, kNow - (i - 1) * 60000)), &session, kNow);
+            QVERIFY2(third.value(QStringLiteral("ok")).toBool(),
+                     qPrintable(third.value(QStringLiteral("error")).toObject()
+                                    .value(QStringLiteral("message")).toString()));
+            if (i > 1) QVERIFY(!third.value(QStringLiteral("result")).toObject()
+                                   .contains(QStringLiteral("advice")));
+        }
+        const QJsonObject result = third.value(QStringLiteral("result")).toObject();
+        QVERIFY(result.value(QStringLiteral("accepted")).toBool());
+        QCOMPARE(result.value(QStringLiteral("metrics")).toArray().size(), 3);
+        QVERIFY(result.contains(QStringLiteral("advice")));
+        const QJsonObject advice = result.value(QStringLiteral("advice")).toObject();
+        QCOMPARE(advice.value(QStringLiteral("schema")).toString(), QStringLiteral("orpi.advice.v1"));
+        QCOMPARE(advice.value(QStringLiteral("module_id")).toInt(), 83);
+        QCOMPARE(advice.value(QStringLiteral("source")).toString(), QStringLiteral("local"));
+        QVERIFY(advice.value(QStringLiteral("items")).toArray().size() >= 1);
+
+        // advise 不消费 cooldown，仍能拿到当前命中。
+        const QJsonObject advise = engine.handle(request(QStringLiteral("advise"),
+            {{QStringLiteral("module_id"), 83}}), &session, kNow);
+        QVERIFY(advise.value(QStringLiteral("ok")).toBool());
+        QCOMPARE(advise.value(QStringLiteral("result")).toObject()
+                     .value(QStringLiteral("status")).toString(), QStringLiteral("ok"));
+    }
+
+    void usersAreIsolated()
+    {
+        HypervisorEngine engine;
+        QVERIFY(engine.loadDefaultRules());
+        HypervisorEngine::Session first;
+        HypervisorEngine::Session second;
+        engine.handle(request(QStringLiteral("hello"), {{QStringLiteral("user_id"), QStringLiteral("a")}}),
+                      &first, kNow);
+        engine.handle(request(QStringLiteral("hello"), {{QStringLiteral("user_id"), QStringLiteral("b")}}),
+                      &second, kNow);
+        for (int i = 2; i >= 0; --i)
+            engine.handle(request(QStringLiteral("record"), recordParams(83, kNow - i * 60000)),
+                          &first, kNow);
+        const QJsonObject other = engine.handle(request(QStringLiteral("advise"),
+            {{QStringLiteral("module_id"), 83}}), &second, kNow);
+        QVERIFY(!other.value(QStringLiteral("ok")).toBool());
+        QCOMPARE(other.value(QStringLiteral("error")).toObject()
+                     .value(QStringLiteral("code")).toString(), QStringLiteral("NO_ADVICE"));
+        const QJsonObject own = engine.handle(request(QStringLiteral("advise"),
+            {{QStringLiteral("module_id"), 83}}), &first, kNow);
+        QVERIFY(own.value(QStringLiteral("ok")).toBool());
+    }
+
+    void cooldownSuppressesRepeatRecord()
+    {
+        HypervisorEngine engine;
+        QVERIFY(engine.loadDefaultRules());
+        HypervisorEngine::Session session;
+        engine.handle(request(QStringLiteral("hello"),
+            {{QStringLiteral("user_id"), QStringLiteral("u")}}), &session, kNow);
+        for (int i = 3; i >= 1; --i)
+            engine.handle(request(QStringLiteral("record"), recordParams(83, kNow - (i - 1) * 60000)),
+                          &session, kNow);
+        const QJsonObject next = engine.handle(request(QStringLiteral("record"),
+            recordParams(83, kNow + 1000)), &session, kNow + 1000);
+        QVERIFY(next.value(QStringLiteral("ok")).toBool());
+        QVERIFY(!next.value(QStringLiteral("result")).toObject().contains(QStringLiteral("advice")));
+    }
+
+    void adviseWithoutHitIsNoAdvice()
+    {
+        HypervisorEngine engine;
+        QVERIFY(engine.loadDefaultRules());
+        HypervisorEngine::Session session;
+        engine.handle(request(QStringLiteral("hello"), {{QStringLiteral("user_id"), QStringLiteral("u")}}),
+                      &session, kNow);
+        const QJsonObject response = engine.handle(request(QStringLiteral("advise"),
+            {{QStringLiteral("module_id"), 83}}), &session, kNow);
+        QVERIFY(!response.value(QStringLiteral("ok")).toBool());
+        QCOMPARE(response.value(QStringLiteral("error")).toObject()
+                     .value(QStringLiteral("code")).toString(), QStringLiteral("NO_ADVICE"));
+    }
+
+    void recordValidationAndDedup()
+    {
+        HypervisorEngine engine;
+        QVERIFY(engine.loadDefaultRules());
+        HypervisorEngine::Session session;
+        engine.handle(request(QStringLiteral("hello"), {{QStringLiteral("user_id"), QStringLiteral("u")}}),
+                      &session, kNow);
+        const QJsonObject first = engine.handle(request(QStringLiteral("record"),
+            recordParams(83, kNow)), &session, kNow);
+        QVERIFY(first.value(QStringLiteral("ok")).toBool());
+        const QJsonObject duplicate = engine.handle(request(QStringLiteral("record"),
+            recordParams(83, kNow)), &session, kNow);
+        QVERIFY(duplicate.value(QStringLiteral("ok")).toBool());
+        QCOMPARE(duplicate.value(QStringLiteral("result")).toObject()
+                     .value(QStringLiteral("inserted")).toInt(), 0);
+        QCOMPARE(duplicate.value(QStringLiteral("result")).toObject()
+                     .value(QStringLiteral("duplicates")).toInt(), 3);
+
+        const QJsonObject old = engine.handle(request(QStringLiteral("record"),
+            recordParams(83, kNow - 25LL * 60 * 60 * 1000)), &session, kNow);
+        QVERIFY(!old.value(QStringLiteral("ok")).toBool());
+        QCOMPARE(old.value(QStringLiteral("error")).toObject()
+                     .value(QStringLiteral("code")).toString(), QStringLiteral("INVALID_ARGUMENT"));
+        const QJsonObject badPayload = engine.handle(request(QStringLiteral("record"),
+            recordParams(83, kNow, {{QStringLiteral("unit"), QStringLiteral("mmHg")}})), &session, kNow);
+        QVERIFY(!badPayload.value(QStringLiteral("ok")).toBool());
+    }
+
+    void featuresAndFlattening()
+    {
+        FeatureStore store;
+        RecordInput input;
+        input.record = QStringLiteral("measurement.blood_pressure");
+        input.moduleId = 83;
+        input.moduleInstance = QStringLiteral("bp-1");
+        input.payload = payload(140, 90, 100);
+        for (int i = 2; i >= 0; --i) {
+            input.tsMs = kNow - i * 60000;
+            input.payload.insert(QStringLiteral("systolic"), 140 + (2 - i) * 5);
+            QVERIFY(store.ingest(QStringLiteral("key"), input, kNow).accepted);
+        }
+        const FeatureSnapshot snapshot = store.snapshotForModule(QStringLiteral("key"), 83, kNow);
+        QCOMPARE(snapshot.metrics.size(), 3);
+        const auto metric = std::find_if(snapshot.metrics.cbegin(), snapshot.metrics.cend(),
+            [](const MetricFeature &m) { return m.metric.endsWith(QStringLiteral("systolic")); });
+        QVERIFY(metric != snapshot.metrics.cend());
+        const WindowFeature five = metric->windows.value(QStringLiteral("5m"));
+        QCOMPARE(five.n, 3);
+        QCOMPARE(five.last, 150.0);
+        QCOMPARE(five.mean, 145.0);
+        QVERIFY(five.slope > 0.0);
+        QVERIFY(five.max > five.min);
+        QVERIFY(metric->windows.value(QStringLiteral("24h")).n >= 3);
+    }
+
+    void rulesFileLoads()
+    {
+        RuleEngine rules;
+        QString error;
+        QVERIFY2(rules.loadFile(QString::fromUtf8(HYPERVISOR_RULES_FILE), &error),
+                 qPrintable(error));
+        QCOMPARE(rules.ruleCount(), 6);
+        QVERIFY(!rules.disclaimer().isEmpty());
+    }
+
+    void featuresAcrossWindowsUseBuckets()
+    {
+        FeatureStore store;
+        RecordInput input;
+        input.record = QStringLiteral("measurement.blood_pressure");
+        input.moduleId = 83;
+        input.moduleInstance = QStringLiteral("bp-1");
+        input.payload = payload(130, 80, 90);
+        const qint64 offsets[] = {30LL * 60 * 1000, 2LL * 60 * 1000, 60 * 1000, 0};
+        for (qint64 offset : offsets) {
+            input.tsMs = kNow - offset;
+            QVERIFY(store.ingest(QStringLiteral("key"), input, kNow).accepted);
+        }
+        const FeatureSnapshot snapshot = store.snapshotForModule(QStringLiteral("key"), 83, kNow);
+        const auto metric = std::find_if(snapshot.metrics.cbegin(), snapshot.metrics.cend(),
+            [](const MetricFeature &m) { return m.metric.endsWith(QStringLiteral("systolic")); });
+        QVERIFY(metric != snapshot.metrics.cend());
+        QCOMPARE(metric->windows.value(QStringLiteral("5m")).n, 3);
+        QCOMPARE(metric->windows.value(QStringLiteral("1h")).n, 4);
+        QCOMPARE(metric->windows.value(QStringLiteral("24h")).n, 4);
+    }
+
+    void ruleAdviceModelReturnsPredictions()
+    {
+        RuleEngine rules;
+        QVERIFY(rules.loadJson(RuleEngine::defaultRulesJson()));
+        RuleAdviceModel model(&rules);
+        FeatureSnapshot snapshot;
+        snapshot.userKey = QStringLiteral("k");
+        snapshot.generatedAtMs = kNow;
+        MetricFeature metric;
+        metric.metric = QStringLiteral("measurement.blood_pressure.systolic");
+        metric.moduleId = 83;
+        metric.moduleInstance = QStringLiteral("bp-1");
+        WindowFeature five;
+        five.n = 3;
+        five.last = 150.0;
+        metric.windows.insert(QStringLiteral("5m"), five);
+        snapshot.metrics.append(metric);
+        const QVector<MetricPrediction> predictions = model.infer(snapshot);
+        QCOMPARE(predictions.size(), 1);
+        QCOMPARE(predictions.first().risk, QStringLiteral("watch"));
+        QCOMPARE(predictions.first().metric, metric.metric);
+    }
+
+    void serverSideAggregationIsAnonymous()
+    {
+        FeatureStore store;
+        RecordInput input;
+        input.record = QStringLiteral("measurement.blood_pressure");
+        input.moduleId = 83;
+        input.moduleInstance = QStringLiteral("bp-1");
+        input.payload = payload(150, 95, 105);
+        for (int user = 0; user < 5; ++user) {
+            for (int i = 2; i >= 0; --i) {
+                input.tsMs = kNow - i * 60000;
+                QVERIFY(store.ingest(QStringLiteral("user-%1").arg(user), input, kNow).accepted);
+            }
+        }
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString outbox = dir.filePath(QStringLiteral("outbox.jsonl"));
+        ServerSideAggregator aggregator;
+        aggregator.setOutbox(outbox, QStringLiteral("dev-1"), QStringLiteral("edge-1"));
+        QCOMPARE(aggregator.flush(store, kNow, true), 3);
+        QFile file(outbox);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QJsonObject batch = QJsonDocument::fromJson(file.readLine()).object();
+        QCOMPARE(batch.value(QStringLiteral("schema")).toString(), QStringLiteral("orpi.telemetry.v1"));
+        QCOMPARE(batch.value(QStringLiteral("privacy")).toObject().value(QStringLiteral("k")).toInt(), 5);
+        QCOMPARE(batch.value(QStringLiteral("aggregates")).toArray().size(), 3);
+        for (const QJsonValue &value : batch.value(QStringLiteral("aggregates")).toArray()) {
+            QCOMPARE(value.toObject().value(QStringLiteral("n_subjects")).toInt(), 5);
+            QVERIFY(!value.toObject().contains(QStringLiteral("user_id")));
+        }
+    }
+
+    void rulesNoHitAndDefaultCount()
+    {
+        RuleEngine rules;
+        QVERIFY(rules.loadJson(RuleEngine::defaultRulesJson()));
+        QCOMPARE(rules.ruleCount(), 6);
+        FeatureSnapshot empty;
+        empty.userKey = QStringLiteral("k");
+        empty.generatedAtMs = kNow;
+        QVERIFY(rules.evaluate(empty, 83, kNow).isEmpty());
+    }
+};
+
+QTEST_MAIN(HypervisorTest)
+#include "hypervisor_test.moc"

@@ -1,0 +1,64 @@
+#pragma once
+
+#include <QJsonObject>
+#include <QMap>
+#include <QString>
+#include <QVector>
+
+namespace hypervisor {
+
+// 一条宿主推送的归一化记录。HyperVisor 不打开用户库，只消费这份输入。
+struct RecordInput {
+    QString record;
+    int moduleId = 0;
+    QString moduleInstance;
+    qint64 tsMs = 0;
+    QString source;
+    QJsonObject payload;
+};
+
+// 单个特征窗口。slope 的单位是“值/小时”，z 以 24h 窗口为基线。
+struct WindowFeature {
+    int n = 0;
+    double mean = 0.0;
+    double slope = 0.0;
+    double z = 0.0;
+    double min = 0.0;
+    double max = 0.0;
+    double last = 0.0;
+    // 内部基线用；不是 advice.v1 字段。
+    double stddev = 0.0;
+};
+
+struct MetricFeature {
+    QString metric;
+    int moduleId = 0;
+    QString moduleInstance;
+    // key: "5m" / "1h" / "24h"
+    QMap<QString, WindowFeature> windows;
+};
+
+struct FeatureSnapshot {
+    QString userKey;   // SHA-256(user_id)，不含明文
+    QVector<MetricFeature> metrics;
+    qint64 generatedAtMs = 0;
+};
+
+struct AdviceItem {
+    QString text;
+    QString risk;      // info / watch / alert
+    double confidence = 0.0;
+    QString metric;
+    QString ruleId;    // 内部使用；advice.v1 不输出
+};
+
+// ONNX 后端将来只返回这个粒度；文案仍由本地模板生成。
+struct MetricPrediction {
+    QString metric;
+    int moduleId = -1;
+    QString ruleId;
+    QString risk;
+    double confidence = 0.0;
+};
+
+}  // namespace hypervisor

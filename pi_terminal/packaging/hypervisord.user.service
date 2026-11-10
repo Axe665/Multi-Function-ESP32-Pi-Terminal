@@ -1,0 +1,19 @@
+[Unit]
+Description=Orange Pi HyperVisor (user mode)
+Requires=hypervisord.user.socket
+After=hypervisord.user.socket
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/hypervisord --systemd-socket --rules %h/.local/share/orange-pi-terminal/hypervisor-rules.default.json --outbox %h/.local/share/orange-pi-terminal/hypervisor/outbox.jsonl
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=%h/.local/share/orange-pi-terminal/hypervisor
+MemoryMax=128M
+
+[Install]
+WantedBy=default.target

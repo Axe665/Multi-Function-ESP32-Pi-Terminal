@@ -1,0 +1,94 @@
+#pragma once
+
+#include <QByteArray>
+#include <QHash>
+#include <QJsonObject>
+#include <QObject>
+#include <QString>
+#include <QVariantList>
+
+#include <functional>
+
+class QLocalSocket;
+class QProcess;
+class QTimer;
+
+namespace security {
+class SessionManager;
+class UserDatabase;
+}
+
+// 宿主侧的 HyperVisor 客户端：
+// - 自动拉起本机 hypervisord（若 systemd socket 不存在）；
+// - 登录后按 activeUserId 发 hello；
+// - 把当前用户最近的 module_records 推给 HV，再拉取 advice.v1；
+// - 不把数据库、密钥或 SQL 暴露给 QML。
+class HypervisorClient : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(QString status READ status NOTIFY stateChanged)
+    Q_PROPERTY(bool connected READ connected NOTIFY stateChanged)
+    Q_PROPERTY(bool busy READ busy NOTIFY stateChanged)
+    Q_PROPERTY(QString lastError READ lastError NOTIFY stateChanged)
+    Q_PROPERTY(QVariantList advice READ advice NOTIFY adviceChanged)
+    Q_PROPERTY(int lastModuleId READ lastModuleId NOTIFY stateChanged)
+
+public:
+    explicit HypervisorClient(QObject *parent = nullptr);
+    ~HypervisorClient() override;
+
+    void setSessionManager(security::SessionManager *session);
+    void setDatabase(security::UserDatabase *database);
+    void start();
+    void stop();
+
+    QString status() const { return status_; }
+    bool connected() const { return connected_; }
+    bool busy() const { return busy_; }
+    QString lastError() const { return lastError_; }
+    QVariantList advice() const { return advice_; }
+    int lastModuleId() const { return lastModuleId_; }
+
+    Q_INVOKABLE void refresh(int moduleId);
+
+signals:
+    void stateChanged();
+    void adviceChanged();
+
+private:
+    using Callback = std::function<void(const QJsonObject &)>;
+
+    void syncSession();
+    void ensureProcess();
+    void connectSocket();
+    void scheduleReconnect();
+    void sendHello();
+    void sendRequest(const QString &method, const QJsonObject &params, Callback callback);
+    void onReadyRead();
+    void onSocketConnected();
+    void onSocketDisconnected(const QString &error);
+    void setStatus(const QString &status, const QString &error = {});
+    void refreshNext(int generation, int index, const QVariantList &rows);
+    void requestAdvice(int generation);
+
+    security::SessionManager *session_ = nullptr;
+    security::UserDatabase *database_ = nullptr;
+    QProcess *process_ = nullptr;
+    QLocalSocket *socket_ = nullptr;
+    QTimer *reconnectTimer_ = nullptr;
+    QByteArray buffer_;
+    QHash<QString, Callback> pending_;
+    QString socketPath_;
+    QString userId_;
+    QString status_ = QStringLiteral("stopped");
+    QString lastError_;
+    QVariantList advice_;
+    bool started_ = false;
+    bool stopping_ = false;
+    bool connected_ = false;
+    bool helloDone_ = false;
+    bool busy_ = false;
+    int lastModuleId_ = 83;
+    int generation_ = 0;
+};
+
+Q_DECLARE_METATYPE(HypervisorClient *)

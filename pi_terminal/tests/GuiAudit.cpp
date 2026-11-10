@@ -152,14 +152,22 @@ int runGuiAudit(QQuickWindow *window, const QString &outputDirectory) {
         return colorDistance(image.pixelColor(x-2,py),image.pixelColor(x+2,py));
     };
     check(!rawWallpaperImage.isNull() && sharpEdge>60,"Raw wallpaper fixture has no sharp outside edge");
-    check(edgeDifference(homeImage,230)<sharpEdge*0.6,"Card backdrop did not soften wallpaper boundary");
+    // 采样行必须避开应用卡片：卡片右边缘可能与壁纸边缘重合，y=230 落在卡片
+    // 描边上会把"卡片边框色差"误判成"背景没模糊"。顶部标题带(y=60)只有模糊
+    // 背景层与标题文字（文字在两侧，不跨 edge），是最干净的采样位置。
+    check(edgeDifference(homeImage,60)<sharpEdge*0.6,"Wallpaper backdrop did not soften boundary");
     auto inspect=[&](const QString &name) {
         // SVG data URLs may finish asynchronously on llvmpipe at high DPI.
-        // Wait for the current scene to settle before evaluating icon status.
-        for (int attempt = 0; attempt < 10; ++attempt) {
+        // 刚由页面切换创建的 Image 可能还是 Null(0)，随后才进入 Loading(2)；
+        // 只等 2 会在 page4 这类首次创建的页面上误报 "adaptive icon failed to load"。
+        // 因此 Null 与 Loading 都等，Ready(1)/Error(3) 才是终态；超时仍未终态由断言报错。
+        for (int attempt = 0; attempt < 20; ++attempt) {
             bool pending = false;
-            for (auto *item : visualItems(window->contentItem()))
-                if (item->property("contrastInk").isValid() && item->property("status").toInt() == 2) { pending = true; break; }
+            for (auto *item : visualItems(window->contentItem())) {
+                if (!item->property("contrastInk").isValid()) continue;
+                const int status = item->property("status").toInt();
+                if (status == 0 || status == 2) { pending = true; break; }
+            }
             if (!pending) break;
             QTest::qWait(100);
         }

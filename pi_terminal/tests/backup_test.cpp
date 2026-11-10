@@ -102,6 +102,210 @@ private slots:
         QVERIFY(other.historySeries(QDateTime::currentMSecsSinceEpoch(), 7 * kDay, 60000).isEmpty());
     }
 
+    // 冻结的 v1 fixture：文件格式、PBKDF2 参数、GCM 布局都按 P1 之前的版本生成。
+    // 这条测试防止后续改 Backup 时把 v1 恢复路径写坏。
+    void restoresV1Fixture()
+    {
+        const QString path = QStringLiteral(TEST_FIXTURE_DIR "/backup-v1.optbk");
+        QVERIFY2(QFile::exists(path), qPrintable(path));
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        UserDatabase db(dir.filePath("v1-fixture"));
+        QVERIFY(db.openForSession(QStringLiteral("userA"), keyOf('v')));
+        QCOMPARE(Backup::restore(&db, path, QStringLiteral("v1 fixture password"),
+                                 QStringLiteral("userA")),
+                 Backup::Result::Ok);
+
+        const qint64 bucket = 4102444800000LL;  // fixture 固定 2100-01-01
+        const auto series = db.historySeries(bucket + 60000, 2 * kDay, 60000);
+        QCOMPARE(series.size(), 1);
+        QCOMPARE(series.first().count, 2);
+        QCOMPARE(series.first().sum, 42.0);
+        QCOMPARE(series.first().low, 20.0);
+        QCOMPARE(series.first().high, 23.5);
+        // v1 没有 module_records，恢复不得凭空造记录。
+        QVERIFY(db.allModuleRecords().isEmpty());
+    }
+
+    // v1 fixture 的归属校验同样生效。
+    void v1FixtureCannotCrossUsers()
+    {
+        const QString path = QStringLiteral(TEST_FIXTURE_DIR "/backup-v1.optbk");
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        UserDatabase db(dir.filePath("v1-owner"));
+        QVERIFY(db.openForSession(QStringLiteral("userB"), keyOf('w')));
+        QCOMPARE(Backup::restore(&db, path, QStringLiteral("v1 fixture password"),
+                                 QStringLiteral("userB")),
+                 Backup::Result::WrongUser);
+        QVERIFY(db.allModuleRecords().isEmpty());
+        QVERIFY(db.historySeries(4102444800000LL + 60000, 2 * kDay, 60000).isEmpty());
+    }
+
+    // v2 缺 records[] 必须在写入 history 之前拒绝，不能半恢复。
+    void v2MissingRecordsIsRejectedBeforeWriting()
+    {
+        const QString path = QStringLiteral(TEST_FIXTURE_DIR "/backup-v2-missing-records.optbk");
+        QVERIFY2(QFile::exists(path), qPrintable(path));
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        UserDatabase db(dir.filePath("v2-broken"));
+        QVERIFY(db.openForSession(QStringLiteral("userA"), keyOf('x')));
+        QCOMPARE(Backup::restore(&db, path, QStringLiteral("v1 fixture password"),
+                                 QStringLiteral("userA")),
+                 Backup::Result::CorruptFile);
+        const qint64 bucket = 4102444800000LL;
+        QVERIFY(db.historySeries(bucket + 60000, 2 * kDay, 60000).isEmpty());
+    }
+
+    // v1：history 合并，module_records 原样保留。
+    void v1MergesHistoryAndKeepsRecords()
+    {
+        const QString path = QStringLiteral(TEST_FIXTURE_DIR "/backup-v1.optbk");
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        UserDatabase db(dir.filePath("v1-merge"));
+        QVERIFY(db.openForSession(QStringLiteral("userA"), keyOf('m')));
+        const qint64 bucket = 4102444800000LL;
+        QVERIFY(db.addHistorySample(bucket + 60000, 23.0));
+        QVERIFY(db.appendModuleRecord(
+            83, QStringLiteral("kept"), QStringLiteral("measurement.blood_pressure"),
+            QStringLiteral("measurement"), 1, 365, bucket, bucket,
+            QStringLiteral("device.manual"),
+            QJsonObject{{QStringLiteral("systolic"), 118},
+                        {QStringLiteral("diastolic"), 78}},
+            true));
+
+        QCOMPARE(Backup::restore(&db, path, QStringLiteral("v1 fixture password"),
+                                 QStringLiteral("userA")),
+                 Backup::Result::Ok);
+        const auto history = db.allHistoryBuckets();
+        QCOMPARE(history.size(), 2);
+        QCOMPARE(db.allModuleRecords().size(), 1);
+        QCOMPARE(db.allModuleRecords().first().instance, QStringLiteral("kept"));
+    }
+
+    // v2：history 合并，module_records 整体替换。
+    void v2MergesHistoryAndReplacesRecords()
+    {
+        const QString path = QStringLiteral(TEST_FIXTURE_DIR "/backup-v2.optbk");
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        UserDatabase db(dir.filePath("v2-matrix"));
+        QVERIFY(db.openForSession(QStringLiteral("userA"), keyOf('n')));
+        const qint64 bucket = 4102444800000LL;
+        QVERIFY(db.addHistorySample(bucket + 60000, 23.0));
+        QVERIFY(db.appendModuleRecord(
+            83, QStringLiteral("old"), QStringLiteral("measurement.blood_pressure"),
+            QStringLiteral("measurement"), 1, 365, bucket, bucket,
+            QStringLiteral("device.manual"),
+            QJsonObject{{QStringLiteral("systolic"), 118},
+                        {QStringLiteral("diastolic"), 78}},
+            true));
+
+        QCOMPARE(Backup::restore(&db, path, QStringLiteral("v1 fixture password"),
+                                 QStringLiteral("userA")),
+                 Backup::Result::Ok);
+        QCOMPARE(db.allHistoryBuckets().size(), 2);
+        const auto records = db.allModuleRecords();
+        QCOMPARE(records.size(), 1);
+        QCOMPARE(records.first().instance, QStringLiteral("bp-1"));
+    }
+
+    // v3：完整快照，history 不再限制 365 天，恢复时清空旧数据。
+    void v3ExportsAllHistoryAndReplacesEverything()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath("v3-full.optbk");
+        const qint64 old = QDateTime::currentMSecsSinceEpoch() - 400LL * kDay;
+        {
+            UserDatabase source(dir.filePath("v3-source"));
+            QVERIFY(source.openForSession(QStringLiteral("userA"), keyOf('o')));
+            QVERIFY(source.addHistorySample(old, 20.0));
+            QVERIFY(source.appendModuleRecord(
+                83, QStringLiteral("bp-1"), QStringLiteral("measurement.blood_pressure"),
+                QStringLiteral("measurement"), 1, 365, old, old,
+                QStringLiteral("device.auto"),
+                QJsonObject{{QStringLiteral("systolic"), 120},
+                            {QStringLiteral("diastolic"), 80}},
+                true));
+            QCOMPARE(Backup::create(source, path, QStringLiteral("backup password")),
+                     Backup::Result::Ok);
+        }
+        QCOMPARE(Backup::peekVersion(path), 3);
+
+        UserDatabase target(dir.filePath("v3-target"));
+        QVERIFY(target.openForSession(QStringLiteral("userA"), keyOf('o')));
+        QVERIFY(target.addHistorySample(QDateTime::currentMSecsSinceEpoch(), 30.0));
+        QVERIFY(target.appendModuleRecord(
+            83, QStringLiteral("old"), QStringLiteral("measurement.blood_pressure"),
+            QStringLiteral("measurement"), 1, 365, QDateTime::currentMSecsSinceEpoch(),
+            QDateTime::currentMSecsSinceEpoch(), QStringLiteral("device.auto"),
+            QJsonObject{{QStringLiteral("systolic"), 90},
+                        {QStringLiteral("diastolic"), 60}},
+            true));
+
+        QCOMPARE(Backup::restore(&target, path, QStringLiteral("backup password"),
+                                 QStringLiteral("userA")),
+                 Backup::Result::Ok);
+        const auto history = target.allHistoryBuckets();
+        QCOMPARE(history.size(), 1);
+        QCOMPARE(history.first().bucketMs, old / 60000 * 60000);
+        QCOMPARE(target.allModuleRecords().size(), 1);
+        QCOMPARE(target.allModuleRecords().first().instance, QStringLiteral("bp-1"));
+    }
+
+    // v3 空快照合法：恢复结果就是空库。
+    void v3EmptySnapshotClearsEverything()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath("v3-empty.optbk");
+        {
+            UserDatabase source(dir.filePath("empty-source"));
+            QVERIFY(source.openForSession(QStringLiteral("userA"), keyOf('q')));
+            QCOMPARE(Backup::create(source, path, QStringLiteral("backup password")),
+                     Backup::Result::Ok);
+        }
+        UserDatabase target(dir.filePath("empty-target"));
+        QVERIFY(target.openForSession(QStringLiteral("userA"), keyOf('q')));
+        QVERIFY(target.addHistorySample(QDateTime::currentMSecsSinceEpoch(), 20.0));
+        QCOMPARE(Backup::restore(&target, path, QStringLiteral("backup password"),
+                                 QStringLiteral("userA")),
+                 Backup::Result::Ok);
+        QVERIFY(target.allHistoryBuckets().isEmpty());
+        QVERIFY(target.allModuleRecords().isEmpty());
+    }
+
+    // 版本高于当前程序：读文件头就能识别，恢复阶段拒绝且不写库。
+    void newerBackupVersionIsRejected()
+    {
+        const QString path = QStringLiteral(TEST_FIXTURE_DIR "/backup-v4.optbk");
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        UserDatabase db(dir.filePath("v4"));
+        QVERIFY(db.openForSession(QStringLiteral("userA"), keyOf('r')));
+        QCOMPARE(Backup::peekVersion(path), 4);
+        QCOMPARE(Backup::restore(&db, path, QStringLiteral("v1 fixture password"),
+                                 QStringLiteral("userA")),
+                 Backup::Result::UnsupportedVersion);
+        QVERIFY(db.allHistoryBuckets().isEmpty());
+        QVERIFY(db.allModuleRecords().isEmpty());
+    }
+
+    void errorCodesAreStable()
+    {
+        QCOMPARE(Backup::code(Backup::Result::BadPassword),
+                 QStringLiteral("BAD_PASSWORD_OR_CORRUPT"));
+        QCOMPARE(Backup::code(Backup::Result::CorruptFile),
+                 QStringLiteral("BAD_PASSWORD_OR_CORRUPT"));
+        QCOMPARE(Backup::code(Backup::Result::UnsupportedVersion),
+                 QStringLiteral("UNSUPPORTED_VERSION"));
+    }
+
     // 损坏文件与截断文件必须拒绝，不能部分恢复。
     void corruptFileIsRejected()
     {

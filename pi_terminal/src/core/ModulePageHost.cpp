@@ -107,8 +107,11 @@ bool ModulePageHost::load(const QUrl &source, QObject *sessionModel, const QVari
     //
     // 名字必须是 moduleData，不能叫 data：QQuickItem 自带 data 属性
     // （子项列表），会遮蔽 context property，模块页调到的永远是子项列表。
-    if (moduleDataApi_)
+    if (moduleDataApi_) {
         context->setContextProperty(QStringLiteral("moduleData"), moduleDataApi_);
+        // v3 名称；moduleData 作为别名保留一个版本周期。
+        context->setContextProperty(QStringLiteral("appData"), moduleDataApi_);
+    }
 
     // 模块页的网络入口与 QML 引擎 NAM 工厂都绑定当前模块实例。
     // 未设置实例/未授权时 broker 仍然存在，但一律拒绝（默认拒绝）。

@@ -682,6 +682,27 @@ ApplicationWindow {
             ready:I18n.t("已连接"),contact_detached:I18n.t("无线已连接，触点已断开"),data_lost:I18n.t("正在重连"),
             error:I18n.t("连接失败"),disconnecting:I18n.t("正在断开"),unloading:I18n.t("正在卸载"),closed:I18n.t("已断开")})[state] || state
     }
+    // v3 拒载原因通常是“模块包太旧”，不能只给用户看一句“连接失败”。
+    function moduleErrorText(message) {
+        if (!message) return ""
+        if (message === "MANIFEST_SCHEMA_MISSING")
+            return I18n.t("模块缺少 data_schema，无法按 v3 加载；请更新模块包")
+        if (message === "manifest incompatible")
+            return I18n.t("模块与当前终端不兼容（ABI/架构/Qt 版本）；请更新模块包")
+        if (message.indexOf("platform/network/file API") === 0)
+            return I18n.t("模块未声明 platform_api=2/network_api，无法按 v3 加载；请更新模块包")
+        if (message.indexOf("data_schema invalid") === 0) {
+            const detail = message.indexOf(":") >= 0 ? message.substring(message.indexOf(":") + 1).trim() : ""
+            return I18n.t("模块 data_schema 无效：") + detail
+        }
+        if (message === "min_host_api unsupported")
+            return I18n.t("模块要求的主机 API 版本不受支持；请更新终端或模块")
+        if (message.indexOf("module page schema") === 0)
+            return I18n.t("模块页面版本不受支持；请更新模块包或终端")
+        if (message.indexOf("module page missing") === 0)
+            return I18n.t("模块包缺少页面文件；请重新打包")
+        return message
+    }
     property var fileRows: []
     property string filePath: ""
     property string fileFilter: ""
@@ -1711,6 +1732,16 @@ ApplicationWindow {
         // 启动阶段的日志（如“语音输出切换…”）不再弹横幅，只进运行记录。
         function onNotification(message){ if(!message || !message.trim() || !win.startupComplete || Date.now()-win.bootAt < 8000) return; win.notify("",message,false) } }
     Connections {
+        target: typeof securityService !== "undefined" ? securityService : null
+        // 恢复会替换 module_records；已加载的模块页必须重新查询，不能留旧列表。
+        function onBackupRestored() {
+            if (activeSession !== "") {
+                modulePageHost.unload()
+                if (section === 5) openModule(activeSession)
+            }
+        }
+    }
+    Connections {
         target:connectionManager
         // 模块包更新后不重启终端：重新加载当前模块页。
         function onModuleRefreshed(instance, version) {
@@ -2039,6 +2070,15 @@ ApplicationWindow {
                             anchors.margins:Theme.gap; spacing:Theme.gap
                             CarText { text:cardData.title; heading:true; Layout.fillWidth:true }
                              CarText { text:cardData.state==="contact_detached"?stateText(cardData.state):stateText(cardData.state)+(cardData.contact ? I18n.t("，触点已接入") : I18n.t("，无线会话")); subdued:true; Layout.fillWidth:true }
+                            CarText {
+                                objectName:"moduleConnectionError"
+                                Layout.fillWidth:true
+                                visible:cardData.state==="error" && cardData.message !== ""
+                                text:win.moduleErrorText(cardData.message)
+                                color:Theme.warning
+                                fontPixelSize:Theme.fontCaption
+                                wrapMode:Text.Wrap
+                            }
                             ProgressBar { value:cardData.progress/100; Layout.fillWidth:true
                                 contentItem:Rectangle { implicitHeight:8*uiScale; color:Theme.raised
                                     Rectangle { width:parent.width*parent.parent.position; height:parent.height; color:Theme.accent } } }
@@ -2735,7 +2775,7 @@ ApplicationWindow {
                                     }
                                 }
                             }
-                            CarText {text:I18n.t("超过保留期限的健康记录会在下次登录时清理；本机删除不影响已拔出的 USB 备份。");subdued:true;Layout.fillWidth:true;wrapMode:Text.Wrap}
+                            CarText {text:I18n.t("超过保留期限的健康记录与模块数据会在下次登录时清理；模块可声明更短保留期。本机删除不影响已拔出的 USB 备份。");subdued:true;Layout.fillWidth:true;wrapMode:Text.Wrap}
                         }
 
                         // ---- 4 语言 ----

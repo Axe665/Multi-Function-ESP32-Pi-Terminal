@@ -13,7 +13,7 @@ Item {
 
     property bool active: false
     property real uiScale: 1
-    // -1 = 主页；0..4 = 二级页分区。
+    // -1 = 主页；0..5 = 二级页分区。
     property int section: -1
 
     signal keyboardRequested()

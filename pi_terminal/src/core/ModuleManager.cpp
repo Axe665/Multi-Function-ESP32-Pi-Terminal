@@ -50,11 +50,17 @@ bool verifyManifest(const QJsonObject &m, int id, const QString &directory, QStr
     const int platformApi = m.value(QStringLiteral("platform_api")).toInt(-1);
     const QString networkApi = m.value(QStringLiteral("network_api")).toString();
     const QString fileApi = m.value(QStringLiteral("file_api")).toString(QStringLiteral("none"));
-    if (platformApi != 1
+    if (platformApi != 2
         || (networkApi != QLatin1String("broker") && networkApi != QLatin1String("none"))
         || (fileApi != QLatin1String("none") && fileApi != QLatin1String("home-read"))) {
         return fail(QStringLiteral("platform/network/file API declaration missing or unsupported"));
     }
+    // v3：data_schema 是加载前置条件；缺了直接拒载，不做 legacy 兼容。
+    if (!m.value(QStringLiteral("data_schema")).isObject())
+        return fail(QStringLiteral("MANIFEST_SCHEMA_MISSING"));
+    const int minHostApi = m.value(QStringLiteral("min_host_api")).toInt(-1);
+    if (minHostApi < 1 || minHostApi > 3)
+        return fail(QStringLiteral("min_host_api unsupported"));
     // 页面 schema 版本：宿主在加载前就要拒绝不兼容页面，
     // 而不是等 QML 运行时报一堆绑定错误。缺省视为 1（存量模块兼容）。
     const int pageSchema = m.value("qml_schema_version").toInt(1);
@@ -94,11 +100,20 @@ bool ModuleManager::load(const QString &session, int id, const QString &director
     QString manifestError;
     if (!verifyManifest(m, id, directory, &manifestError)) return fail(manifestError);
 
+    // v3：data_schema 已是加载前置条件（verifyManifest 缺它直接返回
+    // MANIFEST_SCHEMA_MISSING）。这里再解析一次，是为了在任何模块代码被加载前
+    // 拒绝“声明存在但格式非法”的包，而不是等到运行时写入才报错。
+    QString schemaError;
+    const DataSchema schema = DataSchema::parseManifest(m, &schemaError);
+    if (schema.status() == DataSchema::Status::Invalid)
+        return fail(QStringLiteral("data_schema invalid: ") + schemaError);
+
     auto i = QSharedPointer<Instance>::create();
     i->owner = this;
     i->session = session;
     i->directory = directory;
     i->manifest = m;
+    i->dataSchema = schema;
 
     if (inProcessMode()) {
         // 回退路径：同进程 QLibrary。保留是为了既有测试与开发调试，
@@ -294,6 +309,12 @@ void ModuleManager::disconnectRequest(const QString &session, const QJsonObject 
 QJsonObject ModuleManager::manifest(const QString &session) const {
     auto i = instances_.value(session);
     return i ? i->manifest : QJsonObject{};
+}
+
+DataSchema ModuleManager::dataSchema(const QString &session) const
+{
+    auto i = instances_.value(session);
+    return i ? i->dataSchema : DataSchema{};
 }
 
 QString ModuleManager::packageVersion(const QString &session) const {

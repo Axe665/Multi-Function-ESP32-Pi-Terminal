@@ -32,7 +32,7 @@ Item {
     // 新建用户后的恢复码必须核对第 2、5 组才能关闭（与首次开机向导一致）。
     property string resetPinError: ""
     // 二级页分区：0 账户 / 1 安全 / 2 其他用户 / 3 数据 / 4 高级。
-    // -1 = 不分区的整体视图。UserSecurityView 总会传 0..4；单独实例化本页
+    // -1 = 不分区的整体视图。UserSecurityView 总会传 0..5；单独实例化本页
     // （配对 UI 测试、设计预览）时没有分区概念，五组同时显示。
     property int section: -1
     readonly property bool showAllSections: page.section < 0
@@ -47,6 +47,7 @@ Item {
         case 2: return I18n.t("其他用户")
         case 3: return I18n.t("数据")
         case 4: return I18n.t("高级")
+        case 5: return I18n.t("健康建议")
         default: return I18n.t("用户与权限")
         }
     }
@@ -58,6 +59,17 @@ Item {
     // 危险操作的待确认参数；点「确认」前不落任何状态。
     property string pendingRestorePath: ""
     property string pendingRestorePassword: ""
+    property int pendingRestoreVersion: 0
+    property string pendingSaveKind: ""
+    property string pendingSavePath: ""
+    property string pendingSavePassword: ""
+    property string operationKind: ""
+    property double operationStartedAt: 0
+    property var pendingOperationResult: null
+    property string resultTitleText: ""
+    property string resultBodyText: ""
+    property bool resultIsError: false
+    readonly property bool backupBusy: hasSecurityService && securityService.backupBusy
 
     // 数据页：目标 U 盘与备份文件选择。挂载点、文件名后缀都不展示给用户。
     // 插拔由 systemTools.removableDevices 驱动，界面跟着刷新。
@@ -71,6 +83,22 @@ Item {
         return false
     }
 
+    function firstWritableUsb() {
+        for (let i = 0; i < page.usbDevices.length; ++i) {
+            const device = page.usbDevices[i]
+            if (device.mounted && !device.readOnly) return device.id
+        }
+        return ""
+    }
+
+    function firstMountedUsb() {
+        for (let i = 0; i < page.usbDevices.length; ++i) {
+            const device = page.usbDevices[i]
+            if (device.mounted) return device.id
+        }
+        return ""
+    }
+
     onUsbDevicesChanged: {
         if (page.exportUsbId !== "" && !page.usbStillPresent(page.exportUsbId)) page.exportUsbId = ""
         if (page.backupUsbId !== "" && !page.usbStillPresent(page.backupUsbId)) page.backupUsbId = ""
@@ -78,6 +106,19 @@ Item {
             page.restoreUsbId = ""
             page.restoreFiles = []
             page.restoreFileLocation = ""
+        }
+        // 只有一块盘时直接选中：用户插盘后填密码即可导出，不必先猜要点一下列表。
+        // 多块盘时仍保留手动选择，避免把数据写到错误的目标。
+        const writable = page.firstWritableUsb()
+        if (page.exportUsbId === "") page.exportUsbId = writable
+        if (page.backupUsbId === "") page.backupUsbId = writable
+        if (page.restoreUsbId === "") {
+            const mounted = page.firstMountedUsb()
+            if (mounted !== "") {
+                page.restoreUsbId = mounted
+                page.restoreFiles = (typeof systemTools !== "undefined" && systemTools)
+                                    ? systemTools.removableBackups(mounted) : []
+            }
         }
     }
     property string exportUsbId: ""
@@ -566,7 +607,7 @@ Item {
                     Layout.fillWidth: true
                     Layout.preferredHeight: Theme.hit
                     visible: sessionManager.loggedIn
-                    enabled: page.exportUsbId !== ""
+                    enabled: page.exportUsbId !== "" && !page.backupBusy
                     text: I18n.t("导出数据库")
                     accent: true
                     onClicked: page.exportDatabase()
@@ -603,6 +644,13 @@ Item {
                     fontPixelSize: Theme.fontCaption
                     wrapMode: Text.Wrap
                 }
+                CarText {
+                    Layout.fillWidth: true
+                    text: I18n.t("v3 备份包含模块记录；v1 旧备份只恢复历史，v2 会替换模块记录。")
+                    subdued: true
+                    fontPixelSize: Theme.fontCaption
+                    wrapMode: Text.Wrap
+                }
 
                 CarText { Layout.fillWidth: true; text: I18n.t("创建备份"); fontPixelSize: Theme.fontLabel; color: Theme.outline }
                 UsbDevicePicker {
@@ -630,7 +678,7 @@ Item {
                     Layout.fillWidth: true
                     Layout.preferredHeight: Theme.hit
                     visible: sessionManager.loggedIn
-                    enabled: page.backupUsbId !== ""
+                    enabled: page.backupUsbId !== "" && !page.backupBusy
                     text: I18n.t("备份当前用户")
                     onClicked: page.createBackup()
                 }
@@ -716,7 +764,7 @@ Item {
                     Layout.fillWidth: true
                     Layout.preferredHeight: Theme.hit
                     visible: sessionManager.loggedIn
-                    enabled: page.restoreFileLocation !== ""
+                    enabled: page.restoreFileLocation !== "" && !page.backupBusy
                     text: I18n.t("从备份恢复")
                     onClicked: page.requestRestore()
                 }
@@ -748,7 +796,7 @@ Item {
                 CarText {
                     Layout.fillWidth: true
                     visible: sessionManager.isAdmin
-                    text: I18n.t("删除全部历史与读数，账户和密钥保留。不可撤销。")
+                    text: I18n.t("删除全部历史、读数与模块记录，账户和密钥保留。不可撤销。")
                     color: Theme.warning
                     fontPixelSize: Theme.fontCaption
                     wrapMode: Text.Wrap
@@ -767,6 +815,7 @@ Item {
                     Layout.fillWidth: true
                     Layout.preferredHeight: Theme.hit
                     visible: sessionManager.isAdmin
+                    enabled: !page.backupBusy
                     text: I18n.t("清空本用户数据")
                     onClicked: page.requestPurge()
                 }
@@ -896,6 +945,15 @@ Item {
                 onClicked: page.refreshReadings()
             }
 
+
+        }
+
+        ColumnLayout {
+            Layout.fillWidth: true
+            visible: page.showAllSections || page.section === 5
+            spacing: Theme.gap
+
+            HypervisorAdviceView { Layout.fillWidth: true }
         }
 
         ColumnLayout {
@@ -959,6 +1017,13 @@ Item {
                 }
             }
         }
+        }
+    }
+
+    Connections {
+        target: page.hasSecurityService ? securityService : null
+        function onBackupFinished(ok, version, historyCount, recordCount, restore) {
+            page.onBackupFinished(ok, version, historyCount, recordCount, restore)
         }
     }
 
@@ -1163,36 +1228,168 @@ Item {
     }
 
     function exportDatabase() {
-        // 先查用户已经填的密码，再查盘：密码短更容易理解成「我这条没填对」。
-        const pw = exportPassword.text
-        if (pw.length < 8) { message = I18n.t("导出密码至少 8 位"); return }
-        if (page.exportUsbId === "") { message = I18n.t("请先选择 U 盘"); return }
-        const path = page.usbFilePath(page.exportUsbId, "terminal-export-" + page.usbTimestamp() + ".enc")
-        if (path === "") { message = I18n.t("U 盘不可写或已拔出"); return }
-        if (!securityService.exportEncrypted(path, pw)) {
-            message = securityService.lastMessage || I18n.t("导出失败")
-            return
-        }
-        message = I18n.t("已导出到 U 盘")
-        exportPassword.text = ""
+        page.prepareSave("export")
     }
 
     function createBackup() {
-        const pw = backupPassword.text
-        if (pw.length < 8) { message = I18n.t("备份密码至少 8 位"); return }
-        if (page.backupUsbId === "") { message = I18n.t("请先选择 U 盘"); return }
-        const path = page.usbFilePath(page.backupUsbId, "terminal-backup-" + page.usbTimestamp() + ".optbk")
-        if (path === "") { message = I18n.t("U 盘不可写或已拔出"); return }
-        if (!securityService.createBackup(path, pw)) {
-            message = securityService.lastMessage || I18n.t("备份失败")
+        page.prepareSave("backup")
+    }
+
+    function prepareSave(kind) {
+        const passwordField = kind === "export" ? exportPassword : backupPassword
+        const usbId = kind === "export" ? page.exportUsbId : page.backupUsbId
+        const prefix = kind === "export" ? "terminal-export-" : "terminal-backup-"
+        const pw = passwordField.text
+        if (pw.length < 8) {
+            message = kind === "export" ? I18n.t("导出密码至少 8 位") : I18n.t("备份密码至少 8 位")
             return
         }
-        message = I18n.t("已备份到 U 盘")
-        backupPassword.text = ""
-        // 刚写的备份很可能就是要恢复的那一份，顺手刷新列表。
-        if (page.restoreUsbId === page.backupUsbId
-                && typeof systemTools !== "undefined" && systemTools)
-            page.restoreFiles = systemTools.removableBackups(page.backupUsbId)
+        if (usbId === "") { message = I18n.t("请先选择 U 盘"); return }
+        const path = page.usbFilePath(usbId, prefix + page.usbTimestamp() + ".optbk")
+        if (path === "") { message = I18n.t("U 盘不可写或已拔出"); return }
+        page.pendingSaveKind = kind
+        page.pendingSavePath = path
+        page.pendingSavePassword = pw
+        page.message = ""
+        saveConfirm.open()
+    }
+
+    function saveConfirmTitle() {
+        return page.pendingSaveKind === "export"
+            ? I18n.t("确认导出数据库？")
+            : I18n.t("确认备份当前用户？")
+    }
+
+    function saveConfirmBody() {
+        return page.pendingSaveKind === "export"
+            ? I18n.t("将把当前账户的全部历史与模块记录加密写入 U 盘；文件可以在恢复页打开。")
+            : I18n.t("将把当前账户的全部历史与模块记录加密写入 U 盘；文件可以在恢复页打开。")
+    }
+
+    function confirmSave() {
+        const kind = page.pendingSaveKind
+        const path = page.pendingSavePath
+        const pw = page.pendingSavePassword
+        page.pendingSavePassword = ""
+        saveConfirm.close()
+        page.startOperation(kind)
+        if (!securityService.startBackup(path, pw)) {
+            page.message = page.backupErrorText(securityService.lastBackupError)
+            page.finishOperation(false, 0, 0, 0, false)
+            return
+        }
+        if (kind === "export") exportPassword.text = ""
+        else backupPassword.text = ""
+    }
+
+    function startOperation(kind) {
+        page.message = ""
+        page.operationKind = kind
+        page.operationStartedAt = Date.now()
+        page.pendingOperationResult = null
+        backupProgressDialog.open()
+    }
+
+    function finishOperation(ok, version, historyCount, recordCount, restore) {
+        page.pendingOperationResult = { ok: ok, version: version, history: historyCount,
+                                        records: recordCount, restore: restore }
+        const remaining = 2000 - (Date.now() - page.operationStartedAt)
+        if (remaining > 0) {
+            operationMinTimer.interval = remaining
+            operationMinTimer.start()
+        } else {
+            page.finalizeOperation()
+        }
+    }
+
+    function finalizeOperation() {
+        if (!page.pendingOperationResult) return
+        // 操作没结束就不收进度框：只可能由异常路径走到这里。
+        if (page.hasSecurityService && securityService.backupBusy) {
+            operationMinTimer.interval = 250
+            operationMinTimer.start()
+            return
+        }
+        const result = page.pendingOperationResult
+        page.pendingOperationResult = null
+        backupProgressDialog.close()
+        if (!result.ok) {
+            const code = page.hasSecurityService ? securityService.lastBackupError : ""
+            page.resultTitleText = code === "CANCELLED"
+                ? I18n.t("已取消")
+                : (result.restore ? I18n.t("恢复失败") : I18n.t("保存失败"))
+            page.resultBodyText = page.backupErrorText(code)
+            page.resultIsError = true
+            page.message = page.resultBodyText
+            operationResultDialog.open()
+            return
+        }
+        const detail = result.restore
+            ? I18n.t("已恢复 v%1 快照：历史 %2 桶、模块记录 %3 条")
+            : (page.operationKind === "export"
+                ? I18n.t("数据库已导出到 U 盘：历史 %2 桶、模块记录 %3 条")
+                : I18n.t("用户备份已创建：历史 %2 桶、模块记录 %3 条"))
+        page.resultTitleText = result.restore ? I18n.t("恢复成功") : I18n.t("保存成功")
+        page.resultBodyText = detail.replace("%1", String(result.version))
+                                     .replace("%2", String(result.history))
+                                     .replace("%3", String(result.records))
+        page.resultIsError = false
+        page.message = page.resultBodyText
+        if (result.restore) {
+            refreshReadings()
+        } else {
+            const targetUsb = page.operationKind === "export" ? page.exportUsbId : page.backupUsbId
+            if (page.restoreUsbId === targetUsb
+                    && typeof systemTools !== "undefined" && systemTools)
+                page.restoreFiles = systemTools.removableBackups(targetUsb)
+        }
+        operationResultDialog.open()
+    }
+
+    function backupErrorText(code) {
+        switch (code) {
+        case "BAD_PASSWORD_OR_CORRUPT": return I18n.t("密码错误，或备份文件损坏")
+        case "WRONG_USER": return I18n.t("这个备份属于其他用户")
+        case "UNSUPPORTED_VERSION": return I18n.t("备份来自更新版本，请先升级终端")
+        case "STORAGE_UNAVAILABLE": return I18n.t("存储不可用，请检查 U 盘")
+        case "INVALID_ARGUMENT": return I18n.t("参数无效")
+        case "BUSY": return I18n.t("已有备份或恢复任务在进行")
+        case "CANCELLED": return I18n.t("操作已取消")
+        case "NOT_AUTHORIZED": return I18n.t("没有权限或会话已锁定")
+        default: return code || I18n.t("保存失败")
+        }
+    }
+
+    function backupStageText(stage) {
+        switch (stage) {
+        case "export_history": return I18n.t("正在导出历史")
+        case "export_records": return I18n.t("正在导出模块记录")
+        case "seal": return I18n.t("正在加密并写入 U 盘")
+        case "decrypt": return I18n.t("正在解密备份")
+        case "validate": return I18n.t("正在校验备份")
+        case "apply_history": return I18n.t("正在恢复历史")
+        case "apply_records": return I18n.t("正在恢复模块记录")
+        case "commit": return I18n.t("正在提交")
+        default: return I18n.t("正在处理")
+        }
+    }
+
+    function restoreVersionText(version) {
+        switch (version) {
+        case 1: return I18n.t("旧版 v1 备份：只恢复历史；现有模块记录不会被改动。")
+        case 2: return I18n.t("旧版 v2 备份：历史会合并；模块记录会被备份内容替换。")
+        case 3: return I18n.t("v3 完整备份：历史与模块记录都会先清空，再按备份恢复。")
+        default: return I18n.t("无法识别备份版本")
+        }
+    }
+
+    function restoreFinalBody() {
+        switch (page.pendingRestoreVersion) {
+        case 1: return I18n.t("从 v1 备份恢复只会合并历史，现有模块记录保持不变。")
+        case 2: return I18n.t("从 v2 备份恢复会合并历史，并替换现有模块记录。")
+        case 3: return I18n.t("从 v3 备份恢复会覆盖当前账户的全部历史与模块记录，且不可撤销。")
+        default: return I18n.t("从备份恢复会修改当前账户的数据，且不可撤销。")
+        }
     }
 
     function requestRestore() {
@@ -1202,19 +1399,35 @@ Item {
         const path = (typeof systemTools !== "undefined" && systemTools)
                      ? systemTools.resolveRemovablePath(page.restoreFileLocation, false) : ""
         if (path === "") { message = I18n.t("U 盘已拔出或备份文件不存在"); return }
+        const version = securityService.backupVersion(path)
+        if (version === 0) { message = I18n.t("无法识别备份文件，文件可能已损坏"); return }
+        if (version > 3) { message = I18n.t("备份来自更新版本，请先升级终端"); return }
         pendingRestorePath = path
         pendingRestorePassword = pw
+        pendingRestoreVersion = version
+        message = ""
         restoreConfirm.open()
     }
 
+    function requestRestoreFinalConfirm() {
+        restoreConfirm.close()
+        restoreFinalConfirm.open()
+    }
+
     function confirmRestore() {
-        const ok = securityService.restoreBackup(pendingRestorePath, pendingRestorePassword)
-        message = ok ? I18n.t("已从备份恢复")
-                     : (securityService.lastMessage || I18n.t("恢复失败"))
+        restoreFinalConfirm.close()
+        page.startOperation("restore")
+        const ok = securityService.startRestore(pendingRestorePath, pendingRestorePassword)
         pendingRestorePassword = ""
         restorePassword.text = ""
-        restoreConfirm.close()
-        if (ok) refreshReadings()
+        if (!ok) {
+            page.message = page.backupErrorText(securityService.lastBackupError)
+            page.finishOperation(false, 0, 0, 0, true)
+        }
+    }
+
+    function onBackupFinished(ok, version, historyCount, recordCount, restore) {
+        page.finishOperation(ok, version, historyCount, recordCount, restore)
     }
 
     function requestPurge() {
@@ -1456,6 +1669,53 @@ Item {
     }
 
     Popup {
+        id: saveConfirm
+        objectName: "saveConfirmDialog"
+        parent: Overlay.overlay
+        x: parent ? (parent.width - width) / 2 : 0
+        y: parent ? (parent.height - height) / 2 : 0
+        modal: true
+        dim: true
+        closePolicy: Popup.NoAutoClose
+        Overlay.modal: Rectangle { color: Qt.rgba(Theme.background.r, Theme.background.g, Theme.background.b, 0.55) }
+        padding: Theme.gap
+        width: Math.min(460 * Theme.scaleFactor, (parent ? parent.width : 800) - Theme.gap * 4)
+        background: Rectangle { radius: Theme.shapeLarge; color: Theme.surface; border.color: Theme.outline; border.width: 1 }
+        contentItem: ColumnLayout {
+            spacing: Theme.gap / 2
+            CarText { Layout.fillWidth: true; text: page.saveConfirmTitle(); fontPixelSize: Theme.title; color: Theme.foreground }
+            CarText {
+                Layout.fillWidth: true
+                text: page.saveConfirmBody()
+                color: Theme.warning
+                fontPixelSize: Theme.fontLabel
+                wrapMode: Text.WordWrap
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: Theme.gap / 2
+                CarButton {
+                    objectName: "saveConfirmCancel"
+                    Layout.fillWidth: true
+                    text: I18n.t("取消")
+                    onClicked: {
+                        page.pendingSavePassword = ""
+                        page.pendingSaveKind = ""
+                        saveConfirm.close()
+                    }
+                }
+                CarButton {
+                    objectName: "saveConfirmButton"
+                    Layout.fillWidth: true
+                    text: I18n.t("确认")
+                    accent: true
+                    onClicked: page.confirmSave()
+                }
+            }
+        }
+    }
+
+    Popup {
         id: restoreConfirm
         objectName: "restoreConfirmDialog"
         parent: Overlay.overlay
@@ -1482,7 +1742,7 @@ Item {
             CarText { Layout.fillWidth: true; text: I18n.t("确认从备份恢复？"); fontPixelSize: Theme.title; color: Theme.foreground }
             CarText {
                 Layout.fillWidth: true
-                text: I18n.t("当前用户的数据会被备份内容覆盖，且不可撤销。")
+                text: page.restoreVersionText(page.pendingRestoreVersion)
                 color: Theme.warning
                 fontPixelSize: Theme.fontLabel
                 wrapMode: Text.WordWrap
@@ -1499,14 +1759,166 @@ Item {
                 CarButton {
                     objectName: "restoreConfirm"
                     Layout.fillWidth: true
-                    text: I18n.t("确认恢复")
+                    text: I18n.t("下一步")
                     accent: true
-                    onClicked: page.confirmRestore()
+                    onClicked: page.requestRestoreFinalConfirm()
                 }
             }
                 }
             }
         }
+    }
+
+    Popup {
+        id: restoreFinalConfirm
+        objectName: "restoreFinalConfirmDialog"
+        parent: Overlay.overlay
+        x: parent ? (parent.width - width) / 2 : 0
+        y: parent ? (parent.height - height) / 2 : 0
+        modal: true
+        dim: true
+        closePolicy: Popup.NoAutoClose
+        Overlay.modal: Rectangle { color: Qt.rgba(Theme.background.r, Theme.background.g, Theme.background.b, 0.55) }
+        padding: Theme.gap
+        width: Math.min(460 * Theme.scaleFactor, (parent ? parent.width : 800) - Theme.gap * 4)
+        background: Rectangle { radius: Theme.shapeLarge; color: Theme.surface; border.color: Theme.outline; border.width: 1 }
+        contentItem: ColumnLayout {
+            spacing: Theme.gap / 2
+            CarText { Layout.fillWidth: true; text: I18n.t("确认覆盖当前账户？"); fontPixelSize: Theme.title; color: Theme.foreground }
+            CarText {
+                Layout.fillWidth: true
+                text: page.restoreFinalBody()
+                color: Theme.danger
+                fontPixelSize: Theme.fontLabel
+                wrapMode: Text.WordWrap
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: Theme.gap / 2
+                CarButton {
+                    objectName: "restoreFinalCancel"
+                    Layout.fillWidth: true
+                    text: I18n.t("取消")
+                    onClicked: {
+                        page.pendingRestorePassword = ""
+                        restoreFinalConfirm.close()
+                    }
+                }
+                CarButton {
+                    objectName: "restoreFinalConfirm"
+                    Layout.fillWidth: true
+                    text: I18n.t("确认恢复")
+                    buttonColor: Theme.dangerContainer
+                    onClicked: page.confirmRestore()
+                }
+            }
+        }
+    }
+
+    // 保存/导出/备份/恢复后台任务：模态进度，取消只会回滚，不会留下半份数据。
+    Popup {
+        id: backupProgressDialog
+        objectName: "backupProgressDialog"
+        parent: Overlay.overlay
+        x: parent ? (parent.width - width) / 2 : 0
+        y: parent ? (parent.height - height) / 2 : 0
+        modal: true
+        dim: true
+        closePolicy: Popup.NoAutoClose
+        Overlay.modal: Rectangle { color: Qt.rgba(Theme.background.r, Theme.background.g, Theme.background.b, 0.55) }
+        padding: Theme.gap
+        width: Math.min(460 * Theme.scaleFactor, (parent ? parent.width : 800) - Theme.gap * 4)
+        background: Rectangle { radius: Theme.shapeLarge; color: Theme.surface; border.color: Theme.outline; border.width: 1 }
+        contentItem: ColumnLayout {
+            spacing: Theme.gap / 2
+            CarText {
+                Layout.fillWidth: true
+                text: page.operationKind === "restore"
+                      ? I18n.t("正在恢复备份")
+                      : (page.operationKind === "export" ? I18n.t("正在导出数据库") : I18n.t("正在备份"))
+                fontPixelSize: Theme.title
+                color: Theme.foreground
+            }
+            ProgressBar {
+                Layout.fillWidth: true
+                from: 0
+                to: 100
+                value: Math.max(0, page.hasSecurityService ? securityService.backupProgress : 0)
+                indeterminate: page.hasSecurityService && securityService.backupProgress < 0
+            }
+            CarText {
+                Layout.fillWidth: true
+                text: page.hasSecurityService
+                      ? page.backupStageText(securityService.backupStage)
+                      : I18n.t("正在处理")
+                subdued: true
+                fontPixelSize: Theme.fontCaption
+                wrapMode: Text.Wrap
+            }
+            CarButton {
+                objectName: "backupCancelButton"
+                Layout.fillWidth: true
+                Layout.preferredHeight: Theme.hit
+                text: I18n.t("取消")
+                enabled: page.hasSecurityService && securityService.backupBusy
+                onClicked: securityService.cancelBackup()
+            }
+        }
+    }
+
+    Popup {
+        id: operationResultDialog
+        objectName: "operationResultDialog"
+        parent: Overlay.overlay
+        x: parent ? (parent.width - width) / 2 : 0
+        y: parent ? (parent.height - height) / 2 : 0
+        modal: true
+        dim: true
+        closePolicy: Popup.NoAutoClose
+        Overlay.modal: Rectangle { color: Qt.rgba(Theme.background.r, Theme.background.g, Theme.background.b, 0.55) }
+        padding: Theme.gap
+        width: Math.min(460 * Theme.scaleFactor, (parent ? parent.width : 800) - Theme.gap * 4)
+        background: Rectangle {
+            radius: Theme.shapeLarge
+            color: Theme.surface
+            border.color: page.resultIsError ? Theme.danger : Theme.outlineVariant
+            border.width: 1
+        }
+        contentItem: ColumnLayout {
+            spacing: Theme.gap / 2
+            CarText {
+                Layout.fillWidth: true
+                text: page.resultTitleText
+                fontPixelSize: Theme.title
+                color: page.resultIsError ? Theme.danger : Theme.accent
+            }
+            CarText {
+                Layout.fillWidth: true
+                text: page.resultBodyText
+                color: Theme.foreground
+                fontPixelSize: Theme.fontLabel
+                wrapMode: Text.WordWrap
+            }
+            CarButton {
+                objectName: "operationResultOk"
+                Layout.fillWidth: true
+                Layout.preferredHeight: Theme.hit
+                text: I18n.t("知道了")
+                accent: true
+                onClicked: operationResultDialog.close()
+            }
+        }
+        onClosed: {
+            page.resultTitleText = ""
+            page.resultBodyText = ""
+        }
+    }
+
+    Timer {
+        id: operationMinTimer
+        interval: 2000
+        repeat: false
+        onTriggered: page.finalizeOperation()
     }
 
     // 删除账户的二次确认：PIN 已经验过，这里是最后一道门。
@@ -1611,7 +2023,7 @@ Item {
             CarText { Layout.fillWidth: true; text: I18n.t("确认清空本用户数据？"); fontPixelSize: Theme.title; color: Theme.foreground }
             CarText {
                 Layout.fillWidth: true
-                text: I18n.t("全部历史与读数会被删除，账户和密钥保留，操作不可撤销。")
+                text: I18n.t("全部历史、读数与模块记录会被删除，账户和密钥保留，操作不可撤销。")
                 color: Theme.warning
                 fontPixelSize: Theme.fontLabel
                 wrapMode: Text.WordWrap

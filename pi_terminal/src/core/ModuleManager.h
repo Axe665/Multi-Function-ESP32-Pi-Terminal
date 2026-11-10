@@ -8,6 +8,7 @@
 #include <functional>
 #include <memory>
 #include "modules/api/pi_module_api.h"
+#include "core/DataSchema.h"
 
 namespace security { class ModuleWorkerClient; }
 class NetworkGate;
@@ -32,6 +33,7 @@ public:
     void setNetworkGate(NetworkGate *gate) { networkGate_ = gate; }
     void disconnectRequest(const QString &session, const QJsonObject &request);
     QJsonObject manifest(const QString &session) const;
+    DataSchema dataSchema(const QString &session) const;
     QString page(const QString &session) const;
     // 已加载模块的包版本（manifest 的 package_version 或 version）。
     QString packageVersion(const QString &session) const;
@@ -54,6 +56,7 @@ private:
         ModuleManager *owner;
         QString session, directory;
         QJsonObject manifest;
+        DataSchema dataSchema;
         security::ModuleWorkerClient *worker = nullptr;
         // 只有在回退模式下才用到；正常情况下为空。
         QLibrary *library = nullptr;

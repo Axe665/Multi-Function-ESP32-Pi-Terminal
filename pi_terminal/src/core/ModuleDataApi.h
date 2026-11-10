@@ -4,6 +4,9 @@
 #include <QString>
 #include <QVariantList>
 #include <QVariantMap>
+#include <QElapsedTimer>
+
+#include "core/DataSchema.h"
 
 namespace security {
 class UserDatabase;
@@ -30,6 +33,8 @@ class ModuleDataApi : public QObject
     Q_OBJECT
     Q_PROPERTY(QString scope READ scope CONSTANT)
     Q_PROPERTY(bool ready READ ready NOTIFY readyChanged)
+    Q_PROPERTY(bool schemaReady READ schemaReady NOTIFY schemaChanged)
+    Q_PROPERTY(QString lastError READ lastError NOTIFY lastErrorChanged)
 
 public:
     ModuleDataApi(int moduleId, QString instance, QObject *parent = nullptr);
@@ -38,13 +43,38 @@ public:
     void setDatabase(security::UserDatabase *database);
     void setSessionManager(security::SessionManager *session);
     void setInstance(const QString &instance);
+    // Manifest data_schema for this module; missing = legacy module.
+    void setDataSchema(const DataSchema &schema);
+    // 用户设置的天数；0 = 永久。只在 pruneRecords 时使用。
+    void setRetentionDays(int days) { retentionDays_ = days; }
 
     QString scope() const;
     bool ready() const;
+    bool schemaReady() const { return schema_.isValid(); }
+    QString lastError() const { return lastError_; }
 
     // ---- 传感器样本 ----
     // sample 是模块 schema 的字段字典（temperature_c / humidity_rh / ...）。
     // 缺失字段按 null 写入，不用 0 伪造。
+    // Validate a record against the manifest schema without writing.
+    // Empty string = valid; otherwise a stable SCHEMA_* code (optionally :field).
+    Q_INVOKABLE QString validateRecord(const QString &record, const QVariantMap &fields) const;
+
+    // v3 API（P1）：只能写 data_schema 声明过的 record。
+    // 返回 {ok:true,id} 或 {ok:false,error}；metadata 键 source/recorded_at/valid
+    // 不进入 payload，避免和模块字段混淆。
+    Q_INVOKABLE QVariantMap append(const QString &record, const QVariantMap &fields);
+    // 批量写入（≤64 条/批，原子）：任一条校验失败则整批不写。
+    Q_INVOKABLE QVariantMap appendBatch(const QString &record, const QVariantList &rows);
+    // options: {from,to,limit}；返回扁平字段行 + id/record/recorded_at/received_at/source/valid。
+    Q_INVOKABLE QVariantList query(const QString &record, const QVariantMap &options = {}) const;
+    // options: {spanMs,stepMs}；返回 [{t,n,mean,min,max}]，空桶省略。
+    Q_INVOKABLE QVariantList series(const QString &record, const QString &field,
+                                    const QVariantMap &options = {}) const;
+    // 按 schema 的 retention_days 与用户设置取更短者清理；返回删除行数。
+    Q_INVOKABLE int pruneRecords(int userRetentionDays);
+    Q_INVOKABLE QStringList records() const { return schema_.recordNames(); }
+
     Q_INVOKABLE bool appendSample(const QVariantMap &sample);
     // 最近 N 条；每条含 received_at / source / valid 与各字段。
     Q_INVOKABLE QVariantList recentSamples(int limit = 50) const;
@@ -71,15 +101,29 @@ public:
 
 signals:
     void readyChanged();
+    void schemaChanged();
+    // append/query 失败时的最近错误码（QML 也可读 append 的返回对象）。
+    void lastErrorChanged();
     // 任何写入成功后发出，模块页据此刷新自己的视图。
     void dataChanged();
 
 private:
     static bool keyIsValid(const QString &key);
     bool checkReady() const;
+    bool writesBlocked() const;
+    bool allowWrite(int count = 1);
+    bool appendRaw(const QString &record, const QString &kind, int schemaVersion,
+                   int retentionDays, const QVariantMap &fields, const QString &source,
+                   qint64 recordedAt, bool valid, qint64 *idOut = nullptr);
 
     security::UserDatabase *database_ = nullptr;
     security::SessionManager *session_ = nullptr;
     int moduleId_ = 0;
     QString instance_;
+    DataSchema schema_;
+    int retentionDays_ = 0;
+    QString lastError_;
+    QElapsedTimer writeClock_;
+    qint64 writeWindowStart_ = 0;
+    int writeCount_ = 0;
 };

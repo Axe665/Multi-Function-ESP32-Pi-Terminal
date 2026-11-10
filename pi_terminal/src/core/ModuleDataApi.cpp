@@ -6,38 +6,9 @@
 #include <QDateTime>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QMap>
 
 namespace {
-
-// 模块 schema 的字段名 → SensorSample 字段。只认识这些，其余忽略，
-// 避免模块把任意键塞进样本表。
-enum class Field { Temperature, Humidity, Pressure, Light, BatteryV, BatteryPct };
-
-Field fieldOf(const QString &name, bool *ok) {
-    static const QHash<QString, Field> map{
-        {QStringLiteral("temperature_c"), Field::Temperature},
-        {QStringLiteral("temperature_C"), Field::Temperature},
-        {QStringLiteral("humidity_rh"), Field::Humidity},
-        {QStringLiteral("humidity_RH"), Field::Humidity},
-        {QStringLiteral("pressure_hpa"), Field::Pressure},
-        {QStringLiteral("pressure_hPa"), Field::Pressure},
-        {QStringLiteral("light_lux"), Field::Light},
-        {QStringLiteral("battery_v"), Field::BatteryV},
-        {QStringLiteral("battery_pct"), Field::BatteryPct},
-    };
-    const auto it = map.constFind(name);
-    const bool found = it != map.constEnd();
-    if (ok) *ok = found;
-    // 未命中时不能解引用 end()：返回一个占位值，由调用方看 *ok。
-    return found ? it.value() : Field::Temperature;
-}
-
-security::SampleSource sourceOf(const QString &name) {
-    if (name == QLatin1String("device.auto")) return security::SampleSource::DeviceAuto;
-    if (name == QLatin1String("device.manual")) return security::SampleSource::DeviceManual;
-    if (name == QLatin1String("user.entry")) return security::SampleSource::UserEntry;
-    return security::SampleSource::Unknown;
-}
 
 QString sourceName(security::SampleSource source) {
     switch (source) {
@@ -79,6 +50,251 @@ void ModuleDataApi::setInstance(const QString &instance) {
     emit readyChanged();
 }
 
+void ModuleDataApi::setDataSchema(const DataSchema &schema)
+{
+    schema_ = schema;
+    emit schemaChanged();
+}
+
+QString ModuleDataApi::validateRecord(const QString &record, const QVariantMap &fields) const
+{
+    return schema_.validateRecord(record, QJsonObject::fromVariantMap(fields));
+}
+
+bool ModuleDataApi::allowWrite(int count)
+{
+    if (count <= 0) return false;
+    if (!writeClock_.isValid()) writeClock_.start();
+    const qint64 now = writeClock_.elapsed();
+    if (writeWindowStart_ == 0 || now - writeWindowStart_ >= 1000) {
+        writeWindowStart_ = now;
+        writeCount_ = 0;
+    }
+    if (writeCount_ + count > 100) {
+        lastError_ = QStringLiteral("RATE_LIMITED");
+        emit lastErrorChanged();
+        return false;
+    }
+    writeCount_ += count;
+    return true;
+}
+
+bool ModuleDataApi::appendRaw(const QString &record, const QString &kind, int schemaVersion,
+                              int retentionDays, const QVariantMap &fields,
+                              const QString &source, qint64 recordedAt, bool valid,
+                              qint64 *idOut)
+{
+    if (!checkReady() || instance_.isEmpty()) {
+        lastError_ = QStringLiteral("NOT_READY");
+        emit lastErrorChanged();
+        return false;
+    }
+    if (writesBlocked()) {
+        lastError_ = QStringLiteral("BUSY_BACKUP");
+        emit lastErrorChanged();
+        return false;
+    }
+    if (!allowWrite()) return false;
+
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    const qint64 recorded = recordedAt > 0 ? recordedAt : now;
+    qint64 id = 0;
+    if (!database_->appendModuleRecord(moduleId_, instance_, record, kind, schemaVersion,
+                                       retentionDays, recorded, now, source,
+                                       QJsonObject::fromVariantMap(fields), valid, &id)) {
+        lastError_ = QStringLiteral("STORAGE_UNAVAILABLE");
+        emit lastErrorChanged();
+        return false;
+    }
+    if (idOut) *idOut = id;
+    lastError_.clear();
+    emit lastErrorChanged();
+    emit dataChanged();
+    return true;
+}
+
+QVariantMap ModuleDataApi::append(const QString &record, const QVariantMap &fields)
+{
+    if (!checkReady()) return {{QStringLiteral("ok"), false},
+                               {QStringLiteral("error"), QStringLiteral("NOT_READY")}};
+    if (!schema_.isValid()) return {{QStringLiteral("ok"), false},
+                                     {QStringLiteral("error"), QStringLiteral("SCHEMA_UNAVAILABLE")}};
+    const auto definition = schema_.record(record);
+    if (!definition) return {{QStringLiteral("ok"), false},
+                              {QStringLiteral("error"), QStringLiteral("SCHEMA_UNKNOWN_RECORD")}};
+
+    QVariantMap data = fields;
+    const QString source = data.contains(QStringLiteral("source"))
+        ? data.take(QStringLiteral("source")).toString() : QStringLiteral("device.auto");
+    const bool valid = data.contains(QStringLiteral("valid"))
+        ? data.take(QStringLiteral("valid")).toBool() : true;
+    qint64 recordedAt = data.contains(QStringLiteral("recorded_at"))
+        ? data.take(QStringLiteral("recorded_at")).toLongLong() : 0;
+    data.remove(QStringLiteral("invalid_reason"));
+
+    const QJsonObject payload = QJsonObject::fromVariantMap(data);
+    const QString validation = schema_.validateRecord(record, payload);
+    if (!validation.isEmpty()) {
+        lastError_ = validation;
+        emit lastErrorChanged();
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), validation}};
+    }
+    if (recordedAt <= 0 && data.contains(QStringLiteral("measured_at")))
+        recordedAt = data.value(QStringLiteral("measured_at")).toLongLong();
+
+    qint64 id = 0;
+    if (!appendRaw(record, definition->kind, schema_.version(), definition->retentionDays,
+                   data, source, recordedAt, valid, &id)) {
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), lastError_}};
+    }
+    return {{QStringLiteral("ok"), true}, {QStringLiteral("id"), id}};
+}
+
+QVariantMap ModuleDataApi::appendBatch(const QString &record, const QVariantList &rows)
+{
+    if (!checkReady()) return {{QStringLiteral("ok"), false},
+                               {QStringLiteral("error"), QStringLiteral("NOT_READY")}};
+    if (!schema_.isValid()) return {{QStringLiteral("ok"), false},
+                                     {QStringLiteral("error"), QStringLiteral("SCHEMA_UNAVAILABLE")}};
+    const auto definition = schema_.record(record);
+    if (!definition) return {{QStringLiteral("ok"), false},
+                              {QStringLiteral("error"), QStringLiteral("SCHEMA_UNKNOWN_RECORD")}};
+    if (rows.isEmpty() || rows.size() > 64) return {{QStringLiteral("ok"), false},
+                                                     {QStringLiteral("error"), QStringLiteral("BATCH_LIMIT")}};
+    if (writesBlocked()) return {{QStringLiteral("ok"), false},
+                                  {QStringLiteral("error"), QStringLiteral("BUSY_BACKUP")}};
+    if (!allowWrite(rows.size())) return {{QStringLiteral("ok"), false},
+                                           {QStringLiteral("error"), QStringLiteral("RATE_LIMITED")}};
+
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    QVector<security::UserDatabase::ModuleRecord> records;
+    records.reserve(rows.size());
+    for (int index = 0; index < rows.size(); ++index) {
+        const QVariantMap input = rows.at(index).toMap();
+        QVariantMap data = input;
+        const QString source = data.contains(QStringLiteral("source"))
+            ? data.take(QStringLiteral("source")).toString() : QStringLiteral("device.auto");
+        const bool valid = data.contains(QStringLiteral("valid"))
+            ? data.take(QStringLiteral("valid")).toBool() : true;
+        qint64 recordedAt = data.contains(QStringLiteral("recorded_at"))
+            ? data.take(QStringLiteral("recorded_at")).toLongLong() : 0;
+        data.remove(QStringLiteral("invalid_reason"));
+        const QJsonObject payload = QJsonObject::fromVariantMap(data);
+        const QString validation = schema_.validateRecord(record, payload);
+        if (!validation.isEmpty()) {
+            lastError_ = QStringLiteral("BATCH_ITEM_%1:%2").arg(index).arg(validation);
+            emit lastErrorChanged();
+            return {{QStringLiteral("ok"), false},
+                    {QStringLiteral("error"), lastError_},
+                    {QStringLiteral("index"), index}};
+        }
+        if (recordedAt <= 0 && data.contains(QStringLiteral("measured_at")))
+            recordedAt = data.value(QStringLiteral("measured_at")).toLongLong();
+        security::UserDatabase::ModuleRecord entry;
+        entry.moduleId = moduleId_;
+        entry.instance = instance_;
+        entry.record = record;
+        entry.kind = definition->kind;
+        entry.schemaVersion = schema_.version();
+        entry.retentionDays = definition->retentionDays;
+        entry.recordedAt = recordedAt > 0 ? recordedAt : now;
+        entry.receivedAt = now;
+        entry.source = source;
+        entry.payload = payload;
+        entry.valid = valid;
+        records.append(entry);
+    }
+
+    if (!database_->appendModuleRecords(records)) {
+        lastError_ = QStringLiteral("STORAGE_UNAVAILABLE");
+        emit lastErrorChanged();
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), lastError_}};
+    }
+    lastError_.clear();
+    emit lastErrorChanged();
+    emit dataChanged();
+    return {{QStringLiteral("ok"), true}, {QStringLiteral("count"), records.size()}};
+}
+
+QVariantList ModuleDataApi::query(const QString &record, const QVariantMap &options) const
+{
+    QVariantList out;
+    if (!checkReady()) return out;
+    if (!schema_.isValid() || !schema_.record(record)) {
+        const_cast<ModuleDataApi *>(this)->lastError_ = QStringLiteral("SCHEMA_UNKNOWN_RECORD");
+        return out;
+    }
+    const qint64 from = options.value(QStringLiteral("from"), -1).toLongLong();
+    const qint64 to = options.value(QStringLiteral("to"),
+                                    QDateTime::currentMSecsSinceEpoch()).toLongLong();
+    const int limit = qBound(1, options.value(QStringLiteral("limit"), 100).toInt(), 5000);
+    for (const auto &entry : database_->queryModuleRecords(moduleId_, instance_, record,
+                                                           from, to, limit)) {
+        QVariantMap row = entry.payload.toVariantMap();
+        row.insert(QStringLiteral("id"), entry.id);
+        row.insert(QStringLiteral("record"), entry.record);
+        row.insert(QStringLiteral("kind"), entry.kind);
+        row.insert(QStringLiteral("recorded_at"), entry.recordedAt);
+        row.insert(QStringLiteral("received_at"), entry.receivedAt);
+        row.insert(QStringLiteral("source"), entry.source);
+        row.insert(QStringLiteral("valid"), entry.valid);
+        out.append(row);
+    }
+    return out;
+}
+
+QVariantList ModuleDataApi::series(const QString &record, const QString &field,
+                                   const QVariantMap &options) const
+{
+    QVariantList out;
+    if (!checkReady() || !schema_.isValid()) return out;
+    const auto definition = schema_.record(record);
+    if (!definition || !definition->fields.contains(field)) return out;
+    const QString type = definition->fields.value(field).type;
+    if (type != QLatin1String("int") && type != QLatin1String("double")) return out;
+
+    const qint64 spanMs = options.value(QStringLiteral("spanMs"), 24LL * 3600 * 1000).toLongLong();
+    const qint64 stepMs = options.value(QStringLiteral("stepMs"), 3600LL * 1000).toLongLong();
+    if (spanMs <= 0 || stepMs <= 0) return out;
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    struct Bucket { double sum = 0; double low = 0; double high = 0; int count = 0; };
+    QMap<qint64, Bucket> buckets;
+    for (const auto &entry : database_->queryModuleRecords(moduleId_, instance_, record,
+                                                           now - spanMs, now, 10000)) {
+        const QJsonValue value = entry.payload.value(field);
+        if (!value.isDouble()) continue;
+        const double number = value.toDouble();
+        const qint64 key = entry.recordedAt / stepMs * stepMs;
+        Bucket &bucket = buckets[key];
+        bucket.sum += number;
+        bucket.count++;
+        if (bucket.count == 1) { bucket.low = number; bucket.high = number; }
+        else { bucket.low = qMin(bucket.low, number); bucket.high = qMax(bucket.high, number); }
+    }
+    for (auto it = buckets.cbegin(); it != buckets.cend(); ++it) {
+        QVariantMap item;
+        item.insert(QStringLiteral("t"), it.key());
+        item.insert(QStringLiteral("n"), it.value().count);
+        item.insert(QStringLiteral("mean"), it.value().sum / it.value().count);
+        item.insert(QStringLiteral("min"), it.value().low);
+        item.insert(QStringLiteral("max"), it.value().high);
+        out.append(item);
+    }
+    return out;
+}
+
+int ModuleDataApi::pruneRecords(int userRetentionDays)
+{
+    if (!checkReady() || !database_ || writesBlocked()) return 0;
+    const int days = qMax(0, userRetentionDays);
+    retentionDays_ = days;
+    return database_->pruneModuleRecords(QDateTime::currentMSecsSinceEpoch(), days);
+}
+
+bool ModuleDataApi::writesBlocked() const {
+    return database_ && database_->externalWritesBlocked();
+}
+
 QString ModuleDataApi::scope() const {
     return QStringLiteral("module-%1/%2").arg(moduleId_).arg(instance_);
 }
@@ -104,52 +320,66 @@ bool ModuleDataApi::keyIsValid(const QString &key) {
     return true;
 }
 
-bool ModuleDataApi::appendSample(const QVariantMap &sample) {
+bool ModuleDataApi::appendSample(const QVariantMap &sample)
+{
     if (!checkReady() || instance_.isEmpty()) return false;
 
-    security::SensorSample record;
-    // 接收时间由宿主填，不接受模块自报（报告 §11.4）。
-    record.receivedAtMs = QDateTime::currentMSecsSinceEpoch();
-    record.sampleSeq = qint64(sample.value(QStringLiteral("sample_seq")).toDouble());
-    record.deviceId = instance_;
-    record.source = sourceOf(sample.value(QStringLiteral("source")).toString());
-    record.valid = sample.value(QStringLiteral("valid"), true).toBool();
-    record.invalidReason = sample.value(QStringLiteral("invalid_reason")).toString();
+    QVariantMap payload;
+    const auto putNumber = [&sample, &payload](const char *source, const char *target) {
+        const QVariant value = sample.value(QString::fromLatin1(source));
+        if (!value.isValid() || value.isNull()) return;
+        bool ok = false;
+        const double number = value.toDouble(&ok);
+        if (!ok || !std::isfinite(number)) return;
+        payload.insert(QString::fromLatin1(target), number);
+    };
+    putNumber("temperature_c", "temperature_c");
+    putNumber("temperature_C", "temperature_c");
+    putNumber("humidity_rh", "humidity_rh");
+    putNumber("humidity_RH", "humidity_rh");
+    putNumber("pressure_hpa", "pressure_hpa");
+    putNumber("pressure_hPa", "pressure_hpa");
+    putNumber("light_lux", "light_lux");
+    putNumber("battery_v", "battery_v");
+    putNumber("battery_pct", "battery_pct");
+    payload.insert(QStringLiteral("sample_seq"),
+                   double(sample.value(QStringLiteral("sample_seq")).toLongLong()));
+    payload.insert(QStringLiteral("device_id"), instance_);
+    const QString invalidReason = sample.value(QStringLiteral("invalid_reason")).toString();
+    if (!invalidReason.isEmpty()) payload.insert(QStringLiteral("invalid_reason"), invalidReason);
 
-    // 逐字段填值；缺失必须保持 hasXxx=false（写 null），不能补 0。
-    for (auto it = sample.constBegin(); it != sample.constEnd(); ++it) {
-        bool known = false;
-        const Field field = fieldOf(it.key(), &known);
-        if (!known) continue;
-        // null 与"字段缺失"等价：都按缺失处理。
-        if (!it.value().isValid() || it.value().isNull()) continue;
-        const double value = it.value().toDouble();
-        if (!std::isfinite(value)) continue;
-        switch (field) {
-        case Field::Temperature: record.hasTemperature = true; record.temperatureC = value; break;
-        case Field::Humidity: record.hasHumidity = true; record.humidityRh = value; break;
-        case Field::Pressure: record.hasPressure = true; record.pressureHpa = value; break;
-        case Field::Light: record.hasLight = true; record.lightLux = value; break;
-        case Field::BatteryV: record.hasBatteryV = true; record.batteryV = value; break;
-        case Field::BatteryPct: record.hasBatteryPct = true; record.batteryPct = int(value); break;
-        }
-    }
-
-    if (!database_->appendSample(record)) return false;
-    emit dataChanged();
-    return true;
+    const QString source = sample.value(QStringLiteral("source")).toString();
+    const bool valid = sample.value(QStringLiteral("valid"), true).toBool();
+    return appendRaw(QStringLiteral("sample.environment"), QStringLiteral("sample"), 1, 365,
+                     payload, source, QDateTime::currentMSecsSinceEpoch(), valid);
 }
 
-QVariantList ModuleDataApi::recentSamples(int limit) const {
+QVariantList ModuleDataApi::recentSamples(int limit) const
+{
     QVariantList out;
     if (!checkReady()) return out;
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    const auto rows = database_->queryModuleRecords(moduleId_, instance_,
+                                                    QStringLiteral("sample.environment"),
+                                                    -1, now, limit);
+    if (!rows.isEmpty()) {
+        for (const auto &entry : rows) {
+            QVariantMap item = entry.payload.toVariantMap();
+            item.insert(QStringLiteral("received_at"), entry.receivedAt);
+            item.insert(QStringLiteral("source"), entry.source);
+            item.insert(QStringLiteral("valid"), entry.valid);
+            out.append(item);
+        }
+        return out;
+    }
+
+    // 旧库还没迁移时仍能读：老 API 只读兜底，不再写旧表。
     for (const auto &record : database_->queryRecent(limit)) {
         QVariantMap item;
         item.insert(QStringLiteral("received_at"), record.receivedAtMs);
         item.insert(QStringLiteral("sample_seq"), record.sampleSeq);
         item.insert(QStringLiteral("source"), sourceName(record.source));
         item.insert(QStringLiteral("valid"), record.valid);
-        // 缺失值不放进 map：QML 侧用 undefined 判断"未检测"。
         if (record.hasTemperature) item.insert(QStringLiteral("temperature_c"), record.temperatureC);
         out.append(item);
     }
@@ -172,42 +402,67 @@ QVariantList ModuleDataApi::historySeries(qint64 spanMs, qint64 stepMs) const {
     return out;
 }
 
-bool ModuleDataApi::appendMeasurement(const QVariantMap &measurement) {
+bool ModuleDataApi::appendMeasurement(const QVariantMap &measurement)
+{
     if (!checkReady()) return false;
 
-    security::UserDatabase::Measurement record;
-    record.receivedAtMs = QDateTime::currentMSecsSinceEpoch();
-    record.source = measurement.value(QStringLiteral("source"),
-                                      QStringLiteral("unknown")).toString();
-    record.deviceId = instance_;
-    record.deviceModel = measurement.value(QStringLiteral("device_model")).toString();
-    record.unit = measurement.value(QStringLiteral("unit"), QStringLiteral("mmHg")).toString();
-    record.valid = measurement.value(QStringLiteral("valid"), true).toBool();
-    record.invalidReason = measurement.value(QStringLiteral("invalid_reason")).toString();
-
-    // 逐指标判缺失：undefined / null / 非数字都视为未测，不补 0。
-    const auto take = [&measurement](const char *key, double *out) {
-        const QVariant v = measurement.value(QString::fromLatin1(key));
-        if (!v.isValid() || v.isNull()) return false;
+    QVariantMap payload;
+    const auto take = [&measurement, &payload](const char *key) {
+        const QVariant value = measurement.value(QString::fromLatin1(key));
+        if (!value.isValid() || value.isNull()) return false;
         bool ok = false;
-        const double d = v.toDouble(&ok);
-        if (!ok || !std::isfinite(d)) return false;
-        *out = d;
+        const double number = value.toDouble(&ok);
+        if (!ok || !std::isfinite(number)) return false;
+        payload.insert(QString::fromLatin1(key), number);
         return true;
     };
-    record.hasSystolic = take("systolic", &record.systolic);
-    record.hasDiastolic = take("diastolic", &record.diastolic);
-    record.hasPulse = take("pulse", &record.pulse);
+    const bool hasSystolic = take("systolic");
+    const bool hasDiastolic = take("diastolic");
+    const bool hasPulse = take("pulse");
+    if (!hasSystolic && !hasDiastolic && !hasPulse) return false;
 
-    if (!record.hasSystolic && !record.hasDiastolic && !record.hasPulse) return false;
-    if (!database_->appendMeasurement(record)) return false;
-    emit dataChanged();
-    return true;
+    const QString unit = measurement.value(QStringLiteral("unit"), QStringLiteral("mmHg")).toString();
+    const QString model = measurement.value(QStringLiteral("device_model")).toString();
+    if (!unit.isEmpty()) payload.insert(QStringLiteral("unit"), unit);
+    if (!model.isEmpty()) payload.insert(QStringLiteral("device_model"), model);
+    payload.insert(QStringLiteral("device_id"), instance_);
+    const QVariant measured = measurement.value(QStringLiteral("measured_at"));
+    qint64 recordedAt = measured.isValid() && !measured.isNull() ? measured.toLongLong() : 0;
+    if (recordedAt > 0) payload.insert(QStringLiteral("measured_at"), double(recordedAt));
+
+    const QString source = measurement.value(QStringLiteral("source"), QStringLiteral("unknown")).toString();
+    const bool valid = measurement.value(QStringLiteral("valid"), true).toBool();
+    const QString invalidReason = measurement.value(QStringLiteral("invalid_reason")).toString();
+    if (!invalidReason.isEmpty()) payload.insert(QStringLiteral("invalid_reason"), invalidReason);
+    return appendRaw(QStringLiteral("measurement.blood_pressure"), QStringLiteral("measurement"), 1,
+                     365, payload, source, recordedAt, valid);
 }
 
-QVariantList ModuleDataApi::recentMeasurements(int limit) const {
+QVariantList ModuleDataApi::recentMeasurements(int limit) const
+{
     QVariantList out;
     if (!checkReady()) return out;
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    const auto rows = database_->queryModuleRecords(moduleId_, instance_,
+                                                    QStringLiteral("measurement.blood_pressure"),
+                                                    -1, now, limit);
+    if (!rows.isEmpty()) {
+        for (const auto &entry : rows) {
+            QVariantMap item = entry.payload.toVariantMap();
+            item.insert(QStringLiteral("received_at"), entry.receivedAt);
+            item.insert(QStringLiteral("source"), entry.source);
+            item.insert(QStringLiteral("valid"), entry.valid);
+            if (!item.contains(QStringLiteral("measured_at")))
+                item.insert(QStringLiteral("measured_at"), entry.recordedAt);
+            if (!item.contains(QStringLiteral("unit")))
+                item.insert(QStringLiteral("unit"), QString());
+            if (!item.contains(QStringLiteral("device_model")))
+                item.insert(QStringLiteral("device_model"), QString());
+            out.append(item);
+        }
+        return out;
+    }
+
     for (const auto &m : database_->queryMeasurements(limit)) {
         QVariantMap item;
         item.insert(QStringLiteral("received_at"), m.receivedAtMs);
@@ -215,7 +470,6 @@ QVariantList ModuleDataApi::recentMeasurements(int limit) const {
         item.insert(QStringLiteral("source"), m.source);
         item.insert(QStringLiteral("device_model"), m.deviceModel);
         item.insert(QStringLiteral("unit"), m.unit);
-        // 缺失指标不放进 map：QML 用 undefined 判断"未检测"。
         if (m.hasSystolic) item.insert(QStringLiteral("systolic"), m.systolic);
         if (m.hasDiastolic) item.insert(QStringLiteral("diastolic"), m.diastolic);
         if (m.hasPulse) item.insert(QStringLiteral("pulse"), m.pulse);
@@ -227,29 +481,64 @@ QVariantList ModuleDataApi::recentMeasurements(int limit) const {
     return out;
 }
 
-bool ModuleDataApi::appendReading(const QVariantMap &reading) {
+bool ModuleDataApi::appendReading(const QVariantMap &reading)
+{
     if (!checkReady()) return false;
-    // 读数必须带数值与单位；缺失即拒绝，不补造。
-    if (!reading.value(QStringLiteral("value")).isValid()) return false;
-    const double value = reading.value(QStringLiteral("value")).toDouble();
-    if (!std::isfinite(value)) return false;
-    const QString unit = reading.value(QStringLiteral("unit")).toString();
+    const QVariant rawValue = reading.value(QStringLiteral("value"));
+    if (!rawValue.isValid() || rawValue.isNull()) return false;
+    bool ok = false;
+    const double value = rawValue.toDouble(&ok);
+    if (!ok || !std::isfinite(value)) return false;
 
-    // 手工录入与设备来源分开记录（报告 §12.1）。
-    // 这两条路径写同一张表但 source 不同，界面据此区分并避免重复记录。
+    QVariantMap payload;
+    payload.insert(QStringLiteral("metric"),
+                   reading.value(QStringLiteral("metric"), QStringLiteral("reading")).toString());
+    payload.insert(QStringLiteral("value"), value);
+    payload.insert(QStringLiteral("unit"), reading.value(QStringLiteral("unit")).toString());
+    const QString model = reading.value(QStringLiteral("device_model")).toString();
+    const QString device = reading.value(QStringLiteral("device_id"), instance_).toString();
+    if (!model.isEmpty()) payload.insert(QStringLiteral("device_model"), model);
+    if (!device.isEmpty()) payload.insert(QStringLiteral("device_id"), device);
+    const QVariant measured = reading.value(QStringLiteral("measured_at"));
+    qint64 recordedAt = measured.isValid() && !measured.isNull() ? measured.toLongLong() : 0;
+    if (recordedAt > 0) payload.insert(QStringLiteral("measured_at"), double(recordedAt));
+
     const QString source = reading.value(QStringLiteral("source")).toString();
-    const QString deviceModel = reading.value(QStringLiteral("device_model")).toString();
-    const bool ok = (source == QLatin1String("user.entry"))
-        ? database_->appendManualReading(value, unit, deviceModel)
-        : database_->appendDeviceReading(value, unit, deviceModel, source,
-                                         reading.value(QStringLiteral("device_id")).toString());
-    if (ok) emit dataChanged();
-    return ok;
+    const bool valid = reading.value(QStringLiteral("valid"), true).toBool();
+    const QString invalidReason = reading.value(QStringLiteral("invalid_reason")).toString();
+    if (!invalidReason.isEmpty()) payload.insert(QStringLiteral("invalid_reason"), invalidReason);
+    return appendRaw(QStringLiteral("reading.generic"), QStringLiteral("reading"), 1, 365,
+                     payload, source, recordedAt, valid);
 }
 
-QVariantList ModuleDataApi::recentReadings(int limit) const {
+QVariantList ModuleDataApi::recentReadings(int limit) const
+{
     QVariantList out;
     if (!checkReady()) return out;
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    const auto rows = database_->queryModuleRecords(moduleId_, instance_,
+                                                    QStringLiteral("reading.generic"),
+                                                    -1, now, limit);
+    if (!rows.isEmpty()) {
+        for (const auto &entry : rows) {
+            QVariantMap item = entry.payload.toVariantMap();
+            item.insert(QStringLiteral("received_at"), entry.receivedAt);
+            if (!item.contains(QStringLiteral("measured_at")))
+                item.insert(QStringLiteral("measured_at"), entry.recordedAt);
+            item.insert(QStringLiteral("source"), entry.source);
+            item.insert(QStringLiteral("valid"), entry.valid);
+            item.insert(QStringLiteral("has_value"), item.contains(QStringLiteral("value")));
+            if (!item.contains(QStringLiteral("metric")))
+                item.insert(QStringLiteral("metric"), QStringLiteral("reading"));
+            if (!item.contains(QStringLiteral("unit")))
+                item.insert(QStringLiteral("unit"), QString());
+            if (!item.contains(QStringLiteral("device_model")))
+                item.insert(QStringLiteral("device_model"), QString());
+            out.append(item);
+        }
+        return out;
+    }
+
     for (const auto &reading : database_->queryReadings(limit)) {
         QVariantMap item;
         item.insert(QStringLiteral("received_at"), reading.receivedAtMs);
@@ -257,7 +546,6 @@ QVariantList ModuleDataApi::recentReadings(int limit) const {
         item.insert(QStringLiteral("source"), reading.source);
         item.insert(QStringLiteral("device_model"), reading.deviceModel);
         item.insert(QStringLiteral("metric"), reading.metric);
-        // 缺失值不写 0：用 has_value=false 表达。
         item.insert(QStringLiteral("has_value"), reading.hasValue);
         if (reading.hasValue) item.insert(QStringLiteral("value"), reading.value);
         item.insert(QStringLiteral("unit"), reading.unit);
@@ -270,7 +558,7 @@ QVariantList ModuleDataApi::recentReadings(int limit) const {
 }
 
 bool ModuleDataApi::setValue(const QString &key, const QVariant &value) {
-    if (!checkReady() || !keyIsValid(key) || instance_.isEmpty()) return false;
+    if (!checkReady() || writesBlocked() || !keyIsValid(key) || instance_.isEmpty()) return false;
     const QJsonValue json = QJsonValue::fromVariant(value);
     const QByteArray encoded = QJsonDocument(QJsonArray{json}).toJson(QJsonDocument::Compact);
     if (!database_->setModuleValue(moduleId_, instance_, key, encoded)) return false;
@@ -288,7 +576,7 @@ QVariant ModuleDataApi::value(const QString &key, const QVariant &fallback) cons
 }
 
 bool ModuleDataApi::removeValue(const QString &key) {
-    if (!checkReady() || !keyIsValid(key)) return false;
+    if (!checkReady() || writesBlocked() || !keyIsValid(key)) return false;
     const bool ok = database_->removeModuleValue(moduleId_, instance_, key);
     if (ok) emit dataChanged();
     return ok;

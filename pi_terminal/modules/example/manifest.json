@@ -5,20 +5,52 @@
   "module_id": 80,
   "package_id": "example.device-2.0.4-arm64",
   "package_version": "2.0.4",
-  "host_arch": ["aarch64", "arm64"],
+  "host_arch": [
+    "aarch64",
+    "arm64"
+  ],
   "library": "libexample_module.so",
   "qml_page": "qml/ExamplePage.qml",
   "control_protocol": "pogo-control-v1",
   "data_protocol": "module-defined-v1",
   "abi_version": 1,
-  "platform_api": 1,
+  "platform_api": 2,
   "network_api": "broker",
   "file_api": "none",
-  "min_host_api": 2,
+  "min_host_api": 3,
   "max_payload": 65532,
   "qt_major": 6,
   "unload_contract": "synchronous-stop-v1",
-  "capabilities": ["sample.read", "sample.configure"],
-  "permissions": ["transport.ble", "transport.hotspot_lan"],
-  "actions": ["open", "start", "stop", "request_disconnect", "drop_link", "stale_data"]
+  "capabilities": [
+    "sample.read",
+    "sample.configure"
+  ],
+  "permissions": [
+    "transport.ble",
+    "transport.hotspot_lan"
+  ],
+  "actions": [
+    "open",
+    "start",
+    "stop",
+    "request_disconnect",
+    "drop_link",
+    "stale_data"
+  ],
+  "data_schema": {
+    "version": 1,
+    "records": {
+      "event.demo": {
+        "kind": "event",
+        "label": "demo",
+        "retention_days": 365,
+        "fields": {
+          "value": {
+            "type": "int"
+          }
+        }
+      }
+    },
+    "kv_keys": []
+  }
 }

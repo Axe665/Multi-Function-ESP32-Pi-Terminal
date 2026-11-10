@@ -1,0 +1,64 @@
+#pragma once
+
+#include "hypervisor/HypervisorTypes.h"
+
+#include <QHash>
+#include <QSet>
+#include <QStringList>
+#include <QVector>
+
+namespace hypervisor {
+
+class FeatureStore {
+public:
+    struct IngestResult {
+        bool accepted = false;
+        QString error;
+        QStringList metrics;
+        int inserted = 0;
+        int duplicates = 0;
+    };
+
+    IngestResult ingest(const QString &userKey, const RecordInput &record, qint64 nowMs);
+    FeatureSnapshot snapshot(const QString &userKey, qint64 nowMs) const;
+    FeatureSnapshot snapshotForModule(const QString &userKey, int moduleId, qint64 nowMs) const;
+    // 服务端匿名聚合用：当前进程内所有用户的快照（不含明文用户 ID）。
+    QVector<FeatureSnapshot> allSnapshots(qint64 nowMs) const;
+
+    int seriesCount() const { return series_.size(); }
+    void clear() { series_.clear(); }
+
+private:
+    struct Sample {
+        qint64 tsMs = 0;
+        double value = 0.0;
+    };
+    struct Bucket {
+        qint64 minuteMs = 0;
+        double sum = 0.0;
+        int n = 0;
+        double min = 0.0;
+        double max = 0.0;
+        double last = 0.0;
+        qint64 lastTsMs = 0;
+    };
+    struct Series {
+        QString metric;
+        int moduleId = 0;
+        QString moduleInstance;
+        QVector<Sample> raw;
+        QMap<qint64, Bucket> buckets;
+        QSet<qint64> seen;
+    };
+
+    static QString keyOf(const QString &userKey, int moduleId, const QString &metric);
+    static WindowFeature computeRaw(const QVector<Sample> &samples, qint64 nowMs);
+    static WindowFeature computeBuckets(const QMap<qint64, Bucket> &buckets, qint64 fromMs, qint64 nowMs);
+    static bool sameModule(const Series &series, int moduleId) { return moduleId <= 0 || series.moduleId == moduleId; }
+
+    QHash<QString, Series> series_;
+};
+
+QJsonObject featureSnapshotToJson(const FeatureSnapshot &snapshot);
+
+}  // namespace hypervisor

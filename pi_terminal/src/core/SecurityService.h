@@ -11,6 +11,8 @@
 
 class TrustStore;   // 注意：TrustStore 在全局命名空间（D 侧契约）
 
+namespace security { class BackupJob; }
+
 namespace security {
 class PermissionMatrix;
 class AuditLog;
@@ -32,6 +34,10 @@ class SecurityService : public QObject
     Q_OBJECT
     Q_PROPERTY(bool ready READ ready NOTIFY changed)
     Q_PROPERTY(QString lastMessage READ lastMessage NOTIFY changed)
+    Q_PROPERTY(bool backupBusy READ backupBusy NOTIFY backupStateChanged)
+    Q_PROPERTY(int backupProgress READ backupProgress NOTIFY backupProgressChanged)
+    Q_PROPERTY(QString backupStage READ backupStage NOTIFY backupProgressChanged)
+    Q_PROPERTY(QString lastBackupError READ lastBackupError NOTIFY backupStateChanged)
 
 public:
     explicit SecurityService(QObject *parent = nullptr);
@@ -45,6 +51,10 @@ public:
 
     bool ready() const { return ready_; }
     QString lastMessage() const { return lastMessage_; }
+    bool backupBusy() const;
+    int backupProgress() const;
+    QString backupStage() const;
+    QString lastBackupError() const { return lastBackupError_; }
 
     // ---- 桥板信任（T-03）----
     // 只读列表：不返回完整公钥，只给指纹与 key_id。
@@ -119,11 +129,21 @@ public:
     // 备份/恢复（§7.1/§7.2）：同密码学原语，但语义是"可恢复的完整副本"。
     Q_INVOKABLE bool createBackup(const QString &path, const QString &password);
     Q_INVOKABLE bool restoreBackup(const QString &path, const QString &password);
+    // 后台版本：UI 使用这两个入口；返回 false 只表示“没启动”。
+    Q_INVOKABLE bool startBackup(const QString &path, const QString &password);
+    Q_INVOKABLE bool startRestore(const QString &path, const QString &password);
+    Q_INVOKABLE void cancelBackup();
+    // 只读文件头；0=无法识别，>当前版本由 UI 拒绝。
+    Q_INVOKABLE int backupVersion(const QString &path) const;
     // 删除本用户全部数据：需要二次确认由界面负责，这里只执行。
     Q_INVOKABLE bool purgeOwnData();
 
 signals:
     void changed();
+    void backupStateChanged();
+    void backupProgressChanged();
+    void backupFinished(bool ok, int version, int historyCount, int recordCount, bool restore);
+    void backupRestored();
     // 管理员撤销桥板身份后发出：宿主据此立即断开匹配的 PBR 会话并清密钥。
     void bridgeRevoked(QString bridgeId);
     // 刷卡选中用户：QML 据此只跳 PIN 页，不得直接登录。
@@ -150,6 +170,8 @@ private:
     bool ready_ = false;
     bool bridgeAvailable_ = false;
     QString lastMessage_;
+    security::BackupJob *backupJob_ = nullptr;
+    QString lastBackupError_;
     // 绑卡窗口开启时刻（epoch ms）；-1 表示未开启。
     qint64 cardBindingOpenedAtMs_ = -1;
 };

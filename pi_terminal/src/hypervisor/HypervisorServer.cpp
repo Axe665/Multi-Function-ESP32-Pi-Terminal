@@ -1,0 +1,164 @@
+#include "hypervisor/HypervisorServer.h"
+
+#include "hypervisor/HypervisorIpc.h"
+
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonDocument>
+#include <QLocalServer>
+#include <QLocalSocket>
+#include <QtEndian>
+
+#include <unistd.h>
+#ifdef Q_OS_LINUX
+#include <sys/socket.h>
+#endif
+
+namespace hypervisor {
+
+namespace {
+bool peerIsCurrentUser(QLocalSocket *socket)
+{
+#ifdef Q_OS_LINUX
+    struct ucred credential {};
+    socklen_t length = sizeof(credential);
+    const int fd = static_cast<int>(socket->socketDescriptor());
+    if (fd < 0) return false;
+    if (::getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &credential, &length) != 0) return false;
+    return credential.uid == ::getuid();
+#else
+    Q_UNUSED(socket);
+    return true;
+#endif
+}
+}  // namespace
+
+HypervisorServer::HypervisorServer(HypervisorEngine *engine, QObject *parent)
+    : QObject(parent), engine_(engine)
+{
+    server_ = new QLocalServer(this);
+    server_->setSocketOptions(QLocalServer::UserAccessOption);
+    connect(server_, &QLocalServer::newConnection, this, [this] { acceptConnection(); });
+}
+
+HypervisorServer::~HypervisorServer()
+{
+    for (auto it = clients_.begin(); it != clients_.end(); ++it) {
+        it.key()->disconnectFromServer();
+        it.key()->deleteLater();
+    }
+    clients_.clear();
+    if (server_) {
+        server_->close();
+        if (path_.startsWith(QLatin1Char('/'))) QLocalServer::removeServer(path_);
+    }
+}
+
+bool HypervisorServer::listenFd(int fd, QString *error)
+{
+    if (error) error->clear();
+    if (!engine_ || fd < 3) {
+        if (error) *error = QStringLiteral("invalid systemd socket");
+        return false;
+    }
+    if (!server_->listen(fd)) {
+        if (error) *error = server_->errorString();
+        return false;
+    }
+    path_ = QStringLiteral("systemd-fd:%1").arg(fd);
+    return true;
+}
+
+bool HypervisorServer::listen(const QString &path, QString *error)
+{
+    if (error) error->clear();
+    if (!engine_) {
+        if (error) *error = QStringLiteral("engine missing");
+        return false;
+    }
+    const QFileInfo info(path);
+    if (!QDir().mkpath(info.absolutePath())) {
+        if (error) *error = QStringLiteral("cannot create socket directory");
+        return false;
+    }
+    QLocalServer::removeServer(path);
+    if (!server_->listen(path)) {
+        if (error) *error = server_->errorString();
+        return false;
+    }
+    // UserAccessOption 已把 socket 设为 0600；再显式设置一次，避免旧文件权限残留。
+    QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+    path_ = path;
+    return true;
+}
+
+void HypervisorServer::acceptConnection()
+{
+    while (server_->hasPendingConnections()) {
+        QLocalSocket *socket = server_->nextPendingConnection();
+        if (!socket) continue;
+        if (peerUidCheck_ && !peerIsCurrentUser(socket)) {
+            socket->disconnectFromServer();
+            socket->deleteLater();
+            continue;
+        }
+        clients_.insert(socket, Client{});
+        connect(socket, &QLocalSocket::readyRead, this, [this, socket] { readClient(socket); });
+        connect(socket, &QLocalSocket::disconnected, this, [this, socket] { drop(socket); });
+        connect(socket, &QLocalSocket::errorOccurred, this, [this, socket](auto) { drop(socket); });
+    }
+}
+
+void HypervisorServer::readClient(QLocalSocket *socket)
+{
+    auto it = clients_.find(socket);
+    if (it == clients_.end()) return;
+    Client &client = it.value();
+    client.buffer += socket->readAll();
+    if (client.buffer.size() > ipc::kMaxFrameBytes + 4) {
+        drop(socket);
+        return;
+    }
+    while (client.buffer.size() >= 4) {
+        const quint32 declared = qFromLittleEndian<quint32>(client.buffer.constData());
+        if (declared == 0 || declared > static_cast<quint32>(ipc::kMaxFrameBytes)) {
+            drop(socket);
+            return;
+        }
+        if (client.buffer.size() < static_cast<int>(declared) + 4) break;
+        const QByteArray frame = client.buffer.left(static_cast<int>(declared) + 4);
+        client.buffer.remove(0, static_cast<int>(declared) + 4);
+        QString error;
+        const QJsonObject request = ipc::decode(frame, &error);
+        if (request.isEmpty()) {
+            send(socket, ipc::failure(ipc::newId(), QStringLiteral("INVALID_ARGUMENT"),
+                                      error.isEmpty() ? QStringLiteral("invalid frame") : error));
+            continue;
+        }
+        const QJsonObject response = engine_->handle(request, &client.session,
+                                                      QDateTime::currentMSecsSinceEpoch());
+        send(socket, response);
+    }
+}
+
+void HypervisorServer::send(QLocalSocket *socket, const QJsonObject &response)
+{
+    if (!socket || socket->state() != QLocalSocket::ConnectedState) return;
+    QString error;
+    const QByteArray frame = ipc::encode(response, &error);
+    if (frame.isEmpty()) return;
+    socket->write(frame);
+    socket->flush();
+}
+
+void HypervisorServer::drop(QLocalSocket *socket)
+{
+    if (!socket) return;
+    clients_.remove(socket);
+    socket->disconnect(this);
+    socket->deleteLater();
+}
+
+}  // namespace hypervisor

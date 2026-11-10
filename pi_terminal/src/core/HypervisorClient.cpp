@@ -1,0 +1,394 @@
+#include "core/HypervisorClient.h"
+
+#include "hypervisor/HypervisorIpc.h"
+#include "hypervisor/HypervisorPaths.h"
+#include "security/SessionManager.h"
+#include "security/UserDatabase.h"
+
+#include <QCoreApplication>
+#include <QDateTime>
+#include <QDir>
+#include <QFileInfo>
+#include <QStandardPaths>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonValue>
+#include <QLocalSocket>
+#include <QProcess>
+#include <QTimer>
+#include <QtEndian>
+
+namespace {
+QString systemdSocketPath()
+{
+    const QString override = qEnvironmentVariable("ORANGE_PI_HYPERVISOR_SOCKET").trimmed();
+    if (!override.isEmpty()) return override;
+    return QStringLiteral("/run/orpi-hypervisor/hypervisord.sock");
+}
+
+QString defaultBinary()
+{
+    const QString override = qEnvironmentVariable("ORANGE_PI_HYPERVISORD").trimmed();
+    if (!override.isEmpty()) return override;
+    const QString sibling = QCoreApplication::applicationDirPath() + QStringLiteral("/hypervisord");
+    if (QFileInfo::exists(sibling)) return sibling;
+    const QString installed = QStringLiteral("/usr/libexec/orange-pi-terminal/hypervisord");
+    if (QFileInfo::exists(installed)) return installed;
+    return {};
+}
+}  // namespace
+
+HypervisorClient::HypervisorClient(QObject *parent) : QObject(parent)
+{
+    reconnectTimer_ = new QTimer(this);
+    reconnectTimer_->setSingleShot(true);
+    reconnectTimer_->setInterval(400);
+    connect(reconnectTimer_, &QTimer::timeout, this, &HypervisorClient::connectSocket);
+}
+
+HypervisorClient::~HypervisorClient()
+{
+    stop();
+}
+
+void HypervisorClient::setSessionManager(security::SessionManager *session)
+{
+    if (session_ == session) return;
+    session_ = session;
+    if (session_) {
+        connect(session_, &security::SessionManager::changed, this, &HypervisorClient::syncSession);
+        connect(session_, &security::SessionManager::databaseChanged, this,
+                [this](security::UserDatabase *database) { setDatabase(database); });
+    }
+    syncSession();
+}
+
+void HypervisorClient::setDatabase(security::UserDatabase *database)
+{
+    database_ = database;
+}
+
+void HypervisorClient::syncSession()
+{
+    const QString nextUser = session_ ? session_->activeUserId() : QString();
+    if (nextUser == userId_) return;
+    userId_ = nextUser;
+    helloDone_ = false;
+    connected_ = false;
+    advice_.clear();
+    emit adviceChanged();
+    if (socket_) {
+        socket_->abort();
+        socket_->deleteLater();
+        socket_ = nullptr;
+    }
+    pending_.clear();
+    if (!started_) {
+        setStatus(userId_.isEmpty() ? QStringLiteral("waiting_login") : QStringLiteral("connecting"));
+        return;
+    }
+    if (userId_.isEmpty()) {
+        setStatus(QStringLiteral("waiting_login"));
+        return;
+    }
+    ensureProcess();
+    connectSocket();
+}
+
+void HypervisorClient::start()
+{
+    if (started_) return;
+    started_ = true;
+    stopping_ = false;
+    syncSession();
+    ensureProcess();
+    connectSocket();
+}
+
+void HypervisorClient::stop()
+{
+    stopping_ = true;
+    started_ = false;
+    if (reconnectTimer_) reconnectTimer_->stop();
+    if (socket_) {
+        socket_->abort();
+        delete socket_;
+        socket_ = nullptr;
+    }
+    pending_.clear();
+    if (process_) {
+        process_->terminate();
+        if (!process_->waitForFinished(1500)) process_->kill();
+        delete process_;
+        process_ = nullptr;
+    }
+    connected_ = false;
+    helloDone_ = false;
+}
+
+void HypervisorClient::ensureProcess()
+{
+    if (stopping_ || socketPath_.isEmpty()) {
+        socketPath_ = systemdSocketPath();
+        if (!QFileInfo::exists(socketPath_)) socketPath_ = hypervisor::defaultSocketPath();
+    }
+    // systemd socket 存在时由 socket activation 拉起服务，宿主不再自己 spawn。
+    if (QFileInfo::exists(systemdSocketPath())) {
+        socketPath_ = systemdSocketPath();
+        return;
+    }
+    // 用户级 systemd socket 与本地回退共用 XDG_RUNTIME_DIR 路径；
+    // 已存在就交给 systemd/前一个 daemon，避免重复 spawn 抢 socket。
+    const QString userSocket = hypervisor::defaultSocketPath();
+    if (QFileInfo::exists(userSocket)) {
+        socketPath_ = userSocket;
+        return;
+    }
+    if (process_ && process_->state() != QProcess::NotRunning) return;
+    const QString binary = defaultBinary();
+    if (binary.isEmpty()) {
+        setStatus(QStringLiteral("unavailable"), QStringLiteral("hypervisord not found"));
+        return;
+    }
+    if (socketPath_.isEmpty()) socketPath_ = hypervisor::defaultSocketPath();
+    process_ = new QProcess(this);
+    process_->setProgram(binary);
+    QString dataRoot = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+    if (dataRoot.isEmpty()) dataRoot = QDir::homePath() + QStringLiteral("/.local/share/orange-pi-terminal");
+    const QString outbox = dataRoot + QStringLiteral("/hypervisor/outbox.jsonl");
+    process_->setArguments({QStringLiteral("--socket"), socketPath_,
+                            QStringLiteral("--outbox"), outbox});
+    process_->setProcessChannelMode(QProcess::ForwardedChannels);
+    connect(process_, &QProcess::errorOccurred, this, [this](auto) {
+        setStatus(QStringLiteral("unavailable"), process_ ? process_->errorString() : QString());
+    });
+    process_->start();
+    setStatus(QStringLiteral("starting"));
+}
+
+void HypervisorClient::connectSocket()
+{
+    if (stopping_ || !started_ || userId_.isEmpty()) {
+        if (userId_.isEmpty()) setStatus(QStringLiteral("waiting_login"));
+        return;
+    }
+    if (socket_ && socket_->state() == QLocalSocket::ConnectedState) return;
+    if (!socket_) {
+        socket_ = new QLocalSocket(this);
+        connect(socket_, &QLocalSocket::connected, this, &HypervisorClient::onSocketConnected);
+        connect(socket_, &QLocalSocket::readyRead, this, &HypervisorClient::onReadyRead);
+        connect(socket_, &QLocalSocket::disconnected, this,
+                [this] { onSocketDisconnected(QStringLiteral("disconnected")); });
+        connect(socket_, &QLocalSocket::errorOccurred, this,
+                [this](auto) { onSocketDisconnected(socket_ ? socket_->errorString() : QString()); });
+    }
+    if (socket_->state() == QLocalSocket::UnconnectedState) {
+        setStatus(QStringLiteral("connecting"));
+        socket_->connectToServer(socketPath_);
+    }
+}
+
+void HypervisorClient::scheduleReconnect()
+{
+    if (stopping_ || !started_ || userId_.isEmpty()) return;
+    if (reconnectTimer_ && !reconnectTimer_->isActive()) reconnectTimer_->start();
+}
+
+void HypervisorClient::onSocketConnected()
+{
+    connected_ = true;
+    buffer_.clear();
+    sendHello();
+}
+
+void HypervisorClient::onSocketDisconnected(const QString &error)
+{
+    connected_ = false;
+    helloDone_ = false;
+    if (socket_) {
+        socket_->deleteLater();
+        socket_ = nullptr;
+    }
+    pending_.clear();
+    if (!stopping_ && !userId_.isEmpty()) {
+        setStatus(QStringLiteral("disconnected"), error);
+        scheduleReconnect();
+    }
+}
+
+void HypervisorClient::sendHello()
+{
+    if (!socket_ || socket_->state() != QLocalSocket::ConnectedState) return;
+    if (userId_.isEmpty()) {
+        setStatus(QStringLiteral("waiting_login"));
+        return;
+    }
+    const QJsonObject params{{QStringLiteral("user_id"), userId_},
+                             {QStringLiteral("protocol_versions"), QJsonArray{1}},
+                             {QStringLiteral("locale"), QStringLiteral("zh-CN")},
+                             {QStringLiteral("client"), QStringLiteral("terminal_core")}};
+    sendRequest(QStringLiteral("hello"), params, [this](const QJsonObject &response) {
+        if (response.value(QStringLiteral("ok")).toBool()) {
+            helloDone_ = true;
+            setStatus(QStringLiteral("ready"));
+        } else {
+            setStatus(QStringLiteral("error"),
+                      response.value(QStringLiteral("error")).toObject()
+                          .value(QStringLiteral("message")).toString());
+        }
+    });
+}
+
+void HypervisorClient::sendRequest(const QString &method, const QJsonObject &params, Callback callback)
+{
+    if (!socket_ || socket_->state() != QLocalSocket::ConnectedState) {
+        if (callback) callback(hypervisor::ipc::failure(QString(), QStringLiteral("INTERNAL"),
+                                                       QStringLiteral("socket unavailable")));
+        return;
+    }
+    const QString id = hypervisor::ipc::newId();
+    pending_.insert(id, std::move(callback));
+    QString error;
+    const QByteArray frame = hypervisor::ipc::encode(
+        hypervisor::ipc::request(id, method, params), &error);
+    if (frame.isEmpty()) {
+        pending_.remove(id);
+        return;
+    }
+    socket_->write(frame);
+    socket_->flush();
+}
+
+void HypervisorClient::onReadyRead()
+{
+    if (!socket_) return;
+    buffer_ += socket_->readAll();
+    while (buffer_.size() >= 4) {
+        const quint32 declared = qFromLittleEndian<quint32>(buffer_.constData());
+        if (declared == 0 || declared > static_cast<quint32>(hypervisor::ipc::kMaxFrameBytes)) {
+            onSocketDisconnected(QStringLiteral("invalid frame"));
+            return;
+        }
+        if (buffer_.size() < static_cast<int>(declared) + 4) break;
+        const QByteArray frame = buffer_.left(static_cast<int>(declared) + 4);
+        buffer_.remove(0, static_cast<int>(declared) + 4);
+        QString error;
+        const QJsonObject response = hypervisor::ipc::decode(frame, &error);
+        if (response.isEmpty()) continue;
+        const QString id = response.value(QStringLiteral("id")).toString();
+        const auto callback = pending_.take(id);
+        if (callback) callback(response);
+    }
+}
+
+void HypervisorClient::setStatus(const QString &status, const QString &error)
+{
+    const bool changed = status_ != status || lastError_ != error;
+    status_ = status;
+    lastError_ = error;
+    if (changed) emit stateChanged();
+}
+
+void HypervisorClient::refresh(int moduleId)
+{
+    if (!started_) start();
+    if (!helloDone_ || !connected_) {
+        setStatus(QStringLiteral("not_ready"), QStringLiteral("HyperVisor not connected"));
+        return;
+    }
+    if (busy_) return;
+    if (!database_ || !database_->isOpen()) {
+        setStatus(QStringLiteral("error"), QStringLiteral("user database is not open"));
+        return;
+    }
+    if (moduleId <= 0 || moduleId > 255) moduleId = 83;
+    lastModuleId_ = moduleId;
+    busy_ = true;
+    advice_.clear();
+    emit adviceChanged();
+    emit stateChanged();
+    const int generation = ++generation_;
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    const auto records = database_->queryModuleRecords(moduleId, {}, {}, now - 24LL * 60 * 60 * 1000,
+                                                       now, 500);
+    QVariantList rows;
+    for (const auto &record : records) {
+        if (!record.valid) continue;
+        QVariantMap row;
+        row.insert(QStringLiteral("record"), record.record);
+        row.insert(QStringLiteral("moduleId"), record.moduleId);
+        row.insert(QStringLiteral("instance"), record.instance);
+        row.insert(QStringLiteral("ts"), record.recordedAt > 0 ? record.recordedAt : record.receivedAt);
+        row.insert(QStringLiteral("source"), record.source);
+        row.insert(QStringLiteral("payload"), record.payload.toVariantMap());
+        rows.append(row);
+    }
+    setStatus(QStringLiteral("refreshing"));
+    if (rows.isEmpty()) {
+        requestAdvice(generation);
+        return;
+    }
+    refreshNext(generation, 0, rows);
+}
+
+void HypervisorClient::refreshNext(int generation, int index, const QVariantList &rows)
+{
+    if (generation != generation_ || !busy_) return;
+    if (index >= rows.size()) {
+        requestAdvice(generation);
+        return;
+    }
+    const QVariantMap row = rows.at(index).toMap();
+    const QJsonObject params{
+        {QStringLiteral("record"), row.value(QStringLiteral("record")).toString()},
+        {QStringLiteral("module_id"), row.value(QStringLiteral("moduleId")).toInt()},
+        {QStringLiteral("module_instance"), row.value(QStringLiteral("instance")).toString()},
+        {QStringLiteral("ts_ms"), static_cast<double>(row.value(QStringLiteral("ts")).toLongLong())},
+        {QStringLiteral("source"), row.value(QStringLiteral("source")).toString()},
+        {QStringLiteral("payload"), QJsonObject::fromVariantMap(row.value(QStringLiteral("payload")).toMap())},
+    };
+    sendRequest(QStringLiteral("record"), params, [this, generation, index, rows](const QJsonObject &) {
+        QTimer::singleShot(0, this, [this, generation, index, rows] {
+            refreshNext(generation, index + 1, rows);
+        });
+    });
+}
+
+void HypervisorClient::requestAdvice(int generation)
+{
+    if (generation != generation_ || !busy_) return;
+    sendRequest(QStringLiteral("advise"),
+                QJsonObject{{QStringLiteral("module_id"), lastModuleId_}},
+                [this, generation](const QJsonObject &response) {
+        if (generation != generation_) return;
+        busy_ = false;
+        if (response.value(QStringLiteral("ok")).toBool()) {
+            const QJsonObject advice = response.value(QStringLiteral("result")).toObject()
+                                           .value(QStringLiteral("advice")).toObject();
+            QVariantList items;
+            for (const QJsonValue &value : advice.value(QStringLiteral("items")).toArray()) {
+                const QJsonObject item = value.toObject();
+                QVariantMap row;
+                row.insert(QStringLiteral("text"), item.value(QStringLiteral("text")).toString());
+                row.insert(QStringLiteral("risk"), item.value(QStringLiteral("risk")).toString());
+                row.insert(QStringLiteral("confidence"), item.value(QStringLiteral("confidence")).toDouble());
+                row.insert(QStringLiteral("metric"), item.value(QStringLiteral("metric")).toString());
+                items.append(row);
+            }
+            advice_ = items;
+            setStatus(QStringLiteral("ready"));
+            emit adviceChanged();
+            return;
+        }
+        const QString code = response.value(QStringLiteral("error")).toObject()
+                                 .value(QStringLiteral("code")).toString();
+        if (code == QLatin1String("NO_ADVICE")) {
+            advice_.clear();
+            setStatus(QStringLiteral("no_advice"));
+        } else {
+            advice_.clear();
+            setStatus(QStringLiteral("error"), code);
+        }
+        emit adviceChanged();
+    });
+}

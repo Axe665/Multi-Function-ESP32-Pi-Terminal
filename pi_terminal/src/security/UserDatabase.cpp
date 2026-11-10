@@ -8,6 +8,8 @@
 #include "security/SqlCipherStore.h"
 
 #include <QDateTime>
+#include <QDebug>
+#include <QJsonDocument>
 #include <QDir>
 #include <QFileInfo>
 #include <QStandardPaths>
@@ -26,7 +28,7 @@ QString defaultRoot() {
 }
 
 // schema 版本随库文件走，便于将来迁移时不猜兼容。
-constexpr int kSchemaVersion = 1;
+constexpr int kSchemaVersion = 2;
 
 const char *kSchema = R"SQL(
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -80,6 +82,28 @@ CREATE TABLE IF NOT EXISTS measurements(
     invalid_reason TEXT
 );
 CREATE INDEX IF NOT EXISTS measurements_by_time ON measurements(received_at_ms);
+-- v3 通用记录表（P1）：旧三表保留只读，新模块只写这里。
+-- 实测 bundled SQLCipher 3.15.2 没有 JSON1，查询在 C++ 侧解析 payload；
+-- source 是宿主元数据，不放进 payload（避免模块伪造来源）。
+CREATE TABLE IF NOT EXISTS module_records(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    module_id INTEGER NOT NULL,
+    instance TEXT NOT NULL,
+    record TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    schema_version INTEGER NOT NULL,
+    retention_days INTEGER NOT NULL DEFAULT 365,
+    recorded_at INTEGER NOT NULL,
+    received_at INTEGER NOT NULL,
+    source TEXT NOT NULL DEFAULT 'unknown',
+    payload TEXT NOT NULL,
+    valid INTEGER NOT NULL DEFAULT 1
+);
+CREATE INDEX IF NOT EXISTS module_records_scope
+    ON module_records(module_id, record, recorded_at DESC);
+CREATE INDEX IF NOT EXISTS module_records_time ON module_records(recorded_at);
+CREATE INDEX IF NOT EXISTS module_records_instance
+    ON module_records(module_id, instance, record, recorded_at DESC);
 -- 模块页的键值存储（报告 §6.1）：QML 拿不到 DB，只能通过 ModuleStore 门面
 -- 读写自己这一格。作用域 = module_id + instance，随用户库加密。
 CREATE TABLE IF NOT EXISTS module_kv(
@@ -153,16 +177,39 @@ bool UserDatabase::openForSession(const QString &userId, const QByteArray &dbKey
 
     store_ = new SqlCipherStore;
     if (!store_->open(path, dbKey)) {
+        qWarning("user database open failed: %s (%s)", qPrintable(path),
+                 qPrintable(store_->lastError()));
         delete store_;
         store_ = nullptr;
         return false;
     }
     if (!store_->exec(QString::fromLatin1(kSchema))) {
+        qWarning("user database schema failed: %s (%s)", qPrintable(path),
+                 qPrintable(store_->lastError()));
         close();
         return false;
     }
+    // P1 开发期表结构演进：旧 P1 库可能没有 source/retention_days。
+    // 只做 ADD COLUMN，不删数据；新库由 kSchema 一次建好。
+    {
+        bool hasSource = false;
+        bool hasRetention = false;
+        void *columns = nullptr;
+        if (store_->prepare(QStringLiteral("PRAGMA table_info(module_records)"), &columns)) {
+            while (store_->step(columns)) {
+                const QString name = store_->columnText(columns, 1);
+                if (name == QLatin1String("source")) hasSource = true;
+                if (name == QLatin1String("retention_days")) hasRetention = true;
+            }
+            store_->finalize(columns);
+        }
+        if (!hasSource)
+            store_->exec(QStringLiteral("ALTER TABLE module_records ADD COLUMN source TEXT NOT NULL DEFAULT 'unknown'"));
+        if (!hasRetention)
+            store_->exec(QStringLiteral("ALTER TABLE module_records ADD COLUMN retention_days INTEGER NOT NULL DEFAULT 365"));
+    }
     // 记录 schema 版本与锁定的 SQLCipher 大版本（§0.1：DB 不跨大版本互换）。
-    store_->exec(QStringLiteral("INSERT OR IGNORE INTO meta(key, value) VALUES('schema_version', '%1')")
+    store_->exec(QStringLiteral("INSERT OR REPLACE INTO meta(key, value) VALUES('schema_version', '%1')")
                      .arg(kSchemaVersion));
     const QString cipher = store_->cipherVersion();
     if (!cipher.isEmpty()) {
@@ -177,6 +224,10 @@ bool UserDatabase::openForSession(const QString &userId, const QByteArray &dbKey
                          .arg(major));
     }
     openUserId_ = userId;
+    // P1：首次打开时把旧三表幂等复制到 module_records。失败不阻塞登录，
+    // 但会留下 warning；旧表本身仍然可读，不会丢数据。
+    if (!migrateLegacyRecords())
+        qWarning("legacy module_records migration failed for %s", qPrintable(userId));
     return true;
 }
 
@@ -201,6 +252,7 @@ void UserDatabase::close() {
     delete store_;
     store_ = nullptr;
     openUserId_.clear();
+    externalWritesBlocked_ = false;
 }
 
 bool UserDatabase::deleteUserData(const QString &userId) {
@@ -222,7 +274,7 @@ QString UserDatabase::errorCode() const {
 }
 
 bool UserDatabase::appendSample(const SensorSample &sample) {
-    if (!isOpen()) return false;
+    if (!isOpen() || externalWritesBlocked_) return false;
     // 归属由打开的会话决定，不接受 sample 里自报的 userId（本类没有这个字段）。
     const QString sql = QStringLiteral(
         "INSERT INTO samples(received_at_ms, sample_seq, device_id, temperature_c, humidity_rh,"
@@ -259,7 +311,7 @@ bool UserDatabase::appendSample(const SensorSample &sample) {
 
 bool UserDatabase::setModuleValue(int moduleId, const QString &instance, const QString &key,
                                   const QByteArray &encodedValue) {
-    if (!isOpen() || instance.isEmpty() || key.isEmpty()) return false;
+    if (!isOpen() || externalWritesBlocked_ || instance.isEmpty() || key.isEmpty()) return false;
     // 单值上限：模块页不是文件系统，禁止塞大块数据。
     if (encodedValue.size() > 64 * 1024) return false;
 
@@ -310,7 +362,7 @@ QByteArray UserDatabase::moduleValue(int moduleId, const QString &instance,
 
 bool UserDatabase::removeModuleValue(int moduleId, const QString &instance,
                                      const QString &key) {
-    if (!isOpen()) return false;
+    if (!isOpen() || externalWritesBlocked_) return false;
     void *stmt = nullptr;
     if (!store_->prepare(QStringLiteral(
             "DELETE FROM module_kv WHERE module_id=? AND instance=? AND kv_key=?"), &stmt))
@@ -339,7 +391,7 @@ QStringList UserDatabase::moduleKeys(int moduleId, const QString &instance) cons
 }
 
 bool UserDatabase::clearModuleValues(int moduleId, const QString &instance) {
-    if (!isOpen()) return false;
+    if (!isOpen() || externalWritesBlocked_) return false;
     void *stmt = nullptr;
     if (!store_->prepare(QStringLiteral(
             "DELETE FROM module_kv WHERE module_id=? AND instance=?"), &stmt))
@@ -354,7 +406,7 @@ bool UserDatabase::clearModuleValues(int moduleId, const QString &instance) {
 bool UserDatabase::appendDeviceReading(double value, const QString &unit,
                                        const QString &deviceModel, const QString &source,
                                        const QString &deviceId) {
-    if (!isOpen()) return false;
+    if (!isOpen() || externalWritesBlocked_) return false;
     // 设备读数只允许这两个来源；user.entry 必须走 appendManualReading，
     // 否则界面无法区分"设备测的"与"人填的"（报告 §12.1）。
     const QString normalized =
@@ -383,7 +435,7 @@ bool UserDatabase::appendDeviceReading(double value, const QString &unit,
 }
 
 bool UserDatabase::appendMeasurement(const Measurement &measurement) {
-    if (!isOpen()) return false;
+    if (!isOpen() || externalWritesBlocked_) return false;
     // 至少一个指标才值得存；空测量一律拒绝，不造记录。
     if (!measurement.hasSystolic && !measurement.hasDiastolic && !measurement.hasPulse)
         return false;
@@ -488,7 +540,7 @@ QVector<UserDatabase::Reading> UserDatabase::queryReadings(int limit) const {
 
 bool UserDatabase::appendManualReading(double value, const QString &unit,
                                         const QString &deviceModel) {
-    if (!isOpen()) return false;
+    if (!isOpen() || externalWritesBlocked_) return false;
     // 手工录入走 readings 表，source 固定 user.entry：与设备来源分开，
     // UI 据此避免把同一次测量记两遍（§12.1）。
     void *stmt = nullptr;
@@ -549,7 +601,7 @@ AuditLog *UserDatabase::audit() {
 }
 
 bool UserDatabase::addHistorySample(qint64 observedAtMs, double value) {
-    if (!isOpen() || observedAtMs <= 0) return false;
+    if (!isOpen() || externalWritesBlocked_ || observedAtMs <= 0) return false;
     // 与模块侧相同的物理合理区间；越界样本丢弃而不是写进历史。
     if (!std::isfinite(value) || value < -50.0 || value > 100.0) return false;
 
@@ -618,6 +670,48 @@ bool UserDatabase::restoreHistoryBucket(const HistoryBucket &bucket) {
     return ok;
 }
 
+int UserDatabase::historyBucketCount() const
+{
+    if (!isOpen()) return -1;
+    void *stmt = nullptr;
+    if (!store_->prepare(QStringLiteral("SELECT COUNT(*) FROM module_history"), &stmt))
+        return -1;
+    int count = 0;
+    if (store_->step(stmt)) count = int(store_->columnInt(stmt, 0));
+    store_->finalize(stmt);
+    return count;
+}
+
+QVector<UserDatabase::HistoryBucket> UserDatabase::allHistoryBuckets() const
+{
+    return historyBuckets(0, -1);
+}
+
+QVector<UserDatabase::HistoryBucket> UserDatabase::historyBuckets(int offset, int limit) const
+{
+    QVector<HistoryBucket> out;
+    if (!isOpen()) return out;
+    void *stmt = nullptr;
+    if (!store_->prepare(QStringLiteral(
+            "SELECT bucket_ms, sum_value, low_value, high_value, sample_count"
+            " FROM module_history ORDER BY bucket_ms LIMIT ? OFFSET ?"), &stmt)) {
+        return out;
+    }
+    store_->bindInt(stmt, 1, limit <= 0 ? -1 : limit);
+    store_->bindInt(stmt, 2, qMax(0, offset));
+    while (store_->step(stmt)) {
+        HistoryBucket bucket;
+        bucket.bucketMs = store_->columnInt(stmt, 0);
+        bucket.sum = store_->columnDouble(stmt, 1);
+        bucket.low = store_->columnDouble(stmt, 2);
+        bucket.high = store_->columnDouble(stmt, 3);
+        bucket.count = int(store_->columnInt(stmt, 4));
+        out.append(bucket);
+    }
+    store_->finalize(stmt);
+    return out;
+}
+
 QVector<UserDatabase::HistoryBucket> UserDatabase::historySeries(
     qint64 nowMs, qint64 spanMs, qint64 stepMs) const {
     QVector<HistoryBucket> out;
@@ -654,8 +748,442 @@ QVector<UserDatabase::HistoryBucket> UserDatabase::historySeries(
     return out;
 }
 
+bool UserDatabase::appendModuleRecord(int moduleId, const QString &instance,
+                                           const QString &record, const QString &kind,
+                                           int schemaVersion, int retentionDays,
+                                           qint64 recordedAt, qint64 receivedAt,
+                                           const QString &source, const QJsonObject &payload,
+                                           bool valid, qint64 *idOut)
+{
+    if (!isOpen() || externalWritesBlocked_ || moduleId <= 0 || instance.isEmpty()
+        || record.isEmpty() || kind.isEmpty() || payload.isEmpty()) {
+        return false;
+    }
+    const qint64 received = receivedAt > 0 ? receivedAt : QDateTime::currentMSecsSinceEpoch();
+    const qint64 recorded = recordedAt > 0 ? recordedAt : received;
+    void *stmt = nullptr;
+    if (!store_->prepare(QStringLiteral(
+            "INSERT INTO module_records(module_id, instance, record, kind, schema_version,"
+            " retention_days, recorded_at, received_at, source, payload, valid)"
+            " VALUES(?,?,?,?,?,?,?,?,?,?,?)"), &stmt)) {
+        return false;
+    }
+    store_->bindInt(stmt, 1, moduleId);
+    store_->bindText(stmt, 2, instance);
+    store_->bindText(stmt, 3, record);
+    store_->bindText(stmt, 4, kind);
+    store_->bindInt(stmt, 5, schemaVersion);
+    store_->bindInt(stmt, 6, qBound(1, retentionDays, 3650));
+    store_->bindInt(stmt, 7, recorded);
+    store_->bindInt(stmt, 8, received);
+    store_->bindText(stmt, 9, source.isEmpty() ? QStringLiteral("unknown") : source);
+    store_->bindText(stmt, 10, QString::fromUtf8(
+        QJsonDocument(payload).toJson(QJsonDocument::Compact)));
+    store_->bindInt(stmt, 11, valid ? 1 : 0);
+    const bool ok = !store_->step(stmt) && store_->lastSqliteCode() == 101;
+    store_->finalize(stmt);
+    if (ok && idOut) *idOut = store_->lastInsertId();
+    return ok;
+}
+
+QVector<UserDatabase::ModuleRecord> UserDatabase::queryModuleRecords(
+    int moduleId, const QString &instance, const QString &record,
+    qint64 fromMs, qint64 toMs, int limit) const
+{
+    QVector<ModuleRecord> out;
+    if (!isOpen() || moduleId < 0) return out;
+    const qint64 upper = toMs > 0 ? toMs : QDateTime::currentMSecsSinceEpoch();
+    const int bounded = qBound(1, limit, 5000);
+
+    QString sql = QStringLiteral(
+        "SELECT id, module_id, instance, record, kind, schema_version, retention_days,"
+        " recorded_at, received_at, source, payload, valid FROM module_records"
+        " WHERE module_id=? AND recorded_at<=?");
+    if (fromMs >= 0) sql += QStringLiteral(" AND recorded_at>=?");
+    if (!record.isEmpty()) sql += QStringLiteral(" AND record=?");
+    if (!instance.isEmpty()) sql += QStringLiteral(" AND instance=?");
+    sql += QStringLiteral(" ORDER BY recorded_at DESC, id DESC LIMIT ?");
+
+    void *stmt = nullptr;
+    if (!store_->prepare(sql, &stmt)) return out;
+    int index = 1;
+    store_->bindInt(stmt, index++, moduleId);
+    store_->bindInt(stmt, index++, upper);
+    if (fromMs >= 0) store_->bindInt(stmt, index++, fromMs);
+    if (!record.isEmpty()) store_->bindText(stmt, index++, record);
+    if (!instance.isEmpty()) store_->bindText(stmt, index++, instance);
+    store_->bindInt(stmt, index, bounded);
+
+    while (store_->step(stmt)) {
+        ModuleRecord entry;
+        entry.id = store_->columnInt(stmt, 0);
+        entry.moduleId = int(store_->columnInt(stmt, 1));
+        entry.instance = store_->columnText(stmt, 2);
+        entry.record = store_->columnText(stmt, 3);
+        entry.kind = store_->columnText(stmt, 4);
+        entry.schemaVersion = int(store_->columnInt(stmt, 5));
+        entry.retentionDays = int(store_->columnInt(stmt, 6));
+        entry.recordedAt = store_->columnInt(stmt, 7);
+        entry.receivedAt = store_->columnInt(stmt, 8);
+        entry.source = store_->columnText(stmt, 9);
+        entry.payload = QJsonDocument::fromJson(store_->columnText(stmt, 10).toUtf8()).object();
+        entry.valid = store_->columnInt(stmt, 11) != 0;
+        out.append(entry);
+    }
+    store_->finalize(stmt);
+    return out;
+}
+
+bool UserDatabase::appendModuleRecords(const QVector<ModuleRecord> &records)
+{
+    if (!isOpen() || externalWritesBlocked_ || records.isEmpty()) return false;
+    if (!store_->exec(QStringLiteral("BEGIN IMMEDIATE"))) return false;
+    for (const auto &record : records) {
+        if (!restoreModuleRecord(record)) {
+            store_->exec(QStringLiteral("ROLLBACK"));
+            return false;
+        }
+    }
+    if (!store_->exec(QStringLiteral("COMMIT"))) {
+        store_->exec(QStringLiteral("ROLLBACK"));
+        return false;
+    }
+    return true;
+}
+
+QVector<UserDatabase::ModuleRecord> UserDatabase::allModuleRecords() const
+{
+    return moduleRecords(0, -1);
+}
+
+int UserDatabase::moduleRecordCount() const
+{
+    if (!isOpen()) return -1;
+    void *stmt = nullptr;
+    if (!store_->prepare(QStringLiteral("SELECT COUNT(*) FROM module_records"), &stmt))
+        return -1;
+    int count = 0;
+    if (store_->step(stmt)) count = int(store_->columnInt(stmt, 0));
+    store_->finalize(stmt);
+    return count;
+}
+
+QVector<UserDatabase::ModuleRecord> UserDatabase::moduleRecords(int offset, int limit) const
+{
+    QVector<ModuleRecord> out;
+    if (!isOpen()) return out;
+    void *stmt = nullptr;
+    if (!store_->prepare(QStringLiteral(
+            "SELECT id, module_id, instance, record, kind, schema_version, retention_days,"
+            " recorded_at, received_at, source, payload, valid FROM module_records"
+            " ORDER BY id LIMIT ? OFFSET ?"), &stmt)) {
+        return out;
+    }
+    store_->bindInt(stmt, 1, limit <= 0 ? -1 : limit);
+    store_->bindInt(stmt, 2, qMax(0, offset));
+    while (store_->step(stmt)) {
+        ModuleRecord entry;
+        entry.id = store_->columnInt(stmt, 0);
+        entry.moduleId = int(store_->columnInt(stmt, 1));
+        entry.instance = store_->columnText(stmt, 2);
+        entry.record = store_->columnText(stmt, 3);
+        entry.kind = store_->columnText(stmt, 4);
+        entry.schemaVersion = int(store_->columnInt(stmt, 5));
+        entry.retentionDays = int(store_->columnInt(stmt, 6));
+        entry.recordedAt = store_->columnInt(stmt, 7);
+        entry.receivedAt = store_->columnInt(stmt, 8);
+        entry.source = store_->columnText(stmt, 9);
+        entry.payload = QJsonDocument::fromJson(store_->columnText(stmt, 10).toUtf8()).object();
+        entry.valid = store_->columnInt(stmt, 11) != 0;
+        out.append(entry);
+    }
+    store_->finalize(stmt);
+    return out;
+}
+
+bool UserDatabase::clearModuleRecords()
+{
+    return isOpen() && store_->exec(QStringLiteral("DELETE FROM module_records"));
+}
+
+bool UserDatabase::restoreModuleRecord(const ModuleRecord &record)
+{
+    if (!isOpen() || record.record.isEmpty() || record.kind.isEmpty()) return false;
+    void *stmt = nullptr;
+    if (!store_->prepare(QStringLiteral(
+            "INSERT INTO module_records(module_id, instance, record, kind, schema_version,"
+            " retention_days, recorded_at, received_at, source, payload, valid)"
+            " VALUES(?,?,?,?,?,?,?,?,?,?,?)"), &stmt)) {
+        return false;
+    }
+    store_->bindInt(stmt, 1, record.moduleId);
+    store_->bindText(stmt, 2, record.instance);
+    store_->bindText(stmt, 3, record.record);
+    store_->bindText(stmt, 4, record.kind);
+    store_->bindInt(stmt, 5, record.schemaVersion > 0 ? record.schemaVersion : 1);
+    store_->bindInt(stmt, 6, qBound(1, record.retentionDays, 3650));
+    store_->bindInt(stmt, 7, record.recordedAt > 0 ? record.recordedAt : record.receivedAt);
+    store_->bindInt(stmt, 8, record.receivedAt);
+    store_->bindText(stmt, 9, record.source.isEmpty() ? QStringLiteral("unknown") : record.source);
+    store_->bindText(stmt, 10, QString::fromUtf8(
+        QJsonDocument(record.payload).toJson(QJsonDocument::Compact)));
+    store_->bindInt(stmt, 11, record.valid ? 1 : 0);
+    const bool ok = !store_->step(stmt) && store_->lastSqliteCode() == 101;
+    store_->finalize(stmt);
+    return ok;
+}
+
+bool UserDatabase::replaceModuleRecords(const QVector<ModuleRecord> &records)
+{
+    if (!beginRestoreTransaction()) return false;
+    if (!replaceModuleRecordsInTransaction(records) || !commitRestoreTransaction()) {
+        rollbackRestoreTransaction();
+        return false;
+    }
+    return true;
+}
+
+bool UserDatabase::beginRestoreTransaction()
+{
+    return isOpen() && store_->exec(QStringLiteral("BEGIN IMMEDIATE"));
+}
+
+bool UserDatabase::beginSnapshotRead()
+{
+    return isOpen() && store_->exec(QStringLiteral("BEGIN"));
+}
+
+bool UserDatabase::endSnapshotRead(bool commit)
+{
+    return isOpen() && store_->exec(commit ? QStringLiteral("COMMIT")
+                                           : QStringLiteral("ROLLBACK"));
+}
+
+bool UserDatabase::commitRestoreTransaction()
+{
+    return isOpen() && store_->exec(QStringLiteral("COMMIT"));
+}
+
+bool UserDatabase::rollbackRestoreTransaction()
+{
+    return isOpen() && store_->exec(QStringLiteral("ROLLBACK"));
+}
+
+bool UserDatabase::replaceModuleRecordsInTransaction(const QVector<ModuleRecord> &records)
+{
+    if (!isOpen()) return false;
+    if (!store_->exec(QStringLiteral("DELETE FROM module_records"))) return false;
+    for (const auto &record : records) {
+        if (!restoreModuleRecord(record)) return false;
+    }
+    return true;
+}
+
+bool UserDatabase::clearModuleRecordsInTransaction()
+{
+    return isOpen() && store_->exec(QStringLiteral("DELETE FROM module_records"));
+}
+
+bool UserDatabase::clearHistoryInTransaction()
+{
+    return isOpen() && store_->exec(QStringLiteral("DELETE FROM module_history"));
+}
+
+bool UserDatabase::purgeUserData()
+{
+    if (!isOpen()) return false;
+    // 六张表必须一起清：任一张失败就回滚，避免“历史清了、模块记录还在”。
+    // 账户、密钥与 module_kv（模块界面偏好）不在清理范围。
+    static const char *tables[] = {"module_history", "module_records", "samples",
+                                   "measurements", "readings", "audit"};
+    if (!store_->exec(QStringLiteral("BEGIN IMMEDIATE"))) return false;
+    for (const char *table : tables) {
+        if (!store_->exec(QStringLiteral("DELETE FROM %1").arg(QLatin1String(table)))) {
+            store_->exec(QStringLiteral("ROLLBACK"));
+            return false;
+        }
+    }
+    if (!store_->exec(QStringLiteral("COMMIT"))) {
+        store_->exec(QStringLiteral("ROLLBACK"));
+        return false;
+    }
+    return true;
+}
+
+int UserDatabase::pruneModuleRecords(qint64 nowMs, int userRetentionDays) const
+{
+    if (!isOpen() || externalWritesBlocked_ || nowMs <= 0) return 0;
+    const qint64 day = 24LL * 60 * 60 * 1000;
+    QString sql;
+    if (userRetentionDays > 0) {
+        // 实际保留 = min(用户设置, 记录自带的 schema retention)。
+        sql = QStringLiteral(
+            "DELETE FROM module_records WHERE recorded_at < ? - (MIN(?, retention_days) * ?)");
+    } else {
+        sql = QStringLiteral(
+            "DELETE FROM module_records WHERE recorded_at < ? - (retention_days * ?)");
+    }
+    void *stmt = nullptr;
+    if (!store_->prepare(sql, &stmt)) return 0;
+    int index = 1;
+    store_->bindInt(stmt, index++, nowMs);
+    if (userRetentionDays > 0) store_->bindInt(stmt, index++, userRetentionDays);
+    store_->bindInt(stmt, index, day);
+    const bool ok = !store_->step(stmt) && store_->lastSqliteCode() == 101;
+    const int removed = ok ? store_->changes() : 0;
+    store_->finalize(stmt);
+    return removed;
+}
+
+bool UserDatabase::migrateLegacyRecords()
+{
+    if (!isOpen() || externalWritesBlocked_) return false;
+
+    void *check = nullptr;
+    if (!store_->prepare(QStringLiteral(
+            "SELECT value FROM meta WHERE key='legacy_module_records_migrated'"), &check))
+        return false;
+    const bool already = store_->step(check);
+    store_->finalize(check);
+    if (already) return true;
+
+    if (!store_->exec(QStringLiteral("BEGIN IMMEDIATE"))) return false;
+
+    const auto insert = [this](const QString &instance, const QString &record,
+                               const QString &kind, qint64 recordedAt, qint64 receivedAt,
+                               const QString &source, const QJsonObject &payload,
+                               bool valid) -> bool {
+        void *stmt = nullptr;
+        if (!store_->prepare(QStringLiteral(
+                "INSERT INTO module_records(module_id, instance, record, kind, schema_version,"
+                " retention_days, recorded_at, received_at, source, payload, valid)"
+                " VALUES(0,?,?,?,1,365,?,?,?,?,?)"), &stmt)) {
+            return false;
+        }
+        store_->bindText(stmt, 1, instance.isEmpty() ? QStringLiteral("legacy") : instance);
+        store_->bindText(stmt, 2, record);
+        store_->bindText(stmt, 3, kind);
+        store_->bindInt(stmt, 4, recordedAt);
+        store_->bindInt(stmt, 5, receivedAt);
+        store_->bindText(stmt, 6, source.isEmpty() ? QStringLiteral("unknown") : source);
+        store_->bindText(stmt, 7, QString::fromUtf8(
+            QJsonDocument(payload).toJson(QJsonDocument::Compact)));
+        store_->bindInt(stmt, 8, valid ? 1 : 0);
+        const bool ok = !store_->step(stmt) && store_->lastSqliteCode() == 101;
+        store_->finalize(stmt);
+        return ok;
+    };
+
+    // samples -> sample.environment（module_id 旧表未记录，迁为 0=legacy）
+    {
+        void *stmt = nullptr;
+        if (!store_->prepare(QStringLiteral(
+                "SELECT received_at_ms, sample_seq, device_id, temperature_c, humidity_rh,"
+                " pressure_hpa, light_lux, battery_v, battery_pct, source, valid FROM samples"),
+                &stmt)) {
+            store_->exec(QStringLiteral("ROLLBACK"));
+            return false;
+        }
+        while (store_->step(stmt)) {
+            QJsonObject payload;
+            if (!store_->columnIsNull(stmt, 1)) payload.insert(QStringLiteral("sample_seq"), store_->columnInt(stmt, 1));
+            if (!store_->columnIsNull(stmt, 2)) payload.insert(QStringLiteral("device_id"), store_->columnText(stmt, 2));
+            if (!store_->columnIsNull(stmt, 3)) payload.insert(QStringLiteral("temperature_c"), store_->columnDouble(stmt, 3));
+            if (!store_->columnIsNull(stmt, 4)) payload.insert(QStringLiteral("humidity_rh"), store_->columnDouble(stmt, 4));
+            if (!store_->columnIsNull(stmt, 5)) payload.insert(QStringLiteral("pressure_hpa"), store_->columnDouble(stmt, 5));
+            if (!store_->columnIsNull(stmt, 6)) payload.insert(QStringLiteral("light_lux"), store_->columnDouble(stmt, 6));
+            if (!store_->columnIsNull(stmt, 7)) payload.insert(QStringLiteral("battery_v"), store_->columnDouble(stmt, 7));
+            if (!store_->columnIsNull(stmt, 8)) payload.insert(QStringLiteral("battery_pct"), double(store_->columnInt(stmt, 8)));
+            const QString source = store_->columnText(stmt, 9);
+            const bool valid = store_->columnInt(stmt, 10) != 0;
+            const qint64 at = store_->columnInt(stmt, 0);
+            if (!insert(store_->columnText(stmt, 2), QStringLiteral("sample.environment"),
+                        QStringLiteral("sample"), at, at, source, payload, valid)) {
+                store_->finalize(stmt);
+                store_->exec(QStringLiteral("ROLLBACK"));
+                return false;
+            }
+        }
+        store_->finalize(stmt);
+    }
+
+    // measurements -> measurement.blood_pressure
+    {
+        void *stmt = nullptr;
+        if (!store_->prepare(QStringLiteral(
+                "SELECT received_at_ms, measured_at_ms, source, device_id, device_model, unit,"
+                " systolic, diastolic, pulse, valid FROM measurements"), &stmt)) {
+            store_->exec(QStringLiteral("ROLLBACK"));
+            return false;
+        }
+        while (store_->step(stmt)) {
+            QJsonObject payload;
+            if (!store_->columnIsNull(stmt, 3)) payload.insert(QStringLiteral("device_id"), store_->columnText(stmt, 3));
+            if (!store_->columnIsNull(stmt, 4)) payload.insert(QStringLiteral("device_model"), store_->columnText(stmt, 4));
+            if (!store_->columnIsNull(stmt, 5)) payload.insert(QStringLiteral("unit"), store_->columnText(stmt, 5));
+            if (!store_->columnIsNull(stmt, 6)) payload.insert(QStringLiteral("systolic"), store_->columnDouble(stmt, 6));
+            if (!store_->columnIsNull(stmt, 7)) payload.insert(QStringLiteral("diastolic"), store_->columnDouble(stmt, 7));
+            if (!store_->columnIsNull(stmt, 8)) payload.insert(QStringLiteral("pulse"), store_->columnDouble(stmt, 8));
+            const qint64 received = store_->columnInt(stmt, 0);
+            const qint64 recorded = store_->columnIsNull(stmt, 1) ? received : store_->columnInt(stmt, 1);
+            if (!store_->columnIsNull(stmt, 1)) payload.insert(QStringLiteral("measured_at"), recorded);
+            const QString source = store_->columnText(stmt, 2);
+            const bool valid = store_->columnInt(stmt, 9) != 0;
+            if (!insert(store_->columnText(stmt, 3), QStringLiteral("measurement.blood_pressure"),
+                        QStringLiteral("measurement"), recorded, received, source, payload, valid)) {
+                store_->finalize(stmt);
+                store_->exec(QStringLiteral("ROLLBACK"));
+                return false;
+            }
+        }
+        store_->finalize(stmt);
+    }
+
+    // readings -> reading.generic
+    {
+        void *stmt = nullptr;
+        if (!store_->prepare(QStringLiteral(
+                "SELECT received_at_ms, measured_at_ms, source, device_id, device_model,"
+                " metric, value, unit, valid FROM readings"), &stmt)) {
+            store_->exec(QStringLiteral("ROLLBACK"));
+            return false;
+        }
+        while (store_->step(stmt)) {
+            QJsonObject payload;
+            if (!store_->columnIsNull(stmt, 3)) payload.insert(QStringLiteral("device_id"), store_->columnText(stmt, 3));
+            if (!store_->columnIsNull(stmt, 4)) payload.insert(QStringLiteral("device_model"), store_->columnText(stmt, 4));
+            if (!store_->columnIsNull(stmt, 5)) payload.insert(QStringLiteral("metric"), store_->columnText(stmt, 5));
+            if (!store_->columnIsNull(stmt, 6)) payload.insert(QStringLiteral("value"), store_->columnDouble(stmt, 6));
+            if (!store_->columnIsNull(stmt, 7)) payload.insert(QStringLiteral("unit"), store_->columnText(stmt, 7));
+            const qint64 received = store_->columnInt(stmt, 0);
+            const qint64 recorded = store_->columnIsNull(stmt, 1) ? received : store_->columnInt(stmt, 1);
+            if (!store_->columnIsNull(stmt, 1)) payload.insert(QStringLiteral("measured_at"), recorded);
+            const QString source = store_->columnText(stmt, 2);
+            const bool valid = store_->columnInt(stmt, 8) != 0;
+            if (!insert(store_->columnText(stmt, 3), QStringLiteral("reading.generic"),
+                        QStringLiteral("reading"), recorded, received, source, payload, valid)) {
+                store_->finalize(stmt);
+                store_->exec(QStringLiteral("ROLLBACK"));
+                return false;
+            }
+        }
+        store_->finalize(stmt);
+    }
+
+    if (!store_->exec(QStringLiteral(
+            "INSERT OR REPLACE INTO meta(key, value) VALUES('legacy_module_records_migrated', '1')"))) {
+        store_->exec(QStringLiteral("ROLLBACK"));
+        return false;
+    }
+    if (!store_->exec(QStringLiteral("COMMIT"))) {
+        store_->exec(QStringLiteral("ROLLBACK"));
+        return false;
+    }
+    return true;
+}
+
 int UserDatabase::pruneHistory(qint64 nowMs, qint64 retentionMs) {
-    if (!isOpen() || retentionMs <= 0) return 0;
+    if (!isOpen() || externalWritesBlocked_ || retentionMs <= 0) return 0;
     const qint64 cutoff = nowMs - retentionMs;
     // 五张时间序列表在同一个事务里删；任何一张失败就整体回滚，
     // 避免出现"历史清了、读数没清"的半清理状态。

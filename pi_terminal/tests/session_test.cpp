@@ -263,6 +263,12 @@ private slots:
         QVERIFY(dir.isValid());
         QJsonObject manifest{
             {"id", "schema.test"}, {"module_id", 80}, {"abi_version", 1},
+            {"platform_api", 2}, {"network_api", "none"}, {"file_api", "none"},
+            {"min_host_api", 3},
+            {"data_schema", QJsonObject{{"version", 1},
+                {"records", QJsonObject{{"event.test", QJsonObject{
+                    {"kind", "event"},
+                    {"fields", QJsonObject{{"x", QJsonObject{{"type", "int"}}}}}}}}}}},
             {"host_arch", QJsonArray{QSysInfo::currentCpuArchitecture()}},
             {"qt_major", 6}, {"unload_contract", "synchronous-stop-v1"},
             {"library", "libx.so"}, {"qml_page", "qml/Page.qml"},
@@ -290,6 +296,12 @@ private slots:
         QVERIFY(dir.isValid());
         QJsonObject manifest{
             {"id", "page.test"}, {"module_id", 80}, {"abi_version", 1},
+            {"platform_api", 2}, {"network_api", "none"}, {"file_api", "none"},
+            {"min_host_api", 3},
+            {"data_schema", QJsonObject{{"version", 1},
+                {"records", QJsonObject{{"event.test", QJsonObject{
+                    {"kind", "event"},
+                    {"fields", QJsonObject{{"x", QJsonObject{{"type", "int"}}}}}}}}}}},
             {"host_arch", QJsonArray{QSysInfo::currentCpuArchitecture()}},
             {"qt_major", 6}, {"unload_contract", "synchronous-stop-v1"},
             {"library", "libx.so"}, {"qml_page", "qml/Absent.qml"}};

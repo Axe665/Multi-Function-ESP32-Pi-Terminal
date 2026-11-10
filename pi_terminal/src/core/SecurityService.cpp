@@ -3,6 +3,7 @@
 #include "security/AuditLog.h"
 #include "security/AuthService.h"
 #include "security/Backup.h"
+#include "security/BackupJob.h"
 #include "security/CardMatcher.h"
 #include "security/PermissionMatrix.h"
 #include "security/SessionManager.h"
@@ -49,20 +50,63 @@ QByteArray deriveExportKey(const QString &password, const QByteArray &salt) {
 
 }  // namespace
 
-SecurityService::SecurityService(QObject *parent) : QObject(parent) {}
+SecurityService::SecurityService(QObject *parent) : QObject(parent) {
+    backupJob_ = new security::BackupJob(this);
+    connect(backupJob_, &security::BackupJob::progressChanged, this,
+            [this](int percent, const QString &) {
+        Q_UNUSED(percent)
+        emit backupProgressChanged();
+    });
+    connect(backupJob_, &security::BackupJob::finished, this,
+            [this](int result, int version, int historyCount, int recordCount, bool restore) {
+        const bool ok = result == static_cast<int>(security::Backup::Result::Ok);
+        const QString action = QString::fromLatin1(
+            restore ? security::AuditAction::RestoreData : security::AuditAction::BackupData);
+        audit(action, QStringLiteral("own"),
+              QString::fromLatin1(ok ? security::AuditResult::Ok : security::AuditResult::Failed));
+        lastBackupError_ = ok ? QString()
+                              : (result == security::BackupJob::kCancelled
+                                     ? QStringLiteral("CANCELLED")
+                                     : security::Backup::code(
+                                           static_cast<security::Backup::Result>(result)));
+        emit backupStateChanged();
+        emit backupProgressChanged();
+        emit backupFinished(ok, version, historyCount, recordCount, restore);
+        emit changed();
+        if (ok && restore) emit backupRestored();
+    });
+}
+
 SecurityService::~SecurityService() = default;
+
+bool SecurityService::backupBusy() const { return backupJob_ && backupJob_->busy(); }
+int SecurityService::backupProgress() const { return backupJob_ ? backupJob_->progress() : 0; }
+QString SecurityService::backupStage() const { return backupJob_ ? backupJob_->stage() : QString(); }
+
+int SecurityService::backupVersion(const QString &path) const {
+    return security::Backup::peekVersion(path);
+}
 
 void SecurityService::setSessionManager(security::SessionManager *session) {
     session_ = session;
     ready_ = session_ != nullptr;
+    if (session_) {
+        connect(session_, &security::SessionManager::lockStateChanged, this, [this] {
+            if (session_->locked() && backupJob_ && backupJob_->busy()) backupJob_->cancel();
+        });
+    }
     emit changed();
 }
 
 void SecurityService::setUserDatabase(security::UserDatabase *database) {
+    if (backupJob_ && backupJob_->busy()) backupJob_->cancel();
     database_ = database;
+    lastBackupError_.clear();
+    if (backupJob_) backupJob_->setDatabase(database);
     // 库换了就把卡索引的缓存丢掉：旧索引指向旧库。
     delete cards_;
     cards_ = nullptr;
+    emit backupStateChanged();
     emit changed();
 }
 
@@ -488,6 +532,10 @@ QVariantList SecurityService::readings(int limit) const {
 }
 
 bool SecurityService::exportEncrypted(const QString &path, const QString &password) {
+    if (backupJob_ && backupJob_->busy()) {
+        setMessage(QStringLiteral("BUSY_BACKUP"));
+        return false;
+    }
     if (!requireUser(QString::fromLatin1(security::AuditAction::ExportData))) return false;
     if (path.isEmpty() || password.size() < kMinExportPassword) {
         setMessage(QStringLiteral("INVALID_MESSAGE"));
@@ -576,37 +624,111 @@ bool SecurityService::exportEncrypted(const QString &path, const QString &passwo
 }
 
 bool SecurityService::createBackup(const QString &path, const QString &password) {
+    if (backupJob_ && backupJob_->busy()) {
+        lastBackupError_ = QStringLiteral("BUSY");
+        emit backupStateChanged();
+        return false;
+    }
     if (!requireUser(QString::fromLatin1(security::AuditAction::BackupData))) return false;
     const auto result = security::Backup::create(*database_, path, password);
     const bool ok = result == security::Backup::Result::Ok;
     audit(QString::fromLatin1(security::AuditAction::BackupData), QStringLiteral("own"),
           ok ? QString::fromLatin1(security::AuditResult::Ok)
              : QString::fromLatin1(security::AuditResult::Failed));
+    lastBackupError_ = ok ? QString() : security::Backup::code(result);
     setMessage(ok ? QString() : security::Backup::describe(result));
+    emit backupStateChanged();
     emit changed();
     return ok;
 }
 
 bool SecurityService::restoreBackup(const QString &path, const QString &password) {
+    if (backupJob_ && backupJob_->busy()) {
+        lastBackupError_ = QStringLiteral("BUSY");
+        emit backupStateChanged();
+        return false;
+    }
     if (!requireUser(QString::fromLatin1(security::AuditAction::RestoreData))) return false;
     const auto result = security::Backup::restore(database_, path, password, activeUserId());
     const bool ok = result == security::Backup::Result::Ok;
     audit(QString::fromLatin1(security::AuditAction::RestoreData), QStringLiteral("own"),
           ok ? QString::fromLatin1(security::AuditResult::Ok)
              : QString::fromLatin1(security::AuditResult::Failed));
+    lastBackupError_ = ok ? QString() : security::Backup::code(result);
     setMessage(ok ? QString() : security::Backup::describe(result));
+    emit backupStateChanged();
     emit changed();
+    if (ok) emit backupRestored();
     return ok;
 }
 
+bool SecurityService::startBackup(const QString &path, const QString &password) {
+    if (!backupJob_ || backupJob_->busy()) {
+        lastBackupError_ = QStringLiteral("BUSY");
+        emit backupStateChanged();
+        return false;
+    }
+    if (!requireUser(QString::fromLatin1(security::AuditAction::BackupData))) {
+        lastBackupError_ = lastMessage_.isEmpty() ? QStringLiteral("NOT_AUTHORIZED")
+                                                  : lastMessage_;
+        emit backupStateChanged();
+        return false;
+    }
+    if (!backupJob_->startBackup(path, password)) {
+        lastBackupError_ = QStringLiteral("INVALID_ARGUMENT");
+        emit backupStateChanged();
+        return false;
+    }
+    lastBackupError_.clear();
+    emit backupStateChanged();
+    emit backupProgressChanged();
+    return true;
+}
+
+bool SecurityService::startRestore(const QString &path, const QString &password) {
+    if (!backupJob_ || backupJob_->busy()) {
+        lastBackupError_ = QStringLiteral("BUSY");
+        emit backupStateChanged();
+        return false;
+    }
+    if (!requireUser(QString::fromLatin1(security::AuditAction::RestoreData))) {
+        lastBackupError_ = lastMessage_.isEmpty() ? QStringLiteral("NOT_AUTHORIZED")
+                                                  : lastMessage_;
+        emit backupStateChanged();
+        return false;
+    }
+    if (!backupJob_->startRestore(path, password, activeUserId())) {
+        lastBackupError_ = QStringLiteral("INVALID_ARGUMENT");
+        emit backupStateChanged();
+        return false;
+    }
+    lastBackupError_.clear();
+    emit backupStateChanged();
+    emit backupProgressChanged();
+    return true;
+}
+
+void SecurityService::cancelBackup() {
+    if (backupJob_) backupJob_->cancel();
+}
+
 bool SecurityService::purgeOwnData() {
+    if (backupJob_ && backupJob_->busy()) {
+        setMessage(QStringLiteral("BUSY_BACKUP"));
+        return false;
+    }
     if (!requireUser(QString::fromLatin1(security::AuditAction::PurgeData))) return false;
-    // 删除本用户全部历史；密钥与账户保留（销毁账户属另一条路径）。
-    const qint64 now = QDateTime::currentMSecsSinceEpoch();
-    const int removed = database_->pruneHistory(now + 1000, 1);
+    // 删除本用户全部时序数据：module_history、module_records、旧三表和 audit。
+    // 账户与密钥保留；module_kv（模块界面偏好）也保留。
+    if (!database_->purgeUserData()) {
+        setMessage(QStringLiteral("STORAGE_UNAVAILABLE"));
+        audit(QString::fromLatin1(security::AuditAction::PurgeData), QStringLiteral("own"),
+              QString::fromLatin1(security::AuditResult::Failed));
+        return false;
+    }
     audit(QString::fromLatin1(security::AuditAction::PurgeData), QStringLiteral("own"),
           QString::fromLatin1(security::AuditResult::Ok));
+    setMessage(QString());
     emit changed();
-    Q_UNUSED(removed)
     return true;
 }

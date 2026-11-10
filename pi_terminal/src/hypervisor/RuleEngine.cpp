@@ -1,0 +1,291 @@
+#include "hypervisor/RuleEngine.h"
+
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QRegularExpression>
+#include <QSet>
+#include <QPair>
+#include <QtMath>
+#include <algorithm>
+
+namespace hypervisor {
+
+namespace {
+const QString kRuleSchema = QStringLiteral("orpi.hv.rules.v1");
+
+bool riskValid(const QString &risk)
+{
+    return risk == QLatin1String("info") || risk == QLatin1String("watch")
+        || risk == QLatin1String("alert");
+}
+
+bool opValid(const QString &op)
+{
+    return op == QLatin1String("gt") || op == QLatin1String("gte")
+        || op == QLatin1String("lt") || op == QLatin1String("lte")
+        || op == QLatin1String("range") || op == QLatin1String("outside");
+}
+
+QString ruleText(const QString &locale, const QString &zh, const QString &en)
+{
+    return locale.startsWith(QLatin1String("en"), Qt::CaseInsensitive) ? en : zh;
+}
+}  // namespace
+
+bool RuleEngine::loadFile(const QString &path, QString *error)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        if (error) *error = QStringLiteral("cannot open rules file: %1").arg(path);
+        return false;
+    }
+    QJsonParseError parse{};
+    const QJsonDocument document = QJsonDocument::fromJson(file.readAll(), &parse);
+    if (parse.error != QJsonParseError::NoError || !document.isObject()) {
+        if (error) *error = QStringLiteral("invalid rules JSON: %1").arg(parse.errorString());
+        return false;
+    }
+    return loadJson(document.object(), error);
+}
+
+bool RuleEngine::parseRule(const QJsonObject &object, Rule *rule, QString *error)
+{
+    auto fail = [error](const QString &message) {
+        if (error) *error = message;
+        return false;
+    };
+    if (!rule) return false;
+    Rule parsed;
+    parsed.id = object.value(QStringLiteral("id")).toString().trimmed();
+    parsed.metric = object.value(QStringLiteral("metric")).toString().trimmed();
+    if (parsed.id.isEmpty() || parsed.id.size() > 64) return fail(QStringLiteral("rule id invalid"));
+    static const QRegularExpression metricRe(QStringLiteral("^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$"));
+    if (!metricRe.match(parsed.metric).hasMatch() || parsed.metric.size() > 128)
+        return fail(QStringLiteral("rule metric invalid: %1").arg(parsed.id));
+    parsed.windowMs = object.value(QStringLiteral("window_ms")).toInteger(300000);
+    if (windowName(parsed.windowMs).isEmpty())
+        return fail(QStringLiteral("unsupported window_ms in %1").arg(parsed.id));
+    parsed.op = object.value(QStringLiteral("op")).toString();
+    if (!opValid(parsed.op)) return fail(QStringLiteral("unsupported op in %1").arg(parsed.id));
+    parsed.threshold = object.value(QStringLiteral("threshold")).toDouble();
+    parsed.thresholdHigh = object.value(QStringLiteral("threshold_high")).toDouble(0.0);
+    if (parsed.op == QLatin1String("range") || parsed.op == QLatin1String("outside")) {
+        if (!object.contains(QStringLiteral("threshold_high")) || parsed.thresholdHigh <= parsed.threshold)
+            return fail(QStringLiteral("threshold_high must be greater in %1").arg(parsed.id));
+    }
+    parsed.minSamples = object.value(QStringLiteral("min_samples")).toInt(3);
+    if (parsed.minSamples < 1 || parsed.minSamples > 10000)
+        return fail(QStringLiteral("min_samples invalid in %1").arg(parsed.id));
+    parsed.risk = object.value(QStringLiteral("risk")).toString();
+    if (!riskValid(parsed.risk)) return fail(QStringLiteral("risk invalid in %1").arg(parsed.id));
+    parsed.confidence = object.value(QStringLiteral("confidence")).toDouble(-1.0);
+    if (parsed.confidence < 0.0 || parsed.confidence > 1.0)
+        return fail(QStringLiteral("confidence invalid in %1").arg(parsed.id));
+    const QJsonObject text = object.value(QStringLiteral("text")).toObject();
+    parsed.textZh = text.value(QStringLiteral("zh")).toString().trimmed();
+    parsed.textEn = text.value(QStringLiteral("en")).toString().trimmed();
+    if (parsed.textZh.isEmpty() || parsed.textEn.isEmpty())
+        return fail(QStringLiteral("text.zh/text.en required in %1").arg(parsed.id));
+    if (parsed.textZh.size() > 500 || parsed.textEn.size() > 500)
+        return fail(QStringLiteral("text too long in %1").arg(parsed.id));
+    parsed.cooldownMs = object.value(QStringLiteral("cooldown_ms")).toInteger(0);
+    if (parsed.cooldownMs < 0 || parsed.cooldownMs > 7LL * 24 * 60 * 60 * 1000)
+        return fail(QStringLiteral("cooldown_ms invalid in %1").arg(parsed.id));
+    *rule = parsed;
+    return true;
+}
+
+bool RuleEngine::loadJson(const QJsonObject &root, QString *error)
+{
+    if (error) error->clear();
+    if (root.value(QStringLiteral("schema")).toString() != kRuleSchema) {
+        if (error) *error = QStringLiteral("rules schema must be %1").arg(kRuleSchema);
+        return false;
+    }
+    const QJsonValue rulesValue = root.value(QStringLiteral("rules"));
+    if (!rulesValue.isArray() || rulesValue.toArray().isEmpty()) {
+        if (error) *error = QStringLiteral("rules must be a non-empty array");
+        return false;
+    }
+    QVector<Rule> parsed;
+    QSet<QString> ids;
+    for (const QJsonValue &value : rulesValue.toArray()) {
+        if (!value.isObject()) {
+            if (error) *error = QStringLiteral("rule must be an object");
+            return false;
+        }
+        Rule rule;
+        if (!parseRule(value.toObject(), &rule, error)) return false;
+        if (ids.contains(rule.id)) {
+            if (error) *error = QStringLiteral("duplicate rule id: %1").arg(rule.id);
+            return false;
+        }
+        ids.insert(rule.id);
+        parsed.append(rule);
+    }
+    rules_ = parsed;
+    disclaimer_ = root.value(QStringLiteral("disclaimer")).toString().trimmed();
+    description_ = root.value(QStringLiteral("description")).toString().trimmed();
+    cooldownUntil_.clear();
+    return true;
+}
+
+QString RuleEngine::windowName(qint64 windowMs)
+{
+    if (windowMs == 5LL * 60 * 1000) return QStringLiteral("5m");
+    if (windowMs == 60LL * 60 * 1000) return QStringLiteral("1h");
+    if (windowMs == 24LL * 60 * 60 * 1000) return QStringLiteral("24h");
+    return {};
+}
+
+bool RuleEngine::hit(const Rule &rule, const WindowFeature &feature)
+{
+    if (feature.n < rule.minSamples) return false;
+    const double value = feature.last;
+    if (rule.op == QLatin1String("gt")) return value > rule.threshold;
+    if (rule.op == QLatin1String("gte")) return value >= rule.threshold;
+    if (rule.op == QLatin1String("lt")) return value < rule.threshold;
+    if (rule.op == QLatin1String("lte")) return value <= rule.threshold;
+    if (rule.op == QLatin1String("range"))
+        return value >= rule.threshold && value < rule.thresholdHigh;
+    if (rule.op == QLatin1String("outside"))
+        return value < rule.threshold || value >= rule.thresholdHigh;
+    return false;
+}
+
+QString RuleEngine::formatText(const QString &text, const Rule &rule, const WindowFeature &feature)
+{
+    QString out = text;
+    out.replace(QStringLiteral("{value}"), QString::number(feature.last, 'f', 1));
+    out.replace(QStringLiteral("{metric}"), rule.metric);
+    out.replace(QStringLiteral("{n}"), QString::number(feature.n));
+    return out;
+}
+
+QVector<QPair<RuleEngine::Rule, WindowFeature>> RuleEngine::matching(
+    const FeatureSnapshot &snapshot, int moduleId, qint64 nowMs, bool useCooldown)
+{
+    QVector<QPair<Rule, WindowFeature>> hits;
+    for (const Rule &rule : rules_) {
+        const QString window = windowName(rule.windowMs);
+        for (const MetricFeature &metric : snapshot.metrics) {
+            if (metric.metric != rule.metric) continue;
+            if (moduleId > 0 && metric.moduleId != moduleId) continue;
+            const auto it = metric.windows.constFind(window);
+            if (it == metric.windows.constEnd()) continue;
+            if (!hit(rule, it.value())) continue;
+            const QString key = snapshot.userKey + QLatin1Char('|') + QString::number(metric.moduleId)
+                + QLatin1Char('|') + rule.id;
+            if (useCooldown && cooldownUntil_.value(key, 0) > nowMs) continue;
+            hits.append(qMakePair(rule, it.value()));
+        }
+    }
+    return hits;
+}
+
+QVector<AdviceItem> RuleEngine::evaluate(const FeatureSnapshot &snapshot, int moduleId, qint64 nowMs,
+                                         const QString &locale, bool updateCooldown)
+{
+    QVector<AdviceItem> out;
+    const auto hits = matching(snapshot, moduleId, nowMs, updateCooldown);
+    for (const auto &pair : hits) {
+        const Rule &rule = pair.first;
+        const WindowFeature &feature = pair.second;
+        AdviceItem item;
+        item.text = formatText(ruleText(locale, rule.textZh, rule.textEn), rule, feature);
+        if (!disclaimer_.isEmpty() && !item.text.contains(disclaimer_))
+            item.text += QLatin1Char('\n') + disclaimer_;
+        if (item.text.size() > 500) item.text = item.text.left(500);
+        item.risk = rule.risk;
+        item.confidence = rule.confidence;
+        item.metric = rule.metric;
+        item.ruleId = rule.id;
+        out.append(item);
+        if (updateCooldown && rule.cooldownMs > 0) {
+            const QString key = snapshot.userKey + QLatin1Char('|') + QString::number(moduleId)
+                + QLatin1Char('|') + rule.id;
+            cooldownUntil_.insert(key, nowMs + rule.cooldownMs);
+        }
+        if (out.size() >= 32) break;
+    }
+    return out;
+}
+
+QVector<MetricPrediction> RuleEngine::predict(const FeatureSnapshot &snapshot, int moduleId, qint64 nowMs,
+                                              bool updateCooldown)
+{
+    QVector<MetricPrediction> out;
+    for (const AdviceItem &item : evaluate(snapshot, moduleId, nowMs, QStringLiteral("zh"), updateCooldown)) {
+        MetricPrediction prediction;
+        prediction.metric = item.metric;
+        prediction.moduleId = moduleId;
+        for (const MetricFeature &feature : snapshot.metrics) {
+            if (feature.metric == item.metric) {
+                prediction.moduleId = feature.moduleId;
+                break;
+            }
+        }
+        prediction.ruleId = item.ruleId;
+        prediction.risk = item.risk;
+        prediction.confidence = item.confidence;
+        out.append(prediction);
+    }
+    return out;
+}
+
+QJsonObject RuleEngine::defaultRulesJson()
+{
+    const auto text = [](const QString &zh, const QString &en) {
+        return QJsonObject{{QStringLiteral("zh"), zh}, {QStringLiteral("en"), en}};
+    };
+    QJsonArray rules;
+    const auto add = [&rules, &text](const QString &id, const QString &metric, const QString &op,
+                                     double threshold, double high, const QString &risk,
+                                     double confidence, const QString &zh, const QString &en) {
+        QJsonObject rule{{QStringLiteral("id"), id},
+                         {QStringLiteral("metric"), metric},
+                         {QStringLiteral("window_ms"), 300000},
+                         {QStringLiteral("op"), op},
+                         {QStringLiteral("threshold"), threshold},
+                         {QStringLiteral("min_samples"), 3},
+                         {QStringLiteral("risk"), risk},
+                         {QStringLiteral("confidence"), confidence},
+                         {QStringLiteral("text"), text(zh, en)},
+                         {QStringLiteral("cooldown_ms"), 600000}};
+        if (op == QLatin1String("range") || op == QLatin1String("outside"))
+            rule.insert(QStringLiteral("threshold_high"), high);
+        rules.append(rule);
+    };
+    add(QStringLiteral("bp-systolic-watch"), QStringLiteral("measurement.blood_pressure.systolic"),
+        QStringLiteral("range"), 140.0, 180.0, QStringLiteral("watch"), 0.60,
+        QStringLiteral("收缩压偏高。请静坐后复测；本建议仅供参考，不构成诊断。"),
+        QStringLiteral("Systolic pressure is elevated. Rest and measure again; this is not a diagnosis."));
+    add(QStringLiteral("bp-systolic-alert"), QStringLiteral("measurement.blood_pressure.systolic"),
+        QStringLiteral("gte"), 180.0, 0.0, QStringLiteral("alert"), 0.85,
+        QStringLiteral("收缩压明显偏高。若伴随不适请及时就医；本建议不构成诊断。"),
+        QStringLiteral("Systolic pressure is markedly high. Seek care if unwell; this is not a diagnosis."));
+    add(QStringLiteral("bp-diastolic-watch"), QStringLiteral("measurement.blood_pressure.diastolic"),
+        QStringLiteral("range"), 90.0, 120.0, QStringLiteral("watch"), 0.60,
+        QStringLiteral("舒张压偏高。请静坐后复测；本建议仅供参考，不构成诊断。"),
+        QStringLiteral("Diastolic pressure is elevated. Rest and measure again; this is not a diagnosis."));
+    add(QStringLiteral("bp-diastolic-alert"), QStringLiteral("measurement.blood_pressure.diastolic"),
+        QStringLiteral("gte"), 120.0, 0.0, QStringLiteral("alert"), 0.85,
+        QStringLiteral("舒张压明显偏高。若伴随不适请及时就医；本建议不构成诊断。"),
+        QStringLiteral("Diastolic pressure is markedly high. Seek care if unwell; this is not a diagnosis."));
+    add(QStringLiteral("bp-pulse-watch"), QStringLiteral("measurement.blood_pressure.pulse"),
+        QStringLiteral("range"), 100.0, 130.0, QStringLiteral("watch"), 0.55,
+        QStringLiteral("脉搏偏快。请静坐后复测；本建议仅供参考，不构成诊断。"),
+        QStringLiteral("Pulse is elevated. Rest and measure again; this is not a diagnosis."));
+    add(QStringLiteral("bp-pulse-alert"), QStringLiteral("measurement.blood_pressure.pulse"),
+        QStringLiteral("gte"), 130.0, 0.0, QStringLiteral("alert"), 0.80,
+        QStringLiteral("脉搏明显偏快。若伴随不适请及时就医；本建议不构成诊断。"),
+        QStringLiteral("Pulse is markedly high. Seek care if unwell; this is not a diagnosis."));
+    return {{QStringLiteral("schema"), kRuleSchema},
+            {QStringLiteral("description"), QStringLiteral("HyperVisor demo rules; not medical advice")},
+            {QStringLiteral("disclaimer"), QStringLiteral("本建议仅供参考，不构成诊断。")},
+            {QStringLiteral("rules"), rules}};
+}
+
+}  // namespace hypervisor

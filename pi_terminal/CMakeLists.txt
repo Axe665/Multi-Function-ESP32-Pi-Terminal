@@ -149,6 +149,7 @@ set(TERMINAL_SECURITY_SOURCES
     src/security/AuditLog.cpp src/security/AuditLog.h
     src/security/PermissionMatrix.cpp src/security/PermissionMatrix.h
     src/security/Backup.cpp src/security/Backup.h
+    src/security/BackupJob.cpp src/security/BackupJob.h
     src/security/RecoveryCode.cpp src/security/RecoveryCode.h)
 
 # 只有 HostIdentity（ECDSA P-256）需要 mbedtls。缺失时跳过该文件，
@@ -210,6 +211,27 @@ target_compile_options(terminal_gate PRIVATE -Wall -Wextra -Wpedantic)
 # 它会被链进共享库（terminal_music），必须 PIC，否则 aarch64 链接期报
 # "dangerous relocation: unsupported relocation"。
 set_target_properties(terminal_gate PROPERTIES POSITION_INDEPENDENT_CODE ON)
+set_target_properties(terminal_gate PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+# HyperVisor skeleton：独立进程，只依赖 Qt Core/Network，不碰用户 SQLCipher 库。
+add_library(terminal_hypervisor STATIC
+    src/hypervisor/AdviceModel.cpp src/hypervisor/AdviceModel.h
+    src/hypervisor/FeatureStore.cpp src/hypervisor/FeatureStore.h
+    src/hypervisor/HypervisorEngine.cpp src/hypervisor/HypervisorEngine.h
+    src/hypervisor/HypervisorIpc.cpp src/hypervisor/HypervisorIpc.h
+    src/hypervisor/HypervisorPaths.cpp src/hypervisor/HypervisorPaths.h
+    src/hypervisor/HypervisorServer.cpp src/hypervisor/HypervisorServer.h
+    src/hypervisor/HypervisorTypes.h
+    src/hypervisor/RuleEngine.cpp src/hypervisor/RuleEngine.h
+    src/hypervisor/ServerSideAggregator.cpp src/hypervisor/ServerSideAggregator.h)
+target_include_directories(terminal_hypervisor PUBLIC src)
+target_link_libraries(terminal_hypervisor PUBLIC Qt6::Core Qt6::Network)
+target_compile_definitions(terminal_hypervisor PRIVATE
+    HYPERVISOR_DEFAULT_RULES="${CMAKE_CURRENT_SOURCE_DIR}/config/hypervisor-rules.default.json")
+target_compile_options(terminal_hypervisor PRIVATE -Wall -Wextra -Wpedantic)
+
+qt_add_executable(hypervisord src/hypervisor/main.cpp)
+target_link_libraries(hypervisord PRIVATE terminal_hypervisor)
 
 # 「关于本机」的 build 日期：每次构建由 CMake 重新生成 build-info.h。
 # 不用 __DATE__：只改 QML 的增量构建不会重编 main.cpp，日期会停在旧值。
@@ -227,6 +249,7 @@ add_custom_target(build_info ALL
 
 add_library(terminal_core STATIC
     src/core/MachineInfo.cpp src/core/MachineInfo.h
+    src/core/DataSchema.cpp src/core/DataSchema.h
     src/core/DeveloperProbe.cpp src/core/DeveloperProbe.h
     src/core/TestRunner.cpp src/core/TestRunner.h
     src/core/ModuleManager.cpp src/core/ModuleManager.h
@@ -238,6 +261,7 @@ add_library(terminal_core STATIC
     src/core/SessionStateMachine.cpp src/core/SessionStateMachine.h
     src/core/PackageReceiver.cpp src/core/PackageReceiver.h
     src/core/SecurityStatus.cpp src/core/SecurityStatus.h
+    src/core/HypervisorClient.cpp src/core/HypervisorClient.h
     src/core/WorkerIpc.cpp src/core/WorkerIpc.h
     src/core/ModuleWorkerLauncher.cpp src/core/ModuleWorkerLauncher.h
     src/core/ModuleWorkerClient.cpp src/core/ModuleWorkerClient.h
@@ -261,7 +285,7 @@ target_include_directories(terminal_core PUBLIC src src/modules/api)
 # build-info.h 由 build_info 目标生成（build 日期），只给需要它的源码用。
 target_include_directories(terminal_core PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 add_dependencies(terminal_core build_info)
-target_link_libraries(terminal_core PUBLIC terminal_gate terminal_transports terminal_security terminal_routing Qt6::Core Qt6::Network Qt6::StateMachine Qt6::Qml Qt6::Quick)
+target_link_libraries(terminal_core PUBLIC terminal_gate terminal_transports terminal_security terminal_routing terminal_hypervisor Qt6::Core Qt6::Network Qt6::StateMachine Qt6::Qml Qt6::Quick)
 target_compile_definitions(terminal_core PRIVATE PI_PACKAGE_TOOL="${CMAKE_INSTALL_PREFIX}/libexec/orange-pi-terminal/package_tool.py")
 target_compile_definitions(terminal_core PRIVATE PI_MODULE_INSTALL_HELPER="${CMAKE_INSTALL_PREFIX}/libexec/orange-pi-terminal/module_install_helper.py")
 # helper / package_tool 的绝对路径在**配置期**就烘焙进二进制，polkit 策略同理。
@@ -544,6 +568,7 @@ list(APPEND UI_QML_FILES qml/PinPad.qml qml/Avatar.qml qml/UserPicker.qml qml/Lo
 list(APPEND UI_QML_FILES qml/AdminDeleteWait.qml)
 # 数据页的目标 U 盘选择器（用户只看得到盘名，不展示地址与后缀）。
 list(APPEND UI_QML_FILES qml/UsbDevicePicker.qml)
+list(APPEND UI_QML_FILES qml/HypervisorAdviceView.qml)
 # 恢复码导出到 U 盘（开机向导 / 其他用户 / 锁屏三处复用）。
 list(APPEND UI_QML_FILES qml/RecoveryExport.qml)
 # 锁屏上的创建新用户（验 PIN -> 填表 -> 恢复码）。
@@ -626,7 +651,7 @@ if(TERMINAL_HAVE_QUICKTHEME_PRIVATE)
 endif()
 # 语音是运行期依赖：构建主程序时一并产出 flite helper，避免"先起应用、后建 helper"
 # 时 fliteReady 在进程内被缓存成不可用。
-add_dependencies(orange_pi_terminal terminal_flite_zh)
+add_dependencies(orange_pi_terminal terminal_flite_zh hypervisord)
 if(TERMINAL_REPAIR_AUDIT)
     find_package(Qt6 6.4 REQUIRED COMPONENTS Test)
     target_link_libraries(orange_pi_terminal PRIVATE Qt6::Test)
@@ -771,6 +796,17 @@ if(BUILD_TESTING)
     add_executable(module_data_api_test tests/module_data_api_test.cpp)
     target_link_libraries(module_data_api_test PRIVATE terminal_core terminal_security Qt6::Test)
     add_test(NAME module_data_api_scope COMMAND module_data_api_test)
+    add_executable(data_schema_test tests/data_schema_test.cpp)
+    target_link_libraries(data_schema_test PRIVATE terminal_core Qt6::Test)
+    add_test(NAME data_schema_contract COMMAND data_schema_test)
+    add_executable(module_records_test tests/module_records_test.cpp)
+    target_link_libraries(module_records_test PRIVATE terminal_core terminal_security Qt6::Test)
+    add_test(NAME module_records_v3 COMMAND module_records_test)
+    add_executable(module_manifest_test tests/module_manifest_test.cpp)
+    target_link_libraries(module_manifest_test PRIVATE terminal_core Qt6::Test)
+    add_test(NAME module_manifest_v3 COMMAND module_manifest_test)
+    add_executable(module_records_bench tests/module_records_bench.cpp)
+    target_link_libraries(module_records_bench PRIVATE terminal_core terminal_security Qt6::Core)
     add_executable(card_flow_test tests/card_flow_test.cpp)
     target_link_libraries(card_flow_test PRIVATE terminal_core terminal_security Qt6::Test)
     add_test(NAME card_selects_user_only COMMAND card_flow_test)
@@ -778,8 +814,28 @@ if(BUILD_TESTING)
     target_link_libraries(recovery_code_test PRIVATE terminal_security Qt6::Test)
     add_test(NAME recovery_code_path COMMAND recovery_code_test)
     add_executable(backup_test tests/backup_test.cpp)
+    target_compile_definitions(backup_test PRIVATE
+        TEST_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/backup")
     target_link_libraries(backup_test PRIVATE terminal_security Qt6::Test)
     add_test(NAME backup_restore_roundtrip COMMAND backup_test)
+    add_executable(backup_job_test tests/backup_job_test.cpp)
+    target_link_libraries(backup_job_test PRIVATE terminal_security Qt6::Test)
+    add_test(NAME backup_async_job COMMAND backup_job_test)
+
+    add_executable(hypervisor_test tests/hypervisor_test.cpp)
+    target_link_libraries(hypervisor_test PRIVATE terminal_hypervisor Qt6::Test)
+    target_compile_definitions(hypervisor_test PRIVATE
+        HYPERVISOR_RULES_FILE="${CMAKE_CURRENT_SOURCE_DIR}/config/hypervisor-rules.default.json")
+    add_test(NAME hypervisor_skeleton COMMAND hypervisor_test)
+
+    add_executable(hypervisor_integration_test tests/hypervisor_integration_test.cpp)
+    target_link_libraries(hypervisor_integration_test PRIVATE terminal_hypervisor Qt6::Test Qt6::Network)
+    target_compile_definitions(hypervisor_integration_test PRIVATE
+        HYPERVISORD_PATH="${CMAKE_CURRENT_BINARY_DIR}/hypervisord")
+    add_dependencies(hypervisor_integration_test hypervisord)
+    add_test(NAME hypervisor_ipc_integration COMMAND hypervisor_integration_test)
+    set_tests_properties(hypervisor_ipc_integration PROPERTIES TIMEOUT 30)
+    set_tests_properties(backup_async_job PROPERTIES TIMEOUT 60)
     add_executable(network_gate_test tests/network_gate_test.cpp)
     target_link_libraries(network_gate_test PRIVATE terminal_core Qt6::Test)
     add_test(NAME network_master_switch COMMAND network_gate_test)
@@ -803,6 +859,15 @@ if(BUILD_TESTING)
     add_test(NAME module_devkit_sync_check
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../tools/sync_module_devkit.py --check)
     set_tests_properties(module_devkit_sync_check PROPERTIES TIMEOUT 30)
+    add_test(NAME sdk_devkit_sync_check
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../tools/sync_sdk_devkit.py --check)
+    set_tests_properties(sdk_devkit_sync_check PROPERTIES TIMEOUT 30)
+    add_test(NAME contracts_schema
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/contracts_test.py)
+    set_tests_properties(contracts_schema PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77)
+    add_test(NAME schema_tool_contract
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/schema_tool_test.py)
+    set_tests_properties(schema_tool_contract PROPERTIES TIMEOUT 60)
     add_test(NAME module_install_helper_contract
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/tests/test_module_install_helper.py)
     set_tests_properties(module_install_helper_contract PROPERTIES TIMEOUT 60)
@@ -1038,6 +1103,16 @@ target_link_libraries(terminal_kdf_worker PRIVATE terminal_security)
 set_target_properties(terminal_kdf_worker PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 install(TARGETS orange_pi_terminal RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT TerminalRuntime)
+install(TARGETS hypervisord RUNTIME DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/orange-pi-terminal
+        COMPONENT TerminalRuntime)
+install(FILES config/hypervisor-rules.default.json
+        DESTINATION share/orange-pi-terminal COMPONENT TerminalRuntime)
+install(FILES packaging/hypervisord.socket packaging/hypervisord.service
+        DESTINATION share/orange-pi-terminal/systemd COMPONENT TerminalRuntime)
+install(FILES packaging/hypervisord.sysusers.conf
+        DESTINATION share/orange-pi-terminal/systemd COMPONENT TerminalRuntime)
+install(FILES packaging/hypervisord.user.socket packaging/hypervisord.user.service
+        DESTINATION share/orange-pi-terminal/systemd/user COMPONENT TerminalRuntime)
 # T-11：worker 二进制必须安装，否则 systemd unit 永远起不来，
 # 产品只能走 QProcess 降级路径（无隔离）。
 install(TARGETS module_worker RUNTIME DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/orange-pi-terminal

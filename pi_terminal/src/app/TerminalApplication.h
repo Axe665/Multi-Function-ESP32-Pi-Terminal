@@ -7,6 +7,7 @@
 
 #include "core/ConnectionManager.h"
 #include "core/DeveloperProbe.h"
+#include "core/HypervisorClient.h"
 #include "core/MachineInfo.h"
 #include "core/TestRunner.h"
 #include "app/OnboardingController.h"
@@ -85,6 +86,8 @@ private:
 
     // 模块页沙箱（§0.7）：独立 QQmlEngine，宿主对象不可见。
     ModulePageHost modulePageHost_;
+    // 宿主侧的 HyperVisor 客户端：自动拉起 daemon、登录后 hello、按需拉建议。
+    HypervisorClient hypervisorClient_;
     // 当前模块页的数据接口（每实例一个，随会话重建）。
     ModuleDataApi *moduleDataApi_ = nullptr;
 

@@ -44,6 +44,7 @@ public:
     { pogo_.setHandshakeContext(context); }
     void setNetworkGate(NetworkGate *gate) { modules_.setNetworkGate(gate); }
     Q_INVOKABLE QString modulePackageId(const QString &instance) const;
+    DataSchema dataSchema(const QString &instance) const { return modules_.dataSchema(instance); }
     bool bridgeConnected() const { return bridgeMonitor_.connected(); }
     bool bridgeMonitoring() const { return bridgeMonitor_.enabled(); }
     QVariantList cards() const;

@@ -1209,13 +1209,17 @@ bool SessionManager::applyRetention(int retentionDays) {
     const QDateTime now = QDateTime::currentDateTime();
     const int removed = database_->pruneHistory(now.toMSecsSinceEpoch(),
                                                qint64(retentionDays) * 24 * 60 * 60 * 1000);
+    // module_records 的 per-record 更短保留期由 ModuleDataApi 再清一次；
+    // 这里先按用户设置做全局兜底。
+    const int removedRecords = database_->pruneModuleRecords(
+        now.toMSecsSinceEpoch(), retentionDays);
     // pruneHistory 已在同一事务里清 audit；这里不再单独清一次。
     // 清理动作本身要留审计（不含条数以外的任何值）。
     if (AuditLog *log = database_->audit()) {
         log->record(activeUserId_, QStringLiteral("data.prune"),
                     QStringLiteral("history"), QStringLiteral("ok"));
     }
-    if (removed > 0) emit changed();
+    if (removed > 0 || removedRecords > 0) emit changed();
     return true;
 }
 

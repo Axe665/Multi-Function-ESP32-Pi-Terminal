@@ -1,0 +1,100 @@
+{
+  "schema": "orpi.hv.rules.v1",
+  "description": "HyperVisor demo rules; not medical advice",
+  "disclaimer": "本建议仅供参考，不构成诊断。",
+  "rules": [
+    {
+      "id": "bp-systolic-watch",
+      "metric": "measurement.blood_pressure.systolic",
+      "window_ms": 300000,
+      "op": "range",
+      "threshold": 140,
+      "threshold_high": 180,
+      "min_samples": 3,
+      "risk": "watch",
+      "confidence": 0.6,
+      "text": {
+        "zh": "收缩压偏高。请静坐后复测；本建议仅供参考，不构成诊断。",
+        "en": "Systolic pressure is elevated. Rest and measure again; this is not a diagnosis."
+      },
+      "cooldown_ms": 600000
+    },
+    {
+      "id": "bp-systolic-alert",
+      "metric": "measurement.blood_pressure.systolic",
+      "window_ms": 300000,
+      "op": "gte",
+      "threshold": 180,
+      "min_samples": 3,
+      "risk": "alert",
+      "confidence": 0.85,
+      "text": {
+        "zh": "收缩压明显偏高。若伴随不适请及时就医；本建议不构成诊断。",
+        "en": "Systolic pressure is markedly high. Seek care if unwell; this is not a diagnosis."
+      },
+      "cooldown_ms": 600000
+    },
+    {
+      "id": "bp-diastolic-watch",
+      "metric": "measurement.blood_pressure.diastolic",
+      "window_ms": 300000,
+      "op": "range",
+      "threshold": 90,
+      "threshold_high": 120,
+      "min_samples": 3,
+      "risk": "watch",
+      "confidence": 0.6,
+      "text": {
+        "zh": "舒张压偏高。请静坐后复测；本建议仅供参考，不构成诊断。",
+        "en": "Diastolic pressure is elevated. Rest and measure again; this is not a diagnosis."
+      },
+      "cooldown_ms": 600000
+    },
+    {
+      "id": "bp-diastolic-alert",
+      "metric": "measurement.blood_pressure.diastolic",
+      "window_ms": 300000,
+      "op": "gte",
+      "threshold": 120,
+      "min_samples": 3,
+      "risk": "alert",
+      "confidence": 0.85,
+      "text": {
+        "zh": "舒张压明显偏高。若伴随不适请及时就医；本建议不构成诊断。",
+        "en": "Diastolic pressure is markedly high. Seek care if unwell; this is not a diagnosis."
+      },
+      "cooldown_ms": 600000
+    },
+    {
+      "id": "bp-pulse-watch",
+      "metric": "measurement.blood_pressure.pulse",
+      "window_ms": 300000,
+      "op": "range",
+      "threshold": 100,
+      "threshold_high": 130,
+      "min_samples": 3,
+      "risk": "watch",
+      "confidence": 0.55,
+      "text": {
+        "zh": "脉搏偏快。请静坐后复测；本建议仅供参考，不构成诊断。",
+        "en": "Pulse is elevated. Rest and measure again; this is not a diagnosis."
+      },
+      "cooldown_ms": 600000
+    },
+    {
+      "id": "bp-pulse-alert",
+      "metric": "measurement.blood_pressure.pulse",
+      "window_ms": 300000,
+      "op": "gte",
+      "threshold": 130,
+      "min_samples": 3,
+      "risk": "alert",
+      "confidence": 0.8,
+      "text": {
+        "zh": "脉搏明显偏快。若伴随不适请及时就医；本建议不构成诊断。",
+        "en": "Pulse is markedly high. Seek care if unwell; this is not a diagnosis."
+      },
+      "cooldown_ms": 600000
+    }
+  ]
+}

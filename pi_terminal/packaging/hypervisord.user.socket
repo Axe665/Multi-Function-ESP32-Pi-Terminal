@@ -1,0 +1,11 @@
+[Unit]
+Description=Orange Pi HyperVisor (user socket)
+
+[Socket]
+ListenStream=%t/orpi-hypervisor.sock
+SocketMode=0600
+DirectoryMode=0700
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target
