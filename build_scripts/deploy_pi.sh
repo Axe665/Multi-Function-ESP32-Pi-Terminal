@@ -59,7 +59,7 @@ ensure_qt_rpath() {
 }
 for bin in "$PREFIX/bin/orange_pi_terminal" "$PREFIX/bin/network_proxy" \
            "$PREFIX/bin/orange-pi-file-daemon" \
-           "$PREFIX/libexec/orange-pi-terminal/hypervisord" \
+           "$PREFIX/libexec/orange-pi-terminal/mt-hypervisor" \
            "$PREFIX/libexec/orange-pi-terminal/module_worker"; do
     ensure_qt_rpath "$bin"
 done
@@ -72,6 +72,10 @@ UNITS=/etc/systemd/system
 install -Dm644 "$ROOT/pi_terminal/packaging/orange-pi-worker@.service"     "$UNITS/orange-pi-worker@.service"
 install -Dm644 "$ROOT/pi_terminal/packaging/orange-pi-net-proxy.service"  "$UNITS/orange-pi-net-proxy.service"
 install -Dm644 "$ROOT/pi_terminal/packaging/orange-pi-file-daemon.service" "$UNITS/orange-pi-file-daemon.service"
+# 方案 §4.8/§11.1：WiFi 劣化时 30 s 内切有线。
+install -Dm755 "$ROOT/pi_terminal/packaging/orpi-wifi-failover.sh" /usr/local/sbin/orpi-wifi-failover.sh
+install -Dm644 "$ROOT/pi_terminal/packaging/orpi-wifi-failover.service" "$UNITS/orpi-wifi-failover.service"
+install -Dm644 "$ROOT/pi_terminal/packaging/orpi-wifi-failover.timer" "$UNITS/orpi-wifi-failover.timer"
 # 代理启动时策略文件不存在 → reloadPolicy() 提前 return，之后宿主写 policy 不热载。
 # drop-in 负责先落一份合法空策略（注意 printf 不能用 %s，见文件内注释）。
 install -Dm644 "$ROOT/pi_terminal/packaging/orange-pi-net-proxy.service.d/10-policy-bootstrap.conf" \
@@ -86,10 +90,10 @@ systemctl daemon-reload
 
 # HyperVisor（方案 §4.1）：socket 组 + 单元 + device-key/analytics 的 state 目录。
 # 用户需要重新登录才进入 orpi-hypervisor 组；见 docs/devdocs/79。
-if [ -x "$ROOT/pi_terminal/packaging/install-hypervisord-system.sh" ] && [ -f "$BUILD/hypervisord" ]; then
-    echo "== hypervisord（系统级）=="
-    sh "$ROOT/pi_terminal/packaging/install-hypervisord-system.sh" "$BUILD/hypervisord" || \
-        echo "  hypervisord 安装失败，检查上一条错误"
+if [ -x "$ROOT/pi_terminal/packaging/install-hypervisord-system.sh" ] && [ -f "$BUILD/mt-hypervisor" ]; then
+    echo "== mt-hypervisor（系统级）=="
+    sh "$ROOT/pi_terminal/packaging/install-hypervisord-system.sh" "$BUILD/mt-hypervisor" || \
+        echo "  mt-hypervisor 安装失败，检查上一条错误"
 fi
 
 echo "== 3/6 polkit 策略 =="
@@ -113,13 +117,16 @@ install -d -m 0750 -o "$DB_OWNER" -g "$DB_OWNER" /var/lib/orange-pi-terminal/exp
 echo "== 5/6 启用服务 =="
 # 旧版本曾在缺库/缺 token 时反复重启，systemd 会留下 restart 计数并拒绝再启；
 # 每次部署先 reset-failed，避免“修好了但仍显示 failed”。
-for unit in orange-pi-net-proxy.service orange-pi-file-daemon.service orpi-egress.service; do
+for unit in orange-pi-net-proxy.service orange-pi-file-daemon.service orpi-egress.service \
+            orpi-wifi-failover.timer; do
     systemctl enable "$unit" >/dev/null 2>&1 || true
     systemctl reset-failed "$unit" >/dev/null 2>&1 || true
 done
 systemctl restart orange-pi-net-proxy.service  || echo "  net-proxy 启动失败，见 journalctl -u orange-pi-net-proxy"
 systemctl restart orange-pi-file-daemon.service || echo "  file-daemon 启动失败，见 journalctl -u orange-pi-file-daemon"
 systemctl restart orpi-egress.service || echo "  orpi-egress 加载失败（nft 规则未生效），见 journalctl -u orpi-egress"
+# 没有 WiFi 接口时脚本自身会 no-op，不会误切有线。
+systemctl restart orpi-wifi-failover.timer || echo "  wifi-failover 定时器启动失败，见 journalctl -u orpi-wifi-failover"
 
 echo "== 6/6 自检 =="
 ok=0
@@ -137,6 +144,7 @@ chk "net-proxy 运行中" "systemctl is-active --quiet orange-pi-net-proxy"
 chk "策略引导 drop-in" "test -f /etc/systemd/system/orange-pi-net-proxy.service.d/10-policy-bootstrap.conf"
 chk "orpi-egress 规则"  "nft list table inet orpi_egress"
 chk "file-daemon 运行中" "systemctl is-active --quiet orange-pi-file-daemon"
+chk "wifi-failover 定时器" "systemctl is-active --quiet orpi-wifi-failover.timer"
 
 echo
 if [ "$ok" -eq 0 ]; then

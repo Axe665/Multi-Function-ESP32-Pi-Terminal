@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1800" height="1320" viewBox="0 0 1800 1320" font-family="Noto Sans CJK SC, Microsoft JhengHei, sans-serif">
 <rect width="1800" height="1320" fill="#0d1520"/>
 <text x="40" y="55" font-size="30" fill="#e6edf3" font-weight="700">HyperVisor 当前实现架构（P0/P1/P2 收口后）</text>
-<text x="40" y="82" font-size="15" fill="#9db0c2">2026-11-10 · 系统级 mt-hypervisor.socket 已 active（root + orpi-hypervisor 组）· 实线=已实现，虚线=未实现</text>
+<text x="40" y="82" font-size="15" fill="#9db0c2">2026-11-10 · 系统级 mt-hypervisor.socket 已 active（root + mt-hypervisor 组）· 实线=已实现，虚线=未实现</text>
 <rect x="1290" y="30" width="24" height="16" rx="10" fill="none" stroke="#57c7a3" stroke-width="2"/>
 <text x="1322" y="42" font-size="14" fill="#9db0c2">已实现</text>
 <rect x="1400" y="30" width="24" height="16" rx="10" fill="none" stroke="#dfa458" stroke-width="2" stroke-dasharray="8 6"/>
@@ -49,7 +49,7 @@
 <rect x="40" y="404" width="1080" height="78" rx="10" fill="#16293a" stroke="#6aa9ff" stroke-width="2"/>
 <text x="58" y="432" font-size="15" fill="#6aa9ff" font-weight="700">IPC · Unix domain socket</text>
 <text x="300" y="431" font-size="13" fill="#e6edf3">u32le 长度 + UTF-8 JSON · 单帧 ≤64 KiB · 分片 32×36 KiB / 总 1 MiB · 超时 5 s</text>
-<text x="58" y="456" font-size="12.5" fill="#9db0c2">/run/mt-hypervisor/hypervisor.sock（0660 root:orpi-hypervisor）· hello record advise/advice.req features.req db.grant report.now privacy.set privacy.delete health</text>
+<text x="58" y="456" font-size="12.5" fill="#9db0c2">/run/mt-hypervisor/hypervisor.sock（0660 root:mt-hypervisor）· hello record advise/advice.req features.req db.grant report.now privacy.set privacy.delete health</text>
 <text x="58" y="474" font-size="11.5" fill="#9db0c2">错误码：INVALID_ARGUMENT · NO_SESSION · UNKNOWN_METHOD · NO_ADVICE · BUSY · INTERNAL</text>
 <line x1="560" y1="380" x2="560" y2="404" stroke="#6aa9ff" stroke-width="2"/>
 <polygon points="560,404 556.0,397.1 564.0,397.1" fill="#6aa9ff"/>
@@ -74,8 +74,8 @@
 <text x="586" y="575" font-size="15" fill="#57c7a3" font-weight="700">DeviceIdentity</text>
 <text x="586" y="597" font-size="12" fill="#e6edf3">device_salt：首启生成 0600</text>
 <text x="586" y="617" font-size="12" fill="#e6edf3">device_key = HMAC(salt, …)</text>
-<text x="586" y="637" font-size="12" fill="#e6edf3">subject = HMAC(salt,uid)[0:16]</text>
-<text x="586" y="657" font-size="12" fill="#e6edf3">32 hex 假名，不落明文</text>
+<text x="586" y="637" font-size="12" fill="#e6edf3">subject = HMAC(salt,uid)[0:8]</text>
+<text x="586" y="657" font-size="12" fill="#e6edf3">16 hex（64-bit）假名，不落明文</text>
 <rect x="832" y="548" width="270" height="120" rx="10" fill="#1b2a37" stroke="#2c3f52" stroke-width="2"/>
 <text x="844" y="575" font-size="15" fill="#57c7a3" font-weight="700">ReadOnlyDb（§4.2）</text>
 <text x="844" y="597" font-size="12" fill="#e6edf3">db.grant：短时 key + ttl</text>
@@ -103,7 +103,7 @@
 <text x="586" y="753" font-size="12" fill="#e6edf3">k≥5 且 n_samples≥5</text>
 <text x="586" y="773" font-size="12" fill="#e6edf3">1 h 桶：每 subject 一次</text>
 <text x="586" y="793" font-size="12" fill="#e6edf3">群体开关关闭：不产不存</text>
-<text x="586" y="813" font-size="12" fill="#e6edf3">出端 subjects 前 8 hex</text>
+<text x="586" y="813" font-size="12" fill="#e6edf3">出端 subjects 前 16 hex（64-bit）</text>
 <rect x="832" y="684" width="270" height="148" rx="10" fill="#1b2a37" stroke="#2c3f52" stroke-width="2"/>
 <text x="844" y="711" font-size="15" fill="#57c7a3" font-weight="700">AnalyticsStore（SQLCipher）</text>
 <text x="844" y="733" font-size="12" fill="#e6edf3">agg / advice / outbox 三表</text>
@@ -120,7 +120,7 @@
 <text x="608" y="875" font-size="15" fill="#57c7a3" font-weight="700">失败模式（§4.8）</text>
 <text x="608" y="897" font-size="12" fill="#e6edf3">analytics.db 损坏 → 备份重建</text>
 <text x="608" y="917" font-size="12" fill="#e6edf3">磁盘满 → 内存队列 1 h（超时丢弃计数）</text>
-<text x="608" y="937" font-size="12" fill="#e6edf3">health 暴露 outbox_mqtt{configured,ready,last_error}</text>
+<text x="608" y="937" font-size="12" fill="#e6edf3">health：outbox_mqtt + edge_advice 计数</text>
 <line x1="298" y1="608" x2="316" y2="608" stroke="#57c7a3" stroke-width="2"/>
 <polygon points="316,608 309.1,612.0 309.1,604.0" fill="#57c7a3"/>
 <line x1="556" y1="608" x2="574" y2="608" stroke="#57c7a3" stroke-width="2"/>
@@ -138,19 +138,20 @@
 <rect x="1168" y="164" width="574" height="208" rx="10" fill="#1b2a37" stroke="#2c3f52" stroke-width="2"/>
 <text x="1180" y="191" font-size="15" fill="#57c7a3" font-weight="700">systemd（系统级）</text>
 <text x="1180" y="213" font-size="12" fill="#e6edf3">mt-hypervisor.socket → /run/mt-hypervisor/hypervisor.sock</text>
-<text x="1180" y="233" font-size="12" fill="#e6edf3">  0660 root:orpi-hypervisor；socket activation</text>
-<text x="1180" y="253" font-size="12" fill="#e6edf3">mt-hypervisor.service：静态 root + Group=orpi-hypervisor</text>
+<text x="1180" y="233" font-size="12" fill="#e6edf3">  0660 root:mt-hypervisor；socket activation</text>
+<text x="1180" y="253" font-size="12" fill="#e6edf3">mt-hypervisor.service：静态 root + Group=mt-hypervisor</text>
 <text x="1180" y="273" font-size="12" fill="#e6edf3">  --require-hello-sig --no-peer-uid-check</text>
 <text x="1180" y="293" font-size="12" fill="#e6edf3">  IPAddressDeny=any / IPAddressAllow=localhost</text>
 <text x="1180" y="313" font-size="12" fill="#e6edf3">  BindReadOnlyPaths=/var/lib/orange-pi-terminal/users</text>
 <text x="1180" y="333" font-size="12" fill="#e6edf3">安装：install-hypervisord-system.sh（迁移旧 hypervisord.*）</text>
+<text x="1180" y="353" font-size="12" fill="#e6edf3">WiFi 劣化：orpi-wifi-failover.timer 每 5 s，3 次失败切有线</text>
 <rect x="1168" y="392" width="574" height="172" rx="10" fill="#1b2a37" stroke="#2c3f52" stroke-width="2"/>
 <text x="1180" y="419" font-size="15" fill="#dfa458" font-weight="700">数据落盘（系统级）</text>
-<text x="1180" y="441" font-size="12" fill="#e6edf3">/var/lib/orpi-hypervisor/device-salt      0600</text>
-<text x="1180" y="461" font-size="12" fill="#e6edf3">/var/lib/orpi-hypervisor/device-key       0640 组读</text>
-<text x="1180" y="481" font-size="12" fill="#e6edf3">/var/lib/orpi-hypervisor/analytics.db     SQLCipher</text>
-<text x="1180" y="501" font-size="12" fill="#e6edf3">/var/lib/orpi-hypervisor/outbox.jsonl     L2 出端队列</text>
-<text x="1180" y="521" font-size="12" fill="#e6edf3">/var/lib/orpi-hypervisor/audit.jsonl      只读查询审计</text>
+<text x="1180" y="441" font-size="12" fill="#e6edf3">/var/lib/orange-pi-terminal/device-salt      0600</text>
+<text x="1180" y="461" font-size="12" fill="#e6edf3">/var/lib/orange-pi-terminal/device-key       0640 组读</text>
+<text x="1180" y="481" font-size="12" fill="#e6edf3">/var/lib/orange-pi-terminal/analytics.db     SQLCipher</text>
+<text x="1180" y="501" font-size="12" fill="#e6edf3">/var/lib/orange-pi-terminal/outbox.jsonl     L2 出端队列</text>
+<text x="1180" y="521" font-size="12" fill="#e6edf3">/var/lib/orange-pi-terminal/audit.jsonl      只读查询审计</text>
 <text x="1180" y="541" font-size="12" fill="#e6edf3">用户库 /var/lib/orange-pi-terminal/users：HV 只读挂载</text>
 <rect x="1168" y="584" width="574" height="366" rx="10" fill="#1b2a37" stroke="#2c3f52" stroke-width="2"/>
 <text x="1180" y="611" font-size="15" fill="#dfa458" font-weight="700">出端边界（端只走本机代理）</text>
@@ -198,7 +199,7 @@
 <text x="922" y="1214" font-size="11" fill="#9db0c2">软件渲染下偶发；单跑通过，口径见 87/89</text>
 <text x="922" y="1238" font-size="11" fill="#dfa458">状态：未实现 / 待部署批次</text>
 <rect x="1336" y="1162" width="410" height="96" rx="10" fill="#33242a" stroke="#dfa458" stroke-width="2" stroke-dasharray="8 6"/>
-<text x="1348" y="1189" font-size="13" fill="#e6edf3" font-weight="700">用户级单元改名（P2-4 尾项）</text>
-<text x="1348" y="1214" font-size="11" fill="#9db0c2">保留 hypervisord.user.*，避免影响已安装环境</text>
+<text x="1348" y="1189" font-size="13" fill="#e6edf3" font-weight="700">MQTT 边建议订阅</text>
+<text x="1348" y="1214" font-size="11" fill="#9db0c2">边侧订阅主题未在契约定义，暂只做 HTTPS 响应解析</text>
 <text x="1348" y="1238" font-size="11" fill="#dfa458">状态：未实现 / 待部署批次</text>
 </svg>

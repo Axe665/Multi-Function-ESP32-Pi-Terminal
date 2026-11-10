@@ -11,7 +11,7 @@
 int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
-    QCoreApplication::setApplicationName(QStringLiteral("hypervisord"));
+    QCoreApplication::setApplicationName(QStringLiteral("mt-hypervisor"));
     QCoreApplication::setApplicationVersion(QStringLiteral("0.1.0"));
 
     QCommandLineParser parser;
@@ -105,14 +105,14 @@ int main(int argc, char **argv)
         if (!loaded) loaded = engine.loadDefaultRules(&rulesError);
     }
     if (!loaded) {
-        QTextStream(stderr) << "hypervisord: rules load failed: " << rulesError << "\n";
+        QTextStream(stderr) << "mt-hypervisor: rules load failed: " << rulesError << "\n";
         return 2;
     }
 
     if (parser.isSet(stateOption)) {
         QString identityError;
         if (!engine.configureIdentity(parser.value(stateOption), &identityError))
-            qWarning("hypervisord: state dir unusable: %s", qPrintable(identityError));
+            qWarning("mt-hypervisor: state dir unusable: %s", qPrintable(identityError));
     }
     if (parser.isSet(requireSigOption)) engine.setRequireHelloSignature(true);
     {
@@ -149,23 +149,23 @@ int main(int argc, char **argv)
     if (parser.isSet(systemdOption)) {
         const int fdCount = qEnvironmentVariableIntValue("LISTEN_FDS");
         if (fdCount != 1) {
-            QTextStream(stderr) << "hypervisord: LISTEN_FDS must be 1\n";
+            QTextStream(stderr) << "mt-hypervisor: LISTEN_FDS must be 1\n";
             return 3;
         }
         server.setPeerUidCheck(!parser.isSet(noPeerOption));
         if (!server.listenFd(3, &listenError)) {
-            QTextStream(stderr) << "hypervisord: systemd listen failed: " << listenError << "\n";
+            QTextStream(stderr) << "mt-hypervisor: systemd listen failed: " << listenError << "\n";
             return 3;
         }
     } else {
         const QString socketPath = parser.isSet(socketOption)
             ? parser.value(socketOption) : hypervisor::defaultSocketPath();
         if (!server.listen(socketPath, &listenError)) {
-            QTextStream(stderr) << "hypervisord: listen failed: " << listenError << "\n";
+            QTextStream(stderr) << "mt-hypervisor: listen failed: " << listenError << "\n";
             return 3;
         }
     }
-    QTextStream(stdout) << "hypervisord: socket=" << server.path()
+    QTextStream(stdout) << "mt-hypervisor: socket=" << server.path()
                         << " rules=" << engine.ruleCount() << "\n";
     QTextStream(stdout).flush();
 

@@ -12,7 +12,7 @@
 >
 > **2026-11-10 更新注记（图与本文后续条目以此为准）**
 > 假名 `HypervisorIdentity`（HMAC-SHA256 + device_salt）、`appAdvice`（`ModuleAdviceApi`）、
-> 7 天同时段基线（`backfill` 通道）、跨 flush 累计的小时桶（1 h 去重）、出端 `subjects` 前 8 hex
+> 7 天同时段基线（`backfill` 通道）、跨 flush 累计的小时桶（1 h 去重）、出端 `subjects` 前 16 hex（64-bit）
 > 已落地；图中仍把 FeatureStore 写作“24 h 窗口”，实际分钟桶与去重表已扩到 7 天。
 > 未接线项仍见文末 §6（其中“假名”“appAdvice”“1 h 去重”已不再是缺口）。
 
@@ -28,7 +28,7 @@
 | `HypervisorEngine` | 同上 | 方法分发、单连接会话绑定、`advice.v1` 投影 | 未 hello 调 record/advise → `NO_SESSION` |
 | `FeatureStore` | 同上 | payload 拍平、去重、**7 天分钟桶 + 5m 原始**、5m/1h/24h 特征与 7 天同时段基线 z | 内存态，重启清空 |
 | `RuleEngine` | 同上 | JSON 规则、冷却、命中生成 `AdviceItem` | 无命中 → `NO_ADVICE`；文案不含诊断结论 |
-| `HypervisorIdentity` | 同上 | device_salt + HMAC 假名（32 hex） | salt 0600、首启生成、不导出 |
+| `HypervisorIdentity` | 同上 | device_salt + HMAC 假名（16 hex / 64-bit） | salt 0600、首启生成、不导出 |
 | `ModuleAdviceApi` | `src/core/` | 模块页 `appAdvice` 注入；只回当前用户 + 本模块 | 未登录/未连接 → UNAVAILABLE |
 | `IAdviceModel` / `RuleAdviceModel` | 同上 | 模型接口；当前把规则命中投影成预测 | ONNX 后端未接入 |
 | `ServerSideAggregator` | 同上 | 全用户快照按 metric+module 聚合，k≥5 写 outbox | 不写 user_id/原始序列/min/max |
@@ -71,9 +71,9 @@ Engine 周期/触发 flush
 
 | 项 | 用户级（当前 active） | 系统级（未安装） |
 |---|---|---|
-| socket | `%t/orpi-hypervisor.sock`（`/run/user/1000/…`，0600） | `/run/orpi-hypervisor/hypervisord.sock`（0660，组） |
+| socket | `%t/mt-hypervisor/hypervisor.sock`（用户级） | `/run/mt-hypervisor/hypervisor.sock`（0660，组） |
 | 服务 | `hypervisord.user.service` | `hypervisord.service`（`DynamicUser=yes`） |
-| outbox | `~/.local/share/orange-pi-terminal/hypervisor/outbox.jsonl` | `/var/lib/orpi-hypervisor/outbox.jsonl` |
+| outbox | `~/.local/share/orange-pi-terminal/hypervisor/outbox.jsonl` | `/var/lib/orange-pi-terminal/outbox.jsonl` |
 | 规则 | `~/.local/share/orange-pi-terminal/hypervisor-rules.default.json` | `/usr/share/orange-pi-terminal/hypervisor-rules.default.json` |
 | peer UID 校验 | 保留 | 关闭（`--no-peer-uid-check`，靠 socket 组） |
 

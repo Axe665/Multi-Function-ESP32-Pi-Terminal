@@ -248,6 +248,7 @@ qt_add_executable(hypervisord src/hypervisor/main.cpp)
 target_link_libraries(hypervisord PRIVATE terminal_hypervisor)
 # 系统级部署在 /usr/libexec/orange-pi-terminal；SQLCipher 由安装树提供。
 set_target_properties(hypervisord PROPERTIES
+    OUTPUT_NAME mt-hypervisor
     INSTALL_RPATH "${CMAKE_INSTALL_FULL_LIBDIR}/orange-pi-terminal")
 
 # 「关于本机」的 build 日期：每次构建由 CMake 重新生成 build-info.h。
@@ -892,7 +893,7 @@ if(BUILD_TESTING)
     target_link_libraries(hypervisor_integration_test PRIVATE terminal_hypervisor Qt6::Test Qt6::Network)
     target_include_directories(hypervisor_integration_test PRIVATE ${SQLCIPHER_INCLUDE_DIR})
     target_compile_definitions(hypervisor_integration_test PRIVATE SQLITE_HAS_CODEC
-        HYPERVISORD_PATH="${CMAKE_CURRENT_BINARY_DIR}/hypervisord")
+        HYPERVISORD_PATH="${CMAKE_CURRENT_BINARY_DIR}/mt-hypervisor")
     add_dependencies(hypervisor_integration_test hypervisord)
     add_test(NAME hypervisor_ipc_integration COMMAND hypervisor_integration_test)
     set_tests_properties(hypervisor_ipc_integration PROPERTIES TIMEOUT 30)

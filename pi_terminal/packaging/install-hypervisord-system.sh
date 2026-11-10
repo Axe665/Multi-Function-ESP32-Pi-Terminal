@@ -2,16 +2,38 @@
 # Run as root from the repository root: sudo pi_terminal/packaging/install-hypervisord-system.sh
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
-BIN=${1:-/tmp/orpi-p0-build/hypervisord}
+BIN=${1:-/tmp/orpi-p0-build/mt-hypervisor}
 
+# 方案 §4.1：服务/单元/组统一 mt- 前缀；旧 orpi-hypervisor 组保留兼容。
+getent group mt-hypervisor >/dev/null 2>&1 || groupadd --system mt-hypervisor
+if [ -n "${SUDO_USER:-}" ]; then
+    usermod -aG mt-hypervisor "$SUDO_USER"
+fi
 getent group orpi-hypervisor >/dev/null 2>&1 || groupadd --system orpi-hypervisor
 if [ -n "${SUDO_USER:-}" ]; then
     usermod -aG orpi-hypervisor "$SUDO_USER"
 fi
 
-install -Dm755 "$BIN" /usr/libexec/orange-pi-terminal/hypervisord
+# 方案 §4.2：state 目录在 /var/lib/orange-pi-terminal；先迁旧目录的文件。
+OLD_STATE=/var/lib/orpi-hypervisor
+NEW_STATE=/var/lib/orange-pi-terminal
+install -d -m 0755 "$NEW_STATE"
+for f in device-salt device-key analytics.db outbox.jsonl audit.jsonl; do
+    if [ -f "$OLD_STATE/$f" ] && [ ! -e "$NEW_STATE/$f" ]; then
+        cp -a "$OLD_STATE/$f" "$NEW_STATE/$f"
+        echo "state: $OLD_STATE/$f -> $NEW_STATE/$f"
+    fi
+done
+[ -f "$NEW_STATE/device-salt" ] && chown root:root "$NEW_STATE/device-salt" && chmod 0600 "$NEW_STATE/device-salt"
+[ -f "$NEW_STATE/device-key" ] && chown root:mt-hypervisor "$NEW_STATE/device-key" && chmod 0640 "$NEW_STATE/device-key"
+[ -f "$NEW_STATE/outbox.jsonl" ] && chown root:mt-hypervisor "$NEW_STATE/outbox.jsonl" && chmod 0660 "$NEW_STATE/outbox.jsonl"
+[ -f "$NEW_STATE/audit.jsonl" ] && chown root:mt-hypervisor "$NEW_STATE/audit.jsonl" && chmod 0640 "$NEW_STATE/audit.jsonl"
 
-# 目标机若没有系统 Qt（开发机用 /opt/Qt），安装树里的 hypervisord 会缺 Qt 库。
+install -Dm755 "$BIN" /usr/libexec/orange-pi-terminal/mt-hypervisor
+# 兼容：旧脚本/旧单元仍可能找 hypervisord。
+ln -sf mt-hypervisor /usr/libexec/orange-pi-terminal/hypervisord
+
+# 目标机若没有系统 Qt（开发机用 /opt/Qt），安装树里的 daemon 会缺 Qt 库。
 # 构建 rpath 还指向源码树（third_party/deps），系统安装后不能依赖它；
 # 这里重设为「安装树库目录 + Qt 目录」，再检查 ldd。
 QT_LIB="${ORPI_QT_LIB:-/opt/Qt/6.5.3/gcc_64/lib}"
@@ -20,11 +42,11 @@ INSTALL_LIB="/usr/lib/$TRIPLET/orange-pi-terminal"
 if command -v patchelf >/dev/null 2>&1; then
     NEW_RPATH="$INSTALL_LIB"
     [ -d "$QT_LIB" ] && NEW_RPATH="$NEW_RPATH:$QT_LIB"
-    patchelf --set-rpath "$NEW_RPATH" /usr/libexec/orange-pi-terminal/hypervisord
-    echo "hypervisord: rpath = $NEW_RPATH"
+    patchelf --set-rpath "$NEW_RPATH" /usr/libexec/orange-pi-terminal/mt-hypervisor
+    echo "mt-hypervisor: rpath = $NEW_RPATH"
 fi
-if ldd /usr/libexec/orange-pi-terminal/hypervisord 2>/dev/null | grep -q "not found"; then
-    echo "警告：hypervisord 仍缺共享库；目标机需系统 Qt 或设置 ORPI_QT_LIB" >&2
+if ldd /usr/libexec/orange-pi-terminal/mt-hypervisor 2>/dev/null | grep -q "not found"; then
+    echo "警告：mt-hypervisor 仍缺共享库；目标机需系统 Qt 或设置 ORPI_QT_LIB" >&2
 fi
 install -Dm644 "$ROOT/pi_terminal/config/hypervisor-rules.default.json" \
     /usr/share/orange-pi-terminal/hypervisor-rules.default.json
