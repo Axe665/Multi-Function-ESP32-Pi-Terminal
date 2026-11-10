@@ -46,7 +46,7 @@ public:
 
     void setSessionManager(security::SessionManager *session);
     void setDatabase(security::UserDatabase *database);
-    void setPrivacySettings(PrivacySettings *privacy) { privacy_ = privacy; }
+    void setPrivacySettings(PrivacySettings *privacy);
     void setNetworkGate(NetworkGate *gate) { gate_ = gate; }
     // 方案 §4.5：L1-out 出端；未配置时 completed 会回退本地。
     void setL1OutConfig(const L1OutClient::Config &config);

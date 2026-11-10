@@ -22,6 +22,7 @@
 
 #include "core/ModuleAdviceApi.h"
 #include "core/PrivacySettings.h"
+#include "security/AuditLog.h"
 #include "net/NetChannels.h"
 #include "net/NetPolicy.h"
 #include "net/NetworkPolicyController.h"
@@ -333,6 +334,30 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
     engine_.rootContext()->setContextProperty("viperBrowser", &browserController_);
     engine_.rootContext()->setContextProperty("desktopShell", &desktopShell_);
     engine_.rootContext()->setContextProperty("privacySettings", &privacySettings_);
+    {
+        // 方案 §8.3：授权变更写端审计（网络策略/模块权限/隐私开关）。
+        const auto audit = [this](const QString &action, const QString &target) {
+            security::UserDatabase *database = session_.database();
+            if (!database || !database->isOpen()) return;
+            if (security::AuditLog *log = database->audit())
+                log->record(session_.activeUserId(), action, target,
+                            security::AuditResult::Ok);
+        };
+        QObject::connect(&networkGate_, &NetworkGate::settingChanged, &engine_,
+                         [audit] { audit(security::AuditAction::SetNetworkPolicy,
+                                         QStringLiteral("network.feature")); });
+        QObject::connect(&networkGate_, &NetworkGate::moduleNetworkChanged, &engine_,
+                         [audit](const QString &instance) {
+                             audit(security::AuditAction::SetModuleNetwork, instance);
+                         });
+        QObject::connect(&networkGate_, &NetworkGate::moduleFileChanged, &engine_,
+                         [audit](const QString &instance) {
+                             audit(security::AuditAction::SetModuleFile, instance);
+                         });
+        QObject::connect(&networkPolicy_, &NetworkPolicyController::policyApplied, &engine_,
+                         [audit] { audit(security::AuditAction::SetNetworkPolicy,
+                                         QStringLiteral("network.policy")); });
+    }
     // 方案 §8.5：--demo 或环境变量进入演示模式；同意记录写入 config/demo/consent.json。
     demoMode_.setActive(options.isSet("demo") || qEnvironmentVariableIsSet("ORANGE_PI_DEMO_MODE"));
     engine_.rootContext()->setContextProperty("demoMode", &demoMode_);

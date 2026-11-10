@@ -36,7 +36,9 @@
       "risk": "watch",
       "confidence": 0.72,
       "metric": "bp.systolic",
-      "generated_at": 1762200000000
+      "generated_at": 1762200000000,
+      "source": "local",
+      "quality": "low"
     }
   ],
   "privacy": {

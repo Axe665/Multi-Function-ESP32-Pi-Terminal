@@ -857,6 +857,11 @@ if(BUILD_TESTING)
         HYPERVISOR_RULES_FILE="${CMAKE_CURRENT_SOURCE_DIR}/config/hypervisor-rules.default.json")
     add_test(NAME hypervisor_skeleton COMMAND hypervisor_test)
 
+    add_executable(hypervisor_perf_test tests/hypervisor_perf_test.cpp)
+    target_link_libraries(hypervisor_perf_test PRIVATE terminal_hypervisor Qt6::Test)
+    add_test(NAME hypervisor_perf COMMAND hypervisor_perf_test)
+    set_tests_properties(hypervisor_perf PROPERTIES LABELS performance TIMEOUT 120)
+
     add_executable(hypervisor_integration_test tests/hypervisor_integration_test.cpp)
     target_link_libraries(hypervisor_integration_test PRIVATE terminal_hypervisor Qt6::Test Qt6::Network)
     target_include_directories(hypervisor_integration_test PRIVATE ${SQLCIPHER_INCLUDE_DIR})

@@ -37,6 +37,9 @@ constexpr auto PruneHistory = "data.prune";
 // 隐私设置
 constexpr auto SetRetention = "privacy.retention";
 constexpr auto SetNetworkPolicy = "privacy.network";
+constexpr auto SetModuleNetwork = "privacy.module_network";
+constexpr auto SetModuleFile = "privacy.module_file";
+constexpr auto SetPrivacy = "privacy.set";
 }  // namespace AuditAction
 
 namespace AuditResult {

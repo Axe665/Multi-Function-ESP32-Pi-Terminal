@@ -408,8 +408,8 @@ QJsonObject HypervisorEngine::advise(const QJsonObject &params, Session *session
     if (items.isEmpty())
         return ipc::failure(QString(), QStringLiteral("NO_ADVICE"), QStringLiteral("no matching rule"));
     if (requestId.isEmpty()) requestId = ipc::newId();
-    for (const AdviceItem &item : items)
-        analytics_.insertAdvice(session->userKey, moduleId, item, QStringLiteral("rule"), nowMs);
+    // 建议落库只走 record 路径（同一命中不重复写 SQLCipher）；advice.req 保持只读，
+    // 端到端延迟预算 §11.2 p95 <50 ms。
     const QJsonObject advice = adviceFor(requestId, moduleId, items, nowMs);
     return ipc::success(QString(), withAck(QJsonObject{
         {QStringLiteral("status"), QStringLiteral("ok")},

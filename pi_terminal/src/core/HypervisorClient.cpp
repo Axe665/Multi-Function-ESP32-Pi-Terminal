@@ -320,6 +320,21 @@ void HypervisorClient::sendHello()
     });
 }
 
+void HypervisorClient::setPrivacySettings(PrivacySettings *privacy)
+{
+    if (privacy_ == privacy) return;
+    privacy_ = privacy;
+    if (!privacy_) return;
+    // 方案 §8.3：隐私开关变更写审计（只记动作，不记值）。
+    connect(privacy_, &PrivacySettings::changed, this, [this] {
+        if (!database_ || !database_->isOpen()) return;
+        if (security::AuditLog *audit = database_->audit()) {
+            audit->record(database_->openUserId(), security::AuditAction::SetPrivacy,
+                          QStringLiteral("privacy.toggle"), security::AuditResult::Ok);
+        }
+    });
+}
+
 void HypervisorClient::setL1OutConfig(const L1OutClient::Config &config)
 {
     if (!l1out_) l1out_ = new L1OutClient(this);
