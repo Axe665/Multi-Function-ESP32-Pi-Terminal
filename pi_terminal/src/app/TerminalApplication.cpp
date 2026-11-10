@@ -474,8 +474,18 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
     // 作用域是 moduleId + instance + 当前登录用户。
     // 注意：factory 必须交给 ModulePageHost，由 load() 在注入 context 前调用；
     // 只赋值给 ConnectionManager 而无人调用，是 v16 发现的生产装配断链。
-    modulePageHost_.setDataApiFactory([this](int moduleId, const QString &instance) -> QObject * {
+    modulePageHost_.setDataApiFactory([this](const QString &instance) -> QObject * {
         if (!connection_.moduleDataApiFactory) return nullptr;
+        // moduleId 从 module card 反查：QML 的 entry 不保证带 moduleId（v16 修复曾因此失效）。
+        int moduleId = 0;
+        for (const QVariant &value : connection_.cards()) {
+            const QVariantMap card = value.toMap();
+            if (card.value(QStringLiteral("instance")).toString() == instance) {
+                moduleId = card.value(QStringLiteral("moduleId")).toInt();
+                break;
+            }
+        }
+        if (moduleId <= 0) return nullptr;
         return connection_.moduleDataApiFactory(moduleId, instance);
     });
     connection_.moduleDataApiFactory = [this](int moduleId, const QString &instance) -> QObject * {

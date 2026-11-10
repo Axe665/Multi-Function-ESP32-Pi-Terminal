@@ -97,9 +97,9 @@ bool ModulePageHost::load(const QUrl &source, QObject *sessionModel, const QVari
 
     // 方案 §6.1：每次加载按 moduleId + instance 重建数据接口。
     // 旧实现把 factory 只赋值、从不调用，导致 appData/moduleData/appAdvice 永不注册。
-    if (dataApiFactory_ && moduleId_ > 0 && !networkInstance_.isEmpty()
+    if (dataApiFactory_ && !networkInstance_.isEmpty()
         && dataApiInstance_ != networkInstance_) {
-        if (QObject *api = dataApiFactory_(moduleId_, networkInstance_)) {
+        if (QObject *api = dataApiFactory_(networkInstance_)) {
             setModuleDataApi(api);
             dataApiInstance_ = networkInstance_;
         }

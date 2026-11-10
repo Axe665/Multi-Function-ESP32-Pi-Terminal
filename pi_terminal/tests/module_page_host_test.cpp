@@ -281,13 +281,12 @@ Item {
         ModulePageHost host;
         ModuleDataApi api(82, QStringLiteral("fence-slot0"));
         int calls = 0;
-        host.setDataApiFactory([&](int moduleId, const QString &instance) -> QObject * {
+        host.setDataApiFactory([&](const QString &instance) -> QObject * {
             ++calls;
-            if (moduleId == 82 && instance == QLatin1String("fence-slot0")) return &api;
+            if (instance == QLatin1String("fence-slot0")) return &api;
             return nullptr;
         });
         host.setNetworkInstance(QStringLiteral("fence-slot0"));
-        host.setModuleId(82);
         QObject model;
         QVERIFY2(host.load(QUrl::fromLocalFile(dir.filePath("Factory.qml")), &model, {}),
                  qPrintable(host.lastError()));
