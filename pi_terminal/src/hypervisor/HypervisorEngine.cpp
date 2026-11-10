@@ -224,6 +224,20 @@ void HypervisorEngine::setEdgeConfig(const QUrl &endpoint, const QString &caFile
     outboxSender_.setConfig(config);
 }
 
+void HypervisorEngine::setEdgeMqttConfig(const QString &host, quint16 port, const QString &topic,
+                                         const QString &caFile, const QString &certFile,
+                                         const QString &keyFile)
+{
+    OutboxSender::Config config = outboxSender_.config();
+    config.mqttHost = host;
+    config.mqttPort = port == 0 ? 8883 : port;
+    config.mqttTopic = topic.isEmpty() ? QStringLiteral("orpi/ingest") : topic;
+    config.mqttCaFile = caFile;
+    config.mqttCertFile = certFile;
+    config.mqttKeyFile = keyFile;
+    outboxSender_.setConfig(config);
+}
+
 void HypervisorEngine::setServerSideOutbox(const QString &path, const QString &deviceId,
                                            const QString &edgeId)
 {

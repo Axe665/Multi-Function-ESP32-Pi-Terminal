@@ -51,6 +51,21 @@ int main(int argc, char **argv)
                                       QStringLiteral("端客户端证书 PEM"), QStringLiteral("path"));
     QCommandLineOption edgeKeyOption(QStringLiteral("edge-key"),
                                      QStringLiteral("端客户端私钥 PEM"), QStringLiteral("path"));
+    QCommandLineOption mqttHostOption(QStringLiteral("mqtt-host"),
+                                      QStringLiteral("边 MQTT broker 主机（优先于 HTTPS）"),
+                                      QStringLiteral("host"));
+    QCommandLineOption mqttPortOption(QStringLiteral("mqtt-port"),
+                                      QStringLiteral("MQTT 端口（默认 8883）"), QStringLiteral("port"),
+                                      QStringLiteral("8883"));
+    QCommandLineOption mqttTopicOption(QStringLiteral("mqtt-topic"),
+                                       QStringLiteral("上报主题（默认 orpi/ingest）"),
+                                       QStringLiteral("topic"), QStringLiteral("orpi/ingest"));
+    QCommandLineOption mqttCaOption(QStringLiteral("mqtt-ca"), QStringLiteral("MQTT CA PEM"),
+                                    QStringLiteral("path"));
+    QCommandLineOption mqttCertOption(QStringLiteral("mqtt-cert"),
+                                      QStringLiteral("MQTT 客户端证书 PEM"), QStringLiteral("path"));
+    QCommandLineOption mqttKeyOption(QStringLiteral("mqtt-key"),
+                                     QStringLiteral("MQTT 客户端私钥 PEM"), QStringLiteral("path"));
     QCommandLineOption auditOption(QStringLiteral("audit-log"),
         QStringLiteral("DB 只读直连审计 JSONL（默认状态目录/audit.jsonl）"),
         QStringLiteral("path"));
@@ -68,6 +83,12 @@ int main(int argc, char **argv)
     parser.addOption(edgeCaOption);
     parser.addOption(edgeCertOption);
     parser.addOption(edgeKeyOption);
+    parser.addOption(mqttHostOption);
+    parser.addOption(mqttPortOption);
+    parser.addOption(mqttTopicOption);
+    parser.addOption(mqttCaOption);
+    parser.addOption(mqttCertOption);
+    parser.addOption(mqttKeyOption);
     parser.process(app);
 
     hypervisor::HypervisorEngine engine;
@@ -101,6 +122,13 @@ int main(int argc, char **argv)
             : hypervisor::DeviceIdentity::defaultStateDir();
         engine.setAuditLogPath(parser.isSet(auditOption) ? parser.value(auditOption)
                                                          : stateDir + QStringLiteral("/audit.jsonl"));
+    }
+    if (parser.isSet(mqttHostOption)) {
+        bool portOk = false;
+        const quint16 port = parser.value(mqttPortOption).toUShort(&portOk);
+        engine.setEdgeMqttConfig(parser.value(mqttHostOption), portOk ? port : 8883,
+                                 parser.value(mqttTopicOption), parser.value(mqttCaOption),
+                                 parser.value(mqttCertOption), parser.value(mqttKeyOption));
     }
     if (parser.isSet(edgeUrlOption)) {
         engine.setEdgeConfig(QUrl(parser.value(edgeUrlOption)), parser.value(edgeCaOption),

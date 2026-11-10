@@ -1,5 +1,6 @@
 #pragma once
 
+#include "hypervisor/MqttClient.h"
 #include "hypervisor/HypervisorAnalyticsStore.h"
 
 #include <QObject>
@@ -20,11 +21,22 @@ public:
         QString caFile;
         QString certFile;
         QString keyFile;
+        // 方案 §4.6：配置了 broker 时优先 MQTT（TLS+mTLS），否则走 HTTPS。
+        QString mqttHost;
+        quint16 mqttPort = 8883;
+        QString mqttTopic = QStringLiteral("orpi/ingest");
+        QString mqttCaFile;
+        QString mqttCertFile;
+        QString mqttKeyFile;
     };
 
     explicit OutboxSender(QObject *parent = nullptr);
     void setConfig(const Config &config) { config_ = config; }
-    bool configured() const { return config_.endpoint.isValid() && !config_.endpoint.isEmpty(); }
+    bool configured() const
+    {
+        return !config_.mqttHost.isEmpty()
+            || (config_.endpoint.isValid() && !config_.endpoint.isEmpty());
+    }
     Config config() const { return config_; }
 
     // 取最多 10 条到期记录异步发送；返回本次发起的条数。
@@ -35,6 +47,9 @@ public:
 private:
     void send(AnalyticsStore &store, const AnalyticsStore::OutboxRow &row);
     QNetworkAccessManager *manager_ = nullptr;
+    MqttClient *mqtt_ = nullptr;
+    AnalyticsStore *store_ = nullptr;
+    QHash<quint16, qint64> mqttInflight_;
     Config config_;
     int delivered_ = 0;
     int failed_ = 0;

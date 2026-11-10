@@ -1,0 +1,238 @@
+#include "hypervisor/MqttClient.h"
+
+#include <QFile>
+#include <QSslCertificate>
+#include <QSslConfiguration>
+#include <QSslKey>
+#include <QSslSocket>
+#include <QUuid>
+
+namespace {
+constexpr int kMaxQueue = 200;
+}
+
+MqttClient::MqttClient(QObject *parent) : QObject(parent) {}
+
+MqttClient::~MqttClient()
+{
+    disconnectFromBroker();
+}
+
+QByteArray MqttClient::encodeRemainingLength(int length)
+{
+    QByteArray out;
+    do {
+        quint8 byte = static_cast<quint8>(length % 128);
+        length /= 128;
+        if (length > 0) byte |= 0x80;
+        out.append(static_cast<char>(byte));
+    } while (length > 0);
+    return out;
+}
+
+int MqttClient::decodeRemainingLength(const QByteArray &data, int *offset)
+{
+    int value = 0;
+    int multiplier = 1;
+    int index = offset ? *offset : 0;
+    for (int i = 0; i < 4 && index < data.size(); ++i) {
+        const quint8 byte = static_cast<quint8>(data.at(index++));
+        value += (byte & 0x7F) * multiplier;
+        if ((byte & 0x80) == 0) {
+            if (offset) *offset = index;
+            return value;
+        }
+        multiplier *= 128;
+    }
+    return -1;
+}
+
+QByteArray MqttClient::encodeConnect(const QString &clientId, int keepAliveSeconds,
+                                     bool cleanSession)
+{
+    const QByteArray id = clientId.toUtf8();
+    QByteArray payload;
+    payload.append(static_cast<char>((id.size() >> 8) & 0xFF));
+    payload.append(static_cast<char>(id.size() & 0xFF));
+    payload.append(id);
+    QByteArray variable;
+    variable.append(QByteArrayLiteral("\x00\x04MQTT"));
+    variable.append(static_cast<char>(0x04));  // protocol level 3.1.1
+    variable.append(static_cast<char>(cleanSession ? 0x02 : 0x00));
+    variable.append(static_cast<char>((keepAliveSeconds >> 8) & 0xFF));
+    variable.append(static_cast<char>(keepAliveSeconds & 0xFF));
+    const QByteArray body = variable + payload;
+    QByteArray frame;
+    frame.append(static_cast<char>(0x10));
+    frame.append(encodeRemainingLength(body.size()));
+    frame.append(body);
+    return frame;
+}
+
+QByteArray MqttClient::encodePublish(const QString &topic, const QByteArray &payload,
+                                     quint16 packetId, int qos)
+{
+    const QByteArray name = topic.toUtf8();
+    QByteArray body;
+    body.append(static_cast<char>((name.size() >> 8) & 0xFF));
+    body.append(static_cast<char>(name.size() & 0xFF));
+    body.append(name);
+    if (qos > 0) {
+        body.append(static_cast<char>((packetId >> 8) & 0xFF));
+        body.append(static_cast<char>(packetId & 0xFF));
+    }
+    body.append(payload);
+    QByteArray frame;
+    frame.append(static_cast<char>(0x30 | (qos << 1)));
+    frame.append(encodeRemainingLength(body.size()));
+    frame.append(body);
+    return frame;
+}
+
+QByteArray MqttClient::encodePing()
+{
+    return QByteArrayLiteral("\xC0\x00");
+}
+
+QByteArray MqttClient::encodeDisconnect()
+{
+    return QByteArrayLiteral("\xE0\x00");
+}
+
+void MqttClient::connectToBroker()
+{
+    if (!configured()) {
+        emit errorOccurred(QStringLiteral("mqtt broker not configured"));
+        return;
+    }
+    disconnectFromBroker();
+    socket_ = new QSslSocket(this);
+    connect(socket_, &QSslSocket::errorOccurred, this, [this](QAbstractSocket::SocketError) {
+        emit errorOccurred(socket_ ? socket_->errorString() : QStringLiteral("mqtt error"));
+    });
+    connect(socket_, &QSslSocket::disconnected, this, [this] {
+        ready_ = false;
+        emit closed();
+    });
+    connect(socket_, &QSslSocket::readyRead, this, &MqttClient::onReadyRead);
+    if (config_.useTls) {
+        QSslConfiguration ssl = socket_->sslConfiguration();
+        ssl.setProtocol(QSsl::TlsV1_3);
+        if (!config_.caFile.isEmpty()) {
+            QFile file(config_.caFile);
+            if (file.open(QIODevice::ReadOnly)) {
+                const QList<QSslCertificate> cas =
+                    QSslCertificate::fromData(file.readAll(), QSsl::Pem);
+                if (!cas.isEmpty()) ssl.setCaCertificates(cas);
+            }
+        }
+        if (!config_.certFile.isEmpty() && !config_.keyFile.isEmpty()) {
+            QFile certFile(config_.certFile);
+            QFile keyFile(config_.keyFile);
+            if (certFile.open(QIODevice::ReadOnly) && keyFile.open(QIODevice::ReadOnly)) {
+                const QList<QSslCertificate> chain =
+                    QSslCertificate::fromData(certFile.readAll(), QSsl::Pem);
+                const QSslKey key(keyFile.readAll(), QSsl::Rsa, QSsl::Pem);
+                if (!chain.isEmpty()) ssl.setLocalCertificateChain(chain);
+                if (!key.isNull()) ssl.setPrivateKey(key);
+            }
+        }
+        socket_->setSslConfiguration(ssl);
+        connect(socket_, &QSslSocket::encrypted, this, &MqttClient::onConnected);
+        socket_->connectToHostEncrypted(config_.host, config_.port);
+    } else {
+        connect(socket_, &QSslSocket::connected, this, &MqttClient::onConnected);
+        socket_->connectToHost(config_.host, config_.port);
+    }
+}
+
+void MqttClient::onConnected()
+{
+    sendConnect();
+}
+
+void MqttClient::sendConnect()
+{
+    const QString clientId = config_.clientId.isEmpty()
+        ? QStringLiteral("orpi-%1").arg(QUuid::createUuid().toString(QUuid::WithoutBraces).left(8))
+        : config_.clientId;
+    writeFrame(encodeConnect(clientId, config_.keepAliveSeconds));
+}
+
+void MqttClient::onReadyRead()
+{
+    if (!socket_) return;
+    readBuffer_ += socket_->readAll();
+    QByteArray &buffer = readBuffer_;
+    while (buffer.size() >= 2) {
+        const quint8 header = static_cast<quint8>(buffer.at(0));
+        int offset = 1;
+        const int remaining = decodeRemainingLength(buffer, &offset);
+        if (remaining < 0) break;
+        if (buffer.size() < offset + remaining) break;
+        const QByteArray frame = buffer.mid(offset, remaining);
+        buffer.remove(0, offset + remaining);
+        const quint8 type = header & 0xF0;
+        if (type == 0x20) {  // CONNACK
+            const quint8 code = frame.size() >= 2 ? static_cast<quint8>(frame.at(1)) : 1;
+            if (code == 0) {
+                ready_ = true;
+                emit ready();
+                flushQueue();
+            } else {
+                emit errorOccurred(QStringLiteral("mqtt connack refused: %1").arg(code));
+            }
+        } else if (type == 0x40) {  // PUBACK
+            if (frame.size() >= 2) {
+                const quint16 id = static_cast<quint16>((static_cast<quint8>(frame.at(0)) << 8)
+                                                        | static_cast<quint8>(frame.at(1)));
+                if (inflight_.remove(id) > 0) emit published(id);
+            }
+        }
+    }
+}
+
+quint16 MqttClient::publish(const QString &topic, const QByteArray &payload)
+{
+    if (!configured()) return 0;
+    if (!ready_) {
+        if (queue_.size() >= kMaxQueue) return 0;
+        queue_.enqueue(qMakePair(topic, payload));
+        return 0;
+    }
+    return sendPublish(topic, payload);
+}
+
+quint16 MqttClient::sendPublish(const QString &topic, const QByteArray &payload)
+{
+    const quint16 id = nextPacketId_++;
+    if (nextPacketId_ == 0) nextPacketId_ = 1;
+    const QByteArray frame = encodePublish(topic, payload, id);
+    inflight_.insert(id, frame);
+    writeFrame(frame);
+    return id;
+}
+
+void MqttClient::flushQueue()
+{
+    while (ready_ && !queue_.isEmpty()) {
+        const auto item = queue_.dequeue();
+        sendPublish(item.first, item.second);
+    }
+}
+
+void MqttClient::writeFrame(const QByteArray &frame)
+{
+    if (socket_ && socket_->state() == QAbstractSocket::ConnectedState) socket_->write(frame);
+}
+
+void MqttClient::disconnectFromBroker()
+{
+    if (!socket_) return;
+    if (socket_->state() == QAbstractSocket::ConnectedState) socket_->write(encodeDisconnect());
+    socket_->disconnect(this);
+    socket_->abort();
+    socket_->deleteLater();
+    socket_ = nullptr;
+    ready_ = false;
+}

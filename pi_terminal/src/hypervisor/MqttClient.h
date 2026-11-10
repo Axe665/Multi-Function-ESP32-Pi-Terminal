@@ -1,0 +1,72 @@
+#pragma once
+
+#include <QByteArray>
+#include <QHash>
+#include <QObject>
+#include <QQueue>
+#include <QString>
+
+class QSslSocket;
+
+// 方案 §4.6/§8.2：最小 MQTT 3.1.1 客户端（QoS1 PUBLISH）。
+// 只为端侧 outbox 上报服务：CONNECT / PUBLISH / PUBACK / PINGREQ / DISCONNECT。
+// TLS1.3 + mTLS；未配置 broker 时由调用方回退 HTTPS。
+class MqttClient : public QObject {
+    Q_OBJECT
+public:
+    struct Config {
+        QString host;
+        quint16 port = 8883;
+        QString topic = QStringLiteral("orpi/ingest");
+        QString clientId;
+        QString caFile;
+        QString certFile;
+        QString keyFile;
+        bool useTls = true;
+        int keepAliveSeconds = 60;
+    };
+
+    explicit MqttClient(QObject *parent = nullptr);
+    ~MqttClient() override;
+
+    void setConfig(const Config &config) { config_ = config; }
+    bool configured() const { return !config_.host.isEmpty(); }
+    bool isReady() const { return ready_; }
+
+    // 纯函数：便于协议单测。
+    static QByteArray encodeConnect(const QString &clientId, int keepAliveSeconds,
+                                    bool cleanSession = true);
+    static QByteArray encodePublish(const QString &topic, const QByteArray &payload,
+                                    quint16 packetId, int qos = 1);
+    static QByteArray encodePing();
+    static QByteArray encodeDisconnect();
+    static QByteArray encodeRemainingLength(int length);
+    static int decodeRemainingLength(const QByteArray &data, int *offset);
+
+    void connectToBroker();
+    void disconnectFromBroker();
+    // 返回 packetId；0 表示未配置/队列满/尚未就绪（未就绪时入队）。
+    quint16 publish(const QString &topic, const QByteArray &payload);
+
+signals:
+    void ready();
+    void closed();
+    void errorOccurred(const QString &message);
+    void published(quint16 packetId);
+
+private:
+    void sendConnect();
+    void onConnected();
+    void onReadyRead();
+    quint16 sendPublish(const QString &topic, const QByteArray &payload);
+    void flushQueue();
+    void writeFrame(const QByteArray &frame);
+
+    QSslSocket *socket_ = nullptr;
+    Config config_;
+    bool ready_ = false;
+    QByteArray readBuffer_;
+    quint16 nextPacketId_ = 1;
+    QQueue<QPair<QString, QByteArray>> queue_;
+    QHash<quint16, QByteArray> inflight_;
+};

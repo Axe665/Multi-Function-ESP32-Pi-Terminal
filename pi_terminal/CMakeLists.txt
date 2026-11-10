@@ -226,6 +226,7 @@ add_library(terminal_hypervisor STATIC
     src/hypervisor/HypervisorReadStore.cpp src/hypervisor/HypervisorReadStore.h
     src/hypervisor/HypervisorOutboxSender.cpp src/hypervisor/HypervisorOutboxSender.h
     src/hypervisor/HypervisorTextFilter.cpp src/hypervisor/HypervisorTextFilter.h
+    src/hypervisor/MqttClient.cpp src/hypervisor/MqttClient.h
     src/hypervisor/HypervisorServer.cpp src/hypervisor/HypervisorServer.h
     src/hypervisor/HypervisorTypes.h
     src/hypervisor/RuleEngine.cpp src/hypervisor/RuleEngine.h
@@ -837,6 +838,10 @@ if(BUILD_TESTING)
     add_executable(backup_job_test tests/backup_job_test.cpp)
     target_link_libraries(backup_job_test PRIVATE terminal_security Qt6::Test)
     add_test(NAME backup_async_job COMMAND backup_job_test)
+
+    add_executable(mqtt_client_test tests/mqtt_client_test.cpp)
+    target_link_libraries(mqtt_client_test PRIVATE terminal_core Qt6::Test Qt6::Network)
+    add_test(NAME mqtt_client COMMAND mqtt_client_test)
 
     add_executable(edge_discovery_test tests/edge_discovery_test.cpp)
     target_link_libraries(edge_discovery_test PRIVATE terminal_core Qt6::Test)

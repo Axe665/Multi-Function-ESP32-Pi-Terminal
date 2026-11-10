@@ -25,12 +25,35 @@ qint64 backoffMs(int tries)
 OutboxSender::OutboxSender(QObject *parent) : QObject(parent)
 {
     manager_ = new QNetworkAccessManager(this);
+    mqtt_ = new MqttClient(this);
+    connect(mqtt_, &MqttClient::published, this, [this](quint16 packetId) {
+        if (!store_) return;
+        const qint64 rowId = mqttInflight_.take(packetId);
+        if (rowId <= 0) return;
+        if (store_->markOutboxSent(rowId, QDateTime::currentMSecsSinceEpoch())) ++delivered_;
+    });
 }
 
 int OutboxSender::flush(AnalyticsStore &store, qint64 nowMs)
 {
     if (!configured() || !store.isOpen()) return 0;
     const QVector<AnalyticsStore::OutboxRow> rows = store.pendingOutbox(nowMs, kBatch);
+    if (!rows.isEmpty() && !config_.mqttHost.isEmpty()) {
+        store_ = &store;
+        if (!mqtt_->isReady()) {
+            // 连接由下一次 tick 重试；QoS1 的 PUBACK 回来才 markSent。
+            mqtt_->connectToBroker();
+            return 0;
+        }
+        int sent = 0;
+        for (const AnalyticsStore::OutboxRow &row : rows) {
+            const quint16 packetId = mqtt_->publish(config_.mqttTopic, row.payload.toUtf8());
+            if (packetId == 0) continue;
+            mqttInflight_.insert(packetId, row.id);
+            ++sent;
+        }
+        return sent;
+    }
     for (const AnalyticsStore::OutboxRow &row : rows) send(store, row);
     return rows.size();
 }
