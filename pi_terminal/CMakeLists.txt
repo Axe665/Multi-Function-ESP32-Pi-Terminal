@@ -239,6 +239,11 @@ target_compile_definitions(terminal_hypervisor PRIVATE
     HYPERVISOR_DEFAULT_RULES="${CMAKE_CURRENT_SOURCE_DIR}/config/hypervisor-rules.default.json")
 target_compile_options(terminal_hypervisor PRIVATE -Wall -Wextra -Wpedantic)
 
+# 方案 §11.1：无头核心（不创建 QML 引擎），用于 10 用户轮换验收。
+qt_add_executable(orange_pi_terminal_headless src/app/HeadlessMain.cpp)
+target_link_libraries(orange_pi_terminal_headless PRIVATE terminal_core)
+target_compile_definitions(orange_pi_terminal_headless PRIVATE ORANGE_PI_VERSION="${PROJECT_VERSION}")
+
 qt_add_executable(hypervisord src/hypervisor/main.cpp)
 target_link_libraries(hypervisord PRIVATE terminal_hypervisor)
 # 系统级部署在 /usr/libexec/orange-pi-terminal；SQLCipher 由安装树提供。
@@ -1161,6 +1166,8 @@ target_link_libraries(terminal_kdf_worker PRIVATE terminal_security)
 set_target_properties(terminal_kdf_worker PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 install(TARGETS orange_pi_terminal RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT TerminalRuntime)
+install(TARGETS orange_pi_terminal_headless RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+        COMPONENT TerminalRuntime)
 install(TARGETS hypervisord RUNTIME DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/orange-pi-terminal
         COMPONENT TerminalRuntime)
 install(FILES config/hypervisor-rules.default.json
