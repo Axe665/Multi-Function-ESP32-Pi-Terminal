@@ -1,6 +1,8 @@
 #pragma once
 
 #include <QObject>
+
+#include <functional>
 #include <QString>
 #include <QVariantList>
 #include <QVariantMap>
@@ -110,6 +112,12 @@ signals:
     void dataChanged();
 
 public:
+    // 方案 §4.2：实时 record 由宿主经 IPC 转发；写库成功后回调，
+    // 由 TerminalApplication 接到 HypervisorClient::forwardRecord。
+    using RecordSink = std::function<void(const QVariantMap &)>;
+    void setRecordSink(RecordSink sink) { recordSink_ = std::move(sink); }
+
+public:
     // 方案 §3.3：限流按 module_id 共享（同模块多实例共用 100 条/秒）。
     // 测试用：清空进程级计数。
     static void resetRateLimitsForTest();
@@ -130,4 +138,5 @@ private:
     DataSchema schema_;
     int retentionDays_ = 0;
     QString lastError_;
+    RecordSink recordSink_;
 };

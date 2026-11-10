@@ -3,6 +3,7 @@
 //   orange_pi_terminal_headless --data-root /tmp/orpi-headless --users 10 \
 //       --interval 30 --pin 246810 --rounds 1
 #include "core/HypervisorClient.h"
+#include "core/ModuleDataApi.h"
 #include "security/AuthService.h"
 #include "security/SessionManager.h"
 #include "security/UserService.h"
@@ -124,6 +125,12 @@ int main(int argc, char **argv)
                 .arg(root));
 
     HypervisorClient hypervisor;
+    // 方案 §4.2/§5.10：无头验收也要有数据面——写一条 mock 记录并实时转发给 HV，
+    // 否则 5 min 批次与 k≥5 桶永远没有输入。
+    ModuleDataApi mockData(83, QStringLiteral("headless-mock"));
+    mockData.setRecordSink([&hypervisor](const QVariantMap &row) {
+        hypervisor.forwardRecord(row);
+    });
     hypervisor.setSessionManager(&session);
     hypervisor.setDatabase(session.database());
     QObject::connect(&hypervisor, &HypervisorClient::stateChanged, &app, [&hypervisor] {
@@ -147,6 +154,15 @@ int main(int argc, char **argv)
                         .arg(index + 1)
                         .arg(roster.size())
                         .arg(session.database() ? QStringLiteral("open") : QStringLiteral("closed")));
+            // 每个用户会话写一条 mock 采样，走 ModuleDataApi → recordSink → HV。
+            mockData.setSessionManager(&session);
+            mockData.setDatabase(session.database());
+            QVariantMap sample;
+            sample.insert(QStringLiteral("temperature_c"), 21.0 + (index % 7) * 0.3);
+            sample.insert(QStringLiteral("humidity_rh"), 45.0 + (index % 5));
+            sample.insert(QStringLiteral("sample_seq"), index);
+            if (mockData.appendSample(sample))
+                logLine(QStringLiteral("mock record forwarded (seq=%1)").arg(index));
         }
         ++index;
         if (index % roster.size() == 0) {

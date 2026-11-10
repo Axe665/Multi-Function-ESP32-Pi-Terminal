@@ -8,6 +8,8 @@
 // 端侧负责：显示设备公钥指纹、接收 6 位配对码、10 min 窗口、5 次失败锁定 10 min、
 // 一次性会话；配对码的真正校验由边侧 API 完成（宿主拿到 code 后调用边，
 // 再用 confirm() 回填结果）。配对成功后记 QSettings，掉电不丢。
+class QTimer;
+
 class EdgePairing : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool paired READ paired NOTIFY changed)
@@ -58,6 +60,9 @@ private:
     void save() const;
     void recordFailure();
     void clearPending();
+    // 方案 §0.1-10：边侧确认超时也计一次失败，避免"格式正确的码无限尝试"。
+    void startConfirmationTimeout();
+    void stopConfirmationTimeout();
 
     QString certificateFile_;
     QString pendingAddress_;
@@ -65,6 +70,7 @@ private:
     bool paired_ = false;
     bool waitingConfirmation_ = false;
     int attempts_ = 0;
+    QTimer *confirmationTimer_ = nullptr;
     qint64 lockedUntil_ = 0;
     qint64 windowDeadlineMs_ = 0;
     qint64 nowOverrideMs_ = 0;

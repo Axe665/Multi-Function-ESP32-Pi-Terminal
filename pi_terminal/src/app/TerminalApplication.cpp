@@ -494,6 +494,10 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
         moduleDataApi_ = new ModuleDataApi(moduleId, instance, &modulePageHost_);
         const DataSchema schema = connection_.dataSchema(instance);
         moduleDataApi_->setDataSchema(schema);
+        // 方案 §4.2：写库成功后实时转发 record，L2 聚合才有持续输入。
+        moduleDataApi_->setRecordSink([this](const QVariantMap &row) {
+            hypervisorClient_.forwardRecord(row);
+        });
         // 方案 §4.4：attachments 由 manifest 声明，宿主据此放开附件目录。
         modulePageHost_.setAttachments(schema.attachments());
         moduleDataApi_->setSessionManager(&session_);

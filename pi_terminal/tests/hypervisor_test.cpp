@@ -435,6 +435,7 @@ private slots:
         ServerSideAggregator aggregator;
         aggregator.setOutbox(dir.filePath(QStringLiteral("outbox.jsonl")),
                              QStringLiteral("dev-1"), QStringLiteral("edge-1"));
+        aggregator.setJsonlEnabled(true);
         QCOMPARE(aggregator.flush(store, kNow, true), 3);
         // 同一小时再次 flush：所有 subject 已贡献过，不应重复写出。
         QCOMPARE(aggregator.flush(store, kNow, true), 0);
@@ -946,6 +947,8 @@ private slots:
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
         const QString outbox = dir.filePath(QStringLiteral("outbox.jsonl"));
+        // JSONL 默认关（生产不再写明文旁路），测试显式打开。
+        qputenv("ORPI_HV_OUTBOX_JSONL", "1");
         engine.setServerSideOutbox(outbox);
         // 方案 §0.2：L2 聚合默认关，测试里显式开启。
         const QJsonObject privacy = engine.handle(
@@ -969,6 +972,7 @@ private slots:
             break;
         }
         QVERIFY(!batch.isEmpty());
+        qunsetenv("ORPI_HV_OUTBOX_JSONL");
         const QJsonArray advice = batch.value(QStringLiteral("advice")).toArray();
         QVERIFY2(!advice.isEmpty(),
                  qPrintable(QJsonDocument(batch).toJson(QJsonDocument::Compact)));
@@ -1563,6 +1567,7 @@ private slots:
         const QString outbox = dir.filePath(QStringLiteral("outbox.jsonl"));
         ServerSideAggregator aggregator;
         aggregator.setOutbox(outbox, QStringLiteral("dev-1"), QStringLiteral("edge-1"));
+        aggregator.setJsonlEnabled(true);  // JSONL 默认关，测试显式打开
         QCOMPARE(aggregator.flush(store, kNow, true), 3);
         QFile file(outbox);
         QVERIFY(file.open(QIODevice::ReadOnly));
@@ -1624,6 +1629,7 @@ private slots:
         ServerSideAggregator aggregator;
         aggregator.setOutbox(dir.filePath(QStringLiteral("outbox.jsonl")),
                              QStringLiteral("dev-1"), QStringLiteral("edge-1"));
+        aggregator.setJsonlEnabled(true);
         QCOMPARE(aggregator.flush(store, kNow, true), 3);
         // 同一小时桶再进 5 个新 subject；5 min 后必须再出一批，而不是等下一个整点。
         for (int user = 5; user < 10; ++user) ingest(user, kNow + 5 * 60 * 1000);

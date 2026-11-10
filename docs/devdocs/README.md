@@ -14,6 +14,7 @@
 
 | 文件 | 主题 |
 |---|---|
+| `106-v18-fixes-2026-11-11.md` | v18 修复：HV 出站放行局域网、record 实时转发、旧表改通用表、`--modules-dir`、JSONL 默认关、hello 重握手、时钟自愈、无头数据面、GUI env、配对超时 |
 | `105-v16-fixes-2026-11-11.md` | v16 修复：moduleDataApiFactory 装配断链、advice 代理只放行局域网、无头 RUNPATH、删除清内存、endpoint 环境变量、迁移行可见、演示不落盘、云端建议脱敏 |
 | `104-v15-fixes-2026-11-11.md` | v15 修复：subject 16 hex 裁决、5 min 批次 per-subject、outbox 双写/JSONL 丢批/旧表增量迁移、MQTT 主题与 TXT `ca_fp`、静态地址、删除权撤回 outbox |
 | `103-dev-deploy-egress-2026-11-11.md` | 开发机部署不再启用 orpi-egress：绑 app.slice 会掐断整个用户会话（含 DSH/微信） |

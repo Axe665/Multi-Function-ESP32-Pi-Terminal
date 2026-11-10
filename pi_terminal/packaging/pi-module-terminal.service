@@ -8,6 +8,8 @@ Type=simple
 ExecStart=/usr/bin/orange-pi-terminal
 Restart=on-failure
 RestartSec=5
+# 方案 §5.9/§4.5：端侧信任根与 L1-out 端点由部署下发；空文件时保持"未配置"。
+EnvironmentFile=-/etc/orange-pi-terminal/terminal.env
 Environment=QTWEBENGINE_CHROMIUM_FLAGS=--disable-gpu
 Environment=QT_QUICK_BACKEND=software
 

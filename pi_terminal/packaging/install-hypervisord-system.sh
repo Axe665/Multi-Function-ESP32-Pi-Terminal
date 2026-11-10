@@ -71,6 +71,17 @@ if [ ! -f /etc/orange-pi-terminal/hypervisor.env ]; then
 ENVEOF
     chmod 0644 /etc/orange-pi-terminal/hypervisor.env
 fi
+if [ ! -f /etc/orange-pi-terminal/terminal.env ]; then
+    cat > /etc/orange-pi-terminal/terminal.env <<'ENVEOF'
+# 终端 GUI 的端侧配置（方案 §5.9/§4.5）
+# ORANGE_PI_EDGE_CA_FINGERPRINT=aa:bb:cc:...
+# ORANGE_PI_L1OUT_ENDPOINT=https://edge.local:8443
+# ORANGE_PI_L1OUT_CA=/etc/orange-pi-terminal/edge-ca.pem
+# ORANGE_PI_L1OUT_CERT=/etc/orange-pi-terminal/device.pem
+# ORANGE_PI_L1OUT_KEY=/etc/orange-pi-terminal/device-key.pem
+ENVEOF
+    chmod 0644 /etc/orange-pi-terminal/terminal.env
+fi
 # 方案 §4.1 的单元名与 socket 路径统一为 mt-hypervisor；旧 hypervisord.* 只做迁移清理。
 install -Dm644 "$ROOT/pi_terminal/packaging/mt-hypervisor.socket" \
     /etc/systemd/system/mt-hypervisor.socket

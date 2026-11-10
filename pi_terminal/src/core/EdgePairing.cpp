@@ -5,6 +5,7 @@
 #include <QFile>
 #include <QRegularExpression>
 #include <QSettings>
+#include <QTimer>
 #include <QSslCertificate>
 #include <QSslKey>
 
@@ -100,8 +101,29 @@ void EdgePairing::recordFailure()
     save();
 }
 
+void EdgePairing::stopConfirmationTimeout()
+{
+    if (confirmationTimer_) confirmationTimer_->stop();
+}
+
+void EdgePairing::startConfirmationTimeout()
+{
+    if (!confirmationTimer_) {
+        confirmationTimer_ = new QTimer(this);
+        confirmationTimer_->setSingleShot(true);
+        connect(confirmationTimer_, &QTimer::timeout, this, [this] {
+            if (!waitingConfirmation_) return;
+            // 边侧一直不回填：按一次失败处理，5 次后锁定。
+            confirm(false);
+        });
+    }
+    // 边侧 API 未定时给 30 s；收到 confirm 会停表。
+    confirmationTimer_->start(30000);
+}
+
 void EdgePairing::clearPending()
 {
+    stopConfirmationTimeout();
     pendingAddress_.clear();
     waitingConfirmation_ = false;
     windowDeadlineMs_ = 0;
@@ -141,6 +163,7 @@ QVariantMap EdgePairing::submit(const QString &code)
     }
     // 本地格式通过：交给宿主调边侧 API，结果用 confirm() 回填。
     waitingConfirmation_ = true;
+    startConfirmationTimeout();
     emit changed();
     emit codeSubmitted(pendingAddress_, code.trimmed());
     return QVariantMap{{QStringLiteral("ok"), true},
@@ -154,6 +177,7 @@ QVariantMap EdgePairing::confirm(bool accepted)
     if (pendingAddress_.isEmpty() || !waitingConfirmation_) {
         return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("NOT_WAITING")}};
     }
+    stopConfirmationTimeout();
     if (accepted) {
         pairedAddress_ = pendingAddress_;
         paired_ = true;

@@ -225,12 +225,41 @@ void HypervisorEngine::setModulesDir(const QString &dir)
 {
     modulesDir_ = dir;
     schemaCache_.clear();
+    schemaPaths_.clear();
 }
 
 const DataSchema *HypervisorEngine::schemaForModule(int moduleId)
 {
     if (moduleId <= 0 || moduleId > 255 || modulesDir_.isEmpty()) return nullptr;
-    const QString path = modulesDir_ + QStringLiteral("/%1/manifest.json").arg(moduleId);
+    QString path = modulesDir_ + QStringLiteral("/%1/manifest.json").arg(moduleId);
+    if (!QFileInfo::exists(path)) {
+        const auto remembered = schemaPaths_.constFind(moduleId);
+        if (remembered != schemaPaths_.constEnd() && QFileInfo::exists(*remembered)) {
+            path = *remembered;
+        } else {
+            // 签名包按 <sha256>/ 安装（package_tool.py），manifest 不在 <moduleId>/ 下；
+            // 扫一层按 module_id 匹配，找到后记住路径。
+            path.clear();
+            const QDir root(modulesDir_);
+            for (const QString &dir : root.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+                const QString candidate = root.filePath(dir + QStringLiteral("/manifest.json"));
+                QFile manifestFile(candidate);
+                if (!manifestFile.open(QIODevice::ReadOnly)) continue;
+                const QJsonObject manifest =
+                    QJsonDocument::fromJson(manifestFile.readAll()).object();
+                if (manifest.value(QStringLiteral("module_id")).toInt() == moduleId) {
+                    path = candidate;
+                    schemaPaths_.insert(moduleId, path);
+                    break;
+                }
+            }
+            if (path.isEmpty()) {
+                schemaCache_.remove(moduleId);
+                schemaPaths_.remove(moduleId);
+                return nullptr;
+            }
+        }
+    }
     const QFileInfo info(path);
     if (!info.isFile()) {
         schemaCache_.remove(moduleId);
@@ -334,6 +363,8 @@ void HypervisorEngine::setServerSideOutbox(const QString &path, const QString &d
                                            const QString &edgeId)
 {
     serverSide_.setOutbox(path, deviceId, edgeId);
+    // 明文 JSONL 仅联调时显式开启；默认只走 SQLCipher 的 outbox 表。
+    serverSide_.setJsonlEnabled(qEnvironmentVariableIsSet("ORPI_HV_OUTBOX_JSONL"));
     // 方案 §4.6-4：MQTT/HTTPS 返回建议按同一身份校验。
     outboxSender_.setIdentity(deviceId, edgeId);
     serverSide_.setAnalytics(&analytics_);
@@ -647,9 +678,13 @@ qint64 HypervisorEngine::currentTimeMs()
     }
     const qint64 projected = wallBaseMs_ + (mono - monoBaseMs_);
     if (std::llabs(wall - projected) > 60000) {
-        // 墙钟跳变超过 60 s：按单调推进，记录跳变次数供 health 观察。
+        // 墙钟跳变超过 60 s（NTP 校正/手动改时间）：以新墙钟为新基准。
+        // 旧实现永久返回投影，记录里的 recorded_at 却来自墙钟，
+        // 校正后所有新记录都被判为"未来"而永久拒绝，不自愈。
         ++clockJumps_;
-        return projected;
+        monoBaseMs_ = mono;
+        wallBaseMs_ = wall;
+        return wall;
     }
     return wall;
 }

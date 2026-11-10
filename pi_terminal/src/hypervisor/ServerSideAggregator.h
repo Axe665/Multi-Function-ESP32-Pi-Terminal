@@ -20,6 +20,8 @@ public:
     void setOutbox(const QString &path, const QString &deviceId, const QString &edgeId);
     // 方案 §4.2：k≥5 的桶同时写入设备聚合库；未接时不写。
     void setAnalytics(AnalyticsStore *store) { analytics_ = store; }
+    // 方案 §8.1：outbox.jsonl 只是联调旁路，生产默认不写（明文旁路无保留期）。
+    void setJsonlEnabled(bool enabled) { jsonlEnabled_ = enabled; }
     // 方案 §4.8：磁盘满时由引擎接管内存队列；返回 false 表示已转内存。
     using OutboxQueue = std::function<bool(const QJsonObject &, qint64)>;
     void setOutboxQueue(OutboxQueue queue) { outboxQueue_ = std::move(queue); }
@@ -64,6 +66,7 @@ private:
     AnalyticsStore *analytics_ = nullptr;
     OutboxQueue outboxQueue_;
     qint64 lastPruneMs_ = 0;
+    bool jsonlEnabled_ = false;
 };
 
 }  // namespace hypervisor

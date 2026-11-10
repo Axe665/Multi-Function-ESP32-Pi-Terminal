@@ -125,6 +125,9 @@ private:
     QString modulesDir_ = QStringLiteral("/usr/lib/orange-pi-terminal/modules");
     // module_id → (manifest mtime, schema)；模块升级后 mtime 变化会重新解析。
     QHash<int, QPair<qint64, DataSchema>> schemaCache_;
+    // 签名包按 <sha256>/ 布局安装，manifest 不在 <moduleId>/ 下；
+    // 首次扫描找到后记住路径，避免每条 record 都扫目录。
+    QHash<int, QString> schemaPaths_;
     bool analyticsRecovered_ = false;
     QVector<QPair<qint64, QJsonObject>> memoryOutbox_;
     int outboxDropped_ = 0;

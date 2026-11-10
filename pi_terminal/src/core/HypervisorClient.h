@@ -70,6 +70,8 @@ public:
 
     // windowMs 只影响 L1-out 的 features 窗口；只接受 5m/1h/24h 三档。
     Q_INVOKABLE void refresh(int moduleId, int windowMs = 300000);
+    // 方案 §4.2：模块写库后实时转发一条 record（不触发建议刷新）。
+    void forwardRecord(const QVariantMap &row);
     // 方案 §4.4：导出建议报告。File 仍走宿主代理（FileApiBroker），
     // appRoot 固定 exports，写授权 24 h；HV 不直接 open() 用户目录。
     Q_INVOKABLE QVariantMap exportAdvice();
@@ -97,6 +99,8 @@ private:
     void connectSocket();
     void scheduleReconnect();
     void sendHello();
+    // 方案 §4.1：hello 的 exp 是 24 h；会话内必须定期重握手，否则 24 h 后全部 NO_SESSION。
+    void startHelloRefresh();
     void ensureIdentity();
     // 方案 §4.2：hello 之后把当前用户的短时只读授权交给 daemon（mode=ro 补读）。
     void sendDbGrant();
@@ -146,6 +150,7 @@ private:
     QString lastError_;
     QVariantList advice_;
     bool started_ = false;
+    QTimer *helloRefreshTimer_ = nullptr;
     bool stopping_ = false;
     bool connected_ = false;
     bool helloDone_ = false;

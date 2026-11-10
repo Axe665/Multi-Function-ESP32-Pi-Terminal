@@ -206,7 +206,8 @@ int ServerSideAggregator::flush(const FeatureStore &store, qint64 nowMs, bool fo
     }
     if (batching) analytics_->commitBatch();
 
-    // JSONL 只是联调旁路：写失败不能丢主队列里的批次。
+    // JSONL 只是联调旁路：生产默认关闭（明文、无保留期、删除权覆盖不到）。
+    if (!jsonlEnabled_) return aggregates.size();
     QDir().mkpath(QFileInfo(path_).absolutePath());
     QFile file(path_);
     if (file.open(QIODevice::WriteOnly | QIODevice::Append)) {

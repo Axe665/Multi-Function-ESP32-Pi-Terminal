@@ -149,6 +149,20 @@ bool ModuleDataApi::appendRaw(const QString &record, const QString &kind, int sc
     lastError_.clear();
     emit lastErrorChanged();
     emit dataChanged();
+    // 方案 §4.2：写库成功后立即把这条 record 交给宿主转发给 HyperVisor，
+    // 不再等 appAdvice/refresh 才把 7 天历史批量重放。
+    if (recordSink_) {
+        QVariantMap row;
+        row.insert(QStringLiteral("record"), record);
+        row.insert(QStringLiteral("moduleId"), moduleId_);
+        row.insert(QStringLiteral("instance"), instance_);
+        row.insert(QStringLiteral("ts"), recorded);
+        row.insert(QStringLiteral("source"), source);
+        row.insert(QStringLiteral("kind"), kind);
+        row.insert(QStringLiteral("schemaVersion"), schemaVersion);
+        row.insert(QStringLiteral("payload"), fields);
+        recordSink_(row);
+    }
     return true;
 }
 

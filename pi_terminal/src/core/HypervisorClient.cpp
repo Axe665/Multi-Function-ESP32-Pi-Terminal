@@ -320,6 +320,19 @@ void HypervisorClient::ensureIdentity()
         qWarning("hypervisor client: device-key unavailable: %s", qPrintable(error));
 }
 
+void HypervisorClient::startHelloRefresh()
+{
+    if (!helloRefreshTimer_) {
+        helloRefreshTimer_ = new QTimer(this);
+        // 比 exp 的 24 h 提前 4 h，留出重连/重试窗口。
+        helloRefreshTimer_->setInterval(20LL * 60 * 60 * 1000);
+        connect(helloRefreshTimer_, &QTimer::timeout, this, [this] {
+            if (connected_) sendHello();
+        });
+    }
+    helloRefreshTimer_->start();
+}
+
 void HypervisorClient::sendHello()
 {
     if (!socket_ || socket_->state() != QLocalSocket::ConnectedState) return;
@@ -346,6 +359,7 @@ void HypervisorClient::sendHello()
         if (response.value(QStringLiteral("ok")).toBool()) {
             helloDone_ = true;
             setStatus(QStringLiteral("ready"));
+            startHelloRefresh();
             sendDbGrant();
             // 开关状态只在宿主持久化；每次 hello 后补发一次给 daemon。
             pushPrivacy();
@@ -700,6 +714,27 @@ void HypervisorClient::refresh(int moduleId, int windowMs)
         return;
     }
     refreshNext(generation, 0, rows);
+}
+
+void HypervisorClient::forwardRecord(const QVariantMap &row)
+{
+    if (!helloDone_ || !connected_ || !session_) return;
+    const qint64 ts = row.value(QStringLiteral("ts")).toLongLong();
+    QJsonObject params{
+        {QStringLiteral("record"), row.value(QStringLiteral("record")).toString()},
+        {QStringLiteral("module_id"), row.value(QStringLiteral("moduleId")).toInt()},
+        {QStringLiteral("instance"), row.value(QStringLiteral("instance")).toString()},
+        {QStringLiteral("recorded_at"), static_cast<double>(ts)},
+        {QStringLiteral("kind"), row.value(QStringLiteral("kind"), QStringLiteral("sample")).toString()},
+        {QStringLiteral("schema_version"), row.value(QStringLiteral("schemaVersion"), 1).toInt()},
+        {QStringLiteral("source"), row.value(QStringLiteral("source")).toString()},
+        {QStringLiteral("payload"),
+         QJsonObject::fromVariantMap(row.value(QStringLiteral("payload")).toMap())},
+    };
+    // 实时转发只带 24h 内的点；更早的由 refresh 的补读通道负责。
+    if (ts > 0 && ts < QDateTime::currentMSecsSinceEpoch() - 24LL * 60 * 60 * 1000)
+        params.insert(QStringLiteral("backfill"), true);
+    sendRequest(QStringLiteral("record"), params, nullptr);
 }
 
 void HypervisorClient::refreshNext(int generation, int index, const QVariantList &rows)

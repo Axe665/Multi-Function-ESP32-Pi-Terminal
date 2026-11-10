@@ -596,33 +596,63 @@ QVector<UserDatabase::Reading> UserDatabase::queryReadings(int limit) const {
         out.append(reading);
     }
     store_->finalize(stmt);
+    if (!out.isEmpty()) return out;
+    // 旧表已 DROP（30 天只读期结束）时，从通用记录表读手工录入的读数。
+    for (const ModuleRecord &row : queryModuleRecords(0, QStringLiteral("manual"),
+                                                       QStringLiteral("reading.generic"),
+                                                       -1, 0, bounded)) {
+        const QVariantMap data = row.payload.toVariantMap();
+        Reading reading;
+        reading.receivedAtMs = row.receivedAt;
+        reading.measuredAtMs = row.recordedAt;
+        reading.source = row.source;
+        reading.deviceId = QStringLiteral("manual");
+        reading.deviceModel = data.value(QStringLiteral("device_model")).toString();
+        reading.metric = data.value(QStringLiteral("metric")).toString();
+        reading.hasValue = data.contains(QStringLiteral("value"));
+        reading.value = data.value(QStringLiteral("value")).toDouble();
+        reading.unit = data.value(QStringLiteral("unit")).toString();
+        reading.valid = row.valid;
+        out.append(reading);
+    }
     return out;
 }
 
 bool UserDatabase::appendManualReading(double value, const QString &unit,
                                         const QString &deviceModel) {
     if (!isOpen() || externalWritesBlocked_) return false;
-    // 手工录入走 readings 表，source 固定 user.entry：与设备来源分开，
-    // UI 据此避免把同一次测量记两遍（§12.1）。
-    void *stmt = nullptr;
-    if (!store_->prepare(QStringLiteral(
-            "INSERT INTO readings(received_at_ms, measured_at_ms, source, device_id, device_model,"
-            " metric, value, unit, valid, invalid_reason) VALUES(?,?,?,?,?,?,?,?,?,?)"), &stmt))
-        return false;
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
-    store_->bindInt(stmt, 1, now);
-    store_->bindInt(stmt, 2, now);
-    store_->bindText(stmt, 3, QStringLiteral("user.entry"));
-    store_->bindText(stmt, 4, QStringLiteral("manual"));
-    store_->bindText(stmt, 5, deviceModel);
-    store_->bindText(stmt, 6, QStringLiteral("pressure"));
-    store_->bindDouble(stmt, 7, value);
-    store_->bindText(stmt, 8, unit);
-    store_->bindInt(stmt, 9, 1);
-    store_->bindNull(stmt, 10);
-    const bool ok = !store_->step(stmt) && store_->lastSqliteCode() == 101;
-    store_->finalize(stmt);
-    return ok;
+    // 方案 §3.4：手工录入首先写通用记录表，旧表 30 天后会被 DROP。
+    QJsonObject payload;
+    payload.insert(QStringLiteral("metric"), QStringLiteral("pressure"));
+    payload.insert(QStringLiteral("value"), value);
+    if (!unit.isEmpty()) payload.insert(QStringLiteral("unit"), unit);
+    if (!deviceModel.isEmpty()) payload.insert(QStringLiteral("device_model"), deviceModel);
+    payload.insert(QStringLiteral("measured_at"), static_cast<double>(now));
+    const bool stored = appendModuleRecord(0, QStringLiteral("manual"),
+                                           QStringLiteral("reading.generic"),
+                                           QStringLiteral("reading"), 1, 365, now, now,
+                                           QStringLiteral("user.entry"), payload, true, nullptr);
+    if (!stored) return false;
+    // 旧表还在时再写一份，保证 30 天窗口内的旧查询路径一致；表已 DROP 时跳过。
+    void *stmt = nullptr;
+    if (store_->prepare(QStringLiteral(
+            "INSERT INTO readings(received_at_ms, measured_at_ms, source, device_id, device_model,"
+            " metric, value, unit, valid, invalid_reason) VALUES(?,?,?,?,?,?,?,?,?,?)"), &stmt)) {
+        store_->bindInt(stmt, 1, now);
+        store_->bindInt(stmt, 2, now);
+        store_->bindText(stmt, 3, QStringLiteral("user.entry"));
+        store_->bindText(stmt, 4, QStringLiteral("manual"));
+        store_->bindText(stmt, 5, deviceModel);
+        store_->bindText(stmt, 6, QStringLiteral("pressure"));
+        store_->bindDouble(stmt, 7, value);
+        store_->bindText(stmt, 8, unit);
+        store_->bindInt(stmt, 9, 1);
+        store_->bindNull(stmt, 10);
+        store_->step(stmt);
+        store_->finalize(stmt);
+    }
+    return true;
 }
 
 QVector<UserDatabase::Record> UserDatabase::queryRecent(int limit) const {
@@ -847,7 +877,8 @@ bool UserDatabase::appendModuleRecord(int moduleId, const QString &instance,
                                            bool valid, qint64 *idOut)
 {
     if (storageLow()) return false;
-    if (!isOpen() || externalWritesBlocked_ || moduleId <= 0 || instance.isEmpty()
+    // module_id=0 保留给"用户手工录入 / 旧表迁移"这类不属于某个模块的记录。
+    if (!isOpen() || externalWritesBlocked_ || moduleId < 0 || instance.isEmpty()
         || record.isEmpty() || kind.isEmpty() || payload.isEmpty()) {
         return false;
     }
