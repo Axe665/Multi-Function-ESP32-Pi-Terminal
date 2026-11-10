@@ -31,8 +31,8 @@
 
 | 项 | 原因 / 下一步 |
 |---|---|
-| `hello` 签名 `HMAC(device_key, session\|uid\|exp)` | `deviceKey()` 已备好；签名分发/校验协议未定，先留字段不启用 |
-| IPC 分片（>64 KiB） | 当前超限拒绝；需要分片序号/重组与测试 |
+| `hello` 签名 `HMAC(device_key, session\|uid\|exp)` | ✅ 已实现：`session/uid/exp/sig` 校验，`--require-hello-sig` 强制（见 67） |
+| IPC 分片（>64 KiB） | ✅ 已实现：frag 帧 + 重组，两端自动分片（见 67） |
 | DB 只读直连（短时只读密钥） | 涉及 SQLCipher 打开方式与密钥生命周期，单独一批 |
 | `analytics.db` 三表 + 保留期 | 需链 SQLCipher；7 天基线目前受 inges 1 天窗口限制，接入后才能真正用满 |
 | 第 7 通道 34007 + `NetworkGate` purpose `Advice` | 独立改动，涉及 5 处网络配置 |

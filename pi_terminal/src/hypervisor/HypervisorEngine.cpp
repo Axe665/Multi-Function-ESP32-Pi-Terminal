@@ -10,6 +10,7 @@
 #include <QJsonArray>
 #include <QJsonValue>
 #include <QRegularExpression>
+#include <QStringList>
 #include <QUuid>
 #include <cmath>
 
@@ -18,6 +19,15 @@ namespace hypervisor {
 namespace {
 const QRegularExpression kRecordRe(QStringLiteral("^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$"));
 const QRegularExpression kInstanceRe(QStringLiteral("^[A-Za-z0-9_.:-]{1,64}$"));
+const QRegularExpression kSessionRe(QStringLiteral("^[A-Za-z0-9_.:-]{8,128}$"));
+const QRegularExpression kSchemaVersionRe(QStringLiteral("^[0-9]{1,3}(\\.[0-9]{1,3})?$"));
+const QStringList kRecordKinds{QStringLiteral("sample"), QStringLiteral("event"),
+                               QStringLiteral("state")};
+const QStringList kReportReasons{QStringLiteral("manual"), QStringLiteral("timer"),
+                                 QStringLiteral("retry"), QStringLiteral("shutdown")};
+// hello 允许 60 s 时钟偏差；有效期最长 24 h。
+constexpr qint64 kHelloSkewMs = 60 * 1000;
+constexpr qint64 kHelloMaxTtlMs = 24LL * 60 * 60 * 1000;
 
 QString localeOf(const QJsonValue &value)
 {
@@ -61,14 +71,43 @@ void HypervisorEngine::setServerSideOutbox(const QString &path, const QString &d
     serverSide_.setOutbox(path, deviceId, edgeId);
 }
 
-QJsonObject HypervisorEngine::hello(const QJsonObject &params, Session *session)
+QJsonObject HypervisorEngine::hello(const QJsonObject &params, Session *session, qint64 nowMs)
 {
     if (!session) return ipc::failure(QString(), QStringLiteral("INTERNAL"), QStringLiteral("no session"));
     if (session->bound)
         return ipc::failure(QString(), QStringLiteral("INVALID_ARGUMENT"), QStringLiteral("already bound"));
-    const QString userId = params.value(QStringLiteral("user_id")).toString().trimmed();
+    // 方案 §4.1：{session, uid, exp, sig}；旧宿主只发 user_id，未强制签名时继续接受。
+    QString userId = params.value(QStringLiteral("uid")).toString().trimmed();
+    if (userId.isEmpty()) userId = params.value(QStringLiteral("user_id")).toString().trimmed();
     if (userId.isEmpty() || userId.size() > 128)
-        return ipc::failure(QString(), QStringLiteral("INVALID_ARGUMENT"), QStringLiteral("user_id required"));
+        return ipc::failure(QString(), QStringLiteral("INVALID_ARGUMENT"), QStringLiteral("uid required"));
+    const QString sessionId = params.value(QStringLiteral("session")).toString().trimmed();
+    const qint64 exp = static_cast<qint64>(params.value(QStringLiteral("exp")).toDouble(0));
+    const QString sig = params.value(QStringLiteral("sig")).toString().trimmed().toLower();
+    const bool signedHello = !sig.isEmpty();
+    if (requireHelloSignature_ && !signedHello)
+        return ipc::failure(QString(), QStringLiteral("NOT_AUTHORIZED"),
+                            QStringLiteral("hello signature required"));
+    if (signedHello) {
+        if (!identity_.valid())
+            return ipc::failure(QString(), QStringLiteral("NOT_AUTHORIZED"),
+                                QStringLiteral("device key unavailable"));
+        if (!kSessionRe.match(sessionId).hasMatch())
+            return ipc::failure(QString(), QStringLiteral("INVALID_ARGUMENT"),
+                                QStringLiteral("invalid session"));
+        if (exp <= 0)
+            return ipc::failure(QString(), QStringLiteral("INVALID_ARGUMENT"),
+                                QStringLiteral("exp required"));
+        if (exp < nowMs - kHelloSkewMs)
+            return ipc::failure(QString(), QStringLiteral("NOT_AUTHORIZED"),
+                                QStringLiteral("hello expired"));
+        if (exp > nowMs + kHelloMaxTtlMs)
+            return ipc::failure(QString(), QStringLiteral("NOT_AUTHORIZED"),
+                                QStringLiteral("hello exp too far"));
+        if (!DeviceIdentity::verifyHello(identity_.deviceKey(), sessionId, userId, exp, sig))
+            return ipc::failure(QString(), QStringLiteral("NOT_AUTHORIZED"),
+                                QStringLiteral("bad hello signature"));
+    }
     const QJsonArray versions = params.value(QStringLiteral("protocol_versions")).toArray();
     bool supported = versions.isEmpty();
     for (const QJsonValue &version : versions)
@@ -80,12 +119,20 @@ QJsonObject HypervisorEngine::hello(const QJsonObject &params, Session *session)
     // device-salt 不可用时回退旧 SHA-256，并在 health 标注 fallback。
     session->userKey = identity_.valid() ? identity_.subjectFor(userId) : userKeyForId(userId);
     session->locale = localeOf(params.value(QStringLiteral("locale")));
+    session->sessionId = sessionId.isEmpty() ? ipc::newId() : sessionId;
+    session->userId = userId;
+    // 只有签名会话按 exp 失效；旧形态（无签名）不引入 1 h 断连回归。
+    session->expiresAtMs = signedHello ? exp : 0;
+    session->signedHello = signedHello;
     session->bound = true;
     return ipc::success(QString(), QJsonObject{
         {QStringLiteral("server"), QStringLiteral("hypervisord")},
         {QStringLiteral("protocol"), ipc::kProtocolVersion},
-        {QStringLiteral("capabilities"), QJsonArray{QStringLiteral("record"), QStringLiteral("advise"), QStringLiteral("advice.req"), QStringLiteral("report.now"), QStringLiteral("health")}},
+        {QStringLiteral("capabilities"), QJsonArray{QStringLiteral("record"), QStringLiteral("advise"), QStringLiteral("advice.req"), QStringLiteral("report.now"), QStringLiteral("health"), QStringLiteral("hello.sig"), QStringLiteral("frag")}},
         {QStringLiteral("locale"), session->locale},
+        {QStringLiteral("session"), session->sessionId},
+        {QStringLiteral("expires_at"), static_cast<double>(session->expiresAtMs)},
+        {QStringLiteral("signed"), signedHello},
     });
 }
 
@@ -93,28 +140,51 @@ QJsonObject HypervisorEngine::record(const QJsonObject &params, Session *session
 {
     if (!session || !session->bound)
         return ipc::failure(QString(), QStringLiteral("NO_SESSION"), QStringLiteral("hello required"));
+    if (session->expiresAtMs > 0 && nowMs > session->expiresAtMs)
+        return ipc::failure(QString(), QStringLiteral("NO_SESSION"), QStringLiteral("session expired"));
     if (rules_.ruleCount() == 0)
         return ipc::failure(QString(), QStringLiteral("INTERNAL"), QStringLiteral("rules not loaded"));
     RecordInput input;
     input.record = params.value(QStringLiteral("record")).toString().trimmed();
     input.moduleId = params.value(QStringLiteral("module_id")).toInt();
-    input.moduleInstance = params.value(QStringLiteral("module_instance")).toString().trimmed();
+    // 方案 §4.1 用 instance；旧宿主写 module_instance，两者都接受。
+    input.moduleInstance = params.value(QStringLiteral("instance")).toString().trimmed();
+    if (input.moduleInstance.isEmpty())
+        input.moduleInstance = params.value(QStringLiteral("module_instance")).toString().trimmed();
     input.source = params.value(QStringLiteral("source")).toString(QStringLiteral("host")).trimmed();
     if (!kRecordRe.match(input.record).hasMatch() || input.record.size() > 128)
         return ipc::failure(QString(), QStringLiteral("INVALID_ARGUMENT"), QStringLiteral("invalid record name"));
     if (input.moduleId <= 0 || input.moduleId > 255)
         return ipc::failure(QString(), QStringLiteral("INVALID_ARGUMENT"), QStringLiteral("invalid module_id"));
     if (!kInstanceRe.match(input.moduleInstance).hasMatch())
-        return ipc::failure(QString(), QStringLiteral("INVALID_ARGUMENT"), QStringLiteral("invalid module_instance"));
-    if (!params.value(QStringLiteral("ts_ms")).isDouble())
-        return ipc::failure(QString(), QStringLiteral("INVALID_ARGUMENT"), QStringLiteral("ts_ms required"));
-    input.tsMs = static_cast<qint64>(params.value(QStringLiteral("ts_ms")).toDouble());
+        return ipc::failure(QString(), QStringLiteral("INVALID_ARGUMENT"), QStringLiteral("invalid instance"));
+    // 方案 §4.1：kind 与 schema_version 必须随记录上报，daemon 侧再验一次。
+    input.kind = params.value(QStringLiteral("kind")).toString(QStringLiteral("sample"))
+                     .trimmed().toLower();
+    if (!kRecordKinds.contains(input.kind))
+        return ipc::failure(QString(), QStringLiteral("INVALID_ARGUMENT"), QStringLiteral("invalid kind"));
+    const QJsonValue schemaVersion = params.value(QStringLiteral("schema_version"));
+    input.schemaVersion = schemaVersion.isDouble()
+        ? QString::number(schemaVersion.toInt())
+        : schemaVersion.toString(QStringLiteral("1")).trimmed();
+    if (!kSchemaVersionRe.match(input.schemaVersion).hasMatch())
+        return ipc::failure(QString(), QStringLiteral("INVALID_ARGUMENT"),
+                            QStringLiteral("invalid schema_version"));
+    // recorded_at 优先；兼容旧字段 ts_ms。
+    const QJsonValue recordedAt = params.value(QStringLiteral("recorded_at"));
+    if (recordedAt.isDouble())
+        input.tsMs = static_cast<qint64>(recordedAt.toDouble());
+    else if (params.value(QStringLiteral("ts_ms")).isDouble())
+        input.tsMs = static_cast<qint64>(params.value(QStringLiteral("ts_ms")).toDouble());
+    else
+        return ipc::failure(QString(), QStringLiteral("INVALID_ARGUMENT"),
+                            QStringLiteral("recorded_at required"));
     // 实时通道 24h；基线回填通道 7 天。窗口校验必须在调 FeatureStore 之前一致。
     const bool backfill = params.value(QStringLiteral("backfill")).toBool();
     const qint64 windowStart = nowMs - (backfill ? 7LL * 24 * 60 * 60 * 1000
                                                  : 24LL * 60 * 60 * 1000);
     if (input.tsMs <= 0 || input.tsMs > nowMs + 5LL * 60 * 1000 || input.tsMs < windowStart)
-        return ipc::failure(QString(), QStringLiteral("INVALID_ARGUMENT"), QStringLiteral("ts_ms outside window"));
+        return ipc::failure(QString(), QStringLiteral("INVALID_ARGUMENT"), QStringLiteral("recorded_at outside window"));
     input.payload = params.value(QStringLiteral("payload")).toObject();
     if (input.payload.isEmpty())
         return ipc::failure(QString(), QStringLiteral("INVALID_ARGUMENT"), QStringLiteral("payload required"));
@@ -126,6 +196,8 @@ QJsonObject HypervisorEngine::record(const QJsonObject &params, Session *session
     QJsonObject result{{QStringLiteral("accepted"), true},
                        {QStringLiteral("record_id"), ipc::newId()},
                        {QStringLiteral("module_id"), input.moduleId},
+                       {QStringLiteral("kind"), input.kind},
+                       {QStringLiteral("schema_version"), input.schemaVersion},
                        {QStringLiteral("metrics"), QJsonArray::fromStringList(ingested.metrics)},
                        {QStringLiteral("inserted"), ingested.inserted},
                        {QStringLiteral("duplicates"), ingested.duplicates}};
@@ -134,26 +206,49 @@ QJsonObject HypervisorEngine::record(const QJsonObject &params, Session *session
     if (!items.isEmpty()) result.insert(QStringLiteral("advice"),
                                         adviceFor(QString(), input.moduleId, items, nowMs));
     if (serverSide_.enabled()) serverSide_.flush(store_, nowMs, false);
-    return ipc::success(QString(), result);
+    return ipc::success(QString(), withAck(result));
 }
 
 QJsonObject HypervisorEngine::advise(const QJsonObject &params, Session *session, qint64 nowMs)
 {
     if (!session || !session->bound)
         return ipc::failure(QString(), QStringLiteral("NO_SESSION"), QStringLiteral("hello required"));
+    if (session->expiresAtMs > 0 && nowMs > session->expiresAtMs)
+        return ipc::failure(QString(), QStringLiteral("NO_SESSION"), QStringLiteral("session expired"));
     if (rules_.ruleCount() == 0)
         return ipc::failure(QString(), QStringLiteral("INTERNAL"), QStringLiteral("rules not loaded"));
     const int moduleId = params.value(QStringLiteral("module_id")).toInt();
     if (moduleId <= 0 || moduleId > 255)
         return ipc::failure(QString(), QStringLiteral("INVALID_ARGUMENT"), QStringLiteral("invalid module_id"));
+    // 方案 §4.1 advice.req：{request_id, module_id, record, window_ms}。
+    QString requestId = params.value(QStringLiteral("request_id")).toString().trimmed();
+    if (!requestId.isEmpty() && !ipc::validId(requestId))
+        return ipc::failure(QString(), QStringLiteral("INVALID_ARGUMENT"),
+                            QStringLiteral("invalid request_id"));
+    const QString record = params.value(QStringLiteral("record")).toString().trimmed();
+    if (!record.isEmpty() && (!kRecordRe.match(record).hasMatch() || record.size() > 128))
+        return ipc::failure(QString(), QStringLiteral("INVALID_ARGUMENT"), QStringLiteral("invalid record"));
+    const qint64 windowMs = static_cast<qint64>(params.value(QStringLiteral("window_ms")).toDouble(0));
+    if (windowMs != 0 && windowMs != 5LL * 60 * 1000 && windowMs != 60LL * 60 * 1000
+        && windowMs != 24LL * 60 * 60 * 1000)
+        return ipc::failure(QString(), QStringLiteral("INVALID_ARGUMENT"),
+                            QStringLiteral("window_ms must be 300000/3600000/86400000"));
+    AdviceFilter filter;
+    filter.windowMs = windowMs;
+    filter.recordPrefix = record;
     const FeatureSnapshot snapshot = store_.snapshotForModule(session->userKey, moduleId, nowMs);
-    const QVector<AdviceItem> items = rules_.evaluate(snapshot, moduleId, nowMs, session->locale, false);
+    const QVector<AdviceItem> items =
+        rules_.evaluate(snapshot, moduleId, nowMs, session->locale, false, filter);
     if (items.isEmpty())
         return ipc::failure(QString(), QStringLiteral("NO_ADVICE"), QStringLiteral("no matching rule"));
-    const QString requestId = ipc::newId();
-    return ipc::success(QString(), QJsonObject{{QStringLiteral("status"), QStringLiteral("ok")},
-                                               {QStringLiteral("advice"),
-                                                adviceFor(requestId, moduleId, items, nowMs)}});
+    if (requestId.isEmpty()) requestId = ipc::newId();
+    const QJsonObject advice = adviceFor(requestId, moduleId, items, nowMs);
+    return ipc::success(QString(), withAck(QJsonObject{
+        {QStringLiteral("status"), QStringLiteral("ok")},
+        {QStringLiteral("request_id"), requestId},
+        {QStringLiteral("window_ms"), static_cast<double>(windowMs)},
+        {QStringLiteral("advice"), advice},
+    }));
 }
 
 QJsonObject HypervisorEngine::health(qint64 nowMs) const
@@ -170,16 +265,31 @@ QJsonObject HypervisorEngine::health(qint64 nowMs) const
             {QStringLiteral("salt_path"), identity_.saltPath()},
         }},
         {QStringLiteral("outbox"), serverSide_.enabled()},
+        {QStringLiteral("hello_signature"),
+         requireHelloSignature_ ? QStringLiteral("required") : QStringLiteral("optional")},
     });
 }
 
-QJsonObject HypervisorEngine::reportNow(qint64 nowMs)
+QJsonObject HypervisorEngine::reportNow(const QString &reason, qint64 nowMs)
 {
+    // 方案 §4.1 report.now：{reason: "manual"}；未知原因不消费队列。
+    if (!kReportReasons.contains(reason))
+        return ipc::failure(QString(), QStringLiteral("INVALID_ARGUMENT"), QStringLiteral("invalid reason"));
     QString error;
     const int written = serverSide_.flush(store_, nowMs, true, &error);
     if (!error.isEmpty())
         return ipc::failure(QString(), QStringLiteral("INTERNAL"), error);
-    return ipc::success(QString(), QJsonObject{{QStringLiteral("written"), written}});
+    return ipc::success(QString(), withAck(QJsonObject{
+        {QStringLiteral("written"), written},
+        {QStringLiteral("reason"), reason},
+    }));
+}
+
+QJsonObject HypervisorEngine::withAck(QJsonObject result)
+{
+    // 方案 §4.1 的 ack / error：同步应答用 ok/error 表达，ack 显式回执。
+    result.insert(QStringLiteral("ack"), QJsonObject{{QStringLiteral("code"), QStringLiteral("OK")}});
+    return result;
 }
 
 QJsonObject HypervisorEngine::adviceFor(const QString &requestId, int moduleId,
@@ -214,15 +324,20 @@ QJsonObject HypervisorEngine::handle(const QJsonObject &request, Session *sessio
     const QJsonObject params = request.value(QStringLiteral("params")).toObject();
     QJsonObject response;
     if (method == QLatin1String("hello")) {
-        response = hello(params, session);
+        response = hello(params, session, nowMs);
     } else if (method == QLatin1String("record")) {
         response = record(params, session, nowMs);
     } else if (method == QLatin1String("advise") || method == QLatin1String("advice.req")) {
         response = advise(params, session, nowMs);
     } else if (method == QLatin1String("report.now")) {
-        response = session && session->bound
-            ? reportNow(nowMs)
-            : ipc::failure(QString(), QStringLiteral("NO_SESSION"), QStringLiteral("hello required"));
+        const QString reason = params.value(QStringLiteral("reason")).toString(QStringLiteral("manual"))
+                                   .trimmed().toLower();
+        if (!session || !session->bound)
+            response = ipc::failure(QString(), QStringLiteral("NO_SESSION"), QStringLiteral("hello required"));
+        else if (session->expiresAtMs > 0 && nowMs > session->expiresAtMs)
+            response = ipc::failure(QString(), QStringLiteral("NO_SESSION"), QStringLiteral("session expired"));
+        else
+            response = reportNow(reason, nowMs);
     } else if (method == QLatin1String("health")) {
         response = health(nowMs);
     } else {

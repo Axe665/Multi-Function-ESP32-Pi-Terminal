@@ -11,7 +11,12 @@ namespace hypervisor {
 struct RecordInput {
     QString record;
     int moduleId = 0;
+    // 方案 §4.1 的 instance；兼容旧字段名 module_instance。
     QString moduleInstance;
+    // 方案 §4.1 的 kind：sample / event / state，缺省 sample。
+    QString kind = QStringLiteral("sample");
+    // 方案 §4.1 的 schema_version：记录载荷版本，缺省 "1"。
+    QString schemaVersion = QStringLiteral("1");
     qint64 tsMs = 0;
     QString source;
     QJsonObject payload;

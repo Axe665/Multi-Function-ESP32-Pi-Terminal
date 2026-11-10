@@ -1,5 +1,8 @@
 #pragma once
 
+#include "hypervisor/HypervisorIdentity.h"
+#include "hypervisor/HypervisorIpc.h"
+
 #include <QByteArray>
 #include <QHash>
 #include <QJsonObject>
@@ -64,6 +67,7 @@ private:
     void connectSocket();
     void scheduleReconnect();
     void sendHello();
+    void ensureIdentity();
     void sendRequest(const QString &method, const QJsonObject &params, Callback callback);
     void onReadyRead();
     void onSocketConnected();
@@ -77,6 +81,10 @@ private:
     QProcess *process_ = nullptr;
     QLocalSocket *socket_ = nullptr;
     QTimer *reconnectTimer_ = nullptr;
+    // 方案 §4.1：分片重组与 hello 签名（device-key 与 daemon 同源）。
+    hypervisor::ipc::FragmentAssembler assembler_;
+    hypervisor::DeviceIdentity identity_;
+    QString lastRecord_;
     // 方案 §4.1：断线按 1 s / 5 s / 30 s 退避，连接成功后清零。
     int reconnectAttempts_ = 0;
     QByteArray buffer_;

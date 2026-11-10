@@ -165,10 +165,17 @@ QString RuleEngine::formatText(const QString &text, const Rule &rule, const Wind
 }
 
 QVector<QPair<RuleEngine::Rule, WindowFeature>> RuleEngine::matching(
-    const FeatureSnapshot &snapshot, int moduleId, qint64 nowMs, bool useCooldown)
+    const FeatureSnapshot &snapshot, int moduleId, qint64 nowMs, bool useCooldown,
+    const AdviceFilter &filter)
 {
     QVector<QPair<Rule, WindowFeature>> hits;
     for (const Rule &rule : rules_) {
+        if (filter.windowMs > 0 && rule.windowMs != filter.windowMs) continue;
+        if (!filter.recordPrefix.isEmpty()) {
+            if (rule.metric != filter.recordPrefix
+                && !rule.metric.startsWith(filter.recordPrefix + QLatin1Char('.')))
+                continue;
+        }
         const QString window = windowName(rule.windowMs);
         for (const MetricFeature &metric : snapshot.metrics) {
             if (metric.metric != rule.metric) continue;
@@ -186,10 +193,11 @@ QVector<QPair<RuleEngine::Rule, WindowFeature>> RuleEngine::matching(
 }
 
 QVector<AdviceItem> RuleEngine::evaluate(const FeatureSnapshot &snapshot, int moduleId, qint64 nowMs,
-                                         const QString &locale, bool updateCooldown)
+                                         const QString &locale, bool updateCooldown,
+                                         const AdviceFilter &filter)
 {
     QVector<AdviceItem> out;
-    const auto hits = matching(snapshot, moduleId, nowMs, updateCooldown);
+    const auto hits = matching(snapshot, moduleId, nowMs, updateCooldown, filter);
     for (const auto &pair : hits) {
         const Rule &rule = pair.first;
         const WindowFeature &feature = pair.second;
@@ -214,10 +222,11 @@ QVector<AdviceItem> RuleEngine::evaluate(const FeatureSnapshot &snapshot, int mo
 }
 
 QVector<MetricPrediction> RuleEngine::predict(const FeatureSnapshot &snapshot, int moduleId, qint64 nowMs,
-                                              bool updateCooldown)
+                                              bool updateCooldown, const AdviceFilter &filter)
 {
     QVector<MetricPrediction> out;
-    for (const AdviceItem &item : evaluate(snapshot, moduleId, nowMs, QStringLiteral("zh"), updateCooldown)) {
+    for (const AdviceItem &item : evaluate(snapshot, moduleId, nowMs, QStringLiteral("zh"),
+                                           updateCooldown, filter)) {
         MetricPrediction prediction;
         prediction.metric = item.metric;
         prediction.moduleId = moduleId;

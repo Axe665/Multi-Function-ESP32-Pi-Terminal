@@ -303,6 +303,151 @@ private slots:
         QVERIFY(ipc::decode(frame).isEmpty());
     }
 
+    // 方案 §4.1：单帧 >64 KiB 时分片，收齐后还原；小消息仍是单帧。
+    void ipcFragmentsReassembleLargeMessage()
+    {
+        QJsonObject message = request(QStringLiteral("record"), {});
+        message.insert(QStringLiteral("blob"), QString(80 * 1024, QLatin1Char('x')));
+        QString error;
+        const QVector<QByteArray> frames = ipc::encodeFragments(message, &error);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QVERIFY(frames.size() >= 2);
+        ipc::FragmentAssembler assembler;
+        QJsonObject reassembled;
+        for (const QByteArray &frame : frames) {
+            QVERIFY(frame.size() <= ipc::kMaxFrameBytes + 4);
+            const QJsonObject decoded = ipc::decode(frame, &error);
+            QVERIFY2(!decoded.isEmpty(), qPrintable(error));
+            bool done = false;
+            reassembled = assembler.feed(decoded, &done, &error);
+            if (!done) QVERIFY(reassembled.isEmpty());
+        }
+        QVERIFY2(!reassembled.isEmpty(), qPrintable(error));
+        QCOMPARE(reassembled.value(QStringLiteral("blob")).toString().size(), 80 * 1024);
+        QCOMPARE(reassembled.value(QStringLiteral("id")).toString(),
+                 message.value(QStringLiteral("id")).toString());
+        QCOMPARE(assembler.pendingCount(), 0);
+
+        const QVector<QByteArray> single =
+            ipc::encodeFragments(request(QStringLiteral("health"), {}), &error);
+        QCOMPARE(single.size(), 1);
+        QVERIFY(error.isEmpty());
+    }
+
+    // 方案 §4.1：record 带 instance/kind/schema_version/recorded_at，并回 ack。
+    void recordCarriesKindSchemaVersionAndAck()
+    {
+        HypervisorEngine engine;
+        QVERIFY(engine.loadDefaultRules());
+        HypervisorEngine::Session session;
+        QVERIFY(engine.handle(request(QStringLiteral("hello"),
+                                      {{QStringLiteral("user_id"), QStringLiteral("u-fields")}}),
+                              &session, kNow).value(QStringLiteral("ok")).toBool());
+        QJsonObject params = recordParams(83, kNow);
+        params.remove(QStringLiteral("module_instance"));
+        params.remove(QStringLiteral("ts_ms"));
+        params.insert(QStringLiteral("instance"), QStringLiteral("bp-2"));
+        params.insert(QStringLiteral("kind"), QStringLiteral("event"));
+        params.insert(QStringLiteral("schema_version"), 2);
+        params.insert(QStringLiteral("recorded_at"), static_cast<double>(kNow));
+        const QJsonObject response = engine.handle(request(QStringLiteral("record"), params), &session, kNow);
+        QVERIFY2(response.value(QStringLiteral("ok")).toBool(),
+                 qPrintable(QJsonDocument(response).toJson(QJsonDocument::Compact)));
+        const QJsonObject result = response.value(QStringLiteral("result")).toObject();
+        QCOMPARE(result.value(QStringLiteral("kind")).toString(), QStringLiteral("event"));
+        QCOMPARE(result.value(QStringLiteral("schema_version")).toString(), QStringLiteral("2"));
+        QCOMPARE(result.value(QStringLiteral("ack")).toObject()
+                     .value(QStringLiteral("code")).toString(), QStringLiteral("OK"));
+
+        QJsonObject bad = params;
+        bad.insert(QStringLiteral("kind"), QStringLiteral("raw"));
+        QCOMPARE(engine.handle(request(QStringLiteral("record"), bad), &session, kNow)
+                     .value(QStringLiteral("error")).toObject()
+                     .value(QStringLiteral("code")).toString(), QStringLiteral("INVALID_ARGUMENT"));
+        bad = params;
+        bad.insert(QStringLiteral("schema_version"), QStringLiteral("v1"));
+        QCOMPARE(engine.handle(request(QStringLiteral("record"), bad), &session, kNow)
+                     .value(QStringLiteral("error")).toObject()
+                     .value(QStringLiteral("code")).toString(), QStringLiteral("INVALID_ARGUMENT"));
+    }
+
+    // 方案 §4.1：advice.req 的 request_id / record / window_ms 都要生效。
+    void adviceReqAppliesRecordAndWindow()
+    {
+        HypervisorEngine engine;
+        QVERIFY(engine.loadDefaultRules());
+        HypervisorEngine::Session session;
+        QVERIFY(engine.handle(request(QStringLiteral("hello"),
+                                      {{QStringLiteral("user_id"), QStringLiteral("u-advice")}}),
+                              &session, kNow).value(QStringLiteral("ok")).toBool());
+        for (int i = 0; i < 3; ++i) {
+            const QJsonObject recorded = engine.handle(
+                request(QStringLiteral("record"), recordParams(83, kNow - i * 60000)), &session, kNow);
+            QVERIFY(recorded.value(QStringLiteral("ok")).toBool());
+        }
+        const QString requestId = ipc::newId();
+        QJsonObject params{{QStringLiteral("module_id"), 83},
+                           {QStringLiteral("record"), QStringLiteral("measurement.blood_pressure")},
+                           {QStringLiteral("window_ms"), 300000},
+                           {QStringLiteral("request_id"), requestId}};
+        const QJsonObject hit = engine.handle(request(QStringLiteral("advice.req"), params), &session, kNow);
+        QVERIFY2(hit.value(QStringLiteral("ok")).toBool(),
+                 qPrintable(QJsonDocument(hit).toJson(QJsonDocument::Compact)));
+        const QJsonObject result = hit.value(QStringLiteral("result")).toObject();
+        QCOMPARE(result.value(QStringLiteral("request_id")).toString(), requestId);
+        QCOMPARE(result.value(QStringLiteral("ack")).toObject()
+                     .value(QStringLiteral("code")).toString(), QStringLiteral("OK"));
+        QVERIFY(!result.value(QStringLiteral("advice")).toObject()
+                     .value(QStringLiteral("items")).toArray().isEmpty());
+
+        params.insert(QStringLiteral("record"), QStringLiteral("measurement.other"));
+        QCOMPARE(engine.handle(request(QStringLiteral("advice.req"), params), &session, kNow)
+                     .value(QStringLiteral("error")).toObject()
+                     .value(QStringLiteral("code")).toString(), QStringLiteral("NO_ADVICE"));
+        params.insert(QStringLiteral("record"), QStringLiteral("measurement.blood_pressure"));
+        params.insert(QStringLiteral("window_ms"), 3600000);
+        QCOMPARE(engine.handle(request(QStringLiteral("advice.req"), params), &session, kNow)
+                     .value(QStringLiteral("error")).toObject()
+                     .value(QStringLiteral("code")).toString(), QStringLiteral("NO_ADVICE"));
+        params.insert(QStringLiteral("window_ms"), 12345);
+        QCOMPARE(engine.handle(request(QStringLiteral("advice.req"), params), &session, kNow)
+                     .value(QStringLiteral("error")).toObject()
+                     .value(QStringLiteral("code")).toString(), QStringLiteral("INVALID_ARGUMENT"));
+        params.insert(QStringLiteral("window_ms"), 300000);
+        params.insert(QStringLiteral("request_id"), QStringLiteral("not-a-uuid"));
+        QCOMPARE(engine.handle(request(QStringLiteral("advice.req"), params), &session, kNow)
+                     .value(QStringLiteral("error")).toObject()
+                     .value(QStringLiteral("code")).toString(), QStringLiteral("INVALID_ARGUMENT"));
+    }
+
+    // 方案 §4.1：report.now 只接受 manual/timer/retry/shutdown。
+    void reportNowValidatesReason()
+    {
+        HypervisorEngine engine;
+        QVERIFY(engine.loadDefaultRules());
+        HypervisorEngine::Session session;
+        QVERIFY(engine.handle(request(QStringLiteral("hello"),
+                                      {{QStringLiteral("user_id"), QStringLiteral("u-report")}}),
+                              &session, kNow).value(QStringLiteral("ok")).toBool());
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        engine.setServerSideOutbox(dir.filePath(QStringLiteral("outbox.jsonl")));
+        QCOMPARE(engine.handle(request(QStringLiteral("report.now"),
+                                       {{QStringLiteral("reason"), QStringLiteral("bogus")}}),
+                               &session, kNow)
+                     .value(QStringLiteral("error")).toObject()
+                     .value(QStringLiteral("code")).toString(), QStringLiteral("INVALID_ARGUMENT"));
+        const QJsonObject ok = engine.handle(request(QStringLiteral("report.now"),
+                                                     {{QStringLiteral("reason"), QStringLiteral("manual")}}),
+                                             &session, kNow);
+        QVERIFY(ok.value(QStringLiteral("ok")).toBool());
+        QCOMPARE(ok.value(QStringLiteral("result")).toObject()
+                     .value(QStringLiteral("reason")).toString(), QStringLiteral("manual"));
+        QCOMPARE(ok.value(QStringLiteral("result")).toObject()
+                     .value(QStringLiteral("ack")).toObject()
+                     .value(QStringLiteral("code")).toString(), QStringLiteral("OK"));
+    }
+
     void helloBindsSession()
     {
         HypervisorEngine engine;
@@ -322,6 +467,78 @@ private slots:
         const QJsonObject again = engine.handle(request(QStringLiteral("hello"),
             {{QStringLiteral("user_id"), QStringLiteral("user-2")}}), &session, kNow);
         QVERIFY(!again.value(QStringLiteral("ok")).toBool());
+    }
+
+    // 方案 §4.1：hello {session, uid, exp, sig}，sig=HMAC(device_key, session|uid|exp)。
+    void helloSignatureIsVerified()
+    {
+        HypervisorEngine engine;
+        QVERIFY(engine.loadDefaultRules());
+        DeviceIdentity identity;
+        QVERIFY(identity.loadOrCreate(stateDir_->path()));
+        const QString uid = QStringLiteral("signed-user");
+        const QString sessionId = ipc::newId();
+        const qint64 exp = kNow + 60LL * 1000;
+        const QString sig = DeviceIdentity::signHello(identity.deviceKey(), sessionId, uid, exp);
+        QVERIFY(!sig.isEmpty());
+
+        QJsonObject params{{QStringLiteral("uid"), uid},
+                           {QStringLiteral("session"), sessionId},
+                           {QStringLiteral("exp"), static_cast<double>(exp)},
+                           {QStringLiteral("sig"), sig}};
+        HypervisorEngine::Session session;
+        const QJsonObject accepted = engine.handle(request(QStringLiteral("hello"), params), &session, kNow);
+        QVERIFY2(accepted.value(QStringLiteral("ok")).toBool(),
+                 qPrintable(QJsonDocument(accepted).toJson(QJsonDocument::Compact)));
+        QVERIFY(session.signedHello);
+        QCOMPARE(session.sessionId, sessionId);
+        QCOMPARE(accepted.value(QStringLiteral("result")).toObject()
+                     .value(QStringLiteral("signed")).toBool(), true);
+
+        // 篡改签名
+        HypervisorEngine::Session tamperedSession;
+        QJsonObject tampered = params;
+        tampered.insert(QStringLiteral("sig"), QString(64, QLatin1Char('a')));
+        const QJsonObject rejected = engine.handle(request(QStringLiteral("hello"), tampered),
+                                                   &tamperedSession, kNow);
+        QCOMPARE(rejected.value(QStringLiteral("error")).toObject()
+                     .value(QStringLiteral("code")).toString(), QStringLiteral("NOT_AUTHORIZED"));
+
+        // 过期
+        HypervisorEngine::Session expiredSession;
+        const qint64 oldExp = kNow - 120LL * 1000;
+        QJsonObject expired = params;
+        expired.insert(QStringLiteral("exp"), static_cast<double>(oldExp));
+        expired.insert(QStringLiteral("sig"), DeviceIdentity::signHello(identity.deviceKey(), sessionId,
+                                                                       uid, oldExp));
+        const QJsonObject expiredResponse = engine.handle(request(QStringLiteral("hello"), expired),
+                                                          &expiredSession, kNow);
+        QCOMPARE(expiredResponse.value(QStringLiteral("error")).toObject()
+                     .value(QStringLiteral("code")).toString(), QStringLiteral("NOT_AUTHORIZED"));
+
+        // 强制签名模式下，无签名 hello 必须拒绝。
+        HypervisorEngine strictEngine;
+        strictEngine.setRequireHelloSignature(true);
+        QVERIFY(strictEngine.loadDefaultRules());
+        HypervisorEngine::Session unsignedSession;
+        const QJsonObject unsignedResponse = strictEngine.handle(
+            request(QStringLiteral("hello"), {{QStringLiteral("uid"), QStringLiteral("u1")}}),
+            &unsignedSession, kNow);
+        QCOMPARE(unsignedResponse.value(QStringLiteral("error")).toObject()
+                     .value(QStringLiteral("code")).toString(), QStringLiteral("NOT_AUTHORIZED"));
+    }
+
+    void healthReportsHelloSignatureMode()
+    {
+        HypervisorEngine engine;
+        QVERIFY(engine.loadDefaultRules());
+        const QJsonObject optional = engine.handle(request(QStringLiteral("health"), {}), nullptr, kNow);
+        QCOMPARE(optional.value(QStringLiteral("result")).toObject()
+                     .value(QStringLiteral("hello_signature")).toString(), QStringLiteral("optional"));
+        engine.setRequireHelloSignature(true);
+        const QJsonObject required = engine.handle(request(QStringLiteral("health"), {}), nullptr, kNow);
+        QCOMPARE(required.value(QStringLiteral("result")).toObject()
+                     .value(QStringLiteral("hello_signature")).toString(), QStringLiteral("required"));
     }
 
     void recordRequiresHello()

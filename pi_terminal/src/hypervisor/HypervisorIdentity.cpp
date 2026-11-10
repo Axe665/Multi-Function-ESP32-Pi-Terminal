@@ -97,4 +97,30 @@ QByteArray DeviceIdentity::deviceKey() const
     return hmacSha256(salt_, QByteArrayLiteral("orpi-hv-device-key-v1"));
 }
 
+QString DeviceIdentity::signHello(const QByteArray &deviceKey, const QString &session,
+                                  const QString &uid, qint64 exp)
+{
+    if (deviceKey.isEmpty() || session.isEmpty() || uid.isEmpty() || exp <= 0) return {};
+    const QByteArray message =
+        session.toUtf8() + '|' + uid.toUtf8() + '|' + QByteArray::number(exp);
+    const QByteArray digest = hmacSha256(deviceKey, message);
+    if (digest.size() != 32) return {};
+    return QString::fromLatin1(digest.toHex());
+}
+
+bool DeviceIdentity::verifyHello(const QByteArray &deviceKey, const QString &session,
+                                 const QString &uid, qint64 exp, const QString &sig)
+{
+    if (sig.size() != 64) return false;
+    const QString expected = signHello(deviceKey, session, uid, exp);
+    if (expected.isEmpty() || expected.size() != sig.size()) return false;
+    // 常量时间比较，避免按字节提前返回泄露前缀。
+    unsigned char diff = 0;
+    const QByteArray a = expected.toLatin1();
+    const QByteArray b = sig.toLower().toLatin1();
+    for (int i = 0; i < a.size(); ++i)
+        diff = static_cast<unsigned char>(diff | static_cast<unsigned char>(a[i] ^ b[i]));
+    return diff == 0;
+}
+
 }  // namespace hypervisor

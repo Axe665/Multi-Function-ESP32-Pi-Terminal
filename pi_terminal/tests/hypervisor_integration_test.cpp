@@ -20,6 +20,7 @@
 
 #include "hypervisor/HypervisorIpc.h"
 #include "hypervisor/HypervisorEngine.h"
+#include "hypervisor/HypervisorIdentity.h"
 #include "hypervisor/HypervisorServer.h"
 
 using namespace hypervisor;
@@ -134,6 +135,108 @@ private slots:
         QCOMPARE(info.st_uid, ::getuid());
         QCOMPARE(info.st_mode & 0077, 0);
 
+        socket.disconnectFromServer();
+        process.terminate();
+        QVERIFY(process.waitForFinished(5000));
+    }
+
+    // 方案 §4.1：单帧 >64 KiB 的 record 走分片，daemon 重组后照常入库。
+    void fragmentedRecordRoundTrip()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString socketPath = dir.filePath(QStringLiteral("hv.sock"));
+        QProcess process;
+        process.setProgram(QString::fromUtf8(HYPERVISORD_PATH));
+        process.setArguments({QStringLiteral("--socket"), socketPath});
+        process.start();
+        QVERIFY(process.waitForStarted(5000));
+        QElapsedTimer timer;
+        timer.start();
+        while (!QFileInfo::exists(socketPath) && timer.elapsed() < 5000) QTest::qWait(20);
+        QLocalSocket socket;
+        socket.connectToServer(socketPath);
+        QVERIFY2(socket.waitForConnected(5000), qPrintable(socket.errorString()));
+
+        QJsonObject helloParams{{QStringLiteral("uid"), QStringLiteral("frag-user")},
+                                {QStringLiteral("protocol_versions"), QJsonArray{1}}};
+        const QJsonObject hello = call(&socket, QStringLiteral("hello"), helloParams);
+        QVERIFY2(hello.value(QStringLiteral("ok")).toBool(),
+                 qPrintable(QJsonDocument(hello).toJson(QJsonDocument::Compact)));
+
+        QJsonObject params = recordParams(QDateTime::currentMSecsSinceEpoch(), 150);
+        QJsonObject body = params.value(QStringLiteral("payload")).toObject();
+        body.insert(QStringLiteral("note"), QString(80 * 1024, QLatin1Char('x')));
+        params.insert(QStringLiteral("payload"), body);
+        params.insert(QStringLiteral("instance"), QStringLiteral("bp-frag"));
+        params.remove(QStringLiteral("module_instance"));
+
+        const QString id = ipc::newId();
+        QString error;
+        const QVector<QByteArray> frames =
+            ipc::encodeFragments(ipc::request(id, QStringLiteral("record"), params), &error);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QVERIFY(frames.size() >= 2);
+        for (const QByteArray &frame : frames) socket.write(frame);
+        socket.flush();
+        const QJsonObject response = readResponse(&socket, 5000);
+        QVERIFY2(response.value(QStringLiteral("ok")).toBool(),
+                 qPrintable(QJsonDocument(response).toJson(QJsonDocument::Compact)));
+        QCOMPARE(response.value(QStringLiteral("result")).toObject()
+                     .value(QStringLiteral("ack")).toObject()
+                     .value(QStringLiteral("code")).toString(), QStringLiteral("OK"));
+
+        socket.disconnectFromServer();
+        process.terminate();
+        QVERIFY(process.waitForFinished(5000));
+    }
+
+    // 方案 §4.1：--require-hello-sig 时，只有带 HMAC 会话签名的 hello 能绑定。
+    void signedHelloIsRequired()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString socketPath = dir.filePath(QStringLiteral("hv.sock"));
+        const QString statePath = dir.filePath(QStringLiteral("state"));
+        QProcess process;
+        process.setProgram(QString::fromUtf8(HYPERVISORD_PATH));
+        process.setArguments({QStringLiteral("--socket"), socketPath,
+                              QStringLiteral("--state-dir"), statePath,
+                              QStringLiteral("--require-hello-sig")});
+        process.start();
+        QVERIFY(process.waitForStarted(5000));
+        QElapsedTimer timer;
+        timer.start();
+        while (!QFileInfo::exists(socketPath) && timer.elapsed() < 5000) QTest::qWait(20);
+        QLocalSocket socket;
+        socket.connectToServer(socketPath);
+        QVERIFY2(socket.waitForConnected(5000), qPrintable(socket.errorString()));
+
+        // 无签名 hello：拒绝，但连接保持可用。
+        const QJsonObject rejected = call(&socket, QStringLiteral("hello"),
+            {{QStringLiteral("uid"), QStringLiteral("signed-user")}});
+        QCOMPARE(rejected.value(QStringLiteral("error")).toObject()
+                     .value(QStringLiteral("code")).toString(), QStringLiteral("NOT_AUTHORIZED"));
+
+        // daemon 已在 statePath 生成 device-salt；宿主用同一份签 hello。
+        DeviceIdentity identity;
+        QVERIFY2(identity.loadOrCreate(statePath), "device-salt missing");
+        const QString sessionId = ipc::newId();
+        const qint64 exp = QDateTime::currentMSecsSinceEpoch() + 60000;
+        const QString sig = DeviceIdentity::signHello(identity.deviceKey(), sessionId,
+                                                       QStringLiteral("signed-user"), exp);
+        QVERIFY(!sig.isEmpty());
+        const QJsonObject accepted = call(&socket, QStringLiteral("hello"),
+            {{QStringLiteral("uid"), QStringLiteral("signed-user")},
+             {QStringLiteral("session"), sessionId},
+             {QStringLiteral("exp"), static_cast<double>(exp)},
+             {QStringLiteral("sig"), sig}});
+        QVERIFY2(accepted.value(QStringLiteral("ok")).toBool(),
+                 qPrintable(QJsonDocument(accepted).toJson(QJsonDocument::Compact)));
+        QCOMPARE(accepted.value(QStringLiteral("result")).toObject()
+                     .value(QStringLiteral("signed")).toBool(), true);
+        QCOMPARE(accepted.value(QStringLiteral("result")).toObject()
+                     .value(QStringLiteral("session")).toString(), sessionId);
         socket.disconnectFromServer();
         process.terminate();
         QVERIFY(process.waitForFinished(5000));

@@ -8,6 +8,12 @@
 
 namespace hypervisor {
 
+// advice.req 的过滤条件（方案 §4.1）：record 限定指标前缀，window_ms 限定窗口。
+struct AdviceFilter {
+    qint64 windowMs = 0;
+    QString recordPrefix;
+};
+
 class RuleEngine {
 public:
     bool loadFile(const QString &path, QString *error = nullptr);
@@ -18,9 +24,9 @@ public:
 
     QVector<AdviceItem> evaluate(const FeatureSnapshot &snapshot, int moduleId, qint64 nowMs,
                                  const QString &locale = QStringLiteral("zh"),
-                                 bool updateCooldown = true);
+                                 bool updateCooldown = true, const AdviceFilter &filter = {});
     QVector<MetricPrediction> predict(const FeatureSnapshot &snapshot, int moduleId, qint64 nowMs,
-                                      bool updateCooldown = false);
+                                      bool updateCooldown = false, const AdviceFilter &filter = {});
 
     int ruleCount() const { return rules_.size(); }
     QString disclaimer() const { return disclaimer_; }
@@ -47,7 +53,8 @@ private:
     static bool hit(const Rule &rule, const WindowFeature &feature);
     static QString formatText(const QString &text, const Rule &rule, const WindowFeature &feature);
     QVector<QPair<Rule, WindowFeature>> matching(const FeatureSnapshot &snapshot, int moduleId,
-                                                qint64 nowMs, bool useCooldown);
+                                                qint64 nowMs, bool useCooldown,
+                                                const AdviceFilter &filter);
 
     QVector<Rule> rules_;
     QString disclaimer_;

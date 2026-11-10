@@ -1,6 +1,7 @@
 #pragma once
 
 #include "hypervisor/HypervisorEngine.h"
+#include "hypervisor/HypervisorIpc.h"
 
 #include <QHash>
 #include <QObject>
@@ -26,6 +27,8 @@ public:
 private:
     struct Client {
         QByteArray buffer;
+        // 方案 §4.1：单帧 >64 KiB 时按 frag 分片，收齐后再交给引擎。
+        ipc::FragmentAssembler assembler;
         HypervisorEngine::Session session;
     };
 

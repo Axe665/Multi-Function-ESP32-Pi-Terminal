@@ -25,6 +25,13 @@ public:
     // 供 hello 签名预留；不对外暴露 salt 本身。
     QByteArray deviceKey() const;
 
+    // 方案 §4.1：sig = HMAC-SHA256(device_key, "session|uid|exp")，小写 hex。
+    static QString signHello(const QByteArray &deviceKey, const QString &session,
+                             const QString &uid, qint64 exp);
+    // 常量时间比较；deviceKey 为空或 sig 格式不对时返回 false。
+    static bool verifyHello(const QByteArray &deviceKey, const QString &session,
+                            const QString &uid, qint64 exp, const QString &sig);
+
     static QString defaultStateDir();
 
 private:

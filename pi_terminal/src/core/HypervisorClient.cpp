@@ -206,6 +206,7 @@ void HypervisorClient::onSocketConnected()
     reconnectAttempts_ = 0;
     connected_ = true;
     buffer_.clear();
+    assembler_.clear();
     sendHello();
 }
 
@@ -213,6 +214,7 @@ void HypervisorClient::onSocketDisconnected(const QString &error)
 {
     connected_ = false;
     helloDone_ = false;
+    assembler_.clear();
     if (socket_) {
         socket_->deleteLater();
         socket_ = nullptr;
@@ -224,6 +226,14 @@ void HypervisorClient::onSocketDisconnected(const QString &error)
     }
 }
 
+void HypervisorClient::ensureIdentity()
+{
+    if (identity_.valid()) return;
+    QString error;
+    if (!identity_.loadOrCreate(hypervisor::DeviceIdentity::defaultStateDir(), &error))
+        qWarning("hypervisor client: device-salt unavailable: %s", qPrintable(error));
+}
+
 void HypervisorClient::sendHello()
 {
     if (!socket_ || socket_->state() != QLocalSocket::ConnectedState) return;
@@ -231,10 +241,22 @@ void HypervisorClient::sendHello()
         setStatus(QStringLiteral("waiting_login"));
         return;
     }
-    const QJsonObject params{{QStringLiteral("user_id"), userId_},
-                             {QStringLiteral("protocol_versions"), QJsonArray{1}},
-                             {QStringLiteral("locale"), QStringLiteral("zh-CN")},
-                             {QStringLiteral("client"), QStringLiteral("terminal_core")}};
+    ensureIdentity();
+    // 方案 §4.1：hello {session, uid, exp, sig}；sig 不可用时退回旧 user_id 形态。
+    // 24 h 上限（daemon 允许的最大有效期）；终端每天重启，足够覆盖。
+    const qint64 exp = QDateTime::currentMSecsSinceEpoch() + 24LL * 60 * 60 * 1000;
+    const QString sessionId = hypervisor::ipc::newId();
+    QJsonObject params{{QStringLiteral("uid"), userId_},
+                       {QStringLiteral("protocol_versions"), QJsonArray{1}},
+                       {QStringLiteral("locale"), QStringLiteral("zh-CN")},
+                       {QStringLiteral("client"), QStringLiteral("terminal_core")}};
+    const QString sig = hypervisor::DeviceIdentity::signHello(identity_.deviceKey(), sessionId,
+                                                              userId_, exp);
+    if (!sig.isEmpty()) {
+        params.insert(QStringLiteral("session"), sessionId);
+        params.insert(QStringLiteral("exp"), static_cast<double>(exp));
+        params.insert(QStringLiteral("sig"), sig);
+    }
     sendRequest(QStringLiteral("hello"), params, [this](const QJsonObject &response) {
         if (response.value(QStringLiteral("ok")).toBool()) {
             helloDone_ = true;
@@ -257,13 +279,14 @@ void HypervisorClient::sendRequest(const QString &method, const QJsonObject &par
     const QString id = hypervisor::ipc::newId();
     pending_.insert(id, std::move(callback));
     QString error;
-    const QByteArray frame = hypervisor::ipc::encode(
+    // 方案 §4.1：超 64 KiB 自动分片。
+    const QVector<QByteArray> frames = hypervisor::ipc::encodeFragments(
         hypervisor::ipc::request(id, method, params), &error);
-    if (frame.isEmpty()) {
+    if (frames.isEmpty()) {
         pending_.remove(id);
         return;
     }
-    socket_->write(frame);
+    for (const QByteArray &frame : frames) socket_->write(frame);
     socket_->flush();
 }
 
@@ -281,8 +304,11 @@ void HypervisorClient::onReadyRead()
         const QByteArray frame = buffer_.left(static_cast<int>(declared) + 4);
         buffer_.remove(0, static_cast<int>(declared) + 4);
         QString error;
-        const QJsonObject response = hypervisor::ipc::decode(frame, &error);
-        if (response.isEmpty()) continue;
+        const QJsonObject decoded = hypervisor::ipc::decode(frame, &error);
+        if (decoded.isEmpty()) continue;
+        bool complete = false;
+        const QJsonObject response = assembler_.feed(decoded, &complete, &error);
+        if (!complete || response.isEmpty()) continue;
         const QString id = response.value(QStringLiteral("id")).toString();
         const auto callback = pending_.take(id);
         if (callback) callback(response);
@@ -320,8 +346,10 @@ void HypervisorClient::refresh(int moduleId)
     const auto records = database_->queryModuleRecords(moduleId, {}, {}, now - 7LL * 24 * 60 * 60 * 1000,
                                                        now, 500);
     QVariantList rows;
+    lastRecord_.clear();
     for (const auto &record : records) {
         if (!record.valid) continue;
+        if (lastRecord_.isEmpty()) lastRecord_ = record.record;
         QVariantMap row;
         row.insert(QStringLiteral("record"), record.record);
         row.insert(QStringLiteral("moduleId"), record.moduleId);
@@ -350,8 +378,10 @@ void HypervisorClient::refreshNext(int generation, int index, const QVariantList
     QJsonObject params{
         {QStringLiteral("record"), row.value(QStringLiteral("record")).toString()},
         {QStringLiteral("module_id"), row.value(QStringLiteral("moduleId")).toInt()},
-        {QStringLiteral("module_instance"), row.value(QStringLiteral("instance")).toString()},
-        {QStringLiteral("ts_ms"), static_cast<double>(row.value(QStringLiteral("ts")).toLongLong())},
+        {QStringLiteral("instance"), row.value(QStringLiteral("instance")).toString()},
+        {QStringLiteral("recorded_at"), static_cast<double>(row.value(QStringLiteral("ts")).toLongLong())},
+        {QStringLiteral("kind"), QStringLiteral("sample")},
+        {QStringLiteral("schema_version"), QStringLiteral("1")},
         {QStringLiteral("source"), row.value(QStringLiteral("source")).toString()},
         {QStringLiteral("payload"), QJsonObject::fromVariantMap(row.value(QStringLiteral("payload")).toMap())},
     };
@@ -369,8 +399,11 @@ void HypervisorClient::refreshNext(int generation, int index, const QVariantList
 void HypervisorClient::requestAdvice(int generation)
 {
     if (generation != generation_ || !busy_) return;
-    sendRequest(QStringLiteral("advise"),
-                QJsonObject{{QStringLiteral("module_id"), lastModuleId_}},
+    // 方案 §4.1 advice.req：{request_id, module_id, record, window_ms}。
+    QJsonObject params{{QStringLiteral("module_id"), lastModuleId_},
+                       {QStringLiteral("window_ms"), 300000}};
+    if (!lastRecord_.isEmpty()) params.insert(QStringLiteral("record"), lastRecord_);
+    sendRequest(QStringLiteral("advice.req"), params,
                 [this, generation](const QJsonObject &response) {
         if (generation != generation_) return;
         busy_ = false;

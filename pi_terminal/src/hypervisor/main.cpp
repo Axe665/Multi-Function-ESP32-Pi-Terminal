@@ -39,6 +39,8 @@ int main(int argc, char **argv)
     QCommandLineOption edgeOption(QStringLiteral("edge-id"),
                                   QStringLiteral("Telemetry edge_id"), QStringLiteral("id"),
                                   QStringLiteral("local-edge"));
+    QCommandLineOption requireSigOption(QStringLiteral("require-hello-sig"),
+        QStringLiteral("拒绝未签名的 hello（方案 §4.1，系统级部署建议开启）"));
     parser.addOption(systemdOption);
     parser.addOption(noPeerOption);
     parser.addOption(socketOption);
@@ -47,6 +49,7 @@ int main(int argc, char **argv)
     parser.addOption(stateOption);
     parser.addOption(deviceOption);
     parser.addOption(edgeOption);
+    parser.addOption(requireSigOption);
     parser.process(app);
 
     hypervisor::HypervisorEngine engine;
@@ -72,6 +75,7 @@ int main(int argc, char **argv)
         if (!engine.configureIdentity(parser.value(stateOption), &identityError))
             qWarning("hypervisord: state dir unusable: %s", qPrintable(identityError));
     }
+    if (parser.isSet(requireSigOption)) engine.setRequireHelloSignature(true);
     if (parser.isSet(outboxOption))
         engine.setServerSideOutbox(parser.value(outboxOption), parser.value(deviceOption),
                                    parser.value(edgeOption));

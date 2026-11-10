@@ -14,6 +14,7 @@
 
 | 文件 | 主题 |
 |---|---|
+| `67-ipc-parity-2026-11-10.md` | §4.1 对齐：hello 会话签名、IPC 分片、record 字段、advice.req/report.now/ack |
 | `66-alignment-round2-2026-11-10.md` | 矩阵第二轮：系统级部署实测、单元网络隔离修正、7 天基线回填、subjects 8 hex |
 | `65-hypervisor-alignment-2026-11-10.md` | HyperVisor 对齐 v2.2：假名/device_salt、7 天基线、std、advice.req/report.now、1h 去重、退避 |
 | `64-hypervisor-architecture-2026-11-10.md` | HyperVisor 当前实现架构图（宿主/IPC/引擎/规则/聚合/部署/未接线） |

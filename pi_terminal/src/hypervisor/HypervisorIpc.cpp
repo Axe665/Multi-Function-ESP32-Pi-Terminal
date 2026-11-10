@@ -1,5 +1,6 @@
 #include "hypervisor/HypervisorIpc.h"
 
+#include <QDateTime>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonValue>
@@ -87,6 +88,131 @@ QJsonObject decode(const QByteArray &frame, QString *error)
         if (error) *error = QStringLiteral("JSON too deep");
         return {};
     }
+    return object;
+}
+
+QVector<QByteArray> encodeFragments(const QJsonObject &message, QString *error)
+{
+    if (error) error->clear();
+    if (message.isEmpty()) {
+        if (error) *error = QStringLiteral("empty message");
+        return {};
+    }
+    const QByteArray payload = QJsonDocument(message).toJson(QJsonDocument::Compact);
+    if (payload.size() <= kMaxFrameBytes) {
+        const QByteArray frame = encode(message, error);
+        if (frame.isEmpty()) return {};
+        return {frame};
+    }
+    if (payload.size() > kMaxMessageBytes) {
+        if (error) *error = QStringLiteral("message too large");
+        return {};
+    }
+    const int total = (payload.size() + kFragmentDataBytes - 1) / kFragmentDataBytes;
+    if (total > kMaxFragments) {
+        if (error) *error = QStringLiteral("too many fragments");
+        return {};
+    }
+    const QString msgId = newId();
+    QVector<QByteArray> frames;
+    frames.reserve(total);
+    for (int index = 0; index < total; ++index) {
+        const QByteArray chunk = payload.mid(index * kFragmentDataBytes, kFragmentDataBytes);
+        const QJsonObject fragment{
+            {QStringLiteral("schema"), QLatin1String(Schema)},
+            {QStringLiteral("id"), newId()},
+            {QStringLiteral("frag"), QJsonObject{
+                {QStringLiteral("msg"), msgId},
+                {QStringLiteral("seq"), index},
+                {QStringLiteral("total"), total},
+                {QStringLiteral("data"), QString::fromLatin1(chunk.toBase64())},
+            }},
+        };
+        const QByteArray frame = encode(fragment, error);
+        if (frame.isEmpty()) return {};
+        frames.append(frame);
+    }
+    return frames;
+}
+
+QJsonObject FragmentAssembler::feed(const QJsonObject &frame, bool *done, QString *error)
+{
+    if (done) *done = false;
+    if (error) error->clear();
+    const QJsonValue fragValue = frame.value(QStringLiteral("frag"));
+    if (!fragValue.isObject()) {
+        if (done) *done = true;
+        return frame;
+    }
+    const QJsonObject frag = fragValue.toObject();
+    const QString msgId = frag.value(QStringLiteral("msg")).toString();
+    const int seq = frag.value(QStringLiteral("seq")).toInt(-1);
+    const int total = frag.value(QStringLiteral("total")).toInt(-1);
+    const QString data = frag.value(QStringLiteral("data")).toString();
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+
+    // 半成品 30 s 后丢弃，避免对端断线留下永久内存。
+    for (auto it = pending_.begin(); it != pending_.end();) {
+        if (now - it->startedAtMs > 30000)
+            it = pending_.erase(it);
+        else
+            ++it;
+    }
+    if (!validId(msgId) || total < 2 || total > kMaxFragments || seq < 0 || seq >= total
+        || data.isEmpty()) {
+        if (error) *error = QStringLiteral("invalid fragment");
+        pending_.remove(msgId);
+        return {};
+    }
+    if (!pending_.contains(msgId) && pending_.size() >= 64) {
+        if (error) *error = QStringLiteral("too many fragmented messages");
+        return {};
+    }
+    Partial &partial = pending_[msgId];
+    if (partial.total == 0) {
+        partial.total = total;
+        partial.startedAtMs = now;
+        partial.parts.resize(total);
+    } else if (partial.total != total) {
+        if (error) *error = QStringLiteral("fragment total mismatch");
+        pending_.remove(msgId);
+        return {};
+    }
+    const QByteArray chunk = QByteArray::fromBase64(data.toLatin1());
+    if (chunk.isEmpty()) {
+        if (error) *error = QStringLiteral("invalid fragment data");
+        pending_.remove(msgId);
+        return {};
+    }
+    partial.parts[seq] = chunk;
+    int filled = 0;
+    for (const QByteArray &part : partial.parts)
+        if (!part.isEmpty()) ++filled;
+    if (filled < total) return {};
+
+    QByteArray joined;
+    for (const QByteArray &part : partial.parts) joined.append(part);
+    pending_.remove(msgId);
+    if (joined.size() > kMaxMessageBytes) {
+        if (error) *error = QStringLiteral("reassembled message too large");
+        return {};
+    }
+    QJsonParseError parse{};
+    const QJsonDocument document = QJsonDocument::fromJson(joined, &parse);
+    if (parse.error != QJsonParseError::NoError || !document.isObject()) {
+        if (error) *error = QStringLiteral("invalid fragmented JSON");
+        return {};
+    }
+    const QJsonObject object = document.object();
+    if (object.value(QStringLiteral("schema")).toString() != QLatin1String(Schema)) {
+        if (error) *error = QStringLiteral("unsupported schema");
+        return {};
+    }
+    if (depthOf(object) > kMaxJsonDepth) {
+        if (error) *error = QStringLiteral("JSON too deep");
+        return {};
+    }
+    if (done) *done = true;
     return object;
 }
 

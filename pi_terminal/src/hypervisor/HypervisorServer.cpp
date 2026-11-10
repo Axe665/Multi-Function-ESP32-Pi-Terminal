@@ -117,10 +117,8 @@ void HypervisorServer::readClient(QLocalSocket *socket)
     if (it == clients_.end()) return;
     Client &client = it.value();
     client.buffer += socket->readAll();
-    if (client.buffer.size() > ipc::kMaxFrameBytes + 4) {
-        drop(socket);
-        return;
-    }
+    // 一次 readAll 可能带回多帧（含分片），这里只按帧头逐片消费；
+    // 单帧超限由循环内的 declared 检查负责断开。
     while (client.buffer.size() >= 4) {
         const quint32 declared = qFromLittleEndian<quint32>(client.buffer.constData());
         if (declared == 0 || declared > static_cast<quint32>(ipc::kMaxFrameBytes)) {
@@ -131,12 +129,19 @@ void HypervisorServer::readClient(QLocalSocket *socket)
         const QByteArray frame = client.buffer.left(static_cast<int>(declared) + 4);
         client.buffer.remove(0, static_cast<int>(declared) + 4);
         QString error;
-        const QJsonObject request = ipc::decode(frame, &error);
-        if (request.isEmpty()) {
+        const QJsonObject decoded = ipc::decode(frame, &error);
+        if (decoded.isEmpty()) {
             send(socket, ipc::failure(ipc::newId(), QStringLiteral("INVALID_ARGUMENT"),
                                       error.isEmpty() ? QStringLiteral("invalid frame") : error));
             continue;
         }
+        bool complete = false;
+        const QJsonObject request = client.assembler.feed(decoded, &complete, &error);
+        if (!error.isEmpty()) {
+            send(socket, ipc::failure(ipc::newId(), QStringLiteral("INVALID_ARGUMENT"), error));
+            continue;
+        }
+        if (!complete) continue;
         const QJsonObject response = engine_->handle(request, &client.session,
                                                       QDateTime::currentMSecsSinceEpoch());
         send(socket, response);
@@ -147,9 +152,9 @@ void HypervisorServer::send(QLocalSocket *socket, const QJsonObject &response)
 {
     if (!socket || socket->state() != QLocalSocket::ConnectedState) return;
     QString error;
-    const QByteArray frame = ipc::encode(response, &error);
-    if (frame.isEmpty()) return;
-    socket->write(frame);
+    const QVector<QByteArray> frames = ipc::encodeFragments(response, &error);
+    if (frames.isEmpty()) return;
+    for (const QByteArray &frame : frames) socket->write(frame);
     socket->flush();
 }
 
