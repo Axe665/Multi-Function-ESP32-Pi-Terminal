@@ -54,6 +54,7 @@
 | [voice-tts.md](voice-tts.md) | 本地 flite 语音 |
 | [weather.md](weather.md) | 天气 |
 | [time-tools.md](time-tools.md) | 时钟/计时器/秒表/闹钟 |
+| [devdocs/55-hypervisor-skeleton-2026-11-09.md](devdocs/55-hypervisor-skeleton-2026-11-09.md) | HyperVisor skeleton：IPC/record/规则建议/ONNX 接口（主机，Pi 未实测） |
 | [arkpets-local.md](arkpets-local.md) | 桌宠彩蛋 |
 | [enclosure-cad-merge.md](enclosure-cad-merge.md) | 外壳 CAD 与打印资料 |
 
@@ -71,7 +72,16 @@
 历史归档在 [`archive/`](archive/)（旧部署快照）。
 
 - [`devdocs/`](devdocs/)：按日期的轮次记录，含任务清单、评审意见、验证结论；
-- 最近一轮：[`devdocs/51-pbr-ttl-and-egress-2026-11-07.md`](devdocs/51-pbr-ttl-and-egress-2026-11-07.md)。
+- 最近一轮：[`devdocs/53-p1-module-records-2026-11-09.md`](devdocs/53-p1-module-records-2026-11-09.md)（P1：module_records、备份 v3/后台任务；**Pi 未实测**）。
+- P2：[`devdocs/54-p2-sdk-schema-2026-11-09.md`](devdocs/54-p2-sdk-schema-2026-11-09.md)（SDK schema C++ 扫描、SDK 快照同步；**Pi 未实测**）。
+- **当前模型方案**：[`devdocs/61-shared-student-offline-2026-11-10.md`](devdocs/61-shared-student-offline-2026-11-10.md)（算法层 + 单一 25–40MB student（当前 33.95MB），50MB 上限；旧 15KB 方案作废）。
+- 算法/模型分层：[`devdocs/60-algorithm-model-layers-2026-11-10.md`](devdocs/60-algorithm-model-layers-2026-11-10.md)（15 KB 模型太小；先做算法层，再 shared encoder + head）。
+- 训练结果：[`devdocs/59-trained-models-2026-11-09.md`](devdocs/59-trained-models-2026-11-09.md)（10 个 metric，CPU 训练；780M/ROCm 未完成）。
+- 泛化设计：[`devdocs/58-generic-hypervisor-2026-11-09.md`](devdocs/58-generic-hypervisor-2026-11-09.md)（不被当前模块绑死；Pi 预算）。
+- 多指标训练：[`devdocs/57-multimetric-training-2026-11-09.md`](devdocs/57-multimetric-training-2026-11-09.md)（不只血压；含样本/标签/限制）。
+- 收尾快照：[`devdocs/56-hypervisor-round-wrapup-2026-11-09.md`](devdocs/56-hypervisor-round-wrapup-2026-11-09.md)（已做/未做清单；**Pi 未实测**）。
+- P0 硬化：[`devdocs/63-p0-hardening-2026-11-10.md`](devdocs/63-p0-hardening-2026-11-10.md)（TTL 收紧、UI 审计、契约 draft.2、模型口径；主机 81/81，**Pi 未实测**）。
+- HyperVisor skeleton：[`devdocs/55-hypervisor-skeleton-2026-11-09.md`](devdocs/55-hypervisor-skeleton-2026-11-09.md)（UDS IPC、record/特征、规则建议、ONNX 训练说明；**Pi 未实测**）。
 
 > 约定：`devdocs/` 是**过程记录**，可能包含已被后续提交推翻的描述；事实以
 > 代码、`docs/` 下专题文档和 `tests/` 为准。发现冲突时先改专题文档，再在

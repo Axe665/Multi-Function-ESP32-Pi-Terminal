@@ -14,6 +14,16 @@
 
 | 文件 | 主题 |
 |---|---|
+| `63-p0-hardening-2026-11-10.md` | P0 硬化：TTL 收紧、UI 审计修复、契约 draft.2、模型口径裁决、产物存放；主机 81/81，Pi 未实测 |
+| `61-shared-student-offline-2026-11-10.md` | **当前方案**：算法层 + 单一 25–40MB shared student（当前 33.95MB，50MB 上限）、离线手动推理；旧 15KB 方案作废 |
+| `60-algorithm-model-layers-2026-11-10.md` | 算法层/模型层拆分：确定性特征/规则 vs shared encoder + per-metric head |
+| `59-trained-models-2026-11-09.md` | 10 metric 模型、CPU 训练、780M/ROCm 未完成对比、模型包 |
+| `58-generic-hypervisor-2026-11-09.md` | 泛化设计：metric profile、通用冷启动模型、Pi 预算、默认规则去模块绑定 |
+| `57-multimetric-training-2026-11-09.md` | 多指标训练：健康/环境/盆栽/围界/通用 metric，样本/目录/标签/限制 |
+| `56-hypervisor-round-wrapup-2026-11-09.md` | HyperVisor 集成收尾：宿主/QML/systemd/outbox、验证与未做清单；**Pi 未实测** |
+| `55-hypervisor-skeleton-2026-11-09.md` | HyperVisor skeleton：UDS IPC、record/特征、规则建议、IAdviceModel 与 ONNX 训练说明；**Pi 未实测** |
+| `53-p1-module-records-2026-11-09.md` | P1：module_records、备份 v3/后台任务、API v3、SDK schema；**Pi 未实测** |
+| `54-p2-sdk-schema-2026-11-09.md` | P2：schema init/check/migrate C++ 扩展、SDK 快照同步、smart-planter 补 v3；**Pi 未实测** |
 | `51-pbr-ttl-and-egress-2026-11-07.md` | PBR TTL 负偏差、egress cgroup 绑定、登录 KDF 异步化 |
 | `50-*.md` | 发布收尾 |
 | `45`–`49` | 恢复码、锁定建号、键盘避让、计算器历史、闹钟 |
