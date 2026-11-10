@@ -22,6 +22,11 @@ Rectangle {
     property string entryUnit: "mmHg"
     property string message: ""
     property var rows: []
+    // 方案 §4.5：user-side 建议由宿主注入的 appAdvice 提供；
+    // 模块页只拿“当前用户 + 本模块”的建议文本，接触不到数据库/IPC。
+    property var adviceItems: []
+    property string adviceStatus: ""
+    property bool adviceBusy: false
 
     readonly property color background: theme.background || "#08121f"
     readonly property color surface: theme.surface || "#102238"
@@ -32,6 +37,34 @@ Rectangle {
     function reload() {
         if (typeof moduleData === "undefined" || !moduleData) { rows = []; return }
         rows = moduleData.recentMeasurements(100)
+    }
+
+    function requestAdvice() {
+        if (typeof appAdvice === "undefined" || !appAdvice) {
+            page.adviceStatus = page.english ? "Advice service unavailable" : "建议服务不可用"
+            return
+        }
+        if (!appAdvice.ready) {
+            page.adviceStatus = page.english ? "Sign in to view advice" : "登录后可用"
+            return
+        }
+        page.adviceBusy = true
+        page.adviceStatus = ""
+        appAdvice.request({ record: "measurement.blood_pressure" })
+    }
+
+    Connections {
+        target: (typeof appAdvice !== "undefined") ? appAdvice : null
+        function onAdviceReady(requestId, items) {
+            page.adviceBusy = false
+            page.adviceItems = items || []
+            if (page.adviceItems.length === 0)
+                page.adviceStatus = page.english ? "No advice right now" : "暂无建议"
+        }
+        function onAdviceFailed(requestId, errorCode) {
+            page.adviceBusy = false
+            page.adviceStatus = String(errorCode || "")
+        }
     }
 
     function sourceLabel(source) {
@@ -280,6 +313,63 @@ Rectangle {
                         visible: !modelData.valid
                         text: page.english ? "Invalid" : "无效"
                         color: "#ffdaa0"
+                        font.pixelSize: 12 * page.uiScale
+                    }
+                }
+            }
+        }
+
+        // ---- 趋势建议（user-side）----
+        Text {
+            text: page.english ? "Trend advice" : "趋势建议"
+            color: "#6e9abb"
+            font.pixelSize: 14 * page.uiScale
+        }
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: page.gap / 2
+            Button {
+                Layout.preferredHeight: page.hit
+                text: page.adviceBusy
+                      ? (page.english ? "Loading…" : "获取中…")
+                      : (page.english ? "Get advice" : "获取建议")
+                enabled: !page.adviceBusy
+                onClicked: page.requestAdvice()
+            }
+            Text {
+                Layout.fillWidth: true
+                visible: page.adviceStatus.length > 0
+                text: page.adviceStatus
+                color: "#ffdaa0"
+                font.pixelSize: 12 * page.uiScale
+                wrapMode: Text.Wrap
+            }
+        }
+        Repeater {
+            model: page.adviceItems
+            delegate: Rectangle {
+                required property var modelData
+                Layout.fillWidth: true
+                implicitHeight: adviceBody.implicitHeight + page.gap
+                radius: 12 * page.uiScale
+                color: page.surface
+                Column {
+                    id: adviceBody
+                    anchors.fill: parent
+                    anchors.margins: page.gap / 2
+                    spacing: 4 * page.uiScale
+                    Text {
+                        width: parent.width
+                        text: modelData.text || ""
+                        color: page.foreground
+                        font.pixelSize: 14 * page.uiScale
+                        wrapMode: Text.Wrap
+                    }
+                    Text {
+                        text: (page.english ? "risk " : "风险 ") + String(modelData.risk || "—")
+                              + "  ·  " + (page.english ? "confidence " : "置信度 ")
+                              + Math.round((modelData.confidence || 0) * 100) + "%"
+                        color: "#6e9abb"
                         font.pixelSize: 12 * page.uiScale
                     }
                 }

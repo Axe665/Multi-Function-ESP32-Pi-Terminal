@@ -20,6 +20,7 @@
 #include <QSysInfo>
 #include <QTimer>
 
+#include "core/DataSchema.h"
 #include "core/ModuleAdviceApi.h"
 #include "core/PrivacySettings.h"
 #include "security/AuditLog.h"
@@ -445,7 +446,10 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
         delete moduleDataApi_;
         // TerminalApplication 不是 QObject，父对象挂在 modulePageHost_ 上。
         moduleDataApi_ = new ModuleDataApi(moduleId, instance, &modulePageHost_);
-        moduleDataApi_->setDataSchema(connection_.dataSchema(instance));
+        const DataSchema schema = connection_.dataSchema(instance);
+        moduleDataApi_->setDataSchema(schema);
+        // 方案 §4.4：attachments 由 manifest 声明，宿主据此放开附件目录。
+        modulePageHost_.setAttachments(schema.attachments());
         moduleDataApi_->setSessionManager(&session_);
         moduleDataApi_->setDatabase(session_.database());
         moduleDataApi_->setRetentionDays(systemTools_.retentionDays());

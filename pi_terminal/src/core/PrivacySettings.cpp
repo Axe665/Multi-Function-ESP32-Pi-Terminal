@@ -1,6 +1,5 @@
 #include "core/PrivacySettings.h"
 
-#include <QDateTime>
 #include <QSettings>
 
 namespace {
@@ -80,9 +79,7 @@ bool PrivacySettings::enableDemoGroupAnalytics(const QString &operatorId)
     // 只允许显式调用；默认值不动，审计由上层写（包含时间、操作者、构建号）。
     if (operatorId.trimmed().isEmpty()) return false;
     setGroupAnalyticsEnabled(true);
-    emit auditRequested(QStringLiteral("privacy.group_analytics.enable"),
-                        QStringLiteral("operator=%1 at=%2")
-                            .arg(operatorId)
-                            .arg(QDateTime::currentDateTimeUtc().toString(Qt::ISODate)));
+    // 第二参数只放操作者；时间由审计表自己记，避免 detail 拼串后无法解析。
+    emit auditRequested(QStringLiteral("privacy.group_analytics.enable"), operatorId.trimmed());
     return true;
 }

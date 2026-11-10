@@ -456,6 +456,11 @@ QJsonObject HypervisorEngine::health(qint64 nowMs) const
         {QStringLiteral("outbox_sent"), outboxSender_.delivered()},
         {QStringLiteral("outbox_failed"), outboxSender_.failed()},
         {QStringLiteral("outbox_memory"), memoryOutbox_.size()},
+        {QStringLiteral("outbox_mqtt"), QJsonObject{
+            {QStringLiteral("configured"), outboxSender_.mqttConfigured()},
+            {QStringLiteral("ready"), outboxSender_.mqttReady()},
+            {QStringLiteral("last_error"), outboxSender_.mqttLastError()},
+        }},
         {QStringLiteral("outbox_dropped"), outboxDropped()},
         {QStringLiteral("clock"), QJsonObject{
             {QStringLiteral("source"), QStringLiteral("steady_clock")},

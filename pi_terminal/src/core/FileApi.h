@@ -15,7 +15,7 @@ class FileApi : public QObject {
     Q_PROPERTY(bool allowed READ allowed)
     Q_PROPERTY(QString appRoot READ appRoot CONSTANT)
     Q_PROPERTY(qint64 writeGrantExpiresAt READ writeGrantExpiresAt NOTIFY writeGrantChanged)
-    Q_PROPERTY(bool attachments READ attachments CONSTANT)
+    Q_PROPERTY(bool attachments READ attachments NOTIFY attachmentsChanged)
 
 public:
     FileApi(FileApiBroker *broker, NetworkGate *gate, QString instance,
@@ -32,11 +32,15 @@ public:
     // 模块请求用户选择可写目录；仅宿主弹窗并签发会话 token。
     Q_INVOKABLE void requestWriteAccess();
 
+    // 宿主专用：按模块 manifest 的 data_schema.attachments 放开附件目录。
+    void setAttachments(bool attachments);
+
     // 宿主专用：用户选择后注入能力 token，不暴露为 QML 可调用方法。
     void setWriteGrant(const QString &root, const QString &token);
     void clearWriteGrant();
 
 signals:
+    void attachmentsChanged();
     void writeAccessRequested(const QString &instance, const QString &packageId);
     void writeGrantChanged();
 

@@ -38,6 +38,10 @@ public:
             || (config_.endpoint.isValid() && !config_.endpoint.isEmpty());
     }
     Config config() const { return config_; }
+    // 方案 §4.6/§4.8：health 暴露 MQTT 通道状态，便于部署排查“为什么不出端”。
+    bool mqttConfigured() const { return !config_.mqttHost.isEmpty(); }
+    bool mqttReady() const { return mqtt_ && mqtt_->isReady(); }
+    QString mqttLastError() const { return mqttLastError_; }
 
     // 取最多 10 条到期记录异步发送；返回本次发起的条数。
     int flush(AnalyticsStore &store, qint64 nowMs);
@@ -45,14 +49,24 @@ public:
     int failed() const { return failed_; }
 
 private:
+    // QoS1 的 PUBACK 还没回来的行：断线/超时要回退重试，不能一直挂着。
+    struct MqttInflight {
+        qint64 rowId = 0;
+        qint64 sentAtMs = 0;
+        int tries = 0;
+    };
     void send(AnalyticsStore &store, const AnalyticsStore::OutboxRow &row);
+    void failAllInflight(qint64 nowMs);
+    void expireInflight(qint64 nowMs);
     QNetworkAccessManager *manager_ = nullptr;
     MqttClient *mqtt_ = nullptr;
     AnalyticsStore *store_ = nullptr;
-    QHash<quint16, qint64> mqttInflight_;
+    QHash<quint16, MqttInflight> mqttInflight_;
+    static constexpr qint64 kPubackTimeoutMs = 60000;
     Config config_;
     int delivered_ = 0;
     int failed_ = 0;
+    QString mqttLastError_;
 };
 
 }  // namespace hypervisor

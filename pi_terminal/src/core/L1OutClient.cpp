@@ -3,6 +3,7 @@
 #include "net/NetChannels.h"
 
 #include <QFile>
+#include <QCryptographicHash>
 #include <QJsonDocument>
 #include <QNetworkAccessManager>
 #include <QNetworkProxy>
@@ -65,12 +66,44 @@ QJsonObject L1OutClient::buildPayload(const QJsonArray &metrics, const QString &
     };
 }
 
-void L1OutClient::request(const QJsonArray &metrics, const QString &locale)
+QByteArray L1OutClient::payloadSignature(const QJsonArray &metrics)
+{
+    // 只对白名单字段做规范序列化；顺序按调用方给的 metrics 顺序。
+    QJsonArray normalized;
+    for (const QJsonValue &value : metrics) {
+        const QJsonObject metric = value.toObject();
+        normalized.append(QJsonObject{
+            {QStringLiteral("metric"), metric.value(QStringLiteral("metric")).toString()},
+            {QStringLiteral("window_ms"), metric.value(QStringLiteral("window_ms")).toDouble()},
+            {QStringLiteral("n"), metric.value(QStringLiteral("n")).toInt()},
+            {QStringLiteral("mean"), metric.value(QStringLiteral("mean")).toDouble()},
+            {QStringLiteral("slope"), metric.value(QStringLiteral("slope")).toDouble()},
+            {QStringLiteral("z"), metric.value(QStringLiteral("z")).toDouble()},
+        });
+    }
+    return QCryptographicHash::hash(QJsonDocument(normalized).toJson(QJsonDocument::Compact),
+                                    QCryptographicHash::Sha256);
+}
+
+bool L1OutClient::throttled(qint64 nowMs, qint64 lastSentMs, const QByteArray &lastSignature,
+                            const QByteArray &signature, qint64 minIntervalMs)
+{
+    if (!signature.isEmpty() && signature == lastSignature) return true;
+    if (lastSentMs <= 0) return false;
+    if (minIntervalMs <= 0) return false;
+    return nowMs - lastSentMs < minIntervalMs;
+}
+
+void L1OutClient::request(const QJsonArray &metrics, const QString &locale,
+                          const QString &requestId)
 {
     if (!configured()) {
-        emit completed({}, QStringLiteral("l1out not configured"));
+        emit completed({}, QStringLiteral("l1out not configured"), requestId);
         return;
     }
+    // 回调必须能判断“这是哪次请求的响应”：切模块后旧响应要丢弃。
+    const QString id = requestId.isEmpty() ? QUuid::createUuid().toString(QUuid::WithoutBraces)
+                                           : requestId;
     QNetworkRequest request(config_.endpoint);
     request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
     QSslConfiguration ssl = request.sslConfiguration();
@@ -97,16 +130,16 @@ void L1OutClient::request(const QJsonArray &metrics, const QString &locale)
     request.setSslConfiguration(ssl);
 
     QNetworkReply *reply =
-        manager_->post(request, QJsonDocument(buildPayload(metrics, locale)).toJson(QJsonDocument::Compact));
+        manager_->post(request, QJsonDocument(buildPayload(metrics, locale, id)).toJson(QJsonDocument::Compact));
     QTimer::singleShot(kTimeoutMs, reply, [reply] {
         if (reply->isRunning()) reply->abort();
     });
-    connect(reply, &QNetworkReply::finished, this, [this, reply] {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, id] {
         const QByteArray body = reply->readAll();
         const QNetworkReply::NetworkError error = reply->error();
         reply->deleteLater();
         if (error != QNetworkReply::NoError) {
-            emit completed({}, reply->errorString());
+            emit completed({}, reply->errorString(), id);
             return;
         }
         const QJsonObject root = QJsonDocument::fromJson(body).object();
@@ -118,9 +151,9 @@ void L1OutClient::request(const QJsonArray &metrics, const QString &locale)
             out.append(item.toVariantMap());
         }
         if (out.isEmpty()) {
-            emit completed({}, QStringLiteral("empty advice"));
+            emit completed({}, QStringLiteral("empty advice"), id);
             return;
         }
-        emit completed(out, QString());
+        emit completed(out, QString(), id);
     });
 }

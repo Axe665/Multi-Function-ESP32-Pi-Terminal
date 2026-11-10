@@ -53,7 +53,9 @@ HypervisorClient::HypervisorClient(QObject *parent) : QObject(parent)
     // 方案 §4.5：L1-out 出端；无 endpoint 时 request() 立即回退本地。
     l1out_ = new L1OutClient(this);
     connect(l1out_, &L1OutClient::completed, this,
-            [this](const QVariantList &items, const QString &error) {
+            [this](const QVariantList &items, const QString &error, const QString &requestId) {
+        // 方案 §4.5：切模块/刷新后旧请求的响应不得覆盖新建议。
+        if (requestId != QString::number(generation_)) return;
         if (!error.isEmpty()) {
             emit adviceCompleted(lastModuleId_, advice_, QStringLiteral("L1OUT_FALLBACK"));
             return;
@@ -261,11 +263,13 @@ void HypervisorClient::ensureIdentity()
 {
     if (!deviceKey_.isEmpty()) return;
     QString error;
-    // 1) 显式文件；2) 系统级共享文件（root 写、组读）；3) 本地 device-key；4) 本地 salt 派生。
+    // 顺序：显式文件 →（仅系统级）共享 device-key → 本地 key → 本地 salt 派生。
+    // 用户级 daemon 用的是自己的 state-dir key；此时读系统 key 会签错。
+    const bool systemScoped = hypervisor::isSystemScopedSocket(socketPath_);
     const QString explicitPath = qEnvironmentVariable("ORANGE_PI_HV_DEVICE_KEY_FILE").trimmed();
     if (!explicitPath.isEmpty())
         deviceKey_ = hypervisor::DeviceIdentity::readDeviceKeyFile(explicitPath, &error);
-    if (deviceKey_.isEmpty()) {
+    if (deviceKey_.isEmpty() && systemScoped) {
         const QString systemKey = QStringLiteral("/var/lib/orpi-hypervisor/device-key");
         if (QFileInfo::exists(systemKey))
             deviceKey_ = hypervisor::DeviceIdentity::readDeviceKeyFile(systemKey, &error);
@@ -327,6 +331,16 @@ void HypervisorClient::setPrivacySettings(PrivacySettings *privacy)
     if (privacy_ == privacy) return;
     privacy_ = privacy;
     if (!privacy_) return;
+    // 方案 §8.5：演示环境显式开启群体分析时，把操作者写进当前用户审计。
+    connect(privacy_, &PrivacySettings::auditRequested, this,
+            [this](const QString &action, const QString &operatorId) {
+        if (!database_ || !database_->isOpen()) return;
+        if (security::AuditLog *audit = database_->audit()) {
+            audit->record(database_->openUserId(), security::AuditAction::SetPrivacy,
+                          action, security::AuditResult::Ok);
+        }
+        qInfo("privacy: %s by %s", qPrintable(action), qPrintable(operatorId));
+    });
     // 方案 §8.3：隐私开关变更写审计（只记动作，不记值），并下发给 daemon。
     connect(privacy_, &PrivacySettings::changed, this, [this] {
         pushPrivacy();
@@ -441,7 +455,13 @@ void HypervisorClient::maybeRequestL1Out(int generation)
         const QJsonArray metrics = response.value(QStringLiteral("result")).toObject()
                                        .value(QStringLiteral("metrics")).toArray();
         if (metrics.isEmpty()) return;
-        l1out_->request(metrics, QStringLiteral("zh-CN"));
+        // 方案 §4.5：相同指标不重复出端；否则至少间隔 5 min。
+        const QByteArray signature = L1OutClient::payloadSignature(metrics);
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        if (L1OutClient::throttled(now, lastL1OutMs_, lastL1OutSignature_, signature)) return;
+        lastL1OutMs_ = now;
+        lastL1OutSignature_ = signature;
+        l1out_->request(metrics, QStringLiteral("zh-CN"), QString::number(generation));
     });
 }
 

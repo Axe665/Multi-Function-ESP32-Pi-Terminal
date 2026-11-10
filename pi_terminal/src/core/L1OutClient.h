@@ -39,11 +39,20 @@ public:
         return configured && l1OutEnabled && personalizationEnabled;
     }
 
+    // 方案 §4.5 出端节流：相同指标不重复出端；否则至少间隔 minIntervalMs。
+    static constexpr qint64 kMinIntervalMs = 5LL * 60 * 1000;
+    static QByteArray payloadSignature(const QJsonArray &metrics);
+    static bool throttled(qint64 nowMs, qint64 lastSentMs, const QByteArray &lastSignature,
+                          const QByteArray &signature, qint64 minIntervalMs = kMinIntervalMs);
+
     // 异步；无配置/网络失败都通过 completed(items=空, error) 回退到本地。
-    void request(const QJsonArray &metrics, const QString &locale);
+    // requestId 由调用方指定时回显到 completed，用于丢弃过期响应（切模块）。
+    void request(const QJsonArray &metrics, const QString &locale,
+                 const QString &requestId = {});
 
 signals:
-    void completed(const QVariantList &items, const QString &error);
+    void completed(const QVariantList &items, const QString &error,
+                   const QString &requestId);
 
 private:
     QNetworkAccessManager *manager_ = nullptr;

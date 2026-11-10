@@ -235,4 +235,7 @@ void MqttClient::disconnectFromBroker()
     socket_->deleteLater();
     socket_ = nullptr;
     ready_ = false;
+    // 连接级状态必须清：packetId 重连后从 1 重新分配，旧 inflight 会张冠李戴。
+    readBuffer_.clear();
+    inflight_.clear();
 }

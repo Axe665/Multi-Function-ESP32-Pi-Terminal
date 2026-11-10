@@ -852,22 +852,28 @@ if(BUILD_TESTING)
     add_executable(mqtt_client_test tests/mqtt_client_test.cpp)
     target_link_libraries(mqtt_client_test PRIVATE terminal_core Qt6::Test Qt6::Network)
     add_test(NAME mqtt_client COMMAND mqtt_client_test)
+    # 纯协议单测，不应依赖桌面会话的 DISPLAY。
+    set_tests_properties(mqtt_client PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     add_executable(edge_discovery_test tests/edge_discovery_test.cpp)
     target_link_libraries(edge_discovery_test PRIVATE terminal_core Qt6::Test)
     add_test(NAME edge_discovery COMMAND edge_discovery_test)
+    set_tests_properties(edge_discovery PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     add_executable(demo_mode_test tests/demo_mode_test.cpp)
     target_link_libraries(demo_mode_test PRIVATE terminal_core Qt6::Test)
     add_test(NAME demo_mode COMMAND demo_mode_test)
+    set_tests_properties(demo_mode PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     add_executable(l1out_client_test tests/l1out_client_test.cpp)
     target_link_libraries(l1out_client_test PRIVATE terminal_core Qt6::Test)
     add_test(NAME l1out_client COMMAND l1out_client_test)
+    set_tests_properties(l1out_client PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     add_executable(privacy_settings_test tests/privacy_settings_test.cpp)
     target_link_libraries(privacy_settings_test PRIVATE terminal_core Qt6::Test)
     add_test(NAME privacy_settings COMMAND privacy_settings_test)
+    set_tests_properties(privacy_settings PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     add_executable(hypervisor_test tests/hypervisor_test.cpp)
     target_link_libraries(hypervisor_test PRIVATE terminal_hypervisor Qt6::Test)

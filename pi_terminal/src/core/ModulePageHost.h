@@ -51,6 +51,8 @@ public:
     void setModuleAdviceApi(QObject *api);
     // 网络 broker 的权限来源与当前模块实例；必须在 load() 前设置。
     void setNetworkGate(NetworkGate *gate);
+    // 方案 §4.4：模块 manifest 的 data_schema.attachments；每次加载页面时生效。
+    void setAttachments(bool attachments) { attachments_ = attachments; }
     Q_INVOKABLE void setNetworkInstance(const QString &instance);
     Q_INVOKABLE void setPackageId(const QString &packageId);
     // 用户在宿主文件选择器中选好目录后调用；token 只留在宿主/FileApi。
@@ -89,6 +91,7 @@ private:
     NetworkGate *networkGate_ = nullptr;
     QString networkInstance_;
     QString packageId_;
+    bool attachments_ = false;
     AppNetworkBroker *appNetworkBroker_ = nullptr;
     AppNetworkApi *appNetworkApi_ = nullptr;
     FileApiBroker *fileApiBroker_ = nullptr;

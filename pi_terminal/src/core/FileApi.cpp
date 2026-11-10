@@ -23,6 +23,13 @@ bool FileApi::allowed() const
     return gate_ && gate_->moduleFileAllowed(instance_);
 }
 
+void FileApi::setAttachments(bool attachments)
+{
+    if (attachments_ == attachments) return;
+    attachments_ = attachments;
+    emit attachmentsChanged();
+}
+
 QVariantMap FileApi::denied(const QString &why) const
 {
     return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), why}};

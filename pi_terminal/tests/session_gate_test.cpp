@@ -26,7 +26,21 @@ private:
     QString registry_() const { return dir_.filePath("users.json"); }
     QString locks_() const { return dir_.filePath("locks.json"); }
 
+private:
+    // 与 UserDatabase::defaultRoot 同源：测试必须隔离宿主已部署的 /var/lib 用户库。
+    QString usersRoot_() const {
+        const QString override = qEnvironmentVariable("ORANGE_PI_USER_DB_ROOT");
+        if (!override.isEmpty()) return override;
+        return QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation)
+               + QStringLiteral("/users");
+    }
+
 private slots:
+    void initTestCase() {
+        qputenv("ORANGE_PI_USER_DB_ROOT", dir_.filePath("users").toUtf8());
+        QVERIFY(QDir().mkpath(usersRoot_()));
+    }
+
     void init() {
         QFile::remove(registry_());
         QFile::remove(locks_());
@@ -67,8 +81,7 @@ private slots:
         QCOMPARE(session.ownLockTimeoutMinutes(), 5);
 
         // 按具体 id 断言，而不是数目录个数（别的测试可能留下 guest* 目录）。
-        const QString dataRoot = QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation)
-                                 + QStringLiteral("/users");
+        const QString dataRoot = usersRoot_();
         const QString guestId = session.activeUserId();
         QVERIFY2(guestId.startsWith(QStringLiteral("guest")), qPrintable(guestId));
         const QString guestDir = dataRoot + QLatin1Char('/') + guestId;
@@ -289,8 +302,7 @@ private slots:
     }
 
     QString databasePath_(const QString &userId) const {
-        return QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation)
-               + QStringLiteral("/users/") + userId + QStringLiteral("/data.db");
+        return usersRoot_() + QLatin1Char('/') + userId + QStringLiteral("/data.db");
     }
 
     // 改自己的显示名：只动注册表字段，不动 PIN/恢复码/加密库。

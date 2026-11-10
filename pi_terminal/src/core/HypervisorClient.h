@@ -53,6 +53,7 @@ public:
     void start();
     void stop();
 
+
     QString status() const { return status_; }
     bool connected() const { return connected_; }
     bool busy() const { return busy_; }
@@ -115,6 +116,9 @@ private:
     NetworkGate *gate_ = nullptr;
     QByteArray deviceKey_;
     QString lastRecord_;
+    // 方案 §4.5：L1-out 出端节流（相同指标不重复、至少 5 min 一次）。
+    qint64 lastL1OutMs_ = 0;
+    QByteArray lastL1OutSignature_;
     // 方案 §4.1：断线按 1 s / 5 s / 30 s 退避，连接成功后清零。
     int reconnectAttempts_ = 0;
     QByteArray buffer_;

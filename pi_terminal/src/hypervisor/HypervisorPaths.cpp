@@ -49,6 +49,15 @@ QString userKeyForId(const QString &userId)
         QCryptographicHash::hash(userId.toUtf8(), QCryptographicHash::Sha256).toHex());
 }
 
+bool isSystemScopedSocket(const QString &path)
+{
+    if (path.isEmpty()) return true;
+    if (path.startsWith(QStringLiteral("/run/user/"))) return false;
+    // /tmp 等临时目录下的 socket 只有当前用户能建/连，按用户级处理。
+    if (!path.startsWith(QStringLiteral("/run/"))) return false;
+    return true;
+}
+
 QString defaultRulesPath()
 {
 #ifdef HYPERVISOR_DEFAULT_RULES

@@ -26,15 +26,25 @@ OutboxSender::OutboxSender(QObject *parent) : QObject(parent)
 {
     manager_ = new QNetworkAccessManager(this);
     mqtt_ = new MqttClient(this);
-    connect(mqtt_, &MqttClient::errorOccurred, this, [](const QString &message) {
+    connect(mqtt_, &MqttClient::errorOccurred, this, [this](const QString &message) {
+        mqttLastError_ = message;
         qWarning("hypervisor outbox mqtt: %s", qPrintable(message));
     });
-    connect(mqtt_, &MqttClient::ready, this, [] { qInfo("hypervisor outbox mqtt: ready"); });
+    connect(mqtt_, &MqttClient::ready, this, [this] {
+        mqttLastError_.clear();
+        qInfo("hypervisor outbox mqtt: ready");
+    });
     connect(mqtt_, &MqttClient::published, this, [this](quint16 packetId) {
         if (!store_) return;
-        const qint64 rowId = mqttInflight_.take(packetId);
-        if (rowId <= 0) return;
+        const auto it = mqttInflight_.constFind(packetId);
+        if (it == mqttInflight_.constEnd()) return;
+        const qint64 rowId = it->rowId;
+        mqttInflight_.remove(packetId);
         if (store_->markOutboxSent(rowId, QDateTime::currentMSecsSinceEpoch())) ++delivered_;
+    });
+    // 断线时未收到 PUBACK 的行不能永远留在 inflight：按可重试失败交还 outbox。
+    connect(mqtt_, &MqttClient::closed, this, [this] {
+        failAllInflight(QDateTime::currentMSecsSinceEpoch());
     });
 }
 
@@ -56,6 +66,8 @@ void OutboxSender::setConfig(const Config &config)
 int OutboxSender::flush(AnalyticsStore &store, qint64 nowMs)
 {
     if (!configured() || !store.isOpen()) return 0;
+    store_ = &store;
+    expireInflight(nowMs);
     const QVector<AnalyticsStore::OutboxRow> rows = store.pendingOutbox(nowMs, kBatch);
     if (!rows.isEmpty() && !config_.mqttHost.isEmpty()) {
         store_ = &store;
@@ -68,13 +80,42 @@ int OutboxSender::flush(AnalyticsStore &store, qint64 nowMs)
         for (const AnalyticsStore::OutboxRow &row : rows) {
             const quint16 packetId = mqtt_->publish(config_.mqttTopic, row.payload.toUtf8());
             if (packetId == 0) continue;
-            mqttInflight_.insert(packetId, row.id);
+            mqttInflight_.insert(packetId, MqttInflight{row.id, nowMs, row.tries});
             ++sent;
         }
         return sent;
     }
     for (const AnalyticsStore::OutboxRow &row : rows) send(store, row);
     return rows.size();
+}
+
+void OutboxSender::failAllInflight(qint64 nowMs)
+{
+    if (!store_) {
+        mqttInflight_.clear();
+        return;
+    }
+    for (const MqttInflight &entry : std::as_const(mqttInflight_)) {
+        const int tries = entry.tries + 1;
+        store_->markOutboxFailed(entry.rowId, tries, nowMs + backoffMs(tries));
+        ++failed_;
+    }
+    mqttInflight_.clear();
+}
+
+void OutboxSender::expireInflight(qint64 nowMs)
+{
+    if (mqttInflight_.isEmpty() || !store_) return;
+    for (auto it = mqttInflight_.begin(); it != mqttInflight_.end();) {
+        if (nowMs - it->sentAtMs < kPubackTimeoutMs) {
+            ++it;
+            continue;
+        }
+        const int tries = it->tries + 1;
+        store_->markOutboxFailed(it->rowId, tries, nowMs + backoffMs(tries));
+        ++failed_;
+        it = mqttInflight_.erase(it);
+    }
 }
 
 void OutboxSender::send(AnalyticsStore &store, const AnalyticsStore::OutboxRow &row)

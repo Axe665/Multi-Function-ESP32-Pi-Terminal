@@ -12,6 +12,7 @@
 #include "hypervisor/HypervisorEngine.h"
 #include "hypervisor/HypervisorIdentity.h"
 #include "hypervisor/HypervisorIpc.h"
+#include "hypervisor/HypervisorPaths.h"
 #include "hypervisor/HypervisorAnalyticsStore.h"
 #include "hypervisor/HypervisorOutboxSender.h"
 #include "hypervisor/HypervisorTextFilter.h"
@@ -281,6 +282,16 @@ private slots:
             request(QStringLiteral("report.now"), {}), &sessions[0], kNow);
         QCOMPARE(afterOff.value(QStringLiteral("result")).toObject()
                      .value(QStringLiteral("written")).toInt(), 0);
+    }
+
+    // 方案 §4.1：系统级 socket → 共享 device-key；用户级 socket → 本地 key。
+    void socketScopeSelectsIdentitySource()
+    {
+        QVERIFY(isSystemScopedSocket(QStringLiteral("/run/mt-hypervisor/hypervisor.sock")));
+        QVERIFY(isSystemScopedSocket(QStringLiteral("/run/hypervisord.sock")));
+        QVERIFY(isSystemScopedSocket(QString()));
+        QVERIFY(!isSystemScopedSocket(QStringLiteral("/run/user/1000/mt-hypervisor/hypervisor.sock")));
+        QVERIFY(!isSystemScopedSocket(QStringLiteral("/tmp/hv-user.sock")));
     }
 
     void privacySetRequiresSessionAndValidatesArgument()

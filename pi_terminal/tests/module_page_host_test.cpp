@@ -334,6 +334,7 @@ Item {
     property bool networkAllowed: hasNetwork && appNetwork.allowed
     property bool hasFiles: typeof appFiles !== "undefined"
     property bool fileAllowed: hasFiles && appFiles.allowed
+    property bool attachments: hasFiles && appFiles.attachments
     property string appRoot: hasFiles ? appFiles.appRoot : ""
 }
 )");
@@ -360,7 +361,13 @@ Item {
                  qPrintable(host.lastError()));
         QCOMPARE(host.page()->property("networkAllowed").toBool(), true);
         QCOMPARE(host.page()->property("fileAllowed").toBool(), true);
+        QCOMPARE(host.page()->property("attachments").toBool(), false);
         QVERIFY(!host.page()->property("appRoot").toString().isEmpty());
+        // 方案 §4.4：data_schema 声明 attachments 后才放开附件目录。
+        host.setAttachments(true);
+        QVERIFY2(host.load(QUrl::fromLocalFile(dir.filePath("AppApi.qml")), &model, {}),
+                 qPrintable(host.lastError()));
+        QCOMPARE(host.page()->property("attachments").toBool(), true);
     }
 
 };

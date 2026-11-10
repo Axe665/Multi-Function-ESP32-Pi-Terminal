@@ -71,6 +71,46 @@ private slots:
                  QStringLiteral("3f6c1d2e-4b5a-4c7d-8e9f-0a1b2c3d4e5f"));
     }
 
+    // 方案 §4.5：断网/未配置时回退本地，completed 要带回调用方的 requestId。
+    void completedEchoesRequestId()
+    {
+        L1OutClient client;
+        QSignalSpy spy(&client, &L1OutClient::completed);
+        client.request({}, QStringLiteral("zh-CN"), QStringLiteral("42"));
+        QCOMPARE(spy.count(), 1);
+        QCOMPARE(spy.first().at(2).toString(), QStringLiteral("42"));
+    }
+
+    // 方案 §4.5：相同指标不重复出端；否则至少间隔 5 min。
+    void payloadThrottlesRepeatedMetrics()
+    {
+        const QJsonArray metrics{QJsonObject{
+            {QStringLiteral("metric"), QStringLiteral("measurement.blood_pressure.systolic")},
+            {QStringLiteral("window_ms"), 300000},
+            {QStringLiteral("n"), 3},
+            {QStringLiteral("mean"), 132.4},
+            {QStringLiteral("slope"), 0.31},
+            {QStringLiteral("z"), 1.8},
+        }};
+        const QByteArray first = L1OutClient::payloadSignature(metrics);
+        QVERIFY(!first.isEmpty());
+        QCOMPARE(L1OutClient::payloadSignature(metrics), first);
+        // 完全相同的指标：即使过了 5 min 也不重复出端。
+        QVERIFY(L1OutClient::throttled(1000000, 0, first, first));
+        // 指标变化：距上次不足 5 min 仍节流。
+        QJsonArray changed = metrics;
+        QJsonObject metric = metrics.first().toObject();
+        metric.insert(QStringLiteral("mean"), 140.0);
+        changed.replace(0, metric);
+        const QByteArray second = L1OutClient::payloadSignature(changed);
+        QVERIFY(second != first);
+        QVERIFY(L1OutClient::throttled(1000000, 999999 - 60000, first, second));
+        // 超过 5 min：放行。
+        QVERIFY(!L1OutClient::throttled(2000000, 2000000 - L1OutClient::kMinIntervalMs - 1,
+                                        first, second));
+        QVERIFY(!L1OutClient::throttled(2000000, 0, {}, second));
+    }
+
     // 方案 §0.2/§4.5：个性化关闭后即使 L1-out 开关为开也不出端。
     void l1OutRequiresBothSwitches()
     {

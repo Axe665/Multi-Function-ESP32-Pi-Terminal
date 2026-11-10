@@ -129,10 +129,12 @@ bool ModulePageHost::load(const QUrl &source, QObject *sessionModel, const QVari
     if (!fileApiBroker_) fileApiBroker_ = new FileApiBroker(this);
     if (!fileApi_) {
         fileApi_ = new FileApi(fileApiBroker_, networkGate_, networkInstance_,
-                               packageId_, false, this);
+                               packageId_, attachments_, this);
         connect(fileApi_, &FileApi::writeAccessRequested, this,
                 &ModulePageHost::fileWriteAccessRequested);
     }
+    // 每个模块的 data_schema.attachments 可能不同：每次加载都更新。
+    fileApi_->setAttachments(attachments_);
     context->setContextProperty(QStringLiteral("appFiles"), fileApi_);
     if (moduleAdviceApi_) {
         // 作用域绑定：只给本模块 + 当前登录用户（方案 §4.5）。

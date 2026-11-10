@@ -12,4 +12,8 @@ QString legacySocketPathForUid(quint32 uid);
 QString userKeyForId(const QString &userId);
 QString defaultRulesPath();
 
+// 方案 §4.1：系统级 daemon 用共享 device-key，用户级 daemon 用自己的 state-dir。
+// /run/user/<uid>/... 与 /tmp 下的路径属于用户级；空路径按系统级默认处理。
+bool isSystemScopedSocket(const QString &path);
+
 }  // namespace hypervisor
