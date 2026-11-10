@@ -51,6 +51,14 @@ private:
         QSet<qint64> seen;
     };
 
+    // 近 7 天同一日时段（±30 min）的基线；桶数不足时 n=0。
+    struct BaselineStats {
+        int n = 0;
+        double mean = 0.0;
+        double std = 0.0;
+    };
+    static BaselineStats baselineStats(const QMap<qint64, Bucket> &buckets, qint64 nowMs);
+
     static QString keyOf(const QString &userKey, int moduleId, const QString &metric);
     static WindowFeature computeRaw(const QVector<Sample> &samples, qint64 nowMs);
     static WindowFeature computeBuckets(const QMap<qint64, Bucket> &buckets, qint64 fromMs, qint64 nowMs);

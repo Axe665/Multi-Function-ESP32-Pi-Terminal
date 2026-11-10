@@ -13,6 +13,11 @@ namespace hypervisor {
 namespace {
 constexpr qint64 kRawWindowMs = 5LL * 60 * 1000;
 constexpr qint64 kDayMs = 24LL * 60 * 60 * 1000;
+// 7 天同时段基线的保留窗口（方案 §4.2 的 z 参照）。
+constexpr qint64 kBucketWindowMs = 7LL * kDayMs;
+// 基线取“与当前时刻同一日时段 ±30 min”的桶。
+constexpr qint64 kBaselineToleranceMs = 30LL * 60 * 1000;
+constexpr int kBaselineMinBuckets = 3;
 constexpr int kMaxMetricsPerRecord = 32;
 constexpr int kMaxNesting = 3;
 
@@ -61,6 +66,13 @@ WindowFeature statsFromPoints(const QVector<Point> &points)
         }
     }
     feature.mean = sum / feature.n;
+    double sumSq = 0.0;
+    for (const Point &point : points) sumSq += point.value * point.value;
+    if (feature.n > 1) {
+        const double variance = (sumSq / feature.n) - feature.mean * feature.mean;
+        // 样本标准差（n-1），与方案 §4.2 的 std 口径一致。
+        feature.std = std::sqrt(std::max(0.0, variance * feature.n / (feature.n - 1)));
+    }
     const double denominator = feature.n * sumXX - sumX * sumX;
     feature.slope = std::abs(denominator) > 1e-12
         ? (feature.n * sumXY - sumX * sumY) / denominator : 0.0;
@@ -146,7 +158,7 @@ FeatureStore::IngestResult FeatureStore::ingest(const QString &userKey, const Re
 
     // 只在需要时清理；skeleton 的数据量很小，线性扫描足够。
     const qint64 rawCutoff = nowMs - kRawWindowMs;
-    const qint64 bucketCutoff = nowMs - kDayMs;
+    const qint64 bucketCutoff = nowMs - kBucketWindowMs;
     const qint64 seenCutoff = nowMs - kDayMs;
     for (auto &series : series_) {
         if (series.moduleId != record.moduleId) continue;
@@ -172,7 +184,10 @@ WindowFeature FeatureStore::computeRaw(const QVector<Sample> &samples, qint64 no
     const qint64 cutoff = nowMs - kRawWindowMs;
     for (const auto &sample : samples)
         if (sample.tsMs >= cutoff) points.append({sample.tsMs, sample.value});
-    return statsFromPoints(points);
+    WindowFeature feature = statsFromPoints(points);
+    feature.windowStartMs = cutoff;
+    feature.windowMs = kRawWindowMs;
+    return feature;
 }
 
 WindowFeature FeatureStore::computeBuckets(const QMap<qint64, Bucket> &buckets, qint64 fromMs, qint64 nowMs)
@@ -196,7 +211,11 @@ WindowFeature FeatureStore::computeBuckets(const QMap<qint64, Bucket> &buckets, 
             feature.last = bucket.last;
         }
     }
-    if (points.isEmpty() || feature.n == 0) return feature;
+    if (points.isEmpty() || feature.n == 0) {
+        feature.windowStartMs = fromMs;
+        feature.windowMs = nowMs - fromMs;
+        return feature;
+    }
     feature.mean = weightedSum / feature.n;
     const WindowFeature slopeSource = statsFromPoints(points);
     feature.slope = slopeSource.slope;
@@ -210,13 +229,49 @@ WindowFeature FeatureStore::computeBuckets(const QMap<qint64, Bucket> &buckets, 
         }
         weightedVariance = feature.n > 1 ? variance / (feature.n - 1) : 0.0;
     }
-    feature.stddev = std::sqrt(std::max(0.0, weightedVariance));
+    feature.std = std::sqrt(std::max(0.0, weightedVariance));
+    feature.windowStartMs = fromMs;
+    feature.windowMs = nowMs - fromMs;
     return feature;
 }
 
 FeatureSnapshot FeatureStore::snapshot(const QString &userKey, qint64 nowMs) const
 {
     return snapshotForModule(userKey, 0, nowMs);
+}
+
+FeatureStore::BaselineStats FeatureStore::baselineStats(const QMap<qint64, Bucket> &buckets,
+                                                        qint64 nowMs)
+{
+    BaselineStats stats;
+    const qint64 dayMs = kDayMs;
+    const qint64 nowPhase = ((nowMs % dayMs) + dayMs) % dayMs;
+    double weightedSum = 0.0;
+    double weightedSq = 0.0;
+    double weight = 0.0;
+    int used = 0;
+    for (auto it = buckets.constBegin(); it != buckets.constEnd(); ++it) {
+        const qint64 ts = it.key();
+        if (ts >= nowMs - kRawWindowMs) continue;          // 当前 5 min 窗口不参与基线
+        if (ts < nowMs - kBucketWindowMs) continue;
+        const qint64 phase = ((ts % dayMs) + dayMs) % dayMs;
+        qint64 diff = qAbs(phase - nowPhase);
+        diff = qMin(diff, dayMs - diff);
+        if (diff > kBaselineToleranceMs) continue;
+        const Bucket &bucket = it.value();
+        if (bucket.n <= 0) continue;
+        const double mean = bucket.sum / bucket.n;
+        weightedSum += mean * bucket.n;
+        weightedSq += mean * mean * bucket.n;
+        weight += bucket.n;
+        ++used;
+    }
+    if (used < kBaselineMinBuckets || weight < kBaselineMinBuckets) return stats;
+    stats.mean = weightedSum / weight;
+    const double variance = weight > 1 ? (weightedSq / weight) - stats.mean * stats.mean : 0.0;
+    stats.std = std::sqrt(std::max(0.0, variance));
+    stats.n = static_cast<int>(weight);
+    return stats;
 }
 
 FeatureSnapshot FeatureStore::snapshotForModule(const QString &userKey, int moduleId, qint64 nowMs) const
@@ -238,13 +293,16 @@ FeatureSnapshot FeatureStore::snapshotForModule(const QString &userKey, int modu
         const WindowFeature five = computeRaw(series.raw, nowMs);
         const WindowFeature hour = computeBuckets(series.buckets, hourStart, nowMs);
         const WindowFeature day = computeBuckets(series.buckets, dayStart, nowMs);
-        const double dayStd = day.stddev;
+        // z 改用“近 7 天同时段基线”（方案 §4.2），不再拿 24h 自身当基线。
+        const BaselineStats base = baselineStats(series.buckets, nowMs);
         WindowFeature fiveZ = five;
         WindowFeature hourZ = hour;
         WindowFeature dayZ = day;
-        if (fiveZ.n > 0 && dayStd > 1e-12) fiveZ.z = (fiveZ.last - day.mean) / dayStd;
-        if (hourZ.n > 0 && dayStd > 1e-12) hourZ.z = (hourZ.last - day.mean) / dayStd;
-        if (dayZ.n > 0 && dayStd > 1e-12) dayZ.z = (dayZ.last - day.mean) / dayStd;
+        if (base.n > 0 && base.std > 1e-9) {
+            if (fiveZ.n > 0) fiveZ.z = (five.mean - base.mean) / base.std;
+            if (hourZ.n > 0) hourZ.z = (hour.mean - base.mean) / base.std;
+            if (dayZ.n > 0) dayZ.z = (day.mean - base.mean) / base.std;
+        }
         metric.windows.insert(QStringLiteral("5m"), fiveZ);
         metric.windows.insert(QStringLiteral("1h"), hourZ);
         metric.windows.insert(QStringLiteral("24h"), dayZ);
@@ -282,6 +340,9 @@ QJsonObject featureSnapshotToJson(const FeatureSnapshot &snapshot)
                 {QStringLiteral("mean"), feature.mean},
                 {QStringLiteral("slope"), feature.slope},
                 {QStringLiteral("z"), feature.z},
+                {QStringLiteral("std"), feature.std},
+                {QStringLiteral("window_start_ms"), static_cast<double>(feature.windowStartMs)},
+                {QStringLiteral("window_ms"), static_cast<double>(feature.windowMs)},
                 {QStringLiteral("min"), feature.min},
                 {QStringLiteral("max"), feature.max},
                 {QStringLiteral("last"), feature.last},

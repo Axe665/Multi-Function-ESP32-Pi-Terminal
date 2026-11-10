@@ -1,5 +1,7 @@
 #include "hypervisor/HypervisorEngine.h"
 
+#include "hypervisor/HypervisorIdentity.h"
+
 #include "hypervisor/AdviceModel.h"
 #include "hypervisor/HypervisorIpc.h"
 #include "hypervisor/HypervisorPaths.h"
@@ -24,7 +26,14 @@ QString localeOf(const QJsonValue &value)
 }
 }  // namespace
 
-HypervisorEngine::HypervisorEngine() : startedAtMs_(QDateTime::currentMSecsSinceEpoch()) {}
+HypervisorEngine::HypervisorEngine() : startedAtMs_(QDateTime::currentMSecsSinceEpoch())
+{
+    // 默认目录：ORANGE_PI_HV_STATE_DIR > XDG state。失败不阻塞启动，
+    // hello 会回退旧 SHA-256，并在 health 标注 fallback-sha256。
+    QString identityError;
+    if (!identity_.loadOrCreate(DeviceIdentity::defaultStateDir(), &identityError))
+        qWarning("hypervisor: device-salt unavailable: %s", qPrintable(identityError));
+}
 
 bool HypervisorEngine::loadRulesFile(const QString &path, QString *error)
 {
@@ -39,6 +48,11 @@ bool HypervisorEngine::loadRulesJson(const QJsonObject &root, QString *error)
 bool HypervisorEngine::loadDefaultRules(QString *error)
 {
     return rules_.loadJson(RuleEngine::defaultRulesJson(), error);
+}
+
+bool HypervisorEngine::configureIdentity(const QString &stateDir, QString *error)
+{
+    return identity_.loadOrCreate(stateDir, error);
 }
 
 void HypervisorEngine::setServerSideOutbox(const QString &path, const QString &deviceId,
@@ -62,13 +76,15 @@ QJsonObject HypervisorEngine::hello(const QJsonObject &params, Session *session)
     if (!supported)
         return ipc::failure(QString(), QStringLiteral("INVALID_ARGUMENT"),
                             QStringLiteral("protocol version unsupported"));
-    session->userKey = userKeyForId(userId);
+    // 方案 §4.2：subject = HMAC-SHA256(device_salt, userId)[0:16]（32 hex）。
+    // device-salt 不可用时回退旧 SHA-256，并在 health 标注 fallback。
+    session->userKey = identity_.valid() ? identity_.subjectFor(userId) : userKeyForId(userId);
     session->locale = localeOf(params.value(QStringLiteral("locale")));
     session->bound = true;
     return ipc::success(QString(), QJsonObject{
         {QStringLiteral("server"), QStringLiteral("hypervisord")},
         {QStringLiteral("protocol"), ipc::kProtocolVersion},
-        {QStringLiteral("capabilities"), QJsonArray{QStringLiteral("record"), QStringLiteral("advise"), QStringLiteral("health")}},
+        {QStringLiteral("capabilities"), QJsonArray{QStringLiteral("record"), QStringLiteral("advise"), QStringLiteral("advice.req"), QStringLiteral("report.now"), QStringLiteral("health")}},
         {QStringLiteral("locale"), session->locale},
     });
 }
@@ -144,7 +160,22 @@ QJsonObject HypervisorEngine::health(qint64 nowMs) const
         {QStringLiteral("rules"), rules_.ruleCount()},
         {QStringLiteral("series"), store_.seriesCount()},
         {QStringLiteral("uptime_ms"), static_cast<double>(nowMs - startedAtMs_)},
+        {QStringLiteral("identity"), QJsonObject{
+            {QStringLiteral("ready"), identity_.valid()},
+            {QStringLiteral("kind"), identity_.valid() ? QStringLiteral("hmac16") : QStringLiteral("fallback-sha256")},
+            {QStringLiteral("salt_path"), identity_.saltPath()},
+        }},
+        {QStringLiteral("outbox"), serverSide_.enabled()},
     });
+}
+
+QJsonObject HypervisorEngine::reportNow(qint64 nowMs)
+{
+    QString error;
+    const int written = serverSide_.flush(store_, nowMs, true, &error);
+    if (!error.isEmpty())
+        return ipc::failure(QString(), QStringLiteral("INTERNAL"), error);
+    return ipc::success(QString(), QJsonObject{{QStringLiteral("written"), written}});
 }
 
 QJsonObject HypervisorEngine::adviceFor(const QString &requestId, int moduleId,
@@ -182,8 +213,12 @@ QJsonObject HypervisorEngine::handle(const QJsonObject &request, Session *sessio
         response = hello(params, session);
     } else if (method == QLatin1String("record")) {
         response = record(params, session, nowMs);
-    } else if (method == QLatin1String("advise")) {
+    } else if (method == QLatin1String("advise") || method == QLatin1String("advice.req")) {
         response = advise(params, session, nowMs);
+    } else if (method == QLatin1String("report.now")) {
+        response = session && session->bound
+            ? reportNow(nowMs)
+            : ipc::failure(QString(), QStringLiteral("NO_SESSION"), QStringLiteral("hello required"));
     } else if (method == QLatin1String("health")) {
         response = health(nowMs);
     } else {

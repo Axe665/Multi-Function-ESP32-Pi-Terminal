@@ -75,6 +75,8 @@ private:
     QProcess *process_ = nullptr;
     QLocalSocket *socket_ = nullptr;
     QTimer *reconnectTimer_ = nullptr;
+    // 方案 §4.1：断线按 1 s / 5 s / 30 s 退避，连接成功后清零。
+    int reconnectAttempts_ = 0;
     QByteArray buffer_;
     QHash<QString, Callback> pending_;
     QString socketPath_;

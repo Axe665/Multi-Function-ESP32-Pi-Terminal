@@ -42,7 +42,7 @@ HypervisorClient::HypervisorClient(QObject *parent) : QObject(parent)
 {
     reconnectTimer_ = new QTimer(this);
     reconnectTimer_->setSingleShot(true);
-    reconnectTimer_->setInterval(400);
+    reconnectTimer_->setInterval(1000);
     connect(reconnectTimer_, &QTimer::timeout, this, &HypervisorClient::connectSocket);
 }
 
@@ -191,11 +191,19 @@ void HypervisorClient::connectSocket()
 void HypervisorClient::scheduleReconnect()
 {
     if (stopping_ || !started_ || userId_.isEmpty()) return;
-    if (reconnectTimer_ && !reconnectTimer_->isActive()) reconnectTimer_->start();
+    if (reconnectTimer_ && !reconnectTimer_->isActive()) {
+        // 1 s → 5 s → 30 s（封顶），成功后由 onSocketConnected 清零。
+        static const int kBackoffMs[] = {1000, 5000, 30000};
+        const int index = qMin(reconnectAttempts_, 2);
+        reconnectTimer_->setInterval(kBackoffMs[index]);
+        ++reconnectAttempts_;
+        reconnectTimer_->start();
+    }
 }
 
 void HypervisorClient::onSocketConnected()
 {
+    reconnectAttempts_ = 0;
     connected_ = true;
     buffer_.clear();
     sendHello();

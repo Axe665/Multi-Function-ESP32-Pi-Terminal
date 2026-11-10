@@ -1,0 +1,100 @@
+#include "hypervisor/HypervisorIdentity.h"
+
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QRandomGenerator>
+
+#include <openssl/evp.h>
+#include <openssl/hmac.h>
+
+namespace hypervisor {
+
+namespace {
+
+constexpr int kSaltBytes = 32;
+
+QByteArray hmacSha256(const QByteArray &key, const QByteArray &data)
+{
+    unsigned char out[EVP_MAX_MD_SIZE];
+    unsigned int length = 0;
+    if (!HMAC(EVP_sha256(), key.constData(), key.size(),
+              reinterpret_cast<const unsigned char *>(data.constData()),
+              static_cast<size_t>(data.size()), out, &length)) {
+        return {};
+    }
+    return QByteArray(reinterpret_cast<const char *>(out), static_cast<int>(length));
+}
+
+}  // namespace
+
+QString DeviceIdentity::defaultStateDir()
+{
+    const QString override = qEnvironmentVariable("ORANGE_PI_HV_STATE_DIR").trimmed();
+    if (!override.isEmpty()) return override;
+    // Qt 6.5 没有 GenericStateLocation；直接按 XDG 规范取 XDG_STATE_HOME。
+    QString state = qEnvironmentVariable("XDG_STATE_HOME").trimmed();
+    if (state.isEmpty()) state = QDir::homePath() + QStringLiteral("/.local/state");
+    return state + QStringLiteral("/orange-pi-terminal");
+}
+
+bool DeviceIdentity::loadOrCreate(const QString &stateDir, QString *error)
+{
+    salt_.clear();
+    saltPath_.clear();
+    stateDir_ = stateDir.isEmpty() ? defaultStateDir() : stateDir;
+    if (error) error->clear();
+
+    if (!QDir().mkpath(stateDir_)) {
+        if (error) *error = QStringLiteral("cannot create state dir: %1").arg(stateDir_);
+        return false;
+    }
+    const QString path = stateDir_ + QStringLiteral("/device-salt");
+    saltPath_ = path;
+
+    QFile file(path);
+    if (file.exists()) {
+        if (!file.open(QIODevice::ReadOnly)) {
+            if (error) *error = QStringLiteral("cannot read device-salt");
+            return false;
+        }
+        const QByteArray raw = file.readAll();
+        file.close();
+        if (raw.size() != kSaltBytes) {
+            if (error) *error = QStringLiteral("device-salt has wrong size");
+            return false;
+        }
+        salt_ = raw;
+        return true;
+    }
+
+    QByteArray fresh(kSaltBytes, Qt::Uninitialized);
+    for (int i = 0; i < kSaltBytes; ++i)
+        fresh[i] = static_cast<char>(QRandomGenerator::system()->bounded(256));
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        if (error) *error = QStringLiteral("cannot create device-salt");
+        return false;
+    }
+    file.write(fresh);
+    file.close();
+    // 0600：salt 不是用户秘密，但泄露会削弱假名不可逆性。
+    QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+    salt_ = fresh;
+    return true;
+}
+
+QString DeviceIdentity::subjectFor(const QString &userId) const
+{
+    if (!valid() || userId.isEmpty()) return {};
+    const QByteArray digest = hmacSha256(salt_, userId.toUtf8());
+    if (digest.size() < 16) return {};
+    return QString::fromLatin1(digest.left(16).toHex());
+}
+
+QByteArray DeviceIdentity::deviceKey() const
+{
+    if (!valid()) return {};
+    return hmacSha256(salt_, QByteArrayLiteral("orpi-hv-device-key-v1"));
+}
+
+}  // namespace hypervisor

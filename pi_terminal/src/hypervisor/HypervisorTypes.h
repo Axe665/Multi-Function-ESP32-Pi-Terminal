@@ -22,12 +22,15 @@ struct WindowFeature {
     int n = 0;
     double mean = 0.0;
     double slope = 0.0;
+    // z 以“近 7 天同时段基线”为参照（方案 §4.2）；基线不足 3 个样本时为 0。
     double z = 0.0;
     double min = 0.0;
     double max = 0.0;
     double last = 0.0;
-    // 内部基线用；不是 advice.v1 字段。
-    double stddev = 0.0;
+    // 窗口内标准差（方案 §4.2 要求 n/mean/min/max/std/slope）。
+    double std = 0.0;
+    qint64 windowStartMs = 0;
+    qint64 windowMs = 0;
 };
 
 struct MetricFeature {

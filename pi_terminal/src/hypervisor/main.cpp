@@ -30,6 +30,9 @@ int main(int argc, char **argv)
     QCommandLineOption outboxOption(QStringLiteral("outbox"),
                                     QStringLiteral("Server-side anonymous telemetry outbox JSONL"),
                                     QStringLiteral("path"));
+    QCommandLineOption stateOption(QStringLiteral("state-dir"),
+        QStringLiteral("device-salt 与状态目录（默认 ORANGE_PI_HV_STATE_DIR 或 XDG state）"),
+        QStringLiteral("dir"));
     QCommandLineOption deviceOption(QStringLiteral("device-id"),
                                     QStringLiteral("Telemetry device_id"), QStringLiteral("id"),
                                     QStringLiteral("orpi-terminal"));
@@ -41,6 +44,7 @@ int main(int argc, char **argv)
     parser.addOption(socketOption);
     parser.addOption(rulesOption);
     parser.addOption(outboxOption);
+    parser.addOption(stateOption);
     parser.addOption(deviceOption);
     parser.addOption(edgeOption);
     parser.process(app);
@@ -63,6 +67,11 @@ int main(int argc, char **argv)
         return 2;
     }
 
+    if (parser.isSet(stateOption)) {
+        QString identityError;
+        if (!engine.configureIdentity(parser.value(stateOption), &identityError))
+            qWarning("hypervisord: state dir unusable: %s", qPrintable(identityError));
+    }
     if (parser.isSet(outboxOption))
         engine.setServerSideOutbox(parser.value(outboxOption), parser.value(deviceOption),
                                    parser.value(edgeOption));

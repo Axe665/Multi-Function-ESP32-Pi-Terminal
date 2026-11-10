@@ -218,6 +218,7 @@ add_library(terminal_hypervisor STATIC
     src/hypervisor/AdviceModel.cpp src/hypervisor/AdviceModel.h
     src/hypervisor/FeatureStore.cpp src/hypervisor/FeatureStore.h
     src/hypervisor/HypervisorEngine.cpp src/hypervisor/HypervisorEngine.h
+    src/hypervisor/HypervisorIdentity.cpp src/hypervisor/HypervisorIdentity.h
     src/hypervisor/HypervisorIpc.cpp src/hypervisor/HypervisorIpc.h
     src/hypervisor/HypervisorPaths.cpp src/hypervisor/HypervisorPaths.h
     src/hypervisor/HypervisorServer.cpp src/hypervisor/HypervisorServer.h
@@ -225,7 +226,7 @@ add_library(terminal_hypervisor STATIC
     src/hypervisor/RuleEngine.cpp src/hypervisor/RuleEngine.h
     src/hypervisor/ServerSideAggregator.cpp src/hypervisor/ServerSideAggregator.h)
 target_include_directories(terminal_hypervisor PUBLIC src)
-target_link_libraries(terminal_hypervisor PUBLIC Qt6::Core Qt6::Network)
+target_link_libraries(terminal_hypervisor PUBLIC Qt6::Core Qt6::Network OpenSSL::Crypto)
 target_compile_definitions(terminal_hypervisor PRIVATE
     HYPERVISOR_DEFAULT_RULES="${CMAKE_CURRENT_SOURCE_DIR}/config/hypervisor-rules.default.json")
 target_compile_options(terminal_hypervisor PRIVATE -Wall -Wextra -Wpedantic)

@@ -10,20 +10,9 @@
 #include <QSet>
 
 #include <algorithm>
+#include <cmath>
 
 namespace hypervisor {
-
-namespace {
-struct Group {
-    QString metric;
-    int moduleId = 0;
-    QSet<QString> subjects;
-    int samples = 0;
-    double meanSum = 0.0;
-    double slopeSum = 0.0;
-    double zSum = 0.0;
-};
-}  // namespace
 
 void ServerSideAggregator::setOutbox(const QString &path, const QString &deviceId,
                                      const QString &edgeId)
@@ -40,38 +29,52 @@ int ServerSideAggregator::flush(const FeatureStore &store, qint64 nowMs, bool fo
     if (path_.isEmpty()) return 0;
     if (!force && lastFlushMs_ > 0 && nowMs - lastFlushMs_ < kMinIntervalMs) return 0;
 
-    QMap<QString, Group> groups;
+    // 清理 2 小时前的桶，避免无界增长。
+    const qint64 hourBucket = nowMs - (nowMs % 3600000LL);
+    for (auto it = buckets_.begin(); it != buckets_.end();) {
+        if (it.value().hourMs < hourBucket - 2 * 3600000LL) it = buckets_.erase(it);
+        else ++it;
+    }
+
+    // 累计到小时桶：同一 subject × metric × 1h 只贡献一次。
     for (const FeatureSnapshot &snapshot : store.allSnapshots(nowMs)) {
         for (const MetricFeature &metric : snapshot.metrics) {
             const WindowFeature feature = metric.windows.value(QStringLiteral("5m"));
             if (feature.n <= 0) continue;
-            const QString key = QString::number(metric.moduleId) + QLatin1Char('|') + metric.metric;
-            Group &group = groups[key];
-            group.metric = metric.metric;
-            group.moduleId = metric.moduleId;
-            group.subjects.insert(snapshot.userKey);
-            group.samples += feature.n;
-            group.meanSum += feature.mean;
-            group.slopeSum += feature.slope;
-            group.zSum += feature.z;
+            const QString key = QString::number(metric.moduleId) + QLatin1Char('|')
+                + metric.metric + QLatin1Char('|') + QString::number(hourBucket);
+            HourBucket &bucket = buckets_[key];
+            bucket.hourMs = hourBucket;
+            bucket.metric = metric.metric;
+            bucket.moduleId = metric.moduleId;
+            if (bucket.subjects.contains(snapshot.userKey)) continue;
+            bucket.subjects.insert(snapshot.userKey);
+            bucket.samples += feature.n;
+            bucket.meanSum += feature.mean;
+            bucket.slopeSum += feature.slope;
+            bucket.zSum += feature.z;
         }
     }
 
     QJsonArray aggregates;
-    for (const Group &group : groups) {
-        if (group.subjects.size() < kAnonymity) continue;
-        if (group.samples < kAnonymity) continue;
-        const int subjects = group.subjects.size();
+    for (auto it = buckets_.begin(); it != buckets_.end(); ++it) {
+        HourBucket &bucket = it.value();
+        if (bucket.emitted) continue;             // 1 h 内只写一次
+        if (bucket.hourMs != hourBucket) continue; // 只写当前小时
+        const int subjects = bucket.subjects.size();
+        if (subjects < kAnonymity || bucket.samples < kAnonymity) continue;
         aggregates.append(QJsonObject{
-            {QStringLiteral("metric"), group.metric},
-            {QStringLiteral("module_id"), group.moduleId},
+            {QStringLiteral("metric"), bucket.metric},
+            {QStringLiteral("module_id"), bucket.moduleId},
             {QStringLiteral("n_subjects"), subjects},
-            {QStringLiteral("n_samples"), group.samples},
-            {QStringLiteral("mean"), group.meanSum / subjects},
-            {QStringLiteral("slope"), group.slopeSum / subjects},
-            {QStringLiteral("z"), group.zSum / subjects},
+            {QStringLiteral("n_samples"), bucket.samples},
+            // 出端前二次脱敏：均值保留 1 位小数（方案 §4.6）。
+            {QStringLiteral("mean"), std::round((bucket.meanSum / subjects) * 10.0) / 10.0},
+            {QStringLiteral("slope"), bucket.slopeSum / subjects},
+            {QStringLiteral("z"), bucket.zSum / subjects},
             {QStringLiteral("k"), kAnonymity},
         });
+        bucket.emitted = true;
     }
     if (aggregates.isEmpty()) return 0;
 

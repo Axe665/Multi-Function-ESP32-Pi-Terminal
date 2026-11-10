@@ -14,6 +14,7 @@
 
 | 文件 | 主题 |
 |---|---|
+| `65-hypervisor-alignment-2026-11-10.md` | HyperVisor 对齐 v2.2：假名/device_salt、7 天基线、std、advice.req/report.now、1h 去重、退避 |
 | `64-hypervisor-architecture-2026-11-10.md` | HyperVisor 当前实现架构图（宿主/IPC/引擎/规则/聚合/部署/未接线） |
 | `63-p0-hardening-2026-11-10.md` | P0 硬化：TTL 收紧、UI 审计修复、契约 draft.2、模型口径裁决、产物存放；主机 81/81，Pi 未实测 |
 | `61-shared-student-offline-2026-11-10.md` | **当前方案**：算法层 + 单一 25–40MB shared student（当前 33.95MB，50MB 上限）、离线手动推理；旧 15KB 方案作废 |

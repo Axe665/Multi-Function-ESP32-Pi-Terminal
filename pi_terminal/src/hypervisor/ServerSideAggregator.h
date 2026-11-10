@@ -2,6 +2,8 @@
 
 #include "hypervisor/FeatureStore.h"
 
+#include <QHash>
+#include <QSet>
 #include <QString>
 
 namespace hypervisor {
@@ -28,6 +30,20 @@ private:
     QString deviceId_ = QStringLiteral("orpi-terminal");
     QString edgeId_ = QStringLiteral("local-edge");
     qint64 lastFlushMs_ = 0;
+    // 跨 flush 累计的小时桶：同一 subject × metric × 1h 最多贡献一次（方案 §4.6）。
+    // 必须跨 flush 保留，否则逐个到达的用户会被互相挤掉，k 永远凑不齐。
+    struct HourBucket {
+        qint64 hourMs = 0;
+        QString metric;
+        int moduleId = 0;
+        QSet<QString> subjects;
+        double meanSum = 0.0;
+        double slopeSum = 0.0;
+        double zSum = 0.0;
+        int samples = 0;
+        bool emitted = false;
+    };
+    QHash<QString, HourBucket> buckets_;
 };
 
 }  // namespace hypervisor

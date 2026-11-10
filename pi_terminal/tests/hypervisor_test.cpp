@@ -8,6 +8,7 @@
 #include "hypervisor/AdviceModel.h"
 #include "hypervisor/FeatureStore.h"
 #include "hypervisor/HypervisorEngine.h"
+#include "hypervisor/HypervisorIdentity.h"
 #include "hypervisor/HypervisorIpc.h"
 #include "hypervisor/RuleEngine.h"
 #include "hypervisor/ServerSideAggregator.h"
@@ -45,7 +46,175 @@ QJsonObject recordParams(int moduleId, qint64 ts, const QJsonObject &body = payl
 
 class HypervisorTest : public QObject {
     Q_OBJECT
+private:
+    QTemporaryDir *stateDir_ = nullptr;
+
 private slots:
+    void initTestCase()
+    {
+        stateDir_ = new QTemporaryDir;
+        QVERIFY(stateDir_->isValid());
+        // 隔离 device-salt，避免污染真实 XDG state。
+        qputenv("ORANGE_PI_HV_STATE_DIR", stateDir_->path().toUtf8());
+    }
+
+    void cleanupTestCase()
+    {
+        qunsetenv("ORANGE_PI_HV_STATE_DIR");
+        delete stateDir_;
+        stateDir_ = nullptr;
+    }
+
+    // 方案 §4.2：subject = HMAC-SHA256(device_salt, userId)[0:16]，32 hex 且稳定。
+    void deviceIdentityPseudonymizes()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        DeviceIdentity first;
+        QString error;
+        QVERIFY2(first.loadOrCreate(dir.path(), &error), qPrintable(error));
+        QVERIFY(first.valid());
+        const QString a = first.subjectFor(QStringLiteral("user-a"));
+        const QString b = first.subjectFor(QStringLiteral("user-b"));
+        QCOMPARE(a.size(), 32);
+        QCOMPARE(b.size(), 32);
+        QVERIFY(a != b);
+        QCOMPARE(first.saltPath(), dir.filePath(QStringLiteral("device-salt")));
+        QVERIFY(QFile::exists(first.saltPath()));
+
+        DeviceIdentity again;
+        QVERIFY(again.loadOrCreate(dir.path(), &error));
+        QCOMPARE(again.subjectFor(QStringLiteral("user-a")), a);
+
+        DeviceIdentity other;
+        QTemporaryDir dir2;
+        QVERIFY(other.loadOrCreate(dir2.path(), &error));
+        QVERIFY(other.subjectFor(QStringLiteral("user-a")) != a);
+    }
+
+    // health 暴露 identity 状态与新增方法能力。
+    void healthReportsIdentityAndCapabilities()
+    {
+        HypervisorEngine engine;
+        const QJsonObject health = engine.handle(request(QStringLiteral("health"), {}), nullptr, kNow);
+        QVERIFY(health.value(QStringLiteral("ok")).toBool());
+        const QJsonObject identity = health.value(QStringLiteral("result")).toObject()
+                                         .value(QStringLiteral("identity")).toObject();
+        QVERIFY(identity.value(QStringLiteral("ready")).toBool());
+        QCOMPARE(identity.value(QStringLiteral("kind")).toString(), QStringLiteral("hmac16"));
+
+        HypervisorEngine::Session session;
+        const QJsonObject hello = engine.handle(
+            request(QStringLiteral("hello"), {{QStringLiteral("user_id"), QStringLiteral("u1")}}),
+            &session, kNow);
+        const QJsonArray capabilities = hello.value(QStringLiteral("result")).toObject()
+                                            .value(QStringLiteral("capabilities")).toArray();
+        QVERIFY(capabilities.contains(QStringLiteral("advice.req")));
+        QVERIFY(capabilities.contains(QStringLiteral("report.now")));
+    }
+
+    // advice.req 是 advise 的别名（方案 §4.1 的方法名）。
+    void adviceReqAliasMatchesAdvise()
+    {
+        HypervisorEngine engine;
+        QVERIFY(engine.loadDefaultRules());
+        HypervisorEngine::Session session;
+        QVERIFY(engine.handle(request(QStringLiteral("hello"),
+                                      {{QStringLiteral("user_id"), QStringLiteral("u1")}}),
+                              &session, kNow).value(QStringLiteral("ok")).toBool());
+        const QJsonObject recorded = engine.handle(request(QStringLiteral("record"), recordParams(83, kNow)),
+                                                   &session, kNow);
+        QVERIFY2(recorded.value(QStringLiteral("ok")).toBool(),
+                 qPrintable(QJsonDocument(recorded).toJson(QJsonDocument::Compact)));
+        const QJsonObject alias = engine.handle(
+            request(QStringLiteral("advice.req"), {{QStringLiteral("module_id"), 83}}), &session, kNow);
+        const QJsonObject plain = engine.handle(
+            request(QStringLiteral("advise"), {{QStringLiteral("module_id"), 83}}), &session, kNow);
+        // record 命中会消耗冷却，advise 不消耗；两次都应返回 NO_ADVICE，且别名与原名一致。
+        QCOMPARE(alias.value(QStringLiteral("error")).toObject().value(QStringLiteral("code")).toString(),
+                 plain.value(QStringLiteral("error")).toObject().value(QStringLiteral("code")).toString());
+        QCOMPARE(alias.value(QStringLiteral("error")).toObject().value(QStringLiteral("code")).toString(),
+                 QStringLiteral("NO_ADVICE"));
+    }
+
+    // report.now 立即 flush 一次 outbox（方案 §4.1）。
+    void reportNowFlushesOutbox()
+    {
+        HypervisorEngine engine;
+        QVERIFY(engine.loadDefaultRules());
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        HypervisorEngine::Session sessions[5];
+        for (int i = 0; i < 5; ++i) {
+            sessions[i].bound = true;
+            sessions[i].userKey = QStringLiteral("subject-%1").arg(i);
+            const QJsonObject recorded = engine.handle(request(QStringLiteral("record"), recordParams(83, kNow)),
+                                                       &sessions[i], kNow);
+            QVERIFY2(recorded.value(QStringLiteral("ok")).toBool(),
+                     qPrintable(QJsonDocument(recorded).toJson(QJsonDocument::Compact)));
+        }
+        // outbox 在数据就绪后才启用：避免 record 的自动 flush 提前写出。
+        engine.setServerSideOutbox(dir.filePath(QStringLiteral("outbox.jsonl")),
+                                    QStringLiteral("dev-1"), QStringLiteral("edge-1"));
+        const QJsonObject response = engine.handle(
+            request(QStringLiteral("report.now"), {}), &sessions[0], kNow);
+        QVERIFY2(response.value(QStringLiteral("ok")).toBool(),
+                 qPrintable(QJsonDocument(response).toJson(QJsonDocument::Compact)));
+        const QJsonObject health = engine.handle(request(QStringLiteral("health"), {}), nullptr, kNow);
+        QVERIFY2(response.value(QStringLiteral("result")).toObject()
+                     .value(QStringLiteral("written")).toInt() == 3,
+                 qPrintable(QStringLiteral("response=%1 health=%2")
+                                .arg(QString::fromUtf8(QJsonDocument(response).toJson(QJsonDocument::Compact)),
+                                     QString::fromUtf8(QJsonDocument(health).toJson(QJsonDocument::Compact)))));
+    }
+
+    // 方案 §4.6：同一 subject×metric×1h 只贡献一次。
+    void oneHourContributionIsDeduplicated()
+    {
+        FeatureStore store;
+        RecordInput input;
+        input.record = QStringLiteral("measurement.blood_pressure");
+        input.moduleId = 83;
+        input.moduleInstance = QStringLiteral("bp-1");
+        input.payload = payload(150, 95, 105);
+        for (int user = 0; user < 5; ++user) {
+            for (int i = 2; i >= 0; --i) {
+                input.tsMs = kNow - i * 60000;
+                QVERIFY(store.ingest(QStringLiteral("user-%1").arg(user), input, kNow).accepted);
+            }
+        }
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        ServerSideAggregator aggregator;
+        aggregator.setOutbox(dir.filePath(QStringLiteral("outbox.jsonl")),
+                             QStringLiteral("dev-1"), QStringLiteral("edge-1"));
+        QCOMPARE(aggregator.flush(store, kNow, true), 3);
+        // 同一小时再次 flush：所有 subject 已贡献过，不应重复写出。
+        QCOMPARE(aggregator.flush(store, kNow, true), 0);
+    }
+
+    void featuresCarryStdAndWindowBounds()
+    {
+        FeatureStore store;
+        RecordInput input;
+        input.record = QStringLiteral("measurement.blood_pressure");
+        input.moduleId = 83;
+        input.moduleInstance = QStringLiteral("bp-1");
+        input.payload = payload(150, 95, 105);
+        for (int i = 2; i >= 0; --i) {
+            input.tsMs = kNow - i * 60000;
+            QVERIFY(store.ingest(QStringLiteral("u1"), input, kNow).accepted);
+        }
+        const FeatureSnapshot snapshot = store.snapshotForModule(QStringLiteral("u1"), 83, kNow);
+        QCOMPARE(snapshot.metrics.size(), 3);
+        const WindowFeature five = snapshot.metrics.first().windows.value(QStringLiteral("5m"));
+        QCOMPARE(five.windowMs, 5LL * 60 * 1000);
+        QCOMPARE(five.windowStartMs, kNow - 5LL * 60 * 1000);
+        QCOMPARE(five.std, 0.0);   // 三条同值
+        // 无 7 天基线数据时 z 保持 0，不伪造异常。
+        QCOMPARE(five.z, 0.0);
+    }
+
     void ipcFrameRoundTrip()
     {
         const QJsonObject message = request(QStringLiteral("hello"), {});
