@@ -1181,7 +1181,7 @@ install(FILES config/hypervisor-rules.default.json
         DESTINATION share/orange-pi-terminal COMPONENT TerminalRuntime)
 install(FILES packaging/mt-hypervisor.socket packaging/mt-hypervisor.service
         DESTINATION share/orange-pi-terminal/systemd COMPONENT TerminalRuntime)
-install(FILES packaging/hypervisord.sysusers.conf
+install(FILES packaging/mt-hypervisor.sysusers.conf
         DESTINATION share/orange-pi-terminal/systemd COMPONENT TerminalRuntime)
 install(FILES packaging/hypervisord.user.socket packaging/hypervisord.user.service
         DESTINATION share/orange-pi-terminal/systemd/user COMPONENT TerminalRuntime)

@@ -55,8 +55,9 @@ install -Dm644 "$ROOT/pi_terminal/packaging/mt-hypervisor.socket" \
     /etc/systemd/system/mt-hypervisor.socket
 install -Dm644 "$ROOT/pi_terminal/packaging/mt-hypervisor.service" \
     /etc/systemd/system/mt-hypervisor.service
-install -Dm644 "$ROOT/pi_terminal/packaging/hypervisord.sysusers.conf" \
-    /etc/sysusers.d/hypervisord.conf
+install -Dm644 "$ROOT/pi_terminal/packaging/mt-hypervisor.sysusers.conf" \
+    /etc/sysusers.d/mt-hypervisor.conf
+rm -f /etc/sysusers.d/hypervisord.conf
 
 systemctl daemon-reload
 # 迁移：旧单元与新的监听同一路径，必须先停用再删除，否则新 socket 起不来。
