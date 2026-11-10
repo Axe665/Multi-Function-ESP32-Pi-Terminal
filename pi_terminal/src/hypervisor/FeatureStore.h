@@ -19,7 +19,10 @@ public:
         int duplicates = 0;
     };
 
-    IngestResult ingest(const QString &userKey, const RecordInput &record, qint64 nowMs);
+    // allowHistorical=true 用于 7 天基线回填：接受 7 天内的历史点；
+    // 实时推送仍只接受 24h（方案 §4.2：实时转发 + 补读对账分开）。
+    IngestResult ingest(const QString &userKey, const RecordInput &record, qint64 nowMs,
+                        bool allowHistorical = false);
     FeatureSnapshot snapshot(const QString &userKey, qint64 nowMs) const;
     FeatureSnapshot snapshotForModule(const QString &userKey, int moduleId, qint64 nowMs) const;
     // 服务端匿名聚合用：当前进程内所有用户的快照（不含明文用户 ID）。

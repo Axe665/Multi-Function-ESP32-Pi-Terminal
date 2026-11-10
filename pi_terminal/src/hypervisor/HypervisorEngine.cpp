@@ -109,13 +109,17 @@ QJsonObject HypervisorEngine::record(const QJsonObject &params, Session *session
     if (!params.value(QStringLiteral("ts_ms")).isDouble())
         return ipc::failure(QString(), QStringLiteral("INVALID_ARGUMENT"), QStringLiteral("ts_ms required"));
     input.tsMs = static_cast<qint64>(params.value(QStringLiteral("ts_ms")).toDouble());
-    if (input.tsMs <= 0 || input.tsMs > nowMs + 5LL * 60 * 1000 || input.tsMs < nowMs - 24LL * 60 * 60 * 1000)
+    // 实时通道 24h；基线回填通道 7 天。窗口校验必须在调 FeatureStore 之前一致。
+    const bool backfill = params.value(QStringLiteral("backfill")).toBool();
+    const qint64 windowStart = nowMs - (backfill ? 7LL * 24 * 60 * 60 * 1000
+                                                 : 24LL * 60 * 60 * 1000);
+    if (input.tsMs <= 0 || input.tsMs > nowMs + 5LL * 60 * 1000 || input.tsMs < windowStart)
         return ipc::failure(QString(), QStringLiteral("INVALID_ARGUMENT"), QStringLiteral("ts_ms outside window"));
     input.payload = params.value(QStringLiteral("payload")).toObject();
     if (input.payload.isEmpty())
         return ipc::failure(QString(), QStringLiteral("INVALID_ARGUMENT"), QStringLiteral("payload required"));
 
-    const FeatureStore::IngestResult ingested = store_.ingest(session->userKey, input, nowMs);
+    const FeatureStore::IngestResult ingested = store_.ingest(session->userKey, input, nowMs, backfill);
     if (!ingested.accepted)
         return ipc::failure(QString(), QStringLiteral("INVALID_ARGUMENT"), ingested.error);
 

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <QFile>
 #include <QJsonDocument>
+#include <QRegularExpression>
 #include <QTemporaryDir>
 
 #include "hypervisor/AdviceModel.h"
@@ -31,6 +32,12 @@ QJsonObject payload(int systolic, int diastolic, int pulse, int extra = 0)
 QJsonObject request(const QString &method, const QJsonObject &params, const QString &id = {})
 {
     return ipc::request(id.isEmpty() ? ipc::newId() : id, method, params);
+}
+
+// 32 hex 假名（真实运行时是 HMAC-SHA256 前 16 字节）。
+QString fakeSubject(int index)
+{
+    return QStringLiteral("%1").arg(index, 2, 16, QLatin1Char('0')).repeated(16);
 }
 
 QJsonObject recordParams(int moduleId, qint64 ts, const QJsonObject &body = payload(150, 95, 105))
@@ -147,7 +154,7 @@ private slots:
         HypervisorEngine::Session sessions[5];
         for (int i = 0; i < 5; ++i) {
             sessions[i].bound = true;
-            sessions[i].userKey = QStringLiteral("subject-%1").arg(i);
+            sessions[i].userKey = fakeSubject(i);
             const QJsonObject recorded = engine.handle(request(QStringLiteral("record"), recordParams(83, kNow)),
                                                        &sessions[i], kNow);
             QVERIFY2(recorded.value(QStringLiteral("ok")).toBool(),
@@ -180,7 +187,7 @@ private slots:
         for (int user = 0; user < 5; ++user) {
             for (int i = 2; i >= 0; --i) {
                 input.tsMs = kNow - i * 60000;
-                QVERIFY(store.ingest(QStringLiteral("user-%1").arg(user), input, kNow).accepted);
+                QVERIFY(store.ingest(fakeSubject(user), input, kNow).accepted);
             }
         }
         QTemporaryDir dir;
@@ -191,6 +198,65 @@ private slots:
         QCOMPARE(aggregator.flush(store, kNow, true), 3);
         // 同一小时再次 flush：所有 subject 已贡献过，不应重复写出。
         QCOMPARE(aggregator.flush(store, kNow, true), 0);
+    }
+
+    // 方案 §4.2：近 7 天同时段基线。实时通道仍 24h，历史点走 backfill。
+    void backfillFeedsSevenDayBaseline()
+    {
+        FeatureStore store;
+        RecordInput input;
+        input.record = QStringLiteral("measurement.blood_pressure");
+        input.moduleId = 83;
+        input.moduleInstance = QStringLiteral("bp-1");
+        input.payload = payload(150, 95, 105);
+
+        // 7 天前、同一日时段的三个基线点：90/100/110。
+        const double baseline[] = {90.0, 100.0, 110.0};
+        for (int i = 0; i < 3; ++i) {
+            input.tsMs = kNow - 7LL * 24 * 60 * 60 * 1000 + 10LL * 60 * 1000 + i * 60000;
+            QJsonObject body = payload(150, 95, 105);
+            body.insert(QStringLiteral("systolic"), baseline[i]);
+            input.payload = body;
+            QVERIFY2(store.ingest(QStringLiteral("u1"), input, kNow, true).accepted,
+                     "backfill 应接受 7 天内的历史点");
+        }
+        // 实时通道拒绝同一个历史点。
+        const FeatureStore::IngestResult rejected = store.ingest(QStringLiteral("u1"), input, kNow, false);
+        QVERIFY(!rejected.accepted);
+
+        // 当前 5 min 三个点：150。
+        input.payload = payload(150, 95, 105);
+        for (int i = 2; i >= 0; --i) {
+            input.tsMs = kNow - i * 60000;
+            QVERIFY(store.ingest(QStringLiteral("u1"), input, kNow).accepted);
+        }
+        const FeatureSnapshot snapshot = store.snapshotForModule(QStringLiteral("u1"), 83, kNow);
+        const MetricFeature *systolic = nullptr;
+        for (const MetricFeature &metric : snapshot.metrics)
+            if (metric.metric.endsWith(QStringLiteral("systolic"))) systolic = &metric;
+        QVERIFY(systolic);
+        const WindowFeature five = systolic->windows.value(QStringLiteral("5m"));
+        QCOMPARE(five.n, 3);
+        QCOMPARE(five.mean, 150.0);
+        // 基线 mean=100、std≈8.16，z=(150-100)/std 应明显大于 1。
+        QVERIFY2(five.z > 1.0, qPrintable(QStringLiteral("z=%1").arg(five.z)));
+    }
+
+    // Engine 层：record 带 backfill=true 才允许历史点。
+    void engineAcceptsBackfillFlag()
+    {
+        HypervisorEngine engine;
+        QVERIFY(engine.loadDefaultRules());
+        HypervisorEngine::Session session;
+        QVERIFY(engine.handle(request(QStringLiteral("hello"),
+                                      {{QStringLiteral("user_id"), QStringLiteral("u1")}}),
+                              &session, kNow).value(QStringLiteral("ok")).toBool());
+        QJsonObject params = recordParams(83, kNow - 3LL * 24 * 60 * 60 * 1000);
+        QVERIFY(!engine.handle(request(QStringLiteral("record"), params), &session, kNow)
+                     .value(QStringLiteral("ok")).toBool());
+        params.insert(QStringLiteral("backfill"), true);
+        QVERIFY(engine.handle(request(QStringLiteral("record"), params), &session, kNow)
+                    .value(QStringLiteral("ok")).toBool());
     }
 
     void featuresCarryStdAndWindowBounds()
@@ -480,7 +546,7 @@ private slots:
         for (int user = 0; user < 5; ++user) {
             for (int i = 2; i >= 0; --i) {
                 input.tsMs = kNow - i * 60000;
-                QVERIFY(store.ingest(QStringLiteral("user-%1").arg(user), input, kNow).accepted);
+                QVERIFY(store.ingest(fakeSubject(user), input, kNow).accepted);
             }
         }
         QTemporaryDir dir;
@@ -496,8 +562,19 @@ private slots:
         QCOMPARE(batch.value(QStringLiteral("privacy")).toObject().value(QStringLiteral("k")).toInt(), 5);
         QCOMPARE(batch.value(QStringLiteral("aggregates")).toArray().size(), 3);
         for (const QJsonValue &value : batch.value(QStringLiteral("aggregates")).toArray()) {
-            QCOMPARE(value.toObject().value(QStringLiteral("n_subjects")).toInt(), 5);
-            QVERIFY(!value.toObject().contains(QStringLiteral("user_id")));
+            const QJsonObject aggregate = value.toObject();
+            QCOMPARE(aggregate.value(QStringLiteral("n_subjects")).toInt(), 5);
+            QVERIFY(!aggregate.contains(QStringLiteral("user_id")));
+            // 方案 §4.6：subject 只出前 8 hex，且不得出现完整假名。
+            const QJsonArray subjects = aggregate.value(QStringLiteral("subjects")).toArray();
+            QCOMPARE(subjects.size(), 5);
+            for (const QJsonValue &subject : subjects) {
+                const QString prefix = subject.toString();
+                QCOMPARE(prefix.size(), 8);
+                QVERIFY2(QRegularExpression(QStringLiteral("^[0-9a-f]{8}$"))
+                             .match(prefix).hasMatch(),
+                         qPrintable(prefix));
+            }
         }
     }
 

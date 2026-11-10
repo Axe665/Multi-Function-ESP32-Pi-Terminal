@@ -63,6 +63,13 @@ int ServerSideAggregator::flush(const FeatureStore &store, qint64 nowMs, bool fo
         if (bucket.hourMs != hourBucket) continue; // 只写当前小时
         const int subjects = bucket.subjects.size();
         if (subjects < kAnonymity || bucket.samples < kAnonymity) continue;
+        // 方案 §4.6：subject 只保留前 8 hex 用于边内去重（32-bit 前缀，不可还原）。
+        QStringList prefixes;
+        prefixes.reserve(bucket.subjects.size());
+        for (const QString &subject : bucket.subjects) prefixes.append(subject.left(8));
+        prefixes.sort();
+        QJsonArray subjectArray;
+        for (const QString &prefix : prefixes) subjectArray.append(prefix);
         aggregates.append(QJsonObject{
             {QStringLiteral("metric"), bucket.metric},
             {QStringLiteral("module_id"), bucket.moduleId},
@@ -73,6 +80,7 @@ int ServerSideAggregator::flush(const FeatureStore &store, qint64 nowMs, bool fo
             {QStringLiteral("slope"), bucket.slopeSum / subjects},
             {QStringLiteral("z"), bucket.zSum / subjects},
             {QStringLiteral("k"), kAnonymity},
+            {QStringLiteral("subjects"), subjectArray},
         });
         bucket.emitted = true;
     }

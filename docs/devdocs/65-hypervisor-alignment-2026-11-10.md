@@ -12,11 +12,12 @@
 | `health` 暴露身份状态 | `identity:{ready, kind:"hmac16"/"fallback-sha256", salt_path}`、`outbox` 开关 | `healthReportsIdentityAndCapabilities` |
 | 特征补 `std` 与窗口边界 | `WindowFeature` 新增 `std/windowStartMs/windowMs`；`featureSnapshotToJson` 输出 `std/window_start_ms/window_ms` | `featuresCarryStdAndWindowBounds` |
 | z 用"近 7 天同时段基线" | `baselineStats()`：7 天内、同日时段 ±30 min、桶数 ≥3；基线不足时 z=0 | 同测（无基线时 z=0，不伪造异常） |
-| 桶保留期支撑 7 天基线 | 分钟桶保留从 24 h 扩到 **7 天**（原始点仍 5 min） | 现有窗口测试不受影响 |
+| 桶保留期支撑 7 天基线 | 分钟桶与去重表都扩到 **7 天**（原始点仍 5 min） | 现有窗口测试不受影响 |
 | `advice.req` 方法名 | `advise` 别名；`capabilities` 同时列出两者 | `adviceReqAliasMatchesAdvise` |
 | `report.now {reason}` | 立即 `flush(force=true)`，返回 `{written:N}` | `reportNowFlushesOutbox` |
+| `subjects` 前 8 hex（契约 draft.3） | 见上 | ✅ |
 | 同一 subject×metric×1h 最多一次 | 聚合器改为**跨 flush 累计的小时桶**（`HourBucket`），emitted 后本小时不再写 | `oneHourContributionIsDeduplicated`：第二次 flush 返回 0 |
-| 出端二次脱敏：mean 1 位小数 | `round(mean*10)/10` | 输出断言 |
+| 出端二次脱敏：subject 前 8 hex、mean 1 位小数 | 契约 `telemetry.v1` 新增可选 `subjects`（8 hex，边内去重用）；聚合器输出排序后的前 8 hex；`mean` 已截断 1 位 | `serverSideAggregationIsAnonymous` 断言 5 个 8 hex |
 | 断线退避 1 s / 5 s / 30 s | `HypervisorClient` 用 `reconnectAttempts_` 递增，连接成功清零 | 全量测试通过 |
 | user-side `appAdvice` | `ModuleAdviceApi`（模块页独立注入）：`request({record,windowMs})` → `onAdviceReady(items)`；只回当前用户 + 本模块；未登录/未连接/无模块 → `UNAVAILABLE`，不伪造建议 | `module_advice_api_test` 5/5 |
 

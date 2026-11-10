@@ -317,7 +317,7 @@ void HypervisorClient::refresh(int moduleId)
     emit stateChanged();
     const int generation = ++generation_;
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
-    const auto records = database_->queryModuleRecords(moduleId, {}, {}, now - 24LL * 60 * 60 * 1000,
+    const auto records = database_->queryModuleRecords(moduleId, {}, {}, now - 7LL * 24 * 60 * 60 * 1000,
                                                        now, 500);
     QVariantList rows;
     for (const auto &record : records) {
@@ -347,7 +347,7 @@ void HypervisorClient::refreshNext(int generation, int index, const QVariantList
         return;
     }
     const QVariantMap row = rows.at(index).toMap();
-    const QJsonObject params{
+    QJsonObject params{
         {QStringLiteral("record"), row.value(QStringLiteral("record")).toString()},
         {QStringLiteral("module_id"), row.value(QStringLiteral("moduleId")).toInt()},
         {QStringLiteral("module_instance"), row.value(QStringLiteral("instance")).toString()},
@@ -355,6 +355,10 @@ void HypervisorClient::refreshNext(int generation, int index, const QVariantList
         {QStringLiteral("source"), row.value(QStringLiteral("source")).toString()},
         {QStringLiteral("payload"), QJsonObject::fromVariantMap(row.value(QStringLiteral("payload")).toMap())},
     };
+    // 超过 24h 的点走回填通道，供 7 天基线使用；实时语义仍是 24h。
+    const qint64 ts = row.value(QStringLiteral("ts")).toLongLong();
+    if (ts < QDateTime::currentMSecsSinceEpoch() - 24LL * 60 * 60 * 1000)
+        params.insert(QStringLiteral("backfill"), true);
     sendRequest(QStringLiteral("record"), params, [this, generation, index, rows](const QJsonObject &) {
         QTimer::singleShot(0, this, [this, generation, index, rows] {
             refreshNext(generation, index + 1, rows);

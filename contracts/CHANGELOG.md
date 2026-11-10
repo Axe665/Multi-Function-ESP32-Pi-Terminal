@@ -1,5 +1,15 @@
 # CHANGELOG
 
+## 1.0.0-draft.3 — 2026-11-10
+
+HyperVisor server-side 二次脱敏对齐（方案 §4.6）。**仍待边/云签认**。
+
+- `wire/telemetry.v1.json` 的 `aggregates[]` 新增**可选** `subjects`：
+  - 每项是桶内 subject 的**前 8 hex**（32-bit 前缀），只用于边内去重；
+  - 禁止输出完整 32 hex、明文 user_id 或原始序列；
+  - 缺失时边按 `device_id + metric + window` 去重，行为与旧版一致。
+- 明确 `mean` 保留 1 位小数（端侧已实现，契约不加约束以免截断误差）。
+
 ## 1.0.0-draft.2 — 2026-11-10
 
 P0 硬化：模型接入前的口径收敛。**仍待边/云签认**。

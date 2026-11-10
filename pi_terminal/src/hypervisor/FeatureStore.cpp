@@ -92,15 +92,19 @@ QString FeatureStore::keyOf(const QString &userKey, int moduleId, const QString 
     return userKey + QLatin1Char('|') + QString::number(moduleId) + QLatin1Char('|') + metric;
 }
 
-FeatureStore::IngestResult FeatureStore::ingest(const QString &userKey, const RecordInput &record, qint64 nowMs)
+FeatureStore::IngestResult FeatureStore::ingest(const QString &userKey, const RecordInput &record,
+                                                 qint64 nowMs, bool allowHistorical)
 {
     IngestResult result;
     if (userKey.isEmpty() || record.record.isEmpty() || record.moduleId <= 0) {
         result.error = QStringLiteral("invalid record");
         return result;
     }
-    if (record.tsMs <= 0 || record.tsMs > nowMs + 5LL * 60 * 1000 || record.tsMs < nowMs - kDayMs) {
-        result.error = QStringLiteral("timestamp outside 24h window");
+    // 实时通道 24h；基线回填通道 7 天。两者分开，避免旧数据经实时路径注入。
+    const qint64 windowStart = nowMs - (allowHistorical ? kBucketWindowMs : kDayMs);
+    if (record.tsMs <= 0 || record.tsMs > nowMs + 5LL * 60 * 1000 || record.tsMs < windowStart) {
+        result.error = allowHistorical ? QStringLiteral("timestamp outside 7d backfill window")
+                                       : QStringLiteral("timestamp outside 24h window");
         return result;
     }
     QMap<QString, double> flat;
@@ -159,7 +163,8 @@ FeatureStore::IngestResult FeatureStore::ingest(const QString &userKey, const Re
     // 只在需要时清理；skeleton 的数据量很小，线性扫描足够。
     const qint64 rawCutoff = nowMs - kRawWindowMs;
     const qint64 bucketCutoff = nowMs - kBucketWindowMs;
-    const qint64 seenCutoff = nowMs - kDayMs;
+    // 去重表与桶同寿命（7 天）：回填会重复送同一批历史点。
+    const qint64 seenCutoff = nowMs - kBucketWindowMs;
     for (auto &series : series_) {
         if (series.moduleId != record.moduleId) continue;
         series.raw.erase(std::remove_if(series.raw.begin(), series.raw.end(),
