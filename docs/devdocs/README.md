@@ -14,6 +14,7 @@
 
 | 文件 | 主题 |
 |---|---|
+| `87-deploy-checklist-2026-11-10.md` | 部署批次清单：三台真机、无头 10 用户、72h、边侧配对 |
 | `86-stability-smoke-2026-11-10.md` | 稳定性冒烟：10 min RSS 采样（-2%）、脚本 ORPI_STABILITY_SECONDS |
 | `85-headless-acceptance-2026-11-10.md` | §11.1 无头模式：不加载 QML、10 用户轮换、库隔离实测 |
 | `84-acceptance-report-2026-11-10.md` | 端侧验收报告：§4.4–§11 逐条证据与未完成项 |
