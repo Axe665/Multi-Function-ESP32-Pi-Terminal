@@ -76,3 +76,8 @@ module-devkit/examples/*/module_manifest.h
 
 # Playwright CLI 会话快照
 .playwright-cli/
+
+# 模型权重与训练数据集走 GitHub Release（model-v1），不入库，见 models/README.md
+/models/**/*.onnx
+/models/**/*.jsonl.gz
+*.partdl
