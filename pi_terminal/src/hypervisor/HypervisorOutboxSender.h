@@ -31,6 +31,8 @@ public:
         QString mqttCaFile;
         QString mqttCertFile;
         QString mqttKeyFile;
+        // 方案 §8.4：边证书 SHA256 固定（可带冒号）。
+        QString mqttCertificatePin;
         // 方案 §4.6-4：返回建议只带 edge_id/device_id；端侧校验防串路。
         QString deviceId = QStringLiteral("orpi-terminal");
         QString edgeId = QStringLiteral("local-edge");
@@ -48,6 +50,7 @@ public:
     bool mqttConfigured() const { return !config_.mqttHost.isEmpty(); }
     bool mqttReady() const { return mqtt_ && mqtt_->isReady(); }
     bool mqttSubscribed() const { return mqtt_ && mqtt_->subscribed(); }
+    int mqttKeepAliveMisses() const { return mqtt_ ? mqtt_->keepAliveMisses() : 0; }
     QString mqttAdviceTopic() const { return config_.mqttAdviceTopic; }
     int identityMismatch() const { return identityMismatch_; }
     // 与 ServerSideAggregator 的 device_id/edge_id 对齐；用于校验返回归属。

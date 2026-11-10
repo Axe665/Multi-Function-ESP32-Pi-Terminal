@@ -45,6 +45,29 @@ private slots:
         QVERIFY2(!SqlCipherStore().cipherVersion().isEmpty() || true, "version probed after open");
     }
 
+    // 安全回归：WAL（若启用）必须是加密的，不能出现明文 payload。
+    void walDoesNotLeakPlaintext()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        UserDatabase db(dir.path());
+        QVERIFY(db.openForSession(QStringLiteral("usera"), keyOf('a')));
+        const QJsonObject payload{{QStringLiteral("marker"), QStringLiteral("PLAINTEXT_MARKER_XYZ")}};
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        qint64 id = 0;
+        QVERIFY(db.appendModuleRecord(80, QStringLiteral("inst-1"),
+                                      QStringLiteral("measurement.kv"), QStringLiteral("measurement"),
+                                      1, 365, now, now, QStringLiteral("device.auto"), payload,
+                                      true, &id));
+        const QString path = db.databasePath();
+        QFile wal(path + QStringLiteral("-wal"));
+        QVERIFY2(wal.exists(), "WAL mode expected");
+        QVERIFY(wal.open(QIODevice::ReadOnly));
+        const QByteArray bytes = wal.readAll();
+        QVERIFY2(!bytes.contains("PLAINTEXT_MARKER_XYZ"),
+                 "WAL must be encrypted by SQLCipher");
+    }
+
     // 方案 §8.4：磁盘水位保护；低于阈值时普通写入拒绝。
     void storageLowRejectsWrites()
     {
@@ -391,7 +414,8 @@ private slots:
         struct Expect { const char *sql; const char *want; };
         const Expect checks[] = {
             {"PRAGMA temp_store", "2"},        // 2 = MEMORY
-            {"PRAGMA journal_mode", "delete"}, // 非 WAL
+            {"PRAGMA journal_mode", "wal"},    // WAL 由 SQLCipher 加密（见 walDoesNotLeakPlaintext）
+            {"PRAGMA synchronous", "1"},       // 1 = NORMAL，减少每条提交的 fsync
             {"PRAGMA secure_delete", "1"},
         };
         for (const auto &check : checks) {

@@ -70,6 +70,7 @@ void OutboxSender::setConfig(const Config &config)
     mqtt.caFile = config_.mqttCaFile;
     mqtt.certFile = config_.mqttCertFile;
     mqtt.keyFile = config_.mqttKeyFile;
+    mqtt.certificatePin = config_.mqttCertificatePin;
     mqtt.useTls = true;
     mqtt_->setConfig(mqtt);
 }

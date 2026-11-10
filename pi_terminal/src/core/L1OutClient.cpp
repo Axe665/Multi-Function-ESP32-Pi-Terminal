@@ -1,5 +1,7 @@
 #include "core/L1OutClient.h"
 
+#include "hypervisor/HypervisorIdentity.h"
+
 #include "net/NetChannels.h"
 
 #include <QFile>
@@ -214,11 +216,23 @@ bool L1OutClient::requestCertificateRenewal()
     QTimer::singleShot(kTimeoutMs, reply, [reply] {
         if (reply->isRunning()) reply->abort();
     });
+    connect(reply, &QNetworkReply::encrypted, this, [this, reply] {
+        if (hypervisor::DeviceIdentity::certificateMatchesPin(
+                reply->sslConfiguration().peerCertificate(), config_.certificatePin))
+            return;
+        reply->setProperty("pinMismatch", true);
+        reply->abort();
+    });
     connect(reply, &QNetworkReply::finished, this, [this, reply] {
         renewalPending_ = false;
         const QByteArray body = reply->readAll();
         const QNetworkReply::NetworkError error = reply->error();
         reply->deleteLater();
+        if (reply->property("pinMismatch").toBool()) {
+            lastError_ = QStringLiteral("certificate_pin_mismatch");
+            emit renewalCompleted(false, lastError_, {});
+            return;
+        }
         if (error != QNetworkReply::NoError) {
             lastError_ = reply->errorString();
             emit renewalCompleted(false, lastError_, {});
@@ -274,10 +288,23 @@ void L1OutClient::request(const QJsonArray &metrics, const QString &locale,
     QTimer::singleShot(kTimeoutMs, reply, [reply] {
         if (reply->isRunning()) reply->abort();
     });
+    connect(reply, &QNetworkReply::encrypted, this, [this, reply] {
+        if (hypervisor::DeviceIdentity::certificateMatchesPin(
+                reply->sslConfiguration().peerCertificate(), config_.certificatePin))
+            return;
+        reply->setProperty("pinMismatch", true);
+        reply->abort();
+    });
     connect(reply, &QNetworkReply::finished, this, [this, reply, id] {
         const QByteArray body = reply->readAll();
         const QNetworkReply::NetworkError error = reply->error();
         reply->deleteLater();
+        if (reply->property("pinMismatch").toBool()) {
+            ++failures_;
+            lastError_ = QStringLiteral("certificate_pin_mismatch");
+            emit completed({}, lastError_, id);
+            return;
+        }
         if (error != QNetworkReply::NoError) {
             ++failures_;
             lastError_ = reply->errorString();

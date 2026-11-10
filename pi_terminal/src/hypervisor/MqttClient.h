@@ -7,6 +7,7 @@
 #include <QString>
 
 class QSslSocket;
+class QTimer;
 
 // 方案 §4.6/§8.2：最小 MQTT 3.1.1 客户端（QoS1 PUBLISH）。
 // 只为端侧 outbox 上报服务：CONNECT / PUBLISH / PUBACK / PINGREQ / DISCONNECT。
@@ -24,6 +25,8 @@ public:
         QString keyFile;
         // 方案 §4.6-4：边/云返回建议的订阅主题（契约未定，先占位）。
         QString adviceTopic;
+        // 方案 §8.4：证书固定（SHA256 hex，可带冒号）；空表示只校 CA。
+        QString certificatePin;
         bool useTls = true;
         int keepAliveSeconds = 60;
     };
@@ -36,6 +39,7 @@ public:
     bool isReady() const { return ready_; }
     bool subscribed() const { return subscribed_; }
     QString adviceTopic() const { return config_.adviceTopic; }
+    int keepAliveMisses() const { return keepAliveMisses_; }
 
     // 纯函数：便于协议单测。
     static QByteArray encodeConnect(const QString &clientId, int keepAliveSeconds,
@@ -69,6 +73,9 @@ signals:
 private:
     void sendConnect();
     void onConnected();
+    void startKeepAlive();
+    void stopKeepAlive();
+    void onKeepAlive();
     void onReadyRead();
     quint16 sendPublish(const QString &topic, const QByteArray &payload);
     void flushQueue();
@@ -83,4 +90,7 @@ private:
     QHash<quint16, QByteArray> inflight_;
     quint16 subscriptionId_ = 0;
     bool subscribed_ = false;
+    QTimer *keepAliveTimer_ = nullptr;
+    bool pingPending_ = false;
+    int keepAliveMisses_ = 0;
 };

@@ -64,7 +64,8 @@ public:
     void setEdgeMqttConfig(const QString &host, quint16 port, const QString &topic,
                            const QString &caFile = {}, const QString &certFile = {},
                            const QString &keyFile = {},
-                           const QString &adviceTopic = {});
+                           const QString &adviceTopic = {},
+                           const QString &certificatePin = {});
     // 方案 §4.8：网络恢复/定时器驱动 outbox 重试（内存队列 + 发送器）。
     void tickOutbox(qint64 nowMs);
     QString analyticsPath() const { return analytics_.path(); }

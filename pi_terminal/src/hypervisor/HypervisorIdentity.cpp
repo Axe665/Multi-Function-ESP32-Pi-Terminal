@@ -31,6 +31,17 @@ QByteArray hmacSha256(const QByteArray &key, const QByteArray &data)
 
 }  // namespace
 
+bool DeviceIdentity::certificateMatchesPin(const QSslCertificate &cert, const QString &pin)
+{
+    QString normalized = pin.trimmed().toLower();
+    normalized.remove(QLatin1Char(':'));
+    normalized.remove(QLatin1Char(' '));
+    if (normalized.isEmpty()) return true;   // 未配置 pin：沿用 CA 校验
+    if (cert.isNull()) return false;
+    const QByteArray digest = cert.digest(QCryptographicHash::Sha256).toHex();
+    return QString::fromLatin1(digest) == normalized;
+}
+
 QString DeviceIdentity::defaultStateDir()
 {
     const QString override = qEnvironmentVariable("ORANGE_PI_HV_STATE_DIR").trimmed();

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QByteArray>
+#include <QSslCertificate>
 #include <QString>
 
 namespace hypervisor {
@@ -39,6 +40,8 @@ public:
                             const QString &uid, qint64 exp, const QString &sig);
 
     static QString defaultStateDir();
+    // 方案 §8.4：证书固定。pin 为 SHA256 hex（可带冒号），空 pin 表示只校 CA。
+    static bool certificateMatchesPin(const QSslCertificate &cert, const QString &pin);
 
 private:
     QByteArray salt_;

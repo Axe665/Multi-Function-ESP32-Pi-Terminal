@@ -172,6 +172,12 @@ private slots:
         QCOMPARE(MqttClient::encodePuback(9), QByteArray::fromHex("40020009"));
     }
 
+    void encodesPing()
+    {
+        QCOMPARE(MqttClient::encodePing(), QByteArray::fromHex("c000"));
+        QCOMPARE(MqttClient::encodeDisconnect(), QByteArray::fromHex("e000"));
+    }
+
     void queuesBeforeReady()
     {
         FakeBroker broker;

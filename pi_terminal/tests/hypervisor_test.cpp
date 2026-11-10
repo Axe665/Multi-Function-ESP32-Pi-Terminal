@@ -5,6 +5,7 @@
 #include <QFile>
 #include <QJsonDocument>
 #include <QRegularExpression>
+#include <QSslCertificate>
 #include <QTemporaryDir>
 
 #include "hypervisor/AdviceModel.h"
@@ -375,6 +376,14 @@ private slots:
         // 没有 manifest 的模块回退通用校验，不因缺包而拒收。
         QVERIFY(engine.handle(request(QStringLiteral("record"), recordParams(84, kNow)),
                               &session, kNow).value(QStringLiteral("ok")).toBool());
+    }
+
+    // 方案 §8.4：证书固定；空 pin 只校 CA，非空 pin 必须匹配证书 SHA256。
+    void certificatePinMatches()
+    {
+        const QSslCertificate empty;
+        QVERIFY(DeviceIdentity::certificateMatchesPin(empty, QString()));
+        QVERIFY(!DeviceIdentity::certificateMatchesPin(empty, QStringLiteral("00")));
     }
 
     // 方案 §4.6-4：边/云返回的建议只接受白名单字段与取值域。

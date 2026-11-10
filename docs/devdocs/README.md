@@ -14,6 +14,7 @@
 
 | 文件 | 主题 |
 |---|---|
+| `99-v11-fixes-2026-11-11.md` | v11 修复：MQTT keepalive、证书固定、WAL 存储评估（p95 10.2ms→0.5ms，WAL 加密回归） |
 | `98-v10-fixes-2026-11-11.md` | v10 修复：续期生效/自动调度、返回 device/edge 校验、DB 写入 p95 与 headless 内存实测（DB 预算未达标） |
 | `97-v9-cert-mqtt-2026-11-11.md` | v9 尾项：证书续期网络实现（端侧契约/落盘/错误码）与 MQTT 建议订阅（SUBSCRIBE/SUBACK/PUBLISH/PUBACK） |
 | `96-v9-fixes-2026-11-11.md` | v9 收尾：hello.server/capabilities、按模块限流、证书续期与 MQTT 订阅占位 |

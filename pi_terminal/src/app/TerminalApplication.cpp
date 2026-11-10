@@ -391,6 +391,7 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
         baseL1Out_.caFile = qEnvironmentVariable("ORANGE_PI_L1OUT_CA").trimmed();
         baseL1Out_.certFile = qEnvironmentVariable("ORANGE_PI_L1OUT_CERT").trimmed();
         baseL1Out_.keyFile = qEnvironmentVariable("ORANGE_PI_L1OUT_KEY").trimmed();
+        baseL1Out_.certificatePin = qEnvironmentVariable("ORANGE_PI_EDGE_CERT_PIN").trimmed();
         hypervisorClient_.setL1OutConfig(baseL1Out_);
     }
     // 方案 §0.1-10/§4.7：配对成功后，若部署未指定 endpoint，用配对的边作为出端地址；

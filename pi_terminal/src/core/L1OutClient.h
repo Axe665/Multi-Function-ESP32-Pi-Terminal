@@ -23,6 +23,8 @@ public:
         QString caFile;
         QString certFile;
         QString keyFile;
+        // 方案 §8.4：边证书 SHA256 固定（可带冒号）；空表示只校 CA。
+        QString certificatePin;
     };
 
     explicit L1OutClient(QObject *parent = nullptr);

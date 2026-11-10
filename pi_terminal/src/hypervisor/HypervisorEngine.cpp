@@ -285,7 +285,8 @@ void HypervisorEngine::setEdgeConfig(const QUrl &endpoint, const QString &caFile
 
 void HypervisorEngine::setEdgeMqttConfig(const QString &host, quint16 port, const QString &topic,
                                          const QString &caFile, const QString &certFile,
-                                         const QString &keyFile, const QString &adviceTopic)
+                                         const QString &keyFile, const QString &adviceTopic,
+                                         const QString &certificatePin)
 {
     OutboxSender::Config config = outboxSender_.config();
     config.mqttHost = host;
@@ -295,6 +296,7 @@ void HypervisorEngine::setEdgeMqttConfig(const QString &host, quint16 port, cons
     config.mqttCertFile = certFile;
     config.mqttKeyFile = keyFile;
     config.mqttAdviceTopic = adviceTopic;
+    config.mqttCertificatePin = certificatePin;
     outboxSender_.setConfig(config);
 }
 
@@ -541,6 +543,7 @@ QJsonObject HypervisorEngine::health(qint64 nowMs) const
             {QStringLiteral("ready"), outboxSender_.mqttReady()},
             {QStringLiteral("last_error"), outboxSender_.mqttLastError()},
             {QStringLiteral("subscribed"), outboxSender_.mqttSubscribed()},
+            {QStringLiteral("keepalive_misses"), outboxSender_.mqttKeepAliveMisses()},
             {QStringLiteral("advice_topic"), outboxSender_.mqttAdviceTopic()},
             {QStringLiteral("identity_mismatch"), outboxSender_.identityMismatch()},
         }},

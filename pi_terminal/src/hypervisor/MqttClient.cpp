@@ -1,17 +1,25 @@
 #include "hypervisor/MqttClient.h"
 
+#include "hypervisor/HypervisorIdentity.h"
+
 #include <QFile>
 #include <QSslCertificate>
 #include <QSslConfiguration>
 #include <QSslKey>
 #include <QSslSocket>
+#include <QTimer>
 #include <QUuid>
 
 namespace {
 constexpr int kMaxQueue = 200;
 }
 
-MqttClient::MqttClient(QObject *parent) : QObject(parent) {}
+MqttClient::MqttClient(QObject *parent) : QObject(parent)
+{
+    keepAliveTimer_ = new QTimer(this);
+    keepAliveTimer_->setSingleShot(false);
+    connect(keepAliveTimer_, &QTimer::timeout, this, &MqttClient::onKeepAlive);
+}
 
 MqttClient::~MqttClient()
 {
@@ -188,7 +196,16 @@ void MqttClient::connectToBroker()
             }
         }
         socket_->setSslConfiguration(ssl);
-        connect(socket_, &QSslSocket::encrypted, this, &MqttClient::onConnected);
+        connect(socket_, &QSslSocket::encrypted, this, [this] {
+            // 方案 §8.4：证书固定；不匹配直接断开。
+            if (!hypervisor::DeviceIdentity::certificateMatchesPin(socket_->peerCertificate(),
+                                                       config_.certificatePin)) {
+                emit errorOccurred(QStringLiteral("certificate_pin_mismatch"));
+                socket_->abort();
+                return;
+            }
+            onConnected();
+        });
         socket_->connectToHostEncrypted(config_.host, config_.port);
     } else {
         connect(socket_, &QSslSocket::connected, this, &MqttClient::onConnected);
@@ -199,6 +216,35 @@ void MqttClient::connectToBroker()
 void MqttClient::onConnected()
 {
     sendConnect();
+}
+
+void MqttClient::startKeepAlive()
+{
+    if (!keepAliveTimer_) return;
+    pingPending_ = false;
+    // 方案 §4.6/§12：keepalive 用于区分“链路劣化”与“无数据”。
+    const int interval = qMax(5000, config_.keepAliveSeconds * 750);
+    keepAliveTimer_->start(interval);
+}
+
+void MqttClient::stopKeepAlive()
+{
+    if (keepAliveTimer_) keepAliveTimer_->stop();
+    pingPending_ = false;
+}
+
+void MqttClient::onKeepAlive()
+{
+    if (!socket_ || !ready_) return;
+    if (pingPending_) {
+        // 上一次 PINGREQ 没有 PINGRESP：判定链路失效，主动断开触发重连。
+        ++keepAliveMisses_;
+        stopKeepAlive();
+        socket_->abort();
+        return;
+    }
+    writeFrame(encodePing());
+    pingPending_ = true;
 }
 
 void MqttClient::sendConnect()
@@ -229,6 +275,7 @@ void MqttClient::onReadyRead()
                 ready_ = true;
                 emit ready();
                 flushQueue();
+                startKeepAlive();
                 // 方案 §4.6-4：配置了建议主题就订阅；主题由边侧契约给出。
                 if (!config_.adviceTopic.isEmpty()) {
                     subscriptionId_ = nextPacketId_++;
@@ -244,6 +291,8 @@ void MqttClient::onReadyRead()
                                                         | static_cast<quint8>(frame.at(1)));
                 if (inflight_.remove(id) > 0) emit published(id);
             }
+        } else if (type == 0xD0) {  // PINGRESP
+            pingPending_ = false;
         } else if (type == 0x90) {  // SUBACK
             if (frame.size() >= 2) {
                 const quint16 id = static_cast<quint16>((static_cast<quint8>(frame.at(0)) << 8)
@@ -309,6 +358,7 @@ void MqttClient::disconnectFromBroker()
     ready_ = false;
     subscribed_ = false;
     subscriptionId_ = 0;
+    stopKeepAlive();
     // 连接级状态必须清：packetId 重连后从 1 重新分配，旧 inflight 会张冠李戴。
     readBuffer_.clear();
     inflight_.clear();
