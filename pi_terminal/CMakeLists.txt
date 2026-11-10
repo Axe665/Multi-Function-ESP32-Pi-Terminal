@@ -289,6 +289,7 @@ add_library(terminal_core STATIC
     src/core/PrivacySettings.cpp src/core/PrivacySettings.h
     src/core/L1OutClient.cpp src/core/L1OutClient.h
     src/core/DemoMode.cpp src/core/DemoMode.h
+    src/core/EdgeDiscovery.cpp src/core/EdgeDiscovery.h
     src/core/ModuleDataApi.cpp src/core/ModuleDataApi.h
     src/core/FetchBudget.cpp src/core/FetchBudget.h
     src/net/NetPolicy.cpp src/net/NetPolicy.h src/net/NetChannels.h
@@ -836,6 +837,10 @@ if(BUILD_TESTING)
     add_executable(backup_job_test tests/backup_job_test.cpp)
     target_link_libraries(backup_job_test PRIVATE terminal_security Qt6::Test)
     add_test(NAME backup_async_job COMMAND backup_job_test)
+
+    add_executable(edge_discovery_test tests/edge_discovery_test.cpp)
+    target_link_libraries(edge_discovery_test PRIVATE terminal_core Qt6::Test)
+    add_test(NAME edge_discovery COMMAND edge_discovery_test)
 
     add_executable(demo_mode_test tests/demo_mode_test.cpp)
     target_link_libraries(demo_mode_test PRIVATE terminal_core Qt6::Test)

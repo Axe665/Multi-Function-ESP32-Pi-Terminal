@@ -2861,6 +2861,27 @@ ApplicationWindow {
                         }
 
                         // ---- 7 网络连接管理：联网总闸 + 各功能入口 + 热点开关 ----
+                        SettingsGroup {
+                            Layout.fillWidth:true
+                            visible:win.settingsSection===7
+                            headerVisible:false
+                            iconName:"radar";accentColor:"#35a9ff";title:I18n.t("发现边");subtitle:I18n.t("局域网 mDNS 发现（CA 指纹校验）")
+                            CarButton {objectName:"discoverEdge";text:I18n.t("扫描局域网");onClicked:edgeDiscovery.start()}
+                            CarText {
+                                visible:edgeDiscovery.edges.length===0
+                                text:edgeDiscovery.scanning?I18n.t("扫描中…"):I18n.t("未发现可信边。mDNS 只做发现，连接仍走 mTLS。")
+                                subdued:true;Layout.fillWidth:true;wrapMode:Text.Wrap
+                            }
+                            Repeater {
+                                model:edgeDiscovery.edges
+                                CarText {
+                                    required property var modelData
+                                    text:modelData.name+" · "+modelData.address+":"+modelData.port
+                                    subdued:true;Layout.fillWidth:true;maximumLineCount:1;elide:Text.ElideMiddle
+                                }
+                            }
+                        }
+
                         NetworkPermissions {
                             Layout.fillWidth:true
                             visible:win.settingsSection===7

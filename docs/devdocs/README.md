@@ -14,6 +14,7 @@
 
 | 文件 | 主题 |
 |---|---|
+| `78-edge-discovery-2026-11-10.md` | §4.7 mDNS 边发现：avahi-browse、CA 指纹信任根、假边拒绝 |
 | `77-attachments-demo-seed-2026-11-10.md` | §4.4 attachments/导出确认、§8.5 演示数据注入脚本 |
 | `76-acceptance-2026-11-10.md` | §11 验收：性能 p95、稳定性脚本、数据质量检查 |
 | `75-failure-modes-2026-11-10.md` | §4.8：聚合库损坏重建、磁盘满内存队列、补传、提示注入 |

@@ -361,6 +361,10 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
     // 方案 §8.5：--demo 或环境变量进入演示模式；同意记录写入 config/demo/consent.json。
     demoMode_.setActive(options.isSet("demo") || qEnvironmentVariableIsSet("ORANGE_PI_DEMO_MODE"));
     engine_.rootContext()->setContextProperty("demoMode", &demoMode_);
+    // 方案 §4.7：mDNS 发现只做发现；CA 指纹信任根由部署环境预置。
+    edgeDiscovery_.setTrustedFingerprint(
+        qEnvironmentVariable("ORANGE_PI_EDGE_CA_FINGERPRINT").trimmed());
+    engine_.rootContext()->setContextProperty("edgeDiscovery", &edgeDiscovery_);
     engine_.rootContext()->setContextProperty("desktopDebug", options.isSet("demo"));
     // 登录/锁屏：QML 只调这些方法，服务端再做会话与权限校验。
     engine_.rootContext()->setContextProperty("sessionManager", &session_);

@@ -1,0 +1,63 @@
+#pragma once
+
+#include <QMap>
+#include <QObject>
+#include <QString>
+#include <QVariantList>
+
+#include <optional>
+
+class QProcess;
+
+// 方案 §4.7：mDNS 只负责发现，不替代 NetworkGate。
+// 发现后仍走 mTLS；TXT 的 CA 指纹必须与预置信任根比对，假边被拒。
+class EdgeDiscovery : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(bool available READ available CONSTANT)
+    Q_PROPERTY(bool scanning READ scanning NOTIFY changed)
+    Q_PROPERTY(QVariantList edges READ edges NOTIFY changed)
+    Q_PROPERTY(int rejected READ rejected NOTIFY changed)
+
+public:
+    struct EdgeService {
+        QString name;
+        QString host;
+        QString address;
+        quint16 port = 0;
+        QString caFingerprint;
+        QMap<QString, QString> txt;
+    };
+
+    explicit EdgeDiscovery(QObject *parent = nullptr);
+    ~EdgeDiscovery() override;
+
+    bool available() const;
+    bool scanning() const { return process_ != nullptr; }
+    QVariantList edges() const { return edges_; }
+    int rejected() const { return rejected_; }
+
+    // 预置信任根（sha256 hex，可带冒号）。空表示不信任任何边。
+    void setTrustedFingerprint(const QString &fingerprint);
+    QString trustedFingerprint() const { return trusted_; }
+
+    Q_INVOKABLE void start();
+    Q_INVOKABLE void stop();
+
+    // 纯函数：解析 `avahi-browse -rpt` 的 `=` 行；TXT 为逗号分隔的 k=v。
+    static std::optional<EdgeService> parseResolvedLine(const QString &line);
+    // 规范化（去冒号/空白、小写）后比较。
+    static bool fingerprintMatches(const QString &trusted, const QString &advertised);
+
+signals:
+    void changed();
+    void discoveryFailed(const QString &reason);
+
+private:
+    void consumeLine(const QString &line);
+    void finish();
+
+    QProcess *process_ = nullptr;
+    QString trusted_;
+    QVariantList edges_;
+    int rejected_ = 0;
+};
