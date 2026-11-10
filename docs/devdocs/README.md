@@ -14,6 +14,7 @@
 
 | 文件 | 主题 |
 |---|---|
+| `80-system-signed-hello-2026-11-10.md` | 系统级 `--require-hello-sig` 开启与签名 hello 实测 |
 | `79-system-service-enable-2026-11-10.md` | 系统级 hypervisord 启用：socket 权限、device-key 组读、rpath 修复 |
 | `78-edge-discovery-2026-11-10.md` | §4.7 mDNS 边发现：avahi-browse、CA 指纹信任根、假边拒绝 |
 | `77-attachments-demo-seed-2026-11-10.md` | §4.4 attachments/导出确认、§8.5 演示数据注入脚本 |
