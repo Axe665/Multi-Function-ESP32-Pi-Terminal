@@ -14,6 +14,7 @@
 
 | 文件 | 主题 |
 |---|---|
+| `90-full-alignment-v5-2026-11-10.md` | 全量对照 v5：逐段重读 v2.2，发现 subject 16 hex（P0-4）、出端 16 hex（P0-5）、appAdvice 形态/锁屏/L3 保留等 |
 | `89-p2-hardening-2026-11-10.md` | P2 批次：`origin=rule`、全局演示横幅、边发现提示端点、`mt-hypervisor` 单元迁移、subject 口径 |
 | `88-privacy-plumbing-2026-11-10.md` | P0 收口：`privacy.set` 群体开关下发、L1-out `request_id`、个性化阻断出端 |
 | `87-deploy-checklist-2026-11-10.md` | 部署批次清单：三台真机、无头 10 用户、72h、边侧配对 |
