@@ -14,6 +14,7 @@
 
 | 文件 | 主题 |
 |---|---|
+| `98-v10-fixes-2026-11-11.md` | v10 修复：续期生效/自动调度、返回 device/edge 校验、DB 写入 p95 与 headless 内存实测（DB 预算未达标） |
 | `97-v9-cert-mqtt-2026-11-11.md` | v9 尾项：证书续期网络实现（端侧契约/落盘/错误码）与 MQTT 建议订阅（SUBSCRIBE/SUBACK/PUBLISH/PUBACK） |
 | `96-v9-fixes-2026-11-11.md` | v9 收尾：hello.server/capabilities、按模块限流、证书续期与 MQTT 订阅占位 |
 | `95-v8-notes-2026-11-11.md` | v8 收尾：§2.3 会话绑定口径、NTP 边界、证书吊销握手失败可观测（含方案修订建议） |

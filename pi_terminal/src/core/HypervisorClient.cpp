@@ -14,6 +14,7 @@
 #include <QDir>
 #include <QEventLoop>
 #include <QFileInfo>
+#include <QSettings>
 #include <QStandardPaths>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -87,6 +88,17 @@ HypervisorClient::HypervisorClient(QObject *parent) : QObject(parent)
                             ok ? QStringLiteral("ok") : QStringLiteral("failed"));
         l1outStatus_.insert(QStringLiteral("renewal_error"), error);
         l1outStatus_.insert(QStringLiteral("renewal_path"), path);
+        if (ok && l1out_) {
+            // 续期成功后 L1OutClient 已把 certFile 指向 .renewed，这里刷新到期信息。
+            const QDateTime expiry = l1out_->certificateExpiry();
+            const int days = L1OutClient::daysUntil(expiry, QDateTime::currentDateTime());
+            l1outCert_ = QVariantMap{
+                {QStringLiteral("configured"), true},
+                {QStringLiteral("expiry"), expiry.isValid() ? expiry.toMSecsSinceEpoch() : 0},
+                {QStringLiteral("days_left"), days},
+                {QStringLiteral("warning"), days >= 0 && days <= 30},
+            };
+        }
         emit stateChanged();
     });
     reconnectTimer_ = new QTimer(this);
@@ -416,6 +428,15 @@ void HypervisorClient::setL1OutConfig(const L1OutClient::Config &config)
         {QStringLiteral("last_error"), l1out_->lastError()},
         {QStringLiteral("renewal"), QStringLiteral("idle")},
     };
+    // 方案 §0.2-12：到期前 30 天自动续期（每天最多尝试一次）。
+    QSettings settings;
+    const QString lastAttempt = settings.value(QStringLiteral("l1out/last-renewal-attempt"))
+                                    .toString();
+    if (l1out_->configured() && L1OutClient::renewalDue(days, lastAttempt, QDate::currentDate())) {
+        settings.setValue(QStringLiteral("l1out/last-renewal-attempt"),
+                          QDate::currentDate().toString(Qt::ISODate));
+        l1out_->requestCertificateRenewal();
+    }
     emit stateChanged();
 }
 

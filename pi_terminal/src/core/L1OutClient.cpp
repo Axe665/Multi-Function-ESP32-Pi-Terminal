@@ -161,6 +161,13 @@ QString L1OutClient::renewedCertificatePath(const QString &certFile)
     return certFile.isEmpty() ? QString() : certFile + QStringLiteral(".renewed");
 }
 
+bool L1OutClient::renewalDue(int daysLeft, const QString &lastAttemptIsoDate,
+                             const QDate &today)
+{
+    if (daysLeft < 0 || daysLeft > 30) return false;
+    return lastAttemptIsoDate != today.toString(Qt::ISODate);
+}
+
 bool L1OutClient::validateCertificatePem(const QByteArray &pem, QSslCertificate *out)
 {
     if (pem.isEmpty()) return false;
@@ -241,6 +248,8 @@ bool L1OutClient::requestCertificateRenewal()
             return;
         }
         lastError_.clear();
+        // 方案 §0.2-12：续期结果立即生效（内存指向新证书），文件保留供重启。
+        config_.certFile = path;
         emit renewalCompleted(true, QString(), path);
     });
     return true;

@@ -390,8 +390,13 @@ private slots:
               {"text":"ok info","risk":"info","confidence":0.2}
             ]})";
         int moduleId = 0;
-        const QVector<AdviceItem> items = OutboxSender::parseAdviceResponse(body, &moduleId);
+        QString deviceId;
+        QString edgeId;
+        const QVector<AdviceItem> items =
+            OutboxSender::parseAdviceResponse(body, &moduleId, &deviceId, &edgeId);
         QCOMPARE(moduleId, 83);
+        QCOMPARE(deviceId, QStringLiteral("dev-1"));
+        QCOMPARE(edgeId, QStringLiteral("edge-1"));
         QCOMPARE(items.size(), 2);
         QCOMPARE(items.first().risk, QStringLiteral("watch"));
         QCOMPARE(items.first().confidence, 0.72);

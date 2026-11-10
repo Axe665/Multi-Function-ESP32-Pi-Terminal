@@ -16,7 +16,24 @@
 
 #include <cstdio>
 
+#include <QFile>
+
 namespace {
+qint64 selfRssKb()
+{
+    QFile file(QStringLiteral("/proc/self/status"));
+    if (!file.open(QIODevice::ReadOnly)) return -1;
+    for (const QByteArray &line : file.readAll().split('\n')) {
+        if (line.startsWith("VmRSS:")) {
+            const QList<QByteArray> parts = line.mid(6).trimmed().split(' ');
+            bool ok = false;
+            const qint64 value = parts.value(0).toLongLong(&ok);
+            return ok ? value : -1;
+        }
+    }
+    return -1;
+}
+
 void logLine(const QString &message)
 {
     std::fprintf(stderr, "[%s] %s\n",
@@ -135,6 +152,7 @@ int main(int argc, char **argv)
         if (index % roster.size() == 0) {
             ++completedRounds;
             if (rounds > 0 && completedRounds >= rounds) {
+                logLine(QStringLiteral("rss_kb=%1").arg(selfRssKb()));
                 logLine(QStringLiteral("完成 %1 轮，退出").arg(completedRounds));
                 session.logout();
                 QTimer::singleShot(0, &app, &QCoreApplication::quit);

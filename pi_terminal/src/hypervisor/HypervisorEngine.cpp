@@ -302,6 +302,8 @@ void HypervisorEngine::setServerSideOutbox(const QString &path, const QString &d
                                            const QString &edgeId)
 {
     serverSide_.setOutbox(path, deviceId, edgeId);
+    // 方案 §4.6-4：MQTT/HTTPS 返回建议按同一身份校验。
+    outboxSender_.setIdentity(deviceId, edgeId);
     serverSide_.setAnalytics(&analytics_);
 }
 
@@ -540,6 +542,7 @@ QJsonObject HypervisorEngine::health(qint64 nowMs) const
             {QStringLiteral("last_error"), outboxSender_.mqttLastError()},
             {QStringLiteral("subscribed"), outboxSender_.mqttSubscribed()},
             {QStringLiteral("advice_topic"), outboxSender_.mqttAdviceTopic()},
+            {QStringLiteral("identity_mismatch"), outboxSender_.identityMismatch()},
         }},
         {QStringLiteral("edge_advice"), outboxSender_.edgeAdvice()},
         {QStringLiteral("outbox_dropped"), outboxDropped()},

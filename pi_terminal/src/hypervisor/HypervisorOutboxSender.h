@@ -31,6 +31,9 @@ public:
         QString mqttCaFile;
         QString mqttCertFile;
         QString mqttKeyFile;
+        // 方案 §4.6-4：返回建议只带 edge_id/device_id；端侧校验防串路。
+        QString deviceId = QStringLiteral("orpi-terminal");
+        QString edgeId = QStringLiteral("local-edge");
     };
 
     explicit OutboxSender(QObject *parent = nullptr);
@@ -46,6 +49,9 @@ public:
     bool mqttReady() const { return mqtt_ && mqtt_->isReady(); }
     bool mqttSubscribed() const { return mqtt_ && mqtt_->subscribed(); }
     QString mqttAdviceTopic() const { return config_.mqttAdviceTopic; }
+    int identityMismatch() const { return identityMismatch_; }
+    // 与 ServerSideAggregator 的 device_id/edge_id 对齐；用于校验返回归属。
+    void setIdentity(const QString &deviceId, const QString &edgeId);
     QString mqttLastError() const { return mqttLastError_; }
 
     // 取最多 10 条到期记录异步发送；返回本次发起的条数。
@@ -56,7 +62,9 @@ public:
 
     // 方案 §4.6-4：边/云返回的集体化建议只带 edge/device/module，不带 subject。
     // 纯函数，便于白名单单测；非法条目（空文本/未知 risk/越界 confidence）丢弃。
-    static QVector<AdviceItem> parseAdviceResponse(const QByteArray &body, int *moduleId = nullptr);
+    static QVector<AdviceItem> parseAdviceResponse(const QByteArray &body, int *moduleId = nullptr,
+                                                   QString *deviceId = nullptr,
+                                                   QString *edgeId = nullptr);
 
 private:
     // QoS1 的 PUBACK 还没回来的行：断线/超时要回退重试，不能一直挂着。
@@ -78,6 +86,7 @@ private:
     int delivered_ = 0;
     int failed_ = 0;
     int edgeAdvice_ = 0;
+    int identityMismatch_ = 0;
     QString mqttLastError_;
 };
 

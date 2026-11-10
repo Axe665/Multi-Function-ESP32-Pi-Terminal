@@ -175,11 +175,20 @@ void OutboxSender::send(AnalyticsStore &store, const AnalyticsStore::OutboxRow &
     });
 }
 
-QVector<AdviceItem> OutboxSender::parseAdviceResponse(const QByteArray &body, int *moduleId)
+void OutboxSender::setIdentity(const QString &deviceId, const QString &edgeId)
+{
+    config_.deviceId = deviceId.isEmpty() ? QStringLiteral("orpi-terminal") : deviceId;
+    config_.edgeId = edgeId.isEmpty() ? QStringLiteral("local-edge") : edgeId;
+}
+
+QVector<AdviceItem> OutboxSender::parseAdviceResponse(const QByteArray &body, int *moduleId,
+                                                      QString *deviceId, QString *edgeId)
 {
     QVector<AdviceItem> out;
     const QJsonObject root = QJsonDocument::fromJson(body).object();
     if (moduleId) *moduleId = root.value(QStringLiteral("module_id")).toInt(0);
+    if (deviceId) *deviceId = root.value(QStringLiteral("device_id")).toString();
+    if (edgeId) *edgeId = root.value(QStringLiteral("edge_id")).toString();
     const QJsonArray advice = root.value(QStringLiteral("advice")).toArray();
     for (const QJsonValue &value : advice) {
         const QJsonObject object = value.toObject();
@@ -202,7 +211,16 @@ QVector<AdviceItem> OutboxSender::parseAdviceResponse(const QByteArray &body, in
 void OutboxSender::ingestAdvice(AnalyticsStore &store, const QByteArray &body, qint64 nowMs)
 {
     int moduleId = 0;
-    const QVector<AdviceItem> items = parseAdviceResponse(body, &moduleId);
+    QString deviceId;
+    QString edgeId;
+    const QVector<AdviceItem> items =
+        parseAdviceResponse(body, &moduleId, &deviceId, &edgeId);
+    // 方案 §4.6-4：返回必须属于本设备/本边；空字段按旧行为放行。
+    if ((!deviceId.isEmpty() && !config_.deviceId.isEmpty() && deviceId != config_.deviceId)
+        || (!edgeId.isEmpty() && !config_.edgeId.isEmpty() && edgeId != config_.edgeId)) {
+        ++identityMismatch_;
+        return;
+    }
     for (const AdviceItem &item : items) {
         // 边/云返回的是设备级建议：subject 为空，source=edge。
         if (store.insertAdvice(QString(), moduleId, item, QStringLiteral("edge"), nowMs))

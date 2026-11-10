@@ -65,6 +65,9 @@ public:
     static QUrl renewalUrl(const QUrl &endpoint);
     static QString renewedCertificatePath(const QString &certFile);
     static bool validateCertificatePem(const QByteArray &pem, QSslCertificate *out = nullptr);
+    // 自动续期调度：到期前 30 天内、当天未尝试过。
+    static bool renewalDue(int daysLeft, const QString &lastAttemptIsoDate,
+                           const QDate &today);
     static int daysUntil(const QDateTime &expiry, const QDateTime &now);
 
     // 异步；无配置/网络失败都通过 completed(items=空, error) 回退到本地。
