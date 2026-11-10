@@ -3,6 +3,7 @@
 #include "net/NetChannels.h"
 
 #include <QFile>
+#include <QSaveFile>
 #include <QCryptographicHash>
 #include <QJsonDocument>
 #include <QNetworkAccessManager>
@@ -110,26 +111,8 @@ int L1OutClient::daysUntil(const QDateTime &expiry, const QDateTime &now)
     return static_cast<int>(now.date().daysTo(expiry.date()));
 }
 
-bool L1OutClient::requestCertificateRenewal()
+void L1OutClient::configureSsl(QNetworkRequest &request) const
 {
-    // 边侧续期 endpoint/载荷尚未定义：这里明确返回“不可用”，不伪造成功。
-    lastError_ = config_.certFile.isEmpty() ? QStringLiteral("renewal_unavailable")
-                                            : QStringLiteral("renewal_api_pending");
-    return false;
-}
-
-void L1OutClient::request(const QJsonArray &metrics, const QString &locale,
-                          const QString &requestId)
-{
-    if (!configured()) {
-        emit completed({}, QStringLiteral("l1out not configured"), requestId);
-        return;
-    }
-    // 回调必须能判断“这是哪次请求的响应”：切模块后旧响应要丢弃。
-    const QString id = requestId.isEmpty() ? QUuid::createUuid().toString(QUuid::WithoutBraces)
-                                           : requestId;
-    QNetworkRequest request(config_.endpoint);
-    request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
     QSslConfiguration ssl = request.sslConfiguration();
     ssl.setProtocol(QSsl::TlsV1_3);
     if (!config_.caFile.isEmpty()) {
@@ -152,6 +135,130 @@ void L1OutClient::request(const QJsonArray &metrics, const QString &locale,
         }
     }
     request.setSslConfiguration(ssl);
+}
+
+QJsonObject L1OutClient::buildRenewalPayload(const QByteArray &currentCertificateSha256)
+{
+    return QJsonObject{
+        {QStringLiteral("schema"), QStringLiteral("orpi.edge.cert-renew.v1")},
+        {QStringLiteral("current_certificate_sha256"),
+         QString::fromLatin1(currentCertificateSha256.toHex())},
+    };
+}
+
+QUrl L1OutClient::renewalUrl(const QUrl &endpoint)
+{
+    QUrl url;
+    url.setScheme(endpoint.scheme());
+    url.setHost(endpoint.host());
+    url.setPort(endpoint.port());
+    url.setPath(QStringLiteral("/v1/cert/renew"));
+    return url;
+}
+
+QString L1OutClient::renewedCertificatePath(const QString &certFile)
+{
+    return certFile.isEmpty() ? QString() : certFile + QStringLiteral(".renewed");
+}
+
+bool L1OutClient::validateCertificatePem(const QByteArray &pem, QSslCertificate *out)
+{
+    if (pem.isEmpty()) return false;
+    const QList<QSslCertificate> chain = QSslCertificate::fromData(pem, QSsl::Pem);
+    if (chain.isEmpty() || chain.first().isNull()) return false;
+    if (out) *out = chain.first();
+    return true;
+}
+
+bool L1OutClient::requestCertificateRenewal()
+{
+    if (renewalPending_) {
+        lastError_ = QStringLiteral("renewal_in_progress");
+        emit renewalCompleted(false, lastError_, {});
+        return false;
+    }
+    if (!configured() || config_.certFile.isEmpty()) {
+        lastError_ = QStringLiteral("renewal_unavailable");
+        emit renewalCompleted(false, lastError_, {});
+        return false;
+    }
+    QFile certFile(config_.certFile);
+    if (!certFile.open(QIODevice::ReadOnly)) {
+        lastError_ = QStringLiteral("current_certificate_unreadable");
+        emit renewalCompleted(false, lastError_, {});
+        return false;
+    }
+    const QList<QSslCertificate> chain =
+        QSslCertificate::fromData(certFile.readAll(), QSsl::Pem);
+    if (chain.isEmpty() || chain.first().isNull()) {
+        lastError_ = QStringLiteral("current_certificate_invalid");
+        emit renewalCompleted(false, lastError_, {});
+        return false;
+    }
+    const QByteArray sha =
+        QCryptographicHash::hash(chain.first().toDer(), QCryptographicHash::Sha256);
+
+    QNetworkRequest request(renewalUrl(config_.endpoint));
+    request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+    configureSsl(request);
+    renewalPending_ = true;
+    QNetworkReply *reply = manager_->post(
+        request, QJsonDocument(buildRenewalPayload(sha)).toJson(QJsonDocument::Compact));
+    QTimer::singleShot(kTimeoutMs, reply, [reply] {
+        if (reply->isRunning()) reply->abort();
+    });
+    connect(reply, &QNetworkReply::finished, this, [this, reply] {
+        renewalPending_ = false;
+        const QByteArray body = reply->readAll();
+        const QNetworkReply::NetworkError error = reply->error();
+        reply->deleteLater();
+        if (error != QNetworkReply::NoError) {
+            lastError_ = reply->errorString();
+            emit renewalCompleted(false, lastError_, {});
+            return;
+        }
+        const QJsonObject root = QJsonDocument::fromJson(body).object();
+        const QByteArray pem =
+            root.value(QStringLiteral("certificate_pem")).toString().toUtf8();
+        QSslCertificate renewed;
+        if (!validateCertificatePem(pem, &renewed)) {
+            lastError_ = QStringLiteral("invalid_renewed_certificate");
+            emit renewalCompleted(false, lastError_, {});
+            return;
+        }
+        const QString path = renewedCertificatePath(config_.certFile);
+        QSaveFile out(path);
+        if (!out.open(QIODevice::WriteOnly)) {
+            lastError_ = QStringLiteral("cannot_write_renewed_certificate");
+            emit renewalCompleted(false, lastError_, {});
+            return;
+        }
+        out.write(pem);
+        out.setPermissions(QFile::ReadOwner | QFile::WriteOwner);
+        if (!out.commit()) {
+            lastError_ = QStringLiteral("cannot_write_renewed_certificate");
+            emit renewalCompleted(false, lastError_, {});
+            return;
+        }
+        lastError_.clear();
+        emit renewalCompleted(true, QString(), path);
+    });
+    return true;
+}
+
+void L1OutClient::request(const QJsonArray &metrics, const QString &locale,
+                          const QString &requestId)
+{
+    if (!configured()) {
+        emit completed({}, QStringLiteral("l1out not configured"), requestId);
+        return;
+    }
+    // 回调必须能判断“这是哪次请求的响应”：切模块后旧响应要丢弃。
+    const QString id = requestId.isEmpty() ? QUuid::createUuid().toString(QUuid::WithoutBraces)
+                                           : requestId;
+    QNetworkRequest request(config_.endpoint);
+    request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+    configureSsl(request);
 
     QNetworkReply *reply =
         manager_->post(request, QJsonDocument(buildPayload(metrics, locale, id)).toJson(QJsonDocument::Compact));

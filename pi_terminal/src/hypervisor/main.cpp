@@ -66,6 +66,10 @@ int main(int argc, char **argv)
                                       QStringLiteral("MQTT 客户端证书 PEM"), QStringLiteral("path"));
     QCommandLineOption mqttKeyOption(QStringLiteral("mqtt-key"),
                                      QStringLiteral("MQTT 客户端私钥 PEM"), QStringLiteral("path"));
+    QCommandLineOption mqttAdviceTopicOption(
+        QStringLiteral("mqtt-advice-topic"),
+        QStringLiteral("边/云返回建议的订阅主题（契约由边侧给出；缺省不订阅）"),
+        QStringLiteral("topic"));
     QCommandLineOption auditOption(QStringLiteral("audit-log"),
         QStringLiteral("DB 只读直连审计 JSONL（默认状态目录/audit.jsonl）"),
         QStringLiteral("path"));
@@ -92,6 +96,7 @@ int main(int argc, char **argv)
     parser.addOption(mqttCaOption);
     parser.addOption(mqttCertOption);
     parser.addOption(mqttKeyOption);
+    parser.addOption(mqttAdviceTopicOption);
     parser.addOption(modulesOption);
     parser.process(app);
 
@@ -133,7 +138,8 @@ int main(int argc, char **argv)
         const quint16 port = parser.value(mqttPortOption).toUShort(&portOk);
         engine.setEdgeMqttConfig(parser.value(mqttHostOption), portOk ? port : 8883,
                                  parser.value(mqttTopicOption), parser.value(mqttCaOption),
-                                 parser.value(mqttCertOption), parser.value(mqttKeyOption));
+                                 parser.value(mqttCertOption), parser.value(mqttKeyOption),
+                                 parser.value(mqttAdviceTopicOption));
     }
     if (parser.isSet(edgeUrlOption)) {
         engine.setEdgeConfig(QUrl(parser.value(edgeUrlOption)), parser.value(edgeCaOption),

@@ -34,6 +34,8 @@ public:
     void setConfig(const Config &config) { config_ = config; }
     bool configured() const { return !config_.host.isEmpty(); }
     bool isReady() const { return ready_; }
+    bool subscribed() const { return subscribed_; }
+    QString adviceTopic() const { return config_.adviceTopic; }
 
     // 纯函数：便于协议单测。
     static QByteArray encodeConnect(const QString &clientId, int keepAliveSeconds,
@@ -43,6 +45,10 @@ public:
     static QByteArray encodePing();
     // 方案 §4.6-4：订阅占位（MQTT 3.1.1 SUBSCRIBE，QoS 1）。实际订阅等边侧契约。
     static QByteArray encodeSubscribe(const QString &topic, quint16 packetId);
+    static QByteArray encodePuback(quint16 packetId);
+    // 解码 PUBLISH 的 body（固定头之后的部分）；返回 topic/payload/qos/packetId。
+    static bool decodePublishFrame(const QByteArray &body, quint8 header, QString *topic,
+                                   QByteArray *payload, quint16 *packetId, int *qos);
     static QByteArray encodeDisconnect();
     static QByteArray encodeRemainingLength(int length);
     static int decodeRemainingLength(const QByteArray &data, int *offset);
@@ -57,6 +63,8 @@ signals:
     void closed();
     void errorOccurred(const QString &message);
     void published(quint16 packetId);
+    // 方案 §4.6-4：边/云返回的集体化建议（topic + payload）。
+    void messageReceived(const QString &topic, const QByteArray &payload);
 
 private:
     void sendConnect();
@@ -73,4 +81,6 @@ private:
     quint16 nextPacketId_ = 1;
     QQueue<QPair<QString, QByteArray>> queue_;
     QHash<quint16, QByteArray> inflight_;
+    quint16 subscriptionId_ = 0;
+    bool subscribed_ = false;
 };

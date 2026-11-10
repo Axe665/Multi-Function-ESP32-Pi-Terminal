@@ -150,6 +150,28 @@ private slots:
         QCOMPARE(static_cast<quint8>(frame.at(offset + 15)), quint8(1));
     }
 
+    // 方案 §4.6-4：解码 PUBLISH（QoS1）并回 PUBACK。
+    void decodesPublishFrame()
+    {
+        const QByteArray frame =
+            MqttClient::encodePublish(QStringLiteral("orpi/advice/dev-1"),
+                                      QByteArrayLiteral("{\"advice\":[]}"), 9, 1);
+        int offset = 1;
+        const int remaining = MqttClient::decodeRemainingLength(frame, &offset);
+        const quint8 header = static_cast<quint8>(frame.at(0));
+        const QByteArray body = frame.mid(offset, remaining);
+        QString topic;
+        QByteArray payload;
+        quint16 packetId = 0;
+        int qos = -1;
+        QVERIFY(MqttClient::decodePublishFrame(body, header, &topic, &payload, &packetId, &qos));
+        QCOMPARE(topic, QStringLiteral("orpi/advice/dev-1"));
+        QCOMPARE(payload, QByteArrayLiteral("{\"advice\":[]}"));
+        QCOMPARE(packetId, quint16(9));
+        QCOMPARE(qos, 1);
+        QCOMPARE(MqttClient::encodePuback(9), QByteArray::fromHex("40020009"));
+    }
+
     void queuesBeforeReady()
     {
         FakeBroker broker;

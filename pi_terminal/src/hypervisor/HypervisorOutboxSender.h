@@ -44,6 +44,7 @@ public:
     // 方案 §4.6/§4.8：health 暴露 MQTT 通道状态，便于部署排查“为什么不出端”。
     bool mqttConfigured() const { return !config_.mqttHost.isEmpty(); }
     bool mqttReady() const { return mqtt_ && mqtt_->isReady(); }
+    bool mqttSubscribed() const { return mqtt_ && mqtt_->subscribed(); }
     QString mqttAdviceTopic() const { return config_.mqttAdviceTopic; }
     QString mqttLastError() const { return mqttLastError_; }
 

@@ -2828,6 +2828,16 @@ ApplicationWindow {
                                     else notify(I18n.t("续期不可用"),I18n.t("边侧续期接口尚未配置（%1）").arg(String(r.error||"")),true,I18n.t("证书"),"shield")
                                 }
                             }
+                            CarText {
+                                objectName:"l1outRenewalStatus"
+                                visible:hypervisorClient.l1outStatus.renewal==="ok"
+                                        || hypervisorClient.l1outStatus.renewal==="failed"
+                                text:hypervisorClient.l1outStatus.renewal==="ok"
+                                     ? I18n.t("新证书已保存：%1（重启后生效）").arg(hypervisorClient.l1outStatus.renewal_path||"")
+                                     : I18n.t("续期失败：%1").arg(hypervisorClient.l1outStatus.renewal_error||"")
+                                color:hypervisorClient.l1outStatus.renewal==="ok" ? "#57c7a3" : "#ffdaa0"
+                                Layout.fillWidth:true;wrapMode:Text.Wrap
+                            }
                             // 方案 §11.1：证书吊销/握手失败端侧靠失败回退，连续失败要可见。
                             CarText {
                                 objectName:"l1outFailure"

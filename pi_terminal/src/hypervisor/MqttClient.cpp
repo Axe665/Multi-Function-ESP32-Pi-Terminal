@@ -106,6 +106,39 @@ QByteArray MqttClient::encodeSubscribe(const QString &topic, quint16 packetId)
     return frame;
 }
 
+QByteArray MqttClient::encodePuback(quint16 packetId)
+{
+    QByteArray frame;
+    frame.append(static_cast<char>(0x40));
+    frame.append(static_cast<char>(0x02));
+    frame.append(static_cast<char>((packetId >> 8) & 0xFF));
+    frame.append(static_cast<char>(packetId & 0xFF));
+    return frame;
+}
+
+bool MqttClient::decodePublishFrame(const QByteArray &body, quint8 header, QString *topic,
+                                    QByteArray *payload, quint16 *packetId, int *qos)
+{
+    if (body.size() < 2) return false;
+    const int topicLen = (static_cast<quint8>(body.at(0)) << 8)
+                         | static_cast<quint8>(body.at(1));
+    if (topicLen <= 0 || body.size() < 2 + topicLen) return false;
+    int offset = 2 + topicLen;
+    const int level = (header >> 1) & 0x03;
+    quint16 id = 0;
+    if (level > 0) {
+        if (body.size() < offset + 2) return false;
+        id = static_cast<quint16>((static_cast<quint8>(body.at(offset)) << 8)
+                                  | static_cast<quint8>(body.at(offset + 1)));
+        offset += 2;
+    }
+    if (topic) *topic = QString::fromUtf8(body.mid(2, topicLen));
+    if (payload) *payload = body.mid(offset);
+    if (packetId) *packetId = id;
+    if (qos) *qos = level;
+    return true;
+}
+
 QByteArray MqttClient::encodePing()
 {
     return QByteArrayLiteral("\xC0\x00");
@@ -196,6 +229,12 @@ void MqttClient::onReadyRead()
                 ready_ = true;
                 emit ready();
                 flushQueue();
+                // 方案 §4.6-4：配置了建议主题就订阅；主题由边侧契约给出。
+                if (!config_.adviceTopic.isEmpty()) {
+                    subscriptionId_ = nextPacketId_++;
+                    if (nextPacketId_ == 0) nextPacketId_ = 1;
+                    writeFrame(encodeSubscribe(config_.adviceTopic, subscriptionId_));
+                }
             } else {
                 emit errorOccurred(QStringLiteral("mqtt connack refused: %1").arg(code));
             }
@@ -204,6 +243,22 @@ void MqttClient::onReadyRead()
                 const quint16 id = static_cast<quint16>((static_cast<quint8>(frame.at(0)) << 8)
                                                         | static_cast<quint8>(frame.at(1)));
                 if (inflight_.remove(id) > 0) emit published(id);
+            }
+        } else if (type == 0x90) {  // SUBACK
+            if (frame.size() >= 2) {
+                const quint16 id = static_cast<quint16>((static_cast<quint8>(frame.at(0)) << 8)
+                                                        | static_cast<quint8>(frame.at(1)));
+                const quint8 code = frame.size() >= 3 ? static_cast<quint8>(frame.at(2)) : 0x80;
+                if (id == subscriptionId_ && code != 0x80) subscribed_ = true;
+            }
+        } else if (type == 0x30) {  // PUBLISH（QoS0/1/2）
+            QString topic;
+            QByteArray payload;
+            quint16 id = 0;
+            int level = 0;
+            if (decodePublishFrame(frame, header, &topic, &payload, &id, &level)) {
+                if (level == 1) writeFrame(encodePuback(id));
+                emit messageReceived(topic, payload);
             }
         }
     }
@@ -252,6 +307,8 @@ void MqttClient::disconnectFromBroker()
     socket_->deleteLater();
     socket_ = nullptr;
     ready_ = false;
+    subscribed_ = false;
+    subscriptionId_ = 0;
     // 连接级状态必须清：packetId 重连后从 1 重新分配，旧 inflight 会张冠李戴。
     readBuffer_.clear();
     inflight_.clear();

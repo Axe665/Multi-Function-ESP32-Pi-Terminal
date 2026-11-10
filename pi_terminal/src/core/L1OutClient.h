@@ -9,6 +9,8 @@
 #include <QUrl>
 
 class QNetworkAccessManager;
+class QNetworkRequest;
+class QSslCertificate;
 
 // 方案 §4.5 user-side 出端：只发 L1-out 脱敏趋势（mean/slope/z/n/window），
 // 经本机 34007 advice 通道 → 边/云模型；不带 userId/subject/min/max。
@@ -51,8 +53,18 @@ public:
     // 方案 §11.1：证书吊销/握手失败可观测（端侧靠握手失败回退）。
     int consecutiveFailures() const { return failures_; }
     QString lastError() const { return lastError_; }
-    // 方案 §0.2-12：证书续期占位（边侧 API 未定，不发起网络请求）。
+
+    // 方案 §0.2-12：证书续期。端侧契约（边侧按 mTLS 身份签发）：
+    //   POST <endpoint>/v1/cert/renew
+    //   {"schema":"orpi.edge.cert-renew.v1","current_certificate_sha256":"<hex>"}
+    //   → {"certificate_pem":"-----BEGIN CERTIFICATE-----..."}
+    // 成功时把新证书写到 <certFile>.renewed（0600），由部署脚本/重启加载。
+    // 返回 false 表示立即不可用（未配置/已在续期/当前证书不可读）。
     bool requestCertificateRenewal();
+    static QJsonObject buildRenewalPayload(const QByteArray &currentCertificateSha256);
+    static QUrl renewalUrl(const QUrl &endpoint);
+    static QString renewedCertificatePath(const QString &certFile);
+    static bool validateCertificatePem(const QByteArray &pem, QSslCertificate *out = nullptr);
     static int daysUntil(const QDateTime &expiry, const QDateTime &now);
 
     // 异步；无配置/网络失败都通过 completed(items=空, error) 回退到本地。
@@ -63,9 +75,14 @@ public:
 signals:
     void completed(const QVariantList &items, const QString &error,
                    const QString &requestId);
+    // 续期结果：ok 时 path 指向新证书；失败时 error 为原因码/网络错误。
+    void renewalCompleted(bool ok, const QString &error, const QString &path);
 
 private:
+    void configureSsl(QNetworkRequest &request) const;
+
     QNetworkAccessManager *manager_ = nullptr;
+    bool renewalPending_ = false;
     Config config_;
     int failures_ = 0;
     QString lastError_;

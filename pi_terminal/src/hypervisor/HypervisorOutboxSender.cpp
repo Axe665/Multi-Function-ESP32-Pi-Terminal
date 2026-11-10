@@ -45,6 +45,13 @@ OutboxSender::OutboxSender(QObject *parent) : QObject(parent)
         mqttInflight_.remove(packetId);
         if (store_->markOutboxSent(rowId, QDateTime::currentMSecsSinceEpoch())) ++delivered_;
     });
+    // 方案 §4.6-4：边/云返回的集体化建议（MQTT 订阅）。
+    connect(mqtt_, &MqttClient::messageReceived, this,
+            [this](const QString &topic, const QByteArray &payload) {
+        if (!store_) return;
+        if (!config_.mqttAdviceTopic.isEmpty() && topic != config_.mqttAdviceTopic) return;
+        ingestAdvice(*store_, payload, QDateTime::currentMSecsSinceEpoch());
+    });
     // 断线时未收到 PUBACK 的行不能永远留在 inflight：按可重试失败交还 outbox。
     connect(mqtt_, &MqttClient::closed, this, [this] {
         failAllInflight(QDateTime::currentMSecsSinceEpoch());

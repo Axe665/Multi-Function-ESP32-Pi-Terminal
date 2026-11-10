@@ -121,18 +121,36 @@ private slots:
         QVERIFY(!L1OutClient::allowed(true, false, false));
     }
 
-    // 方案 §0.2-12：续期接口未定，端侧明确返回不可用，不伪造成功。
-    void certificateRenewalIsExplicitlyUnavailable()
+    // 方案 §0.2-12：续期请求的端侧契约与失败路径。
+    void certificateRenewalContract()
     {
         L1OutClient client;
+        QSignalSpy renewals(&client, &L1OutClient::renewalCompleted);
         QVERIFY(!client.requestCertificateRenewal());
         QCOMPARE(client.lastError(), QStringLiteral("renewal_unavailable"));
+        QCOMPARE(renewals.count(), 1);
+        QCOMPARE(renewals.first().at(1).toString(), QStringLiteral("renewal_unavailable"));
+
         L1OutClient::Config config;
         config.endpoint = QUrl(QStringLiteral("https://edge.example:8443/v1/model/trend"));
         config.certFile = QStringLiteral("/nonexistent/cert.pem");
         client.setConfig(config);
         QVERIFY(!client.requestCertificateRenewal());
-        QCOMPARE(client.lastError(), QStringLiteral("renewal_api_pending"));
+        QCOMPARE(client.lastError(), QStringLiteral("current_certificate_unreadable"));
+
+        // 纯函数：URL/载荷/落盘路径/PEM 校验。
+        QCOMPARE(L1OutClient::renewalUrl(config.endpoint).toString(),
+                 QStringLiteral("https://edge.example:8443/v1/cert/renew"));
+        const QJsonObject payload =
+            L1OutClient::buildRenewalPayload(QByteArray::fromHex("00112233"));
+        QCOMPARE(payload.value(QStringLiteral("schema")).toString(),
+                 QStringLiteral("orpi.edge.cert-renew.v1"));
+        QCOMPARE(payload.value(QStringLiteral("current_certificate_sha256")).toString(),
+                 QStringLiteral("00112233"));
+        QCOMPARE(L1OutClient::renewedCertificatePath(QStringLiteral("/etc/cert.pem")),
+                 QStringLiteral("/etc/cert.pem.renewed"));
+        QVERIFY(!L1OutClient::validateCertificatePem(QByteArrayLiteral("not a cert")));
+        QVERIFY(!L1OutClient::validateCertificatePem(QByteArray()));
     }
 
     void unconfiguredClientFallsBackToLocal()

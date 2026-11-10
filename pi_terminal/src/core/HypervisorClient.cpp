@@ -81,6 +81,14 @@ HypervisorClient::HypervisorClient(QObject *parent) : QObject(parent)
             }
         }
     });
+    connect(l1out_, &L1OutClient::renewalCompleted, this,
+            [this](bool ok, const QString &error, const QString &path) {
+        l1outStatus_.insert(QStringLiteral("renewal"),
+                            ok ? QStringLiteral("ok") : QStringLiteral("failed"));
+        l1outStatus_.insert(QStringLiteral("renewal_error"), error);
+        l1outStatus_.insert(QStringLiteral("renewal_path"), path);
+        emit stateChanged();
+    });
     reconnectTimer_ = new QTimer(this);
     reconnectTimer_->setSingleShot(true);
     reconnectTimer_->setInterval(1000);
@@ -376,10 +384,16 @@ void HypervisorClient::pushPrivacy()
 QVariantMap HypervisorClient::renewL1OutCertificate()
 {
     if (!l1out_)
-        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("l1out not configured")}};
-    const bool ok = l1out_->requestCertificateRenewal();
-    return {{QStringLiteral("ok"), ok},
-            {QStringLiteral("error"), ok ? QString() : l1out_->lastError()},
+        return {{QStringLiteral("ok"), false},
+                {QStringLiteral("error"), QStringLiteral("l1out not configured")}};
+    // 异步：提交成功返回 submitted，结果通过 l1outStatus.renewal 回填。
+    const bool submitted = l1out_->requestCertificateRenewal();
+    if (!submitted)
+        return {{QStringLiteral("ok"), false},
+                {QStringLiteral("error"), l1out_->lastError()},
+                {QStringLiteral("certificate"), l1outCert_}};
+    return {{QStringLiteral("ok"), true},
+            {QStringLiteral("status"), QStringLiteral("submitted")},
             {QStringLiteral("certificate"), l1outCert_}};
 }
 
@@ -400,6 +414,7 @@ void HypervisorClient::setL1OutConfig(const L1OutClient::Config &config)
         {QStringLiteral("configured"), l1out_->configured()},
         {QStringLiteral("failures"), l1out_->consecutiveFailures()},
         {QStringLiteral("last_error"), l1out_->lastError()},
+        {QStringLiteral("renewal"), QStringLiteral("idle")},
     };
     emit stateChanged();
 }

@@ -14,6 +14,7 @@
 
 | 文件 | 主题 |
 |---|---|
+| `97-v9-cert-mqtt-2026-11-11.md` | v9 尾项：证书续期网络实现（端侧契约/落盘/错误码）与 MQTT 建议订阅（SUBSCRIBE/SUBACK/PUBLISH/PUBACK） |
 | `96-v9-fixes-2026-11-11.md` | v9 收尾：hello.server/capabilities、按模块限流、证书续期与 MQTT 订阅占位 |
 | `95-v8-notes-2026-11-11.md` | v8 收尾：§2.3 会话绑定口径、NTP 边界、证书吊销握手失败可观测（含方案修订建议） |
 | `94-v8-fixes-2026-11-11.md` | v8 端侧修复：record 的 kind/schema_version、advice.req request_id、磁盘水位保护与 health.storage |
