@@ -7,15 +7,30 @@
 #      file-daemon、orpi-egress（内核出站白名单）与 net-proxy 的策略引导 drop-in
 #   3. 安装 polkit 策略（允许 net-policy-helper 改 nftables）
 #   4. 建模块只读目录
-#   5. 启用并启动 net-proxy 与 file-daemon
+#   5. 启用并启动 net-proxy 与 file-daemon；orpi-egress 仅在目标机（aarch64）
+#      启用，开发机跳过并清理旧规则（见下方 ENABLE_EGRESS）
 #   6. 自检并打印状态
 #
 # 用法：sudo build_scripts/deploy_pi.sh [build-dir]   默认 build-dir=pi_terminal/build
+#       ORPI_ENABLE_EGRESS=0/1 可强制跳过/启用出口白名单。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD="${1:-$ROOT/pi_terminal/build}"
 PREFIX=/usr
+
+# 出口白名单（orpi-egress）只在真机启用：真机上终端由 kiosk/自启动拉起，
+# 绑 app.slice 才有意义；开发机上终端是手动启动的，规则会把整个用户会话
+# （浏览器、微信、DSH）一起 reject——2026-11-11 本机踩过一次。
+# 判定：所有 x86 设备一律视为开发机、不自启；其它架构（aarch64/armv7）视为
+# 终端真机。可用 ORPI_ENABLE_EGRESS=0/1 强制覆盖。
+ENABLE_EGRESS="${ORPI_ENABLE_EGRESS:-}"
+if [ -z "$ENABLE_EGRESS" ]; then
+    case "$(uname -m)" in
+        x86_64|i386|i486|i586|i686) ENABLE_EGRESS=0 ;;
+        *) ENABLE_EGRESS=1 ;;
+    esac
+fi
 
 # 没有 root 就自己申请提权：这一步是必须的，不能跳过。
 # 直接跑 ./build_scripts/deploy_pi.sh 即可，脚本会弹出权限申请。
@@ -117,14 +132,27 @@ install -d -m 0750 -o "$DB_OWNER" -g "$DB_OWNER" /var/lib/orange-pi-terminal/exp
 echo "== 5/6 启用服务 =="
 # 旧版本曾在缺库/缺 token 时反复重启，systemd 会留下 restart 计数并拒绝再启；
 # 每次部署先 reset-failed，避免“修好了但仍显示 failed”。
-for unit in orange-pi-net-proxy.service orange-pi-file-daemon.service orpi-egress.service \
+for unit in orange-pi-net-proxy.service orange-pi-file-daemon.service \
             orpi-wifi-failover.timer; do
     systemctl enable "$unit" >/dev/null 2>&1 || true
     systemctl reset-failed "$unit" >/dev/null 2>&1 || true
 done
 systemctl restart orange-pi-net-proxy.service  || echo "  net-proxy 启动失败，见 journalctl -u orange-pi-net-proxy"
 systemctl restart orange-pi-file-daemon.service || echo "  file-daemon 启动失败，见 journalctl -u orange-pi-file-daemon"
-systemctl restart orpi-egress.service || echo "  orpi-egress 加载失败（nft 规则未生效），见 journalctl -u orpi-egress"
+if [ "$ENABLE_EGRESS" = 1 ]; then
+    systemctl enable orpi-egress.service >/dev/null 2>&1 || true
+    systemctl reset-failed orpi-egress.service >/dev/null 2>&1 || true
+    systemctl restart orpi-egress.service || echo "  orpi-egress 加载失败（nft 规则未生效），见 journalctl -u orpi-egress"
+else
+    # 开发机：不启用出口白名单，并把历史部署留下的规则清掉，否则会把整个
+    # 用户会话的出站流量 reject 掉（浏览器、微信、DSH 一起断）。
+    systemctl disable orpi-egress.service >/dev/null 2>&1 || true
+    systemctl stop orpi-egress.service >/dev/null 2>&1 || true
+    if nft list table inet orpi_egress >/dev/null 2>&1; then
+        nft delete table inet orpi_egress 2>/dev/null || true
+        echo "  已清理旧的 orpi_egress 规则（开发机不启用出口白名单）"
+    fi
+fi
 # 没有 WiFi 接口时脚本自身会 no-op，不会误切有线。
 systemctl restart orpi-wifi-failover.timer || echo "  wifi-failover 定时器启动失败，见 journalctl -u orpi-wifi-failover"
 
@@ -142,7 +170,11 @@ chk "polkit 策略"     "test -f /usr/share/polkit-1/actions/com.orangepi.termin
 chk "模块目录"        "test -d /usr/lib/orange-pi-terminal/modules"
 chk "net-proxy 运行中" "systemctl is-active --quiet orange-pi-net-proxy"
 chk "策略引导 drop-in" "test -f /etc/systemd/system/orange-pi-net-proxy.service.d/10-policy-bootstrap.conf"
-chk "orpi-egress 规则"  "nft list table inet orpi_egress"
+if [ "$ENABLE_EGRESS" = 1 ]; then
+    chk "orpi-egress 规则"  "nft list table inet orpi_egress"
+else
+    echo "  [skip] orpi-egress 规则（开发机不启用出口白名单）"
+fi
 chk "file-daemon 运行中" "systemctl is-active --quiet orange-pi-file-daemon"
 chk "wifi-failover 定时器" "systemctl is-active --quiet orpi-wifi-failover.timer"
 

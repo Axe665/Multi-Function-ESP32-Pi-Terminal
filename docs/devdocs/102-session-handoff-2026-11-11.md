@@ -214,6 +214,7 @@
 | `DeviceIdentity` 未限定名 | `MqttClient.cpp` 不在 `hypervisor` 命名空间 | `hypervisor::DeviceIdentity::` |
 | 集成测试 hello 断言失败 | 改名后仍期望 `server=="hypervisord"` | 断言改 `mt-hypervisor` |
 | `user_database_test` 用例没编译进去 | 测试文件锚点失配 | 重新插入用例（现 23/23） |
+| 部署后整机断网（浏览器/微信/DSH） | `orpi-egress` 绑 `app.slice`，把整个用户会话 reject | 部署脚本在所有 x86 设备上跳过（`103`） |
 
 ## 8. 未完成 / 搁置 / 待决
 
@@ -260,6 +261,10 @@ sudo Multi-Function-ESP32-Pi-Terminal/build_scripts/deploy_pi.sh \
      /home/yuanzingo/文档/deepseek-harness/default-workspace/.orpi-test-build
 Multi-Function-ESP32-Pi-Terminal/build_scripts/verify_install.sh
 ```
+
+> 开发机（所有 x86 设备）部署会**跳过** `orpi-egress`（出口白名单），否则它绑
+> `app.slice` 会掐断整个用户会话（浏览器/微信/DSH）。需要时用
+> `ORPI_ENABLE_EGRESS=1` 强制启用。详见 `103-dev-deploy-egress-2026-11-11.md`。
 
 ### 9.5 health
 
