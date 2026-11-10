@@ -1,0 +1,26 @@
+{
+  "format": 1,
+  "files": {
+    "module_devkit.py": {
+      "sha256": "1246c71b99a7589948291fed5ab9ab76b77a01ed88ba181ea6ec55de2854a27b"
+    },
+    "README.md": {
+      "sha256": "3da4bf8605f006a64171e4c84c24bcc2dc83e2e944dc95e3cc5c742eb7357013"
+    },
+    "docs/AI-CODING-GUIDE.md": {
+      "sha256": "20565f61d615d88ebcdd3bfff7607fd4d98b23cf8186ffed23533a289fe07302"
+    },
+    "sdk/include/pi_module_api.h": {
+      "sha256": "ccf767dcc14bb5a0a8c95261401a30c7f620258c043fcf8ea14026a734a4f437"
+    },
+    "template/manifest.json": {
+      "sha256": "27cb71174a930b3939f655b692fd9638cb021f7991a3c217c04a2e78ebe89436"
+    },
+    "tools/package_tool.py": {
+      "sha256": "22a4cd2f212d8c5704930afa46e53a9bcce732398eb475de785330a9b6971c3e"
+    },
+    "examples/smart-planter/manifest.json": {
+      "sha256": "55dd45a5e3adce79ddbf3b3a777604dc1fe4c6dfe5d1f05fd32342c684373edd"
+    }
+  }
+}

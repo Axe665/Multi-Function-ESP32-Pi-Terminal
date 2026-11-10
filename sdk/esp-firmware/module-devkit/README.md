@@ -1,6 +1,27 @@
-# 模块开发者工具包（module-devkit）
+# 模块开发者工具包
 
-ESP 模块化终端服务平台的独立模块 SDK。面向固定 ESP32-S3 / LinkIt / Pi 终端平台；复制本目录即可开发，不需要主仓库源码。主机 `.so` 在 Pi 上运行，ESP 负责传感器、控制面、数据面及插件包提供。
+> 路径说明：旧文档里的 `esp/...` 现位于 `sdk/esp-firmware/esp/...`（完整仓库快照随主仓分发）。外部仓库
+> [gggitj/ESP-Modular-Terminal-Service](https://github.com/gggitj/ESP-Modular-Terminal-Service) 里的相对路径不变。
+
+
+面向固定 ESP32-S3 / LinkIt / Pi 终端平台的独立 SDK。复制本目录即可开发，不需要主仓库源码。主机 `.so` 在 Pi 上运行，ESP 负责传感器、控制面、数据面及插件包提供。
+
+## 能力边界（先读）
+
+这份公开 SDK 覆盖“打包、签名、验签、清单校验、明文 mock 联调”，**不等于**能直接
+对接当前 Pi 终端：
+
+- Pi 的 LAN 业务面强制 **TLS 1.2+ + 证书指纹 pin + CN == module_id**；
+- Pi 的 BLE 业务面强制 **32 字节 session key + `0xB1‖challenge` HMAC 挑战应答**；
+- 公开 SDK 的 ESP 数据面仍是裸 TCP / 无 HMAC 实现（`module_data_service`）。
+
+因此用本 SDK 的 `examples/` 或 `template/` 构建的固件，在当前 Pi 上会停在
+`session_ready` 之前。正式 `esp/S3_Pi_Module` 是否已带安全数据面不在本快照内；
+在补齐前，请把本文的“离线包验证”与“业务面联调”分开验收。
+
+另外注意：BLE 示例配置的 write/notify UUID 是
+`9b860002-214c-4de0-a9f4-f70e6a100002` / `9b860003-214c-4de0-a9f4-f70e6a100003`；
+此前示例误写成两个 `…100001`，按旧示例接真实硬件会找不到特征（已修）。
 
 ## 目录导航
 
@@ -14,10 +35,9 @@ ESP 模块化终端服务平台的独立模块 SDK。面向固定 ESP32-S3 / Lin
 | `sdk/esp32/` | 独立 LinkIt、控制面、业务数据面、标准板组件 |
 | `template/` | 新模块的最小双端工程模板 |
 | `examples/smart-planter/` | 完整环境模块：植物图示、日/周温度历史、电量、LCD与供电保护策略 |
-| `examples/xiaotian/` | 啸天红外围界模块：需求与首轮原型执行文档（规划中，工程未初始化） |
 | `tools/` | 自带的签名/验签配包器和模拟协议实现 |
 | `docs/` | AI 分阶段指南、物理验收清单、SDK维护与同步说明 |
-| `artifacts/` | 本机比赛构建产物，已忽略，不作为通用公开SDK分发 |
+| `artifacts/` | 本机比赛构建产物。**`.gitignore` 已列出该目录，但已跟踪的文件不受其保护**——当前这些文件仍随仓库分发；含私有 provision 的固件在 B-07 核查与处置完成前不得再分发 |
 
 ### 主要文档
 
@@ -39,6 +59,17 @@ python3 module_devkit.py init /path/to/my-module --module-id 200 --name "我的�
 python3 ai_guide.py /path/to/my-module --module-id 200 --transport LAN
 python3 module_devkit.py validate /path/to/my-module
 ```
+
+**数据格式（P1，可选）**：模块需要在 `manifest.json` 顶层声明 `data_schema`。SDK 提供三个离线命令：
+
+```sh
+python3 module_devkit.py schema init  /path/to/my-module
+python3 module_devkit.py schema check /path/to/my-module
+python3 module_devkit.py schema check /path/to/my-module --strict
+python3 module_devkit.py schema migrate /path/to/my-module --to 2
+```
+
+`schema init` 只生成草稿，字段类型/required/范围仍需人工确认。`schema check` 解析 `appData.append` / `appendSample/Measurement/Reading` 的参数：对象字面量、`const payload = {...}`、`payload.field = ...`、`...base` 展开、`Object.assign`、同文件/跨文件函数返回值，以及 C++ 的 `QJsonObject` / `QVariantMap` + `appData.append(...)` / 裸 `appendSample(...)`。C++ 只取字段名，不猜类型；`emit_event` 的载荷是线上遥测，不属于 `data_schema`，不参与字段校验。动态键、无法静态解析的函数返回值会打印 `[WARN]`；`--strict` 下按失败处理。它仍是静态近似，不是编译器级分析；宿主运行时 `DataSchema::validateRecord` 是最终防线。`schema migrate` 默认只加字段；删/改字段必须加 `--force`，执行前会打印受影响字段清单。宿主已切 `PI_MODULE_API_VERSION=3`：缺 `data_schema`、`platform_api=2` 或 `min_host_api=3` 的包在加载前拒载。
 
 让 AI 阅读生成的 `AI-CONTEXT.md` 和 `docs/AI-CODING-GUIDE.md`。最小模板不是完整业务实现；希望直接参考真实传感器、图示、历史存储和测试时，阅读智能盆栽示例。
 

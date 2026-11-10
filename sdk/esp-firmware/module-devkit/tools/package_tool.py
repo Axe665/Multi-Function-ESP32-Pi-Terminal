@@ -69,6 +69,11 @@ def validate_tree(folder, desc):
         raise ValueError('package identity/version mismatch')
     if manifest.get('qt_major') != 6 or manifest.get('unload_contract') != 'synchronous-stop-v1':
         raise ValueError('Qt or lifecycle contract mismatch')
+    if manifest.get('platform_api') != 2 or manifest.get('min_host_api', 0) < 3:
+        raise ValueError('platform API v3 manifest required')
+    schema = manifest.get('data_schema')
+    if not isinstance(schema, dict) or schema.get('version') != 1 or not isinstance(schema.get('records'), dict):
+        raise ValueError('MANIFEST_SCHEMA_MISSING: data_schema v1 required')
     for key in ('library', 'qml_page'):
         if str(safe(manifest[key])) not in actual: raise ValueError('missing plugin entry')
     # Reject architecture mismatch before dlopen.
@@ -95,7 +100,8 @@ def verify_descriptor(data, key, module, arch):
     return desc
 def install(url, key, cache, module, arch, fetch=None):
     fetch = fetch or (lambda name, limit: download(url.rstrip('/') + '/' + name, limit))
-    desc = verify_descriptor(fetch('package.json', 262144), key, module, arch)
+    descriptor_data = fetch('package.json', 262144)
+    desc = verify_descriptor(descriptor_data, key, module, arch)
     cache = Path(cache); cache.mkdir(parents=True, exist_ok=True)
     # Keep the cache bounded so repeated signed updates cannot exhaust storage.
     entries = [p for p in cache.iterdir() if p.is_dir() and not p.name.startswith('.incoming-')]
@@ -105,6 +111,8 @@ def install(url, key, cache, module, arch, fetch=None):
         size = sum(f.stat().st_size for f in old.rglob('*') if f.is_file())
         shutil.rmtree(old, ignore_errors=True); total -= size
     target = cache / desc['sha256']
+    sidecar = cache / (desc['sha256'] + '.package.json')
+    if not sidecar.exists(): sidecar.write_bytes(descriptor_data)
     if target.exists():
         validate_tree(target, desc)
         return target

@@ -43,6 +43,60 @@ Rectangle {
         return table[source] || (page.english ? "Unknown" : "来源未知")
     }
 
+    function fieldLabel(field) {
+        const zh = { systolic: "收缩压", diastolic: "舒张压", pulse: "脉搏",
+                     unit: "单位", device_model: "型号", measured_at: "测量时间" }
+        const en = { systolic: "systolic", diastolic: "diastolic", pulse: "pulse",
+                     unit: "unit", device_model: "device model", measured_at: "measured at" }
+        return (page.english ? en : zh)[field] || field
+    }
+
+    function schemaErrorText(code) {
+        const raw = String(code || "")
+        const sep = raw.indexOf(":")
+        const name = sep >= 0 ? raw.substring(0, sep) : raw
+        const field = sep >= 0 ? raw.substring(sep + 1) : ""
+        const label = field.length > 0 ? page.fieldLabel(field) : ""
+        switch (name) {
+        case "SCHEMA_UNAVAILABLE":
+            return page.english ? "Module data schema unavailable" : "模块数据格式不可用"
+        case "SCHEMA_UNKNOWN_RECORD":
+            return page.english ? "Record type is not declared in data_schema" : "记录类型未在 data_schema 声明"
+        case "SCHEMA_RECORD_TOO_LARGE":
+            return page.english ? "Record exceeds the size limit" : "记录超过单条大小限制"
+        case "SCHEMA_UNKNOWN_FIELD":
+            return page.english ? "Field " + label + " is not declared in data_schema"
+                                : "字段 " + label + " 未在 data_schema 声明"
+        case "SCHEMA_REQUIRED_MISSING":
+            return page.english ? "Missing required field " + label : "缺少必填字段 " + label
+        case "SCHEMA_TYPE_MISMATCH":
+            return page.english ? "Field " + label + " has the wrong type" : "字段 " + label + " 类型不符"
+        case "SCHEMA_OUT_OF_RANGE":
+            return page.english ? "Field " + label + " is outside the allowed range" : "字段 " + label + " 超出 schema 范围"
+        case "BUSY_BACKUP":
+            return page.english ? "Backup in progress; try again shortly" : "正在备份，暂不能保存，请稍后重试"
+        case "STORAGE_UNAVAILABLE":
+            return page.english ? "Storage unavailable" : "数据存储不可用"
+        default:
+            return raw.length > 0 ? raw : (page.english ? "Save failed" : "保存失败")
+        }
+    }
+
+    function invalidReasonText(reasons) {
+        const zh = { systolic_out_of_range: "收缩压超出范围",
+                     diastolic_out_of_range: "舒张压超出范围",
+                     pulse_out_of_range: "脉搏超出范围",
+                     systolic_not_above_diastolic: "收缩压不高于舒张压",
+                     no_measurement: "没有有效读数" }
+        const en = { systolic_out_of_range: "systolic out of range",
+                     diastolic_out_of_range: "diastolic out of range",
+                     pulse_out_of_range: "pulse out of range",
+                     systolic_not_above_diastolic: "systolic not above diastolic",
+                     no_measurement: "no measurement" }
+        const table = page.english ? en : zh
+        return reasons.map(function (reason) { return table[reason] || reason }).join("；")
+    }
+
     function submit() {
         if (typeof moduleData === "undefined" || !moduleData) return
         // 至少填一项才允许保存；空表单不造记录。
@@ -63,13 +117,40 @@ Rectangle {
                       ? "Systolic must be above diastolic" : "收缩压必须高于舒张压"
             return
         }
-        const ok = moduleData.appendMeasurement(payload)
-        if (ok) {
+
+        // 与 C++ 侧一致的物理范围：越界读数不是"正常数据"，走旧接口保留
+        // valid=false + invalid_reason 的审计记录，不交给 schema 拒绝。
+        const problems = []
+        if (payload.systolic !== undefined && (payload.systolic < 40 || payload.systolic > 300))
+            problems.push("systolic_out_of_range")
+        if (payload.diastolic !== undefined && (payload.diastolic < 20 || payload.diastolic > 200))
+            problems.push("diastolic_out_of_range")
+        if (payload.pulse !== undefined && (payload.pulse < 20 || payload.pulse > 250))
+            problems.push("pulse_out_of_range")
+
+        if (problems.length > 0) {
+            payload.valid = false
+            payload.invalid_reason = problems.join(",")
+            const ok = moduleData.appendMeasurement(payload)
+            if (!ok) {
+                message = page.schemaErrorText(moduleData.lastError)
+                return
+            }
+            entrySys = ""; entryDia = ""; entryPulse = ""
+            message = (page.english ? "Recorded invalid reading: " : "已记录异常读数：")
+                      + page.invalidReasonText(problems)
+            reload()
+            return
+        }
+
+        // 有效读数走 v3 API，才能看到 SCHEMA_* 具体原因。
+        const result = moduleData.append("measurement.blood_pressure", payload)
+        if (result && result.ok) {
             entrySys = ""; entryDia = ""; entryPulse = ""
             message = page.english ? "Saved" : "已保存"
             reload()
         } else {
-            message = page.english ? "Storage unavailable" : "数据存储不可用"
+            message = page.schemaErrorText(result && result.error ? result.error : moduleData.lastError)
         }
     }
 

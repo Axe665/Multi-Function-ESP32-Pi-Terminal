@@ -60,6 +60,17 @@ python3 ai_guide.py /path/to/my-module --module-id 200 --transport LAN
 python3 module_devkit.py validate /path/to/my-module
 ```
 
+**数据格式（P1，可选）**：模块需要在 `manifest.json` 顶层声明 `data_schema`。SDK 提供三个离线命令：
+
+```sh
+python3 module_devkit.py schema init  /path/to/my-module
+python3 module_devkit.py schema check /path/to/my-module
+python3 module_devkit.py schema check /path/to/my-module --strict
+python3 module_devkit.py schema migrate /path/to/my-module --to 2
+```
+
+`schema init` 只生成草稿，字段类型/required/范围仍需人工确认。`schema check` 解析 `appData.append` / `appendSample/Measurement/Reading` 的参数：对象字面量、`const payload = {...}`、`payload.field = ...`、`...base` 展开、`Object.assign`、同文件/跨文件函数返回值，以及 C++ 的 `QJsonObject` / `QVariantMap` + `appData.append(...)` / 裸 `appendSample(...)`。C++ 只取字段名，不猜类型；`emit_event` 的载荷是线上遥测，不属于 `data_schema`，不参与字段校验。动态键、无法静态解析的函数返回值会打印 `[WARN]`；`--strict` 下按失败处理。它仍是静态近似，不是编译器级分析；宿主运行时 `DataSchema::validateRecord` 是最终防线。`schema migrate` 默认只加字段；删/改字段必须加 `--force`，执行前会打印受影响字段清单。宿主已切 `PI_MODULE_API_VERSION=3`：缺 `data_schema`、`platform_api=2` 或 `min_host_api=3` 的包在加载前拒载。
+
 让 AI 阅读生成的 `AI-CONTEXT.md` 和 `docs/AI-CODING-GUIDE.md`。最小模板不是完整业务实现；希望直接参考真实传感器、图示、历史存储和测试时，阅读智能盆栽示例。
 
 **模块身份不能随意改后就保证接入。** 模块 ID、实例、地址、token 必须与既有 Pi profile 的接受范围一致；本项目实测智能盆栽使用 module_id=80。不修改 Pi 配置的前提下，应沿用已 provision 的身份及签名链。

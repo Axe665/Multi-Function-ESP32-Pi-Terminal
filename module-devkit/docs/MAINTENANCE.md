@@ -22,6 +22,9 @@
 ```sh
 python3 tools/sync_module_devkit.py --check
 python3 tools/sync_module_devkit.py --write
+# 根 module-devkit -> sdk/esp-firmware/module-devkit 的白名单同步
+python3 tools/sync_sdk_devkit.py --check
+python3 tools/sync_sdk_devkit.py --write
 ```
 
 工具使用明确映射，校验每个源文件和副本SHA256，清单位于 `sdk/SOURCE-MANIFEST.json`。

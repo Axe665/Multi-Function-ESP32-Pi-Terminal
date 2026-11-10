@@ -55,7 +55,7 @@ python3 module-devkit/module_devkit.py init ./my-module \
 
 检查生成的：
 
-- `manifest.json`
+- `manifest.json`（v3：`platform_api=2`、`min_host_api=3`、`data_schema`）
 - `module.cpp`
 - `qml/ModulePage.qml`
 - `firmware/main/main.c`
@@ -78,6 +78,7 @@ AI 只修改模块工程，不修改 SDK 内置协议组件。实现顺序：
 ```sh
 python3 module-devkit/module_devkit.py doctor
 python3 module-devkit/module_devkit.py validate ./my-module
+python3 module-devkit/module_devkit.py schema check ./my-module
 ```
 
 若拥有匹配平台私钥，可发布：

@@ -69,6 +69,11 @@ def validate_tree(folder, desc):
         raise ValueError('package identity/version mismatch')
     if manifest.get('qt_major') != 6 or manifest.get('unload_contract') != 'synchronous-stop-v1':
         raise ValueError('Qt or lifecycle contract mismatch')
+    if manifest.get('platform_api') != 2 or manifest.get('min_host_api', 0) < 3:
+        raise ValueError('platform API v3 manifest required')
+    schema = manifest.get('data_schema')
+    if not isinstance(schema, dict) or schema.get('version') != 1 or not isinstance(schema.get('records'), dict):
+        raise ValueError('MANIFEST_SCHEMA_MISSING: data_schema v1 required')
     for key in ('library', 'qml_page'):
         if str(safe(manifest[key])) not in actual: raise ValueError('missing plugin entry')
     # Reject architecture mismatch before dlopen.
