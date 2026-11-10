@@ -579,6 +579,8 @@ ApplicationWindow {
     property bool bannerImportant:false
     property string bookmarkFilter:""
     property string settingsQuery:""
+    // 导出确认（内联行）：空 = 未确认；advice/l0 = 待确认的导出类型。
+    property string pendingExport:""
     // 设置主页的二级页索引：-1 = 主页；0..9 = 分类页。
     property int settingsSection:-1
     // 设置主页分类卡片。match 只用于搜索过滤；adminOnly / hideForGuest
@@ -2804,11 +2806,7 @@ ApplicationWindow {
                             CarText {text:I18n.t("关闭个性化后只做本地建议；关闭 L1-out 后不出端任何趋势。群体分析默认关闭，仅演示环境显式开启并记审计。");subdued:true;Layout.fillWidth:true;wrapMode:Text.Wrap}
                             CarButton {
                                 objectName:"exportAdviceReport";text:I18n.t("导出建议报告")
-                                onClicked:{
-                                    const result=hypervisorClient.exportAdvice()
-                                    if(result.ok) notify(I18n.t("已导出"),result.path,false,I18n.t("HyperVisor"),"shield")
-                                    else notify(I18n.t("导出失败"),result.error||I18n.t("不可用"),true,I18n.t("HyperVisor"),"shield")
-                                }
+                                onClicked:win.pendingExport="advice"
                             }
                             CarButton {
                                 objectName:"deleteMyAnalytics";text:I18n.t("删除我的分析数据")
@@ -2820,11 +2818,22 @@ ApplicationWindow {
                             }
                             CarButton {
                                 objectName:"exportOwnData";text:I18n.t("导出我的数据（JSON）")
-                                onClicked:{
-                                    const result=hypervisorClient.exportL0()
+                                onClicked:win.pendingExport="l0"
+                            }
+                            CarText {
+                                objectName:"exportConfirmHint";visible:win.pendingExport!==""
+                                text:I18n.t("将导出到本机导出目录，是否继续？");subdued:true;Layout.fillWidth:true;wrapMode:Text.Wrap
+                            }
+                            Flow {
+                                objectName:"exportConfirmRow";visible:win.pendingExport!==""
+                                Layout.fillWidth:true;spacing:Theme.gap/2
+                                CarButton {objectName:"exportConfirmOk";text:I18n.t("确认");onClicked:{
+                                    const result=win.pendingExport==="l0"?hypervisorClient.exportL0():hypervisorClient.exportAdvice()
+                                    win.pendingExport=""
                                     if(result.ok) notify(I18n.t("已导出"),result.path,false,I18n.t("HyperVisor"),"shield")
                                     else notify(I18n.t("导出失败"),result.error||I18n.t("不可用"),true,I18n.t("HyperVisor"),"shield")
-                                }
+                                }}
+                                CarButton {objectName:"exportConfirmCancel";text:I18n.t("取消");onClicked:win.pendingExport=""}
                             }
                         }
 

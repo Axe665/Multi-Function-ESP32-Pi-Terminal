@@ -64,6 +64,24 @@ private slots:
         QVERIFY(record->fields.value(QStringLiteral("systolic")).required);
     }
 
+    void parsesAttachmentsDeclaration()
+    {
+        QJsonObject root = manifest(validManifest());
+        QJsonObject schema = root.value(QStringLiteral("data_schema")).toObject();
+        schema.insert(QStringLiteral("attachments"), true);
+        root.insert(QStringLiteral("data_schema"), schema);
+        QString error;
+        const DataSchema parsed = DataSchema::parseManifest(root, &error);
+        QVERIFY2(parsed.isValid(), qPrintable(error));
+        QVERIFY(parsed.attachments());
+
+        schema.insert(QStringLiteral("attachments"), QStringLiteral("yes"));
+        root.insert(QStringLiteral("data_schema"), schema);
+        const DataSchema bad = DataSchema::parseManifest(root, &error);
+        QVERIFY(!bad.isValid());
+        QVERIFY(!error.isEmpty());
+    }
+
     void missingSchemaIsNotAnError()
     {
         const DataSchema schema = DataSchema::parseManifest(QJsonObject{});

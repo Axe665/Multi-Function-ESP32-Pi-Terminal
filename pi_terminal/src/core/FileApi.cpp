@@ -7,9 +7,9 @@
 #include <QJsonDocument>
 
 FileApi::FileApi(FileApiBroker *broker, NetworkGate *gate, QString instance,
-                 QString packageId, QObject *parent)
+                 QString packageId, bool attachments, QObject *parent)
     : QObject(parent), broker_(broker), gate_(gate), instance_(std::move(instance)),
-      packageId_(std::move(packageId))
+      packageId_(std::move(packageId)), attachments_(attachments)
 {
     if (broker_) {
         appRoot_ = broker_->appDataRoot(packageId_);
@@ -38,6 +38,10 @@ QVariantMap FileApi::request(const QString &op, const QVariantMap &args)
     body.insert(QStringLiteral("appRoot"), appRoot_);
     body.insert(QStringLiteral("appId"), packageId_);
     const QString path = args.value(QStringLiteral("path")).toString();
+    // 方案 §4.4：附件目录只在 data_schema.attachments=true 时放开。
+    if (!attachments_ && !appRoot_.isEmpty()
+        && path.startsWith(appRoot_ + QStringLiteral("/attachments/")))
+        return denied(QStringLiteral("attachments not declared"));
     const bool insideApp = path == appRoot_ || path.startsWith(appRoot_ + QLatin1Char('/'));
     const bool useGrant = !writeToken_.isEmpty() && !insideApp;
     if (useGrant) body.insert(QStringLiteral("writeToken"), writeToken_);

@@ -55,6 +55,8 @@ public:
     QString errorString() const { return error_; }
     QStringList recordNames() const;
     QStringList kvKeys() const { return kvKeys_; }
+    // 方案 §4.4：模块在 data_schema 里声明 attachments 才允许读附件目录。
+    bool attachments() const { return attachments_; }
     std::optional<Record> record(const QString &name) const;
     QJsonObject raw() const { return raw_; }
 
@@ -71,5 +73,6 @@ private:
     int version_ = 0;
     QHash<QString, Record> records_;
     QStringList kvKeys_;
+    bool attachments_ = false;
     QJsonObject raw_;
 };

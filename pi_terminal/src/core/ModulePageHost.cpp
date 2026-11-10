@@ -129,7 +129,7 @@ bool ModulePageHost::load(const QUrl &source, QObject *sessionModel, const QVari
     if (!fileApiBroker_) fileApiBroker_ = new FileApiBroker(this);
     if (!fileApi_) {
         fileApi_ = new FileApi(fileApiBroker_, networkGate_, networkInstance_,
-                               packageId_, this);
+                               packageId_, false, this);
         connect(fileApi_, &FileApi::writeAccessRequested, this,
                 &ModulePageHost::fileWriteAccessRequested);
     }

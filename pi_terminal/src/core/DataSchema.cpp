@@ -83,7 +83,7 @@ DataSchema DataSchema::parseManifest(const QJsonObject &manifest, QString *error
 
     for (auto it = object.begin(); it != object.end(); ++it) {
         if (it.key() != QLatin1String("version") && it.key() != QLatin1String("records")
-            && it.key() != QLatin1String("kv_keys")) {
+            && it.key() != QLatin1String("kv_keys") && it.key() != QLatin1String("attachments")) {
             schema.error_ = QStringLiteral("unknown data_schema key: %1").arg(it.key());
             if (error) *error = schema.error_;
             return schema;
@@ -97,6 +97,15 @@ DataSchema DataSchema::parseManifest(const QJsonObject &manifest, QString *error
         return schema;
     }
     schema.version_ = 1;
+    const QJsonValue attachments = object.value(QStringLiteral("attachments"));
+    if (!attachments.isUndefined()) {
+        if (!attachments.isBool()) {
+            schema.error_ = QStringLiteral("data_schema.attachments must be bool");
+            if (error) *error = schema.error_;
+            return schema;
+        }
+        schema.attachments_ = attachments.toBool();
+    }
 
     const QJsonValue recordsValue = object.value(QStringLiteral("records"));
     if (!recordsValue.isObject() || recordsValue.toObject().isEmpty()) {

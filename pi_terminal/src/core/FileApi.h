@@ -15,14 +15,16 @@ class FileApi : public QObject {
     Q_PROPERTY(bool allowed READ allowed)
     Q_PROPERTY(QString appRoot READ appRoot CONSTANT)
     Q_PROPERTY(qint64 writeGrantExpiresAt READ writeGrantExpiresAt NOTIFY writeGrantChanged)
+    Q_PROPERTY(bool attachments READ attachments CONSTANT)
 
 public:
     FileApi(FileApiBroker *broker, NetworkGate *gate, QString instance,
-            QString packageId, QObject *parent = nullptr);
+            QString packageId, bool attachments = false, QObject *parent = nullptr);
 
     QString appId() const { return instance_; }
     bool allowed() const;
     QString appRoot() const { return appRoot_; }
+    bool attachments() const { return attachments_; }
     qint64 writeGrantExpiresAt() const;
 
     // 通用接口；args 同 daemon：path/offset/length/dataBase64/truncate/target。
@@ -48,4 +50,5 @@ private:
     QString appRoot_;
     QString writeRoot_;
     QString writeToken_;
+    bool attachments_ = false;
 };
