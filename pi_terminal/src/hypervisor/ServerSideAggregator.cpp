@@ -1,4 +1,5 @@
 #include "hypervisor/ServerSideAggregator.h"
+#include "hypervisor/HypervisorTextFilter.h"
 
 #include <QDir>
 #include <QFile>
@@ -129,6 +130,7 @@ int ServerSideAggregator::flush(const FeatureStore &store, qint64 nowMs, bool fo
             continue;
         }
         // 本地低精度建议：显式标 quality=low，边/云不得把 confidence 当高置信度用。
+        item.insert(QStringLiteral("text"), redactText(item.value(QStringLiteral("text")).toString()));
         item.insert(QStringLiteral("metric"), metric);
         item.insert(QStringLiteral("generated_at"), static_cast<double>(nowMs));
         item.insert(QStringLiteral("source"), QStringLiteral("local"));

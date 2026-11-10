@@ -14,6 +14,7 @@
 #include "hypervisor/HypervisorIpc.h"
 #include "hypervisor/HypervisorAnalyticsStore.h"
 #include "hypervisor/HypervisorOutboxSender.h"
+#include "hypervisor/HypervisorTextFilter.h"
 #include "hypervisor/HypervisorReadStore.h"
 #include "hypervisor/RuleEngine.h"
 #include "hypervisor/ServerSideAggregator.h"
@@ -793,6 +794,48 @@ private slots:
         QCOMPARE(store.count(QStringLiteral("agg")), 1);
         QCOMPARE(store.count(QStringLiteral("advice")), 1);
         QCOMPARE(store.count(QStringLiteral("outbox")), 1);
+    }
+
+    // 方案 §8.2：建议文案二次脱敏。
+    void redactTextRemovesSensitivePatterns()
+    {
+        const QString text = QStringLiteral("联系 13800138000，邮箱 a@b.com，序列号 ABC123DEF456");
+        const QString redacted = redactText(text);
+        QVERIFY(!redacted.contains(QStringLiteral("13800138000")));
+        QVERIFY(!redacted.contains(QStringLiteral("a@b.com")));
+        QVERIFY(!redacted.contains(QStringLiteral("ABC123DEF456")));
+        QVERIFY(redacted.contains(QStringLiteral("[已脱敏]")));
+        // 正常中文建议不受影响。
+        const QString plain = QStringLiteral("收缩压偏高，请静坐后复测；本建议不构成诊断。");
+        QCOMPARE(redactText(plain), plain);
+    }
+
+    // 方案 §8.3：按 subject 删除贡献，剩余 <k 的桶整桶丢弃。
+    void deleteSubjectDropsSmallBuckets()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QByteArray key(32, 'D');
+        AnalyticsStore store;
+        QString error;
+        QVERIFY2(store.open(dir.filePath(QStringLiteral("analytics.db")), key, &error),
+                 qPrintable(error));
+        WindowFeature feature;
+        feature.n = 3;
+        feature.mean = 120.0;
+        for (int i = 0; i < 5; ++i)
+            QVERIFY(store.upsertAggregate(QStringLiteral("m"), kNow, fakeSubject(i), 83,
+                                          feature, kNow));
+        QCOMPARE(store.count(QStringLiteral("agg")), 5);
+        // 删 1 行 + 剩余 4 行整桶丢弃 = 5
+        QCOMPARE(store.deleteSubject(fakeSubject(0)), 5);
+        QCOMPARE(store.count(QStringLiteral("agg")), 0);
+
+        for (int i = 0; i < 6; ++i)
+            QVERIFY(store.upsertAggregate(QStringLiteral("m"), kNow + 1000, fakeSubject(i), 83,
+                                          feature, kNow));
+        QCOMPARE(store.deleteSubject(fakeSubject(0)), 1);
+        QCOMPARE(store.count(QStringLiteral("agg")), 5);
     }
 
     // 方案 §4.6：outbox 队列按 sent_at/next_at 重试，失败退避。

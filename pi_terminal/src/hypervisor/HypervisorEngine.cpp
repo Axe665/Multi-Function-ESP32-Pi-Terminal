@@ -5,6 +5,7 @@
 #include "hypervisor/AdviceModel.h"
 #include "hypervisor/HypervisorIpc.h"
 #include "hypervisor/HypervisorPaths.h"
+#include "hypervisor/HypervisorTextFilter.h"
 
 #include <QDateTime>
 #include <QDir>
@@ -480,6 +481,20 @@ QJsonObject HypervisorEngine::features(const QJsonObject &params, Session *sessi
     }));
 }
 
+QJsonObject HypervisorEngine::deleteAnalytics(Session *session, qint64 nowMs)
+{
+    if (!session || !session->bound)
+        return ipc::failure(QString(), QStringLiteral("NO_SESSION"), QStringLiteral("hello required"));
+    if (session->expiresAtMs > 0 && nowMs > session->expiresAtMs)
+        return ipc::failure(QString(), QStringLiteral("NO_SESSION"), QStringLiteral("session expired"));
+    const int removed = analytics_.deleteSubject(session->userKey);
+    appendAudit(*session, QStringLiteral("privacy.delete"), 0, removed, QStringLiteral("OK"), nowMs);
+    return ipc::success(QString(), withAck(QJsonObject{
+        {QStringLiteral("removed"), removed},
+        {QStringLiteral("subject"), session->userKey.left(8)},
+    }));
+}
+
 QJsonObject HypervisorEngine::withAck(QJsonObject result)
 {
     // 方案 §4.1 的 ack / error：同步应答用 ok/error 表达，ack 显式回执。
@@ -586,7 +601,7 @@ QJsonObject HypervisorEngine::adviceFor(const QString &requestId, int moduleId,
     if (!ipc::validId(id)) id = ipc::newId();
     QJsonArray array;
     for (const AdviceItem &item : items) {
-        QJsonObject entry{{QStringLiteral("text"), item.text},
+        QJsonObject entry{{QStringLiteral("text"), redactText(item.text)},
                           {QStringLiteral("risk"), item.risk},
                           {QStringLiteral("confidence"), item.confidence},
                           {QStringLiteral("metric"), item.metric},
@@ -627,6 +642,8 @@ QJsonObject HypervisorEngine::handle(const QJsonObject &request, Session *sessio
             response = ipc::failure(QString(), QStringLiteral("NO_SESSION"), QStringLiteral("session expired"));
         else
             response = reportNow(reason, nowMs);
+    } else if (method == QLatin1String("privacy.delete")) {
+        response = deleteAnalytics(session, nowMs);
     } else if (method == QLatin1String("features.req") || method == QLatin1String("features")) {
         response = features(params, session, nowMs);
     } else if (method == QLatin1String("db.grant")) {

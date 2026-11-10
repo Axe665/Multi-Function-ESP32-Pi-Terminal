@@ -35,6 +35,8 @@ public:
     // 方案 §8.2：L1 聚合 90 天、L2 建议 30 天、outbox 已发送 7 天。
     int prune(qint64 nowMs, int aggRetentionDays = 90, int adviceRetentionDays = 30,
               int outboxRetentionDays = 7);
+    // 方案 §8.3 删除权：按 per-subject 贡献删除；剩余 subject <k 的桶整桶丢弃。
+    int deleteSubject(const QString &subject, int kAnonymity = 5);
 
     int count(const QString &table) const;
 

@@ -261,6 +261,59 @@ bool AnalyticsStore::markOutboxFailed(qint64 id, int tries, qint64 nextAtMs)
     return ok;
 }
 
+int AnalyticsStore::deleteSubject(const QString &subject, int kAnonymity)
+{
+    if (!db_ || subject.isEmpty()) return 0;
+    int removed = 0;
+    const auto removeBySubject = [&](const char *sql) {
+        sqlite3_stmt *statement = nullptr;
+        if (sqlite3_prepare_v2(db_, sql, -1, &statement, nullptr) != SQLITE_OK) return;
+        sqlite3_bind_text(statement, 1, subject.toUtf8().constData(), -1, SQLITE_TRANSIENT);
+        if (sqlite3_step(statement) == SQLITE_DONE) removed += sqlite3_changes(db_);
+        sqlite3_finalize(statement);
+    };
+    removeBySubject("DELETE FROM agg WHERE subject = ?");
+    removeBySubject("DELETE FROM advice WHERE subject = ?");
+
+    // 重算：同一 (metric,bucket,module) 桶内剩余 subject 数 <k 时整桶丢弃，
+    // 避免"删掉一个人但桶还在"导致 k 匿名失效。
+    struct BucketKey {
+        QString metric;
+        qint64 bucketMs = 0;
+        int moduleId = 0;
+    };
+    QVector<BucketKey> buckets;
+    sqlite3_stmt *statement = nullptr;
+    static const char kSmallBuckets[] =
+        "SELECT metric, bucket_ms, module_id FROM agg GROUP BY metric, bucket_ms, module_id"
+        " HAVING COUNT(DISTINCT subject) < ?";
+    if (sqlite3_prepare_v2(db_, kSmallBuckets, -1, &statement, nullptr) == SQLITE_OK) {
+        sqlite3_bind_int(statement, 1, qMax(2, kAnonymity));
+        while (sqlite3_step(statement) == SQLITE_ROW) {
+            BucketKey key;
+            key.metric = QString::fromUtf8(
+                reinterpret_cast<const char *>(sqlite3_column_text(statement, 0)));
+            key.bucketMs = sqlite3_column_int64(statement, 1);
+            key.moduleId = sqlite3_column_int(statement, 2);
+            buckets.append(key);
+        }
+        sqlite3_finalize(statement);
+    }
+    for (const BucketKey &key : buckets) {
+        sqlite3_stmt *drop = nullptr;
+        if (sqlite3_prepare_v2(db_,
+                "DELETE FROM agg WHERE metric = ? AND bucket_ms = ? AND module_id = ?",
+                -1, &drop, nullptr) != SQLITE_OK)
+            continue;
+        sqlite3_bind_text(drop, 1, key.metric.toUtf8().constData(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_int64(drop, 2, key.bucketMs);
+        sqlite3_bind_int(drop, 3, key.moduleId);
+        if (sqlite3_step(drop) == SQLITE_DONE) removed += sqlite3_changes(db_);
+        sqlite3_finalize(drop);
+    }
+    return removed;
+}
+
 int AnalyticsStore::count(const QString &table) const
 {
     if (!db_) return -1;

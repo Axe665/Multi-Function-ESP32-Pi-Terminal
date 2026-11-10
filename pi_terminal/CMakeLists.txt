@@ -225,6 +225,7 @@ add_library(terminal_hypervisor STATIC
     src/hypervisor/HypervisorPaths.cpp src/hypervisor/HypervisorPaths.h
     src/hypervisor/HypervisorReadStore.cpp src/hypervisor/HypervisorReadStore.h
     src/hypervisor/HypervisorOutboxSender.cpp src/hypervisor/HypervisorOutboxSender.h
+    src/hypervisor/HypervisorTextFilter.cpp src/hypervisor/HypervisorTextFilter.h
     src/hypervisor/HypervisorServer.cpp src/hypervisor/HypervisorServer.h
     src/hypervisor/HypervisorTypes.h
     src/hypervisor/RuleEngine.cpp src/hypervisor/RuleEngine.h
@@ -287,6 +288,7 @@ add_library(terminal_core STATIC
     src/core/ModuleAdviceApi.cpp src/core/ModuleAdviceApi.h
     src/core/PrivacySettings.cpp src/core/PrivacySettings.h
     src/core/L1OutClient.cpp src/core/L1OutClient.h
+    src/core/DemoMode.cpp src/core/DemoMode.h
     src/core/ModuleDataApi.cpp src/core/ModuleDataApi.h
     src/core/FetchBudget.cpp src/core/FetchBudget.h
     src/net/NetPolicy.cpp src/net/NetPolicy.h src/net/NetChannels.h
@@ -834,6 +836,10 @@ if(BUILD_TESTING)
     add_executable(backup_job_test tests/backup_job_test.cpp)
     target_link_libraries(backup_job_test PRIVATE terminal_security Qt6::Test)
     add_test(NAME backup_async_job COMMAND backup_job_test)
+
+    add_executable(demo_mode_test tests/demo_mode_test.cpp)
+    target_link_libraries(demo_mode_test PRIVATE terminal_core Qt6::Test)
+    add_test(NAME demo_mode COMMAND demo_mode_test)
 
     add_executable(l1out_client_test tests/l1out_client_test.cpp)
     target_link_libraries(l1out_client_test PRIVATE terminal_core Qt6::Test)

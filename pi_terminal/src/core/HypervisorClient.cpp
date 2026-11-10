@@ -12,6 +12,7 @@
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
+#include <QEventLoop>
 #include <QFileInfo>
 #include <QStandardPaths>
 #include <QJsonArray>
@@ -440,6 +441,37 @@ QVariantMap HypervisorClient::exportAdvice()
         {QStringLiteral("items"), items},
     };
     return writeExport(QStringLiteral("advice"), report, QStringLiteral("hypervisor.advice"));
+}
+
+QVariantMap HypervisorClient::deleteMyAnalytics()
+{
+    if (!helloDone_ || !connected_)
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("not connected")}};
+    QVariantMap out{{QStringLiteral("ok"), false}};
+    QEventLoop loop;
+    sendRequest(QStringLiteral("privacy.delete"), {}, [&](const QJsonObject &response) {
+        if (response.value(QStringLiteral("ok")).toBool()) {
+            const QJsonObject result = response.value(QStringLiteral("result")).toObject();
+            out = {{QStringLiteral("ok"), true},
+                   {QStringLiteral("removed"), result.value(QStringLiteral("removed")).toInt()}};
+        } else {
+            out = {{QStringLiteral("ok"), false},
+                   {QStringLiteral("error"), response.value(QStringLiteral("error")).toObject()
+                                                 .value(QStringLiteral("code")).toString()}};
+        }
+        loop.quit();
+    });
+    QTimer::singleShot(5000, &loop, &QEventLoop::quit);
+    loop.exec();
+    if (database_ && database_->isOpen()) {
+        if (security::AuditLog *audit = database_->audit()) {
+            audit->record(database_->openUserId(), security::AuditAction::PurgeData,
+                          QStringLiteral("hypervisor.analytics"),
+                          out.value(QStringLiteral("ok")).toBool()
+                              ? security::AuditResult::Ok : security::AuditResult::Failed);
+        }
+    }
+    return out;
 }
 
 QVariantMap HypervisorClient::exportL0()

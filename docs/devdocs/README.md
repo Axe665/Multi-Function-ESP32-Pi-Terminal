@@ -14,6 +14,7 @@
 
 | 文件 | 主题 |
 |---|---|
+| `74-privacy-demo-2026-11-10.md` | §8.1/8.2 删除权与脱敏、§8.5 演示模式与同意记录 |
 | `73-telemetry-advice-portability-2026-11-10.md` | §4.6 telemetry advice[]/quality=low/outbox、§8.3 L0 导出 |
 | `72-l1out-egress-2026-11-10.md` | §4.5 L1-out 出端：features.req、34007、mTLS、回退本地 |
 | `71-db-file-privacy-2026-11-10.md` | §4.4/§4.5/§4.7：用户库迁 /var/lib、导出报告、隐私开关、34007 通道 |

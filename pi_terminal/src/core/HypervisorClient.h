@@ -66,6 +66,8 @@ public:
     Q_INVOKABLE QVariantMap exportAdvice();
     // 方案 §8.3 可携带：导出当前用户 L0（测量 + 模块记录）JSON。
     Q_INVOKABLE QVariantMap exportL0();
+    // 方案 §8.3 删除权：按当前会话 subject 删除聚合贡献（不影响其他用户）。
+    Q_INVOKABLE QVariantMap deleteMyAnalytics();
 
 signals:
     void stateChanged();

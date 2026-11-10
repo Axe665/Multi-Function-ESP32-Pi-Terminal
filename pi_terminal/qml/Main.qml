@@ -2764,6 +2764,12 @@ ApplicationWindow {
                             visible:win.settingsSection===3
                             headerVisible:false
                             iconName:"shield";accentColor:"#4fd4a4";title:I18n.t("隐私与数据");subtitle:I18n.t("记录保留期限")
+                            Rectangle {
+                                objectName:"demoModeBanner";visible:demoMode.active
+                                Layout.fillWidth:true;implicitHeight:Theme.hit*0.7;radius:Theme.shapeSmall
+                                color:"#ff9d37";opacity:0.18
+                                CarText {anchors.centerIn:parent;text:I18n.t("演示模式：数据由 mock 生成，不混入真实用户数据");font.pointSize:Theme.body*0.75}
+                            }
                             Flow {Layout.fillWidth:true;spacing:Theme.gap/2
                                 Repeater {
                                     model:[{d:30,t:I18n.t("30 天")},{d:90,t:I18n.t("90 天")},{d:180,t:I18n.t("180 天")},{d:0,t:I18n.t("永久")}]
@@ -2802,6 +2808,14 @@ ApplicationWindow {
                                     const result=hypervisorClient.exportAdvice()
                                     if(result.ok) notify(I18n.t("已导出"),result.path,false,I18n.t("HyperVisor"),"shield")
                                     else notify(I18n.t("导出失败"),result.error||I18n.t("不可用"),true,I18n.t("HyperVisor"),"shield")
+                                }
+                            }
+                            CarButton {
+                                objectName:"deleteMyAnalytics";text:I18n.t("删除我的分析数据")
+                                onClicked:{
+                                    const result=hypervisorClient.deleteMyAnalytics()
+                                    if(result.ok) notify(I18n.t("已删除"),I18n.t("已按你的假名删除聚合贡献，其他用户不受影响"),false,I18n.t("HyperVisor"),"shield")
+                                    else notify(I18n.t("删除失败"),result.error||I18n.t("不可用"),true,I18n.t("HyperVisor"),"shield")
                                 }
                             }
                             CarButton {
