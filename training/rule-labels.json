@@ -1,0 +1,125 @@
+{
+  "schema": "orpi.hv.training-labels.v1",
+  "description": "Demo label thresholds; not medical/security certification.",
+  "rules": [
+    {
+      "metric": "measurement.blood_pressure.systolic",
+      "op": "gte",
+      "threshold": 140,
+      "watch": true
+    },
+    {
+      "metric": "measurement.blood_pressure.systolic",
+      "op": "gte",
+      "threshold": 180,
+      "alert": true
+    },
+    {
+      "metric": "measurement.blood_pressure.diastolic",
+      "op": "gte",
+      "threshold": 90,
+      "watch": true
+    },
+    {
+      "metric": "measurement.blood_pressure.diastolic",
+      "op": "gte",
+      "threshold": 120,
+      "alert": true
+    },
+    {
+      "metric": "measurement.blood_pressure.pulse",
+      "op": "gte",
+      "threshold": 100,
+      "watch": true
+    },
+    {
+      "metric": "measurement.blood_pressure.pulse",
+      "op": "gte",
+      "threshold": 130,
+      "alert": true
+    },
+    {
+      "metric": "sample.environment.temperature_c",
+      "op": "outside",
+      "threshold": 10,
+      "threshold_high": 30,
+      "watch": true
+    },
+    {
+      "metric": "sample.environment.temperature_c",
+      "op": "outside",
+      "threshold": 5,
+      "threshold_high": 35,
+      "alert": true
+    },
+    {
+      "metric": "sample.environment.humidity_rh",
+      "op": "outside",
+      "threshold": 30,
+      "threshold_high": 70,
+      "watch": true
+    },
+    {
+      "metric": "sample.environment.humidity_rh",
+      "op": "gte",
+      "threshold": 85,
+      "alert": true
+    },
+    {
+      "metric": "sample.environment.pressure_hpa",
+      "op": "outside",
+      "threshold": 980,
+      "threshold_high": 1040,
+      "watch": true
+    },
+    {
+      "metric": "sample.environment.pressure_hpa",
+      "op": "outside",
+      "threshold": 960,
+      "threshold_high": 1060,
+      "alert": true
+    },
+    {
+      "metric": "sample.environment.light_lux",
+      "op": "lt",
+      "threshold": 50,
+      "watch": true
+    },
+    {
+      "metric": "sample.environment.light_lux",
+      "op": "gt",
+      "threshold": 100000,
+      "alert": true
+    },
+    {
+      "metric": "sample.environment.battery_v",
+      "op": "lt",
+      "threshold": 3.4,
+      "watch": true
+    },
+    {
+      "metric": "sample.environment.battery_v",
+      "op": "lt",
+      "threshold": 3.2,
+      "alert": true
+    },
+    {
+      "metric": "sample.environment.battery_pct",
+      "op": "lt",
+      "threshold": 20,
+      "watch": true
+    },
+    {
+      "metric": "sample.environment.battery_pct",
+      "op": "lt",
+      "threshold": 10,
+      "alert": true
+    },
+    {
+      "metric": "sample.environment.trigger_count",
+      "op": "gt",
+      "threshold": 0,
+      "alert": true
+    }
+  ]
+}

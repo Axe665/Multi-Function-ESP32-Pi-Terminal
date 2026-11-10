@@ -1,0 +1,54 @@
+{
+  "schema": "orpi.model-manifest.v1",
+  "release_tag": "model-v1",
+  "repo": "Axe665/Multi-Function-ESP32-Pi-Terminal",
+  "note": "模型权重与训练数据集不入 git（33.95 MB / 4.9 MB，超过仓库 20 MB 纪律）；仓库只留元数据、评估报告与本清单。用 tools/fetch_models.sh 按需下载并校验 SHA256。",
+  "model": {
+    "name": "shared_student",
+    "version": "0.1.0",
+    "schema": "orpi.hv.shared-student.v1",
+    "opset": 17,
+    "input": "features",
+    "output": "risk_logits",
+    "feature_transform": "dimensionless_v1",
+    "feature_order_count": 21,
+    "classes": ["info", "watch", "alert"],
+    "actual_bytes": 33948352,
+    "target_mb": [25, 40],
+    "hard_cap_mb": 50,
+    "holdout": {
+      "metrics": 6,
+      "n": 7200,
+      "accuracy": 0.9836111068725586,
+      "recall": {
+        "info": 0.9828571677207947,
+        "watch": 0.9825268983840942,
+        "alert": 0.9908854365348816
+      }
+    },
+    "safety": "synthetic generic data; not a production model"
+  },
+  "files": [
+    {
+      "path": "models/shared_student/shared_student.onnx",
+      "size": 33948352,
+      "sha256": "d9fdd37aaa522cdd29658e21ddd1413ce5b527dc1a1e44b504cce0740f82fcfc",
+      "required": true,
+      "release_asset": "shared_student.onnx"
+    },
+    {
+      "path": "models/dataset/training-data.jsonl.gz",
+      "size": 4931428,
+      "sha256": "4ec4d0214fc1d56423eadf17ffbbd74830c63ecd1ee1dbc75fae510b4aea1142",
+      "required": false,
+      "release_asset": "training-data.jsonl.gz"
+    }
+  ],
+  "in_repo": [
+    "models/shared_student.json",
+    "models/reports/eval-cpu.json",
+    "models/reports/training-cpu.log",
+    "models/README.md",
+    "models/manifest.json"
+  ]
+}

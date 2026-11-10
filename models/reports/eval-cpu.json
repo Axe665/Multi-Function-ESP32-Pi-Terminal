@@ -1,0 +1,18 @@
+{
+  "n": 7200,
+  "accuracy": 0.9836111111111111,
+  "recall": {
+    "info": 0.9828571428571429,
+    "watch": 0.9825268817204301,
+    "alert": 0.9908854166666666
+  },
+  "holdout_metrics": [
+    "telemetry.security.door.open_count",
+    "telemetry.security.fence.trigger_count",
+    "telemetry.security.motion.events",
+    "telemetry.transport.fuel.level",
+    "telemetry.transport.vehicle.rpm",
+    "telemetry.transport.vehicle.speed"
+  ],
+  "onnx_bytes": 33948352
+}
