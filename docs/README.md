@@ -83,6 +83,7 @@
 - P0 硬化：[`devdocs/63-p0-hardening-2026-11-10.md`](devdocs/63-p0-hardening-2026-11-10.md)（TTL 收紧、UI 审计、契约 draft.2、模型口径；主机 81/81，**Pi 未实测**）。
 - HyperVisor 架构：[`devdocs/64-hypervisor-architecture-2026-11-10.md`](devdocs/64-hypervisor-architecture-2026-11-10.md)（当前实现图 + Mermaid + 未接线清单）。
 - 对齐 v2.2：[`devdocs/65-hypervisor-alignment-2026-11-10.md`](devdocs/65-hypervisor-alignment-2026-11-10.md)（假名、7 天基线、IPC、1h 去重；模型层未做）。
+- 矩阵推进：[`devdocs/66-alignment-round2-2026-11-10.md`](devdocs/66-alignment-round2-2026-11-10.md)（系统级部署、单元隔离、基线回填、subjects 8 hex）。
 - HyperVisor skeleton：[`devdocs/55-hypervisor-skeleton-2026-11-09.md`](devdocs/55-hypervisor-skeleton-2026-11-09.md)（UDS IPC、record/特征、规则建议、ONNX 训练说明；**Pi 未实测**）。
 
 > 约定：`devdocs/` 是**过程记录**，可能包含已被后续提交推翻的描述；事实以

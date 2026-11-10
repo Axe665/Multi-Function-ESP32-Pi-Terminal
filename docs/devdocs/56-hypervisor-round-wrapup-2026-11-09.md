@@ -81,6 +81,9 @@ pi_terminal/tests/hypervisor_integration_test.cpp
 
 ### HyperVisor 功能
 
+> 2026-11-10 更新：假名（device_salt/HMAC）、`appAdvice`、1 h 去重、7 天基线回填已完成，
+> 见 `65`/`66`。本清单保留为历史快照。
+
 - 未接 File API；只接收宿主推送的 record。
 - 未做持久化；重启清空 24h 窗口。
 - 未做 batch record；客户端回填最多 500 条。
