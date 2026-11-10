@@ -1,0 +1,95 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.orpi.local/wire/advice.v1.json",
+  "title": "orpi.advice.v1",
+  "description": "HyperVisor / 宿主 / 模块页共用的建议载荷。IPC 的 request_id 与信封字段由宿主投影，不改变本载荷。P0 draft。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "module_id",
+    "items",
+    "source"
+  ],
+  "properties": {
+    "schema": {
+      "const": "orpi.advice.v1"
+    },
+    "module_id": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 255
+    },
+    "request_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "items": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 32,
+      "items": {
+        "$ref": "#/$defs/item"
+      }
+    },
+    "source": {
+      "enum": [
+        "local",
+        "api"
+      ]
+    },
+    "generated_at": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9000000000000000
+    },
+    "origin": {
+      "description": "建议生成路径；缺失时按旧行为视为 rule。离线手动推理为 offline。",
+      "enum": [
+        "rule",
+        "model",
+        "offline"
+      ]
+    }
+  },
+  "$defs": {
+    "item": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "text",
+        "risk",
+        "confidence"
+      ],
+      "properties": {
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "risk": {
+          "enum": [
+            "info",
+            "watch",
+            "alert"
+          ]
+        },
+        "confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "metric": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$",
+          "maxLength": 128
+        },
+        "generated_at": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9000000000000000
+        }
+      }
+    }
+  }
+}

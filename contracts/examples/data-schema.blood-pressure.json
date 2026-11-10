@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "records": {
+    "measurement.blood_pressure": {
+      "kind": "measurement",
+      "label": "血压测量",
+      "retention_days": 365,
+      "fields": {
+        "systolic": { "type": "int", "unit": "mmHg", "min": 40, "max": 260, "required": true },
+        "diastolic": { "type": "int", "unit": "mmHg", "min": 20, "max": 200, "required": true },
+        "pulse": { "type": "int", "unit": "bpm", "min": 20, "max": 250 },
+        "spo2": { "type": "int", "unit": "%", "min": 50, "max": 100 },
+        "measured_at": { "type": "int", "unit": "ms", "required": true }
+      }
+    }
+  },
+  "kv_keys": ["last_device_model", "unit_preference"]
+}

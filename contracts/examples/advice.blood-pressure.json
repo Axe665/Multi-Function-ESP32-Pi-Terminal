@@ -1,0 +1,21 @@
+{
+  "schema": "orpi.advice.v1",
+  "module_id": 83,
+  "request_id": "550e8400-e29b-41d4-a716-446655440000",
+  "items": [
+    {
+      "text": "近 7 天收缩压缓慢上升，建议复测并关注晨间读数",
+      "risk": "watch",
+      "confidence": 0.72,
+      "metric": "bp.systolic"
+    },
+    {
+      "text": "晨间与晚间读数差异较大，建议固定测量时间",
+      "risk": "info",
+      "confidence": 0.61,
+      "metric": "bp.diastolic"
+    }
+  ],
+  "source": "local",
+  "generated_at": 1762200000000
+}
