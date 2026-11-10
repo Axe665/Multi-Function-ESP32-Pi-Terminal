@@ -24,6 +24,8 @@ public:
     QString subjectFor(const QString &userId) const;
     // 供 hello 签名预留；不对外暴露 salt 本身。
     QByteArray deviceKey() const;
+    // 方案 §4.2：analytics.db 的 SQLCipher 密钥（32 字节），由 device_salt 派生。
+    QByteArray analyticsKey() const;
 
     // 方案 §4.1：sig = HMAC-SHA256(device_key, "session|uid|exp")，小写 hex。
     static QString signHello(const QByteArray &deviceKey, const QString &session,

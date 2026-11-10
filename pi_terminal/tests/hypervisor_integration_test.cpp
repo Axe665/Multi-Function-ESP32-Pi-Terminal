@@ -278,6 +278,14 @@ private slots:
         QVERIFY2(advice.value(QStringLiteral("ok")).toBool(),
                  qPrintable(QJsonDocument(advice).toJson(QJsonDocument::Compact)));
 
+        // 方案 §4.2：analytics.db 随 daemon 启动创建并可用。
+        QVERIFY2(QFileInfo::exists(statePath + QStringLiteral("/analytics.db")),
+                 qPrintable(statePath));
+        const QJsonObject health = call(&socket, QStringLiteral("health"), {});
+        const QJsonObject analytics = health.value(QStringLiteral("result")).toObject()
+                                          .value(QStringLiteral("analytics")).toObject();
+        QVERIFY(analytics.value(QStringLiteral("ready")).toBool());
+
         // 审计跟随 --state-dir，且不写用户明文 ID。
         QFile audit(statePath + QStringLiteral("/audit.jsonl"));
         QVERIFY2(audit.open(QIODevice::ReadOnly), qPrintable(audit.fileName()));

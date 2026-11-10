@@ -1,6 +1,7 @@
 #pragma once
 
 #include "hypervisor/FeatureStore.h"
+#include "hypervisor/HypervisorAnalyticsStore.h"
 
 #include <QHash>
 #include <QSet>
@@ -15,6 +16,8 @@ public:
     ServerSideAggregator() = default;
 
     void setOutbox(const QString &path, const QString &deviceId, const QString &edgeId);
+    // 方案 §4.2：k≥5 的桶同时写入设备聚合库；未接时不写。
+    void setAnalytics(AnalyticsStore *store) { analytics_ = store; }
     bool enabled() const { return !path_.isEmpty(); }
     QString outboxPath() const { return path_; }
 
@@ -36,14 +39,13 @@ private:
         qint64 hourMs = 0;
         QString metric;
         int moduleId = 0;
-        QSet<QString> subjects;
-        double meanSum = 0.0;
-        double slopeSum = 0.0;
-        double zSum = 0.0;
-        int samples = 0;
+        // subject → 5m 特征；k 抑制按 subject 数判断，写 agg 时逐 subject 一行。
+        QHash<QString, WindowFeature> subjects;
         bool emitted = false;
     };
     QHash<QString, HourBucket> buckets_;
+    AnalyticsStore *analytics_ = nullptr;
+    qint64 lastPruneMs_ = 0;
 };
 
 }  // namespace hypervisor

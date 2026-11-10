@@ -34,7 +34,7 @@
 | `hello` 签名 `HMAC(device_key, session\|uid\|exp)` | ✅ 已实现：`session/uid/exp/sig` 校验，`--require-hello-sig` 强制（见 67） |
 | IPC 分片（>64 KiB） | ✅ 已实现：frag 帧 + 重组，两端自动分片（见 67） |
 | DB 只读直连（短时只读密钥） | ✅ 已实现：`db.grant` + mode=ro + 7 天补读 + 审计（见 68） |
-| `analytics.db` 三表 + 保留期 | 需链 SQLCipher；7 天基线目前受 inges 1 天窗口限制，接入后才能真正用满 |
+| `analytics.db` 三表 + 保留期 | ✅ 已实现：agg/advice/outbox + k≥5 + 90/30/7 天（见 69） |
 | 第 7 通道 34007 + `NetworkGate` purpose `Advice` | 独立改动，涉及 5 处网络配置 |
 | L0/L1/L1-out/L2 分级、隐私开关、删除权 | 依赖出端与 UI |
 | outbox 出端（MQTT TLS1.3 + mTLS、ack/重试/轮转） | 依赖边侧就绪 |

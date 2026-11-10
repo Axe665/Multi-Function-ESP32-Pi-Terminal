@@ -218,6 +218,7 @@ set_target_properties(terminal_gate PROPERTIES POSITION_INDEPENDENT_CODE ON)
 add_library(terminal_hypervisor STATIC
     src/hypervisor/AdviceModel.cpp src/hypervisor/AdviceModel.h
     src/hypervisor/FeatureStore.cpp src/hypervisor/FeatureStore.h
+    src/hypervisor/HypervisorAnalyticsStore.cpp src/hypervisor/HypervisorAnalyticsStore.h
     src/hypervisor/HypervisorEngine.cpp src/hypervisor/HypervisorEngine.h
     src/hypervisor/HypervisorIdentity.cpp src/hypervisor/HypervisorIdentity.h
     src/hypervisor/HypervisorIpc.cpp src/hypervisor/HypervisorIpc.h

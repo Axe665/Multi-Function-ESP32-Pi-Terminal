@@ -1,5 +1,6 @@
 #pragma once
 
+#include "hypervisor/HypervisorAnalyticsStore.h"
 #include "hypervisor/HypervisorIdentity.h"
 #include "hypervisor/HypervisorReadStore.h"
 #include "hypervisor/FeatureStore.h"
@@ -41,6 +42,9 @@ public:
     // DB 只读直连的审计落点（JSONL）；空表示不写。
     void setAuditLogPath(const QString &path) { auditPath_ = path; }
     QString auditLogPath() const { return auditPath_; }
+    // 测试/部署可覆盖 analytics.db 路径；默认 <state-dir>/analytics.db。
+    void setAnalyticsPath(const QString &path);
+    QString analyticsPath() const { return analytics_.path(); }
     int ruleCount() const { return rules_.ruleCount(); }
 
     QJsonObject handle(const QJsonObject &request, Session *session, qint64 nowMs);
@@ -54,6 +58,7 @@ private:
     // 方案 §4.2：宿主下发短时只读密钥，daemon 以 mode=ro 打开并补读 7 天。
     QJsonObject dbGrant(const QJsonObject &params, Session *session, qint64 nowMs);
     void expireGrant(qint64 nowMs, const Session *session);
+    bool openAnalytics(const QString &stateDir);
     void appendAudit(const Session &session, const QString &event, int moduleId, int rows,
                      const QString &result, qint64 nowMs);
     static QJsonObject withAck(QJsonObject result);
@@ -67,6 +72,7 @@ private:
     qint64 startedAtMs_ = 0;
     bool requireHelloSignature_ = false;
     ReadOnlyDb readDb_;
+    AnalyticsStore analytics_;
     qint64 grantExpiresAtMs_ = 0;
     int backfilledRows_ = 0;
     QString auditPath_;

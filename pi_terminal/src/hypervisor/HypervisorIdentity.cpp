@@ -97,6 +97,12 @@ QByteArray DeviceIdentity::deviceKey() const
     return hmacSha256(salt_, QByteArrayLiteral("orpi-hv-device-key-v1"));
 }
 
+QByteArray DeviceIdentity::analyticsKey() const
+{
+    if (!valid()) return {};
+    return hmacSha256(salt_, QByteArrayLiteral("orpi-hv-analytics-key-v1"));
+}
+
 QString DeviceIdentity::signHello(const QByteArray &deviceKey, const QString &session,
                                   const QString &uid, qint64 exp)
 {

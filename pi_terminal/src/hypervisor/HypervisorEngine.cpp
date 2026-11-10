@@ -45,8 +45,37 @@ HypervisorEngine::HypervisorEngine() : startedAtMs_(QDateTime::currentMSecsSince
     // 默认目录：ORANGE_PI_HV_STATE_DIR > XDG state。失败不阻塞启动，
     // hello 会回退旧 SHA-256，并在 health 标注 fallback-sha256。
     QString identityError;
-    if (!identity_.loadOrCreate(DeviceIdentity::defaultStateDir(), &identityError))
+    const QString stateDir = DeviceIdentity::defaultStateDir();
+    if (identity_.loadOrCreate(stateDir, &identityError)) {
+        if (!openAnalytics(stateDir))
+            qWarning("hypervisor: analytics.db unavailable");
+    } else {
         qWarning("hypervisor: device-salt unavailable: %s", qPrintable(identityError));
+    }
+}
+
+bool HypervisorEngine::openAnalytics(const QString &stateDir)
+{
+    analytics_.close();
+    if (!identity_.valid()) return false;
+    QString error;
+    const QString path = stateDir + QStringLiteral("/analytics.db");
+    if (!analytics_.open(path, identity_.analyticsKey(), &error)) {
+        qWarning("hypervisor: analytics.db open failed: %s", qPrintable(error));
+        return false;
+    }
+    serverSide_.setAnalytics(&analytics_);
+    return true;
+}
+
+void HypervisorEngine::setAnalyticsPath(const QString &path)
+{
+    analytics_.close();
+    if (path.isEmpty() || !identity_.valid()) return;
+    QString error;
+    if (!analytics_.open(path, identity_.analyticsKey(), &error))
+        qWarning("hypervisor: analytics.db open failed: %s", qPrintable(error));
+    serverSide_.setAnalytics(&analytics_);
 }
 
 bool HypervisorEngine::loadRulesFile(const QString &path, QString *error)
@@ -66,13 +95,17 @@ bool HypervisorEngine::loadDefaultRules(QString *error)
 
 bool HypervisorEngine::configureIdentity(const QString &stateDir, QString *error)
 {
-    return identity_.loadOrCreate(stateDir, error);
+    if (!identity_.loadOrCreate(stateDir, error)) return false;
+    // 方案 §4.2：analytics.db 的密钥派生自 device_salt，salt 变了必须重开。
+    openAnalytics(stateDir);
+    return true;
 }
 
 void HypervisorEngine::setServerSideOutbox(const QString &path, const QString &deviceId,
                                            const QString &edgeId)
 {
     serverSide_.setOutbox(path, deviceId, edgeId);
+    serverSide_.setAnalytics(&analytics_);
 }
 
 QJsonObject HypervisorEngine::hello(const QJsonObject &params, Session *session, qint64 nowMs)
@@ -207,8 +240,13 @@ QJsonObject HypervisorEngine::record(const QJsonObject &params, Session *session
                        {QStringLiteral("duplicates"), ingested.duplicates}};
     const FeatureSnapshot snapshot = store_.snapshotForModule(session->userKey, input.moduleId, nowMs);
     const QVector<AdviceItem> items = rules_.evaluate(snapshot, input.moduleId, nowMs, session->locale, true);
-    if (!items.isEmpty()) result.insert(QStringLiteral("advice"),
-                                        adviceFor(QString(), input.moduleId, items, nowMs));
+    if (!items.isEmpty()) {
+        result.insert(QStringLiteral("advice"), adviceFor(QString(), input.moduleId, items, nowMs));
+        // 方案 §4.2：建议文本进 analytics.advice（L2，30 天保留）。
+        for (const AdviceItem &item : items)
+            analytics_.insertAdvice(session->userKey, input.moduleId, item,
+                                    QStringLiteral("rule"), nowMs);
+    }
     if (serverSide_.enabled()) serverSide_.flush(store_, nowMs, false);
     return ipc::success(QString(), withAck(result));
 }
@@ -246,6 +284,8 @@ QJsonObject HypervisorEngine::advise(const QJsonObject &params, Session *session
     if (items.isEmpty())
         return ipc::failure(QString(), QStringLiteral("NO_ADVICE"), QStringLiteral("no matching rule"));
     if (requestId.isEmpty()) requestId = ipc::newId();
+    for (const AdviceItem &item : items)
+        analytics_.insertAdvice(session->userKey, moduleId, item, QStringLiteral("rule"), nowMs);
     const QJsonObject advice = adviceFor(requestId, moduleId, items, nowMs);
     return ipc::success(QString(), withAck(QJsonObject{
         {QStringLiteral("status"), QStringLiteral("ok")},
@@ -271,6 +311,12 @@ QJsonObject HypervisorEngine::health(qint64 nowMs) const
         {QStringLiteral("outbox"), serverSide_.enabled()},
         {QStringLiteral("hello_signature"),
          requireHelloSignature_ ? QStringLiteral("required") : QStringLiteral("optional")},
+        {QStringLiteral("analytics"), QJsonObject{
+            {QStringLiteral("ready"), analytics_.isOpen()},
+            {QStringLiteral("agg"), analytics_.count(QStringLiteral("agg"))},
+            {QStringLiteral("advice"), analytics_.count(QStringLiteral("advice"))},
+            {QStringLiteral("outbox"), analytics_.count(QStringLiteral("outbox"))},
+        }},
         {QStringLiteral("read_db"), QJsonObject{
             {QStringLiteral("granted"),
              readDb_.isOpen() && (grantExpiresAtMs_ == 0 || nowMs <= grantExpiresAtMs_)},
@@ -289,8 +335,10 @@ QJsonObject HypervisorEngine::reportNow(const QString &reason, qint64 nowMs)
     const int written = serverSide_.flush(store_, nowMs, true, &error);
     if (!error.isEmpty())
         return ipc::failure(QString(), QStringLiteral("INTERNAL"), error);
+    const int pruned = analytics_.prune(nowMs);
     return ipc::success(QString(), withAck(QJsonObject{
         {QStringLiteral("written"), written},
+        {QStringLiteral("pruned"), pruned},
         {QStringLiteral("reason"), reason},
     }));
 }

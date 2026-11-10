@@ -14,6 +14,7 @@
 
 | 文件 | 主题 |
 |---|---|
+| `69-analytics-store-2026-11-10.md` | §4.2 设备聚合库：analytics.db 三表、k 抑制、保留期、outbox |
 | `68-db-readonly-2026-11-10.md` | §4.2 对齐（A1）：DB 只读直连、短时密钥、7 天补读、审计 |
 | `67-ipc-parity-2026-11-10.md` | §4.1 对齐：hello 会话签名、IPC 分片、record 字段、advice.req/report.now/ack |
 | `66-alignment-round2-2026-11-10.md` | 矩阵第二轮：系统级部署实测、单元网络隔离修正、7 天基线回填、subjects 8 hex |

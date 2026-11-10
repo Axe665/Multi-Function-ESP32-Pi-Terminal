@@ -48,11 +48,7 @@ int ServerSideAggregator::flush(const FeatureStore &store, qint64 nowMs, bool fo
             bucket.metric = metric.metric;
             bucket.moduleId = metric.moduleId;
             if (bucket.subjects.contains(snapshot.userKey)) continue;
-            bucket.subjects.insert(snapshot.userKey);
-            bucket.samples += feature.n;
-            bucket.meanSum += feature.mean;
-            bucket.slopeSum += feature.slope;
-            bucket.zSum += feature.z;
+            bucket.subjects.insert(snapshot.userKey, feature);
         }
     }
 
@@ -62,11 +58,24 @@ int ServerSideAggregator::flush(const FeatureStore &store, qint64 nowMs, bool fo
         if (bucket.emitted) continue;             // 1 h 内只写一次
         if (bucket.hourMs != hourBucket) continue; // 只写当前小时
         const int subjects = bucket.subjects.size();
-        if (subjects < kAnonymity || bucket.samples < kAnonymity) continue;
+        int samples = 0;
+        double meanSum = 0.0;
+        double slopeSum = 0.0;
+        double zSum = 0.0;
+        for (const WindowFeature &feature : bucket.subjects) {
+            samples += feature.n;
+            meanSum += feature.mean;
+            slopeSum += feature.slope;
+            zSum += feature.z;
+        }
+        if (subjects < kAnonymity || samples < kAnonymity) continue;
         // 方案 §4.6：subject 只保留前 8 hex 用于边内去重（32-bit 前缀，不可还原）。
         QStringList prefixes;
         prefixes.reserve(bucket.subjects.size());
-        for (const QString &subject : bucket.subjects) prefixes.append(subject.left(8));
+        for (auto subject = bucket.subjects.constBegin(); subject != bucket.subjects.constEnd();
+             ++subject) {
+            prefixes.append(subject.key().left(8));
+        }
         prefixes.sort();
         QJsonArray subjectArray;
         for (const QString &prefix : prefixes) subjectArray.append(prefix);
@@ -74,14 +83,22 @@ int ServerSideAggregator::flush(const FeatureStore &store, qint64 nowMs, bool fo
             {QStringLiteral("metric"), bucket.metric},
             {QStringLiteral("module_id"), bucket.moduleId},
             {QStringLiteral("n_subjects"), subjects},
-            {QStringLiteral("n_samples"), bucket.samples},
+            {QStringLiteral("n_samples"), samples},
             // 出端前二次脱敏：均值保留 1 位小数（方案 §4.6）。
-            {QStringLiteral("mean"), std::round((bucket.meanSum / subjects) * 10.0) / 10.0},
-            {QStringLiteral("slope"), bucket.slopeSum / subjects},
-            {QStringLiteral("z"), bucket.zSum / subjects},
+            {QStringLiteral("mean"), std::round((meanSum / subjects) * 10.0) / 10.0},
+            {QStringLiteral("slope"), slopeSum / subjects},
+            {QStringLiteral("z"), zSum / subjects},
             {QStringLiteral("k"), kAnonymity},
             {QStringLiteral("subjects"), subjectArray},
         });
+        // 方案 §4.2 设备聚合库：逐 subject 落 agg；k<5 的桶不进入。
+        if (analytics_ && analytics_->isOpen()) {
+            for (auto subject = bucket.subjects.constBegin(); subject != bucket.subjects.constEnd();
+                 ++subject) {
+                analytics_->upsertAggregate(bucket.metric, bucket.hourMs, subject.key(),
+                                            bucket.moduleId, subject.value(), nowMs);
+            }
+        }
         bucket.emitted = true;
     }
     if (aggregates.isEmpty()) return 0;
@@ -106,9 +123,18 @@ int ServerSideAggregator::flush(const FeatureStore &store, qint64 nowMs, bool fo
                                                  {QStringLiteral("pseudonym"), QStringLiteral("hmac16")},
                                                  {QStringLiteral("raw"), false}}},
     };
-    file.write(QJsonDocument(batch).toJson(QJsonDocument::Compact));
+    const QByteArray encoded = QJsonDocument(batch).toJson(QJsonDocument::Compact);
+    file.write(encoded);
     file.write("\n");
     file.close();
+    // outbox 表是后续 C4 出端的队列（JSONL 仍保留给现有联调）。
+    if (analytics_ && analytics_->isOpen()) {
+        analytics_->enqueueOutbox(QStringLiteral("telemetry"), batch, nowMs);
+        if (nowMs - lastPruneMs_ >= 3600000LL) {
+            analytics_->prune(nowMs);
+            lastPruneMs_ = nowMs;
+        }
+    }
     lastFlushMs_ = nowMs;
     return aggregates.size();
 }

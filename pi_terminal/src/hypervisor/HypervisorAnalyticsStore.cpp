@@ -1,0 +1,212 @@
+#include "hypervisor/HypervisorAnalyticsStore.h"
+
+#include <QDir>
+#include <QFileInfo>
+#include <QJsonDocument>
+
+#include <sqlite3.h>
+
+namespace hypervisor {
+
+namespace {
+
+const char kSchema[] =
+    "CREATE TABLE IF NOT EXISTS agg("
+    " metric TEXT NOT NULL, bucket_ms INTEGER NOT NULL, subject TEXT NOT NULL,"
+    " module_id INTEGER NOT NULL, n INTEGER NOT NULL, mean REAL, min REAL, max REAL,"
+    " std REAL, slope REAL, z REAL, updated_at INTEGER NOT NULL,"
+    " PRIMARY KEY(metric, bucket_ms, subject, module_id));"
+    "CREATE INDEX IF NOT EXISTS agg_by_bucket ON agg(bucket_ms);"
+    "CREATE TABLE IF NOT EXISTS advice("
+    " id INTEGER PRIMARY KEY, subject TEXT, module_id INTEGER, text TEXT, risk TEXT,"
+    " confidence REAL, created_at INTEGER, source TEXT);"
+    "CREATE INDEX IF NOT EXISTS advice_by_time ON advice(created_at);"
+    "CREATE TABLE IF NOT EXISTS outbox("
+    " id INTEGER PRIMARY KEY, kind TEXT, payload TEXT, created_at INTEGER,"
+    " tries INTEGER DEFAULT 0, next_at INTEGER, sent_at INTEGER);"
+    "CREATE INDEX IF NOT EXISTS outbox_pending ON outbox(sent_at, next_at);";
+
+}  // namespace
+
+AnalyticsStore::~AnalyticsStore()
+{
+    close();
+}
+
+bool AnalyticsStore::open(const QString &path, const QByteArray &key, QString *error)
+{
+    close();
+    if (error) error->clear();
+    if (path.isEmpty() || key.size() != 32) {
+        lastError_ = QStringLiteral("invalid path or key");
+        if (error) *error = lastError_;
+        return false;
+    }
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    sqlite3 *db = nullptr;
+    if (sqlite3_open(QFile::encodeName(path).constData(), &db) != SQLITE_OK) {
+        lastError_ = db ? QString::fromUtf8(sqlite3_errmsg(db)) : QStringLiteral("open failed");
+        if (db) sqlite3_close(db);
+        if (error) *error = lastError_;
+        return false;
+    }
+    sqlite3_key(db, key.constData(), key.size());
+    const auto run = [&](const char *sql) {
+        char *message = nullptr;
+        const bool ok = sqlite3_exec(db, sql, nullptr, nullptr, &message) == SQLITE_OK;
+        if (!ok) {
+            lastError_ = message ? QString::fromUtf8(message) : QStringLiteral("exec failed");
+        }
+        if (message) sqlite3_free(message);
+        return ok;
+    };
+    // 与用户库同一套硬化：密钥/临时表不落明文，删除页清零。
+    const bool hardened = run("PRAGMA cipher_memory_security = ON")
+        && run("PRAGMA temp_store = MEMORY") && run("PRAGMA journal_mode = DELETE")
+        && run("PRAGMA secure_delete = ON");
+    if (!hardened || !run(kSchema)) {
+        if (error) *error = lastError_;
+        sqlite3_close(db);
+        return false;
+    }
+    QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+    db_ = db;
+    path_ = path;
+    return true;
+}
+
+void AnalyticsStore::close()
+{
+    if (db_) {
+        sqlite3_close(db_);
+        db_ = nullptr;
+    }
+    path_.clear();
+}
+
+bool AnalyticsStore::exec(const QString &sql)
+{
+    if (!db_) return false;
+    char *message = nullptr;
+    const bool ok = sqlite3_exec(db_, sql.toUtf8().constData(), nullptr, nullptr, &message)
+        == SQLITE_OK;
+    if (!ok) lastError_ = message ? QString::fromUtf8(message) : QStringLiteral("exec failed");
+    if (message) sqlite3_free(message);
+    return ok;
+}
+
+bool AnalyticsStore::upsertAggregate(const QString &metric, qint64 bucketMs,
+                                     const QString &subject, int moduleId,
+                                     const WindowFeature &feature, qint64 nowMs)
+{
+    if (!db_) return false;
+    static const char kSql[] =
+        "INSERT OR REPLACE INTO agg(metric, bucket_ms, subject, module_id, n, mean, min, max,"
+        " std, slope, z, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)";
+    sqlite3_stmt *statement = nullptr;
+    if (sqlite3_prepare_v2(db_, kSql, -1, &statement, nullptr) != SQLITE_OK) {
+        lastError_ = QString::fromUtf8(sqlite3_errmsg(db_));
+        return false;
+    }
+    sqlite3_bind_text(statement, 1, metric.toUtf8().constData(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int64(statement, 2, bucketMs);
+    sqlite3_bind_text(statement, 3, subject.toUtf8().constData(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int(statement, 4, moduleId);
+    sqlite3_bind_int(statement, 5, feature.n);
+    sqlite3_bind_double(statement, 6, feature.mean);
+    sqlite3_bind_double(statement, 7, feature.min);
+    sqlite3_bind_double(statement, 8, feature.max);
+    sqlite3_bind_double(statement, 9, feature.std);
+    sqlite3_bind_double(statement, 10, feature.slope);
+    sqlite3_bind_double(statement, 11, feature.z);
+    sqlite3_bind_int64(statement, 12, nowMs);
+    const bool ok = sqlite3_step(statement) == SQLITE_DONE;
+    if (!ok) lastError_ = QString::fromUtf8(sqlite3_errmsg(db_));
+    sqlite3_finalize(statement);
+    return ok;
+}
+
+bool AnalyticsStore::insertAdvice(const QString &subject, int moduleId, const AdviceItem &item,
+                                  const QString &source, qint64 nowMs)
+{
+    if (!db_) return false;
+    static const char kSql[] =
+        "INSERT INTO advice(subject, module_id, text, risk, confidence, created_at, source)"
+        " VALUES(?,?,?,?,?,?,?)";
+    sqlite3_stmt *statement = nullptr;
+    if (sqlite3_prepare_v2(db_, kSql, -1, &statement, nullptr) != SQLITE_OK) {
+        lastError_ = QString::fromUtf8(sqlite3_errmsg(db_));
+        return false;
+    }
+    sqlite3_bind_text(statement, 1, subject.toUtf8().constData(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int(statement, 2, moduleId);
+    sqlite3_bind_text(statement, 3, item.text.toUtf8().constData(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(statement, 4, item.risk.toUtf8().constData(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_double(statement, 5, item.confidence);
+    sqlite3_bind_int64(statement, 6, nowMs);
+    sqlite3_bind_text(statement, 7, source.toUtf8().constData(), -1, SQLITE_TRANSIENT);
+    const bool ok = sqlite3_step(statement) == SQLITE_DONE;
+    if (!ok) lastError_ = QString::fromUtf8(sqlite3_errmsg(db_));
+    sqlite3_finalize(statement);
+    return ok;
+}
+
+bool AnalyticsStore::enqueueOutbox(const QString &kind, const QJsonObject &payload, qint64 nowMs)
+{
+    if (!db_) return false;
+    static const char kSql[] =
+        "INSERT INTO outbox(kind, payload, created_at, tries, next_at, sent_at)"
+        " VALUES(?,?,?,0,?,NULL)";
+    sqlite3_stmt *statement = nullptr;
+    if (sqlite3_prepare_v2(db_, kSql, -1, &statement, nullptr) != SQLITE_OK) {
+        lastError_ = QString::fromUtf8(sqlite3_errmsg(db_));
+        return false;
+    }
+    const QByteArray json = QJsonDocument(payload).toJson(QJsonDocument::Compact);
+    sqlite3_bind_text(statement, 1, kind.toUtf8().constData(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(statement, 2, json.constData(), json.size(), SQLITE_TRANSIENT);
+    sqlite3_bind_int64(statement, 3, nowMs);
+    sqlite3_bind_int64(statement, 4, nowMs);
+    const bool ok = sqlite3_step(statement) == SQLITE_DONE;
+    if (!ok) lastError_ = QString::fromUtf8(sqlite3_errmsg(db_));
+    sqlite3_finalize(statement);
+    return ok;
+}
+
+int AnalyticsStore::prune(qint64 nowMs, int aggRetentionDays, int adviceRetentionDays,
+                          int outboxRetentionDays)
+{
+    if (!db_) return 0;
+    const qint64 day = 24LL * 60 * 60 * 1000;
+    const qint64 aggCutoff = nowMs - qMax(1, aggRetentionDays) * day;
+    const qint64 adviceCutoff = nowMs - qMax(1, adviceRetentionDays) * day;
+    const qint64 outboxCutoff = nowMs - qMax(1, outboxRetentionDays) * day;
+    int removed = 0;
+    const auto remove = [&](const char *sql, qint64 cutoff) {
+        sqlite3_stmt *statement = nullptr;
+        if (sqlite3_prepare_v2(db_, sql, -1, &statement, nullptr) != SQLITE_OK) return;
+        sqlite3_bind_int64(statement, 1, cutoff);
+        if (sqlite3_step(statement) == SQLITE_DONE) removed += sqlite3_changes(db_);
+        sqlite3_finalize(statement);
+    };
+    remove("DELETE FROM agg WHERE bucket_ms < ?", aggCutoff);
+    remove("DELETE FROM advice WHERE created_at < ?", adviceCutoff);
+    remove("DELETE FROM outbox WHERE sent_at IS NOT NULL AND sent_at < ?", outboxCutoff);
+    return removed;
+}
+
+int AnalyticsStore::count(const QString &table) const
+{
+    if (!db_) return -1;
+    // 表名只来自本类内部常量，不接受外部输入。
+    const QString sql = QStringLiteral("SELECT COUNT(*) FROM ") + table;
+    sqlite3_stmt *statement = nullptr;
+    if (sqlite3_prepare_v2(db_, sql.toUtf8().constData(), -1, &statement, nullptr) != SQLITE_OK)
+        return -1;
+    int rows = 0;
+    if (sqlite3_step(statement) == SQLITE_ROW) rows = sqlite3_column_int(statement, 0);
+    sqlite3_finalize(statement);
+    return rows;
+}
+
+}  // namespace hypervisor

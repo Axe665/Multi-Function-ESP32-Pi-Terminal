@@ -12,6 +12,7 @@
 #include "hypervisor/HypervisorEngine.h"
 #include "hypervisor/HypervisorIdentity.h"
 #include "hypervisor/HypervisorIpc.h"
+#include "hypervisor/HypervisorAnalyticsStore.h"
 #include "hypervisor/HypervisorReadStore.h"
 #include "hypervisor/RuleEngine.h"
 #include "hypervisor/ServerSideAggregator.h"
@@ -596,6 +597,86 @@ private slots:
         QVERIFY(!expired.value(QStringLiteral("result")).toObject()
                      .value(QStringLiteral("read_db")).toObject()
                      .value(QStringLiteral("granted")).toBool());
+    }
+
+    // 方案 §4.2：analytics.db 三表 + 保留期（L1 90 天 / L2 30 天）。
+    void analyticsStorePrunesExpiredRows()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QByteArray key(32, 'A');
+        AnalyticsStore store;
+        QString error;
+        QVERIFY2(store.open(dir.filePath(QStringLiteral("analytics.db")), key, &error),
+                 qPrintable(error));
+        QVERIFY(store.isOpen());
+
+        WindowFeature feature;
+        feature.n = 3;
+        feature.mean = 150.0;
+        feature.min = 140.0;
+        feature.max = 160.0;
+        feature.std = 8.0;
+        feature.slope = 0.5;
+        feature.z = 1.2;
+        const qint64 day = 24LL * 60 * 60 * 1000;
+        QVERIFY(store.upsertAggregate(QStringLiteral("measurement.blood_pressure.systolic"),
+                                      kNow - 100 * day, fakeSubject(1), 83, feature, kNow));
+        QVERIFY(store.upsertAggregate(QStringLiteral("measurement.blood_pressure.systolic"),
+                                      kNow, fakeSubject(1), 83, feature, kNow));
+        AdviceItem item;
+        item.text = QStringLiteral("watch");
+        item.risk = QStringLiteral("watch");
+        item.confidence = 0.6;
+        QVERIFY(store.insertAdvice(fakeSubject(1), 83, item, QStringLiteral("rule"), kNow - 40 * day));
+        QVERIFY(store.insertAdvice(fakeSubject(1), 83, item, QStringLiteral("rule"), kNow));
+        QVERIFY(store.enqueueOutbox(QStringLiteral("telemetry"),
+                                    QJsonObject{{QStringLiteral("k"), 5}}, kNow));
+
+        QCOMPARE(store.prune(kNow), 2);  // 过期 agg 1 + 过期 advice 1
+        QCOMPARE(store.count(QStringLiteral("agg")), 1);
+        QCOMPARE(store.count(QStringLiteral("advice")), 1);
+        QCOMPARE(store.count(QStringLiteral("outbox")), 1);
+    }
+
+    // 方案 §4.2：k≥5 的桶逐 subject 落 agg；k<5 不写。
+    void analyticsKeepsKAnonymousBuckets()
+    {
+        HypervisorEngine engine;
+        QVERIFY(engine.loadDefaultRules());
+        // 独立 analytics 库，避免吃到其他用例写入的建议。
+        QTemporaryDir analyticsDir;
+        engine.setAnalyticsPath(analyticsDir.filePath(QStringLiteral("analytics.db")));
+        QVERIFY(engine.analyticsPath().endsWith(QStringLiteral("analytics.db")));
+        QTemporaryDir outbox;
+        engine.setServerSideOutbox(outbox.filePath(QStringLiteral("outbox.jsonl")));
+        HypervisorEngine::Session sessions[5];
+        for (int i = 0; i < 5; ++i) {
+            sessions[i].bound = true;
+            sessions[i].userKey = fakeSubject(i);
+            for (int j = 0; j < 3; ++j) {
+                const QJsonObject recorded = engine.handle(
+                    request(QStringLiteral("record"), recordParams(83, kNow - j * 60000)),
+                    &sessions[i], kNow);
+                QVERIFY2(recorded.value(QStringLiteral("ok")).toBool(),
+                         qPrintable(QJsonDocument(recorded).toJson(QJsonDocument::Compact)));
+            }
+        }
+        const QJsonObject reported = engine.handle(
+            request(QStringLiteral("report.now"), {{QStringLiteral("reason"), QStringLiteral("manual")}}),
+            &sessions[0], kNow);
+        QVERIFY(reported.value(QStringLiteral("ok")).toBool());
+
+        const QJsonObject health = engine.handle(request(QStringLiteral("health"), {}), nullptr, kNow);
+        const QJsonObject analytics = health.value(QStringLiteral("result")).toObject()
+                                          .value(QStringLiteral("analytics")).toObject();
+        QVERIFY(analytics.value(QStringLiteral("ready")).toBool());
+        // 3 个指标 × 5 个 subject = 15 行
+        QVERIFY2(analytics.value(QStringLiteral("agg")).toInt() >= 15,
+                 qPrintable(QJsonDocument(analytics).toJson(QJsonDocument::Compact)));
+        // 每个 subject 第 3 条记录才凑满 5m 窗口，命中 3 条规则。
+        QCOMPARE(analytics.value(QStringLiteral("advice")).toInt(), 15);
+        QVERIFY(analytics.value(QStringLiteral("outbox")).toInt() >= 1);
     }
 
     void helloBindsSession()

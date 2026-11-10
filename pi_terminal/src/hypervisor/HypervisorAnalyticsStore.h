@@ -1,0 +1,48 @@
+#pragma once
+
+#include "hypervisor/HypervisorTypes.h"
+
+#include <QByteArray>
+#include <QJsonObject>
+#include <QString>
+
+struct sqlite3;
+
+namespace hypervisor {
+
+// 方案 §4.2 设备聚合库：/var/lib/orange-pi-terminal/analytics.db（SQLCipher，
+// 密钥派生自 device_salt）。三张表：agg / advice / outbox。
+// 只由 daemon 写入；用户库与它不共享密钥。
+class AnalyticsStore {
+public:
+    AnalyticsStore() = default;
+    ~AnalyticsStore();
+    AnalyticsStore(const AnalyticsStore &) = delete;
+    AnalyticsStore &operator=(const AnalyticsStore &) = delete;
+
+    bool open(const QString &path, const QByteArray &key, QString *error = nullptr);
+    void close();
+    bool isOpen() const { return db_ != nullptr; }
+    QString path() const { return path_; }
+    QString lastError() const { return lastError_; }
+
+    // 主键 (metric,bucket_ms,subject,module_id)；k<5 的桶由调用方拦下。
+    bool upsertAggregate(const QString &metric, qint64 bucketMs, const QString &subject,
+                         int moduleId, const WindowFeature &feature, qint64 nowMs);
+    bool insertAdvice(const QString &subject, int moduleId, const AdviceItem &item,
+                      const QString &source, qint64 nowMs);
+    bool enqueueOutbox(const QString &kind, const QJsonObject &payload, qint64 nowMs);
+    // 方案 §8.2：L1 聚合 90 天、L2 建议 30 天、outbox 已发送 7 天。
+    int prune(qint64 nowMs, int aggRetentionDays = 90, int adviceRetentionDays = 30,
+              int outboxRetentionDays = 7);
+
+    int count(const QString &table) const;
+
+private:
+    bool exec(const QString &sql);
+    sqlite3 *db_ = nullptr;
+    QString path_;
+    QString lastError_;
+};
+
+}  // namespace hypervisor
