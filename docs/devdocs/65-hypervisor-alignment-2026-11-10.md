@@ -18,6 +18,7 @@
 | 同一 subject×metric×1h 最多一次 | 聚合器改为**跨 flush 累计的小时桶**（`HourBucket`），emitted 后本小时不再写 | `oneHourContributionIsDeduplicated`：第二次 flush 返回 0 |
 | 出端二次脱敏：mean 1 位小数 | `round(mean*10)/10` | 输出断言 |
 | 断线退避 1 s / 5 s / 30 s | `HypervisorClient` 用 `reconnectAttempts_` 递增，连接成功清零 | 全量测试通过 |
+| user-side `appAdvice` | `ModuleAdviceApi`（模块页独立注入）：`request({record,windowMs})` → `onAdviceReady(items)`；只回当前用户 + 本模块；未登录/未连接/无模块 → `UNAVAILABLE`，不伪造建议 | `module_advice_api_test` 5/5 |
 
 ### 过程中的一个真实 bug
 
@@ -33,7 +34,6 @@
 | IPC 分片（>64 KiB） | 当前超限拒绝；需要分片序号/重组与测试 |
 | DB 只读直连（短时只读密钥） | 涉及 SQLCipher 打开方式与密钥生命周期，单独一批 |
 | `analytics.db` 三表 + 保留期 | 需链 SQLCipher；7 天基线目前受 inges 1 天窗口限制，接入后才能真正用满 |
-| `appAdvice` 模块页注入 | 需在 `ModulePageHost` 增加桥接对象 |
 | 第 7 通道 34007 + `NetworkGate` purpose `Advice` | 独立改动，涉及 5 处网络配置 |
 | L0/L1/L1-out/L2 分级、隐私开关、删除权 | 依赖出端与 UI |
 | outbox 出端（MQTT TLS1.3 + mTLS、ack/重试/轮转） | 依赖边侧就绪 |
@@ -48,8 +48,9 @@ bash build_scripts/test_all.sh        # 全量 81/81（失败项重试一次）
 ```
 
 - `hypervisor_test`：**23/23**（新增 6 项：假名、health/capabilities、advice.req、report.now、1h 去重、std/窗口）。
+- `module_advice_api_test`：**5/5**（appAdvice 的降级语义）。
 - `hypervisor_integration_test`：4/4。
-- 全量：81/81（`ui_responsive_touch`/`ui_highdpi_touch` 各偶发一次，重试通过；见 63 §5 判定口径）。
+- 全量：**82/82**（`ui_responsive_touch`/`ui_highdpi_touch` 各偶发一次，重试通过；见 63 §5 判定口径）。
 
 ## 4. 部署注意
 

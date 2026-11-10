@@ -386,6 +386,7 @@ void HypervisorClient::requestAdvice(int generation)
             advice_ = items;
             setStatus(QStringLiteral("ready"));
             emit adviceChanged();
+            emit adviceCompleted(lastModuleId_, items, QString());
             return;
         }
         const QString code = response.value(QStringLiteral("error")).toObject()
@@ -398,5 +399,6 @@ void HypervisorClient::requestAdvice(int generation)
             setStatus(QStringLiteral("error"), code);
         }
         emit adviceChanged();
+        emit adviceCompleted(lastModuleId_, QVariantList{}, code);
     });
 }

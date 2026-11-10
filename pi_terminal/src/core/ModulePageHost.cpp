@@ -134,6 +134,13 @@ bool ModulePageHost::load(const QUrl &source, QObject *sessionModel, const QVari
                 &ModulePageHost::fileWriteAccessRequested);
     }
     context->setContextProperty(QStringLiteral("appFiles"), fileApi_);
+    if (moduleAdviceApi_) {
+        // 作用域绑定：只给本模块 + 当前登录用户（方案 §4.5）。
+        if (moduleDataApi_)
+            moduleId_ = moduleDataApi_->property("moduleId").toInt();
+        QMetaObject::invokeMethod(moduleAdviceApi_, "setModuleId", Q_ARG(int, moduleId_));
+        context->setContextProperty(QStringLiteral("appAdvice"), moduleAdviceApi_);
+    }
 
     lastError_.clear();
 
@@ -204,6 +211,11 @@ void ModulePageHost::unload() {
 
 void ModulePageHost::setModuleDataApi(QObject *api) {
     moduleDataApi_ = api;
+}
+
+void ModulePageHost::setModuleAdviceApi(QObject *api)
+{
+    moduleAdviceApi_ = api;
 }
 
 void ModulePageHost::setNetworkGate(NetworkGate *gate) {

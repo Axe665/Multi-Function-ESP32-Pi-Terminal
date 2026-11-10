@@ -47,6 +47,8 @@ public:
     // 注入模块的数据接口（§6.1：QML 不持有 DB/SQL，只能用语义化接口）。
     // api 的生命周期由宿主管理；为 nullptr 时模块页拿不到数据接口。
     void setModuleDataApi(QObject *api);
+    // 模块页的 user-side 建议入口（方案 §4.5）；nullptr 时不注入。
+    void setModuleAdviceApi(QObject *api);
     // 网络 broker 的权限来源与当前模块实例；必须在 load() 前设置。
     void setNetworkGate(NetworkGate *gate);
     Q_INVOKABLE void setNetworkInstance(const QString &instance);
@@ -91,6 +93,8 @@ private:
     AppNetworkApi *appNetworkApi_ = nullptr;
     FileApiBroker *fileApiBroker_ = nullptr;
     FileApi *fileApi_ = nullptr;
+    QObject *moduleAdviceApi_ = nullptr;
+    int moduleId_ = 0;
     QString lastError_;
     UserContext userContext_;
 };

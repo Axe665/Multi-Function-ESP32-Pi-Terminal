@@ -1,0 +1,59 @@
+#pragma once
+
+#include <QObject>
+#include <QVariantList>
+#include <QVariantMap>
+
+class HypervisorClient;
+
+// 模块页的 user-side 建议入口（方案 §4.5）。
+//
+// 模块页拿到的只有这个对象：不能接触数据库、user_id、subjects 或 IPC。
+// 作用域固定为“当前登录用户 + 本模块 module_id”，由宿主在加载页面时绑定。
+//
+// QML 用法：
+//   appAdvice.request({ record: "measurement.blood_pressure", windowMs: 604800000 })
+//   Connections { target: appAdvice; function onAdviceReady(requestId, items) { ... } }
+class ModuleAdviceApi : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(bool ready READ ready NOTIFY stateChanged)
+    Q_PROPERTY(QString status READ status NOTIFY stateChanged)
+    Q_PROPERTY(QString lastError READ lastError NOTIFY stateChanged)
+    Q_PROPERTY(int moduleId READ moduleId NOTIFY stateChanged)
+
+public:
+    explicit ModuleAdviceApi(HypervisorClient *client, QObject *parent = nullptr);
+
+    bool ready() const { return ready_; }
+    QString status() const { return status_; }
+    QString lastError() const { return lastError_; }
+    int moduleId() const { return moduleId_; }
+
+    // 由 ModulePageHost 在加载页面时绑定当前模块。
+    void setModuleId(int moduleId);
+    // 登录/锁屏切换时由宿主更新；ready=false 时 request 一律失败。
+    void setSessionReady(bool ready);
+
+    // options: { record: QString, windowMs: int（预留，HV 当前固定 5m/1h/24h）}
+    Q_INVOKABLE void request(const QVariantMap &options);
+    Q_INVOKABLE void clear();
+
+signals:
+    void stateChanged();
+    void adviceReady(const QString &requestId, const QVariantList &items);
+    void adviceFailed(const QString &requestId, const QString &errorCode);
+
+private:
+    void onAdviceCompleted(int moduleId, const QVariantList &items, const QString &errorCode);
+    void setState(const QString &status, const QString &error = {});
+
+    HypervisorClient *client_ = nullptr;
+    int moduleId_ = 0;
+    bool sessionReady_ = false;
+    bool pending_ = false;
+    bool ready_ = false;
+    QString status_ = QStringLiteral("unavailable");
+    QString lastError_;
+    QString pendingRequestId_;
+    QString pendingRecord_;
+};

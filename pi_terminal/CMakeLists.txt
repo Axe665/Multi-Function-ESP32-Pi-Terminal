@@ -275,6 +275,7 @@ add_library(terminal_core STATIC
     src/core/LaneGate.cpp src/core/LaneGate.h
     src/core/PowerStatus.cpp src/core/PowerStatus.h
     src/core/SecurityService.cpp src/core/SecurityService.h
+    src/core/ModuleAdviceApi.cpp src/core/ModuleAdviceApi.h
     src/core/ModuleDataApi.cpp src/core/ModuleDataApi.h
     src/core/FetchBudget.cpp src/core/FetchBudget.h
     src/net/NetPolicy.cpp src/net/NetPolicy.h src/net/NetChannels.h
@@ -931,6 +932,10 @@ if(BUILD_TESTING)
     add_executable(lane_gate_test tests/lane_gate_test.cpp)
     target_link_libraries(lane_gate_test PRIVATE terminal_core Qt6::Test)
     add_test(NAME business_lane_gate COMMAND lane_gate_test)
+    add_executable(module_advice_api_test tests/module_advice_api_test.cpp)
+    target_link_libraries(module_advice_api_test PRIVATE terminal_core Qt6::Test)
+    add_test(NAME module_advice_api COMMAND module_advice_api_test)
+
     add_executable(module_page_host_test tests/module_page_host_test.cpp)
     target_link_libraries(module_page_host_test PRIVATE terminal_core Qt6::Test Qt6::Qml Qt6::Quick)
     add_test(NAME module_page_engine_isolation COMMAND module_page_host_test)

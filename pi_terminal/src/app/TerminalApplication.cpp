@@ -20,6 +20,7 @@
 #include <QSysInfo>
 #include <QTimer>
 
+#include "core/ModuleAdviceApi.h"
 #include "net/NetChannels.h"
 #include "net/NetPolicy.h"
 #include "net/NetworkPolicyController.h"
@@ -405,6 +406,16 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
         moduleDataApi_->setRetentionDays(systemTools_.retentionDays());
         moduleDataApi_->pruneRecords(systemTools_.retentionDays());
         modulePageHost_.setModuleDataApi(moduleDataApi_);
+        if (!moduleAdviceApi_) {
+            moduleAdviceApi_ = new ModuleAdviceApi(&hypervisorClient_, &modulePageHost_);
+            modulePageHost_.setModuleAdviceApi(moduleAdviceApi_);
+            const auto syncAdviceReady = [this] {
+                if (moduleAdviceApi_) moduleAdviceApi_->setSessionReady(session_.loggedIn());
+            };
+            QObject::connect(&session_, &security::SessionManager::changed,
+                             moduleAdviceApi_, syncAdviceReady);
+            syncAdviceReady();
+        }
         return moduleDataApi_;
     };
 

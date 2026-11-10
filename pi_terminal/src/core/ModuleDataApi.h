@@ -31,6 +31,7 @@ class SessionManager;
 class ModuleDataApi : public QObject
 {
     Q_OBJECT
+    Q_PROPERTY(int moduleId READ moduleId CONSTANT)
     Q_PROPERTY(QString scope READ scope CONSTANT)
     Q_PROPERTY(bool ready READ ready NOTIFY readyChanged)
     Q_PROPERTY(bool schemaReady READ schemaReady NOTIFY schemaChanged)
@@ -48,6 +49,7 @@ public:
     // 用户设置的天数；0 = 永久。只在 pruneRecords 时使用。
     void setRetentionDays(int days) { retentionDays_ = days; }
 
+    int moduleId() const { return moduleId_; }
     QString scope() const;
     bool ready() const;
     bool schemaReady() const { return schema_.isValid(); }

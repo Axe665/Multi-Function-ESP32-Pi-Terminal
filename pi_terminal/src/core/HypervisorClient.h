@@ -53,6 +53,8 @@ public:
 signals:
     void stateChanged();
     void adviceChanged();
+    // advise 请求完成（成功或 NO_ADVICE/错误）；供模块页 appAdvice 使用。
+    void adviceCompleted(int moduleId, const QVariantList &items, const QString &errorCode);
 
 private:
     using Callback = std::function<void(const QJsonObject &)>;
