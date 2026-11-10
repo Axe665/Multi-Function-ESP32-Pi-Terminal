@@ -1884,16 +1884,7 @@ ApplicationWindow {
     footer:StatusDock {
         id:statusDock
         visible:!win.repairBackdropOnly && !win.videoFullscreen
-        status:{
-            const base=systemTools.deviceStatus
-            // 桥板 MAX17043 遥测优先；未接电量计时保持 sysfs/unknown 语义。
-            if(powerStatus && powerStatus.known && powerStatus.percent>=0)
-                return Object.assign({},base,{powerMode:powerStatus.source,batteryPresent:true,
-                    batteryPercent:powerStatus.percent,
-                    batteryState:powerStatus.charge==="charging"?"Charging":powerStatus.charge==="full"?"Full":"Discharging"})
-            return base
-        }
-        recentModel:openTasks;unread:unreadNotifications;clock:clockText;appOpen:phase!=="home";activeEntryId:appEntryId
+        status:systemTools.deviceStatus;recentModel:openTasks;unread:unreadNotifications;clock:clockText;appOpen:phase!=="home";activeEntryId:appEntryId
         alarmActive:alarmEngine.hasEnabledAlarms
         onAppDrawerRequested:appDrawer.open()
         onStatusRequested:showDevicePanel(false)

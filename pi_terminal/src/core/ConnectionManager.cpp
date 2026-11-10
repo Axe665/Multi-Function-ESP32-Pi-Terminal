@@ -60,11 +60,6 @@ ConnectionManager::ConnectionManager(QObject *parent) : QObject(parent), modules
             [this](bool connected) {
         if (connected) handleBridgeRestored();
     });
-    connect(&pogo_, &TransportBase::controlEvent, this, [this](const QJsonObject &event) {
-        // 电量遥测不是模块事件，不参与 attach 判定。
-        if (event.value("event").toString() == QLatin1String("battery"))
-            handleBatteryEvent(event);
-    });
     connect(&pogo_, &TransportBase::controlEvent, &hostEvents_, &HostEventDetector::consume);
     connect(&hostEvents_, &HostEventDetector::detected, this, [this](const QJsonObject &event) {
         // T-08：RC522 是桥板级事件，不进入 attach 路径。
@@ -468,22 +463,6 @@ void ConnectionManager::handleBridgeRestored() {
 bool ConnectionManager::positionOpsAllowed() const {
     // 桥板在线才允许基于物理位置的新操作。
     return !bridgeUnavailable_;
-}
-
-void ConnectionManager::handleBatteryEvent(const QJsonObject &event) {
-    // 桥板只报告电池本身；USB/外部供电仍需要 PG/VBUS 硬件信号，
-    // 这里绝不由"电量计有读数"推断外部供电（见项目电源保护边界）。
-    const QJsonObject battery = event.value(QStringLiteral("battery")).toObject();
-    if (battery.isEmpty()) return;
-    const bool valid = battery.value(QStringLiteral("valid")).toBool(false);
-    const int percent = battery.value(QStringLiteral("percent")).toInt(-1);
-    if (!valid || percent < 0 || percent > 100) {
-        // 缺电池/电量计无应答：发"未知"，不伪造 0 %。
-        emit batteryReported(-1, false, QStringLiteral("unknown"));
-        return;
-    }
-    const QString source = battery.value(QStringLiteral("source")).toString(QStringLiteral("battery"));
-    emit batteryReported(percent, true, source);
 }
 
 void ConnectionManager::setActiveUserId(const QString &userId) {
