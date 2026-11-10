@@ -165,7 +165,9 @@ int ServerSideAggregator::flush(const FeatureStore &store, qint64 nowMs, bool fo
     file.write("\n");
     file.close();
     // outbox 表是后续 C4 出端的队列（JSONL 仍保留给现有联调）。
-    if (analytics_ && analytics_->isOpen()) {
+    if (outboxQueue_ && !outboxQueue_(batch, nowMs)) {
+        // 引擎已把批次放进内存队列（磁盘满），这里不再重复写库。
+    } else if (analytics_ && analytics_->isOpen()) {
         analytics_->enqueueOutbox(QStringLiteral("telemetry"), batch, nowMs);
         if (nowMs - lastPruneMs_ >= 3600000LL) {
             analytics_->prune(nowMs);

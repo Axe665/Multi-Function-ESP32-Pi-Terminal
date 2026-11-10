@@ -9,7 +9,9 @@
 #include "hypervisor/ServerSideAggregator.h"
 
 #include <QJsonObject>
+#include <QPair>
 #include <QString>
+#include <QVector>
 
 namespace hypervisor {
 
@@ -48,6 +50,8 @@ public:
     // 方案 §4.6：server-side 出端（边侧 ingest）；未配置时只留在本地 outbox。
     void setEdgeConfig(const QUrl &endpoint, const QString &caFile = {},
                        const QString &certFile = {}, const QString &keyFile = {});
+    // 方案 §4.8：网络恢复/定时器驱动 outbox 重试（内存队列 + 发送器）。
+    void tickOutbox(qint64 nowMs);
     QString analyticsPath() const { return analytics_.path(); }
     int ruleCount() const { return rules_.ruleCount(); }
 
@@ -67,6 +71,10 @@ private:
     QJsonObject features(const QJsonObject &params, Session *session, qint64 nowMs);
     // 方案 §8.3 删除权：按当前会话 subject 删除聚合贡献并重算桶。
     QJsonObject deleteAnalytics(Session *session, qint64 nowMs);
+    // 方案 §4.8：写库失败（磁盘满）时进内存队列，1 h 超时丢弃并计数。
+    bool enqueueOutbox(const QJsonObject &batch, qint64 nowMs);
+    void drainMemoryOutbox(qint64 nowMs);
+    int outboxDropped() const { return outboxDropped_; }
     // 方案 §4.2：宿主下发短时只读密钥，daemon 以 mode=ro 打开并补读 7 天。
     QJsonObject dbGrant(const QJsonObject &params, Session *session, qint64 nowMs);
     void expireGrant(qint64 nowMs, const Session *session);
@@ -92,6 +100,10 @@ private:
     int clockJumps_ = 0;
     int backfilledRows_ = 0;
     QString auditPath_;
+    bool analyticsRecovered_ = false;
+    QVector<QPair<qint64, QJsonObject>> memoryOutbox_;
+    int outboxDropped_ = 0;
+    int analyticsRecoveryCount_ = 0;
 };
 
 }  // namespace hypervisor

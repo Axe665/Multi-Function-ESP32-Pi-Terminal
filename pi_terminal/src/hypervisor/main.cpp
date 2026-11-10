@@ -6,6 +6,7 @@
 #include <QCoreApplication>
 #include <QFileInfo>
 #include <QTextStream>
+#include <QTimer>
 
 int main(int argc, char **argv)
 {
@@ -108,6 +109,13 @@ int main(int argc, char **argv)
     if (parser.isSet(outboxOption))
         engine.setServerSideOutbox(parser.value(outboxOption), parser.value(deviceOption),
                                    parser.value(edgeOption));
+    // 方案 §4.8：网络恢复/定时重试 outbox（WiFi 切换后按时间序补传）。
+    QTimer outboxTimer;
+    QObject::connect(&outboxTimer, &QTimer::timeout, [&engine] {
+        engine.tickOutbox(QDateTime::currentMSecsSinceEpoch());
+    });
+    outboxTimer.start(60000);
+
     hypervisor::HypervisorServer server(&engine);
     QString listenError;
     if (parser.isSet(systemdOption)) {

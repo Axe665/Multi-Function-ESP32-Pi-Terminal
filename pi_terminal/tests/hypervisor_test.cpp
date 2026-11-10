@@ -508,6 +508,20 @@ private slots:
                     .value(QStringLiteral("ok")).toBool());
     }
 
+    void healthReportsOutboxBacklog()
+    {
+        HypervisorEngine engine;
+        QVERIFY(engine.loadDefaultRules());
+        // 独立 analytics 库：共享库可能残留其他用例的 outbox 行。
+        QTemporaryDir analyticsDir;
+        engine.setAnalyticsPath(analyticsDir.filePath(QStringLiteral("analytics.db")));
+        const QJsonObject health = engine.handle(request(QStringLiteral("health"), {}), nullptr, kNow);
+        const QJsonObject result = health.value(QStringLiteral("result")).toObject();
+        QCOMPARE(result.value(QStringLiteral("outbox_memory")).toInt(), 0);
+        QCOMPARE(result.value(QStringLiteral("outbox_dropped")).toInt(), 0);
+        QCOMPARE(result.value(QStringLiteral("outbox_pending")).toInt(), 0);
+    }
+
     void healthReportsMonotonicClock()
     {
         HypervisorEngine engine;
@@ -796,6 +810,33 @@ private slots:
         QCOMPARE(store.count(QStringLiteral("outbox")), 1);
     }
 
+    // 方案 §4.8：聚合库损坏时重建空库，坏文件留备份。
+    void corruptAnalyticsIsRebuilt()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QFile bad(dir.filePath(QStringLiteral("analytics.db")));
+        QVERIFY(bad.open(QIODevice::WriteOnly));
+        bad.write("this is not a database");
+        bad.close();
+        const QByteArray previous = qgetenv("ORANGE_PI_HV_STATE_DIR");
+        qputenv("ORANGE_PI_HV_STATE_DIR", dir.path().toUtf8());
+        HypervisorEngine engine;
+        qputenv("ORANGE_PI_HV_STATE_DIR", previous);
+        QVERIFY(engine.loadDefaultRules());
+        const QJsonObject health = engine.handle(request(QStringLiteral("health"), {}), nullptr, kNow);
+        const QJsonObject analytics = health.value(QStringLiteral("result")).toObject()
+                                          .value(QStringLiteral("analytics")).toObject();
+        QVERIFY2(analytics.value(QStringLiteral("ready")).toBool(),
+                 qPrintable(QJsonDocument(health).toJson(QJsonDocument::Compact)));
+        QVERIFY(analytics.value(QStringLiteral("recovered")).toBool());
+        QVERIFY(analytics.value(QStringLiteral("recoveries")).toInt() >= 1);
+        QVERIFY(QFileInfo::exists(dir.filePath(QStringLiteral("analytics.db"))));
+        const QStringList backups = QDir(dir.path()).entryList(
+            {QStringLiteral("analytics.db.corrupt-*")}, QDir::Files);
+        QVERIFY(!backups.isEmpty());
+    }
+
     // 方案 §8.2：建议文案二次脱敏。
     void redactTextRemovesSensitivePatterns()
     {
@@ -808,6 +849,9 @@ private slots:
         // 正常中文建议不受影响。
         const QString plain = QStringLiteral("收缩压偏高，请静坐后复测；本建议不构成诊断。");
         QCOMPARE(redactText(plain), plain);
+        // 提示注入加固：控制字符被移除，换行保留。
+        QCOMPARE(redactText(QStringLiteral("正常\x01文本\n下一行")),
+                 QStringLiteral("正常文本\n下一行"));
     }
 
     // 方案 §8.3：按 subject 删除贡献，剩余 <k 的桶整桶丢弃。

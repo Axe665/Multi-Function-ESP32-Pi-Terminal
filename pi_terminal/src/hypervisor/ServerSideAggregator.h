@@ -3,6 +3,8 @@
 #include "hypervisor/FeatureStore.h"
 #include "hypervisor/HypervisorAnalyticsStore.h"
 
+#include <functional>
+
 #include <QHash>
 #include <QSet>
 #include <QString>
@@ -18,6 +20,9 @@ public:
     void setOutbox(const QString &path, const QString &deviceId, const QString &edgeId);
     // 方案 §4.2：k≥5 的桶同时写入设备聚合库；未接时不写。
     void setAnalytics(AnalyticsStore *store) { analytics_ = store; }
+    // 方案 §4.8：磁盘满时由引擎接管内存队列；返回 false 表示已转内存。
+    using OutboxQueue = std::function<bool(const QJsonObject &, qint64)>;
+    void setOutboxQueue(OutboxQueue queue) { outboxQueue_ = std::move(queue); }
     bool enabled() const { return !path_.isEmpty(); }
     QString outboxPath() const { return path_; }
 
@@ -45,6 +50,7 @@ private:
     };
     QHash<QString, HourBucket> buckets_;
     AnalyticsStore *analytics_ = nullptr;
+    OutboxQueue outboxQueue_;
     qint64 lastPruneMs_ = 0;
 };
 

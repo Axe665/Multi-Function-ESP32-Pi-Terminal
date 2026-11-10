@@ -14,6 +14,7 @@
 
 | 文件 | 主题 |
 |---|---|
+| `75-failure-modes-2026-11-10.md` | §4.8：聚合库损坏重建、磁盘满内存队列、补传、提示注入 |
 | `74-privacy-demo-2026-11-10.md` | §8.1/8.2 删除权与脱敏、§8.5 演示模式与同意记录 |
 | `73-telemetry-advice-portability-2026-11-10.md` | §4.6 telemetry advice[]/quality=low/outbox、§8.3 L0 导出 |
 | `72-l1out-egress-2026-11-10.md` | §4.5 L1-out 出端：features.req、34007、mTLS、回退本地 |

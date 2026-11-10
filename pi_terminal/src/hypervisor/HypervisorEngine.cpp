@@ -108,14 +108,73 @@ bool HypervisorEngine::openAnalytics(const QString &stateDir)
 {
     analytics_.close();
     if (!identity_.valid()) return false;
-    QString error;
     const QString path = stateDir + QStringLiteral("/analytics.db");
+    QString error;
     if (!analytics_.open(path, identity_.analyticsKey(), &error)) {
-        qWarning("hypervisor: analytics.db open failed: %s", qPrintable(error));
-        return false;
+        // 方案 §4.8：聚合库损坏时重建空库并记审计；原始用户库不受影响。
+        const QString lower = error.toLower();
+        const bool corrupt = lower.contains("not a database") || lower.contains("malformed")
+            || lower.contains("encrypted");
+        if (!corrupt) {
+            qWarning("hypervisor: analytics.db open failed: %s", qPrintable(error));
+            return false;
+        }
+        const QString backup = path + QStringLiteral(".corrupt-")
+            + QString::number(QDateTime::currentMSecsSinceEpoch());
+        if (!QFile::rename(path, backup)) {
+            qWarning("hypervisor: analytics.db corrupt but cannot rename: %s", qPrintable(path));
+            return false;
+        }
+        QString rebuilt;
+        if (!analytics_.open(path, identity_.analyticsKey(), &rebuilt)) {
+            qWarning("hypervisor: analytics.db rebuild failed: %s", qPrintable(rebuilt));
+            return false;
+        }
+        analyticsRecovered_ = true;
+        ++analyticsRecoveryCount_;
+        Session system;
+        system.userKey = QStringLiteral("system");
+        appendAudit(system, QStringLiteral("analytics.rebuild"), 0, 0,
+                    QStringLiteral("corrupt-backup=") + QFileInfo(backup).fileName(),
+                    QDateTime::currentMSecsSinceEpoch());
+        qWarning("hypervisor: analytics.db rebuilt from scratch (backup %s)", qPrintable(backup));
     }
     serverSide_.setAnalytics(&analytics_);
+    serverSide_.setOutboxQueue([this](const QJsonObject &batch, qint64 now) {
+        return enqueueOutbox(batch, now);
+    });
     return true;
+}
+
+bool HypervisorEngine::enqueueOutbox(const QJsonObject &batch, qint64 nowMs)
+{
+    if (analytics_.enqueueOutbox(QStringLiteral("telemetry"), batch, nowMs)) return true;
+    // 磁盘满/写失败：内存队列最多保留 1 h，超时丢弃并计数（方案 §4.8）。
+    memoryOutbox_.append(qMakePair(nowMs, batch));
+    return false;
+}
+
+void HypervisorEngine::tickOutbox(qint64 nowMs)
+{
+    drainMemoryOutbox(nowMs);
+    outboxSender_.flush(analytics_, nowMs);
+}
+
+void HypervisorEngine::drainMemoryOutbox(qint64 nowMs)
+{
+    const qint64 cutoff = nowMs - 3600000LL;
+    for (auto it = memoryOutbox_.begin(); it != memoryOutbox_.end();) {
+        if (it->first < cutoff) {
+            ++outboxDropped_;
+            it = memoryOutbox_.erase(it);
+            continue;
+        }
+        if (analytics_.enqueueOutbox(QStringLiteral("telemetry"), it->second, nowMs)) {
+            it = memoryOutbox_.erase(it);
+            continue;
+        }
+        ++it;
+    }
 }
 
 void HypervisorEngine::setAnalyticsPath(const QString &path)
@@ -377,6 +436,8 @@ QJsonObject HypervisorEngine::health(qint64 nowMs) const
         {QStringLiteral("outbox_pending"), analytics_.pendingOutboxCount(nowMs)},
         {QStringLiteral("outbox_sent"), outboxSender_.delivered()},
         {QStringLiteral("outbox_failed"), outboxSender_.failed()},
+        {QStringLiteral("outbox_memory"), memoryOutbox_.size()},
+        {QStringLiteral("outbox_dropped"), outboxDropped()},
         {QStringLiteral("clock"), QJsonObject{
             {QStringLiteral("source"), QStringLiteral("steady_clock")},
             {QStringLiteral("jumps"), clockJumps_},
@@ -385,6 +446,8 @@ QJsonObject HypervisorEngine::health(qint64 nowMs) const
          requireHelloSignature_ ? QStringLiteral("required") : QStringLiteral("optional")},
         {QStringLiteral("analytics"), QJsonObject{
             {QStringLiteral("ready"), analytics_.isOpen()},
+            {QStringLiteral("recovered"), analyticsRecovered_},
+            {QStringLiteral("recoveries"), analyticsRecoveryCount_},
             {QStringLiteral("agg"), analytics_.count(QStringLiteral("agg"))},
             {QStringLiteral("advice"), analytics_.count(QStringLiteral("advice"))},
             {QStringLiteral("outbox"), analytics_.count(QStringLiteral("outbox"))},
@@ -408,6 +471,7 @@ QJsonObject HypervisorEngine::reportNow(const QString &reason, qint64 nowMs)
     if (!error.isEmpty())
         return ipc::failure(QString(), QStringLiteral("INTERNAL"), error);
     // 方案 §4.6：报告后顺带尝试出端；无 endpoint/离线时队列保留并按退避重试。
+    drainMemoryOutbox(nowMs);
     outboxSender_.flush(analytics_, nowMs);
     const int pruned = analytics_.prune(nowMs);
     return ipc::success(QString(), withAck(QJsonObject{
