@@ -10,7 +10,9 @@
 - 安装规则到 `/usr/share/orange-pi-terminal/hypervisor-rules.default.json`；
 - 安装 `hypervisord.socket` / `hypervisord.service` 到 `/etc/systemd/system/`；
 - 安装 sysusers 到 `/etc/sysusers.d/hypervisord.conf`；
-- `daemon-reload` + `enable --now hypervisord.socket`。
+- `daemon-reload` + `enable --now hypervisord.socket`；
+- 若存在 `patchelf` 且 `$ORPI_QT_LIB`（默认 `/opt/Qt/6.5.3/gcc_64/lib`）可用，
+  自动把 Qt 目录追加到 `hypervisord` 的 rpath；否则在缺库时打印提示。
 
 失败不阻断整体部署（打印错误，其他组件继续）。
 
