@@ -1,7 +1,9 @@
 #include "core/HypervisorClient.h"
 
+#include "core/FileApiBroker.h"
 #include "hypervisor/HypervisorIpc.h"
 #include "hypervisor/HypervisorPaths.h"
+#include "security/AuditLog.h"
 #include "security/SessionManager.h"
 #include "security/UserDatabase.h"
 
@@ -373,6 +375,58 @@ void HypervisorClient::setStatus(const QString &status, const QString &error)
     status_ = status;
     lastError_ = error;
     if (changed) emit stateChanged();
+}
+
+QVariantMap HypervisorClient::exportAdvice()
+{
+    if (!database_ || !database_->isOpen())
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("no user database")}};
+    if (!fileBroker_) fileBroker_ = new FileApiBroker(this);
+    const QString appId = QStringLiteral("mt-hypervisor");
+    const QString root = fileBroker_->appDataRoot(appId);
+    if (root.isEmpty())
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("export root unavailable")}};
+    const QString token = fileBroker_->grantWrite(appId, root, 86400);
+    if (token.isEmpty())
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("write grant denied")}};
+
+    QJsonArray items;
+    for (const QVariant &value : advice_) {
+        const QVariantMap row = value.toMap();
+        items.append(QJsonObject{{QStringLiteral("text"), row.value(QStringLiteral("text")).toString()},
+                                 {QStringLiteral("risk"), row.value(QStringLiteral("risk")).toString()},
+                                 {QStringLiteral("confidence"), row.value(QStringLiteral("confidence")).toDouble()},
+                                 {QStringLiteral("metric"), row.value(QStringLiteral("metric")).toString()}});
+    }
+    const QJsonObject report{
+        {QStringLiteral("schema"), QStringLiteral("orpi.hypervisor.advice-export.v1")},
+        {QStringLiteral("exported_at"), static_cast<double>(QDateTime::currentMSecsSinceEpoch())},
+        {QStringLiteral("module_id"), lastModuleId_},
+        {QStringLiteral("items"), items},
+    };
+    const QByteArray json = QJsonDocument(report).toJson(QJsonDocument::Indented);
+    const QString name = QStringLiteral("advice-%1.json").arg(
+        QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyyyMMdd-HHmmss")));
+    const QString path = root + QLatin1Char('/') + name;
+    const QJsonObject result = fileBroker_->requestSync(QStringLiteral("write"),
+        {{QStringLiteral("appId"), appId},
+         {QStringLiteral("path"), path},
+         {QStringLiteral("appRoot"), root},
+         {QStringLiteral("dataBase64"), QString::fromLatin1(json.toBase64())},
+         {QStringLiteral("truncate"), true},
+         {QStringLiteral("writeToken"), token}},
+        5000);
+    const bool ok = result.value(QStringLiteral("ok")).toBool();
+    if (security::AuditLog *audit = database_->audit()) {
+        audit->record(database_->openUserId(), security::AuditAction::ExportData,
+                      QStringLiteral("hypervisor.advice"),
+                      ok ? security::AuditResult::Ok : security::AuditResult::Failed);
+    }
+    if (!ok)
+        return {{QStringLiteral("ok"), false},
+                {QStringLiteral("error"), result.value(QStringLiteral("error")).toString()}};
+    emit adviceExportCompleted(path);
+    return {{QStringLiteral("ok"), true}, {QStringLiteral("path"), path}};
 }
 
 void HypervisorClient::refresh(int moduleId)

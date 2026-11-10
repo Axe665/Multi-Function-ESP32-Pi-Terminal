@@ -32,9 +32,11 @@ private slots:
         const QJsonObject policy = NetPolicy::build(gate);
         QCOMPARE(policy.value(QStringLiteral("version")).toInt(), NetChannels::PolicyVersion);
         const QJsonObject channels = policy.value(QStringLiteral("channels")).toObject();
-        QCOMPARE(channels.size(), 6);
+        // 方案 §4.7：第 7 通道 advice。
+        QCOMPARE(channels.size(), 7);
         for (const char *name : {NetChannels::Browser, NetChannels::Music, NetChannels::Tv,
-                                 NetChannels::Qml, NetChannels::TimeSync, NetChannels::Updates}) {
+                                 NetChannels::Qml, NetChannels::TimeSync, NetChannels::Updates,
+                                 NetChannels::Advice}) {
             QVERIFY2(channels.contains(QString::fromLatin1(name)), name);
             const QJsonObject entry = channels.value(QString::fromLatin1(name)).toObject();
             QCOMPARE(entry.size(), 1);
@@ -148,7 +150,7 @@ private slots:
         QVERIFY2(NetworkPolicy::writeFile(path, root, &error), qPrintable(error));
         const NetworkPolicy::Policy loaded = NetworkPolicy::loadFile(path, &error);
         QVERIFY(error.isEmpty());
-        QCOMPARE(loaded.apps.size(), 6);
+        QCOMPARE(loaded.apps.size(), 7);
         for (const NetworkPolicy::AppPolicy &app : loaded.apps)
             if (app.id == QStringLiteral("time")) QVERIFY(app.enabled);
         QCOMPARE(loaded.modules.size(), 1);

@@ -2776,6 +2776,34 @@ ApplicationWindow {
                                 }
                             }
                             CarText {text:I18n.t("超过保留期限的健康记录与模块数据会在下次登录时清理；模块可声明更短保留期。本机删除不影响已拔出的 USB 备份。");subdued:true;Layout.fillWidth:true;wrapMode:Text.Wrap}
+                            // 方案 §8.3：个性化默认开、群体分析默认关、L1-out 默认开。
+                            Switch {
+                                id:personalizationSwitch;objectName:"personalizationSwitch"
+                                Layout.fillWidth:true;text:I18n.t("个性化分析（本地建议）");font.pointSize:Theme.body;implicitHeight:Theme.hit
+                                Binding {target:personalizationSwitch;property:"checked";value:privacySettings.personalizationEnabled}
+                                onClicked:privacySettings.personalizationEnabled=!privacySettings.personalizationEnabled
+                            }
+                            Switch {
+                                id:groupAnalyticsSwitch;objectName:"groupAnalyticsSwitch"
+                                Layout.fillWidth:true;text:I18n.t("群体匿名分析（k≥5）");font.pointSize:Theme.body;implicitHeight:Theme.hit
+                                Binding {target:groupAnalyticsSwitch;property:"checked";value:privacySettings.groupAnalyticsEnabled}
+                                onClicked:privacySettings.groupAnalyticsEnabled=!privacySettings.groupAnalyticsEnabled
+                            }
+                            Switch {
+                                id:l1OutSwitch;objectName:"l1OutSwitch"
+                                Layout.fillWidth:true;text:I18n.t("脱敏趋势出端（L1-out）");font.pointSize:Theme.body;implicitHeight:Theme.hit
+                                Binding {target:l1OutSwitch;property:"checked";value:privacySettings.l1OutEnabled}
+                                onClicked:privacySettings.l1OutEnabled=!privacySettings.l1OutEnabled
+                            }
+                            CarText {text:I18n.t("关闭个性化后只做本地建议；关闭 L1-out 后不出端任何趋势。群体分析默认关闭，仅演示环境显式开启并记审计。");subdued:true;Layout.fillWidth:true;wrapMode:Text.Wrap}
+                            CarButton {
+                                objectName:"exportAdviceReport";text:I18n.t("导出建议报告")
+                                onClicked:{
+                                    const result=hypervisorClient.exportAdvice()
+                                    if(result.ok) notify(I18n.t("已导出"),result.path,false,I18n.t("HyperVisor"),"shield")
+                                    else notify(I18n.t("导出失败"),result.error||I18n.t("不可用"),true,I18n.t("HyperVisor"),"shield")
+                                }
+                            }
                         }
 
                         // ---- 4 语言 ----

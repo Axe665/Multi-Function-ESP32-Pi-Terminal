@@ -23,7 +23,7 @@
 set -euo pipefail
 
 TABLE=orpi_egress
-PROXY_PORTS='{ 34001, 34002, 34003, 34004, 34005 }'
+PROXY_PORTS='{ 34001, 34002, 34003, 34004, 34005, 34006, 34007 }'
 
 usage() {
     sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'

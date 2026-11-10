@@ -72,6 +72,13 @@ void NetworkGate::setUpdatesAllowed(bool allowed) {
     emit settingChanged();
 }
 
+void NetworkGate::setAdviceAllowed(bool allowed) {
+    if (adviceAllowed_ == allowed) return;
+    adviceAllowed_ = allowed;
+    emit changed();
+    emit settingChanged();
+}
+
 bool NetworkGate::setFeatureEnabledFromUi(const QString &feature, bool enabled) {
     const QString key = feature.trimmed().toLower();
     if (key == QLatin1String("browser")) setBrowserAllowed(enabled);
@@ -80,6 +87,7 @@ bool NetworkGate::setFeatureEnabledFromUi(const QString &feature, bool enabled) 
     else if (key == QLatin1String("weather")) setWeatherAllowed(enabled);
     else if (key == QLatin1String("timesync")) setTimeSyncAllowed(enabled);
     else if (key == QLatin1String("updates")) setUpdatesAllowed(enabled);
+    else if (key == QLatin1String("advice")) setAdviceAllowed(enabled);
     else return false;
     return true;
 }
@@ -92,6 +100,7 @@ bool NetworkGate::featureEnabled(const QString &feature) const {
     if (key == QLatin1String("weather")) return weatherAllowed_;
     if (key == QLatin1String("timesync")) return timeSyncAllowed_;
     if (key == QLatin1String("updates")) return updatesAllowed_;
+    if (key == QLatin1String("advice")) return adviceAllowed_;
     return false;
 }
 
@@ -147,6 +156,7 @@ bool NetworkGate::permits(Purpose purpose) const {
     case Purpose::Weather: return weatherAllowed_;
     case Purpose::TimeSync: return timeSyncAllowed_;
     case Purpose::Updates: return updatesAllowed_;
+    case Purpose::Advice: return adviceAllowed_;
     case Purpose::Other: return true;
     }
     return true;
@@ -163,6 +173,7 @@ bool NetworkGate::permits(const QString &purpose) const {
     if (startsWith("weather")) return permits(Purpose::Weather);
     if (startsWith("timesync")) return permits(Purpose::TimeSync);
     if (startsWith("updates")) return permits(Purpose::Updates);
+    if (startsWith("advice")) return permits(Purpose::Advice);
     return permits(Purpose::Other);
 }
 
@@ -197,6 +208,7 @@ bool NetworkGate::allow(const QString &purpose) {
     if (startsWith("weather")) return allow(Purpose::Weather);
     if (startsWith("timesync")) return allow(Purpose::TimeSync);
     if (startsWith("updates")) return allow(Purpose::Updates);
+    if (startsWith("advice")) return allow(Purpose::Advice);
     return allow(Purpose::Other);
 }
 
@@ -219,6 +231,7 @@ QVariantMap NetworkGate::snapshot() const {
     out.insert(QStringLiteral("weather"), weatherAllowed_);
     out.insert(QStringLiteral("timesync"), timeSyncAllowed_);
     out.insert(QStringLiteral("updates"), updatesAllowed_);
+    out.insert(QStringLiteral("advice"), adviceAllowed_);
     return out;
 }
 
@@ -237,4 +250,6 @@ void NetworkGate::restore(const QVariantMap &values) {
         setTimeSyncAllowed(values.value(QStringLiteral("timesync")).toBool());
     if (values.contains(QStringLiteral("updates")))
         setUpdatesAllowed(values.value(QStringLiteral("updates")).toBool());
+    if (values.contains(QStringLiteral("advice")))
+        setAdviceAllowed(values.value(QStringLiteral("advice")).toBool());
 }

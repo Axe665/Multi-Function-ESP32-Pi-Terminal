@@ -23,6 +23,13 @@ namespace {
 
 // 不放 AppLocalDataLocation：那是 ModuleManager::dataDirectory() 交给模块的目录。
 QString defaultRoot() {
+    const QString override = qEnvironmentVariable("ORANGE_PI_USER_DB_ROOT").trimmed();
+    if (!override.isEmpty()) return override;
+    // 方案 §4.4：用户库固定在 /var/lib/orange-pi-terminal/users，
+    // HyperVisor 通过 systemd BindReadOnlyPaths 只读挂载。
+    const QString systemRoot = QStringLiteral("/var/lib/orange-pi-terminal/users");
+    if (QFileInfo(systemRoot).isDir() && QFileInfo(systemRoot).isWritable()) return systemRoot;
+    // 开发机/未完成系统级部署时回退；生产路径以 /var/lib 为准。
     return QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation)
         + QStringLiteral("/users");
 }

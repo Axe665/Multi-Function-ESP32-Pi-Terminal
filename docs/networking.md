@@ -83,12 +83,13 @@ GStreamer ────┘
 | `qml` | 34004 | `QQmlEngine::setNetworkAccessManagerFactory()` 提供的 NAM 默认带代理；**只跟 Weather 开关** |
 | `timesync` | 34005 | `TimeSyncClient` 的独立 QNAM；只跟校时开关，关天气不再连坐校时 |
 | `updates` | 34006 | 预留；当前没有更新器 |
+| `advice` | 34007 | 模型/建议 API（方案 §4.7）；默认关闭，关闭时模型层走本地路径 |
 
 **策略**由宿主写 JSON（生产 `/run/orpi-net-proxy/policy.json`，开发回退到
 `$XDG_RUNTIME_DIR/orange-pi-net-policy.json`），代理由 `QFileSystemWatcher` 热载。
 先写策略、再拉起代理，读不到文件时代理**全拒**（缺键也按拒——宁可拒绝，不因拼写错误
 静默放行）。策略 `version` 为 4，`channels` 含
-browser/music/tv/qml/timesync/updates 六项；每项只有
+browser/music/tv/qml/timesync/updates/advice 七项；每项只有
 `{"enabled":true}`，没有域名 allowlist。代理对每个目标做公网地址校验。
 
 **协议**是标准 HTTP 代理：CONNECT 隧道 + 明文 HTTP 的 absolute-URI 请求，不做 MITM。

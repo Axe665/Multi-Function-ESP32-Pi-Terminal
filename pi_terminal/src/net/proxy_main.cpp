@@ -9,7 +9,7 @@
 //
 // 由主程序作为子进程拉起；五条网络栈按通道端口接进来：
 //   34001 browser / 34002 music / 34003 tv / 34004 qml（天气 + 其余 QML 请求）
-//   34005 timesync（C++ 校时 QNAM）
+//   34005 timesync（C++ 校时 QNAM） / 34006 updates / 34007 advice（模型 API）
 // 策略由宿主写文件、这里热载，只执行"该通道允许就放行，否则 403"。
 int main(int argc, char **argv)
 {
@@ -55,6 +55,7 @@ int main(int argc, char **argv)
         { QString::fromLatin1(NetChannels::Qml), static_cast<quint16>(base + 3) },
         { QString::fromLatin1(NetChannels::TimeSync), static_cast<quint16>(base + 4) },
         { QString::fromLatin1(NetChannels::Updates), static_cast<quint16>(base + 5) },
+        { QString::fromLatin1(NetChannels::Advice), static_cast<quint16>(base + 6) },
     };
 
     ProxyServer server(channels, parser.value(policyOption), nullptr,

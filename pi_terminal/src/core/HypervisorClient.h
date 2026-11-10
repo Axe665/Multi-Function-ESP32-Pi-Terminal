@@ -12,6 +12,7 @@
 
 #include <functional>
 
+class FileApiBroker;
 class QLocalSocket;
 class QProcess;
 class QTimer;
@@ -52,12 +53,16 @@ public:
     int lastModuleId() const { return lastModuleId_; }
 
     Q_INVOKABLE void refresh(int moduleId);
+    // 方案 §4.4：导出建议报告。File 仍走宿主代理（FileApiBroker），
+    // appRoot 固定 exports，写授权 24 h；HV 不直接 open() 用户目录。
+    Q_INVOKABLE QVariantMap exportAdvice();
 
 signals:
     void stateChanged();
     void adviceChanged();
     // advise 请求完成（成功或 NO_ADVICE/错误）；供模块页 appAdvice 使用。
     void adviceCompleted(int moduleId, const QVariantList &items, const QString &errorCode);
+    void adviceExportCompleted(const QString &path);
 
 private:
     using Callback = std::function<void(const QJsonObject &)>;
@@ -86,6 +91,7 @@ private:
     // 方案 §4.1：分片重组与 hello 签名（device-key 与 daemon 同源）。
     hypervisor::ipc::FragmentAssembler assembler_;
     hypervisor::DeviceIdentity identity_;
+    FileApiBroker *fileBroker_ = nullptr;
     QByteArray deviceKey_;
     QString lastRecord_;
     // 方案 §4.1：断线按 1 s / 5 s / 30 s 退避，连接成功后清零。

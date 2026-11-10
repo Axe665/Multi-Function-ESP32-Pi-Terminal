@@ -20,6 +20,7 @@ class ModuleAdviceApi;
 #include "net/NetChannels.h"
 #include "net/NetworkPolicyController.h"
 #include "core/PowerStatus.h"
+#include "core/PrivacySettings.h"
 #include "core/SecurityService.h"
 #include "core/SecurityStatus.h"
 #include "security/AuthService.h"
@@ -71,6 +72,8 @@ private:
     bool proxyStopping_ = false;
     Power::PowerStatus powerStatus_;
     DesktopShell desktopShell_;
+    // 方案 §8.3：个性化默认开、群体默认关、L1-out 默认开。
+    PrivacySettings privacySettings_;
     MusicService musicService_;
     ViperBrowserController browserController_;
 

@@ -61,6 +61,11 @@ echo "== 4/6 模块目录 =="
 # worker 用 ProtectSystem=strict + ReadOnlyPaths 挂载，必须是 root 拥有、只读。
 install -d -m 0755 /usr/lib/orange-pi-terminal/modules
 install -d -m 0755 /usr/lib/orange-pi-terminal
+# 方案 §4.4：用户库固定在 /var/lib/orange-pi-terminal/users（HyperVisor 只读挂载），
+# 导出报告目录固定 /var/lib/orange-pi-terminal/exports；属主给安装者（终端运行用户）。
+DB_OWNER="${SUDO_USER:-root}"
+install -d -m 0750 -o "$DB_OWNER" -g "$DB_OWNER" /var/lib/orange-pi-terminal/users
+install -d -m 0750 -o "$DB_OWNER" -g "$DB_OWNER" /var/lib/orange-pi-terminal/exports
 
 echo "== 5/6 启用服务 =="
 systemctl enable --now orange-pi-net-proxy.service  || echo "  net-proxy 启动失败，见 journalctl -u orange-pi-net-proxy"

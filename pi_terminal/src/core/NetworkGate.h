@@ -50,6 +50,7 @@ public:
         Weather,
         TimeSync,
         Updates,
+        Advice,        // 方案 §4.7：34007，模型/建议通道，默认关
         Other,         // 兜底：不属于上面任何一类，只要总开关开着就放行
     };
     Q_ENUM(Purpose)
@@ -69,6 +70,7 @@ public:
     bool weatherAllowed() const { return weatherAllowed_; }
     bool timeSyncAllowed() const { return timeSyncAllowed_; }
     bool updatesAllowed() const { return updatesAllowed_; }
+    bool adviceAllowed() const { return adviceAllowed_; }
 
     int inFlight() const { return inFlight_; }
 
@@ -84,6 +86,7 @@ public:
     void setWeatherAllowed(bool allowed);
     void setTimeSyncAllowed(bool allowed);
     void setUpdatesAllowed(bool allowed);
+    void setAdviceAllowed(bool allowed);
 
     // QML 用统一入口：feature 取 "browser"/"music"/"tv"/"weather"/"timesync"/"updates"。
     Q_INVOKABLE bool setFeatureEnabledFromUi(const QString &feature, bool enabled);
@@ -151,6 +154,7 @@ private:
     bool weatherAllowed_ = false;
     bool timeSyncAllowed_ = false;
     bool updatesAllowed_ = false;
+    bool adviceAllowed_ = false;
 
     // 模块实例 → 是否允许公网。缺省拒绝。
     QHash<QString, bool> moduleAllowed_;

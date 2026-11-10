@@ -18,6 +18,8 @@ inline constexpr quint16 TvPort = 34003;
 inline constexpr quint16 QmlPort = 34004;
 inline constexpr quint16 TimeSyncPort = 34005;
 inline constexpr quint16 UpdatesPort = 34006;
+// 方案 §4.7：第 7 通道，模型/建议 API；默认关，关闭时模型层走本地。
+inline constexpr quint16 AdvicePort = 34007;
 
 inline constexpr char Browser[] = "browser";
 inline constexpr char Music[] = "music";
@@ -25,6 +27,7 @@ inline constexpr char Tv[] = "tv";
 inline constexpr char Qml[] = "qml";
 inline constexpr char TimeSync[] = "timesync";
 inline constexpr char Updates[] = "updates";
+inline constexpr char Advice[] = "advice";
 
 // 策略文件版本：v1 只有 4 个通道；v2 增加 timesync；v3 增加 updates 并使用
 // host allowlist；v4 删除域名 allowlist，只保留每个通道的 {enabled}。

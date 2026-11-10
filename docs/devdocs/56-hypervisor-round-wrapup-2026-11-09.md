@@ -111,7 +111,7 @@ pi_terminal/tests/hypervisor_integration_test.cpp
 ### ONNX / 训练
 
 - 旧方案曾训练 10 个 per-metric + 1 个 15 KB generic 模型；**均已作废并从模型包删除**。
-- 新方案（算法层 + 单一 shared 模型，目标 25–40 MB、Pi 3B 硬上限 50 MB）见 61；尚未实现。
+- 新方案（算法层 + 单一 shared 模型，FP32 目标 70–100 MB、Pi 3B 硬上限 50 MB（INT8 部署））见 61；尚未实现。
 - 未实现 `OnnxAdviceModel`、模型 registry、metadata/SHA256/feature-order/opset 校验、低置信度回退。
 - 旧 15 KB 模型的 holdout/评估只作为历史记录，不再作为交付模型。
 - 未使用真实数据、人工复核标签、评估报告；未做模型版本目录、灰度、回滚。

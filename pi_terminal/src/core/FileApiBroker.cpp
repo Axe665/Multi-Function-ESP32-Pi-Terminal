@@ -276,6 +276,16 @@ qint64 FileApiBroker::grantExpiresAt(const QString &token) const
 
 QString FileApiBroker::appDataRoot(const QString &packageId) const
 {
+    // 方案 §4.4：HyperVisor 导出报告走固定 app id，appRoot 固定为 /var/lib/.../exports，
+    // 写授权只对该目录生效；系统目录不可写时回退用户数据目录（开发环境）。
+    if (packageId == QLatin1String("mt-hypervisor")) {
+        const QString exports = QStringLiteral("/var/lib/orange-pi-terminal/exports");
+        if (QFileInfo(exports).isDir() && QFileInfo(exports).isWritable()) return exports;
+        const QString fallback = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
+            + QStringLiteral("/orange-pi-terminal/exports");
+        QDir().mkpath(fallback);
+        return fallback;
+    }
     QString safe = packageId;
     for (int i = 0; i < safe.size(); ++i) {
         const QChar c = safe.at(i);

@@ -21,6 +21,7 @@
 #include <QTimer>
 
 #include "core/ModuleAdviceApi.h"
+#include "core/PrivacySettings.h"
 #include "net/NetChannels.h"
 #include "net/NetPolicy.h"
 #include "net/NetworkPolicyController.h"
@@ -331,6 +332,7 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
     engine_.rootContext()->setContextProperty("musicService", &musicService_);
     engine_.rootContext()->setContextProperty("viperBrowser", &browserController_);
     engine_.rootContext()->setContextProperty("desktopShell", &desktopShell_);
+    engine_.rootContext()->setContextProperty("privacySettings", &privacySettings_);
     engine_.rootContext()->setContextProperty("desktopDebug", options.isSet("demo"));
     // 登录/锁屏：QML 只调这些方法，服务端再做会话与权限校验。
     engine_.rootContext()->setContextProperty("sessionManager", &session_);

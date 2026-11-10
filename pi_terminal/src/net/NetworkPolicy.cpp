@@ -13,7 +13,8 @@ namespace {
 
 const QStringList kApps{
     QStringLiteral("browser"), QStringLiteral("tv"), QStringLiteral("weather"),
-    QStringLiteral("time"), QStringLiteral("music"), QStringLiteral("updates")};
+    QStringLiteral("time"), QStringLiteral("music"), QStringLiteral("updates"),
+    QStringLiteral("advice")};
 
 bool hasOnlyKnownApps(const QJsonObject &apps, QString *error) {
     for (auto it = apps.begin(); it != apps.end(); ++it) {
@@ -57,6 +58,7 @@ QString displayName(const QString &app) {
     if (app == QStringLiteral("time")) return QStringLiteral("网络校时");
     if (app == QStringLiteral("music")) return QStringLiteral("音乐");
     if (app == QStringLiteral("updates")) return QStringLiteral("更新下载");
+    if (app == QStringLiteral("advice")) return QStringLiteral("建议 / 模型 API");
     return app;
 }
 
