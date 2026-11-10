@@ -155,7 +155,9 @@ void L1OutClient::request(const QJsonArray &metrics, const QString &locale,
         const QNetworkReply::NetworkError error = reply->error();
         reply->deleteLater();
         if (error != QNetworkReply::NoError) {
-            emit completed({}, reply->errorString(), id);
+            ++failures_;
+            lastError_ = reply->errorString();
+            emit completed({}, lastError_, id);
             return;
         }
         const QJsonObject root = QJsonDocument::fromJson(body).object();
@@ -167,9 +169,13 @@ void L1OutClient::request(const QJsonArray &metrics, const QString &locale,
             out.append(item.toVariantMap());
         }
         if (out.isEmpty()) {
-            emit completed({}, QStringLiteral("empty advice"), id);
+            ++failures_;
+            lastError_ = QStringLiteral("empty advice");
+            emit completed({}, lastError_, id);
             return;
         }
+        failures_ = 0;
+        lastError_.clear();
         emit completed(out, QString(), id);
     });
 }

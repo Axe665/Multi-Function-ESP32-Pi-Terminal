@@ -2818,6 +2818,16 @@ ApplicationWindow {
                                 subdued:!hypervisorClient.l1outCertificate.warning
                                 Layout.fillWidth:true;wrapMode:Text.Wrap
                             }
+                            // 方案 §11.1：证书吊销/握手失败端侧靠失败回退，连续失败要可见。
+                            CarText {
+                                objectName:"l1outFailure"
+                                visible:hypervisorClient.l1outStatus.failures>0
+                                text:I18n.t("脱敏趋势出端连续失败 %1 次：%2。若证书刚被吊销或更换，请重新配对或更新证书。")
+                                         .arg(hypervisorClient.l1outStatus.failures)
+                                         .arg(hypervisorClient.l1outStatus.last_error||"")
+                                color:"#ffdaa0"
+                                Layout.fillWidth:true;wrapMode:Text.Wrap
+                            }
                             CarButton {
                                 objectName:"exportAdviceReport";text:I18n.t("导出建议报告")
                                 onClicked:win.pendingExport="advice"

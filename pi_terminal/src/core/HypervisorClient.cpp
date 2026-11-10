@@ -58,10 +58,18 @@ HypervisorClient::HypervisorClient(QObject *parent) : QObject(parent)
         // 方案 §4.5：切模块/刷新后旧请求的响应不得覆盖新建议。
         if (requestId != QString::number(generation_)) return;
         if (!error.isEmpty()) {
+            // 方案 §11.1：连续失败（可能证书被吊销/服务端不可用）要可观测。
+            l1outStatus_.insert(QStringLiteral("failures"),
+                                l1out_ ? l1out_->consecutiveFailures() : 0);
+            l1outStatus_.insert(QStringLiteral("last_error"), error);
+            emit stateChanged();
             emit adviceCompleted(lastModuleId_, advice_, QStringLiteral("local"),
                                  QStringLiteral("L1OUT_FALLBACK"));
             return;
         }
+        l1outStatus_.insert(QStringLiteral("failures"), 0);
+        l1outStatus_.insert(QStringLiteral("last_error"), QString());
+        emit stateChanged();
         advice_ = items;
         emit adviceChanged();
         // L1-out 的建议来自边/云端本地模型，端侧按 api 展示（方案 §4.5）。
@@ -377,6 +385,11 @@ void HypervisorClient::setL1OutConfig(const L1OutClient::Config &config)
         {QStringLiteral("expiry"), expiry.isValid() ? expiry.toMSecsSinceEpoch() : 0},
         {QStringLiteral("days_left"), days},
         {QStringLiteral("warning"), days >= 0 && days <= 30},
+    };
+    l1outStatus_ = QVariantMap{
+        {QStringLiteral("configured"), l1out_->configured()},
+        {QStringLiteral("failures"), l1out_->consecutiveFailures()},
+        {QStringLiteral("last_error"), l1out_->lastError()},
     };
     emit stateChanged();
 }

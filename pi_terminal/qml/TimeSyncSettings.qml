@@ -123,6 +123,14 @@ SettingsGroup {
             }
             onClicked: if (settings.timeSync) settings.timeSync.setAutoSync(!settings.timeSync.autoSync)
         }
+        // 方案 §0.1-21：系统 NTP 是基线，应用校时只做无 NTP/离线的兜底。
+        CarText {
+            objectName: "timeSyncNote"
+            text: I18n.t("系统时间由部署的 NTP（systemd-timesyncd / chrony）保证；此处自动校时用于无 NTP 或离线环境兜底。")
+            subdued: true
+            Layout.fillWidth: true
+            wrapMode: Text.Wrap
+        }
     }
 
     // 只读的当前日期与时间

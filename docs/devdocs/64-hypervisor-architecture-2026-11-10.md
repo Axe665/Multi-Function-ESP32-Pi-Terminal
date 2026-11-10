@@ -6,6 +6,9 @@
 
 ![HyperVisor 当前实现架构](../assets/hypervisor-architecture-2026-11-10.png)
 
+> **会话绑定口径**：方案 §2.3 的「会话 token」与 §4.1 的 hello 签名是同一机制；
+> 实现按 §4.1（`sig=HMAC(device_key, session|uid|exp)`），见 95 号。
+>
 > **2026-11-10 P2 重绘注记**：图已按 P0–P2 收口后的实现重绘（1800×1320）。
 > 下文正文是 09:35 的快照，其中「系统级未安装」「无 analytics.db / MQTT / outbox 发送」
 > 「24 h 窗口」「orpi-hypervisor.sock」等描述已过时；以新图、88 号与 89 号为准。

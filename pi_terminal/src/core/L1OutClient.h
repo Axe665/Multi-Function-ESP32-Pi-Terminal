@@ -48,6 +48,9 @@ public:
 
     // 方案 §0.2-12：设备证书到期检查（续期接口待边侧契约）。
     QDateTime certificateExpiry() const;
+    // 方案 §11.1：证书吊销/握手失败可观测（端侧靠握手失败回退）。
+    int consecutiveFailures() const { return failures_; }
+    QString lastError() const { return lastError_; }
     static int daysUntil(const QDateTime &expiry, const QDateTime &now);
 
     // 异步；无配置/网络失败都通过 completed(items=空, error) 回退到本地。
@@ -62,4 +65,6 @@ signals:
 private:
     QNetworkAccessManager *manager_ = nullptr;
     Config config_;
+    int failures_ = 0;
+    QString lastError_;
 };

@@ -14,6 +14,7 @@
 
 | 文件 | 主题 |
 |---|---|
+| `95-v8-notes-2026-11-11.md` | v8 收尾：§2.3 会话绑定口径、NTP 边界、证书吊销握手失败可观测（含方案修订建议） |
 | `94-v8-fixes-2026-11-11.md` | v8 端侧修复：record 的 kind/schema_version、advice.req request_id、磁盘水位保护与 health.storage |
 | `93-v7-fixes-2026-11-11.md` | v7 端侧修复：record 拒绝可见、配对 UI/端点闭环、旧表 30 天清理、词典脱敏、terminal_schema 独立库 |
 | `92-v6-fixes-2026-11-11.md` | v6 端侧修复：schema 复核、kv 白名单、配对码、证书到期告警、headless 拆 QtQuick、k 抑制计数、L2 保留 30 天 |
