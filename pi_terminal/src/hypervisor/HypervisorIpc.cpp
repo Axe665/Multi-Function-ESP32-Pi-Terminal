@@ -253,6 +253,7 @@ QString errorMessage(const QString &code)
     if (code == QLatin1String("NO_SESSION")) return QStringLiteral("hello required");
     if (code == QLatin1String("UNKNOWN_METHOD")) return QStringLiteral("unknown method");
     if (code == QLatin1String("NO_ADVICE")) return QStringLiteral("no advice");
+    if (code == QLatin1String("NO_DATA")) return QStringLiteral("no data");
     if (code == QLatin1String("BUSY")) return QStringLiteral("busy");
     return QStringLiteral("internal error");
 }

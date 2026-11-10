@@ -12,7 +12,11 @@
 
 #include <functional>
 
+#include "core/L1OutClient.h"
+
 class FileApiBroker;
+class NetworkGate;
+class PrivacySettings;
 class QLocalSocket;
 class QProcess;
 class QTimer;
@@ -42,6 +46,10 @@ public:
 
     void setSessionManager(security::SessionManager *session);
     void setDatabase(security::UserDatabase *database);
+    void setPrivacySettings(PrivacySettings *privacy) { privacy_ = privacy; }
+    void setNetworkGate(NetworkGate *gate) { gate_ = gate; }
+    // 方案 §4.5：L1-out 出端；未配置时 completed 会回退本地。
+    void setL1OutConfig(const L1OutClient::Config &config);
     void start();
     void stop();
 
@@ -82,6 +90,7 @@ private:
     void setStatus(const QString &status, const QString &error = {});
     void refreshNext(int generation, int index, const QVariantList &rows);
     void requestAdvice(int generation);
+    void maybeRequestL1Out(int generation);
 
     security::SessionManager *session_ = nullptr;
     security::UserDatabase *database_ = nullptr;
@@ -92,6 +101,9 @@ private:
     hypervisor::ipc::FragmentAssembler assembler_;
     hypervisor::DeviceIdentity identity_;
     FileApiBroker *fileBroker_ = nullptr;
+    L1OutClient *l1out_ = nullptr;
+    PrivacySettings *privacy_ = nullptr;
+    NetworkGate *gate_ = nullptr;
     QByteArray deviceKey_;
     QString lastRecord_;
     // 方案 §4.1：断线按 1 s / 5 s / 30 s 退避，连接成功后清零。

@@ -58,6 +58,9 @@ private:
     QJsonObject advise(const QJsonObject &params, Session *session, qint64 nowMs);
     QJsonObject health(qint64 nowMs) const;
     QJsonObject reportNow(const QString &reason, qint64 nowMs);
+    // 方案 §4.5：user-side 出端只拿脱敏趋势（mean/slope/z/n/window），
+    // 不含 subject/userId/min/max 与原始值序列。
+    QJsonObject features(const QJsonObject &params, Session *session, qint64 nowMs);
     // 方案 §4.2：宿主下发短时只读密钥，daemon 以 mode=ro 打开并补读 7 天。
     QJsonObject dbGrant(const QJsonObject &params, Session *session, qint64 nowMs);
     void expireGrant(qint64 nowMs, const Session *session);

@@ -420,6 +420,50 @@ qint64 HypervisorEngine::currentTimeMs()
     return wall;
 }
 
+QJsonObject HypervisorEngine::features(const QJsonObject &params, Session *session, qint64 nowMs)
+{
+    if (!session || !session->bound)
+        return ipc::failure(QString(), QStringLiteral("NO_SESSION"), QStringLiteral("hello required"));
+    if (session->expiresAtMs > 0 && nowMs > session->expiresAtMs)
+        return ipc::failure(QString(), QStringLiteral("NO_SESSION"), QStringLiteral("session expired"));
+    const int moduleId = params.value(QStringLiteral("module_id")).toInt();
+    if (moduleId <= 0 || moduleId > 255)
+        return ipc::failure(QString(), QStringLiteral("INVALID_ARGUMENT"), QStringLiteral("invalid module_id"));
+    const qint64 windowMs =
+        static_cast<qint64>(params.value(QStringLiteral("window_ms")).toDouble(300000));
+    QString window;
+    if (windowMs == 5LL * 60 * 1000) window = QStringLiteral("5m");
+    else if (windowMs == 60LL * 60 * 1000) window = QStringLiteral("1h");
+    else if (windowMs == 24LL * 60 * 60 * 1000) window = QStringLiteral("24h");
+    else
+        return ipc::failure(QString(), QStringLiteral("INVALID_ARGUMENT"),
+                            QStringLiteral("window_ms must be 300000/3600000/86400000"));
+
+    const FeatureSnapshot snapshot = store_.snapshotForModule(session->userKey, moduleId, nowMs);
+    QJsonArray metrics;
+    for (const MetricFeature &metric : snapshot.metrics) {
+        const WindowFeature feature = metric.windows.value(window);
+        if (feature.n <= 0) continue;
+        // 只出 L1-out 字段：没有 min/max、没有 subject、没有原始序列。
+        metrics.append(QJsonObject{
+            {QStringLiteral("metric"), metric.metric},
+            {QStringLiteral("window_ms"), static_cast<double>(windowMs)},
+            {QStringLiteral("window_start_ms"), static_cast<double>(feature.windowStartMs)},
+            {QStringLiteral("n"), feature.n},
+            {QStringLiteral("mean"), feature.mean},
+            {QStringLiteral("slope"), feature.slope},
+            {QStringLiteral("z"), feature.z},
+        });
+    }
+    if (metrics.isEmpty())
+        return ipc::failure(QString(), QStringLiteral("NO_DATA"), QStringLiteral("no features"));
+    return ipc::success(QString(), withAck(QJsonObject{
+        {QStringLiteral("data_class"), QStringLiteral("L1-out")},
+        {QStringLiteral("locale"), session->locale},
+        {QStringLiteral("metrics"), metrics},
+    }));
+}
+
 QJsonObject HypervisorEngine::withAck(QJsonObject result)
 {
     // 方案 §4.1 的 ack / error：同步应答用 ok/error 表达，ack 显式回执。
@@ -567,6 +611,8 @@ QJsonObject HypervisorEngine::handle(const QJsonObject &request, Session *sessio
             response = ipc::failure(QString(), QStringLiteral("NO_SESSION"), QStringLiteral("session expired"));
         else
             response = reportNow(reason, nowMs);
+    } else if (method == QLatin1String("features.req") || method == QLatin1String("features")) {
+        response = features(params, session, nowMs);
     } else if (method == QLatin1String("db.grant")) {
         response = dbGrant(params, session, nowMs);
     } else if (method == QLatin1String("health")) {

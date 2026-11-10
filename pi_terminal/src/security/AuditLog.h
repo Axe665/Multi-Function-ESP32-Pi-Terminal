@@ -29,6 +29,7 @@ constexpr auto DeleteUser = "user.delete";
 constexpr auto ChangePin = "pin.change";
 // 数据生命周期（§6.4 / §7）
 constexpr auto ExportData = "data.export";
+constexpr auto L1Out = "data.l1out";
 constexpr auto BackupData = "data.backup";
 constexpr auto RestoreData = "data.restore";
 constexpr auto PurgeData = "data.purge";

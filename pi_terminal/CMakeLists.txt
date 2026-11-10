@@ -285,6 +285,7 @@ add_library(terminal_core STATIC
     src/core/SecurityService.cpp src/core/SecurityService.h
     src/core/ModuleAdviceApi.cpp src/core/ModuleAdviceApi.h
     src/core/PrivacySettings.cpp src/core/PrivacySettings.h
+    src/core/L1OutClient.cpp src/core/L1OutClient.h
     src/core/ModuleDataApi.cpp src/core/ModuleDataApi.h
     src/core/FetchBudget.cpp src/core/FetchBudget.h
     src/net/NetPolicy.cpp src/net/NetPolicy.h src/net/NetChannels.h
@@ -832,6 +833,10 @@ if(BUILD_TESTING)
     add_executable(backup_job_test tests/backup_job_test.cpp)
     target_link_libraries(backup_job_test PRIVATE terminal_security Qt6::Test)
     add_test(NAME backup_async_job COMMAND backup_job_test)
+
+    add_executable(l1out_client_test tests/l1out_client_test.cpp)
+    target_link_libraries(l1out_client_test PRIVATE terminal_core Qt6::Test)
+    add_test(NAME l1out_client COMMAND l1out_client_test)
 
     add_executable(privacy_settings_test tests/privacy_settings_test.cpp)
     target_link_libraries(privacy_settings_test PRIVATE terminal_core Qt6::Test)

@@ -411,6 +411,55 @@ private slots:
                      .value(QStringLiteral("code")).toString(), QStringLiteral("INVALID_ARGUMENT"));
     }
 
+    // 方案 §4.5：L1-out 只出 mean/slope/z/n/window，不出 subject/min/max/原始值。
+    void featuresExportOnlyL1Out()
+    {
+        HypervisorEngine engine;
+        QVERIFY(engine.loadDefaultRules());
+        HypervisorEngine::Session session;
+        QVERIFY(engine.handle(request(QStringLiteral("hello"),
+                                      {{QStringLiteral("user_id"), QStringLiteral("u-l1out")}}),
+                              &session, kNow).value(QStringLiteral("ok")).toBool());
+        for (int i = 0; i < 3; ++i) {
+            QVERIFY(engine.handle(request(QStringLiteral("record"), recordParams(83, kNow - i * 60000)),
+                                  &session, kNow).value(QStringLiteral("ok")).toBool());
+        }
+        QJsonObject params{{QStringLiteral("module_id"), 83},
+                           {QStringLiteral("window_ms"), 300000}};
+        const QJsonObject response = engine.handle(request(QStringLiteral("features.req"), params),
+                                                   &session, kNow);
+        QVERIFY2(response.value(QStringLiteral("ok")).toBool(),
+                 qPrintable(QJsonDocument(response).toJson(QJsonDocument::Compact)));
+        const QJsonObject result = response.value(QStringLiteral("result")).toObject();
+        QCOMPARE(result.value(QStringLiteral("data_class")).toString(), QStringLiteral("L1-out"));
+        const QJsonArray metrics = result.value(QStringLiteral("metrics")).toArray();
+        QVERIFY(!metrics.isEmpty());
+        for (const QJsonValue &value : metrics) {
+            const QJsonObject metric = value.toObject();
+            QVERIFY(metric.contains(QStringLiteral("metric")));
+            QVERIFY(metric.contains(QStringLiteral("n")));
+            QVERIFY(metric.contains(QStringLiteral("mean")));
+            QVERIFY(metric.contains(QStringLiteral("slope")));
+            QVERIFY(metric.contains(QStringLiteral("z")));
+            QVERIFY(metric.contains(QStringLiteral("window_ms")));
+            // 出端字段白名单：这几个键出现即视为事故。
+            QVERIFY(!metric.contains(QStringLiteral("min")));
+            QVERIFY(!metric.contains(QStringLiteral("max")));
+            QVERIFY(!metric.contains(QStringLiteral("subject")));
+            QVERIFY(!metric.contains(QStringLiteral("user_id")));
+        }
+
+        params.insert(QStringLiteral("window_ms"), 12345);
+        QCOMPARE(engine.handle(request(QStringLiteral("features.req"), params), &session, kNow)
+                     .value(QStringLiteral("error")).toObject()
+                     .value(QStringLiteral("code")).toString(), QStringLiteral("INVALID_ARGUMENT"));
+        params.insert(QStringLiteral("window_ms"), 300000);
+        params.insert(QStringLiteral("module_id"), 84);
+        QCOMPARE(engine.handle(request(QStringLiteral("features.req"), params), &session, kNow)
+                     .value(QStringLiteral("error")).toObject()
+                     .value(QStringLiteral("code")).toString(), QStringLiteral("NO_DATA"));
+    }
+
     // 方案 §4.2 第 1 条：daemon 侧按包内 schema 再验一次 payload。
     void recordPayloadIsRevalidated()
     {

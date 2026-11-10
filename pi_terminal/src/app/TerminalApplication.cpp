@@ -339,6 +339,17 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
     // HyperVisor：宿主自动拉起/连接；QML 只看建议与状态，不接触数据库。
     hypervisorClient_.setSessionManager(&session_);
     hypervisorClient_.setDatabase(session_.database());
+    hypervisorClient_.setPrivacySettings(&privacySettings_);
+    hypervisorClient_.setNetworkGate(&networkGate_);
+    {
+        // 方案 §4.5：边/云模型 endpoint 与 mTLS 材料由部署环境提供；缺省不出端。
+        L1OutClient::Config l1out;
+        l1out.endpoint = QUrl(qEnvironmentVariable("ORANGE_PI_L1OUT_ENDPOINT").trimmed());
+        l1out.caFile = qEnvironmentVariable("ORANGE_PI_L1OUT_CA").trimmed();
+        l1out.certFile = qEnvironmentVariable("ORANGE_PI_L1OUT_CERT").trimmed();
+        l1out.keyFile = qEnvironmentVariable("ORANGE_PI_L1OUT_KEY").trimmed();
+        hypervisorClient_.setL1OutConfig(l1out);
+    }
     engine_.rootContext()->setContextProperty("hypervisorClient", &hypervisorClient_);
     hypervisorClient_.start();
     // 首次开机向导：只在“注册表里没有任何用户”时接管启动。

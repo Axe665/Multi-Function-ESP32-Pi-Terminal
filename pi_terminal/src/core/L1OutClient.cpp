@@ -1,0 +1,122 @@
+#include "core/L1OutClient.h"
+
+#include "net/NetChannels.h"
+
+#include <QFile>
+#include <QJsonDocument>
+#include <QNetworkAccessManager>
+#include <QNetworkProxy>
+#include <QNetworkReply>
+#include <QNetworkRequest>
+#include <QSslCertificate>
+#include <QSslConfiguration>
+#include <QSslKey>
+#include <QTimer>
+
+namespace {
+constexpr int kTimeoutMs = 10000;
+
+QJsonObject itemOf(const QJsonValue &value)
+{
+    const QJsonObject object = value.toObject();
+    return QJsonObject{
+        {QStringLiteral("text"), object.value(QStringLiteral("text")).toString()},
+        {QStringLiteral("risk"), object.value(QStringLiteral("risk")).toString()},
+        {QStringLiteral("confidence"), object.value(QStringLiteral("confidence")).toDouble(0.0)},
+        {QStringLiteral("metric"), object.value(QStringLiteral("metric")).toString()},
+    };
+}
+}  // namespace
+
+L1OutClient::L1OutClient(QObject *parent) : QObject(parent)
+{
+    manager_ = new QNetworkAccessManager(this);
+    // 端不直连公网：固定走本机 advice 通道（34007），策略由 NetworkGate 控制。
+    manager_->setProxy(QNetworkProxy(QNetworkProxy::HttpProxy, QStringLiteral("127.0.0.1"),
+                                     NetChannels::AdvicePort));
+}
+
+QJsonObject L1OutClient::buildPayload(const QJsonArray &metrics, const QString &locale)
+{
+    QJsonArray sanitized;
+    for (const QJsonValue &value : metrics) {
+        const QJsonObject metric = value.toObject();
+        // 字段白名单：即使上游误传 min/max/subject 也不会出端。
+        sanitized.append(QJsonObject{
+            {QStringLiteral("metric"), metric.value(QStringLiteral("metric")).toString()},
+            {QStringLiteral("window_ms"), metric.value(QStringLiteral("window_ms")).toDouble()},
+            {QStringLiteral("n"), metric.value(QStringLiteral("n")).toInt()},
+            {QStringLiteral("mean"), metric.value(QStringLiteral("mean")).toDouble()},
+            {QStringLiteral("slope"), metric.value(QStringLiteral("slope")).toDouble()},
+            {QStringLiteral("z"), metric.value(QStringLiteral("z")).toDouble()},
+        });
+    }
+    return QJsonObject{
+        {QStringLiteral("schema"), QStringLiteral("orpi.model.request.v1")},
+        {QStringLiteral("task"), QStringLiteral("trend_advice")},
+        {QStringLiteral("data_class"), QStringLiteral("L1-out")},
+        {QStringLiteral("metrics"), sanitized},
+        {QStringLiteral("locale"), locale},
+        {QStringLiteral("max_tokens"), 256},
+    };
+}
+
+void L1OutClient::request(const QJsonArray &metrics, const QString &locale)
+{
+    if (!configured()) {
+        emit completed({}, QStringLiteral("l1out not configured"));
+        return;
+    }
+    QNetworkRequest request(config_.endpoint);
+    request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+    QSslConfiguration ssl = request.sslConfiguration();
+    ssl.setProtocol(QSsl::TlsV1_3);
+    if (!config_.caFile.isEmpty()) {
+        QFile file(config_.caFile);
+        if (file.open(QIODevice::ReadOnly)) {
+            const QList<QSslCertificate> cas =
+                QSslCertificate::fromData(file.readAll(), QSsl::Pem);
+            if (!cas.isEmpty()) ssl.setCaCertificates(cas);
+        }
+    }
+    if (!config_.certFile.isEmpty() && !config_.keyFile.isEmpty()) {
+        QFile certFile(config_.certFile);
+        QFile keyFile(config_.keyFile);
+        if (certFile.open(QIODevice::ReadOnly) && keyFile.open(QIODevice::ReadOnly)) {
+            const QList<QSslCertificate> chain =
+                QSslCertificate::fromData(certFile.readAll(), QSsl::Pem);
+            const QSslKey key(keyFile.readAll(), QSsl::Rsa, QSsl::Pem);
+            if (!chain.isEmpty()) ssl.setLocalCertificateChain(chain);
+            if (!key.isNull()) ssl.setPrivateKey(key);
+        }
+    }
+    request.setSslConfiguration(ssl);
+
+    QNetworkReply *reply =
+        manager_->post(request, QJsonDocument(buildPayload(metrics, locale)).toJson(QJsonDocument::Compact));
+    QTimer::singleShot(kTimeoutMs, reply, [reply] {
+        if (reply->isRunning()) reply->abort();
+    });
+    connect(reply, &QNetworkReply::finished, this, [this, reply] {
+        const QByteArray body = reply->readAll();
+        const QNetworkReply::NetworkError error = reply->error();
+        reply->deleteLater();
+        if (error != QNetworkReply::NoError) {
+            emit completed({}, reply->errorString());
+            return;
+        }
+        const QJsonObject root = QJsonDocument::fromJson(body).object();
+        const QJsonArray items = root.value(QStringLiteral("items")).toArray();
+        QVariantList out;
+        for (const QJsonValue &value : items) {
+            const QJsonObject item = itemOf(value);
+            if (item.value(QStringLiteral("text")).toString().isEmpty()) continue;
+            out.append(item.toVariantMap());
+        }
+        if (out.isEmpty()) {
+            emit completed({}, QStringLiteral("empty advice"));
+            return;
+        }
+        emit completed(out, QString());
+    });
+}

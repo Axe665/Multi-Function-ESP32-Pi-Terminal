@@ -1,6 +1,8 @@
 #include "core/HypervisorClient.h"
 
 #include "core/FileApiBroker.h"
+#include "core/NetworkGate.h"
+#include "core/PrivacySettings.h"
 #include "hypervisor/HypervisorIpc.h"
 #include "hypervisor/HypervisorPaths.h"
 #include "security/AuditLog.h"
@@ -47,6 +49,24 @@ QString defaultBinary()
 
 HypervisorClient::HypervisorClient(QObject *parent) : QObject(parent)
 {
+    // 方案 §4.5：L1-out 出端；无 endpoint 时 request() 立即回退本地。
+    l1out_ = new L1OutClient(this);
+    connect(l1out_, &L1OutClient::completed, this,
+            [this](const QVariantList &items, const QString &error) {
+        if (!error.isEmpty()) {
+            emit adviceCompleted(lastModuleId_, advice_, QStringLiteral("L1OUT_FALLBACK"));
+            return;
+        }
+        advice_ = items;
+        emit adviceChanged();
+        emit adviceCompleted(lastModuleId_, items, QString());
+        if (database_ && database_->isOpen()) {
+            if (security::AuditLog *audit = database_->audit()) {
+                audit->record(database_->openUserId(), security::AuditAction::L1Out,
+                              QStringLiteral("hypervisor.advice"), security::AuditResult::Ok);
+            }
+        }
+    });
     reconnectTimer_ = new QTimer(this);
     reconnectTimer_->setSingleShot(true);
     reconnectTimer_->setInterval(1000);
@@ -299,6 +319,12 @@ void HypervisorClient::sendHello()
     });
 }
 
+void HypervisorClient::setL1OutConfig(const L1OutClient::Config &config)
+{
+    if (!l1out_) l1out_ = new L1OutClient(this);
+    l1out_->setConfig(config);
+}
+
 void HypervisorClient::sendDbGrant()
 {
     if (!helloDone_ || !connected_) return;
@@ -367,6 +393,24 @@ void HypervisorClient::onReadyRead()
         const auto callback = pending_.take(id);
         if (callback) callback(response);
     }
+}
+
+void HypervisorClient::maybeRequestL1Out(int generation)
+{
+    if (!l1out_ || !l1out_->configured()) return;
+    if (!privacy_ || !privacy_->l1OutEnabled()) return;
+    if (!gate_ || !gate_->allow(QStringLiteral("advice"))) return;
+    sendRequest(QStringLiteral("features.req"),
+                QJsonObject{{QStringLiteral("module_id"), lastModuleId_},
+                            {QStringLiteral("window_ms"), 300000}},
+                [this, generation](const QJsonObject &response) {
+        if (generation != generation_) return;
+        if (!response.value(QStringLiteral("ok")).toBool()) return;
+        const QJsonArray metrics = response.value(QStringLiteral("result")).toObject()
+                                       .value(QStringLiteral("metrics")).toArray();
+        if (metrics.isEmpty()) return;
+        l1out_->request(metrics, QStringLiteral("zh-CN"));
+    });
 }
 
 void HypervisorClient::setStatus(const QString &status, const QString &error)
@@ -530,6 +574,7 @@ void HypervisorClient::requestAdvice(int generation)
             setStatus(QStringLiteral("ready"));
             emit adviceChanged();
             emit adviceCompleted(lastModuleId_, items, QString());
+            maybeRequestL1Out(generation);
             return;
         }
         const QString code = response.value(QStringLiteral("error")).toObject()
