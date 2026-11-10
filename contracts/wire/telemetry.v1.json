@@ -124,14 +124,14 @@
           "minimum": 5
         },
         "subjects": {
-          "description": "桶内 subject 的前 8 hex（32-bit 前缀），只用于边内去重；不得输出完整 32 hex 或明文 user_id。",
+          "description": "桶内 subject 的前 16 hex（64-bit 前缀），只用于边内去重；不得输出完整 32 hex 或明文 user_id。",
           "type": "array",
           "minItems": 1,
           "maxItems": 64,
           "uniqueItems": true,
           "items": {
             "type": "string",
-            "pattern": "^[0-9a-f]{8}$"
+            "pattern": "^[0-9a-f]{16}$"
           }
         }
       }

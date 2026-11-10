@@ -61,7 +61,8 @@ public:
     QVariantList advice() const { return advice_; }
     int lastModuleId() const { return lastModuleId_; }
 
-    Q_INVOKABLE void refresh(int moduleId);
+    // windowMs 只影响 L1-out 的 features 窗口；只接受 5m/1h/24h 三档。
+    Q_INVOKABLE void refresh(int moduleId, int windowMs = 300000);
     // 方案 §4.4：导出建议报告。File 仍走宿主代理（FileApiBroker），
     // appRoot 固定 exports，写授权 24 h；HV 不直接 open() 用户目录。
     Q_INVOKABLE QVariantMap exportAdvice();
@@ -74,7 +75,9 @@ signals:
     void stateChanged();
     void adviceChanged();
     // advise 请求完成（成功或 NO_ADVICE/错误）；供模块页 appAdvice 使用。
-    void adviceCompleted(int moduleId, const QVariantList &items, const QString &errorCode);
+    // source：local（规则/回退）| api（L1-out 边/云模型，方案 §4.5）。
+    void adviceCompleted(int moduleId, const QVariantList &items, const QString &source,
+                         const QString &errorCode);
     void adviceExportCompleted(const QString &path);
 
 private:
@@ -135,6 +138,7 @@ private:
     bool busy_ = false;
     int lastModuleId_ = 83;
     int generation_ = 0;
+    int lastWindowMs_ = 300000;
 };
 
 Q_DECLARE_METATYPE(HypervisorClient *)

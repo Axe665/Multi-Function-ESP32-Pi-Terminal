@@ -139,7 +139,8 @@ bool ModuleManager::load(const QString &session, int id, const QString &director
         if (version() != PI_MODULE_API_VERSION || QJsonDocument::fromJson(embedded()).object() != m) {
             i->library->unload();
             delete i->library;
-            return fail(QStringLiteral("embedded manifest/ABI differs"));
+            // 方案 §3.7：旧 .so（api_version 不匹配）用契约错误码拒载。
+            return fail(QStringLiteral("ABI_VERSION_MISMATCH"));
         }
         i->services = {PI_MODULE_API_VERSION, i.data(), sendControl, sendData, publishAction,
                        publishEvent, dataDirectory,

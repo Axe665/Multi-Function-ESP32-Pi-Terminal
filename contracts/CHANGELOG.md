@@ -1,5 +1,16 @@
 # CHANGELOG
 
+## 1.0.0-draft.5 — 2026-11-10
+
+§4.6/§0.2-14 subject 截断口径修正（64-bit）。**不兼容变更，需边/云同步**。
+
+- `wire/telemetry.v1.json` 的 `aggregates[].subjects`：
+  - 每项从「前 8 hex（32-bit）」改为「前 **16 hex**（64-bit）」；
+  - `pattern` 改为 `^[0-9a-f]{16}$`；
+  - 原因：方案要求边端去重保留 16 hex/64-bit、subject 碰撞 0；32-bit 前缀在
+    6.5 万 subject 规模下碰撞概率约 50%，会误合并桶。
+- 端侧假名 `subject` 同步改为 `HMAC-SHA256(device_salt, userId)[0:8]`（16 hex）。
+
 ## 1.0.0-draft.4 — 2026-11-10
 
 §4.6 telemetry 建议与低置信度标注。**仍待边/云签认**。

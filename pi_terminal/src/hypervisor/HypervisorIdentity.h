@@ -10,7 +10,7 @@ namespace hypervisor {
 //   device_salt 每设备独立、0600、首次启动生成、不随导出、不烘焙进镜像。
 //
 // 目录优先级：显式 --state-dir > ORANGE_PI_HV_STATE_DIR > XDG state/orange-pi-terminal。
-// 系统级部署由 systemd StateDirectory 给 /var/lib/orpi-hypervisor。
+// 系统级部署由 systemd StateDirectory 给 /var/lib/orange-pi-terminal。
 class DeviceIdentity {
 public:
     // 读取或生成 32 字节 salt。失败时 valid()==false，error 给原因。
@@ -20,7 +20,7 @@ public:
     QString saltPath() const { return saltPath_; }
     QString stateDir() const { return stateDir_; }
 
-    // 32 hex（HMAC 前 16 字节）。userId 为空返回空串。
+    // 16 hex（HMAC 前 8 字节 / 64-bit，方案 §4.2）。userId 为空返回空串。
     QString subjectFor(const QString &userId) const;
     // 供 hello 签名预留；不对外暴露 salt 本身。
     QByteArray deviceKey() const;

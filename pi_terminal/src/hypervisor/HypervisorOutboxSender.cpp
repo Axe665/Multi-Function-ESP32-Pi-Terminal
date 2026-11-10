@@ -4,6 +4,9 @@
 #include <QFile>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QNetworkRequest>
 #include <QSslCertificate>
 #include <QSslConfiguration>
@@ -151,15 +154,52 @@ void OutboxSender::send(AnalyticsStore &store, const AnalyticsStore::OutboxRow &
     connect(reply, &QNetworkReply::finished, this, [this, &store, row, reply] {
         const qint64 now = QDateTime::currentMSecsSinceEpoch();
         const bool ok = reply->error() == QNetworkReply::NoError;
+        const QByteArray body = reply->readAll();
         reply->deleteLater();
         if (ok) {
             store.markOutboxSent(row.id, now);
             ++delivered_;
+            ingestAdvice(store, body, now);
         } else {
             store.markOutboxFailed(row.id, row.tries + 1, now + backoffMs(row.tries + 1));
             ++failed_;
         }
     });
+}
+
+QVector<AdviceItem> OutboxSender::parseAdviceResponse(const QByteArray &body, int *moduleId)
+{
+    QVector<AdviceItem> out;
+    const QJsonObject root = QJsonDocument::fromJson(body).object();
+    if (moduleId) *moduleId = root.value(QStringLiteral("module_id")).toInt(0);
+    const QJsonArray advice = root.value(QStringLiteral("advice")).toArray();
+    for (const QJsonValue &value : advice) {
+        const QJsonObject object = value.toObject();
+        AdviceItem item;
+        item.text = object.value(QStringLiteral("text")).toString().trimmed();
+        item.risk = object.value(QStringLiteral("risk")).toString();
+        item.confidence = object.value(QStringLiteral("confidence")).toDouble();
+        item.metric = object.value(QStringLiteral("metric")).toString();
+        // 输出 schema 白名单（方案 §11.1 提示注入）：只接受契约字段与取值域。
+        if (item.text.isEmpty() || item.text.size() > 512) continue;
+        if (item.risk != QLatin1String("info") && item.risk != QLatin1String("watch")
+            && item.risk != QLatin1String("alert"))
+            continue;
+        if (item.confidence < 0.0 || item.confidence > 1.0) continue;
+        out.append(item);
+    }
+    return out;
+}
+
+void OutboxSender::ingestAdvice(AnalyticsStore &store, const QByteArray &body, qint64 nowMs)
+{
+    int moduleId = 0;
+    const QVector<AdviceItem> items = parseAdviceResponse(body, &moduleId);
+    for (const AdviceItem &item : items) {
+        // 边/云返回的是设备级建议：subject 为空，source=edge。
+        if (store.insertAdvice(QString(), moduleId, item, QStringLiteral("edge"), nowMs))
+            ++edgeAdvice_;
+    }
 }
 
 }  // namespace hypervisor

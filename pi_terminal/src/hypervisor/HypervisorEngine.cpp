@@ -384,7 +384,7 @@ QJsonObject HypervisorEngine::record(const QJsonObject &params, Session *session
     const QVector<AdviceItem> items = rules_.evaluate(snapshot, input.moduleId, nowMs, session->locale, true);
     if (!items.isEmpty()) {
         result.insert(QStringLiteral("advice"), adviceFor(QString(), input.moduleId, items, nowMs));
-        // 方案 §4.2：建议文本进 analytics.advice（L2，30 天保留）。
+        // 方案 §4.2/§8.1：建议文本进 analytics.advice（L3，365 天保留）。
         for (const AdviceItem &item : items)
             analytics_.insertAdvice(session->userKey, input.moduleId, item,
                                     QStringLiteral("rule"), nowMs);
@@ -461,6 +461,7 @@ QJsonObject HypervisorEngine::health(qint64 nowMs) const
             {QStringLiteral("ready"), outboxSender_.mqttReady()},
             {QStringLiteral("last_error"), outboxSender_.mqttLastError()},
         }},
+        {QStringLiteral("edge_advice"), outboxSender_.edgeAdvice()},
         {QStringLiteral("outbox_dropped"), outboxDropped()},
         {QStringLiteral("clock"), QJsonObject{
             {QStringLiteral("source"), QStringLiteral("steady_clock")},

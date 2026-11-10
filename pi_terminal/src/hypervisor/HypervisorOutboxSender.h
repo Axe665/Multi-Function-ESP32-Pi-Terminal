@@ -1,5 +1,6 @@
 #pragma once
 
+#include "hypervisor/AdviceModel.h"
 #include "hypervisor/MqttClient.h"
 #include "hypervisor/HypervisorAnalyticsStore.h"
 
@@ -47,6 +48,11 @@ public:
     int flush(AnalyticsStore &store, qint64 nowMs);
     int delivered() const { return delivered_; }
     int failed() const { return failed_; }
+    int edgeAdvice() const { return edgeAdvice_; }
+
+    // 方案 §4.6-4：边/云返回的集体化建议只带 edge/device/module，不带 subject。
+    // 纯函数，便于白名单单测；非法条目（空文本/未知 risk/越界 confidence）丢弃。
+    static QVector<AdviceItem> parseAdviceResponse(const QByteArray &body, int *moduleId = nullptr);
 
 private:
     // QoS1 的 PUBACK 还没回来的行：断线/超时要回退重试，不能一直挂着。
@@ -56,6 +62,7 @@ private:
         int tries = 0;
     };
     void send(AnalyticsStore &store, const AnalyticsStore::OutboxRow &row);
+    void ingestAdvice(AnalyticsStore &store, const QByteArray &body, qint64 nowMs);
     void failAllInflight(qint64 nowMs);
     void expireInflight(qint64 nowMs);
     QNetworkAccessManager *manager_ = nullptr;
@@ -66,6 +73,7 @@ private:
     Config config_;
     int delivered_ = 0;
     int failed_ = 0;
+    int edgeAdvice_ = 0;
     QString mqttLastError_;
 };
 

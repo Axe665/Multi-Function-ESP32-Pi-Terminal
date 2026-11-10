@@ -89,9 +89,10 @@ bool DeviceIdentity::loadOrCreate(const QString &stateDir, QString *error)
 QString DeviceIdentity::subjectFor(const QString &userId) const
 {
     if (!valid() || userId.isEmpty()) return {};
+    // 方案 §4.2/§8.2：HMAC-SHA256(device_salt, userId)[0:8]，8 字节 → 16 hex（64-bit）。
     const QByteArray digest = hmacSha256(salt_, userId.toUtf8());
-    if (digest.size() < 16) return {};
-    return QString::fromLatin1(digest.left(16).toHex());
+    if (digest.size() < 8) return {};
+    return QString::fromLatin1(digest.left(8).toHex());
 }
 
 QByteArray DeviceIdentity::deviceKey() const
@@ -128,9 +129,11 @@ bool DeviceIdentity::writeDeviceKeyFile(QString *error)
     // 0640：宿主需要读它来签 hello；其他用户不可读。
     QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::WriteOwner
                                     | QFileDevice::ReadGroup);
-    // 系统级：交给 orpi-hypervisor 组读取（组不存在时保持 root:root）。
+    // 系统级：交给 mt-hypervisor 组读取（旧 orpi-hypervisor 组兼容）。
     if (::getuid() == 0) {
-        if (const struct group *entry = ::getgrnam("orpi-hypervisor"))
+        const struct group *entry = ::getgrnam("mt-hypervisor");
+        if (!entry) entry = ::getgrnam("orpi-hypervisor");
+        if (entry)
             ::chown(path.toUtf8().constData(), 0, entry->gr_gid);
     }
     return true;

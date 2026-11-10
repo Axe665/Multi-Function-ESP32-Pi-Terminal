@@ -59,8 +59,9 @@ void ModuleAdviceApi::request(const QVariantMap &options)
 
     pending_ = true;
     setState(QStringLiteral("refreshing"));
-    // 复用宿主既有的“拉 24h 记录 → record → advise”链路；授权与用户绑定都在宿主侧。
-    client_->refresh(moduleId_);
+    // 复用宿主既有的“拉 7 天记录 → record → advise”链路；授权与用户绑定都在宿主侧。
+    const int windowMs = options.value(QStringLiteral("windowMs"), 300000).toInt();
+    client_->refresh(moduleId_, windowMs);
 }
 
 void ModuleAdviceApi::clear()
@@ -71,8 +72,15 @@ void ModuleAdviceApi::clear()
     setState(QStringLiteral("unavailable"));
 }
 
+QVariantMap ModuleAdviceApi::advicePayload(const QVariantList &items, const QString &source)
+{
+    return QVariantMap{{QStringLiteral("items"), items},
+                       {QStringLiteral("source"), source.isEmpty()
+                                                       ? QStringLiteral("local") : source}};
+}
+
 void ModuleAdviceApi::onAdviceCompleted(int moduleId, const QVariantList &items,
-                                        const QString &errorCode)
+                                        const QString &source, const QString &errorCode)
 {
     if (!pending_ || moduleId != moduleId_) return;
     pending_ = false;
@@ -86,7 +94,7 @@ void ModuleAdviceApi::onAdviceCompleted(int moduleId, const QVariantList &items,
     }
     if (errorCode == QLatin1String("NO_ADVICE")) {
         setState(QStringLiteral("no_advice"));
-        emit adviceReady(requestId, QVariantList{});
+        emit adviceReady(requestId, advicePayload({}, source));
         return;
     }
 
@@ -99,7 +107,7 @@ void ModuleAdviceApi::onAdviceCompleted(int moduleId, const QVariantList &items,
     }
     pendingRecord_.clear();
     setState(QStringLiteral("ready"));
-    emit adviceReady(requestId, filtered);
+    emit adviceReady(requestId, advicePayload(filtered, source));
 }
 
 void ModuleAdviceApi::setState(const QString &status, const QString &error)

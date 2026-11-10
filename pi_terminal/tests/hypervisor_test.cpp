@@ -126,8 +126,8 @@ private slots:
         QVERIFY(first.valid());
         const QString a = first.subjectFor(QStringLiteral("user-a"));
         const QString b = first.subjectFor(QStringLiteral("user-b"));
-        QCOMPARE(a.size(), 32);
-        QCOMPARE(b.size(), 32);
+        QCOMPARE(a.size(), 16);
+        QCOMPARE(b.size(), 16);
         QVERIFY(a != b);
         QCOMPARE(first.saltPath(), dir.filePath(QStringLiteral("device-salt")));
         QVERIFY(QFile::exists(first.saltPath()));
@@ -316,6 +316,30 @@ private slots:
         QCOMPARE(bad.value(QStringLiteral("error")).toObject()
                      .value(QStringLiteral("code")).toString(), QStringLiteral("INVALID_ARGUMENT"));
         QVERIFY(!engine.groupAnalyticsEnabled());
+    }
+
+    // 方案 §4.6-4：边/云返回的建议只接受白名单字段与取值域。
+    void edgeAdviceResponseIsSanitized()
+    {
+        const QByteArray body = R"({
+            "edge_id":"edge-1","device_id":"dev-1","module_id":83,
+            "advice":[
+              {"text":"近 7 天收缩压缓慢上升","risk":"watch","confidence":0.72,"metric":"bp.systolic"},
+              {"text":"","risk":"info","confidence":0.5},
+              {"text":"bad risk","risk":"critical","confidence":0.5},
+              {"text":"bad confidence","risk":"info","confidence":1.5},
+              {"text":"ok info","risk":"info","confidence":0.2}
+            ]})";
+        int moduleId = 0;
+        const QVector<AdviceItem> items = OutboxSender::parseAdviceResponse(body, &moduleId);
+        QCOMPARE(moduleId, 83);
+        QCOMPARE(items.size(), 2);
+        QCOMPARE(items.first().risk, QStringLiteral("watch"));
+        QCOMPARE(items.first().confidence, 0.72);
+        QCOMPARE(items.last().text, QStringLiteral("ok info"));
+        // 非 JSON / 无 advice 时返回空，不影响 outbox 送达。
+        QVERIFY(OutboxSender::parseAdviceResponse("not-json", &moduleId).isEmpty());
+        QVERIFY(OutboxSender::parseAdviceResponse("{}", nullptr).isEmpty());
     }
 
     // 方案 §4.6：同一 subject×metric×1h 只贡献一次。
@@ -907,15 +931,20 @@ private slots:
         item.text = QStringLiteral("watch");
         item.risk = QStringLiteral("watch");
         item.confidence = 0.6;
+        // L3 建议默认保留 365 天：400 天前删、40 天前留。
+        QVERIFY(store.insertAdvice(fakeSubject(1), 83, item, QStringLiteral("rule"), kNow - 400 * day));
         QVERIFY(store.insertAdvice(fakeSubject(1), 83, item, QStringLiteral("rule"), kNow - 40 * day));
         QVERIFY(store.insertAdvice(fakeSubject(1), 83, item, QStringLiteral("rule"), kNow));
         QVERIFY(store.enqueueOutbox(QStringLiteral("telemetry"),
                                     QJsonObject{{QStringLiteral("k"), 5}}, kNow));
 
-        QCOMPARE(store.prune(kNow), 2);  // 过期 agg 1 + 过期 advice 1
+        QCOMPARE(store.prune(kNow), 2);  // 过期 agg 1 + 400 天前 advice 1
         QCOMPARE(store.count(QStringLiteral("agg")), 1);
-        QCOMPARE(store.count(QStringLiteral("advice")), 1);
+        QCOMPARE(store.count(QStringLiteral("advice")), 2);
         QCOMPARE(store.count(QStringLiteral("outbox")), 1);
+        // 显式传旧口径（30 天）时仍按参数执行。
+        QCOMPARE(store.prune(kNow, 90, 30, 7), 1);
+        QCOMPARE(store.count(QStringLiteral("advice")), 1);
     }
 
     // 方案 §4.8：聚合库损坏时重建空库，坏文件留备份。
@@ -1429,13 +1458,13 @@ private slots:
             const QJsonObject aggregate = value.toObject();
             QCOMPARE(aggregate.value(QStringLiteral("n_subjects")).toInt(), 5);
             QVERIFY(!aggregate.contains(QStringLiteral("user_id")));
-            // 方案 §4.6：subject 只出前 8 hex，且不得出现完整假名。
+            // 方案 §4.6/§0.2-14：subject 只出前 16 hex（64-bit），且不得出现完整假名。
             const QJsonArray subjects = aggregate.value(QStringLiteral("subjects")).toArray();
             QCOMPARE(subjects.size(), 5);
             for (const QJsonValue &subject : subjects) {
                 const QString prefix = subject.toString();
-                QCOMPARE(prefix.size(), 8);
-                QVERIFY2(QRegularExpression(QStringLiteral("^[0-9a-f]{8}$"))
+                QCOMPARE(prefix.size(), 16);
+                QVERIFY2(QRegularExpression(QStringLiteral("^[0-9a-f]{16}$"))
                              .match(prefix).hasMatch(),
                          qPrintable(prefix));
             }

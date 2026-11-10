@@ -174,7 +174,7 @@ bool AnalyticsStore::enqueueOutbox(const QString &kind, const QJsonObject &paylo
 }
 
 int AnalyticsStore::prune(qint64 nowMs, int aggRetentionDays, int adviceRetentionDays,
-                          int outboxRetentionDays)
+                          int outboxRetentionDays, int outboxUnsentRetentionDays)
 {
     if (!db_) return 0;
     const qint64 day = 24LL * 60 * 60 * 1000;
@@ -192,6 +192,9 @@ int AnalyticsStore::prune(qint64 nowMs, int aggRetentionDays, int adviceRetentio
     remove("DELETE FROM agg WHERE bucket_ms < ?", aggCutoff);
     remove("DELETE FROM advice WHERE created_at < ?", adviceCutoff);
     remove("DELETE FROM outbox WHERE sent_at IS NOT NULL AND sent_at < ?", outboxCutoff);
+    // 未发送且超过断网保留期：丢弃并计数（health 的 outbox_dropped 由引擎另计）。
+    const qint64 unsentCutoff = nowMs - qMax(1, outboxUnsentRetentionDays) * day;
+    remove("DELETE FROM outbox WHERE sent_at IS NULL AND created_at < ?", unsentCutoff);
     return removed;
 }
 

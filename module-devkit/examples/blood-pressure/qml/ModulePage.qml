@@ -50,14 +50,16 @@ Rectangle {
         }
         page.adviceBusy = true
         page.adviceStatus = ""
-        appAdvice.request({ record: "measurement.blood_pressure" })
+        // windowMs 只接受 5m/1h/24h；7 天是 HV 的基线口径，不是窗口本身。
+        appAdvice.request({ record: "measurement.blood_pressure", windowMs: 86400000 })
     }
 
     Connections {
         target: (typeof appAdvice !== "undefined") ? appAdvice : null
-        function onAdviceReady(requestId, items) {
+        function onAdviceReady(requestId, payload) {
             page.adviceBusy = false
-            page.adviceItems = items || []
+            // 方案 §4.5：payload = { items, source }。
+            page.adviceItems = (payload && payload.items) ? payload.items : []
             if (page.adviceItems.length === 0)
                 page.adviceStatus = page.english ? "No advice right now" : "暂无建议"
         }

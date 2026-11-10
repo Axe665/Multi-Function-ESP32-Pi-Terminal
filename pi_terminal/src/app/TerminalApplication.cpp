@@ -459,7 +459,10 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
             moduleAdviceApi_ = new ModuleAdviceApi(&hypervisorClient_, &modulePageHost_);
             modulePageHost_.setModuleAdviceApi(moduleAdviceApi_);
             const auto syncAdviceReady = [this] {
-                if (moduleAdviceApi_) moduleAdviceApi_->setSessionReady(session_.loggedIn());
+                if (!moduleAdviceApi_) return;
+                // 方案 §4.5：未登录、锁屏、待改 PIN 时 appAdvice 一律不可用。
+                moduleAdviceApi_->setSessionReady(session_.loggedIn() && !session_.locked()
+                                                  && !session_.mustChangePin());
             };
             QObject::connect(&session_, &security::SessionManager::changed,
                              moduleAdviceApi_, syncAdviceReady);

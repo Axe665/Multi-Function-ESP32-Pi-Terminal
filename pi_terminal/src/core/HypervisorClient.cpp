@@ -57,12 +57,14 @@ HypervisorClient::HypervisorClient(QObject *parent) : QObject(parent)
         // 方案 §4.5：切模块/刷新后旧请求的响应不得覆盖新建议。
         if (requestId != QString::number(generation_)) return;
         if (!error.isEmpty()) {
-            emit adviceCompleted(lastModuleId_, advice_, QStringLiteral("L1OUT_FALLBACK"));
+            emit adviceCompleted(lastModuleId_, advice_, QStringLiteral("local"),
+                                 QStringLiteral("L1OUT_FALLBACK"));
             return;
         }
         advice_ = items;
         emit adviceChanged();
-        emit adviceCompleted(lastModuleId_, items, QString());
+        // L1-out 的建议来自边/云端本地模型，端侧按 api 展示（方案 §4.5）。
+        emit adviceCompleted(lastModuleId_, items, QStringLiteral("api"), QString());
         if (database_ && database_->isOpen()) {
             if (security::AuditLog *audit = database_->audit()) {
                 audit->record(database_->openUserId(), security::AuditAction::L1Out,
@@ -270,7 +272,7 @@ void HypervisorClient::ensureIdentity()
     if (!explicitPath.isEmpty())
         deviceKey_ = hypervisor::DeviceIdentity::readDeviceKeyFile(explicitPath, &error);
     if (deviceKey_.isEmpty() && systemScoped) {
-        const QString systemKey = QStringLiteral("/var/lib/orpi-hypervisor/device-key");
+        const QString systemKey = QStringLiteral("/var/lib/orange-pi-terminal/device-key");
         if (QFileInfo::exists(systemKey))
             deviceKey_ = hypervisor::DeviceIdentity::readDeviceKeyFile(systemKey, &error);
     }
@@ -448,7 +450,7 @@ void HypervisorClient::maybeRequestL1Out(int generation)
     if (!gate_ || !gate_->allow(QStringLiteral("advice"))) return;
     sendRequest(QStringLiteral("features.req"),
                 QJsonObject{{QStringLiteral("module_id"), lastModuleId_},
-                            {QStringLiteral("window_ms"), 300000}},
+                            {QStringLiteral("window_ms"), lastWindowMs_}},
                 [this, generation](const QJsonObject &response) {
         if (generation != generation_) return;
         if (!response.value(QStringLiteral("ok")).toBool()) return;
@@ -573,7 +575,7 @@ QVariantMap HypervisorClient::writeExport(const QString &prefix, const QJsonObje
     return {{QStringLiteral("ok"), true}, {QStringLiteral("path"), path}};
 }
 
-void HypervisorClient::refresh(int moduleId)
+void HypervisorClient::refresh(int moduleId, int windowMs)
 {
     if (!started_) start();
     if (!helloDone_ || !connected_) {
@@ -586,7 +588,10 @@ void HypervisorClient::refresh(int moduleId)
         return;
     }
     if (moduleId <= 0 || moduleId > 255) moduleId = 83;
+    // features/advice.req 只支持 5m/1h/24h；其他值退回默认 5m。
+    if (windowMs != 300000 && windowMs != 3600000 && windowMs != 86400000) windowMs = 300000;
     lastModuleId_ = moduleId;
+    lastWindowMs_ = windowMs;
     busy_ = true;
     advice_.clear();
     emit adviceChanged();
@@ -651,7 +656,7 @@ void HypervisorClient::requestAdvice(int generation)
     if (generation != generation_ || !busy_) return;
     // 方案 §4.1 advice.req：{request_id, module_id, record, window_ms}。
     QJsonObject params{{QStringLiteral("module_id"), lastModuleId_},
-                       {QStringLiteral("window_ms"), 300000}};
+                       {QStringLiteral("window_ms"), lastWindowMs_}};
     if (!lastRecord_.isEmpty()) params.insert(QStringLiteral("record"), lastRecord_);
     sendRequest(QStringLiteral("advice.req"), params,
                 [this, generation](const QJsonObject &response) {
@@ -673,7 +678,7 @@ void HypervisorClient::requestAdvice(int generation)
             advice_ = items;
             setStatus(QStringLiteral("ready"));
             emit adviceChanged();
-            emit adviceCompleted(lastModuleId_, items, QString());
+            emit adviceCompleted(lastModuleId_, items, QStringLiteral("local"), QString());
             maybeRequestL1Out(generation);
             return;
         }
@@ -687,6 +692,6 @@ void HypervisorClient::requestAdvice(int generation)
             setStatus(QStringLiteral("error"), code);
         }
         emit adviceChanged();
-        emit adviceCompleted(lastModuleId_, QVariantList{}, code);
+        emit adviceCompleted(lastModuleId_, QVariantList{}, QStringLiteral("local"), code);
     });
 }

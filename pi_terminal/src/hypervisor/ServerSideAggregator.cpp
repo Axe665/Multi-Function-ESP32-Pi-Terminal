@@ -70,12 +70,12 @@ int ServerSideAggregator::flush(const FeatureStore &store, qint64 nowMs, bool fo
             zSum += feature.z;
         }
         if (subjects < kAnonymity || samples < kAnonymity) continue;
-        // 方案 §4.6：subject 只保留前 8 hex 用于边内去重（32-bit 前缀，不可还原）。
+        // 方案 §4.6/§0.2-14：subject 只保留前 16 hex 用于边内去重（64-bit，不可还原）。
         QStringList prefixes;
         prefixes.reserve(bucket.subjects.size());
         for (auto subject = bucket.subjects.constBegin(); subject != bucket.subjects.constEnd();
              ++subject) {
-            prefixes.append(subject.key().left(8));
+            prefixes.append(subject.key().left(16));
         }
         prefixes.sort();
         QJsonArray subjectArray;
