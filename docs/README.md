@@ -81,6 +81,7 @@
 - 多指标训练：[`devdocs/57-multimetric-training-2026-11-09.md`](devdocs/57-multimetric-training-2026-11-09.md)（不只血压；含样本/标签/限制）。
 - 收尾快照：[`devdocs/56-hypervisor-round-wrapup-2026-11-09.md`](devdocs/56-hypervisor-round-wrapup-2026-11-09.md)（已做/未做清单；**Pi 未实测**）。
 - P0 硬化：[`devdocs/63-p0-hardening-2026-11-10.md`](devdocs/63-p0-hardening-2026-11-10.md)（TTL 收紧、UI 审计、契约 draft.2、模型口径；主机 81/81，**Pi 未实测**）。
+- HyperVisor 架构：[`devdocs/64-hypervisor-architecture-2026-11-10.md`](devdocs/64-hypervisor-architecture-2026-11-10.md)（当前实现图 + Mermaid + 未接线清单）。
 - HyperVisor skeleton：[`devdocs/55-hypervisor-skeleton-2026-11-09.md`](devdocs/55-hypervisor-skeleton-2026-11-09.md)（UDS IPC、record/特征、规则建议、ONNX 训练说明；**Pi 未实测**）。
 
 > 约定：`devdocs/` 是**过程记录**，可能包含已被后续提交推翻的描述；事实以
