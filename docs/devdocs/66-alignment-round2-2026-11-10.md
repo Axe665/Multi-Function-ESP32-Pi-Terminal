@@ -70,4 +70,5 @@ python3 /tmp/hv_health.py /run/orpi-hypervisor/hypervisord.sock
 | 1.11 headless / 10 用户 / Mock | ❌ 未做 |
 | 1.12 64 架构图更新 | 🟡 部分（65 已更，64 待重绘） |
 
-> §4.1 的 hello 会话签名与 IPC 分片已由 `67-ipc-parity-2026-11-10.md` 完成（1.2 项）。
+> §4.1 的 hello 会话签名与 IPC 分片已由 `67-ipc-parity-2026-11-10.md` 完成（1.2 项）；
+> §4.2 的 DB 只读直连已由 `68-db-readonly-2026-11-10.md` 完成（1.2 项的直连部分）。

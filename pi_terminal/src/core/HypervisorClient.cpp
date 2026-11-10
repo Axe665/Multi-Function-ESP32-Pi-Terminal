@@ -66,6 +66,7 @@ void HypervisorClient::setSessionManager(security::SessionManager *session)
 void HypervisorClient::setDatabase(security::UserDatabase *database)
 {
     database_ = database;
+    if (helloDone_ && connected_) sendDbGrant();
 }
 
 void HypervisorClient::syncSession()
@@ -261,11 +262,36 @@ void HypervisorClient::sendHello()
         if (response.value(QStringLiteral("ok")).toBool()) {
             helloDone_ = true;
             setStatus(QStringLiteral("ready"));
+            sendDbGrant();
         } else {
             setStatus(QStringLiteral("error"),
                       response.value(QStringLiteral("error")).toObject()
                           .value(QStringLiteral("message")).toString());
         }
+    });
+}
+
+void HypervisorClient::sendDbGrant()
+{
+    if (!helloDone_ || !connected_) return;
+    if (!session_ || !database_ || !database_->isOpen()) return;
+    QByteArray key = session_->databaseKey();
+    const QString path = database_->databasePath();
+    if (key.size() != 32 || path.isEmpty()) {
+        key.fill('\0');
+        return;
+    }
+    QJsonObject params{{QStringLiteral("db_path"), path},
+                       {QStringLiteral("key_b64"), QString::fromLatin1(key.toBase64())},
+                       {QStringLiteral("ttl_ms"), 300000}};
+    key.fill('\0');
+    sendRequest(QStringLiteral("db.grant"), params, [this](const QJsonObject &response) {
+        if (response.value(QStringLiteral("ok")).toBool()) return;
+        const QString code = response.value(QStringLiteral("error")).toObject()
+                                 .value(QStringLiteral("code")).toString();
+        // 库还没建好/没有记录时 STORAGE_UNAVAILABLE 是正常的，不刷日志。
+        if (code != QLatin1String("STORAGE_UNAVAILABLE"))
+            qWarning("hypervisor client: db.grant failed: %s", qPrintable(code));
     });
 }
 

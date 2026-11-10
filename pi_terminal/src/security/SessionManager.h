@@ -186,6 +186,9 @@ public:
     Q_INVOKABLE bool applyRetention(int retentionDays);
 
     QString activeUserId() const { return activeUserId_; }
+    // 当前会话的 SQLCipher 密钥（32 字节）。只供宿主内部转发给 HyperVisor 的
+    // 短时只读授权；不暴露 QML，不写日志，不落盘。
+    QByteArray databaseKey() const { return dbKey_; }
     QString activeDisplayName() const { return activeDisplayName_; }
     bool locked() const { return locked_; }
     bool loggedIn() const { return !activeUserId_.isEmpty(); }

@@ -241,6 +241,10 @@ public:
     bool openForeign(const QString &userId, const QByteArray &dbKey);
 
     QString databasePathFor(const QString &userId) const;
+    // 当前打开用户库的绝对路径；未打开返回空。仅宿主内部用于下发只读授权。
+    QString databasePath() const {
+        return openUserId_.isEmpty() ? QString() : databasePathFor(openUserId_);
+    }
     QString cipherVersion() const;
     // 删除该用户的整个数据目录（<root>/<userId>/）。当前打开的若是该用户先关闭。
     // 返回 false 表示目录存在但无法删除；目录本就不存在视为成功。

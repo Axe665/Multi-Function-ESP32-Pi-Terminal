@@ -1,6 +1,7 @@
 #include <QtTest>
 #include <QJsonArray>
 #include <algorithm>
+#include <QDir>
 #include <QFile>
 #include <QJsonDocument>
 #include <QRegularExpression>
@@ -11,8 +12,11 @@
 #include "hypervisor/HypervisorEngine.h"
 #include "hypervisor/HypervisorIdentity.h"
 #include "hypervisor/HypervisorIpc.h"
+#include "hypervisor/HypervisorReadStore.h"
 #include "hypervisor/RuleEngine.h"
 #include "hypervisor/ServerSideAggregator.h"
+
+#include <sqlite3.h>
 
 using namespace hypervisor;
 
@@ -38,6 +42,41 @@ QJsonObject request(const QString &method, const QJsonObject &params, const QStr
 QString fakeSubject(int index)
 {
     return QStringLiteral("%1").arg(index, 2, 16, QLatin1Char('0')).repeated(16);
+}
+
+// §4.2 DB 只读直连：建一个最小的 SQLCipher 用户库（schema 与 UserDatabase 一致）。
+bool createUserDatabase(const QString &path, const QByteArray &key, int rows, qint64 nowMs)
+{
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    sqlite3 *db = nullptr;
+    if (sqlite3_open(QFile::encodeName(path).constData(), &db) != SQLITE_OK) return false;
+    sqlite3_key(db, key.constData(), key.size());
+    static const char kSchema[] =
+        "CREATE TABLE module_records("
+        " id INTEGER PRIMARY KEY AUTOINCREMENT, module_id INTEGER NOT NULL,"
+        " instance TEXT NOT NULL, record TEXT NOT NULL, kind TEXT NOT NULL,"
+        " schema_version INTEGER NOT NULL, retention_days INTEGER NOT NULL DEFAULT 365,"
+        " recorded_at INTEGER NOT NULL, received_at INTEGER NOT NULL,"
+        " source TEXT NOT NULL DEFAULT 'unknown', payload TEXT NOT NULL,"
+        " valid INTEGER NOT NULL DEFAULT 1)";
+    bool ok = sqlite3_exec(db, kSchema, nullptr, nullptr, nullptr) == SQLITE_OK;
+    static const char kInsert[] =
+        "INSERT INTO module_records(module_id, instance, record, kind, schema_version,"
+        " retention_days, recorded_at, received_at, source, payload, valid)"
+        " VALUES(83,'bp-1','measurement.blood_pressure','sample',1,365,?,?,'device',?,1)";
+    const QByteArray body = R"({"systolic":150,"diastolic":95,"pulse":105})";
+    for (int i = 0; ok && i < rows; ++i) {
+        sqlite3_stmt *stmt = nullptr;
+        if (sqlite3_prepare_v2(db, kInsert, -1, &stmt, nullptr) != SQLITE_OK) { ok = false; break; }
+        const qint64 ts = nowMs - i * 60000;
+        sqlite3_bind_int64(stmt, 1, ts);
+        sqlite3_bind_int64(stmt, 2, ts);
+        sqlite3_bind_text(stmt, 3, body.constData(), body.size(), SQLITE_TRANSIENT);
+        ok = sqlite3_step(stmt) == SQLITE_DONE;
+        sqlite3_finalize(stmt);
+    }
+    sqlite3_close(db);
+    return ok;
 }
 
 QJsonObject recordParams(int moduleId, qint64 ts, const QJsonObject &body = payload(150, 95, 105))
@@ -446,6 +485,117 @@ private slots:
         QCOMPARE(ok.value(QStringLiteral("result")).toObject()
                      .value(QStringLiteral("ack")).toObject()
                      .value(QStringLiteral("code")).toString(), QStringLiteral("OK"));
+    }
+
+    // 方案 §4.2：只读直连只接受带密钥的加密库，明文库/错密钥打不开。
+    void readOnlyDbOpensEncryptedUserDatabase()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath(QStringLiteral("u1/data.db"));
+        const QByteArray key(32, 'k');
+        QVERIFY(createUserDatabase(path, key, 3, kNow));
+
+        ReadOnlyDb db;
+        QString error;
+        QVERIFY2(db.open(path, key, &error), qPrintable(error));
+        QVERIFY(db.isOpen());
+        const ReadOnlyDb::QueryResult rows = db.recordsSince(kNow - 3600000, kNow + 60000, 10);
+        QVERIFY2(rows.ok, qPrintable(rows.error));
+        QCOMPARE(rows.records.size(), 3);
+        QCOMPARE(rows.records.first().moduleId, 83);
+        QCOMPARE(rows.records.first().record, QStringLiteral("measurement.blood_pressure"));
+        QCOMPARE(rows.records.first().kind, QStringLiteral("sample"));
+        QCOMPARE(rows.records.first().payload.value(QStringLiteral("systolic")).toInt(), 150);
+        db.close();
+        QVERIFY(!db.isOpen());
+
+        ReadOnlyDb wrong;
+        const QByteArray badKey(32, 'x');
+        QVERIFY(!wrong.open(path, badKey, &error));
+        QVERIFY(!error.isEmpty());
+
+        // 明文 SQLite 库：SQLCipher 用密钥读会报 not a database。
+        const QString plainPath = dir.filePath(QStringLiteral("plain/data.db"));
+        QDir().mkpath(QFileInfo(plainPath).absolutePath());
+        sqlite3 *plain = nullptr;
+        QCOMPARE(sqlite3_open(QFile::encodeName(plainPath).constData(), &plain), SQLITE_OK);
+        sqlite3_exec(plain, "CREATE TABLE t(x)", nullptr, nullptr, nullptr);
+        sqlite3_close(plain);
+        ReadOnlyDb plainDb;
+        QVERIFY(!plainDb.open(plainPath, key, &error));
+    }
+
+    // 方案 §4.2：db.grant 归属校验、7 天补读、审计、到期销毁。
+    void dbGrantBackfillsAndExpires()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString userId = QStringLiteral("db-user");
+        const QString path = dir.filePath(userId) + QStringLiteral("/data.db");
+        const QByteArray key(32, 'K');
+        QVERIFY(createUserDatabase(path, key, 3, kNow));
+        const QString keyB64 = QString::fromLatin1(key.toBase64());
+
+        HypervisorEngine engine;
+        QVERIFY(engine.loadDefaultRules());
+        QTemporaryDir auditDir;
+        engine.setAuditLogPath(auditDir.filePath(QStringLiteral("audit.jsonl")));
+        HypervisorEngine::Session session;
+        const QJsonObject hello = engine.handle(request(QStringLiteral("hello"),
+            {{QStringLiteral("uid"), userId},
+             {QStringLiteral("protocol_versions"), QJsonArray{1}}}), &session, kNow);
+        QVERIFY2(hello.value(QStringLiteral("ok")).toBool(),
+                 qPrintable(QJsonDocument(hello).toJson(QJsonDocument::Compact)));
+
+        // 库归属必须与 hello 绑定用户一致。
+        const QJsonObject foreign = engine.handle(request(QStringLiteral("db.grant"),
+            {{QStringLiteral("db_path"), dir.filePath(QStringLiteral("other/data.db"))},
+             {QStringLiteral("key_b64"), keyB64},
+             {QStringLiteral("ttl_ms"), 300000}}), &session, kNow);
+        QCOMPARE(foreign.value(QStringLiteral("error")).toObject()
+                     .value(QStringLiteral("code")).toString(), QStringLiteral("NOT_AUTHORIZED"));
+
+        QJsonObject params{{QStringLiteral("db_path"), path},
+                           {QStringLiteral("key_b64"), keyB64},
+                           {QStringLiteral("ttl_ms"), 1000}};
+        QCOMPARE(engine.handle(request(QStringLiteral("db.grant"), params), &session, kNow)
+                     .value(QStringLiteral("error")).toObject()
+                     .value(QStringLiteral("code")).toString(), QStringLiteral("INVALID_ARGUMENT"));
+
+        params.insert(QStringLiteral("ttl_ms"), 300000);
+        const QJsonObject granted = engine.handle(request(QStringLiteral("db.grant"), params),
+                                                  &session, kNow);
+        QVERIFY2(granted.value(QStringLiteral("ok")).toBool(),
+                 qPrintable(QJsonDocument(granted).toJson(QJsonDocument::Compact)));
+        QCOMPARE(granted.value(QStringLiteral("result")).toObject()
+                     .value(QStringLiteral("backfilled")).toInt(), 3);
+
+        const QJsonObject health = engine.handle(request(QStringLiteral("health"), {}), nullptr, kNow);
+        QVERIFY(health.value(QStringLiteral("result")).toObject()
+                    .value(QStringLiteral("read_db")).toObject()
+                    .value(QStringLiteral("granted")).toBool());
+
+        // 补读进特征库后 advice.req 能命中。
+        const QJsonObject advice = engine.handle(request(QStringLiteral("advice.req"),
+            {{QStringLiteral("module_id"), 83},
+             {QStringLiteral("record"), QStringLiteral("measurement.blood_pressure")},
+             {QStringLiteral("window_ms"), 300000}}), &session, kNow);
+        QVERIFY2(advice.value(QStringLiteral("ok")).toBool(),
+                 qPrintable(QJsonDocument(advice).toJson(QJsonDocument::Compact)));
+
+        QFile audit(auditDir.filePath(QStringLiteral("audit.jsonl")));
+        QVERIFY(audit.open(QIODevice::ReadOnly));
+        const QByteArray content = audit.readAll();
+        QVERIFY(content.contains("\"db.grant\""));
+        QVERIFY(!content.contains(userId.toUtf8()));
+
+        // 到期后 health 报未授权，连接已销毁。
+        const QJsonObject expired = engine.handle(request(QStringLiteral("health"), {}), nullptr,
+                                                  kNow + 301000);
+        QVERIFY(!expired.value(QStringLiteral("result")).toObject()
+                     .value(QStringLiteral("read_db")).toObject()
+                     .value(QStringLiteral("granted")).toBool());
     }
 
     void helloBindsSession()

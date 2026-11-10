@@ -68,6 +68,8 @@ private:
     void scheduleReconnect();
     void sendHello();
     void ensureIdentity();
+    // 方案 §4.2：hello 之后把当前用户的短时只读授权交给 daemon（mode=ro 补读）。
+    void sendDbGrant();
     void sendRequest(const QString &method, const QJsonObject &params, Callback callback);
     void onReadyRead();
     void onSocketConnected();

@@ -213,7 +213,8 @@ target_compile_options(terminal_gate PRIVATE -Wall -Wextra -Wpedantic)
 set_target_properties(terminal_gate PROPERTIES POSITION_INDEPENDENT_CODE ON)
 set_target_properties(terminal_gate PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
-# HyperVisor skeleton：独立进程，只依赖 Qt Core/Network，不碰用户 SQLCipher 库。
+# HyperVisor：独立进程，依赖 Qt Core/Network + SQLCipher。§4.2 的 DB 只读直连
+# 需要以 mode=ro 打开用户库；它仍不写用户库（query_only + 白名单 SELECT）。
 add_library(terminal_hypervisor STATIC
     src/hypervisor/AdviceModel.cpp src/hypervisor/AdviceModel.h
     src/hypervisor/FeatureStore.cpp src/hypervisor/FeatureStore.h
@@ -221,18 +222,24 @@ add_library(terminal_hypervisor STATIC
     src/hypervisor/HypervisorIdentity.cpp src/hypervisor/HypervisorIdentity.h
     src/hypervisor/HypervisorIpc.cpp src/hypervisor/HypervisorIpc.h
     src/hypervisor/HypervisorPaths.cpp src/hypervisor/HypervisorPaths.h
+    src/hypervisor/HypervisorReadStore.cpp src/hypervisor/HypervisorReadStore.h
     src/hypervisor/HypervisorServer.cpp src/hypervisor/HypervisorServer.h
     src/hypervisor/HypervisorTypes.h
     src/hypervisor/RuleEngine.cpp src/hypervisor/RuleEngine.h
     src/hypervisor/ServerSideAggregator.cpp src/hypervisor/ServerSideAggregator.h)
 target_include_directories(terminal_hypervisor PUBLIC src)
-target_link_libraries(terminal_hypervisor PUBLIC Qt6::Core Qt6::Network OpenSSL::Crypto)
+target_link_libraries(terminal_hypervisor PUBLIC Qt6::Core Qt6::Network OpenSSL::Crypto ${SQLCIPHER_LIB})
+target_include_directories(terminal_hypervisor PRIVATE ${SQLCIPHER_INCLUDE_DIR})
 target_compile_definitions(terminal_hypervisor PRIVATE
+    SQLITE_HAS_CODEC
     HYPERVISOR_DEFAULT_RULES="${CMAKE_CURRENT_SOURCE_DIR}/config/hypervisor-rules.default.json")
 target_compile_options(terminal_hypervisor PRIVATE -Wall -Wextra -Wpedantic)
 
 qt_add_executable(hypervisord src/hypervisor/main.cpp)
 target_link_libraries(hypervisord PRIVATE terminal_hypervisor)
+# 系统级部署在 /usr/libexec/orange-pi-terminal；SQLCipher 由安装树提供。
+set_target_properties(hypervisord PROPERTIES
+    INSTALL_RPATH "${CMAKE_INSTALL_FULL_LIBDIR}/orange-pi-terminal")
 
 # 「关于本机」的 build 日期：每次构建由 CMake 重新生成 build-info.h。
 # 不用 __DATE__：只改 QML 的增量构建不会重编 main.cpp，日期会停在旧值。
@@ -826,13 +833,16 @@ if(BUILD_TESTING)
 
     add_executable(hypervisor_test tests/hypervisor_test.cpp)
     target_link_libraries(hypervisor_test PRIVATE terminal_hypervisor Qt6::Test)
-    target_compile_definitions(hypervisor_test PRIVATE
+    # §4.2 DB 只读直连：测试直接建一个 SQLCipher 用户库来喂 daemon。
+    target_include_directories(hypervisor_test PRIVATE ${SQLCIPHER_INCLUDE_DIR})
+    target_compile_definitions(hypervisor_test PRIVATE SQLITE_HAS_CODEC
         HYPERVISOR_RULES_FILE="${CMAKE_CURRENT_SOURCE_DIR}/config/hypervisor-rules.default.json")
     add_test(NAME hypervisor_skeleton COMMAND hypervisor_test)
 
     add_executable(hypervisor_integration_test tests/hypervisor_integration_test.cpp)
     target_link_libraries(hypervisor_integration_test PRIVATE terminal_hypervisor Qt6::Test Qt6::Network)
-    target_compile_definitions(hypervisor_integration_test PRIVATE
+    target_include_directories(hypervisor_integration_test PRIVATE ${SQLCIPHER_INCLUDE_DIR})
+    target_compile_definitions(hypervisor_integration_test PRIVATE SQLITE_HAS_CODEC
         HYPERVISORD_PATH="${CMAKE_CURRENT_BINARY_DIR}/hypervisord")
     add_dependencies(hypervisor_integration_test hypervisord)
     add_test(NAME hypervisor_ipc_integration COMMAND hypervisor_integration_test)

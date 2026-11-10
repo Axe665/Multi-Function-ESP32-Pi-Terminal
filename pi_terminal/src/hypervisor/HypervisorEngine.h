@@ -1,6 +1,7 @@
 #pragma once
 
 #include "hypervisor/HypervisorIdentity.h"
+#include "hypervisor/HypervisorReadStore.h"
 #include "hypervisor/FeatureStore.h"
 #include "hypervisor/RuleEngine.h"
 #include "hypervisor/ServerSideAggregator.h"
@@ -37,6 +38,9 @@ public:
     // 系统级部署可在单元里打开：没有 sig 的 hello 一律拒绝（方案 §4.1）。
     void setRequireHelloSignature(bool required) { requireHelloSignature_ = required; }
     bool requireHelloSignature() const { return requireHelloSignature_; }
+    // DB 只读直连的审计落点（JSONL）；空表示不写。
+    void setAuditLogPath(const QString &path) { auditPath_ = path; }
+    QString auditLogPath() const { return auditPath_; }
     int ruleCount() const { return rules_.ruleCount(); }
 
     QJsonObject handle(const QJsonObject &request, Session *session, qint64 nowMs);
@@ -47,6 +51,11 @@ private:
     QJsonObject advise(const QJsonObject &params, Session *session, qint64 nowMs);
     QJsonObject health(qint64 nowMs) const;
     QJsonObject reportNow(const QString &reason, qint64 nowMs);
+    // 方案 §4.2：宿主下发短时只读密钥，daemon 以 mode=ro 打开并补读 7 天。
+    QJsonObject dbGrant(const QJsonObject &params, Session *session, qint64 nowMs);
+    void expireGrant(qint64 nowMs, const Session *session);
+    void appendAudit(const Session &session, const QString &event, int moduleId, int rows,
+                     const QString &result, qint64 nowMs);
     static QJsonObject withAck(QJsonObject result);
     QJsonObject adviceFor(const QString &requestId, int moduleId, const QVector<AdviceItem> &items,
                           qint64 nowMs) const;
@@ -57,6 +66,10 @@ private:
     DeviceIdentity identity_;
     qint64 startedAtMs_ = 0;
     bool requireHelloSignature_ = false;
+    ReadOnlyDb readDb_;
+    qint64 grantExpiresAtMs_ = 0;
+    int backfilledRows_ = 0;
+    QString auditPath_;
 };
 
 }  // namespace hypervisor

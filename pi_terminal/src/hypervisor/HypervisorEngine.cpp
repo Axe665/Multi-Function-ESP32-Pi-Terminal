@@ -7,7 +7,11 @@
 #include "hypervisor/HypervisorPaths.h"
 
 #include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonValue>
 #include <QRegularExpression>
 #include <QStringList>
@@ -267,6 +271,12 @@ QJsonObject HypervisorEngine::health(qint64 nowMs) const
         {QStringLiteral("outbox"), serverSide_.enabled()},
         {QStringLiteral("hello_signature"),
          requireHelloSignature_ ? QStringLiteral("required") : QStringLiteral("optional")},
+        {QStringLiteral("read_db"), QJsonObject{
+            {QStringLiteral("granted"),
+             readDb_.isOpen() && (grantExpiresAtMs_ == 0 || nowMs <= grantExpiresAtMs_)},
+            {QStringLiteral("expires_at"), static_cast<double>(grantExpiresAtMs_)},
+            {QStringLiteral("backfilled"), backfilledRows_},
+        }},
     });
 }
 
@@ -290,6 +300,98 @@ QJsonObject HypervisorEngine::withAck(QJsonObject result)
     // 方案 §4.1 的 ack / error：同步应答用 ok/error 表达，ack 显式回执。
     result.insert(QStringLiteral("ack"), QJsonObject{{QStringLiteral("code"), QStringLiteral("OK")}});
     return result;
+}
+
+void HypervisorEngine::appendAudit(const Session &session, const QString &event, int moduleId,
+                                   int rows, const QString &result, qint64 nowMs)
+{
+    if (auditPath_.isEmpty()) return;
+    const QJsonObject entry{
+        {QStringLiteral("ts"), static_cast<double>(nowMs)},
+        {QStringLiteral("event"), event},
+        {QStringLiteral("subject"), session.userKey.left(8)},
+        {QStringLiteral("module_id"), moduleId},
+        {QStringLiteral("rows"), rows},
+        {QStringLiteral("result"), result},
+    };
+    QFile file(auditPath_);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Append)) return;
+    file.write(QJsonDocument(entry).toJson(QJsonDocument::Compact));
+    file.write("\n");
+}
+
+void HypervisorEngine::expireGrant(qint64 nowMs, const Session *session)
+{
+    if (grantExpiresAtMs_ <= 0 || nowMs <= grantExpiresAtMs_) return;
+    if (readDb_.isOpen() && session)
+        appendAudit(*session, QStringLiteral("db.grant.expire"), 0, backfilledRows_,
+                    QStringLiteral("expired"), nowMs);
+    readDb_.close();
+    grantExpiresAtMs_ = 0;
+    backfilledRows_ = 0;
+}
+
+QJsonObject HypervisorEngine::dbGrant(const QJsonObject &params, Session *session, qint64 nowMs)
+{
+    if (!session || !session->bound)
+        return ipc::failure(QString(), QStringLiteral("NO_SESSION"), QStringLiteral("hello required"));
+    if (session->expiresAtMs > 0 && nowMs > session->expiresAtMs)
+        return ipc::failure(QString(), QStringLiteral("NO_SESSION"), QStringLiteral("session expired"));
+    const QString dbPath = params.value(QStringLiteral("db_path")).toString().trimmed();
+    const QString keyBase64 = params.value(QStringLiteral("key_b64")).toString().trimmed();
+    const qint64 ttlMs = static_cast<qint64>(params.value(QStringLiteral("ttl_ms")).toDouble(300000));
+    if (dbPath.isEmpty() || !QFileInfo(dbPath).isAbsolute()
+        || dbPath.contains(QLatin1String("..")) || !dbPath.endsWith(QLatin1String("/data.db")))
+        return ipc::failure(QString(), QStringLiteral("INVALID_ARGUMENT"), QStringLiteral("invalid db_path"));
+    // 归属校验：<root>/<uid>/data.db 的 uid 必须与 hello 绑定的一致。
+    if (QFileInfo(dbPath).dir().dirName() != session->userId)
+        return ipc::failure(QString(), QStringLiteral("NOT_AUTHORIZED"),
+                            QStringLiteral("db owner mismatch"));
+    if (!QFileInfo::exists(dbPath))
+        return ipc::failure(QString(), QStringLiteral("STORAGE_UNAVAILABLE"),
+                            QStringLiteral("database not found"));
+    QByteArray key = QByteArray::fromBase64(keyBase64.toLatin1());
+    if (key.size() != 32)
+        return ipc::failure(QString(), QStringLiteral("INVALID_ARGUMENT"),
+                            QStringLiteral("key must be 32 bytes"));
+    if (ttlMs < 60000 || ttlMs > 600000)
+        return ipc::failure(QString(), QStringLiteral("INVALID_ARGUMENT"),
+                            QStringLiteral("ttl_ms must be 60s..600s"));
+
+    if (readDb_.isOpen()) {
+        appendAudit(*session, QStringLiteral("db.grant.revoke"), 0, backfilledRows_,
+                    QStringLiteral("replaced"), nowMs);
+        readDb_.close();
+    }
+    QString error;
+    if (!readDb_.open(dbPath, key, &error)) {
+        key.fill('\0');
+        appendAudit(*session, QStringLiteral("db.grant"), 0, 0, error, nowMs);
+        return ipc::failure(QString(), QStringLiteral("STORAGE_UNAVAILABLE"), error);
+    }
+    key.fill('\0');
+    grantExpiresAtMs_ = nowMs + ttlMs;
+    backfilledRows_ = 0;
+    // 方案 §4.2 的“补读/对账”：只读直连拉近 7 天，全部走回填通道进特征库。
+    const ReadOnlyDb::QueryResult rows =
+        readDb_.recordsSince(nowMs - 7LL * 24 * 60 * 60 * 1000, nowMs + 5LL * 60 * 1000, 2000);
+    if (!rows.ok) {
+        appendAudit(*session, QStringLiteral("db.read"), 0, 0, rows.error, nowMs);
+        readDb_.close();
+        grantExpiresAtMs_ = 0;
+        return ipc::failure(QString(), QStringLiteral("STORAGE_UNAVAILABLE"), rows.error);
+    }
+    for (const RecordInput &record : rows.records) {
+        if (store_.ingest(session->userKey, record, nowMs, true).accepted) ++backfilledRows_;
+    }
+    appendAudit(*session, QStringLiteral("db.grant"), 0, rows.records.size(),
+                QStringLiteral("OK"), nowMs);
+    return ipc::success(QString(), withAck(QJsonObject{
+        {QStringLiteral("grant_id"), ipc::newId()},
+        {QStringLiteral("expires_at"), static_cast<double>(grantExpiresAtMs_)},
+        {QStringLiteral("readable"), true},
+        {QStringLiteral("backfilled"), backfilledRows_},
+    }));
 }
 
 QJsonObject HypervisorEngine::adviceFor(const QString &requestId, int moduleId,
@@ -322,6 +424,8 @@ QJsonObject HypervisorEngine::handle(const QJsonObject &request, Session *sessio
         return ipc::failure(responseId, QStringLiteral("INVALID_ARGUMENT"), QStringLiteral("bad schema"));
     const QString method = request.value(QStringLiteral("method")).toString();
     const QJsonObject params = request.value(QStringLiteral("params")).toObject();
+    // 只读授权到期即销毁连接（方案 §4.2：密钥退出即销毁）。
+    expireGrant(nowMs, session);
     QJsonObject response;
     if (method == QLatin1String("hello")) {
         response = hello(params, session, nowMs);
@@ -338,6 +442,8 @@ QJsonObject HypervisorEngine::handle(const QJsonObject &request, Session *sessio
             response = ipc::failure(QString(), QStringLiteral("NO_SESSION"), QStringLiteral("session expired"));
         else
             response = reportNow(reason, nowMs);
+    } else if (method == QLatin1String("db.grant")) {
+        response = dbGrant(params, session, nowMs);
     } else if (method == QLatin1String("health")) {
         response = health(nowMs);
     } else {

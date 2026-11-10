@@ -1,6 +1,7 @@
 #include <QtTest>
 
 #include <QDateTime>
+#include <QDir>
 #include <QElapsedTimer>
 #include <QCoreApplication>
 #include <QFile>
@@ -21,6 +22,8 @@
 #include "hypervisor/HypervisorIpc.h"
 #include "hypervisor/HypervisorEngine.h"
 #include "hypervisor/HypervisorIdentity.h"
+
+#include <sqlite3.h>
 #include "hypervisor/HypervisorServer.h"
 
 using namespace hypervisor;
@@ -36,6 +39,41 @@ QJsonObject recordParams(qint64 ts, int systolic)
             {QStringLiteral("payload"), QJsonObject{{QStringLiteral("systolic"), systolic},
                                                      {QStringLiteral("diastolic"), 95},
                                                      {QStringLiteral("pulse"), 105}}}};
+}
+
+// 与 hypervisor_test 相同的加密库建法：schema 对齐 UserDatabase.module_records。
+bool createUserDatabase(const QString &path, const QByteArray &key, int rows, qint64 nowMs)
+{
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    sqlite3 *db = nullptr;
+    if (sqlite3_open(QFile::encodeName(path).constData(), &db) != SQLITE_OK) return false;
+    sqlite3_key(db, key.constData(), key.size());
+    static const char kSchema[] =
+        "CREATE TABLE module_records("
+        " id INTEGER PRIMARY KEY AUTOINCREMENT, module_id INTEGER NOT NULL,"
+        " instance TEXT NOT NULL, record TEXT NOT NULL, kind TEXT NOT NULL,"
+        " schema_version INTEGER NOT NULL, retention_days INTEGER NOT NULL DEFAULT 365,"
+        " recorded_at INTEGER NOT NULL, received_at INTEGER NOT NULL,"
+        " source TEXT NOT NULL DEFAULT 'unknown', payload TEXT NOT NULL,"
+        " valid INTEGER NOT NULL DEFAULT 1)";
+    bool ok = sqlite3_exec(db, kSchema, nullptr, nullptr, nullptr) == SQLITE_OK;
+    static const char kInsert[] =
+        "INSERT INTO module_records(module_id, instance, record, kind, schema_version,"
+        " retention_days, recorded_at, received_at, source, payload, valid)"
+        " VALUES(83,'bp-1','measurement.blood_pressure','sample',1,365,?,?,'device',?,1)";
+    const QByteArray body = R"({"systolic":150,"diastolic":95,"pulse":105})";
+    for (int i = 0; ok && i < rows; ++i) {
+        sqlite3_stmt *stmt = nullptr;
+        if (sqlite3_prepare_v2(db, kInsert, -1, &stmt, nullptr) != SQLITE_OK) { ok = false; break; }
+        const qint64 ts = nowMs - i * 60000;
+        sqlite3_bind_int64(stmt, 1, ts);
+        sqlite3_bind_int64(stmt, 2, ts);
+        sqlite3_bind_text(stmt, 3, body.constData(), body.size(), SQLITE_TRANSIENT);
+        ok = sqlite3_step(stmt) == SQLITE_DONE;
+        sqlite3_finalize(stmt);
+    }
+    sqlite3_close(db);
+    return ok;
 }
 
 QByteArray frame(const QJsonObject &object)
@@ -185,6 +223,67 @@ private slots:
         QCOMPARE(response.value(QStringLiteral("result")).toObject()
                      .value(QStringLiteral("ack")).toObject()
                      .value(QStringLiteral("code")).toString(), QStringLiteral("OK"));
+
+        socket.disconnectFromServer();
+        process.terminate();
+        QVERIFY(process.waitForFinished(5000));
+    }
+
+    // 方案 §4.2：真实 daemon 以 mode=ro 打开加密用户库并补读 7 天。
+    void dbGrantRoundTrip()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString socketPath = dir.filePath(QStringLiteral("hv.sock"));
+        const QString statePath = dir.filePath(QStringLiteral("state"));
+        QProcess process;
+        process.setProgram(QString::fromUtf8(HYPERVISORD_PATH));
+        process.setArguments({QStringLiteral("--socket"), socketPath,
+                              QStringLiteral("--state-dir"), statePath});
+        process.start();
+        QVERIFY(process.waitForStarted(5000));
+        QElapsedTimer timer;
+        timer.start();
+        while (!QFileInfo::exists(socketPath) && timer.elapsed() < 5000) QTest::qWait(20);
+        QLocalSocket socket;
+        socket.connectToServer(socketPath);
+        QVERIFY2(socket.waitForConnected(5000), qPrintable(socket.errorString()));
+
+        const QString userId = QStringLiteral("db-user");
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        const QString dbPath = dir.filePath(userId) + QStringLiteral("/data.db");
+        const QByteArray key(32, 'K');
+        QVERIFY(createUserDatabase(dbPath, key, 3, now));
+
+        const QJsonObject hello = call(&socket, QStringLiteral("hello"),
+            {{QStringLiteral("uid"), userId},
+             {QStringLiteral("protocol_versions"), QJsonArray{1}}});
+        QVERIFY2(hello.value(QStringLiteral("ok")).toBool(),
+                 qPrintable(QJsonDocument(hello).toJson(QJsonDocument::Compact)));
+
+        const QJsonObject granted = call(&socket, QStringLiteral("db.grant"),
+            {{QStringLiteral("db_path"), dbPath},
+             {QStringLiteral("key_b64"), QString::fromLatin1(key.toBase64())},
+             {QStringLiteral("ttl_ms"), 300000}});
+        QVERIFY2(granted.value(QStringLiteral("ok")).toBool(),
+                 qPrintable(QJsonDocument(granted).toJson(QJsonDocument::Compact)));
+        QCOMPARE(granted.value(QStringLiteral("result")).toObject()
+                     .value(QStringLiteral("backfilled")).toInt(), 3);
+
+        // 补读的数据进入特征库后，advice.req 能命中血压规则。
+        const QJsonObject advice = call(&socket, QStringLiteral("advice.req"),
+            {{QStringLiteral("module_id"), 83},
+             {QStringLiteral("record"), QStringLiteral("measurement.blood_pressure")},
+             {QStringLiteral("window_ms"), 300000}});
+        QVERIFY2(advice.value(QStringLiteral("ok")).toBool(),
+                 qPrintable(QJsonDocument(advice).toJson(QJsonDocument::Compact)));
+
+        // 审计跟随 --state-dir，且不写用户明文 ID。
+        QFile audit(statePath + QStringLiteral("/audit.jsonl"));
+        QVERIFY2(audit.open(QIODevice::ReadOnly), qPrintable(audit.fileName()));
+        const QByteArray auditBody = audit.readAll();
+        QVERIFY(auditBody.contains("db.grant"));
+        QVERIFY(!auditBody.contains(userId.toUtf8()));
 
         socket.disconnectFromServer();
         process.terminate();

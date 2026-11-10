@@ -41,6 +41,9 @@ int main(int argc, char **argv)
                                   QStringLiteral("local-edge"));
     QCommandLineOption requireSigOption(QStringLiteral("require-hello-sig"),
         QStringLiteral("拒绝未签名的 hello（方案 §4.1，系统级部署建议开启）"));
+    QCommandLineOption auditOption(QStringLiteral("audit-log"),
+        QStringLiteral("DB 只读直连审计 JSONL（默认状态目录/audit.jsonl）"),
+        QStringLiteral("path"));
     parser.addOption(systemdOption);
     parser.addOption(noPeerOption);
     parser.addOption(socketOption);
@@ -50,6 +53,7 @@ int main(int argc, char **argv)
     parser.addOption(deviceOption);
     parser.addOption(edgeOption);
     parser.addOption(requireSigOption);
+    parser.addOption(auditOption);
     parser.process(app);
 
     hypervisor::HypervisorEngine engine;
@@ -76,6 +80,14 @@ int main(int argc, char **argv)
             qWarning("hypervisord: state dir unusable: %s", qPrintable(identityError));
     }
     if (parser.isSet(requireSigOption)) engine.setRequireHelloSignature(true);
+    {
+        // 审计默认跟随 state-dir，避免测试/部署把审计写到别的用户目录。
+        const QString stateDir = parser.isSet(stateOption)
+            ? parser.value(stateOption)
+            : hypervisor::DeviceIdentity::defaultStateDir();
+        engine.setAuditLogPath(parser.isSet(auditOption) ? parser.value(auditOption)
+                                                         : stateDir + QStringLiteral("/audit.jsonl"));
+    }
     if (parser.isSet(outboxOption))
         engine.setServerSideOutbox(parser.value(outboxOption), parser.value(deviceOption),
                                    parser.value(edgeOption));
