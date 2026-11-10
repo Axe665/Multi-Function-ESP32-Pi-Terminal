@@ -1081,7 +1081,11 @@ if(BUILD_TESTING)
                 ${XVFB_RUN} -a -s "-screen 0 3200x2400x24"
                 ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_ui_audit.py
                 $<TARGET_FILE:orange_pi_terminal> ${CMAKE_CURRENT_BINARY_DIR}/ui-audit-hidpi)
-            set_tests_properties(ui_responsive_touch ui_highdpi_touch PROPERTIES TIMEOUT 120)
+            # 两个 UI 审计各自起 xvfb + 真实窗口 + GL/FBO，单独跑稳定（约 51 s），
+            # 与 -j4 下的重负载用例并行时会因 CPU 抢占出现时序抖动（图标异步加载、
+            # 模糊缓存发布）。与 signed_package_integration 一样串行执行。
+            set_tests_properties(ui_responsive_touch ui_highdpi_touch PROPERTIES
+                TIMEOUT 120 RUN_SERIAL TRUE)
             # Qt 6.4.2 + Xvfb 下，--ui-audit 的多尺寸 resize 会在页面切换后进入
             # QQuickLayout::effectiveSizePolicy_helper 崩溃（Qt 6.5 修复）。单尺寸
             # --window-size 启动是稳定的，所以这不是产品回归；这两个用例在 6.4
