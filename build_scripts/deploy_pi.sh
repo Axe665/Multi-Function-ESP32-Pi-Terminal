@@ -49,6 +49,14 @@ install -Dm644 "$ROOT/pi_terminal/packaging/orpi-egress.service" "$UNITS/orpi-eg
 install -Dm644 "$ROOT/pi_terminal/packaging/50-orpi-worker.rules" /etc/polkit-1/rules.d/50-orpi-worker.rules
 systemctl daemon-reload
 
+# HyperVisor（方案 §4.1）：socket 组 + 单元 + device-key/analytics 的 state 目录。
+# 用户需要重新登录才进入 orpi-hypervisor 组；见 docs/devdocs/79。
+if [ -x "$ROOT/pi_terminal/packaging/install-hypervisord-system.sh" ] && [ -f "$BUILD/hypervisord" ]; then
+    echo "== hypervisord（系统级）=="
+    sh "$ROOT/pi_terminal/packaging/install-hypervisord-system.sh" "$BUILD/hypervisord" || \
+        echo "  hypervisord 安装失败，检查上一条错误"
+fi
+
 echo "== 3/6 polkit 策略 =="
 POLICY="$BUILD/com.orangepi.terminal.network-policy.policy"
 if [ -f "$POLICY" ]; then
