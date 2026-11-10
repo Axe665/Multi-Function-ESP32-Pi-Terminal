@@ -41,6 +41,15 @@ int main(int argc, char **argv)
                                   QStringLiteral("local-edge"));
     QCommandLineOption requireSigOption(QStringLiteral("require-hello-sig"),
         QStringLiteral("拒绝未签名的 hello（方案 §4.1，系统级部署建议开启）"));
+    QCommandLineOption edgeUrlOption(QStringLiteral("edge-endpoint"),
+        QStringLiteral("边侧 ingest URL（HTTPS；缺省不出端，只留本地 outbox）"),
+        QStringLiteral("url"));
+    QCommandLineOption edgeCaOption(QStringLiteral("edge-ca"), QStringLiteral("边 CA PEM"),
+                                    QStringLiteral("path"));
+    QCommandLineOption edgeCertOption(QStringLiteral("edge-cert"),
+                                      QStringLiteral("端客户端证书 PEM"), QStringLiteral("path"));
+    QCommandLineOption edgeKeyOption(QStringLiteral("edge-key"),
+                                     QStringLiteral("端客户端私钥 PEM"), QStringLiteral("path"));
     QCommandLineOption auditOption(QStringLiteral("audit-log"),
         QStringLiteral("DB 只读直连审计 JSONL（默认状态目录/audit.jsonl）"),
         QStringLiteral("path"));
@@ -54,6 +63,10 @@ int main(int argc, char **argv)
     parser.addOption(edgeOption);
     parser.addOption(requireSigOption);
     parser.addOption(auditOption);
+    parser.addOption(edgeUrlOption);
+    parser.addOption(edgeCaOption);
+    parser.addOption(edgeCertOption);
+    parser.addOption(edgeKeyOption);
     parser.process(app);
 
     hypervisor::HypervisorEngine engine;
@@ -87,6 +100,10 @@ int main(int argc, char **argv)
             : hypervisor::DeviceIdentity::defaultStateDir();
         engine.setAuditLogPath(parser.isSet(auditOption) ? parser.value(auditOption)
                                                          : stateDir + QStringLiteral("/audit.jsonl"));
+    }
+    if (parser.isSet(edgeUrlOption)) {
+        engine.setEdgeConfig(QUrl(parser.value(edgeUrlOption)), parser.value(edgeCaOption),
+                             parser.value(edgeCertOption), parser.value(edgeKeyOption));
     }
     if (parser.isSet(outboxOption))
         engine.setServerSideOutbox(parser.value(outboxOption), parser.value(deviceOption),

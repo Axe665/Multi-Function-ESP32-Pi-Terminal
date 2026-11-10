@@ -195,6 +195,72 @@ int AnalyticsStore::prune(qint64 nowMs, int aggRetentionDays, int adviceRetentio
     return removed;
 }
 
+QVector<AnalyticsStore::OutboxRow> AnalyticsStore::pendingOutbox(qint64 nowMs, int limit) const
+{
+    QVector<OutboxRow> out;
+    if (!db_) return out;
+    static const char kSql[] =
+        "SELECT id, kind, payload, tries FROM outbox"
+        " WHERE sent_at IS NULL AND next_at <= ? ORDER BY id LIMIT ?";
+    sqlite3_stmt *statement = nullptr;
+    if (sqlite3_prepare_v2(db_, kSql, -1, &statement, nullptr) != SQLITE_OK) return out;
+    sqlite3_bind_int64(statement, 1, nowMs);
+    sqlite3_bind_int(statement, 2, qBound(1, limit, 100));
+    while (sqlite3_step(statement) == SQLITE_ROW) {
+        OutboxRow row;
+        row.id = sqlite3_column_int64(statement, 0);
+        row.kind = QString::fromUtf8(
+            reinterpret_cast<const char *>(sqlite3_column_text(statement, 1)));
+        row.payload = QString::fromUtf8(
+            reinterpret_cast<const char *>(sqlite3_column_text(statement, 2)));
+        row.tries = sqlite3_column_int(statement, 3);
+        out.append(row);
+    }
+    sqlite3_finalize(statement);
+    return out;
+}
+
+int AnalyticsStore::pendingOutboxCount(qint64 nowMs) const
+{
+    if (!db_) return 0;
+    static const char kSql[] =
+        "SELECT COUNT(*) FROM outbox WHERE sent_at IS NULL AND next_at <= ?";
+    sqlite3_stmt *statement = nullptr;
+    if (sqlite3_prepare_v2(db_, kSql, -1, &statement, nullptr) != SQLITE_OK) return 0;
+    sqlite3_bind_int64(statement, 1, nowMs);
+    int rows = 0;
+    if (sqlite3_step(statement) == SQLITE_ROW) rows = sqlite3_column_int(statement, 0);
+    sqlite3_finalize(statement);
+    return rows;
+}
+
+bool AnalyticsStore::markOutboxSent(qint64 id, qint64 nowMs)
+{
+    if (!db_) return false;
+    static const char kSql[] = "UPDATE outbox SET sent_at = ?, tries = tries + 1 WHERE id = ?";
+    sqlite3_stmt *statement = nullptr;
+    if (sqlite3_prepare_v2(db_, kSql, -1, &statement, nullptr) != SQLITE_OK) return false;
+    sqlite3_bind_int64(statement, 1, nowMs);
+    sqlite3_bind_int64(statement, 2, id);
+    const bool ok = sqlite3_step(statement) == SQLITE_DONE && sqlite3_changes(db_) == 1;
+    sqlite3_finalize(statement);
+    return ok;
+}
+
+bool AnalyticsStore::markOutboxFailed(qint64 id, int tries, qint64 nextAtMs)
+{
+    if (!db_) return false;
+    static const char kSql[] = "UPDATE outbox SET tries = ?, next_at = ? WHERE id = ?";
+    sqlite3_stmt *statement = nullptr;
+    if (sqlite3_prepare_v2(db_, kSql, -1, &statement, nullptr) != SQLITE_OK) return false;
+    sqlite3_bind_int(statement, 1, qMax(1, tries));
+    sqlite3_bind_int64(statement, 2, nextAtMs);
+    sqlite3_bind_int64(statement, 3, id);
+    const bool ok = sqlite3_step(statement) == SQLITE_DONE;
+    sqlite3_finalize(statement);
+    return ok;
+}
+
 int AnalyticsStore::count(const QString &table) const
 {
     if (!db_) return -1;

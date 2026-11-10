@@ -224,6 +224,7 @@ add_library(terminal_hypervisor STATIC
     src/hypervisor/HypervisorIpc.cpp src/hypervisor/HypervisorIpc.h
     src/hypervisor/HypervisorPaths.cpp src/hypervisor/HypervisorPaths.h
     src/hypervisor/HypervisorReadStore.cpp src/hypervisor/HypervisorReadStore.h
+    src/hypervisor/HypervisorOutboxSender.cpp src/hypervisor/HypervisorOutboxSender.h
     src/hypervisor/HypervisorServer.cpp src/hypervisor/HypervisorServer.h
     src/hypervisor/HypervisorTypes.h
     src/hypervisor/RuleEngine.cpp src/hypervisor/RuleEngine.h

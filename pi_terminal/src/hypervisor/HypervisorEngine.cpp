@@ -153,6 +153,17 @@ bool HypervisorEngine::configureIdentity(const QString &stateDir, QString *error
     return true;
 }
 
+void HypervisorEngine::setEdgeConfig(const QUrl &endpoint, const QString &caFile,
+                                     const QString &certFile, const QString &keyFile)
+{
+    OutboxSender::Config config;
+    config.endpoint = endpoint;
+    config.caFile = caFile;
+    config.certFile = certFile;
+    config.keyFile = keyFile;
+    outboxSender_.setConfig(config);
+}
+
 void HypervisorEngine::setServerSideOutbox(const QString &path, const QString &deviceId,
                                            const QString &edgeId)
 {
@@ -362,6 +373,9 @@ QJsonObject HypervisorEngine::health(qint64 nowMs) const
             {QStringLiteral("salt_path"), identity_.saltPath()},
         }},
         {QStringLiteral("outbox"), serverSide_.enabled()},
+        {QStringLiteral("outbox_pending"), analytics_.pendingOutboxCount(nowMs)},
+        {QStringLiteral("outbox_sent"), outboxSender_.delivered()},
+        {QStringLiteral("outbox_failed"), outboxSender_.failed()},
         {QStringLiteral("clock"), QJsonObject{
             {QStringLiteral("source"), QStringLiteral("steady_clock")},
             {QStringLiteral("jumps"), clockJumps_},
@@ -392,6 +406,8 @@ QJsonObject HypervisorEngine::reportNow(const QString &reason, qint64 nowMs)
     const int written = serverSide_.flush(store_, nowMs, true, &error);
     if (!error.isEmpty())
         return ipc::failure(QString(), QStringLiteral("INTERNAL"), error);
+    // 方案 §4.6：报告后顺带尝试出端；无 endpoint/离线时队列保留并按退避重试。
+    outboxSender_.flush(analytics_, nowMs);
     const int pruned = analytics_.prune(nowMs);
     return ipc::success(QString(), withAck(QJsonObject{
         {QStringLiteral("written"), written},

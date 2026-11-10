@@ -1,0 +1,43 @@
+#pragma once
+
+#include "hypervisor/HypervisorAnalyticsStore.h"
+
+#include <QObject>
+#include <QString>
+#include <QUrl>
+
+class QNetworkAccessManager;
+
+namespace hypervisor {
+
+// 方案 §4.6：server-side 聚合包出端队列。端侧先做 HTTPS 过渡（边侧 ingest），
+// MQTT TLS1.3 + mTLS 待边侧客户端库接入后替换；无 endpoint 时只留在本地 outbox。
+class OutboxSender : public QObject {
+    Q_OBJECT
+public:
+    struct Config {
+        QUrl endpoint;
+        QString caFile;
+        QString certFile;
+        QString keyFile;
+    };
+
+    explicit OutboxSender(QObject *parent = nullptr);
+    void setConfig(const Config &config) { config_ = config; }
+    bool configured() const { return config_.endpoint.isValid() && !config_.endpoint.isEmpty(); }
+    Config config() const { return config_; }
+
+    // 取最多 10 条到期记录异步发送；返回本次发起的条数。
+    int flush(AnalyticsStore &store, qint64 nowMs);
+    int delivered() const { return delivered_; }
+    int failed() const { return failed_; }
+
+private:
+    void send(AnalyticsStore &store, const AnalyticsStore::OutboxRow &row);
+    QNetworkAccessManager *manager_ = nullptr;
+    Config config_;
+    int delivered_ = 0;
+    int failed_ = 0;
+};
+
+}  // namespace hypervisor

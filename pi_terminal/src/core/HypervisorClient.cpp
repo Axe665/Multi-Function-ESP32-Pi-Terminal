@@ -425,15 +425,6 @@ QVariantMap HypervisorClient::exportAdvice()
 {
     if (!database_ || !database_->isOpen())
         return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("no user database")}};
-    if (!fileBroker_) fileBroker_ = new FileApiBroker(this);
-    const QString appId = QStringLiteral("mt-hypervisor");
-    const QString root = fileBroker_->appDataRoot(appId);
-    if (root.isEmpty())
-        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("export root unavailable")}};
-    const QString token = fileBroker_->grantWrite(appId, root, 86400);
-    if (token.isEmpty())
-        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("write grant denied")}};
-
     QJsonArray items;
     for (const QVariant &value : advice_) {
         const QVariantMap row = value.toMap();
@@ -448,23 +439,49 @@ QVariantMap HypervisorClient::exportAdvice()
         {QStringLiteral("module_id"), lastModuleId_},
         {QStringLiteral("items"), items},
     };
-    const QByteArray json = QJsonDocument(report).toJson(QJsonDocument::Indented);
-    const QString name = QStringLiteral("advice-%1.json").arg(
-        QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyyyMMdd-HHmmss")));
-    const QString path = root + QLatin1Char('/') + name;
+    return writeExport(QStringLiteral("advice"), report, QStringLiteral("hypervisor.advice"));
+}
+
+QVariantMap HypervisorClient::exportL0()
+{
+    if (!database_ || !database_->isOpen())
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("no user database")}};
+    const QJsonObject payload = database_->exportL0();
+    if (payload.isEmpty())
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("empty export")}};
+    return writeExport(QStringLiteral("l0"), payload, QStringLiteral("hypervisor.l0"));
+}
+
+QVariantMap HypervisorClient::writeExport(const QString &prefix, const QJsonObject &root,
+                                          const QString &auditTarget)
+{
+    if (!fileBroker_) fileBroker_ = new FileApiBroker(this);
+    const QString appId = QStringLiteral("mt-hypervisor");
+    const QString exportsRoot = fileBroker_->appDataRoot(appId);
+    if (exportsRoot.isEmpty())
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("export root unavailable")}};
+    const QString token = fileBroker_->grantWrite(appId, exportsRoot, 86400);
+    if (token.isEmpty())
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("write grant denied")}};
+    const QByteArray json = QJsonDocument(root).toJson(QJsonDocument::Indented);
+    const QString name = QStringLiteral("%1-%2.json").arg(
+        prefix, QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyyyMMdd-HHmmss")));
+    const QString path = exportsRoot + QLatin1Char('/') + name;
     const QJsonObject result = fileBroker_->requestSync(QStringLiteral("write"),
         {{QStringLiteral("appId"), appId},
          {QStringLiteral("path"), path},
-         {QStringLiteral("appRoot"), root},
+         {QStringLiteral("appRoot"), exportsRoot},
          {QStringLiteral("dataBase64"), QString::fromLatin1(json.toBase64())},
          {QStringLiteral("truncate"), true},
          {QStringLiteral("writeToken"), token}},
         5000);
     const bool ok = result.value(QStringLiteral("ok")).toBool();
-    if (security::AuditLog *audit = database_->audit()) {
-        audit->record(database_->openUserId(), security::AuditAction::ExportData,
-                      QStringLiteral("hypervisor.advice"),
-                      ok ? security::AuditResult::Ok : security::AuditResult::Failed);
+    if (database_ && database_->isOpen()) {
+        if (security::AuditLog *audit = database_->audit()) {
+            audit->record(database_->openUserId(), security::AuditAction::ExportData,
+                          auditTarget,
+                          ok ? security::AuditResult::Ok : security::AuditResult::Failed);
+        }
     }
     if (!ok)
         return {{QStringLiteral("ok"), false},

@@ -13,6 +13,7 @@
 #include "hypervisor/HypervisorIdentity.h"
 #include "hypervisor/HypervisorIpc.h"
 #include "hypervisor/HypervisorAnalyticsStore.h"
+#include "hypervisor/HypervisorOutboxSender.h"
 #include "hypervisor/HypervisorReadStore.h"
 #include "hypervisor/RuleEngine.h"
 #include "hypervisor/ServerSideAggregator.h"
@@ -706,6 +707,54 @@ private slots:
                      .value(QStringLiteral("granted")).toBool());
     }
 
+    // 方案 §4.6：云不可达时本地低精度建议随 telemetry 入队，标 quality=low。
+    void telemetryCarriesLowConfidenceAdvice()
+    {
+        HypervisorEngine engine;
+        QVERIFY(engine.loadDefaultRules());
+        HypervisorEngine::Session sessions[5];
+        for (int i = 0; i < 5; ++i) {
+            sessions[i].bound = true;
+            sessions[i].userKey = fakeSubject(i);
+            for (int j = 0; j < 3; ++j) {
+                const QJsonObject recorded = engine.handle(
+                    request(QStringLiteral("record"),
+                            recordParams(83, kNow - (2 - j) * 60000, payload(150 + j * 2, 95, 105))),
+                    &sessions[i], kNow);
+                QVERIFY2(recorded.value(QStringLiteral("ok")).toBool(),
+                         qPrintable(QJsonDocument(recorded).toJson(QJsonDocument::Compact)));
+            }
+        }
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString outbox = dir.filePath(QStringLiteral("outbox.jsonl"));
+        engine.setServerSideOutbox(outbox);
+        const QJsonObject reported = engine.handle(
+            request(QStringLiteral("report.now"), {{QStringLiteral("reason"), QStringLiteral("manual")}}),
+            &sessions[0], kNow);
+        QVERIFY(reported.value(QStringLiteral("ok")).toBool());
+
+        QFile file(outbox);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QList<QByteArray> lines = file.readAll().split('\n');
+        QJsonObject batch;
+        for (auto it = lines.crbegin(); it != lines.crend(); ++it) {
+            if (it->trimmed().isEmpty()) continue;
+            batch = QJsonDocument::fromJson(*it).object();
+            break;
+        }
+        QVERIFY(!batch.isEmpty());
+        const QJsonArray advice = batch.value(QStringLiteral("advice")).toArray();
+        QVERIFY2(!advice.isEmpty(),
+                 qPrintable(QJsonDocument(batch).toJson(QJsonDocument::Compact)));
+        const QJsonObject item = advice.first().toObject();
+        QCOMPARE(item.value(QStringLiteral("quality")).toString(), QStringLiteral("low"));
+        QCOMPARE(item.value(QStringLiteral("source")).toString(), QStringLiteral("local"));
+        QVERIFY(item.value(QStringLiteral("confidence")).toDouble() <= 0.4);
+        QVERIFY(!item.value(QStringLiteral("metric")).toString().isEmpty());
+        QVERIFY(!item.value(QStringLiteral("text")).toString().isEmpty());
+    }
+
     // 方案 §4.2：analytics.db 三表 + 保留期（L1 90 天 / L2 30 天）。
     void analyticsStorePrunesExpiredRows()
     {
@@ -744,6 +793,36 @@ private slots:
         QCOMPARE(store.count(QStringLiteral("agg")), 1);
         QCOMPARE(store.count(QStringLiteral("advice")), 1);
         QCOMPARE(store.count(QStringLiteral("outbox")), 1);
+    }
+
+    // 方案 §4.6：outbox 队列按 sent_at/next_at 重试，失败退避。
+    void outboxQueueRetriesAndMarksSent()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QByteArray key(32, 'O');
+        AnalyticsStore store;
+        QString error;
+        QVERIFY2(store.open(dir.filePath(QStringLiteral("analytics.db")), key, &error),
+                 qPrintable(error));
+        QVERIFY(store.enqueueOutbox(QStringLiteral("telemetry"),
+                                    QJsonObject{{QStringLiteral("schema"),
+                                                 QStringLiteral("orpi.telemetry.v1")}}, kNow));
+        QVERIFY(store.enqueueOutbox(QStringLiteral("telemetry"),
+                                    QJsonObject{{QStringLiteral("schema"),
+                                                 QStringLiteral("orpi.telemetry.v1")}}, kNow));
+        QCOMPARE(store.pendingOutboxCount(kNow), 2);
+        const QVector<AnalyticsStore::OutboxRow> rows = store.pendingOutbox(kNow, 10);
+        QCOMPARE(rows.size(), 2);
+        QVERIFY(store.markOutboxSent(rows[0].id, kNow));
+        QCOMPARE(store.pendingOutboxCount(kNow), 1);
+        QVERIFY(store.markOutboxFailed(rows[1].id, 1, kNow + 120000));
+        QCOMPARE(store.pendingOutboxCount(kNow), 0);
+        QCOMPARE(store.pendingOutboxCount(kNow + 130000), 1);
+
+        OutboxSender sender;
+        QVERIFY(!sender.configured());
+        QCOMPARE(sender.flush(store, kNow), 0);
     }
 
     // 方案 §4.2：k≥5 的桶逐 subject 落 agg；k<5 不写。

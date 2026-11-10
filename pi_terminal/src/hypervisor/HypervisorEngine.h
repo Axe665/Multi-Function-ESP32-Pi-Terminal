@@ -2,6 +2,7 @@
 
 #include "hypervisor/HypervisorAnalyticsStore.h"
 #include "hypervisor/HypervisorIdentity.h"
+#include "hypervisor/HypervisorOutboxSender.h"
 #include "hypervisor/HypervisorReadStore.h"
 #include "hypervisor/FeatureStore.h"
 #include "hypervisor/RuleEngine.h"
@@ -44,6 +45,9 @@ public:
     QString auditLogPath() const { return auditPath_; }
     // 测试/部署可覆盖 analytics.db 路径；默认 <state-dir>/analytics.db。
     void setAnalyticsPath(const QString &path);
+    // 方案 §4.6：server-side 出端（边侧 ingest）；未配置时只留在本地 outbox。
+    void setEdgeConfig(const QUrl &endpoint, const QString &caFile = {},
+                       const QString &certFile = {}, const QString &keyFile = {});
     QString analyticsPath() const { return analytics_.path(); }
     int ruleCount() const { return rules_.ruleCount(); }
 
@@ -79,6 +83,7 @@ private:
     bool requireHelloSignature_ = false;
     ReadOnlyDb readDb_;
     AnalyticsStore analytics_;
+    OutboxSender outboxSender_;
     qint64 grantExpiresAtMs_ = 0;
     qint64 monoBaseMs_ = 0;
     qint64 wallBaseMs_ = 0;

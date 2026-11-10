@@ -38,6 +38,18 @@ public:
 
     int count(const QString &table) const;
 
+    // 方案 §4.6 outbox：未发送、到期的队列行。
+    struct OutboxRow {
+        qint64 id = 0;
+        QString kind;
+        QString payload;
+        int tries = 0;
+    };
+    QVector<OutboxRow> pendingOutbox(qint64 nowMs, int limit) const;
+    int pendingOutboxCount(qint64 nowMs) const;
+    bool markOutboxSent(qint64 id, qint64 nowMs);
+    bool markOutboxFailed(qint64 id, int tries, qint64 nextAtMs);
+
 private:
     bool exec(const QString &sql);
     sqlite3 *db_ = nullptr;

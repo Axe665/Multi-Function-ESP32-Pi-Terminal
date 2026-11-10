@@ -9,6 +9,7 @@
 
 #include <QDateTime>
 #include <QDebug>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QDir>
 #include <QFileInfo>
@@ -152,6 +153,51 @@ UserDatabase::~UserDatabase() {
     // 必须显式 close：audit_ 持有 store_ 的裸指针，
     // 先析构 store_ 会让 AuditLog 悬空（实测 SIGSEGV）。
     close();
+}
+
+QJsonObject UserDatabase::exportL0() const
+{
+    if (!isOpen()) return {};
+    QJsonArray measurements;
+    for (const Measurement &measurement : queryMeasurements(5000)) {
+        QJsonObject row{{QStringLiteral("received_at_ms"),
+                         static_cast<double>(measurement.receivedAtMs)},
+                        {QStringLiteral("measured_at_ms"),
+                         static_cast<double>(measurement.measuredAtMs)},
+                        {QStringLiteral("source"), measurement.source},
+                        {QStringLiteral("device_id"), measurement.deviceId},
+                        {QStringLiteral("device_model"), measurement.deviceModel},
+                        {QStringLiteral("unit"), measurement.unit},
+                        {QStringLiteral("valid"), measurement.valid}};
+        if (measurement.hasSystolic) row.insert(QStringLiteral("systolic"), measurement.systolic);
+        if (measurement.hasDiastolic) row.insert(QStringLiteral("diastolic"), measurement.diastolic);
+        if (measurement.hasPulse) row.insert(QStringLiteral("pulse"), measurement.pulse);
+        if (!measurement.invalidReason.isEmpty())
+            row.insert(QStringLiteral("invalid_reason"), measurement.invalidReason);
+        measurements.append(row);
+    }
+    QJsonArray records;
+    for (const ModuleRecord &record : moduleRecords(0, 5000)) {
+        records.append(QJsonObject{
+            {QStringLiteral("id"), static_cast<double>(record.id)},
+            {QStringLiteral("module_id"), record.moduleId},
+            {QStringLiteral("instance"), record.instance},
+            {QStringLiteral("record"), record.record},
+            {QStringLiteral("kind"), record.kind},
+            {QStringLiteral("schema_version"), record.schemaVersion},
+            {QStringLiteral("recorded_at"), static_cast<double>(record.recordedAt)},
+            {QStringLiteral("received_at"), static_cast<double>(record.receivedAt)},
+            {QStringLiteral("source"), record.source},
+            {QStringLiteral("payload"), record.payload},
+            {QStringLiteral("valid"), record.valid},
+        });
+    }
+    return QJsonObject{
+        {QStringLiteral("schema"), QStringLiteral("orpi.export.l0.v1")},
+        {QStringLiteral("exported_at"), static_cast<double>(QDateTime::currentMSecsSinceEpoch())},
+        {QStringLiteral("measurements"), measurements},
+        {QStringLiteral("module_records"), records},
+    };
 }
 
 QString UserDatabase::databasePathFor(const QString &userId) const {

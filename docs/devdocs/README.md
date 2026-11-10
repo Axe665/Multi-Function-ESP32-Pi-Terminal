@@ -14,6 +14,7 @@
 
 | 文件 | 主题 |
 |---|---|
+| `73-telemetry-advice-portability-2026-11-10.md` | §4.6 telemetry advice[]/quality=low/outbox、§8.3 L0 导出 |
 | `72-l1out-egress-2026-11-10.md` | §4.5 L1-out 出端：features.req、34007、mTLS、回退本地 |
 | `71-db-file-privacy-2026-11-10.md` | §4.4/§4.5/§4.7：用户库迁 /var/lib、导出报告、隐私开关、34007 通道 |
 | `70-alignment-residuals-2026-11-10.md` | §4.1/§4.2 残余：payload 复核、单调时钟、共享 device-key、mt- 路径 |

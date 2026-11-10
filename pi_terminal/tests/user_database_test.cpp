@@ -186,6 +186,39 @@ private slots:
     }
 
     // 报告 §6.1：模块历史必须落在每用户加密库里，不再写明文 JSON。
+    // 方案 §8.3 可携带：导出本人 L0，缺失指标不伪造 0，不含 audit。
+    void exportL0CarriesOwnDataOnly() {
+        UserDatabase db(root_());
+        QVERIFY(db.openForSession(QStringLiteral("alice"), keyOf('a')));
+        UserDatabase::Measurement measurement;
+        measurement.receivedAtMs = 1000;
+        measurement.measuredAtMs = 900;
+        measurement.source = QStringLiteral("user.entry");
+        measurement.deviceId = QStringLiteral("bp-1");
+        measurement.unit = QStringLiteral("mmHg");
+        measurement.hasSystolic = true;
+        measurement.systolic = 120;
+        measurement.hasDiastolic = true;
+        measurement.diastolic = 80;
+        measurement.hasPulse = false;
+        QVERIFY(db.appendMeasurement(measurement));
+        const QJsonObject exported = db.exportL0();
+        QCOMPARE(exported.value(QStringLiteral("schema")).toString(),
+                 QStringLiteral("orpi.export.l0.v1"));
+        const QJsonArray measurements = exported.value(QStringLiteral("measurements")).toArray();
+        QCOMPARE(measurements.size(), 1);
+        const QJsonObject row = measurements.first().toObject();
+        QCOMPARE(row.value(QStringLiteral("systolic")).toDouble(), 120.0);
+        QCOMPARE(row.value(QStringLiteral("diastolic")).toDouble(), 80.0);
+        // 缺失指标保持缺键，不写 0。
+        QVERIFY(!row.contains(QStringLiteral("pulse")));
+        QVERIFY(!row.contains(QStringLiteral("invalid_reason")));
+        // 不含审计、凭据或他人数据。
+        QVERIFY(!exported.contains(QStringLiteral("audit")));
+        QVERIFY(exported.contains(QStringLiteral("module_records")));
+        db.close();
+    }
+
     void moduleHistoryIsStoredEncryptedAndAggregated() {
         UserDatabase db(root_());
         QVERIFY(db.openForSession(QStringLiteral("userH"), keyOf('h')));

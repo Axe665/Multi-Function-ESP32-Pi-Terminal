@@ -103,6 +103,40 @@ int ServerSideAggregator::flush(const FeatureStore &store, qint64 nowMs, bool fo
     }
     if (aggregates.isEmpty()) return 0;
 
+    // 方案 §4.6：云不可达时由本地规则给低精度建议（confidence=low），随 telemetry 一起入队。
+    QJsonArray advice;
+    for (const QJsonValue &value : aggregates) {
+        const QJsonObject bucket = value.toObject();
+        const double z = bucket.value(QStringLiteral("z")).toDouble();
+        const double slope = bucket.value(QStringLiteral("slope")).toDouble();
+        const QString metric = bucket.value(QStringLiteral("metric")).toString();
+        QJsonObject item;
+        if (std::fabs(z) >= 1.5) {
+            item = QJsonObject{
+                {QStringLiteral("text"), QStringLiteral("近 7 天同时段均值出现明显偏离，建议关注趋势并复测。")},
+                {QStringLiteral("risk"), QStringLiteral("watch")},
+                {QStringLiteral("confidence"), 0.35},
+            };
+        } else if (std::fabs(slope) >= 0.5) {
+            item = QJsonObject{
+                {QStringLiteral("text"), slope > 0
+                     ? QStringLiteral("近 1 小时指标呈持续上升，建议复测并留意变化。")
+                     : QStringLiteral("近 1 小时指标呈持续下降，建议复测并留意变化。")},
+                {QStringLiteral("risk"), QStringLiteral("info")},
+                {QStringLiteral("confidence"), 0.30},
+            };
+        } else {
+            continue;
+        }
+        // 本地低精度建议：显式标 quality=low，边/云不得把 confidence 当高置信度用。
+        item.insert(QStringLiteral("metric"), metric);
+        item.insert(QStringLiteral("generated_at"), static_cast<double>(nowMs));
+        item.insert(QStringLiteral("source"), QStringLiteral("local"));
+        item.insert(QStringLiteral("quality"), QStringLiteral("low"));
+        advice.append(item);
+        if (advice.size() >= 4) break;
+    }
+
     QDir().mkpath(QFileInfo(path_).absolutePath());
     QFile file(path_);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Append)) {
@@ -119,6 +153,7 @@ int ServerSideAggregator::flush(const FeatureStore &store, qint64 nowMs, bool fo
                                                 {QStringLiteral("to"), static_cast<double>(nowMs)},
                                                 {QStringLiteral("step_ms"), 300000}}},
         {QStringLiteral("aggregates"), aggregates},
+        {QStringLiteral("advice"), advice},
         {QStringLiteral("privacy"), QJsonObject{{QStringLiteral("k"), kAnonymity},
                                                  {QStringLiteral("pseudonym"), QStringLiteral("hmac16")},
                                                  {QStringLiteral("raw"), false}}},

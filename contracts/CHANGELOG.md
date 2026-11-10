@@ -1,5 +1,15 @@
 # CHANGELOG
 
+## 1.0.0-draft.4 — 2026-11-10
+
+§4.6 telemetry 建议与低置信度标注。**仍待边/云签认**。
+
+- `wire/telemetry.v1.json` 的 `advice[]` 项新增**可选**字段：
+  - `source`：`local|api`，缺失按 `local`；
+  - `quality`：`normal|low`，`low` 表示云不可达时的本地低精度建议；
+  - 不改变 `confidence` 的数值语义（0–1），消费方不得把 `low` 当高置信度。
+- 示例 `examples/telemetry.blood-pressure.json` 增加一条 `quality=low` 的本地建议。
+
 ## 1.0.0-draft.3 — 2026-11-10
 
 HyperVisor server-side 二次脱敏对齐（方案 §4.6）。**仍待边/云签认**。

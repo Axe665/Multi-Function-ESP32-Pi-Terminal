@@ -64,6 +64,8 @@ public:
     // 方案 §4.4：导出建议报告。File 仍走宿主代理（FileApiBroker），
     // appRoot 固定 exports，写授权 24 h；HV 不直接 open() 用户目录。
     Q_INVOKABLE QVariantMap exportAdvice();
+    // 方案 §8.3 可携带：导出当前用户 L0（测量 + 模块记录）JSON。
+    Q_INVOKABLE QVariantMap exportL0();
 
 signals:
     void stateChanged();
@@ -91,6 +93,8 @@ private:
     void refreshNext(int generation, int index, const QVariantList &rows);
     void requestAdvice(int generation);
     void maybeRequestL1Out(int generation);
+    QVariantMap writeExport(const QString &prefix, const QJsonObject &root,
+                            const QString &auditTarget);
 
     security::SessionManager *session_ = nullptr;
     security::UserDatabase *database_ = nullptr;

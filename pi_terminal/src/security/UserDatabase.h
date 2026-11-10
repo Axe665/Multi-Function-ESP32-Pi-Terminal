@@ -250,6 +250,10 @@ public:
     // 返回 false 表示目录存在但无法删除；目录本就不存在视为成功。
     bool deleteUserData(const QString &userId);
 
+    // 方案 §8.3 可携带：导出当前用户 L0（测量 + 模块记录），JSON 结构。
+    // 只含本人数据；不含 audit、凭据、KV 或他人记录。
+    QJsonObject exportL0() const;
+
 private:
     bool checkCipherMajor(const QString &currentMajor);
 

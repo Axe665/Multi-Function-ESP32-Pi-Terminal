@@ -3,7 +3,11 @@
   "device_id": "mt-3b-01",
   "edge_id": "edge-lab-01",
   "sent_at": 1762200000000,
-  "window": { "from": 1762199700000, "to": 1762200000000, "step_ms": 300000 },
+  "window": {
+    "from": 1762199700000,
+    "to": 1762200000000,
+    "step_ms": 300000
+  },
   "aggregates": [
     {
       "metric": "bp.systolic",
@@ -35,5 +39,9 @@
       "generated_at": 1762200000000
     }
   ],
-  "privacy": { "k": 6, "pseudonym": "hmac16", "raw": false }
+  "privacy": {
+    "k": 6,
+    "pseudonym": "hmac16",
+    "raw": false
+  }
 }

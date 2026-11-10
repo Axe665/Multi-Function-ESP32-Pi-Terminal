@@ -2804,6 +2804,14 @@ ApplicationWindow {
                                     else notify(I18n.t("导出失败"),result.error||I18n.t("不可用"),true,I18n.t("HyperVisor"),"shield")
                                 }
                             }
+                            CarButton {
+                                objectName:"exportOwnData";text:I18n.t("导出我的数据（JSON）")
+                                onClicked:{
+                                    const result=hypervisorClient.exportL0()
+                                    if(result.ok) notify(I18n.t("已导出"),result.path,false,I18n.t("HyperVisor"),"shield")
+                                    else notify(I18n.t("导出失败"),result.error||I18n.t("不可用"),true,I18n.t("HyperVisor"),"shield")
+                                }
+                            }
                         }
 
                         // ---- 4 语言 ----
