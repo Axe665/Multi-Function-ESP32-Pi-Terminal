@@ -42,6 +42,10 @@ public:
     // 系统级部署可在单元里打开：没有 sig 的 hello 一律拒绝（方案 §4.1）。
     void setRequireHelloSignature(bool required) { requireHelloSignature_ = required; }
     bool requireHelloSignature() const { return requireHelloSignature_; }
+    // 方案 §0.2/§8.3：群体分析（L2）默认关；只有宿主显式开启才产生/发送聚合。
+    // 这里不做持久化：daemon 重启回到默认关，由宿主 hello 后重新下发。
+    void setGroupAnalyticsEnabled(bool enabled);
+    bool groupAnalyticsEnabled() const { return groupAnalyticsEnabled_; }
     // DB 只读直连的审计落点（JSONL）；空表示不写。
     void setAuditLogPath(const QString &path) { auditPath_ = path; }
     QString auditLogPath() const { return auditPath_; }
@@ -75,6 +79,8 @@ private:
     QJsonObject features(const QJsonObject &params, Session *session, qint64 nowMs);
     // 方案 §8.3 删除权：按当前会话 subject 删除聚合贡献并重算桶。
     QJsonObject deleteAnalytics(Session *session, qint64 nowMs);
+    // 方案 §8.3：宿主下发隐私开关；只有群体分析会改变 daemon 行为。
+    QJsonObject setPrivacy(const QJsonObject &params, Session *session);
     // 方案 §4.8：写库失败（磁盘满）时进内存队列，1 h 超时丢弃并计数。
     bool enqueueOutbox(const QJsonObject &batch, qint64 nowMs);
     void drainMemoryOutbox(qint64 nowMs);
@@ -95,6 +101,7 @@ private:
     DeviceIdentity identity_;
     qint64 startedAtMs_ = 0;
     bool requireHelloSignature_ = false;
+    bool groupAnalyticsEnabled_ = false;
     ReadOnlyDb readDb_;
     AnalyticsStore analytics_;
     OutboxSender outboxSender_;

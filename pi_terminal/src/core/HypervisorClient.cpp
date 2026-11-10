@@ -312,6 +312,8 @@ void HypervisorClient::sendHello()
             helloDone_ = true;
             setStatus(QStringLiteral("ready"));
             sendDbGrant();
+            // 开关状态只在宿主持久化；每次 hello 后补发一次给 daemon。
+            pushPrivacy();
         } else {
             setStatus(QStringLiteral("error"),
                       response.value(QStringLiteral("error")).toObject()
@@ -325,14 +327,25 @@ void HypervisorClient::setPrivacySettings(PrivacySettings *privacy)
     if (privacy_ == privacy) return;
     privacy_ = privacy;
     if (!privacy_) return;
-    // 方案 §8.3：隐私开关变更写审计（只记动作，不记值）。
+    // 方案 §8.3：隐私开关变更写审计（只记动作，不记值），并下发给 daemon。
     connect(privacy_, &PrivacySettings::changed, this, [this] {
+        pushPrivacy();
         if (!database_ || !database_->isOpen()) return;
         if (security::AuditLog *audit = database_->audit()) {
             audit->record(database_->openUserId(), security::AuditAction::SetPrivacy,
                           QStringLiteral("privacy.toggle"), security::AuditResult::Ok);
         }
     });
+}
+
+void HypervisorClient::pushPrivacy()
+{
+    if (!helloDone_ || !connected_ || !privacy_) return;
+    sendRequest(QStringLiteral("privacy.set"),
+                QJsonObject{{QStringLiteral("personalization"), privacy_->personalizationEnabled()},
+                            {QStringLiteral("group_analytics"), privacy_->groupAnalyticsEnabled()},
+                            {QStringLiteral("l1_out"), privacy_->l1OutEnabled()}},
+                nullptr);
 }
 
 void HypervisorClient::setL1OutConfig(const L1OutClient::Config &config)
@@ -413,8 +426,11 @@ void HypervisorClient::onReadyRead()
 
 void HypervisorClient::maybeRequestL1Out(int generation)
 {
-    if (!l1out_ || !l1out_->configured()) return;
-    if (!privacy_ || !privacy_->l1OutEnabled()) return;
+    if (!l1out_ || !privacy_) return;
+    // 方案 §0.2/§4.5：个性化关闭后只给本地建议，L1-out 也不出端。
+    if (!L1OutClient::allowed(l1out_->configured(), privacy_->l1OutEnabled(),
+                              privacy_->personalizationEnabled()))
+        return;
     if (!gate_ || !gate_->allow(QStringLiteral("advice"))) return;
     sendRequest(QStringLiteral("features.req"),
                 QJsonObject{{QStringLiteral("module_id"), lastModuleId_},

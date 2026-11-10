@@ -87,6 +87,9 @@ private:
     void ensureIdentity();
     // 方案 §4.2：hello 之后把当前用户的短时只读授权交给 daemon（mode=ro 补读）。
     void sendDbGrant();
+    // 方案 §0.2/§8.3：把宿主三个隐私开关下发给 daemon。
+    // 群体分析默认关；关闭时 daemon 不产生、也不发送 L2 聚合。
+    void pushPrivacy();
     void sendRequest(const QString &method, const QJsonObject &params, Callback callback);
     void onReadyRead();
     void onSocketConnected();

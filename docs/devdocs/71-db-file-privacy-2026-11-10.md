@@ -63,6 +63,10 @@
 语义：默认关闭；关闭时模型层走本地规则路径。宿主/ daemon 出端前必须
 `networkGate.allow("advice")` 与 `privacySettings.l1OutEnabled` 同时为真。
 
+> 已被 `88-privacy-plumbing-2026-11-10.md` 扩展：实际条件再加
+> `personalizationEnabled`；三个开关经 `privacy.set` 下发 daemon，
+> 群体分析默认关在出端侧真正生效。
+
 ## 4. 验证
 
 ```sh

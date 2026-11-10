@@ -148,6 +148,8 @@ bool HypervisorEngine::openAnalytics(const QString &stateDir)
 
 bool HypervisorEngine::enqueueOutbox(const QJsonObject &batch, qint64 nowMs)
 {
+    // 关闭状态下直接丢弃入队请求：既不写 outbox，也不进内存队列。
+    if (!groupAnalyticsEnabled_) return true;
     if (analytics_.enqueueOutbox(QStringLiteral("telemetry"), batch, nowMs)) return true;
     // 磁盘满/写失败：内存队列最多保留 1 h，超时丢弃并计数（方案 §4.8）。
     memoryOutbox_.append(qMakePair(nowMs, batch));
@@ -156,6 +158,8 @@ bool HypervisorEngine::enqueueOutbox(const QJsonObject &batch, qint64 nowMs)
 
 void HypervisorEngine::tickOutbox(qint64 nowMs)
 {
+    // 方案 §0.2：群体分析关闭时不发送任何 L2 聚合（已入队的行保留，重开后再发）。
+    if (!groupAnalyticsEnabled_) return;
     drainMemoryOutbox(nowMs);
     outboxSender_.flush(analytics_, nowMs);
 }
@@ -385,7 +389,7 @@ QJsonObject HypervisorEngine::record(const QJsonObject &params, Session *session
             analytics_.insertAdvice(session->userKey, input.moduleId, item,
                                     QStringLiteral("rule"), nowMs);
     }
-    if (serverSide_.enabled()) serverSide_.flush(store_, nowMs, false);
+    if (groupAnalyticsEnabled_ && serverSide_.enabled()) serverSide_.flush(store_, nowMs, false);
     return ipc::success(QString(), withAck(result));
 }
 
@@ -447,6 +451,7 @@ QJsonObject HypervisorEngine::health(qint64 nowMs) const
             {QStringLiteral("salt_path"), identity_.saltPath()},
         }},
         {QStringLiteral("outbox"), serverSide_.enabled()},
+        {QStringLiteral("group_analytics"), groupAnalyticsEnabled_},
         {QStringLiteral("outbox_pending"), analytics_.pendingOutboxCount(nowMs)},
         {QStringLiteral("outbox_sent"), outboxSender_.delivered()},
         {QStringLiteral("outbox_failed"), outboxSender_.failed()},
@@ -481,12 +486,18 @@ QJsonObject HypervisorEngine::reportNow(const QString &reason, qint64 nowMs)
     if (!kReportReasons.contains(reason))
         return ipc::failure(QString(), QStringLiteral("INVALID_ARGUMENT"), QStringLiteral("invalid reason"));
     QString error;
-    const int written = serverSide_.flush(store_, nowMs, true, &error);
+    int written = 0;
+    if (groupAnalyticsEnabled_) {
+        written = serverSide_.flush(store_, nowMs, true, &error);
+    }
     if (!error.isEmpty())
         return ipc::failure(QString(), QStringLiteral("INTERNAL"), error);
     // 方案 §4.6：报告后顺带尝试出端；无 endpoint/离线时队列保留并按退避重试。
-    drainMemoryOutbox(nowMs);
-    outboxSender_.flush(analytics_, nowMs);
+    // 群体分析关闭时不出端（§0.2）。
+    if (groupAnalyticsEnabled_) {
+        drainMemoryOutbox(nowMs);
+        outboxSender_.flush(analytics_, nowMs);
+    }
     const int pruned = analytics_.prune(nowMs);
     return ipc::success(QString(), withAck(QJsonObject{
         {QStringLiteral("written"), written},
@@ -571,6 +582,36 @@ QJsonObject HypervisorEngine::deleteAnalytics(Session *session, qint64 nowMs)
         {QStringLiteral("removed"), removed},
         {QStringLiteral("subject"), session->userKey.left(8)},
     }));
+}
+
+QJsonObject HypervisorEngine::setPrivacy(const QJsonObject &params, Session *session)
+{
+    if (!session || !session->bound)
+        return ipc::failure(QString(), QStringLiteral("NO_SESSION"), QStringLiteral("hello required"));
+    // 三开关都由宿主下发；daemon 只对 group_analytics 有实际行为。
+    // 提供的字段必须是 bool：拼写错误/类型错误要显式拒绝，不能被静默忽略。
+    for (const char *key : {"personalization", "group_analytics", "l1_out"}) {
+        const QString name = QLatin1String(key);
+        if (params.contains(name) && !params.value(name).isBool())
+            return ipc::failure(QString(), QStringLiteral("INVALID_ARGUMENT"), name + QStringLiteral(" must be bool"));
+    }
+    if (params.contains(QStringLiteral("group_analytics")))
+        setGroupAnalyticsEnabled(params.value(QStringLiteral("group_analytics")).toBool());
+    // 只回显本次下发的字段 + daemon 的实际群体开关状态。
+    QJsonObject result{{QStringLiteral("group_analytics"), groupAnalyticsEnabled_}};
+    for (const char *key : {"personalization", "l1_out"}) {
+        const QString name = QLatin1String(key);
+        if (params.contains(name)) result.insert(name, params.value(name).toBool());
+    }
+    return ipc::success(QString(), withAck(result));
+}
+
+void HypervisorEngine::setGroupAnalyticsEnabled(bool enabled)
+{
+    if (groupAnalyticsEnabled_ == enabled) return;
+    groupAnalyticsEnabled_ = enabled;
+    // 方案 §0.2：关闭即停止产生新的 L2 聚合；已经生成的 outbox 行保留但不再发送。
+    if (!enabled) serverSide_.reset();
 }
 
 QJsonObject HypervisorEngine::withAck(QJsonObject result)
@@ -722,6 +763,8 @@ QJsonObject HypervisorEngine::handle(const QJsonObject &request, Session *sessio
             response = reportNow(reason, nowMs);
     } else if (method == QLatin1String("privacy.delete")) {
         response = deleteAnalytics(session, nowMs);
+    } else if (method == QLatin1String("privacy.set")) {
+        response = setPrivacy(params, session);
     } else if (method == QLatin1String("features.req") || method == QLatin1String("features")) {
         response = features(params, session, nowMs);
     } else if (method == QLatin1String("db.grant")) {

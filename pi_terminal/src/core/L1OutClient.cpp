@@ -12,6 +12,7 @@
 #include <QSslConfiguration>
 #include <QSslKey>
 #include <QTimer>
+#include <QUuid>
 
 namespace {
 constexpr int kTimeoutMs = 10000;
@@ -36,7 +37,8 @@ L1OutClient::L1OutClient(QObject *parent) : QObject(parent)
                                      NetChannels::AdvicePort));
 }
 
-QJsonObject L1OutClient::buildPayload(const QJsonArray &metrics, const QString &locale)
+QJsonObject L1OutClient::buildPayload(const QJsonArray &metrics, const QString &locale,
+                                      const QString &requestId)
 {
     QJsonArray sanitized;
     for (const QJsonValue &value : metrics) {
@@ -53,6 +55,8 @@ QJsonObject L1OutClient::buildPayload(const QJsonArray &metrics, const QString &
     }
     return QJsonObject{
         {QStringLiteral("schema"), QStringLiteral("orpi.model.request.v1")},
+        {QStringLiteral("request_id"),
+         requestId.isEmpty() ? QUuid::createUuid().toString(QUuid::WithoutBraces) : requestId},
         {QStringLiteral("task"), QStringLiteral("trend_advice")},
         {QStringLiteral("data_class"), QStringLiteral("L1-out")},
         {QStringLiteral("metrics"), sanitized},

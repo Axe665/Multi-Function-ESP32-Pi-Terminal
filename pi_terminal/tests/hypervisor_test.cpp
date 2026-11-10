@@ -205,6 +205,13 @@ private slots:
         // outbox 在数据就绪后才启用：避免 record 的自动 flush 提前写出。
         engine.setServerSideOutbox(dir.filePath(QStringLiteral("outbox.jsonl")),
                                     QStringLiteral("dev-1"), QStringLiteral("edge-1"));
+        // 方案 §0.2：群体分析默认关，必须经 privacy.set 显式开启才会写 L2 聚合。
+        const QJsonObject privacy = engine.handle(
+            request(QStringLiteral("privacy.set"),
+                    QJsonObject{{QStringLiteral("group_analytics"), true}}),
+            &sessions[0], kNow);
+        QVERIFY2(privacy.value(QStringLiteral("ok")).toBool(),
+                 qPrintable(QJsonDocument(privacy).toJson(QJsonDocument::Compact)));
         const QJsonObject response = engine.handle(
             request(QStringLiteral("report.now"), {}), &sessions[0], kNow);
         QVERIFY2(response.value(QStringLiteral("ok")).toBool(),
@@ -215,6 +222,89 @@ private slots:
                  qPrintable(QStringLiteral("response=%1 health=%2")
                                 .arg(QString::fromUtf8(QJsonDocument(response).toJson(QJsonDocument::Compact)),
                                      QString::fromUtf8(QJsonDocument(health).toJson(QJsonDocument::Compact)))));
+    }
+
+    // 方案 §0.2/§8.3：群体分析默认关；关闭时不产生、不发送 L2 聚合。
+    void groupAnalyticsDefaultsOffAndBlocksOutbox()
+    {
+        HypervisorEngine engine;
+        QVERIFY(engine.loadDefaultRules());
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        HypervisorEngine::Session sessions[5];
+        for (int i = 0; i < 5; ++i) {
+            sessions[i].bound = true;
+            sessions[i].userKey = fakeSubject(i);
+            const QJsonObject recorded = engine.handle(request(QStringLiteral("record"), recordParams(83, kNow)),
+                                                       &sessions[i], kNow);
+            QVERIFY2(recorded.value(QStringLiteral("ok")).toBool(),
+                     qPrintable(QJsonDocument(recorded).toJson(QJsonDocument::Compact)));
+        }
+        // 默认值：health 明确报 false，且未开启前 report.now 不写任何聚合。
+        const QJsonObject before = engine.handle(request(QStringLiteral("health"), {}), nullptr, kNow);
+        QCOMPARE(before.value(QStringLiteral("result")).toObject()
+                     .value(QStringLiteral("group_analytics")).toBool(), false);
+        const QString outbox = dir.filePath(QStringLiteral("outbox.jsonl"));
+        engine.setServerSideOutbox(outbox, QStringLiteral("dev-1"), QStringLiteral("edge-1"));
+        const QJsonObject reported = engine.handle(
+            request(QStringLiteral("report.now"), {}), &sessions[0], kNow);
+        QVERIFY2(reported.value(QStringLiteral("ok")).toBool(),
+                 qPrintable(QJsonDocument(reported).toJson(QJsonDocument::Compact)));
+        QCOMPARE(reported.value(QStringLiteral("result")).toObject()
+                     .value(QStringLiteral("written")).toInt(), 0);
+        QVERIFY(!QFile::exists(outbox));
+
+        // 显式开启后同一批数据写出 3 条匿名聚合。
+        const QJsonObject enabled = engine.handle(
+            request(QStringLiteral("privacy.set"),
+                    QJsonObject{{QStringLiteral("group_analytics"), true}}),
+            &sessions[0], kNow);
+        QVERIFY2(enabled.value(QStringLiteral("ok")).toBool(),
+                 qPrintable(QJsonDocument(enabled).toJson(QJsonDocument::Compact)));
+        QCOMPARE(enabled.value(QStringLiteral("result")).toObject()
+                     .value(QStringLiteral("group_analytics")).toBool(), true);
+        const QJsonObject again = engine.handle(
+            request(QStringLiteral("report.now"), {}), &sessions[0], kNow);
+        QCOMPARE(again.value(QStringLiteral("result")).toObject()
+                     .value(QStringLiteral("written")).toInt(), 3);
+
+        // 再关掉：health 立刻反映，后续 report 不再新增。
+        const QJsonObject disabled = engine.handle(
+            request(QStringLiteral("privacy.set"),
+                    QJsonObject{{QStringLiteral("group_analytics"), false}}),
+            &sessions[0], kNow);
+        QVERIFY(disabled.value(QStringLiteral("ok")).toBool());
+        QCOMPARE(engine.handle(request(QStringLiteral("health"), {}), nullptr, kNow)
+                     .value(QStringLiteral("result")).toObject()
+                     .value(QStringLiteral("group_analytics")).toBool(), false);
+        const QJsonObject afterOff = engine.handle(
+            request(QStringLiteral("report.now"), {}), &sessions[0], kNow);
+        QCOMPARE(afterOff.value(QStringLiteral("result")).toObject()
+                     .value(QStringLiteral("written")).toInt(), 0);
+    }
+
+    void privacySetRequiresSessionAndValidatesArgument()
+    {
+        HypervisorEngine engine;
+        QVERIFY(engine.loadDefaultRules());
+        const QJsonObject noSession = engine.handle(
+            request(QStringLiteral("privacy.set"),
+                    QJsonObject{{QStringLiteral("group_analytics"), true}}),
+            nullptr, kNow);
+        QCOMPARE(noSession.value(QStringLiteral("ok")).toBool(), false);
+        QCOMPARE(noSession.value(QStringLiteral("error")).toObject()
+                     .value(QStringLiteral("code")).toString(), QStringLiteral("NO_SESSION"));
+        HypervisorEngine::Session session;
+        session.bound = true;
+        session.userKey = fakeSubject(0);
+        const QJsonObject bad = engine.handle(
+            request(QStringLiteral("privacy.set"),
+                    QJsonObject{{QStringLiteral("group_analytics"), QStringLiteral("yes")}}),
+            &session, kNow);
+        QCOMPARE(bad.value(QStringLiteral("ok")).toBool(), false);
+        QCOMPARE(bad.value(QStringLiteral("error")).toObject()
+                     .value(QStringLiteral("code")).toString(), QStringLiteral("INVALID_ARGUMENT"));
+        QVERIFY(!engine.groupAnalyticsEnabled());
     }
 
     // 方案 §4.6：同一 subject×metric×1h 只贡献一次。
@@ -744,6 +834,13 @@ private slots:
         QVERIFY(dir.isValid());
         const QString outbox = dir.filePath(QStringLiteral("outbox.jsonl"));
         engine.setServerSideOutbox(outbox);
+        // 方案 §0.2：L2 聚合默认关，测试里显式开启。
+        const QJsonObject privacy = engine.handle(
+            request(QStringLiteral("privacy.set"),
+                    QJsonObject{{QStringLiteral("group_analytics"), true}}),
+            &sessions[0], kNow);
+        QVERIFY2(privacy.value(QStringLiteral("ok")).toBool(),
+                 qPrintable(QJsonDocument(privacy).toJson(QJsonDocument::Compact)));
         const QJsonObject reported = engine.handle(
             request(QStringLiteral("report.now"), {{QStringLiteral("reason"), QStringLiteral("manual")}}),
             &sessions[0], kNow);
@@ -927,6 +1024,15 @@ private slots:
         for (int i = 0; i < 5; ++i) {
             sessions[i].bound = true;
             sessions[i].userKey = fakeSubject(i);
+        }
+        // 方案 §0.2：群体分析默认关；本用例验证 k≥5 落 agg，需显式开启。
+        const QJsonObject privacy = engine.handle(
+            request(QStringLiteral("privacy.set"),
+                    QJsonObject{{QStringLiteral("group_analytics"), true}}),
+            &sessions[0], kNow);
+        QVERIFY2(privacy.value(QStringLiteral("ok")).toBool(),
+                 qPrintable(QJsonDocument(privacy).toJson(QJsonDocument::Compact)));
+        for (int i = 0; i < 5; ++i) {
             for (int j = 0; j < 3; ++j) {
                 const QJsonObject recorded = engine.handle(
                     request(QStringLiteral("record"), recordParams(83, kNow - j * 60000)),

@@ -23,6 +23,8 @@ public:
     // 方案 §4.8：磁盘满时由引擎接管内存队列；返回 false 表示已转内存。
     using OutboxQueue = std::function<bool(const QJsonObject &, qint64)>;
     void setOutboxQueue(OutboxQueue queue) { outboxQueue_ = std::move(queue); }
+    // 方案 §0.2：群体分析关闭时丢弃未满 k 的中间态（不保留跨关闭期的收集结果）。
+    void reset() { buckets_.clear(); }
     bool enabled() const { return !path_.isEmpty(); }
     QString outboxPath() const { return path_; }
 
