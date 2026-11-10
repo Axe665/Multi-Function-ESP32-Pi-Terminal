@@ -2,10 +2,14 @@
 
 > 范围：**已经落地的部分**（主干 + 用户级 systemd），不包含规划。
 > 未接线项在文末单列，并标注"未实现"，避免把设计当现状。
-> 图：`assets/hypervisor-architecture-2026-11-10.png`（1800×1180）、同名 `.svg`。
+> 图：`../assets/hypervisor-architecture-2026-11-10.png`（1800×1320）、同名 `.svg`。
 
-![HyperVisor 当前实现架构](assets/hypervisor-architecture-2026-11-10.png)
+![HyperVisor 当前实现架构](../assets/hypervisor-architecture-2026-11-10.png)
 
+> **2026-11-10 P2 重绘注记**：图已按 P0–P2 收口后的实现重绘（1800×1320）。
+> 下文正文是 09:35 的快照，其中「系统级未安装」「无 analytics.db / MQTT / outbox 发送」
+> 「24 h 窗口」「orpi-hypervisor.sock」等描述已过时；以新图、88 号与 89 号为准。
+>
 > **2026-11-10 更新注记（图与本文后续条目以此为准）**
 > 假名 `HypervisorIdentity`（HMAC-SHA256 + device_salt）、`appAdvice`（`ModuleAdviceApi`）、
 > 7 天同时段基线（`backfill` 通道）、跨 flush 累计的小时桶（1 h 去重）、出端 `subjects` 前 8 hex
