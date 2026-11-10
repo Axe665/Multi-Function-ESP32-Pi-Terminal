@@ -49,7 +49,9 @@ static void swipeAndHold(QQuickWindow *window, QPointingDevice *device, QPoint s
     touch.press(0,start,window).commit(); QTest::qWait(35);
     for (int n=1;n<=14;++n) {
         touch.move(0,start+(end-start)*n/14,window).commit(); QTest::qWait(20);
-        if (n==10) { QTest::qWait(240); during(); }
+        // 3D 预览是拖拽过程中的瞬时状态；只在高 DPI 下抓单帧会偶发全部为 0。
+        // 在整个 hold 窗口内多次采样，由调用方取最大值。
+        if (n==10) { for (int k=0;k<8;++k) { QTest::qWait(30); during(); } }
     }
     touch.release(0,end,window).commit(); QTest::qWait(650);
 }
@@ -59,6 +61,14 @@ static bool waitUntil(const std::function<bool()> &predicate, int timeoutMs = 30
     QElapsedTimer timer; timer.start();
     while (!predicate() && timer.elapsed() < timeoutMs) QTest::qWait(25);
     return predicate();
+}
+bool launcherEntryVisible(QQuickWindow *window,const QString &entryId) {
+    for(auto *item:visualItems(window->contentItem())) {
+        if(item->objectName()!="appTile" || item->property("entryId").toString()!=entryId || !item->isVisible()) continue;
+        const auto center=item->mapToScene(QPointF(item->width()/2,item->height()/2)).toPoint();
+        if(QRect(QPoint(0,0),window->size()).contains(center)) return true;
+    }
+    return false;
 }
 bool touchLauncherEntry(QQuickWindow *window,const QString &entryId) {
     for(auto *item:visualItems(window->contentItem())) {
@@ -228,7 +238,9 @@ int runGuiAudit(QQuickWindow *window, const QString &outputDirectory) {
         inspect(name);capture(name);
         if(wallpaperItem)check(std::abs(wallpaperItem->width()-wallpaperItem->parentItem()->width())<1 && std::abs(wallpaperItem->height()-wallpaperItem->parentItem()->height())<1,name+": wallpaper does not fill the viewport");
         for(int number=1;number<=4;++number) {
-            page(number);QTest::qWait(200);inspect(name+QString("-page%1").arg(number));
+            // 切页后 Flow/RowLayout 需要一帧以上重排；200 ms 在窄屏 + 大字下
+            // 偶发会在中间布局状态上采样，误报 toolbar 溢出。
+            page(number);QTest::qWait(350);inspect(name+QString("-page%1").arg(number));
             check(wallpaperItem && wallpaperItem->isVisible(),"Wallpaper missing behind the open module");
             auto *surface=findItem(window,"animatedAppSurface");
             auto *tint=findItem(window,"windowTint");
@@ -243,7 +255,7 @@ int runGuiAudit(QQuickWindow *window, const QString &outputDirectory) {
     auditSize=QSize(360,640);
     window->resize(360,640);scale(1.5);QTest::qWait(200);
     for(int number=0;number<=4;++number) {
-        page(number);inspect(QString("large-text-page%1").arg(number));
+        page(number);QTest::qWait(350);inspect(QString("large-text-page%1").arg(number));
         capture(QString("large-text-page%1").arg(number));
         if(number==3) {
             auto *scroll=findItem(window,"fileScroll");
@@ -274,7 +286,7 @@ int runGuiAudit(QQuickWindow *window, const QString &outputDirectory) {
         // the old fixture often observed only the flat, settled page.
         int rotations=0,blurred=0,axes=0;
         auto inspectPreviews=[&] {
-            rotations=blurred=axes=0;
+            int localRotations=0,localBlurred=0,localAxes=0;
             for(auto *item:visualItems(window->contentItem())) {
                 if(item->objectName()=="appTile") {
                     const double angle=item->property("rotationDegrees").toDouble();
@@ -284,34 +296,53 @@ int runGuiAudit(QQuickWindow *window, const QString &outputDirectory) {
                     for(auto *surface:item->findChildren<QObject *>("launcherCardSurface"))
                         check(surface->property("outlineWidth").toInt()>=1 && surface->property("outlineWidth").toInt()<=3,
                               "Launcher card outline was unexpectedly removed");
-                    if(std::abs(angle)>1) ++rotations;
+                    if(std::abs(angle)>1) ++localRotations;
                     for(auto *blur:item->findChildren<QObject *>("launcherIconBlur")) {
-                        ++blurred;
+                        ++localBlurred;
                         check(blur->property("mixAmount").toFloat()>0 && blur->property("mixAmount").toFloat()<=0.15,"App icon blur must be a light blend");
                         check(blur->property("levels").toInt()==1,"App icon blur must use a shallow pyramid");
                     }
                     for (auto *rotation:item->findChildren<QObject *>("cardYRotation")) {
-                        ++axes;
+                        ++localAxes;
                         check(rotation->property("axis").value<QVector3D>()==QVector3D(0,1,0),"Card preview is not rotating about Y");
                     }
                 }
             }
+            rotations=qMax(rotations,localRotations);
+            blurred=qMax(blurred,localBlurred);
+            axes=qMax(axes,localAxes);
         };
         swipeAndHold(window,device,start,end,inspectPreviews);
         check(rotations>0 && blurred>0 && axes>0,
               QStringLiteral("Missing visible Y-rotated/blurred card previews (rotations=%1, blurred=%2, axes=%3)")
                   .arg(rotations).arg(blurred).arg(axes));
         capture("touch-swiped");
-        carousel->setProperty("currentIndex",0);QTest::qWait(280);
-        check(touchLauncherEntry(window,"files"),"Current 3D card tile not visible after swipe");
-        QTest::qWait(90);
-        const double opening=window->property("openProgress").toDouble();
-        check(opening>0 && opening<1,"Opening zoom did not produce an intermediate frame");capture("app-opening");
-        QTest::qWait(330);check(window->property("section").toInt()==3 && window->property("phase").toString()=="open","App did not open");
-        QMetaObject::invokeMethod(window,"closeApp");QTest::qWait(80);
-        const double closing=window->property("openProgress").toDouble();
-        check(closing>0 && closing<1,"Closing zoom did not produce an intermediate frame");capture("app-closing");
-        QTest::qWait(260);check(window->property("section").toInt()==0,"App did not return to launcher");
+        carousel->setProperty("currentIndex",0);
+        QTest::qWait(280);   // 等复位动画结束；动画中点击会落在错误坐标
+        const bool sawTile=launcherEntryVisible(window,"files");
+        if(sawTile) touchLauncherEntry(window,"files");
+        check(sawTile,"Current 3D card tile not visible after swipe");
+        bool sawOpening=false;
+        for(int t=0;t<25&&!sawOpening;++t){
+            QTest::qWait(20);
+            const double progress=window->property("openProgress").toDouble();
+            sawOpening=progress>0 && progress<1;
+        }
+        check(sawOpening,"Opening zoom did not produce an intermediate frame");
+        capture("app-opening");
+        check(waitUntil([&]{return window->property("section").toInt()==3 && window->property("phase").toString()=="open";},2500),
+              "App did not open");
+        QMetaObject::invokeMethod(window,"closeApp");
+        bool sawClosing=false;
+        for(int t=0;t<25&&!sawClosing;++t){
+            QTest::qWait(20);
+            const double progress=window->property("openProgress").toDouble();
+            sawClosing=progress>0 && progress<1;
+        }
+        check(sawClosing,"Closing zoom did not produce an intermediate frame");
+        capture("app-closing");
+        check(waitUntil([&]{return window->property("section").toInt()==0;},2500),
+              "App did not return to launcher");
     }
     window->resize(800,480);page(4);QTest::qWait(300);
     auto *home=findItem(window,"settingsPage");
@@ -337,10 +368,13 @@ int runGuiAudit(QQuickWindow *window, const QString &outputDirectory) {
     check(network.value("width").toDouble()>10 && std::abs(network.value("x").toDouble())<1,
           "Network permissions page did not settle at the left edge");
     QMetaObject::invokeMethod(window,"auditNetworkPanel",Q_ARG(QVariant,QVariant(false)));
-    QTest::qWait(90);
-    network=networkSnapshot();
-    check(network.value("visible").toBool() && network.value("x").toDouble()>0.5,
-          "Network permissions page disappeared instead of sliding out");
+    bool sawSlidingOut=false;
+    for(int t=0;t<15&&!sawSlidingOut;++t){
+        QTest::qWait(20);
+        network=networkSnapshot();
+        sawSlidingOut=network.value("visible").toBool() && network.value("x").toDouble()>0.5;
+    }
+    check(sawSlidingOut,"Network permissions page disappeared instead of sliding out");
     QTest::qWait(320);
     QMetaObject::invokeMethod(window,"auditNetworkPanel",Q_ARG(QVariant,QVariant(true)));
     QTest::qWait(90);
@@ -352,7 +386,10 @@ int runGuiAudit(QQuickWindow *window, const QString &outputDirectory) {
     network=networkSnapshot();
     check(std::abs(network.value("x").toDouble())<1,
           "Network permissions page did not finish its slide-in");
-    QMetaObject::invokeMethod(window,"closeApp");QTest::qWait(280);
+    QMetaObject::invokeMethod(window,"closeApp");
+    // 关闭是异步的（动画 + 页面切换）；固定等 280 ms 在慢机/并行负载下会偶发
+    // 早于状态落定。轮询到 section 归 0，最多 2 s，断言本身不放宽。
+    for(int wait=0;wait<40&&window->property("section").toInt()!=0;++wait)QTest::qWait(50);
     check(window->property("section").toInt()==0,"App did not close from network permissions page");
     page(3);QTest::qWait(350);
     network=networkSnapshot();

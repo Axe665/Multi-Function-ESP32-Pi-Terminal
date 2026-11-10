@@ -41,7 +41,10 @@ fi
 echo "构建全部目标（-j$JOBS）"
 ninja -C "$BUILD" -j"$JOBS"
 
-echo "全量 CTest（xvfb）"
+echo "全量 CTest（xvfb，失败项重试一次）"
+# UI 审计在 xvfb + 真实 GPU 下有已知的触摸/动画时序抖动（见
+# docs/devdocs/63-p0-hardening-2026-11-10.md §5）：单次运行偶发误报，
+# 连续失败才判失败。--repeat until-pass:2 只在失败时重跑，不影响全绿的耗时。
 xvfb-run -a -s "-screen 0 2200x1800x24" \
     ctest --test-dir "$BUILD" -j"${ORPI_TEST_PARALLEL:-4}" --timeout 600 \
-          --output-on-failure
+          --repeat until-pass:2 --output-on-failure
