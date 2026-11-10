@@ -1178,7 +1178,7 @@ install(TARGETS hypervisord RUNTIME DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/oran
         COMPONENT TerminalRuntime)
 install(FILES config/hypervisor-rules.default.json
         DESTINATION share/orange-pi-terminal COMPONENT TerminalRuntime)
-install(FILES packaging/hypervisord.socket packaging/hypervisord.service
+install(FILES packaging/mt-hypervisor.socket packaging/mt-hypervisor.service
         DESTINATION share/orange-pi-terminal/systemd COMPONENT TerminalRuntime)
 install(FILES packaging/hypervisord.sysusers.conf
         DESTINATION share/orange-pi-terminal/systemd COMPONENT TerminalRuntime)

@@ -5,7 +5,7 @@ After=hypervisord.user.socket
 
 [Service]
 Type=simple
-ExecStart=%h/.local/bin/hypervisord --systemd-socket --rules %h/.local/share/orange-pi-terminal/hypervisor-rules.default.json --outbox %h/.local/share/orange-pi-terminal/hypervisor/outbox.jsonl
+ExecStart=%h/.local/bin/hypervisord --systemd-socket --require-hello-sig --rules %h/.local/share/orange-pi-terminal/hypervisor-rules.default.json --outbox %h/.local/share/orange-pi-terminal/hypervisor/outbox.jsonl
 Restart=on-failure
 RestartSec=3
 NoNewPrivileges=yes

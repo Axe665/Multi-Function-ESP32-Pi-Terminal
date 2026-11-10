@@ -28,13 +28,19 @@ if ldd /usr/libexec/orange-pi-terminal/hypervisord 2>/dev/null | grep -q "not fo
 fi
 install -Dm644 "$ROOT/pi_terminal/config/hypervisor-rules.default.json" \
     /usr/share/orange-pi-terminal/hypervisor-rules.default.json
-install -Dm644 "$ROOT/pi_terminal/packaging/hypervisord.socket" \
-    /etc/systemd/system/hypervisord.socket
-install -Dm644 "$ROOT/pi_terminal/packaging/hypervisord.service" \
-    /etc/systemd/system/hypervisord.service
+# 方案 §4.1 的单元名与 socket 路径统一为 mt-hypervisor；旧 hypervisord.* 只做迁移清理。
+install -Dm644 "$ROOT/pi_terminal/packaging/mt-hypervisor.socket" \
+    /etc/systemd/system/mt-hypervisor.socket
+install -Dm644 "$ROOT/pi_terminal/packaging/mt-hypervisor.service" \
+    /etc/systemd/system/mt-hypervisor.service
 install -Dm644 "$ROOT/pi_terminal/packaging/hypervisord.sysusers.conf" \
     /etc/sysusers.d/hypervisord.conf
 
 systemctl daemon-reload
-systemctl enable --now hypervisord.socket
-systemctl --no-pager status hypervisord.socket
+# 迁移：旧单元与新的监听同一路径，必须先停用再删除，否则新 socket 起不来。
+systemctl disable --now hypervisord.socket hypervisord.service >/dev/null 2>&1 || true
+rm -f /etc/systemd/system/hypervisord.socket /etc/systemd/system/hypervisord.service
+systemctl daemon-reload
+systemctl reset-failed mt-hypervisor.service >/dev/null 2>&1 || true
+systemctl enable --now mt-hypervisor.socket
+systemctl --no-pager status mt-hypervisor.socket

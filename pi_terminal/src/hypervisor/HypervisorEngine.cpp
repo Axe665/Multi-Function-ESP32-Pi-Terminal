@@ -737,6 +737,8 @@ QJsonObject HypervisorEngine::adviceFor(const QString &requestId, int moduleId,
             {QStringLiteral("request_id"), id},
             {QStringLiteral("items"), array},
             {QStringLiteral("source"), QStringLiteral("local")},
+            // 方案 §4.5：本机规则引擎产出；模型路径缺失时也按 rule 处理。
+            {QStringLiteral("origin"), QStringLiteral("rule")},
             {QStringLiteral("generated_at"), static_cast<double>(nowMs)}};
 }
 

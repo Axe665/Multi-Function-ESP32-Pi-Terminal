@@ -2767,7 +2767,7 @@ ApplicationWindow {
                             headerVisible:false
                             iconName:"shield";accentColor:"#4fd4a4";title:I18n.t("隐私与数据");subtitle:I18n.t("记录保留期限")
                             Rectangle {
-                                objectName:"demoModeBanner";visible:demoMode.active
+                                objectName:"settingsDemoBanner";visible:demoMode.active
                                 Layout.fillWidth:true;implicitHeight:Theme.hit*0.7;radius:Theme.shapeSmall
                                 color:"#ff9d37";opacity:0.18
                                 CarText {anchors.centerIn:parent;text:I18n.t("演示模式：数据由 mock 生成，不混入真实用户数据");font.pointSize:Theme.body*0.75}
@@ -2874,11 +2874,27 @@ ApplicationWindow {
                             }
                             Repeater {
                                 model:edgeDiscovery.edges
-                                CarText {
+                                delegate: Column {
                                     required property var modelData
-                                    text:modelData.name+" · "+modelData.address+":"+modelData.port
-                                    subdued:true;Layout.fillWidth:true;maximumLineCount:1;elide:Text.ElideMiddle
+                                    Layout.fillWidth:true
+                                    spacing:2
+                                    CarText {
+                                        width:parent.width
+                                        text:modelData.name+" · "+modelData.address+":"+modelData.port
+                                        subdued:true;maximumLineCount:1;elide:Text.ElideMiddle
+                                    }
+                                    // 方案 §4.7：mDNS 只做发现与信任根校验；出端 endpoint 仍由部署配置。
+                                    CarText {
+                                        width:parent.width
+                                        text:I18n.t("建议端点：")+"https://"+modelData.address+":"+modelData.port+"/v1/model/trend"
+                                        subdued:true;maximumLineCount:1;elide:Text.ElideMiddle
+                                    }
                                 }
+                            }
+                            CarText {
+                                visible:edgeDiscovery.edges.length>0
+                                text:I18n.t("端侧不自动改写 endpoint；用 ORANGE_PI_L1OUT_ENDPOINT 配置部署，证书仍走 mTLS。")
+                                subdued:true;Layout.fillWidth:true;wrapMode:Text.Wrap
                             }
                         }
 
@@ -4247,6 +4263,32 @@ ApplicationWindow {
         }
         }
     }
+    // 方案 §8.5：演示模式全局可见，避免用户在其他页面把 mock 数据当成真实数据。
+    Rectangle {
+        id: demoModeGlobalBanner
+        objectName: "demoModeGlobalBanner"
+        visible: demoMode.active
+        z: 1000
+        anchors.top: parent.top
+        anchors.topMargin: 4 * win.uiScale
+        anchors.horizontalCenter: parent.horizontalCenter
+        width: Math.min(parent.width - 24 * win.uiScale, 560 * win.uiScale)
+        height: Math.max(24, Theme.hit * 0.5)
+        radius: height / 2
+        color: "#ff9d37"
+        border.width: 1
+        border.color: "#ffd08a"
+        Text {
+            anchors.centerIn: parent
+            width: parent.width - 16 * win.uiScale
+            horizontalAlignment: Text.AlignHCenter
+            elide: Text.ElideRight
+            text: I18n.t("演示模式：mock 数据")
+            color: "#08121f"
+            font.pointSize: Theme.body * 0.7
+        }
+    }
+
     TextFormatter {id:documentFormatter}
     PictureViewer { id:pictureViewer; parent:Overlay.overlay }
     Component.onCompleted:{

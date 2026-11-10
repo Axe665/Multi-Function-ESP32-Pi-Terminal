@@ -14,6 +14,7 @@
 
 | 文件 | 主题 |
 |---|---|
+| `89-p2-hardening-2026-11-10.md` | P2 批次：`origin=rule`、全局演示横幅、边发现提示端点、`mt-hypervisor` 单元迁移、subject 口径 |
 | `88-privacy-plumbing-2026-11-10.md` | P0 收口：`privacy.set` 群体开关下发、L1-out `request_id`、个性化阻断出端 |
 | `87-deploy-checklist-2026-11-10.md` | 部署批次清单：三台真机、无头 10 用户、72h、边侧配对 |
 | `86-stability-smoke-2026-11-10.md` | 稳定性冒烟：10 min RSS 采样（-2%）、脚本 ORPI_STABILITY_SECONDS |

@@ -49,9 +49,12 @@ daemon `writeDeviceKeyFile()` 在 root 下把 key `chown` 到组，权限 0640�
 
 ## 4. 验证命令
 
+> 已被 `89-p2-hardening-2026-11-10.md` 取代：单元名迁移为 `mt-hypervisor.socket`；
+> 旧 `hypervisord.socket|service` 由安装脚本停用并删除。
+
 ```sh
-systemctl is-enabled hypervisord.socket        # enabled
-systemctl is-active hypervisord.socket         # active
+systemctl is-enabled mt-hypervisor.socket      # enabled
+systemctl is-active mt-hypervisor.socket       # active
 ls -l /run/mt-hypervisor/hypervisor.sock       # 0660 root:orpi-hypervisor
 python3 tools/... # 任意 IPC 客户端发 health
 ```

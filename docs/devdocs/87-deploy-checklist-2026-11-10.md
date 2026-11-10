@@ -25,8 +25,8 @@ cd .. && sudo ./build_scripts/deploy_pi.sh pi_terminal/build
 HyperVisor（deploy_pi.sh 已调用 `install-hypervisord-system.sh`）：
 
 ```sh
-sudo systemctl enable --now hypervisord.socket
-ls -l /run/mt-hypervisor/hypervisor.sock   # 0660 root:orpi-hypervisor
+sudo systemctl enable --now mt-hypervisor.socket   # 旧 hypervisord.* 由脚本迁移删除
+ls -l /run/mt-hypervisor/hypervisor.sock           # 0660 root:orpi-hypervisor
 # 退出并重新登录，使 orpi-hypervisor 组生效
 ```
 

@@ -1225,6 +1225,7 @@ private slots:
         QCOMPARE(advice.value(QStringLiteral("schema")).toString(), QStringLiteral("orpi.advice.v1"));
         QCOMPARE(advice.value(QStringLiteral("module_id")).toInt(), 83);
         QCOMPARE(advice.value(QStringLiteral("source")).toString(), QStringLiteral("local"));
+        QCOMPARE(advice.value(QStringLiteral("origin")).toString(), QStringLiteral("rule"));
         QVERIFY(advice.value(QStringLiteral("items")).toArray().size() >= 1);
 
         // advise 不消费 cooldown，仍能拿到当前命中。
