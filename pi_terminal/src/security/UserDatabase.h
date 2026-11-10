@@ -155,6 +155,9 @@ public:
         bool valid = true;
     };
 
+    // 方案 §4.2：db.grant 前把 WAL 落主库，HV 以 immutable=1 只读打开。
+    bool checkpoint();
+
     // 方案 §8.4：磁盘水位保护；低于阈值（默认 100 MiB，可用
     // ORPI_STORAGE_MIN_BYTES 覆盖）时拒绝普通写入。
     bool storageLow() const;

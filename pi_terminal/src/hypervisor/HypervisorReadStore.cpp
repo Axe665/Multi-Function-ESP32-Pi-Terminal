@@ -1,6 +1,7 @@
 #include "hypervisor/HypervisorReadStore.h"
 
 #include <QFile>
+#include <QUrl>
 #include <QJsonDocument>
 
 #include <sqlite3.h>
@@ -31,15 +32,19 @@ bool ReadOnlyDb::open(const QString &path, const QByteArray &key, QString *error
         return false;
     }
     sqlite3 *db = nullptr;
-    // mode=ro：即使拿到密钥也不能写。密钥只在本函数栈上，不保存。
-    if (sqlite3_open_v2(QFile::encodeName(path).constData(), &db, SQLITE_OPEN_READONLY,
-                        nullptr) != SQLITE_OK) {
+    // mode=ro + immutable=1：只读 bind mount 下无法创建 WAL 的 -shm；
+    // 宿主在 db.grant 前已 checkpoint，immutable 读主库即可。
+    const QString uri = QStringLiteral("file:") + QString::fromLatin1(
+                            QUrl::toPercentEncoding(path)) + QStringLiteral("?immutable=1");
+    if (sqlite3_open_v2(uri.toUtf8().constData(), &db,
+                        SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, nullptr) != SQLITE_OK) {
         if (error) *error = db ? QString::fromUtf8(sqlite3_errmsg(db))
                                : QStringLiteral("open failed");
         if (db) sqlite3_close(db);
         return false;
     }
     sqlite3_key(db, key.constData(), key.size());
+    sqlite3_busy_timeout(db, 2000);
     const auto run = [&](const char *sql) {
         char *message = nullptr;
         const bool ok = sqlite3_exec(db, sql, nullptr, nullptr, &message) == SQLITE_OK;

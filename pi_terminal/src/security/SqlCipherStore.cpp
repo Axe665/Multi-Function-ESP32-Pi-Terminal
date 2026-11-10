@@ -38,6 +38,7 @@ bool SqlCipherStore::open(const QString &path, const QByteArray &key) {
 
     // 先设 key 再第一次访问；顺序反了会拿到明文错误。
     sqlite3_key(db_, key.constData(), key.size());
+    sqlite3_busy_timeout(db_, 2000);
 
     // §6.3：禁用不安全的明文临时文件路径。
     //   cipher_memory_security —— 密钥与中间态不落内存交换

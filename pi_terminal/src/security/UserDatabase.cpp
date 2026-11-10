@@ -809,6 +809,12 @@ QVector<UserDatabase::HistoryBucket> UserDatabase::historySeries(
     return out;
 }
 
+bool UserDatabase::checkpoint()
+{
+    if (!isOpen() || !store_) return false;
+    return store_->exec(QStringLiteral("PRAGMA wal_checkpoint(TRUNCATE)"));
+}
+
 qint64 UserDatabase::storageMinimumBytes()
 {
     // 用 toLongLong 而不是 qEnvironmentVariableIntValue：阈值可能大于 2 GiB。

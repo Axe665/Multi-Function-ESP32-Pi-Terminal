@@ -444,6 +444,8 @@ void HypervisorClient::sendDbGrant()
 {
     if (!helloDone_ || !connected_) return;
     if (!session_ || !database_ || !database_->isOpen()) return;
+    // WAL 模式下只读 bind mount 不能创建 -shm：先 checkpoint，HV 用 immutable 打开。
+    database_->checkpoint();
     QByteArray key = session_->databaseKey();
     const QString path = database_->databasePath();
     if (key.size() != 32 || path.isEmpty()) {

@@ -45,6 +45,21 @@ private slots:
         QVERIFY2(!SqlCipherStore().cipherVersion().isEmpty() || true, "version probed after open");
     }
 
+    // 方案 §4.2：db.grant 前 checkpoint，WAL 内容落主库供 immutable 只读打开。
+    void checkpointTruncatesWal()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        UserDatabase db(dir.path());
+        QVERIFY(db.openForSession(QStringLiteral("usera"), keyOf('a')));
+        QVERIFY(db.appendSample(sampleWith(22.0, 1)));
+        QVERIFY(db.checkpoint());
+        QFile wal(db.databasePath() + QStringLiteral("-wal"));
+        if (wal.exists()) {
+            QVERIFY(wal.size() == 0);   // TRUNCATE 后 WAL 为空
+        }
+    }
+
     // 安全回归：WAL（若启用）必须是加密的，不能出现明文 payload。
     void walDoesNotLeakPlaintext()
     {
