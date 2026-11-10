@@ -31,7 +31,7 @@ public:
     };
 
     explicit OutboxSender(QObject *parent = nullptr);
-    void setConfig(const Config &config) { config_ = config; }
+    void setConfig(const Config &config);
     bool configured() const
     {
         return !config_.mqttHost.isEmpty()

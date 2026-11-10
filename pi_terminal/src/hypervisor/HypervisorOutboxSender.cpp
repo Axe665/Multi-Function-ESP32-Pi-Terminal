@@ -26,12 +26,31 @@ OutboxSender::OutboxSender(QObject *parent) : QObject(parent)
 {
     manager_ = new QNetworkAccessManager(this);
     mqtt_ = new MqttClient(this);
+    connect(mqtt_, &MqttClient::errorOccurred, this, [](const QString &message) {
+        qWarning("hypervisor outbox mqtt: %s", qPrintable(message));
+    });
+    connect(mqtt_, &MqttClient::ready, this, [] { qInfo("hypervisor outbox mqtt: ready"); });
     connect(mqtt_, &MqttClient::published, this, [this](quint16 packetId) {
         if (!store_) return;
         const qint64 rowId = mqttInflight_.take(packetId);
         if (rowId <= 0) return;
         if (store_->markOutboxSent(rowId, QDateTime::currentMSecsSinceEpoch())) ++delivered_;
     });
+}
+
+void OutboxSender::setConfig(const Config &config)
+{
+    config_ = config;
+    if (config_.mqttHost.isEmpty()) return;
+    MqttClient::Config mqtt;
+    mqtt.host = config_.mqttHost;
+    mqtt.port = config_.mqttPort == 0 ? 8883 : config_.mqttPort;
+    mqtt.topic = config_.mqttTopic;
+    mqtt.caFile = config_.mqttCaFile;
+    mqtt.certFile = config_.mqttCertFile;
+    mqtt.keyFile = config_.mqttKeyFile;
+    mqtt.useTls = true;
+    mqtt_->setConfig(mqtt);
 }
 
 int OutboxSender::flush(AnalyticsStore &store, qint64 nowMs)

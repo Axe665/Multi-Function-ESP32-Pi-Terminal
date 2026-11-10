@@ -839,6 +839,11 @@ if(BUILD_TESTING)
     target_link_libraries(backup_job_test PRIVATE terminal_security Qt6::Test)
     add_test(NAME backup_async_job COMMAND backup_job_test)
 
+    add_executable(mqtt_broker_integration_test tests/mqtt_broker_integration_test.cpp)
+    target_link_libraries(mqtt_broker_integration_test PRIVATE terminal_hypervisor Qt6::Test Qt6::Network)
+    add_test(NAME mqtt_broker_integration COMMAND mqtt_broker_integration_test)
+    set_tests_properties(mqtt_broker_integration PROPERTIES SKIP_RETURN_CODE 77)
+
     add_executable(mqtt_client_test tests/mqtt_client_test.cpp)
     target_link_libraries(mqtt_client_test PRIVATE terminal_core Qt6::Test Qt6::Network)
     add_test(NAME mqtt_client COMMAND mqtt_client_test)

@@ -17,6 +17,7 @@
 #include "linkit_pins.h"
 #include "bridge_pins.h"
 #include "rfid_service.h"
+#include "max17043.h"
 
 #define LINKIT_TASK_STACK_BYTES 8192U
 #define LINKIT_TASK_PRIORITY    8U
@@ -30,6 +31,7 @@
 #define PBRIDGE_UART            UART_NUM_0
 #define PBRIDGE_BAUD            115200
 #define PBRIDGE_ANNOUNCE_MS      3000U
+#define PBRIDGE_BATTERY_MS       5000U
 #define PBRIDGE_TX_GPIO         BRIDGE_UART_TX_GPIO
 #define PBRIDGE_RX_GPIO         BRIDGE_UART_RX_GPIO
 #define PBRIDGE_MODULE_ID       CONFIG_PBRIDGE_MODULE_ID
@@ -150,14 +152,19 @@ static void pbr_handle_command(const uint8_t *payload, size_t length, uint32_t s
                       (cJSON_IsNumber(command) && command->valuedouble == 1);
     const bool status = cJSON_IsString(command) && !strcmp(command->valuestring, "status");
     if (ping || status) {
-        char reply[512];
+        char reply[768];
+        char battery[96];
         const rfid_status_t rfid = rfid_service_status();
+        /* A missing gauge yields {"valid":false}; never a fabricated 0 %. */
+        (void)max17043_json(battery, sizeof(battery));
         snprintf(reply, sizeof(reply),
                  "{\"event\":\"%s\",\"request_sequence\":%lu,\"attached\":%s,\"module_id\":%u,"
+                 "\"battery\":%s,"
                  "\"rfid\":{\"enabled\":%s,\"online\":%s,\"version\":%u,\"reports\":%lu,"
                  "\"read_errors\":%lu,\"tx_failures\":%lu,\"last_error\":%d}}",
                  ping ? "pong" : "bridge_status", (unsigned long)sequence,
                  s_contact_attached ? "true" : "false", PBRIDGE_MODULE_ID,
+                 battery,
                  rfid.enabled ? "true" : "false", rfid.online ? "true" : "false",
                  rfid.version, (unsigned long)rfid.reports, (unsigned long)rfid.read_errors,
                  (unsigned long)rfid.tx_failures, (int)rfid.last_error);
@@ -270,6 +277,7 @@ static void linkit_task(void *arg)
     bool pbr_attached = false;
     linkit_state_t last_linkit_state = LINKIT_STATE_DISCONNECTED;
     TickType_t last_pbr_announce_tick = 0;
+    TickType_t last_battery_tick = 0;
     TickType_t removal_since = 0;
     uint8_t pbr_module_id = PBRIDGE_MODULE_ID;
 
@@ -340,6 +348,21 @@ static void linkit_task(void *arg)
                 };
                 (void)linkit_write_frame(&hb, 0);
             }
+        }
+
+        /* Battery telemetry is independent of module presence: the pack powers
+         * the whole terminal, not just the plug-in module. */
+        const TickType_t battery_now = xTaskGetTickCount();
+        if ((battery_now - last_battery_tick) >= pdMS_TO_TICKS(PBRIDGE_BATTERY_MS)) {
+            last_battery_tick = battery_now;
+            char battery[96];
+            char battery_event[192];
+            (void)max17043_json(battery, sizeof(battery));
+            const int battery_len = snprintf(battery_event, sizeof(battery_event),
+                "{\"event\":\"battery\",\"uptime_ms\":%lld,\"battery\":%s}",
+                (long long)(esp_timer_get_time() / 1000), battery);
+            if (battery_len > 0 && (size_t)battery_len < sizeof(battery_event))
+                (void)pbr_send_frame(1, battery_event);
         }
 
         linkit_link_status_t pbr_status = {0};
@@ -425,6 +448,8 @@ void app_main(void)
 
     ESP_LOGI(TAG, "pogo host ready: TX=GPIO%d RX=GPIO%d DET=GPIO%d",
              POGO_PIN_TX, POGO_PIN_RX, POGO_PIN_DET);
+    /* The fuel gauge is optional: an unpopulated part must not stop the bridge. */
+    ESP_ERROR_CHECK_WITHOUT_ABORT(max17043_start());
     /* Reader absence is recoverable and must never stop the LinkIt service. */
     ESP_ERROR_CHECK_WITHOUT_ABORT(rfid_service_start(pbr_send_frame));
 }

@@ -34,6 +34,13 @@ public:
     bool authenticated() const { return authenticated_; }
     void setAuthenticated(bool value) { authenticated_ = value; }
 
+    // 开发期明文通道（默认关闭，由 ORANGE_PI_PBR_PLAINTEXT 启用）。
+    // 公开仓库的桥板固件是明文 PBR1+CRC，不跑 pbr-secure-v1 握手；这里只
+    // 放行电量/诊断白名单事件，未认证通道仍不能伪造 attach/detach，
+    // 生产信任模型不变。事件带 "_plaintext": true 供上层区分出处。
+    void setPlaintextMode(bool value) { plaintextMode_ = value; }
+    bool plaintextMode() const { return plaintextMode_; }
+
     // PBR 握手所需的宿主能力。用回调注入，避免传输层依赖 terminal_security
     // 的 mbedtls / TrustStore 具体类型。
     struct HandshakeContext {
@@ -84,6 +91,7 @@ private:
     qint64 ttlOffsetMs_ = 0;
     bool ttlOffsetValid_ = false;
     bool authenticated_ = false;
+    bool plaintextMode_ = false;
     ReplayGuard replay_;
     EventDedup dedup_;
 
