@@ -14,6 +14,7 @@
 
 | 文件 | 主题 |
 |---|---|
+| `102-session-handoff-2026-11-11.md` | **会话交接**：v5–v13 端侧对齐现状、代码地图、契约、踩坑、命令手册、未完成项 |
 | `101-autocheckpoint-2026-11-11.md` | v13：授权窗口内关闭 wal_autocheckpoint，保护 HV immutable 读 |
 | `100-wal-readonly-2026-11-11.md` | v12：WAL 用户库与 HV 只读 bind mount 兼容（checkpoint + immutable=1 + busy_timeout） |
 | `99-v11-fixes-2026-11-11.md` | v11 修复：MQTT keepalive、证书固定、WAL 存储评估（p95 10.2ms→0.5ms，WAL 加密回归） |
