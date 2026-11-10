@@ -58,8 +58,8 @@ int main(int argc, char **argv)
                                       QStringLiteral("MQTT 端口（默认 8883）"), QStringLiteral("port"),
                                       QStringLiteral("8883"));
     QCommandLineOption mqttTopicOption(QStringLiteral("mqtt-topic"),
-                                       QStringLiteral("上报主题（默认 orpi/ingest）"),
-                                       QStringLiteral("topic"), QStringLiteral("orpi/ingest"));
+                                       QStringLiteral("上报主题（默认 orpi/v1/<device-id>/telemetry）"),
+                                       QStringLiteral("topic"));
     QCommandLineOption mqttCaOption(QStringLiteral("mqtt-ca"), QStringLiteral("MQTT CA PEM"),
                                     QStringLiteral("path"));
     QCommandLineOption mqttCertOption(QStringLiteral("mqtt-cert"),
@@ -141,8 +141,15 @@ int main(int argc, char **argv)
     if (parser.isSet(mqttHostOption)) {
         bool portOk = false;
         const quint16 port = parser.value(mqttPortOption).toUShort(&portOk);
+        // 方案附录 C：orpi/v1/{deviceId}/telemetry；未显式指定时按 device_id 生成。
+        QString mqttTopic = parser.value(mqttTopicOption);
+        if (mqttTopic.isEmpty()) {
+            const QString device = parser.value(deviceOption).trimmed();
+            mqttTopic = QStringLiteral("orpi/v1/%1/telemetry")
+                            .arg(device.isEmpty() ? QStringLiteral("orpi-terminal") : device);
+        }
         engine.setEdgeMqttConfig(parser.value(mqttHostOption), portOk ? port : 8883,
-                                 parser.value(mqttTopicOption), parser.value(mqttCaOption),
+                                 mqttTopic, parser.value(mqttCaOption),
                                  parser.value(mqttCertOption), parser.value(mqttKeyOption),
                                  parser.value(mqttAdviceTopicOption),
                                  parser.value(mqttCertPinOption));

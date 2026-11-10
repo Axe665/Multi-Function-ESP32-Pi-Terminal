@@ -45,13 +45,16 @@ private:
     qint64 lastFlushMs_ = 0;
     // 跨 flush 累计的小时桶：同一 subject × metric × 1h 最多贡献一次（方案 §4.6）。
     // 必须跨 flush 保留，否则逐个到达的用户会被互相挤掉，k 永远凑不齐。
+    // 方案 §0.1-20：端→边 5 min 批次，所以 emitted 是 per-subject 集合，
+    // 不是整个桶的布尔；每 5 min 只要有新的 ≥k 个 subject 就再发一批。
     struct HourBucket {
         qint64 hourMs = 0;
         QString metric;
         int moduleId = 0;
         // subject → 5m 特征；k 抑制按 subject 数判断，写 agg 时逐 subject 一行。
         QHash<QString, WindowFeature> subjects;
-        bool emitted = false;
+        // 本 1h 桶里已经出端过的 subject，避免重复贡献。
+        QSet<QString> emitted;
     };
     QHash<QString, HourBucket> buckets_;
     int suppressedBuckets_ = 0;

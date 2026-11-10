@@ -168,9 +168,10 @@ bool HypervisorEngine::enqueueOutbox(const QJsonObject &batch, qint64 nowMs)
 
 void HypervisorEngine::tickOutbox(qint64 nowMs)
 {
-    // 方案 §0.2：群体分析关闭时不发送任何 L2 聚合（已入队的行保留，重开后再发）。
-    if (!groupAnalyticsEnabled_) return;
+    // 方案 §4.8：关闭群体分析时不出端，但内存队列仍要按 1 h 超时丢弃并计数，
+    // 否则「开→入队→关」后残留批次会无限期驻留。
     drainMemoryOutbox(nowMs);
+    if (!groupAnalyticsEnabled_) return;
     outboxSender_.flush(analytics_, nowMs);
 }
 
@@ -181,6 +182,10 @@ void HypervisorEngine::drainMemoryOutbox(qint64 nowMs)
         if (it->first < cutoff) {
             ++outboxDropped_;
             it = memoryOutbox_.erase(it);
+            continue;
+        }
+        if (!groupAnalyticsEnabled_) {
+            ++it;  // 关闭期间只保留，不回写表
             continue;
         }
         if (analytics_.enqueueOutbox(QStringLiteral("telemetry"), it->second, nowMs)) {

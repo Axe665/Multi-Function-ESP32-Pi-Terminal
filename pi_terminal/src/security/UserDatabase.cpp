@@ -1131,13 +1131,78 @@ bool UserDatabase::migrateLegacyRecords()
 {
     if (!isOpen() || externalWritesBlocked_) return false;
 
-    void *check = nullptr;
-    if (!store_->prepare(QStringLiteral(
-            "SELECT value FROM meta WHERE key='legacy_module_records_migrated'"), &check))
-        return false;
-    const bool already = store_->step(check);
-    store_->finalize(check);
-    if (already) return true;
+    const auto readMeta = [this](const QString &key) -> QString {
+        void *stmt = nullptr;
+        QString value;
+        if (store_->prepare(QStringLiteral("SELECT value FROM meta WHERE key=?"), &stmt)) {
+            store_->bindText(stmt, 1, key);
+            if (store_->step(stmt)) value = store_->columnText(stmt, 0);
+            store_->finalize(stmt);
+        }
+        return value;
+    };
+    const auto writeMeta = [this](const QString &key, const QString &value) -> bool {
+        void *stmt = nullptr;
+        if (!store_->prepare(QStringLiteral(
+                "INSERT OR REPLACE INTO meta(key, value) VALUES(?, ?)"), &stmt))
+            return false;
+        store_->bindText(stmt, 1, key);
+        store_->bindText(stmt, 2, value);
+        const bool ok = !store_->step(stmt) && store_->lastSqliteCode() == 101;
+        store_->finalize(stmt);
+        return ok;
+    };
+    const auto tableExists = [this](const QString &name) {
+        void *stmt = nullptr;
+        if (!store_->prepare(QStringLiteral(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?"), &stmt))
+            return false;
+        store_->bindText(stmt, 1, name);
+        const bool exists = store_->step(stmt);
+        store_->finalize(stmt);
+        return exists;
+    };
+
+    // 旧版只做过一次全量迁移（legacy_module_records_migrated），之后手工录入仍写旧表；
+    // 这里改成增量：每张表记 rowid 水位，旧库第一次升级时只补迁迁移时间之后的新行。
+    const bool legacyDone = !readMeta(QStringLiteral("legacy_module_records_migrated")).isEmpty();
+    const qint64 legacyMigratedAt = readMeta(QStringLiteral("legacy_migrated_at")).toLongLong();
+
+    struct Plan {
+        const char *table;
+        const char *watermarkKey;
+    };
+    const Plan plans[] = {
+        {"samples", "legacy_rowid_samples"},
+        {"measurements", "legacy_rowid_measurements"},
+        {"readings", "legacy_rowid_readings"},
+    };
+    // 返回 false 表示表不存在或库未打开；sql 为空表示全量迁移。
+    const auto buildWhere = [&](const Plan &plan, QString *where) -> bool {
+        if (!tableExists(QString::fromLatin1(plan.table))) return false;
+        const QString wm = readMeta(QString::fromLatin1(plan.watermarkKey));
+        if (!wm.isEmpty()) {
+            *where = QStringLiteral(" WHERE rowid > %1").arg(wm.toLongLong());
+        } else if (legacyDone && legacyMigratedAt > 0) {
+            // 旧版迁移已覆盖迁移时间之前的行，只补迁移之后新写入的。
+            *where = QStringLiteral(" WHERE received_at_ms > %1").arg(legacyMigratedAt);
+        }
+        return true;
+    };
+
+    bool hasNew = false;
+    for (const Plan &plan : plans) {
+        QString where;
+        if (!buildWhere(plan, &where)) continue;
+        void *stmt = nullptr;
+        const QString sql = QStringLiteral("SELECT 1 FROM %1%2 LIMIT 1")
+                                .arg(QString::fromLatin1(plan.table), where);
+        if (!store_->prepare(sql, &stmt)) continue;
+        if (store_->step(stmt)) hasNew = true;
+        store_->finalize(stmt);
+        if (hasNew) break;
+    }
+    if (!hasNew) return true;
 
     if (!store_->exec(QStringLiteral("BEGIN IMMEDIATE"))) return false;
 
@@ -1165,120 +1230,131 @@ bool UserDatabase::migrateLegacyRecords()
         store_->finalize(stmt);
         return ok;
     };
+    const auto fail = [this]() {
+        store_->exec(QStringLiteral("ROLLBACK"));
+        return false;
+    };
 
     // samples -> sample.environment（module_id 旧表未记录，迁为 0=legacy）
     {
-        void *stmt = nullptr;
-        if (!store_->prepare(QStringLiteral(
-                "SELECT received_at_ms, sample_seq, device_id, temperature_c, humidity_rh,"
-                " pressure_hpa, light_lux, battery_v, battery_pct, source, valid FROM samples"),
-                &stmt)) {
-            store_->exec(QStringLiteral("ROLLBACK"));
-            return false;
-        }
-        while (store_->step(stmt)) {
-            QJsonObject payload;
-            if (!store_->columnIsNull(stmt, 1)) payload.insert(QStringLiteral("sample_seq"), store_->columnInt(stmt, 1));
-            if (!store_->columnIsNull(stmt, 2)) payload.insert(QStringLiteral("device_id"), store_->columnText(stmt, 2));
-            if (!store_->columnIsNull(stmt, 3)) payload.insert(QStringLiteral("temperature_c"), store_->columnDouble(stmt, 3));
-            if (!store_->columnIsNull(stmt, 4)) payload.insert(QStringLiteral("humidity_rh"), store_->columnDouble(stmt, 4));
-            if (!store_->columnIsNull(stmt, 5)) payload.insert(QStringLiteral("pressure_hpa"), store_->columnDouble(stmt, 5));
-            if (!store_->columnIsNull(stmt, 6)) payload.insert(QStringLiteral("light_lux"), store_->columnDouble(stmt, 6));
-            if (!store_->columnIsNull(stmt, 7)) payload.insert(QStringLiteral("battery_v"), store_->columnDouble(stmt, 7));
-            if (!store_->columnIsNull(stmt, 8)) payload.insert(QStringLiteral("battery_pct"), double(store_->columnInt(stmt, 8)));
-            const QString source = store_->columnText(stmt, 9);
-            const bool valid = store_->columnInt(stmt, 10) != 0;
-            const qint64 at = store_->columnInt(stmt, 0);
-            if (!insert(store_->columnText(stmt, 2), QStringLiteral("sample.environment"),
-                        QStringLiteral("sample"), at, at, source, payload, valid)) {
-                store_->finalize(stmt);
-                store_->exec(QStringLiteral("ROLLBACK"));
-                return false;
+        QString where;
+        if (buildWhere(plans[0], &where)) {
+            void *stmt = nullptr;
+            const QString sql = QStringLiteral(
+                "SELECT rowid, received_at_ms, sample_seq, device_id, temperature_c, humidity_rh,"
+                " pressure_hpa, light_lux, battery_v, battery_pct, source, valid FROM samples%1")
+                .arg(where);
+            if (!store_->prepare(sql, &stmt)) return fail();
+            qint64 maxRowid = readMeta(QString::fromLatin1(plans[0].watermarkKey)).toLongLong();
+            while (store_->step(stmt)) {
+                const qint64 rowid = store_->columnInt(stmt, 0);
+                QJsonObject payload;
+                if (!store_->columnIsNull(stmt, 2)) payload.insert(QStringLiteral("sample_seq"), store_->columnInt(stmt, 2));
+                if (!store_->columnIsNull(stmt, 3)) payload.insert(QStringLiteral("device_id"), store_->columnText(stmt, 3));
+                if (!store_->columnIsNull(stmt, 4)) payload.insert(QStringLiteral("temperature_c"), store_->columnDouble(stmt, 4));
+                if (!store_->columnIsNull(stmt, 5)) payload.insert(QStringLiteral("humidity_rh"), store_->columnDouble(stmt, 5));
+                if (!store_->columnIsNull(stmt, 6)) payload.insert(QStringLiteral("pressure_hpa"), store_->columnDouble(stmt, 6));
+                if (!store_->columnIsNull(stmt, 7)) payload.insert(QStringLiteral("light_lux"), store_->columnDouble(stmt, 7));
+                if (!store_->columnIsNull(stmt, 8)) payload.insert(QStringLiteral("battery_v"), store_->columnDouble(stmt, 8));
+                if (!store_->columnIsNull(stmt, 9)) payload.insert(QStringLiteral("battery_pct"), double(store_->columnInt(stmt, 9)));
+                const QString source = store_->columnText(stmt, 10);
+                const bool valid = store_->columnInt(stmt, 11) != 0;
+                const qint64 at = store_->columnInt(stmt, 1);
+                if (!insert(store_->columnText(stmt, 3), QStringLiteral("sample.environment"),
+                            QStringLiteral("sample"), at, at, source, payload, valid)) {
+                    store_->finalize(stmt);
+                    return fail();
+                }
+                maxRowid = qMax(maxRowid, rowid);
             }
+            store_->finalize(stmt);
+            if (!writeMeta(QString::fromLatin1(plans[0].watermarkKey), QString::number(maxRowid)))
+                return fail();
         }
-        store_->finalize(stmt);
     }
 
     // measurements -> measurement.blood_pressure
     {
-        void *stmt = nullptr;
-        if (!store_->prepare(QStringLiteral(
-                "SELECT received_at_ms, measured_at_ms, source, device_id, device_model, unit,"
-                " systolic, diastolic, pulse, valid FROM measurements"), &stmt)) {
-            store_->exec(QStringLiteral("ROLLBACK"));
-            return false;
-        }
-        while (store_->step(stmt)) {
-            QJsonObject payload;
-            if (!store_->columnIsNull(stmt, 3)) payload.insert(QStringLiteral("device_id"), store_->columnText(stmt, 3));
-            if (!store_->columnIsNull(stmt, 4)) payload.insert(QStringLiteral("device_model"), store_->columnText(stmt, 4));
-            if (!store_->columnIsNull(stmt, 5)) payload.insert(QStringLiteral("unit"), store_->columnText(stmt, 5));
-            if (!store_->columnIsNull(stmt, 6)) payload.insert(QStringLiteral("systolic"), store_->columnDouble(stmt, 6));
-            if (!store_->columnIsNull(stmt, 7)) payload.insert(QStringLiteral("diastolic"), store_->columnDouble(stmt, 7));
-            if (!store_->columnIsNull(stmt, 8)) payload.insert(QStringLiteral("pulse"), store_->columnDouble(stmt, 8));
-            const qint64 received = store_->columnInt(stmt, 0);
-            const qint64 recorded = store_->columnIsNull(stmt, 1) ? received : store_->columnInt(stmt, 1);
-            if (!store_->columnIsNull(stmt, 1)) payload.insert(QStringLiteral("measured_at"), recorded);
-            const QString source = store_->columnText(stmt, 2);
-            const bool valid = store_->columnInt(stmt, 9) != 0;
-            if (!insert(store_->columnText(stmt, 3), QStringLiteral("measurement.blood_pressure"),
-                        QStringLiteral("measurement"), recorded, received, source, payload, valid)) {
-                store_->finalize(stmt);
-                store_->exec(QStringLiteral("ROLLBACK"));
-                return false;
+        QString where;
+        if (buildWhere(plans[1], &where)) {
+            void *stmt = nullptr;
+            const QString sql = QStringLiteral(
+                "SELECT rowid, received_at_ms, measured_at_ms, source, device_id, device_model, unit,"
+                " systolic, diastolic, pulse, valid FROM measurements%1").arg(where);
+            if (!store_->prepare(sql, &stmt)) return fail();
+            qint64 maxRowid = readMeta(QString::fromLatin1(plans[1].watermarkKey)).toLongLong();
+            while (store_->step(stmt)) {
+                const qint64 rowid = store_->columnInt(stmt, 0);
+                QJsonObject payload;
+                if (!store_->columnIsNull(stmt, 4)) payload.insert(QStringLiteral("device_id"), store_->columnText(stmt, 4));
+                if (!store_->columnIsNull(stmt, 5)) payload.insert(QStringLiteral("device_model"), store_->columnText(stmt, 5));
+                if (!store_->columnIsNull(stmt, 6)) payload.insert(QStringLiteral("unit"), store_->columnText(stmt, 6));
+                if (!store_->columnIsNull(stmt, 7)) payload.insert(QStringLiteral("systolic"), store_->columnDouble(stmt, 7));
+                if (!store_->columnIsNull(stmt, 8)) payload.insert(QStringLiteral("diastolic"), store_->columnDouble(stmt, 8));
+                if (!store_->columnIsNull(stmt, 9)) payload.insert(QStringLiteral("pulse"), store_->columnDouble(stmt, 9));
+                const qint64 received = store_->columnInt(stmt, 1);
+                const qint64 recorded = store_->columnIsNull(stmt, 2) ? received : store_->columnInt(stmt, 2);
+                if (!store_->columnIsNull(stmt, 2)) payload.insert(QStringLiteral("measured_at"), recorded);
+                const QString source = store_->columnText(stmt, 3);
+                const bool valid = store_->columnInt(stmt, 10) != 0;
+                if (!insert(store_->columnText(stmt, 4), QStringLiteral("measurement.blood_pressure"),
+                            QStringLiteral("measurement"), recorded, received, source, payload, valid)) {
+                    store_->finalize(stmt);
+                    return fail();
+                }
+                maxRowid = qMax(maxRowid, rowid);
             }
+            store_->finalize(stmt);
+            if (!writeMeta(QString::fromLatin1(plans[1].watermarkKey), QString::number(maxRowid)))
+                return fail();
         }
-        store_->finalize(stmt);
     }
 
     // readings -> reading.generic
     {
-        void *stmt = nullptr;
-        if (!store_->prepare(QStringLiteral(
-                "SELECT received_at_ms, measured_at_ms, source, device_id, device_model,"
-                " metric, value, unit, valid FROM readings"), &stmt)) {
-            store_->exec(QStringLiteral("ROLLBACK"));
-            return false;
-        }
-        while (store_->step(stmt)) {
-            QJsonObject payload;
-            if (!store_->columnIsNull(stmt, 3)) payload.insert(QStringLiteral("device_id"), store_->columnText(stmt, 3));
-            if (!store_->columnIsNull(stmt, 4)) payload.insert(QStringLiteral("device_model"), store_->columnText(stmt, 4));
-            if (!store_->columnIsNull(stmt, 5)) payload.insert(QStringLiteral("metric"), store_->columnText(stmt, 5));
-            if (!store_->columnIsNull(stmt, 6)) payload.insert(QStringLiteral("value"), store_->columnDouble(stmt, 6));
-            if (!store_->columnIsNull(stmt, 7)) payload.insert(QStringLiteral("unit"), store_->columnText(stmt, 7));
-            const qint64 received = store_->columnInt(stmt, 0);
-            const qint64 recorded = store_->columnIsNull(stmt, 1) ? received : store_->columnInt(stmt, 1);
-            if (!store_->columnIsNull(stmt, 1)) payload.insert(QStringLiteral("measured_at"), recorded);
-            const QString source = store_->columnText(stmt, 2);
-            const bool valid = store_->columnInt(stmt, 8) != 0;
-            if (!insert(store_->columnText(stmt, 3), QStringLiteral("reading.generic"),
-                        QStringLiteral("reading"), recorded, received, source, payload, valid)) {
-                store_->finalize(stmt);
-                store_->exec(QStringLiteral("ROLLBACK"));
-                return false;
+        QString where;
+        if (buildWhere(plans[2], &where)) {
+            void *stmt = nullptr;
+            const QString sql = QStringLiteral(
+                "SELECT rowid, received_at_ms, measured_at_ms, source, device_id, device_model,"
+                " metric, value, unit, valid FROM readings%1").arg(where);
+            if (!store_->prepare(sql, &stmt)) return fail();
+            qint64 maxRowid = readMeta(QString::fromLatin1(plans[2].watermarkKey)).toLongLong();
+            while (store_->step(stmt)) {
+                const qint64 rowid = store_->columnInt(stmt, 0);
+                QJsonObject payload;
+                if (!store_->columnIsNull(stmt, 4)) payload.insert(QStringLiteral("device_id"), store_->columnText(stmt, 4));
+                if (!store_->columnIsNull(stmt, 5)) payload.insert(QStringLiteral("device_model"), store_->columnText(stmt, 5));
+                if (!store_->columnIsNull(stmt, 6)) payload.insert(QStringLiteral("metric"), store_->columnText(stmt, 6));
+                if (!store_->columnIsNull(stmt, 7)) payload.insert(QStringLiteral("value"), store_->columnDouble(stmt, 7));
+                if (!store_->columnIsNull(stmt, 8)) payload.insert(QStringLiteral("unit"), store_->columnText(stmt, 8));
+                const qint64 received = store_->columnInt(stmt, 1);
+                const qint64 recorded = store_->columnIsNull(stmt, 2) ? received : store_->columnInt(stmt, 2);
+                if (!store_->columnIsNull(stmt, 2)) payload.insert(QStringLiteral("measured_at"), recorded);
+                const QString source = store_->columnText(stmt, 3);
+                const bool valid = store_->columnInt(stmt, 9) != 0;
+                if (!insert(store_->columnText(stmt, 4), QStringLiteral("reading.generic"),
+                            QStringLiteral("reading"), recorded, received, source, payload, valid)) {
+                    store_->finalize(stmt);
+                    return fail();
+                }
+                maxRowid = qMax(maxRowid, rowid);
             }
+            store_->finalize(stmt);
+            if (!writeMeta(QString::fromLatin1(plans[2].watermarkKey), QString::number(maxRowid)))
+                return fail();
         }
-        store_->finalize(stmt);
     }
 
-    if (!store_->exec(QStringLiteral(
-            "INSERT OR REPLACE INTO meta(key, value) VALUES('legacy_module_records_migrated', '1')"))) {
-        store_->exec(QStringLiteral("ROLLBACK"));
-        return false;
+    if (!writeMeta(QStringLiteral("legacy_module_records_migrated"), QStringLiteral("1")))
+        return fail();
+    // 30 天只读期从首次迁移算起，升级时不能重置。
+    if (legacyMigratedAt <= 0
+        && !writeMeta(QStringLiteral("legacy_migrated_at"),
+                      QString::number(QDateTime::currentMSecsSinceEpoch()))) {
+        return fail();
     }
-    // 方案 §3.4：记录迁移时间，旧表保留 30 天只读后 DROP。
-    const QString migratedAt = QString::number(QDateTime::currentMSecsSinceEpoch());
-    if (!store_->exec(QStringLiteral(
-            "INSERT OR REPLACE INTO meta(key, value) VALUES('legacy_migrated_at', '%1')")
-            .arg(migratedAt))) {
-        store_->exec(QStringLiteral("ROLLBACK"));
-        return false;
-    }
-    if (!store_->exec(QStringLiteral("COMMIT"))) {
-        store_->exec(QStringLiteral("ROLLBACK"));
-        return false;
-    }
+    if (!store_->exec(QStringLiteral("COMMIT"))) return fail();
     return true;
 }
 
@@ -1349,6 +1425,12 @@ int UserDatabase::pruneLegacyTables(qint64 nowMs, int retentionDays) {
     if (migratedAt <= 0) return 0;
     const qint64 day = 24LL * 60 * 60 * 1000;
     if (nowMs - migratedAt < qMax(1, retentionDays) * day) return 0;
+
+    // 方案 §3.7：DROP 前必须把迁移之后新写入的旧表行补齐，否则用户会丢数据。
+    if (!migrateLegacyRecords()) {
+        qWarning("legacy prune skipped: incremental migration failed");
+        return 0;
+    }
 
     const auto tableExists = [this](const QString &name) {
         void *existsStmt = nullptr;

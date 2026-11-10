@@ -25,7 +25,7 @@ public:
         // 方案 §4.6：配置了 broker 时优先 MQTT（TLS+mTLS），否则走 HTTPS。
         QString mqttHost;
         quint16 mqttPort = 8883;
-        QString mqttTopic = QStringLiteral("orpi/ingest");
+        QString mqttTopic = QStringLiteral("orpi/v1/{deviceId}/telemetry");
         // 边/云返回建议的订阅主题（契约未定，先占位）。
         QString mqttAdviceTopic;
         QString mqttCaFile;

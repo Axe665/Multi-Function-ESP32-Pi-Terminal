@@ -14,6 +14,7 @@
 
 | 文件 | 主题 |
 |---|---|
+| `104-v15-fixes-2026-11-11.md` | v15 修复：subject 16 hex 裁决、5 min 批次 per-subject、outbox 双写/JSONL 丢批/旧表增量迁移、MQTT 主题与 TXT `ca_fp`、静态地址、删除权撤回 outbox |
 | `103-dev-deploy-egress-2026-11-11.md` | 开发机部署不再启用 orpi-egress：绑 app.slice 会掐断整个用户会话（含 DSH/微信） |
 | `102-session-handoff-2026-11-11.md` | **会话交接**：v5–v13 端侧对齐现状、代码地图、契约、踩坑、命令手册、未完成项 |
 | `101-autocheckpoint-2026-11-11.md` | v13：授权窗口内关闭 wal_autocheckpoint，保护 HV immutable 读 |

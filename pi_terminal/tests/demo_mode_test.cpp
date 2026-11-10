@@ -27,7 +27,7 @@ private slots:
                  QStringLiteral("demo-init"));
         QVERIFY(!record.value(QStringLiteral("build")).toString().isEmpty());
         const QJsonArray users = record.value(QStringLiteral("users")).toArray();
-        QCOMPARE(users.size(), 5);
+        QCOMPARE(users.size(), 10);
         for (const QJsonValue &value : users) {
             const QJsonObject user = value.toObject();
             QCOMPARE(user.value(QStringLiteral("consent")).toString(),
@@ -49,7 +49,7 @@ private slots:
         const QJsonObject after = second.consentRecord();
         QCOMPARE(after.value(QStringLiteral("generated_at")).toDouble(),
                  before.value(QStringLiteral("generated_at")).toDouble());
-        QCOMPARE(second.consentUsers(), 5);
+        QCOMPARE(second.consentUsers(), 10);
     }
 };
 

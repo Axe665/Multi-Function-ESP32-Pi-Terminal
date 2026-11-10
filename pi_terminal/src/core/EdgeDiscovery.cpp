@@ -1,5 +1,9 @@
 #include "core/EdgeDiscovery.h"
 
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QProcess>
 #include <QStandardPaths>
@@ -66,20 +70,25 @@ std::optional<EdgeDiscovery::EdgeService> EdgeDiscovery::parseResolvedLine(const
         if (equals <= 0) continue;
         service.txt.insert(unescape(pair.left(equals)), unescape(pair.mid(equals + 1)));
     }
+    // 方案附录 C 的 TXT 字段是 ca_fp；历史边固件用 ca，两种都接受。
     service.caFingerprint = service.txt.value(QStringLiteral("ca"));
+    if (service.caFingerprint.isEmpty())
+        service.caFingerprint = service.txt.value(QStringLiteral("ca_fp"));
     return service;
 }
 
 void EdgeDiscovery::start()
 {
     if (process_) stop();
+    edges_.clear();
+    rejected_ = 0;
+    // 方案 §5.9：静态地址兜底，mDNS 不可用时仍能列出已配置的边。
+    loadStaticEndpoints();
+    emit changed();
     if (!available()) {
         emit discoveryFailed(QStringLiteral("avahi-browse not installed"));
         return;
     }
-    edges_.clear();
-    rejected_ = 0;
-    emit changed();
     process_ = new QProcess(this);
     process_->setProgram(QStringLiteral("avahi-browse"));
     // -r 解析、-p 可解析输出、-t 浏览结束即退出。
@@ -121,9 +130,14 @@ void EdgeDiscovery::consumeLine(const QString &line)
         {QStringLiteral("ca"), parsed->caFingerprint},
     };
     for (auto it = parsed->txt.constBegin(); it != parsed->txt.constEnd(); ++it) {
-        if (it.key() == QLatin1String("ca")) continue;
+        if (it.key() == QLatin1String("ca") || it.key() == QLatin1String("ca_fp")) continue;
         entry.insert(it.key(), it.value());
     }
+    addEdge(entry);
+}
+
+void EdgeDiscovery::addEdge(const QVariantMap &entry)
+{
     for (const QVariant &value : edges_) {
         const QVariantMap existing = value.toMap();
         if (existing.value(QStringLiteral("name")) == entry.value(QStringLiteral("name"))
@@ -132,6 +146,40 @@ void EdgeDiscovery::consumeLine(const QString &line)
     }
     edges_.append(entry);
     emit changed();
+}
+
+void EdgeDiscovery::loadStaticEndpoints()
+{
+    // 方案 §5.9：/etc/orange-pi-terminal/edge.json；环境变量可覆盖（测试/联调）。
+    QString path = qEnvironmentVariable("ORPI_EDGE_STATIC_FILE").trimmed();
+    if (path.isEmpty()) path = QStringLiteral("/etc/orange-pi-terminal/edge.json");
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) return;
+    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
+    if (!doc.isObject()) return;
+    QJsonArray list = doc.object().value(QStringLiteral("edges")).toArray();
+    if (list.isEmpty() && (doc.object().contains(QStringLiteral("address"))
+                           || doc.object().contains(QStringLiteral("host"))))
+        list.append(doc.object());
+    for (const QJsonValue &value : list) {
+        const QJsonObject edge = value.toObject();
+        QString ca = edge.value(QStringLiteral("ca")).toString();
+        if (ca.isEmpty()) ca = edge.value(QStringLiteral("ca_fp")).toString();
+        if (!fingerprintMatches(trusted_, ca)) {
+            ++rejected_;
+            continue;
+        }
+        const QString address = edge.value(QStringLiteral("address")).toString();
+        if (address.isEmpty()) continue;
+        addEdge(QVariantMap{
+            {QStringLiteral("name"), edge.value(QStringLiteral("name")).toString(QStringLiteral("static-edge"))},
+            {QStringLiteral("host"), edge.value(QStringLiteral("host")).toString()},
+            {QStringLiteral("address"), address},
+            {QStringLiteral("port"), static_cast<quint16>(edge.value(QStringLiteral("port")).toInt(8883))},
+            {QStringLiteral("ca"), ca},
+            {QStringLiteral("static"), true},
+        });
+    }
 }
 
 void EdgeDiscovery::finish()

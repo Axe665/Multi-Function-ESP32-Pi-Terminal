@@ -110,6 +110,8 @@ private slots:
         engine.setAnalyticsPath(analyticsDir.filePath(QStringLiteral("analytics.db")));
         QTemporaryDir outbox;
         engine.setServerSideOutbox(outbox.filePath(QStringLiteral("outbox.jsonl")));
+        // 未开群体分析时 report.now 会跳过 flush，测到的只是 prune（空测）。
+        engine.setGroupAnalyticsEnabled(true);
         HypervisorEngine::Session sessions[5];
         for (int i = 0; i < 5; ++i) {
             sessions[i].bound = true;

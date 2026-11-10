@@ -12,7 +12,7 @@
 
 namespace {
 constexpr auto kSchema = "orpi.demo.consent.v1";
-constexpr int kDemoUsers = 5;
+constexpr int kDemoUsers = 10;  // 方案 §0.1-v2.1-9：每台 8–10 个模拟用户
 }  // namespace
 
 DemoMode::DemoMode(QObject *parent) : QObject(parent) {}

@@ -1587,6 +1587,76 @@ private slots:
         }
     }
 
+    // 方案 §0.1-20：端→边 5 min 批次；同一 1h 桶里新到的 subject 必须能再出一批。
+    void serverSideEmitsNewSubjectsAfterFirstBatch()
+    {
+        FeatureStore store;
+        RecordInput input;
+        input.record = QStringLiteral("measurement.blood_pressure");
+        input.moduleId = 83;
+        input.moduleInstance = QStringLiteral("bp-1");
+        input.payload = payload(150, 95, 105);
+        const auto ingest = [&](int user, qint64 now) {
+            for (int i = 2; i >= 0; --i) {
+                input.tsMs = now - i * 60000;
+                QVERIFY(store.ingest(fakeSubject(user), input, now).accepted);
+            }
+        };
+        for (int user = 0; user < 5; ++user) ingest(user, kNow);
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        ServerSideAggregator aggregator;
+        aggregator.setOutbox(dir.filePath(QStringLiteral("outbox.jsonl")),
+                             QStringLiteral("dev-1"), QStringLiteral("edge-1"));
+        QCOMPARE(aggregator.flush(store, kNow, true), 3);
+        // 同一小时桶再进 5 个新 subject；5 min 后必须再出一批，而不是等下一个整点。
+        for (int user = 5; user < 10; ++user) ingest(user, kNow + 5 * 60 * 1000);
+        QCOMPARE(aggregator.flush(store, kNow + 5 * 60 * 1000, false), 3);
+        QFile file(dir.filePath(QStringLiteral("outbox.jsonl")));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        int batches = 0;
+        for (const QByteArray &line : file.readAll().split('\n')) {
+            if (!line.trimmed().isEmpty()) ++batches;
+        }
+        QCOMPARE(batches, 2);
+    }
+
+    // 方案 §4.6/§11.4：一次 flush 只能产生一条 telemetry，不能双写 outbox 表。
+    void serverSideQueuesOutboxOncePerFlush()
+    {
+        FeatureStore store;
+        RecordInput input;
+        input.record = QStringLiteral("measurement.blood_pressure");
+        input.moduleId = 83;
+        input.moduleInstance = QStringLiteral("bp-1");
+        input.payload = payload(150, 95, 105);
+        for (int user = 0; user < 5; ++user) {
+            for (int i = 2; i >= 0; --i) {
+                input.tsMs = kNow - i * 60000;
+                QVERIFY(store.ingest(fakeSubject(user), input, kNow).accepted);
+            }
+        }
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QByteArray key("0123456789abcdef0123456789abcdef");
+        AnalyticsStore analytics;
+        QString error;
+        QVERIFY2(analytics.open(dir.filePath(QStringLiteral("analytics.db")), key, &error),
+                 qPrintable(error));
+        ServerSideAggregator aggregator;
+        aggregator.setAnalytics(&analytics);
+        aggregator.setOutbox(dir.filePath(QStringLiteral("outbox.jsonl")),
+                             QStringLiteral("dev-1"), QStringLiteral("edge-1"));
+        int calls = 0;
+        aggregator.setOutboxQueue([&](const QJsonObject &batch, qint64 now) {
+            ++calls;
+            return analytics.enqueueOutbox(QStringLiteral("telemetry"), batch, now);
+        });
+        QVERIFY(aggregator.flush(store, kNow, true) > 0);
+        QCOMPARE(calls, 1);
+        QCOMPARE(analytics.count(QStringLiteral("outbox")), 1);
+    }
+
     void rulesNoHitAndDefaultCount()
     {
         RuleEngine rules;

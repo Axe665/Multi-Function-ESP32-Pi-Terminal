@@ -18,7 +18,7 @@ public:
     struct Config {
         QString host;
         quint16 port = 8883;
-        QString topic = QStringLiteral("orpi/ingest");
+        QString topic = QStringLiteral("orpi/v1/{deviceId}/telemetry");
         QString clientId;
         QString caFile;
         QString certFile;

@@ -50,6 +50,12 @@ if ldd /usr/libexec/orange-pi-terminal/mt-hypervisor 2>/dev/null | grep -q "not 
 fi
 install -Dm644 "$ROOT/pi_terminal/config/hypervisor-rules.default.json" \
     /usr/share/orange-pi-terminal/hypervisor-rules.default.json
+# 方案 §4.4：规则包目录形态（{models,rules}）；模型目录随模型层落地。
+install -Dm644 "$ROOT/pi_terminal/config/hypervisor-rules.default.json" \
+    /usr/share/orange-pi-terminal/rules/hypervisor-rules.default.json
+# 方案 §8.2：文本脱敏词典；之前只有正则，词典缺失。
+install -Dm644 "$ROOT/pi_terminal/packaging/redact-dict.txt" \
+    /usr/share/orange-pi-terminal/redact-dict.txt
 # 方案 §4.1 的单元名与 socket 路径统一为 mt-hypervisor；旧 hypervisord.* 只做迁移清理。
 install -Dm644 "$ROOT/pi_terminal/packaging/mt-hypervisor.socket" \
     /etc/systemd/system/mt-hypervisor.socket

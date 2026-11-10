@@ -313,6 +313,19 @@ private slots:
 
     // 报告 §6.1：模块历史必须落在每用户加密库里，不再写明文 JSON。
     // 方案 §8.3 可携带：导出本人 L0，缺失指标不伪造 0，不含 audit。
+    // 方案 §3.7：迁移是一次性的，但用户之后仍会写旧表；再迁移必须能补上。
+    void legacyRowsWrittenAfterMigrationAreMigrated()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        UserDatabase db(dir.path());
+        QVERIFY(db.openForSession(QStringLiteral("legacyuser"), keyOf('a')));
+        const int before = db.moduleRecordCount();
+        QVERIFY(db.appendManualReading(120.0, QStringLiteral("mmHg"), QStringLiteral("manual")));
+        QVERIFY(db.migrateLegacyRecords());
+        QVERIFY2(db.moduleRecordCount() > before, "reading written after first migration was lost");
+    }
+
     void exportL0CarriesOwnDataOnly() {
         UserDatabase db(root_());
         QVERIFY(db.openForSession(QStringLiteral("alice"), keyOf('a')));

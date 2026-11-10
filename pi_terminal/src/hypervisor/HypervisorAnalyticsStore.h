@@ -32,12 +32,18 @@ public:
     bool insertAdvice(const QString &subject, int moduleId, const AdviceItem &item,
                       const QString &source, qint64 nowMs);
     bool enqueueOutbox(const QString &kind, const QJsonObject &payload, qint64 nowMs);
+    // 方案 §11.2：5 min 批次 <100 ms。把一次 flush 的多行写入并到一个事务，
+    // 避免 SQLCipher 每行一次提交。
+    bool beginBatch();
+    bool commitBatch();
     // 方案 §8.1/§8.2：L1 聚合 90 天、L3 建议文本 365 天、L2 批次（已发送 outbox）30 天；
     // 方案 §0.1-20：断网 outbox 只保留 7 天，未发送的超期行同样丢弃（计数）。
     int prune(qint64 nowMs, int aggRetentionDays = 90, int adviceRetentionDays = 365,
               int outboxRetentionDays = 30, int outboxUnsentRetentionDays = 7);
     // 方案 §8.3 删除权：按 per-subject 贡献删除；剩余 subject <k 的桶整桶丢弃。
     int deleteSubject(const QString &subject, int kAnonymity = 5);
+    // 方案 §8.3：删除权也要覆盖还没出端的 outbox 批次，否则 7 天内仍会带假名出端。
+    int deleteSubjectOutbox(const QString &subject, int kAnonymity = 5);
 
     int count(const QString &table) const;
 

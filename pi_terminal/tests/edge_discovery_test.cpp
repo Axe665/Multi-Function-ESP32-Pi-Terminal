@@ -20,6 +20,18 @@ private slots:
         QCOMPARE(service->txt.value(QStringLiteral("path")), QStringLiteral("/v1"));
     }
 
+    // 方案附录 C：TXT 字段是 ca_fp；历史固件用 ca，两种都要认。
+    void acceptsCaFpTxtRecord()
+    {
+        const auto service = EdgeDiscovery::parseResolvedLine(QStringLiteral(
+            "=;eth0;IPv4;edge-1;_orpi-edge._tcp;local;host.local;192.168.1.2;8443;"
+            "\"v=1,id=edge-1,port=8443,ca_fp=aa:bb:cc\";"));
+        QVERIFY(service.has_value());
+        QCOMPARE(service->caFingerprint, QStringLiteral("aa:bb:cc"));
+        QVERIFY(EdgeDiscovery::fingerprintMatches(QStringLiteral("aabbcc"),
+                                                  service->caFingerprint));
+    }
+
     void rejectsMalformedLines()
     {
         QVERIFY(!EdgeDiscovery::parseResolvedLine(QStringLiteral("+;eth0;IPv4;edge")).has_value());

@@ -1,6 +1,7 @@
 #include "hypervisor/ServerSideAggregator.h"
 #include "hypervisor/HypervisorTextFilter.h"
 
+#include <QDebug>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -9,6 +10,7 @@
 #include <QJsonObject>
 #include <QMap>
 #include <QSet>
+#include <QStringList>
 
 #include <algorithm>
 #include <cmath>
@@ -22,12 +24,21 @@ void ServerSideAggregator::setOutbox(const QString &path, const QString &deviceI
     deviceId_ = deviceId.isEmpty() ? QStringLiteral("orpi-terminal") : deviceId;
     edgeId_ = edgeId.isEmpty() ? QStringLiteral("local-edge") : edgeId;
     lastFlushMs_ = 0;
+    lastPruneMs_ = 0;
 }
 
 int ServerSideAggregator::flush(const FeatureStore &store, qint64 nowMs, bool force, QString *error)
 {
     if (error) error->clear();
     if (path_.isEmpty()) return 0;
+
+    // 方案 §4.2/§8.1：保留期 prune 与出队解耦，每小时跑一次。
+    // 之前挂在 outbox 入队分支里，修掉双写后会彻底失效。
+    if (analytics_ && analytics_->isOpen()
+        && (lastPruneMs_ == 0 || nowMs - lastPruneMs_ >= 3600000LL)) {
+        analytics_->prune(nowMs);
+        lastPruneMs_ = nowMs;
+    }
     if (!force && lastFlushMs_ > 0 && nowMs - lastFlushMs_ < kMinIntervalMs) return 0;
 
     // 清理 2 小时前的桶，避免无界增长。
@@ -48,66 +59,76 @@ int ServerSideAggregator::flush(const FeatureStore &store, qint64 nowMs, bool fo
             bucket.hourMs = hourBucket;
             bucket.metric = metric.metric;
             bucket.moduleId = metric.moduleId;
-            if (bucket.subjects.contains(snapshot.userKey)) continue;
             bucket.subjects.insert(snapshot.userKey, feature);
         }
     }
 
+    // 方案 §11.2：一次 flush 的 agg/outbox 写入合到一个事务，避免 SQLCipher 每行提交。
+    const bool batching = analytics_ && analytics_->isOpen() && analytics_->beginBatch();
     QJsonArray aggregates;
     for (auto it = buckets_.begin(); it != buckets_.end(); ++it) {
         HourBucket &bucket = it.value();
-        if (bucket.emitted) continue;             // 1 h 内只写一次
-        if (bucket.hourMs != hourBucket) continue; // 只写当前小时
-        const int subjects = bucket.subjects.size();
+        if (bucket.hourMs != hourBucket) continue;
+        const int totalSubjects = bucket.subjects.size();
+        if (totalSubjects < kAnonymity) {
+            ++suppressedBuckets_;
+            lastSuppressedReason_ = QStringLiteral("k_too_small");
+            continue;
+        }
+        // 方案 §0.1-20：每 5 min 只要本 1h 桶里有新的 ≥k 个 subject，就再发一批；
+        // 已出端的 subject 不再重复贡献（方案 §4.6）。
+        QStringList pending;
+        pending.reserve(totalSubjects);
         int samples = 0;
         double meanSum = 0.0;
         double slopeSum = 0.0;
         double zSum = 0.0;
-        for (const WindowFeature &feature : bucket.subjects) {
-            samples += feature.n;
-            meanSum += feature.mean;
-            slopeSum += feature.slope;
-            zSum += feature.z;
-        }
-        if (subjects < kAnonymity || samples < kAnonymity) {
-            ++suppressedBuckets_;
-            lastSuppressedReason_ = samples < kAnonymity ? QStringLiteral("samples_too_small")
-                                                         : QStringLiteral("k_too_small");
-            continue;
-        }
-        // 方案 §4.6/§0.2-14：subject 只保留前 16 hex 用于边内去重（64-bit，不可还原）。
-        QStringList prefixes;
-        prefixes.reserve(bucket.subjects.size());
         for (auto subject = bucket.subjects.constBegin(); subject != bucket.subjects.constEnd();
              ++subject) {
-            prefixes.append(subject.key().left(16));
+            if (bucket.emitted.contains(subject.key())) continue;
+            pending.append(subject.key());
+            samples += subject.value().n;
+            meanSum += subject.value().mean;
+            slopeSum += subject.value().slope;
+            zSum += subject.value().z;
         }
-        prefixes.sort();
+        // 整桶够 k 但本批新增不足：等后续 subject，不能把已发过的再算一遍。
+        if (pending.size() < kAnonymity || samples < kAnonymity) {
+            lastSuppressedReason_ = samples < kAnonymity ? QStringLiteral("samples_too_small")
+                                                         : QStringLiteral("pending_too_small");
+            continue;
+        }
+        pending.sort();
+        const int nSubjects = pending.size();
+        for (const QString &subject : pending) {
+            bucket.emitted.insert(subject);
+            // 方案 §4.2 设备聚合库：逐 subject 落 agg；k<5 的桶不进入。
+            if (analytics_ && analytics_->isOpen()) {
+                analytics_->upsertAggregate(bucket.metric, bucket.hourMs, subject, bucket.moduleId,
+                                            bucket.subjects.value(subject), nowMs);
+            }
+        }
+        // 方案 §4.6：subject 只保留前 16 hex 用于边内去重（64-bit，不可还原）。
         QJsonArray subjectArray;
-        for (const QString &prefix : prefixes) subjectArray.append(prefix);
+        for (const QString &subject : pending) subjectArray.append(subject.left(16));
         aggregates.append(QJsonObject{
             {QStringLiteral("metric"), bucket.metric},
             {QStringLiteral("module_id"), bucket.moduleId},
-            {QStringLiteral("n_subjects"), subjects},
+            {QStringLiteral("n_subjects"), nSubjects},
             {QStringLiteral("n_samples"), samples},
             // 出端前二次脱敏：均值保留 1 位小数（方案 §4.6）。
-            {QStringLiteral("mean"), std::round((meanSum / subjects) * 10.0) / 10.0},
-            {QStringLiteral("slope"), slopeSum / subjects},
-            {QStringLiteral("z"), zSum / subjects},
+            {QStringLiteral("mean"), std::round((meanSum / nSubjects) * 10.0) / 10.0},
+            {QStringLiteral("slope"), slopeSum / nSubjects},
+            {QStringLiteral("z"), zSum / nSubjects},
             {QStringLiteral("k"), kAnonymity},
             {QStringLiteral("subjects"), subjectArray},
         });
-        // 方案 §4.2 设备聚合库：逐 subject 落 agg；k<5 的桶不进入。
-        if (analytics_ && analytics_->isOpen()) {
-            for (auto subject = bucket.subjects.constBegin(); subject != bucket.subjects.constEnd();
-                 ++subject) {
-                analytics_->upsertAggregate(bucket.metric, bucket.hourMs, subject.key(),
-                                            bucket.moduleId, subject.value(), nowMs);
-            }
-        }
-        bucket.emitted = true;
     }
-    if (aggregates.isEmpty()) return 0;
+    lastFlushMs_ = nowMs;
+    if (aggregates.isEmpty()) {
+        if (batching) analytics_->commitBatch();
+        return 0;
+    }
 
     // 方案 §4.6：云不可达时由本地规则给低精度建议（confidence=low），随 telemetry 一起入队。
     QJsonArray advice;
@@ -144,13 +165,6 @@ int ServerSideAggregator::flush(const FeatureStore &store, qint64 nowMs, bool fo
         if (advice.size() >= 4) break;
     }
 
-    QDir().mkpath(QFileInfo(path_).absolutePath());
-    QFile file(path_);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Append)) {
-        if (error) *error = file.errorString();
-        return 0;
-    }
-    QFile::setPermissions(path_, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
     const QJsonObject batch{
         {QStringLiteral("schema"), QStringLiteral("orpi.telemetry.v1")},
         {QStringLiteral("device_id"), deviceId_},
@@ -165,21 +179,32 @@ int ServerSideAggregator::flush(const FeatureStore &store, qint64 nowMs, bool fo
                                                  {QStringLiteral("pseudonym"), QStringLiteral("hmac16")},
                                                  {QStringLiteral("raw"), false}}},
     };
-    const QByteArray encoded = QJsonDocument(batch).toJson(QJsonDocument::Compact);
-    file.write(encoded);
-    file.write("\n");
-    file.close();
-    // outbox 表是后续 C4 出端的队列（JSONL 仍保留给现有联调）。
-    if (outboxQueue_ && !outboxQueue_(batch, nowMs)) {
-        // 引擎已把批次放进内存队列（磁盘满），这里不再重复写库。
+
+    // 方案 §4.6：outbox 表/内存队列是主路径；engine 存在时由它决定写表还是进内存。
+    // 不能在这里再写一次表——旧实现 `!outboxQueue_(...)` 的条件会把成功路径写成双份。
+    bool queued = false;
+    if (outboxQueue_) {
+        queued = outboxQueue_(batch, nowMs);
     } else if (analytics_ && analytics_->isOpen()) {
-        analytics_->enqueueOutbox(QStringLiteral("telemetry"), batch, nowMs);
-        if (nowMs - lastPruneMs_ >= 3600000LL) {
-            analytics_->prune(nowMs);
-            lastPruneMs_ = nowMs;
-        }
+        queued = analytics_->enqueueOutbox(QStringLiteral("telemetry"), batch, nowMs);
     }
-    lastFlushMs_ = nowMs;
+    if (!queued && !outboxQueue_) {
+        qWarning("server-side outbox enqueue failed (no engine fallback)");
+    }
+    if (batching) analytics_->commitBatch();
+
+    // JSONL 只是联调旁路：写失败不能丢主队列里的批次。
+    QDir().mkpath(QFileInfo(path_).absolutePath());
+    QFile file(path_);
+    if (file.open(QIODevice::WriteOnly | QIODevice::Append)) {
+        QFile::setPermissions(path_, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+        file.write(QJsonDocument(batch).toJson(QJsonDocument::Compact));
+        file.write("\n");
+        file.close();
+    } else {
+        qWarning("server-side outbox jsonl unavailable: %s", qPrintable(file.errorString()));
+    }
+
     return aggregates.size();
 }
 

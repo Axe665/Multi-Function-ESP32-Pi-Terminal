@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# 方案 §11.1 稳定性验收：采样 hypervisord RSS，判定 72h 内存增长 <5%。
+# 方案 §11.1 稳定性验收：采样 mt-hypervisor RSS，判定 72h 内存增长 <5%。
 #
 # 用法：
 #   tools/perf/hypervisor_stability.sh [小时数=72] [采样间隔秒=300] [pid]
-#   # pid 缺省时自动找 hypervisord
+#   # pid 缺省时自动找 mt-hypervisor
 # 输出：CSV（时间, RSS KB, 线程数）到 stdout；结论写 stderr。
 set -euo pipefail
 
@@ -16,10 +16,10 @@ END=$((SECONDS + DURATION))
 OUT="${ORPI_STABILITY_OUT:-/tmp/hypervisor-stability.csv}"
 
 if [ -z "$PID" ]; then
-    PID="$(pgrep -f 'hypervisord' | head -1 || true)"
+    PID="$(pgrep -x mt-hypervisor | head -1 || true)"
 fi
 if [ -z "$PID" ] || [ ! -d "/proc/$PID" ]; then
-    echo "找不到 hypervisord 进程（传 pid 或用 systemctl 启动 daemon）" >&2
+    echo "找不到 mt-hypervisor 进程（传 pid 或用 systemctl 启动 daemon）" >&2
     exit 2
 fi
 

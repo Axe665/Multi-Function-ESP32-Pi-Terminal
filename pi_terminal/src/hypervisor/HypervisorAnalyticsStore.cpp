@@ -2,7 +2,9 @@
 
 #include <QDir>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
+#include <QJsonObject>
 
 #include <sqlite3.h>
 
@@ -149,6 +151,18 @@ bool AnalyticsStore::insertAdvice(const QString &subject, int moduleId, const Ad
     if (!ok) lastError_ = QString::fromUtf8(sqlite3_errmsg(db_));
     sqlite3_finalize(statement);
     return ok;
+}
+
+bool AnalyticsStore::beginBatch()
+{
+    if (!db_) return false;
+    return sqlite3_exec(db_, "BEGIN IMMEDIATE", nullptr, nullptr, nullptr) == SQLITE_OK;
+}
+
+bool AnalyticsStore::commitBatch()
+{
+    if (!db_) return false;
+    return sqlite3_exec(db_, "COMMIT", nullptr, nullptr, nullptr) == SQLITE_OK;
 }
 
 bool AnalyticsStore::enqueueOutbox(const QString &kind, const QJsonObject &payload, qint64 nowMs)
@@ -313,6 +327,81 @@ int AnalyticsStore::deleteSubject(const QString &subject, int kAnonymity)
         sqlite3_bind_int(drop, 3, key.moduleId);
         if (sqlite3_step(drop) == SQLITE_DONE) removed += sqlite3_changes(db_);
         sqlite3_finalize(drop);
+    }
+    // 方案 §8.3：未出端的 outbox 批次也要撤回该 subject 的贡献。
+    removed += deleteSubjectOutbox(subject, kAnonymity);
+    return removed;
+}
+
+int AnalyticsStore::deleteSubjectOutbox(const QString &subject, int kAnonymity)
+{
+    if (!db_ || subject.isEmpty()) return 0;
+    const QString prefix = subject.left(16);
+    struct Row {
+        qint64 id = 0;
+        QJsonObject payload;
+    };
+    QVector<Row> rows;
+    sqlite3_stmt *statement = nullptr;
+    if (sqlite3_prepare_v2(db_, "SELECT id, payload FROM outbox WHERE sent_at IS NULL",
+                           -1, &statement, nullptr) != SQLITE_OK)
+        return 0;
+    while (sqlite3_step(statement) == SQLITE_ROW) {
+        Row row;
+        row.id = sqlite3_column_int64(statement, 0);
+        const char *text = reinterpret_cast<const char *>(sqlite3_column_text(statement, 1));
+        row.payload = QJsonDocument::fromJson(QByteArray(text ? text : "")).object();
+        rows.append(row);
+    }
+    sqlite3_finalize(statement);
+
+    int removed = 0;
+    for (const Row &row : rows) {
+        const QJsonArray aggregates = row.payload.value(QStringLiteral("aggregates")).toArray();
+        bool touched = false;
+        bool remaining = false;
+        QJsonArray kept;
+        for (const QJsonValue &value : aggregates) {
+            QJsonObject aggregate = value.toObject();
+            const QJsonArray subjects = aggregate.value(QStringLiteral("subjects")).toArray();
+            QJsonArray filtered;
+            for (const QJsonValue &candidate : subjects) {
+                if (candidate.toString() != prefix) filtered.append(candidate);
+            }
+            if (filtered.size() == subjects.size()) {
+                kept.append(aggregate);
+                remaining = true;
+                continue;
+            }
+            touched = true;
+            if (filtered.size() < qMax(2, kAnonymity)) continue;  // 剩余不足 k：整桶丢弃
+            aggregate.insert(QStringLiteral("subjects"), filtered);
+            aggregate.insert(QStringLiteral("n_subjects"), filtered.size());
+            kept.append(aggregate);
+            remaining = true;
+        }
+        if (!touched) continue;
+        if (!remaining) {
+            sqlite3_stmt *del = nullptr;
+            if (sqlite3_prepare_v2(db_, "DELETE FROM outbox WHERE id = ?", -1, &del, nullptr)
+                != SQLITE_OK)
+                continue;
+            sqlite3_bind_int64(del, 1, row.id);
+            if (sqlite3_step(del) == SQLITE_DONE) removed += sqlite3_changes(db_);
+            sqlite3_finalize(del);
+            continue;
+        }
+        QJsonObject updated = row.payload;
+        updated.insert(QStringLiteral("aggregates"), kept);
+        const QByteArray encoded = QJsonDocument(updated).toJson(QJsonDocument::Compact);
+        sqlite3_stmt *upd = nullptr;
+        if (sqlite3_prepare_v2(db_, "UPDATE outbox SET payload = ? WHERE id = ?", -1, &upd, nullptr)
+            != SQLITE_OK)
+            continue;
+        sqlite3_bind_text(upd, 1, encoded.constData(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_int64(upd, 2, row.id);
+        if (sqlite3_step(upd) == SQLITE_DONE) removed += sqlite3_changes(db_);
+        sqlite3_finalize(upd);
     }
     return removed;
 }

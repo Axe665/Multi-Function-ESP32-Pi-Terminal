@@ -43,6 +43,11 @@ public:
     Q_INVOKABLE void start();
     Q_INVOKABLE void stop();
 
+    // 方案 §5.9：静态地址兜底。读 /etc/orange-pi-terminal/edge.json
+    // （可用 ORPI_EDGE_STATIC_FILE 覆盖）；mDNS 不可用时仍能列出已配置的边。
+    // 静态条目同样过 CA 指纹校验，不绕过信任根。
+    void loadStaticEndpoints();
+
     // 纯函数：解析 `avahi-browse -rpt` 的 `=` 行；TXT 为逗号分隔的 k=v。
     static std::optional<EdgeService> parseResolvedLine(const QString &line);
     // 规范化（去冒号/空白、小写）后比较。
@@ -54,6 +59,7 @@ signals:
 
 private:
     void consumeLine(const QString &line);
+    void addEdge(const QVariantMap &entry);
     void finish();
 
     QProcess *process_ = nullptr;
