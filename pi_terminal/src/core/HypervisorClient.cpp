@@ -22,6 +22,7 @@
 #include <QProcess>
 #include <QTimer>
 #include <QtEndian>
+#include <QUuid>
 
 #include <unistd.h>
 
@@ -623,6 +624,10 @@ void HypervisorClient::refresh(int moduleId, int windowMs)
         row.insert(QStringLiteral("instance"), record.instance);
         row.insert(QStringLiteral("ts"), record.recordedAt > 0 ? record.recordedAt : record.receivedAt);
         row.insert(QStringLiteral("source"), record.source);
+        // 方案 §4.1：kind / schema_version 随记录上报，不能统一写成 sample/1。
+        row.insert(QStringLiteral("kind"), record.kind.isEmpty() ? QStringLiteral("sample")
+                                                                 : record.kind);
+        row.insert(QStringLiteral("schemaVersion"), record.schemaVersion > 0 ? record.schemaVersion : 1);
         row.insert(QStringLiteral("payload"), record.payload.toVariantMap());
         rows.append(row);
     }
@@ -660,8 +665,9 @@ void HypervisorClient::refreshNext(int generation, int index, const QVariantList
         {QStringLiteral("module_id"), row.value(QStringLiteral("moduleId")).toInt()},
         {QStringLiteral("instance"), row.value(QStringLiteral("instance")).toString()},
         {QStringLiteral("recorded_at"), static_cast<double>(row.value(QStringLiteral("ts")).toLongLong())},
-        {QStringLiteral("kind"), QStringLiteral("sample")},
-        {QStringLiteral("schema_version"), QStringLiteral("1")},
+        {QStringLiteral("kind"), row.value(QStringLiteral("kind"), QStringLiteral("sample")).toString()},
+        {QStringLiteral("schema_version"),
+         row.value(QStringLiteral("schemaVersion"), 1).toInt()},
         {QStringLiteral("source"), row.value(QStringLiteral("source")).toString()},
         {QStringLiteral("payload"), QJsonObject::fromVariantMap(row.value(QStringLiteral("payload")).toMap())},
     };
@@ -690,12 +696,21 @@ void HypervisorClient::requestAdvice(int generation)
 {
     if (generation != generation_ || !busy_) return;
     // 方案 §4.1 advice.req：{request_id, module_id, record, window_ms}。
+    const QString requestId = QUuid::createUuid().toString(QUuid::WithoutBraces);
     QJsonObject params{{QStringLiteral("module_id"), lastModuleId_},
-                       {QStringLiteral("window_ms"), lastWindowMs_}};
+                       {QStringLiteral("window_ms"), lastWindowMs_},
+                       {QStringLiteral("request_id"), requestId}};
     if (!lastRecord_.isEmpty()) params.insert(QStringLiteral("record"), lastRecord_);
     sendRequest(QStringLiteral("advice.req"), params,
-                [this, generation](const QJsonObject &response) {
+                [this, generation, requestId](const QJsonObject &response) {
         if (generation != generation_) return;
+        // 宿主发出的 request_id 必须被回显；不一致说明响应串话，丢弃。
+        const QString responseId = response.value(QStringLiteral("result")).toObject()
+                                       .value(QStringLiteral("request_id")).toString();
+        if (!responseId.isEmpty() && responseId != requestId) {
+            qWarning("hypervisor: advice response request_id mismatch");
+            return;
+        }
         busy_ = false;
         if (response.value(QStringLiteral("ok")).toBool()) {
             const QJsonObject advice = response.value(QStringLiteral("result")).toObject()

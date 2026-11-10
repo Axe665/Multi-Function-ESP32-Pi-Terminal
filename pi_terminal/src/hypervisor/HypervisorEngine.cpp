@@ -10,6 +10,7 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
+#include <QStorageInfo>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -21,6 +22,15 @@
 #include <cmath>
 
 namespace hypervisor {
+
+namespace {
+qint64 storageMinimumBytes()
+{
+    bool ok = false;
+    const qint64 value = qEnvironmentVariableIntValue("ORPI_STORAGE_MIN_BYTES", &ok);
+    return ok && value >= 0 ? value : 100LL * 1024 * 1024;
+}
+}  // namespace
 
 namespace {
 const QRegularExpression kRecordRe(QStringLiteral("^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$"));
@@ -494,6 +504,10 @@ QJsonObject HypervisorEngine::advise(const QJsonObject &params, Session *session
 
 QJsonObject HypervisorEngine::health(qint64 nowMs) const
 {
+    const QString statePath = QFileInfo(identity_.saltPath()).absolutePath();
+    const QStorageInfo storage(statePath);
+    const qint64 storageAvailable = (storage.isValid() && storage.isReady())
+                                        ? storage.bytesAvailable() : -1;
     return ipc::success(QString(), QJsonObject{
         {QStringLiteral("status"), QStringLiteral("ok")},
         {QStringLiteral("protocol"), ipc::kProtocolVersion},
@@ -533,6 +547,12 @@ QJsonObject HypervisorEngine::health(qint64 nowMs) const
             {QStringLiteral("agg"), analytics_.count(QStringLiteral("agg"))},
             {QStringLiteral("advice"), analytics_.count(QStringLiteral("advice"))},
             {QStringLiteral("outbox"), analytics_.count(QStringLiteral("outbox"))},
+        }},
+        {QStringLiteral("storage"), QJsonObject{
+            {QStringLiteral("path"), QFileInfo(identity_.saltPath()).absolutePath()},
+            {QStringLiteral("available_bytes"), static_cast<double>(storageAvailable)},
+            {QStringLiteral("minimum_bytes"), static_cast<double>(storageMinimumBytes())},
+            {QStringLiteral("low"), storageAvailable >= 0 && storageAvailable < storageMinimumBytes()},
         }},
         {QStringLiteral("read_db"), QJsonObject{
             {QStringLiteral("granted"),

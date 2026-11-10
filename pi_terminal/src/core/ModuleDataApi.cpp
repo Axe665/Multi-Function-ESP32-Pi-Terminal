@@ -94,6 +94,12 @@ bool ModuleDataApi::appendRaw(const QString &record, const QString &kind, int sc
         emit lastErrorChanged();
         return false;
     }
+    // 方案 §8.4：磁盘水位保护；低于阈值时明确返回 STORAGE_LOW。
+    if (database_ && database_->storageLow()) {
+        lastError_ = QStringLiteral("STORAGE_LOW");
+        emit lastErrorChanged();
+        return false;
+    }
     if (!allowWrite()) return false;
 
     const qint64 now = QDateTime::currentMSecsSinceEpoch();

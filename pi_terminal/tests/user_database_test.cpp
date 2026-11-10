@@ -45,6 +45,81 @@ private slots:
         QVERIFY2(!SqlCipherStore().cipherVersion().isEmpty() || true, "version probed after open");
     }
 
+    // 方案 §8.4：磁盘水位保护；低于阈值时普通写入拒绝。
+    void storageLowRejectsWrites()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        UserDatabase db(dir.path());
+        QVERIFY(db.openForSession(QStringLiteral("storageuser"), keyOf('a')));
+        const QByteArray previous = qgetenv("ORPI_STORAGE_MIN_BYTES");
+        qputenv("ORPI_STORAGE_MIN_BYTES", QByteArray::number(1LL << 50));   // 1 PiB
+        QVERIFY(db.storageLow());
+        SensorSample sample = sampleWith(22.0, 1);
+        QVERIFY(!db.appendSample(sample));
+        QVERIFY(!db.setModuleValue(80, QStringLiteral("inst-1"), QStringLiteral("k"),
+                                   QByteArrayLiteral("\"v\"")));
+        if (previous.isEmpty()) qunsetenv("ORPI_STORAGE_MIN_BYTES");
+        else qputenv("ORPI_STORAGE_MIN_BYTES", previous);
+        QVERIFY(!db.storageLow());
+        QVERIFY(db.appendSample(sample));
+    }
+
+    // 方案 §3.4：旧三表迁移后保留 30 天只读，到期 DROP。
+    void legacyTablesAreDroppedAfterRetention()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        UserDatabase db(dir.path());
+        QVERIFY(db.openForSession(QStringLiteral("legacyuser"), keyOf('a')));
+        QVERIFY(db.appendSample(sampleWith(22.0, 1)));
+        // open 时已对空表跑过迁移并写了标记；删掉标记，让本次迁移把刚写入的
+        // samples 行复制到 module_records，再验证 30 天后旧表被 DROP。
+        const QString path = db.databasePath();
+        QVERIFY(!path.isEmpty());
+        {
+            sqlite3 *raw = nullptr;
+            QVERIFY(sqlite3_open(path.toUtf8().constData(), &raw) == SQLITE_OK);
+            sqlite3_key(raw, keyOf('a').constData(), keyOf('a').size());
+            QVERIFY(sqlite3_exec(raw,
+                                 "DELETE FROM meta WHERE key IN"
+                                 " ('legacy_module_records_migrated','legacy_migrated_at')",
+                                 nullptr, nullptr, nullptr) == SQLITE_OK);
+            sqlite3_close(raw);
+        }
+        QVERIFY(db.migrateLegacyRecords());
+        QVERIFY(db.moduleRecordCount() > 0);
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        QCOMPARE(db.pruneLegacyTables(now), 0);   // 未满 30 天
+
+        sqlite3 *raw = nullptr;
+        QVERIFY(sqlite3_open(path.toUtf8().constData(), &raw) == SQLITE_OK);
+        sqlite3_key(raw, keyOf('a').constData(), keyOf('a').size());
+        const QString update =
+            QStringLiteral("UPDATE meta SET value='%1' WHERE key='legacy_migrated_at'")
+                .arg(now - 31LL * 24 * 60 * 60 * 1000);
+        QVERIFY(sqlite3_exec(raw, update.toUtf8().constData(), nullptr, nullptr, nullptr)
+                == SQLITE_OK);
+        sqlite3_close(raw);
+
+        QCOMPARE(db.pruneLegacyTables(now), 3);
+        QVERIFY(db.moduleRecordCount() > 0);   // 迁移后的记录仍在
+
+        sqlite3 *check = nullptr;
+        QVERIFY(sqlite3_open(path.toUtf8().constData(), &check) == SQLITE_OK);
+        sqlite3_key(check, keyOf('a').constData(), keyOf('a').size());
+        sqlite3_stmt *stmt = nullptr;
+        QVERIFY(sqlite3_prepare_v2(
+                    check,
+                    "SELECT count(*) FROM sqlite_master WHERE type='table'"
+                    " AND name IN ('samples','measurements','readings')",
+                    -1, &stmt, nullptr) == SQLITE_OK);
+        QVERIFY(sqlite3_step(stmt) == SQLITE_ROW);
+        QCOMPARE(sqlite3_column_int(stmt, 0), 0);
+        sqlite3_finalize(stmt);
+        sqlite3_close(check);
+    }
+
     void cipherVersionIsRealSqlCipher() {
         SqlCipherStore store;
         QVERIFY(store.open(dir_.filePath("probe.db"), keyOf('k')));

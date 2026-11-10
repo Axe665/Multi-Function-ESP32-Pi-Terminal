@@ -704,6 +704,11 @@ private slots:
         QCOMPARE(result.value(QStringLiteral("outbox_memory")).toInt(), 0);
         QCOMPARE(result.value(QStringLiteral("outbox_dropped")).toInt(), 0);
         QCOMPARE(result.value(QStringLiteral("outbox_pending")).toInt(), 0);
+        // 方案 §8.4：health 暴露磁盘水位。
+        const QJsonObject storage = result.value(QStringLiteral("storage")).toObject();
+        QVERIFY(storage.contains(QStringLiteral("available_bytes")));
+        QVERIFY(storage.contains(QStringLiteral("minimum_bytes")));
+        QVERIFY(storage.contains(QStringLiteral("low")));
     }
 
     void healthReportsMonotonicClock()

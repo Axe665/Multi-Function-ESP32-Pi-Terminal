@@ -155,6 +155,11 @@ public:
         bool valid = true;
     };
 
+    // 方案 §8.4：磁盘水位保护；低于阈值（默认 100 MiB，可用
+    // ORPI_STORAGE_MIN_BYTES 覆盖）时拒绝普通写入。
+    bool storageLow() const;
+    static qint64 storageMinimumBytes();
+
     bool appendModuleRecord(int moduleId, const QString &instance, const QString &record,
                             const QString &kind, int schemaVersion, int retentionDays,
                             qint64 recordedAt, qint64 receivedAt, const QString &source,

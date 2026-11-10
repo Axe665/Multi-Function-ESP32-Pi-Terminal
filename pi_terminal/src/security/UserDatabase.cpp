@@ -8,6 +8,7 @@
 #include "security/SqlCipherStore.h"
 
 #include <QDateTime>
+#include <QStorageInfo>
 #include <QDebug>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -331,6 +332,7 @@ QString UserDatabase::errorCode() const {
 }
 
 bool UserDatabase::appendSample(const SensorSample &sample) {
+    if (storageLow()) return false;
     if (!isOpen() || externalWritesBlocked_) return false;
     // 归属由打开的会话决定，不接受 sample 里自报的 userId（本类没有这个字段）。
     const QString sql = QStringLiteral(
@@ -368,6 +370,7 @@ bool UserDatabase::appendSample(const SensorSample &sample) {
 
 bool UserDatabase::setModuleValue(int moduleId, const QString &instance, const QString &key,
                                   const QByteArray &encodedValue) {
+    if (storageLow()) return false;
     if (!isOpen() || externalWritesBlocked_ || instance.isEmpty() || key.isEmpty()) return false;
     // 单值上限：模块页不是文件系统，禁止塞大块数据。
     if (encodedValue.size() > 64 * 1024) return false;
@@ -492,6 +495,7 @@ bool UserDatabase::appendDeviceReading(double value, const QString &unit,
 }
 
 bool UserDatabase::appendMeasurement(const Measurement &measurement) {
+    if (storageLow()) return false;
     if (!isOpen() || externalWritesBlocked_) return false;
     // 至少一个指标才值得存；空测量一律拒绝，不造记录。
     if (!measurement.hasSystolic && !measurement.hasDiastolic && !measurement.hasPulse)
@@ -805,6 +809,22 @@ QVector<UserDatabase::HistoryBucket> UserDatabase::historySeries(
     return out;
 }
 
+qint64 UserDatabase::storageMinimumBytes()
+{
+    // 用 toLongLong 而不是 qEnvironmentVariableIntValue：阈值可能大于 2 GiB。
+    bool ok = false;
+    const qint64 value = qgetenv("ORPI_STORAGE_MIN_BYTES").toLongLong(&ok);
+    return ok && value >= 0 ? value : 100LL * 1024 * 1024;
+}
+
+bool UserDatabase::storageLow() const
+{
+    if (root_.isEmpty()) return false;
+    const QStorageInfo info(root_);
+    if (!info.isValid() || !info.isReady()) return false;
+    return info.bytesAvailable() < storageMinimumBytes();
+}
+
 bool UserDatabase::appendModuleRecord(int moduleId, const QString &instance,
                                            const QString &record, const QString &kind,
                                            int schemaVersion, int retentionDays,
@@ -812,6 +832,7 @@ bool UserDatabase::appendModuleRecord(int moduleId, const QString &instance,
                                            const QString &source, const QJsonObject &payload,
                                            bool valid, qint64 *idOut)
 {
+    if (storageLow()) return false;
     if (!isOpen() || externalWritesBlocked_ || moduleId <= 0 || instance.isEmpty()
         || record.isEmpty() || kind.isEmpty() || payload.isEmpty()) {
         return false;
