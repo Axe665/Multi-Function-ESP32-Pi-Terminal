@@ -14,6 +14,7 @@
 
 | 文件 | 主题 |
 |---|---|
+| `84-acceptance-report-2026-11-10.md` | 端侧验收报告：§4.4–§11 逐条证据与未完成项 |
 | `83-mqtt-real-broker-2026-11-10.md` | 真实 mosquitto TLS/mTLS 联调：MqttClient CONNACK/PUBACK |
 | `82-deploy-parity-2026-11-10.md` | 部署脚本补全：deploy_pi.sh 接入 hypervisord 系统级安装 |
 | `81-mqtt-client-2026-11-10.md` | §4.6/4.7 最小 MQTT 3.1.1 客户端与 outbox QoS1 接入 |
