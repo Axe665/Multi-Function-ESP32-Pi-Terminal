@@ -60,6 +60,17 @@ private slots:
         }
     }
 
+    // 方案 §4.2：授权窗口内关闭自动 checkpoint，避免改主库。
+    void autoCheckpointCanBeDisabled()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        UserDatabase db(dir.path());
+        QVERIFY(db.openForSession(QStringLiteral("usera"), keyOf('a')));
+        QVERIFY(db.setAutoCheckpoint(false));
+        QVERIFY(db.setAutoCheckpoint(true));
+    }
+
     // 安全回归：WAL（若启用）必须是加密的，不能出现明文 payload。
     void walDoesNotLeakPlaintext()
     {

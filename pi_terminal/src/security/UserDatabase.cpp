@@ -815,6 +815,14 @@ bool UserDatabase::checkpoint()
     return store_->exec(QStringLiteral("PRAGMA wal_checkpoint(TRUNCATE)"));
 }
 
+bool UserDatabase::setAutoCheckpoint(bool enabled)
+{
+    if (!isOpen() || !store_) return false;
+    // 1000 页是 SQLite 默认；0 关闭自动 checkpoint。
+    return store_->exec(QStringLiteral("PRAGMA wal_autocheckpoint = %1")
+                            .arg(enabled ? 1000 : 0));
+}
+
 qint64 UserDatabase::storageMinimumBytes()
 {
     // 用 toLongLong 而不是 qEnvironmentVariableIntValue：阈值可能大于 2 GiB。

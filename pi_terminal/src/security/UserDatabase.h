@@ -157,6 +157,8 @@ public:
 
     // 方案 §4.2：db.grant 前把 WAL 落主库，HV 以 immutable=1 只读打开。
     bool checkpoint();
+    // 授权窗口内关闭自动 checkpoint，避免改主库破坏 HV 的 immutable 读。
+    bool setAutoCheckpoint(bool enabled);
 
     // 方案 §8.4：磁盘水位保护；低于阈值（默认 100 MiB，可用
     // ORPI_STORAGE_MIN_BYTES 覆盖）时拒绝普通写入。

@@ -14,6 +14,7 @@
 
 | 文件 | 主题 |
 |---|---|
+| `101-autocheckpoint-2026-11-11.md` | v13：授权窗口内关闭 wal_autocheckpoint，保护 HV immutable 读 |
 | `100-wal-readonly-2026-11-11.md` | v12：WAL 用户库与 HV 只读 bind mount 兼容（checkpoint + immutable=1 + busy_timeout） |
 | `99-v11-fixes-2026-11-11.md` | v11 修复：MQTT keepalive、证书固定、WAL 存储评估（p95 10.2ms→0.5ms，WAL 加密回归） |
 | `98-v10-fixes-2026-11-11.md` | v10 修复：续期生效/自动调度、返回 device/edge 校验、DB 写入 p95 与 headless 内存实测（DB 预算未达标） |
