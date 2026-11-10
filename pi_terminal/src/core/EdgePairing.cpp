@@ -42,6 +42,15 @@ QString EdgePairing::deviceFingerprint() const
     return QString::fromLatin1(digest.left(8).toHex());
 }
 
+QString EdgePairing::pairedEndpoint() const
+{
+    if (!paired_ || pairedAddress_.isEmpty()) return {};
+    const QString base = pairedAddress_.startsWith(QLatin1String("http"))
+                             ? pairedAddress_
+                             : QStringLiteral("https://") + pairedAddress_;
+    return base + QStringLiteral("/v1/model/trend");
+}
+
 int EdgePairing::attemptsLeft() const
 {
     return qMax(0, kMaxAttempts - attempts_);

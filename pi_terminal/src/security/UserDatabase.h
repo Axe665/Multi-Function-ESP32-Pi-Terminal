@@ -175,6 +175,8 @@ public:
 
     // 首次登录迁移旧三表到 module_records；幂等。旧表不删除。
     bool migrateLegacyRecords();
+    // 方案 §3.4：旧表迁移后保留 30 天只读，到期 DROP（返回删除的表数）。
+    int pruneLegacyTables(qint64 nowMs, int retentionDays = 30);
 
     // 备份/恢复：当前打开用户的全部 module_records。
     QVector<ModuleRecord> allModuleRecords() const;

@@ -602,6 +602,8 @@ void HypervisorClient::refresh(int moduleId, int windowMs)
     if (windowMs != 300000 && windowMs != 3600000 && windowMs != 86400000) windowMs = 300000;
     lastModuleId_ = moduleId;
     lastWindowMs_ = windowMs;
+    recordFailures_ = 0;
+    recordError_.clear();
     busy_ = true;
     advice_.clear();
     emit adviceChanged();
@@ -636,6 +638,19 @@ void HypervisorClient::refreshNext(int generation, int index, const QVariantList
 {
     if (generation != generation_ || !busy_) return;
     if (index >= rows.size()) {
+        // 方案 §4.2：daemon 的 schema 复核拒绝要可见；全部失败时不再出建议。
+        if (recordFailures_ > 0 && recordFailures_ >= rows.size()) {
+            busy_ = false;
+            advice_.clear();
+            setStatus(QStringLiteral("error"), recordError_);
+            emit adviceChanged();
+            emit adviceCompleted(lastModuleId_, QVariantList{}, QStringLiteral("local"),
+                                 recordError_);
+            return;
+        }
+        if (recordFailures_ > 0)
+            setStatus(QStringLiteral("refreshing"),
+                      QStringLiteral("PARTIAL_RECORDS:") + recordError_);
         requestAdvice(generation);
         return;
     }
@@ -654,7 +669,17 @@ void HypervisorClient::refreshNext(int generation, int index, const QVariantList
     const qint64 ts = row.value(QStringLiteral("ts")).toLongLong();
     if (ts < QDateTime::currentMSecsSinceEpoch() - 24LL * 60 * 60 * 1000)
         params.insert(QStringLiteral("backfill"), true);
-    sendRequest(QStringLiteral("record"), params, [this, generation, index, rows](const QJsonObject &) {
+    sendRequest(QStringLiteral("record"), params,
+                [this, generation, index, rows](const QJsonObject &response) {
+        if (generation != generation_ || !busy_) return;
+        if (!response.value(QStringLiteral("ok")).toBool()) {
+            ++recordFailures_;
+            if (recordError_.isEmpty()) {
+                recordError_ = response.value(QStringLiteral("error")).toObject()
+                                   .value(QStringLiteral("code")).toString();
+                if (recordError_.isEmpty()) recordError_ = QStringLiteral("RECORD_REJECTED");
+            }
+        }
         QTimer::singleShot(0, this, [this, generation, index, rows] {
             refreshNext(generation, index + 1, rows);
         });

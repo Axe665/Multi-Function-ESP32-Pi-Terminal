@@ -215,6 +215,13 @@ set_target_properties(terminal_gate PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 # HyperVisor：独立进程，依赖 Qt Core/Network + SQLCipher。§4.2 的 DB 只读直连
 # 需要以 mode=ro 打开用户库；它仍不写用户库（query_only + 白名单 SELECT）。
+# 方案 §3：data_schema 解析被宿主与 daemon 共用，单独成库避免重复编译。
+add_library(terminal_schema STATIC
+    src/core/DataSchema.cpp src/core/DataSchema.h)
+target_include_directories(terminal_schema PUBLIC src)
+target_link_libraries(terminal_schema PUBLIC Qt6::Core)
+target_compile_options(terminal_schema PRIVATE -Wall -Wextra -Wpedantic)
+
 add_library(terminal_hypervisor STATIC
     src/hypervisor/AdviceModel.cpp src/hypervisor/AdviceModel.h
     src/hypervisor/FeatureStore.cpp src/hypervisor/FeatureStore.h
@@ -230,11 +237,9 @@ add_library(terminal_hypervisor STATIC
     src/hypervisor/HypervisorServer.cpp src/hypervisor/HypervisorServer.h
     src/hypervisor/HypervisorTypes.h
     src/hypervisor/RuleEngine.cpp src/hypervisor/RuleEngine.h
-    src/hypervisor/ServerSideAggregator.cpp src/hypervisor/ServerSideAggregator.h
-    # 方案 §4.2：daemon 按包内 schema 复核 record（与宿主共用同一套解析）。
-    src/core/DataSchema.cpp src/core/DataSchema.h)
+    src/hypervisor/ServerSideAggregator.cpp src/hypervisor/ServerSideAggregator.h)
 target_include_directories(terminal_hypervisor PUBLIC src)
-target_link_libraries(terminal_hypervisor PUBLIC Qt6::Core Qt6::Network OpenSSL::Crypto ${SQLCIPHER_LIB})
+target_link_libraries(terminal_hypervisor PUBLIC Qt6::Core Qt6::Network OpenSSL::Crypto ${SQLCIPHER_LIB} terminal_schema)
 target_include_directories(terminal_hypervisor PRIVATE ${SQLCIPHER_INCLUDE_DIR})
 target_compile_definitions(terminal_hypervisor PRIVATE
     SQLITE_HAS_CODEC
@@ -270,7 +275,6 @@ add_custom_target(build_info ALL
 # 与 UI（ModulePageHost/AppNetworkApi）；headless 只链 base。
 add_library(terminal_core_base STATIC
     src/core/MachineInfo.cpp src/core/MachineInfo.h
-    src/core/DataSchema.cpp src/core/DataSchema.h
     src/core/DeveloperProbe.cpp src/core/DeveloperProbe.h
     src/core/TestRunner.cpp src/core/TestRunner.h
     src/core/ModuleManager.cpp src/core/ModuleManager.h
@@ -310,7 +314,7 @@ target_include_directories(terminal_core_base PUBLIC src src/modules/api)
 # build-info.h 由 build_info 目标生成（build 日期），只给需要它的源码用。
 target_include_directories(terminal_core_base PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 add_dependencies(terminal_core_base build_info)
-target_link_libraries(terminal_core_base PUBLIC terminal_gate terminal_transports terminal_security terminal_routing terminal_hypervisor Qt6::Core Qt6::Network Qt6::StateMachine)
+target_link_libraries(terminal_core_base PUBLIC terminal_gate terminal_transports terminal_security terminal_routing terminal_hypervisor terminal_schema Qt6::Core Qt6::Network Qt6::StateMachine)
 target_compile_definitions(terminal_core_base PRIVATE PI_PACKAGE_TOOL="${CMAKE_INSTALL_PREFIX}/libexec/orange-pi-terminal/package_tool.py")
 target_compile_definitions(terminal_core_base PRIVATE PI_MODULE_INSTALL_HELPER="${CMAKE_INSTALL_PREFIX}/libexec/orange-pi-terminal/module_install_helper.py")
 # helper / package_tool 的绝对路径在**配置期**就烘焙进二进制，polkit 策略同理。
@@ -777,6 +781,8 @@ if(BUILD_TESTING)
     add_test(NAME user_pin_session COMMAND auth_service_test)
     add_executable(user_database_test tests/user_database_test.cpp)
     target_link_libraries(user_database_test PRIVATE terminal_security Qt6::Test)
+    target_include_directories(user_database_test PRIVATE ${SQLCIPHER_INCLUDE_DIR})
+    target_compile_definitions(user_database_test PRIVATE SQLITE_HAS_CODEC)
     add_test(NAME sqlcipher_user_isolation COMMAND user_database_test)
     add_executable(login_qml_test tests/login_qml_test.cpp)
     target_link_libraries(login_qml_test PRIVATE Qt6::Test Qt6::Quick Qt6::Qml Qt6::QuickControls2)

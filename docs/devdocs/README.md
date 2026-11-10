@@ -14,6 +14,7 @@
 
 | 文件 | 主题 |
 |---|---|
+| `93-v7-fixes-2026-11-11.md` | v7 端侧修复：record 拒绝可见、配对 UI/端点闭环、旧表 30 天清理、词典脱敏、terminal_schema 独立库 |
 | `92-v6-fixes-2026-11-11.md` | v6 端侧修复：schema 复核、kv 白名单、配对码、证书到期告警、headless 拆 QtQuick、k 抑制计数、L2 保留 30 天 |
 | `91-v5-fixes-2026-11-10.md` | v5 修复：subject/subjects 16 hex、appAdvice payload、锁屏失效、L3 365 天、outbox 过期、ABI 错误码、边建议解析、mt-hypervisor 二进制与路径迁移、WiFi 切换 |
 | `90-full-alignment-v5-2026-11-10.md` | 全量对照 v5：逐段重读 v2.2，发现 subject 16 hex（P0-4）、出端 16 hex（P0-5）、appAdvice 形态/锁屏/L3 保留等 |

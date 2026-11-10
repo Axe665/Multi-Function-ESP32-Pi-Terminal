@@ -281,6 +281,10 @@ bool UserDatabase::openForSession(const QString &userId, const QByteArray &dbKey
     // 但会留下 warning；旧表本身仍然可读，不会丢数据。
     if (!migrateLegacyRecords())
         qWarning("legacy module_records migration failed for %s", qPrintable(userId));
+    // 方案 §3.4：迁移满 30 天后删除旧三表（只读兼容期结束）。
+    const int dropped = pruneLegacyTables(QDateTime::currentMSecsSinceEpoch());
+    if (dropped > 0)
+        qInfo("legacy tables dropped for %s: %d", qPrintable(userId), dropped);
     return true;
 }
 
@@ -1228,6 +1232,14 @@ bool UserDatabase::migrateLegacyRecords()
         store_->exec(QStringLiteral("ROLLBACK"));
         return false;
     }
+    // 方案 §3.4：记录迁移时间，旧表保留 30 天只读后 DROP。
+    const QString migratedAt = QString::number(QDateTime::currentMSecsSinceEpoch());
+    if (!store_->exec(QStringLiteral(
+            "INSERT OR REPLACE INTO meta(key, value) VALUES('legacy_migrated_at', '%1')")
+            .arg(migratedAt))) {
+        store_->exec(QStringLiteral("ROLLBACK"));
+        return false;
+    }
     if (!store_->exec(QStringLiteral("COMMIT"))) {
         store_->exec(QStringLiteral("ROLLBACK"));
         return false;
@@ -1250,9 +1262,21 @@ int UserDatabase::pruneHistory(qint64 nowMs, qint64 retentionMs) {
         {"measurements", "received_at_ms"},
         {"audit", "at_ms"},
     };
+    const auto tableExists = [this](const QString &name) {
+        void *stmt = nullptr;
+        if (!store_->prepare(QStringLiteral(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?"), &stmt))
+            return false;
+        store_->bindText(stmt, 1, name);
+        const bool exists = store_->step(stmt);
+        store_->finalize(stmt);
+        return exists;
+    };
     if (!store_->exec(QStringLiteral("BEGIN IMMEDIATE"))) return 0;
     int removed = 0;
     for (const auto &table : tables) {
+        // 旧表 30 天后会被 DROP；清理时跳过不存在的表，避免整事务回滚。
+        if (!tableExists(QString::fromLatin1(table.table))) continue;
         void *stmt = nullptr;
         const QString sql = QStringLiteral("DELETE FROM %1 WHERE %2 < ?")
                                 .arg(QString::fromLatin1(table.table),
@@ -1276,6 +1300,44 @@ int UserDatabase::pruneHistory(qint64 nowMs, qint64 retentionMs) {
         return 0;
     }
     return removed;
+}
+
+int UserDatabase::pruneLegacyTables(qint64 nowMs, int retentionDays) {
+    if (!isOpen() || externalWritesBlocked_) return 0;
+    qint64 migratedAt = 0;
+    void *stmt = nullptr;
+    if (!store_->prepare(QStringLiteral(
+            "SELECT value FROM meta WHERE key='legacy_migrated_at'"), &stmt))
+        return 0;
+    if (store_->step(stmt)) migratedAt = store_->columnText(stmt, 0).toLongLong();
+    store_->finalize(stmt);
+    if (migratedAt <= 0) return 0;
+    const qint64 day = 24LL * 60 * 60 * 1000;
+    if (nowMs - migratedAt < qMax(1, retentionDays) * day) return 0;
+
+    const auto tableExists = [this](const QString &name) {
+        void *existsStmt = nullptr;
+        if (!store_->prepare(QStringLiteral(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?"), &existsStmt))
+            return false;
+        store_->bindText(existsStmt, 1, name);
+        const bool exists = store_->step(existsStmt);
+        store_->finalize(existsStmt);
+        return exists;
+    };
+    if (!store_->exec(QStringLiteral("BEGIN IMMEDIATE"))) return 0;
+    int dropped = 0;
+    for (const char *table : {"samples", "measurements", "readings"}) {
+        const QString name = QString::fromLatin1(table);
+        if (!tableExists(name)) continue;
+        if (store_->exec(QStringLiteral("DROP TABLE %1").arg(name))) ++dropped;
+    }
+    store_->exec(QStringLiteral("DELETE FROM meta WHERE key='legacy_migrated_at'"));
+    if (!store_->exec(QStringLiteral("COMMIT"))) {
+        store_->exec(QStringLiteral("ROLLBACK"));
+        return 0;
+    }
+    return dropped;
 }
 
 bool UserDatabase::legacyHistoryMigrated() const {

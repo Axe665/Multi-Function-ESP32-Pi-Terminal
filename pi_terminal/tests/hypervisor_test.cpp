@@ -1061,6 +1061,24 @@ private slots:
         // 提示注入加固：控制字符被移除，换行保留。
         QCOMPARE(redactText(QStringLiteral("正常\x01文本\n下一行")),
                  QStringLiteral("正常文本\n下一行"));
+
+        // 词典二次过滤（方案 §8.2）：姓名/地名等正则覆盖不到的内容。
+        QTemporaryDir dictDir;
+        QVERIFY(dictDir.isValid());
+        const QString dictPath = dictDir.filePath(QStringLiteral("redact-dict.txt"));
+        QFile dict(dictPath);
+        QVERIFY(dict.open(QIODevice::WriteOnly));
+        dict.write("# 测试词典\n张三\n某某市\n");
+        dict.close();
+        const QByteArray previous = qgetenv("ORPI_REDACT_DICT");
+        qputenv("ORPI_REDACT_DICT", dictPath.toUtf8());
+        const QString withNames = QStringLiteral("张三在某某市复测血压");
+        const QString filtered = redactText(withNames);
+        QVERIFY(!filtered.contains(QStringLiteral("张三")));
+        QVERIFY(!filtered.contains(QStringLiteral("某某市")));
+        QVERIFY(filtered.contains(QStringLiteral("[已脱敏]")));
+        if (previous.isEmpty()) qunsetenv("ORPI_REDACT_DICT");
+        else qputenv("ORPI_REDACT_DICT", previous);
     }
 
     // 方案 §8.3：按 subject 删除贡献，剩余 <k 的桶整桶丢弃。

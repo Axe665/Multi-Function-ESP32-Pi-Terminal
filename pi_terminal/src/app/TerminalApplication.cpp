@@ -386,13 +386,24 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
     hypervisorClient_.setNetworkGate(&networkGate_);
     {
         // 方案 §4.5：边/云模型 endpoint 与 mTLS 材料由部署环境提供；缺省不出端。
-        L1OutClient::Config l1out;
-        l1out.endpoint = QUrl(qEnvironmentVariable("ORANGE_PI_L1OUT_ENDPOINT").trimmed());
-        l1out.caFile = qEnvironmentVariable("ORANGE_PI_L1OUT_CA").trimmed();
-        l1out.certFile = qEnvironmentVariable("ORANGE_PI_L1OUT_CERT").trimmed();
-        l1out.keyFile = qEnvironmentVariable("ORANGE_PI_L1OUT_KEY").trimmed();
-        hypervisorClient_.setL1OutConfig(l1out);
+        baseL1Out_ = L1OutClient::Config{};
+        baseL1Out_.endpoint = QUrl(qEnvironmentVariable("ORANGE_PI_L1OUT_ENDPOINT").trimmed());
+        baseL1Out_.caFile = qEnvironmentVariable("ORANGE_PI_L1OUT_CA").trimmed();
+        baseL1Out_.certFile = qEnvironmentVariable("ORANGE_PI_L1OUT_CERT").trimmed();
+        baseL1Out_.keyFile = qEnvironmentVariable("ORANGE_PI_L1OUT_KEY").trimmed();
+        hypervisorClient_.setL1OutConfig(baseL1Out_);
     }
+    // 方案 §0.1-10/§4.7：配对成功后，若部署未指定 endpoint，用配对的边作为出端地址；
+    // CA/证书仍来自部署（边侧签发接口待定）。
+    QObject::connect(&edgePairing_, &EdgePairing::pairedChanged, &edgePairing_, [this](bool paired) {
+        if (!paired || !baseL1Out_.endpoint.isEmpty()) return;
+        const QString endpoint = edgePairing_.pairedEndpoint();
+        if (endpoint.isEmpty()) return;
+        L1OutClient::Config config = baseL1Out_;
+        config.endpoint = QUrl(endpoint);
+        hypervisorClient_.setL1OutConfig(config);
+        qInfo("paired edge endpoint applied: %s", qPrintable(endpoint));
+    });
     engine_.rootContext()->setContextProperty("hypervisorClient", &hypervisorClient_);
     hypervisorClient_.start();
     // 首次开机向导：只在“注册表里没有任何用户”时接管启动。

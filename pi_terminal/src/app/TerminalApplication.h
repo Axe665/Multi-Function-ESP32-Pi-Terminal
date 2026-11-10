@@ -80,6 +80,7 @@ private:
     DemoMode demoMode_;
     EdgeDiscovery edgeDiscovery_;
     EdgePairing edgePairing_;
+    L1OutClient::Config baseL1Out_;
     MusicService musicService_;
     ViperBrowserController browserController_;
 

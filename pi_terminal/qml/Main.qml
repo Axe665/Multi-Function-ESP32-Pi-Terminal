@@ -2904,8 +2904,12 @@ ApplicationWindow {
                                         subdued:true;maximumLineCount:1;elide:Text.ElideMiddle
                                     }
                                     CarButton {
+                                        objectName:"pairWithEdge"
                                         text:I18n.t("配对此边")
-                                        onClicked:edgePairing.begin(modelData.address+":"+modelData.port)
+                                        onClicked:{
+                                            if(!edgePairing.begin(modelData.address+":"+modelData.port))
+                                                notify(I18n.t("无法开始配对"),I18n.t("已锁定或正在配对，请稍后重试"),true,I18n.t("配对"),"radar")
+                                        }
                                     }
                                 }
                             }
@@ -2940,9 +2944,22 @@ ApplicationWindow {
                                         const r=edgePairing.submit(pairingCodeField.text)
                                         if(r.ok) notify(I18n.t("已提交"),I18n.t("等待边确认配对码"),false,I18n.t("配对"),"radar")
                                         else if(r.error==="LOCKED") notify(I18n.t("已锁定"),I18n.t("失败次数过多，请 10 分钟后再试"),true,I18n.t("配对"),"radar")
+                                        else if(r.error==="INVALID_CODE") notify(I18n.t("配对码无效"),I18n.t("还剩 %1 次机会").arg(r.attempts_left),true,I18n.t("配对"),"radar")
                                         else notify(I18n.t("配对失败"),String(r.error||""),true,I18n.t("配对"),"radar")
                                     }
                                 }
+                                CarButton {
+                                    objectName:"pairingCancel"
+                                    visible:edgePairing.waitingConfirmation
+                                    text:I18n.t("取消配对")
+                                    onClicked:edgePairing.cancel()
+                                }
+                            }
+                            CarText {
+                                objectName:"pairingWaiting"
+                                visible:edgePairing.waitingConfirmation
+                                text:I18n.t("已提交配对码，等待边确认…")
+                                subdued:true;Layout.fillWidth:true;wrapMode:Text.Wrap
                             }
                             CarText {
                                 objectName:"pairingStatus"

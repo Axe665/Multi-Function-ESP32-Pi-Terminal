@@ -12,6 +12,8 @@
 
 #include <QtTest>
 
+#include <sqlite3.h>
+
 using namespace security;
 
 namespace {

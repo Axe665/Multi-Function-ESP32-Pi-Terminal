@@ -13,6 +13,8 @@ class EdgePairing : public QObject {
     Q_PROPERTY(bool paired READ paired NOTIFY changed)
     Q_PROPERTY(QString edgeAddress READ edgeAddress NOTIFY changed)
     Q_PROPERTY(QString deviceFingerprint READ deviceFingerprint NOTIFY changed)
+    // 配对成功后的建议 endpoint（方案 §4.7/§4.5）；证书材料仍由部署提供。
+    Q_PROPERTY(QString pairedEndpoint READ pairedEndpoint NOTIFY changed)
     Q_PROPERTY(int attemptsLeft READ attemptsLeft NOTIFY changed)
     Q_PROPERTY(qint64 lockedUntilMs READ lockedUntilMs NOTIFY changed)
     Q_PROPERTY(bool waitingConfirmation READ waitingConfirmation NOTIFY changed)
@@ -27,6 +29,7 @@ public:
     bool paired() const { return paired_; }
     QString edgeAddress() const { return pairedAddress_; }
     QString deviceFingerprint() const;
+    QString pairedEndpoint() const;
     int attemptsLeft() const;
     qint64 lockedUntilMs() const;
     bool waitingConfirmation() const { return waitingConfirmation_; }

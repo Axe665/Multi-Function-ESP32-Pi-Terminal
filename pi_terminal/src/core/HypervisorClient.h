@@ -124,6 +124,9 @@ private:
     QByteArray deviceKey_;
     QString lastRecord_;
     // 方案 §4.5：L1-out 出端节流（相同指标不重复、至少 5 min 一次）。
+    // 方案 §4.2：daemon 可能对 record 做 schema 复核并拒绝，宿主需要看到。
+    int recordFailures_ = 0;
+    QString recordError_;
     qint64 lastL1OutMs_ = 0;
     QByteArray lastL1OutSignature_;
     QVariantMap l1outCert_;
