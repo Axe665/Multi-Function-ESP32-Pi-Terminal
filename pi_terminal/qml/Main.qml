@@ -845,7 +845,8 @@ ApplicationWindow {
                  12:{entryId:"time",title:I18n.t("时间"),iconName:"schedule",accentColor:"#8f7bff",route:12,instance:"",ready:true},
                  13:{entryId:"voice",title:I18n.t("语音音色"),iconName:"volume_up",accentColor:"#10b7a8",route:13,instance:"",ready:true},
                  14:{entryId:"weather",title:I18n.t("天气"),iconName:"wb_cloudy",accentColor:"#35a9ff",route:14,instance:"",ready:true},
-                 15:{entryId:"users",title:I18n.t("用户与权限"),iconName:"person_add",accentColor:"#8f7bff",route:15,instance:"",ready:true}})[page]
+                 15:{entryId:"users",title:I18n.t("用户与权限"),iconName:"person_add",accentColor:"#8f7bff",route:15,instance:"",ready:true},
+                 16:{entryId:"advice",title:I18n.t("智能建议助手"),iconName:"auto_awesome",accentColor:"#5ec9a0",route:16,instance:"",ready:true}})[page]
         // 临时会话的权限边界：设置、连接管理、用户与权限仍然出现在主界面，
         // 但灰显、点开只弹"无权限"。灰显只是第一层，真正的拒绝在
         // SessionManager/securityService 里（隐藏入口从来不是安全边界）。
