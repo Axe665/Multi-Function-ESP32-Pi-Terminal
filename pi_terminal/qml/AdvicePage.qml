@@ -230,7 +230,7 @@ Item {
                             Layout.alignment: Qt.AlignHCenter
                             Layout.preferredWidth: 88 * root.uiScale
                             Layout.preferredHeight: 88 * root.uiScale
-                            source: "qrc:/pastel/pastel-logo.png"
+                            source: "qrc:/pastel/pastel-head.svg"
                             sourceSize.width: Layout.preferredWidth * 3
                             sourceSize.height: Layout.preferredHeight * 3
                             fillMode: Image.PreserveAspectFit
@@ -400,7 +400,7 @@ Item {
                                     Layout.alignment: Qt.AlignHCenter
                                     Layout.preferredWidth: 72 * root.uiScale
                                     Layout.preferredHeight: 72 * root.uiScale
-                                    source: "qrc:/pastel/pastel-logo.png"
+                                    source: "qrc:/pastel/pastel-head.svg"
                                     sourceSize.width: Layout.preferredWidth * 3
                                     sourceSize.height: Layout.preferredHeight * 3
                                     fillMode: Image.PreserveAspectFit

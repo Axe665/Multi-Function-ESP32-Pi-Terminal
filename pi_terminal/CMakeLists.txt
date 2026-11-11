@@ -694,7 +694,7 @@ qt_add_resources(terminal_ui app_icon PREFIX /icons FILES assets/orange_pi_termi
 # - pastel-badge：官方圆形徽章，保留作素材与回退。
 qt_add_resources(terminal_ui pastel PREFIX /pastel BASE qml/assets/pastel
     FILES qml/assets/pastel/pastel-logo.png qml/assets/pastel/pastel-badge.png
-          qml/assets/pastel/pastel-icon.png)
+          qml/assets/pastel/pastel-icon.png qml/assets/pastel/pastel-head.svg)
 qt_add_resources(terminal_ui tv_channels PREFIX /tv BASE assets/tv FILES assets/tv/china.json assets/tv/SOURCE.md)
 qt_add_resources(terminal_ui ringtones PREFIX /ringtones BASE assets/ringtones
     FILES assets/ringtones/default-ringtone.mp3)
