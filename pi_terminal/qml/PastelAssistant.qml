@@ -17,6 +17,8 @@ SettingsGroup {
     // 宿主 Main.qml 收到后再转给 screenKeyboard（键盘对象归 Main 管）。
     signal keyboardRequested()
     signal openAdvicePage()
+    // 在独立建议页里不需要「查看全部」按钮；设置页时代保留。
+    property bool showOpenAll: true
 
     // 头部：品牌 logo + 一句话状态。
     RowLayout {
@@ -236,6 +238,7 @@ SettingsGroup {
         CarButton {
             objectName: "pastelOpenAdvicePage"
             Layout.fillWidth: true
+            visible: root.showOpenAll
             text: I18n.t("查看全部")
             onClicked: root.openAdvicePage()
         }

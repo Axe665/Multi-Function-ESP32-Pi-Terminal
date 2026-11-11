@@ -13,6 +13,13 @@ Popup {
     height: Math.min(560 * Theme.scaleFactor, (parent ? parent.height : 560) - 48 * Theme.scaleFactor)
     padding: Theme.gap
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+    // 深色主题下 Popup 默认背景是黑的；统一成项目 surface + 圆角。
+    background: Rectangle {
+        color: Theme.surface
+        radius: Theme.shapeLarge
+        border.color: Theme.outlineVariant
+        border.width: 1
+    }
     onOpened: {
         hypervisorClient.requestAdviceHistory()
         hypervisorClient.markAdviceRead()
@@ -45,13 +52,23 @@ Popup {
         return list
     }
 
-    contentItem: ColumnLayout {
-        spacing: Theme.gap / 2
+    contentItem: Flickable {
+        id: scroll
+        clip: true
+        contentWidth: width
+        contentHeight: scrollColumn.implicitHeight
+        boundsBehavior: Flickable.StopAtBounds
+
+        ColumnLayout {
+            id: scrollColumn
+            width: scroll.width
+            spacing: Theme.gap / 2
 
         // 助手相关的全部内容（品牌、模型状态、WiFi/磁盘/静态地址、建议列表）
         // 从设置页整体搬到这里，设置页不再保留。
         PastelAssistant {
             Layout.fillWidth: true
+            showOpenAll: false
             onKeyboardRequested: {
                 if (typeof screenKeyboard !== "undefined") screenKeyboard.show()
             }
@@ -177,6 +194,7 @@ Popup {
                     onClicked: popup.visibleCount += popup.pageSize
                 }
             }
+        }
         }
     }
 
