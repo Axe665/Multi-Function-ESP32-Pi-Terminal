@@ -8,10 +8,10 @@ SettingsGroup {
     id: root
     objectName: "pastelAssistantGroup"
 
-    iconName: "auto_awesome"
+    // 头部不显示 SettingsGroup 的 Material 图标：否则卡片顶部一个星星、
+    // 内容里一个女孩头像，看起来像"两个不一样的 logo"（v19 UI 修正）。
+    headerVisible: false
     accentColor: Theme.pastel
-    title: Theme.assistantName
-    subtitle: I18n.t("助手状态、发现与建议")
 
     // 头部：品牌 logo + 一句话状态。
     RowLayout {
@@ -19,11 +19,13 @@ SettingsGroup {
         spacing: Theme.gap
 
         Image {
-            Layout.preferredWidth: 56 * Theme.scaleFactor
-            Layout.preferredHeight: 56 * Theme.scaleFactor
-            source: "qrc:/pastel/pastel-badge.png"
+            // 用透明线稿而不是圆形徽章：同样尺寸下头像占比更大、线稿更清楚。
+            Layout.preferredWidth: 84 * Theme.scaleFactor
+            Layout.preferredHeight: 84 * Theme.scaleFactor
+            source: "qrc:/pastel/pastel-logo.png"
             fillMode: Image.PreserveAspectFit
             smooth: true
+            mipmap: true
         }
 
         ColumnLayout {
