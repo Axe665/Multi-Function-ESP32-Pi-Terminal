@@ -14,6 +14,7 @@
 
 | 文件 | 主题 |
 |---|---|
+| `121-mqtt-topics-2026-11-12.md` | 端内补齐：status（retained）/ cmd / ack 三条 MQTT 主题、`_orpi-device._tcp` 广播、两份契约；含假 broker 端到端测试 |
 | `120-test-mode-sync-2026-11-12.md` | 测试模式：脚本按目录自动同步（ctest 98 + python 12 + node 3）、烘焙构建目录、`--list-tests` |
 | `119-ui-lands-2026-11-11.md` | UI 落实补齐：建议未读清零、建议历史（daemon+UI）、health 面板、隐私恢复默认、FetchBudget 接线、模块 userContext、WiFi 配网搬进设置、设备状态归位 |
 | `118-endside-verify-hardening-2026-11-11.md` | 补强三项：HV 内存改量真实 daemon RSS（37 MB）、双网切换 10 场景自动化、trend-mlp 训练规格 |
