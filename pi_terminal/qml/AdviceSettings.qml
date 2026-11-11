@@ -21,7 +21,7 @@ ColumnLayout {
     // 分类与设置主页同一套写法：图标 + 颜色 + 标题 + 副标题。
     // 颜色取自应用卡片已有的那组 accentColor，不新造色。
     readonly property var cards: [
-        { icon: "monitor_heart", color: "#5ec9a0",
+        { icon: "developer_board", color: "#5ec9a0",
           title: I18n.t("运行状态"), subtitle: I18n.t("连接、端侧模型与证书") },
         { icon: "memory", color: "#8f7bff",
           title: I18n.t("本地推理"), subtitle: I18n.t("超时与后台暂停") },

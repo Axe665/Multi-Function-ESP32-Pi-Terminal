@@ -175,6 +175,10 @@
     "sha256": "41ea8791f31e264e4f06fcc0b24f92c8284707f9e0612b44690350e625536706",
     "source": "https://raw.githubusercontent.com/google/material-design-icons/master/src/action/language/materialiconsround/24px.svg"
   },
+  "lightbulb": {
+    "sha256": "cfa70f27a11b5701f09b763691446c8b7c0ea131770ceda172bf69ea11b32e92",
+    "source": "https://raw.githubusercontent.com/google/material-design-icons/master/src/action/lightbulb/materialiconsround/24px.svg"
+  },
   "link_off": {
     "sha256": "0d93ed895daee21ead4df38c1ef74be161aba5b8a0211ef84da92f629151e150",
     "source": "https://raw.githubusercontent.com/google/material-design-icons/master/src/content/link_off/materialiconsround/24px.svg"
