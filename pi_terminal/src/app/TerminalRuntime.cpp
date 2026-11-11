@@ -40,7 +40,8 @@ int TerminalRuntime::run() {
     const bool controlDeviceConfigured = !qEnvironmentVariable("ORANGE_PI_CONTROL_DEVICE").isEmpty();
     auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
     desktopShell.setWindow(window);
-    DiagnosticRunner::schedule(options_, engine.rootObjects().first(), window, tools);
+    DiagnosticRunner::schedule(options_, engine.rootObjects().first(), window, tools,
+                               &terminalApplication.testRunner());
 
     if (window && options_.isSet("window-size")) {
         const auto parts = options_.value("window-size").split('x');

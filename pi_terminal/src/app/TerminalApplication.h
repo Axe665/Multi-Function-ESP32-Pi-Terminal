@@ -49,6 +49,7 @@ public:
     DesktopShell &desktopShell() { return desktopShell_; }
     security::SessionManager &session() { return session_; }
     ModulePageHost &modulePageHost() { return modulePageHost_; }
+    TestRunner &testRunner() { return testRunner_; }
     QQmlApplicationEngine &engine() { return engine_; }
 
 private:

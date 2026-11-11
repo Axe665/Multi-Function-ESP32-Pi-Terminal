@@ -29,6 +29,8 @@ void configure(QCommandLineParser &parser) {
                        {"preview-settings", "Open a settings category (only with --preview-page 4)", "index"},
                        // 页面内的二级面板（建议历史/建议设置/联网权限…），仅供截图与审计。
                        {"preview-panel", "Open a named in-page panel after --preview-page", "name"},
+                       // 开发者选项「测试模式」的发现清单（与面板同一套逻辑），用于核对同步。
+                       {"list-tests", "Print the developer test-mode test list and exit"},
                        {"open-module", "Open this ready module session in the foreground", "instance"},
                        {"invoke-action", "Invoke an available action after opening the module", "action"},
                        {"ui-audit", "Run responsive layout and injected touch tests", "directory"},

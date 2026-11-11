@@ -330,6 +330,12 @@ if(NOT CMAKE_INSTALL_PREFIX STREQUAL "/usr")
                     "package_tool 的路径会按此前缀烘焙；部署到 /usr 的构建必须配置 "
                     "-DCMAKE_INSTALL_PREFIX=/usr，否则 helper 路径对不上。")
 endif()
+# 开发者选项 → 测试模式：把构建目录与源码根烘焙进二进制。
+# 部署后应用在 /usr/bin 下找不到 CTestTestfile.cmake，测试列表会空/只剩脚本；
+# 烘焙后开发机上从部署版也能直接发现整套 ctest（目录不存在时照常降级）。
+target_compile_definitions(terminal_core_base PRIVATE
+    ORANGE_PI_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+    ORANGE_PI_TEST_BUILD_DIR="${CMAKE_CURRENT_BINARY_DIR}")
 target_compile_options(terminal_core_base PRIVATE -Wall -Wextra -Wpedantic)
 # 界面接点需要在没有 mbedtls 的构建里也能编译：身份那一块按此宏降级为
 # "unavailable"，而不是让整个 core 依赖 mbedtls。

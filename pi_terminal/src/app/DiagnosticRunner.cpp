@@ -1,5 +1,9 @@
 #include "DiagnosticRunner.h"
 
+#include "core/TestRunner.h"
+
+#include <cstdlib>
+
 #include <QCommandLineParser>
 #include <QCursor>
 #include <QMetaObject>
@@ -87,7 +91,26 @@ public:
 namespace DiagnosticRunner {
 
 void schedule(const QCommandLineParser &options, QObject *root, QQuickWindow *window,
-              SystemTools &systemTools) {
+              SystemTools &systemTools, TestRunner *testRunner) {
+    // 开发者选项「测试模式」发现的测试清单（ctest + 脚本），命令行同源导出，
+    // 便于确认新加的用例/脚本有没有被同步进去，不用开界面点。
+    if (options.isSet("list-tests") && testRunner) {
+        const QVariantList entries = testRunner->discover();
+        for (const QVariant &value : entries) {
+            const QVariantMap entry = value.toMap();
+            const QString args = entry.value(QStringLiteral("args")).toStringList().join(QLatin1Char(' '));
+            printf("%-10s %-34s %s%s%s\n",
+                   qPrintable(entry.value(QStringLiteral("kind")).toString()),
+                   qPrintable(entry.value(QStringLiteral("id")).toString()),
+                   entry.value(QStringLiteral("available")).toBool() ? "ok" : "N/A",
+                   args.isEmpty() ? "" : "  args: ", qPrintable(args));
+        }
+        fflush(stdout);
+        // 纯诊断出口：事件循环还没起，QCoreApplication::exit() 不生效，
+        // 直接退出进程（窗口只是临时建的，不需要清理）。
+        std::exit(entries.isEmpty() ? 1 : 0);
+    }
+
 #ifdef TERMINAL_REPAIR_AUDIT
     const auto repairSpec=qEnvironmentVariable("PI_REPAIR_SPEC");
     if(!repairSpec.isEmpty()) {
@@ -316,11 +339,20 @@ void schedule(const QCommandLineParser &options, QObject *root, QQuickWindow *wi
             shotTimer->setInterval(250);
             QObject::connect(shotTimer, &QTimer::timeout, root, [window, shotPath, shotTimer] {
                 if (!window->property("startupComplete").toBool()) return;
+                // 二级面板是启动完成之后才打开的：等它滑入结束再抓图，否则截到的是
+                // 设置主页（面板还没出现）。
+                if (!shotTimer->property("panelReady").toBool()) return;
                 shotTimer->stop();
                 shotTimer->deleteLater();
                 window->grabWindow().save(shotPath);
                 qInfo().noquote() << "UI_PREVIEW_SCREENSHOT" << shotPath;
             });
+            // 面板滑入 240 ms + 创建开销：给 900 ms 再开始抓。
+            const int panelDelay = options.isSet("preview-panel") ? 900 : 0;
+            QTimer::singleShot(panelDelay, shotTimer, [shotTimer] {
+                shotTimer->setProperty("panelReady", true);
+            });
+            shotTimer->setProperty("panelReady", panelDelay == 0);
             shotTimer->start();
         }
     }

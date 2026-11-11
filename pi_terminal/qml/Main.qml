@@ -1685,6 +1685,7 @@ ApplicationWindow {
     // 目前支持 advice-history / advice-settings。
     function auditPanel(name) {
         if(name==="developer") { win.developerPanelOpen=true; return true }
+        if(name==="test-mode") { win.testModeOpen=true; return true }
         if(name==="advice-history") { if(advicePage) advicePage.openHistory(); return true }
         // advice-settings 或 advice-settings:<分类序号>（分类序号同 AdviceSettings.cards）
         if(String(name).indexOf("advice-settings")===0) {

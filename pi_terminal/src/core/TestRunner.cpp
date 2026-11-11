@@ -3,9 +3,13 @@
 #include <QCoreApplication>
 #include <algorithm>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QRegularExpression>
 #include <QStandardPaths>
+#include <QStringList>
 #include <QTimer>
 #include <QVariantMap>
 
@@ -20,11 +24,27 @@ QString findTestsDir(const QString &root)
     return {};
 }
 
+// 可选配置文件：部署机想从开发者选项跑测试时，把构建目录/源码根写在这里。
+// 缺省时退回「构建期烘焙的目录」（开发机上就是编译这套二进制的那棵树）。
+QJsonObject testModeConfig()
+{
+    const QString path = qEnvironmentVariable("ORANGE_PI_TEST_CONFIG",
+        QStringLiteral("/etc/orange-pi-terminal/test-mode.json"));
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) return {};
+    return QJsonDocument::fromJson(file.readAll()).object();
+}
+
 QString findBuildDir(const QString &appDir)
 {
+    const QJsonObject config = testModeConfig();
     const QStringList candidates = {
         qEnvironmentVariable("ORANGE_PI_TEST_BUILD"),
         qEnvironmentVariable("BUILD_DIR"),
+        config.value(QStringLiteral("build_dir")).toString(),
+#ifdef ORANGE_PI_TEST_BUILD_DIR
+        QString::fromUtf8(ORANGE_PI_TEST_BUILD_DIR),
+#endif
         appDir,
         QDir(appDir).filePath(QStringLiteral("..")),
     };
@@ -32,6 +52,17 @@ QString findBuildDir(const QString &appDir)
         if (candidate.isEmpty()) continue;
         if (QFileInfo(QDir(candidate).filePath(QStringLiteral("CTestTestfile.cmake"))).isFile())
             return QDir(candidate).canonicalPath();
+    }
+    return {};
+}
+
+QString gitRootOf(const QString &dir)
+{
+    QDir current(dir);
+    for (int i = 0; i < 6; ++i) {
+        if (QFileInfo(current.filePath(QStringLiteral("pi_terminal/tests"))).isDir())
+            return current.canonicalPath();
+        if (!current.cdUp()) break;
     }
     return {};
 }
@@ -94,8 +125,13 @@ QVariantList TestRunner::discover()
     const QString appDir = QCoreApplication::applicationDirPath();
     QString sourceRoot = qEnvironmentVariable("ORANGE_PI_TEST_ROOT");
     if (sourceRoot.isEmpty() || findTestsDir(sourceRoot).isEmpty()) {
+        const QJsonObject config = testModeConfig();
         const QStringList candidates = {
             qEnvironmentVariable("ORANGE_PI_TEST_ROOT"),
+            config.value(QStringLiteral("source_root")).toString(),
+#ifdef ORANGE_PI_TEST_SOURCE_DIR
+            gitRootOf(QString::fromUtf8(ORANGE_PI_TEST_SOURCE_DIR)),
+#endif
             QDir(appDir).filePath(QStringLiteral("..")),
             QDir(appDir).filePath(QStringLiteral("../..")),
             QDir::currentPath(),
@@ -143,58 +179,82 @@ QVariantList TestRunner::discover()
         }
     }
 
-    // ---- python ----
+    // ---- python / node：按目录扫描，新增脚本自动出现 ----
+    // 原来这里是写死的脚本名清单：新加的测试脚本（例如 wifi_failover_test.py）
+    // 不手动改代码就不会出现在测试模式里。改成扫目录后，只要脚本落在
+    // tests/ 或 tools/tests/ 下，测试模式下一次打开就能看到。
     const QString python = QStandardPaths::findExecutable(QStringLiteral("python3"));
-    const QStringList pythonScripts = {
-        QStringLiteral("run_integration.py"),
-        QStringLiteral("run_media_browser_tests.py"),
-        QStringLiteral("screenshot_regression.py"),
-        QStringLiteral("shared_runtime_install.py"),
-        QStringLiteral("character_worker_test.py"),
-        QStringLiteral("pack_sprites_test.py"),
-    };
-    for (const QString &script : pythonScripts) {
-        Entry entry;
-        entry.id = QStringLiteral("py:") + script;
-        entry.group = QStringLiteral("Python");
-        entry.label = script;
-        entry.kind = QStringLiteral("python");
-        entry.heavy = (script == QLatin1String("screenshot_regression.py")
-                       || script == QLatin1String("run_media_browser_tests.py")
-                       || script == QLatin1String("run_integration.py"));
-        entry.workDir = testsDir;
-        entry.program = python;
-        const QString path = QDir(testsDir).filePath(script);
-        entry.args = {path};
-        entry.available = !testsDir.isEmpty() && QFileInfo(path).isFile() && !python.isEmpty();
-        entry.reason = entry.available ? QString()
-                       : (testsDir.isEmpty() ? QStringLiteral("tests directory not found")
-                                             : QStringLiteral("python3 or script not available"));
-        entries_.insert(entry.id, entry);
-    }
-
-    // ---- node ----
     const QString node = QStandardPaths::findExecutable(QStringLiteral("node"));
-    const QStringList nodeScripts = {
-        QStringLiteral("music_queue_test.cjs"),
-        QStringLiteral("time_math_test.cjs"),
-        QStringLiteral("weather_math_test.cjs"),
+    const QString appBinary = QCoreApplication::applicationFilePath();
+
+    // 需要固定参数才能单独跑的驱动脚本：给它们补上与 ctest 一致的默认参数，
+    // 这样在面板里点一下就能跑，而不是弹出 argparse 的 usage。
+    const auto defaultArgs = [&](const QString &script) -> QStringList {
+        if (script == QLatin1String("run_ui_audit.py"))
+            return {appBinary, QDir(buildDir).filePath(QStringLiteral("ui-audit-panel"))};
+        if (script == QLatin1String("screenshot_regression.py"))
+            return {appBinary, QDir(buildDir).filePath(QStringLiteral("screenshot-regression-panel"))};
+        if (script == QLatin1String("run_integration.py"))
+            return {buildDir};
+        return {};
     };
-    for (const QString &script : nodeScripts) {
-        Entry entry;
-        entry.id = QStringLiteral("node:") + script;
-        entry.group = QStringLiteral("Node");
-        entry.label = script;
-        entry.kind = QStringLiteral("node");
-        entry.workDir = testsDir;
-        entry.program = node;
-        const QString path = QDir(testsDir).filePath(script);
-        entry.args = {path};
-        entry.available = !testsDir.isEmpty() && QFileInfo(path).isFile() && !node.isEmpty();
-        entry.reason = entry.available ? QString()
-                       : (testsDir.isEmpty() ? QStringLiteral("tests directory not found")
-                                             : QStringLiteral("node or script not available"));
-        entries_.insert(entry.id, entry);
+    const auto isHeavyScript = [](const QString &script) {
+        static const QStringList heavy = {
+            QStringLiteral("run_ui_audit.py"), QStringLiteral("screenshot_regression.py"),
+            QStringLiteral("run_integration.py"), QStringLiteral("run_media_browser_tests.py"),
+        };
+        return heavy.contains(script);
+    };
+
+    struct ScriptDir {
+        QString path;
+        QString kind;
+    };
+    // 仓库里有两处 tools/tests：pi_terminal/tools/tests（模块安装助手等）与
+    // 仓库根 tools/tests（devkit 同步）。两处都扫，避免漏掉其中一处。
+    const auto sibling = [&testsDir](const char *relative) {
+        return testsDir.isEmpty() ? QString()
+                                  : QDir::cleanPath(QDir(testsDir).filePath(QLatin1String(relative)));
+    };
+    const QList<ScriptDir> scriptDirs = {
+        {testsDir, QStringLiteral("python")},
+        {sourceRoot.isEmpty() ? QString() : QDir(sourceRoot).filePath(QStringLiteral("tools/tests")),
+         QStringLiteral("python")},
+        {sibling("../tools/tests"), QStringLiteral("python")},
+        {sibling("../../tools/tests"), QStringLiteral("python")},
+        {testsDir, QStringLiteral("node")},
+    };
+
+    for (const ScriptDir &dir : scriptDirs) {
+        if (dir.path.isEmpty()) continue;
+        QDir directory(dir.path);
+        if (!directory.exists()) continue;
+        const QStringList patterns = dir.kind == QLatin1String("python")
+            ? QStringList{QStringLiteral("*.py")}
+            : QStringList{QStringLiteral("*.cjs"), QStringLiteral("*.mjs")};
+        const QFileInfoList files = directory.entryInfoList(patterns, QDir::Files, QDir::Name);
+        for (const QFileInfo &file : files) {
+            const QString script = file.fileName();
+            Entry entry;
+            entry.id = (dir.kind == QLatin1String("python") ? QStringLiteral("py:")
+                                                            : QStringLiteral("node:")) + script;
+            if (entries_.contains(entry.id)) continue;   // tests/ 与 tools/tests/ 同名时先到先得
+            entry.group = dir.kind == QLatin1String("python") ? QStringLiteral("Python")
+                                                             : QStringLiteral("Node");
+            entry.label = script;
+            entry.kind = dir.kind;
+            entry.heavy = isHeavyScript(script);
+            entry.workDir = dir.path;
+            entry.program = dir.kind == QLatin1String("python") ? python : node;
+            entry.args = defaultArgs(script);
+            const bool interpreter = !entry.program.isEmpty();
+            entry.available = interpreter;
+            entry.reason = entry.available
+                ? QString()
+                : (dir.kind == QLatin1String("python") ? QStringLiteral("python3 not available")
+                                                       : QStringLiteral("node not available"));
+            entries_.insert(entry.id, entry);
+        }
     }
 
     if (entries_.isEmpty() && discoveryError_.isEmpty()) {
@@ -221,6 +281,8 @@ QVariantList TestRunner::discover()
         item.insert(QStringLiteral("heavy"), entry.heavy);
         item.insert(QStringLiteral("available"), entry.available);
         item.insert(QStringLiteral("reason"), entry.reason);
+        // 参数一并返回，便于面板/排障看清"这一项到底会怎么跑"。
+        item.insert(QStringLiteral("args"), entry.args);
         list.append(item);
     }
     return list;
