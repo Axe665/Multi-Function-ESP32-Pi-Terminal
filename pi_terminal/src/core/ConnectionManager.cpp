@@ -691,6 +691,11 @@ void ConnectionManager::install(const QSharedPointer<Session> &s) {
             if (TransportPolicy::fromProfile(s->profile).packageNeedsHotspot()) releaseHotspot(s);
             return;
         }
+        // 测试/预装：模块包已由部署脚本放到只读模块目录，跳过安装 helper。
+        if (s->profile.value("preinstalled").toBool()) {
+            finishInstall(s, QStringLiteral("/usr/lib/orange-pi-terminal/modules/%1").arg(s->id));
+            return;
+        }
         s->progress = 85; state(s, "installing_package", "正在安装到只读模块目录");
         auto *installer = new QProcess(this);
         s->installer = installer;

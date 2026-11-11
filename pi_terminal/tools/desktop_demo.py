@@ -95,7 +95,8 @@ def main():
         config['modules']['201'] = dict(
             transport_mode='fixed_hotspot_lan', address='127.0.0.1',
             port=bp_device.server_address[1], token=token,
-            package_url=f'http://127.0.0.1:{bp_web.server_port}', pin_sha256=bp_pin)
+            package_url=f'http://127.0.0.1:{bp_web.server_port}', pin_sha256=bp_pin,
+            preinstalled=True)
 
     if '--paint-test' in extra:
         config['modules']={'80':config['modules']['80']}
