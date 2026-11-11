@@ -504,18 +504,6 @@ Item {
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: Theme.gap / 2
-                    // 标题带品牌：小号矢量头像 + 产品名 + 页面名。
-                    Image {
-                        objectName: "adviceSettingsLogo"
-                        Layout.alignment: Qt.AlignVCenter
-                        Layout.preferredWidth: 46 * root.uiScale
-                        Layout.preferredHeight: 46 * root.uiScale
-                        source: "qrc:/pastel/pastel-head.svg"
-                        sourceSize.width: Layout.preferredWidth * 3
-                        sourceSize.height: Layout.preferredHeight * 3
-                        fillMode: Image.PreserveAspectFit
-                        smooth: true
-                    }
                     CarText {
                         Layout.fillWidth: true
                         heading: true
