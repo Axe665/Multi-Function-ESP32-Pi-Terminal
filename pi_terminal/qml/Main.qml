@@ -2882,6 +2882,11 @@ ApplicationWindow {
                         }
 
                         // ---- 4 语言 ----
+                        PastelAssistant {
+                            Layout.fillWidth:true
+                            visible:win.settingsSection===3
+                        }
+
                         SettingsGroup {
                             Layout.fillWidth:true
                             visible:win.settingsSection===4

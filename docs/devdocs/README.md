@@ -14,6 +14,7 @@
 
 | 文件 | 主题 |
 |---|---|
+| `111-ui-pastel-o1-2026-11-11.md` | 端侧 UI：Pastel O1 助手卡片，落地 WiFi 配网/磁盘水位/mDNS 提示/假边计数/锁定倒计时/建议来源/证书 pin；brand 资源 |
 | `110-v19-p0-legacy-schema.md` | v19 P0：legacy append* 去元数据 + HV 内置 legacy schema，示例模块数据可通过二验 |
 | `109-v19-residual-fixes-2026-11-11.md` | v19 剩余：peer 组成员校验、MQTT keepalive 触发 failover、迁移审计、WAL 窗口后恢复、devkit --to/init、审计时序、删除后清缓存、规则异常检测 |
 | `108-v19-p2-fixes-2026-11-11.md` | v19 P2：valid 过滤、schema 刷新、ABI 错误码、二验 fail-closed、host_arch、契约上限、k/window、配对超时、读白名单、HV 建议脱敏、契约 attachments |

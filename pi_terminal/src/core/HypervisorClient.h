@@ -44,6 +44,8 @@ class HypervisorClient : public QObject {
     Q_PROPERTY(QVariantMap l1outCertificate READ l1outCertificate NOTIFY stateChanged)
     // 方案 §11.1：出端连续失败可观测（证书吊销/网络/服务端问题）。
     Q_PROPERTY(QVariantMap l1outStatus READ l1outStatus NOTIFY stateChanged)
+    // 最近一次建议的来源：local / api（方案 §4.5）。
+    Q_PROPERTY(QString adviceSource READ adviceSource NOTIFY stateChanged)
 
 public:
     explicit HypervisorClient(QObject *parent = nullptr);
@@ -67,6 +69,7 @@ public:
     int lastModuleId() const { return lastModuleId_; }
     QVariantMap l1outCertificate() const { return l1outCert_; }
     QVariantMap l1outStatus() const { return l1outStatus_; }
+    QString adviceSource() const { return adviceSource_; }
 
     // windowMs 只影响 L1-out 的 features 窗口；只接受 5m/1h/24h 三档。
     Q_INVOKABLE void refresh(int moduleId, int windowMs = 300000);
@@ -149,6 +152,7 @@ private:
     QString socketPath_;
     QString userId_;
     QString status_ = QStringLiteral("stopped");
+    QString adviceSource_ = QStringLiteral("local");
     QString lastError_;
     QVariantList advice_;
     bool started_ = false;

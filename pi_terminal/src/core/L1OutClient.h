@@ -31,6 +31,7 @@ public:
 
     void setConfig(const Config &config) { config_ = config; }
     bool configured() const { return config_.endpoint.isValid() && !config_.endpoint.isEmpty(); }
+    QString certificatePin() const { return config_.certificatePin; }
     Config config() const { return config_; }
 
     // 纯函数：便于断言载荷字段白名单。

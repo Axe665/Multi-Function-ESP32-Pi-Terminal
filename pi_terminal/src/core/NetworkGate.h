@@ -37,6 +37,8 @@ class NetworkGate : public QObject
     Q_PROPERTY(bool weatherAllowed READ weatherAllowed NOTIFY changed)
     Q_PROPERTY(bool timeSyncAllowed READ timeSyncAllowed NOTIFY changed)
     Q_PROPERTY(bool updatesAllowed READ updatesAllowed NOTIFY changed)
+    // 方案 §4.7：advice（34007，模型/建议通道）也要在联网权限页单独授权。
+    Q_PROPERTY(bool adviceAllowed READ adviceAllowed NOTIFY changed)
 
     // 当前进行中的外网请求数（关闭时据此判断是否已静默）。
     Q_PROPERTY(int inFlight READ inFlight NOTIFY changed)
@@ -87,6 +89,8 @@ public:
     void setTimeSyncAllowed(bool allowed);
     void setUpdatesAllowed(bool allowed);
     void setAdviceAllowed(bool allowed);
+    // QML 入口：管理员在联网权限页切换 advice 通道。
+    Q_INVOKABLE void setAdviceAllowedFromUi(bool allowed);
 
     // QML 用统一入口：feature 取 "browser"/"music"/"tv"/"weather"/"timesync"/"updates"。
     Q_INVOKABLE bool setFeatureEnabledFromUi(const QString &feature, bool enabled);

@@ -72,6 +72,10 @@ void NetworkGate::setUpdatesAllowed(bool allowed) {
     emit settingChanged();
 }
 
+void NetworkGate::setAdviceAllowedFromUi(bool allowed) {
+    setAdviceAllowed(allowed);
+}
+
 void NetworkGate::setAdviceAllowed(bool allowed) {
     if (adviceAllowed_ == allowed) return;
     adviceAllowed_ = allowed;

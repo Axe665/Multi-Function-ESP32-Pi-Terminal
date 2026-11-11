@@ -17,6 +17,8 @@ class EdgeDiscovery : public QObject {
     Q_PROPERTY(bool scanning READ scanning NOTIFY changed)
     Q_PROPERTY(QVariantList edges READ edges NOTIFY changed)
     Q_PROPERTY(int rejected READ rejected NOTIFY changed)
+    // 方案 §4.8：mDNS 不可用时发现页要能提示（而不是只显示"未发现"）。
+    Q_PROPERTY(QString lastError READ lastError NOTIFY changed)
 
 public:
     struct EdgeService {
@@ -35,6 +37,7 @@ public:
     bool scanning() const { return process_ != nullptr; }
     QVariantList edges() const { return edges_; }
     int rejected() const { return rejected_; }
+    QString lastError() const { return lastError_; }
 
     // 预置信任根（sha256 hex，可带冒号）。空表示不信任任何边。
     void setTrustedFingerprint(const QString &fingerprint);
@@ -66,4 +69,5 @@ private:
     QString trusted_;
     QVariantList edges_;
     int rejected_ = 0;
+    QString lastError_;
 };

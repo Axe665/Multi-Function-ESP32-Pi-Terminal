@@ -82,11 +82,14 @@ void EdgeDiscovery::start()
     if (process_) stop();
     edges_.clear();
     rejected_ = 0;
+    lastError_.clear();
     // 方案 §5.9：静态地址兜底，mDNS 不可用时仍能列出已配置的边。
     loadStaticEndpoints();
     emit changed();
     if (!available()) {
-        emit discoveryFailed(QStringLiteral("avahi-browse not installed"));
+        lastError_ = QStringLiteral("avahi-browse not installed");
+        emit changed();
+        emit discoveryFailed(lastError_);
         return;
     }
     process_ = new QProcess(this);
@@ -99,8 +102,9 @@ void EdgeDiscovery::start()
         }
     });
     connect(process_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError) {
-        emit discoveryFailed(process_ ? process_->errorString()
-                                      : QStringLiteral("avahi-browse failed"));
+        lastError_ = process_ ? process_->errorString() : QStringLiteral("avahi-browse failed");
+        emit changed();
+        emit discoveryFailed(lastError_);
         finish();
     });
     connect(process_, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,

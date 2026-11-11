@@ -121,6 +121,11 @@ public:
     Q_INVOKABLE void setEnergySaving(bool value);
     // 只接受 0/30/90/180；其他值拒绝，避免写入无意义保留期。
     Q_INVOKABLE bool setRetentionDays(int days);
+    // 方案 §8.4：磁盘水位要能在设置页看到，而不是只在写入失败时暴露。
+    Q_INVOKABLE qint64 diskAvailableBytes() const;
+    // 方案 §5.7：带屏机在设置页配网（nmcli）。
+    Q_INVOKABLE QStringList wifiNetworks() const;
+    Q_INVOKABLE bool wifiConnect(const QString &ssid, const QString &password);
     Q_INVOKABLE void setLargeText(bool value);
     Q_INVOKABLE void setUiLanguage(const QString &language);
     // QML 页面持久化少量自有状态。键名必须落在允许的前缀里（当前只有 "time/"），

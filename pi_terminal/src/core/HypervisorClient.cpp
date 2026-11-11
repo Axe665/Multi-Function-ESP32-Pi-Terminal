@@ -54,6 +54,13 @@ HypervisorClient::HypervisorClient(QObject *parent) : QObject(parent)
 {
     // 方案 §4.5：L1-out 出端；无 endpoint 时 request() 立即回退本地。
     l1out_ = new L1OutClient(this);
+    // 建议来源要能在正常页面看到（不只是调试页）。
+    connect(this, &HypervisorClient::adviceCompleted, this,
+            [this](int, const QVariantList &, const QString &source, const QString &) {
+        if (adviceSource_ == source) return;
+        adviceSource_ = source;
+        emit stateChanged();
+    });
     connect(l1out_, &L1OutClient::completed, this,
             [this](const QVariantList &items, const QString &error, const QString &requestId) {
         // 方案 §4.5：切模块/刷新后旧请求的响应不得覆盖新建议。

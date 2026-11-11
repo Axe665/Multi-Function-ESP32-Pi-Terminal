@@ -135,6 +135,7 @@ RightSlidePage {
         if (appId === "time") return "schedule"
         if (appId === "music") return "volume_up"
         if (appId === "updates") return "download"
+        if (appId === "advice") return "auto_awesome"
         return "apps"
     }
 

@@ -1347,6 +1347,43 @@ void SystemTools::log(const QString &s) {
     emit notification(s);
     emit changed();
 }
+qint64 SystemTools::diskAvailableBytes() const {
+    QStorageInfo info(QStringLiteral("/var/lib/orange-pi-terminal"));
+    if (!info.isValid() || !info.isReady()) return -1;
+    return info.bytesAvailable();
+}
+
+QStringList SystemTools::wifiNetworks() const {
+    QProcess process;
+    process.start(QStringLiteral("nmcli"), {QStringLiteral("-t"), QStringLiteral("-f"),
+                                            QStringLiteral("SSID"), QStringLiteral("device"),
+                                            QStringLiteral("wifi"), QStringLiteral("list")});
+    if (!process.waitForFinished(8000)) {
+        process.kill();
+        return {};
+    }
+    QStringList out;
+    for (const QByteArray &line : process.readAllStandardOutput().split('\n')) {
+        const QString ssid = QString::fromUtf8(line).trimmed();
+        if (ssid.isEmpty() || out.contains(ssid)) continue;
+        out.append(ssid);
+    }
+    return out;
+}
+
+bool SystemTools::wifiConnect(const QString &ssid, const QString &password) {
+    if (ssid.trimmed().isEmpty()) return false;
+    QProcess process;
+    process.start(QStringLiteral("nmcli"), {QStringLiteral("device"), QStringLiteral("wifi"),
+                                            QStringLiteral("connect"), ssid.trimmed(),
+                                            QStringLiteral("password"), password});
+    if (!process.waitForFinished(20000)) {
+        process.kill();
+        return false;
+    }
+    return process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0;
+}
+
 void SystemTools::hotspot(bool enabled) {
     if (!enabled && (!hotspotLeases_.isEmpty() || !pendingHotspotLeases_.isEmpty())) {
         log("当前模块会话仍需要热点，暂不关闭");

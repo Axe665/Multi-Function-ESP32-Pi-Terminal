@@ -49,4 +49,10 @@ QtObject {
     readonly property color warning: "#ffdaa0"
     readonly property color outline: "#6e9abb"
     readonly property color outlineVariant: "#3b536a"
+    // Pastel O1 品牌：取自助手 logo 的薄荷绿，只用于助手/品牌位，不替换全局 accent。
+    readonly property color pastel: "#5ec9a0"
+    readonly property color pastelSoft: "#a8e6cf"
+    readonly property color pastelDeep: "#2f7d63"
+    readonly property color pastelInk: "#0b1f18"
+    readonly property string assistantName: "Pastel O1"
 }
