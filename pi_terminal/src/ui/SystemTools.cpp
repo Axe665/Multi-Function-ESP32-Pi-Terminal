@@ -1353,22 +1353,37 @@ qint64 SystemTools::diskAvailableBytes() const {
     return info.bytesAvailable();
 }
 
-QStringList SystemTools::wifiNetworks() const {
-    QProcess process;
-    process.start(QStringLiteral("nmcli"), {QStringLiteral("-t"), QStringLiteral("-f"),
+void SystemTools::scanWifi() {
+    if (wifiScanning_) return;
+    wifiScanning_ = true;
+    emit wifiScanningChanged();
+    auto *process = new QProcess(this);
+    connect(process, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
+            [this, process](int, QProcess::ExitStatus) {
+        QStringList out;
+        for (const QByteArray &line : process->readAllStandardOutput().split('\n')) {
+            const QString ssid = QString::fromUtf8(line).trimmed();
+            if (ssid.isEmpty() || out.contains(ssid)) continue;
+            out.append(ssid);
+        }
+        process->deleteLater();
+        wifiScanning_ = false;
+        emit wifiScanningChanged();
+        emit wifiScanFinished(out);
+    });
+    connect(process, &QProcess::errorOccurred, this, [this, process](QProcess::ProcessError) {
+        process->deleteLater();
+        wifiScanning_ = false;
+        emit wifiScanningChanged();
+        emit wifiScanFinished({});
+    });
+    // 12 s 兜底：nmcli 卡住时不能让弹窗一直转。
+    QTimer::singleShot(12000, process, [process] {
+        if (process->state() != QProcess::NotRunning) process->kill();
+    });
+    process->start(QStringLiteral("nmcli"), {QStringLiteral("-t"), QStringLiteral("-f"),
                                             QStringLiteral("SSID"), QStringLiteral("device"),
                                             QStringLiteral("wifi"), QStringLiteral("list")});
-    if (!process.waitForFinished(8000)) {
-        process.kill();
-        return {};
-    }
-    QStringList out;
-    for (const QByteArray &line : process.readAllStandardOutput().split('\n')) {
-        const QString ssid = QString::fromUtf8(line).trimmed();
-        if (ssid.isEmpty() || out.contains(ssid)) continue;
-        out.append(ssid);
-    }
-    return out;
 }
 
 bool SystemTools::wifiConnect(const QString &ssid, const QString &password) {

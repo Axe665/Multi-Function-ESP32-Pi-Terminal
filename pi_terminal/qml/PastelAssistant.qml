@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Layouts
 
 // Pastel O1 助手卡片（方案 §4.5/§4.8/§5.9/§8.3）。
@@ -134,8 +135,12 @@ SettingsGroup {
         spacing: Theme.gap / 2
         CarButton {
             objectName: "pastelWifiScan"
-            text: I18n.t("扫描 WiFi")
-            onClicked: root.wifiList = systemTools.wifiNetworks()
+            text: systemTools.wifiScanning ? I18n.t("扫描中…") : I18n.t("扫描 WiFi")
+            enabled: !systemTools.wifiScanning
+            onClicked: {
+                wifiScanPopup.open()
+                systemTools.scanWifi()
+            }
         }
         CarField {
             id: wifiPassword
@@ -189,5 +194,46 @@ SettingsGroup {
         text: edgePairing.deviceFingerprint.length > 0
               ? I18n.t("设备公钥指纹：%1").arg(edgePairing.deviceFingerprint)
               : I18n.t("设备证书：未配置（等待边侧签发）")
+    }
+
+    // 扫描进度：同步 nmcli 会冻结 UI，改成异步 + 这个弹窗。
+    Connections {
+        target: systemTools
+        function onWifiScanFinished(networks) {
+            root.wifiList = networks
+            wifiScanPopup.close()
+        }
+    }
+
+    Popup {
+        id: wifiScanPopup
+        objectName: "pastelWifiScanPopup"
+        modal: true
+        anchors.centerIn: Overlay.overlay
+        width: 320 * Theme.scaleFactor
+        closePolicy: Popup.NoAutoClose
+        padding: Theme.gap
+
+        contentItem: ColumnLayout {
+            spacing: Theme.gap / 2
+            BusyIndicator {
+                Layout.alignment: Qt.AlignHCenter
+                running: wifiScanPopup.visible
+                implicitWidth: 56 * Theme.scaleFactor
+                implicitHeight: 56 * Theme.scaleFactor
+            }
+            CarText {
+                Layout.fillWidth: true
+                horizontalAlignment: Text.AlignHCenter
+                text: I18n.t("正在扫描 WiFi…")
+            }
+            CarText {
+                Layout.fillWidth: true
+                horizontalAlignment: Text.AlignHCenter
+                fontPixelSize: Theme.fontCaption
+                subdued: true
+                text: I18n.t("通常几秒内完成，最长 12 秒")
+            }
+        }
     }
 }

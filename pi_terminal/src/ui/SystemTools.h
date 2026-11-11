@@ -124,7 +124,10 @@ public:
     // 方案 §8.4：磁盘水位要能在设置页看到，而不是只在写入失败时暴露。
     Q_INVOKABLE qint64 diskAvailableBytes() const;
     // 方案 §5.7：带屏机在设置页配网（nmcli）。
-    Q_INVOKABLE QStringList wifiNetworks() const;
+    // 异步扫描：同步 nmcli 会阻塞 UI 线程，看起来像卡死。
+    Q_PROPERTY(bool wifiScanning READ wifiScanning NOTIFY wifiScanningChanged)
+    Q_INVOKABLE void scanWifi();
+    bool wifiScanning() const { return wifiScanning_; }
     Q_INVOKABLE bool wifiConnect(const QString &ssid, const QString &password);
     Q_INVOKABLE void setLargeText(bool value);
     Q_INVOKABLE void setUiLanguage(const QString &language);
@@ -220,6 +223,8 @@ public:
     bool hotspotBusy() const { return hotspotBusy_; }
     void log(const QString &text);
 signals:
+    void wifiScanningChanged();
+    void wifiScanFinished(const QStringList &networks);
     void voiceChanged();
     void audioOutputsChanged();
     void audioFocusChanged();
@@ -287,6 +292,7 @@ private:
     // 300ms 合并成一次落盘。
     QTimer settingsSyncTimer_;
     bool hotspotBusy_ = false;
+    bool wifiScanning_ = false;
     bool powerActionBusy_ = false;
     bool hotspotActive_ = false, hotspotKnown_ = false, hotspotQueryBusy_ = false;
     QSet<QString> hotspotLeases_;
