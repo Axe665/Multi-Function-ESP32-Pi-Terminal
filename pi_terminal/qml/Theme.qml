@@ -54,5 +54,5 @@ QtObject {
     readonly property color pastelSoft: "#a8e6cf"
     readonly property color pastelDeep: "#2f7d63"
     readonly property color pastelInk: "#0b1f18"
-    readonly property string assistantName: "Pastel O1 智能建议助手"
+    readonly property string assistantName: "hyper pastel O1 智能建议助手"
 }
