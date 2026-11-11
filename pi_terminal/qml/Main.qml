@@ -742,6 +742,10 @@ ApplicationWindow {
     property string noteFile: "pi-terminal-note.txt"
     property string noteText: ""
     property string calcDisplay: "0"
+    // 计算器模式：false=常规（只有数字键盘），true=科学（额外显示函数键）。
+    // 科学函数原来挤成一行 8 个 40dp 小键，在双栏右栏里每个只有约 40px 宽，
+    // 手指根本点不到；改成独立模式后它们能按 4×2 的大键排。
+    property bool calcScientific: false
     // 表达式（用户按键拼出来的算式，等号后保留 "算式 ="）。
     property string calcExpression: ""
     // 历史：最近 20 条 { expr, result }。
@@ -3258,24 +3262,51 @@ ApplicationWindow {
                     Layout.preferredWidth: calculatorFlick.calcTwoPane ? calculatorFlick.width * 0.55 : -1
                     spacing: Theme.gap / 2
 
-                    // 科学函数：一排 8 个，方形小圆角
+                    // 模式切换：常规 / 科学。放在键盘正上方，切换只影响下面这块。
                     RowLayout {
                         Layout.fillWidth: true
-                        spacing: Theme.gap / 4
+                        spacing: Theme.gap / 2
+                        CarButton {
+                            objectName: "calcModeBasic"
+                            Layout.fillWidth: true
+                            text: I18n.t("常规")
+                            checked: !win.calcScientific
+                            onClicked: win.calcScientific = false
+                        }
+                        CarButton {
+                            objectName: "calcModeScientific"
+                            Layout.fillWidth: true
+                            text: I18n.t("科学")
+                            checked: win.calcScientific
+                            onClicked: win.calcScientific = true
+                        }
+                    }
+
+                    // 科学函数：4×2 大键，只在科学模式出现（常规模式下整块收起，
+                    // 数字键盘因此能长高）。
+                    GridLayout {
+                        objectName: "calcSciencePad"
+                        Layout.fillWidth: true
+                        visible: win.calcScientific
+                        columns: 4
+                        rowSpacing: Theme.gap / 4
+                        columnSpacing: Theme.gap / 4
                         Repeater {
                             model: ["√", "x²", "1/x", "π", "sin", "cos", "(", ")"]
                             delegate: Button {
                                 id: scienceKey
                                 required property string modelData
                                 Layout.fillWidth: true
-                                Layout.preferredHeight: 40 * uiScale
+                                Layout.preferredHeight: Math.max(Theme.hit, 52 * uiScale)
                                 text: modelData
-                                font.pixelSize: 13 * uiScale
+                                font.pointSize: Theme.body
                                 Accessible.name: I18n.t("计算器 ") + modelData
                                 onClicked: calcInput(modelData)
                                 background: Rectangle {
-                                    radius: Theme.shapeSmall
-                                    color: scienceKey.down ? Theme.pressed : Theme.surfaceContainer
+                                    radius: Theme.shapeMedium
+                                    color: scienceKey.down ? Theme.pressed : Theme.surfaceContainerHigh
+                                    border.width: 1
+                                    border.color: Theme.outlineVariant
                                 }
                                 contentItem: Text {
                                     text: scienceKey.text
