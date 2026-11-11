@@ -1,4 +1,5 @@
 #include "hypervisor/HypervisorOutboxSender.h"
+#include "hypervisor/HypervisorTextFilter.h"
 
 #include <QDateTime>
 #include <QFile>
@@ -222,7 +223,9 @@ void OutboxSender::ingestAdvice(AnalyticsStore &store, const QByteArray &body, q
         ++identityMismatch_;
         return;
     }
-    for (const AdviceItem &item : items) {
+    for (AdviceItem item : items) {
+        // 方案 §8.2：边/云返回的是不可信自由文本，与本地路径一样过二次脱敏。
+        item.text = redactText(item.text);
         // 边/云返回的是设备级建议：subject 为空，source=edge。
         if (store.insertAdvice(QString(), moduleId, item, QStringLiteral("edge"), nowMs))
             ++edgeAdvice_;

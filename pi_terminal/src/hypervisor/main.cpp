@@ -44,6 +44,9 @@ int main(int argc, char **argv)
     QCommandLineOption edgeOption(QStringLiteral("edge-id"),
                                   QStringLiteral("Telemetry edge_id"), QStringLiteral("id"),
                                   QStringLiteral("local-edge"));
+    QCommandLineOption requireSchemaOption(
+        QStringLiteral("require-module-schema"),
+        QStringLiteral("record 找不到模块 manifest 时拒绝（生产 fail-closed）"));
     QCommandLineOption requireSigOption(QStringLiteral("require-hello-sig"),
         QStringLiteral("拒绝未签名的 hello（方案 §4.1，系统级部署建议开启）"));
     QCommandLineOption edgeUrlOption(QStringLiteral("edge-endpoint"),
@@ -92,6 +95,7 @@ int main(int argc, char **argv)
     parser.addOption(stateOption);
     parser.addOption(deviceOption);
     parser.addOption(edgeOption);
+    parser.addOption(requireSchemaOption);
     parser.addOption(requireSigOption);
     parser.addOption(auditOption);
     parser.addOption(edgeUrlOption);
@@ -133,6 +137,7 @@ int main(int argc, char **argv)
             qWarning("mt-hypervisor: state dir unusable: %s", qPrintable(identityError));
     }
     if (parser.isSet(requireSigOption)) engine.setRequireHelloSignature(true);
+    if (parser.isSet(requireSchemaOption)) engine.setRequireModuleSchema(true);
     engine.setModulesDir(parser.value(modulesOption));
     {
         // 审计默认跟随 state-dir，避免测试/部署把审计写到别的用户目录。
@@ -211,9 +216,20 @@ int main(int argc, char **argv)
                                 : qEnvironmentVariable("ORPI_HV_EDGE_KEY");
         engine.setEdgeConfig(QUrl(url), ca, cert, key);
     }
-    if (parser.isSet(outboxOption))
-        engine.setServerSideOutbox(parser.value(outboxOption), parser.value(deviceOption),
-                                   parser.value(edgeOption));
+    if (parser.isSet(outboxOption)) {
+        QString deviceId = parser.value(deviceOption);
+        QString edgeId = parser.value(edgeOption);
+        // 多终端部署必须区分身份；CLI 优先，其次环境文件。
+        if (!parser.isSet(deviceOption)) {
+            const QString envDevice = qEnvironmentVariable("ORPI_HV_DEVICE_ID").trimmed();
+            if (!envDevice.isEmpty()) deviceId = envDevice;
+        }
+        if (!parser.isSet(edgeOption)) {
+            const QString envEdge = qEnvironmentVariable("ORPI_HV_EDGE_ID").trimmed();
+            if (!envEdge.isEmpty()) edgeId = envEdge;
+        }
+        engine.setServerSideOutbox(parser.value(outboxOption), deviceId, edgeId);
+    }
     // 方案 §4.8：网络恢复/定时重试 outbox（WiFi 切换后按时间序补传）。
     QTimer outboxTimer;
     QObject::connect(&outboxTimer, &QTimer::timeout, [&engine] {

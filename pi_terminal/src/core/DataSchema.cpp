@@ -115,6 +115,12 @@ DataSchema DataSchema::parseManifest(const QJsonObject &manifest, QString *error
     }
 
     const QJsonObject records = recordsValue.toObject();
+    // 契约 data-schema.v1.json 的 maxProperties=128。
+    if (records.size() > 128) {
+        schema.error_ = QStringLiteral("data_schema.records exceeds 128 entries");
+        if (error) *error = schema.error_;
+        return schema;
+    }
     for (auto recordIt = records.begin(); recordIt != records.end(); ++recordIt) {
         const QString recordName = recordIt.key();
         if (!recordPattern().match(recordName).hasMatch()) {
@@ -189,6 +195,11 @@ DataSchema DataSchema::parseManifest(const QJsonObject &manifest, QString *error
 
         for (auto fieldIt = fields.begin(); fieldIt != fields.end(); ++fieldIt) {
             const QString fieldName = fieldIt.key();
+            if (fieldName.size() > 64) {
+                schema.error_ = QStringLiteral("%1: field name too long: %2").arg(recordName, fieldName);
+                if (error) *error = schema.error_;
+                return schema;
+            }
             if (!fieldPattern().match(fieldName).hasMatch()) {
                 schema.error_ = QStringLiteral("%1: invalid field name: %2").arg(recordName, fieldName);
                 if (error) *error = schema.error_;

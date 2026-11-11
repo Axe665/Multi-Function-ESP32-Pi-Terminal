@@ -499,7 +499,13 @@ QJsonObject HypervisorEngine::record(const QJsonObject &params, Session *session
         return ipc::failure(QString(), QStringLiteral("INVALID_ARGUMENT"), QStringLiteral("recorded_at outside window"));
     input.payload = params.value(QStringLiteral("payload")).toObject();
     // 方案 §4.2：即使宿主已校验，daemon 仍按模块包内 schema 再验一次。
-    if (const DataSchema *schema = schemaForModule(input.moduleId)) {
+    const DataSchema *schema = schemaForModule(input.moduleId);
+    if (!schema && requireModuleSchema_) {
+        // 生产 fail-closed：未安装/无法解析 manifest 的 module_id 不能跳过二验。
+        return ipc::failure(QString(), QStringLiteral("SCHEMA_UNAVAILABLE"),
+                            QStringLiteral("module manifest not found"));
+    }
+    if (schema) {
         const QString schemaError = schema->validateRecord(input.record, input.payload);
         if (!schemaError.isEmpty()) {
             const int separator = schemaError.indexOf(QLatin1Char(':'));

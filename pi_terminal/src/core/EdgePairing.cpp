@@ -149,6 +149,7 @@ QVariantMap EdgePairing::submit(const QString &code)
                            {QStringLiteral("attempts_left"), attemptsLeft()},
                            {QStringLiteral("locked_until"), lockedUntil_}};
     };
+    if (waitingConfirmation_) return fail(QStringLiteral("ALREADY_WAITING"));
     if (pendingAddress_.isEmpty()) return fail(QStringLiteral("NOT_STARTED"));
     if (nowMs() < lockedUntil_) return fail(QStringLiteral("LOCKED"));
     if (windowDeadlineMs_ > 0 && nowMs() > windowDeadlineMs_) {

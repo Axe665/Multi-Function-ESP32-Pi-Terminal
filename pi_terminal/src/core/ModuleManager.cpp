@@ -41,7 +41,13 @@ bool verifyManifest(const QJsonObject &m, int id, const QString &directory, QStr
     auto fail = [error](const QString &s) { if (error) *error = s; return false; };
     if (m.value("module_id").toDouble(-1) != id || id < 1 || id > 255
         || m.value("id").toString().isEmpty() || m.value("abi_version").toDouble(-1) != 1
-        || !m.value("host_arch").toArray().contains(QSysInfo::currentCpuArchitecture())
+        // 附录 A 写字符串、示例 manifest 写数组；两种都接受。
+        || !([&m] {
+               const QJsonValue arch = m.value(QStringLiteral("host_arch"));
+               const QString current = QSysInfo::currentCpuArchitecture();
+               if (arch.isString()) return arch.toString() == current;
+               return arch.toArray().contains(current);
+           })()
         || m.value("qt_major").toInt() != 6
         || m.value("unload_contract").toString() != QLatin1String("synchronous-stop-v1"))
         return fail(QStringLiteral("manifest incompatible"));

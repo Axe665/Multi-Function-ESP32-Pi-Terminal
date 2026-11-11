@@ -1586,8 +1586,8 @@ private slots:
             QCOMPARE(subjects.size(), 5);
             for (const QJsonValue &subject : subjects) {
                 const QString prefix = subject.toString();
-                QCOMPARE(prefix.size(), 16);
-                QVERIFY2(QRegularExpression(QStringLiteral("^[0-9a-f]{16}$"))
+                QCOMPARE(prefix.size(), 8);
+                QVERIFY2(QRegularExpression(QStringLiteral("^[0-9a-f]{8}$"))
                              .match(prefix).hasMatch(),
                          qPrintable(prefix));
             }

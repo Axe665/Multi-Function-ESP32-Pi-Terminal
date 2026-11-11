@@ -43,6 +43,9 @@ public:
                              const QString &edgeId = {});
     // 系统级部署可在单元里打开：没有 sig 的 hello 一律拒绝（方案 §4.1）。
     void setRequireHelloSignature(bool required) { requireHelloSignature_ = required; }
+    // 方案 §4.2：生产要求"按包内 schema 再验一次"；找不到包必须拒绝（fail-closed），
+    // 而不是静默跳过。测试/无头联调可以关掉。
+    void setRequireModuleSchema(bool required) { requireModuleSchema_ = required; }
     bool requireHelloSignature() const { return requireHelloSignature_; }
     // 方案 §0.2/§8.3：群体分析（L2）默认关；只有宿主显式开启才产生/发送聚合。
     // 这里不做持久化：daemon 重启回到默认关，由宿主 hello 后重新下发。
@@ -113,6 +116,7 @@ private:
     DeviceIdentity identity_;
     qint64 startedAtMs_ = 0;
     bool requireHelloSignature_ = false;
+    bool requireModuleSchema_ = false;
     bool groupAnalyticsEnabled_ = false;
     ReadOnlyDb readDb_;
     AnalyticsStore analytics_;

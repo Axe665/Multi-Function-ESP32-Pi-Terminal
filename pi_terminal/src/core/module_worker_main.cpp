@@ -28,6 +28,8 @@ namespace {
 
 class Worker {
 public:
+    bool abiMismatch() const { return abiMismatch_; }
+public:
     ~Worker() { shutdown(); }
 
     bool load(const QString &path) {
@@ -43,7 +45,11 @@ public:
         }
         const auto apiVersion = reinterpret_cast<uint32_t (*)()>(
             library_.resolve("pi_module_api_version"));
-        if (!apiVersion || apiVersion() != PI_MODULE_API_VERSION) return false;
+        if (!apiVersion || apiVersion() != PI_MODULE_API_VERSION) {
+            // 方案 §3.7：版本不匹配与"库加载失败"要区分，宿主才能给出升级提示。
+            abiMismatch_ = apiVersion != nullptr;
+            return false;
+        }
         create_ = reinterpret_cast<decltype(&pi_module_create)>(library_.resolve("pi_module_create"));
         destroy_ = reinterpret_cast<decltype(&pi_module_destroy)>(library_.resolve("pi_module_destroy"));
         onAttach_ = reinterpret_cast<decltype(&pi_module_on_attach)>(library_.resolve("pi_module_on_attach"));
@@ -183,6 +189,7 @@ public:
     }
 
 private:
+    bool abiMismatch_ = false;
 public:
     // 当前宿主连接。模块的 emit_event 回调可能在任意时刻触发，
     // 因此用进程内静态指针指向当次连接；无连接时事件直接丢弃（不缓存）。
@@ -307,7 +314,8 @@ int main(int argc, char **argv) {
                         // 库加载失败与 attach 失败用不同错误码：
                         // 前者是部署/路径问题，后者是模块自身拒绝。
                         if (!worker.load(body.value("library").toString()))
-                            code = QStringLiteral("LIBRARY_UNAVAILABLE");
+                            code = worker.abiMismatch() ? QStringLiteral("ABI_VERSION_MISMATCH")
+                                                        : QStringLiteral("LIBRARY_UNAVAILABLE");
                         else if (!worker.attach(body.value("transport").toObject()))
                             code = QStringLiteral("ATTACH_REJECTED");
                     } else if (!worker.data(

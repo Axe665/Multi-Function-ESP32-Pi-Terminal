@@ -6,7 +6,7 @@ namespace {
 
 // 与 Purpose 的声明顺序严格对应，allow() 用下标取名字。
 const char *const kPurposeNames[] = {"browser", "music", "tv", "weather",
-                                     "timesync", "updates", "other"};
+                                     "timesync", "updates", "advice", "other"};
 
 }  // namespace
 

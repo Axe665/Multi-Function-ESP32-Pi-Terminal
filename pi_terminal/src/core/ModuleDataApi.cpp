@@ -151,7 +151,8 @@ bool ModuleDataApi::appendRaw(const QString &record, const QString &kind, int sc
     emit dataChanged();
     // 方案 §4.2：写库成功后立即把这条 record 交给宿主转发给 HyperVisor，
     // 不再等 appAdvice/refresh 才把 7 天历史批量重放。
-    if (recordSink_) {
+    // 方案 §4.2：无效记录不进特征/建议，和 refresh() 的 valid 过滤保持一致。
+    if (recordSink_ && valid) {
         QVariantMap row;
         row.insert(QStringLiteral("record"), record);
         row.insert(QStringLiteral("moduleId"), moduleId_);
@@ -272,6 +273,7 @@ QVariantMap ModuleDataApi::appendBatch(const QString &record, const QVariantList
     // 方案 §4.2：批量写入同样实时转发，不能只覆盖 appendRaw。
     if (recordSink_) {
         for (const auto &entry : records) {
+            if (!entry.valid) continue;
             QVariantMap row;
             row.insert(QStringLiteral("record"), entry.record);
             row.insert(QStringLiteral("moduleId"), entry.moduleId);
@@ -302,9 +304,23 @@ QVariantList ModuleDataApi::query(const QString &record, const QVariantMap &opti
     const qint64 to = options.value(QStringLiteral("to"),
                                     QDateTime::currentMSecsSinceEpoch()).toLongLong();
     const int limit = qBound(1, options.value(QStringLiteral("limit"), 100).toInt(), 5000);
+    // 方案 §3.3：读方向只返回声明内字段；迁移/legacy 行里的 device_id 等不回给模块。
+    const auto definition = schema_.record(record);
+    QSet<QString> declared;
+    if (definition) {
+        for (const QString &key : definition->fields.keys()) declared.insert(key);
+    }
     for (const auto &entry : database_->queryModuleRecords(moduleId_, instance_, record,
                                                            from, to, limit)) {
         QVariantMap row = entry.payload.toVariantMap();
+        if (!declared.isEmpty()) {
+            for (auto it = row.begin(); it != row.end();) {
+                if (!declared.contains(it.key()) && it.key() != QStringLiteral("measured_at"))
+                    it = row.erase(it);
+                else
+                    ++it;
+            }
+        }
         row.insert(QStringLiteral("id"), entry.id);
         row.insert(QStringLiteral("record"), entry.record);
         row.insert(QStringLiteral("kind"), entry.kind);
@@ -360,7 +376,9 @@ QVariantList ModuleDataApi::series(const QString &record, const QString &field,
 int ModuleDataApi::pruneRecords(int userRetentionDays)
 {
     if (!checkReady() || !database_ || writesBlocked()) return 0;
-    const int days = qMax(0, userRetentionDays);
+    // 方案 §3.2/§12.1：用户选择"永久保留"（0）时不能按 schema retention 删。
+    if (userRetentionDays <= 0) return 0;
+    const int days = userRetentionDays;
     retentionDays_ = days;
     // 方案 §3.3：模块只能清理自己的记录，不能跨模块删除。
     return database_->pruneModuleRecords(QDateTime::currentMSecsSinceEpoch(), days,

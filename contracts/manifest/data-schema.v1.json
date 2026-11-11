@@ -5,7 +5,10 @@
   "description": "模块在 manifest.json 顶层声明的数据格式。P0 draft: 待边/云签认后冻结为 1.0.0。",
   "type": "object",
   "additionalProperties": false,
-  "required": ["version", "records"],
+  "required": [
+    "version",
+    "records"
+  ],
   "properties": {
     "version": {
       "const": 1,
@@ -16,10 +19,18 @@
       "minProperties": 1,
       "maxProperties": 128,
       "patternProperties": {
-        "^sample\\.[a-z][a-z0-9_]*$": { "$ref": "#/$defs/recordSample" },
-        "^measurement\\.[a-z][a-z0-9_]*$": { "$ref": "#/$defs/recordMeasurement" },
-        "^reading\\.[a-z][a-z0-9_]*$": { "$ref": "#/$defs/recordReading" },
-        "^event\\.[a-z][a-z0-9_]*$": { "$ref": "#/$defs/recordEvent" }
+        "^sample\\.[a-z][a-z0-9_]*$": {
+          "$ref": "#/$defs/recordSample"
+        },
+        "^measurement\\.[a-z][a-z0-9_]*$": {
+          "$ref": "#/$defs/recordMeasurement"
+        },
+        "^reading\\.[a-z][a-z0-9_]*$": {
+          "$ref": "#/$defs/recordReading"
+        },
+        "^event\\.[a-z][a-z0-9_]*$": {
+          "$ref": "#/$defs/recordEvent"
+        }
       },
       "additionalProperties": false
     },
@@ -27,7 +38,13 @@
       "type": "array",
       "maxItems": 64,
       "uniqueItems": true,
-      "items": { "$ref": "#/$defs/fieldName" }
+      "items": {
+        "$ref": "#/$defs/fieldName"
+      }
+    },
+    "attachments": {
+      "type": "boolean",
+      "description": "模块是否声明附件目录（方案 §4.4）"
     }
   },
   "$defs": {
@@ -40,89 +57,277 @@
     "field": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["type"],
+      "required": [
+        "type"
+      ],
       "properties": {
-        "type": { "enum": ["int", "double", "bool", "string", "enum"] },
-        "unit": { "type": "string", "minLength": 1, "maxLength": 32 },
-        "min": { "type": "number" },
-        "max": { "type": "number" },
-        "required": { "type": "boolean", "default": false },
+        "type": {
+          "enum": [
+            "int",
+            "double",
+            "bool",
+            "string",
+            "enum"
+          ]
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "min": {
+          "type": "number"
+        },
+        "max": {
+          "type": "number"
+        },
+        "required": {
+          "type": "boolean",
+          "default": false
+        },
         "enum": {
           "type": "array",
           "minItems": 1,
           "maxItems": 64,
           "uniqueItems": true,
-          "items": { "type": ["string", "number", "boolean"] }
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          }
         },
-        "label": { "type": "string", "minLength": 1, "maxLength": 64 },
-        "description": { "type": "string", "maxLength": 256 }
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 256
+        }
       },
       "allOf": [
         {
-          "if": { "properties": { "type": { "const": "enum" } }, "required": ["type"] },
-          "then": { "required": ["enum"] }
+          "if": {
+            "properties": {
+              "type": {
+                "const": "enum"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "required": [
+              "enum"
+            ]
+          }
         },
         {
-          "if": { "properties": { "type": { "enum": ["bool", "string", "enum"] } }, "required": ["type"] },
-          "then": { "properties": { "min": false, "max": false } }
+          "if": {
+            "properties": {
+              "type": {
+                "enum": [
+                  "bool",
+                  "string",
+                  "enum"
+                ]
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "properties": {
+              "min": false,
+              "max": false
+            }
+          }
         },
         {
-          "if": { "properties": { "type": { "const": "string" } }, "required": ["type"] },
-          "then": { "properties": { "enum": { "items": { "type": "string" } } } }
+          "if": {
+            "properties": {
+              "type": {
+                "const": "string"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "properties": {
+              "enum": {
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
         },
         {
-          "if": { "properties": { "type": { "const": "int" } }, "required": ["type"] },
-          "then": { "properties": { "enum": { "items": { "type": "integer" } } } }
+          "if": {
+            "properties": {
+              "type": {
+                "const": "int"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "properties": {
+              "enum": {
+                "items": {
+                  "type": "integer"
+                }
+              }
+            }
+          }
         },
         {
-          "if": { "properties": { "type": { "const": "double" } }, "required": ["type"] },
-          "then": { "properties": { "enum": { "items": { "type": "number" } } } }
+          "if": {
+            "properties": {
+              "type": {
+                "const": "double"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "properties": {
+              "enum": {
+                "items": {
+                  "type": "number"
+                }
+              }
+            }
+          }
         },
         {
-          "if": { "properties": { "type": { "const": "bool" } }, "required": ["type"] },
-          "then": { "properties": { "enum": { "items": { "type": "boolean" } } } }
+          "if": {
+            "properties": {
+              "type": {
+                "const": "bool"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "properties": {
+              "enum": {
+                "items": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
         }
       ]
     },
     "recordBase": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["kind", "fields"],
+      "required": [
+        "kind",
+        "fields"
+      ],
       "properties": {
-        "kind": { "enum": ["sample", "measurement", "reading", "event"] },
-        "label": { "type": "string", "minLength": 1, "maxLength": 64 },
-        "retention_days": { "type": "integer", "minimum": 1, "maximum": 3650, "default": 365 },
+        "kind": {
+          "enum": [
+            "sample",
+            "measurement",
+            "reading",
+            "event"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "retention_days": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3650,
+          "default": 365
+        },
         "fields": {
           "type": "object",
           "minProperties": 1,
           "maxProperties": 64,
-          "propertyNames": { "$ref": "#/$defs/fieldName" },
-          "additionalProperties": { "$ref": "#/$defs/field" }
+          "propertyNames": {
+            "$ref": "#/$defs/fieldName"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/field"
+          }
         }
       }
     },
     "recordSample": {
       "allOf": [
-        { "$ref": "#/$defs/recordBase" },
-        { "properties": { "kind": { "const": "sample" } } }
+        {
+          "$ref": "#/$defs/recordBase"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "sample"
+            }
+          }
+        }
       ]
     },
     "recordMeasurement": {
       "allOf": [
-        { "$ref": "#/$defs/recordBase" },
-        { "properties": { "kind": { "const": "measurement" } } }
+        {
+          "$ref": "#/$defs/recordBase"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "measurement"
+            }
+          }
+        }
       ]
     },
     "recordReading": {
       "allOf": [
-        { "$ref": "#/$defs/recordBase" },
-        { "properties": { "kind": { "const": "reading" } } }
+        {
+          "$ref": "#/$defs/recordBase"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "reading"
+            }
+          }
+        }
       ]
     },
     "recordEvent": {
       "allOf": [
-        { "$ref": "#/$defs/recordBase" },
-        { "properties": { "kind": { "const": "event" } } }
+        {
+          "$ref": "#/$defs/recordBase"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "event"
+            }
+          }
+        }
       ]
     }
   }

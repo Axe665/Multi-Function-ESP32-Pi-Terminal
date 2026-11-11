@@ -381,14 +381,6 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
     // 方案 §8.5：--demo 或环境变量进入演示模式；同意记录写入 config/demo/consent.json。
     demoMode_.setActive(options.isSet("demo") || qEnvironmentVariableIsSet("ORANGE_PI_DEMO_MODE"));
     engine_.rootContext()->setContextProperty("demoMode", &demoMode_);
-    // 方案 §8.3/§8.5：演示环境显式开启群体分析，并落审计（时间/操作者/构建号）；
-    // 之前 enableDemoGroupAnalytics 只有单测调用，生产演示路径从不触发。
-    if (demoMode_.active()) {
-        QString consentError;
-        if (!demoMode_.ensureConsentRecords(&consentError))
-            qWarning("demo consent: %s", qPrintable(consentError));
-        privacySettings_.enableDemoGroupAnalytics(QStringLiteral("demo-init"));
-    }
     // 方案 §4.7：mDNS 发现只做发现；CA 指纹信任根由部署环境预置。
     edgeDiscovery_.setTrustedFingerprint(
         qEnvironmentVariable("ORANGE_PI_EDGE_CA_FINGERPRINT").trimmed());
@@ -424,6 +416,14 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
     hypervisorClient_.setSessionManager(&session_);
     hypervisorClient_.setDatabase(session_.database());
     hypervisorClient_.setPrivacySettings(&privacySettings_);
+    // 方案 §8.3/§8.5：演示环境显式开群体分析并写审计。
+    // 必须在 setPrivacySettings 之后：auditRequested 的接收方在 setPrivacySettings 里建立。
+    if (demoMode_.active()) {
+        QString consentError;
+        if (!demoMode_.ensureConsentRecords(&consentError))
+            qWarning("demo consent: %s", qPrintable(consentError));
+        privacySettings_.enableDemoGroupAnalytics(QStringLiteral("demo-init"));
+    }
     hypervisorClient_.setNetworkGate(&networkGate_);
     {
         // 方案 §4.5：边/云模型 endpoint 与 mTLS 材料由部署环境提供；缺省不出端。

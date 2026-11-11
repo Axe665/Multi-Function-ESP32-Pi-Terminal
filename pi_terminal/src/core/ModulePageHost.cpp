@@ -208,6 +208,8 @@ bool ModulePageHost::load(const QUrl &source, QObject *sessionModel, const QVari
 
 void ModulePageHost::unload() {
     if (fileApi_) fileApi_->clearWriteGrant();
+    // v19：卸载后清掉"已建过 API 的 instance"记录，重装/升级后才会重建 schema。
+    dataApiInstance_.clear();
     if (fileApiBroker_ && !networkInstance_.isEmpty())
         fileApiBroker_->revokeWrites(packageId_, false);
     if (page_) {

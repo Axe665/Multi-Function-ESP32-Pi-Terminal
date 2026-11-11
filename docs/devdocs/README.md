@@ -14,6 +14,7 @@
 
 | 文件 | 主题 |
 |---|---|
+| `108-v19-p2-fixes-2026-11-11.md` | v19 P2：valid 过滤、schema 刷新、ABI 错误码、二验 fail-closed、host_arch、契约上限、k/window、配对超时、读白名单、HV 建议脱敏、契约 attachments |
 | `107-v18-p1-fixes-2026-11-11.md` | v18 P1：hello 续期、无头 L2、prune 解耦、终端/ HV 读部署文件、批量转发、prune 作用域、手工录入去重、断连缓存 |
 | `106-v18-fixes-2026-11-11.md` | v18 修复：HV 出站放行局域网、record 实时转发、旧表改通用表、`--modules-dir`、JSONL 默认关、hello 重握手、时钟自愈、无头数据面、GUI env、配对超时 |
 | `105-v16-fixes-2026-11-11.md` | v16 修复：moduleDataApiFactory 装配断链、advice 代理只放行局域网、无头 RUNPATH、删除清内存、endpoint 环境变量、迁移行可见、演示不落盘、云端建议脱敏 |

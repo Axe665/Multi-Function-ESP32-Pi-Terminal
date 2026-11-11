@@ -121,9 +121,9 @@ int ServerSideAggregator::flush(const FeatureStore &store, qint64 nowMs, bool fo
                                             bucket.subjects.value(subject), nowMs);
             }
         }
-        // 方案 §4.6：subject 只保留前 16 hex 用于边内去重（64-bit，不可还原）。
+        // 方案 §4.6：出端截断到前 8 hex（边内去重，不可还原）。
         QJsonArray subjectArray;
-        for (const QString &subject : pending) subjectArray.append(subject.left(16));
+        for (const QString &subject : pending) subjectArray.append(subject.left(8));
         aggregates.append(QJsonObject{
             {QStringLiteral("metric"), bucket.metric},
             {QStringLiteral("module_id"), bucket.moduleId},
@@ -133,7 +133,8 @@ int ServerSideAggregator::flush(const FeatureStore &store, qint64 nowMs, bool fo
             {QStringLiteral("mean"), std::round((meanSum / nSubjects) * 10.0) / 10.0},
             {QStringLiteral("slope"), slopeSum / nSubjects},
             {QStringLiteral("z"), zSum / nSubjects},
-            {QStringLiteral("k"), kAnonymity},
+            // 方案 §4.6 示例：k 是桶内实际匿名度，不是固定阈值。
+            {QStringLiteral("k"), nSubjects},
             {QStringLiteral("subjects"), subjectArray},
         });
     }
@@ -178,17 +179,24 @@ int ServerSideAggregator::flush(const FeatureStore &store, qint64 nowMs, bool fo
         if (advice.size() >= 4) break;
     }
 
+    // 方案 §4.6：窗口描述的是 1 h 聚合桶，不是固定 now-5min。
+    const qint64 hourStart = nowMs - (nowMs % 3600000LL);
+    int minK = kAnonymity;
+    for (const QJsonValue &value : aggregates) {
+        const int k = value.toObject().value(QStringLiteral("k")).toInt();
+        if (k > 0 && k < minK) minK = k;
+    }
     const QJsonObject batch{
         {QStringLiteral("schema"), QStringLiteral("orpi.telemetry.v1")},
         {QStringLiteral("device_id"), deviceId_},
         {QStringLiteral("edge_id"), edgeId_},
         {QStringLiteral("sent_at"), static_cast<double>(nowMs)},
-        {QStringLiteral("window"), QJsonObject{{QStringLiteral("from"), static_cast<double>(nowMs - kMinIntervalMs)},
-                                                {QStringLiteral("to"), static_cast<double>(nowMs)},
+        {QStringLiteral("window"), QJsonObject{{QStringLiteral("from"), static_cast<double>(hourStart)},
+                                                {QStringLiteral("to"), static_cast<double>(hourStart + 3600000LL)},
                                                 {QStringLiteral("step_ms"), 300000}}},
         {QStringLiteral("aggregates"), aggregates},
         {QStringLiteral("advice"), advice},
-        {QStringLiteral("privacy"), QJsonObject{{QStringLiteral("k"), kAnonymity},
+        {QStringLiteral("privacy"), QJsonObject{{QStringLiteral("k"), minK},
                                                  {QStringLiteral("pseudonym"), QStringLiteral("hmac16")},
                                                  {QStringLiteral("raw"), false}}},
     };
