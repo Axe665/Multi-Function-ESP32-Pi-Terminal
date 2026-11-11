@@ -48,6 +48,15 @@ Popup {
     contentItem: ColumnLayout {
         spacing: Theme.gap / 2
 
+        // 助手相关的全部内容（品牌、模型状态、WiFi/磁盘/静态地址、建议列表）
+        // 从设置页整体搬到这里，设置页不再保留。
+        PastelAssistant {
+            Layout.fillWidth: true
+            onKeyboardRequested: {
+                if (typeof screenKeyboard !== "undefined") screenKeyboard.show()
+            }
+        }
+
         RowLayout {
             Layout.fillWidth: true
             CarText {

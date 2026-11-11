@@ -2890,12 +2890,6 @@ ApplicationWindow {
                         }
 
                         // ---- 4 语言 ----
-                        PastelAssistant {
-                            Layout.fillWidth:true
-                            visible:win.settingsSection===3
-                            onKeyboardRequested:screenKeyboard.show()
-                            onOpenAdvicePage:advicePopup.open()
-                        }
 
                         SettingsGroup {
                             Layout.fillWidth:true
