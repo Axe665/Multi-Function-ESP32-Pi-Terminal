@@ -1104,13 +1104,26 @@ ApplicationWindow {
     function calcInput(value) {
         if(value==="AC"||value==="C"){calcReset();return}
         if(value==="⌫"){calcBackspace();return}
+        // 等号之后（calcFresh）：expression 里还留着「1+2 =」这种尾巴，
+        // 直接往后拼会让下一次求值必然失败。这里先把它收拾干净：
+        //   · 运算符/一元函数 → 拿刚算出的结果继续算
+        //   · 数字、小数点、π、括号 → 当作新表达式的开头
+        if (calcFresh) {
+            const continues = ["+","-","×","÷","√","x²","1/x","sin","cos","±"].indexOf(value) >= 0
+            calcExpression = continues && calcDisplay !== "错误" ? calcDisplay : ""
+            calcFresh = false
+        }
         if(value==="π"){calcExpression+=String(Math.PI);calcDisplay=calcExpression;calcFresh=false;return}
         if(value==="=") {calcEquals();return}
         if(value==="+"||value==="-"||value==="×"||value==="÷") {
             if(calcExpression.length===0)calcExpression="0"
             const last=calcExpression.charAt(calcExpression.length-1)
-            if(["+","-","×","÷"].indexOf(last)>=0)
-                calcExpression=calcExpression.slice(0,calcExpression.length-1)
+            if(["+","-","×","÷"].indexOf(last)>=0) {
+                // 「×」「÷」「+」后面接减号是负号（5×-3），要追加而不是替换；
+                // 其余情况才是标准的「后一个运算符覆盖前一个」。
+                if(!(value==="-" && last!=="-"))
+                    calcExpression=calcExpression.slice(0,calcExpression.length-1)
+            }
             calcExpression+=value
             calcDisplay=calcExpression
             calcFresh=false
