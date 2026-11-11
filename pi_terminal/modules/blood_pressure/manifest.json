@@ -43,7 +43,7 @@
           "pulse": { "type": "int" },
           "unit": { "type": "string" },
           "device_model": { "type": "string" },
-          "measured_at": { "type": "long" }
+          "measured_at": { "type": "double" }
         }
       }
     },

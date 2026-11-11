@@ -37,26 +37,29 @@ def main():
     arch = json.loads((plugin / 'manifest.json').read_text())['host_arch'][0]
     package_tool.build(plugin, work / 'http', work / 'keys/private.pem', arch)
     token = secrets.token_hex(24)
-    # §0.8.1：模块业务面是 TLS server，Pi 用 SHA-256 指纹固定；mock 也必须走 TLS。
+    # §0.8.1：模块业务面是 TLS server，Pi 用 SHA-256 指纹固定，且证书 CN 必须等于 module_id。
     import hashlib
-    tls_dir = work / 'tls'
-    tls_dir.mkdir(parents=True, exist_ok=True)
-    tls_cert = tls_dir / 'cert.pem'
-    tls_key = tls_dir / 'key.pem'
-    if not tls_cert.exists():
-        subprocess.run(['openssl','req','-x509','-newkey','rsa:2048','-nodes','-days','365',
-                        '-keyout',str(tls_key),'-out',str(tls_cert),
-                        '-subj','/CN=mock-module'], check=True,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    tls_pin = hashlib.sha256(subprocess.check_output(
-        ['openssl','x509','-in',str(tls_cert),'-outform','DER'])).hexdigest()
-    tcp, http = services(work / 'http', token, tls=(tls_cert, tls_key))
+    def module_tls(module_id):
+        tls_dir = work / 'tls' / str(module_id)
+        tls_dir.mkdir(parents=True, exist_ok=True)
+        cert = tls_dir / 'cert.pem'
+        key = tls_dir / 'key.pem'
+        if not cert.exists():
+            subprocess.run(['openssl','req','-x509','-newkey','rsa:2048','-nodes','-days','365',
+                            '-keyout',str(key),'-out',str(cert),
+                            '-subj',f'/CN={module_id}'], check=True,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        pin = hashlib.sha256(subprocess.check_output(
+            ['openssl','x509','-in',str(cert),'-outform','DER'])).hexdigest()
+        return cert, key, pin
+    tcp_cert, tcp_key, tcp_pin = module_tls(80)
+    tcp, http = services(work / 'http', token, tls=(tcp_cert, tcp_key))
     bridge = MockBridge()
     config = dict(python=sys.executable, package_tool=str(root / 'tools/package_tool.py'),
                   public_key=str(work / 'keys/public.pem'), cache=str(work / 'cache'),
                   modules={'80': dict(transport_mode='fixed_hotspot_lan', address='127.0.0.1',
                      port=tcp.server_address[1], token=token,
-                     package_url=f'http://127.0.0.1:{http.server_port}')})
+                     package_url=f'http://127.0.0.1:{http.server_port}', pin_sha256=tcp_pin)})
     extra_services=[]
     timers=[]
     # Existing single-module GUI acceptance uses an exact two-tab browser check.
@@ -72,9 +75,10 @@ def main():
                 shutil.copy2(source/name,plugin_folder/name)
             shutil.copytree(source/'qml',plugin_folder/'qml',dirs_exist_ok=True)
             package_tool.build(plugin_folder,folder/'http',work/'keys/private.pem',arch)
-            device,web=services(folder/'http',token,module_id=module_id,tls=(tls_cert,tls_key))
+            cert,key,pin=module_tls(module_id)
+            device,web=services(folder/'http',token,module_id=module_id,tls=(cert,key))
             extra_services.extend((device,web))
-            config['modules'][str(module_id)]=dict(transport_mode='fixed_hotspot_lan',address='127.0.0.1',port=device.server_address[1],token=token,package_url=f'http://127.0.0.1:{web.server_port}',pin_sha256=tls_pin)
+            config['modules'][str(module_id)]=dict(transport_mode='fixed_hotspot_lan',address='127.0.0.1',port=device.server_address[1],token=token,package_url=f'http://127.0.0.1:{web.server_port}',pin_sha256=pin)
         # 血压假数据模块（module_id 201）：复用 example 的 host 库，QML 定时写读数。
         bp_source = root / 'modules/blood_pressure'
         bp_folder = work / 'blood_pressure'
@@ -85,12 +89,13 @@ def main():
                      bp_plugin / 'libexample_module.so')
         shutil.copytree(bp_source / 'qml', bp_plugin / 'qml', dirs_exist_ok=True)
         package_tool.build(bp_plugin, bp_folder / 'http', work / 'keys/private.pem', arch)
-        bp_device, bp_web = services(bp_folder / 'http', token, module_id=201, tls=(tls_cert, tls_key))
+        bp_cert, bp_key, bp_pin = module_tls(201)
+        bp_device, bp_web = services(bp_folder / 'http', token, module_id=201, tls=(bp_cert, bp_key))
         extra_services.extend((bp_device, bp_web))
         config['modules']['201'] = dict(
             transport_mode='fixed_hotspot_lan', address='127.0.0.1',
             port=bp_device.server_address[1], token=token,
-            package_url=f'http://127.0.0.1:{bp_web.server_port}', pin_sha256=tls_pin)
+            package_url=f'http://127.0.0.1:{bp_web.server_port}', pin_sha256=bp_pin)
 
     if '--paint-test' in extra:
         config['modules']={'80':config['modules']['80']}
@@ -113,7 +118,8 @@ def main():
             control_device = "" if diagnostic_ui else bridge.path
             process = subprocess.Popen(command, env=dict(os.environ, ORANGE_PI_CONTROL_DEVICE=control_device,
                                                          ORPI_PBR_INSECURE_SKIP="1",
-                                                         ORANGE_PI_MODULE_INSTALL_LOCAL="1"))
+                                                         ORANGE_PI_MODULE_INSTALL_LOCAL="1",
+                                                         ORANGE_PI_AUTO_TRUST="1"))
             if '--ui-test' in extra:
                 # Send a short startup burst while the test process opens its
                 # PTY-backed serial port. Repeated attach for this instance is
@@ -125,8 +131,14 @@ def main():
             else:
                 # 宿主冷启动要 10 s 左右才打开串口；太早发的 attach 会丢。
                 # 重复发几次，宿主 attach 是幂等的。
+                def attach_all():
+                    for module_id, instance in ((80, 'desktop-demo'), (129, 'desktop-environment'),
+                                                (130, 'desktop-counter'), (131, 'desktop-camera'),
+                                                (201, 'desktop-blood-pressure')):
+                        if str(module_id) in config['modules']:
+                            bridge.emit(instance=instance, module=module_id)
                 for delay in (6.0, 9.0, 12.0):
-                    timer = threading.Timer(delay, bridge.emit)
+                    timer = threading.Timer(delay, attach_all)
                     timer.daemon = True
                     timers.append(timer)
                     timer.start()
