@@ -28,19 +28,18 @@ Item {
         fillMode:Image.PreserveAspectFit
         smooth:true
     }
-    // 应用图标用镂空线稿（pastel-logo）：透明底、绿线条，一直就是这个标。
-    // 线稿靠线条本身成形，所以不叠容器圆底（会变成「双圈」）。
-    // 小尺寸下细线最容易被糊掉：按 3 倍目标尺寸采样并关掉 mipmap，
-    // mipmap 会把单像素宽的线条混成半透明，看起来就是「发暗」。
+    // 小尺寸用带底徽章：launcher / 抽屉 / 任务栏都在 40dp 上下，
+    // 镂空绿线在这个尺寸下线宽不足 1px，会糊成一层淡色，认不出图形。
+    // 大尺寸（页面里的 88dp 头像、空状态）仍用镂空线稿。
     Image {
         visible: root.pastelBadge
         anchors.fill: parent
-        source: "qrc:/pastel/pastel-logo.png"
-        sourceSize.width: Math.max(1, width * 3)
-        sourceSize.height: Math.max(1, height * 3)
+        source: "qrc:/pastel/pastel-badge.png"
+        sourceSize.width: Math.max(1, width * 2)
+        sourceSize.height: Math.max(1, height * 2)
         fillMode: Image.PreserveAspectFit
         smooth: true
-        mipmap: false
+        mipmap: true
     }
     MaterialIcon {
         visible:root.iconName!=="extension" && !root.pastelBadge

@@ -600,7 +600,7 @@ list(APPEND UI_QML_FILES qml/ReadOnlyTextView.qml)
 list(APPEND UI_QML_FILES qml/ConnectionSettingsPage.qml qml/SecurityStatusSection.qml)
 list(APPEND UI_QML_FILES qml/AboutDevicePage.qml qml/AboutInfoRow.qml qml/CreditsPage.qml)
 list(APPEND UI_QML_FILES qml/NetworkPermissionsPage.qml)
-list(APPEND UI_QML_FILES qml/AdvicePage.qml qml/AdviceSettings.qml)
+list(APPEND UI_QML_FILES qml/AdvicePage.qml qml/AdviceSettings.qml qml/AdviceSettingsDetail.qml)
 list(APPEND UI_QML_FILES qml/DeveloperPanel.qml)
 list(APPEND UI_QML_FILES qml/TestModePanel.qml)
 list(APPEND UI_QML_FILES qml/MusicModeButton.qml)
@@ -687,10 +687,11 @@ qt_add_resources(terminal_system pinyin_frequency PREFIX /pinyin BASE assets/pin
 set_source_files_properties(assets/orange_pi_terminal.svg PROPERTIES QT_RESOURCE_ALIAS orange_pi_terminal.svg)
 qt_add_resources(terminal_ui app_icon PREFIX /icons FILES assets/orange_pi_terminal.svg)
 # Pastel O1 助手品牌资源（带屏机 UI 的助手头像/空状态插图）。
-# 只打包界面实际用到的那一张：pastel-logo 是原始绿线镂空标。
-# 圆形徽章 pastel-badge 留在 assets 里做素材，不进 qrc。
+# 两张都打包，用途不同：
+# - pastel-badge：小尺寸（launcher / 任务栏 / 页头 40~48dp）用带底徽章，线才看得清；
+# - pastel-logo：大尺寸（页面里 72~88dp）用深色镂空线稿，不带圆底。
 qt_add_resources(terminal_ui pastel PREFIX /pastel BASE qml/assets/pastel
-    FILES qml/assets/pastel/pastel-logo.png)
+    FILES qml/assets/pastel/pastel-logo.png qml/assets/pastel/pastel-badge.png)
 qt_add_resources(terminal_ui tv_channels PREFIX /tv BASE assets/tv FILES assets/tv/china.json assets/tv/SOURCE.md)
 qt_add_resources(terminal_ui ringtones PREFIX /ringtones BASE assets/ringtones
     FILES assets/ringtones/default-ringtone.mp3)

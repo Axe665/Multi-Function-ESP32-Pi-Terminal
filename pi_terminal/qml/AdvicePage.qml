@@ -27,8 +27,20 @@ Item {
 
     // 页面设置：从右上角齿轮滑入，盖住内容区，齿轮变返回（与天气页一致）。
     property bool settingsOpen: false
-    function openSettings() { settingsOpen = true }
-    function closeSettings() { settingsOpen = false }
+    function openSettings() {
+        settingsSection = -1
+        settingsOpen = true
+    }
+    function closeSettings() {
+        settingsOpen = false
+        settingsSection = -1
+    }
+    // 二级页里选中的分类；-1 = 停在分类列表，>=0 = 打开三级详情。
+    property int settingsSection: -1
+    // 与 AdviceSettings.cards 的顺序一一对应（只用来做三级页标题）。
+    readonly property var settingsCardTitles: [
+        I18n.t("运行状态"), I18n.t("本地推理"), I18n.t("网络与接入"), I18n.t("来源说明")
+    ]
     // 切走/最小化时立即收起设置层，避免下次回来还停在上一个菜单。
     onActiveChanged: if (!active) {
         settingsOpen = false
@@ -140,15 +152,15 @@ Item {
                 spacing: Theme.gap / 2
 
                 Image {
-                    // 线稿在 40dp 下线宽不足，会糊成一层淡色；抬到 48dp 才认得出。
+                    // 48dp 下线稿仍偏淡：页头这一枚用带底徽章，保证一眼能认出。
                     Layout.preferredWidth: 48 * root.uiScale
                     Layout.preferredHeight: 48 * root.uiScale
-                    source: "qrc:/pastel/pastel-logo.png"
-                    sourceSize.width: Layout.preferredWidth * 3
-                    sourceSize.height: Layout.preferredHeight * 3
+                    source: "qrc:/pastel/pastel-badge.png"
+                    sourceSize.width: Layout.preferredWidth * 2
+                    sourceSize.height: Layout.preferredHeight * 2
                     fillMode: Image.PreserveAspectFit
                     smooth: true
-                    mipmap: false
+                    mipmap: true
                 }
                 ColumnLayout {
                     Layout.fillWidth: false
@@ -524,6 +536,94 @@ Item {
                             AdviceSettings {
                                 width: Math.max(0, settingsLoader.width)
                                 uiScale: root.uiScale
+                                onKeyboardRequested: root.keyboardRequested()
+                                onNotifyRequested: function(title, message, important) {
+                                    root.notifyRequested(title, message, important)
+                                }
+                                onCardActivated: function(index) { root.settingsSection = index }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------ 三级：分类详情
+    // 与「设置」的分类页同一套：从右侧滑入（RightSlidePage，240ms OutCubic），
+    // 盖住二级设置页；返回只退这一层，回到分类列表。
+    RightSlidePage {
+        id: settingsDetailLayer
+        objectName: "adviceSettingsDetailLayer"
+        // 必须明显高于二级设置层（实例上是 20、组件默认 30）：同级 z 相同时
+        // Qt 按创建顺序叠，三级层会沉到二级层下面，表现为「点了没反应」。
+        z: 200
+        width: root.width
+        height: root.height
+        y: 0
+        open: root.settingsSection >= 0
+        onCloseRequested: root.settingsSection = -1
+
+        Rectangle {
+            anchors.fill: parent
+            radius: Theme.shapeLarge
+            color: Theme.surfaceContainer
+            antialiasing: true
+        }
+
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: Theme.gap
+            radius: Theme.shapeLarge
+            color: Theme.surface
+            border.color: Theme.outlineVariant
+            border.width: 1
+
+            ColumnLayout {
+                x: Theme.gap
+                y: Theme.gap
+                width: Math.max(1, parent.width - Theme.gap * 2)
+                height: Math.max(1, parent.height - Theme.gap * 2)
+                spacing: Theme.gap
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: Theme.gap / 2
+                    CarText {
+                        Layout.fillWidth: true
+                        heading: true
+                        elide: Text.ElideRight
+                        text: root.settingsSection >= 0
+                              && root.settingsSection < root.settingsCardTitles.length
+                              ? root.settingsCardTitles[root.settingsSection] : ""
+                    }
+                    IconButton {
+                        objectName: "adviceSettingsDetailBack"
+                        iconName: "arrow_back"
+                        label: I18n.t("返回")
+                        Layout.rightMargin: Theme.gap
+                        onClicked: root.settingsSection = -1
+                    }
+                }
+
+                Flickable {
+                    id: detailScroll
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    clip: true
+                    contentWidth: width
+                    contentHeight: detailLoader.item ? detailLoader.item.implicitHeight : 0
+                    boundsBehavior: Flickable.StopAtBounds
+
+                    Loader {
+                        id: detailLoader
+                        width: Math.max(0, detailScroll.width)
+                        active: root.settingsSection >= 0 && root.width >= 240
+                        sourceComponent: Component {
+                            AdviceSettingsDetail {
+                                width: Math.max(0, detailLoader.width)
+                                uiScale: root.uiScale
+                                section: Math.max(0, root.settingsSection)
                                 onKeyboardRequested: root.keyboardRequested()
                                 onNotifyRequested: function(title, message, important) {
                                     root.notifyRequested(title, message, important)
