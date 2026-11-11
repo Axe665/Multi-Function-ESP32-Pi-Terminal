@@ -6,6 +6,7 @@ import os
 import pty
 import struct
 import threading
+import time
 
 
 def frame(event, sequence=1):
@@ -25,7 +26,21 @@ class MockBridge:
     def emit(self, event='attach', instance='desktop-demo', module=80):
         with self.lock:
             self.sequence += 1
-            payload = dict(event=event, module_id=module, module_instance=instance)
+            # p0-control-v1 attach 必须带完整身份字段，否则 HostEventDetector
+            # 的 PbrControl::validate 会静默拒绝（T-07 之后不再有 legacy 分支）。
+            payload = dict(
+                schema='p0-control-v1',
+                event=event,
+                bridge_id='mock-bridge-1',
+                key_id='01',
+                boot_id='00' * 16,
+                session_id='11' * 16,
+                uptime_ms=int(time.time() * 1000) % 10**9,
+                module_id=module,
+                module_instance=instance,
+                slot_id=0,
+                binding_generation='22' * 16,
+            )
             if event == 'attach':
                 payload['module_config'] = {'schema': 'module-transport-v1',
                                             'transport_mode': 'fixed_hotspot_lan',

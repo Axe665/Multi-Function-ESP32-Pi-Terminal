@@ -110,7 +110,13 @@ def main():
                     timer=threading.Timer(delay,bridge.emit)
                     timer.daemon=True;timers.append(timer);timer.start()
             else:
-                bridge.attach_later()
+                # 宿主冷启动要 10 s 左右才打开串口；太早发的 attach 会丢。
+                # 重复发几次，宿主 attach 是幂等的。
+                for delay in (6.0, 9.0, 12.0):
+                    timer = threading.Timer(delay, bridge.emit)
+                    timer.daemon = True
+                    timers.append(timer)
+                    timer.start()
             for delay,module_id,instance in ((1.2,129,'desktop-environment'),(1.4,130,'desktop-counter'),(1.6,131,'desktop-camera'),(1.8,201,'desktop-blood-pressure')):
                 if str(module_id) in config['modules']:
                     timer=threading.Timer(delay,lambda m=module_id,i=instance:bridge.emit(instance=i,module=m))
