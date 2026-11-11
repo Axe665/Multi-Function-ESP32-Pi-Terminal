@@ -1177,6 +1177,7 @@ ApplicationWindow {
     }
     function launch(entry,x,y) {
         if(!entry)return false
+        if (entry.entryId === "advice") { advicePopup.open(); return true }
         if (guestRestricted(entry)) { restrictedNotice.show(entry.title); return false }
         if (appMinimized && appEntryId===entry.entryId) {
             restoreApp();return true
@@ -1334,7 +1335,7 @@ ApplicationWindow {
     Shortcut {sequence:"Escape";enabled:phase==="open" && !videoFullscreen && !developerPanelOpen && !testModeOpen && !aboutDeviceOpen && !networkPermissionsOpen && !trustDialog.opened && !fileDialog.opened && !fileOperationDialog.opened && !bookmarkDialog.opened && !devicePanel.opened;onActivated:closeApp()}
     function stateText(state) { return connectionStateLabel(state) }
     // 应用卡片的默认顺序（内置应用）；编辑模式确认后会以 layout/apps 覆盖。
-    readonly property var appDefaultRoutes: [2,3,1,4,6,7,8,9,10,12,15,14,11]
+    readonly property var appDefaultRoutes: [2,3,1,4,6,7,8,9,10,12,15,14,11,16]
     readonly property var appDefaultOrder: {
         const ids = []
         for (let route of appDefaultRoutes) ids.push(builtin(route).entryId)
