@@ -16,6 +16,7 @@ SettingsGroup {
 
     // 宿主 Main.qml 收到后再转给 screenKeyboard（键盘对象归 Main 管）。
     signal keyboardRequested()
+    signal openAdvicePage()
 
     // 头部：品牌 logo + 一句话状态。
     RowLayout {
@@ -124,6 +125,145 @@ SettingsGroup {
         text: I18n.t("配对已锁定，%1 秒后可重试").arg(
             Math.max(0, Math.ceil((edgePairing.lockedUntilMs - Date.now()) / 1000)))
         color: Theme.warning
+    }
+
+    // 建议：最近 2 条（按 risk + 时间），不足时给空状态。
+    property var topAdvice: {
+        const order = { alert: 3, watch: 2, info: 1 }
+        const rows = (hypervisorClient.advice || []).slice()
+        rows.sort(function(a, b) {
+            const ra = order[a.risk] || 0, rb = order[b.risk] || 0
+            if (ra !== rb) return rb - ra
+            return (b.generated_at || 0) - (a.generated_at || 0)
+        })
+        const out = []
+        for (let i = 0; i < rows.length && out.length < 2; ++i) {
+            const row = rows[i]
+            if (hypervisorClient.adviceIgnored(row.module_id || 0, row.ruleId || "", row.risk)) continue
+            out.push(row)
+        }
+        return out
+    }
+
+    Repeater {
+        model: root.topAdvice
+        delegate: Rectangle {
+            required property var modelData
+            Layout.fillWidth: true
+            implicitHeight: adviceBody.implicitHeight + Theme.gap
+            radius: Theme.shapeMedium
+            color: modelData.risk === "alert" ? "#3a1a1a"
+                 : modelData.risk === "watch" ? "#3a2f1a" : Theme.surfaceContainer
+            Column {
+                id: adviceBody
+                x: Theme.gap / 2
+                y: Theme.gap / 2
+                width: parent.width - Theme.gap
+                spacing: 2 * Theme.scaleFactor
+                CarText {
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                    fontPixelSize: Theme.fontCaption
+                    text: modelData.text
+                }
+                RowLayout {
+                    width: parent.width
+                    spacing: Theme.gap / 2
+                    CarText {
+                        fontPixelSize: Theme.fontCaption
+                        text: (modelData.risk === "alert" ? I18n.t("高风险")
+                             : modelData.risk === "watch" ? I18n.t("关注") : I18n.t("提示"))
+                             + " · " + Math.round((modelData.confidence || 0) * 100) + "%"
+                        color: modelData.risk === "alert" ? Theme.warning : Theme.pastelSoft
+                    }
+                    Item { Layout.fillWidth: true }
+                    CarButton {
+                        text: I18n.t("忽略")
+                        onClicked: hypervisorClient.ignoreAdvice(modelData.module_id || 0, modelData.ruleId || "", modelData.risk)
+                    }
+                }
+            }
+        }
+    }
+    CarText {
+        Layout.fillWidth: true
+        fontPixelSize: Theme.fontCaption
+        subdued: true
+        visible: root.topAdvice.length === 0
+        text: I18n.t("暂无建议。点「提建议」在本地生成一次。")
+    }
+
+    RowLayout {
+        Layout.fillWidth: true
+        spacing: Theme.gap / 2
+        CarButton {
+            objectName: "pastelRequestAdvice"
+            Layout.fillWidth: true
+            text: hypervisorClient.localInference ? I18n.t("本地推理中…") : I18n.t("提建议")
+            enabled: !hypervisorClient.localInference && hypervisorClient.connected
+            onClicked: {
+                // 无网/按需：先弹窗再跑本地推理，完成后关闭；有网时云端建议自动来。
+                localInferencePopup.open()
+                systemTools.pauseBackground()
+                hypervisorClient.requestLocalAdvice()
+            }
+        }
+        CarButton {
+            objectName: "pastelOpenAdvicePage"
+            Layout.fillWidth: true
+            text: I18n.t("查看全部")
+            onClicked: root.openAdvicePage()
+        }
+    }
+
+    Connections {
+        target: hypervisorClient
+        function onLocalInferenceChanged() {
+            if (!hypervisorClient.localInference) {
+                localInferencePopup.close()
+                systemTools.resumeBackground()
+            }
+        }
+    }
+
+    Popup {
+        id: localInferencePopup
+        objectName: "pastelLocalInferencePopup"
+        modal: true
+        anchors.centerIn: Overlay.overlay
+        width: 340 * Theme.scaleFactor
+        closePolicy: Popup.NoAutoClose
+        padding: Theme.gap
+        contentItem: ColumnLayout {
+            spacing: Theme.gap / 2
+            BusyIndicator {
+                Layout.alignment: Qt.AlignHCenter
+                running: localInferencePopup.visible
+                implicitWidth: 56 * Theme.scaleFactor
+                implicitHeight: 56 * Theme.scaleFactor
+            }
+            CarText {
+                Layout.fillWidth: true
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.Wrap
+                text: I18n.t("无网络，pastel 本地推理中，请等待")
+            }
+            CarText {
+                Layout.fillWidth: true
+                horizontalAlignment: Text.AlignHCenter
+                fontPixelSize: Theme.fontCaption
+                subdued: true
+                text: I18n.t("已暂停媒体/浏览器/天气，默认 60 秒超时")
+            }
+            CarButton {
+                Layout.fillWidth: true
+                text: I18n.t("取消")
+                onClicked: {
+                    localInferencePopup.close()
+                    systemTools.resumeBackground()
+                }
+            }
+        }
     }
 
     // 磁盘水位：低于 512 MiB 直接标红，避免用户只在写入失败时才发现。

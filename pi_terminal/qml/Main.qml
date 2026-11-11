@@ -1933,6 +1933,10 @@ ApplicationWindow {
         MenuItem {objectName:"petEasterEggToggle";height:Math.max(48,implicitHeight);text:win.petEasterEggEnabled?I18n.t("关闭桌宠"):I18n.t("启动桌宠");onTriggered:win.petEasterEggEnabled=!win.petEasterEggEnabled}
         MenuItem {objectName:"petEasterEggManage";height:Math.max(48,implicitHeight);text:I18n.t("桌宠管理");onTriggered:petManager.open()}
     }
+    AdvicePopup {
+        id:advicePopup
+        parent:Overlay.overlay
+    }
     FloatingKeyboard {
         id:screenKeyboard
         // 必须压过登入门禁(20000)、解锁遮罩(31000)、开发者面板与建号覆盖层(30000)，
@@ -2886,6 +2890,7 @@ ApplicationWindow {
                             Layout.fillWidth:true
                             visible:win.settingsSection===3
                             onKeyboardRequested:screenKeyboard.show()
+                            onOpenAdvicePage:advicePopup.open()
                         }
 
                         SettingsGroup {

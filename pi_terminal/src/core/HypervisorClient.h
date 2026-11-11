@@ -50,6 +50,10 @@ class HypervisorClient : public QObject {
     Q_PROPERTY(QString adviceOrigin READ adviceOrigin NOTIFY stateChanged)
     // 模型层状态：就绪/head/LLM，按本地部署文件推断（daemon 的加载结果另见日志）。
     Q_PROPERTY(QString modelStatus READ modelStatus NOTIFY stateChanged)
+    // 建议页/角标（方案 §4.3/§4.5）：未读 = 未读的 watch+alert，忽略到状态变化才恢复。
+    Q_PROPERTY(int adviceUnreadCount READ adviceUnreadCount NOTIFY adviceChanged)
+    Q_PROPERTY(bool localInference READ localInference NOTIFY stateChanged)
+    Q_PROPERTY(bool adviceReadOnly READ adviceReadOnly NOTIFY adviceChanged)
 
 public:
     explicit HypervisorClient(QObject *parent = nullptr);
@@ -76,6 +80,14 @@ public:
     QString adviceSource() const { return adviceSource_; }
     QString adviceOrigin() const { return adviceOrigin_; }
     QString modelStatus() const;
+    int adviceUnreadCount() const;
+    bool localInference() const { return localInference_; }
+    bool adviceReadOnly() const { return adviceReadOnly_; }
+    // 用户点「提建议」：只在无网/按需时调用，HV 侧跑规则 + 本地模型。
+    Q_INVOKABLE QVariantMap requestLocalAdvice();
+    Q_INVOKABLE void markAdviceRead();
+    Q_INVOKABLE void ignoreAdvice(int moduleId, const QString &ruleId, const QString &risk);
+    Q_INVOKABLE bool adviceIgnored(int moduleId, const QString &ruleId, const QString &risk) const;
 
     // windowMs 只影响 L1-out 的 features 窗口；只接受 5m/1h/24h 三档。
     Q_INVOKABLE void refresh(int moduleId, int windowMs = 300000);
@@ -168,6 +180,8 @@ private:
     QTimer *helloRefreshTimer_ = nullptr;
     QTimer *dbGrantRestoreTimer_ = nullptr;
     QVector<QJsonObject> pendingRecords_;
+    bool localInference_ = false;
+    bool adviceReadOnly_ = false;
     bool stopping_ = false;
     bool connected_ = false;
     bool helloDone_ = false;

@@ -1415,6 +1415,20 @@ void SystemTools::connectWifi(const QString &ssid, const QString &password) {
                                             QStringLiteral("password"), password});
 }
 
+void SystemTools::pauseBackground()
+{
+    if (backgroundPaused_) return;
+    backgroundPaused_ = true;
+    emit backgroundPausedChanged();
+}
+
+void SystemTools::resumeBackground()
+{
+    if (!backgroundPaused_) return;
+    backgroundPaused_ = false;
+    emit backgroundPausedChanged();
+}
+
 void SystemTools::hotspot(bool enabled) {
     if (!enabled && (!hotspotLeases_.isEmpty() || !pendingHotspotLeases_.isEmpty())) {
         log("当前模块会话仍需要热点，暂不关闭");

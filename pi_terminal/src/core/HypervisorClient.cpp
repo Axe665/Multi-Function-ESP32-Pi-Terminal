@@ -602,6 +602,97 @@ QVariantMap HypervisorClient::exportAdvice()
     return writeExport(QStringLiteral("advice"), report, QStringLiteral("hypervisor.advice"));
 }
 
+int HypervisorClient::adviceUnreadCount() const
+{
+    QSettings settings;
+    const qint64 lastRead = settings.value(QStringLiteral("advice/lastReadAtMs"), 0).toLongLong();
+    int count = 0;
+    for (const QVariant &value : advice_) {
+        const QVariantMap row = value.toMap();
+        const QString risk = row.value(QStringLiteral("risk")).toString();
+        if (risk != QLatin1String("watch") && risk != QLatin1String("alert")) continue;
+        const qint64 generated = row.value(QStringLiteral("generated_at")).toLongLong();
+        if (generated <= lastRead) continue;
+        const int moduleId = row.value(QStringLiteral("module_id")).toInt();
+        if (adviceIgnored(moduleId, row.value(QStringLiteral("ruleId")).toString(), risk)) continue;
+        ++count;
+    }
+    return count;
+}
+
+void HypervisorClient::markAdviceRead()
+{
+    QSettings settings;
+    settings.setValue(QStringLiteral("advice/lastReadAtMs"),
+                      QDateTime::currentMSecsSinceEpoch());
+    emit adviceChanged();
+}
+
+bool HypervisorClient::adviceIgnored(int moduleId, const QString &ruleId, const QString &risk) const
+{
+    if (ruleId.isEmpty()) return false;
+    QSettings settings;
+    const QString key = QStringLiteral("advice/ignored/%1/%2").arg(moduleId).arg(ruleId);
+    return settings.value(key).toString() == risk;
+}
+
+void HypervisorClient::ignoreAdvice(int moduleId, const QString &ruleId, const QString &risk)
+{
+    if (ruleId.isEmpty()) return;
+    QSettings settings;
+    // 方案 §4.3：忽略到「下次状态变化」——只记当前 risk，risk 变了就自然恢复。
+    settings.setValue(QStringLiteral("advice/ignored/%1/%2").arg(moduleId).arg(ruleId), risk);
+    emit adviceChanged();
+}
+
+QVariantMap HypervisorClient::requestLocalAdvice()
+{
+    if (!helloDone_ || !connected_)
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("not connected")}};
+    if (localInference_)
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("busy")}};
+    localInference_ = true;
+    adviceReadOnly_ = false;
+    emit stateChanged();
+    const QString requestId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    QJsonObject params{{QStringLiteral("module_id"), lastModuleId_},
+                       {QStringLiteral("window_ms"), lastWindowMs_},
+                       {QStringLiteral("request_id"), requestId}};
+    if (!lastRecord_.isEmpty()) params.insert(QStringLiteral("record"), lastRecord_);
+    sendRequest(QStringLiteral("advice.req"), params,
+                [this](const QJsonObject &response) {
+        localInference_ = false;
+        emit stateChanged();
+        if (!response.value(QStringLiteral("ok")).toBool()) return;
+        const QJsonObject advice = response.value(QStringLiteral("result")).toObject()
+                                       .value(QStringLiteral("advice")).toObject();
+        QVariantList items;
+        for (const QJsonValue &value : advice.value(QStringLiteral("items")).toArray()) {
+            const QJsonObject item = value.toObject();
+            QVariantMap row;
+            row.insert(QStringLiteral("text"), item.value(QStringLiteral("text")).toString());
+            row.insert(QStringLiteral("risk"), item.value(QStringLiteral("risk")).toString());
+            row.insert(QStringLiteral("confidence"), item.value(QStringLiteral("confidence")).toDouble());
+            row.insert(QStringLiteral("metric"), item.value(QStringLiteral("metric")).toString());
+            row.insert(QStringLiteral("ruleId"), item.value(QStringLiteral("rule_id")).toString());
+            row.insert(QStringLiteral("module_id"), advice.value(QStringLiteral("module_id")).toInt());
+            row.insert(QStringLiteral("generated_at"), item.value(QStringLiteral("generated_at")).toDouble());
+            items.append(row);
+        }
+        advice_ = items;
+        const QString origin = advice.value(QStringLiteral("origin")).toString();
+        if (!origin.isEmpty() && adviceOrigin_ != origin) adviceOrigin_ = origin;
+        emit adviceChanged();
+    });
+    // 默认 60 s 超时（用户可在设置页改）；超时按取消处理，回退规则建议。
+    QTimer::singleShot(60000, this, [this] {
+        if (!localInference_) return;
+        localInference_ = false;
+        emit stateChanged();
+    });
+    return {{QStringLiteral("ok"), true}};
+}
+
 QString HypervisorClient::modelStatus() const
 {
     // 端侧模型文件在 /usr/share/orange-pi-terminal/models/shared_student；
@@ -900,6 +991,8 @@ void HypervisorClient::requestAdvice(int generation)
                 row.insert(QStringLiteral("risk"), item.value(QStringLiteral("risk")).toString());
                 row.insert(QStringLiteral("confidence"), item.value(QStringLiteral("confidence")).toDouble());
                 row.insert(QStringLiteral("metric"), item.value(QStringLiteral("metric")).toString());
+                row.insert(QStringLiteral("ruleId"), item.value(QStringLiteral("rule_id")).toString());
+                row.insert(QStringLiteral("module_id"), advice.value(QStringLiteral("module_id")).toInt());
                 // 方案 §4.5 payload：items 带 generated_at（ms）。
                 row.insert(QStringLiteral("generated_at"),
                            item.value(QStringLiteral("generated_at")).toDouble());

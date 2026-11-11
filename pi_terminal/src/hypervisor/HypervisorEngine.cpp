@@ -582,10 +582,11 @@ QJsonObject HypervisorEngine::record(const QJsonObject &params, Session *session
                        {QStringLiteral("inserted"), ingested.inserted},
                        {QStringLiteral("duplicates"), ingested.duplicates}};
     const FeatureSnapshot snapshot = store_.snapshotForModule(session->userKey, input.moduleId, nowMs);
-    QVector<AdviceItem> items = rules_.evaluate(snapshot, input.moduleId, nowMs, session->locale, true);
+    // 方案 §4.3 + 端侧性能约束：record 路径只跑规则；
+    // 本地模型只在用户点「提建议」时经 advise 触发，避免 Pi 3B 被推理拖垮。
+    const QVector<AdviceItem> items = rules_.evaluate(snapshot, input.moduleId, nowMs, session->locale, true);
     const int ruleCount = items.size();
-    const QVector<AdviceItem> modelItems = modelAdvice(snapshot, input.moduleId, nowMs);
-    items += modelItems;
+    const QVector<AdviceItem> modelItems;
     if (!items.isEmpty()) {
         const QString origin = ruleCount == 0 && !modelItems.isEmpty() ? QStringLiteral("model")
                                                                        : QStringLiteral("rule");
@@ -1017,6 +1018,7 @@ QJsonObject HypervisorEngine::adviceFor(const QString &requestId, int moduleId,
                           {QStringLiteral("risk"), item.risk},
                           {QStringLiteral("confidence"), item.confidence},
                           {QStringLiteral("metric"), item.metric},
+                          {QStringLiteral("rule_id"), item.ruleId},
                           {QStringLiteral("generated_at"), static_cast<double>(nowMs)}};
         array.append(entry);
     }

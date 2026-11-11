@@ -131,6 +131,11 @@ public:
     // 异步连接：同步 nmcli 会阻塞 UI 20 s，用户看不到"连没连上"。
     Q_PROPERTY(bool wifiConnecting READ wifiConnecting NOTIFY wifiConnectingChanged)
     Q_INVOKABLE void connectWifi(const QString &ssid, const QString &password);
+    // 方案 §4.3：本地推理期间暂停非必要后台（媒体/浏览器/天气），完成后恢复。
+    Q_PROPERTY(bool backgroundPaused READ backgroundPaused NOTIFY backgroundPausedChanged)
+    Q_INVOKABLE void pauseBackground();
+    Q_INVOKABLE void resumeBackground();
+    bool backgroundPaused() const { return backgroundPaused_; }
     bool wifiConnecting() const { return wifiConnecting_; }
     Q_INVOKABLE void setLargeText(bool value);
     Q_INVOKABLE void setUiLanguage(const QString &language);
@@ -230,6 +235,7 @@ signals:
     void wifiScanFinished(const QStringList &networks);
     void wifiConnectingChanged();
     void wifiConnectFinished(bool ok, const QString &message);
+    void backgroundPausedChanged();
     void voiceChanged();
     void audioOutputsChanged();
     void audioFocusChanged();
@@ -299,6 +305,7 @@ private:
     bool hotspotBusy_ = false;
     bool wifiScanning_ = false;
     bool wifiConnecting_ = false;
+    bool backgroundPaused_ = false;
     bool powerActionBusy_ = false;
     bool hotspotActive_ = false, hotspotKnown_ = false, hotspotQueryBusy_ = false;
     QSet<QString> hotspotLeases_;
