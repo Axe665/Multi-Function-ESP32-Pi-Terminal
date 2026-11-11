@@ -50,6 +50,8 @@ for line in sys.stdin:
         out = {"ok": True, "text": "收缩压 199 mmHg，建议复测。", "confidence": 0.7}
     elif "unit" in metric:
         out = {"ok": True, "text": "收缩压 132.4 bpm，建议复测。", "confidence": 0.7}
+    elif "crash" in metric:
+        sys.exit(3)          # 模拟子进程崩溃
     elif "boom" in metric:
         out = {"ok": False}
     else:
@@ -188,6 +190,26 @@ private slots:
         QCOMPARE(result.text, QStringLiteral("收缩压 132.4 mmHg 偏高，建议静坐后复测。"));
         QCOMPARE(result.confidence, 0.72);
         writer.shutdown();
+    }
+
+    // §4.8：模型子进程连续 3 次崩溃后，本会话不再拉起。
+    void crashCircuitBreaker()
+    {
+        AdviceTextWriter writer;
+        writer.setBackend(backend_, modelDir_);
+        QVERIFY(writer.available());
+        AdviceTextWriter::Input input = makeInput(QStringLiteral("bp.crash"));
+        for (int i = 0; i < AdviceTextWriter::kMaxCrashes; ++i) {
+            const AdviceTextWriter::Result result = writer.write(input);
+            QVERIFY2(!result.ok, qPrintable(QString::number(i)));
+            QCOMPARE(result.source, QStringLiteral("template"));
+        }
+        // 连续第三次之后熔断：available() 变 false，不再尝试启动子进程。
+        QVERIFY(!writer.available());
+        QVERIFY(writer.crashCount() >= AdviceTextWriter::kMaxCrashes);
+        const AdviceTextWriter::Result after = writer.write(input);
+        QVERIFY(!after.ok);
+        QCOMPARE(after.rejectReason, QStringLiteral("backend_unavailable"));
     }
 
     // 后端返回的内容过不了校验时，必须回模板而不是把脏文本发出去。

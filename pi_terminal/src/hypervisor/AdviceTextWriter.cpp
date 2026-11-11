@@ -75,8 +75,18 @@ QString AdviceTextWriter::modelPath() const
 
 bool AdviceTextWriter::available() const
 {
+    if (crashCount_ >= kMaxCrashes) return false;   // 本会话已熔断
     if (executable_.isEmpty() || !QFileInfo(executable_).isExecutable()) return false;
     return !modelPath().isEmpty();
+}
+
+void AdviceTextWriter::noteCrash()
+{
+    // 方案 §4.8：崩溃/超时只降级，但连续 3 次就不再拉起，避免每条建议都卡在
+    // 一个起不来的子进程上。成功响应会把它清零。
+    if (crashCount_ < kMaxCrashes) ++crashCount_;
+    if (crashCount_ >= kMaxCrashes)
+        qWarning("advice text backend disabled after %d consecutive crashes", crashCount_);
 }
 
 void AdviceTextWriter::shutdown()
@@ -99,6 +109,7 @@ bool AdviceTextWriter::ensureStarted(QString *error)
     process_.start(executable_, {QStringLiteral("--model"), modelPath()});
     if (!process_.waitForStarted(5000)) {
         if (error) *error = QStringLiteral("cannot start %1").arg(executable_);
+        noteCrash();
         return false;
     }
     return true;
@@ -112,6 +123,7 @@ QJsonObject AdviceTextWriter::request(const QJsonObject &message, int timeoutMs,
     if (!process_.waitForBytesWritten(timeoutMs)) {
         if (error) *error = QStringLiteral("write timeout");
         process_.kill();
+        noteCrash();
         return {};
     }
     // 行分隔：读到第一个换行为止。
@@ -120,6 +132,7 @@ QJsonObject AdviceTextWriter::request(const QJsonObject &message, int timeoutMs,
         if (!process_.waitForReadyRead(qMin(timeoutMs, kResponseTimeoutMs))) {
             if (error) *error = QStringLiteral("response timeout");
             process_.kill();
+            noteCrash();
             return {};
         }
     }
@@ -251,6 +264,7 @@ AdviceTextWriter::Result AdviceTextWriter::write(const Input &input, int timeout
         result.rejectReason = error.isEmpty() ? QStringLiteral("no_response") : error;
         return result;
     }
+    crashCount_ = 0;   // 收到合法响应即清零
     if (!response.value(QStringLiteral("ok")).toBool()) {
         result.text = ruleTemplate(input);
         result.rejectReason = QStringLiteral("backend_error");

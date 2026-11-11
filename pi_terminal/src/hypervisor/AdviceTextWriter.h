@@ -27,6 +27,8 @@ public:
     // 空候选时模型补的领域建议要求更高的置信度才发（§4.3）。
     static constexpr double kDomainAdviceMinConfidence = 0.6;
     static constexpr auto kModelName = "advice-270m";
+    // 方案 §4.8：连续 3 次崩溃后本会话不再拉起子进程。
+    static constexpr int kMaxCrashes = 3;
 
     struct Input {
         QString metric;
@@ -56,7 +58,9 @@ public:
     QString modelPath() const;
 
     // 可执行存在、且模型目录下有 *.gguf 才算可用。
+    // 方案 §4.8：连续 3 次崩溃后，本会话不再拉起子进程。
     bool available() const;
+    int crashCount() const { return crashCount_; }
     // 释放常驻子进程（daemon 退出/测试清理用）。
     void shutdown();
 
@@ -76,9 +80,12 @@ private:
     bool ensureStarted(QString *error);
     QJsonObject request(const QJsonObject &message, int timeoutMs, QString *error);
 
+    void noteCrash();
+
     QString executable_;
     QString modelDir_;
     QProcess process_;
+    int crashCount_ = 0;
 };
 
 }  // namespace hypervisor
