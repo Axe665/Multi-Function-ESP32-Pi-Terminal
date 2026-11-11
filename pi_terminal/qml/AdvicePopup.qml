@@ -13,7 +13,10 @@ Popup {
     height: Math.min(560 * Theme.scaleFactor, (parent ? parent.height : 560) - 48 * Theme.scaleFactor)
     padding: Theme.gap
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-    onOpened: hypervisorClient.markAdviceRead()
+    onOpened: {
+        hypervisorClient.requestAdviceHistory()
+        hypervisorClient.markAdviceRead()
+    }
 
     property int pageSize: 20
     property int visibleCount: 20

@@ -85,6 +85,8 @@ public:
     bool adviceReadOnly() const { return adviceReadOnly_; }
     // 用户点「提建议」：只在无网/按需时调用，HV 侧跑规则 + 本地模型。
     Q_INVOKABLE QVariantMap requestLocalAdvice();
+    // 打开建议页时回显当前用户的历史建议。
+    Q_INVOKABLE QVariantMap requestAdviceHistory();
     Q_INVOKABLE void markAdviceRead();
     Q_INVOKABLE void ignoreAdvice(int moduleId, const QString &ruleId, const QString &risk);
     Q_INVOKABLE bool adviceIgnored(int moduleId, const QString &ruleId, const QString &risk) const;

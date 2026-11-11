@@ -128,6 +128,35 @@ bool AnalyticsStore::upsertAggregate(const QString &metric, qint64 bucketMs,
     return ok;
 }
 
+QVector<QVariantMap> AnalyticsStore::recentAdvice(const QString &subject, int limit) const
+{
+    QVector<QVariantMap> out;
+    if (!db_ || limit <= 0) return out;
+    static const char kSql[] =
+        "SELECT module_id, text, risk, confidence, created_at, source FROM advice"
+        " WHERE subject = ? ORDER BY created_at DESC LIMIT ?";
+    sqlite3_stmt *statement = nullptr;
+    if (sqlite3_prepare_v2(db_, kSql, -1, &statement, nullptr) != SQLITE_OK) return out;
+    sqlite3_bind_text(statement, 1, subject.toUtf8().constData(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int(statement, 2, limit > 200 ? 200 : limit);
+    while (sqlite3_step(statement) == SQLITE_ROW) {
+        QVariantMap row;
+        row.insert(QStringLiteral("module_id"), sqlite3_column_int(statement, 0));
+        row.insert(QStringLiteral("text"), QString::fromUtf8(reinterpret_cast<const char *>(
+                                                sqlite3_column_text(statement, 1))));
+        row.insert(QStringLiteral("risk"), QString::fromUtf8(reinterpret_cast<const char *>(
+                                                sqlite3_column_text(statement, 2))));
+        row.insert(QStringLiteral("confidence"), sqlite3_column_double(statement, 3));
+        row.insert(QStringLiteral("generated_at"),
+                   static_cast<double>(sqlite3_column_int64(statement, 4)));
+        row.insert(QStringLiteral("source"), QString::fromUtf8(reinterpret_cast<const char *>(
+                                                sqlite3_column_text(statement, 5))));
+        out.append(row);
+    }
+    sqlite3_finalize(statement);
+    return out;
+}
+
 bool AnalyticsStore::insertAdvice(const QString &subject, int moduleId, const AdviceItem &item,
                                   const QString &source, qint64 nowMs)
 {

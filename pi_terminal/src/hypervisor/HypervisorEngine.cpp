@@ -1011,6 +1011,30 @@ QVector<AdviceItem> HypervisorEngine::modelAdvice(const FeatureSnapshot &snapsho
     return out;
 }
 
+QJsonObject HypervisorEngine::adviceHistory(Session *session, const QJsonObject &params,
+                                            qint64 nowMs) const
+{
+    Q_UNUSED(nowMs);
+    if (!session || !session->bound)
+        return ipc::failure(QString(), QStringLiteral("NO_SESSION"), QStringLiteral("hello required"));
+    const int limit = qBound(1, params.value(QStringLiteral("limit")).toInt(50), 200);
+    QJsonArray items;
+    for (const QVariantMap &row : analytics_.recentAdvice(session->userKey, limit)) {
+        items.append(QJsonObject{
+            {QStringLiteral("text"), redactText(row.value(QStringLiteral("text")).toString())},
+            {QStringLiteral("risk"), row.value(QStringLiteral("risk")).toString()},
+            {QStringLiteral("confidence"), row.value(QStringLiteral("confidence")).toDouble()},
+            {QStringLiteral("module_id"), row.value(QStringLiteral("module_id")).toInt()},
+            {QStringLiteral("rule_id"), QString()},
+            {QStringLiteral("generated_at"), row.value(QStringLiteral("generated_at")).toDouble()},
+            {QStringLiteral("origin"), row.value(QStringLiteral("source")).toString()},
+        });
+    }
+    return {{QStringLiteral("schema"), QStringLiteral("orpi.advice.v1")},
+            {QStringLiteral("items"), items},
+            {QStringLiteral("origin"), QStringLiteral("history")}};
+}
+
 QJsonObject HypervisorEngine::adviceFor(const QString &requestId, int moduleId,
                                          const QVector<AdviceItem> &items, qint64 nowMs,
                                          const QString &origin) const

@@ -109,6 +109,7 @@ private:
                      const QString &result, qint64 nowMs);
     const DataSchema *schemaForModule(int moduleId);
     static QJsonObject withAck(QJsonObject result);
+    QJsonObject adviceHistory(Session *session, const QJsonObject &params, qint64 nowMs) const;
     QJsonObject adviceFor(const QString &requestId, int moduleId, const QVector<AdviceItem> &items,
                           qint64 nowMs, const QString &origin = QStringLiteral("rule")) const;
     // 方案 §4.3：模型层只补趋势/统计异常，方向/安全语义仍以规则为准。

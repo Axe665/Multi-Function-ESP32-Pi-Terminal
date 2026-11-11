@@ -31,6 +31,8 @@ public:
                          int moduleId, const WindowFeature &feature, qint64 nowMs);
     bool insertAdvice(const QString &subject, int moduleId, const AdviceItem &item,
                       const QString &source, qint64 nowMs);
+    // §4.5：打开建议页时回显该用户历史上已产生的建议（最多 limit 条）。
+    QVector<QVariantMap> recentAdvice(const QString &subject, int limit = 50) const;
     bool enqueueOutbox(const QString &kind, const QJsonObject &payload, qint64 nowMs);
     // 方案 §11.2：5 min 批次 <100 ms。把一次 flush 的多行写入并到一个事务，
     // 避免 SQLCipher 每行一次提交。

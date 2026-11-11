@@ -647,6 +647,32 @@ void HypervisorClient::ignoreAdvice(int moduleId, const QString &ruleId, const Q
     emit adviceChanged();
 }
 
+QVariantMap HypervisorClient::requestAdviceHistory()
+{
+    if (!helloDone_ || !connected_)
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("not connected")}};
+    sendRequest(QStringLiteral("advice.history"), {{QStringLiteral("limit"), 50}},
+                [this](const QJsonObject &response) {
+        if (!response.value(QStringLiteral("ok")).toBool()) return;
+        const QJsonObject advice = response.value(QStringLiteral("result")).toObject();
+        QVariantList items;
+        for (const QJsonValue &value : advice.value(QStringLiteral("items")).toArray()) {
+            const QJsonObject item = value.toObject();
+            QVariantMap row;
+            row.insert(QStringLiteral("text"), item.value(QStringLiteral("text")).toString());
+            row.insert(QStringLiteral("risk"), item.value(QStringLiteral("risk")).toString());
+            row.insert(QStringLiteral("confidence"), item.value(QStringLiteral("confidence")).toDouble());
+            row.insert(QStringLiteral("module_id"), item.value(QStringLiteral("module_id")).toInt());
+            row.insert(QStringLiteral("ruleId"), item.value(QStringLiteral("rule_id")).toString());
+            row.insert(QStringLiteral("generated_at"), item.value(QStringLiteral("generated_at")).toDouble());
+            items.append(row);
+        }
+        advice_ = items;
+        emit adviceChanged();
+    });
+    return {{QStringLiteral("ok"), true}};
+}
+
 QVariantMap HypervisorClient::requestLocalAdvice()
 {
     if (!helloDone_ || !connected_)
