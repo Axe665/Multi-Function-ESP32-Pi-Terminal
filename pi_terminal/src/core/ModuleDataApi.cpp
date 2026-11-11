@@ -436,11 +436,9 @@ bool ModuleDataApi::appendSample(const QVariantMap &sample)
     putNumber("light_lux", "light_lux");
     putNumber("battery_v", "battery_v");
     putNumber("battery_pct", "battery_pct");
-    payload.insert(QStringLiteral("sample_seq"),
-                   double(sample.value(QStringLiteral("sample_seq")).toLongLong()));
-    payload.insert(QStringLiteral("device_id"), instance_);
-    const QString invalidReason = sample.value(QStringLiteral("invalid_reason")).toString();
-    if (!invalidReason.isEmpty()) payload.insert(QStringLiteral("invalid_reason"), invalidReason);
+    // 方案 §3.2/§3.4：payload 只放 schema 字段；device_id 由 module_records.instance
+    // 表达，sample_seq/invalid_reason 不是 data_schema 字段，不能进 payload
+    // （否则 HV 二验会按包内 schema 拒掉整条）。
 
     const QString source = sample.value(QStringLiteral("source")).toString();
     const bool valid = sample.value(QStringLiteral("valid"), true).toBool();
@@ -462,6 +460,9 @@ QVariantList ModuleDataApi::recentSamples(int limit) const
             item.insert(QStringLiteral("received_at"), entry.receivedAt);
             item.insert(QStringLiteral("source"), entry.source);
             item.insert(QStringLiteral("valid"), entry.valid);
+            // payload 不再带 device_id（不是 schema 字段），UI 仍从 instance 拿到。
+            if (!item.contains(QStringLiteral("device_id")))
+                item.insert(QStringLiteral("device_id"), entry.instance);
             out.append(item);
         }
         return out;
@@ -519,15 +520,12 @@ bool ModuleDataApi::appendMeasurement(const QVariantMap &measurement)
     const QString model = measurement.value(QStringLiteral("device_model")).toString();
     if (!unit.isEmpty()) payload.insert(QStringLiteral("unit"), unit);
     if (!model.isEmpty()) payload.insert(QStringLiteral("device_model"), model);
-    payload.insert(QStringLiteral("device_id"), instance_);
     const QVariant measured = measurement.value(QStringLiteral("measured_at"));
     qint64 recordedAt = measured.isValid() && !measured.isNull() ? measured.toLongLong() : 0;
     if (recordedAt > 0) payload.insert(QStringLiteral("measured_at"), double(recordedAt));
 
     const QString source = measurement.value(QStringLiteral("source"), QStringLiteral("unknown")).toString();
     const bool valid = measurement.value(QStringLiteral("valid"), true).toBool();
-    const QString invalidReason = measurement.value(QStringLiteral("invalid_reason")).toString();
-    if (!invalidReason.isEmpty()) payload.insert(QStringLiteral("invalid_reason"), invalidReason);
     return appendRaw(QStringLiteral("measurement.blood_pressure"), QStringLiteral("measurement"), 1,
                      365, payload, source, recordedAt, valid);
 }
@@ -590,17 +588,13 @@ bool ModuleDataApi::appendReading(const QVariantMap &reading)
     payload.insert(QStringLiteral("value"), value);
     payload.insert(QStringLiteral("unit"), reading.value(QStringLiteral("unit")).toString());
     const QString model = reading.value(QStringLiteral("device_model")).toString();
-    const QString device = reading.value(QStringLiteral("device_id"), instance_).toString();
     if (!model.isEmpty()) payload.insert(QStringLiteral("device_model"), model);
-    if (!device.isEmpty()) payload.insert(QStringLiteral("device_id"), device);
     const QVariant measured = reading.value(QStringLiteral("measured_at"));
     qint64 recordedAt = measured.isValid() && !measured.isNull() ? measured.toLongLong() : 0;
     if (recordedAt > 0) payload.insert(QStringLiteral("measured_at"), double(recordedAt));
 
     const QString source = reading.value(QStringLiteral("source")).toString();
     const bool valid = reading.value(QStringLiteral("valid"), true).toBool();
-    const QString invalidReason = reading.value(QStringLiteral("invalid_reason")).toString();
-    if (!invalidReason.isEmpty()) payload.insert(QStringLiteral("invalid_reason"), invalidReason);
     return appendRaw(QStringLiteral("reading.generic"), QStringLiteral("reading"), 1, 365,
                      payload, source, recordedAt, valid);
 }

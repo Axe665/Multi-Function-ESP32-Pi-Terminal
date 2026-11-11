@@ -14,6 +14,7 @@
 
 | 文件 | 主题 |
 |---|---|
+| `110-v19-p0-legacy-schema.md` | v19 P0：legacy append* 去元数据 + HV 内置 legacy schema，示例模块数据可通过二验 |
 | `109-v19-residual-fixes-2026-11-11.md` | v19 剩余：peer 组成员校验、MQTT keepalive 触发 failover、迁移审计、WAL 窗口后恢复、devkit --to/init、审计时序、删除后清缓存、规则异常检测 |
 | `108-v19-p2-fixes-2026-11-11.md` | v19 P2：valid 过滤、schema 刷新、ABI 错误码、二验 fail-closed、host_arch、契约上限、k/window、配对超时、读白名单、HV 建议脱敏、契约 attachments |
 | `107-v18-p1-fixes-2026-11-11.md` | v18 P1：hello 续期、无头 L2、prune 解耦、终端/ HV 读部署文件、批量转发、prune 作用域、手工录入去重、断连缓存 |

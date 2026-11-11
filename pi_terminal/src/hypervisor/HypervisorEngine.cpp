@@ -37,6 +37,25 @@ const QRegularExpression kRecordRe(QStringLiteral("^[a-z][a-z0-9_]*(\\.[a-z][a-z
 const QRegularExpression kInstanceRe(QStringLiteral("^[A-Za-z0-9_.:-]{1,64}$"));
 const QRegularExpression kSessionRe(QStringLiteral("^[A-Za-z0-9_.:-]{8,128}$"));
 const QRegularExpression kSchemaVersionRe(QStringLiteral("^[0-9]{1,3}(\\.[0-9]{1,3})?$"));
+// 方案 §3.4：legacy append* 按"内置 legacy schema"写入 module_records。
+// 包内 data_schema 没有声明这些 record 时，HV 二验用这里的固定字段集，
+// 而不是把示例模块的数据全拒掉。
+QStringList legacyRecordFields(const QString &record)
+{
+    if (record == QLatin1String("sample.environment"))
+        return {QStringLiteral("temperature_c"), QStringLiteral("humidity_rh"),
+                QStringLiteral("pressure_hpa"), QStringLiteral("light_lux"),
+                QStringLiteral("battery_v"), QStringLiteral("battery_pct")};
+    if (record == QLatin1String("measurement.blood_pressure"))
+        return {QStringLiteral("systolic"), QStringLiteral("diastolic"),
+                QStringLiteral("pulse"), QStringLiteral("unit"),
+                QStringLiteral("device_model"), QStringLiteral("measured_at")};
+    if (record == QLatin1String("reading.generic"))
+        return {QStringLiteral("metric"), QStringLiteral("value"), QStringLiteral("unit"),
+                QStringLiteral("device_model"), QStringLiteral("measured_at")};
+    return {};
+}
+
 const QStringList kRecordKinds{QStringLiteral("sample"), QStringLiteral("event"),
                                QStringLiteral("state")};
 const QStringList kReportReasons{QStringLiteral("manual"), QStringLiteral("timer"),
@@ -498,21 +517,34 @@ QJsonObject HypervisorEngine::record(const QJsonObject &params, Session *session
     if (input.tsMs <= 0 || input.tsMs > nowMs + 5LL * 60 * 1000 || input.tsMs < windowStart)
         return ipc::failure(QString(), QStringLiteral("INVALID_ARGUMENT"), QStringLiteral("recorded_at outside window"));
     input.payload = params.value(QStringLiteral("payload")).toObject();
-    // 方案 §4.2：即使宿主已校验，daemon 仍按模块包内 schema 再验一次。
+    // 方案 §4.2：按包内 schema 再验；§3.4：legacy record 用内置 legacy schema。
     const DataSchema *schema = schemaForModule(input.moduleId);
-    if (!schema && requireModuleSchema_) {
+    const QStringList legacyFields = legacyRecordFields(input.record);
+    const bool legacyRecord = !legacyFields.isEmpty();
+    if (schema) {
+        if (schema->record(input.record)) {
+            const QString schemaError = schema->validateRecord(input.record, input.payload);
+            if (!schemaError.isEmpty()) {
+                const int separator = schemaError.indexOf(QLatin1Char(':'));
+                const QString code = separator > 0 ? schemaError.left(separator) : schemaError;
+                const QString detail = separator > 0 ? schemaError.mid(separator + 1) : QString();
+                return ipc::failure(QString(), code, detail.isEmpty() ? code : detail);
+            }
+        } else if (legacyRecord) {
+            for (auto it = input.payload.begin(); it != input.payload.end(); ++it) {
+                if (!legacyFields.contains(it.key()))
+                    return ipc::failure(QString(), QStringLiteral("SCHEMA_UNKNOWN_FIELD"),
+                                        it.key());
+            }
+        } else {
+            // 包内 schema 存在但没声明该 record：防篡改，必须拒绝。
+            return ipc::failure(QString(), QStringLiteral("SCHEMA_UNKNOWN_RECORD"),
+                                QStringLiteral("module schema does not declare record"));
+        }
+    } else if (!legacyRecord && requireModuleSchema_) {
         // 生产 fail-closed：未安装/无法解析 manifest 的 module_id 不能跳过二验。
         return ipc::failure(QString(), QStringLiteral("SCHEMA_UNAVAILABLE"),
                             QStringLiteral("module manifest not found"));
-    }
-    if (schema) {
-        const QString schemaError = schema->validateRecord(input.record, input.payload);
-        if (!schemaError.isEmpty()) {
-            const int separator = schemaError.indexOf(QLatin1Char(':'));
-            const QString code = separator > 0 ? schemaError.left(separator) : schemaError;
-            const QString detail = separator > 0 ? schemaError.mid(separator + 1) : QString();
-            return ipc::failure(QString(), code, detail.isEmpty() ? code : detail);
-        }
     }
     QString payloadError;
     if (!validatePayload(input.record, input.payload, &payloadError))
