@@ -1209,7 +1209,13 @@ endif()
 # 的进程级全局状态跨线程自锁）。主进程用 applicationDirPath()/terminal_kdf_worker 找它。
 add_executable(terminal_kdf_worker src/security/kdf_worker_main.cpp)
 target_link_libraries(terminal_kdf_worker PRIVATE terminal_security)
-set_target_properties(terminal_kdf_worker PROPERTIES POSITION_INDEPENDENT_CODE ON)
+# v19：KDF worker 由主程序 exec，必须和主程序一样带 RUNPATH；
+# 否则安装后缺 libQt6Core，解锁时 worker exit 127、界面卡在"正在解锁"。
+set_target_properties(terminal_kdf_worker PROPERTIES
+    POSITION_INDEPENDENT_CODE ON
+    BUILD_RPATH_USE_ORIGIN TRUE
+    INSTALL_RPATH "$ORIGIN/${TERMINAL_LIBRARY_FROM_BIN}"
+    INSTALL_RPATH_USE_LINK_PATH TRUE)
 
 install(TARGETS orange_pi_terminal RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT TerminalRuntime)
 install(TARGETS orange_pi_terminal_headless RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
