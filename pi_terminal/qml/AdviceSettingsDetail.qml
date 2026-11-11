@@ -137,7 +137,11 @@ ColumnLayout {
                         required property var modelData
                         text: I18n.t("%1 秒").arg(modelData)
                         checked: systemTools.adviceTimeoutMs === modelData * 1000
-                        onClicked: systemTools.setAdviceTimeoutMs(modelData * 1000)
+                        // adviceTimeoutMs 是 Q_PROPERTY，WRITE 函数不是 Q_INVOKABLE：
+                        // 调 systemTools.setAdviceTimeoutMs(...) 在 QML 里是静默失败
+                        // （旧版一直这么写，所以三个档位从来点不动）。给属性赋值才会
+                        // 走 WRITE setAdviceTimeoutMs，NOTIFY 再回来刷新 checked。
+                        onClicked: systemTools.adviceTimeoutMs = modelData * 1000
                     }
                 }
                 Item { Layout.fillWidth: true }

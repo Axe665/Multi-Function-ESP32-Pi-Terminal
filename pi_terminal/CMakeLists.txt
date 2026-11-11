@@ -687,11 +687,14 @@ qt_add_resources(terminal_system pinyin_frequency PREFIX /pinyin BASE assets/pin
 set_source_files_properties(assets/orange_pi_terminal.svg PROPERTIES QT_RESOURCE_ALIAS orange_pi_terminal.svg)
 qt_add_resources(terminal_ui app_icon PREFIX /icons FILES assets/orange_pi_terminal.svg)
 # Pastel O1 助手品牌资源（带屏机 UI 的助手头像/空状态插图）。
-# 两张都打包，用途不同：
-# - pastel-badge：小尺寸（launcher / 任务栏 / 页头 40~48dp）用带底徽章，线才看得清；
-# - pastel-logo：大尺寸（页面里 72~88dp）用深色镂空线稿，不带圆底。
+# 三张图，按尺寸分工：
+# - pastel-icon：应用图标（launcher / 任务栏 / 窗口标题栏）——线宽按 51~75px 显示尺寸
+#   反推加粗、图形撑到 88%，细节在缩小前就砍掉；
+# - pastel-logo：页面里的大尺寸镂空线稿（左栏 88dp、空状态 72dp）；
+# - pastel-badge：官方圆形徽章，保留作素材与回退。
 qt_add_resources(terminal_ui pastel PREFIX /pastel BASE qml/assets/pastel
-    FILES qml/assets/pastel/pastel-logo.png qml/assets/pastel/pastel-badge.png)
+    FILES qml/assets/pastel/pastel-logo.png qml/assets/pastel/pastel-badge.png
+          qml/assets/pastel/pastel-icon.png)
 qt_add_resources(terminal_ui tv_channels PREFIX /tv BASE assets/tv FILES assets/tv/china.json assets/tv/SOURCE.md)
 qt_add_resources(terminal_ui ringtones PREFIX /ringtones BASE assets/ringtones
     FILES assets/ringtones/default-ringtone.mp3)

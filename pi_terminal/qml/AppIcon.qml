@@ -33,11 +33,10 @@ Item {
     // 大尺寸（页面里的 88dp 头像、空状态）仍用镂空线稿。
     Image {
         visible: root.pastelBadge
-        // 徽章图自带描边与 4% 透明边距，直接 fill 会比其它实心图标小一圈。
-        // 稍微外扩，让圆的直径和其它图标的容器圆对齐。
+        // pastel-icon 是按显示尺寸（约 51~75px）反推的版本：线宽加粗、图形撑到
+        // 圆底的 88%，细节在缩小前就砍掉，所以小尺寸下不会糊成一层。
         anchors.fill: parent
-        anchors.margins: -Math.max(1, root.width * 0.06)
-        source: "qrc:/pastel/pastel-badge.png"
+        source: "qrc:/pastel/pastel-icon.png"
         sourceSize.width: Math.max(1, width * 2)
         sourceSize.height: Math.max(1, height * 2)
         fillMode: Image.PreserveAspectFit
