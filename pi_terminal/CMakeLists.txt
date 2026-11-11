@@ -224,6 +224,7 @@ target_compile_options(terminal_schema PRIVATE -Wall -Wextra -Wpedantic)
 
 add_library(terminal_hypervisor STATIC
     src/hypervisor/AdviceModel.cpp src/hypervisor/AdviceModel.h
+    src/hypervisor/SharedStudentModel.cpp src/hypervisor/SharedStudentModel.h
     src/hypervisor/FeatureStore.cpp src/hypervisor/FeatureStore.h
     src/hypervisor/HypervisorAnalyticsStore.cpp src/hypervisor/HypervisorAnalyticsStore.h
     src/hypervisor/HypervisorEngine.cpp src/hypervisor/HypervisorEngine.h
@@ -909,6 +910,14 @@ if(BUILD_TESTING)
     add_test(NAME privacy_settings COMMAND privacy_settings_test)
     set_tests_properties(privacy_settings PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+    # 方案 §4.3 / docs 61：C++ INT8 推理必须与 ONNX Runtime 的参考输出对齐。
+    add_executable(shared_student_model_test tests/shared_student_model_test.cpp)
+    target_link_libraries(shared_student_model_test PRIVATE terminal_hypervisor Qt6::Test)
+    target_compile_definitions(shared_student_model_test PRIVATE
+        ORPI_MODELS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/models/shared_student")
+    add_test(NAME shared_student_model COMMAND shared_student_model_test)
+    set_tests_properties(shared_student_model PROPERTIES LABELS unit)
+
     add_executable(hypervisor_test tests/hypervisor_test.cpp)
     target_link_libraries(hypervisor_test PRIVATE terminal_hypervisor Qt6::Test)
     # §4.2 DB 只读直连：测试直接建一个 SQLCipher 用户库来喂 daemon。
@@ -1224,6 +1233,10 @@ install(TARGETS hypervisord RUNTIME DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/oran
         COMPONENT TerminalRuntime)
 install(FILES config/hypervisor-rules.default.json
         DESTINATION share/orange-pi-terminal COMPONENT TerminalRuntime)
+# 方案 §4.3 / docs 61：端侧只部署 INT8 shared student（19 MB），FP32 留在模型仓。
+install(FILES models/shared_student/shared_student_int8.orpi
+              models/shared_student/reference.json
+        DESTINATION share/orange-pi-terminal/models/shared_student COMPONENT TerminalRuntime)
 install(FILES packaging/mt-hypervisor.socket packaging/mt-hypervisor.service
         DESTINATION share/orange-pi-terminal/systemd COMPONENT TerminalRuntime)
 install(FILES packaging/mt-hypervisor.sysusers.conf
