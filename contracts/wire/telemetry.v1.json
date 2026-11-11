@@ -162,31 +162,15 @@
           "minimum": 0,
           "maximum": 1
         },
-        "metric": {
-          "type": "string",
-          "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$",
-          "maxLength": 128
-        },
-        "generated_at": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9000000000000000
-        },
         "source": {
           "description": "local=端侧规则；api=边/云模型。缺失按 local。",
           "enum": [
             "local",
             "api"
           ]
-        },
-        "quality": {
-          "description": "low 表示云不可达时的本地低精度建议（方案 §4.6）。缺失按 normal。",
-          "enum": [
-            "normal",
-            "low"
-          ]
         }
-      }
+      },
+      "description": "端侧就地生成的建议。只发边仓 orpi.telemetry.v1 接受的字段（text/risk/confidence/source）；低精度建议用 confidence 表达。"
     },
     "privacy": {
       "type": "object",

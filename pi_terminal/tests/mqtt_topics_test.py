@@ -206,6 +206,9 @@ def main() -> int:
             assert data["schema"] == "orpi.status.v1", data
             assert data["online"] is True, data
             assert data["device_id"] == "dev-1", data
+            # 边仓 orpi.status.v1 的字段：fw / link / queue_depth / modules。
+            assert data.get("fw"), data
+            assert data.get("link") in ("wifi", "ethernet", "offline"), data
             for forbidden in ("userId", "subject", "min", "max"):
                 assert forbidden not in data, f"{forbidden} leaked into status"
 
@@ -215,8 +218,8 @@ def main() -> int:
             wait_for(lambda: len(broker.messages("/status")) > before, 10, "status after ping")
 
             # 3b) cmd set_cadence：不崩；health 里的默认节奏仍是 300 s（未配置时）。
-            broker.inject("orpi/v1/dev-1/cmd", {"schema": "orpi.cmd.v1", "cmd": "set_cadence",
-                                                "interval_s": 600})
+            # 边仓 orpi.cmd.v1 用 seconds（不是 interval_s）。
+            broker.inject("orpi/v1/dev-1/cmd", {"cmd": "set_cadence", "seconds": 600})
             time.sleep(1.0)
             state = health(socket_path)
             assert state["analytics"]["flush_interval_s"] == 600, state["analytics"]

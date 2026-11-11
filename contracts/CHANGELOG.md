@@ -76,6 +76,18 @@ P0 草案（端内部可校验；**待边/云签认**，不要当 frozen v1 使�
   由 `mqtt_topics_test.py` 端到端覆盖；需要时可补 `wire/ack.v1.json`。
 - 修正 v2.3(1) §5.2 的 `ack` 方向：端→边 → 边→端（端只订阅，不发送）。
 
+## 1.0.0-draft.3 — 与边仓对齐（v2.3(1)）
+
+- **status / cmd 不以本仓为 owner**：两份 schema 移出 `wire/`，改为
+  `vendor/edge/{status@v1,cmd@v1}.json`（源：边仓 `main@92a395b`，带 SOURCE + SHA256SUMS，
+  `check_contracts.py --check` 校验校验和）。
+- 端侧实现按边仓修正：`set_cadence` 读 **`seconds`**（`interval_s` 仅兼容别名）；
+  status 补 **`fw`** 与 **`link`**（wifi/ethernet/offline）。
+- `telemetry.v1.json` 的 `adviceItem` 删掉 `metric` / `generated_at` / `quality`：
+  边的 `Advice` 模型是 `extra="forbid"`，带这三个字段会让**整批 telemetry 被拒**。
+  低精度建议改用 `confidence` 表达（§4.6 本来就没要求 `quality`）。
+- `examples/telemetry.blood-pressure.json` 跟着收窄成四个键。
+
 ### 待确认
 
 - 边/云对 `edge_id` 必填、`batch_id` 由边计算、`advice` 是否随 telemetry 一起发没有异议。

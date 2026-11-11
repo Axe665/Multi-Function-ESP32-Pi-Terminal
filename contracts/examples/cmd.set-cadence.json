@@ -1,7 +1,0 @@
-{
-  "schema": "orpi.cmd.v1",
-  "cmd": "set_cadence",
-  "interval_s": 300,
-  "request_id": "edge-42",
-  "ts_ms": 1762693200000
-}

@@ -929,7 +929,7 @@ private slots:
                      .value(QStringLiteral("granted")).toBool());
     }
 
-    // 方案 §4.6：云不可达时本地低精度建议随 telemetry 入队，标 quality=low。
+    // 方案 §4.6：云不可达时本地低精度建议随 telemetry 入队（低精度用 confidence 表达）。
     void telemetryCarriesLowConfidenceAdvice()
     {
         HypervisorEngine engine;
@@ -980,11 +980,11 @@ private slots:
         QVERIFY2(!advice.isEmpty(),
                  qPrintable(QJsonDocument(batch).toJson(QJsonDocument::Compact)));
         const QJsonObject item = advice.first().toObject();
-        QCOMPARE(item.value(QStringLiteral("quality")).toString(), QStringLiteral("low"));
         QCOMPARE(item.value(QStringLiteral("source")).toString(), QStringLiteral("local"));
         QVERIFY(item.value(QStringLiteral("confidence")).toDouble() <= 0.4);
-        QVERIFY(!item.value(QStringLiteral("metric")).toString().isEmpty());
         QVERIFY(!item.value(QStringLiteral("text")).toString().isEmpty());
+        // 边仓 orpi.telemetry.v1 的 adviceItem 是 extra=forbid：只能有这四个键。
+        QCOMPARE(QJsonDocument(item).toJson(QJsonDocument::Compact).count(':'), 4);
     }
 
     // 方案 §4.2：analytics.db 三表 + 保留期（L1 90 天 / L2 30 天）。
@@ -1266,14 +1266,19 @@ private slots:
                 .value(QStringLiteral("flush_interval_s")).toInt();
         };
         QCOMPARE(flushInterval(), 300);
+        // 边仓 orpi.cmd.v1 的字段是 seconds。
         engine.handleEdgeCommand({{QStringLiteral("cmd"), QStringLiteral("set_cadence")},
-                                  {QStringLiteral("interval_s"), 30}});
+                                  {QStringLiteral("seconds"), 30}});
         QCOMPARE(flushInterval(), 300);   // 低于 5 min：限幅回最小值
         engine.handleEdgeCommand({{QStringLiteral("cmd"), QStringLiteral("set_cadence")},
-                                  {QStringLiteral("interval_s"), 900}});
+                                  {QStringLiteral("seconds"), 900}});
         QCOMPARE(flushInterval(), 900);
+        // 早期端侧草稿的 interval_s 仍兼容。
         engine.handleEdgeCommand({{QStringLiteral("cmd"), QStringLiteral("set_cadence")},
-                                  {QStringLiteral("interval_s"), 99999}});
+                                  {QStringLiteral("interval_s"), 1200}});
+        QCOMPARE(flushInterval(), 1200);
+        engine.handleEdgeCommand({{QStringLiteral("cmd"), QStringLiteral("set_cadence")},
+                                  {QStringLiteral("seconds"), 99999}});
         QCOMPARE(flushInterval(), 3600);  // 超过 1 h：压到上限
         // report_now / ping / 未知命令都不应崩，也不应改节奏。
         engine.handleEdgeCommand({{QStringLiteral("cmd"), QStringLiteral("report_now")}});

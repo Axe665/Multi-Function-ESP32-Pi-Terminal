@@ -466,6 +466,23 @@ void HypervisorEngine::setEdgeMqttConfig(const QString &host, quint16 port, cons
     outboxSender_.setConfig(config);
 }
 
+QString HypervisorEngine::linkState() const
+{
+    // 边按 link ∈ {wifi, ethernet, offline} 显示链路；端只看 operstate。
+    const auto carrier = [](const QString &ifname) {
+        QFile file(QStringLiteral("/sys/class/net/%1/operstate").arg(ifname));
+        if (!file.open(QIODevice::ReadOnly)) return false;
+        return QString::fromLatin1(file.readAll()).trimmed() == QLatin1String("up");
+    };
+    const QString wifi = qEnvironmentVariable("ORPI_HV_LINK_WIFI_IF",
+                                              QStringLiteral("wlan0"));
+    const QString eth = qEnvironmentVariable("ORPI_HV_LINK_ETH_IF",
+                                             QStringLiteral("eth0"));
+    if (carrier(wifi)) return QStringLiteral("wifi");
+    if (carrier(eth)) return QStringLiteral("ethernet");
+    return QStringLiteral("offline");
+}
+
 QByteArray HypervisorEngine::statusPayload(bool online)
 {
     // 方案 §5.2 / 附录 C：orpi.status.v1 —— 在线、版本、模块列表、队列深度。
@@ -484,12 +501,17 @@ QByteArray HypervisorEngine::statusPayload(bool online)
     const OutboxSender::Config config = outboxSender_.config();
     const int queueDepth = analytics_.isOpen() ? analytics_.pendingOutboxCount(nowMs)
                                                : int(memoryOutbox_.size());
+    const QString version = QCoreApplication::applicationVersion();
     const QJsonObject payload{
         {QStringLiteral("schema"), QStringLiteral("orpi.status.v1")},
+        // 边仓 orpi.status.v1 的字段名是 fw / version / online / link / queue_depth / modules；
+        // device_id / edge_id / ts_ms 是端侧附加字段（边的 schema 允许额外字段）。
         {QStringLiteral("device_id"), config.deviceId},
         {QStringLiteral("edge_id"), config.edgeId},
         {QStringLiteral("online"), online},
-        {QStringLiteral("version"), QCoreApplication::applicationVersion()},
+        {QStringLiteral("fw"), version},
+        {QStringLiteral("version"), version},
+        {QStringLiteral("link"), linkState()},
         {QStringLiteral("modules"), modules},
         {QStringLiteral("queue_depth"), queueDepth},
         {QStringLiteral("uptime_s"),
@@ -517,7 +539,9 @@ void HypervisorEngine::handleEdgeCommand(const QJsonObject &command)
         return;
     }
     if (name == QLatin1String("set_cadence")) {
-        const int seconds = command.value(QStringLiteral("interval_s")).toInt(0);
+        // 边仓 orpi.cmd.v1 的字段是 seconds；interval_s 是早期端侧草稿，保留兼容。
+        int seconds = command.value(QStringLiteral("seconds")).toInt(0);
+        if (seconds <= 0) seconds = command.value(QStringLiteral("interval_s")).toInt(0);
         if (seconds <= 0) {
             qWarning("hypervisor cmd: set_cadence without interval_s, ignored");
             return;

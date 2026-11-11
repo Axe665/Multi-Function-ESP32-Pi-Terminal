@@ -8,8 +8,7 @@
 | telemetry（端→边） | 端 | `wire/telemetry.v1.json` | 边（vendor） |
 | advice（HV/宿主/模块页） | 端 | `wire/advice.v1.json` | 边（vendor） |
 | model request（端→边→云） | 端 | `model/request.v1.json` | 端 HyperVisor、边代理、云适配层 |
-| status（端→边，retained） | 端 | `wire/status.v1.json` | 边（vendor） |
-| cmd（边→端） | 端 | `wire/cmd.v1.json` | 边（vendor） |
+| status / cmd（v2.3(1) §5.2） | **边** | `vendor/edge/{status@v1,cmd@v1}.json` | 端（vendor） |
 
 ## 目录
 
@@ -18,9 +17,9 @@ contracts/
 ├── manifest/data-schema.v1.json
 ├── wire/telemetry.v1.json
 ├── wire/advice.v1.json
-├── wire/status.v1.json
-├── wire/cmd.v1.json
 ├── model/request.v1.json
+├── vendor/edge/status@v1.json     # 边仓拥有，端只 vendor
+├── vendor/edge/cmd@v1.json
 ├── examples/*.json
 ├── SHA256SUMS
 ├── CHANGELOG.md

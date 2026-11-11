@@ -29,8 +29,6 @@ SCHEMAS = {
     "telemetry": "wire/telemetry.v1.json",
     "advice": "wire/advice.v1.json",
     "model-request": "model/request.v1.json",
-    "status": "wire/status.v1.json",
-    "cmd": "wire/cmd.v1.json",
 }
 
 # Examples are named <kind>.<case>.json; the prefix selects the schema.
@@ -39,8 +37,6 @@ EXAMPLE_PREFIX = {
     "telemetry.": "telemetry",
     "advice.": "advice",
     "model-request.": "model-request",
-    "status.": "status",
-    "cmd.": "cmd",
 }
 
 FORBIDDEN_L1_KEYS = {"userId", "user_id", "subject", "min", "max", "batch_id"}
@@ -249,6 +245,33 @@ def check_sums() -> list[str]:
     return errors
 
 
+VENDOR_DIRS = ["vendor/edge"]
+
+
+def check_vendor() -> list[str]:
+    """vendor 副本：按各目录的 SHA256SUMS 校验，防止本地偷偷改字段。"""
+    errors: list[str] = []
+    for relative in VENDOR_DIRS:
+        directory = CONTRACTS / relative
+        sums = directory / "SHA256SUMS"
+        if not sums.is_file():
+            errors.append(f"{relative}: SHA256SUMS missing")
+            continue
+        for line in sums.read_text(encoding="utf-8").splitlines():
+            parts = line.split("  ", 1)
+            if len(parts) != 2:
+                errors.append(f"{relative}: bad SHA256SUMS line: {line!r}")
+                continue
+            digest, name = parts
+            path = directory / name
+            if not path.is_file():
+                errors.append(f"{relative}: vendored file missing: {name}")
+                continue
+            if _sha256(path) != digest:
+                errors.append(f"{relative}: vendored file drifted: {name}")
+    return errors
+
+
 def check_all() -> list[str]:
     errors: list[str] = []
     Validator = _jsonschema_module()
@@ -280,6 +303,7 @@ def check_all() -> list[str]:
             errors.append(f"{path.name}: {error}")
 
     errors.extend(check_sums())
+    errors.extend(check_vendor())
     return errors
 
 

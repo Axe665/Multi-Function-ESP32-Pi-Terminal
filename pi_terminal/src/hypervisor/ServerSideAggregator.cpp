@@ -187,12 +187,12 @@ int ServerSideAggregator::flush(const FeatureStore &store, qint64 nowMs, bool fo
         } else {
             continue;
         }
-        // 本地低精度建议：显式标 quality=low，边/云不得把 confidence 当高置信度用。
+        // 本地低精度建议：只发边仓 orpi.telemetry.v1 接受的字段
+        // （text/risk/confidence/source）。端侧 telemetry.v1 允许的可选字段
+        // metric / generated_at / quality 边侧模型是 extra="forbid" 的，发了整批会被拒，
+        // 所以这里不发；低精度信息靠 confidence=0.30/0.35 体现。
         item.insert(QStringLiteral("text"), redactText(item.value(QStringLiteral("text")).toString()));
-        item.insert(QStringLiteral("metric"), metric);
-        item.insert(QStringLiteral("generated_at"), static_cast<double>(nowMs));
         item.insert(QStringLiteral("source"), QStringLiteral("local"));
-        item.insert(QStringLiteral("quality"), QStringLiteral("low"));
         advice.append(item);
         if (advice.size() >= 4) break;
     }

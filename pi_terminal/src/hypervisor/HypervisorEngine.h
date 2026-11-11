@@ -110,6 +110,8 @@ public:
     void setAdvertiser(DeviceAdvertiser *advertiser) { advertiser_ = advertiser; }
     // 方案 §5.2：status 载荷（retained），由发送器定时/上线时发布。
     QByteArray statusPayload(bool online = true);
+    // status.link：wifi / ethernet / offline（按 /sys/class/net 的 operstate）。
+    QString linkState() const;
     // 停机：发一次 offline retained 再断开 MQTT（systemd 停止时调用）。
     void shutdownEdge();
     // 单调校准后的当前时间：窗口/冷却用它；健康检查暴露跳变次数。

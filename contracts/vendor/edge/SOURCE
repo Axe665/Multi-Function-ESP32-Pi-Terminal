@@ -1,0 +1,18 @@
+# 边侧契约（orpi.status.v1 / orpi.cmd.v1）
+#
+# 归属按「谁产生谁拥有」：
+#   - status 由端发布、边消费，但字段口径（fw / link / modules / queue_depth）是边定义并据以
+#     落库的，端按边的 schema 发；
+#   - cmd 由边发布、端消费，owner 在边仓。
+# 所以这两份在端仓是 vendor 副本，不在这里改字段：要改先改边仓、再同步过来。
+#
+# 端仓此前自造过一份 status/cmd schema（已删除），与边的字段名不一致
+# （interval_s vs seconds、缺 fw/link），2026-11-12 按边仓对齐。
+repo: https://github.com/Axe665/Multi-Function-ESP32-Pi-Terminal-Edge
+path: contracts/wire/{status,cmd}.v1.json
+tag: main @ 92a395b（2026-11-12 同步）
+synced: 2026-11-12
+
+files:
+  status@v1.json
+  cmd@v1.json

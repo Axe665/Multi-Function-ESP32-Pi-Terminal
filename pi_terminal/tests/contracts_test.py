@@ -46,8 +46,6 @@ def main() -> int:
             "telemetry": ROOT / "contracts/examples/telemetry.blood-pressure.json",
             "advice": ROOT / "contracts/examples/advice.blood-pressure.json",
             "model-request": ROOT / "contracts/examples/model-request.trend.json",
-            "status": ROOT / "contracts/examples/status.terminal.json",
-            "cmd": ROOT / "contracts/examples/cmd.set-cadence.json",
         }.items()
     }
 
@@ -56,21 +54,34 @@ def main() -> int:
         if not any(needle in item for item in found):
             raise AssertionError(f"{name}: expected error containing {needle!r}, got {found!r}")
 
-    # 方案 v2.3(1) §5.2：status 是 retained 广播，不能带用户维度。
-    status = copy.deepcopy(examples["status"])
-    status["userId"] = "u-1"
-    expect_error("status", status, "userId")
-    status = copy.deepcopy(examples["status"])
-    del status["device_id"]
-    expect_error("status", status, "device_id")
+    # 方案 v2.3(1) §5.2：status / cmd 的 schema 归边仓（contracts/vendor/edge），
+    # 端侧只校验「我们发出去的载荷能过边的 schema」。
+    Validator = contracts._jsonschema_module()
+    edge_dir = ROOT / "contracts" / "vendor" / "edge"
+    status_schema = json.loads((edge_dir / "status@v1.json").read_text(encoding="utf-8"))
+    status_sample = {
+        "schema": "orpi.status.v1",
+        "device_id": "orpi-terminal",
+        "edge_id": "local-edge",
+        "online": True,
+        "fw": "0.1.0",
+        "version": "0.1.0",
+        "link": "wifi",
+        "modules": [83, 201],
+        "queue_depth": 0,
+        "ts_ms": 1762693200000,
+    }
+    status_errors = list(Validator(status_schema).iter_errors(status_sample))
+    assert not status_errors, f"terminal status payload rejected by edge schema: {status_errors}"
+    bad_link = dict(status_sample, link="carrier-pigeon")
+    assert list(Validator(status_schema).iter_errors(bad_link)), "edge schema must reject unknown link"
 
-    # cmd：set_cadence 必须带 interval_s，且只接受白名单命令。
-    cmd = copy.deepcopy(examples["cmd"])
-    del cmd["interval_s"]
-    expect_error("cmd", cmd, "interval_s")
-    cmd = copy.deepcopy(examples["cmd"])
-    cmd["cmd"] = "rm -rf /"
-    expect_error("cmd", cmd, "cmd")
+    cmd_schema = json.loads((edge_dir / "cmd@v1.json").read_text(encoding="utf-8"))
+    for good in ({"cmd": "report_now"}, {"cmd": "ping"}, {"cmd": "set_cadence", "seconds": 300}):
+        assert not list(Validator(cmd_schema).iter_errors(good)), good
+    # 端侧早期草稿的 interval_s 不在边的 schema 里（additionalProperties:false），
+    # 保留为兼容别名可以，但不能当成契约字段对外发布。
+    assert list(Validator(cmd_schema).iter_errors({"cmd": "set_cadence", "interval_s": 300}))
 
     # k suppression / raw leakage / forbidden L1 keys.
     telemetry = copy.deepcopy(examples["telemetry"])
