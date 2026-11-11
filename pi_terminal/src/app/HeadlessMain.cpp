@@ -169,6 +169,17 @@ int main(int argc, char **argv)
             sample.insert(QStringLiteral("sample_seq"), index);
             if (mockData.appendSample(sample))
                 logLine(QStringLiteral("mock record forwarded (seq=%1)").arg(index));
+            // 血压假数据：偏高值触发 bp-systolic-alert/watch，用来验证端侧建议链路。
+            QVariantMap blood;
+            const bool spike = index % 2 == 0;
+            blood.insert(QStringLiteral("systolic"), spike ? 158 : 126);
+            blood.insert(QStringLiteral("diastolic"), spike ? 98 : 82);
+            blood.insert(QStringLiteral("pulse"), 86);
+            blood.insert(QStringLiteral("unit"), QStringLiteral("mmHg"));
+            blood.insert(QStringLiteral("device_model"), QStringLiteral("fake-bp"));
+            blood.insert(QStringLiteral("measured_at"), QDateTime::currentMSecsSinceEpoch());
+            if (mockData.appendMeasurement(blood))
+                logLine(QStringLiteral("mock blood_pressure forwarded (seq=%1)").arg(index));
         }
         ++index;
         if (index % roster.size() == 0) {

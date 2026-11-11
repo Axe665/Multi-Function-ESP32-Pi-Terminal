@@ -62,6 +62,23 @@ def main():
             device,web=services(folder/'http',token,module_id=module_id)
             extra_services.extend((device,web))
             config['modules'][str(module_id)]=dict(transport_mode='fixed_hotspot_lan',address='127.0.0.1',port=device.server_address[1],token=token,package_url=f'http://127.0.0.1:{web.server_port}')
+        # 血压假数据模块（module_id 201）：复用 example 的 host 库，QML 定时写读数。
+        bp_source = root / 'modules/blood_pressure'
+        bp_folder = work / 'blood_pressure'
+        bp_plugin = bp_folder / 'plugin'
+        bp_plugin.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(bp_source / 'manifest.json', bp_plugin / 'manifest.json')
+        shutil.copy2(build / 'modules/example/libexample_module.so',
+                     bp_plugin / 'libexample_module.so')
+        shutil.copytree(bp_source / 'qml', bp_plugin / 'qml', dirs_exist_ok=True)
+        package_tool.build(bp_plugin, bp_folder / 'http', work / 'keys/private.pem', arch)
+        bp_device, bp_web = services(bp_folder / 'http', token, module_id=201)
+        extra_services.extend((bp_device, bp_web))
+        config['modules']['201'] = dict(
+            transport_mode='fixed_hotspot_lan', address='127.0.0.1',
+            port=bp_device.server_address[1], token=token,
+            package_url=f'http://127.0.0.1:{bp_web.server_port}')
+
     if '--paint-test' in extra:
         config['modules']={'80':config['modules']['80']}
     config_file = work / 'product.json'
@@ -92,7 +109,7 @@ def main():
                     timer.daemon=True;timers.append(timer);timer.start()
             else:
                 bridge.attach_later()
-            for delay,module_id,instance in ((1.2,129,'desktop-environment'),(1.4,130,'desktop-counter'),(1.6,131,'desktop-camera')):
+            for delay,module_id,instance in ((1.2,129,'desktop-environment'),(1.4,130,'desktop-counter'),(1.6,131,'desktop-camera'),(1.8,201,'desktop-blood-pressure')):
                 if str(module_id) in config['modules']:
                     timer=threading.Timer(delay,lambda m=module_id,i=instance:bridge.emit(instance=i,module=m))
                     timer.daemon=True;timers.append(timer);timer.start()
