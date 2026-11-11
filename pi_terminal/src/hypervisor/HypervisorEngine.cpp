@@ -168,6 +168,12 @@ bool HypervisorEngine::enqueueOutbox(const QJsonObject &batch, qint64 nowMs)
 
 void HypervisorEngine::tickOutbox(qint64 nowMs)
 {
+    // 方案 §4.2/§8.1：保留期清理不能依赖群体分析开关（默认关时也要跑）。
+    if (analytics_.isOpen()
+        && (lastOutboxPruneMs_ == 0 || nowMs - lastOutboxPruneMs_ >= 3600000LL)) {
+        analytics_.prune(nowMs);
+        lastOutboxPruneMs_ = nowMs;
+    }
     // 方案 §4.8：关闭群体分析时不出端，但内存队列仍要按 1 h 超时丢弃并计数，
     // 否则「开→入队→关」后残留批次会无限期驻留。
     drainMemoryOutbox(nowMs);
@@ -373,8 +379,9 @@ void HypervisorEngine::setServerSideOutbox(const QString &path, const QString &d
 QJsonObject HypervisorEngine::hello(const QJsonObject &params, Session *session, qint64 nowMs)
 {
     if (!session) return ipc::failure(QString(), QStringLiteral("INTERNAL"), QStringLiteral("no session"));
-    if (session->bound)
-        return ipc::failure(QString(), QStringLiteral("INVALID_ARGUMENT"), QStringLiteral("already bound"));
+    // 方案 §4.1：持连接方可以在 exp 到期前重发 hello 续期。
+    // 旧实现直接 already bound，宿主 20 h 重握手必失败 → 24 h 后全链路 NO_SESSION。
+    if (session->bound) *session = Session{};
     // 方案 §4.1：{session, uid, exp, sig}；旧宿主只发 user_id，未强制签名时继续接受。
     QString userId = params.value(QStringLiteral("uid")).toString().trimmed();
     if (userId.isEmpty()) userId = params.value(QStringLiteral("user_id")).toString().trimmed();

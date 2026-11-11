@@ -181,7 +181,9 @@ public:
 
     // 实际保留期 = userRetentionDays==0 ? retention_days : min(user, retention_days)。
     // 用记录里的 retention_days，未打开模块也能被正确清理。返回删除行数。
-    int pruneModuleRecords(qint64 nowMs, int userRetentionDays) const;
+    // moduleId>0 时只清理该模块自己的记录（方案 §3.3 跨模块隔离）。
+    int pruneModuleRecords(qint64 nowMs, int userRetentionDays, int moduleId = 0,
+                           const QString &instance = {}) const;
 
     // 首次登录迁移旧三表到 module_records；幂等。旧表不删除。
     bool migrateLegacyRecords();

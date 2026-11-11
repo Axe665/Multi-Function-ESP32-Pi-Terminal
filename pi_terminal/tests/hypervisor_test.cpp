@@ -1233,10 +1233,12 @@ private slots:
                                        "privacy.set", "privacy.delete", "health"}) {
             QVERIFY2(capabilities.contains(QLatin1String(capability)), capability);
         }
-        // 同一连接再次 hello 必须拒绝。
+        // 方案 §4.1：持连接方可以在 exp 到期前重发 hello 续期（v18 修）。
+        // 旧实现返回 already bound，导致宿主 20 h 重握手失败、24 h 后全链路 NO_SESSION。
         const QJsonObject again = engine.handle(request(QStringLiteral("hello"),
             {{QStringLiteral("user_id"), QStringLiteral("user-2")}}), &session, kNow);
-        QVERIFY(!again.value(QStringLiteral("ok")).toBool());
+        QVERIFY2(again.value(QStringLiteral("ok")).toBool(),
+                 qPrintable(QJsonDocument(again).toJson(QJsonDocument::Compact)));
     }
 
     // 方案 §4.1：宿主要能读到同一份 device-key 才能签 hello。

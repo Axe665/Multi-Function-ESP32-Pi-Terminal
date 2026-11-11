@@ -4,7 +4,11 @@
 
 #include <QCommandLineParser>
 #include <QCoreApplication>
+#include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QTextStream>
 #include <QTimer>
 
@@ -173,7 +177,27 @@ int main(int argc, char **argv)
         engine.setEdgeMqttConfig(host, portOk ? port : 8883, mqttTopic, ca, cert, key,
                                  adviceTopic, pin);
     }
-    const QString envEndpoint = qEnvironmentVariable("ORPI_HV_EDGE_ENDPOINT").trimmed();
+    QString envEndpoint = qEnvironmentVariable("ORPI_HV_EDGE_ENDPOINT").trimmed();
+    if (envEndpoint.isEmpty() && !parser.isSet(edgeUrlOption)) {
+        // 部署没写 hypervisor.env 时，退回静态地址文件里的边端点。
+        QFile edgeFile(QStringLiteral("/etc/orange-pi-terminal/edge.json"));
+        if (edgeFile.open(QIODevice::ReadOnly)) {
+            const QJsonObject root = QJsonDocument::fromJson(edgeFile.readAll()).object();
+            const QJsonArray edges = root.value(QStringLiteral("edges")).toArray();
+            if (!edges.isEmpty()) {
+                const QJsonObject edge = edges.first().toObject();
+                envEndpoint = edge.value(QStringLiteral("endpoint")).toString();
+                if (envEndpoint.isEmpty()) {
+                    const QString address = edge.value(QStringLiteral("address")).toString();
+                    if (!address.isEmpty()) {
+                        envEndpoint = QStringLiteral("https://%1:%2")
+                                          .arg(address)
+                                          .arg(edge.value(QStringLiteral("port")).toInt(8443));
+                    }
+                }
+            }
+        }
+    }
     if (parser.isSet(edgeUrlOption) || !envEndpoint.isEmpty()) {
         const QString url = parser.isSet(edgeUrlOption) ? parser.value(edgeUrlOption) : envEndpoint;
         const QString ca = parser.isSet(edgeCaOption)

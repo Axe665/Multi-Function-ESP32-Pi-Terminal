@@ -216,6 +216,12 @@ QVariantMap ModuleDataApi::appendBatch(const QString &record, const QVariantList
                                                      {QStringLiteral("error"), QStringLiteral("BATCH_LIMIT")}};
     if (writesBlocked()) return {{QStringLiteral("ok"), false},
                                   {QStringLiteral("error"), QStringLiteral("BUSY_BACKUP")}};
+    // 方案 §8.4：批量写入也要走磁盘水位保护（单条路径已有）。
+    if (database_ && database_->storageLow()) {
+        lastError_ = QStringLiteral("STORAGE_LOW");
+        emit lastErrorChanged();
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), lastError_}};
+    }
     if (!allowWrite(rows.size())) return {{QStringLiteral("ok"), false},
                                            {QStringLiteral("error"), QStringLiteral("RATE_LIMITED")}};
 
@@ -262,6 +268,21 @@ QVariantMap ModuleDataApi::appendBatch(const QString &record, const QVariantList
         lastError_ = QStringLiteral("STORAGE_UNAVAILABLE");
         emit lastErrorChanged();
         return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), lastError_}};
+    }
+    // 方案 §4.2：批量写入同样实时转发，不能只覆盖 appendRaw。
+    if (recordSink_) {
+        for (const auto &entry : records) {
+            QVariantMap row;
+            row.insert(QStringLiteral("record"), entry.record);
+            row.insert(QStringLiteral("moduleId"), entry.moduleId);
+            row.insert(QStringLiteral("instance"), entry.instance);
+            row.insert(QStringLiteral("ts"), entry.recordedAt);
+            row.insert(QStringLiteral("source"), entry.source);
+            row.insert(QStringLiteral("kind"), entry.kind);
+            row.insert(QStringLiteral("schemaVersion"), entry.schemaVersion);
+            row.insert(QStringLiteral("payload"), entry.payload.toVariantMap());
+            recordSink_(row);
+        }
     }
     lastError_.clear();
     emit lastErrorChanged();
@@ -341,7 +362,9 @@ int ModuleDataApi::pruneRecords(int userRetentionDays)
     if (!checkReady() || !database_ || writesBlocked()) return 0;
     const int days = qMax(0, userRetentionDays);
     retentionDays_ = days;
-    return database_->pruneModuleRecords(QDateTime::currentMSecsSinceEpoch(), days);
+    // 方案 §3.3：模块只能清理自己的记录，不能跨模块删除。
+    return database_->pruneModuleRecords(QDateTime::currentMSecsSinceEpoch(), days,
+                                          moduleId_, instance_);
 }
 
 bool ModuleDataApi::writesBlocked() const {

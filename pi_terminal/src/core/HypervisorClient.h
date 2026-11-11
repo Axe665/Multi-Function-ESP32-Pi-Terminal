@@ -72,6 +72,8 @@ public:
     Q_INVOKABLE void refresh(int moduleId, int windowMs = 300000);
     // 方案 §4.2：模块写库后实时转发一条 record（不触发建议刷新）。
     void forwardRecord(const QVariantMap &row);
+    // hello 前/断连期间的实时记录先缓存，握手成功后补发（容量上限 256）。
+    void flushPendingRecords();
     // 方案 §4.4：导出建议报告。File 仍走宿主代理（FileApiBroker），
     // appRoot 固定 exports，写授权 24 h；HV 不直接 open() 用户目录。
     Q_INVOKABLE QVariantMap exportAdvice();
@@ -151,6 +153,7 @@ private:
     QVariantList advice_;
     bool started_ = false;
     QTimer *helloRefreshTimer_ = nullptr;
+    QVector<QJsonObject> pendingRecords_;
     bool stopping_ = false;
     bool connected_ = false;
     bool helloDone_ = false;

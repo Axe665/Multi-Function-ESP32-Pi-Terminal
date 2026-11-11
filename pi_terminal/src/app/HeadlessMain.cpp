@@ -4,6 +4,7 @@
 //       --interval 30 --pin 246810 --rounds 1
 #include "core/HypervisorClient.h"
 #include "core/ModuleDataApi.h"
+#include "core/PrivacySettings.h"
 #include "security/AuthService.h"
 #include "security/SessionManager.h"
 #include "security/UserService.h"
@@ -125,6 +126,11 @@ int main(int argc, char **argv)
                 .arg(root));
 
     HypervisorClient hypervisor;
+    // 方案 §5.10/§11.1：无头验收要产 L2 批次，必须显式开群体分析（默认关），
+    // 且只对本次进程生效，不改持久化设置。
+    PrivacySettings headlessPrivacy;
+    headlessPrivacy.setGroupAnalyticsEnabledForSession(true);
+    hypervisor.setPrivacySettings(&headlessPrivacy);
     // 方案 §4.2/§5.10：无头验收也要有数据面——写一条 mock 记录并实时转发给 HV，
     // 否则 5 min 批次与 k≥5 桶永远没有输入。
     ModuleDataApi mockData(83, QStringLiteral("headless-mock"));

@@ -31,6 +31,24 @@
 #include "security/uid_index_key.h"
 
 namespace {
+// 方案 §5.9/§4.5：GUI 由桌面直接启动，不经过 systemd user unit，
+// 因此 EnvironmentFile 不生效。这里显式读取部署文件，进程环境优先。
+void loadTerminalEnvFile(const QString &path)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) return;
+    for (const QByteArray &raw : file.readAll().split('\n')) {
+        const QByteArray line = raw.trimmed();
+        if (line.isEmpty() || line.startsWith('#')) continue;
+        const int equals = line.indexOf('=');
+        if (equals <= 0) continue;
+        const QByteArray key = line.left(equals).trimmed();
+        const QByteArray value = line.mid(equals + 1).trimmed();
+        if (key.isEmpty()) continue;
+        if (!qEnvironmentVariableIsSet(key.constData()))
+            qputenv(key.constData(), value);
+    }
+}
 
 // 新机器 / 新用户：注册表为空却留着上一次的鉴权与用户数据，
 // 会让启动直接落到锁屏或半初始化状态（列表里有账户但库打不开）。
@@ -196,6 +214,7 @@ void TerminalApplication::startNetworkProxy()
 }
 
 int TerminalApplication::initialize(const QCommandLineParser &options) {
+    loadTerminalEnvFile(QStringLiteral("/etc/orange-pi-terminal/terminal.env"));
     if (options.isSet("paint-test")) {
         QObject::connect(&connection_, &ConnectionManager::trustRequired, &connection_,
             [this](const QString &instance, const QString &, const QStringList &) {
@@ -373,6 +392,20 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
     // 方案 §4.7：mDNS 发现只做发现；CA 指纹信任根由部署环境预置。
     edgeDiscovery_.setTrustedFingerprint(
         qEnvironmentVariable("ORANGE_PI_EDGE_CA_FINGERPRINT").trimmed());
+    if (edgeDiscovery_.trustedFingerprint().isEmpty()) {
+        // 部署没有写 terminal.env 时，退回静态地址文件里的 CA 指纹。
+        QFile edgeFile(QStringLiteral("/etc/orange-pi-terminal/edge.json"));
+        if (edgeFile.open(QIODevice::ReadOnly)) {
+            const QJsonDocument doc = QJsonDocument::fromJson(edgeFile.readAll());
+            const QJsonArray edges = doc.object().value(QStringLiteral("edges")).toArray();
+            if (!edges.isEmpty()) {
+                const QJsonObject edge = edges.first().toObject();
+                QString ca = edge.value(QStringLiteral("ca")).toString();
+                if (ca.isEmpty()) ca = edge.value(QStringLiteral("ca_fp")).toString();
+                if (!ca.isEmpty()) edgeDiscovery_.setTrustedFingerprint(ca);
+            }
+        }
+    }
     engine_.rootContext()->setContextProperty("edgeDiscovery", &edgeDiscovery_);
     // 方案 §0.1-10/§0.2-4：端↔边配对（端侧流程；码的校验由边侧 API 回填）。
     edgePairing_.setCertificateFile(qEnvironmentVariable("ORANGE_PI_L1OUT_CERT").trimmed());

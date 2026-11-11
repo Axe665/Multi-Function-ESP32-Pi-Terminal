@@ -360,6 +360,7 @@ void HypervisorClient::sendHello()
             helloDone_ = true;
             setStatus(QStringLiteral("ready"));
             startHelloRefresh();
+            flushPendingRecords();
             sendDbGrant();
             // 开关状态只在宿主持久化；每次 hello 后补发一次给 daemon。
             pushPrivacy();
@@ -718,7 +719,6 @@ void HypervisorClient::refresh(int moduleId, int windowMs)
 
 void HypervisorClient::forwardRecord(const QVariantMap &row)
 {
-    if (!helloDone_ || !connected_ || !session_) return;
     const qint64 ts = row.value(QStringLiteral("ts")).toLongLong();
     QJsonObject params{
         {QStringLiteral("record"), row.value(QStringLiteral("record")).toString()},
@@ -734,7 +734,21 @@ void HypervisorClient::forwardRecord(const QVariantMap &row)
     // 实时转发只带 24h 内的点；更早的由 refresh 的补读通道负责。
     if (ts > 0 && ts < QDateTime::currentMSecsSinceEpoch() - 24LL * 60 * 60 * 1000)
         params.insert(QStringLiteral("backfill"), true);
+    // 方案 §4.6：断连/握手窗口不能静默丢记录；先缓存，hello 成功后补发。
+    if (!helloDone_ || !connected_ || !session_) {
+        if (pendingRecords_.size() < 256) pendingRecords_.append(params);
+        return;
+    }
     sendRequest(QStringLiteral("record"), params, nullptr);
+}
+
+void HypervisorClient::flushPendingRecords()
+{
+    if (!helloDone_ || !connected_ || !session_) return;
+    const QVector<QJsonObject> pending = pendingRecords_;
+    pendingRecords_.clear();
+    for (const QJsonObject &params : pending)
+        sendRequest(QStringLiteral("record"), params, nullptr);
 }
 
 void HypervisorClient::refreshNext(int generation, int index, const QVariantList &rows)

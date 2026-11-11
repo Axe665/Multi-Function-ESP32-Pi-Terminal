@@ -573,11 +573,10 @@ QVector<UserDatabase::Reading> UserDatabase::queryReadings(int limit) const {
     const int bounded = limit > 200 ? 200 : limit;
 
     void *stmt = nullptr;
-    if (!store_->prepare(QStringLiteral(
+    if (store_->prepare(QStringLiteral(
             "SELECT received_at_ms, measured_at_ms, source, device_id, device_model,"
             " metric, value, unit, valid, invalid_reason FROM readings"
-            " ORDER BY received_at_ms DESC LIMIT ?"), &stmt))
-        return out;
+            " ORDER BY received_at_ms DESC LIMIT ?"), &stmt)) {
     store_->bindInt(stmt, 1, bounded);
     while (store_->step(stmt)) {
         Reading reading;
@@ -596,8 +595,8 @@ QVector<UserDatabase::Reading> UserDatabase::queryReadings(int limit) const {
         out.append(reading);
     }
     store_->finalize(stmt);
-    if (!out.isEmpty()) return out;
-    // 旧表已 DROP（30 天只读期结束）时，从通用记录表读手工录入的读数。
+    }
+    // 手工录入只写通用记录表（旧表 30 天后 DROP），所以这里必须一起读。
     for (const ModuleRecord &row : queryModuleRecords(0, QStringLiteral("manual"),
                                                        QStringLiteral("reading.generic"),
                                                        -1, 0, bounded)) {
@@ -615,7 +614,26 @@ QVector<UserDatabase::Reading> UserDatabase::queryReadings(int limit) const {
         reading.valid = row.valid;
         out.append(reading);
     }
-    return out;
+    // 迁移出来的历史手工行可能同时在 readings 与通用表，按 (时间, 值) 去重。
+    std::sort(out.begin(), out.end(), [](const Reading &a, const Reading &b) {
+        return a.receivedAtMs > b.receivedAtMs;
+    });
+    QVector<Reading> deduped;
+    deduped.reserve(out.size());
+    for (const Reading &reading : out) {
+        bool duplicate = false;
+        for (const Reading &kept : deduped) {
+            if (kept.receivedAtMs == reading.receivedAtMs
+                && kept.metric == reading.metric
+                && qFuzzyCompare(kept.value + 1.0, reading.value + 1.0)) {
+                duplicate = true;
+                break;
+            }
+        }
+        if (!duplicate) deduped.append(reading);
+    }
+    if (deduped.size() > bounded) deduped.resize(bounded);
+    return deduped;
 }
 
 bool UserDatabase::appendManualReading(double value, const QString &unit,
@@ -634,24 +652,8 @@ bool UserDatabase::appendManualReading(double value, const QString &unit,
                                            QStringLiteral("reading"), 1, 365, now, now,
                                            QStringLiteral("user.entry"), payload, true, nullptr);
     if (!stored) return false;
-    // 旧表还在时再写一份，保证 30 天窗口内的旧查询路径一致；表已 DROP 时跳过。
-    void *stmt = nullptr;
-    if (store_->prepare(QStringLiteral(
-            "INSERT INTO readings(received_at_ms, measured_at_ms, source, device_id, device_model,"
-            " metric, value, unit, valid, invalid_reason) VALUES(?,?,?,?,?,?,?,?,?,?)"), &stmt)) {
-        store_->bindInt(stmt, 1, now);
-        store_->bindInt(stmt, 2, now);
-        store_->bindText(stmt, 3, QStringLiteral("user.entry"));
-        store_->bindText(stmt, 4, QStringLiteral("manual"));
-        store_->bindText(stmt, 5, deviceModel);
-        store_->bindText(stmt, 6, QStringLiteral("pressure"));
-        store_->bindDouble(stmt, 7, value);
-        store_->bindText(stmt, 8, unit);
-        store_->bindInt(stmt, 9, 1);
-        store_->bindNull(stmt, 10);
-        store_->step(stmt);
-        store_->finalize(stmt);
-    }
+    // 不再双写 readings：双写会被增量迁移再灌回通用表，导致同一条读数两份
+    // （旧表 DROP 后 UI 显示两次、L0 导出双份）。
     return true;
 }
 
@@ -1135,10 +1137,12 @@ bool UserDatabase::purgeUserData()
     return true;
 }
 
-int UserDatabase::pruneModuleRecords(qint64 nowMs, int userRetentionDays) const
+int UserDatabase::pruneModuleRecords(qint64 nowMs, int userRetentionDays, int moduleId,
+                                     const QString &instance) const
 {
     if (!isOpen() || externalWritesBlocked_ || nowMs <= 0) return 0;
     const qint64 day = 24LL * 60 * 60 * 1000;
+    const bool scoped = moduleId > 0 && !instance.isEmpty();
     QString sql;
     if (userRetentionDays > 0) {
         // 实际保留 = min(用户设置, 记录自带的 schema retention)。
@@ -1148,12 +1152,17 @@ int UserDatabase::pruneModuleRecords(qint64 nowMs, int userRetentionDays) const
         sql = QStringLiteral(
             "DELETE FROM module_records WHERE recorded_at < ? - (retention_days * ?)");
     }
+    if (scoped) sql += QStringLiteral(" AND module_id = ? AND instance = ?");
     void *stmt = nullptr;
     if (!store_->prepare(sql, &stmt)) return 0;
     int index = 1;
     store_->bindInt(stmt, index++, nowMs);
     if (userRetentionDays > 0) store_->bindInt(stmt, index++, userRetentionDays);
-    store_->bindInt(stmt, index, day);
+    store_->bindInt(stmt, index++, day);
+    if (scoped) {
+        store_->bindInt(stmt, index++, moduleId);
+        store_->bindText(stmt, index, instance);
+    }
     const bool ok = !store_->step(stmt) && store_->lastSqliteCode() == 101;
     const int removed = ok ? store_->changes() : 0;
     store_->finalize(stmt);
