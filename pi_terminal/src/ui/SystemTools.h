@@ -128,7 +128,10 @@ public:
     Q_PROPERTY(bool wifiScanning READ wifiScanning NOTIFY wifiScanningChanged)
     Q_INVOKABLE void scanWifi();
     bool wifiScanning() const { return wifiScanning_; }
-    Q_INVOKABLE bool wifiConnect(const QString &ssid, const QString &password);
+    // 异步连接：同步 nmcli 会阻塞 UI 20 s，用户看不到"连没连上"。
+    Q_PROPERTY(bool wifiConnecting READ wifiConnecting NOTIFY wifiConnectingChanged)
+    Q_INVOKABLE void connectWifi(const QString &ssid, const QString &password);
+    bool wifiConnecting() const { return wifiConnecting_; }
     Q_INVOKABLE void setLargeText(bool value);
     Q_INVOKABLE void setUiLanguage(const QString &language);
     // QML 页面持久化少量自有状态。键名必须落在允许的前缀里（当前只有 "time/"），
@@ -225,6 +228,8 @@ public:
 signals:
     void wifiScanningChanged();
     void wifiScanFinished(const QStringList &networks);
+    void wifiConnectingChanged();
+    void wifiConnectFinished(bool ok, const QString &message);
     void voiceChanged();
     void audioOutputsChanged();
     void audioFocusChanged();
@@ -293,6 +298,7 @@ private:
     QTimer settingsSyncTimer_;
     bool hotspotBusy_ = false;
     bool wifiScanning_ = false;
+    bool wifiConnecting_ = false;
     bool powerActionBusy_ = false;
     bool hotspotActive_ = false, hotspotKnown_ = false, hotspotQueryBusy_ = false;
     QSet<QString> hotspotLeases_;

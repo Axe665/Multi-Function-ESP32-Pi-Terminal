@@ -1386,17 +1386,33 @@ void SystemTools::scanWifi() {
                                             QStringLiteral("wifi"), QStringLiteral("list")});
 }
 
-bool SystemTools::wifiConnect(const QString &ssid, const QString &password) {
-    if (ssid.trimmed().isEmpty()) return false;
-    QProcess process;
-    process.start(QStringLiteral("nmcli"), {QStringLiteral("device"), QStringLiteral("wifi"),
+void SystemTools::connectWifi(const QString &ssid, const QString &password) {
+    if (wifiConnecting_ || ssid.trimmed().isEmpty()) return;
+    wifiConnecting_ = true;
+    emit wifiConnectingChanged();
+    auto *process = new QProcess(this);
+    connect(process, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
+            [this, process, ssid](int code, QProcess::ExitStatus status) {
+        const QString error = QString::fromUtf8(process->readAllStandardError()).trimmed();
+        process->deleteLater();
+        wifiConnecting_ = false;
+        emit wifiConnectingChanged();
+        emit wifiConnectFinished(status == QProcess::NormalExit && code == 0,
+                                 error.isEmpty() ? ssid : error);
+    });
+    connect(process, &QProcess::errorOccurred, this, [this, process, ssid](QProcess::ProcessError) {
+        process->deleteLater();
+        wifiConnecting_ = false;
+        emit wifiConnectingChanged();
+        emit wifiConnectFinished(false, ssid);
+    });
+    // 30 s 兜底：认证阶段可能慢，但不能让弹窗一直转。
+    QTimer::singleShot(30000, process, [process] {
+        if (process->state() != QProcess::NotRunning) process->kill();
+    });
+    process->start(QStringLiteral("nmcli"), {QStringLiteral("device"), QStringLiteral("wifi"),
                                             QStringLiteral("connect"), ssid.trimmed(),
                                             QStringLiteral("password"), password});
-    if (!process.waitForFinished(20000)) {
-        process.kill();
-        return false;
-    }
-    return process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0;
 }
 
 void SystemTools::hotspot(bool enabled) {

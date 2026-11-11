@@ -156,10 +156,9 @@ SettingsGroup {
             Layout.fillWidth: true
             text: modelData
             onClicked: {
-                if (systemTools.wifiConnect(modelData, wifiPassword.text))
-                    notify(I18n.t("正在连接 %1").arg(modelData), "", false, I18n.t("网络"), "wifi")
-                else
-                    notify(I18n.t("连接失败"), I18n.t("检查 SSID 或密码"), true, I18n.t("网络"), "wifi")
+                wifiConnectPopup.targetSsid = modelData
+                wifiConnectPopup.open()
+                systemTools.connectWifi(modelData, wifiPassword.text)
             }
         }
     }
@@ -202,6 +201,44 @@ SettingsGroup {
         function onWifiScanFinished(networks) {
             root.wifiList = networks
             wifiScanPopup.close()
+        }
+        function onWifiConnectFinished(ok, message) {
+            wifiConnectPopup.close()
+            if (ok) notify(I18n.t("已连接 %1").arg(wifiConnectPopup.targetSsid), "", false, I18n.t("网络"), "wifi")
+            else notify(I18n.t("连接失败"), message, true, I18n.t("网络"), "wifi")
+        }
+    }
+
+    Popup {
+        id: wifiConnectPopup
+        objectName: "pastelWifiConnectPopup"
+        property string targetSsid: ""
+        modal: true
+        anchors.centerIn: Overlay.overlay
+        width: 320 * Theme.scaleFactor
+        closePolicy: Popup.NoAutoClose
+        padding: Theme.gap
+
+        contentItem: ColumnLayout {
+            spacing: Theme.gap / 2
+            BusyIndicator {
+                Layout.alignment: Qt.AlignHCenter
+                running: wifiConnectPopup.visible
+                implicitWidth: 56 * Theme.scaleFactor
+                implicitHeight: 56 * Theme.scaleFactor
+            }
+            CarText {
+                Layout.fillWidth: true
+                horizontalAlignment: Text.AlignHCenter
+                text: I18n.t("正在连接 %1…").arg(wifiConnectPopup.targetSsid)
+            }
+            CarText {
+                Layout.fillWidth: true
+                horizontalAlignment: Text.AlignHCenter
+                fontPixelSize: Theme.fontCaption
+                subdued: true
+                text: I18n.t("认证中，最长 30 秒")
+            }
         }
     }
 
