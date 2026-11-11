@@ -665,6 +665,9 @@ QVariantMap HypervisorClient::requestLocalAdvice()
                 [this](const QJsonObject &response) {
         localInference_ = false;
         emit stateChanged();
+        qInfo().noquote() << "advice.req result ok=" << response.value(QStringLiteral("ok")).toBool()
+                          << "code=" << response.value(QStringLiteral("error")).toObject()
+                                 .value(QStringLiteral("code")).toString();
         if (!response.value(QStringLiteral("ok")).toBool()) return;
         const QJsonObject advice = response.value(QStringLiteral("result")).toObject()
                                        .value(QStringLiteral("advice")).toObject();
@@ -682,6 +685,7 @@ QVariantMap HypervisorClient::requestLocalAdvice()
             items.append(row);
         }
         advice_ = items;
+        qInfo().noquote() << "advice.req items=" << items.size();
         const QString origin = advice.value(QStringLiteral("origin")).toString();
         if (!origin.isEmpty() && adviceOrigin_ != origin) adviceOrigin_ = origin;
         emit adviceChanged();

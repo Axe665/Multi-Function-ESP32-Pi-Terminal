@@ -247,6 +247,9 @@ SettingsGroup {
             if (!hypervisorClient.localInference) {
                 localInferencePopup.close()
                 systemTools.resumeBackground()
+                // 推理可能正常结束但没有建议（模型判 info）：给明确反馈，避免看起来没跑。
+                if (hypervisorClient.advice.length === 0)
+                    notify(I18n.t("推理完成"), I18n.t("未发现需要提示的异常"), false, I18n.t("建议"), "auto_awesome")
             }
         }
     }
