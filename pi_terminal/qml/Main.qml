@@ -846,7 +846,7 @@ ApplicationWindow {
                  13:{entryId:"voice",title:I18n.t("语音音色"),iconName:"volume_up",accentColor:"#10b7a8",route:13,instance:"",ready:true},
                  14:{entryId:"weather",title:I18n.t("天气"),iconName:"wb_cloudy",accentColor:"#35a9ff",route:14,instance:"",ready:true},
                  15:{entryId:"users",title:I18n.t("用户与权限"),iconName:"person_add",accentColor:"#8f7bff",route:15,instance:"",ready:true},
-                 16:{entryId:"advice",title:I18n.t("智能建议助手"),iconName:"auto_awesome",accentColor:"#5ec9a0",route:16,instance:"",ready:true}})[page]
+                 16:{entryId:"advice",title:I18n.t("智能建议助手"),iconName:"pastel",accentColor:"#5ec9a0",route:16,instance:"",ready:true}})[page]
         // 临时会话的权限边界：设置、连接管理、用户与权限仍然出现在主界面，
         // 但灰显、点开只弹"无权限"。灰显只是第一层，真正的拒绝在
         // SessionManager/securityService 里（隐藏入口从来不是安全边界）。
@@ -1178,7 +1178,6 @@ ApplicationWindow {
     }
     function launch(entry,x,y) {
         if(!entry)return false
-        if (entry.entryId === "advice") { advicePopup.open(); return true }
         if (guestRestricted(entry)) { restrictedNotice.show(entry.title); return false }
         if (appMinimized && appEntryId===entry.entryId) {
             restoreApp();return true
@@ -1887,7 +1886,7 @@ ApplicationWindow {
         id:statusDock
         visible:!win.repairBackdropOnly && !win.videoFullscreen
         status:systemTools.deviceStatus;recentModel:openTasks;unread:unreadNotifications;adviceUnread:hypervisorClient.adviceUnreadCount;clock:clockText;appOpen:phase!=="home";activeEntryId:appEntryId
-        onAdviceRequested:advicePopup.open()
+        onAdviceRequested:launch(builtin(16))
         alarmActive:alarmEngine.hasEnabledAlarms
         onAppDrawerRequested:appDrawer.open()
         onStatusRequested:showDevicePanel(false)
@@ -1936,10 +1935,6 @@ ApplicationWindow {
         MenuItem {objectName:"petEasterEggToggle";height:Math.max(48,implicitHeight);text:win.petEasterEggEnabled?I18n.t("关闭桌宠"):I18n.t("启动桌宠");onTriggered:win.petEasterEggEnabled=!win.petEasterEggEnabled}
         MenuItem {objectName:"petEasterEggManage";height:Math.max(48,implicitHeight);text:I18n.t("桌宠管理");onTriggered:petManager.open()}
     }
-    AdvicePopup {
-        id:advicePopup
-        parent:Overlay.overlay
-    }
     FloatingKeyboard {
         id:screenKeyboard
         // 必须压过登入门禁(20000)、解锁遮罩(31000)、开发者面板与建号覆盖层(30000)，
@@ -1982,7 +1977,7 @@ ApplicationWindow {
                     visible:launcher.editMode;onClicked:launcher.resetOrder()}
                 IconButton {objectName:"appLayoutDone";iconName:"check";label:I18n.t("完成")
                     visible:launcher.editMode;filled:true;onClicked:launcher.finishEdit()}
-                IconButton {objectName:"homeAdviceEntry";iconName:"auto_awesome";label:I18n.t("建议");onClicked:advicePopup.open()}
+                IconButton {objectName:"homeAdviceEntry";iconName:"auto_awesome";label:I18n.t("建议");onClicked:launch(builtin(16))}
                 IconButton {iconName:"tune";label:I18n.t("设备快捷设置");onClicked:showDevicePanel(false)}
                 IconButton {iconName:"minimize";label:I18n.t("返回桌面");onClicked:desktopShell.showDesktop()}
             }
@@ -3528,6 +3523,11 @@ ApplicationWindow {
         UserSecurityView {id:userSecurityView;objectName:"userSecurityView";active:win.section===15 && win.phase!=="home";uiScale:win.uiScale
             onKeyboardRequested:if(!screenKeyboard.visible)screenKeyboard.show()
             onKeyboardDismissed:screenKeyboard.hide()}
+        // 智能建议助手：与天气/时间同级的整页应用（route 16）。
+        // 一级看建议、二级改设置；入口统一走 launch(builtin(16))。
+        AdvicePage {id:advicePage;objectName:"adviceToolsPage";active:win.section===16 && win.phase!=="home";uiScale:win.uiScale
+            onKeyboardRequested:if(!screenKeyboard.visible)screenKeyboard.show()
+            onNotifyRequested:function(title,message,important){win.notify(title,message,important,I18n.t("建议"),"auto_awesome")}}
             }
             // 「关于本机」二级页：覆盖内容区（不盖窗口标题栏），从右侧滑入。
             // 用显式矩形而不是 anchors.fill，否则 x 会被 anchors 锁死，滑入动画无法生效。

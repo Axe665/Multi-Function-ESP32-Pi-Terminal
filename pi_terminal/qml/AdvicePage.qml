@@ -1,0 +1,594 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+// 智能建议助手（route 16）：与「天气」「时间」同级的整页应用。
+//
+// 结构（与 WeatherTools 一致，作者要求风格统一）：
+// - 一级：页头 + 双栏。左栏是助手身份与主行动，右栏是建议流。
+// - 二级：页头齿轮 → RightSlidePage 从右滑入，内容全部是设置（AdviceSettings）。
+//   功能（看建议、提建议）与设置（网络、推理超时、证书、磁盘）分成两层，
+//   不在同一屏里混排。
+//
+// 边界：
+// - 本文件只负责界面；建议数据来自 hypervisorClient，推理由宿主触发。
+// - 断点与天气/时间页相同：760 * uiScale，不看高度。
+// - 双栏时整页不滚动、右栏内部滚动；单栏时整页滚动，右栏按内容展开。
+Item {
+    id: root
+    objectName: "adviceToolsPage"
+
+    property bool active: false
+    property real uiScale: 1
+    // 复用宿主已有的 FloatingKeyboard：这里只负责「请宿主打开键盘」。
+    signal keyboardRequested()
+    // 子页面不能直接调 Main.qml 的 notify()（不是 context property）。
+    signal notifyRequested(string title, string message, bool important)
+
+    // 页面设置：从右上角齿轮滑入，盖住内容区，齿轮变返回（与天气页一致）。
+    property bool settingsOpen: false
+    function openSettings() { settingsOpen = true }
+    function closeSettings() { settingsOpen = false }
+    // 切走/最小化时立即收起设置层，避免下次回来还停在上一个菜单。
+    onActiveChanged: if (!active) {
+        settingsOpen = false
+        if (settingsLayer) settingsLayer.hideImmediately()
+    }
+
+    readonly property bool twoPane: width >= 760 * uiScale
+    // 左栏下限跟着可用宽度走，避免窄页把右栏挤没（与时间页相同的取值方式）。
+    readonly property real leftPaneWidth: Math.max(240 * uiScale, Math.min(460, width * 0.42))
+
+    // ------------------------------------------------------ 建议分组
+    // 口径沿用旧页：按模块分组；组间按组内最高 risk，组内按时间。
+    property int pageSize: 20
+    property int visibleCount: 20
+    readonly property var groups: {
+        const order = { alert: 3, watch: 2, info: 1 }
+        const byModule = {}
+        const rows = (hypervisorClient.advice || []).slice(0, root.visibleCount)
+        for (let i = 0; i < rows.length; ++i) {
+            const row = rows[i]
+            const moduleId = row.module_id || 0
+            if (hypervisorClient.adviceIgnored(moduleId, row.ruleId || "", row.risk)) continue
+            if (!byModule[moduleId]) byModule[moduleId] = { moduleId: moduleId, rows: [], top: 0 }
+            byModule[moduleId].rows.push(row)
+            byModule[moduleId].top = Math.max(byModule[moduleId].top, order[row.risk] || 0)
+        }
+        const list = []
+        for (const key in byModule) {
+            const group = byModule[key]
+            group.rows.sort(function(a, b) { return (b.generated_at || 0) - (a.generated_at || 0) })
+            list.push(group)
+        }
+        list.sort(function(a, b) {
+            if (a.top !== b.top) return b.top - a.top
+            return (b.rows[0].generated_at || 0) - (a.rows[0].generated_at || 0)
+        })
+        return list
+    }
+    readonly property int visibleAdviceCount: {
+        let total = 0
+        for (let i = 0; i < root.groups.length; ++i) total += root.groups[i].rows.length
+        return total
+    }
+    readonly property string originLabel: hypervisorClient.adviceOrigin === "model" ? I18n.t("本地模型")
+                                        : hypervisorClient.adviceOrigin === "llm" ? I18n.t("本地 LLM")
+                                        : hypervisorClient.adviceSource === "api" ? I18n.t("云端")
+                                        : I18n.t("本地规则")
+    readonly property string connectionLabel: {
+        if (typeof hypervisorClient === "undefined") return I18n.t("HyperVisor 未配置")
+        const state = hypervisorClient.connected ? hypervisorClient.status : "offline"
+        if (state === "ready") return I18n.t("在线，建议来自%1").arg(root.originLabel)
+        if (state === "refreshing") return I18n.t("正在刷新建议…")
+        if (state === "not_ready") return I18n.t("已连接，等待会话")
+        if (state === "waiting_login") return I18n.t("等待登录")
+        if (state === "error") return I18n.t("不可用：%1").arg(hypervisorClient.lastError)
+        return I18n.t("连接中…")
+    }
+
+    function riskLabel(risk) {
+        return risk === "alert" ? I18n.t("高风险")
+             : risk === "watch" ? I18n.t("关注") : I18n.t("提示")
+    }
+    function requestAdvice() {
+        const result = hypervisorClient.requestLocalAdvice()
+        if (!result.ok) {
+            root.notifyRequested(I18n.t("无法提建议"),
+                                 result.error || I18n.t("不可用"), true)
+            return
+        }
+        localInferencePopup.open()
+        systemTools.pauseBackground()
+    }
+
+    // ------------------------------------------------------ 一级内容
+    // 与天气页同一套保护：页面被隐藏时宽度可能是 0，直接在零宽上摆 ColumnLayout
+    // 会让 Qt 的布局在两轮收敛里算出负宽度并报 polish loop。所以内容放进 Loader，
+    // 只有「真的激活」或「已经有可用宽度」时才实例化。
+    Flickable {
+        id: flick
+        anchors.fill: parent
+        anchors.margins: Theme.gap
+        clip: true
+        contentWidth: width
+        // 双栏时 Loader 撑满视口（不滚动），单栏时按内容高度滚动。
+        contentHeight: contentLoader.height
+        boundsBehavior: Flickable.StopAtBounds
+
+        Loader {
+            id: contentLoader
+
+            width: Math.max(0, flick.width)
+            // 双栏给满高，GridLayout 的 fillHeight 才有空间可分；
+            // 单栏用内容高（Loader.implicitHeight 来自 item，不与自身 height 循环）。
+            height: root.twoPane ? Math.max(0, flick.height) : implicitHeight
+            // 只用宽度判定，不用 active：--window-size 的首帧 active 已经是 true，
+            // 但 width 还是 0，此时实例化 ColumnLayout 会算出 0 宽并报 polish loop。
+            active: root.width >= 240
+            sourceComponent: Component {
+        ColumnLayout {
+            id: layout
+            width: Math.max(0, contentLoader.width)
+            height: contentLoader.height
+            spacing: Theme.gap
+
+            // ------------------------------------------------ 页头
+            RowLayout {
+                id: headerRow
+                Layout.fillWidth: true
+                spacing: Theme.gap / 2
+
+                Image {
+                    // 线稿在 40dp 下线宽不足，会糊成一层淡色；抬到 48dp 才认得出。
+                    Layout.preferredWidth: 48 * root.uiScale
+                    Layout.preferredHeight: 48 * root.uiScale
+                    source: "qrc:/pastel/pastel-logo.png"
+                    sourceSize.width: Layout.preferredWidth * 3
+                    sourceSize.height: Layout.preferredHeight * 3
+                    fillMode: Image.PreserveAspectFit
+                    smooth: true
+                    mipmap: false
+                }
+                ColumnLayout {
+                    Layout.fillWidth: false
+                    Layout.maximumWidth: Math.max(160 * root.uiScale, root.width * 0.42)
+                    spacing: 0
+                    // 窗口标题栏已经写着应用名，页头再重复一遍只是噪音。
+                    // 这里放会变的信息：未读摘要做标题，连接状态做副标题。
+                    CarText {
+                        objectName: "advicePageTitle"
+                        Layout.fillWidth: true
+                        heading: true
+                        maximumLineCount: 1
+                        elide: Text.ElideRight
+                        text: hypervisorClient.adviceUnreadCount > 0
+                              ? I18n.t("%1 条未读建议").arg(hypervisorClient.adviceUnreadCount)
+                              : I18n.t("暂无未读建议")
+                    }
+                    CarText {
+                        objectName: "advicePageSubtitle"
+                        Layout.fillWidth: true
+                        subdued: true
+                        fontPixelSize: Theme.fontCaption
+                        maximumLineCount: 1
+                        elide: Text.ElideRight
+                        text: root.connectionLabel
+                    }
+                }
+                Item { Layout.fillWidth: true }
+
+                CarButton {
+                    objectName: "advicePageRequest"
+                    text: hypervisorClient.localInference ? I18n.t("推理中…") : I18n.t("提建议")
+                    accent: true
+                    enabled: !hypervisorClient.localInference && hypervisorClient.connected
+                    onClicked: root.requestAdvice()
+                }
+                // 页面设置入口：最右，与高频操作之间留一格，避免误触。
+                Item { Layout.preferredWidth: Theme.gap / 2 }
+                IconButton {
+                    objectName: "advicePageSettingsGear"
+                    iconName: root.settingsOpen ? "arrow_back" : "settings"
+                    label: root.settingsOpen ? I18n.t("返回") : I18n.t("设置")
+                    onClicked: root.settingsOpen ? root.closeSettings() : root.openSettings()
+                }
+            }
+
+            // ------------------------------------------------ 双栏
+            GridLayout {
+                id: panes
+                Layout.fillWidth: true
+                // 双栏时给明确高度（视口减页头），刻意不用 fillHeight：
+                // fillHeight 会让本行高度依赖 ColumnLayout 的剩余空间分配，
+                // 而 ColumnLayout 的 implicitHeight 又依赖本行，形成收敛循环。
+                Layout.preferredHeight: root.twoPane
+                                       ? Math.max(0, flick.height - headerRow.implicitHeight - Theme.gap)
+                                       : -1
+                // 底部留一格：卡片圆角不能贴着页面边缘被裁掉。
+                Layout.bottomMargin: Theme.gap
+                columns: root.twoPane ? 2 : 1
+                columnSpacing: Theme.gap
+                rowSpacing: Theme.gap
+
+                // ---------------- 左栏：助手身份与主行动
+                SettingsGroup {
+                    objectName: "adviceAssistantPane"
+                    Layout.fillWidth: !root.twoPane
+                    Layout.preferredWidth: root.twoPane ? root.leftPaneWidth : -1
+                    Layout.fillHeight: root.twoPane
+                    // 品牌位自己承担识别，不再叠 SettingsGroup 的 Material 图标。
+                    headerVisible: false
+                    accentColor: Theme.pastel
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: Theme.gap / 2
+
+                        Image {
+                            objectName: "adviceAssistantBadge"
+                            Layout.alignment: Qt.AlignHCenter
+                            Layout.preferredWidth: 88 * root.uiScale
+                            Layout.preferredHeight: 88 * root.uiScale
+                            source: "qrc:/pastel/pastel-logo.png"
+                            sourceSize.width: Layout.preferredWidth * 3
+                            sourceSize.height: Layout.preferredHeight * 3
+                            fillMode: Image.PreserveAspectFit
+                            smooth: true
+                            mipmap: false
+                        }
+
+                        CarText {
+                            Layout.fillWidth: true
+                            horizontalAlignment: Text.AlignHCenter
+                            fontPixelSize: Theme.fontStrong
+                            wrapMode: Text.Wrap
+                            text: Theme.assistantName
+                        }
+                        CarText {
+                            objectName: "adviceAssistantState"
+                            Layout.fillWidth: true
+                            horizontalAlignment: Text.AlignHCenter
+                            fontPixelSize: Theme.fontCaption
+                            subdued: true
+                            wrapMode: Text.Wrap
+                            text: root.connectionLabel
+                        }
+
+                        // 来源与置信度：一行说清「这条建议是谁算的、有多确信」。
+                        CarText {
+                            Layout.fillWidth: true
+                            horizontalAlignment: Text.AlignHCenter
+                            fontPixelSize: Theme.fontCaption
+                            color: Theme.pastelSoft
+                            text: {
+                                const first = (hypervisorClient.advice || [])[0]
+                                const confidence = first && first.confidence !== undefined
+                                    ? Math.round((first.confidence || 0) * 100) + "%" : "—"
+                                return I18n.t("来源 %1 · 置信度 %2").arg(root.originLabel).arg(confidence)
+                            }
+                        }
+                        // 未读是「还有多少条没看」的提示，点右栏即可看。
+                        CarText {
+                            objectName: "adviceAssistantUnread"
+                            Layout.fillWidth: true
+                            horizontalAlignment: Text.AlignHCenter
+                            fontPixelSize: Theme.fontCaption
+                            color: hypervisorClient.adviceUnreadCount > 0 ? Theme.pastel : Theme.disabledText
+                            text: hypervisorClient.adviceUnreadCount > 0
+                                  ? I18n.t("%1 条未读").arg(hypervisorClient.adviceUnreadCount)
+                                  : I18n.t("没有未读建议")
+                        }
+                    }
+                }
+
+                // ---------------- 右栏：建议流
+                Rectangle {
+                    objectName: "adviceListPane"
+                    Layout.fillWidth: true
+                    Layout.fillHeight: root.twoPane
+                    // 单栏时按内容展开，交给整页滚动。
+                    Layout.preferredHeight: root.twoPane
+                                            ? -1
+                                            : (adviceScroll.contentHeight + Theme.gap * 2
+                                               + Theme.gap * 2)
+                    radius: Theme.shapeLarge
+                    color: Theme.surface
+                    border.color: Theme.outlineVariant
+                    border.width: 1
+
+                    Flickable {
+                        id: adviceScroll
+                        anchors.fill: parent
+                        anchors.margins: Theme.gap
+                        clip: true
+                        contentWidth: width
+                        contentHeight: adviceColumn.implicitHeight
+                        // 单栏时手势让给整页滚动，避免两层抢同一个滑动。
+                        interactive: root.twoPane
+                        boundsBehavior: Flickable.StopAtBounds
+
+                        ColumnLayout {
+                            id: adviceColumn
+                            width: adviceScroll.width
+                            spacing: Theme.gap / 2
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: Theme.gap / 2
+                                CarText {
+                                    Layout.fillWidth: true
+                                    fontPixelSize: Theme.fontLabel
+                                    text: I18n.t("建议")
+                                }
+                                CarText {
+                                    fontPixelSize: Theme.fontCaption
+                                    subdued: true
+                                    text: I18n.t("%1 条").arg(root.visibleAdviceCount)
+                                }
+                            }
+
+                            Repeater {
+                                model: root.groups
+                                delegate: ColumnLayout {
+                                    required property var modelData
+                                    Layout.fillWidth: true
+                                    spacing: 4 * Theme.scaleFactor
+
+                                    CarText {
+                                        Layout.fillWidth: true
+                                        fontPixelSize: Theme.fontLabel
+                                        color: Theme.pastelSoft
+                                        text: I18n.t("模块 %1").arg(modelData.moduleId)
+                                    }
+
+                                    Repeater {
+                                        model: modelData.rows
+                                        delegate: Rectangle {
+                                            required property var modelData
+                                            Layout.fillWidth: true
+                                            implicitHeight: adviceBody.implicitHeight + Theme.gap
+                                            radius: Theme.shapeMedium
+                                            // 风险色沿用旧页的同一组，不引入新色。
+                                            color: modelData.risk === "alert" ? "#3a1a1a"
+                                                 : modelData.risk === "watch" ? "#3a2f1a"
+                                                 : Theme.surfaceContainer
+                                            Column {
+                                                id: adviceBody
+                                                x: Theme.gap / 2
+                                                y: Theme.gap / 2
+                                                width: parent.width - Theme.gap
+                                                spacing: 2 * Theme.scaleFactor
+                                                CarText {
+                                                    width: parent.width
+                                                    wrapMode: Text.Wrap
+                                                    fontPixelSize: Theme.fontCaption
+                                                    text: modelData.text
+                                                }
+                                                RowLayout {
+                                                    width: parent.width
+                                                    spacing: Theme.gap / 2
+                                                    CarText {
+                                                        fontPixelSize: Theme.fontCaption
+                                                        color: modelData.risk === "alert"
+                                                               ? Theme.warning : Theme.pastelSoft
+                                                        text: root.riskLabel(modelData.risk) + " · "
+                                                              + Math.round((modelData.confidence || 0) * 100) + "%"
+                                                    }
+                                                    CarText {
+                                                        fontPixelSize: Theme.fontCaption
+                                                        subdued: true
+                                                        text: (modelData.ruleId || "").indexOf("llm.") === 0 ? I18n.t("LLM")
+                                                             : (modelData.ruleId || "").indexOf("model.") === 0 ? I18n.t("模型")
+                                                             : I18n.t("规则")
+                                                    }
+                                                    Item { Layout.fillWidth: true }
+                                                    CarButton {
+                                                        text: I18n.t("忽略")
+                                                        onClicked: hypervisorClient.ignoreAdvice(
+                                                            modelData.module_id || 0,
+                                                            modelData.ruleId || "", modelData.risk)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // 空状态是邀请，不是空白：说清下一步做什么。
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                Layout.topMargin: Theme.gap
+                                spacing: Theme.gap / 2
+                                visible: root.groups.length === 0
+                                Image {
+                                    Layout.alignment: Qt.AlignHCenter
+                                    Layout.preferredWidth: 72 * root.uiScale
+                                    Layout.preferredHeight: 72 * root.uiScale
+                                    source: "qrc:/pastel/pastel-logo.png"
+                                    sourceSize.width: Layout.preferredWidth * 3
+                                    sourceSize.height: Layout.preferredHeight * 3
+                                    fillMode: Image.PreserveAspectFit
+                                    opacity: 0.7
+                                    smooth: true
+                                }
+                                CarText {
+                                    Layout.fillWidth: true
+                                    horizontalAlignment: Text.AlignHCenter
+                                    fontPixelSize: Theme.fontLabel
+                                    text: I18n.t("暂时没有建议")
+                                }
+                                CarText {
+                                    Layout.fillWidth: true
+                                    horizontalAlignment: Text.AlignHCenter
+                                    fontPixelSize: Theme.fontCaption
+                                    subdued: true
+                                    wrapMode: Text.Wrap
+                                    text: I18n.t("规则会在数据上报时自动评估。想立刻看结果，点「提建议」。")
+                                }
+                            }
+
+                            CarButton {
+                                Layout.fillWidth: true
+                                visible: (hypervisorClient.advice || []).length > root.visibleCount
+                                text: I18n.t("加载更多")
+                                onClicked: root.visibleCount += root.pageSize
+                            }
+
+                            Item { Layout.preferredHeight: 1 }
+                        }
+                    }
+                }
+            }
+        }
+            }
+        }
+    }
+
+    // ------------------------------------------------------ 二级：设置层
+    // 整页不透明覆盖（连页头一起盖），返回按钮由设置层自己提供。
+    RightSlidePage {
+        id: settingsLayer
+        objectName: "adviceSettingsLayer"
+        z: 20
+        width: root.width
+        height: root.height
+        y: 0
+        open: root.settingsOpen
+        onCloseRequested: root.closeSettings()
+
+        Rectangle {
+            anchors.fill: parent
+            radius: Theme.shapeLarge
+            color: Theme.surfaceContainer
+            antialiasing: true
+        }
+
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: Theme.gap
+            radius: Theme.shapeLarge
+            color: Theme.surface
+            border.color: Theme.outlineVariant
+            border.width: 1
+
+            // 与天气设置层同一写法：用显式 x/y/width/height 而不是 anchors + margins。
+            // 设置层被 parked 时宽度可能是 0，anchors 加负 margin 会算出负尺寸，
+            // Qt 的 ColumnLayout 会在两轮收敛后报 polish loop。
+            ColumnLayout {
+                x: Theme.gap
+                y: Theme.gap
+                width: Math.max(1, parent.width - Theme.gap * 2)
+                height: Math.max(1, parent.height - Theme.gap * 2)
+                spacing: Theme.gap
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: Theme.gap / 2
+                    CarText {
+                        Layout.fillWidth: true
+                        heading: true
+                        text: I18n.t("智能建议设置")
+                    }
+                    IconButton {
+                        objectName: "adviceSettingsBack"
+                        iconName: "arrow_back"
+                        label: I18n.t("返回")
+                        // 往左收一格：右侧不再贴着面板边框。
+                        Layout.rightMargin: Theme.gap
+                        onClicked: root.closeSettings()
+                    }
+                }
+
+                // 设置内容自己一屏放不下：这里给独立的滚动视口，
+                // 与一级页的滚动互不影响。
+                // 关闭状态下不实例化：RightSlidePage 停靠时宽度是 0，
+                // 0 宽下摆 SettingsGroup 会触发 SettingsGroup 内部的 polish loop。
+                Flickable {
+                    id: settingsScroll
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    clip: true
+                    contentWidth: width
+                    contentHeight: settingsLoader.item ? settingsLoader.item.implicitHeight : 0
+                    boundsBehavior: Flickable.StopAtBounds
+
+                    Loader {
+                        id: settingsLoader
+                        width: settingsScroll.width
+                        // 只在真正打开时创建：停靠状态下宽度为 0，
+                        // 0 宽摆 SettingsGroup 会触发它内部的 polish loop。
+                        active: root.settingsOpen && root.width >= 240
+                        sourceComponent: Component {
+                            AdviceSettings {
+                                width: Math.max(0, settingsLoader.width)
+                                uiScale: root.uiScale
+                                onKeyboardRequested: root.keyboardRequested()
+                                onNotifyRequested: function(title, message, important) {
+                                    root.notifyRequested(title, message, important)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------ 本地推理弹窗
+    Popup {
+        id: localInferencePopup
+        objectName: "adviceLocalInferencePopup"
+        modal: true
+        anchors.centerIn: Overlay.overlay
+        width: 340 * Theme.scaleFactor
+        closePolicy: Popup.NoAutoClose
+        padding: Theme.gap
+        contentItem: ColumnLayout {
+            spacing: Theme.gap / 2
+            BusyIndicator {
+                Layout.alignment: Qt.AlignHCenter
+                running: localInferencePopup.visible
+                implicitWidth: 56 * Theme.scaleFactor
+                implicitHeight: 56 * Theme.scaleFactor
+            }
+            CarText {
+                Layout.fillWidth: true
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.Wrap
+                text: I18n.t("无网络，pastel 本地推理中，请等待")
+            }
+            CarText {
+                Layout.fillWidth: true
+                horizontalAlignment: Text.AlignHCenter
+                fontPixelSize: Theme.fontCaption
+                subdued: true
+                text: I18n.t("已暂停媒体/浏览器/天气，%1 秒超时")
+                      .arg(Math.round(systemTools.adviceTimeoutMs / 1000))
+            }
+            CarButton {
+                Layout.fillWidth: true
+                text: I18n.t("取消")
+                onClicked: {
+                    localInferencePopup.close()
+                    systemTools.resumeBackground()
+                }
+            }
+        }
+    }
+
+    Connections {
+        target: hypervisorClient
+        function onLocalInferenceChanged() {
+            if (!hypervisorClient.localInference) {
+                localInferencePopup.close()
+                systemTools.resumeBackground()
+                // 推理可能正常结束但没有建议：给明确反馈，避免看起来没跑。
+                if ((hypervisorClient.advice || []).length === 0)
+                    root.notifyRequested(I18n.t("推理完成"),
+                                         I18n.t("未发现需要提示的异常"), false)
+            }
+        }
+    }
+}

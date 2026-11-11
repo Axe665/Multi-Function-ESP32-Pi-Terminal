@@ -292,6 +292,17 @@ void schedule(const QCommandLineParser &options, QObject *root, QQuickWindow *wi
                 qInfo().noquote()<<"UI_PAGE_GEOMETRY"<<geometry.toString();
             });
         });
+        // --preview-page 的用途就是「按目标屏尺寸看某个内置页」，
+        // 截图属于这条路径本身，不必再挂到 --paint-test 上。
+        if(options.isSet("screenshot")) {
+            const QString shotPath = options.value("screenshot");
+            // 等启动覆盖层与首帧模糊缓存都完成，否则截到的是启动画面。
+            QTimer::singleShot(5000,root,[window,shotPath] {
+                if (!window) return;
+                window->grabWindow().save(shotPath);
+                qInfo().noquote() << "UI_PREVIEW_SCREENSHOT" << shotPath;
+            });
+        }
     }
     if (options.isSet("quick-panel-test"))
         QTimer::singleShot(1800, root, [root] {
