@@ -2874,7 +2874,7 @@ ApplicationWindow {
                                 CarButton {objectName:"exportConfirmOk";text:I18n.t("确认");onClicked:{
                                     const result=win.pendingExport==="l0"?hypervisorClient.exportL0():hypervisorClient.exportAdvice()
                                     win.pendingExport=""
-                                    if(result.ok) notify(I18n.t("已导出"),result.path,false,I18n.t("HyperVisor"),"shield")
+                                    if(result.ok) notify(I18n.t("已导出"),result.truncated?I18n.t("仅导出前 5000 条：%1").arg(result.path):result.path,false,I18n.t("HyperVisor"),"shield")
                                     else notify(I18n.t("导出失败"),result.error||I18n.t("不可用"),true,I18n.t("HyperVisor"),"shield")
                                 }}
                                 CarButton {objectName:"exportConfirmCancel";text:I18n.t("取消");onClicked:win.pendingExport=""}

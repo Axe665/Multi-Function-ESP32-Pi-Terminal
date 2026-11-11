@@ -160,7 +160,10 @@ QJsonObject UserDatabase::exportL0() const
 {
     if (!isOpen()) return {};
     QJsonArray measurements;
-    for (const Measurement &measurement : queryMeasurements(5000)) {
+    // 方案 §8.3：导出有上限，必须在返回值里声明是否截断，UI 才能提示。
+    const QVector<Measurement> measurementRows = queryMeasurements(5001);
+    const bool truncatedMeasurements = measurementRows.size() > 5000;
+    for (const Measurement &measurement : measurementRows.mid(0, 5000)) {
         QJsonObject row{{QStringLiteral("received_at_ms"),
                          static_cast<double>(measurement.receivedAtMs)},
                         {QStringLiteral("measured_at_ms"),
@@ -178,7 +181,9 @@ QJsonObject UserDatabase::exportL0() const
         measurements.append(row);
     }
     QJsonArray records;
-    for (const ModuleRecord &record : moduleRecords(0, 5000)) {
+    const QVector<ModuleRecord> recordRows = moduleRecords(0, 5001);
+    const bool truncatedRecords = recordRows.size() > 5000;
+    for (const ModuleRecord &record : recordRows.mid(0, 5000)) {
         records.append(QJsonObject{
             {QStringLiteral("id"), static_cast<double>(record.id)},
             {QStringLiteral("module_id"), record.moduleId},
@@ -198,6 +203,7 @@ QJsonObject UserDatabase::exportL0() const
         {QStringLiteral("exported_at"), static_cast<double>(QDateTime::currentMSecsSinceEpoch())},
         {QStringLiteral("measurements"), measurements},
         {QStringLiteral("module_records"), records},
+        {QStringLiteral("truncated"), truncatedMeasurements || truncatedRecords},
     };
 }
 

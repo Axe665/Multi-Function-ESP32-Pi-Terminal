@@ -69,15 +69,26 @@ SettingsGroup {
         CarText {
             Layout.fillWidth: true
             fontPixelSize: Theme.fontCaption
-            text: I18n.t("建议来源：%1").arg(
-                hypervisorClient.adviceSource === "api" ? I18n.t("云端模型") : I18n.t("本地规则"))
+            text: {
+                const origin = hypervisorClient.adviceOrigin === "model" ? I18n.t("模型")
+                             : hypervisorClient.adviceOrigin === "llm" ? I18n.t("本地 LLM")
+                             : I18n.t("规则")
+                const confidence = hypervisorClient.advice.length > 0
+                    ? Math.round((hypervisorClient.advice[0].confidence || 0) * 100) + "%" : "—"
+                return I18n.t("建议来源：%1 · 置信度 %2").arg(origin).arg(confidence)
+            }
         }
         CarText {
             Layout.fillWidth: true
             fontPixelSize: Theme.fontCaption
-            text: hypervisorClient.l1outStatus.pin
-                  ? I18n.t("证书固定：已配置") : I18n.t("证书固定：未配置")
-            color: hypervisorClient.l1outStatus.pin ? Theme.pastelSoft : Theme.warning
+            text: {
+                const state = hypervisorClient.modelStatus
+                if (state === "missing") return I18n.t("模型：未部署")
+                if (state === "base") return I18n.t("模型：就绪")
+                if (state === "head") return I18n.t("模型：就绪 · head")
+                return I18n.t("模型：就绪 · head · LLM")
+            }
+            color: hypervisorClient.modelStatus === "missing" ? Theme.warning : Theme.pastelSoft
         }
         CarText {
             Layout.fillWidth: true

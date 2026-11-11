@@ -19,6 +19,9 @@ class EdgeDiscovery : public QObject {
     Q_PROPERTY(int rejected READ rejected NOTIFY changed)
     // 方案 §4.8：mDNS 不可用时发现页要能提示（而不是只显示"未发现"）。
     Q_PROPERTY(QString lastError READ lastError NOTIFY changed)
+    // 方案 §4.8：mDNS 不可用时靠静态地址兜底；UI 要能看到文件是否存在。
+    Q_PROPERTY(QString staticConfigPath READ staticConfigPath NOTIFY changed)
+    Q_PROPERTY(bool staticConfigExists READ staticConfigExists NOTIFY changed)
 
 public:
     struct EdgeService {
@@ -38,6 +41,8 @@ public:
     QVariantList edges() const { return edges_; }
     int rejected() const { return rejected_; }
     QString lastError() const { return lastError_; }
+    QString staticConfigPath() const { return QStringLiteral("/etc/orange-pi-terminal/edge.json"); }
+    bool staticConfigExists() const;
 
     // 预置信任根（sha256 hex，可带冒号）。空表示不信任任何边。
     void setTrustedFingerprint(const QString &fingerprint);

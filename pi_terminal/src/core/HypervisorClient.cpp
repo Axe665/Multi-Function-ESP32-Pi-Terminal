@@ -602,6 +602,44 @@ QVariantMap HypervisorClient::exportAdvice()
     return writeExport(QStringLiteral("advice"), report, QStringLiteral("hypervisor.advice"));
 }
 
+QString HypervisorClient::modelStatus() const
+{
+    // 端侧模型文件在 /usr/share/orange-pi-terminal/models/shared_student；
+    // LLM 兜底看 ORPI_HV_LLM_MODEL 是否指向存在的文件。
+    const QString dir = QStringLiteral("/usr/share/orange-pi-terminal/models/shared_student");
+    const bool model = QFileInfo::exists(dir + QStringLiteral("/shared_student_int8.orpi"));
+    const bool head = QFileInfo::exists(dir + QStringLiteral("/head_generic.orpi"));
+    const QString llmPath = qEnvironmentVariable("ORPI_HV_LLM_MODEL").trimmed();
+    const bool llm = !llmPath.isEmpty() && QFileInfo::exists(llmPath);
+    if (!model) return QStringLiteral("missing");
+    if (!head) return QStringLiteral("base");
+    return llm ? QStringLiteral("full") : QStringLiteral("head");
+}
+
+QVariantMap HypervisorClient::reportNow()
+{
+    if (!helloDone_ || !connected_)
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("not connected")}};
+    QVariantMap out{{QStringLiteral("ok"), false}};
+    QEventLoop loop;
+    sendRequest(QStringLiteral("report.now"), {{QStringLiteral("reason"), QStringLiteral("manual")}},
+                [&](const QJsonObject &response) {
+        if (response.value(QStringLiteral("ok")).toBool()) {
+            const QJsonObject result = response.value(QStringLiteral("result")).toObject();
+            out = {{QStringLiteral("ok"), true},
+                   {QStringLiteral("flushed"), result.value(QStringLiteral("flushed")).toInt()}};
+        } else {
+            out = {{QStringLiteral("ok"), false},
+                   {QStringLiteral("error"), response.value(QStringLiteral("error")).toObject()
+                                                 .value(QStringLiteral("code")).toString()}};
+        }
+        loop.quit();
+    });
+    QTimer::singleShot(5000, &loop, &QEventLoop::quit);
+    loop.exec();
+    return out;
+}
+
 QVariantMap HypervisorClient::deleteMyAnalytics()
 {
     if (!helloDone_ || !connected_)
@@ -647,7 +685,10 @@ QVariantMap HypervisorClient::exportL0()
     const QJsonObject payload = database_->exportL0();
     if (payload.isEmpty())
         return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("empty export")}};
-    return writeExport(QStringLiteral("l0"), payload, QStringLiteral("hypervisor.l0"));
+    QVariantMap result = writeExport(QStringLiteral("l0"), payload, QStringLiteral("hypervisor.l0"));
+    if (result.value(QStringLiteral("ok")).toBool() && payload.value(QStringLiteral("truncated")).toBool())
+        result.insert(QStringLiteral("truncated"), true);
+    return result;
 }
 
 QVariantMap HypervisorClient::writeExport(const QString &prefix, const QJsonObject &root,
@@ -865,6 +906,11 @@ void HypervisorClient::requestAdvice(int generation)
                 items.append(row);
             }
             advice_ = items;
+            const QString origin = advice.value(QStringLiteral("origin")).toString();
+            if (!origin.isEmpty() && adviceOrigin_ != origin) {
+                adviceOrigin_ = origin;
+                emit stateChanged();
+            }
             setStatus(QStringLiteral("ready"));
             emit adviceChanged();
             emit adviceCompleted(lastModuleId_, items, QStringLiteral("local"), QString());

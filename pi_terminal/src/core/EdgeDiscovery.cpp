@@ -205,3 +205,8 @@ void EdgeDiscovery::stop()
     process_ = nullptr;
     emit changed();
 }
+
+bool EdgeDiscovery::staticConfigExists() const
+{
+    return QFileInfo::exists(staticConfigPath());
+}

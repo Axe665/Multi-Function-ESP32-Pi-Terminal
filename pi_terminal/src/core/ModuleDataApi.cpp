@@ -321,6 +321,10 @@ QVariantList ModuleDataApi::query(const QString &record, const QVariantMap &opti
                     ++it;
             }
         }
+        // 方案 §3.2/§3.3：payload 里不写 device_id，读方向从 instance 补回，
+        // 既保留白名单语义，又让调用方仍能区分设备。
+        if (!row.contains(QStringLiteral("device_id")))
+            row.insert(QStringLiteral("device_id"), entry.instance);
         row.insert(QStringLiteral("id"), entry.id);
         row.insert(QStringLiteral("record"), entry.record);
         row.insert(QStringLiteral("kind"), entry.kind);

@@ -46,6 +46,10 @@ class HypervisorClient : public QObject {
     Q_PROPERTY(QVariantMap l1outStatus READ l1outStatus NOTIFY stateChanged)
     // 最近一次建议的来源：local / api（方案 §4.5）。
     Q_PROPERTY(QString adviceSource READ adviceSource NOTIFY stateChanged)
+    // 方案 §4.3/§4.5：建议来源三态 rule/model/llm，供助手卡片显示。
+    Q_PROPERTY(QString adviceOrigin READ adviceOrigin NOTIFY stateChanged)
+    // 模型层状态：就绪/head/LLM，按本地部署文件推断（daemon 的加载结果另见日志）。
+    Q_PROPERTY(QString modelStatus READ modelStatus NOTIFY stateChanged)
 
 public:
     explicit HypervisorClient(QObject *parent = nullptr);
@@ -70,6 +74,8 @@ public:
     QVariantMap l1outCertificate() const { return l1outCert_; }
     QVariantMap l1outStatus() const { return l1outStatus_; }
     QString adviceSource() const { return adviceSource_; }
+    QString adviceOrigin() const { return adviceOrigin_; }
+    QString modelStatus() const;
 
     // windowMs 只影响 L1-out 的 features 窗口；只接受 5m/1h/24h 三档。
     Q_INVOKABLE void refresh(int moduleId, int windowMs = 300000);
@@ -84,6 +90,8 @@ public:
     Q_INVOKABLE QVariantMap exportL0();
     // 方案 §8.3 删除权：按当前会话 subject 删除聚合贡献（不影响其他用户）。
     Q_INVOKABLE QVariantMap deleteMyAnalytics();
+    // 方案 §4.1 report.now：手动触发一次 5 min 批次上报。
+    Q_INVOKABLE QVariantMap reportNow();
     // 方案 §0.2-12：证书续期占位（边侧 API 未定）。
     Q_INVOKABLE QVariantMap renewL1OutCertificate();
 
@@ -153,6 +161,7 @@ private:
     QString userId_;
     QString status_ = QStringLiteral("stopped");
     QString adviceSource_ = QStringLiteral("local");
+    QString adviceOrigin_ = QStringLiteral("rule");
     QString lastError_;
     QVariantList advice_;
     bool started_ = false;
