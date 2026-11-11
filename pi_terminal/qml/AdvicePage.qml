@@ -504,10 +504,24 @@ Item {
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: Theme.gap / 2
+                    // 标题带品牌：小号矢量头像 + 产品名 + 页面名。
+                    Image {
+                        objectName: "adviceSettingsLogo"
+                        Layout.alignment: Qt.AlignVCenter
+                        Layout.preferredWidth: 34 * root.uiScale
+                        Layout.preferredHeight: 34 * root.uiScale
+                        source: "qrc:/pastel/pastel-head.svg"
+                        sourceSize.width: Layout.preferredWidth * 3
+                        sourceSize.height: Layout.preferredHeight * 3
+                        fillMode: Image.PreserveAspectFit
+                        smooth: true
+                    }
                     CarText {
                         Layout.fillWidth: true
                         heading: true
-                        text: I18n.t("智能建议设置")
+                        elide: Text.ElideRight
+                        maximumLineCount: 1
+                        text: "hyper pastel O1 智能建议设置"
                     }
                     IconButton {
                         objectName: "adviceSettingsBack"
