@@ -987,6 +987,26 @@ private slots:
         QCOMPARE(QJsonDocument(item).toJson(QJsonDocument::Compact).count(':'), 4);
     }
 
+    // 记录里的 measured_at 不是指标：不能变成 measurement.*.measured_at。
+    void timestampFieldsDoNotBecomeMetrics()
+    {
+        FeatureStore store;
+        RecordInput input;
+        input.record = QStringLiteral("measurement.blood_pressure");
+        input.moduleId = 83;
+        input.moduleInstance = QStringLiteral("bp-1");
+        input.tsMs = kNow;
+        input.payload = {{QStringLiteral("systolic"), 124},
+                         {QStringLiteral("diastolic"), 80},
+                         {QStringLiteral("pulse"), 74},
+                         {QStringLiteral("measured_at"), static_cast<double>(kNow)}};
+        const FeatureStore::IngestResult result = store.ingest(fakeSubject(0), input, kNow, false);
+        QVERIFY2(result.accepted, qPrintable(result.error));
+        QCOMPARE(result.metrics.size(), 3);
+        QVERIFY2(!result.metrics.join(',').contains(QStringLiteral("measured_at")),
+                 qPrintable(result.metrics.join(',')));
+    }
+
     // 方案 §4.2：analytics.db 三表 + 保留期（L1 90 天 / L2 30 天）。
     void analyticsStorePrunesExpiredRows()
     {

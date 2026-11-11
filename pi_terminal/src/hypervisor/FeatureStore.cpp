@@ -21,11 +21,24 @@ constexpr int kBaselineMinBuckets = 3;
 constexpr int kMaxMetricsPerRecord = 32;
 constexpr int kMaxNesting = 3;
 
+// 记录里的时间戳字段不是指标：把 measured_at 当成 metric 会让边/云算出
+// 「时间戳的均值」这种没有意义的数据（联调时真的在云上看到了）。
+bool isTimestampField(const QString &key)
+{
+    static const QStringList kTimestampKeys{
+        QStringLiteral("measured_at"), QStringLiteral("measuredAt"),
+        QStringLiteral("recorded_at"), QStringLiteral("recordedAt"),
+        QStringLiteral("ts_ms"), QStringLiteral("tsMs"),
+        QStringLiteral("timestamp"), QStringLiteral("epoch_ms")};
+    return kTimestampKeys.contains(key);
+}
+
 void flattenPayload(const QJsonObject &object, const QString &prefix,
                     QMap<QString, double> *out, int depth)
 {
     if (!out || depth > kMaxNesting) return;
     for (auto it = object.constBegin(); it != object.constEnd(); ++it) {
+        if (prefix.isEmpty() && isTimestampField(it.key())) continue;
         const QString path = prefix.isEmpty() ? it.key() : prefix + QLatin1Char('.') + it.key();
         const QJsonValue value = it.value();
         if (value.isDouble()) {
