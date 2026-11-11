@@ -3132,6 +3132,29 @@ ApplicationWindow {
                     Layout.column: calculatorFlick.calcTwoPane ? 1 : 0
                     spacing: Theme.gap
 
+                    // 模式切换放在显示栏顶部：它属于「看/改模式」而不是键盘的一部分，
+                    // 放在键盘列会直接吃掉两行按键的高度。
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: Theme.gap / 2
+                        CarButton {
+                            objectName: "calcModeBasic"
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 40 * uiScale
+                            text: I18n.t("常规")
+                            checked: !win.calcScientific
+                            onClicked: win.calcScientific = false
+                        }
+                        CarButton {
+                            objectName: "calcModeScientific"
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 40 * uiScale
+                            text: I18n.t("科学")
+                            checked: win.calcScientific
+                            onClicked: win.calcScientific = true
+                        }
+                    }
+
                     Rectangle {
                         Layout.fillWidth: true
                         Layout.preferredHeight: Math.max(120 * uiScale, calcResultText.implicitHeight + Theme.gap * 3)
@@ -3262,26 +3285,6 @@ ApplicationWindow {
                     Layout.preferredWidth: calculatorFlick.calcTwoPane ? calculatorFlick.width * 0.55 : -1
                     spacing: Theme.gap / 2
 
-                    // 模式切换：常规 / 科学。放在键盘正上方，切换只影响下面这块。
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: Theme.gap / 2
-                        CarButton {
-                            objectName: "calcModeBasic"
-                            Layout.fillWidth: true
-                            text: I18n.t("常规")
-                            checked: !win.calcScientific
-                            onClicked: win.calcScientific = false
-                        }
-                        CarButton {
-                            objectName: "calcModeScientific"
-                            Layout.fillWidth: true
-                            text: I18n.t("科学")
-                            checked: win.calcScientific
-                            onClicked: win.calcScientific = true
-                        }
-                    }
-
                     // 科学函数：4×2 大键，只在科学模式出现（常规模式下整块收起，
                     // 数字键盘因此能长高）。
                     GridLayout {
@@ -3297,7 +3300,7 @@ ApplicationWindow {
                                 id: scienceKey
                                 required property string modelData
                                 Layout.fillWidth: true
-                                Layout.preferredHeight: Math.max(Theme.hit, 52 * uiScale)
+                                Layout.preferredHeight: Math.max(Theme.hit, 48 * uiScale)
                                 text: modelData
                                 font.pointSize: Theme.body
                                 Accessible.name: I18n.t("计算器 ") + modelData
@@ -3340,8 +3343,10 @@ ApplicationWindow {
                                 Accessible.name: I18n.t("计算器 ") + modelData
                                 Layout.fillWidth: true
                                 Layout.fillHeight: true
-                                Layout.minimumWidth: 40 * uiScale
-                                Layout.minimumHeight: 40 * uiScale
+                                Layout.minimumWidth: 44 * uiScale
+                                // 科学模式下要给函数键让地方，但数字键不能被压成一条：
+                                // 44dp 是手指还能稳定点到的下限。
+                                Layout.minimumHeight: 44 * uiScale
                                 font.pointSize: Theme.body
                                 onClicked: calcInput(modelData)
                                 background: Rectangle {
