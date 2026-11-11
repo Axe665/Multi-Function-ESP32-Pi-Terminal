@@ -14,6 +14,7 @@
 
 | 文件 | 主题 |
 |---|---|
+| `119-ui-lands-2026-11-11.md` | UI 落实补齐：建议未读清零、建议历史（daemon+UI）、health 面板、隐私恢复默认、FetchBudget 接线、模块 userContext、WiFi 配网搬进设置、设备状态归位 |
 | `118-endside-verify-hardening-2026-11-11.md` | 补强三项：HV 内存改量真实 daemon RSS（37 MB）、双网切换 10 场景自动化、trend-mlp 训练规格 |
 | `117-trend-mlp-training-2026-11-11.md` | **训练规格**：trend-mlp.onnx 的输入/输出/标签/数据/预算/导出/端上验收（等产物） |
 | `116-endside-gaps-2026-11-11.md` | 端内补齐：health 数据质量统计、DB/HV/headless 性能预算断言、RTC 回退、v3 迁移文档；端到边与真机项标注搁置 |
