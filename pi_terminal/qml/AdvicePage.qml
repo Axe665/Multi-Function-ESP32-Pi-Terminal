@@ -247,12 +247,27 @@ Item {
                                 mipmap: false
                             }
 
-                            CarText {
-                                objectName: "adviceAssistantName"
+                            // 产品名 + 一行小的中文名：卡片高度紧张，两行都靠
+                            // 字号层级区分，不再加分隔线。
+                            ColumnLayout {
                                 Layout.fillWidth: true
-                                fontPixelSize: Theme.fontStrong
-                                wrapMode: Text.Wrap
-                                text: "hyper pastel O1"
+                                spacing: 0
+
+                                CarText {
+                                    objectName: "adviceAssistantName"
+                                    Layout.fillWidth: true
+                                    fontPixelSize: Theme.fontStrong
+                                    wrapMode: Text.Wrap
+                                    text: "hyper pastel O1"
+                                }
+                                CarText {
+                                    objectName: "adviceAssistantSubtitle"
+                                    Layout.fillWidth: true
+                                    fontPixelSize: Theme.fontCaption
+                                    subdued: true
+                                    wrapMode: Text.Wrap
+                                    text: I18n.t("智能建议助手")
+                                }
                             }
                         }
                         CarText {
