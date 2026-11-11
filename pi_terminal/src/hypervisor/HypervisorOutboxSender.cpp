@@ -201,16 +201,35 @@ void OutboxSender::handleAck(const QByteArray &payload, qint64 nowMs)
     const QString batchId = ack.value(QStringLiteral("batch_id")).toString();
     const bool accepted = ack.value(QStringLiteral("accepted")).toBool(true);
     const QString code = ack.value(QStringLiteral("code")).toString();
-    if (accepted) {
+    // 边仓语义：accepted=false 不等于「丢了」——
+    //   duplicate  = 边已经有这一批（幂等去重命中），算成功；
+    //   suppressed = k<5，数据永远不达标，重投也不会变；
+    //   SCHEMA_INVALID / RAW_PAYLOAD_REJECTED = 载荷本身不合规，重投无用；
+    //   DISK_LOW / 其它 = 暂时性，按退避重投。
+    const bool duplicate = code == QLatin1String("duplicate");
+    const bool permanent = code == QLatin1String("suppressed")
+        || code == QLatin1String("SCHEMA_INVALID")
+        || code == QLatin1String("RAW_PAYLOAD_REJECTED");
+    if (accepted || duplicate) {
         ++ackAccepted_;
         ackWindow_.remove(batchId);
         emit batchAcknowledged(batchId, true, code);
         return;
     }
-    // 边说没收下：把同一批次重新排进 outbox。边按 batch_id 幂等去重，
-    // 所以重投不会写两份；下一次 flush 会按退避时间取到它。
-    ++ackRejected_;
     const auto it = ackWindow_.find(batchId);
+    if (permanent) {
+        ++ackRejected_;
+        // 注意：窗口里可能已经没有这条（例如没发过批次、或 10 min 已过）——
+        // 对 end() 调 erase 是 UB，会把 daemon 直接搞挂。
+        if (it != ackWindow_.end()) ackWindow_.erase(it);
+        qWarning("hypervisor mqtt ack: batch %s dropped (%s)", qPrintable(batchId),
+                 qPrintable(code));
+        emit batchAcknowledged(batchId, false, code);
+        return;
+    }
+    // 暂时性失败：把同一批次重新排进 outbox，下一次 flush 按退避取到它。
+    // 边按 batch_id 幂等去重，所以重投不会写两份。
+    ++ackRejected_;
     if (it != ackWindow_.end() && store_) {
         const QJsonObject batch = QJsonDocument::fromJson(it->first).object();
         if (!batch.isEmpty()) {

@@ -136,9 +136,9 @@ int ServerSideAggregator::flush(const FeatureStore &store, qint64 nowMs, bool fo
                                             bucket.subjects.value(subject), nowMs);
             }
         }
-        // 方案 §4.6：出端截断到前 8 hex（边内去重，不可还原）。
-        QJsonArray subjectArray;
-        for (const QString &subject : pending) subjectArray.append(subject.left(8));
+        // 方案 §4.6 的示例载荷里 aggress 只有 8 个字段，不带 subject 前缀列表；
+        // 边仓的 Aggregate 模型是 extra="forbid"，发 subjects 会让整批被拒。
+        // subject 的前缀在 agg 表里保留（端内去重与删除权用），不出端。
         aggregates.append(QJsonObject{
             {QStringLiteral("metric"), bucket.metric},
             {QStringLiteral("module_id"), bucket.moduleId},
@@ -150,7 +150,6 @@ int ServerSideAggregator::flush(const FeatureStore &store, qint64 nowMs, bool fo
             {QStringLiteral("z"), zSum / nSubjects},
             // 方案 §4.6 示例：k 是桶内实际匿名度，不是固定阈值。
             {QStringLiteral("k"), nSubjects},
-            {QStringLiteral("subjects"), subjectArray},
         });
         // 方案 §11.4：记录本次出端批次的 k 值，供 health 报「k 值分布」。
         ++emittedBatches_;

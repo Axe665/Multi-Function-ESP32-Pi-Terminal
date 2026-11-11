@@ -224,13 +224,20 @@ def main() -> int:
             state = health(socket_path)
             assert state["analytics"]["flush_interval_s"] == 600, state["analytics"]
 
-            # 4) ack accepted=false：计入 ack_rejected，不会把 daemon 弄挂。
-            broker.inject("orpi/v1/dev-1/ack", {"batch_id": "0123456789abcdef", "accepted": False,
-                                   "code": "sqlerr"})
+            # 4) ack 语义（边仓）：duplicate 算成功；permanent 只丢弃不重投；
+            #    暂时性失败才进 ack_rejected 并重排队。
+            broker.inject("orpi/v1/dev-1/ack",
+                          {"batch_id": "aaaaaaaaaaaaaaaa", "accepted": False, "code": "duplicate"})
+            wait_for(lambda: (lambda s: s if s["outbox_mqtt"]["ack_accepted"] >= 1 else None)(
+                health(socket_path)), 10, "duplicate treated as accepted")
+
+            broker.inject("orpi/v1/dev-1/ack",
+                          {"batch_id": "bbbbbbbbbbbbbbbb", "accepted": False,
+                           "code": "SCHEMA_INVALID"})
             state = wait_for(
                 lambda: (lambda s: s if s["outbox_mqtt"]["ack_rejected"] >= 1 else None)(
                     health(socket_path)),
-                10, "ack_rejected counter")
+                10, "permanent rejection counted")
             assert state["outbox_mqtt"]["status_published"] >= 1, state["outbox_mqtt"]
         finally:
             process.terminate()

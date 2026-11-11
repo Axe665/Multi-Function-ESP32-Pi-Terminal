@@ -1751,16 +1751,14 @@ private slots:
             const QJsonObject aggregate = value.toObject();
             QCOMPARE(aggregate.value(QStringLiteral("n_subjects")).toInt(), 5);
             QVERIFY(!aggregate.contains(QStringLiteral("user_id")));
-            // 方案 §4.6/§0.2-14：subject 只出前 16 hex（64-bit），且不得出现完整假名。
-            const QJsonArray subjects = aggregate.value(QStringLiteral("subjects")).toArray();
-            QCOMPARE(subjects.size(), 5);
-            for (const QJsonValue &subject : subjects) {
-                const QString prefix = subject.toString();
-                QCOMPARE(prefix.size(), 8);
-                QVERIFY2(QRegularExpression(QStringLiteral("^[0-9a-f]{8}$"))
-                             .match(prefix).hasMatch(),
-                         qPrintable(prefix));
-            }
+            // 方案 §4.6 的示例载荷不带 subject 前缀；边仓模型 extra=forbid，
+            // 多发一个 subjects 字段整批都会被拒。
+            QVERIFY(!aggregate.contains(QStringLiteral("subjects")));
+            // 仍不允许出现完整假名（32 hex）：aggregate 里任何字符串都不该命中。
+            const QByteArray encoded = QJsonDocument(aggregate).toJson(QJsonDocument::Compact);
+            QVERIFY2(!QRegularExpression(QStringLiteral("[0-9a-f]{32}")).match(
+                         QString::fromUtf8(encoded)).hasMatch(),
+                     qPrintable(QString::fromUtf8(encoded)));
         }
     }
 
