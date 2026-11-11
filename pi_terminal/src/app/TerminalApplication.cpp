@@ -402,6 +402,8 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
     // 方案 §0.1-10/§0.2-4：端↔边配对（端侧流程；码的校验由边侧 API 回填）。
     edgePairing_.setCertificateFile(qEnvironmentVariable("ORANGE_PI_L1OUT_CERT").trimmed());
     engine_.rootContext()->setContextProperty("edgePairing", &edgePairing_);
+    // 方案 §0.1：RTC 回退。只读 RTC，不改变系统时钟；网络校时全失败时由 QML 用它兜底。
+    engine_.rootContext()->setContextProperty("rtcClock", &rtcClock_);
     // 边侧配对 API 未定：codeSubmitted 之后由宿主调边校验并 confirm()。
     // 演示环境（ORANGE_PI_PAIRING_DEMO=1）自动确认，便于走通 UI。
     QObject::connect(&edgePairing_, &EdgePairing::codeSubmitted, &edgePairing_,

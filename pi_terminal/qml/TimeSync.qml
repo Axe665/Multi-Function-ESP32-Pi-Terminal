@@ -36,6 +36,9 @@ Item {
     property string error: ""
     property double skewMs: 0
     property string syncedAt: ""
+    // 方案 §0.1：RTC 兜底的结果与原因；provider 为「RTC 本地时钟」时有效。
+    property var rtcReading: ({})
+    property string fallbackReason: ""
     // 需要用户确认的一句提示（自定义地址格式不对等），由 UI 侧清除。
     property string alertText: ""
 
@@ -373,6 +376,25 @@ Item {
         ++syncToken
     }
 
+    // 方案 §0.1「时间同步：多源 NTP + RTC 回退；边不可用不影响终端/云时钟」。
+    // 所有网络线路都失败时用 RTC 给一个近似时间：只读 RTC，不改系统时钟；
+    // provider 标注来源，让 UI 能区分"网络校时"与"本地兜底"。
+    function applyRtcFallback(reason) {
+        if (typeof rtcClock === "undefined" || !rtcClock)
+            return false
+        const reading = rtcClock.read()
+        if (!reading || !reading.available)
+            return false
+        // RTC 只有秒级精度且可能漂移，但比完全不校时更接近真实时间。
+        rtcReading = reading
+        skewMs = reading.skewMs
+        provider = I18n.t("RTC 本地时钟")
+        syncedAt = TimeMath.formatHm(TimeMath.localParts(Date.now()))
+        lastAttempt = syncedAt
+        fallbackReason = reason
+        return true
+    }
+
     function syncRequestFailed(index, token, reason) {
         if (token !== syncToken) return
         cancelRequest()
@@ -392,13 +414,19 @@ Item {
             return
         }
         syncedCount = 0
-        error = I18n.t("网络校时失败：") + reason
         syncing = false
         lastAttemptOk = false
+        const rtcOk = applyRtcFallback(reason)
+        if (rtcOk)
+            syncedOnce = true
+        error = rtcOk
+            ? I18n.t("网络校时失败，已回退到 RTC 本地时钟")
+            : I18n.t("网络校时失败：") + reason
         if (!silentSync)
             alertText = label + "，" + reason + "\n" +
-                (apiMode === "custom" ? I18n.t("自定义模式不会自动改用公共接口，可切回自动后重试。")
-                                      : I18n.t("所有校时接口均不可用，仍显示内置时区。"))
+                (rtcOk ? I18n.t("所有校时接口均不可用，已使用 RTC 本地时钟。")
+                       : (apiMode === "custom" ? I18n.t("自定义模式不会自动改用公共接口，可切回自动后重试。")
+                                               : I18n.t("所有校时接口均不可用，仍显示内置时区。")))
     }
 
     function finishSync() {
@@ -406,6 +434,13 @@ Item {
         syncing = false
         if (syncedCount <= 0) {
             syncedOnce = false
+            lastAttemptOk = false
+            // 网络全失败：先尝试 RTC 兜底，连 RTC 都没有才退回内置时区。
+            if (applyRtcFallback(I18n.t("网络不可用或服务不可达"))) {
+                syncedOnce = true
+                error = I18n.t("网络校时失败，已回退到 RTC 本地时钟")
+                return
+            }
             error = I18n.t("网络校时失败：") + I18n.t("网络不可用或服务不可达")
             return
         }

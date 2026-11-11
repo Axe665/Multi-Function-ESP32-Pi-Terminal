@@ -24,6 +24,7 @@ class ModuleAdviceApi;
 #include "core/DemoMode.h"
 #include "core/EdgeDiscovery.h"
 #include "core/EdgePairing.h"
+#include "core/RtcClock.h"
 #include "core/SecurityService.h"
 #include "core/SecurityStatus.h"
 #include "security/AuthService.h"
@@ -80,6 +81,8 @@ private:
     DemoMode demoMode_;
     EdgeDiscovery edgeDiscovery_;
     EdgePairing edgePairing_;
+    // 方案 §0.1：RTC 回退；QML 在网络校时全部失败时用它给出近似时间。
+    RtcClock rtcClock_;
     L1OutClient::Config baseL1Out_;
     MusicService musicService_;
     ViperBrowserController browserController_;
