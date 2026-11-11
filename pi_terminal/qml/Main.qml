@@ -3765,7 +3765,6 @@ ApplicationWindow {
                     }
                                         Rectangle {
                             objectName:"quickNetworkStatus"
-                            Layout.columnSpan:2
                             Layout.fillWidth:true
                             Layout.preferredHeight:88*uiScale
                             color:"transparent"
