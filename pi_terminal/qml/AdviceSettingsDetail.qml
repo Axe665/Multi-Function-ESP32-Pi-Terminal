@@ -26,7 +26,7 @@ ColumnLayout {
         Layout.fillWidth: true
         iconName: "monitor_heart"
         title: I18n.t("运行状态")
-        subtitle: I18n.t("HyperVisor、模型与本机资源")
+        subtitle: I18n.t("建议链路与端侧模型")
         accentColor: Theme.pastel
 
         ColumnLayout {
@@ -61,48 +61,14 @@ ColumnLayout {
                     return I18n.t("端侧模型：就绪 · head · LLM")
                 }
             }
-            CarText {
-                Layout.fillWidth: true
-                wrapMode: Text.Wrap
-                fontPixelSize: Theme.fontCaption
-                color: edgeDiscovery.rejected > 0 ? Theme.warning : Theme.foreground
-                text: I18n.t("已拒绝的可疑边广播：%1").arg(edgeDiscovery.rejected)
-            }
+            // 边证书剩余天数在「设置 → 隐私与数据」，磁盘可用与 mDNS 状态在
+            // 「设置 → 网络连接管理 / 关于本机」。这里只留建议链路本身的状态。
             CarText {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
                 fontPixelSize: Theme.fontCaption
                 subdued: true
-                visible: edgeDiscovery.lastError.length > 0
-                text: I18n.t("mDNS 不可用：%1。可在 /etc/orange-pi-terminal/edge.json 配置静态地址。")
-                      .arg(edgeDiscovery.lastError)
-            }
-            CarText {
-                Layout.fillWidth: true
-                wrapMode: Text.Wrap
-                fontPixelSize: Theme.fontCaption
-                visible: hypervisorClient.l1outCertificate.configured
-                color: hypervisorClient.l1outCertificate.warning ? Theme.warning : Theme.foreground
-                text: {
-                    const cert = hypervisorClient.l1outCertificate
-                    const days = cert.days_left
-                    if (days < 0) return I18n.t("边证书：到期时间未知")
-                    return days <= 30 ? I18n.t("边证书：剩余 %1 天，请续期").arg(days)
-                                      : I18n.t("边证书：剩余 %1 天").arg(days)
-                }
-            }
-            CarText {
-                Layout.fillWidth: true
-                wrapMode: Text.Wrap
-                fontPixelSize: Theme.fontCaption
-                color: systemTools.diskAvailableBytes() >= 0
-                       && systemTools.diskAvailableBytes() < 512 * 1024 * 1024
-                       ? Theme.warning : Theme.foreground
-                text: {
-                    const free = systemTools.diskAvailableBytes()
-                    if (free < 0) return I18n.t("磁盘：无法读取")
-                    return I18n.t("磁盘可用：%1 MiB").arg(Math.round(free / (1024 * 1024)))
-                }
+                text: I18n.t("设备级状态（证书、磁盘、局域网）在「设置」里查看。")
             }
         }
     }
@@ -156,7 +122,9 @@ ColumnLayout {
         }
     }
 
-    // ------------------------------------------------------ 网络
+    // ------------------------------------------------------ 网络（只读状态）
+    // WiFi 配网与边发现/配对都在「设置 → 网络连接管理」里：同一功能原来有两套
+    // 界面，状态字段还不一致。这里只显示当前状态并指路。
     SettingsGroup {
         objectName: "adviceSettingsNetwork"
         visible: root.section === 2
@@ -170,66 +138,29 @@ ColumnLayout {
             Layout.fillWidth: true
             spacing: Theme.gap / 2
 
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: Theme.gap / 2
-                CarButton {
-                    objectName: "adviceSettingsScanEdges"
-                    Layout.fillWidth: true
-                    text: edgeDiscovery.scanning ? I18n.t("扫描中…") : I18n.t("重新扫描局域网")
-                    enabled: !edgeDiscovery.scanning
-                    onClicked: edgeDiscovery.start()
-                }
-                CarButton {
-                    objectName: "adviceSettingsScanWifi"
-                    Layout.fillWidth: true
-                    text: systemTools.wifiScanning ? I18n.t("扫描中…") : I18n.t("扫描 WiFi")
-                    enabled: !systemTools.wifiScanning
-                    onClicked: {
-                        wifiScanPopup.open()
-                        systemTools.scanWifi()
-                    }
-                }
-            }
-
-            CarField {
-                id: wifiPassword
-                Layout.fillWidth: true
-                placeholderText: I18n.t("WiFi 密码（选中网络后填）")
-                echoMode: TextInput.Password
-                onKeyboardRequested: root.keyboardRequested()
-            }
-
-            Repeater {
-                model: root.wifiList
-                delegate: CarButton {
-                    required property var modelData
-                    Layout.fillWidth: true
-                    text: modelData
-                    onClicked: {
-                        wifiConnectPopup.targetSsid = modelData
-                        wifiConnectPopup.open()
-                        systemTools.connectWifi(modelData, wifiPassword.text)
-                    }
-                }
-            }
-
             CarText {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
                 fontPixelSize: Theme.fontCaption
-                subdued: true
-                visible: root.wifiList.length === 0
-                text: I18n.t("点「扫描 WiFi」列出网络。连接后系统保持 WiFi 优先，30 秒内切有线。")
+                text: systemTools.deviceStatus.wifiConnected
+                      ? I18n.t("WiFi：已连接")
+                      : I18n.t("WiFi：未连接")
             }
-
-            // 配对锁定倒计时：只显示还剩多久，避免用户只看到一次「已锁定」。
             CarText {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
                 fontPixelSize: Theme.fontCaption
-                visible: edgePairing.lockedUntilMs > Date.now()
+                color: edgeDiscovery.rejected > 0 ? Theme.warning : Theme.foreground
+                text: edgePairing.paired
+                      ? I18n.t("边：已配对 %1").arg(edgePairing.edgeAddress)
+                      : I18n.t("边：未配对")
+            }
+            CarText {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                fontPixelSize: Theme.fontCaption
                 color: Theme.warning
+                visible: edgePairing.lockedUntilMs > Date.now()
                 text: I18n.t("配对已锁定，%1 秒后可重试").arg(
                       Math.max(0, Math.ceil((edgePairing.lockedUntilMs - Date.now()) / 1000)))
             }
@@ -238,14 +169,12 @@ ColumnLayout {
                 wrapMode: Text.Wrap
                 fontPixelSize: Theme.fontCaption
                 subdued: true
-                text: edgePairing.deviceFingerprint.length > 0
-                      ? I18n.t("设备公钥指纹：%1").arg(edgePairing.deviceFingerprint)
-                      : I18n.t("设备证书：未配置（等待边侧签发）")
+                text: I18n.t("WiFi 配网、局域网发现与配对码都在「设置 → 网络连接管理」。")
             }
         }
     }
 
-    // ------------------------------------------------------ 说明
+    // ------------------------------------------------------ 说明    // ------------------------------------------------------ 说明
     SettingsGroup {
         objectName: "adviceSettingsAbout"
         visible: root.section === 3
@@ -281,91 +210,6 @@ ColumnLayout {
                 fontPixelSize: Theme.fontCaption
                 subdued: true
                 text: I18n.t("点「忽略」后，该指标的严重程度变化时会重新出现。")
-            }
-        }
-    }
-
-    // ------------------------------------------------------ 弹窗
-    // 与一级页共用同一套「同步 nmcli 会冻结 UI」的处理：异步 + 弹窗。
-    property var wifiList: []
-
-    Connections {
-        target: systemTools
-        function onWifiScanFinished(networks) {
-            root.wifiList = networks
-            wifiScanPopup.close()
-        }
-        function onWifiConnectFinished(ok, message) {
-            wifiConnectPopup.close()
-            if (ok)
-                root.notifyRequested(I18n.t("已连接 %1").arg(wifiConnectPopup.targetSsid),
-                                     "", false)
-            else
-                root.notifyRequested(I18n.t("连接失败"), message, true)
-        }
-    }
-
-    Popup {
-        id: wifiConnectPopup
-        objectName: "adviceWifiConnectPopup"
-        property string targetSsid: ""
-        modal: true
-        anchors.centerIn: Overlay.overlay
-        width: 360 * Theme.scaleFactor
-        closePolicy: Popup.NoAutoClose
-        padding: Theme.gap
-        contentItem: ColumnLayout {
-            spacing: Theme.gap / 2
-            BusyIndicator {
-                Layout.alignment: Qt.AlignHCenter
-                running: wifiConnectPopup.visible
-                implicitWidth: 56 * Theme.scaleFactor
-                implicitHeight: 56 * Theme.scaleFactor
-            }
-            CarText {
-                Layout.fillWidth: true
-                horizontalAlignment: Text.AlignHCenter
-                wrapMode: Text.Wrap
-                text: I18n.t("正在连接 %1…").arg(wifiConnectPopup.targetSsid)
-            }
-            CarText {
-                Layout.fillWidth: true
-                horizontalAlignment: Text.AlignHCenter
-                fontPixelSize: Theme.fontCaption
-                subdued: true
-                text: I18n.t("认证中，最长 30 秒")
-            }
-        }
-    }
-
-    Popup {
-        id: wifiScanPopup
-        objectName: "adviceWifiScanPopup"
-        modal: true
-        anchors.centerIn: Overlay.overlay
-        width: 360 * Theme.scaleFactor
-        closePolicy: Popup.NoAutoClose
-        padding: Theme.gap
-        contentItem: ColumnLayout {
-            spacing: Theme.gap / 2
-            BusyIndicator {
-                Layout.alignment: Qt.AlignHCenter
-                running: wifiScanPopup.visible
-                implicitWidth: 56 * Theme.scaleFactor
-                implicitHeight: 56 * Theme.scaleFactor
-            }
-            CarText {
-                Layout.fillWidth: true
-                horizontalAlignment: Text.AlignHCenter
-                wrapMode: Text.Wrap
-                text: I18n.t("正在扫描 WiFi…")
-            }
-            CarText {
-                Layout.fillWidth: true
-                horizontalAlignment: Text.AlignHCenter
-                fontPixelSize: Theme.fontCaption
-                subdued: true
-                text: I18n.t("通常几秒内完成，最长 12 秒")
             }
         }
     }

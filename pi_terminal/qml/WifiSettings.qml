@@ -1,0 +1,165 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+// 设置 → 网络连接管理 → WiFi 连接（方案 §5.7：带屏机在设置页配网）。
+//
+// 原来这一块长在「智能建议助手 → 设置 → 网络与接入」里：搜「WiFi」会进到
+// 网络连接管理，进去却连不上网。配网是首次联网的必经步骤，必须留在设置里。
+//
+// 交互约束（与旧实现一致）：
+// - nmcli 是同步调用，最长阻塞 20 s，所以扫描/连接都必须异步 + 弹窗；
+// - 扫描结果列表在连接成功后刷新一次；
+// - 页面只发通知信号，不直接调宿主 notify()。
+SettingsGroup {
+    id: root
+    objectName: "wifiSettingsGroup"
+
+    signal keyboardRequested()
+    signal notifyRequested(string title, string message, bool important)
+
+    iconName: "wifi"
+    accentColor: "#35a9ff"
+    title: I18n.t("WiFi 连接")
+    subtitle: I18n.t("扫描并连接无线网络")
+
+    property var wifiList: []
+
+    // 当前链路：WiFi 优先，掉线后 30 s 内切有线（orpi-wifi-failover.timer）。
+    CarText {
+        Layout.fillWidth: true
+        wrapMode: Text.Wrap
+        fontPixelSize: Theme.fontCaption
+        subdued: true
+        text: systemTools.deviceStatus.wifiConnected
+              ? I18n.t("WiFi 已连接；掉线后 30 秒内自动切有线。")
+              : I18n.t("当前未连接 WiFi；有线仍可用时不影响使用。")
+    }
+
+    RowLayout {
+        Layout.fillWidth: true
+        spacing: Theme.gap / 2
+        CarButton {
+            objectName: "networkWifiScan"
+            Layout.fillWidth: true
+            text: systemTools.wifiScanning ? I18n.t("扫描中…") : I18n.t("扫描 WiFi")
+            enabled: !systemTools.wifiScanning
+            onClicked: {
+                wifiScanPopup.open()
+                systemTools.scanWifi()
+            }
+        }
+    }
+
+    CarField {
+        id: wifiPassword
+        objectName: "networkWifiPassword"
+        Layout.fillWidth: true
+        placeholderText: I18n.t("WiFi 密码（选中网络后填）")
+        echoMode: TextInput.Password
+        onKeyboardRequested: root.keyboardRequested()
+    }
+
+    Repeater {
+        model: root.wifiList
+        delegate: CarButton {
+            required property var modelData
+            Layout.fillWidth: true
+            text: modelData
+            onClicked: {
+                wifiConnectPopup.targetSsid = modelData
+                wifiConnectPopup.open()
+                systemTools.connectWifi(modelData, wifiPassword.text)
+            }
+        }
+    }
+
+    CarText {
+        Layout.fillWidth: true
+        wrapMode: Text.Wrap
+        fontPixelSize: Theme.fontCaption
+        subdued: true
+        visible: root.wifiList.length === 0
+        text: I18n.t("点「扫描 WiFi」列出网络。连接后系统保持 WiFi 优先，掉线 30 秒内切有线。")
+    }
+
+    Connections {
+        target: systemTools
+        function onWifiScanFinished(networks) {
+            root.wifiList = networks
+            wifiScanPopup.close()
+        }
+        function onWifiConnectFinished(ok, message) {
+            wifiConnectPopup.close()
+            if (ok)
+                root.notifyRequested(I18n.t("已连接 %1").arg(wifiConnectPopup.targetSsid), "", false)
+            else
+                root.notifyRequested(I18n.t("连接失败"), message, true)
+        }
+    }
+
+    Popup {
+        id: wifiConnectPopup
+        objectName: "networkWifiConnectPopup"
+        property string targetSsid: ""
+        modal: true
+        anchors.centerIn: Overlay.overlay
+        width: 360 * Theme.scaleFactor
+        closePolicy: Popup.NoAutoClose
+        padding: Theme.gap
+        contentItem: ColumnLayout {
+            spacing: Theme.gap / 2
+            BusyIndicator {
+                Layout.alignment: Qt.AlignHCenter
+                running: wifiConnectPopup.visible
+                implicitWidth: 56 * Theme.scaleFactor
+                implicitHeight: 56 * Theme.scaleFactor
+            }
+            CarText {
+                Layout.fillWidth: true
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.Wrap
+                text: I18n.t("正在连接 %1…").arg(wifiConnectPopup.targetSsid)
+            }
+            CarText {
+                Layout.fillWidth: true
+                horizontalAlignment: Text.AlignHCenter
+                fontPixelSize: Theme.fontCaption
+                subdued: true
+                text: I18n.t("认证中，最长 30 秒")
+            }
+        }
+    }
+
+    Popup {
+        id: wifiScanPopup
+        objectName: "networkWifiScanPopup"
+        modal: true
+        anchors.centerIn: Overlay.overlay
+        width: 360 * Theme.scaleFactor
+        closePolicy: Popup.NoAutoClose
+        padding: Theme.gap
+        contentItem: ColumnLayout {
+            spacing: Theme.gap / 2
+            BusyIndicator {
+                Layout.alignment: Qt.AlignHCenter
+                running: wifiScanPopup.visible
+                implicitWidth: 56 * Theme.scaleFactor
+                implicitHeight: 56 * Theme.scaleFactor
+            }
+            CarText {
+                Layout.fillWidth: true
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.Wrap
+                text: I18n.t("正在扫描 WiFi…")
+            }
+            CarText {
+                Layout.fillWidth: true
+                horizontalAlignment: Text.AlignHCenter
+                fontPixelSize: Theme.fontCaption
+                subdued: true
+                text: I18n.t("通常几秒内完成，最长 12 秒")
+            }
+        }
+    }
+}

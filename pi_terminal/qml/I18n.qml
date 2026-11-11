@@ -12,6 +12,38 @@ QtObject {
         return result
     }
     readonly property var words: ({
+        // 本轮：设置里的 WiFi 配网、建议历史、隐私恢复默认。
+        "WiFi、热点、联网总闸与各功能联网":"Wi-Fi, hotspot, master switch and per-app access",
+        "WiFi 连接":"Wi-Fi connection",
+        "扫描并连接无线网络":"Scan for and join wireless networks",
+        "WiFi 已连接；掉线后 30 秒内自动切有线。":"Wi-Fi connected; switches to wired within 30 seconds.",
+        "当前未连接 WiFi；有线仍可用时不影响使用。":"Not on Wi-Fi; wired still works.",
+        "扫描 WiFi":"Scan Wi-Fi",
+        "扫描中…":"Scanning…",
+        "WiFi 密码（选中网络后填）":"Wi-Fi password (fill after picking a network)",
+        "点「扫描 WiFi」列出网络。连接后系统保持 WiFi 优先，掉线 30 秒内切有线。":"Tap Scan Wi-Fi to list networks. Wi-Fi stays preferred; wired takes over within 30 seconds after a drop.",
+        "当前 WiFi：%1":"Wi-Fi: %1",
+        "WiFi：已连接":"Wi-Fi: connected",
+        "WiFi：未连接":"Wi-Fi: not connected",
+        "边：已配对 %1":"Edge: paired %1",
+        "边：未配对":"Edge: not paired",
+        "WiFi 配网、局域网发现与配对码都在「设置 → 网络连接管理」。":"Wi-Fi setup, LAN discovery and the pairing code are all in Settings -> Network.",
+        "建议链路与端侧模型":"Advice pipeline and on-device model",
+        "WiFi 与配对状态（在设置里修改）":"Wi-Fi and pairing status (change in Settings)",
+        "设备级状态（证书、磁盘、局域网）在「设置」里查看。":"Device-level status (certificate, disk, LAN) is in Settings.",
+        "恢复默认（个性化开、群体分析关、L1-out 开）":"Restore defaults (personalization on, group analytics off, L1-out on)",
+        "已恢复默认":"Defaults restored",
+        "个性化开、群体分析关、L1-out 开":"Personalization on, group analytics off, L1-out on",
+        "历史建议":"Advice history",
+        "正在读取…":"Loading…",
+        "还没有历史建议。规则建议会在数据上报时自动产生。":"No advice history yet. Rules produce advice as data arrives.",
+        "%1 条未读 · 点此标记已读":"%1 unread · tap to mark read",
+        "没有未读建议":"No unread advice",
+        "暂无未读建议":"No unread advice",
+        "自动刷新已暂停，点刷新重试":"Auto refresh paused; tap refresh to retry",
+        "网络刚恢复，暂不自动刷新":"Network just came back; not auto-refreshing yet",
+        "无法读取历史":"Cannot load history",
+        "网络与接入":"Network & access",
         // 首次开机向导（OOBE）。键是中文原文，值是英文；只加不存在的新键，
         // 已有的“返回/取消/继续/关机/电源/开始”直接复用原译文。
         "开始使用":"Get started",

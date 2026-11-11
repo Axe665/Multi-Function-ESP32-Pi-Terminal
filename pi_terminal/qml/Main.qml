@@ -583,6 +583,9 @@ ApplicationWindow {
     property string pendingExport:""
     // 设置主页的二级页索引：-1 = 主页；0..9 = 分类页。
     property int settingsSection:-1
+    // 审计/预览用：先存起来，等设置页组件创建完再落进 settingsSection
+    // （组件自己的 Component.onCompleted 会把 settingsSection 复位成 -1）。
+    property int pendingSettingsSection:-1
     // 设置主页分类卡片。match 只用于搜索过滤；adminOnly / hideForGuest
     // 沿用原分组的可见规则（开发者选项只给管理员，关于本机不给访客）。
     readonly property var settingsCards:[
@@ -593,7 +596,7 @@ ApplicationWindow {
         {icon:"language",color:"#27b7c5",title:I18n.t("语言 / Language"),subtitle:I18n.t("切换终端界面显示语言"),match:/语言|language|中文|english|英文/i},
         {icon:"volume_up",color:"#10b7a8",title:I18n.t("语音音色"),subtitle:I18n.t("播报音色、输出设备与媒体降音"),match:/语音|音色|播报|voice|tts|speech/i},
         {icon:"schedule",color:"#4c9dff",title:I18n.t("时间与报时"),subtitle:I18n.t("世界时钟校时与整点语音报时"),match:/时间|校时|报时|time|chime|alarm/i},
-        {icon:"wifi",color:"#35a9ff",title:I18n.t("网络连接管理"),subtitle:I18n.t("热点、联网总闸与各功能联网"),match:/网络|联网|热点|internet|network|权限|permission|wi.?fi|lan/i},
+        {icon:"wifi",color:"#35a9ff",title:I18n.t("网络连接管理"),subtitle:I18n.t("WiFi、热点、联网总闸与各功能联网"),match:/网络|联网|热点|internet|network|权限|permission|wi.?fi|lan/i},
         {icon:"code",color:"#85deff",title:I18n.t("开发者选项"),subtitle:I18n.t("运行时状态、日志、安全与沙箱"),match:/开发者|调试|沙箱|运行时|developer|debug|sandbox|runtime/i,adminOnly:true,action:"developer"},
         {icon:"info",color:"#4c9dff",title:I18n.t("关于本机"),subtitle:I18n.t("设备信息、版本与软件更新"),match:/关于|本机|版本|硬件|about|device|version|hardware|update/i,hideForGuest:true,action:"about"}
     ]
@@ -1670,6 +1673,29 @@ ApplicationWindow {
         }
         if(page>0){go(page);zoomAnimation.complete()}
     }
+    // 预览/审计：打开设置页并直接落到某个分类。
+    // 单独一个方法而不是给 auditPage 加参数：QML 方法按参数个数导出，
+    // 加参数会让原来的 auditPage(QVariant) 调用全部失效。
+    function auditPageWithSettings(page, settingsSection) {
+        if(Number(page)===4 && settingsSection!==undefined && Number(settingsSection)>=0)
+            win.pendingSettingsSection=Number(settingsSection)
+        auditPage(page)
+    }
+    // 截图/审计入口：打开页面内的二级面板（不改业务状态，只用于看布局）。
+    // 目前支持 advice-history / advice-settings。
+    function auditPanel(name) {
+        if(name==="developer") { win.developerPanelOpen=true; return true }
+        if(name==="advice-history") { if(advicePage) advicePage.openHistory(); return true }
+        // advice-settings 或 advice-settings:<分类序号>（分类序号同 AdviceSettings.cards）
+        if(String(name).indexOf("advice-settings")===0) {
+            if(!advicePage) return false
+            advicePage.openSettings()
+            const parts=String(name).split(":")
+            if(parts.length>1) advicePage.settingsSection=Number(parts[1])
+            return true
+        }
+        return false
+    }
     function auditNetworkPanel(show) {
         win.aboutDeviceOpen=false
         win.networkPermissionsOpen=show
@@ -2591,7 +2617,11 @@ ApplicationWindow {
             sourceComponent:Component {
         Item {
             // 主页与二级页在同一层：分类页盖在主页上，设置页关闭时整层一起卸载。
-            Component.onCompleted: win.settingsSection = -1
+            Component.onCompleted: {
+                // 预览/审计可以直接落到某个分类，其余情况停在分类列表。
+                win.settingsSection = win.pendingSettingsSection
+                win.pendingSettingsSection = -1
+            }
 
             Flickable {
                 id:settingsFlick;objectName:"settingsPage";clip:true;anchors.fill:parent
@@ -2823,6 +2853,16 @@ ApplicationWindow {
                                 onClicked:privacySettings.l1OutEnabled=!privacySettings.l1OutEnabled
                             }
                             CarText {text:I18n.t("关闭个性化后只做本地建议；关闭 L1-out 后不出端任何趋势。群体分析默认关闭，仅演示环境显式开启并记审计。");subdued:true;Layout.fillWidth:true;wrapMode:Text.Wrap}
+                            // 方案 §8.3 的默认口径：个性化开 / 群体关 / L1-out 开。
+                            // 三个开关逐个改很麻烦，且原来没有回默认值的入口。
+                            CarButton {
+                                objectName:"privacyResetDefaults"
+                                text:I18n.t("恢复默认（个性化开、群体分析关、L1-out 开）")
+                                onClicked:{
+                                    privacySettings.resetToDefaults()
+                                    notify(I18n.t("已恢复默认"),I18n.t("个性化开、群体分析关、L1-out 开"),false,I18n.t("隐私"),"shield")
+                                }
+                            }
                             // 方案 §0.2-12：边证书到期前 30 天告警。
                             CarText {
                                 objectName:"l1outCertificate"
@@ -2936,6 +2976,18 @@ ApplicationWindow {
                                 text:edgeDiscovery.scanning?I18n.t("扫描中…"):I18n.t("未发现可信边。mDNS 只做发现，连接仍走 mTLS。")
                                 subdued:true;Layout.fillWidth:true;wrapMode:Text.Wrap
                             }
+                            // 方案 §4.7：可疑广播拒绝数（原来只在建议设置里显示，属于设备级状态）。
+                            CarText {
+                                objectName:"edgeRejectedCount"
+                                visible:edgeDiscovery.rejected>0
+                                text:I18n.t("已拒绝可疑边广播：%1").arg(edgeDiscovery.rejected)
+                                color:Theme.warning;Layout.fillWidth:true;wrapMode:Text.Wrap
+                            }
+                            CarText {
+                                visible:edgeDiscovery.lastError.length>0
+                                text:I18n.t("mDNS 不可用：%1。可在 /etc/orange-pi-terminal/edge.json 配置静态地址。").arg(edgeDiscovery.lastError)
+                                subdued:true;Layout.fillWidth:true;wrapMode:Text.Wrap
+                            }
                             Repeater {
                                 model:edgeDiscovery.edges
                                 delegate: Column {
@@ -3018,6 +3070,16 @@ ApplicationWindow {
                                 color:"#57c7a3"
                                 Layout.fillWidth:true;wrapMode:Text.Wrap
                             }
+                        }
+
+                        // 方案 §5.7：WiFi 配网放在「网络连接管理」里（原来只在
+                        // 智能建议助手的设置里，搜「WiFi」进到这里反而连不上网）。
+                        WifiSettings {
+                            Layout.fillWidth:true
+                            visible:win.settingsSection===7
+                            headerVisible:false
+                            onKeyboardRequested:screenKeyboard.show()
+                            onNotifyRequested:function(title,message,important){notify(title,message,important,I18n.t("网络"),"wifi")}
                         }
 
                         NetworkPermissions {

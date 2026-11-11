@@ -37,6 +37,14 @@ Item {
     }
     // 二级页里选中的分类；-1 = 停在分类列表，>=0 = 打开三级详情。
     property int settingsSection: -1
+    // 建议历史（§4.5）：daemon 的 advice.history，与当前建议流分开显示。
+    property bool historyOpen: false
+    function openHistory() {
+        historyOpen = true
+        const result = hypervisorClient.requestAdviceHistory()
+        if (!result.ok)
+            root.notifyRequested(I18n.t("无法读取历史"), result.error || I18n.t("不可用"), true)
+    }
     // 与 AdviceSettings.cards 的顺序一一对应（只用来做三级页标题）。
     readonly property var settingsCardTitles: [
         I18n.t("运行状态"), I18n.t("本地推理"), I18n.t("网络与接入"), I18n.t("来源说明")
@@ -44,7 +52,9 @@ Item {
     // 切走/最小化时立即收起设置层，避免下次回来还停在上一个菜单。
     onActiveChanged: if (!active) {
         settingsOpen = false
+        historyOpen = false
         if (settingsLayer) settingsLayer.hideImmediately()
+        if (historyLayer) historyLayer.hideImmediately()
     }
 
     readonly property bool twoPane: width >= 760 * uiScale
@@ -185,6 +195,13 @@ Item {
                     enabled: !hypervisorClient.localInference && hypervisorClient.connected
                     onClicked: root.requestAdvice()
                 }
+                IconButton {
+                    objectName: "advicePageHistory"
+                    iconName: "history"
+                    label: I18n.t("历史建议")
+                    visible: hypervisorClient.connected && !root.settingsOpen
+                    onClicked: root.openHistory()
+                }
                 // 页面设置入口：最右，与高频操作之间留一格，避免误触。
                 Item { Layout.preferredWidth: Theme.gap / 2 }
                 IconButton {
@@ -291,15 +308,30 @@ Item {
                                 return I18n.t("来源 %1 · 置信度 %2").arg(root.originLabel).arg(confidence)
                             }
                         }
-                        // 未读是「还有多少条没看」的提示，点右栏即可看。
-                        CarText {
-                            objectName: "adviceAssistantUnread"
+                        // 未读：点一下即标记已读（接 HypervisorClient::markAdviceRead）。
+                        // 之前只显示数字没有写入点，未读永远不清零。
+                        Item {
                             Layout.fillWidth: true
-                            horizontalAlignment: Text.AlignHCenter
-                            color: hypervisorClient.adviceUnreadCount > 0 ? Theme.pastel : Theme.disabledText
-                            text: hypervisorClient.adviceUnreadCount > 0
-                                  ? I18n.t("%1 条未读").arg(hypervisorClient.adviceUnreadCount)
-                                  : I18n.t("没有未读建议")
+                            implicitHeight: unreadText.implicitHeight
+                            CarText {
+                                id: unreadText
+                                anchors.fill: parent
+                                horizontalAlignment: Text.AlignHCenter
+                                color: unreadMouse.containsMouse && hypervisorClient.adviceUnreadCount > 0
+                                       ? Theme.foreground
+                                       : (hypervisorClient.adviceUnreadCount > 0 ? Theme.pastel : Theme.disabledText)
+                                text: hypervisorClient.adviceUnreadCount > 0
+                                      ? I18n.t("%1 条未读 · 点此标记已读").arg(hypervisorClient.adviceUnreadCount)
+                                      : I18n.t("没有未读建议")
+                            }
+                            MouseArea {
+                                id: unreadMouse
+                                objectName: "adviceAssistantUnreadTap"
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                enabled: hypervisorClient.adviceUnreadCount > 0
+                                onClicked: hypervisorClient.markAdviceRead()
+                            }
                         }
                     }
                 }
@@ -681,6 +713,167 @@ Item {
                 onClicked: {
                     localInferencePopup.close()
                     systemTools.resumeBackground()
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------ 二级：建议历史
+    // daemon 侧 advice.history 读 analytics.advice（同一 subject，最多 100 条）。
+    // 与当前建议流分开：历史页只读，不覆盖「提建议」的结果。
+    RightSlidePage {
+        id: historyLayer
+        objectName: "adviceHistoryLayer"
+        // 必须高于设置层（20）与设置三级层（200），否则会被压在下面。
+        z: 300
+        width: root.width
+        height: root.height
+        y: 0
+        open: root.historyOpen
+        onCloseRequested: root.historyOpen = false
+
+        Rectangle {
+            anchors.fill: parent
+            radius: Theme.shapeLarge
+            color: Theme.surfaceContainer
+            antialiasing: true
+        }
+
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: Theme.gap
+            radius: Theme.shapeLarge
+            color: Theme.surface
+            border.color: Theme.outlineVariant
+            border.width: 1
+
+            ColumnLayout {
+                x: Theme.gap
+                y: Theme.gap
+                width: Math.max(1, parent.width - Theme.gap * 2)
+                height: Math.max(1, parent.height - Theme.gap * 2)
+                spacing: Theme.gap
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: Theme.gap / 2
+                    CarText {
+                        Layout.fillWidth: true
+                        heading: true
+                        elide: Text.ElideRight
+                        text: I18n.t("历史建议")
+                    }
+                    IconButton {
+                        objectName: "adviceHistoryRefresh"
+                        iconName: "refresh"
+                        label: I18n.t("刷新")
+                        onClicked: hypervisorClient.requestAdviceHistory()
+                    }
+                    IconButton {
+                        objectName: "adviceHistoryBack"
+                        iconName: "arrow_back"
+                        label: I18n.t("返回")
+                        Layout.rightMargin: Theme.gap
+                        onClicked: root.historyOpen = false
+                    }
+                }
+
+                CarText {
+                    Layout.fillWidth: true
+                    visible: hypervisorClient.adviceHistoryLoading
+                    subdued: true
+                    text: I18n.t("正在读取…")
+                }
+                CarText {
+                    Layout.fillWidth: true
+                    visible: !hypervisorClient.adviceHistoryLoading
+                             && (hypervisorClient.adviceHistory || []).length === 0
+                    subdued: true
+                    wrapMode: Text.Wrap
+                    text: I18n.t("还没有历史建议。规则建议会在数据上报时自动产生。")
+                }
+
+                Flickable {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    clip: true
+                    contentWidth: width
+                    contentHeight: historyColumn.implicitHeight
+                    boundsBehavior: Flickable.StopAtBounds
+                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                    ColumnLayout {
+                        id: historyColumn
+                        width: parent.width
+                        spacing: Theme.gap / 2
+
+                        Repeater {
+                            model: hypervisorClient.adviceHistory || []
+                            delegate: Rectangle {
+                                id: historyRow
+                                required property var modelData
+                                required property int index
+                                Layout.fillWidth: true
+                                implicitHeight: historyRowLayout.implicitHeight + Theme.gap
+                                radius: Theme.shapeSmall
+                                color: Theme.surfaceContainer
+                                border.width: 1
+                                border.color: Theme.outlineVariant
+
+                                RowLayout {
+                                    id: historyRowLayout
+                                    anchors.fill: parent
+                                    anchors.margins: Theme.gap / 2
+                                    spacing: Theme.gap / 2
+
+                                    Rectangle {
+                                        Layout.preferredWidth: 8 * root.uiScale
+                                        Layout.preferredHeight: 8 * root.uiScale
+                                        Layout.alignment: Qt.AlignTop
+                                        radius: width / 2
+                                        color: historyRow.modelData.risk === "alert" ? Theme.danger
+                                             : historyRow.modelData.risk === "watch" ? Theme.warning
+                                             : Theme.pastel
+                                    }
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 0
+                                        CarText {
+                                            Layout.fillWidth: true
+                                            wrapMode: Text.Wrap
+                                            text: historyRow.modelData.text || ""
+                                        }
+                                        CarText {
+                                            Layout.fillWidth: true
+                                            fontPixelSize: Theme.fontCaption
+                                            subdued: true
+                                            text: {
+                                                const at = Number(historyRow.modelData.generated_at || 0)
+                                                const when = at > 0
+                                                    ? Qt.formatDateTime(new Date(at), "MM-dd hh:mm")
+                                                    : ""
+                                                const source = String(historyRow.modelData.source || "")
+                                                const origin = source === "api" ? I18n.t("云端")
+                                                             : source === "model" ? I18n.t("本地模型")
+                                                             : I18n.t("本地规则")
+                                                return when.length > 0
+                                                       ? I18n.t("%1 · %2 · 模块 %3")
+                                                             .arg(when).arg(origin)
+                                                             .arg(historyRow.modelData.module_id || 0)
+                                                       : origin
+                                            }
+                                        }
+                                    }
+                                    CarText {
+                                        Layout.alignment: Qt.AlignTop
+                                        fontPixelSize: Theme.fontCaption
+                                        subdued: true
+                                        text: root.riskLabel(historyRow.modelData.risk)
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

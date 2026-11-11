@@ -22,11 +22,11 @@ ColumnLayout {
     // 颜色取自应用卡片已有的那组 accentColor，不新造色。
     readonly property var cards: [
         { icon: "developer_board", color: "#5ec9a0",
-          title: I18n.t("运行状态"), subtitle: I18n.t("连接、端侧模型与证书") },
+          title: I18n.t("运行状态"), subtitle: I18n.t("建议链路与端侧模型") },
         { icon: "memory", color: "#8f7bff",
           title: I18n.t("本地推理"), subtitle: I18n.t("超时与后台暂停") },
         { icon: "wifi", color: "#35a9ff",
-          title: I18n.t("网络与接入"), subtitle: I18n.t("局域网、WiFi 与配对") },
+          title: I18n.t("网络与接入"), subtitle: I18n.t("WiFi 与配对状态（在设置里修改）") },
         { icon: "info", color: "#4c9dff",
           title: I18n.t("来源说明"), subtitle: I18n.t("建议从哪来、忽略规则") }
     ]

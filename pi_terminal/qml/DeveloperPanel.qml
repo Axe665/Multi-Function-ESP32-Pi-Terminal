@@ -21,6 +21,8 @@ RightSlidePage {
     property string hotspotText: ""
     property string cacheText: ""
     property string logsText: ""
+    // 方案 §11.4 / §4.3：daemon health（数据质量、模型可用性、磁盘、RTC）。
+    property string healthText: ""
     property string statusText: ""
     property string bridgeId: ""
     property string bridgeKey: ""
@@ -46,11 +48,19 @@ RightSlidePage {
              + "\n\n=== NETWORK ===\n" + networkText
              + "\n\n=== STORAGE & CACHE ===\n" + cacheText
              + "\n\n=== NET POLICY / HELPER ===\n" + policyText
+             + "\n\n=== HYPERVISOR HEALTH ===\n" + healthText
              + "\n\n=== LOGS ===\n" + logsText
     }
 
     function reload() {
         runtimeText = developerProbe.runtimeJson
+        // health 是异步 IPC：先取本地文本，回调到了再刷新 healthText。
+        if (typeof hypervisorClient !== "undefined" && hypervisorClient) {
+            const asked = hypervisorClient.refreshHealth()
+            healthText = asked.ok ? "requesting..." : ("unavailable: " + String(asked.error || ""))
+        } else {
+            healthText = "HypervisorClient unavailable"
+        }
         sessionText = dump({
             activeUserId: sessionManager.activeUserId,
             activeDisplayName: sessionManager.activeDisplayName,
@@ -257,6 +267,29 @@ RightSlidePage {
                             CarText { text: "TEST MODE"; heading: true; Layout.fillWidth: true }
                             CarButton { objectName: "developerOpenTestMode"; text: "Open test mode"
                                 onClicked: win.testModeOpen = true }
+
+                            // 方案 §4.1 report.now：手动触发一次 5 min 批次上报。
+                            // 原来只有 IPC 和客户端方法，界面上没有任何入口。
+                            CarText { text: "HYPERVISOR"; heading: true; Layout.fillWidth: true }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                CarButton {
+                                    objectName: "developerReportNow"; text: "Report now"
+                                    onClicked: {
+                                        const r = hypervisorClient.reportNow()
+                                        page.statusText = r.ok
+                                            ? ("report.now: queued, flushed=" + String(r.flushed !== undefined ? r.flushed : "?"))
+                                            : ("report.now failed: " + String(r.error || ""))
+                                    }
+                                }
+                                CarButton {
+                                    objectName: "developerRefreshHealth"; text: "Refresh health"
+                                    onClicked: {
+                                        const r = hypervisorClient.refreshHealth()
+                                        if (!r.ok) page.statusText = "health failed: " + String(r.error || "")
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -273,6 +306,7 @@ RightSlidePage {
                             { title: "HOTSPOT", text: page.hotspotText, height: 170 },
                             { title: "STORAGE & CACHE", text: page.cacheText, height: 200 },
                             { title: "NET POLICY / HELPER", text: page.policyText, height: 200 },
+                            { title: "HYPERVISOR HEALTH", text: page.healthText, height: 320 },
                             { title: "LOGS", text: page.logsText, height: 260 }
                         ]
                         delegate: Rectangle {
@@ -306,5 +340,11 @@ RightSlidePage {
                 }
             }
         }
+    }
+
+    // health 是异步回调：属性变化时把结果落到面板文本里。
+    Connections {
+        target: typeof hypervisorClient !== "undefined" ? hypervisorClient : null
+        function onHealthChanged() { page.healthText = page.dump(hypervisorClient.health) }
     }
 }

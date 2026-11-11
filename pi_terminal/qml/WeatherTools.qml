@@ -257,7 +257,7 @@ Item {
                     iconName: "refresh"
                     label: I18n.t("刷新天气")
                     enabled: engine !== null && !engine.loading
-                    onClicked: if (engine) engine.refresh()
+                    onClicked: if (engine) engine.refreshManually()
                 }
                 // 页面设置入口：放在最右、与高频操作之间留一个 gap，避免误触。
                 Item { Layout.preferredWidth: Theme.gap / 2 }
@@ -462,7 +462,7 @@ Item {
                             CarButton {
                                 text: I18n.t("重试")
                                 enabled: root.engine !== null && !root.engine.loading
-                                onClicked: if (root.engine) root.engine.refresh()
+                                onClicked: if (root.engine) root.engine.refreshManually()
                             }
                         }
                         // 24 小时横向条：时间 / 图标 / 温度 / 降水概率

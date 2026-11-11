@@ -22,6 +22,37 @@ Item {
     property int placeIndex: 0
     property string units: "metric"                 // metric | imperial
     property int refreshMinutes: 15
+    // 报告 §9.3：有限超时/有上限自动重试/流量上限。
+    // 自动刷新在预算用尽后停下，必须用户手动点刷新才恢复（不自己无限重试）。
+    property bool autoRefreshPaused: false
+    // 网络刚恢复的 60 s 内不允许自动拉取，避免一恢复就自动下载。
+    property double networkRecoveredAt: 0
+    property bool currentRefreshManual: false
+    function budget() { return typeof fetchBudget !== "undefined" && fetchBudget ? fetchBudget : null }
+    function requestTimeoutMs() {
+        const b = budget()
+        return b ? b.timeoutMs() : 15000
+    }
+    function autoRefreshAllowed() {
+        if (autoRefreshPaused) return false
+        const b = budget()
+        if (!b) return true
+        // 累计预算用尽就停自动刷新（用户点刷新会重置重试预算，但流量预算不重置）。
+        if (b.usedBytes >= b.byteBudget) return false
+        const recovered = networkRecoveredAt > 0 && (Date.now() - networkRecoveredAt) < 60000
+        return b.autoDownloadAllowed(0, recovered)
+    }
+    function noteAutoFailure() {
+        const b = budget()
+        if (!b) return
+        if (!b.consumeAutoRetry()) autoRefreshPaused = true
+    }
+    function noteResponseBytes(count) {
+        const b = budget()
+        if (!b) return
+        // 记账失败 = 超出单次上限或累计预算：之后不再自动刷新。
+        if (!b.recordBytes(count)) autoRefreshPaused = true
+    }
     property var sources: WeatherMath.defaultSources()
     property string openWeatherKey: ""
     property string openWeatherMode: "onecall"      // onecall | 2.5
@@ -336,8 +367,25 @@ Item {
         attempt = 0
     }
 
-    function refresh() {
+    // QML 方法按参数个数导出给 QMetaObject：refresh() 必须保持零参
+    // （测试与自动刷新都按零参调用），用户主动重试单独一个入口。
+    function refresh() { doRefresh(false) }
+    function refreshManually() { doRefresh(true) }
+    function doRefresh(manual) {
         if (loading) return
+        const b = budget()
+        if (manual) {
+            // 用户主动重试：这是唯一重置自动重试预算的入口。
+            if (b) b.userRetry()
+            autoRefreshPaused = false
+        } else if (!autoRefreshAllowed()) {
+            // 预算用尽或网络刚恢复：不自动拉取，保留现有数据。
+            error = autoRefreshPaused ? I18n.t("自动刷新已暂停，点刷新重试")
+                                      : I18n.t("网络刚恢复，暂不自动刷新")
+            stale = model !== null
+            return
+        }
+        currentRefreshManual = !!manual
         cancelRequests()
         // 联网总开关关着：一个请求都不发，保留现有数据并如实说明原因。
         if (!networkAllowed()) {
@@ -365,6 +413,8 @@ Item {
             stale = model !== null
             if (error === "") error = I18n.t("所有数据源都不可用")
             else error = I18n.t("所有数据源均不可用") + " " + error
+            // 一次「所有源都失败」消耗一次自动重试；用尽后停到用户手动刷新。
+            if (!currentRefreshManual) noteAutoFailure()
             return
         }
         const id = queue[attempt++]
@@ -382,6 +432,7 @@ Item {
                 onError(request.status === 0 ? I18n.t("网络不可用或服务不可达") : ("HTTP " + request.status))
                 return
             }
+            noteResponseBytes(String(request.responseText || "").length)
             let parsed = null
             try {
                 parsed = JSON.parse(request.responseText)
@@ -395,7 +446,7 @@ Item {
             if (capture === generation) onError(I18n.t("请求超时"))
         }
         request.open("GET", url)
-        request.timeout = 15000
+        request.timeout = requestTimeoutMs()
         if (headers) {
             for (const name in headers) {
                 try { request.setRequestHeader(name, headers[name]) } catch (headerError) {}
@@ -583,6 +634,15 @@ Item {
         repeat: true
         running: engine.active && !engine.loading
         onTriggered: engine.refresh()
+    }
+
+    // 联网总闸重新打开 = 网络刚恢复：60 s 内不自动拉取（报告 §9.3 第 6 条）。
+    // 不能写 onEnabledChanged：根对象是 Item，"enabled" 是它的属性，同名会与
+    // 属性变更信号冲突（Qt 6 直接报 Duplicate method name）。NetworkGate 的
+    // enabled 与其它属性共用 changed()，这里统一接 changed 再判断。
+    Connections {
+        target: typeof networkGate !== "undefined" && networkGate ? networkGate : null
+        function onChanged() { if (networkGate.enabled) engine.networkRecoveredAt = Date.now() }
     }
 
     Component.onCompleted: load()
