@@ -916,8 +916,15 @@ void HypervisorClient::flushPendingRecords()
     const QVector<QJsonObject> pending = pendingRecords_;
     pendingRecords_.clear();
     qInfo().noquote() << "flushPendingRecords:" << pending.size();
-    for (const QJsonObject &params : pending)
-        sendRequest(QStringLiteral("record"), params, nullptr);
+    for (const QJsonObject &params : pending) {
+        const QString record = params.value(QStringLiteral("record")).toString();
+        sendRequest(QStringLiteral("record"), params, [record](const QJsonObject &response) {
+            if (!response.value(QStringLiteral("ok")).toBool())
+                qWarning().noquote() << "flush record" << record << "rejected:"
+                                     << response.value(QStringLiteral("error")).toObject()
+                                            .value(QStringLiteral("code")).toString();
+        });
+    }
 }
 
 void HypervisorClient::refreshNext(int generation, int index, const QVariantList &rows)

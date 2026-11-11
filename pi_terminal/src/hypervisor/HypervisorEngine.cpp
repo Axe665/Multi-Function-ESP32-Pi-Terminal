@@ -56,8 +56,10 @@ QStringList legacyRecordFields(const QString &record)
     return {};
 }
 
+// §3.2 的 kind 白名单必须覆盖 appendMeasurement 写入的 measurement，
+// 否则血压记录会被 daemon 以 INVALID_ARGUMENT 静默拒绝。
 const QStringList kRecordKinds{QStringLiteral("sample"), QStringLiteral("event"),
-                               QStringLiteral("state")};
+                               QStringLiteral("state"), QStringLiteral("measurement")};
 const QStringList kReportReasons{QStringLiteral("manual"), QStringLiteral("timer"),
                                  QStringLiteral("retry"), QStringLiteral("shutdown")};
 // hello 允许 60 s 时钟偏差；有效期最长 24 h。
