@@ -12,6 +12,8 @@ ColumnLayout {
     // 0 运行状态 / 1 本地推理 / 2 网络与接入 / 3 来源说明
     property int section: 0
     property real uiScale: 1
+    // 推理超时档位；默认值 60 s 在 C++（SystemTools::adviceTimeoutMs）。
+    readonly property var timeoutOptions: [30, 60, 120]
     signal keyboardRequested()
     signal notifyRequested(string title, string message, bool important)
 

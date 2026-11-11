@@ -151,17 +151,6 @@ Item {
                 Layout.fillWidth: true
                 spacing: Theme.gap / 2
 
-                Image {
-                    // 48dp 下线稿仍偏淡：页头这一枚用带底徽章，保证一眼能认出。
-                    Layout.preferredWidth: 48 * root.uiScale
-                    Layout.preferredHeight: 48 * root.uiScale
-                    source: "qrc:/pastel/pastel-badge.png"
-                    sourceSize.width: Layout.preferredWidth * 2
-                    sourceSize.height: Layout.preferredHeight * 2
-                    fillMode: Image.PreserveAspectFit
-                    smooth: true
-                    mipmap: true
-                }
                 ColumnLayout {
                     Layout.fillWidth: false
                     Layout.maximumWidth: Math.max(160 * root.uiScale, root.width * 0.42)
@@ -182,7 +171,6 @@ Item {
                         objectName: "advicePageSubtitle"
                         Layout.fillWidth: true
                         subdued: true
-                        fontPixelSize: Theme.fontCaption
                         maximumLineCount: 1
                         elide: Text.ElideRight
                         text: root.connectionLabel
@@ -261,7 +249,6 @@ Item {
                             objectName: "adviceAssistantState"
                             Layout.fillWidth: true
                             horizontalAlignment: Text.AlignHCenter
-                            fontPixelSize: Theme.fontCaption
                             subdued: true
                             wrapMode: Text.Wrap
                             text: root.connectionLabel
@@ -271,7 +258,6 @@ Item {
                         CarText {
                             Layout.fillWidth: true
                             horizontalAlignment: Text.AlignHCenter
-                            fontPixelSize: Theme.fontCaption
                             color: Theme.pastelSoft
                             text: {
                                 const first = (hypervisorClient.advice || [])[0]
@@ -285,7 +271,6 @@ Item {
                             objectName: "adviceAssistantUnread"
                             Layout.fillWidth: true
                             horizontalAlignment: Text.AlignHCenter
-                            fontPixelSize: Theme.fontCaption
                             color: hypervisorClient.adviceUnreadCount > 0 ? Theme.pastel : Theme.disabledText
                             text: hypervisorClient.adviceUnreadCount > 0
                                   ? I18n.t("%1 条未读").arg(hypervisorClient.adviceUnreadCount)
@@ -374,21 +359,18 @@ Item {
                                                 CarText {
                                                     width: parent.width
                                                     wrapMode: Text.Wrap
-                                                    fontPixelSize: Theme.fontCaption
                                                     text: modelData.text
                                                 }
                                                 RowLayout {
                                                     width: parent.width
                                                     spacing: Theme.gap / 2
                                                     CarText {
-                                                        fontPixelSize: Theme.fontCaption
                                                         color: modelData.risk === "alert"
                                                                ? Theme.warning : Theme.pastelSoft
                                                         text: root.riskLabel(modelData.risk) + " · "
                                                               + Math.round((modelData.confidence || 0) * 100) + "%"
                                                     }
                                                     CarText {
-                                                        fontPixelSize: Theme.fontCaption
                                                         subdued: true
                                                         text: (modelData.ruleId || "").indexOf("llm.") === 0 ? I18n.t("LLM")
                                                              : (modelData.ruleId || "").indexOf("model.") === 0 ? I18n.t("模型")
@@ -434,7 +416,6 @@ Item {
                                 CarText {
                                     Layout.fillWidth: true
                                     horizontalAlignment: Text.AlignHCenter
-                                    fontPixelSize: Theme.fontCaption
                                     subdued: true
                                     wrapMode: Text.Wrap
                                     text: I18n.t("规则会在数据上报时自动评估。想立刻看结果，点「提建议」。")
