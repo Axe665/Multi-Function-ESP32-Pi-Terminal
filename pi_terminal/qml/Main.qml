@@ -2885,6 +2885,7 @@ ApplicationWindow {
                         PastelAssistant {
                             Layout.fillWidth:true
                             visible:win.settingsSection===3
+                            onKeyboardRequested:screenKeyboard.show()
                         }
 
                         SettingsGroup {
@@ -3762,7 +3763,23 @@ ApplicationWindow {
                             }
                         }
                     }
-                }
+                                        Rectangle {
+                            objectName:"quickNetworkStatus"
+                            Layout.columnSpan:2
+                            Layout.fillWidth:true
+                            Layout.preferredHeight:88*uiScale
+                            color:"transparent"
+                            GlassSurface {blurCacheTexture:win.panelBlurTexture;anchors.fill:parent;color:Theme.background;radius:Theme.shapeLarge;blurEnabled:!repairRawQuickBlur;staticBlur:true;blurStrength:3.2;tintOpacity:0.30}
+                            RowLayout {anchors.fill:parent;anchors.margins:Theme.gap/1.5;spacing:Theme.gap/2
+                                MaterialIcon {name:systemTools.deviceStatus.wifiConnected?"wifi":systemTools.deviceStatus.networkOnline?"lan":"wifi_off";Layout.preferredWidth:24*uiScale;Layout.preferredHeight:24*uiScale}
+                                ColumnLayout {Layout.fillWidth:true;spacing:0
+                                    CarText {text:I18n.t("网络连接");subdued:true;Layout.fillWidth:true;maximumLineCount:1;elide:Text.ElideRight}
+                                    CarText {text:systemTools.deviceStatus.wifiConnected?I18n.t("WiFi 已连接"):systemTools.deviceStatus.networkOnline?I18n.t("有线已连接"):I18n.t("离线");Layout.fillWidth:true;maximumLineCount:1;elide:Text.ElideRight}
+                                }
+                                Rectangle {Layout.preferredWidth:10*uiScale;Layout.preferredHeight:10*uiScale;radius:5*uiScale;color:systemTools.deviceStatus.networkOnline?"#4fd4a4":Theme.warning}
+                            }
+                        }
+}
                         }
                     }
                     Flickable {

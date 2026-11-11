@@ -14,6 +14,9 @@ SettingsGroup {
     headerVisible: false
     accentColor: Theme.pastel
 
+    // 宿主 Main.qml 收到后再转给 screenKeyboard（键盘对象归 Main 管）。
+    signal keyboardRequested()
+
     // 头部：品牌 logo + 一句话状态。
     RowLayout {
         Layout.fillWidth: true
@@ -147,6 +150,7 @@ SettingsGroup {
             Layout.fillWidth: true
             placeholderText: I18n.t("WiFi 密码（选中网络后填）")
             echoMode: TextInput.Password
+            onKeyboardRequested: root.keyboardRequested()
         }
     }
     Repeater {
