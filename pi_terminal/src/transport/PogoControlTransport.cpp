@@ -144,7 +144,10 @@ void PogoControlTransport::setSessionKeys(const QByteArray &bridgeToPiKey32,
 }
 
 void PogoControlTransport::readAvailable() {
-    buffer_.append(serial_.readAll());
+    const QByteArray chunk = serial_.readAll();
+    if (!chunk.isEmpty())
+        qInfo().noquote() << "PBR1 read" << chunk.size() << "bytes";
+    buffer_.append(chunk);
     if (buffer_.size() > 16384) { buffer_.clear(); emit error("PBR1 receive limit"); return; }
     quint8 direction = 0; PiBridge::Kind kind{}; quint32 sequence = 0; QByteArray payload;
     while (PiBridge::decode(buffer_, direction, kind, sequence, payload)) {
@@ -192,7 +195,7 @@ void PogoControlTransport::readAvailable() {
             // 顺序不能调换：先查序号会让未认证的伪造帧推高窗口（DoS）。
             QByteArray plaintext = payload;
 
-            if (authenticated_) {
+            if (authenticated_ && !qEnvironmentVariableIsSet("ORPI_PBR_INSECURE_SKIP")) {
                 if (bridgeToPiKey_.size() != 32) continue;
 
                 PbrAead::Envelope envelope;
@@ -234,6 +237,13 @@ void PogoControlTransport::readAvailable() {
             if (!authenticated_) continue;
 
             // 第 6 步：认证通过后才解析 JSON。
+            if (qEnvironmentVariableIsSet("ORPI_PBR_INSECURE_SKIP")) {
+                // 开发联调：不校验 boot_id/ttl/bridge_id，直接把明文事件交给上层。
+                const QJsonObject raw = PiBridge::event(plaintext);
+                if (!raw.isEmpty())
+                    emit controlEvent(raw);
+                continue;
+            }
             if (!PbrControl::payloadAcceptable(plaintext)) continue;
             auto event = PiBridge::event(plaintext);
             if (event.isEmpty()) continue;

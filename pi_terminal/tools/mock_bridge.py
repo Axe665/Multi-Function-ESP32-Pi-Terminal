@@ -40,6 +40,8 @@ class MockBridge:
                 module_instance=instance,
                 slot_id=0,
                 binding_generation='22' * 16,
+                ttl_ms=3000,
+                event_id=self.sequence,
             )
             if event == 'attach':
                 payload['module_config'] = {'schema': 'module-transport-v1',

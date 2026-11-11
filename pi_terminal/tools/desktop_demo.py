@@ -37,7 +37,20 @@ def main():
     arch = json.loads((plugin / 'manifest.json').read_text())['host_arch'][0]
     package_tool.build(plugin, work / 'http', work / 'keys/private.pem', arch)
     token = secrets.token_hex(24)
-    tcp, http = services(work / 'http', token)
+    # §0.8.1：模块业务面是 TLS server，Pi 用 SHA-256 指纹固定；mock 也必须走 TLS。
+    import hashlib
+    tls_dir = work / 'tls'
+    tls_dir.mkdir(parents=True, exist_ok=True)
+    tls_cert = tls_dir / 'cert.pem'
+    tls_key = tls_dir / 'key.pem'
+    if not tls_cert.exists():
+        subprocess.run(['openssl','req','-x509','-newkey','rsa:2048','-nodes','-days','365',
+                        '-keyout',str(tls_key),'-out',str(tls_cert),
+                        '-subj','/CN=mock-module'], check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    tls_pin = hashlib.sha256(subprocess.check_output(
+        ['openssl','x509','-in',str(tls_cert),'-outform','DER'])).hexdigest()
+    tcp, http = services(work / 'http', token, tls=(tls_cert, tls_key))
     bridge = MockBridge()
     config = dict(python=sys.executable, package_tool=str(root / 'tools/package_tool.py'),
                   public_key=str(work / 'keys/public.pem'), cache=str(work / 'cache'),
@@ -59,9 +72,9 @@ def main():
                 shutil.copy2(source/name,plugin_folder/name)
             shutil.copytree(source/'qml',plugin_folder/'qml',dirs_exist_ok=True)
             package_tool.build(plugin_folder,folder/'http',work/'keys/private.pem',arch)
-            device,web=services(folder/'http',token,module_id=module_id)
+            device,web=services(folder/'http',token,module_id=module_id,tls=(tls_cert,tls_key))
             extra_services.extend((device,web))
-            config['modules'][str(module_id)]=dict(transport_mode='fixed_hotspot_lan',address='127.0.0.1',port=device.server_address[1],token=token,package_url=f'http://127.0.0.1:{web.server_port}')
+            config['modules'][str(module_id)]=dict(transport_mode='fixed_hotspot_lan',address='127.0.0.1',port=device.server_address[1],token=token,package_url=f'http://127.0.0.1:{web.server_port}',pin_sha256=tls_pin)
         # 血压假数据模块（module_id 201）：复用 example 的 host 库，QML 定时写读数。
         bp_source = root / 'modules/blood_pressure'
         bp_folder = work / 'blood_pressure'
@@ -72,12 +85,12 @@ def main():
                      bp_plugin / 'libexample_module.so')
         shutil.copytree(bp_source / 'qml', bp_plugin / 'qml', dirs_exist_ok=True)
         package_tool.build(bp_plugin, bp_folder / 'http', work / 'keys/private.pem', arch)
-        bp_device, bp_web = services(bp_folder / 'http', token, module_id=201)
+        bp_device, bp_web = services(bp_folder / 'http', token, module_id=201, tls=(tls_cert, tls_key))
         extra_services.extend((bp_device, bp_web))
         config['modules']['201'] = dict(
             transport_mode='fixed_hotspot_lan', address='127.0.0.1',
             port=bp_device.server_address[1], token=token,
-            package_url=f'http://127.0.0.1:{bp_web.server_port}')
+            package_url=f'http://127.0.0.1:{bp_web.server_port}', pin_sha256=tls_pin)
 
     if '--paint-test' in extra:
         config['modules']={'80':config['modules']['80']}
