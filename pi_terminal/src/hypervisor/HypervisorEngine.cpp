@@ -599,7 +599,8 @@ QJsonObject HypervisorEngine::hello(const QJsonObject &params, Session *session,
         {QStringLiteral("protocol"), ipc::kProtocolVersion},
         {QStringLiteral("capabilities"),
          QJsonArray{QStringLiteral("record"), QStringLiteral("advise"),
-                    QStringLiteral("advice.req"), QStringLiteral("features.req"),
+                    QStringLiteral("advice.req"), QStringLiteral("advice.history"),
+                    QStringLiteral("features.req"),
                     QStringLiteral("db.grant"), QStringLiteral("report.now"),
                     QStringLiteral("privacy.set"), QStringLiteral("privacy.delete"),
                     QStringLiteral("health"), QStringLiteral("hello.sig"),
@@ -741,6 +742,30 @@ QJsonObject HypervisorEngine::record(const QJsonObject &params, Session *session
     }
     if (groupAnalyticsEnabled_ && serverSide_.enabled()) serverSide_.flush(store_, nowMs, false);
     return ipc::success(QString(), withAck(result));
+}
+
+QJsonObject HypervisorEngine::adviceHistory(const QJsonObject &params, Session *session)
+{
+    if (!session || !session->bound)
+        return ipc::failure(QString(), QStringLiteral("NO_SESSION"), QStringLiteral("hello required"));
+    // limit 只做上限裁剪，不报错：客户端传大值也只会拿到 200 条。
+    const int limit = qBound(1, params.value(QStringLiteral("limit")).toInt(50), 200);
+    QJsonArray items;
+    for (const QVariantMap &row : analytics_.recentAdvice(session->userKey, limit)) {
+        items.append(QJsonObject{
+            {QStringLiteral("module_id"), row.value(QStringLiteral("module_id")).toInt()},
+            {QStringLiteral("text"), row.value(QStringLiteral("text")).toString()},
+            {QStringLiteral("risk"), row.value(QStringLiteral("risk")).toString()},
+            {QStringLiteral("confidence"), row.value(QStringLiteral("confidence")).toDouble()},
+            {QStringLiteral("generated_at"), row.value(QStringLiteral("generated_at")).toDouble()},
+            {QStringLiteral("source"), row.value(QStringLiteral("source")).toString()},
+        });
+    }
+    return ipc::success(QString(), QJsonObject{
+        {QStringLiteral("schema"), QStringLiteral("orpi.advice.v1")},
+        {QStringLiteral("items"), items},
+        {QStringLiteral("limit"), limit},
+    });
 }
 
 QJsonObject HypervisorEngine::advise(const QJsonObject &params, Session *session, qint64 nowMs)
@@ -1264,6 +1289,8 @@ QJsonObject HypervisorEngine::handle(const QJsonObject &request, Session *sessio
         response = record(params, session, nowMs);
     } else if (method == QLatin1String("advise") || method == QLatin1String("advice.req")) {
         response = advise(params, session, nowMs);
+    } else if (method == QLatin1String("advice.history")) {
+        response = adviceHistory(params, session);
     } else if (method == QLatin1String("report.now")) {
         const QString reason = params.value(QStringLiteral("reason")).toString(QStringLiteral("manual"))
                                    .trimmed().toLower();

@@ -601,6 +601,8 @@ list(APPEND UI_QML_FILES qml/ReadOnlyTextView.qml)
 list(APPEND UI_QML_FILES qml/ConnectionSettingsPage.qml qml/SecurityStatusSection.qml)
 list(APPEND UI_QML_FILES qml/AboutDevicePage.qml qml/AboutInfoRow.qml qml/CreditsPage.qml)
 list(APPEND UI_QML_FILES qml/NetworkPermissionsPage.qml)
+# 设置 → 网络连接管理 → WiFi 配网（§5.7）。
+list(APPEND UI_QML_FILES qml/WifiSettings.qml)
 list(APPEND UI_QML_FILES qml/AdvicePage.qml qml/AdviceSettings.qml qml/AdviceSettingsDetail.qml)
 list(APPEND UI_QML_FILES qml/DeveloperPanel.qml)
 list(APPEND UI_QML_FILES qml/TestModePanel.qml)

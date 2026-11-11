@@ -284,8 +284,22 @@ void schedule(const QCommandLineParser &options, QObject *root, QQuickWindow *wi
 #endif
     if(options.isSet("preview-page")) {
         const int page=options.value("preview-page").toInt();
-        QTimer::singleShot(700,root,[root,page] {
-            QMetaObject::invokeMethod(root,"auditPage",Q_ARG(QVariant,QVariant(page)));
+        // 设置页的分类：-1 = 停在分类列表（默认）。
+        const int settingsSection=options.isSet("preview-settings")
+            ? options.value("preview-settings").toInt() : -1;
+        const QString panel=options.isSet("preview-panel")
+            ? options.value("preview-panel") : QString();
+        QTimer::singleShot(700,root,[root,page,settingsSection,panel] {
+            if(settingsSection>=0)
+                QMetaObject::invokeMethod(root,"auditPageWithSettings",
+                                          Q_ARG(QVariant,QVariant(page)),
+                                          Q_ARG(QVariant,QVariant(settingsSection)));
+            else
+                QMetaObject::invokeMethod(root,"auditPage",Q_ARG(QVariant,QVariant(page)));
+            if(!panel.isEmpty())
+                QTimer::singleShot(600,root,[root,panel] {
+                    QMetaObject::invokeMethod(root,"auditPanel",Q_ARG(QVariant,QVariant(panel)));
+                });
             QTimer::singleShot(1200,root,[root] {
                 QVariant geometry;
                 QMetaObject::invokeMethod(root,"targetPageAudit",Q_RETURN_ARG(QVariant,geometry));

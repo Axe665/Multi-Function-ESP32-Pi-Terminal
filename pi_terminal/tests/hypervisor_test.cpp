@@ -1211,6 +1211,78 @@ private slots:
         QVERIFY(analytics.value(QStringLiteral("outbox")).toInt() >= 1);
     }
 
+    // 方案 §4.5：advice.history 回显当前 subject 的历史建议，并且不串用户。
+    void adviceHistoryIsPerSubject()
+    {
+        HypervisorEngine engine;
+        QVERIFY(engine.loadDefaultRules());
+        QTemporaryDir stateDir;
+        QVERIFY(stateDir.isValid());
+        // configureIdentity 会顺带加载模型层：指到空目录，避免依赖机器上有没有装模型。
+        qputenv("ORPI_HV_MODELS_DIR", QByteArray());
+        QString identityError;
+        QVERIFY2(engine.configureIdentity(stateDir.path(), &identityError),
+                 qPrintable(identityError));
+        engine.setAnalyticsPath(stateDir.filePath(QStringLiteral("analytics.db")));
+        engine.setAuditLogPath(stateDir.filePath(QStringLiteral("audit.jsonl")));
+
+        const auto bind = [&engine](const QString &user, HypervisorEngine::Session *session) {
+            const QJsonObject hello = engine.handle(
+                request(QStringLiteral("hello"),
+                        {{QStringLiteral("user_id"), user},
+                         {QStringLiteral("protocol_versions"), QJsonArray{1}}}), session, kNow);
+            return hello.value(QStringLiteral("ok")).toBool();
+        };
+
+        HypervisorEngine::Session alice;
+        QVERIFY(bind(QStringLiteral("alice"), &alice));
+        // 3 条高读数凑满 5 min 窗口，规则命中后写进 analytics.advice。
+        for (int i = 0; i < 3; ++i) {
+            const QJsonObject recorded = engine.handle(
+                request(QStringLiteral("record"), recordParams(83, kNow - i * 60000)), &alice, kNow);
+            QVERIFY2(recorded.value(QStringLiteral("ok")).toBool(),
+                     qPrintable(QJsonDocument(recorded).toJson(QJsonDocument::Compact)));
+        }
+
+        const QJsonObject aliceHistory = engine.handle(
+            request(QStringLiteral("advice.history"), {{QStringLiteral("limit"), 50}}), &alice, kNow);
+        QVERIFY2(aliceHistory.value(QStringLiteral("ok")).toBool(),
+                 qPrintable(QJsonDocument(aliceHistory).toJson(QJsonDocument::Compact)));
+        const QJsonArray aliceItems = aliceHistory.value(QStringLiteral("result")).toObject()
+                                          .value(QStringLiteral("items")).toArray();
+        QVERIFY2(!aliceItems.isEmpty(), "advice.history should return the rules that just fired");
+        const QJsonObject first = aliceItems.first().toObject();
+        QVERIFY(!first.value(QStringLiteral("text")).toString().isEmpty());
+        QCOMPARE(first.value(QStringLiteral("module_id")).toInt(), 83);
+        QVERIFY(!first.value(QStringLiteral("risk")).toString().isEmpty());
+        QVERIFY(first.value(QStringLiteral("generated_at")).toDouble() > 0);
+
+        // 另一个 subject 看不到别人的历史。
+        HypervisorEngine::Session bob;
+        QVERIFY(bind(QStringLiteral("bob"), &bob));
+        const QJsonObject bobHistory = engine.handle(
+            request(QStringLiteral("advice.history"), QJsonObject{}), &bob, kNow);
+        QVERIFY(bobHistory.value(QStringLiteral("ok")).toBool());
+        QCOMPARE(bobHistory.value(QStringLiteral("result")).toObject()
+                     .value(QStringLiteral("items")).toArray().size(), 0);
+
+        // limit 只做裁剪：0 被抬到 1，越界值被压到 200。
+        const QJsonObject clamped = engine.handle(
+            request(QStringLiteral("advice.history"), {{QStringLiteral("limit"), 0}}), &alice, kNow);
+        QCOMPARE(clamped.value(QStringLiteral("result")).toObject()
+                     .value(QStringLiteral("items")).toArray().size(), 1);
+        QCOMPARE(clamped.value(QStringLiteral("result")).toObject()
+                     .value(QStringLiteral("limit")).toInt(), 1);
+
+        // 没有绑定的会话：拒绝，且不泄露任何历史。
+        HypervisorEngine::Session anonymous;
+        const QJsonObject denied = engine.handle(
+            request(QStringLiteral("advice.history"), QJsonObject{}), &anonymous, kNow);
+        QVERIFY(!denied.value(QStringLiteral("ok")).toBool());
+        QCOMPARE(denied.value(QStringLiteral("error")).toObject()
+                     .value(QStringLiteral("code")).toString(), QStringLiteral("NO_SESSION"));
+    }
+
     void helloBindsSession()
     {
         HypervisorEngine engine;
@@ -1229,8 +1301,8 @@ private slots:
         QCOMPARE(helloResult.value(QStringLiteral("server")).toString(),
                  QStringLiteral("mt-hypervisor"));
         const QJsonArray capabilities = helloResult.value(QStringLiteral("capabilities")).toArray();
-        for (const char *capability : {"record", "advice.req", "features.req", "db.grant",
-                                       "privacy.set", "privacy.delete", "health"}) {
+        for (const char *capability : {"record", "advice.req", "advice.history", "features.req",
+                                       "db.grant", "privacy.set", "privacy.delete", "health"}) {
             QVERIFY2(capabilities.contains(QLatin1String(capability)), capability);
         }
         // 方案 §4.1：持连接方可以在 exp 到期前重发 hello 续期（v18 修）。

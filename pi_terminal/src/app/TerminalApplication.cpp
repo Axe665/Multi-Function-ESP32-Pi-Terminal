@@ -354,6 +354,8 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
     engine_.rootContext()->setContextProperty("viperBrowser", &browserController_);
     engine_.rootContext()->setContextProperty("desktopShell", &desktopShell_);
     engine_.rootContext()->setContextProperty("privacySettings", &privacySettings_);
+    // 报告 §9.3：QML 自动刷新（天气等）用同一份预算，避免无上限重试/无上限拉取。
+    engine_.rootContext()->setContextProperty("fetchBudget", &fetchBudget_);
     {
         // 方案 §8.3：授权变更写端审计（网络策略/模块权限/隐私开关）。
         const auto audit = [this](const QString &action, const QString &target) {
@@ -559,6 +561,21 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
         }
         return moduleDataApi_;
     };
+
+    // 方案 §0.7：模块页拿到的只读 userContext 必须跟着登录/锁屏/换号更新。
+    // 之前只在 load() 时注入，updateUserContext() 无人调用，模块页永远是空上下文。
+    {
+        const auto syncUserContext = [this] {
+            ModulePageHost::UserContext context;
+            context.activeUserId = session_.activeUserId();
+            context.locked = session_.locked();
+            context.isAdmin = session_.isAdmin();
+            modulePageHost_.updateUserContext(context);
+        };
+        QObject::connect(&session_, &security::SessionManager::changed,
+                         &modulePageHost_, syncUserContext);
+        syncUserContext();
+    }
 
     // manifest 的 permissions 只记录为"请求"，授予仍须用户/管理员操作。
     connection_.requestedCapabilitiesSink = [this](int moduleId, const QStringList &capabilities) {

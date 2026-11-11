@@ -24,6 +24,7 @@ class ModuleAdviceApi;
 #include "core/DemoMode.h"
 #include "core/EdgeDiscovery.h"
 #include "core/EdgePairing.h"
+#include "core/FetchBudget.h"
 #include "core/RtcClock.h"
 #include "core/SecurityService.h"
 #include "core/SecurityStatus.h"
@@ -79,6 +80,8 @@ private:
     // 方案 §8.3：个性化默认开、群体默认关、L1-out 默认开。
     PrivacySettings privacySettings_;
     DemoMode demoMode_;
+    // 报告 §9.3：有限超时/有上限重试/流量上限。QML 用它约束自动刷新。
+    FetchBudget fetchBudget_;
     EdgeDiscovery edgeDiscovery_;
     EdgePairing edgePairing_;
     // 方案 §0.1：RTC 回退；QML 在网络校时全部失败时用它给出近似时间。

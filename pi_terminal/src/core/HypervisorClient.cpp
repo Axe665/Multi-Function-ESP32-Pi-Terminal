@@ -651,9 +651,15 @@ QVariantMap HypervisorClient::requestAdviceHistory()
 {
     if (!helloDone_ || !connected_)
         return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("not connected")}};
-    sendRequest(QStringLiteral("advice.history"), {{QStringLiteral("limit"), 50}},
+    adviceHistoryLoading_ = true;
+    emit adviceHistoryChanged();
+    sendRequest(QStringLiteral("advice.history"), {{QStringLiteral("limit"), 100}},
                 [this](const QJsonObject &response) {
-        if (!response.value(QStringLiteral("ok")).toBool()) return;
+        adviceHistoryLoading_ = false;
+        if (!response.value(QStringLiteral("ok")).toBool()) {
+            emit adviceHistoryChanged();
+            return;
+        }
         const QJsonObject advice = response.value(QStringLiteral("result")).toObject();
         QVariantList items;
         for (const QJsonValue &value : advice.value(QStringLiteral("items")).toArray()) {
@@ -664,11 +670,26 @@ QVariantMap HypervisorClient::requestAdviceHistory()
             row.insert(QStringLiteral("confidence"), item.value(QStringLiteral("confidence")).toDouble());
             row.insert(QStringLiteral("module_id"), item.value(QStringLiteral("module_id")).toInt());
             row.insert(QStringLiteral("ruleId"), item.value(QStringLiteral("rule_id")).toString());
+            row.insert(QStringLiteral("source"), item.value(QStringLiteral("source")).toString());
             row.insert(QStringLiteral("generated_at"), item.value(QStringLiteral("generated_at")).toDouble());
             items.append(row);
         }
-        advice_ = items;
-        emit adviceChanged();
+        // 历史与当前建议流分开存：历史页只读，不能覆盖「提建议」出来的结果。
+        adviceHistory_ = items;
+        emit adviceHistoryChanged();
+    });
+    return {{QStringLiteral("ok"), true}};
+}
+
+QVariantMap HypervisorClient::refreshHealth()
+{
+    if (!helloDone_ || !connected_)
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("not connected")}};
+    sendRequest(QStringLiteral("health"), {},
+                [this](const QJsonObject &response) {
+        if (!response.value(QStringLiteral("ok")).toBool()) return;
+        health_ = response.value(QStringLiteral("result")).toObject().toVariantMap();
+        emit healthChanged();
     });
     return {{QStringLiteral("ok"), true}};
 }

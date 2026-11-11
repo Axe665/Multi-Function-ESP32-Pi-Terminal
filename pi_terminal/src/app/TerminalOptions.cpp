@@ -25,6 +25,10 @@ void configure(QCommandLineParser &parser) {
                        {"notification-banner-test", "Show one app-style notification banner for screenshot verification"},
                        {"window-size", "Initial logical window size, e.g. 800x480", "size"},
                        {"preview-page", "Open a built-in page for target-screen layout testing", "page"},
+                       // 直接落到「设置」的某个分类（用于 WiFi 配网这类二级页的截图/审计）。
+                       {"preview-settings", "Open a settings category (only with --preview-page 4)", "index"},
+                       // 页面内的二级面板（建议历史/建议设置/联网权限…），仅供截图与审计。
+                       {"preview-panel", "Open a named in-page panel after --preview-page", "name"},
                        {"open-module", "Open this ready module session in the foreground", "instance"},
                        {"invoke-action", "Invoke an available action after opening the module", "action"},
                        {"ui-audit", "Run responsive layout and injected touch tests", "directory"},

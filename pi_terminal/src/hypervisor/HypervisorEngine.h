@@ -106,6 +106,8 @@ private:
     QJsonObject hello(const QJsonObject &params, Session *session, qint64 nowMs);
     QJsonObject record(const QJsonObject &params, Session *session, qint64 nowMs);
     QJsonObject advise(const QJsonObject &params, Session *session, qint64 nowMs);
+    // 方案 §4.5：打开建议页时回显该 subject 的历史建议（只读聚合库里已产生的）。
+    QJsonObject adviceHistory(const QJsonObject &params, Session *session);
     QJsonObject health(qint64 nowMs) const;
     QJsonObject reportNow(const QString &reason, qint64 nowMs);
     // 方案 §4.5：user-side 出端只拿脱敏趋势（mean/slope/z/n/window），
