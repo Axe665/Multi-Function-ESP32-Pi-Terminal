@@ -508,8 +508,8 @@ Item {
                     Image {
                         objectName: "adviceSettingsLogo"
                         Layout.alignment: Qt.AlignVCenter
-                        Layout.preferredWidth: 34 * root.uiScale
-                        Layout.preferredHeight: 34 * root.uiScale
+                        Layout.preferredWidth: 46 * root.uiScale
+                        Layout.preferredHeight: 46 * root.uiScale
                         source: "qrc:/pastel/pastel-head.svg"
                         sourceSize.width: Layout.preferredWidth * 3
                         sourceSize.height: Layout.preferredHeight * 3
