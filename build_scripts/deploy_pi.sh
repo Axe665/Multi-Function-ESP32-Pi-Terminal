@@ -123,6 +123,19 @@ fi
 echo "== 4/6 模块目录 =="
 # worker 用 ProtectSystem=strict + ReadOnlyPaths 挂载，必须是 root 拥有、只读。
 install -d -m 0755 /usr/lib/orange-pi-terminal/modules
+# 血压假数据模块（module_id 201，演示/验收用）：源码在 pi_terminal/modules/blood_pressure，
+# host 库复用 example。预装到只读模块目录，避免宿主运行期因无权限写 /usr 而安装失败。
+BP_SRC="$ROOT/pi_terminal/modules/blood_pressure"
+BP_SO="$BUILD/modules/example/libexample_module.so"
+if [ -f "$BP_SRC/manifest.json" ] && [ -f "$BP_SO" ]; then
+    install -d -m 0755 /usr/lib/orange-pi-terminal/modules/201
+    install -m 0644 "$BP_SRC/manifest.json" /usr/lib/orange-pi-terminal/modules/201/manifest.json
+    install -m 0755 "$BP_SO" /usr/lib/orange-pi-terminal/modules/201/libexample_module.so
+    rm -rf /usr/lib/orange-pi-terminal/modules/201/qml
+    cp -r "$BP_SRC/qml" /usr/lib/orange-pi-terminal/modules/201/qml
+    chmod -R a+rX /usr/lib/orange-pi-terminal/modules/201
+    echo "  [ok]   血压假数据模块（201）"
+fi
 install -d -m 0755 /usr/lib/orange-pi-terminal
 # 方案 §4.4：用户库固定在 /var/lib/orange-pi-terminal/users（HyperVisor 只读挂载），
 # 导出报告目录固定 /var/lib/orange-pi-terminal/exports；属主给安装者（终端运行用户）。
