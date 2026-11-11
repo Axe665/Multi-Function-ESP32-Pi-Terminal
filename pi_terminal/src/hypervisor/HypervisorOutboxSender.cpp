@@ -19,6 +19,16 @@
 namespace hypervisor {
 
 namespace {
+
+// 边 CA 签发的客户端证书是 EC P-256（security.issue 里 generate_private_key(EC)），
+// 而 QSslKey 默认按 RSA 解，拿到 EC 私钥会报 "expecting an rsa key"。
+// 先按 RSA 试，失败再按 EC。
+static QSslKey loadAnyPrivateKey(const QByteArray &pem)
+{
+    QSslKey key(pem, QSsl::Rsa, QSsl::Pem, QSsl::PrivateKey);
+    if (key.isNull()) key = QSslKey(pem, QSsl::Ec, QSsl::Pem, QSsl::PrivateKey);
+    return key;
+}
 constexpr int kTimeoutMs = 15000;
 constexpr int kBatch = 10;
 
@@ -299,7 +309,7 @@ void OutboxSender::send(AnalyticsStore &store, const AnalyticsStore::OutboxRow &
         if (certFile.open(QIODevice::ReadOnly) && keyFile.open(QIODevice::ReadOnly)) {
             const QList<QSslCertificate> chain =
                 QSslCertificate::fromData(certFile.readAll(), QSsl::Pem);
-            const QSslKey key(keyFile.readAll(), QSsl::Rsa, QSsl::Pem);
+            const QSslKey key = loadAnyPrivateKey(keyFile.readAll());
             if (!chain.isEmpty()) ssl.setLocalCertificateChain(chain);
             if (!key.isNull()) ssl.setPrivateKey(key);
         }

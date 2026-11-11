@@ -3,6 +3,11 @@ Description=Orange Pi HyperVisor socket (mt-hypervisor)
 Documentation=file:/usr/share/orange-pi-terminal/devdocs/55-hypervisor-skeleton-2026-11-09.md
 
 [Socket]
+# 目录归 socket 单元所有：交给 service 的 RuntimeDirectory 会在每次重启时
+# 把目录连同 socket 文件一起删掉（systemd 重建目录），客户端就 ENOENT 了。
+RuntimeDirectory=mt-hypervisor
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
 ListenStream=/run/mt-hypervisor/hypervisor.sock
 SocketMode=0660
 SocketGroup=mt-hypervisor

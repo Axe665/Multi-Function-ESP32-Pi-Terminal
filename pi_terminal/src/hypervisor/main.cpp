@@ -145,11 +145,16 @@ int main(int argc, char **argv)
 
     // 身份解析：CLI 优先，其次环境变量（hypervisor.env），最后默认。
     // 主题、mDNS、outbox 必须用同一个 device_id，否则边看到的设备会对不上。
-    QString deviceId = parser.value(deviceOption).trimmed();
-    if (deviceId.isEmpty()) deviceId = qEnvironmentVariable("ORPI_HV_DEVICE_ID").trimmed();
+    // 注意：--device-id / --edge-id 带**默认值**，parser.value() 永远非空。
+    // 必须用 isSet() 区分「命令行显式给了」和「拿的是默认值」，否则环境文件里的
+    // ORPI_HV_DEVICE_ID 永远不生效（systemd EnvironmentFile 就是靠这个下发的）。
+    QString deviceId = parser.isSet(deviceOption)
+        ? parser.value(deviceOption).trimmed()
+        : qEnvironmentVariable("ORPI_HV_DEVICE_ID").trimmed();
     if (deviceId.isEmpty()) deviceId = QStringLiteral("orpi-terminal");
-    QString edgeId = parser.value(edgeOption).trimmed();
-    if (edgeId.isEmpty()) edgeId = qEnvironmentVariable("ORPI_HV_EDGE_ID").trimmed();
+    QString edgeId = parser.isSet(edgeOption)
+        ? parser.value(edgeOption).trimmed()
+        : qEnvironmentVariable("ORPI_HV_EDGE_ID").trimmed();
     if (edgeId.isEmpty()) edgeId = QStringLiteral("local-edge");
 
     hypervisor::HypervisorEngine engine;

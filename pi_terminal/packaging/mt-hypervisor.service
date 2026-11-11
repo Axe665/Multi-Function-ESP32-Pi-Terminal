@@ -18,10 +18,8 @@ StateDirectory=orange-pi-terminal
 # 宿主（终端运行用户）要用同一份 device-key 签 hello：目录组可遍历、key 组可读。
 StateDirectoryMode=0755
 Group=mt-hypervisor
-RuntimeDirectory=mt-hypervisor
-RuntimeDirectoryMode=0755
-# socket unit 把 hypervisor.sock 放在同一目录；service 停止时不要删掉它。
-RuntimeDirectoryPreserve=yes
+# 目录由 mt-hypervisor.socket 创建并保留；service 不再声明 RuntimeDirectory——
+# 否则每次 service 重启都会重建 /run/mt-hypervisor，把 socket 文件删掉。
 NoNewPrivileges=yes
 PrivateTmp=yes
 # 方案 §4.1 要求“HV 不直连外网、只走 34007 本地代理”。

@@ -68,6 +68,13 @@ if [ ! -f /etc/orange-pi-terminal/hypervisor.env ]; then
 # ORPI_HV_MQTT_CA=/etc/orange-pi-terminal/edge-ca.pem
 # ORPI_HV_MQTT_CERT=/etc/orange-pi-terminal/device.pem
 # ORPI_HV_MQTT_KEY=/etc/orange-pi-terminal/device-key.pem
+# 端身份（不设则用 --device-id 默认值 orpi-terminal；边按 orpi/v1/<id>/* 收）
+# ORPI_HV_DEVICE_ID=mt-3b-01
+# ORPI_HV_EDGE_ID=edge-lab-01
+# 三条主题默认按 device_id 生成，需要时再覆盖：
+# ORPI_HV_MQTT_STATUS_TOPIC=orpi/v1/mt-3b-01/status
+# ORPI_HV_MQTT_CMD_TOPIC=orpi/v1/mt-3b-01/cmd
+# ORPI_HV_MQTT_ACK_TOPIC=orpi/v1/mt-3b-01/ack
 ENVEOF
     chmod 0644 /etc/orange-pi-terminal/hypervisor.env
 fi
@@ -97,5 +104,9 @@ systemctl disable --now hypervisord.socket hypervisord.service >/dev/null 2>&1 |
 rm -f /etc/systemd/system/hypervisord.socket /etc/systemd/system/hypervisord.service
 systemctl daemon-reload
 systemctl reset-failed mt-hypervisor.service >/dev/null 2>&1 || true
-systemctl enable --now mt-hypervisor.socket
+systemctl enable mt-hypervisor.socket
+# 先重建 socket 再重启服务：daemon 的 fd 3 来自 socket 单元，
+# 只重启 service 会继续用旧 fd（并且旧实现下还会把 socket 文件删掉）。
+systemctl restart mt-hypervisor.socket
+systemctl restart mt-hypervisor.service
 systemctl --no-pager status mt-hypervisor.socket

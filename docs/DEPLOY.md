@@ -132,6 +132,51 @@ XDG_DATA_HOME=/tmp/fresh-data XDG_CONFIG_HOME=/tmp/fresh-config orange_pi_termin
 
 所以**不装这个单元 = 沙箱不生效**。这是部署步骤，不是编译步骤。
 
+## 5.5 接边：MQTT over TLS（可选）
+
+部署版默认只在本地跑（outbox 落盘，不出端）。要接边管理节点：
+
+1. 把边 CA 签发的 `ca.crt` / `device.crt` / `device.key` 放到
+   `/etc/orange-pi-terminal/mqtt/`（root 只读，`device.key` 0600）。
+2. 编辑 `/etc/orange-pi-terminal/hypervisor.env`（安装时已生成模板）：
+
+   ```ini
+   ORPI_HV_MQTT_HOST=<边 broker 主机>
+   ORPI_HV_MQTT_PORT=8883
+   ORPI_HV_MQTT_CA=/etc/orange-pi-terminal/mqtt/ca.crt
+   ORPI_HV_MQTT_CERT=/etc/orange-pi-terminal/mqtt/device.crt
+   ORPI_HV_MQTT_KEY=/etc/orange-pi-terminal/mqtt/device.key
+   ORPI_HV_DEVICE_ID=mt-3b-01
+   ORPI_HV_EDGE_ID=edge-lab-01
+   ```
+
+3. `sudo systemctl restart mt-hypervisor.socket && sudo systemctl restart mt-hypervisor`
+   （顺序不能反：daemon 的 fd 3 来自 socket 单元）。
+
+验证（需要边侧或边证书）：
+
+```bash
+# 1) 端侧自证：health 里 outbox_mqtt.ready / subscribed 应为 true
+python3 -c "
+import json, socket, struct
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.connect('/run/mt-hypervisor/hypervisor.sock')
+b = json.dumps({'schema':'orpi.hv.ipc.v1','id':'h','method':'health','params':{}}).encode()
+s.sendall(struct.pack('<I', len(b)) + b)
+n = struct.unpack('<I', s.recv(4))[0]
+body = b''
+while len(body) < n: body += s.recv(n - len(body))
+print(json.loads(body)['result']['outbox_mqtt'])
+"
+
+# 2) broker 上应有 retained 的 orpi/v1/<device>/status
+mosquitto_sub -h <broker> -p 8883 --cafile ca.crt --cert edge.crt --key edge.key \
+  -t 'orpi/v1/<device>/status' -C 1
+```
+
+细节与踩坑（EC 私钥、device-id 环境变量、socket 目录）见
+`docs/devdocs/121-mqtt-topics-2026-11-12.md` §7。
+
 ## 6. 网络策略
 
 - 主进程出站由 nftables 白名单限制，脚本 `pi_terminal/packaging/net-egress.sh`，
