@@ -503,6 +503,7 @@ void HypervisorClient::sendDbGrant()
 void HypervisorClient::sendRequest(const QString &method, const QJsonObject &params, Callback callback)
 {
     if (!socket_ || socket_->state() != QLocalSocket::ConnectedState) {
+        qWarning().noquote() << "sendRequest: socket unavailable for" << method;
         if (callback) callback(hypervisor::ipc::failure(QString(), QStringLiteral("INTERNAL"),
                                                        QStringLiteral("socket unavailable")));
         return;
@@ -514,6 +515,7 @@ void HypervisorClient::sendRequest(const QString &method, const QJsonObject &par
     const QVector<QByteArray> frames = hypervisor::ipc::encodeFragments(
         hypervisor::ipc::request(id, method, params), &error);
     if (frames.isEmpty()) {
+        qWarning().noquote() << "sendRequest: encode failed for" << method << error;
         pending_.remove(id);
         return;
     }
@@ -898,6 +900,8 @@ void HypervisorClient::forwardRecord(const QVariantMap &row)
     // 实时转发只带 24h 内的点；更早的由 refresh 的补读通道负责。
     if (ts > 0 && ts < QDateTime::currentMSecsSinceEpoch() - 24LL * 60 * 60 * 1000)
         params.insert(QStringLiteral("backfill"), true);
+    qInfo().noquote() << "forwardRecord:" << params.value(QStringLiteral("record")).toString()
+                      << "helloDone=" << helloDone_ << "connected=" << connected_;
     // 方案 §4.6：断连/握手窗口不能静默丢记录；先缓存，hello 成功后补发。
     if (!helloDone_ || !connected_ || !session_) {
         if (pendingRecords_.size() < 256) pendingRecords_.append(params);
@@ -911,6 +915,7 @@ void HypervisorClient::flushPendingRecords()
     if (!helloDone_ || !connected_ || !session_) return;
     const QVector<QJsonObject> pending = pendingRecords_;
     pendingRecords_.clear();
+    qInfo().noquote() << "flushPendingRecords:" << pending.size();
     for (const QJsonObject &params : pending)
         sendRequest(QStringLiteral("record"), params, nullptr);
 }

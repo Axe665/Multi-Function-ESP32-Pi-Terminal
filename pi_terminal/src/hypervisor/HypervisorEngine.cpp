@@ -536,6 +536,8 @@ QJsonObject HypervisorEngine::record(const QJsonObject &params, Session *session
     if (input.tsMs <= 0 || input.tsMs > nowMs + 5LL * 60 * 1000 || input.tsMs < windowStart)
         return ipc::failure(QString(), QStringLiteral("INVALID_ARGUMENT"), QStringLiteral("recorded_at outside window"));
     input.payload = params.value(QStringLiteral("payload")).toObject();
+    qInfo().noquote() << "hv record in: module=" << input.moduleId << "record=" << input.record
+                      << "ts=" << input.tsMs;
     // 方案 §4.2：按包内 schema 再验；§3.4：legacy record 用内置 legacy schema。
     const DataSchema *schema = schemaForModule(input.moduleId);
     const QStringList legacyFields = legacyRecordFields(input.record);
@@ -547,7 +549,8 @@ QJsonObject HypervisorEngine::record(const QJsonObject &params, Session *session
                 const int separator = schemaError.indexOf(QLatin1Char(':'));
                 const QString code = separator > 0 ? schemaError.left(separator) : schemaError;
                 const QString detail = separator > 0 ? schemaError.mid(separator + 1) : QString();
-                return ipc::failure(QString(), code, detail.isEmpty() ? code : detail);
+                qInfo().noquote() << "hv record rejected:" << code << detail;
+            return ipc::failure(QString(), code, detail.isEmpty() ? code : detail);
             }
         } else if (legacyRecord) {
             for (auto it = input.payload.begin(); it != input.payload.end(); ++it) {
