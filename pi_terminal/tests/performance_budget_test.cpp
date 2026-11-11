@@ -3,31 +3,34 @@
 //   2. HyperVisor 常驻内存 < 120 MB
 //   3. headless 单进程内存 < 180 MB
 //
-// 口径说明：1、2 在测试进程内测量（2 用引擎初始化后相对基线的 RSS 增量，
-// 不含 QtTest 自身开销）；3 通过启动真实 headless 进程读它自己打印的 rss_kb。
+// 口径说明：1 在测试进程内测量单条写延迟；2 启动真实 mt-hypervisor 进程、读它
+// 自己的 VmRSS（文档管的是 daemon 常驻内存，不是测试进程内引擎的内存增量，
+// 后者漏掉事件循环、服务端 socket、聚合库句柄，还会被 QtTest 自身开销量污染）；
+// 3 通过启动真实 headless 进程读它自己打印的 rss_kb。
 #include <QtTest>
 
 #include <QDateTime>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLocalSocket>
 #include <QProcess>
 #include <QRegularExpression>
 #include <QTemporaryDir>
+#include <QtEndian>
 
 #include "core/DataSchema.h"
 #include "core/ModuleDataApi.h"
-#include "hypervisor/HypervisorEngine.h"
 #include "hypervisor/HypervisorIpc.h"
 #include "security/UserDatabase.h"
 
 using namespace hypervisor;
 
 namespace {
-constexpr qint64 kNow = 1762693200000LL;
-
 // /proc/self/status 的 VmRSS（KiB）；读不到返回 -1。
 qint64 procStatusKb(const char *key, const QString &statusPath = QStringLiteral("/proc/self/status"))
 {
@@ -76,6 +79,31 @@ QJsonObject recordParams(int moduleId, qint64 ts, int systolic)
              QJsonObject{{QStringLiteral("systolic"), systolic},
                          {QStringLiteral("diastolic"), 82},
                          {QStringLiteral("measured_at"), static_cast<double>(ts)}}}};
+}
+
+// 方案 §11.2：走真实 daemon 的 IPC，把常驻态（会话、聚合、规则）跑热再量 RSS。
+QJsonObject socketCall(QLocalSocket *socket, const QString &method, const QJsonObject &params)
+{
+    QString encodeError;
+    const QByteArray frame = ipc::encode(ipc::request(ipc::newId(), method, params), &encodeError);
+    if (frame.isEmpty()) return {};
+    socket->write(frame);
+    socket->flush();
+    QByteArray buffer;
+    QElapsedTimer timer;
+    timer.start();
+    while (timer.elapsed() < 5000) {
+        if (buffer.size() >= 4) {
+            const quint32 declared = qFromLittleEndian<quint32>(buffer.constData());
+            if (buffer.size() >= static_cast<int>(declared) + 4) {
+                QString decodeError;
+                return ipc::decode(buffer.left(static_cast<int>(declared) + 4), &decodeError);
+            }
+        }
+        if (socket->bytesAvailable() == 0 && !socket->waitForReadyRead(100)) continue;
+        buffer += socket->readAll();
+    }
+    return {};
 }
 }  // namespace
 
@@ -129,31 +157,76 @@ private slots:
     }
 
     // 方案 §11.2「HyperVisor 常驻内存 < 120 MB」。
+    // 量的是 mt-hypervisor 进程的 VmRSS（daemon 口径），不是测试进程内引擎的增量。
     void hypervisorResidentMemory()
     {
-        const qint64 baselineKb = procStatusKb("VmRSS:");
-        QVERIFY2(baselineKb > 0, "cannot read /proc/self/status");
+        const QString binary = QString::fromUtf8(HYPERVISORD_PATH);
+        if (!QFileInfo::exists(binary)) QSKIP("mt-hypervisor binary missing");
 
-        HypervisorEngine engine;
-        QVERIFY(engine.loadDefaultRules());
-        HypervisorEngine::Session session;
-        session.bound = true;
-        session.userKey = QStringLiteral("0123456789abcdef");
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString socketPath = dir.filePath(QStringLiteral("hv.sock"));
+        // 带 --state-dir 才会做身份初始化：device-salt、analytics.db、模型层都随之上电，
+        // 与生产 daemon 的常驻内容一致（模型缺省不影响，只告警）。
+        QProcess process;
+        process.setProcessChannelMode(QProcess::MergedChannels);
+        process.setProgram(binary);
+        process.setArguments({QStringLiteral("--socket"), socketPath,
+                              QStringLiteral("--rules"), QString::fromUtf8(HYPERVISOR_RULES_FILE),
+                              QStringLiteral("--state-dir"), dir.filePath(QStringLiteral("state")),
+                              QStringLiteral("--modules-dir"),
+                              dir.filePath(QStringLiteral("modules"))});
+        process.start();
+        QVERIFY2(process.waitForStarted(10000), qPrintable(process.errorString()));
 
+        QElapsedTimer timer;
+        timer.start();
+        while (!QFileInfo::exists(socketPath) && process.state() == QProcess::Running
+               && timer.elapsed() < 15000)
+            QTest::qWait(20);
+        if (!QFileInfo::exists(socketPath)) {
+            const QString output = QString::fromUtf8(process.readAll());
+            process.kill();
+            process.waitForFinished(5000);
+            QFAIL(qPrintable(QStringLiteral("daemon socket not ready: %1").arg(output.right(800))));
+        }
+
+        QLocalSocket socket;
+        socket.connectToServer(socketPath);
+        QVERIFY2(socket.waitForConnected(5000), qPrintable(socket.errorString()));
+        const QJsonObject hello = socketCall(&socket, QStringLiteral("hello"),
+            {{QStringLiteral("user_id"), QStringLiteral("perf-user")},
+             {QStringLiteral("protocol_versions"), QJsonArray{1}},
+             {QStringLiteral("locale"), QStringLiteral("zh-CN")}});
+        QVERIFY2(hello.value(QStringLiteral("ok")).toBool(),
+                 qPrintable(QJsonDocument(hello).toJson(QJsonDocument::Compact)));
+
+        // 稳态流量：500 条入库会同时驱动聚合窗口、规则评估与 telemetry outbox，
+        // 这些结构才是常驻内存的主要来源，空载启动量不准。
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
         for (int i = 0; i < 500; ++i) {
-            const QJsonObject response = engine.handle(
-                ipc::request(ipc::newId(), QStringLiteral("record"),
-                             recordParams(83, kNow - i * 1000, 120 + (i % 20))),
-                &session, kNow);
+            const QJsonObject response = socketCall(&socket, QStringLiteral("record"),
+                                                    recordParams(83, now - i * 1000, 120 + (i % 20)));
             QVERIFY2(response.value(QStringLiteral("ok")).toBool(),
                      qPrintable(QJsonDocument(response).toJson(QJsonDocument::Compact)));
         }
-        const qint64 afterKb = procStatusKb("VmRSS:");
-        QVERIFY(afterKb > 0);
-        const qint64 deltaKb = qMax<qint64>(0, afterKb - baselineKb);
-        qInfo() << "hypervisor rss delta (KiB):" << deltaKb << "absolute:" << afterKb;
-        QVERIFY2(deltaKb < 120 * 1024,
-                 qPrintable(QStringLiteral("engine rss delta %1 KiB >= 120 MB").arg(deltaKb)));
+
+        const QString statusPath =
+            QStringLiteral("/proc/%1/status").arg(process.processId());
+        const qint64 rssKb = procStatusKb("VmRSS:", statusPath);
+        const qint64 hwmKb = procStatusKb("VmHWM:", statusPath);
+
+        socket.disconnectFromServer();
+        process.terminate();
+        if (!process.waitForFinished(5000)) {
+            process.kill();
+            process.waitForFinished(5000);
+        }
+
+        QVERIFY2(rssKb > 0, qPrintable(QStringLiteral("cannot read %1").arg(statusPath)));
+        qInfo() << "hypervisor daemon rss (KiB):" << rssKb << "peak:" << hwmKb;
+        QVERIFY2(rssKb < 120 * 1024,
+                 qPrintable(QStringLiteral("daemon rss %1 KiB >= 120 MB").arg(rssKb)));
     }
 
     // 方案 §11.2「headless 单进程内存 < 180 MB」。

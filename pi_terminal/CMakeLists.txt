@@ -952,9 +952,12 @@ if(BUILD_TESTING)
     target_link_libraries(performance_budget_test PRIVATE terminal_core_base
                           terminal_hypervisor Qt6::Test ${SQLCIPHER_LIBRARIES})
     target_include_directories(performance_budget_test PRIVATE ${SQLCIPHER_INCLUDE_DIR})
+    # HV 常驻内存量的是真实 daemon 进程，因此要起 mt-hypervisor 并给它规则文件。
     target_compile_definitions(performance_budget_test PRIVATE
-        HEADLESS_BINARY="$<TARGET_FILE:orange_pi_terminal_headless>")
-    add_dependencies(performance_budget_test orange_pi_terminal_headless)
+        HEADLESS_BINARY="$<TARGET_FILE:orange_pi_terminal_headless>"
+        HYPERVISORD_PATH="$<TARGET_FILE:hypervisord>"
+        HYPERVISOR_RULES_FILE="${CMAKE_CURRENT_SOURCE_DIR}/config/hypervisor-rules.default.json")
+    add_dependencies(performance_budget_test orange_pi_terminal_headless hypervisord)
     add_test(NAME performance_budget COMMAND performance_budget_test)
     set_tests_properties(performance_budget PROPERTIES LABELS performance TIMEOUT 180)
 
@@ -1029,6 +1032,11 @@ if(BUILD_TESTING)
     add_test(NAME module_install_helper_contract
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/tests/test_module_install_helper.py)
     set_tests_properties(module_install_helper_contract PROPERTIES TIMEOUT 60)
+    # 方案 §11.1「双网切换：WiFi 降级 30 s 内切有线」：用 PATH 注入的假
+    # nmcli/ping/ip 覆盖 orpi-wifi-failover.sh 的全部分支，不需要真 NetworkManager。
+    add_test(NAME wifi_failover
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/wifi_failover_test.py)
+    set_tests_properties(wifi_failover PROPERTIES LABELS functional TIMEOUT 60)
     add_executable(pogo_control_test tests/pogo_control_test.cpp)
     target_link_libraries(pogo_control_test PRIVATE terminal_transports terminal_protocol Qt6::Test Qt6::SerialPort util)
     add_test(NAME pbr_command_aead COMMAND pogo_control_test)

@@ -7,14 +7,17 @@
 #   - 有线已激活 / 无有线连接 → 不动。
 # 探测目标可用 ORPI_FAILOVER_PROBE 覆盖（默认网关优先，其次 1.1.1.1）。
 # 环境变量：ORPI_WIFI_IF（默认 wlan0）、ORPI_ETH_IF（默认 eth0）、
-#           ORPI_FAILOVER_FAILS（默认 3）、ORPI_FAILOVER_STATE（默认 /run/orpi-wifi-failover）。
+#           ORPI_FAILOVER_FAILS（默认 3）、ORPI_FAILOVER_STATE（默认 /run/orpi-wifi-failover）、
+#           ORPI_FAILOVER_MQTT_MISS（默认 /run/orpi-wifi-failover/mqtt-miss）。
 set -eu
 
 WIFI_IF="${ORPI_WIFI_IF:-wlan0}"
 ETH_IF="${ORPI_ETH_IF:-eth0}"
 NEED_FAILS="${ORPI_FAILOVER_FAILS:-3}"
 STATE="${ORPI_FAILOVER_STATE:-/run/orpi-wifi-failover}"
-# daemon 的 MQTT keepalive 失败会写 ${STATE}-mqtt 标记
+# daemon 的 MQTT keepalive 连续丢包会写这个标记（MqttClient.cpp 固定写该路径）；
+# 覆盖它只为把测试指到临时目录，生产不设置该变量。
+MQTT_MISS="${ORPI_FAILOVER_MQTT_MISS:-/run/orpi-wifi-failover/mqtt-miss}"
 PROBE="${ORPI_FAILOVER_PROBE:-}"
 
 command -v nmcli >/dev/null 2>&1 || exit 0
@@ -54,9 +57,9 @@ bring_up_wired() {
 
 # 方案 §0.2-8：daemon 的 MQTT keepalive 连续丢包会写这个标记；
 # 它比 ICMP 更能反映"网关可达但 broker 不可达"，见到就立即切有线。
-if [ -f /run/orpi-wifi-failover/mqtt-miss ]; then
+if [ -f "$MQTT_MISS" ]; then
     log "mqtt keepalive miss, switching to wired"
-    rm -f /run/orpi-wifi-failover/mqtt-miss
+    rm -f "$MQTT_MISS"
     bring_up_wired
     exit 0
 fi
