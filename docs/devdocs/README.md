@@ -14,6 +14,8 @@
 
 | 文件 | 主题 |
 |---|---|
+| `116-endside-gaps-2026-11-11.md` | 端内补齐：health 数据质量统计、DB/HV/headless 性能预算断言、RTC 回退、v3 迁移文档；端到边与真机项标注搁置 |
+| `115-data-schema-v3-migration-2026-11-11.md` | **操作指南**：数据格式 v3 迁移（manifest 写法、SDK 三命令、错误码对照、身份字段断言） |
 | `114-model-head-llm-manifest-2026-11-11.md` | 模型层第三阶段：per-metric head 接口、LLM 兜底、模型 SHA256 清单 |
 | `113-model-hv-integration-2026-11-11.md` | 模型层第二阶段：21 维 dimensionless_v1 + HV record/advise 合并模型建议 |
 | `112-model-shared-student-2026-11-11.md` | 模型层第一阶段：shared student INT8 导出 + C++ 推理 + 与 ONNX Runtime 对齐单测 |
