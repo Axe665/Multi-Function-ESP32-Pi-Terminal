@@ -223,27 +223,37 @@ Item {
 
                     ColumnLayout {
                         Layout.fillWidth: true
-                        spacing: Theme.gap / 2
+                        // 行距压到 gap/4：卡片高度只有约 213dp，头像放大后要给它腾地方。
+                        spacing: Theme.gap / 4
 
-                        Image {
-                            objectName: "adviceAssistantBadge"
-                            Layout.alignment: Qt.AlignHCenter
-                            Layout.preferredWidth: 88 * root.uiScale
-                            Layout.preferredHeight: 88 * root.uiScale
-                            source: "qrc:/pastel/pastel-head.svg"
-                            sourceSize.width: Layout.preferredWidth * 3
-                            sourceSize.height: Layout.preferredHeight * 3
-                            fillMode: Image.PreserveAspectFit
-                            smooth: true
-                            mipmap: false
-                        }
-
-                        CarText {
+                        // 徽章靠左占左半，产品名在右半同一行；下面几行状态照原样。
+                        RowLayout {
                             Layout.fillWidth: true
-                            horizontalAlignment: Text.AlignHCenter
-                            fontPixelSize: Theme.fontStrong
-                            wrapMode: Text.Wrap
-                            text: Theme.assistantName
+                            spacing: Theme.gap
+
+                            Image {
+                                objectName: "adviceAssistantBadge"
+                                // 左半区域里居中；尺寸受左栏高度约束——目标屏上卡片只有
+                                // 约 213dp，再大就会把下面三行顶出卡片。
+                                Layout.alignment: Qt.AlignVCenter | Qt.AlignHCenter
+                                Layout.preferredWidth: Math.min(104 * root.uiScale,
+                                                                 (root.leftPaneWidth - Theme.gap * 3) / 2)
+                                Layout.preferredHeight: Layout.preferredWidth
+                                source: "qrc:/pastel/pastel-head.svg"
+                                sourceSize.width: Layout.preferredWidth * 3
+                                sourceSize.height: Layout.preferredHeight * 3
+                                fillMode: Image.PreserveAspectFit
+                                smooth: true
+                                mipmap: false
+                            }
+
+                            CarText {
+                                objectName: "adviceAssistantName"
+                                Layout.fillWidth: true
+                                fontPixelSize: Theme.fontStrong
+                                wrapMode: Text.Wrap
+                                text: "hyper pastel O1"
+                            }
                         }
                         CarText {
                             objectName: "adviceAssistantState"
