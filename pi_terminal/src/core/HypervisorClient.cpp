@@ -655,8 +655,10 @@ QVariantMap HypervisorClient::requestLocalAdvice()
     adviceReadOnly_ = false;
     emit stateChanged();
     const QString requestId = QUuid::createUuid().toString(QUuid::WithoutBraces);
-    QJsonObject params{{QStringLiteral("module_id"), lastModuleId_},
-                       {QStringLiteral("window_ms"), lastWindowMs_},
+    // 未 refresh 过时 lastModuleId_ 为 0，HV 会拒绝；这里退回 83（无头/mock 模块号）。
+    const int moduleId = lastModuleId_ > 0 ? lastModuleId_ : 83;
+    QJsonObject params{{QStringLiteral("module_id"), moduleId},
+                       {QStringLiteral("window_ms"), lastWindowMs_ > 0 ? lastWindowMs_ : 300000},
                        {QStringLiteral("request_id"), requestId}};
     if (!lastRecord_.isEmpty()) params.insert(QStringLiteral("record"), lastRecord_);
     sendRequest(QStringLiteral("advice.req"), params,
@@ -967,8 +969,10 @@ void HypervisorClient::requestAdvice(int generation)
     if (generation != generation_ || !busy_) return;
     // 方案 §4.1 advice.req：{request_id, module_id, record, window_ms}。
     const QString requestId = QUuid::createUuid().toString(QUuid::WithoutBraces);
-    QJsonObject params{{QStringLiteral("module_id"), lastModuleId_},
-                       {QStringLiteral("window_ms"), lastWindowMs_},
+    // 未 refresh 过时 lastModuleId_ 为 0，HV 会拒绝；这里退回 83（无头/mock 模块号）。
+    const int moduleId = lastModuleId_ > 0 ? lastModuleId_ : 83;
+    QJsonObject params{{QStringLiteral("module_id"), moduleId},
+                       {QStringLiteral("window_ms"), lastWindowMs_ > 0 ? lastWindowMs_ : 300000},
                        {QStringLiteral("request_id"), requestId}};
     if (!lastRecord_.isEmpty()) params.insert(QStringLiteral("record"), lastRecord_);
     sendRequest(QStringLiteral("advice.req"), params,

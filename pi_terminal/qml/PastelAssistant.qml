@@ -224,9 +224,13 @@ SettingsGroup {
             enabled: !hypervisorClient.localInference && hypervisorClient.connected
             onClicked: {
                 // 无网/按需：先弹窗再跑本地推理，完成后关闭；有网时云端建议自动来。
+                const result = hypervisorClient.requestLocalAdvice()
+                if (!result.ok) {
+                    notify(I18n.t("无法提建议"), result.error || I18n.t("不可用"), true, I18n.t("建议"), "auto_awesome")
+                    return
+                }
                 localInferencePopup.open()
                 systemTools.pauseBackground()
-                hypervisorClient.requestLocalAdvice()
             }
         }
         CarButton {
