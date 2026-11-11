@@ -118,7 +118,6 @@ def main():
             control_device = "" if diagnostic_ui else bridge.path
             process = subprocess.Popen(command, env=dict(os.environ, ORANGE_PI_CONTROL_DEVICE=control_device,
                                                          ORPI_PBR_INSECURE_SKIP="1",
-                                                         ORANGE_PI_MODULE_INSTALL_LOCAL="1",
                                                          ORANGE_PI_AUTO_TRUST="1"))
             if '--ui-test' in extra:
                 # Send a short startup burst while the test process opens its
