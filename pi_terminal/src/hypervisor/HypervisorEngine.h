@@ -77,6 +77,18 @@ public:
     int ruleCount() const { return rules_.ruleCount(); }
 
     QJsonObject handle(const QJsonObject &request, Session *session, qint64 nowMs);
+    // 方案 §11.4 数据质量：端内可自证的四项（批次到达率/补传完整率需边侧对账）。
+    // 只统计本进程生命周期内的事件，daemon 重启清零。
+    struct QualityCounters {
+        qint64 accepted = 0;
+        QHash<QString, qint64> rejected;   // 拒收错误码 → 次数
+        qint64 rawFieldBlocked = 0;        // 含身份/原始值字段被摄入口断言拦下
+        qint64 subjectsSeen = 0;           // 登记过的不同 subject 数
+        qint64 subjectCollisions = 0;      // 同一 subject 前缀映射到不同 userId
+    };
+    const QualityCounters &qualityCounters() const { return quality_; }
+    void resetQualityCounters();
+    QJsonObject qualityReport() const;
     // 单调校准后的当前时间：窗口/冷却用它；健康检查暴露跳变次数。
     qint64 currentTimeMs();
     int clockJumps() const { return clockJumps_; }
@@ -144,6 +156,15 @@ private:
     QVector<QPair<qint64, QJsonObject>> memoryOutbox_;
     int outboxDropped_ = 0;
     int analyticsRecoveryCount_ = 0;
+    // 方案 §11.4：质量计数与 subject 碰撞检测。
+    // subjectFingerprints_ 存 userId 的 SHA-256 前 8 字节（不是明文），
+    // 只用于判断「同一 subject 是否对应了第二个 userId」。
+    QualityCounters quality_;
+    QHash<QString, QByteArray> subjectFingerprints_;
+    // 方案 §8.1：出端载荷里出现身份/原始值字段即视为事故，摄入口直接拒收。
+    static bool hasRawIdentityField(const QJsonObject &payload, QString *field);
+    // 登记一次 subject→userId 映射，检测 64-bit 前缀碰撞。
+    void registerSubject(const QString &subject, const QString &userId);
 };
 
 }  // namespace hypervisor

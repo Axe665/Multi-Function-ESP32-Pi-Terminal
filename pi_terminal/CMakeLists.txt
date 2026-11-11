@@ -306,6 +306,7 @@ add_library(terminal_core_base STATIC
     src/core/DemoMode.cpp src/core/DemoMode.h
     src/core/EdgeDiscovery.cpp src/core/EdgeDiscovery.h
     src/core/EdgePairing.cpp src/core/EdgePairing.h
+    src/core/RtcClock.cpp src/core/RtcClock.h
     src/core/ModuleDataApi.cpp src/core/ModuleDataApi.h
     src/core/FetchBudget.cpp src/core/FetchBudget.h
     src/net/NetPolicy.cpp src/net/NetPolicy.h src/net/NetChannels.h
@@ -932,6 +933,29 @@ if(BUILD_TESTING)
     target_link_libraries(hypervisor_perf_test PRIVATE terminal_hypervisor Qt6::Test)
     add_test(NAME hypervisor_perf COMMAND hypervisor_perf_test)
     set_tests_properties(hypervisor_perf PROPERTIES LABELS performance TIMEOUT 120)
+
+    # 方案 §11.4 端内数据质量指标：拒收分类、原始字段拦截、subject 碰撞、k 分布。
+    add_executable(hypervisor_quality_test tests/hypervisor_quality_test.cpp)
+    target_link_libraries(hypervisor_quality_test PRIVATE terminal_hypervisor Qt6::Test)
+    add_test(NAME hypervisor_quality COMMAND hypervisor_quality_test)
+    set_tests_properties(hypervisor_quality PROPERTIES LABELS unit TIMEOUT 60)
+
+    # 方案 §11.2 端侧性能预算：DB API p95、HV 常驻内存、headless 单进程内存。
+    add_executable(performance_budget_test tests/performance_budget_test.cpp)
+    target_link_libraries(performance_budget_test PRIVATE terminal_core_base
+                          terminal_hypervisor Qt6::Test ${SQLCIPHER_LIBRARIES})
+    target_include_directories(performance_budget_test PRIVATE ${SQLCIPHER_INCLUDE_DIR})
+    target_compile_definitions(performance_budget_test PRIVATE
+        HEADLESS_BINARY="$<TARGET_FILE:orange_pi_terminal_headless>")
+    add_dependencies(performance_budget_test orange_pi_terminal_headless)
+    add_test(NAME performance_budget COMMAND performance_budget_test)
+    set_tests_properties(performance_budget PROPERTIES LABELS performance TIMEOUT 180)
+
+    # 方案 §0.1：多源 NTP + RTC 回退的 RTC 半边。
+    add_executable(rtc_clock_test tests/rtc_clock_test.cpp)
+    target_link_libraries(rtc_clock_test PRIVATE terminal_core_base Qt6::Test)
+    add_test(NAME rtc_clock COMMAND rtc_clock_test)
+    set_tests_properties(rtc_clock PROPERTIES LABELS unit TIMEOUT 60)
 
     add_executable(hypervisor_integration_test tests/hypervisor_integration_test.cpp)
     target_link_libraries(hypervisor_integration_test PRIVATE terminal_hypervisor Qt6::Test Qt6::Network)

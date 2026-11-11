@@ -40,6 +40,21 @@ void ServerSideAggregator::setOutbox(const QString &path, const QString &deviceI
     lastPruneMs_ = 0;
 }
 
+void ServerSideAggregator::resetQualityStats()
+{
+    kHistogram_.clear();
+    emittedBatches_ = 0;
+    suppressedBuckets_ = 0;
+    lastSuppressedReason_.clear();
+}
+
+double ServerSideAggregator::kGte5Ratio() const
+{
+    const int decisions = emittedBatches_ + suppressedBuckets_;
+    if (decisions <= 0) return 1.0;
+    return static_cast<double>(emittedBatches_) / static_cast<double>(decisions);
+}
+
 int ServerSideAggregator::flush(const FeatureStore &store, qint64 nowMs, bool force, QString *error)
 {
     if (error) error->clear();
@@ -137,6 +152,9 @@ int ServerSideAggregator::flush(const FeatureStore &store, qint64 nowMs, bool fo
             {QStringLiteral("k"), nSubjects},
             {QStringLiteral("subjects"), subjectArray},
         });
+        // 方案 §11.4：记录本次出端批次的 k 值，供 health 报「k 值分布」。
+        ++emittedBatches_;
+        ++kHistogram_[nSubjects];
     }
     lastFlushMs_ = nowMs;
     if (aggregates.isEmpty()) {

@@ -35,6 +35,15 @@ public:
     int suppressedBuckets() const { return suppressedBuckets_; }
     QString lastSuppressedReason() const { return lastSuppressedReason_; }
 
+    // 方案 §11.4 数据质量「k 值分布」：出端批次的 k 直方图与「凑够 k 的比例」。
+    // 分母 = 出端批次 + 被抑制的桶判定次数；两者都只在一次 flush 里各计一次。
+    QHash<int, int> kHistogram() const { return kHistogram_; }
+    int emittedBatches() const { return emittedBatches_; }
+    // 没有任何判定时返回 1.0（"尚无违例"），有判定时返回到 k≥5 的比例。
+    double kGte5Ratio() const;
+    // 测试用：只清统计，不动跨 flush 的小时桶。
+    void resetQualityStats();
+
     // 每次最多写一条 telemetry.v1；k<5 或没有数据时返回 0。
     // force=true 供测试/手动刷新使用；默认按 5min 节流。
     int flush(const FeatureStore &store, qint64 nowMs, bool force = false, QString *error = nullptr);
@@ -63,6 +72,9 @@ private:
     QHash<QString, HourBucket> buckets_;
     int suppressedBuckets_ = 0;
     QString lastSuppressedReason_;
+    // 方案 §11.4：k 值分布（k → 出端批次次数）与出端批次总数。
+    QHash<int, int> kHistogram_;
+    int emittedBatches_ = 0;
     AnalyticsStore *analytics_ = nullptr;
     OutboxQueue outboxQueue_;
     qint64 lastPruneMs_ = 0;

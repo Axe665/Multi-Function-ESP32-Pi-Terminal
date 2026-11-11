@@ -8,8 +8,10 @@
 #include "hypervisor/HypervisorTextFilter.h"
 
 #include <QDateTime>
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
+#include <QSet>
 #include <QStorageInfo>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -18,6 +20,7 @@
 #include <QRegularExpression>
 #include <QStringList>
 #include <QUuid>
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 
@@ -29,6 +32,37 @@ qint64 storageMinimumBytes()
     bool ok = false;
     const qint64 value = qEnvironmentVariableIntValue("ORPI_STORAGE_MIN_BYTES", &ok);
     return ok && value >= 0 ? value : 100LL * 1024 * 1024;
+}
+
+// 方案 §0.1「多源 NTP + RTC 回退」的 RTC 半边。
+// HV 不依赖 terminal_core_base（依赖方向相反），所以这里直接读 sysfs；
+// 与 core/RtcClock 保持同一路径约定：ORPI_RTC_PATH 可覆盖。
+QJsonObject rtcStatus(qint64 nowMs)
+{
+    QString path = qEnvironmentVariable("ORPI_RTC_PATH").trimmed();
+    if (path.isEmpty()) {
+        path = QStringLiteral("/sys/class/rtc/rtc0/since_epoch");
+        if (!QFileInfo::exists(path)) path = QStringLiteral("/sys/class/rtc/rtc1/since_epoch");
+    }
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        return QJsonObject{{QStringLiteral("available"), false},
+                           {QStringLiteral("path"), path},
+                           {QStringLiteral("error"), file.errorString()}};
+    }
+    bool ok = false;
+    const qint64 seconds = file.readAll().trimmed().toLongLong(&ok);
+    // 未初始化的 RTC 报 0；当作不可用，别把 1970 年当成回退时间。
+    if (!ok || seconds <= 0) {
+        return QJsonObject{{QStringLiteral("available"), false},
+                           {QStringLiteral("path"), path},
+                           {QStringLiteral("error"), QStringLiteral("invalid")}};
+    }
+    const qint64 rtcMs = seconds * 1000;
+    return QJsonObject{{QStringLiteral("available"), true},
+                       {QStringLiteral("path"), path},
+                       {QStringLiteral("epoch_ms"), static_cast<double>(rtcMs)},
+                       {QStringLiteral("skew_ms"), static_cast<double>(rtcMs - nowMs)}};
 }
 }  // namespace
 
@@ -62,6 +96,19 @@ const QStringList kRecordKinds{QStringLiteral("sample"), QStringLiteral("event")
                                QStringLiteral("state"), QStringLiteral("measurement")};
 const QStringList kReportReasons{QStringLiteral("manual"), QStringLiteral("timer"),
                                  QStringLiteral("retry"), QStringLiteral("shutdown")};
+// 方案 §8.1：出端载荷里出现这些字段即视为事故（摄取侧拒收 + 计数）。
+// 大小写不敏感；名单只收身份与直接标识，不收业务字段（如模块自定义的 name）。
+const QSet<QString> kRawIdentityKeys{
+    QStringLiteral("userid"),        QStringLiteral("user_id"),
+    QStringLiteral("username"),      QStringLiteral("user_name"),
+    QStringLiteral("user"),          QStringLiteral("subject"),
+    QStringLiteral("realname"),      QStringLiteral("real_name"),
+    QStringLiteral("idcard"),        QStringLiteral("id_card"),
+    QStringLiteral("phone"),         QStringLiteral("mobile"),
+    QStringLiteral("email"),         QStringLiteral("deviceserial"),
+    QStringLiteral("device_serial"), QStringLiteral("serialnumber"),
+    QStringLiteral("serial_number"),
+};
 // hello 允许 60 s 时钟偏差；有效期最长 24 h。
 constexpr qint64 kHelloSkewMs = 60 * 1000;
 constexpr qint64 kHelloMaxTtlMs = 24LL * 60 * 60 * 1000;
@@ -416,6 +463,80 @@ void HypervisorEngine::setServerSideOutbox(const QString &path, const QString &d
     serverSide_.setAnalytics(&analytics_);
 }
 
+bool HypervisorEngine::hasRawIdentityField(const QJsonObject &payload, QString *field)
+{
+    for (auto it = payload.constBegin(); it != payload.constEnd(); ++it) {
+        if (kRawIdentityKeys.contains(it.key().toLower())) {
+            if (field) *field = it.key();
+            return true;
+        }
+    }
+    return false;
+}
+
+void HypervisorEngine::registerSubject(const QString &subject, const QString &userId)
+{
+    if (subject.isEmpty() || userId.isEmpty()) return;
+    // 只留 userId 的二次摘要（SHA-256 前 8 字节），不存明文，碰撞检测同样有效。
+    const QByteArray fingerprint =
+        QCryptographicHash::hash(userId.toUtf8(), QCryptographicHash::Sha256).left(8);
+    const auto it = subjectFingerprints_.constFind(subject);
+    if (it == subjectFingerprints_.constEnd()) {
+        subjectFingerprints_.insert(subject, fingerprint);
+        quality_.subjectsSeen += 1;
+        return;
+    }
+    if (it.value() != fingerprint) {
+        quality_.subjectCollisions += 1;
+        qWarning().noquote() << "hv subject collision: prefix maps to a second user";
+    }
+}
+
+void HypervisorEngine::resetQualityCounters()
+{
+    quality_ = QualityCounters{};
+    subjectFingerprints_.clear();
+    serverSide_.resetQualityStats();
+}
+
+QJsonObject HypervisorEngine::qualityReport() const
+{
+    QJsonObject rejected;
+    QStringList codes = quality_.rejected.keys();
+    codes.sort();
+    qint64 rejectedTotal = 0;
+    for (const QString &code : codes) {
+        const qint64 count = quality_.rejected.value(code);
+        rejected.insert(code, static_cast<double>(count));
+        rejectedTotal += count;
+    }
+    QJsonObject kDistribution;
+    const QHash<int, int> histogram = serverSide_.kHistogram();
+    QList<int> ks = histogram.keys();
+    std::sort(ks.begin(), ks.end());
+    for (int k : ks) kDistribution.insert(QString::number(k), histogram.value(k));
+    return QJsonObject{
+        {QStringLiteral("records"), QJsonObject{
+            {QStringLiteral("accepted"), static_cast<double>(quality_.accepted)},
+            {QStringLiteral("rejected_total"), static_cast<double>(rejectedTotal)},
+            {QStringLiteral("rejected"), rejected},
+        }},
+        // 方案 §8.1：非 0 即为隐私事故，验收要求恒为 0。
+        {QStringLiteral("raw_field_blocked"), static_cast<double>(quality_.rawFieldBlocked)},
+        {QStringLiteral("subject"), QJsonObject{
+            {QStringLiteral("seen"), static_cast<double>(quality_.subjectsSeen)},
+            {QStringLiteral("collisions"), static_cast<double>(quality_.subjectCollisions)},
+        }},
+        // 方案 §11.4：k 值分布，验收要求 k≥5 的桶占比 ≥0.9。
+        {QStringLiteral("k"), QJsonObject{
+            {QStringLiteral("emitted_batches"), serverSide_.emittedBatches()},
+            {QStringLiteral("suppressed_buckets"), serverSide_.suppressedBuckets()},
+            {QStringLiteral("gte5_ratio"), serverSide_.kGte5Ratio()},
+            {QStringLiteral("histogram"), kDistribution},
+        }},
+    };
+}
+
 QJsonObject HypervisorEngine::hello(const QJsonObject &params, Session *session, qint64 nowMs)
 {
     if (!session) return ipc::failure(QString(), QStringLiteral("INTERNAL"), QStringLiteral("no session"));
@@ -464,6 +585,8 @@ QJsonObject HypervisorEngine::hello(const QJsonObject &params, Session *session,
     // 方案 §4.2：subject = HMAC-SHA256(device_salt, userId)[0:8]（16 hex / 64-bit）。
     // device-salt 不可用时回退旧 SHA-256，并在 health 标注 fallback。
     session->userKey = identity_.valid() ? identity_.subjectFor(userId) : userKeyForId(userId);
+    // 方案 §11.4「subject 碰撞 0（64-bit）」：每次会话绑定登记一次，检测前缀冲突。
+    registerSubject(session->userKey, userId);
     session->locale = localeOf(params.value(QStringLiteral("locale")));
     session->sessionId = sessionId.isEmpty() ? ipc::newId() : sessionId;
     session->userId = userId;
@@ -490,12 +613,17 @@ QJsonObject HypervisorEngine::hello(const QJsonObject &params, Session *session,
 
 QJsonObject HypervisorEngine::record(const QJsonObject &params, Session *session, qint64 nowMs)
 {
+    // 方案 §11.4：所有拒收按错误码计数，health 暴露给验收。
+    const auto reject = [this](const QString &code, const QString &detail) {
+        quality_.rejected[code] += 1;
+        return ipc::failure(QString(), code, detail.isEmpty() ? code : detail);
+    };
     if (!session || !session->bound)
-        return ipc::failure(QString(), QStringLiteral("NO_SESSION"), QStringLiteral("hello required"));
+        return reject(QStringLiteral("NO_SESSION"), QStringLiteral("hello required"));
     if (session->expiresAtMs > 0 && nowMs > session->expiresAtMs)
-        return ipc::failure(QString(), QStringLiteral("NO_SESSION"), QStringLiteral("session expired"));
+        return reject(QStringLiteral("NO_SESSION"), QStringLiteral("session expired"));
     if (rules_.ruleCount() == 0)
-        return ipc::failure(QString(), QStringLiteral("INTERNAL"), QStringLiteral("rules not loaded"));
+        return reject(QStringLiteral("INTERNAL"), QStringLiteral("rules not loaded"));
     RecordInput input;
     input.record = params.value(QStringLiteral("record")).toString().trimmed();
     input.moduleId = params.value(QStringLiteral("module_id")).toInt();
@@ -505,22 +633,22 @@ QJsonObject HypervisorEngine::record(const QJsonObject &params, Session *session
         input.moduleInstance = params.value(QStringLiteral("module_instance")).toString().trimmed();
     input.source = params.value(QStringLiteral("source")).toString(QStringLiteral("host")).trimmed();
     if (!kRecordRe.match(input.record).hasMatch() || input.record.size() > 128)
-        return ipc::failure(QString(), QStringLiteral("INVALID_ARGUMENT"), QStringLiteral("invalid record name"));
+        return reject(QStringLiteral("INVALID_ARGUMENT"), QStringLiteral("invalid record name"));
     if (input.moduleId <= 0 || input.moduleId > 255)
-        return ipc::failure(QString(), QStringLiteral("INVALID_ARGUMENT"), QStringLiteral("invalid module_id"));
+        return reject(QStringLiteral("INVALID_ARGUMENT"), QStringLiteral("invalid module_id"));
     if (!kInstanceRe.match(input.moduleInstance).hasMatch())
-        return ipc::failure(QString(), QStringLiteral("INVALID_ARGUMENT"), QStringLiteral("invalid instance"));
+        return reject(QStringLiteral("INVALID_ARGUMENT"), QStringLiteral("invalid instance"));
     // 方案 §4.1：kind 与 schema_version 必须随记录上报，daemon 侧再验一次。
     input.kind = params.value(QStringLiteral("kind")).toString(QStringLiteral("sample"))
                      .trimmed().toLower();
     if (!kRecordKinds.contains(input.kind))
-        return ipc::failure(QString(), QStringLiteral("INVALID_ARGUMENT"), QStringLiteral("invalid kind"));
+        return reject(QStringLiteral("INVALID_ARGUMENT"), QStringLiteral("invalid kind"));
     const QJsonValue schemaVersion = params.value(QStringLiteral("schema_version"));
     input.schemaVersion = schemaVersion.isDouble()
         ? QString::number(schemaVersion.toInt())
         : schemaVersion.toString(QStringLiteral("1")).trimmed();
     if (!kSchemaVersionRe.match(input.schemaVersion).hasMatch())
-        return ipc::failure(QString(), QStringLiteral("INVALID_ARGUMENT"),
+        return reject(QStringLiteral("INVALID_ARGUMENT"),
                             QStringLiteral("invalid schema_version"));
     // recorded_at 优先；兼容旧字段 ts_ms。
     const QJsonValue recordedAt = params.value(QStringLiteral("recorded_at"));
@@ -529,17 +657,25 @@ QJsonObject HypervisorEngine::record(const QJsonObject &params, Session *session
     else if (params.value(QStringLiteral("ts_ms")).isDouble())
         input.tsMs = static_cast<qint64>(params.value(QStringLiteral("ts_ms")).toDouble());
     else
-        return ipc::failure(QString(), QStringLiteral("INVALID_ARGUMENT"),
+        return reject(QStringLiteral("INVALID_ARGUMENT"),
                             QStringLiteral("recorded_at required"));
     // 实时通道 24h；基线回填通道 7 天。窗口校验必须在调 FeatureStore 之前一致。
     const bool backfill = params.value(QStringLiteral("backfill")).toBool();
     const qint64 windowStart = nowMs - (backfill ? 7LL * 24 * 60 * 60 * 1000
                                                  : 24LL * 60 * 60 * 1000);
     if (input.tsMs <= 0 || input.tsMs > nowMs + 5LL * 60 * 1000 || input.tsMs < windowStart)
-        return ipc::failure(QString(), QStringLiteral("INVALID_ARGUMENT"), QStringLiteral("recorded_at outside window"));
+        return reject(QStringLiteral("INVALID_ARGUMENT"), QStringLiteral("recorded_at outside window"));
     input.payload = params.value(QStringLiteral("payload")).toObject();
     qInfo().noquote() << "hv record in: module=" << input.moduleId << "record=" << input.record
                       << "ts=" << input.tsMs;
+    // 方案 §8.1/§11.4「原始字段拦截 0 漏网」：身份/原始值字段一律在摄取侧拒收，
+    // 即使包内 schema 声明了它们也不放行；计数供 health 的 quality 块断言。
+    QString rawField;
+    if (hasRawIdentityField(input.payload, &rawField)) {
+        quality_.rawFieldBlocked += 1;
+        qWarning().noquote() << "hv record raw identity field blocked:" << rawField;
+        return reject(QStringLiteral("SCHEMA_RAW_IDENTITY_FIELD"), rawField);
+    }
     // 方案 §4.2：按包内 schema 再验；§3.4：legacy record 用内置 legacy schema。
     const DataSchema *schema = schemaForModule(input.moduleId);
     const QStringList legacyFields = legacyRecordFields(input.record);
@@ -552,31 +688,32 @@ QJsonObject HypervisorEngine::record(const QJsonObject &params, Session *session
                 const QString code = separator > 0 ? schemaError.left(separator) : schemaError;
                 const QString detail = separator > 0 ? schemaError.mid(separator + 1) : QString();
                 qInfo().noquote() << "hv record rejected:" << code << detail;
-            return ipc::failure(QString(), code, detail.isEmpty() ? code : detail);
+                return reject(code, detail);
             }
         } else if (legacyRecord) {
             for (auto it = input.payload.begin(); it != input.payload.end(); ++it) {
                 if (!legacyFields.contains(it.key()))
-                    return ipc::failure(QString(), QStringLiteral("SCHEMA_UNKNOWN_FIELD"),
+                    return reject(QStringLiteral("SCHEMA_UNKNOWN_FIELD"),
                                         it.key());
             }
         } else {
             // 包内 schema 存在但没声明该 record：防篡改，必须拒绝。
-            return ipc::failure(QString(), QStringLiteral("SCHEMA_UNKNOWN_RECORD"),
+            return reject(QStringLiteral("SCHEMA_UNKNOWN_RECORD"),
                                 QStringLiteral("module schema does not declare record"));
         }
     } else if (!legacyRecord && requireModuleSchema_) {
         // 生产 fail-closed：未安装/无法解析 manifest 的 module_id 不能跳过二验。
-        return ipc::failure(QString(), QStringLiteral("SCHEMA_UNAVAILABLE"),
+        return reject(QStringLiteral("SCHEMA_UNAVAILABLE"),
                             QStringLiteral("module manifest not found"));
     }
     QString payloadError;
     if (!validatePayload(input.record, input.payload, &payloadError))
-        return ipc::failure(QString(), QStringLiteral("INVALID_ARGUMENT"), payloadError);
+        return reject(QStringLiteral("INVALID_ARGUMENT"), payloadError);
 
     const FeatureStore::IngestResult ingested = store_.ingest(session->userKey, input, nowMs, backfill);
     if (!ingested.accepted)
-        return ipc::failure(QString(), QStringLiteral("INVALID_ARGUMENT"), ingested.error);
+        return reject(QStringLiteral("INVALID_ARGUMENT"), ingested.error);
+    quality_.accepted += 1;
 
     QJsonObject result{{QStringLiteral("accepted"), true},
                        {QStringLiteral("record_id"), ipc::newId()},
@@ -694,6 +831,9 @@ QJsonObject HypervisorEngine::health(qint64 nowMs) const
         {QStringLiteral("clock"), QJsonObject{
             {QStringLiteral("source"), QStringLiteral("steady_clock")},
             {QStringLiteral("jumps"), clockJumps_},
+            {QStringLiteral("wall_ms"), static_cast<double>(nowMs)},
+            // 方案 §0.1：RTC 回退。available=false 时端侧只剩"墙钟 + 单调时钟"。
+            {QStringLiteral("rtc"), rtcStatus(nowMs)},
         }},
         {QStringLiteral("hello_signature"),
          requireHelloSignature_ ? QStringLiteral("required") : QStringLiteral("optional")},
@@ -717,6 +857,8 @@ QJsonObject HypervisorEngine::health(qint64 nowMs) const
             {QStringLiteral("expires_at"), static_cast<double>(grantExpiresAtMs_)},
             {QStringLiteral("backfilled"), backfilledRows_},
         }},
+        // 方案 §11.4：端内可自证的数据质量指标（批次到达率/补传完整率需边侧对账）。
+        {QStringLiteral("quality"), qualityReport()},
     });
 }
 
