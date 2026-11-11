@@ -62,7 +62,8 @@ public:
     }
 
     bool attach(const QJsonObject &transport) {
-        if (!create_ || handle_) return false;
+        if (!create_) { qWarning() << "worker attach: create_ missing"; return false; }
+        if (handle_) { qWarning() << "worker attach: already attached"; return false; }
         // services 必须是成员：模块在 create 时保存这个指针，
         // 用栈上局部变量会在 attach 返回后变悬空（实测 SIGSEGV）。
         services_.api_version = PI_MODULE_API_VERSION;
@@ -80,9 +81,12 @@ public:
         services_.network_request = &Worker::networkRequestCallback;
         services_.file_request = &Worker::fileRequestCallback;
         handle_ = create_(&services_);
-        if (!handle_) return false;
+        if (!handle_) { qWarning() << "worker attach: create returned null"; return false; }
         const QByteArray json = QJsonDocument(transport).toJson(QJsonDocument::Compact);
-        return onAttach_ ? onAttach_(handle_, json.constData()) == 0 : true;
+        if (!onAttach_) return true;
+        const int rc = onAttach_(handle_, json.constData());
+        if (rc != 0) qWarning() << "worker attach: on_attach returned" << rc;
+        return rc == 0;
     }
 
     bool data(const QByteArray &payload) {
