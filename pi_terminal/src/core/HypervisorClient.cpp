@@ -684,8 +684,10 @@ QVariantMap HypervisorClient::requestLocalAdvice()
         if (!origin.isEmpty() && adviceOrigin_ != origin) adviceOrigin_ = origin;
         emit adviceChanged();
     });
-    // 默认 60 s 超时（用户可在设置页改）；超时按取消处理，回退规则建议。
-    QTimer::singleShot(60000, this, [this] {
+    // 默认 60 s，设置页可改；超时按取消处理，回退规则建议。
+    QSettings timeoutSettings;
+    const int timeoutMs = timeoutSettings.value(QStringLiteral("advice/timeoutMs"), 60000).toInt();
+    QTimer::singleShot(qBound(10000, timeoutMs, 300000), this, [this] {
         if (!localInference_) return;
         localInference_ = false;
         emit stateChanged();

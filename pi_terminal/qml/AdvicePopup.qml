@@ -15,10 +15,12 @@ Popup {
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
     onOpened: hypervisorClient.markAdviceRead()
 
+    property int pageSize: 20
+    property int visibleCount: 20
     readonly property var groups: {
         const order = { alert: 3, watch: 2, info: 1 }
         const byModule = {}
-        const rows = (hypervisorClient.advice || []).slice()
+        const rows = (hypervisorClient.advice || []).slice(0, visibleCount)
         for (let i = 0; i < rows.length; ++i) {
             const row = rows[i]
             const moduleId = row.module_id || 0
@@ -66,7 +68,10 @@ Popup {
             Layout.fillWidth: true
             fontPixelSize: Theme.fontCaption
             subdued: true
-            text: I18n.t("按风险排序，同一模块内按时间。点「忽略」后该指标状态变化时会重新出现。")
+            text: I18n.t("来源：%1 · 按风险排序，同一模块内按时间。点「忽略」后该指标状态变化时会重新出现。")
+                  .arg(hypervisorClient.adviceOrigin === "model" ? I18n.t("本地模型")
+                     : hypervisorClient.adviceOrigin === "llm" ? I18n.t("本地 LLM")
+                     : hypervisorClient.adviceSource === "api" ? I18n.t("云端") : I18n.t("本地规则"))
         }
 
         Flickable {
@@ -152,6 +157,12 @@ Popup {
                     visible: popup.groups.length === 0
                     subdued: true
                     text: I18n.t("暂无建议。")
+                }
+                CarButton {
+                    Layout.fillWidth: true
+                    visible: (hypervisorClient.advice || []).length > popup.visibleCount
+                    text: I18n.t("加载更多")
+                    onClicked: popup.visibleCount += popup.pageSize
                 }
             }
         }

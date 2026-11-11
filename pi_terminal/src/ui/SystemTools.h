@@ -136,6 +136,10 @@ public:
     Q_INVOKABLE void pauseBackground();
     Q_INVOKABLE void resumeBackground();
     bool backgroundPaused() const { return backgroundPaused_; }
+    // 本地推理超时（毫秒），默认 60 s；设置页可改。
+    Q_PROPERTY(int adviceTimeoutMs READ adviceTimeoutMs WRITE setAdviceTimeoutMs NOTIFY adviceTimeoutMsChanged)
+    int adviceTimeoutMs() const;
+    void setAdviceTimeoutMs(int value);
     bool wifiConnecting() const { return wifiConnecting_; }
     Q_INVOKABLE void setLargeText(bool value);
     Q_INVOKABLE void setUiLanguage(const QString &language);
@@ -236,6 +240,7 @@ signals:
     void wifiConnectingChanged();
     void wifiConnectFinished(bool ok, const QString &message);
     void backgroundPausedChanged();
+    void adviceTimeoutMsChanged();
     void voiceChanged();
     void audioOutputsChanged();
     void audioFocusChanged();

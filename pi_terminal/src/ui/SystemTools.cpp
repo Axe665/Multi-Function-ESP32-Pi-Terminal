@@ -6,6 +6,7 @@
 #include <QStandardPaths>
 #include <QTimer>
 #include <QProcess>
+#include <QSettings>
 #include <QDateTime>
 #include <QSaveFile>
 #include <QStorageInfo>
@@ -1413,6 +1414,20 @@ void SystemTools::connectWifi(const QString &ssid, const QString &password) {
     process->start(QStringLiteral("nmcli"), {QStringLiteral("device"), QStringLiteral("wifi"),
                                             QStringLiteral("connect"), ssid.trimmed(),
                                             QStringLiteral("password"), password});
+}
+
+int SystemTools::adviceTimeoutMs() const
+{
+    QSettings settings;
+    return settings.value(QStringLiteral("advice/timeoutMs"), 60000).toInt();
+}
+
+void SystemTools::setAdviceTimeoutMs(int value)
+{
+    const int bounded = qBound(10000, value, 300000);
+    QSettings settings;
+    settings.setValue(QStringLiteral("advice/timeoutMs"), bounded);
+    emit adviceTimeoutMsChanged();
 }
 
 void SystemTools::pauseBackground()

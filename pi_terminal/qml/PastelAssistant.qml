@@ -127,6 +127,27 @@ SettingsGroup {
         color: Theme.warning
     }
 
+    // 本地推理超时：设置页可改，默认 60 秒。
+    RowLayout {
+        Layout.fillWidth: true
+        spacing: Theme.gap / 2
+        CarText {
+            Layout.fillWidth: true
+            fontPixelSize: Theme.fontCaption
+            subdued: true
+            text: I18n.t("本地推理超时：%1 秒").arg(Math.round(systemTools.adviceTimeoutMs / 1000))
+        }
+        Repeater {
+            model: [30, 60, 120]
+            delegate: CarButton {
+                required property var modelData
+                text: modelData + "s"
+                checked: systemTools.adviceTimeoutMs === modelData * 1000
+                onClicked: systemTools.setAdviceTimeoutMs(modelData * 1000)
+            }
+        }
+    }
+
     // 建议：最近 2 条（按 risk + 时间），不足时给空状态。
     property var topAdvice: {
         const order = { alert: 3, watch: 2, info: 1 }

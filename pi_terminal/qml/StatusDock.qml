@@ -8,6 +8,9 @@ Rectangle {
     property var status:({})
     property var recentModel
     property int unread:0
+    // 方案 §4.3：未读建议（watch+alert）角标，点开建议页即清零。
+    property int adviceUnread:0
+    signal adviceRequested()
     property string clock:""
     property bool appOpen:false
     property string activeEntryId:""
@@ -62,6 +65,11 @@ Rectangle {
         IconButton {objectName:"keyboardButton";iconName:"keyboard";label:I18n.t("打开屏幕键盘");filled:true;accentColor:"#ffffff";visible:dock.width>=480*Theme.scaleFactor;onClicked:dock.keyboardRequested()}
         IconButton {
             visible:dock.width>=540
+            objectName:"adviceButton";iconName:"auto_awesome";label:I18n.t("建议，")+dock.adviceUnread+I18n.t("条未读");onClicked:dock.adviceRequested()
+            Rectangle {visible:dock.adviceUnread>0;anchors.right:parent.right;anchors.top:parent.top;width:Math.max(32*Theme.scaleFactor,adviceBadge.implicitWidth+8*Theme.scaleFactor);height:32*Theme.scaleFactor;radius:height/2;color:Theme.pastel
+                CarText{id:adviceBadge;anchors.centerIn:parent;text:dock.adviceUnread>99?"99+":dock.adviceUnread.toString();color:Theme.pastelInk}}
+        }
+        IconButton {
             objectName:"notificationsButton";iconName:"notifications";label:I18n.t("通知，")+dock.unread+I18n.t("条未读");onClicked:dock.notificationsRequested()
             Rectangle {visible:dock.unread>0;anchors.right:parent.right;anchors.top:parent.top;width:Math.max(32*Theme.scaleFactor,badge.implicitWidth+8*Theme.scaleFactor);height:32*Theme.scaleFactor;radius:height/2;color:Theme.accent
                 CarText{id:badge;anchors.centerIn:parent;text:dock.unread>99?"99+":dock.unread.toString();color:Theme.accentInk}}

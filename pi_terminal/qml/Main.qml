@@ -1884,7 +1884,8 @@ ApplicationWindow {
     footer:StatusDock {
         id:statusDock
         visible:!win.repairBackdropOnly && !win.videoFullscreen
-        status:systemTools.deviceStatus;recentModel:openTasks;unread:unreadNotifications;clock:clockText;appOpen:phase!=="home";activeEntryId:appEntryId
+        status:systemTools.deviceStatus;recentModel:openTasks;unread:unreadNotifications;adviceUnread:hypervisorClient.adviceUnreadCount;clock:clockText;appOpen:phase!=="home";activeEntryId:appEntryId
+        onAdviceRequested:advicePopup.open()
         alarmActive:alarmEngine.hasEnabledAlarms
         onAppDrawerRequested:appDrawer.open()
         onStatusRequested:showDevicePanel(false)
