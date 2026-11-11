@@ -77,6 +77,8 @@ public:
                                     const QVariantMap &options = {}) const;
     // 按 schema 的 retention_days 与用户设置取更短者清理；返回删除行数。
     Q_INVOKABLE int pruneRecords(int userRetentionDays);
+    // 方案 §4.3：模块页也可以触发一次按需建议（等同助手卡片的「提建议」）。
+    Q_INVOKABLE QVariantMap requestAdvice();
     Q_INVOKABLE QStringList records() const { return schema_.recordNames(); }
 
     Q_INVOKABLE bool appendSample(const QVariantMap &sample);
@@ -104,6 +106,7 @@ public:
     Q_INVOKABLE QStringList keys() const;
 
 signals:
+    void adviceRequested();
     void readyChanged();
     void schemaChanged();
     // append/query 失败时的最近错误码（QML 也可读 append 的返回对象）。

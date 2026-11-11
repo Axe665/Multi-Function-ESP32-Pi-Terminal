@@ -519,7 +519,11 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
             }
         }
         if (moduleId <= 0) return nullptr;
-        return connection_.moduleDataApiFactory(moduleId, instance);
+        QObject *api = connection_.moduleDataApiFactory(moduleId, instance);
+        // 模块页「提建议」→ 宿主按需本地推理（URL 方案 §4.3）。
+        if (api)
+            QObject::connect(api, SIGNAL(adviceRequested()), &hypervisorClient_, SLOT(requestLocalAdvice()), Qt::UniqueConnection);
+        return api;
     });
     connection_.moduleDataApiFactory = [this](int moduleId, const QString &instance) -> QObject * {
         delete moduleDataApi_;

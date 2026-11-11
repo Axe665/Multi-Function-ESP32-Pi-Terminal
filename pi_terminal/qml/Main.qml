@@ -1980,6 +1980,7 @@ ApplicationWindow {
                     visible:launcher.editMode;onClicked:launcher.resetOrder()}
                 IconButton {objectName:"appLayoutDone";iconName:"check";label:I18n.t("完成")
                     visible:launcher.editMode;filled:true;onClicked:launcher.finishEdit()}
+                IconButton {objectName:"homeAdviceEntry";iconName:"auto_awesome";label:I18n.t("建议");onClicked:advicePopup.open()}
                 IconButton {iconName:"tune";label:I18n.t("设备快捷设置");onClicked:showDevicePanel(false)}
                 IconButton {iconName:"minimize";label:I18n.t("返回桌面");onClicked:desktopShell.showDesktop()}
             }

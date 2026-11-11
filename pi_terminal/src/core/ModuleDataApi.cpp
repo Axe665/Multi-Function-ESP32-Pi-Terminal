@@ -377,6 +377,14 @@ QVariantList ModuleDataApi::series(const QString &record, const QString &field,
     return out;
 }
 
+QVariantMap ModuleDataApi::requestAdvice()
+{
+    if (!checkReady()) return {{QStringLiteral("ok"), false},
+                               {QStringLiteral("error"), QStringLiteral("NOT_READY")}};
+    emit adviceRequested();
+    return {{QStringLiteral("ok"), true}};
+}
+
 int ModuleDataApi::pruneRecords(int userRetentionDays)
 {
     if (!checkReady() || !database_ || writesBlocked()) return 0;
