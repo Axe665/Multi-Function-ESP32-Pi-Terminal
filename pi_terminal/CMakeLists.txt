@@ -957,6 +957,15 @@ if(BUILD_TESTING)
     add_test(NAME performance_budget COMMAND performance_budget_test)
     set_tests_properties(performance_budget PROPERTIES LABELS performance TIMEOUT 180)
 
+    # 方案 §11.1 无头验收：不渲染 QML、轮换 10 用户、10 个隔离库。
+    add_executable(headless_rotation_test tests/headless_rotation_test.cpp)
+    target_link_libraries(headless_rotation_test PRIVATE Qt6::Test Qt6::Core)
+    target_compile_definitions(headless_rotation_test PRIVATE
+        HEADLESS_BINARY="$<TARGET_FILE:orange_pi_terminal_headless>")
+    add_dependencies(headless_rotation_test orange_pi_terminal_headless)
+    add_test(NAME headless_rotation COMMAND headless_rotation_test)
+    set_tests_properties(headless_rotation PROPERTIES LABELS functional TIMEOUT 240)
+
     # 方案 §0.1：多源 NTP + RTC 回退的 RTC 半边。
     add_executable(rtc_clock_test tests/rtc_clock_test.cpp)
     target_link_libraries(rtc_clock_test PRIVATE terminal_core_base Qt6::Test)
