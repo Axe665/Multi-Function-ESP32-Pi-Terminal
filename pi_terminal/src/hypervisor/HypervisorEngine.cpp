@@ -353,6 +353,16 @@ bool HypervisorEngine::configureIdentity(const QString &stateDir, QString *error
         qWarning("hypervisor: device-key unavailable: %s", qPrintable(keyError));
     // 方案 §4.2：analytics.db 的密钥派生自 device_salt，salt 变了必须重开。
     openAnalytics(stateDir);
+    // 方案 §4.3：模型层可选；缺模型只告警，不影响规则路径。
+    const QString modelsDir = qEnvironmentVariable("ORPI_HV_MODELS_DIR").trimmed().isEmpty()
+        ? QStringLiteral("/usr/share/orange-pi-terminal/models/shared_student")
+        : qEnvironmentVariable("ORPI_HV_MODELS_DIR").trimmed();
+    QString modelError;
+    if (model_.load(modelsDir + QStringLiteral("/shared_student_int8.orpi"),
+                    modelsDir + QStringLiteral("/reference.json"), &modelError))
+        qInfo("hypervisor: model layer ready (%s)", qPrintable(modelsDir));
+    else
+        qWarning("hypervisor: model layer disabled: %s", qPrintable(modelError));
     return true;
 }
 
@@ -563,13 +573,19 @@ QJsonObject HypervisorEngine::record(const QJsonObject &params, Session *session
                        {QStringLiteral("inserted"), ingested.inserted},
                        {QStringLiteral("duplicates"), ingested.duplicates}};
     const FeatureSnapshot snapshot = store_.snapshotForModule(session->userKey, input.moduleId, nowMs);
-    const QVector<AdviceItem> items = rules_.evaluate(snapshot, input.moduleId, nowMs, session->locale, true);
+    QVector<AdviceItem> items = rules_.evaluate(snapshot, input.moduleId, nowMs, session->locale, true);
+    const int ruleCount = items.size();
+    const QVector<AdviceItem> modelItems = modelAdvice(snapshot, input.moduleId, nowMs);
+    items += modelItems;
     if (!items.isEmpty()) {
-        result.insert(QStringLiteral("advice"), adviceFor(QString(), input.moduleId, items, nowMs));
+        const QString origin = ruleCount == 0 && !modelItems.isEmpty() ? QStringLiteral("model")
+                                                                       : QStringLiteral("rule");
+        result.insert(QStringLiteral("advice"), adviceFor(QString(), input.moduleId, items, nowMs, origin));
         // 方案 §4.2/§8.1：建议文本进 analytics.advice（L3，365 天保留）。
         for (const AdviceItem &item : items)
             analytics_.insertAdvice(session->userKey, input.moduleId, item,
-                                    QStringLiteral("rule"), nowMs);
+                                    item.ruleId == QLatin1String("model.shared_student")
+                                        ? QStringLiteral("model") : QStringLiteral("rule"), nowMs);
     }
     if (groupAnalyticsEnabled_ && serverSide_.enabled()) serverSide_.flush(store_, nowMs, false);
     return ipc::success(QString(), withAck(result));
@@ -603,14 +619,19 @@ QJsonObject HypervisorEngine::advise(const QJsonObject &params, Session *session
     filter.windowMs = windowMs;
     filter.recordPrefix = record;
     const FeatureSnapshot snapshot = store_.snapshotForModule(session->userKey, moduleId, nowMs);
-    const QVector<AdviceItem> items =
+    QVector<AdviceItem> items =
         rules_.evaluate(snapshot, moduleId, nowMs, session->locale, false, filter);
+    const int ruleCount = items.size();
+    const QVector<AdviceItem> modelItems = modelAdvice(snapshot, moduleId, nowMs);
+    items += modelItems;
     if (items.isEmpty())
         return ipc::failure(QString(), QStringLiteral("NO_ADVICE"), QStringLiteral("no matching rule"));
     if (requestId.isEmpty()) requestId = ipc::newId();
     // 建议落库只走 record 路径（同一命中不重复写 SQLCipher）；advice.req 保持只读，
     // 端到端延迟预算 §11.2 p95 <50 ms。
-    const QJsonObject advice = adviceFor(requestId, moduleId, items, nowMs);
+    const QString origin = ruleCount == 0 && !modelItems.isEmpty() ? QStringLiteral("model")
+                                                                   : QStringLiteral("rule");
+    const QJsonObject advice = adviceFor(requestId, moduleId, items, nowMs, origin);
     return ipc::success(QString(), withAck(QJsonObject{
         {QStringLiteral("status"), QStringLiteral("ok")},
         {QStringLiteral("request_id"), requestId},
@@ -926,8 +947,38 @@ QJsonObject HypervisorEngine::dbGrant(const QJsonObject &params, Session *sessio
     }));
 }
 
+QVector<AdviceItem> HypervisorEngine::modelAdvice(const FeatureSnapshot &snapshot, int moduleId,
+                                                  qint64 nowMs) const
+{
+    Q_UNUSED(nowMs);
+    QVector<AdviceItem> out;
+    if (!model_.ready()) return out;
+    for (const MetricFeature &metric : snapshot.metrics) {
+        if (moduleId > 0 && metric.moduleId != moduleId) continue;
+        const SharedStudentAdvisor::Result prediction = model_.evaluate(metric.windows);
+        if (!prediction.valid) continue;
+        // info 是常态，不产出建议；低置信度交回规则/NO_ADVICE。
+        if (prediction.risk == QLatin1String("info") || prediction.confidence < 0.6) continue;
+        AdviceItem item;
+        if (prediction.risk == QLatin1String("alert")) {
+            item.text = QStringLiteral("「%1」相对 7 天基线出现明显异常，建议立即复测并检查设备。")
+                            .arg(metric.metric);
+        } else {
+            item.text = QStringLiteral("「%1」偏离基线，建议关注近期趋势。").arg(metric.metric);
+        }
+        item.risk = prediction.risk;
+        item.confidence = prediction.confidence;
+        item.metric = metric.metric;
+        item.ruleId = QStringLiteral("model.shared_student");
+        out.append(item);
+        break;  // 每个模块只出一条模型建议，避免刷屏
+    }
+    return out;
+}
+
 QJsonObject HypervisorEngine::adviceFor(const QString &requestId, int moduleId,
-                                         const QVector<AdviceItem> &items, qint64 nowMs) const
+                                         const QVector<AdviceItem> &items, qint64 nowMs,
+                                         const QString &origin) const
 {
     QString id = requestId;
     if (!ipc::validId(id)) id = ipc::newId();
@@ -945,8 +996,8 @@ QJsonObject HypervisorEngine::adviceFor(const QString &requestId, int moduleId,
             {QStringLiteral("request_id"), id},
             {QStringLiteral("items"), array},
             {QStringLiteral("source"), QStringLiteral("local")},
-            // 方案 §4.5：本机规则引擎产出；模型路径缺失时也按 rule 处理。
-            {QStringLiteral("origin"), QStringLiteral("rule")},
+            // 方案 §4.5：origin=rule|model|offline，混合时以规则为准。
+            {QStringLiteral("origin"), origin},
             {QStringLiteral("generated_at"), static_cast<double>(nowMs)}};
 }
 

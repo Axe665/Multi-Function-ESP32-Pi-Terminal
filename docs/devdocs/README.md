@@ -14,6 +14,7 @@
 
 | 文件 | 主题 |
 |---|---|
+| `113-model-hv-integration-2026-11-11.md` | 模型层第二阶段：21 维 dimensionless_v1 + HV record/advise 合并模型建议 |
 | `112-model-shared-student-2026-11-11.md` | 模型层第一阶段：shared student INT8 导出 + C++ 推理 + 与 ONNX Runtime 对齐单测 |
 | `111-ui-pastel-o1-2026-11-11.md` | 端侧 UI：Pastel O1 助手卡片，落地 WiFi 配网/磁盘水位/mDNS 提示/假边计数/锁定倒计时/建议来源/证书 pin；brand 资源 |
 | `110-v19-p0-legacy-schema.md` | v19 P0：legacy append* 去元数据 + HV 内置 legacy schema，示例模块数据可通过二验 |

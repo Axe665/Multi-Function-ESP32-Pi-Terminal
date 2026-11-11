@@ -16,6 +16,7 @@
 """
 import argparse
 import json
+import math
 import struct
 from pathlib import Path
 
@@ -74,6 +75,37 @@ def main():
     logits = logits.reshape(-1).astype(np.float64)
     exp = np.exp(logits - logits.max())
     softmax = exp / exp.sum()
+    # 真实特征回归：用训练数据的一行 raw 特征走 generic_features + 归一化 + ONNX，
+    # 供 C++ SharedStudentAdvisor 做端到端对齐（raw -> xf -> norm -> logits）。
+    raw_row = None
+    import gzip
+    with gzip.open(str(args.meta.parent.parent.parent / "dataset/training-data.jsonl.gz"), "rt") as fh:
+        for line in fh:
+            row = json.loads(line)
+            raw_row = row["features"]
+            break
+    def generic_features(raw):
+        out = []
+        for i in range(3):
+            n, mean, slope, z, lo, hi, last = raw[i * 7:(i + 1) * 7]
+            scale = abs(mean) + 1e-6
+            out += [math.log1p(max(0.0, n)) / 6.0,
+                    max(-3.0, min(3.0, z)) / 3.0,
+                    max(-5.0, min(5.0, slope * 3600.0 / scale)),
+                    max(0.0, min(10.0, (hi - lo) / scale)),
+                    max(-10.0, min(10.0, last / scale)),
+                    max(0.0, min(10.0, (hi - lo) / (abs(mean) + math.sqrt(scale)))),
+                    min(1.0, max(0.0, n / 300.0))]
+        return out
+    xf = generic_features([float(v) for v in raw_row])
+    norm_mean = meta["normalization"]["mean"]
+    norm_std = meta["normalization"]["std"]
+    normalized = [(xf[i] - norm_mean[i]) / norm_std[i] for i in range(21)]
+    real = session.run(["risk_logits"], {"features": np.array([normalized], dtype=np.float32)})[0]
+    real = real.reshape(-1).astype(np.float64)
+    real_exp = np.exp(real - real.max())
+    real_softmax = real_exp / real_exp.sum()
+
     args.reference.write_text(json.dumps({
         "schema": "orpi.hv.shared-student-reference.v1",
         "feature_order": meta["feature_order"],
@@ -82,6 +114,13 @@ def main():
         "softmax": softmax.tolist(),
         "classes": meta["classes"],
         "normalization": meta["normalization"],
+        "dimensionless": {
+            "raw_features": raw_row,
+            "xf": xf,
+            "normalized": normalized,
+            "logits": real.tolist(),
+            "softmax": real_softmax.tolist(),
+        },
     }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(f"wrote {args.out} ({args.out.stat().st_size} bytes), {args.reference}")
 

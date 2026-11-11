@@ -225,6 +225,7 @@ target_compile_options(terminal_schema PRIVATE -Wall -Wextra -Wpedantic)
 add_library(terminal_hypervisor STATIC
     src/hypervisor/AdviceModel.cpp src/hypervisor/AdviceModel.h
     src/hypervisor/SharedStudentModel.cpp src/hypervisor/SharedStudentModel.h
+    src/hypervisor/SharedStudentAdvisor.cpp src/hypervisor/SharedStudentAdvisor.h
     src/hypervisor/FeatureStore.cpp src/hypervisor/FeatureStore.h
     src/hypervisor/HypervisorAnalyticsStore.cpp src/hypervisor/HypervisorAnalyticsStore.h
     src/hypervisor/HypervisorEngine.cpp src/hypervisor/HypervisorEngine.h

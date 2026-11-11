@@ -8,6 +8,7 @@
 #include "hypervisor/RuleEngine.h"
 #include "core/DataSchema.h"
 #include "hypervisor/ServerSideAggregator.h"
+#include "hypervisor/SharedStudentAdvisor.h"
 
 #include <QHash>
 #include <QJsonObject>
@@ -108,11 +109,14 @@ private:
     const DataSchema *schemaForModule(int moduleId);
     static QJsonObject withAck(QJsonObject result);
     QJsonObject adviceFor(const QString &requestId, int moduleId, const QVector<AdviceItem> &items,
-                          qint64 nowMs) const;
+                          qint64 nowMs, const QString &origin = QStringLiteral("rule")) const;
+    // 方案 §4.3：模型层只补趋势/统计异常，方向/安全语义仍以规则为准。
+    QVector<AdviceItem> modelAdvice(const FeatureSnapshot &snapshot, int moduleId, qint64 nowMs) const;
 
     FeatureStore store_;
     RuleEngine rules_;
     ServerSideAggregator serverSide_;
+    SharedStudentAdvisor model_;
     DeviceIdentity identity_;
     qint64 startedAtMs_ = 0;
     bool requireHelloSignature_ = false;

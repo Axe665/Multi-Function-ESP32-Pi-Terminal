@@ -1,3 +1,4 @@
+#include "hypervisor/SharedStudentAdvisor.h"
 #include "hypervisor/SharedStudentModel.h"
 
 #include <QFile>
@@ -15,6 +16,7 @@ class SharedStudentModelTest : public QObject {
 
 private slots:
     void loadsExportAndMatchesOnnxRuntime();
+    void advisorMatchesDimensionlessReference();
     void rejectsBadFile();
 };
 
@@ -63,6 +65,47 @@ void SharedStudentModelTest::loadsExportAndMatchesOnnxRuntime()
         return int(std::distance(v.begin(), std::max_element(v.begin(), v.end())));
     };
     QCOMPARE(argmax(actual), argmax(expected));
+}
+
+void SharedStudentModelTest::advisorMatchesDimensionlessReference()
+{
+    const QJsonObject reference = loadReference();
+    const QJsonObject dimensionless = reference.value(QStringLiteral("dimensionless")).toObject();
+    QVERIFY2(!dimensionless.isEmpty(), "dimensionless reference missing");
+    hypervisor::SharedStudentAdvisor advisor;
+    QString error;
+    QVERIFY2(advisor.load(QStringLiteral(ORPI_MODELS_DIR "/shared_student_int8.orpi"),
+                          QStringLiteral(ORPI_MODELS_DIR "/reference.json"), &error),
+             qPrintable(error));
+
+    const QJsonArray raw = dimensionless.value(QStringLiteral("raw_features")).toArray();
+    QCOMPARE(raw.size(), 21);
+    QMap<QString, hypervisor::WindowFeature> windows;
+    const QStringList keys{QStringLiteral("5m"), QStringLiteral("1h"), QStringLiteral("24h")};
+    for (int i = 0; i < 3; ++i) {
+        hypervisor::WindowFeature window;
+        const int base = i * 7;
+        // 训练数据每窗口 7 项：n, mean, slope, z, lo, hi, last。
+        window.n = static_cast<int>(raw[base].toDouble());
+        window.mean = raw[base + 1].toDouble();
+        window.slope = raw[base + 2].toDouble();
+        window.z = raw[base + 3].toDouble();
+        window.min = raw[base + 4].toDouble();
+        window.max = raw[base + 5].toDouble();
+        window.last = raw[base + 6].toDouble();
+        windows.insert(keys[i], window);
+    }
+    const auto result = advisor.evaluate(windows);
+    QVERIFY2(result.valid, qPrintable(result.error));
+    const QVector<float> expected = jsonArrayToFloats(dimensionless.value(QStringLiteral("logits")).toArray());
+    QCOMPARE(expected.size(), 3);
+    for (int i = 0; i < 3; ++i) {
+        QVERIFY2(std::fabs(result.logits[i] - expected[i]) < 0.05f,
+                 qPrintable(QStringLiteral("dimensionless logit %1: %2 vs %3")
+                                .arg(i).arg(result.logits[i]).arg(expected[i])));
+    }
+    QVERIFY(result.risk == QStringLiteral("watch"));
+    QVERIFY(result.confidence > 0.9);
 }
 
 void SharedStudentModelTest::rejectsBadFile()
