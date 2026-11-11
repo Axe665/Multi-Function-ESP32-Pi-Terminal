@@ -29,6 +29,8 @@ SCHEMAS = {
     "telemetry": "wire/telemetry.v1.json",
     "advice": "wire/advice.v1.json",
     "model-request": "model/request.v1.json",
+    "status": "wire/status.v1.json",
+    "cmd": "wire/cmd.v1.json",
 }
 
 # Examples are named <kind>.<case>.json; the prefix selects the schema.
@@ -37,6 +39,8 @@ EXAMPLE_PREFIX = {
     "telemetry.": "telemetry",
     "advice.": "advice",
     "model-request.": "model-request",
+    "status.": "status",
+    "cmd.": "cmd",
 }
 
 FORBIDDEN_L1_KEYS = {"userId", "user_id", "subject", "min", "max", "batch_id"}

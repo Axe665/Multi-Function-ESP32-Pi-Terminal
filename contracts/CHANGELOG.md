@@ -65,6 +65,17 @@ P0 草案（端内部可校验；**待边/云签认**，不要当 frozen v1 使�
 - 新增 `examples/` 四个正例与 `SHA256SUMS`。
 - 新增 `tools/contracts/check_contracts.py` 与 `pi_terminal/tests/contracts_test.py`。
 
+## 1.0.0-draft.2 — v2.3(1) MQTT 主题补齐
+
+- 新增 `wire/status.v1.json`（端→边，retained）：`device_id/online/version/modules/queue_depth/ts_ms`，
+  只放设备级信息；`online=false` 用于停机时的离线广播。
+- 新增 `wire/cmd.v1.json`（边→端）：白名单 `report_now / set_cadence / ping`；
+  `set_cadence` 必须带 `interval_s`（60–3600，端点内再限幅）。
+- 新增 `examples/status.terminal.json`、`examples/cmd.set-cadence.json`。
+- 说明：`ack`（边→端 `{batch_id, accepted, code}`）结构极简且嵌在主题里，未单独立 schema，
+  由 `mqtt_topics_test.py` 端到端覆盖；需要时可补 `wire/ack.v1.json`。
+- 修正 v2.3(1) §5.2 的 `ack` 方向：端→边 → 边→端（端只订阅，不发送）。
+
 ### 待确认
 
 - 边/云对 `edge_id` 必填、`batch_id` 由边计算、`advice` 是否随 telemetry 一起发没有异议。

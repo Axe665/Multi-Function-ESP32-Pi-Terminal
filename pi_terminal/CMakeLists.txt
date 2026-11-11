@@ -238,6 +238,7 @@ add_library(terminal_hypervisor STATIC
     src/hypervisor/HypervisorOutboxSender.cpp src/hypervisor/HypervisorOutboxSender.h
     src/hypervisor/HypervisorTextFilter.cpp src/hypervisor/HypervisorTextFilter.h
     src/hypervisor/MqttClient.cpp src/hypervisor/MqttClient.h
+    src/hypervisor/DeviceAdvertiser.cpp src/hypervisor/DeviceAdvertiser.h
     src/hypervisor/HypervisorServer.cpp src/hypervisor/HypervisorServer.h
     src/hypervisor/HypervisorTypes.h
     src/hypervisor/RuleEngine.cpp src/hypervisor/RuleEngine.h
@@ -1045,6 +1046,12 @@ if(BUILD_TESTING)
     add_test(NAME wifi_failover
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/wifi_failover_test.py)
     set_tests_properties(wifi_failover PROPERTIES LABELS functional TIMEOUT 60)
+    # 方案 v2.3(1) §5.2：status（retained）/ cmd / ack 三条主题的端到端验证。
+    # 用假 broker（明文）跑真实 mt-hypervisor；生产仍强制 TLS。
+    add_test(NAME mqtt_topics
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/mqtt_topics_test.py
+                $<TARGET_FILE:hypervisord>)
+    set_tests_properties(mqtt_topics PROPERTIES LABELS functional TIMEOUT 120)
     add_executable(pogo_control_test tests/pogo_control_test.cpp)
     target_link_libraries(pogo_control_test PRIVATE terminal_transports terminal_protocol Qt6::Test Qt6::SerialPort util)
     add_test(NAME pbr_command_aead COMMAND pogo_control_test)

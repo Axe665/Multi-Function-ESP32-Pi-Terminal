@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.orpi.local/wire/cmd.v1.json",
+  "title": "orpi.cmd.v1",
+  "description": "边→端命令载荷（方案 v2.3(1) §5.2）：report_now / set_cadence / ping。端只执行白名单内的三个命令，未知命令忽略并记日志。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "cmd"
+  ],
+  "properties": {
+    "schema": {
+      "const": "orpi.cmd.v1"
+    },
+    "cmd": {
+      "enum": [
+        "report_now",
+        "set_cadence",
+        "ping"
+      ]
+    },
+    "reason": {
+      "enum": [
+        "manual",
+        "edge"
+      ]
+    },
+    "interval_s": {
+      "type": "integer",
+      "minimum": 60,
+      "maximum": 3600
+    },
+    "request_id": {
+      "type": "string",
+      "maxLength": 64
+    },
+    "ts_ms": {
+      "type": "number",
+      "minimum": 0
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "cmd": {
+            "const": "set_cadence"
+          }
+        },
+        "required": [
+          "cmd"
+        ]
+      },
+      "then": {
+        "required": [
+          "interval_s"
+        ]
+      }
+    }
+  ]
+}

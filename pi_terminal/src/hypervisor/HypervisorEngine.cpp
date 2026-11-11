@@ -1,4 +1,5 @@
 #include "hypervisor/HypervisorEngine.h"
+#include "hypervisor/DeviceAdvertiser.h"
 
 #include "hypervisor/HypervisorIdentity.h"
 
@@ -8,6 +9,7 @@
 #include "hypervisor/HypervisorTextFilter.h"
 
 #include <QDateTime>
+#include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
@@ -245,6 +247,8 @@ void HypervisorEngine::tickOutbox(qint64 nowMs)
     // 方案 §4.8：关闭群体分析时不出端，但内存队列仍要按 1 h 超时丢弃并计数，
     // 否则「开→入队→关」后残留批次会无限期驻留。
     drainMemoryOutbox(nowMs);
+    // 方案 §5.2：status/cmd/ack 三条主题与群体分析开关无关，先保证 MQTT 在线。
+    outboxSender_.tick(nowMs);
     if (!groupAnalyticsEnabled_) return;
     outboxSender_.flush(analytics_, nowMs);
 }
@@ -438,7 +442,9 @@ void HypervisorEngine::setEdgeConfig(const QUrl &endpoint, const QString &caFile
 void HypervisorEngine::setEdgeMqttConfig(const QString &host, quint16 port, const QString &topic,
                                          const QString &caFile, const QString &certFile,
                                          const QString &keyFile, const QString &adviceTopic,
-                                         const QString &certificatePin)
+                                         const QString &certificatePin,
+                                         const QString &statusTopic, const QString &cmdTopic,
+                                         const QString &ackTopic)
 {
     OutboxSender::Config config = outboxSender_.config();
     config.mqttHost = host;
@@ -449,7 +455,87 @@ void HypervisorEngine::setEdgeMqttConfig(const QString &host, quint16 port, cons
     config.mqttKeyFile = keyFile;
     config.mqttAdviceTopic = adviceTopic;
     config.mqttCertificatePin = certificatePin;
+    // 方案 v2.3(1) §5.2：status（端→边 retained）、cmd / ack（边→端）。
+    config.mqttStatusTopic = statusTopic;
+    config.mqttCmdTopic = cmdTopic;
+    config.mqttAckTopic = ackTopic;
+    outboxSender_.setStatusProvider([this](bool online) { return statusPayload(online); });
+    // cmd 主题进来的命令交给引擎执行；ping 由发送器自己回 status。
+    QObject::connect(&outboxSender_, &OutboxSender::commandReceived, &outboxSender_,
+                     [this](const QJsonObject &command) { handleEdgeCommand(command); });
     outboxSender_.setConfig(config);
+}
+
+QByteArray HypervisorEngine::statusPayload(bool online)
+{
+    // 方案 §5.2 / 附录 C：orpi.status.v1 —— 在线、版本、模块列表、队列深度。
+    // retained 发布，所以只放设备级信息，不含任何用户数据。
+    const qint64 nowMs = currentTimeMs();
+    QVector<int> moduleIds;
+    for (const FeatureSnapshot &snapshot : store_.allSnapshots(nowMs)) {
+        for (const MetricFeature &metric : snapshot.metrics) {
+            if (metric.moduleId <= 0 || moduleIds.contains(metric.moduleId)) continue;
+            moduleIds.append(metric.moduleId);
+        }
+    }
+    std::sort(moduleIds.begin(), moduleIds.end());
+    QJsonArray modules;
+    for (const int id : moduleIds) modules.append(id);
+    const OutboxSender::Config config = outboxSender_.config();
+    const int queueDepth = analytics_.isOpen() ? analytics_.pendingOutboxCount(nowMs)
+                                               : int(memoryOutbox_.size());
+    const QJsonObject payload{
+        {QStringLiteral("schema"), QStringLiteral("orpi.status.v1")},
+        {QStringLiteral("device_id"), config.deviceId},
+        {QStringLiteral("edge_id"), config.edgeId},
+        {QStringLiteral("online"), online},
+        {QStringLiteral("version"), QCoreApplication::applicationVersion()},
+        {QStringLiteral("modules"), modules},
+        {QStringLiteral("queue_depth"), queueDepth},
+        {QStringLiteral("uptime_s"),
+         static_cast<double>((nowMs - (startedAtMs_ > 0 ? startedAtMs_ : nowMs)) / 1000)},
+        {QStringLiteral("ts_ms"), static_cast<double>(nowMs)},
+    };
+    return QJsonDocument(payload).toJson(QJsonDocument::Compact);
+}
+
+void HypervisorEngine::shutdownEdge()
+{
+    outboxSender_.publishOfflineStatus();
+    outboxSender_.setStatusProvider(nullptr);
+}
+
+void HypervisorEngine::handleEdgeCommand(const QJsonObject &command)
+{
+    const QString name = command.value(QStringLiteral("cmd")).toString();
+    if (name == QLatin1String("report_now")) {
+        const QString reason = command.value(QStringLiteral("reason"))
+                                   .toString(QStringLiteral("manual")).trimmed().toLower();
+        reportNow(reason.isEmpty() ? QStringLiteral("manual") : reason,
+                  QDateTime::currentMSecsSinceEpoch());
+        qInfo("hypervisor cmd: report_now executed");
+        return;
+    }
+    if (name == QLatin1String("set_cadence")) {
+        const int seconds = command.value(QStringLiteral("interval_s")).toInt(0);
+        if (seconds <= 0) {
+            qWarning("hypervisor cmd: set_cadence without interval_s, ignored");
+            return;
+        }
+        serverSide_.setFlushIntervalMs(qint64(seconds) * 1000);
+        qInfo("hypervisor cmd: set_cadence %d s (clamped to %lld ms)", seconds,
+              static_cast<long long>(serverSide_.flushIntervalMs()));
+        return;
+    }
+    // ping 在发送器里已经用一次 status 应答，这里只记一行。
+    if (name == QLatin1String("ping")) return;
+    qWarning("hypervisor cmd: unknown command '%s'", qPrintable(name));
+}
+
+void HypervisorEngine::setDeviceIdentity(const QString &deviceId, const QString &edgeId)
+{
+    // 只影响 status/cmd/ack 与建议归属校验；聚合器的身份仍由 setServerSideOutbox 给。
+    outboxSender_.setIdentity(deviceId, edgeId);
 }
 
 void HypervisorEngine::setServerSideOutbox(const QString &path, const QString &deviceId,
@@ -860,6 +946,14 @@ QJsonObject HypervisorEngine::health(qint64 nowMs) const
             {QStringLiteral("keepalive_misses"), outboxSender_.mqttKeepAliveMisses()},
             {QStringLiteral("advice_topic"), outboxSender_.mqttAdviceTopic()},
             {QStringLiteral("identity_mismatch"), outboxSender_.identityMismatch()},
+            // 方案 v2.3(1) §5.2：三条主题的配置与自证计数。
+            {QStringLiteral("status_topic"), outboxSender_.mqttStatusTopic()},
+            {QStringLiteral("cmd_topic"), outboxSender_.mqttCmdTopic()},
+            {QStringLiteral("ack_topic"), outboxSender_.mqttAckTopic()},
+            {QStringLiteral("status_published"), outboxSender_.statusPublished()},
+            {QStringLiteral("commands"), outboxSender_.commandsHandled()},
+            {QStringLiteral("ack_accepted"), outboxSender_.ackAccepted()},
+            {QStringLiteral("ack_rejected"), outboxSender_.ackRejected()},
         }},
         {QStringLiteral("edge_advice"), outboxSender_.edgeAdvice()},
         {QStringLiteral("outbox_dropped"), outboxDropped()},
@@ -879,6 +973,9 @@ QJsonObject HypervisorEngine::health(qint64 nowMs) const
             {QStringLiteral("agg"), analytics_.count(QStringLiteral("agg"))},
             {QStringLiteral("advice"), analytics_.count(QStringLiteral("advice"))},
             {QStringLiteral("outbox"), analytics_.count(QStringLiteral("outbox"))},
+            // 方案 §5.2：边可用 cmd.set_cadence 调整出端节奏（端点内限幅）。
+            {QStringLiteral("flush_interval_s"),
+             static_cast<double>(serverSide_.flushIntervalMs() / 1000)},
         }},
         {QStringLiteral("storage"), QJsonObject{
             {QStringLiteral("path"), QFileInfo(identity_.saltPath()).absolutePath()},
@@ -900,6 +997,12 @@ QJsonObject HypervisorEngine::health(qint64 nowMs) const
             {QStringLiteral("note"), QStringLiteral("trend-mlp.onnx not installed")},
         }},
         // 方案 §4.3：文案后端的可用性与实际加载的模型文件，便于验收定位。
+        // 方案 §5.9：端侧 mDNS 广播（_orpi-device._tcp）是否在跑。
+        {QStringLiteral("mdns"), QJsonObject{
+            {QStringLiteral("service"), QStringLiteral("_orpi-device._tcp")},
+            {QStringLiteral("advertising"), advertiser_ && advertiser_->advertising()},
+            {QStringLiteral("error"), advertiser_ ? advertiser_->lastError() : QString()},
+        }},
         {QStringLiteral("advice_text"), QJsonObject{
             {QStringLiteral("available"), writer_.available()},
             {QStringLiteral("model"), QFileInfo(writer_.modelPath()).fileName()},

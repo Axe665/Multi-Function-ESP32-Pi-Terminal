@@ -1,3 +1,4 @@
+#include "hypervisor/DeviceAdvertiser.h"
 #include "hypervisor/HypervisorEngine.h"
 #include "hypervisor/HypervisorPaths.h"
 #include "hypervisor/HypervisorServer.h"
@@ -11,6 +12,15 @@
 #include <QJsonObject>
 #include <QTextStream>
 #include <QTimer>
+
+#include <atomic>
+#include <csignal>
+
+namespace {
+// SIGTERM/SIGINT 只能置位：真正的清理在事件循环里做。
+std::atomic<bool> g_terminate{false};
+void onTerminateSignal(int) { g_terminate.store(true); }
+}  // namespace
 
 int main(int argc, char **argv)
 {
@@ -81,9 +91,25 @@ int main(int argc, char **argv)
         QStringLiteral("mqtt-cert-pin"),
         QStringLiteral("边证书 SHA256 固定（可带冒号；缺省只校 CA）"),
         QStringLiteral("hex"));
+    // 方案 v2.3(1) §5.2：status 是 end→edge retained；cmd/ack 是 edge→end。
+    QCommandLineOption mqttStatusTopicOption(
+        QStringLiteral("mqtt-status-topic"),
+        QStringLiteral("状态主题（端→边，retained；默认 orpi/v1/<device-id>/status）"),
+        QStringLiteral("topic"));
+    QCommandLineOption mqttCmdTopicOption(
+        QStringLiteral("mqtt-cmd-topic"),
+        QStringLiteral("命令主题（边→端；默认 orpi/v1/<device-id>/cmd）"),
+        QStringLiteral("topic"));
+    QCommandLineOption mqttAckTopicOption(
+        QStringLiteral("mqtt-ack-topic"),
+        QStringLiteral("批次回执主题（边→端；默认 orpi/v1/<device-id>/ack）"),
+        QStringLiteral("topic"));
     QCommandLineOption auditOption(QStringLiteral("audit-log"),
         QStringLiteral("DB 只读直连审计 JSONL（默认状态目录/audit.jsonl）"),
         QStringLiteral("path"));
+    QCommandLineOption noMdnsOption(
+        QStringLiteral("no-mdns"),
+        QStringLiteral("不广播 _orpi-device._tcp（方案 §5.9；调试/多实例时用）"));
     QCommandLineOption modulesOption(QStringLiteral("modules-dir"),
         QStringLiteral("模块包目录（默认 /usr/lib/orange-pi-terminal/modules；用于 schema 复核）"),
         QStringLiteral("dir"), QStringLiteral("/usr/lib/orange-pi-terminal/modules"));
@@ -110,8 +136,21 @@ int main(int argc, char **argv)
     parser.addOption(mqttKeyOption);
     parser.addOption(mqttAdviceTopicOption);
     parser.addOption(mqttCertPinOption);
+    parser.addOption(mqttStatusTopicOption);
+    parser.addOption(mqttCmdTopicOption);
+    parser.addOption(mqttAckTopicOption);
+    parser.addOption(noMdnsOption);
     parser.addOption(modulesOption);
     parser.process(app);
+
+    // 身份解析：CLI 优先，其次环境变量（hypervisor.env），最后默认。
+    // 主题、mDNS、outbox 必须用同一个 device_id，否则边看到的设备会对不上。
+    QString deviceId = parser.value(deviceOption).trimmed();
+    if (deviceId.isEmpty()) deviceId = qEnvironmentVariable("ORPI_HV_DEVICE_ID").trimmed();
+    if (deviceId.isEmpty()) deviceId = QStringLiteral("orpi-terminal");
+    QString edgeId = parser.value(edgeOption).trimmed();
+    if (edgeId.isEmpty()) edgeId = qEnvironmentVariable("ORPI_HV_EDGE_ID").trimmed();
+    if (edgeId.isEmpty()) edgeId = QStringLiteral("local-edge");
 
     hypervisor::HypervisorEngine engine;
     QString rulesError;
@@ -165,11 +204,8 @@ int main(int argc, char **argv)
         const quint16 port = portText.toUShort(&portOk);
         // 方案附录 C：orpi/v1/{deviceId}/telemetry；未显式指定时按 device_id 生成。
         QString mqttTopic = parser.value(mqttTopicOption);
-        if (mqttTopic.isEmpty()) {
-            const QString device = parser.value(deviceOption).trimmed();
-            mqttTopic = QStringLiteral("orpi/v1/%1/telemetry")
-                            .arg(device.isEmpty() ? QStringLiteral("orpi-terminal") : device);
-        }
+        if (mqttTopic.isEmpty())
+            mqttTopic = QStringLiteral("orpi/v1/%1/telemetry").arg(deviceId);
         const QString host = parser.isSet(mqttHostOption)
                                  ? parser.value(mqttHostOption) : envMqttHost;
         const QString ca = parser.isSet(mqttCaOption)
@@ -187,15 +223,28 @@ int main(int argc, char **argv)
         const QString pin = parser.isSet(mqttCertPinOption)
                                 ? parser.value(mqttCertPinOption)
                                 : qEnvironmentVariable("ORPI_HV_MQTT_CERT_PIN");
-        // 附录 C：advice 主题同样按 deviceId 生成，避免生产漏配导致收不到云端建议。
-        QString effectiveAdviceTopic = adviceTopic;
-        if (effectiveAdviceTopic.isEmpty()) {
-            const QString device = parser.value(deviceOption).trimmed();
-            effectiveAdviceTopic = QStringLiteral("orpi/v1/%1/advice")
-                                       .arg(device.isEmpty() ? QStringLiteral("orpi-terminal") : device);
-        }
+        const QString deviceKey = deviceId;
+        const auto topicOrDefault = [&](const QCommandLineOption &option, const char *envName,
+                                        const char *suffix) {
+            const QString value = parser.isSet(option)
+                ? parser.value(option)
+                : qEnvironmentVariable(envName);
+            return value.isEmpty()
+                ? QStringLiteral("orpi/v1/%1/%2").arg(deviceKey, QString::fromLatin1(suffix))
+                : value;
+        };
+        // 附录 C：advice / status / cmd / ack 都按 deviceId 生成，避免生产漏配。
+        const QString effectiveAdviceTopic = topicOrDefault(mqttAdviceTopicOption,
+                                                            "ORPI_HV_MQTT_ADVICE_TOPIC", "advice");
+        const QString effectiveStatusTopic = topicOrDefault(mqttStatusTopicOption,
+                                                            "ORPI_HV_MQTT_STATUS_TOPIC", "status");
+        const QString effectiveCmdTopic = topicOrDefault(mqttCmdTopicOption,
+                                                         "ORPI_HV_MQTT_CMD_TOPIC", "cmd");
+        const QString effectiveAckTopic = topicOrDefault(mqttAckTopicOption,
+                                                         "ORPI_HV_MQTT_ACK_TOPIC", "ack");
         engine.setEdgeMqttConfig(host, portOk ? port : 8883, mqttTopic, ca, cert, key,
-                                 effectiveAdviceTopic, pin);
+                                 effectiveAdviceTopic, pin, effectiveStatusTopic,
+                                 effectiveCmdTopic, effectiveAckTopic);
     }
     QString envEndpoint = qEnvironmentVariable("ORPI_HV_EDGE_ENDPOINT").trimmed();
     if (envEndpoint.isEmpty() && !parser.isSet(edgeUrlOption)) {
@@ -231,26 +280,40 @@ int main(int argc, char **argv)
                                 : qEnvironmentVariable("ORPI_HV_EDGE_KEY");
         engine.setEdgeConfig(QUrl(url), ca, cert, key);
     }
-    if (parser.isSet(outboxOption)) {
-        QString deviceId = parser.value(deviceOption);
-        QString edgeId = parser.value(edgeOption);
-        // 多终端部署必须区分身份；CLI 优先，其次环境文件。
-        if (!parser.isSet(deviceOption)) {
-            const QString envDevice = qEnvironmentVariable("ORPI_HV_DEVICE_ID").trimmed();
-            if (!envDevice.isEmpty()) deviceId = envDevice;
-        }
-        if (!parser.isSet(edgeOption)) {
-            const QString envEdge = qEnvironmentVariable("ORPI_HV_EDGE_ID").trimmed();
-            if (!envEdge.isEmpty()) edgeId = envEdge;
-        }
+    // status 主题要用 device_id；没有 --outbox 时也要先设好身份。
+    engine.setDeviceIdentity(deviceId, edgeId);
+
+    if (parser.isSet(outboxOption))
         engine.setServerSideOutbox(parser.value(outboxOption), deviceId, edgeId);
-    }
     // 方案 §4.8：网络恢复/定时重试 outbox（WiFi 切换后按时间序补传）。
     QTimer outboxTimer;
     QObject::connect(&outboxTimer, &QTimer::timeout, [&engine] {
         engine.tickOutbox(QDateTime::currentMSecsSinceEpoch());
     });
-    outboxTimer.start(60000);
+    // 测试/联调可把 tick 调短（生产默认 60 s，对应 5 min 批次节奏）。
+    const int tickMs = qEnvironmentVariableIntValue("ORPI_HV_TICK_MS");
+    outboxTimer.start(tickMs > 0 ? qMax(200, tickMs) : 60000);
+
+    // 方案 v2.3(1) §5.9：端广播 `_orpi-device._tcp`，边据此发现待接入设备。
+    // 只做发现，信任仍走 CA 指纹 + 配对码 + mTLS；边→端的 MQTT 端口即广播的 port。
+    hypervisor::DeviceAdvertiser advertiser;
+    {
+        hypervisor::DeviceAdvertiser::Config mdns;
+        mdns.deviceId = deviceId;
+        mdns.model = hypervisor::DeviceAdvertiser::detectModel();
+        mdns.firmware = QCoreApplication::applicationVersion();
+        mdns.port = parser.isSet(mqttPortOption) ? parser.value(mqttPortOption).toUShort()
+                                                 : quint16(8883);
+        mdns.enabled = !parser.isSet(noMdnsOption);
+        const QStringList args = advertiser.start(mdns);
+        if (args.isEmpty())
+            qWarning("mt-hypervisor: mDNS advertising off: %s",
+                     qPrintable(advertiser.lastError()));
+        else
+            qInfo("mt-hypervisor: advertising %s as %s", qPrintable(advertiser.serviceType()),
+                  qPrintable(mdns.deviceId));
+        engine.setAdvertiser(&advertiser);
+    }
 
     hypervisor::HypervisorServer server(&engine);
     QString listenError;
@@ -276,6 +339,24 @@ int main(int argc, char **argv)
     QTextStream(stdout) << "mt-hypervisor: socket=" << server.path()
                         << " rules=" << engine.ruleCount() << "\n";
     QTextStream(stdout).flush();
+
+    // systemd stop 发 SIGTERM：不接的话进程被直接杀，avahi 子进程会留在后台，
+    // 重启后同一个 device_id 出现两个广播。
+    // std::signal 返回 SIG_ERR 说明装不上；生产上只可能是极端环境，记一行即可。
+    if (std::signal(SIGTERM, onTerminateSignal) == SIG_ERR
+        || std::signal(SIGINT, onTerminateSignal) == SIG_ERR) {
+        qWarning("mt-hypervisor: cannot install termination handler");
+    }
+    QTimer terminateTimer;
+    QObject::connect(&terminateTimer, &QTimer::timeout, [&] {
+        if (!g_terminate.load()) return;
+        terminateTimer.stop();
+        qInfo("mt-hypervisor: stopping (signal)");
+        advertiser.stop();
+        engine.shutdownEdge();
+        QCoreApplication::quit();
+    });
+    terminateTimer.start(200);
 
     const int code = app.exec();
     return code;

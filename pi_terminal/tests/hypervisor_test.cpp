@@ -1,4 +1,5 @@
 #include <QtTest>
+#include <QCryptographicHash>
 #include <QJsonArray>
 #include <algorithm>
 #include <QDir>
@@ -14,7 +15,9 @@
 #include "hypervisor/HypervisorIdentity.h"
 #include "hypervisor/HypervisorIpc.h"
 #include "hypervisor/HypervisorPaths.h"
+#include "hypervisor/DeviceAdvertiser.h"
 #include "hypervisor/HypervisorAnalyticsStore.h"
+#include "hypervisor/HypervisorOutboxSender.h"
 #include "hypervisor/HypervisorOutboxSender.h"
 #include "hypervisor/HypervisorTextFilter.h"
 #include "hypervisor/HypervisorReadStore.h"
@@ -1209,6 +1212,96 @@ private slots:
         // 每个 subject 第 3 条记录才凑满 5m 窗口，命中 3 条规则。
         QCOMPARE(analytics.value(QStringLiteral("advice")).toInt(), 15);
         QVERIFY(analytics.value(QStringLiteral("outbox")).toInt() >= 1);
+    }
+
+    // 方案 v2.3(1) §5.2：batch_id = SHA256(deviceId + from + to) 前 16 hex，由边算；
+    // 端按同一算法把自己的批次对回去（accepted=false 时用它重投）。
+    void batchIdMatchesEdgeRule()
+    {
+        const QJsonObject batch{{QStringLiteral("schema"), QStringLiteral("orpi.telemetry.v1")},
+                                {QStringLiteral("device_id"), QStringLiteral("dev-1")},
+                                {QStringLiteral("window"),
+                                 QJsonObject{{QStringLiteral("from"), 1762693200000.0},
+                                             {QStringLiteral("to"), 1762696800000.0}}}};
+        const QByteArray payload = QJsonDocument(batch).toJson(QJsonDocument::Compact);
+        const QByteArray seed = QByteArray("dev-1") + QByteArray("1762693200000")
+                                + QByteArray("1762696800000");
+        const QString expected = QString::fromUtf8(
+            QCryptographicHash::hash(seed, QCryptographicHash::Sha256).toHex().left(16));
+        QCOMPARE(OutboxSender::batchIdFor(QStringLiteral("dev-1"), payload), expected);
+        // 换个设备或窗口，batch_id 必须变（否则边的幂等去重会串批次）。
+        QVERIFY(OutboxSender::batchIdFor(QStringLiteral("dev-2"), payload) != expected);
+    }
+
+    // 方案 §5.2 / 附录 C：status 只放设备级信息，且带齐必需字段。
+    void statusPayloadIsDeviceLevel()
+    {
+        HypervisorEngine engine;
+        QVERIFY(engine.loadDefaultRules());
+        const QByteArray payload = engine.statusPayload();
+        const QJsonObject status = QJsonDocument::fromJson(payload).object();
+        QCOMPARE(status.value(QStringLiteral("schema")).toString(),
+                 QStringLiteral("orpi.status.v1"));
+        QCOMPARE(status.value(QStringLiteral("online")).toBool(), true);
+        QVERIFY(status.contains(QStringLiteral("modules")));
+        QVERIFY(status.value(QStringLiteral("queue_depth")).isDouble());
+        QVERIFY(status.value(QStringLiteral("ts_ms")).toDouble() > 0);
+        // retained 广播不能带用户维度：userId / subject / min / max 都不许出现。
+        // 查键而不是查原文：device_id 里的 "orpi-terminal" 本身就含 "min"。
+        for (const char *key : {"userId", "user_id", "subject", "min", "max"}) {
+            QVERIFY2(!status.contains(QString::fromLatin1(key)), key);
+        }
+    }
+
+    // 方案 §5.2：边下发的 cmd 只执行白名单；set_cadence 端点内限幅。
+    void edgeCommandsAreWhitelistedAndBounded()
+    {
+        HypervisorEngine engine;
+        QVERIFY(engine.loadDefaultRules());
+        const auto flushInterval = [&engine] {
+            const QJsonObject health = engine.handle(
+                request(QStringLiteral("health"), {}), nullptr, kNow);
+            return health.value(QStringLiteral("result")).toObject()
+                .value(QStringLiteral("analytics")).toObject()
+                .value(QStringLiteral("flush_interval_s")).toInt();
+        };
+        QCOMPARE(flushInterval(), 300);
+        engine.handleEdgeCommand({{QStringLiteral("cmd"), QStringLiteral("set_cadence")},
+                                  {QStringLiteral("interval_s"), 30}});
+        QCOMPARE(flushInterval(), 300);   // 低于 5 min：限幅回最小值
+        engine.handleEdgeCommand({{QStringLiteral("cmd"), QStringLiteral("set_cadence")},
+                                  {QStringLiteral("interval_s"), 900}});
+        QCOMPARE(flushInterval(), 900);
+        engine.handleEdgeCommand({{QStringLiteral("cmd"), QStringLiteral("set_cadence")},
+                                  {QStringLiteral("interval_s"), 99999}});
+        QCOMPARE(flushInterval(), 3600);  // 超过 1 h：压到上限
+        // report_now / ping / 未知命令都不应崩，也不应改节奏。
+        engine.handleEdgeCommand({{QStringLiteral("cmd"), QStringLiteral("report_now")}});
+        engine.handleEdgeCommand({{QStringLiteral("cmd"), QStringLiteral("ping")}});
+        engine.handleEdgeCommand({{QStringLiteral("cmd"), QStringLiteral("delete_everything")}});
+        QCOMPARE(flushInterval(), 3600);
+    }
+
+    // 方案 §5.9：端广播 _orpi-device._tcp，TXT 只放发现字段。
+    void mdnsAdvertiseArguments()
+    {
+        DeviceAdvertiser::Config config;
+        config.deviceId = QStringLiteral("orpi-03");
+        config.model = QStringLiteral("Raspberry Pi 3 Model B");
+        config.firmware = QStringLiteral("0.1.0");
+        config.port = 8883;
+        const QStringList args = DeviceAdvertiser::arguments(config);
+        QVERIFY(args.contains(QStringLiteral("_orpi-device._tcp")));
+        QVERIFY(args.contains(QStringLiteral("8883")));
+        QVERIFY(args.contains(QStringLiteral("v=1")));
+        QVERIFY(args.contains(QStringLiteral("id=orpi-03")));
+        QVERIFY(args.contains(QStringLiteral("model=Raspberry Pi 3 Model B")));
+        QVERIFY(args.contains(QStringLiteral("fw=0.1.0")));
+        QVERIFY(args.contains(QStringLiteral("port=8883")));
+        // 带逗号的 device_id 会被净化，避免把 avahi 参数串坏。
+        config.deviceId = QStringLiteral("dev,1");
+        QVERIFY(DeviceAdvertiser::arguments(config).contains(QStringLiteral("id=dev-1")));
+        QVERIFY(!DeviceAdvertiser::detectModel().isEmpty());
     }
 
     // 方案 §4.5：advice.history 回显当前 subject 的历史建议，并且不串用户。

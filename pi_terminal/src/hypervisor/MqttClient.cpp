@@ -79,7 +79,7 @@ QByteArray MqttClient::encodeConnect(const QString &clientId, int keepAliveSecon
 }
 
 QByteArray MqttClient::encodePublish(const QString &topic, const QByteArray &payload,
-                                     quint16 packetId, int qos)
+                                     quint16 packetId, int qos, bool retain)
 {
     const QByteArray name = topic.toUtf8();
     QByteArray body;
@@ -92,7 +92,7 @@ QByteArray MqttClient::encodePublish(const QString &topic, const QByteArray &pay
     }
     body.append(payload);
     QByteArray frame;
-    frame.append(static_cast<char>(0x30 | (qos << 1)));
+    frame.append(static_cast<char>(0x30 | (qos << 1) | (retain ? 0x01 : 0x00)));
     frame.append(encodeRemainingLength(body.size()));
     frame.append(body);
     return frame;
@@ -156,6 +156,11 @@ QByteArray MqttClient::encodePing()
 QByteArray MqttClient::encodeDisconnect()
 {
     return QByteArrayLiteral("\xE0\x00");
+}
+
+bool MqttClient::connecting() const
+{
+    return socket_ != nullptr && socket_->state() != QAbstractSocket::UnconnectedState;
 }
 
 void MqttClient::connectToBroker()
@@ -283,11 +288,17 @@ void MqttClient::onReadyRead()
                 emit ready();
                 flushQueue();
                 startKeepAlive();
-                // 方案 §4.6-4：配置了建议主题就订阅；主题由边侧契约给出。
-                if (!config_.adviceTopic.isEmpty()) {
-                    subscriptionId_ = nextPacketId_++;
+                // 方案 §4.6-4 + v2.3(1) §5.2：advice / cmd / ack 三条下行主题。
+                // advice 是边/云回建议；cmd 是边下发命令；ack 是边回执（幂等去重后）。
+                const QStringList topics = {config_.adviceTopic, config_.cmdTopic,
+                                            config_.ackTopic};
+                subscriptionIds_.clear();
+                for (const QString &topic : topics) {
+                    if (topic.isEmpty()) continue;
+                    const quint16 id = nextPacketId_++;
                     if (nextPacketId_ == 0) nextPacketId_ = 1;
-                    writeFrame(encodeSubscribe(config_.adviceTopic, subscriptionId_));
+                    subscriptionIds_.append(id);
+                    writeFrame(encodeSubscribe(topic, id));
                 }
             } else {
                 emit errorOccurred(QStringLiteral("mqtt connack refused: %1").arg(code));
@@ -305,7 +316,11 @@ void MqttClient::onReadyRead()
                 const quint16 id = static_cast<quint16>((static_cast<quint8>(frame.at(0)) << 8)
                                                         | static_cast<quint8>(frame.at(1)));
                 const quint8 code = frame.size() >= 3 ? static_cast<quint8>(frame.at(2)) : 0x80;
-                if (id == subscriptionId_ && code != 0x80) subscribed_ = true;
+                if (subscriptionIds_.contains(id) && code != 0x80) {
+                    subscriptionIds_.removeAll(id);
+                    // 全部下行主题都订阅成功才算「订阅就绪」。
+                    if (subscriptionIds_.isEmpty()) subscribed_ = true;
+                }
             }
         } else if (type == 0x30) {  // PUBLISH（QoS0/1/2）
             QString topic;
@@ -320,22 +335,22 @@ void MqttClient::onReadyRead()
     }
 }
 
-quint16 MqttClient::publish(const QString &topic, const QByteArray &payload)
+quint16 MqttClient::publish(const QString &topic, const QByteArray &payload, bool retain)
 {
     if (!configured()) return 0;
     if (!ready_) {
         if (queue_.size() >= kMaxQueue) return 0;
-        queue_.enqueue(qMakePair(topic, payload));
+        queue_.enqueue({topic, payload, retain});
         return 0;
     }
-    return sendPublish(topic, payload);
+    return sendPublish(topic, payload, retain);
 }
 
-quint16 MqttClient::sendPublish(const QString &topic, const QByteArray &payload)
+quint16 MqttClient::sendPublish(const QString &topic, const QByteArray &payload, bool retain)
 {
     const quint16 id = nextPacketId_++;
     if (nextPacketId_ == 0) nextPacketId_ = 1;
-    const QByteArray frame = encodePublish(topic, payload, id);
+    const QByteArray frame = encodePublish(topic, payload, id, 1, retain);
     inflight_.insert(id, frame);
     writeFrame(frame);
     return id;
@@ -345,7 +360,7 @@ void MqttClient::flushQueue()
 {
     while (ready_ && !queue_.isEmpty()) {
         const auto item = queue_.dequeue();
-        sendPublish(item.first, item.second);
+        sendPublish(std::get<0>(item), std::get<1>(item), std::get<2>(item));
     }
 }
 
@@ -364,7 +379,7 @@ void MqttClient::disconnectFromBroker()
     socket_ = nullptr;
     ready_ = false;
     subscribed_ = false;
-    subscriptionId_ = 0;
+    subscriptionIds_.clear();
     stopKeepAlive();
     // 连接级状态必须清：packetId 重连后从 1 重新分配，旧 inflight 会张冠李戴。
     readBuffer_.clear();

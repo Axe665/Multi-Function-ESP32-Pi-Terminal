@@ -46,6 +46,8 @@ def main() -> int:
             "telemetry": ROOT / "contracts/examples/telemetry.blood-pressure.json",
             "advice": ROOT / "contracts/examples/advice.blood-pressure.json",
             "model-request": ROOT / "contracts/examples/model-request.trend.json",
+            "status": ROOT / "contracts/examples/status.terminal.json",
+            "cmd": ROOT / "contracts/examples/cmd.set-cadence.json",
         }.items()
     }
 
@@ -53,6 +55,22 @@ def main() -> int:
         found = contracts.validate_payload(name, payload)
         if not any(needle in item for item in found):
             raise AssertionError(f"{name}: expected error containing {needle!r}, got {found!r}")
+
+    # 方案 v2.3(1) §5.2：status 是 retained 广播，不能带用户维度。
+    status = copy.deepcopy(examples["status"])
+    status["userId"] = "u-1"
+    expect_error("status", status, "userId")
+    status = copy.deepcopy(examples["status"])
+    del status["device_id"]
+    expect_error("status", status, "device_id")
+
+    # cmd：set_cadence 必须带 interval_s，且只接受白名单命令。
+    cmd = copy.deepcopy(examples["cmd"])
+    del cmd["interval_s"]
+    expect_error("cmd", cmd, "interval_s")
+    cmd = copy.deepcopy(examples["cmd"])
+    cmd["cmd"] = "rm -rf /"
+    expect_error("cmd", cmd, "cmd")
 
     # k suppression / raw leakage / forbidden L1 keys.
     telemetry = copy.deepcopy(examples["telemetry"])

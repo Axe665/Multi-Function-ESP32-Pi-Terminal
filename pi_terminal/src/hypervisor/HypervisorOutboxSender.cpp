@@ -1,7 +1,9 @@
 #include "hypervisor/HypervisorOutboxSender.h"
 #include "hypervisor/HypervisorTextFilter.h"
 
+#include <QCryptographicHash>
 #include <QDateTime>
+#include <QJsonParseError>
 #include <QFile>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
@@ -37,6 +39,8 @@ OutboxSender::OutboxSender(QObject *parent) : QObject(parent)
     connect(mqtt_, &MqttClient::ready, this, [this] {
         mqttLastError_.clear();
         qInfo("hypervisor outbox mqtt: ready");
+        // 上线立刻广播一次在线状态（retained），边一订阅就能看到。
+        publishStatus();
     });
     connect(mqtt_, &MqttClient::published, this, [this](quint16 packetId) {
         if (!store_) return;
@@ -46,12 +50,21 @@ OutboxSender::OutboxSender(QObject *parent) : QObject(parent)
         mqttInflight_.remove(packetId);
         if (store_->markOutboxSent(rowId, QDateTime::currentMSecsSinceEpoch())) ++delivered_;
     });
-    // 方案 §4.6-4：边/云返回的集体化建议（MQTT 订阅）。
+    // 方案 §4.6-4 + v2.3(1) §5.2：三条下行主题分别处理。
     connect(mqtt_, &MqttClient::messageReceived, this,
             [this](const QString &topic, const QByteArray &payload) {
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        if (!config_.mqttCmdTopic.isEmpty() && topic == config_.mqttCmdTopic) {
+            handleCommand(payload);
+            return;
+        }
+        if (!config_.mqttAckTopic.isEmpty() && topic == config_.mqttAckTopic) {
+            handleAck(payload, now);
+            return;
+        }
         if (!store_) return;
         if (!config_.mqttAdviceTopic.isEmpty() && topic != config_.mqttAdviceTopic) return;
-        ingestAdvice(*store_, payload, QDateTime::currentMSecsSinceEpoch());
+        ingestAdvice(*store_, payload, now);
     });
     // 断线时未收到 PUBACK 的行不能永远留在 inflight：按可重试失败交还 outbox。
     connect(mqtt_, &MqttClient::closed, this, [this] {
@@ -68,12 +81,30 @@ void OutboxSender::setConfig(const Config &config)
     mqtt.port = config_.mqttPort == 0 ? 8883 : config_.mqttPort;
     mqtt.topic = config_.mqttTopic;
     mqtt.adviceTopic = config_.mqttAdviceTopic;
+    mqtt.cmdTopic = config_.mqttCmdTopic;
+    mqtt.ackTopic = config_.mqttAckTopic;
     mqtt.caFile = config_.mqttCaFile;
     mqtt.certFile = config_.mqttCertFile;
     mqtt.keyFile = config_.mqttKeyFile;
     mqtt.certificatePin = config_.mqttCertificatePin;
-    mqtt.useTls = true;
+    // 生产强制 TLS1.3+mTLS。只有单测/联调（假 broker 不讲 TLS）才允许
+    // 通过环境变量关掉；部署脚本不会设置它。
+    mqtt.useTls = !qEnvironmentVariableIsSet("ORPI_HV_MQTT_PLAINTEXT");
     mqtt_->setConfig(mqtt);
+    // 方案 §5.2：status 是 retained 的"在线状态"，每 60 s 刷一次。
+    if (!statusTimer_) {
+        statusTimer_ = new QTimer(this);
+        statusTimer_->setInterval(60000);
+        connect(statusTimer_, &QTimer::timeout, this, [this] { publishStatus(); });
+    }
+    statusTimer_->start();
+}
+
+void OutboxSender::tick(qint64 nowMs)
+{
+    Q_UNUSED(nowMs);
+    if (config_.mqttHost.isEmpty()) return;
+    if (!mqtt_->isReady() && !mqtt_->connecting()) mqtt_->connectToBroker();
 }
 
 int OutboxSender::flush(AnalyticsStore &store, qint64 nowMs)
@@ -86,20 +117,119 @@ int OutboxSender::flush(AnalyticsStore &store, qint64 nowMs)
         store_ = &store;
         if (!mqtt_->isReady()) {
             // 连接由下一次 tick 重试；QoS1 的 PUBACK 回来才 markSent。
-            mqtt_->connectToBroker();
+            // 正在握手时不要重建（否则每个 tick 都会把半开的连接掐掉重来）。
+            if (!mqtt_->connecting()) mqtt_->connectToBroker();
             return 0;
         }
         int sent = 0;
+        pruneAckWindow(nowMs);
         for (const AnalyticsStore::OutboxRow &row : rows) {
-            const quint16 packetId = mqtt_->publish(config_.mqttTopic, row.payload.toUtf8());
+            const QByteArray payload = row.payload.toUtf8();
+            const QByteArray batchId = batchIdFor(config_.deviceId, payload).toUtf8();
+            const quint16 packetId = mqtt_->publish(config_.mqttTopic, payload);
             if (packetId == 0) continue;
             mqttInflight_.insert(packetId, MqttInflight{row.id, nowMs, row.tries});
+            // 保留 payload 10 min：边回 accepted=false 时用它重投。
+            if (!batchId.isEmpty()) ackWindow_.insert(QString::fromUtf8(batchId), {payload, nowMs});
             ++sent;
         }
         return sent;
     }
     for (const AnalyticsStore::OutboxRow &row : rows) send(store, row);
     return rows.size();
+}
+
+QString OutboxSender::batchIdFor(const QString &deviceId, const QByteArray &payload)
+{
+    const QJsonObject batch = QJsonDocument::fromJson(payload).object();
+    const QJsonObject window = batch.value(QStringLiteral("window")).toObject();
+    const QString from = QString::number(window.value(QStringLiteral("from")).toDouble(), 'f', 0);
+    const QString to = QString::number(window.value(QStringLiteral("to")).toDouble(), 'f', 0);
+    const QByteArray seed = deviceId.toUtf8() + from.toUtf8() + to.toUtf8();
+    return QString::fromUtf8(
+        QCryptographicHash::hash(seed, QCryptographicHash::Sha256).toHex().left(16));
+}
+
+bool OutboxSender::publishStatus()
+{
+    if (config_.mqttHost.isEmpty() || !mqtt_ || !mqtt_->isReady()) return false;
+    if (config_.mqttStatusTopic.isEmpty() || !statusProvider_) return false;
+    const QByteArray payload = statusProvider_(true);
+    if (payload.isEmpty()) return false;
+    // retained：边任何时候订阅都能立刻拿到在线状态。
+    mqtt_->publish(config_.mqttStatusTopic, payload, true);
+    ++statusPublished_;
+    return true;
+}
+
+bool OutboxSender::publishOfflineStatus()
+{
+    if (config_.mqttHost.isEmpty() || !mqtt_ || !mqtt_->isReady()) return false;
+    if (config_.mqttStatusTopic.isEmpty() || !statusProvider_) return false;
+    const QByteArray payload = statusProvider_(false);
+    if (payload.isEmpty()) return false;
+    mqtt_->publish(config_.mqttStatusTopic, payload, true);
+    return true;
+}
+
+void OutboxSender::handleCommand(const QByteArray &payload)
+{
+    QJsonParseError error{};
+    const QJsonObject command = QJsonDocument::fromJson(payload, &error).object();
+    if (error.error != QJsonParseError::NoError || command.isEmpty()) {
+        mqttLastError_ = QStringLiteral("bad cmd payload: %1").arg(error.errorString());
+        qWarning("hypervisor mqtt cmd: %s", qPrintable(mqttLastError_));
+        return;
+    }
+    ++commandsHandled_;
+    if (command.value(QStringLiteral("cmd")).toString() == QLatin1String("ping")) {
+        // ping 的应答就是一次最新 status（retained），边收到即知在线。
+        publishStatus();
+    }
+    emit commandReceived(command);
+}
+
+void OutboxSender::handleAck(const QByteArray &payload, qint64 nowMs)
+{
+    QJsonParseError error{};
+    const QJsonObject ack = QJsonDocument::fromJson(payload, &error).object();
+    if (error.error != QJsonParseError::NoError || ack.isEmpty()) {
+        mqttLastError_ = QStringLiteral("bad ack payload: %1").arg(error.errorString());
+        qWarning("hypervisor mqtt ack: %s", qPrintable(mqttLastError_));
+        return;
+    }
+    const QString batchId = ack.value(QStringLiteral("batch_id")).toString();
+    const bool accepted = ack.value(QStringLiteral("accepted")).toBool(true);
+    const QString code = ack.value(QStringLiteral("code")).toString();
+    if (accepted) {
+        ++ackAccepted_;
+        ackWindow_.remove(batchId);
+        emit batchAcknowledged(batchId, true, code);
+        return;
+    }
+    // 边说没收下：把同一批次重新排进 outbox。边按 batch_id 幂等去重，
+    // 所以重投不会写两份；下一次 flush 会按退避时间取到它。
+    ++ackRejected_;
+    const auto it = ackWindow_.find(batchId);
+    if (it != ackWindow_.end() && store_) {
+        const QJsonObject batch = QJsonDocument::fromJson(it->first).object();
+        if (!batch.isEmpty()) {
+            store_->enqueueOutbox(QStringLiteral("telemetry"), batch, nowMs);
+            qInfo("hypervisor mqtt ack rejected (%s), batch re-queued",
+                  qPrintable(code.isEmpty() ? batchId : code));
+        }
+        ackWindow_.erase(it);
+    }
+    emit batchAcknowledged(batchId, false, code);
+}
+
+void OutboxSender::pruneAckWindow(qint64 nowMs)
+{
+    static constexpr qint64 kAckWindowMs = 10LL * 60 * 1000;
+    for (auto it = ackWindow_.begin(); it != ackWindow_.end();) {
+        if (nowMs - it->second > kAckWindowMs) it = ackWindow_.erase(it);
+        else ++it;
+    }
 }
 
 void OutboxSender::failAllInflight(qint64 nowMs)

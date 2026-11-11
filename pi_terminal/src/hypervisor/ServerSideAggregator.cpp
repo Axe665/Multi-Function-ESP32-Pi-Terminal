@@ -67,7 +67,7 @@ int ServerSideAggregator::flush(const FeatureStore &store, qint64 nowMs, bool fo
         analytics_->prune(nowMs);
         lastPruneMs_ = nowMs;
     }
-    if (!force && lastFlushMs_ > 0 && nowMs - lastFlushMs_ < kMinIntervalMs) return 0;
+    if (!force && lastFlushMs_ > 0 && nowMs - lastFlushMs_ < flushIntervalMs_) return 0;
 
     // 清理 2 小时前的桶，避免无界增长。
     const qint64 hourBucket = nowMs - (nowMs % 3600000LL);

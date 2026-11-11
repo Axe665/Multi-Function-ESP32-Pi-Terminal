@@ -4,8 +4,10 @@
 #include "hypervisor/MqttClient.h"
 #include "hypervisor/HypervisorAnalyticsStore.h"
 
+#include <QJsonObject>
 #include <QObject>
 #include <QString>
+#include <functional>
 #include <QUrl>
 
 class QNetworkAccessManager;
@@ -26,8 +28,12 @@ public:
         QString mqttHost;
         quint16 mqttPort = 8883;
         QString mqttTopic = QStringLiteral("orpi/v1/{deviceId}/telemetry");
-        // 边/云返回建议的订阅主题（契约未定，先占位）。
+        // 边/云返回建议的订阅主题。
         QString mqttAdviceTopic;
+        // 方案 v2.3(1) §5.2：status 是端→边 retained；cmd / ack 是边→端。
+        QString mqttStatusTopic;
+        QString mqttCmdTopic;
+        QString mqttAckTopic;
         QString mqttCaFile;
         QString mqttCertFile;
         QString mqttKeyFile;
@@ -52,16 +58,38 @@ public:
     bool mqttSubscribed() const { return mqtt_ && mqtt_->subscribed(); }
     int mqttKeepAliveMisses() const { return mqtt_ ? mqtt_->keepAliveMisses() : 0; }
     QString mqttAdviceTopic() const { return config_.mqttAdviceTopic; }
+    QString mqttStatusTopic() const { return config_.mqttStatusTopic; }
+    QString mqttCmdTopic() const { return config_.mqttCmdTopic; }
+    QString mqttAckTopic() const { return config_.mqttAckTopic; }
     int identityMismatch() const { return identityMismatch_; }
     // 与 ServerSideAggregator 的 device_id/edge_id 对齐；用于校验返回归属。
     void setIdentity(const QString &deviceId, const QString &edgeId);
     QString mqttLastError() const { return mqttLastError_; }
 
+    // 方案 §5.2：status/cmd/ack 是设备级链路，与「群体分析开关」无关。
+    // 每 tick 保证 MQTT 连着；没连上就发起连接（批次仍只在开关打开时发）。
+    void tick(qint64 nowMs);
     // 取最多 10 条到期记录异步发送；返回本次发起的条数。
     int flush(AnalyticsStore &store, qint64 nowMs);
     int delivered() const { return delivered_; }
     int failed() const { return failed_; }
     int edgeAdvice() const { return edgeAdvice_; }
+    // 方案 v2.3(1) §5.2：status/cmd/ack 三条主题的自证计数（进 health）。
+    int statusPublished() const { return statusPublished_; }
+    int commandsHandled() const { return commandsHandled_; }
+    int ackAccepted() const { return ackAccepted_; }
+    int ackRejected() const { return ackRejected_; }
+    // status 载荷由 engine 组装（版本/模块/队列深度都在它手里）。
+    using StatusProvider = std::function<QByteArray(bool online)>;
+    void setStatusProvider(StatusProvider provider) { statusProvider_ = std::move(provider); }
+    // 立即（保留位）发一次 status；未配置/未连接返回 false。
+    bool publishStatus();
+    // 停机时发一次 online=false 的 retained，边不会一直看到「在线」。
+    bool publishOfflineStatus();
+
+    // 方案 §5.2：batch_id = SHA256(deviceId + from + to) 前 16 hex，由边计算；
+    // 端只是按同一算法把自己的批次对回去。纯函数，便于单测。
+    static QString batchIdFor(const QString &deviceId, const QByteArray &payload);
 
     // 方案 §4.6-4：边/云返回的集体化建议只带 edge/device/module，不带 subject。
     // 纯函数，便于白名单单测；非法条目（空文本/未知 risk/越界 confidence）丢弃。
@@ -69,7 +97,17 @@ public:
                                                    QString *deviceId = nullptr,
                                                    QString *edgeId = nullptr);
 
+signals:
+    // 边下发的命令（cmd 主题）；engine 负责执行并把结果写回 status/日志。
+    void commandReceived(const QJsonObject &command);
+    // 边的批次回执（ack 主题）；accepted=false 时已自动重新入队。
+    void batchAcknowledged(const QString &batchId, bool accepted, const QString &code);
+
 private:
+    void handleCommand(const QByteArray &payload);
+    void handleAck(const QByteArray &payload, qint64 nowMs);
+    void pruneAckWindow(qint64 nowMs);
+
     // QoS1 的 PUBACK 还没回来的行：断线/超时要回退重试，不能一直挂着。
     struct MqttInflight {
         qint64 rowId = 0;
@@ -91,6 +129,14 @@ private:
     int edgeAdvice_ = 0;
     int identityMismatch_ = 0;
     QString mqttLastError_;
+    StatusProvider statusProvider_;
+    QTimer *statusTimer_ = nullptr;
+    // batch_id → 原始 payload：accepted=false 时用它把批次重新入队（10 min 窗口）。
+    QHash<QString, QPair<QByteArray, qint64>> ackWindow_;
+    int statusPublished_ = 0;
+    int commandsHandled_ = 0;
+    int ackAccepted_ = 0;
+    int ackRejected_ = 0;
 };
 
 }  // namespace hypervisor

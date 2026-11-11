@@ -20,6 +20,8 @@
 
 namespace hypervisor {
 
+class DeviceAdvertiser;
+
 class HypervisorEngine {
 public:
     struct Session {
@@ -42,6 +44,8 @@ public:
     bool configureIdentity(const QString &stateDir, QString *error = nullptr);
     bool identityReady() const { return identity_.valid(); }
     QString identitySaltPath() const { return identity_.saltPath(); }
+    // 身份与 outbox 路径解耦：没有 --outbox 时也要能用 device_id 发 status。
+    void setDeviceIdentity(const QString &deviceId, const QString &edgeId);
     void setServerSideOutbox(const QString &path, const QString &deviceId = {},
                              const QString &edgeId = {});
     // 系统级部署可在单元里打开：没有 sig 的 hello 一律拒绝（方案 §4.1）。
@@ -79,7 +83,9 @@ public:
                            const QString &caFile = {}, const QString &certFile = {},
                            const QString &keyFile = {},
                            const QString &adviceTopic = {},
-                           const QString &certificatePin = {});
+                           const QString &certificatePin = {},
+                           const QString &statusTopic = {}, const QString &cmdTopic = {},
+                           const QString &ackTopic = {});
     // 方案 §4.8：网络恢复/定时器驱动 outbox 重试（内存队列 + 发送器）。
     void tickOutbox(qint64 nowMs);
     QString analyticsPath() const { return analytics_.path(); }
@@ -98,6 +104,14 @@ public:
     const QualityCounters &qualityCounters() const { return quality_; }
     void resetQualityCounters();
     QJsonObject qualityReport() const;
+    // 方案 §5.2：边通过 cmd 主题下发命令；ping 由发送器直接回 status。
+    void handleEdgeCommand(const QJsonObject &command);
+    // 方案 §5.9：mDNS 广播状态进 health（没装 avahi-utils 时可解释）。
+    void setAdvertiser(DeviceAdvertiser *advertiser) { advertiser_ = advertiser; }
+    // 方案 §5.2：status 载荷（retained），由发送器定时/上线时发布。
+    QByteArray statusPayload(bool online = true);
+    // 停机：发一次 offline retained 再断开 MQTT（systemd 停止时调用）。
+    void shutdownEdge();
     // 单调校准后的当前时间：窗口/冷却用它；健康检查暴露跳变次数。
     qint64 currentTimeMs();
     int clockJumps() const { return clockJumps_; }
@@ -158,6 +172,7 @@ private:
     ReadOnlyDb readDb_;
     AnalyticsStore analytics_;
     OutboxSender outboxSender_;
+    DeviceAdvertiser *advertiser_ = nullptr;
     qint64 grantExpiresAtMs_ = 0;
     qint64 monoBaseMs_ = 0;
     qint64 wallBaseMs_ = 0;

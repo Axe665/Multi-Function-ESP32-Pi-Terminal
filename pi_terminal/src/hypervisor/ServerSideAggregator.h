@@ -51,11 +51,20 @@ public:
     static constexpr int kAnonymity = 5;
     static constexpr qint64 kMinIntervalMs = 5LL * 60 * 1000;
 
+    // 方案 §5.2：边可以通过 cmd 主题下发 set_cadence 调整出端节奏。
+    // 端点内仍限幅 60 s–3600 s，避免被边设成 0 把批次打爆。
+    qint64 flushIntervalMs() const { return flushIntervalMs_; }
+    void setFlushIntervalMs(qint64 intervalMs)
+    {
+        flushIntervalMs_ = qBound(kMinIntervalMs, intervalMs, 3600000LL);
+    }
+
 private:
     QString path_;
     QString deviceId_ = QStringLiteral("orpi-terminal");
     QString edgeId_ = QStringLiteral("local-edge");
     qint64 lastFlushMs_ = 0;
+    qint64 flushIntervalMs_ = kMinIntervalMs;
     // 跨 flush 累计的小时桶：同一 subject × metric × 1h 最多贡献一次（方案 §4.6）。
     // 必须跨 flush 保留，否则逐个到达的用户会被互相挤掉，k 永远凑不齐。
     // 方案 §0.1-20：端→边 5 min 批次，所以 emitted 是 per-subject 集合，

@@ -3,6 +3,7 @@
 #include <QHostAddress>
 #include <QSignalSpy>
 #include <QTcpServer>
+#include <QStringList>
 #include <QTcpSocket>
 
 #include "hypervisor/MqttClient.h"
@@ -24,6 +25,8 @@ public:
     QByteArray connectFrame;
     QByteArray publishFrame;
     quint16 publishedId = 0;
+    quint8 lastPublishHeader = 0;
+    QStringList subscribedTopics;
 
 private:
     void onData()
@@ -39,8 +42,26 @@ private:
             if ((header & 0xF0) == 0x10) {
                 connectFrame = body;
                 peer->write(QByteArrayLiteral("\x20\x02\x00\x00"));
+            } else if ((header & 0xF0) == 0x80) {  // SUBSCRIBE → 回 SUBACK
+                if (body.size() < 2) continue;
+                const quint16 id = static_cast<quint16>(
+                    (static_cast<quint8>(body.at(0)) << 8) | static_cast<quint8>(body.at(1)));
+                if (body.size() >= 4) {
+                    const int topicLength = (static_cast<quint8>(body.at(2)) << 8)
+                        | static_cast<quint8>(body.at(3));
+                    if (body.size() >= 4 + topicLength)
+                        subscribedTopics.append(QString::fromUtf8(body.mid(4, topicLength)));
+                }
+                QByteArray ack;
+                ack.append(static_cast<char>(0x90));
+                ack.append(static_cast<char>(0x03));
+                ack.append(static_cast<char>((id >> 8) & 0xFF));
+                ack.append(static_cast<char>(id & 0xFF));
+                ack.append(static_cast<char>(0x01));
+                peer->write(ack);
             } else if ((header & 0xF0) == 0x30) {
                 publishFrame = body;
+                lastPublishHeader = header;
                 if (body.size() >= 4) {
                     const int topicLength = (static_cast<quint8>(body.at(0)) << 8)
                         | static_cast<quint8>(body.at(1));
@@ -131,8 +152,64 @@ private slots:
         QVERIFY(broker.publishFrame.endsWith(QByteArrayLiteral("{\"k\":1}")));
     }
 
+    // 方案 v2.3(1) §5.2：status 主题要 RETAIN 位（固定头 0x30|qos<<1|retain）。
+    void encodesRetainedPublish()
+    {
+        const QByteArray frame = MqttClient::encodePublish(
+            QStringLiteral("orpi/v1/dev-1/status"), QByteArrayLiteral("{}"), 3, 1, true);
+        QCOMPARE(static_cast<quint8>(frame.at(0)), quint8(0x33));
+        const QByteArray plain = MqttClient::encodePublish(
+            QStringLiteral("orpi/v1/dev-1/status"), QByteArrayLiteral("{}"), 3, 1, false);
+        QCOMPARE(static_cast<quint8>(plain.at(0)), quint8(0x32));
+    }
+
+    // 真发一次 retained：假 broker 记录固定头，确认 RETAIN 位真的发出去了。
+    void publishesRetainedToBroker()
+    {
+        FakeBroker broker;
+        MqttClient client;
+        MqttClient::Config config;
+        config.host = QStringLiteral("127.0.0.1");
+        config.port = broker.port();
+        config.clientId = QStringLiteral("orpi-status");
+        config.useTls = false;
+        client.setConfig(config);
+        QSignalSpy readySpy(&client, &MqttClient::ready);
+        client.connectToBroker();
+        QVERIFY(readySpy.wait(3000) || readySpy.count() > 0);
+        QVERIFY(client.publish(QStringLiteral("orpi/v1/dev-1/status"),
+                               QByteArrayLiteral("{\"schema\":\"orpi.status.v1\"}"),
+                               true) > 0);
+        QTRY_VERIFY(!broker.publishFrame.isEmpty());
+        QCOMPARE(broker.lastPublishHeader & 0x01, quint8(0x01));
+    }
+
+    // 方案 v2.3(1) §5.2：advice / cmd / ack 三条下行主题都要订阅。
+    void subscribesAllDownlinkTopics()
+    {
+        FakeBroker broker;
+        MqttClient client;
+        MqttClient::Config config;
+        config.host = QStringLiteral("127.0.0.1");
+        config.port = broker.port();
+        config.clientId = QStringLiteral("orpi-subs");
+        config.useTls = false;
+        config.adviceTopic = QStringLiteral("orpi/v1/dev-1/advice");
+        config.cmdTopic = QStringLiteral("orpi/v1/dev-1/cmd");
+        config.ackTopic = QStringLiteral("orpi/v1/dev-1/ack");
+        client.setConfig(config);
+        QSignalSpy readySpy(&client, &MqttClient::ready);
+        client.connectToBroker();
+        QVERIFY(readySpy.wait(3000) || readySpy.count() > 0);
+        QTRY_COMPARE(broker.subscribedTopics.size(), 3);
+        QVERIFY(broker.subscribedTopics.contains(QStringLiteral("orpi/v1/dev-1/advice")));
+        QVERIFY(broker.subscribedTopics.contains(QStringLiteral("orpi/v1/dev-1/cmd")));
+        QVERIFY(broker.subscribedTopics.contains(QStringLiteral("orpi/v1/dev-1/ack")));
+        QTRY_VERIFY(client.subscribed());
+    }
+
     // 未就绪时入队，连上后自动发出。
-    // 方案 §4.6-4：订阅包占位（SUBSCRIBE QoS1），实际订阅等边侧契约。
+    // 方案 §4.6-4：订阅包（SUBSCRIBE QoS1）。
     void encodesSubscribe()
     {
         const QByteArray frame = MqttClient::encodeSubscribe(QStringLiteral("orpi/advice"), 7);

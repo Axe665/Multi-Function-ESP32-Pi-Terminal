@@ -8,6 +8,8 @@
 | telemetry（端→边） | 端 | `wire/telemetry.v1.json` | 边（vendor） |
 | advice（HV/宿主/模块页） | 端 | `wire/advice.v1.json` | 边（vendor） |
 | model request（端→边→云） | 端 | `model/request.v1.json` | 端 HyperVisor、边代理、云适配层 |
+| status（端→边，retained） | 端 | `wire/status.v1.json` | 边（vendor） |
+| cmd（边→端） | 端 | `wire/cmd.v1.json` | 边（vendor） |
 
 ## 目录
 
@@ -16,6 +18,8 @@ contracts/
 ├── manifest/data-schema.v1.json
 ├── wire/telemetry.v1.json
 ├── wire/advice.v1.json
+├── wire/status.v1.json
+├── wire/cmd.v1.json
 ├── model/request.v1.json
 ├── examples/*.json
 ├── SHA256SUMS

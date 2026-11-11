@@ -2,6 +2,8 @@
 
 #include <QByteArray>
 #include <QHash>
+#include <QList>
+#include <tuple>
 #include <QObject>
 #include <QQueue>
 #include <QString>
@@ -23,8 +25,11 @@ public:
         QString caFile;
         QString certFile;
         QString keyFile;
-        // 方案 §4.6-4：边/云返回建议的订阅主题（契约未定，先占位）。
+        // 方案 §4.6-4：边/云返回建议的订阅主题。
         QString adviceTopic;
+        // 方案 v2.3(1) §5.2：边→端的两条下行主题。
+        QString cmdTopic;    // report_now / set_cadence / ping
+        QString ackTopic;    // {batch_id, accepted, code}
         // 方案 §8.4：证书固定（SHA256 hex，可带冒号）；空表示只校 CA。
         QString certificatePin;
         bool useTls = true;
@@ -37,15 +42,20 @@ public:
     void setConfig(const Config &config) { config_ = config; }
     bool configured() const { return !config_.host.isEmpty(); }
     bool isReady() const { return ready_; }
+    // 正在握手/已连上（用于避免每个 tick 都重建连接）。
+    bool connecting() const;
     bool subscribed() const { return subscribed_; }
     QString adviceTopic() const { return config_.adviceTopic; }
+    QString cmdTopic() const { return config_.cmdTopic; }
+    QString ackTopic() const { return config_.ackTopic; }
     int keepAliveMisses() const { return keepAliveMisses_; }
 
     // 纯函数：便于协议单测。
     static QByteArray encodeConnect(const QString &clientId, int keepAliveSeconds,
                                     bool cleanSession = true);
+    // retain 对应固定头的 RETAIN 位（方案 §5.2：status 主题要 retained）。
     static QByteArray encodePublish(const QString &topic, const QByteArray &payload,
-                                    quint16 packetId, int qos = 1);
+                                    quint16 packetId, int qos = 1, bool retain = false);
     static QByteArray encodePing();
     // 方案 §4.6-4：订阅占位（MQTT 3.1.1 SUBSCRIBE，QoS 1）。实际订阅等边侧契约。
     static QByteArray encodeSubscribe(const QString &topic, quint16 packetId);
@@ -60,7 +70,7 @@ public:
     void connectToBroker();
     void disconnectFromBroker();
     // 返回 packetId；0 表示未配置/队列满/尚未就绪（未就绪时入队）。
-    quint16 publish(const QString &topic, const QByteArray &payload);
+    quint16 publish(const QString &topic, const QByteArray &payload, bool retain = false);
 
 signals:
     void ready();
@@ -77,7 +87,7 @@ private:
     void stopKeepAlive();
     void onKeepAlive();
     void onReadyRead();
-    quint16 sendPublish(const QString &topic, const QByteArray &payload);
+    quint16 sendPublish(const QString &topic, const QByteArray &payload, bool retain = false);
     void flushQueue();
     void writeFrame(const QByteArray &frame);
 
@@ -86,9 +96,10 @@ private:
     bool ready_ = false;
     QByteArray readBuffer_;
     quint16 nextPacketId_ = 1;
-    QQueue<QPair<QString, QByteArray>> queue_;
+    // (topic, payload, retain)：未就绪时的发送队列。
+    QQueue<std::tuple<QString, QByteArray, bool>> queue_;
     QHash<quint16, QByteArray> inflight_;
-    quint16 subscriptionId_ = 0;
+    QList<quint16> subscriptionIds_;
     bool subscribed_ = false;
     QTimer *keepAliveTimer_ = nullptr;
     bool pingPending_ = false;
