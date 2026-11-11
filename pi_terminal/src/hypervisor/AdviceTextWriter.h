@@ -1,0 +1,84 @@
+#pragma once
+
+#include "hypervisor/HypervisorTypes.h"
+
+#include <QJsonObject>
+#include <QProcess>
+#include <QString>
+#include <QStringList>
+#include <QVector>
+
+namespace hypervisor {
+
+// 方案 §4.3「文案生成」：判断由规则/ONNX 负责，LLM 只把候选建议写成一句中文。
+//
+// 本类只做端内能自证的部分，不训练、不下载模型：
+//   · 输入契约（metric/label/unit/n/mean/std/slope/z/window + 7 天基线 + 规则候选）
+//   · 子进程协议（stdin/stdout 行分隔 JSON，{"op":"infer","model":"advice-270m",...}）
+//   · 输出校验（40 字 / 数字一致 / 单位匹配 / 禁词；logprob 需真实模型，另计）
+//   · 规则模板回退（§10「文案兜底：规则模板（5 句）」）
+// 模型文件（Gemma 3 270M Q4_0）与可执行都由部署提供；缺失时 available()=false，
+// 调用方直接走模板，不影响 daemon 主循环。
+class AdviceTextWriter {
+public:
+    // 方案 §4.3：端侧输出 ≤40 字、p95 ≤15 s。
+    static constexpr int kMaxChars = 40;
+    static constexpr int kDefaultTimeoutMs = 15000;
+    // 空候选时模型补的领域建议要求更高的置信度才发（§4.3）。
+    static constexpr double kDomainAdviceMinConfidence = 0.6;
+    static constexpr auto kModelName = "advice-270m";
+
+    struct Input {
+        QString metric;
+        QString label;      // 来自 data_schema；缺失时退回 metric
+        QString unit;       // 来自 data_schema；缺失时为空（单位校验随之跳过）
+        int moduleId = 0;
+        WindowFeature window;
+        // 个人近 7 天基线：直接用已算好的 z（§4.2 的基线对比结果）。
+        double baselineZ = 0.0;
+        // 规则候选；为空表示「需要模型补一条领域建议」。
+        QVector<AdviceItem> candidates;
+        QString locale = QStringLiteral("zh");
+    };
+
+    struct Result {
+        bool ok = false;
+        QString text;
+        double confidence = 0.0;
+        // ok=false 时的原因，便于 health/审计定位是「后端不可用」还是「校验拒绝」。
+        QString rejectReason;
+        // "llm" 或 "template"
+        QString source;
+    };
+
+    void setBackend(const QString &executable, const QString &modelDir);
+    QString executable() const { return executable_; }
+    QString modelPath() const;
+
+    // 可执行存在、且模型目录下有 *.gguf 才算可用。
+    bool available() const;
+    // 释放常驻子进程（daemon 退出/测试清理用）。
+    void shutdown();
+
+    // 一次生成：不可用或校验不过时自动回退模板，Result 里会写明是哪一种。
+    Result write(const Input &input, int timeoutMs = kDefaultTimeoutMs);
+
+    // 方案 §4.3 的四条非 logprob 校验；空字符串＝通过，否则返回拒绝原因。
+    static QString validate(const QString &text, const Input &input);
+    // 方案 §10「规则模板（5 句）」：按 z / slope / 波动挑一句。
+    static QString ruleTemplate(const Input &input);
+    // 把输入拼成协议里的 input 对象（便于测试与契约核对）。
+    static QJsonObject inputToJson(const Input &input);
+    // 禁词：诊断、用药、剂量等（§4.3「禁止诊断、用药、剂量措辞」）。
+    static QStringList forbiddenWords();
+
+private:
+    bool ensureStarted(QString *error);
+    QJsonObject request(const QJsonObject &message, int timeoutMs, QString *error);
+
+    QString executable_;
+    QString modelDir_;
+    QProcess process_;
+};
+
+}  // namespace hypervisor

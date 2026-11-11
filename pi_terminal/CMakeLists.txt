@@ -224,6 +224,7 @@ target_compile_options(terminal_schema PRIVATE -Wall -Wextra -Wpedantic)
 
 add_library(terminal_hypervisor STATIC
     src/hypervisor/AdviceModel.cpp src/hypervisor/AdviceModel.h
+    src/hypervisor/AdviceTextWriter.cpp src/hypervisor/AdviceTextWriter.h
     src/hypervisor/SharedStudentModel.cpp src/hypervisor/SharedStudentModel.h
     src/hypervisor/SharedStudentAdvisor.cpp src/hypervisor/SharedStudentAdvisor.h
     src/hypervisor/LlmFallback.cpp src/hypervisor/LlmFallback.h
@@ -956,6 +957,12 @@ if(BUILD_TESTING)
     add_dependencies(performance_budget_test orange_pi_terminal_headless)
     add_test(NAME performance_budget COMMAND performance_budget_test)
     set_tests_properties(performance_budget PROPERTIES LABELS performance TIMEOUT 180)
+
+    # 方案 §4.3 文案生成：输入契约、子进程协议、四条校验、模板回退。
+    add_executable(advice_text_writer_test tests/advice_text_writer_test.cpp)
+    target_link_libraries(advice_text_writer_test PRIVATE terminal_hypervisor Qt6::Test)
+    add_test(NAME advice_text_writer COMMAND advice_text_writer_test)
+    set_tests_properties(advice_text_writer PROPERTIES LABELS unit TIMEOUT 120)
 
     # 方案 §11.1 无头验收：不渲染 QML、轮换 10 用户、10 个隔离库。
     add_executable(headless_rotation_test tests/headless_rotation_test.cpp)

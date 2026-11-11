@@ -774,15 +774,25 @@ QJsonObject HypervisorEngine::advise(const QJsonObject &params, Session *session
     QVector<AdviceItem> items =
         rules_.evaluate(snapshot, moduleId, nowMs, session->locale, false, filter);
     const int ruleCount = items.size();
-    const QVector<AdviceItem> modelItems = modelAdvice(snapshot, moduleId, nowMs);
+    const QVector<AdviceItem> modelItems = modelAdvice(snapshot, moduleId, nowMs, items);
     items += modelItems;
+    // 方案 §4.3 第 3 条：规则候选为空时，文案模型可以补一条低置信度领域建议。
+    bool domainUsed = false;
+    if (items.isEmpty()) {
+        AdviceItem domain;
+        if (domainAdvice(snapshot, moduleId, &domain)) {
+            items.append(domain);
+            domainUsed = true;
+        }
+    }
     if (items.isEmpty())
         return ipc::failure(QString(), QStringLiteral("NO_ADVICE"), QStringLiteral("no matching rule"));
     if (requestId.isEmpty()) requestId = ipc::newId();
     // 建议落库只走 record 路径（同一命中不重复写 SQLCipher）；advice.req 保持只读，
     // 端到端延迟预算 §11.2 p95 <50 ms。
-    const QString origin = ruleCount == 0 && !modelItems.isEmpty() ? QStringLiteral("model")
-                                                                   : QStringLiteral("rule");
+    const QString origin = ruleCount == 0 && (!modelItems.isEmpty() || domainUsed)
+                               ? QStringLiteral("model")
+                               : QStringLiteral("rule");
     const QJsonObject advice = adviceFor(requestId, moduleId, items, nowMs, origin);
     return ipc::success(QString(), withAck(QJsonObject{
         {QStringLiteral("status"), QStringLiteral("ok")},
@@ -858,6 +868,19 @@ QJsonObject HypervisorEngine::health(qint64 nowMs) const
             {QStringLiteral("backfilled"), backfilledRows_},
         }},
         // 方案 §11.4：端内可自证的数据质量指标（批次到达率/补传完整率需边侧对账）。
+        // 方案 §4.3 增强路径：trend-mlp 需要 ONNX 产物，当前未接入。
+        // 判断仍由规则 + 端侧模型（SharedStudent INT8）承担，不阻塞主链路。
+        {QStringLiteral("trend_model"), QJsonObject{
+            {QStringLiteral("available"), false},
+            {QStringLiteral("note"), QStringLiteral("trend-mlp.onnx not installed")},
+        }},
+        // 方案 §4.3：文案后端的可用性与实际加载的模型文件，便于验收定位。
+        {QStringLiteral("advice_text"), QJsonObject{
+            {QStringLiteral("available"), writer_.available()},
+            {QStringLiteral("model"), QFileInfo(writer_.modelPath()).fileName()},
+            {QStringLiteral("max_chars"), AdviceTextWriter::kMaxChars},
+            {QStringLiteral("timeout_ms"), AdviceTextWriter::kDefaultTimeoutMs},
+        }},
         {QStringLiteral("quality"), qualityReport()},
     });
 }
@@ -1105,7 +1128,8 @@ QJsonObject HypervisorEngine::dbGrant(const QJsonObject &params, Session *sessio
 }
 
 QVector<AdviceItem> HypervisorEngine::modelAdvice(const FeatureSnapshot &snapshot, int moduleId,
-                                                  qint64 nowMs) const
+                                                  qint64 nowMs,
+                                                  const QVector<AdviceItem> &ruleCandidates)
 {
     Q_UNUSED(nowMs);
     QVector<AdviceItem> out;
@@ -1114,67 +1138,87 @@ QVector<AdviceItem> HypervisorEngine::modelAdvice(const FeatureSnapshot &snapsho
         if (moduleId > 0 && metric.moduleId != moduleId) continue;
         const SharedStudentAdvisor::Result prediction = model_.evaluate(metric.windows);
         if (!prediction.valid) continue;
-        // info 是常态，不产出建议；低置信度交回规则/NO_ADVICE。
-        if (prediction.confidence < 0.6) {
-            // 方案 §4.3：低置信度交本地 0.5B LLM 兜底；输出仍按不可信文本过滤。
-            if (llm_.available()) {
-                const QString prompt = QStringLiteral(
-                    "你是设备健康助手。指标 %1 的窗口特征置信度较低，"
-                    "请用一句中文给出保守的复测/观察建议，不要下诊断。").arg(metric.metric);
-                const QString text = redactText(llm_.generate(prompt));
-                if (!text.isEmpty() && text.size() <= 200) {
-                    AdviceItem item;
-                    item.text = text;
-                    item.risk = QStringLiteral("info");
-                    item.confidence = 0.4;
-                    item.metric = metric.metric;
-                    item.ruleId = QStringLiteral("llm.offline");
-                    out.append(item);
-                    break;
-                }
-            }
-            continue;
-        }
+        // 低置信度不再用 LLM 兜底：方案 §4.3 把「判断」留给规则/ONNX，
+        // 模型只在有明确风险时补一条文案。
+        if (prediction.confidence < 0.6) continue;
         if (prediction.risk == QLatin1String("info")) continue;
+
         AdviceItem item;
-        if (prediction.risk == QLatin1String("alert")) {
-            item.text = QStringLiteral("「%1」相对 7 天基线出现明显异常，建议立即复测并检查设备。")
-                            .arg(metric.metric);
-        } else {
-            item.text = QStringLiteral("「%1」偏离基线，建议关注近期趋势。").arg(metric.metric);
-        }
         item.risk = prediction.risk;
         item.confidence = prediction.confidence;
         item.metric = metric.metric;
         item.ruleId = QStringLiteral("model.shared_student");
+
+        // 文案阶段：把窗口特征 + 7 天基线 + 规则候选交给文案模型重写；
+        // 不可用或校验不过时 writer 内部已经回退成规则模板。
+        AdviceTextWriter::Input input;
+        input.metric = metric.metric;
+        input.moduleId = metric.moduleId;
+        input.window = metric.windows.value(QStringLiteral("5m"));
+        input.baselineZ = input.window.z;
+        input.candidates = ruleCandidates;
+        const QPair<QString, QString> labelUnit = schemaLabelUnit(metric.moduleId, metric.metric);
+        input.label = labelUnit.first;
+        input.unit = labelUnit.second;
+
+        const AdviceTextWriter::Result written = writer_.write(input);
+        item.text = written.text;
+        if (written.ok) item.confidence = written.confidence;
         out.append(item);
-        break;  // 每个模块只出一条模型建议，避免刷屏
     }
     return out;
 }
 
-QJsonObject HypervisorEngine::adviceHistory(Session *session, const QJsonObject &params,
-                                            qint64 nowMs) const
+bool HypervisorEngine::domainAdvice(const FeatureSnapshot &snapshot, int moduleId, AdviceItem *out)
 {
-    Q_UNUSED(nowMs);
-    if (!session || !session->bound)
-        return ipc::failure(QString(), QStringLiteral("NO_SESSION"), QStringLiteral("hello required"));
-    const int limit = qBound(1, params.value(QStringLiteral("limit")).toInt(50), 200);
-    QJsonArray items;
-    for (const QVariantMap &row : analytics_.recentAdvice(session->userKey, limit)) {
-        items.append(QJsonObject{
-            {QStringLiteral("text"), redactText(row.value(QStringLiteral("text")).toString())},
-            {QStringLiteral("risk"), row.value(QStringLiteral("risk")).toString()},
-            {QStringLiteral("confidence"), row.value(QStringLiteral("confidence")).toDouble()},
-            {QStringLiteral("module_id"), row.value(QStringLiteral("module_id")).toInt()},
-            {QStringLiteral("rule_id"), QString()},
-            {QStringLiteral("generated_at"), row.value(QStringLiteral("generated_at")).toDouble()},
-            {QStringLiteral("origin"), row.value(QStringLiteral("source")).toString()},
-        });
+    if (!out) return false;
+    // 规则与模型都没有候选时，允许文案模型补一条「低置信度领域建议」，
+    // 但要求更高的置信度才发（§4.3），且必须过同一套校验。
+    for (const MetricFeature &metric : snapshot.metrics) {
+        if (moduleId > 0 && metric.moduleId != moduleId) continue;
+        const WindowFeature window = metric.windows.value(QStringLiteral("5m"));
+        if (window.n <= 0) continue;
+
+        AdviceTextWriter::Input input;
+        input.metric = metric.metric;
+        input.moduleId = metric.moduleId;
+        input.window = window;
+        input.baselineZ = window.z;
+        const QPair<QString, QString> labelUnit = schemaLabelUnit(metric.moduleId, metric.metric);
+        input.label = labelUnit.first;
+        input.unit = labelUnit.second;
+
+        const AdviceTextWriter::Result written = writer_.write(input);
+        if (!written.ok) continue;
+        if (written.confidence < AdviceTextWriter::kDomainAdviceMinConfidence) continue;
+
+        AdviceItem item;
+        item.text = written.text;
+        item.risk = QStringLiteral("info");
+        item.confidence = written.confidence;
+        item.metric = metric.metric;
+        item.ruleId = QStringLiteral("model.domain");
+        *out = item;
+        return true;
     }
-    return {{QStringLiteral("schema"), QStringLiteral("orpi.advice.v1")},
-            {QStringLiteral("items"), items},
-            {QStringLiteral("origin"), QStringLiteral("history")}};
+    return false;
+}
+
+QPair<QString, QString> HypervisorEngine::schemaLabelUnit(int moduleId, const QString &metric)
+{
+    // metric 形如 measurement.blood_pressure.systolic：最后一段是字段，前面是 record。
+    const int lastDot = metric.lastIndexOf(QLatin1Char('.'));
+    if (lastDot <= 0) return {};
+    const QString recordName = metric.left(lastDot);
+    const QString fieldName = metric.mid(lastDot + 1);
+    const DataSchema *schema = schemaForModule(moduleId);
+    if (!schema) return {};
+    const std::optional<DataSchema::Record> record = schema->record(recordName);
+    if (!record) return {};
+    QString unit;
+    const auto fieldIt = record->fields.constFind(fieldName);
+    if (fieldIt != record->fields.constEnd()) unit = fieldIt->unit;
+    return {record->label.isEmpty() ? recordName : record->label, unit};
 }
 
 QJsonObject HypervisorEngine::adviceFor(const QString &requestId, int moduleId,

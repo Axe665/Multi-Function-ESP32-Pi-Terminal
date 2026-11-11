@@ -148,6 +148,13 @@ int main(int argc, char **argv)
     if (parser.isSet(requireSigOption)) engine.setRequireHelloSignature(true);
     if (parser.isSet(requireSchemaOption)) engine.setRequireModuleSchema(true);
     engine.setModulesDir(parser.value(modulesOption));
+    // 方案 §4.3：文案模型后端。可执行与模型目录都可被部署/联调覆盖；
+    // 缺任意一个即 available()=false，建议文案自动回规则模板。
+    engine.setAdviceTextBackend(
+        qEnvironmentVariable("ORPI_ADVICE_TEXT_BIN",
+                             QStringLiteral("/usr/libexec/orange-pi-terminal/advice-270m")),
+        qEnvironmentVariable("ORPI_ADVICE_TEXT_DIR",
+                             QStringLiteral("/usr/share/orange-pi-terminal/models/advice-270m")));
     // 方案 §4.6：生产单元用 EnvironmentFile 下发地址；CLI 参数优先，便于联调。
     const QString envMqttHost = qEnvironmentVariable("ORPI_HV_MQTT_HOST").trimmed();
     if (parser.isSet(mqttHostOption) || !envMqttHost.isEmpty()) {

@@ -9,6 +9,7 @@
 #include "core/DataSchema.h"
 #include "hypervisor/ServerSideAggregator.h"
 #include "hypervisor/LlmFallback.h"
+#include "hypervisor/AdviceTextWriter.h"
 #include "hypervisor/SharedStudentAdvisor.h"
 
 #include <QHash>
@@ -58,6 +59,14 @@ public:
     QString auditLogPath() const { return auditPath_; }
     // 测试/部署可覆盖 analytics.db 路径；默认 <state-dir>/analytics.db。
     void setAnalyticsPath(const QString &path);
+    // 方案 §4.3 文案生成后端：可执行 + 模型目录；缺一即回规则模板。
+    void setAdviceTextBackend(const QString &executable, const QString &modelDir)
+    {
+        writer_.setBackend(executable, modelDir);
+    }
+    bool adviceTextAvailable() const { return writer_.available(); }
+    QString adviceTextModelPath() const { return writer_.modelPath(); }
+
     // 方案 §4.2：按模块包内 data_schema 复核 record（防篡改宿主）。
     // 目录布局 <dir>/<module_id>/manifest.json；目录不存在时回退通用校验。
     void setModulesDir(const QString &dir);
@@ -125,13 +134,20 @@ private:
     QJsonObject adviceFor(const QString &requestId, int moduleId, const QVector<AdviceItem> &items,
                           qint64 nowMs, const QString &origin = QStringLiteral("rule")) const;
     // 方案 §4.3：模型层只补趋势/统计异常，方向/安全语义仍以规则为准。
-    QVector<AdviceItem> modelAdvice(const FeatureSnapshot &snapshot, int moduleId, qint64 nowMs) const;
+    // ruleCandidates 是规则已经给出的候选，文案阶段把它们交给文案模型重写。
+    QVector<AdviceItem> modelAdvice(const FeatureSnapshot &snapshot, int moduleId, qint64 nowMs,
+                                    const QVector<AdviceItem> &ruleCandidates);
+    // 规则候选为空时，让文案模型补一条低置信度领域建议（§4.3 第 3 条）。
+    bool domainAdvice(const FeatureSnapshot &snapshot, int moduleId, AdviceItem *out);
+    // metric（record.field）→ schema 里的 label / unit；查不到就留空。
+    QPair<QString, QString> schemaLabelUnit(int moduleId, const QString &metric);
 
     FeatureStore store_;
     RuleEngine rules_;
     ServerSideAggregator serverSide_;
     SharedStudentAdvisor model_;
     LlmFallback llm_;
+    AdviceTextWriter writer_;
     DeviceIdentity identity_;
     qint64 startedAtMs_ = 0;
     bool requireHelloSignature_ = false;
