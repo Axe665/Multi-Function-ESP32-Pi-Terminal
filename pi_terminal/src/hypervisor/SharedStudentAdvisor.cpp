@@ -58,6 +58,11 @@ bool SharedStudentAdvisor::load(const QString &modelPath, const QString &metaPat
     return true;
 }
 
+bool SharedStudentAdvisor::loadHead(const QString &headPath, QString *error)
+{
+    return model_.loadHead(headPath, error);
+}
+
 QVector<float> SharedStudentAdvisor::dimensionless(const QMap<QString, WindowFeature> &windows)
 {
     QVector<float> out;

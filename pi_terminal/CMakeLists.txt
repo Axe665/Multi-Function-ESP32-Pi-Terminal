@@ -226,6 +226,7 @@ add_library(terminal_hypervisor STATIC
     src/hypervisor/AdviceModel.cpp src/hypervisor/AdviceModel.h
     src/hypervisor/SharedStudentModel.cpp src/hypervisor/SharedStudentModel.h
     src/hypervisor/SharedStudentAdvisor.cpp src/hypervisor/SharedStudentAdvisor.h
+    src/hypervisor/LlmFallback.cpp src/hypervisor/LlmFallback.h
     src/hypervisor/FeatureStore.cpp src/hypervisor/FeatureStore.h
     src/hypervisor/HypervisorAnalyticsStore.cpp src/hypervisor/HypervisorAnalyticsStore.h
     src/hypervisor/HypervisorEngine.cpp src/hypervisor/HypervisorEngine.h
@@ -1236,6 +1237,7 @@ install(FILES config/hypervisor-rules.default.json
         DESTINATION share/orange-pi-terminal COMPONENT TerminalRuntime)
 # 方案 §4.3 / docs 61：端侧只部署 INT8 shared student（19 MB），FP32 留在模型仓。
 install(FILES models/shared_student/shared_student_int8.orpi
+              models/shared_student/head_generic.orpi
               models/shared_student/reference.json
         DESTINATION share/orange-pi-terminal/models/shared_student COMPONENT TerminalRuntime)
 install(FILES packaging/mt-hypervisor.socket packaging/mt-hypervisor.service

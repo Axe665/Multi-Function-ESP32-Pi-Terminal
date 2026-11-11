@@ -17,6 +17,7 @@ class SharedStudentModelTest : public QObject {
 private slots:
     void loadsExportAndMatchesOnnxRuntime();
     void advisorMatchesDimensionlessReference();
+    void genericHeadMatchesFullModel();
     void rejectsBadFile();
 };
 
@@ -106,6 +107,25 @@ void SharedStudentModelTest::advisorMatchesDimensionlessReference()
     }
     QVERIFY(result.risk == QStringLiteral("watch"));
     QVERIFY(result.confidence > 0.9);
+}
+
+void SharedStudentModelTest::genericHeadMatchesFullModel()
+{
+    const QJsonObject reference = loadReference();
+    SharedStudentModel model;
+    QString error;
+    QVERIFY2(model.load(QStringLiteral(ORPI_MODELS_DIR "/shared_student_int8.orpi"), &error),
+             qPrintable(error));
+    const QVector<float> features = jsonArrayToFloats(reference.value(QStringLiteral("features")).toArray());
+    const QVector<float> full = model.predict(features);
+    QCOMPARE(full.size(), 3);
+
+    // 只替换最后一层：encoder 不变，head 与原来一致时必须逐值相同。
+    QVERIFY2(model.loadHead(QStringLiteral(ORPI_MODELS_DIR "/head_generic.orpi"), &error),
+             qPrintable(error));
+    const QVector<float> swapped = model.predict(features);
+    QCOMPARE(swapped.size(), 3);
+    for (int i = 0; i < 3; ++i) QCOMPARE(swapped[i], full[i]);
 }
 
 void SharedStudentModelTest::rejectsBadFile()

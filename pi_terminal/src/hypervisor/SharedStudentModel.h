@@ -24,12 +24,20 @@ public:
     };
 
     bool load(const QString &path, QString *error = nullptr);
+    // docs 60：共享 encoder + per-metric head。head 是单层 .orpi（3×3072），
+    // 只替换最后一层；encoder 仍来自 load()。
+    bool loadHead(const QString &path, QString *error = nullptr);
     bool ready() const { return !layers_.empty(); }
     int inputSize() const;
     int outputSize() const;
 
     // features 必须是 inputSize() 维；返回 logits（info/watch/alert 顺序）。
     QVector<float> predict(const QVector<float> &features) const;
+    // 方案 docs 60：共享 encoder + per-metric head。
+    // 返回最后一层之前的隐层（3072 维），供 head 使用。
+    QVector<float> predictHidden(const QVector<float> &features) const;
+    // 只用最后一层（head）算 logits；输入必须是 predictHidden 的输出。
+    QVector<float> predictHead(const QVector<float> &hidden) const;
 
 private:
     std::vector<Layer> layers_;

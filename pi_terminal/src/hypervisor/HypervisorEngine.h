@@ -8,6 +8,7 @@
 #include "hypervisor/RuleEngine.h"
 #include "core/DataSchema.h"
 #include "hypervisor/ServerSideAggregator.h"
+#include "hypervisor/LlmFallback.h"
 #include "hypervisor/SharedStudentAdvisor.h"
 
 #include <QHash>
@@ -117,6 +118,7 @@ private:
     RuleEngine rules_;
     ServerSideAggregator serverSide_;
     SharedStudentAdvisor model_;
+    LlmFallback llm_;
     DeviceIdentity identity_;
     qint64 startedAtMs_ = 0;
     bool requireHelloSignature_ = false;

@@ -67,6 +67,21 @@ def main():
             fh.write(np.ascontiguousarray(w, dtype=np.int8).tobytes())
             fh.write(np.ascontiguousarray(bias, dtype="<f4").tobytes())
 
+    # docs 60：把最后一层单独导出成 head，验证"shared encoder + per-metric head"接口。
+    head_path = args.out.with_name("head_generic.orpi")
+    last = layers[-1]
+    w, scale, zp, bias, relu = last
+    with head_path.open("wb") as fh:
+        fh.write(b"ORPIMLP1")
+        fh.write(struct.pack("<I", 1))
+        fh.write(struct.pack("<II", w.shape[0], w.shape[1]))
+        fh.write(struct.pack("<B", 0))
+        fh.write(struct.pack("<f", scale))
+        fh.write(struct.pack("<i", zp))
+        fh.write(np.ascontiguousarray(w, dtype=np.int8).tobytes())
+        fh.write(np.ascontiguousarray(bias, dtype="<f4").tobytes())
+    print(f"wrote {head_path} ({head_path.stat().st_size} bytes)")
+
     # 参考推理：用固定输入跑 ONNX Runtime。
     rng = np.random.default_rng(20261111)
     features = rng.normal(0.0, 1.0, size=(1, 21)).astype(np.float32)

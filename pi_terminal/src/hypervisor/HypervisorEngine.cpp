@@ -359,10 +359,19 @@ bool HypervisorEngine::configureIdentity(const QString &stateDir, QString *error
         : qEnvironmentVariable("ORPI_HV_MODELS_DIR").trimmed();
     QString modelError;
     if (model_.load(modelsDir + QStringLiteral("/shared_student_int8.orpi"),
-                    modelsDir + QStringLiteral("/reference.json"), &modelError))
+                    modelsDir + QStringLiteral("/reference.json"), &modelError)) {
         qInfo("hypervisor: model layer ready (%s)", qPrintable(modelsDir));
-    else
+        // 可选 per-metric head：存在就替换最后一层，不存在沿用通用 head。
+        QString headError;
+        if (QFileInfo::exists(modelsDir + QStringLiteral("/head_generic.orpi")))
+            model_.loadHead(modelsDir + QStringLiteral("/head_generic.orpi"), &headError);
+    } else {
         qWarning("hypervisor: model layer disabled: %s", qPrintable(modelError));
+    }
+    // 方案 §4.3：0.5B LLM 兜底是可选层，模型/llama-cli 任一缺失就禁用。
+    llm_.setModelPath(qEnvironmentVariable("ORPI_HV_LLM_MODEL"));
+    if (!llm_.modelPath().isEmpty())
+        qInfo("hypervisor: llm fallback %s", llm_.available() ? "ready" : "disabled");
     return true;
 }
 
@@ -958,7 +967,27 @@ QVector<AdviceItem> HypervisorEngine::modelAdvice(const FeatureSnapshot &snapsho
         const SharedStudentAdvisor::Result prediction = model_.evaluate(metric.windows);
         if (!prediction.valid) continue;
         // info 是常态，不产出建议；低置信度交回规则/NO_ADVICE。
-        if (prediction.risk == QLatin1String("info") || prediction.confidence < 0.6) continue;
+        if (prediction.confidence < 0.6) {
+            // 方案 §4.3：低置信度交本地 0.5B LLM 兜底；输出仍按不可信文本过滤。
+            if (llm_.available()) {
+                const QString prompt = QStringLiteral(
+                    "你是设备健康助手。指标 %1 的窗口特征置信度较低，"
+                    "请用一句中文给出保守的复测/观察建议，不要下诊断。").arg(metric.metric);
+                const QString text = redactText(llm_.generate(prompt));
+                if (!text.isEmpty() && text.size() <= 200) {
+                    AdviceItem item;
+                    item.text = text;
+                    item.risk = QStringLiteral("info");
+                    item.confidence = 0.4;
+                    item.metric = metric.metric;
+                    item.ruleId = QStringLiteral("llm.offline");
+                    out.append(item);
+                    break;
+                }
+            }
+            continue;
+        }
+        if (prediction.risk == QLatin1String("info")) continue;
         AdviceItem item;
         if (prediction.risk == QLatin1String("alert")) {
             item.text = QStringLiteral("「%1」相对 7 天基线出现明显异常，建议立即复测并检查设备。")

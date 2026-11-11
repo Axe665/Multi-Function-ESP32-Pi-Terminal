@@ -23,6 +23,8 @@ public:
     };
 
     bool load(const QString &modelPath, const QString &metaPath, QString *error = nullptr);
+    // docs 60：per-metric head 只替换最后一层；encoder 与 meta 不变。
+    bool loadHead(const QString &headPath, QString *error = nullptr);
     bool ready() const { return model_.ready() && mean_.size() == 21; }
 
     // windows 用 "5m"/"1h"/"24h" 作 key；缺窗口时用零特征，不让整条建议失败。

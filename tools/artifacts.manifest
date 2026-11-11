@@ -14,3 +14,9 @@ toolchain/qt-6.5.3-aarch64/artifacts/sdk/pi-sysroot.tar.zst.part01
 toolchain/qt-6.5.3-aarch64/artifacts/sdk/pi-sysroot.tar.zst.part02
 toolchain/qt-6.5.3-aarch64/artifacts/sdk/pi-sysroot.tar.zst.part03
 toolchain/qt-6.5.3-aarch64/artifacts/sdk/pi-sysroot.tar.zst.part04
+
+# 端侧 shared student 模型（19 MB，低于 CI 的 20 MB 阈值，暂随仓库）。
+# 换成更大的模型/FP32 时，把文件移到 GitHub Release，这里只留路径；
+# fetch_artifacts.sh 会先看本地文件，缺失才下载，并用 models/shared_student/SHA256SUMS 校验。
+pi_terminal/models/shared_student/shared_student_int8.orpi
+pi_terminal/models/shared_student/reference.json
