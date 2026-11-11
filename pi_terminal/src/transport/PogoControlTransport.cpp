@@ -88,15 +88,16 @@ bool PogoControlTransport::sendCommandInternal(const QJsonObject &command,
                                                 quint32 *sequenceOut, bool handshakeMessage) {
     if (!serial_.isOpen()) return false;
     if (!handshakeMessage) {
-        if (hsActive_) {
+        const bool insecure = qEnvironmentVariableIsSet("ORPI_PBR_INSECURE_SKIP");
+        if (!insecure && hsActive_) {
             emit error(QStringLiteral("SESSION_REHANDSHAKING"));
             return false;
         }
-        if (!authenticated_) {
+        if (!insecure && !authenticated_) {
             emit error(QStringLiteral("SESSION_UNAUTHENTICATED"));
             return false;
         }
-        if (piToBridgeKey_.size() != 32) return false;
+        if (!insecure && piToBridgeKey_.size() != 32) return false;
         // 禁止 Pi→桥计数器环绕：余量不足时先重新握手，命令明确失败而不是回绕。
         if (piAuthSeq_ >= (0xffffffffffffffffULL - (1ULL << 20))) {
             restartHandshake();
@@ -105,7 +106,7 @@ bool PogoControlTransport::sendCommandInternal(const QJsonObject &command,
         }
     }
     QByteArray payload = QJsonDocument(command).toJson(QJsonDocument::Compact);
-    if (authenticated_ && !handshakeMessage) {
+    if (authenticated_ && !handshakeMessage && !qEnvironmentVariableIsSet("ORPI_PBR_INSECURE_SKIP")) {
         PbrAead::Result result = PbrAead::Result::Malformed;
         payload = PbrAead::seal(payload, piToBridgeKey_, noncePrefix_, piAuthSeq_,
                                 piKeyId_, quint8(PiBridge::ControlCommand), 0, &result);
@@ -367,6 +368,13 @@ void PogoControlTransport::sendHandshake(const QJsonObject &message) {
 
 void PogoControlTransport::startHandshake() {
     if (authenticated_ || hsActive_) return;
+    // 仅供桌面 mock bridge 联调：跳过 PBR1 握手与 AEAD，不用于生产。
+    if (qEnvironmentVariableIsSet("ORPI_PBR_INSECURE_SKIP")) {
+        authenticated_ = true;
+        hsActive_ = false;
+        qInfo().noquote() << "PBR handshake skipped (ORPI_PBR_INSECURE_SKIP)";
+        return;
+    }
     if (!hsContext_.candidates || !hsContext_.verify || !hsContext_.sign
         || !hsContext_.piPublicKey || !hsContext_.piKeyId)
         return;
