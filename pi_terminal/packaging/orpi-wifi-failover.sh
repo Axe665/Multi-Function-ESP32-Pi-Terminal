@@ -14,6 +14,7 @@ WIFI_IF="${ORPI_WIFI_IF:-wlan0}"
 ETH_IF="${ORPI_ETH_IF:-eth0}"
 NEED_FAILS="${ORPI_FAILOVER_FAILS:-3}"
 STATE="${ORPI_FAILOVER_STATE:-/run/orpi-wifi-failover}"
+# daemon 的 MQTT keepalive 失败会写 ${STATE}-mqtt 标记
 PROBE="${ORPI_FAILOVER_PROBE:-}"
 
 command -v nmcli >/dev/null 2>&1 || exit 0
@@ -50,6 +51,15 @@ bring_up_wired() {
         log "wired up failed: $ETH_CONN on $ETH_IF"
     fi
 }
+
+# 方案 §0.2-8：daemon 的 MQTT keepalive 连续丢包会写这个标记；
+# 它比 ICMP 更能反映"网关可达但 broker 不可达"，见到就立即切有线。
+if [ -f /run/orpi-wifi-failover/mqtt-miss ]; then
+    log "mqtt keepalive miss, switching to wired"
+    rm -f /run/orpi-wifi-failover/mqtt-miss
+    bring_up_wired
+    exit 0
+fi
 
 if device_connected "$WIFI_IF"; then
         # 已连上：做一次探测（网关优先），失败才累计。

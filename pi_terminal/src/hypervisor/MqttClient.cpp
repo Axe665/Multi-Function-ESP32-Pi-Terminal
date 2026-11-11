@@ -2,6 +2,7 @@
 
 #include "hypervisor/HypervisorIdentity.h"
 
+#include <QDir>
 #include <QFile>
 #include <QSslCertificate>
 #include <QSslConfiguration>
@@ -239,6 +240,12 @@ void MqttClient::onKeepAlive()
     if (pingPending_) {
         // 上一次 PINGREQ 没有 PINGRESP：判定链路失效，主动断开触发重连。
         ++keepAliveMisses_;
+        // 方案 §0.2-8：MQTT keepalive/连续丢包要能触发 30 s 内切有线，
+        // 不能只依赖 link down。这里落一个标记文件，由 orpi-wifi-failover 消费。
+        QDir().mkpath(QStringLiteral("/run/orpi-wifi-failover"));
+        QFile marker(QStringLiteral("/run/orpi-wifi-failover/mqtt-miss"));
+        if (marker.open(QIODevice::WriteOnly | QIODevice::Truncate))
+            marker.write(QByteArray::number(keepAliveMisses_));
         stopKeepAlive();
         socket_->abort();
         return;

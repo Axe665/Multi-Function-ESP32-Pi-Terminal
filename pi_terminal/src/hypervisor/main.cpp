@@ -131,6 +131,15 @@ int main(int argc, char **argv)
         return 2;
     }
 
+    // 方案 §4.8：审计路径必须在 configureIdentity/openAnalytics 之前设好，
+    // 否则聚合库重建的审计写不出来（v19 修复）。
+    {
+        const QString stateDir = parser.isSet(stateOption)
+            ? parser.value(stateOption)
+            : hypervisor::DeviceIdentity::defaultStateDir();
+        engine.setAuditLogPath(parser.isSet(auditOption) ? parser.value(auditOption)
+                                                         : stateDir + QStringLiteral("/audit.jsonl"));
+    }
     if (parser.isSet(stateOption)) {
         QString identityError;
         if (!engine.configureIdentity(parser.value(stateOption), &identityError))
@@ -139,14 +148,6 @@ int main(int argc, char **argv)
     if (parser.isSet(requireSigOption)) engine.setRequireHelloSignature(true);
     if (parser.isSet(requireSchemaOption)) engine.setRequireModuleSchema(true);
     engine.setModulesDir(parser.value(modulesOption));
-    {
-        // 审计默认跟随 state-dir，避免测试/部署把审计写到别的用户目录。
-        const QString stateDir = parser.isSet(stateOption)
-            ? parser.value(stateOption)
-            : hypervisor::DeviceIdentity::defaultStateDir();
-        engine.setAuditLogPath(parser.isSet(auditOption) ? parser.value(auditOption)
-                                                         : stateDir + QStringLiteral("/audit.jsonl"));
-    }
     // 方案 §4.6：生产单元用 EnvironmentFile 下发地址；CLI 参数优先，便于联调。
     const QString envMqttHost = qEnvironmentVariable("ORPI_HV_MQTT_HOST").trimmed();
     if (parser.isSet(mqttHostOption) || !envMqttHost.isEmpty()) {
@@ -179,8 +180,15 @@ int main(int argc, char **argv)
         const QString pin = parser.isSet(mqttCertPinOption)
                                 ? parser.value(mqttCertPinOption)
                                 : qEnvironmentVariable("ORPI_HV_MQTT_CERT_PIN");
+        // 附录 C：advice 主题同样按 deviceId 生成，避免生产漏配导致收不到云端建议。
+        QString effectiveAdviceTopic = adviceTopic;
+        if (effectiveAdviceTopic.isEmpty()) {
+            const QString device = parser.value(deviceOption).trimmed();
+            effectiveAdviceTopic = QStringLiteral("orpi/v1/%1/advice")
+                                       .arg(device.isEmpty() ? QStringLiteral("orpi-terminal") : device);
+        }
         engine.setEdgeMqttConfig(host, portOk ? port : 8883, mqttTopic, ca, cert, key,
-                                 adviceTopic, pin);
+                                 effectiveAdviceTopic, pin);
     }
     QString envEndpoint = qEnvironmentVariable("ORPI_HV_EDGE_ENDPOINT").trimmed();
     if (envEndpoint.isEmpty() && !parser.isSet(edgeUrlOption)) {

@@ -280,8 +280,10 @@ bool UserDatabase::openForSession(const QString &userId, const QByteArray &dbKey
     openUserId_ = userId;
     // P1：首次打开时把旧三表幂等复制到 module_records。失败不阻塞登录，
     // 但会留下 warning；旧表本身仍然可读，不会丢数据。
-    if (!migrateLegacyRecords())
+    if (!migrateLegacyRecords()) {
+        legacyMigrationFailed_ = true;
         qWarning("legacy module_records migration failed for %s", qPrintable(userId));
+    }
     // 方案 §3.4：迁移满 30 天后删除旧三表（只读兼容期结束）。
     const int dropped = pruneLegacyTables(QDateTime::currentMSecsSinceEpoch());
     if (dropped > 0)

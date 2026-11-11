@@ -13,12 +13,29 @@
 
 #include <unistd.h>
 #ifdef Q_OS_LINUX
+#include <grp.h>
+#include <pwd.h>
 #include <sys/socket.h>
 #endif
 
 namespace hypervisor {
 
 namespace {
+bool uidInGroup(uid_t uid, gid_t gid)
+{
+    struct passwd pw {};
+    struct passwd *result = nullptr;
+    char buffer[4096];
+    if (::getpwuid_r(uid, &pw, buffer, sizeof(buffer), &result) != 0 || !result) return false;
+    gid_t groups[64];
+    int count = 64;
+    if (::getgrouplist(result->pw_name, result->pw_gid, groups, &count) < 0) return false;
+    for (int i = 0; i < count; ++i) {
+        if (groups[i] == gid) return true;
+    }
+    return false;
+}
+
 bool peerIsCurrentUser(QLocalSocket *socket)
 {
 #ifdef Q_OS_LINUX
@@ -27,7 +44,12 @@ bool peerIsCurrentUser(QLocalSocket *socket)
     const int fd = static_cast<int>(socket->socketDescriptor());
     if (fd < 0) return false;
     if (::getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &credential, &length) != 0) return false;
-    return credential.uid == ::getuid();
+    if (credential.uid == 0 || credential.uid == ::getuid()) return true;
+    // 方案 §4.1：socket 是 root:mt-hypervisor 0660，daemon 以 root 运行，
+    // 宿主不在 root 下；按组成员放行，而不是一律 --no-peer-uid-check。
+    const struct group *hvGroup = ::getgrnam("mt-hypervisor");
+    if (!hvGroup) return false;
+    return uidInGroup(credential.uid, hvGroup->gr_gid);
 #else
     Q_UNUSED(socket);
     return true;

@@ -1187,6 +1187,13 @@ bool SessionManager::openDatabase() {
         return false;
     }
     database_ = database;
+    if (database->legacyMigrationFailed()) {
+        if (security::AuditLog *audit = database->audit()) {
+            audit->record(activeUserId_, security::AuditAction::MigrateData,
+                          QStringLiteral("legacy.module_records"),
+                          security::AuditResult::Failed);
+        }
+    }
     // 登录后 SecurityService / ModuleDataApi 靠这条信号换到新库指针；
     // 不发就会一直拿着 nullptr，绑定卡片、备份、审计全部 NOT_AUTHORIZED。
     emit databaseChanged(database_);

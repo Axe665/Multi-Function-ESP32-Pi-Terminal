@@ -71,7 +71,7 @@ def main() -> int:
             print("schema check accepted an undeclared field", file=sys.stderr)
             return 1
 
-        migrate = run("schema", "migrate", str(project), "--to", "2")
+        migrate = run("schema", "migrate", str(project), "--to", "1")
         if migrate.returncode != 0:
             print(migrate.stdout + migrate.stderr, file=sys.stderr)
             return 1
@@ -89,11 +89,11 @@ def main() -> int:
             '  const payload = { "systolic": 120, "diastolic": 80 };\n'
             '  appData.append("measurement.blood_pressure", payload);\n'
             '}\n')
-        refused = run("schema", "migrate", str(project), "--to", "3")
+        refused = run("schema", "migrate", str(project), "--to", "1")
         if refused.returncode == 0 or "pulse" not in refused.stderr:
             print("migrate without --force accepted a field removal", file=sys.stderr)
             return 1
-        forced = run("schema", "migrate", str(project), "--to", "3", "--force")
+        forced = run("schema", "migrate", str(project), "--to", "1", "--force")
         if forced.returncode != 0 or "pulse" not in forced.stdout:
             print(forced.stdout + forced.stderr, file=sys.stderr)
             return 1

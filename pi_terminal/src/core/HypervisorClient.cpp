@@ -463,6 +463,16 @@ void HypervisorClient::sendDbGrant()
     // 授权窗口内关闭自动 checkpoint，避免宿主写入触发 checkpoint 改主库。
     database_->setAutoCheckpoint(false);
     database_->checkpoint();
+    // 方案 §6.5：只在授权窗口内保持关闭；窗口（5 min）结束后恢复自动 checkpoint，
+    // 否则 WAL 会无界增长（v19 修复）。
+    if (!dbGrantRestoreTimer_) {
+        dbGrantRestoreTimer_ = new QTimer(this);
+        dbGrantRestoreTimer_->setSingleShot(true);
+        connect(dbGrantRestoreTimer_, &QTimer::timeout, this, [this] {
+            if (database_ && database_->isOpen()) database_->setAutoCheckpoint(true);
+        });
+    }
+    dbGrantRestoreTimer_->start(330000);
     QByteArray key = session_->databaseKey();
     const QString path = database_->databasePath();
     if (key.size() != 32 || path.isEmpty()) {
@@ -605,6 +615,13 @@ QVariantMap HypervisorClient::deleteMyAnalytics()
     });
     QTimer::singleShot(5000, &loop, &QEventLoop::quit);
     loop.exec();
+    if (out.value(QStringLiteral("ok")).toBool()) {
+        // 方案 §8.3：删除后不能靠 refresh() 把 7 天记录立刻重灌回 HV。
+        // 清 L1-out 节流签名和断连缓存，下一次建议请求重新走全新窗口。
+        lastL1OutMs_ = 0;
+        lastL1OutSignature_.clear();
+        pendingRecords_.clear();
+    }
     if (database_ && database_->isOpen()) {
         if (security::AuditLog *audit = database_->audit()) {
             audit->record(database_->openUserId(), security::AuditAction::PurgeData,

@@ -771,16 +771,17 @@ def schema_draft(project):
     result = scan_sources(project)
     records = {}
     for record, fields in sorted(result.records.items()):
-        typed = {name: kind for name, kind in fields.items() if kind}
-        if not typed:
+        if not fields:
             continue
         kind = record.split(".", 1)[0]
+        # 扫到的字段全部写进草稿：推断不出类型的用 string 占位，避免
+        # "init 之后 check 立即失败"（v19 修复）。
         records[record] = {
             "kind": kind,
             "label": record,
             "retention_days": 365,
-            "fields": {name: {"type": typ, "required": False}
-                       for name, typ in sorted(typed.items())},
+            "fields": {name: {"type": (typ or "string"), "required": False}
+                       for name, typ in sorted(fields.items())},
         }
     return {"version": 1, "records": records, "kv_keys": []}
 
@@ -841,8 +842,12 @@ def schema_migrate(project, target, force=False):
     if not isinstance(schema, dict):
         raise SystemExit("MANIFEST_SCHEMA_MISSING: run schema init first")
     current = schema.get("version", 0)
-    if target <= current:
-        raise SystemExit(f"--to must be greater than current version {current}")
+    # 方案 §3.2：version 是"只增不改"的 schema 版本，但宿主当前只支持 1；
+    # migrate 只做加字段/加记录，不能把 version 顶到宿主读不了的 2。
+    if target > 1:
+        raise SystemExit("--to > 1 is not supported by the host yet; keep data_schema.version=1")
+    if target < current:
+        raise SystemExit(f"--to {target} would downgrade schema version {current}")
     result = scan_sources(project)
     found = result.records
     for issue in result.issues:
@@ -891,7 +896,7 @@ def schema_migrate(project, target, force=False):
                 if kind is not None and field in declared_fields:
                     declared_fields[field]["type"] = kind
 
-    schema["version"] = target
+    schema["version"] = 1
     manifest.setdefault("platform_api", 2)
     manifest.setdefault("network_api", "none")
     manifest.setdefault("file_api", "none")

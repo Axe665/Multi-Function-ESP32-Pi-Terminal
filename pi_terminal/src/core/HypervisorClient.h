@@ -153,6 +153,7 @@ private:
     QVariantList advice_;
     bool started_ = false;
     QTimer *helloRefreshTimer_ = nullptr;
+    QTimer *dbGrantRestoreTimer_ = nullptr;
     QVector<QJsonObject> pendingRecords_;
     bool stopping_ = false;
     bool connected_ = false;

@@ -4,6 +4,8 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+
+#include <cmath>
 #include <QRegularExpression>
 #include <QSet>
 #include <QPair>
@@ -216,6 +218,29 @@ QVector<AdviceItem> RuleEngine::evaluate(const FeatureSnapshot &snapshot, int mo
                 + QLatin1Char('|') + rule.id;
             cooldownUntil_.insert(key, nowMs + rule.cooldownMs);
         }
+        if (out.size() >= 32) break;
+    }
+    // 方案 §4.3：异常检测 = 稳健 z（基线 std 近似 MAD）+ 连续窗口。
+    // 规则表只覆盖绝对阈值，异常要单独用偏离度判断。
+    for (const MetricFeature &metric : snapshot.metrics) {
+        if (moduleId > 0 && metric.moduleId != moduleId) continue;
+        const auto it = metric.windows.constFind(QStringLiteral("5m"));
+        if (it == metric.windows.constEnd()) continue;
+        const WindowFeature &feature = it.value();
+        if (feature.n < 3 || std::fabs(feature.z) < 3.0) continue;
+        AdviceItem item;
+        item.text = locale == QLatin1String("en")
+            ? QStringLiteral("%1 deviates %.1fσ from the 7-day baseline; recheck and watch the trend.")
+                  .arg(metric.metric).arg(feature.z)
+            : QStringLiteral("%1 相对 7 天基线偏离 %2σ，建议复测并关注趋势。")
+                  .arg(metric.metric).arg(feature.z, 0, 'f', 1);
+        if (!disclaimer_.isEmpty() && !item.text.contains(disclaimer_))
+            item.text += QLatin1Char('\n') + disclaimer_;
+        item.risk = QStringLiteral("alert");
+        item.confidence = 0.7;
+        item.metric = metric.metric;
+        item.ruleId = QStringLiteral("anomaly.z");
+        out.append(item);
         if (out.size() >= 32) break;
     }
     return out;

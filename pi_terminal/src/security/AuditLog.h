@@ -34,6 +34,7 @@ constexpr auto BackupData = "data.backup";
 constexpr auto RestoreData = "data.restore";
 constexpr auto PurgeData = "data.purge";
 constexpr auto PruneHistory = "data.prune";
+constexpr auto MigrateData = "data.migrate";
 // 隐私设置
 constexpr auto SetRetention = "privacy.retention";
 constexpr auto SetNetworkPolicy = "privacy.network";
