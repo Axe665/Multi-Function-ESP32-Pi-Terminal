@@ -14,6 +14,8 @@
 
 | 文件 | 主题 |
 |---|---|
+| `118-endside-verify-hardening-2026-11-11.md` | 补强三项：HV 内存改量真实 daemon RSS（37 MB）、双网切换 10 场景自动化、trend-mlp 训练规格 |
+| `117-trend-mlp-training-2026-11-11.md` | **训练规格**：trend-mlp.onnx 的输入/输出/标签/数据/预算/导出/端上验收（等产物） |
 | `116-endside-gaps-2026-11-11.md` | 端内补齐：health 数据质量统计、DB/HV/headless 性能预算断言、RTC 回退、v3 迁移文档；端到边与真机项标注搁置 |
 | `115-data-schema-v3-migration-2026-11-11.md` | **操作指南**：数据格式 v3 迁移（manifest 写法、SDK 三命令、错误码对照、身份字段断言） |
 | `114-model-head-llm-manifest-2026-11-11.md` | 模型层第三阶段：per-metric head 接口、LLM 兜底、模型 SHA256 清单 |

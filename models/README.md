@@ -64,6 +64,16 @@ scale       = |mean| + 1e-6
   当前建议仍由规则生成。
 - 接入顺序：算法层拆分 → `OnnxAdviceModel` + metadata 校验 → 离线手动推理 → Pi 门槛实测。
 
+## trend-mlp（v2.3 §4.3，待训练）
+
+v2.3 把判断侧从「21 维 INT8 自研格式」改成 `trend-mlp.onnx`（24 窗口 → 未来 6 h 趋势分，
+<2 MB，<50 ms，子进程常驻 ≤60 MB）。**模型文件还没有**，训练规格（输入/输出/标签/数据/
+预算/导出/端上验收）写在
+[`../docs/devdocs/117-trend-mlp-training-2026-11-11.md`](../docs/devdocs/117-trend-mlp-training-2026-11-11.md)。
+
+产物到位后按同一套流程走：`models/trend-mlp/{trend-mlp.onnx,trend-mlp.json}` +
+`manifest.json` + `reports/`，不进 git。
+
 ## 发布模型新版本
 
 1. 训练并写出 `shared_student.onnx` + `shared_student.json`（脚本已校验体积在 25–40 MB）；
