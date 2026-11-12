@@ -94,6 +94,17 @@ Item {
         for (let i = 0; i < root.groups.length; ++i) total += root.groups[i].rows.length
         return total
     }
+    // 方案 §5.2：边链路状态在界面上要看得见（原来只有调试面板里才有）。
+    readonly property string edgeStatusLabel: {
+        if (typeof hypervisorClient === "undefined") return ""
+        const health = hypervisorClient.health || {}
+        const mqtt = health.outbox_mqtt || {}
+        if (!mqtt.configured) return I18n.t("边：未配置")
+        if (!mqtt.ready) return I18n.t("边：未连接")
+        const pending = health.analytics ? Number(health.analytics.outbox_pending || 0) : 0
+        if (pending > 0) return I18n.t("边：已连接 · 待上送 %1 批").arg(pending)
+        return I18n.t("边：已连接")
+    }
     readonly property string originLabel: hypervisorClient.adviceOrigin === "model" ? I18n.t("本地模型")
                                         : hypervisorClient.adviceOrigin === "llm" ? I18n.t("本地 LLM")
                                         : hypervisorClient.adviceSource === "api" ? I18n.t("云端")
@@ -183,7 +194,8 @@ Item {
                         subdued: true
                         maximumLineCount: 1
                         elide: Text.ElideRight
-                        text: root.connectionLabel
+                        text: root.connectionLabel + (root.edgeStatusLabel.length > 0
+                                                     ? " · " + root.edgeStatusLabel : "")
                     }
                 }
                 Item { Layout.fillWidth: true }
@@ -280,7 +292,7 @@ Item {
                                 CarText {
                                     objectName: "adviceAssistantSubtitle"
                                     Layout.fillWidth: true
-                                    fontPixelSize: Theme.fontCaption
+                                    fontPixelSize: Theme.fontNote
                                     subdued: true
                                     wrapMode: Text.Wrap
                                     text: I18n.t("智能建议助手")
@@ -376,7 +388,7 @@ Item {
                                     text: I18n.t("建议")
                                 }
                                 CarText {
-                                    fontPixelSize: Theme.fontCaption
+                                    fontPixelSize: Theme.fontNote
                                     subdued: true
                                     text: I18n.t("%1 条").arg(root.visibleAdviceCount)
                                 }
@@ -685,34 +697,44 @@ Item {
         width: 340 * Theme.scaleFactor
         closePolicy: Popup.NoAutoClose
         padding: Theme.gap
-        contentItem: ColumnLayout {
-            spacing: Theme.gap / 2
-            BusyIndicator {
-                Layout.alignment: Qt.AlignHCenter
-                running: localInferencePopup.visible
-                implicitWidth: 56 * Theme.scaleFactor
-                implicitHeight: 56 * Theme.scaleFactor
-            }
-            CarText {
-                Layout.fillWidth: true
-                horizontalAlignment: Text.AlignHCenter
-                wrapMode: Text.Wrap
-                text: I18n.t("无网络，pastel 本地推理中，请等待")
-            }
-            CarText {
-                Layout.fillWidth: true
-                horizontalAlignment: Text.AlignHCenter
-                fontPixelSize: Theme.fontCaption
-                subdued: true
-                text: I18n.t("已暂停媒体/浏览器/天气，%1 秒超时")
-                      .arg(Math.round(systemTools.adviceTimeoutMs / 1000))
-            }
-            CarButton {
-                Layout.fillWidth: true
-                text: I18n.t("取消")
-                onClicked: {
-                    localInferencePopup.close()
-                    systemTools.resumeBackground()
+        contentItem: Item {
+            // 内容宽度必须固定：弹窗高度由内容 implicitHeight 推出，如果文字宽度
+            // 再反过来依赖弹窗的可用宽高，换行一变就会触发 implicitHeight 绑定环
+            //（360x640 下必现，UI 审计会报 layout 错误）。
+            implicitWidth: column.implicitWidth
+            implicitHeight: column.implicitHeight
+            Column {
+                id: column
+                width: 340 * Theme.scaleFactor - 2 * Theme.gap
+                spacing: Theme.gap / 2
+                BusyIndicator {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    running: localInferencePopup.visible
+                    implicitWidth: 56 * Theme.scaleFactor
+                    implicitHeight: 56 * Theme.scaleFactor
+                }
+                CarText {
+                    width: parent.width
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.Wrap
+                    text: I18n.t("无网络，pastel 本地推理中，请等待")
+                }
+                CarText {
+                    width: parent.width
+                    horizontalAlignment: Text.AlignHCenter
+                    fontPixelSize: Theme.fontNote
+                    subdued: true
+                    wrapMode: Text.Wrap
+                    text: I18n.t("已暂停媒体/浏览器/天气，%1 秒超时")
+                          .arg(Math.round(systemTools.adviceTimeoutMs / 1000))
+                }
+                CarButton {
+                    width: parent.width
+                    text: I18n.t("取消")
+                    onClicked: {
+                        localInferencePopup.close()
+                        systemTools.resumeBackground()
+                    }
                 }
             }
         }
@@ -845,7 +867,7 @@ Item {
                                         }
                                         CarText {
                                             Layout.fillWidth: true
-                                            fontPixelSize: Theme.fontCaption
+                                            fontPixelSize: Theme.fontNote
                                             subdued: true
                                             text: {
                                                 const at = Number(historyRow.modelData.generated_at || 0)
@@ -866,7 +888,7 @@ Item {
                                     }
                                     CarText {
                                         Layout.alignment: Qt.AlignTop
-                                        fontPixelSize: Theme.fontCaption
+                                        fontPixelSize: Theme.fontNote
                                         subdued: true
                                         text: root.riskLabel(historyRow.modelData.risk)
                                     }

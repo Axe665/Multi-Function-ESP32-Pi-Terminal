@@ -21,6 +21,8 @@ QtObject {
     // 时间页的说明文字、城市时间与读数都走这条通道，数值与原字号一一对应。
     readonly property real fontCaption: 12 * scaleFactor
     readonly property real fontLabel: 14 * scaleFactor
+    // 建议页/设置页的说明文字：原来 12 与标题差距过大，单独提一档。
+    readonly property real fontNote: 17 * scaleFactor
     readonly property real fontStrong: 22 * scaleFactor
     readonly property real fontDisplay: 24 * scaleFactor
     // 轮盘数字：比正文数字再大一档，手指滚动时看得清。

@@ -10,6 +10,17 @@ ModuleAdviceApi::ModuleAdviceApi(HypervisorClient *client, QObject *parent)
     if (client_) {
         connect(client_, &HypervisorClient::adviceCompleted, this,
                 &ModuleAdviceApi::onAdviceCompleted);
+        connect(client_, &HypervisorClient::adviceHistoryChanged, this, [this] {
+            QVariantList filtered;
+            for (const QVariant &row : client_->adviceHistory()) {
+                const QVariantMap item = row.toMap();
+                if (moduleId_ > 0 && item.value(QStringLiteral("module_id")).toInt() != moduleId_)
+                    continue;
+                filtered.append(item);
+            }
+            history_ = filtered;
+            emit historyChanged();
+        });
         connect(client_, &HypervisorClient::stateChanged, this, [this] {
             const bool ready = sessionReady_ && moduleId_ > 0 && client_ && client_->connected();
             if (ready_ != ready) {
@@ -62,6 +73,12 @@ void ModuleAdviceApi::request(const QVariantMap &options)
     // 复用宿主既有的“拉 7 天记录 → record → advise”链路；授权与用户绑定都在宿主侧。
     const int windowMs = options.value(QStringLiteral("windowMs"), 300000).toInt();
     client_->refresh(moduleId_, windowMs);
+}
+
+void ModuleAdviceApi::loadHistory()
+{
+    if (!client_ || moduleId_ <= 0 || !sessionReady_) return;
+    client_->requestAdviceHistory();
 }
 
 void ModuleAdviceApi::clear()

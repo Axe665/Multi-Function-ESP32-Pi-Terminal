@@ -36,7 +36,7 @@ ColumnLayout {
             CarText {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
-                fontPixelSize: Theme.fontCaption
+                fontPixelSize: Theme.fontNote
                 text: {
                     if (typeof hypervisorClient === "undefined") return I18n.t("HyperVisor 未配置")
                     const state = hypervisorClient.connected ? hypervisorClient.status : "offline"
@@ -51,7 +51,7 @@ ColumnLayout {
             CarText {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
-                fontPixelSize: Theme.fontCaption
+                fontPixelSize: Theme.fontNote
                 color: hypervisorClient.modelStatus === "missing" ? Theme.warning : Theme.pastelSoft
                 text: {
                     const state = hypervisorClient.modelStatus
@@ -66,7 +66,7 @@ ColumnLayout {
             CarText {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
-                fontPixelSize: Theme.fontCaption
+                fontPixelSize: Theme.fontNote
                 subdued: true
                 text: I18n.t("设备级状态（证书、磁盘、局域网）在「设置」里查看。")
             }
@@ -89,7 +89,7 @@ ColumnLayout {
 
             CarText {
                 Layout.fillWidth: true
-                fontPixelSize: Theme.fontCaption
+                fontPixelSize: Theme.fontNote
                 subdued: true
                 text: I18n.t("超时后自动放弃并回到规则建议。当前 %1 秒。")
                       .arg(Math.round(systemTools.adviceTimeoutMs / 1000))
@@ -115,7 +115,7 @@ ColumnLayout {
             CarText {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
-                fontPixelSize: Theme.fontCaption
+                fontPixelSize: Theme.fontNote
                 subdued: true
                 text: I18n.t("推理期间会暂停媒体、浏览器与天气刷新，结束后自动恢复。")
             }
@@ -141,7 +141,7 @@ ColumnLayout {
             CarText {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
-                fontPixelSize: Theme.fontCaption
+                fontPixelSize: Theme.fontNote
                 text: systemTools.deviceStatus.wifiConnected
                       ? I18n.t("WiFi：已连接")
                       : I18n.t("WiFi：未连接")
@@ -149,7 +149,7 @@ ColumnLayout {
             CarText {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
-                fontPixelSize: Theme.fontCaption
+                fontPixelSize: Theme.fontNote
                 color: edgeDiscovery.rejected > 0 ? Theme.warning : Theme.foreground
                 text: edgePairing.paired
                       ? I18n.t("边：已配对 %1").arg(edgePairing.edgeAddress)
@@ -158,7 +158,7 @@ ColumnLayout {
             CarText {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
-                fontPixelSize: Theme.fontCaption
+                fontPixelSize: Theme.fontNote
                 color: Theme.warning
                 visible: edgePairing.lockedUntilMs > Date.now()
                 text: I18n.t("配对已锁定，%1 秒后可重试").arg(
@@ -167,7 +167,7 @@ ColumnLayout {
             CarText {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
-                fontPixelSize: Theme.fontCaption
+                fontPixelSize: Theme.fontNote
                 subdued: true
                 text: I18n.t("WiFi 配网、局域网发现与配对码都在「设置 → 网络连接管理」。")
             }
@@ -189,7 +189,7 @@ ColumnLayout {
             CarText {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
-                fontPixelSize: Theme.fontCaption
+                fontPixelSize: Theme.fontNote
                 subdued: true
                 text: I18n.t("规则在每次数据上报时自动评估；有网络时脱敏趋势会送到边/云模型；"
                              + "无网络时只有点「提建议」才在本机推理。")
@@ -197,7 +197,7 @@ ColumnLayout {
             CarText {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
-                fontPixelSize: Theme.fontCaption
+                fontPixelSize: Theme.fontNote
                 subdued: true
                 text: I18n.t("当前来源：%1").arg(
                       hypervisorClient.adviceOrigin === "model" ? I18n.t("本地模型")
@@ -207,7 +207,7 @@ ColumnLayout {
             CarText {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
-                fontPixelSize: Theme.fontCaption
+                fontPixelSize: Theme.fontNote
                 subdued: true
                 text: I18n.t("点「忽略」后，该指标的严重程度变化时会重新出现。")
             }

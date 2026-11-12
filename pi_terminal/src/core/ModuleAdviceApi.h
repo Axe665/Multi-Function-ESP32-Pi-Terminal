@@ -20,6 +20,8 @@ class ModuleAdviceApi : public QObject {
     Q_PROPERTY(QString status READ status NOTIFY stateChanged)
     Q_PROPERTY(QString lastError READ lastError NOTIFY stateChanged)
     Q_PROPERTY(int moduleId READ moduleId NOTIFY stateChanged)
+    // 当前模块的历史建议（只读，按 module_id 过滤；数据来自 daemon advice.history）。
+    Q_PROPERTY(QVariantList history READ history NOTIFY historyChanged)
 
 public:
     explicit ModuleAdviceApi(HypervisorClient *client, QObject *parent = nullptr);
@@ -30,7 +32,7 @@ public:
     int moduleId() const { return moduleId_; }
 
     // 由 ModulePageHost 在加载页面时绑定当前模块。
-    void setModuleId(int moduleId);
+    Q_INVOKABLE void setModuleId(int moduleId);
     // 登录/锁屏切换时由宿主更新；ready=false 时 request 一律失败。
     void setSessionReady(bool ready);
 
@@ -42,10 +44,15 @@ public:
     // 方案 §4.5：payload = {items:[...], source:"local"|"api"}。
     static QVariantMap advicePayload(const QVariantList &items, const QString &source);
 
+    QVariantList history() const { return history_; }
+    // 从 daemon 拉一次历史（宿主会按 module_id 过滤后写入 history）。
+    Q_INVOKABLE void loadHistory();
+
 signals:
     void stateChanged();
     void adviceReady(const QString &requestId, const QVariantMap &payload);
     void adviceFailed(const QString &requestId, const QString &errorCode);
+    void historyChanged();
 
 private:
     void onAdviceCompleted(int moduleId, const QVariantList &items, const QString &source,
@@ -61,4 +68,5 @@ private:
     QString lastError_;
     QString pendingRequestId_;
     QString pendingRecord_;
+    QVariantList history_;
 };
