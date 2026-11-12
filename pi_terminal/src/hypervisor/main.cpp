@@ -298,6 +298,11 @@ int main(int argc, char **argv)
     // 测试/联调可把 tick 调短（生产默认 60 s，对应 5 min 批次节奏）。
     const int tickMs = qEnvironmentVariableIntValue("ORPI_HV_TICK_MS");
     outboxTimer.start(tickMs > 0 ? qMax(200, tickMs) : 60000);
+    // 启动后立即 tick 一次：否则 status/cmd 要等第一个 60 s 周期才连上，
+    // 界面上的「边：未连接」会白挂一分钟。
+    QTimer::singleShot(500, &app, [&engine] {
+        engine.tickOutbox(QDateTime::currentMSecsSinceEpoch());
+    });
 
     // 方案 v2.3(1) §5.9：端广播 `_orpi-device._tcp`，边据此发现待接入设备。
     // 只做发现，信任仍走 CA 指纹 + 配对码 + mTLS；边→端的 MQTT 端口即广播的 port。

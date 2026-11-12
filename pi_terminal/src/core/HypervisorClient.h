@@ -195,6 +195,8 @@ private:
     QVariantMap health_;
     bool started_ = false;
     QTimer *helloRefreshTimer_ = nullptr;
+    // 边状态（health.outbox_mqtt）在界面上要可见：就绪后每 30 s 拉一次。
+    QTimer *healthTimer_ = nullptr;
     QTimer *dbGrantRestoreTimer_ = nullptr;
     QVector<QJsonObject> pendingRecords_;
     bool localInference_ = false;

@@ -997,6 +997,10 @@ QJsonObject HypervisorEngine::health(qint64 nowMs) const
             {QStringLiteral("agg"), analytics_.count(QStringLiteral("agg"))},
             {QStringLiteral("advice"), analytics_.count(QStringLiteral("advice"))},
             {QStringLiteral("outbox"), analytics_.count(QStringLiteral("outbox"))},
+            // 队列深度：还没发出去的批次（sent_at IS NULL 且到期），给 UI 看"待上送"。
+            {QStringLiteral("outbox_pending"),
+             analytics_.isOpen() ? analytics_.pendingOutboxCount(nowMs)
+                                 : static_cast<int>(memoryOutbox_.size())},
             // 方案 §5.2：边可用 cmd.set_cadence 调整出端节奏（端点内限幅）。
             {QStringLiteral("flush_interval_s"),
              static_cast<double>(serverSide_.flushIntervalMs() / 1000)},

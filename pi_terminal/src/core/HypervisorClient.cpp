@@ -338,6 +338,14 @@ void HypervisorClient::startHelloRefresh()
         });
     }
     helloRefreshTimer_->start();
+    if (!healthTimer_) {
+        healthTimer_ = new QTimer(this);
+        healthTimer_->setInterval(30 * 1000);
+        connect(healthTimer_, &QTimer::timeout, this, [this] {
+            if (connected_ && helloDone_) refreshHealth();
+        });
+    }
+    healthTimer_->start();
 }
 
 void HypervisorClient::sendHello()
@@ -366,6 +374,7 @@ void HypervisorClient::sendHello()
         if (response.value(QStringLiteral("ok")).toBool()) {
             helloDone_ = true;
             setStatus(QStringLiteral("ready"));
+            refreshHealth();
             startHelloRefresh();
             flushPendingRecords();
             sendDbGrant();
