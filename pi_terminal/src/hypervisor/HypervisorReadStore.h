@@ -30,7 +30,9 @@ public:
         QVector<RecordInput> records;
     };
     // 按时间窗补读 module_records；limit 上限 5000。
-    QueryResult recordsSince(qint64 fromMs, qint64 toMs, int limit) const;
+    // moduleId=0 表示该用户全部模块（db.grant 未指定时）。
+    QueryResult recordsSince(qint64 fromMs, qint64 toMs, int limit,
+                             int moduleId = 0) const;
 
 private:
     sqlite3 *db_ = nullptr;

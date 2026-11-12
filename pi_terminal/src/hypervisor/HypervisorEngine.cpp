@@ -1289,8 +1289,11 @@ QJsonObject HypervisorEngine::dbGrant(const QJsonObject &params, Session *sessio
     grantExpiresAtMs_ = nowMs + ttlMs;
     backfilledRows_ = 0;
     // 方案 §4.2 的“补读/对账”：只读直连拉近 7 天，全部走回填通道进特征库。
-    const ReadOnlyDb::QueryResult rows =
-        readDb_.recordsSince(nowMs - 7LL * 24 * 60 * 60 * 1000, nowMs + 5LL * 60 * 1000, 2000);
+    // 方案 §4.2：授权可限定到单个模块（module_id），未指定才回填该用户全部模块。
+    const int grantModuleId = params.value(QStringLiteral("module_id")).toInt();
+    const ReadOnlyDb::QueryResult rows = readDb_.recordsSince(
+        nowMs - 7LL * 24 * 60 * 60 * 1000, nowMs + 5LL * 60 * 1000, 2000,
+        (grantModuleId > 0 && grantModuleId <= 255) ? grantModuleId : 0);
     if (!rows.ok) {
         appendAudit(*session, QStringLiteral("db.read"), 0, 0, rows.error, nowMs);
         readDb_.close();

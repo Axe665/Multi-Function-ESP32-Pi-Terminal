@@ -266,7 +266,16 @@ bool L1OutClient::requestCertificateRenewal()
             emit renewalCompleted(false, lastError_, {});
             return;
         }
-        const QString path = renewedCertificatePath(config_.certFile);
+        // 方案 §0.2-12：续期成功直接替换原证书（先备份 .bak）。
+        // 旧实现写 .renewed 但启动时不读，重启会回退旧证书。
+        const QString path = config_.certFile;
+        if (path.isEmpty()) {
+            lastError_ = QStringLiteral("cert_file_not_configured");
+            emit renewalCompleted(false, lastError_, {});
+            return;
+        }
+        if (QFile::exists(path))
+            QFile::copy(path, path + QStringLiteral(".bak"));
         QSaveFile out(path);
         if (!out.open(QIODevice::WriteOnly)) {
             lastError_ = QStringLiteral("cannot_write_renewed_certificate");
@@ -281,8 +290,6 @@ bool L1OutClient::requestCertificateRenewal()
             return;
         }
         lastError_.clear();
-        // 方案 §0.2-12：续期结果立即生效（内存指向新证书），文件保留供重启。
-        config_.certFile = path;
         emit renewalCompleted(true, QString(), path);
     });
     return true;

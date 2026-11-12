@@ -180,6 +180,11 @@ void MqttClient::connectToBroker()
         emit errorOccurred(QStringLiteral("mqtt broker not configured"));
         return;
     }
+    // 证书已吊销：不再无限重连，先让用户重新配对（setConfig 会清掉这个标记）。
+    if (revoked_) {
+        emit errorOccurred(QStringLiteral("certificate_revoked"));
+        return;
+    }
     disconnectFromBroker();
     socket_ = new QSslSocket(this);
     connect(socket_, &QSslSocket::errorOccurred, this, [this](QAbstractSocket::SocketError) {
@@ -263,6 +268,7 @@ void MqttClient::onKeepAlive()
     // keepalive 周期（默认 60 s）正好满足这个上限。
     if (socket_->isEncrypted()
         && security::TlsRevocation::isRevoked(socket_->peerCertificate())) {
+        revoked_ = true;
         emit errorOccurred(QStringLiteral("certificate_revoked"));
         stopKeepAlive();
         socket_->abort();

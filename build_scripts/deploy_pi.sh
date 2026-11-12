@@ -1,4 +1,9 @@
 #!/usr/bin/env bash
+# 运行时依赖：配对与 mDNS 发现需要 avahi-utils（avahi-browse/publish）。
+# 目标机缺它时给出安装提示，不自动装。
+if ! command -v avahi-browse >/dev/null 2>&1; then
+    echo "[warn] 缺少 avahi-utils（配对/mDNS 发现依赖）：sudo apt install avahi-utils" >&2
+fi
 # 把编译产物部署成系统安装（需要 root）。幂等，可重复执行。
 #
 # 做的事：

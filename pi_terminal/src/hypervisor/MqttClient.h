@@ -39,7 +39,8 @@ public:
     explicit MqttClient(QObject *parent = nullptr);
     ~MqttClient() override;
 
-    void setConfig(const Config &config) { config_ = config; }
+    // 新配置视为重新配对/换证书：清掉吊销熔断。
+    void setConfig(const Config &config) { config_ = config; revoked_ = false; }
     bool configured() const { return !config_.host.isEmpty(); }
     bool isReady() const { return ready_; }
     // 正在握手/已连上（用于避免每个 tick 都重建连接）。
@@ -94,6 +95,8 @@ private:
     QSslSocket *socket_ = nullptr;
     Config config_;
     bool ready_ = false;
+    // 方案 §5.7.6：证书被吊销后停止重连，等待重新配对。
+    bool revoked_ = false;
     QByteArray readBuffer_;
     quint16 nextPacketId_ = 1;
     // (topic, payload, retain)：未就绪时的发送队列。

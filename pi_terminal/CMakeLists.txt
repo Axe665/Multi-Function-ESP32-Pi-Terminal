@@ -1296,7 +1296,7 @@ if(BUILD_TESTING)
         endif()
         if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../tools/perf/headless_memory.sh")
         add_test(NAME headless_memory
-                 COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/../tools/perf/headless_memory.sh ${CMAKE_CURRENT_BINARY_DIR})
+                 COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/../tools/perf/headless_memory.sh $<TARGET_FILE:orange_pi_terminal_headless>)
         set_tests_properties(headless_memory PROPERTIES LABELS perf TIMEOUT 600)
     endif()
     add_test(NAME signed_package_integration COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_integration.py ${CMAKE_CURRENT_BINARY_DIR})

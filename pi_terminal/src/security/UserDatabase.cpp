@@ -289,6 +289,11 @@ bool UserDatabase::openForSession(const QString &userId, const QByteArray &dbKey
     if (!migrateLegacyRecords()) {
         legacyMigrationFailed_ = true;
         qWarning("legacy module_records migration failed for %s", qPrintable(userId));
+        // 方案 §3.4：迁移失败不阻塞登录，但必须留审计（不记数据值）。
+        if (audit_)
+            audit_->record(userId, security::AuditAction::MigrateData,
+                           QStringLiteral("legacy_module_records"),
+                           QStringLiteral("failed"));
     }
     // 方案 §3.4：迁移满 30 天后删除旧三表（只读兼容期结束）。
     const int dropped = pruneLegacyTables(QDateTime::currentMSecsSinceEpoch());

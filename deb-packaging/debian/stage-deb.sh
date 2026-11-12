@@ -107,9 +107,21 @@ install -d "$PKG/usr/libexec/orange-pi-terminal"
 ln -sf "$PREFIX/libexec/orange-pi-terminal/module_worker" "$PKG/usr/libexec/orange-pi-terminal/module_worker"
 
 install -m755 "$ROOT/pi_terminal/packaging/orange-pi-terminal.sh" "$PKG/usr/bin/orange-pi-terminal"
-for u in orange-pi-worker@.service orange-pi-net-proxy.service orange-pi-file-daemon.service orpi-egress.service; do
+for u in orange-pi-worker@.service orange-pi-net-proxy.service orange-pi-file-daemon.service orpi-egress.service \
+         mt-hypervisor.service mt-hypervisor.socket; do
     install -m644 "$ROOT/pi_terminal/packaging/$u" "$PKG/usr/lib/systemd/system/$u"
 done
+# HV 的系统用户/组（device-salt 与 device-key 的权限依赖它）
+install -Dm644 "$ROOT/pi_terminal/packaging/mt-hypervisor.sysusers.conf" \
+    "$PKG/usr/lib/sysusers.d/mt-hypervisor.conf"
+# deb 的 libexec 在 /opt：给 HV 单元补路径 drop-in（ExecStart 默认 /usr/libexec/...）
+install -d "$PKG/usr/lib/systemd/system/mt-hypervisor.service.d"
+cat > "$PKG/usr/lib/systemd/system/mt-hypervisor.service.d/10-deb-paths.conf" <<EOF
+[Service]
+ExecStart=
+ExecStart=$PREFIX/bin/mt-hypervisor --systemd-socket --require-hello-sig --require-module-schema --rules $PREFIX/share/orange-pi-terminal/hypervisor-rules.default.json --outbox /var/lib/orange-pi-terminal/outbox.jsonl --state-dir /var/lib/orange-pi-terminal --modules-dir $PREFIX/lib/orange-pi-terminal/modules
+Environment=LD_LIBRARY_PATH=$PREFIX/lib/orange-pi-terminal:$PREFIX/qt/lib
+EOF
 # deb 专属 drop-in：系统 unit 的默认 ExecStart 是 /usr/bin/*，deb 在 /opt。
 for unit in orange-pi-net-proxy orange-pi-file-daemon; do
     case "$unit" in
