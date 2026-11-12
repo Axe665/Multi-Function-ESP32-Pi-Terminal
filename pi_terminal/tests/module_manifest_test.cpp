@@ -29,6 +29,11 @@ QJsonObject baseManifest()
         {"network_api", "none"},
         {"file_api", "none"},
         {"min_host_api", 3},
+        // 附录 A 的完整 manifest 要求这四个字段（§3.2 协议与载荷上限）。
+        {"control_protocol", "pogo-control-v1"},
+        {"data_protocol", "module-defined-v1"},
+        {"max_payload", 65532},
+        {"capabilities", QJsonArray{"sample.read"}},
         {"qt_major", 6},
         {"unload_contract", "synchronous-stop-v1"},
         {"data_schema", QJsonObject{{"version", 1},

@@ -67,6 +67,24 @@ bool verifyManifest(const QJsonObject &m, int id, const QString &directory, QStr
     const int minHostApi = m.value(QStringLiteral("min_host_api")).toInt(-1);
     if (minHostApi < 1 || minHostApi > 3)
         return fail(QStringLiteral("min_host_api unsupported"));
+    // 附录 A 的完整示例要求 manifest 声明协议、载荷上限与能力；以前这几个字段
+    // 文档写了但代码没人读，等于"按文档写的 manifest"和"能装上的"不是同一份。
+    const QString controlProtocol = m.value(QStringLiteral("control_protocol")).toString().trimmed();
+    const QString dataProtocol = m.value(QStringLiteral("data_protocol")).toString().trimmed();
+    if (controlProtocol.isEmpty() || controlProtocol.size() > 64
+        || dataProtocol.isEmpty() || dataProtocol.size() > 64)
+        return fail(QStringLiteral("MANIFEST_PROTOCOL_MISSING"));
+    const int maxPayload = m.value(QStringLiteral("max_payload")).toInt(-1);
+    if (maxPayload <= 0 || maxPayload > 65536)
+        return fail(QStringLiteral("MANIFEST_MAX_PAYLOAD_INVALID"));
+    const QJsonValue capabilities = m.value(QStringLiteral("capabilities"));
+    if (!capabilities.isArray() || capabilities.toArray().size() > 32)
+        return fail(QStringLiteral("MANIFEST_CAPABILITIES_INVALID"));
+    for (const QJsonValue &capability : capabilities.toArray()) {
+        if (!capability.isString() || capability.toString().trimmed().isEmpty()
+            || capability.toString().size() > 64)
+            return fail(QStringLiteral("MANIFEST_CAPABILITIES_INVALID"));
+    }
     // 页面 schema 版本：宿主在加载前就要拒绝不兼容页面，
     // 而不是等 QML 运行时报一堆绑定错误。缺省视为 1（存量模块兼容）。
     const int pageSchema = m.value("qml_schema_version").toInt(1);

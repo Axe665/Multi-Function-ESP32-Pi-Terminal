@@ -14,7 +14,7 @@
       "sha256": "ccf767dcc14bb5a0a8c95261401a30c7f620258c043fcf8ea14026a734a4f437"
     },
     "template/manifest.json": {
-      "sha256": "27cb71174a930b3939f655b692fd9638cb021f7991a3c217c04a2e78ebe89436"
+      "sha256": "db3025ff105193c723428319606978567d7d6fb48c291d5bd276a40ef5e8b75c"
     },
     "tools/package_tool.py": {
       "sha256": "22a4cd2f212d8c5704930afa46e53a9bcce732398eb475de785330a9b6971c3e"

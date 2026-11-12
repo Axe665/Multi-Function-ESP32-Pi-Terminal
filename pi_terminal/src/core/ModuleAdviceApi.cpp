@@ -71,8 +71,9 @@ void ModuleAdviceApi::request(const QVariantMap &options)
     pending_ = true;
     setState(QStringLiteral("refreshing"));
     // 复用宿主既有的“拉 7 天记录 → record → advise”链路；授权与用户绑定都在宿主侧。
+    // record 必须带进请求（方案 §4.5）：否则只能靠「库里第一条记录」猜。
     const int windowMs = options.value(QStringLiteral("windowMs"), 300000).toInt();
-    client_->refresh(moduleId_, windowMs);
+    client_->refresh(moduleId_, windowMs, pendingRecord_);
 }
 
 void ModuleAdviceApi::loadHistory()

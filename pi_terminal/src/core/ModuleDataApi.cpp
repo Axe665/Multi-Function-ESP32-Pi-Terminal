@@ -12,6 +12,25 @@
 
 namespace {
 
+// 方案 §3.4：旧方法（appendSample/appendMeasurement/appendReading）没有包内
+// schema 可依，按内置 legacy 字段表校验；8 KiB 上限与 DataSchema 保持一致。
+QStringList legacyFieldsFor(const QString &record)
+{
+    if (record == QLatin1String("sample.environment"))
+        return {QStringLiteral("temperature_c"), QStringLiteral("humidity_rh"),
+                QStringLiteral("pressure_hpa"), QStringLiteral("light_lux"),
+                QStringLiteral("battery_v"), QStringLiteral("battery_pct")};
+    if (record == QLatin1String("measurement.blood_pressure"))
+        return {QStringLiteral("systolic"), QStringLiteral("diastolic"),
+                QStringLiteral("pulse"), QStringLiteral("unit"),
+                QStringLiteral("device_model"), QStringLiteral("measured_at")};
+    if (record == QLatin1String("reading.generic"))
+        return {QStringLiteral("metric"), QStringLiteral("value"), QStringLiteral("unit"),
+                QStringLiteral("device_model"), QStringLiteral("measured_at")};
+    return {};
+}
+constexpr int kMaxLegacyPayloadBytes = 8192;
+
 QString sourceName(security::SampleSource source) {
     switch (source) {
     case security::SampleSource::DeviceAuto: return QStringLiteral("device.auto");
@@ -134,6 +153,26 @@ bool ModuleDataApi::appendRaw(const QString &record, const QString &kind, int sc
         return false;
     }
     if (!allowWrite()) return false;
+
+    // 方案 §3.3/§3.4：旧 API 也必须过字段白名单与 8 KiB 上限，
+    // 之前 appendSample 等直接 appendRaw，schema 校验被整体绕开。
+    const QStringList legacyFields = legacyFieldsFor(record);
+    if (!legacyFields.isEmpty()) {
+        for (auto it = fields.begin(); it != fields.end(); ++it) {
+            if (!legacyFields.contains(it.key())) {
+                lastError_ = QStringLiteral("SCHEMA_UNKNOWN_FIELD: ") + it.key();
+                emit lastErrorChanged();
+                return false;
+            }
+        }
+        const QByteArray encoded =
+            QJsonDocument(QJsonObject::fromVariantMap(fields)).toJson(QJsonDocument::Compact);
+        if (encoded.size() > kMaxLegacyPayloadBytes) {
+            lastError_ = QStringLiteral("SCHEMA_RECORD_TOO_LARGE");
+            emit lastErrorChanged();
+            return false;
+        }
+    }
 
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
     const qint64 recorded = recordedAt > 0 ? recordedAt : now;

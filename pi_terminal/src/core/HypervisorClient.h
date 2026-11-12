@@ -32,6 +32,11 @@ class UserDatabase;
 // - 登录后按 activeUserId 发 hello；
 // - 把当前用户最近的 module_records 推给 HV，再拉取 advice.v1；
 // - 不把数据库、密钥或 SQL 暴露给 QML。
+// 方案 §4.1 把宿主侧组件写成 HypervisorBridge；实现类叫 HypervisorClient，
+// 这里保留一个别名，避免读文档的人找不到对应的类。
+class HypervisorClient;
+using HypervisorBridge = HypervisorClient;
+
 class HypervisorClient : public QObject {
     Q_OBJECT
     Q_PROPERTY(QString status READ status NOTIFY stateChanged)
@@ -102,7 +107,7 @@ public:
     Q_INVOKABLE bool adviceIgnored(int moduleId, const QString &ruleId, const QString &risk) const;
 
     // windowMs 只影响 L1-out 的 features 窗口；只接受 5m/1h/24h 三档。
-    Q_INVOKABLE void refresh(int moduleId, int windowMs = 300000);
+    Q_INVOKABLE void refresh(int moduleId, int windowMs = 300000, const QString &record = QString());
     // 方案 §4.2：模块写库后实时转发一条 record（不触发建议刷新）。
     void forwardRecord(const QVariantMap &row);
     // hello 前/断连期间的实时记录先缓存，握手成功后补发（容量上限 256）。

@@ -783,8 +783,15 @@ QVariantMap HypervisorClient::reportNow()
                 [&](const QJsonObject &response) {
         if (response.value(QStringLiteral("ok")).toBool()) {
             const QJsonObject result = response.value(QStringLiteral("result")).toObject();
+            // HV 的 report.now 返回 {reason, written, pruned}；旧实现读的是不存在的
+            // "flushed"，界面上的「手动上报」永远显示 0 条。
+            const int written = result.contains(QStringLiteral("written"))
+                ? result.value(QStringLiteral("written")).toInt()
+                : result.value(QStringLiteral("flushed")).toInt();
             out = {{QStringLiteral("ok"), true},
-                   {QStringLiteral("flushed"), result.value(QStringLiteral("flushed")).toInt()}};
+                   {QStringLiteral("flushed"), written},
+                   {QStringLiteral("written"), written},
+                   {QStringLiteral("pruned"), result.value(QStringLiteral("pruned")).toInt()}};
         } else {
             out = {{QStringLiteral("ok"), false},
                    {QStringLiteral("error"), response.value(QStringLiteral("error")).toObject()
@@ -886,7 +893,7 @@ QVariantMap HypervisorClient::writeExport(const QString &prefix, const QJsonObje
     return {{QStringLiteral("ok"), true}, {QStringLiteral("path"), path}};
 }
 
-void HypervisorClient::refresh(int moduleId, int windowMs)
+void HypervisorClient::refresh(int moduleId, int windowMs, const QString &record)
 {
     if (!started_) start();
     if (!helloDone_ || !connected_) {
@@ -899,8 +906,9 @@ void HypervisorClient::refresh(int moduleId, int windowMs)
         return;
     }
     if (moduleId <= 0 || moduleId > 255) moduleId = 83;
-    // features/advice.req 只支持 5m/1h/24h；其他值退回默认 5m。
-    if (windowMs != 300000 && windowMs != 3600000 && windowMs != 86400000) windowMs = 300000;
+    // 方案 §4.5 的请求示例是 7 天窗口。daemon 对非 5m/1h/24h 的窗口按
+    // 「参考窗口」处理（不据此收窄规则），这里只做上下界夹取。
+    if (windowMs <= 0 || windowMs > 7 * 24 * 60 * 60 * 1000) windowMs = 300000;
     lastModuleId_ = moduleId;
     lastWindowMs_ = windowMs;
     recordFailures_ = 0;
@@ -911,10 +919,10 @@ void HypervisorClient::refresh(int moduleId, int windowMs)
     emit stateChanged();
     const int generation = ++generation_;
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
-    const auto records = database_->queryModuleRecords(moduleId, {}, {}, now - 7LL * 24 * 60 * 60 * 1000,
-                                                       now, 500);
+    const auto records = database_->queryModuleRecords(moduleId, {}, record,
+                                                       now - 7LL * 24 * 60 * 60 * 1000, now, 500);
     QVariantList rows;
-    lastRecord_.clear();
+    lastRecord_ = record;
     for (const auto &record : records) {
         if (!record.valid) continue;
         if (lastRecord_.isEmpty()) lastRecord_ = record.record;
@@ -1069,8 +1077,9 @@ void HypervisorClient::requestAdvice(int generation)
                 row.insert(QStringLiteral("risk"), item.value(QStringLiteral("risk")).toString());
                 row.insert(QStringLiteral("confidence"), item.value(QStringLiteral("confidence")).toDouble());
                 row.insert(QStringLiteral("metric"), item.value(QStringLiteral("metric")).toString());
+                // ruleId 只给 QML 用（来源标签/忽略某条建议），不进 wiring；
+                // module_id 在 advice 顶层，不必逐条重复（advice.v1 的 item 不含它）。
                 row.insert(QStringLiteral("ruleId"), item.value(QStringLiteral("rule_id")).toString());
-                row.insert(QStringLiteral("module_id"), advice.value(QStringLiteral("module_id")).toInt());
                 // 方案 §4.5 payload：items 带 generated_at（ms）。
                 row.insert(QStringLiteral("generated_at"),
                            item.value(QStringLiteral("generated_at")).toDouble());
