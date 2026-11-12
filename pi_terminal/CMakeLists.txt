@@ -1294,7 +1294,12 @@ if(BUILD_TESTING)
                 SKIP_RETURN_CODE 77
                 ENVIRONMENT "TERMINAL_QT_VERSION=${Qt6_VERSION}")
         endif()
-        add_test(NAME signed_package_integration COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_integration.py ${CMAKE_CURRENT_BINARY_DIR})
+        if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../tools/perf/headless_memory.sh")
+        add_test(NAME headless_memory
+                 COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/../tools/perf/headless_memory.sh ${CMAKE_CURRENT_BINARY_DIR})
+        set_tests_properties(headless_memory PROPERTIES LABELS perf TIMEOUT 600)
+    endif()
+    add_test(NAME signed_package_integration COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_integration.py ${CMAKE_CURRENT_BINARY_DIR})
         # GUI 集成用例会起 xvfb + WebEngine，和其他用例并行时会被 CPU 抢占导致 ui-test
         # 在 7 s 内跑不完（退出码 3）；这里禁止它与别人并行。
         set_tests_properties(signed_package_integration PROPERTIES TIMEOUT 260 RUN_SERIAL TRUE)

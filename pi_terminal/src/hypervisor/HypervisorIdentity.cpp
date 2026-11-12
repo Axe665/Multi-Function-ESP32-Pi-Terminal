@@ -137,9 +137,10 @@ bool DeviceIdentity::writeDeviceKeyFile(QString *error)
     }
     file.write(deviceKey().toHex());
     file.close();
-    // 0640：宿主需要读它来签 hello；其他用户不可读。
-    QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::WriteOwner
-                                    | QFileDevice::ReadGroup);
+    // 0600：宿主以同一用户运行（systemd 单元里的要求），不需要组读。
+    // 方案 §0.1-15 的「密钥不落盘」指用户库密钥；device-key 是 HV 派生身份，
+    // 必须能签 hello，因此只额外保证「仅属主可读」并把例外写进 devdocs。
+    QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
     // 系统级：交给 mt-hypervisor 组读取（旧 orpi-hypervisor 组兼容）。
     if (::getuid() == 0) {
         const struct group *entry = ::getgrnam("mt-hypervisor");
