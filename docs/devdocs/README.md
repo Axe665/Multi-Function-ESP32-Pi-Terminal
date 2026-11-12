@@ -14,6 +14,7 @@
 
 | 文件 | 主题 |
 |---|---|
+| `123-endside-gaps-fixed-2026-11-12.md` | 端侧补齐：证书吊销清单、schema 二验覆盖补读、删除权 `_subjects`、旧 API 校验、建议 record/窗口、趋势/稳健 z/连续 N 窗口、manifest 字段校验、CI 门禁；含 B 组「按文档改会坏功能」的例外说明 |
 | `122-planter-fake-2026-11-12.md` | 盆栽演示模块落地：模块页高度改按 `implicitHeight`（去掉容器回写造成的绑定环）、manifest 指向 `ModulePage.qml`、假数据改由页面 QML 驱动（worker 无事件循环） |
 | `121-mqtt-topics-2026-11-12.md` | 端内补齐：status（retained）/ cmd / ack 三条 MQTT 主题、`_orpi-device._tcp` 广播、两份契约；含假 broker 端到端测试 |
 | `120-test-mode-sync-2026-11-12.md` | 测试模式：脚本按目录自动同步（ctest 98 + python 12 + node 3）、烘焙构建目录、`--list-tests` |
