@@ -268,6 +268,7 @@ FeatureStore::BaselineStats FeatureStore::baselineStats(const QMap<qint64, Bucke
     double weightedSq = 0.0;
     double weight = 0.0;
     int used = 0;
+    QVector<double> means;
     for (auto it = buckets.constBegin(); it != buckets.constEnd(); ++it) {
         const qint64 ts = it.key();
         if (ts >= nowMs - kRawWindowMs) continue;          // 当前 5 min 窗口不参与基线
@@ -282,12 +283,22 @@ FeatureStore::BaselineStats FeatureStore::baselineStats(const QMap<qint64, Bucke
         weightedSum += mean * bucket.n;
         weightedSq += mean * mean * bucket.n;
         weight += bucket.n;
+        means.append(mean);
         ++used;
     }
     if (used < kBaselineMinBuckets || weight < kBaselineMinBuckets) return stats;
     stats.mean = weightedSum / weight;
     const double variance = weight > 1 ? (weightedSq / weight) - stats.mean * stats.mean : 0.0;
     stats.std = std::sqrt(std::max(0.0, variance));
+    // 方案 §4.3「稳健 z」：中位数绝对偏差（MAD），乘以 1.4826 换算到 std 尺度。
+    // 桶数少时 MAD 可能为 0，调用方会回退到普通 z。
+    std::sort(means.begin(), means.end());
+    const double median = means.at(means.size() / 2);
+    QVector<double> deviations;
+    deviations.reserve(means.size());
+    for (double value : means) deviations.append(qAbs(value - median));
+    std::sort(deviations.begin(), deviations.end());
+    stats.mad = deviations.at(deviations.size() / 2) * 1.4826;
     stats.n = static_cast<int>(weight);
     return stats;
 }
@@ -320,6 +331,12 @@ FeatureSnapshot FeatureStore::snapshotForModule(const QString &userKey, int modu
             if (fiveZ.n > 0) fiveZ.z = (five.mean - base.mean) / base.std;
             if (hourZ.n > 0) hourZ.z = (hour.mean - base.mean) / base.std;
             if (dayZ.n > 0) dayZ.z = (day.mean - base.mean) / base.std;
+        }
+        // 方案 §4.3：稳健 z 用 MAD；MAD 太小（数据全同）时保持 0，规则侧回退到 z。
+        if (base.n > 0 && base.mad > 1e-9) {
+            if (fiveZ.n > 0) fiveZ.robustZ = (five.mean - base.mean) / base.mad;
+            if (hourZ.n > 0) hourZ.robustZ = (hour.mean - base.mean) / base.mad;
+            if (dayZ.n > 0) dayZ.robustZ = (day.mean - base.mean) / base.mad;
         }
         metric.windows.insert(QStringLiteral("5m"), fiveZ);
         metric.windows.insert(QStringLiteral("1h"), hourZ);
@@ -358,6 +375,7 @@ QJsonObject featureSnapshotToJson(const FeatureSnapshot &snapshot)
                 {QStringLiteral("mean"), feature.mean},
                 {QStringLiteral("slope"), feature.slope},
                 {QStringLiteral("z"), feature.z},
+                {QStringLiteral("robust_z"), feature.robustZ},
                 {QStringLiteral("std"), feature.std},
                 {QStringLiteral("window_start_ms"), static_cast<double>(feature.windowStartMs)},
                 {QStringLiteral("window_ms"), static_cast<double>(feature.windowMs)},

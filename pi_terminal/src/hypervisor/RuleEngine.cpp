@@ -80,6 +80,16 @@ bool RuleEngine::parseRule(const QJsonObject &object, Rule *rule, QString *error
     parsed.minSamples = object.value(QStringLiteral("min_samples")).toInt(3);
     if (parsed.minSamples < 1 || parsed.minSamples > 10000)
         return fail(QStringLiteral("min_samples invalid in %1").arg(parsed.id));
+    // 方案 §4.3：规则可以针对趋势（slope）或偏离度（z / robust_z）判断。
+    parsed.field = object.value(QStringLiteral("field")).toString(QStringLiteral("last"));
+    static const QStringList kFields{QStringLiteral("last"), QStringLiteral("slope"),
+                                     QStringLiteral("z"), QStringLiteral("robust_z"),
+                                     QStringLiteral("mean"), QStringLiteral("std")};
+    if (!kFields.contains(parsed.field))
+        return fail(QStringLiteral("unsupported field in %1").arg(parsed.id));
+    parsed.consecutive = object.value(QStringLiteral("consecutive")).toInt(1);
+    if (parsed.consecutive < 1 || parsed.consecutive > 10)
+        return fail(QStringLiteral("consecutive must be 1..10 in %1").arg(parsed.id));
     parsed.risk = object.value(QStringLiteral("risk")).toString();
     if (!riskValid(parsed.risk)) return fail(QStringLiteral("risk invalid in %1").arg(parsed.id));
     parsed.confidence = object.value(QStringLiteral("confidence")).toDouble(-1.0);
@@ -142,10 +152,20 @@ QString RuleEngine::windowName(qint64 windowMs)
     return {};
 }
 
+double RuleEngine::fieldValue(const Rule &rule, const WindowFeature &feature)
+{
+    if (rule.field == QLatin1String("slope")) return feature.slope;
+    if (rule.field == QLatin1String("z")) return feature.z;
+    if (rule.field == QLatin1String("robust_z")) return feature.robustZ;
+    if (rule.field == QLatin1String("mean")) return feature.mean;
+    if (rule.field == QLatin1String("std")) return feature.std;
+    return feature.last;
+}
+
 bool RuleEngine::hit(const Rule &rule, const WindowFeature &feature)
 {
     if (feature.n < rule.minSamples) return false;
-    const double value = feature.last;
+    const double value = fieldValue(rule, feature);
     if (rule.op == QLatin1String("gt")) return value > rule.threshold;
     if (rule.op == QLatin1String("gte")) return value >= rule.threshold;
     if (rule.op == QLatin1String("lt")) return value < rule.threshold;
@@ -160,7 +180,7 @@ bool RuleEngine::hit(const Rule &rule, const WindowFeature &feature)
 QString RuleEngine::formatText(const QString &text, const Rule &rule, const WindowFeature &feature)
 {
     QString out = text;
-    out.replace(QStringLiteral("{value}"), QString::number(feature.last, 'f', 1));
+    out.replace(QStringLiteral("{value}"), QString::number(fieldValue(rule, feature), 'f', 2));
     out.replace(QStringLiteral("{metric}"), rule.metric);
     out.replace(QStringLiteral("{n}"), QString::number(feature.n));
     return out;
@@ -171,8 +191,11 @@ QVector<QPair<RuleEngine::Rule, WindowFeature>> RuleEngine::matching(
     const AdviceFilter &filter)
 {
     QVector<QPair<Rule, WindowFeature>> hits;
+    // 方案 §4.5 示例给的是 7 天窗口，但规则只定义 5m/1h/24h。
+    // 窗口不在三档之内时按「参考窗口」处理：不按窗口收窄，返回所有窗口的规则。
+    const bool narrowByWindow = filter.windowMs > 0 && !windowName(filter.windowMs).isEmpty();
     for (const Rule &rule : rules_) {
-        if (filter.windowMs > 0 && rule.windowMs != filter.windowMs) continue;
+        if (narrowByWindow && rule.windowMs != filter.windowMs) continue;
         if (!filter.recordPrefix.isEmpty()) {
             if (rule.metric != filter.recordPrefix
                 && !rule.metric.startsWith(filter.recordPrefix + QLatin1Char('.')))
@@ -200,9 +223,35 @@ QVector<AdviceItem> RuleEngine::evaluate(const FeatureSnapshot &snapshot, int mo
 {
     QVector<AdviceItem> out;
     const auto hits = matching(snapshot, moduleId, nowMs, updateCooldown, filter);
+
+    // 方案 §4.3「稳健异常：连续 N 窗口」：先按窗口推进连续计数，再决定是否出建议。
+    // 同一窗口内 record 路径可能多次 evaluate，用 windowMark 保证只计一次。
+    QSet<QString> hitRuleKeys;
+    for (const auto &pair : hits) {
+        const QString key = snapshot.userKey + QLatin1Char('|') + QString::number(moduleId)
+            + QLatin1Char('|') + pair.first.id;
+        hitRuleKeys.insert(key);
+        Streak &streak = streaks_[key];
+        const qint64 mark = pair.second.windowStartMs > 0
+            ? pair.second.windowStartMs
+            : nowMs / qMax<qint64>(1, pair.first.windowMs);
+        if (streak.windowMark != mark) {
+            streak.windowMark = mark;
+            ++streak.count;
+        }
+    }
+    // 本轮没命中的规则计数清零：连续必须是「连续命中」，中间断一次就重来。
+    for (auto it = streaks_.begin(); it != streaks_.end();) {
+        if (!hitRuleKeys.contains(it.key())) it = streaks_.erase(it);
+        else ++it;
+    }
+
     for (const auto &pair : hits) {
         const Rule &rule = pair.first;
         const WindowFeature &feature = pair.second;
+        const QString streakKey = snapshot.userKey + QLatin1Char('|') + QString::number(moduleId)
+            + QLatin1Char('|') + rule.id;
+        if (streaks_.value(streakKey).count < rule.consecutive) continue;
         AdviceItem item;
         item.text = formatText(ruleText(locale, rule.textZh, rule.textEn), rule, feature);
         if (!disclaimer_.isEmpty() && !item.text.contains(disclaimer_))
@@ -227,13 +276,15 @@ QVector<AdviceItem> RuleEngine::evaluate(const FeatureSnapshot &snapshot, int mo
         const auto it = metric.windows.constFind(QStringLiteral("5m"));
         if (it == metric.windows.constEnd()) continue;
         const WindowFeature &feature = it.value();
-        if (feature.n < 3 || std::fabs(feature.z) < 3.0) continue;
+        // 方案 §4.3：优先用稳健 z（MAD）；基线 MAD 为 0 时回退到普通 z。
+        const double deviation = std::fabs(feature.robustZ) > 1e-9 ? feature.robustZ : feature.z;
+        if (feature.n < 3 || std::fabs(deviation) < 3.0) continue;
         AdviceItem item;
         item.text = locale == QLatin1String("en")
             ? QStringLiteral("%1 deviates %.1fσ from the 7-day baseline; recheck and watch the trend.")
-                  .arg(metric.metric).arg(feature.z)
+                  .arg(metric.metric).arg(deviation)
             : QStringLiteral("%1 相对 7 天基线偏离 %2σ，建议复测并关注趋势。")
-                  .arg(metric.metric).arg(feature.z, 0, 'f', 1);
+                  .arg(metric.metric).arg(deviation, 0, 'f', 1);
         if (!disclaimer_.isEmpty() && !item.text.contains(disclaimer_))
             item.text += QLatin1Char('\n') + disclaimer_;
         item.risk = QStringLiteral("alert");
@@ -316,6 +367,36 @@ QJsonObject RuleEngine::defaultRulesJson()
         QStringLiteral("gte"), 130.0, 0.0, QStringLiteral("alert"), 0.80,
         QStringLiteral("脉搏明显偏快。若伴随不适请及时就医；本建议不构成诊断。"),
         QStringLiteral("Pulse is markedly high. Seek care if unwell; this is not a diagnosis."));
+    // 方案 §4.3「趋势判断」：field=slope 的规则，阈值单位是「值/小时」。
+    const auto addTrend = [&rules, &text](const QString &id, const QString &metric,
+                                          const QString &op, double threshold,
+                                          const QString &risk, double confidence,
+                                          const QString &zh, const QString &en) {
+        rules.append(QJsonObject{
+            {QStringLiteral("id"), id},
+            {QStringLiteral("metric"), metric},
+            {QStringLiteral("window_ms"), 300000},
+            {QStringLiteral("field"), QStringLiteral("slope")},
+            {QStringLiteral("op"), op},
+            {QStringLiteral("threshold"), threshold},
+            {QStringLiteral("min_samples"), 3},
+            {QStringLiteral("risk"), risk},
+            {QStringLiteral("confidence"), confidence},
+            {QStringLiteral("text"), text(zh, en)},
+            {QStringLiteral("cooldown_ms"), 600000},
+        });
+    };
+    addTrend(QStringLiteral("bp-systolic-rising"),
+             QStringLiteral("measurement.blood_pressure.systolic"), QStringLiteral("gte"), 15.0,
+             QStringLiteral("watch"), 0.55,
+             QStringLiteral("收缩压在近 5 分钟持续上升（约 {value}/小时）。建议静坐后复测并记录晨间读数。"),
+             QStringLiteral("Systolic pressure is rising (about {value}/hour over the last 5 minutes). Rest and re-measure."));
+    addTrend(QStringLiteral("bp-systolic-falling"),
+             QStringLiteral("measurement.blood_pressure.systolic"), QStringLiteral("lte"), -15.0,
+             QStringLiteral("info"), 0.45,
+             QStringLiteral("收缩压呈下降趋势（约 {value}/小时）。如无不适可继续观察。"),
+             QStringLiteral("Systolic pressure is trending down (about {value}/hour). Keep observing if you feel well."));
+
     return {{QStringLiteral("schema"), kRuleSchema},
             {QStringLiteral("description"), QStringLiteral("HyperVisor demo rules; not medical advice")},
             {QStringLiteral("disclaimer"), QStringLiteral("本建议仅供参考，不构成诊断。")},

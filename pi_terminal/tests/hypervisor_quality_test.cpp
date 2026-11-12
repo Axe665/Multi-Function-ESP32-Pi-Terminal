@@ -206,8 +206,10 @@ private slots:
         const QJsonObject k = quality.value(QStringLiteral("k")).toObject();
         QVERIFY(k.contains(QStringLiteral("gte5_ratio")));
         QVERIFY(k.contains(QStringLiteral("histogram")));
-        // 没有任何出端批次时按"尚无违例"记 1.0。
-        QCOMPARE(k.value(QStringLiteral("gte5_ratio")).toDouble(), 1.0);
+        // 方案 §11.4：没有决策时 ratio 记 0（不是 1.0），用 decisions 区分
+        // 「没数据」与「真的不达标」——空态给满分会让缺数据看起来像全部达标。
+        QCOMPARE(k.value(QStringLiteral("decisions")).toInt(), 0);
+        QCOMPARE(k.value(QStringLiteral("gte5_ratio")).toDouble(), 0.0);
     }
 
     void resetClearsCounters()

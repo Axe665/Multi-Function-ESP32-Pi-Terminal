@@ -95,6 +95,38 @@
         "en": "Pulse is markedly high. Seek care if unwell; this is not a diagnosis."
       },
       "cooldown_ms": 600000
+    },
+    {
+      "id": "bp-systolic-rising",
+      "metric": "measurement.blood_pressure.systolic",
+      "window_ms": 300000,
+      "field": "slope",
+      "op": "gte",
+      "threshold": 15,
+      "min_samples": 3,
+      "risk": "watch",
+      "confidence": 0.55,
+      "text": {
+        "zh": "收缩压在近 5 分钟持续上升（约 {value}/小时）。建议静坐后复测并记录晨间读数。",
+        "en": "Systolic pressure is rising (about {value}/hour over the last 5 minutes). Rest and re-measure."
+      },
+      "cooldown_ms": 600000
+    },
+    {
+      "id": "bp-systolic-falling",
+      "metric": "measurement.blood_pressure.systolic",
+      "window_ms": 300000,
+      "field": "slope",
+      "op": "lte",
+      "threshold": -15,
+      "min_samples": 3,
+      "risk": "info",
+      "confidence": 0.45,
+      "text": {
+        "zh": "收缩压呈下降趋势（约 {value}/小时）。如无不适可继续观察。",
+        "en": "Systolic pressure is trending down (about {value}/hour). Keep observing if you feel well."
+      },
+      "cooldown_ms": 600000
     }
   ]
 }

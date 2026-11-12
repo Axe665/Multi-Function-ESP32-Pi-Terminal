@@ -69,6 +69,8 @@ private:
         int n = 0;
         double mean = 0.0;
         double std = 0.0;
+        // 方案 §4.3：中位数绝对偏差（已乘 1.4826 转成 std 尺度）。
+        double mad = 0.0;
     };
     static BaselineStats baselineStats(const QMap<qint64, Bucket> &buckets, qint64 nowMs);
 

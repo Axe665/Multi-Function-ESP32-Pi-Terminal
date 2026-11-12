@@ -779,7 +779,13 @@ private slots:
         QCOMPARE(engine.handle(request(QStringLiteral("advice.req"), params), &session, kNow)
                      .value(QStringLiteral("error")).toObject()
                      .value(QStringLiteral("code")).toString(), QStringLiteral("NO_ADVICE"));
-        params.insert(QStringLiteral("window_ms"), 12345);
+        // 方案 §4.5：7 天窗口是合法请求；非 5m/1h/24h 的窗口按「参考窗口」处理，
+        // 不再拒绝（规则只定义三档，不对窗口做收窄）。
+        params.insert(QStringLiteral("window_ms"), 604800000);
+        QVERIFY2(engine.handle(request(QStringLiteral("advice.req"), params), &session, kNow)
+                     .value(QStringLiteral("ok")).toBool(),
+                 "7-day window must be accepted");
+        params.insert(QStringLiteral("window_ms"), 8LL * 24 * 60 * 60 * 1000);
         QCOMPARE(engine.handle(request(QStringLiteral("advice.req"), params), &session, kNow)
                      .value(QStringLiteral("error")).toObject()
                      .value(QStringLiteral("code")).toString(), QStringLiteral("INVALID_ARGUMENT"));
@@ -1691,7 +1697,7 @@ private slots:
         QString error;
         QVERIFY2(rules.loadFile(QString::fromUtf8(HYPERVISOR_RULES_FILE), &error),
                  qPrintable(error));
-        QCOMPARE(rules.ruleCount(), 6);
+        QCOMPARE(rules.ruleCount(), 8);
         QVERIFY(!rules.disclaimer().isEmpty());
     }
 
@@ -1873,7 +1879,7 @@ private slots:
     {
         RuleEngine rules;
         QVERIFY(rules.loadJson(RuleEngine::defaultRulesJson()));
-        QCOMPARE(rules.ruleCount(), 6);
+        QCOMPARE(rules.ruleCount(), 8);
         FeatureSnapshot empty;
         empty.userKey = QStringLiteral("k");
         empty.generatedAtMs = kNow;

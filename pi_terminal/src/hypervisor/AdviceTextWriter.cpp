@@ -150,16 +150,33 @@ QJsonObject AdviceTextWriter::request(const QJsonObject &message, int timeoutMs,
     return doc.object();
 }
 
+namespace {
+// 方案 §0.2「提示注入：分隔/转义、字段白名单」。输入是结构化 JSON，候选文案
+// 来自规则或上游模型；仍按不可信文本处理，去掉换行/反引号/尖括号，
+// 避免拼接时越出字段边界。
+QString sanitizeForPrompt(const QString &value)
+{
+    QString out = value;
+    out.remove(QLatin1Char('\n'));
+    out.remove(QLatin1Char('\r'));
+    out.remove(QLatin1Char('`'));
+    out.remove(QLatin1Char('<'));
+    out.remove(QLatin1Char('>'));
+    if (out.size() > 500) out = out.left(500);
+    return out;
+}
+}  // namespace
+
 QJsonObject AdviceTextWriter::inputToJson(const Input &input)
 {
     QJsonArray candidates;
     for (const AdviceItem &item : input.candidates) {
-        candidates.append(QJsonObject{{QStringLiteral("text"), item.text},
+        candidates.append(QJsonObject{{QStringLiteral("text"), sanitizeForPrompt(item.text)},
                                       {QStringLiteral("risk"), item.risk}});
     }
     return QJsonObject{
         {QStringLiteral("metric"), input.metric},
-        {QStringLiteral("label"), input.label.isEmpty() ? input.metric : input.label},
+        {QStringLiteral("label"), sanitizeForPrompt(input.label.isEmpty() ? input.metric : input.label)},
         {QStringLiteral("unit"), input.unit},
         {QStringLiteral("module_id"), input.moduleId},
         // 方案 §4.3 输入：{metric, label, unit, n, mean, std, slope, z, window_ms}

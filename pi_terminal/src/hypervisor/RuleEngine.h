@@ -38,9 +38,14 @@ private:
         QString metric;
         qint64 windowMs = 300000;
         QString op;
+        // 方案 §4.3「趋势判断（斜率 + 7 天基线 z）」：规则可以针对
+        // last/slope/z/robust_z/mean/std 之一取值，默认 last（绝对阈值）。
+        QString field = QStringLiteral("last");
         double threshold = 0.0;
         double thresholdHigh = 0.0;
         int minSamples = 3;
+        // 方案 §4.3「连续 N 窗口」：命中需连续 N 个窗口，默认 1（不改变旧行为）。
+        int consecutive = 1;
         QString risk;
         double confidence = 0.0;
         QString textZh;
@@ -51,15 +56,23 @@ private:
     static bool parseRule(const QJsonObject &object, Rule *rule, QString *error);
     static QString windowName(qint64 windowMs);
     static bool hit(const Rule &rule, const WindowFeature &feature);
+    static double fieldValue(const Rule &rule, const WindowFeature &feature);
     static QString formatText(const QString &text, const Rule &rule, const WindowFeature &feature);
     QVector<QPair<Rule, WindowFeature>> matching(const FeatureSnapshot &snapshot, int moduleId,
                                                 qint64 nowMs, bool useCooldown,
                                                 const AdviceFilter &filter);
 
+    struct Streak {
+        qint64 windowMark = 0;
+        int count = 0;
+    };
+
     QVector<Rule> rules_;
     QString disclaimer_;
     QString description_;
     QHash<QString, qint64> cooldownUntil_;
+    // 连续命中计数：key = userKey|moduleId|ruleId。
+    QHash<QString, Streak> streaks_;
 };
 
 }  // namespace hypervisor

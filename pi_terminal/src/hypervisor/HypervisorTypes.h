@@ -29,6 +29,9 @@ struct WindowFeature {
     double slope = 0.0;
     // z 以“近 7 天同时段基线”为参照（方案 §4.2）；基线不足 3 个样本时为 0。
     double z = 0.0;
+    // 方案 §4.3「稳健 z」：用基线 MAD（转 std 尺度）代替 std，
+    // 抗离群点；基线 MAD 为 0 时保持 0，调用方回退到 z。
+    double robustZ = 0.0;
     double min = 0.0;
     double max = 0.0;
     double last = 0.0;
