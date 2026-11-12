@@ -111,11 +111,15 @@ signals:
     void bridgeAvailabilityChanged(bool available);
     void bridgeConnectionChanged();
     void bridgeUnavailable();
+    // 桥板电量遥测（MAX17043）。valid=false 表示缺电池或电量计无应答，
+    // 此时 percent=-1，调用方必须保持"未知"，不能显示 0 %。
+    void batteryReported(int percent, bool valid, QString source);
 public slots:
     void hotspotLeaseReady(const QString &instance, bool ready);
 private:
     void handleBridgeUnavailable();
     void handleBridgeRestored();
+    void handleBatteryEvent(const QJsonObject &event);
 public:
 private:
     struct Session {

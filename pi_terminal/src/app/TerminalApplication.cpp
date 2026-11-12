@@ -343,8 +343,22 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
     browserController_.setNetworkGate(&networkGate_);
     engine_.rootContext()->setContextProperty("networkGate", &networkGate_);
     engine_.rootContext()->setContextProperty("networkPolicy", &networkPolicy_);
-    // §13 供电状态：P0 无数据源，保持 unknown，界面据此显示"状态未知"。
+    // §13 供电状态：默认 unknown；桥板 MAX17043 遥测到位后才填真实值。
     engine_.rootContext()->setContextProperty("powerStatus", &powerStatus_);
+    QObject::connect(&connection_, &ConnectionManager::batteryReported, &powerStatus_,
+                     [this](int percent, bool valid, const QString &source) {
+        Power::Status next;
+        if (valid && percent >= 0 && percent <= 100) {
+            // 桥板只有电量计、没有 PG/VBUS：能确定的只有"电池在放电"，
+            // 充电与外部供电保持 Unknown，不由读数反推。
+            next.source = source.startsWith(QStringLiteral("battery"))
+                ? Power::Source::Battery : Power::Source::External;
+            next.charge = Power::ChargeState::Unknown;
+            next.hasPercent = true;
+            next.percent = percent;
+        }
+        powerStatus_.update(next);
+    });
     engine_.rootContext()->setContextProperty("systemTools", &systemTools_);
     engine_.rootContext()->setContextProperty("timeSyncClient", &timeSyncClient_);
     engine_.rootContext()->setContextProperty("developerProbe", &developerProbe_);

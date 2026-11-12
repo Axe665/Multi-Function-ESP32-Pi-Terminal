@@ -81,3 +81,13 @@ module-devkit/examples/*/module_manifest.h
 /models/**/*.onnx
 /models/**/*.jsonl.gz
 *.partdl
+
+# 交叉编译产物与下载的工件（体积大；需要时用 tools/fetch_artifacts.sh 拉）
+/dist/sdk/
+/dist/runtime/
+/pi-stage*/
+toolchain/qt-6.5.3-aarch64/artifacts/*.tar.zst*
+toolchain/qt-6.5.3-aarch64/artifacts/sdk/*.tar.zst*
+toolchain/qt-6.5.3-aarch64/build/
+toolchain/qt-6.5.3-aarch64/cross-build/build/
+toolchain/qt-6.5.3-aarch64/dist

@@ -93,6 +93,36 @@ bool bridgeIdMatches(const QString &expected, const QString &actual)
     return expected == actual;
 }
 
+bool plaintextTelemetryEvent(const QJsonObject &event)
+{
+    static const QSet<QString> allowed{
+        QStringLiteral("battery"),
+        QStringLiteral("bridge_status"),
+        QStringLiteral("pong"),
+    };
+    const QString name = event.value(QStringLiteral("event")).toString();
+    if (!allowed.contains(name)) return false;
+    if (name != QLatin1String("battery")) return true;
+
+    // 电量必须是可判定的数值：valid 缺失或类型不对一律不放行，避免上层
+    // 把"没读到字段"当成 true。
+    const QJsonObject battery = event.value(QStringLiteral("battery")).toObject();
+    if (battery.isEmpty()) return false;
+    const QJsonValue valid = battery.value(QStringLiteral("valid"));
+    if (!valid.isBool()) return false;
+    if (!valid.toBool()) return true;   // 明确报"无电池"，由上层显示未知
+
+    const QJsonValue percent = battery.value(QStringLiteral("percent"));
+    if (!percent.isDouble()) return false;
+    const double p = percent.toDouble();
+    if (!std::isfinite(p) || p < 0 || p > 100 || p != std::floor(p)) return false;
+
+    const QJsonValue volts = battery.value(QStringLiteral("volts"));
+    if (!volts.isDouble()) return false;
+    const double v = volts.toDouble();
+    return std::isfinite(v) && v >= 2.0 && v <= 4.5;
+}
+
 bool payloadAcceptable(const QByteArray &payload) {
     // Qt's JSON parser is permissive in two ways f-day1 §4.2 forbids: duplicate
     // object keys silently keep the last value, and there is no depth limit

@@ -5,9 +5,12 @@
 #include <QCryptographicHash>
 #include <QJsonDocument>
 #include <QRandomGenerator>
+#include <QSet>
 
 PogoControlTransport::PogoControlTransport(QObject *parent) : TransportBase(parent) {
     pbrClock_.start();
+    // 开发期明文桥板：必须显式设置环境变量，默认关闭。
+    plaintextMode_ = qEnvironmentVariableIsSet("ORANGE_PI_PBR_PLAINTEXT");
     reconnect_.setInterval(1000);
     connect(&reconnect_, &QTimer::timeout, this, [this] { if (enabled_ && !serial_.isOpen()) open(device_, baud_); });
     frameTimeout_.setInterval(1000); frameTimeout_.setSingleShot(true);
@@ -234,7 +237,21 @@ void PogoControlTransport::readAvailable() {
             // 一律不解析、不分派，避免留一条未认证的业务入口（§6.1）。
 
             // 未认证期业务/诊断帧一律丢弃；握手帧已在上面单独处理。
-            if (!authenticated_) continue;
+            // 开发期明文桥板例外：只放行遥测白名单，且原始字节必须先通过
+            // 重复键/深度检查。attach/detach 不在白名单内，未认证的对端
+            // 仍然无法伪造模块接入。
+            if (!authenticated_) {
+                if (plaintextMode_ && PbrControl::payloadAcceptable(plaintext)) {
+                    const QJsonObject event = PiBridge::event(plaintext);
+                    if (PbrControl::plaintextTelemetryEvent(event)) {
+                        QJsonObject forwarded = event;
+                        forwarded[QStringLiteral("_plaintext")] = true;
+                        forwarded[QStringLiteral("_bridge_sequence")] = double(sequence);
+                        emit controlEvent(forwarded);
+                    }
+                }
+                continue;
+            }
 
             // 第 6 步：认证通过后才解析 JSON。
             if (qEnvironmentVariableIsSet("ORPI_PBR_INSECURE_SKIP")) {
