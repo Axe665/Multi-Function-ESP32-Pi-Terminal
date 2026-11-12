@@ -25,7 +25,7 @@ gate 不会读写真实配置。
 | 项 | 行为 |
 | :--- | :--- |
 | 总开关 | 运行期紧急总闸，默认开；它不授予任何应用权限 |
-| 六个应用开关 | 浏览器 / 网络电视 / 天气 / 网络校时 / 音乐 / 更新下载；**默认全部拒绝** |
+| 七个应用开关 | 浏览器 / 网络电视 / 天气 / 网络校时 / 音乐 / 更新下载 / 模型建议（34007）；**默认全部拒绝** |
 | 应用授权 | 只有管理员能改；保存前重验管理员 PIN（1 次/秒、5 次锁定） |
 | 目的地边界 | 应用开关打开后只允许公网；本机/私网/链路本地/组播一律拒绝 |
 | 本地 Node 例外 | 只有 `music` 通道允许 `http://127.0.0.1:3000` |
@@ -41,7 +41,7 @@ gate 不会读写真实配置。
 
 | 文件 | 内容 |
 | :--- | :--- |
-| `/etc/orange-pi-terminal/network-policy.json` | `orpi-net-policy-v2`：六个应用 `enabled`，无 hosts |
+| `/etc/orange-pi-terminal/network-policy.json` | `orpi-net-policy-v2`：七个应用 `enabled`，无 hosts |
 | `/run/orpi-net-proxy/policy.json` | 宿主按当前 gate 生成的运行期代理策略（version 4） |
 
 - 策略文件缺失/损坏 = **默认拒绝**，不会从旧 QSettings 继承；升级后管理员要重新授权。
@@ -109,7 +109,7 @@ browser/music/tv/qml/timesync/updates/advice 七项；每项只有
 - WebEngine → `ERR_TUNNEL_CONNECTION_FAILED`
 - GStreamer → 连接失败
 
-**故障**：主程序看护代理进程，退避重启（最多 5 次）；期间六条栈都指向没人监听的端口
+**故障**：主程序看护代理进程，退避重启（最多 5 次）；期间七条栈都指向没人监听的端口
 = 全部失败，不会偷偷直连（fail-closed）。
 
 **运行期回写**：`NetworkGate::settingChanged → writeNetPolicy()` 在
@@ -263,6 +263,6 @@ sudo pi_terminal/packaging/net-egress.sh status|remove
 并在 `ExecStartPre` 里等该 slice 出现。
 
 **代理 drop-in 不能写 `printf %s`。** `%s` 是 systemd specifier（用户 shell），
-展开后策略文件会变成 9 字节的 `/bin/bash`，代理解析失败后 `allowed=[]`，六条通道全拒。
+展开后策略文件会变成 9 字节的 `/bin/bash`，代理解析失败后 `allowed=[]`，七条通道全拒。
 仓库的 `packaging/orange-pi-net-proxy.service.d/10-policy-bootstrap.conf` 已改用
 `printf "\42..."` 的八进制转义。

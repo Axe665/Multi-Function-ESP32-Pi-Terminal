@@ -41,7 +41,9 @@ BindReadOnlyPaths=-/var/lib/orange-pi-terminal/users
 ProtectSystem=strict
 ProtectHome=yes
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
-MemoryMax=128M
+# 方案 §11.2：daemon 常驻 <120 MB，模型子进程另计 ≤200 MB。子进程与 daemon
+# 共用 cgroup，128M 会让 150 MB 的 Gemma 模型一拉起就 OOM 并触发 Restart。
+MemoryMax=320M
 
 [Install]
 WantedBy=multi-user.target

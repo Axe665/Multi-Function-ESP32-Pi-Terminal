@@ -2824,7 +2824,7 @@ ApplicationWindow {
                             }
                             Flow {Layout.fillWidth:true;spacing:Theme.gap/2
                                 Repeater {
-                                    model:[{d:30,t:I18n.t("30 天")},{d:90,t:I18n.t("90 天")},{d:180,t:I18n.t("180 天")},{d:0,t:I18n.t("永久")}]
+                                    model:[{d:30,t:I18n.t("30 天")},{d:90,t:I18n.t("90 天")},{d:180,t:I18n.t("180 天")},{d:365,t:I18n.t("365 天")},{d:0,t:I18n.t("永久")}]
                                     CarButton {
                                         required property var modelData
                                         text:modelData.t

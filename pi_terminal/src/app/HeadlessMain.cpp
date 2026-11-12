@@ -5,6 +5,7 @@
 #include "core/HypervisorClient.h"
 #include "core/ModuleDataApi.h"
 #include "core/PrivacySettings.h"
+#include "security/AuditLog.h"
 #include "security/AuthService.h"
 #include "security/SessionManager.h"
 #include "security/UserService.h"
@@ -70,12 +71,24 @@ int main(int argc, char **argv)
     const QCommandLineOption roundsOption(QStringLiteral("rounds"),
                                           QStringLiteral("轮换轮数；0 = 无限（默认 0）"),
                                           QStringLiteral("n"), QStringLiteral("0"));
+    // 方案 §5.10：测试构建才有 --user-rotate；生产构建必须拒绝。
+    const QCommandLineOption rotateOption(
+        QStringLiteral("user-rotate"),
+        QStringLiteral("test-only：逗号分隔的用户 ID 列表，只轮换这些人"),
+        QStringLiteral("list"));
     parser.addOption(rootOption);
     parser.addOption(usersOption);
     parser.addOption(intervalOption);
     parser.addOption(pinOption);
     parser.addOption(roundsOption);
+    parser.addOption(rotateOption);
     parser.process(app);
+#if !defined(TERMINAL_ALLOW_USER_ROTATE) || TERMINAL_ALLOW_USER_ROTATE == 0
+    if (parser.isSet(rotateOption)) {
+        qCritical("headless: --user-rotate 只在测试构建可用");
+        return 2;
+    }
+#endif
 
     const QString root = parser.isSet(rootOption)
         ? parser.value(rootOption)
@@ -147,6 +160,8 @@ int main(int argc, char **argv)
 
     int index = 0;
     int completedRounds = 0;
+    // 方案 §8.3「默认关闭」：无头演示对群体分析的开启也要留审计，不能只改内存开关。
+    bool groupAnalyticsAudited = false;
     auto rotate = [&] {
         if (session.loggedIn()) session.logout();
         const auto &user = roster.at(index % roster.size());
@@ -155,6 +170,14 @@ int main(int argc, char **argv)
         if (!error.isEmpty()) {
             logLine(QStringLiteral("登录失败 user=%1 code=%2").arg(user.userId, error));
         } else {
+            if (!groupAnalyticsAudited && session.database() && session.database()->audit()) {
+                session.database()->audit()->record(
+                    user.userId, security::AuditAction::SetPrivacy,
+                    QStringLiteral("group_analytics=headless build=%1")
+                        .arg(QStringLiteral(ORANGE_PI_VERSION)),
+                    security::AuditResult::Ok);
+                groupAnalyticsAudited = true;
+            }
             logLine(QStringLiteral("active user=%1 (%2/%3) db=%4")
                         .arg(user.userId)
                         .arg(index + 1)
@@ -195,6 +218,17 @@ int main(int argc, char **argv)
 
     QTimer timer;
     timer.setInterval(intervalSeconds * 1000);
+#if defined(TERMINAL_ALLOW_USER_ROTATE) && TERMINAL_ALLOW_USER_ROTATE == 1
+    if (parser.isSet(rotateOption)) {
+        const QStringList wanted = parser.value(rotateOption).split(QLatin1Char(','), Qt::SkipEmptyParts);
+        QList<security::UserService::PublicUser> filtered;
+        for (const auto &user : roster) {
+            if (wanted.contains(user.userId)) filtered.append(user);
+        }
+        if (!filtered.isEmpty()) roster = filtered;
+        else qWarning("headless: --user-rotate matched no user, keeping full roster");
+    }
+#endif
     QObject::connect(&timer, &QTimer::timeout, &app, rotate);
     QTimer::singleShot(0, &app, rotate);
     timer.start();

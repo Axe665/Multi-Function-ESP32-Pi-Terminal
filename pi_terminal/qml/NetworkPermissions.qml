@@ -4,7 +4,7 @@ import QtQuick.Layouts
 
 // 设置页「联网权限」分区（§9.3）。
 //
-// 这里只留：总开关 + 一行状态说明 + 一个入口；六个分功能开关、每项说明与三态
+// 这里只留：总开关 + 一行状态说明 + 一个入口；七个分功能开关、每项说明与三态
 // 状态都移到二级页 NetworkPermissionsPage.qml。二级页的开关绑定 NetworkGate 的
 // Q_PROPERTY（browserAllowed 等），不能用 featureEnabled()——方法调用不建立依赖，
 // changed 之后按钮外观不刷新，表现就是"点了没反应"。
@@ -102,7 +102,7 @@ SettingsGroup {
             CarText {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
-                text: I18n.t("浏览器、音乐、网络电视、天气、校时与更新都不会再发起外网请求，"
+                text: I18n.t("浏览器、音乐、网络电视、天气、校时、更新与模型建议都不会再发起外网请求，"
                              + "正在播放的在线内容会立即停止。本地文件播放不受影响。")
             }
             RowLayout {

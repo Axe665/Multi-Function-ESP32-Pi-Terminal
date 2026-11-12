@@ -432,7 +432,19 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
     {
         // 方案 §4.5：边/云模型 endpoint 与 mTLS 材料由部署环境提供；缺省不出端。
         baseL1Out_ = L1OutClient::Config{};
-        baseL1Out_.endpoint = QUrl(qEnvironmentVariable("ORANGE_PI_L1OUT_ENDPOINT").trimmed());
+        QString endpoint = qEnvironmentVariable("ORANGE_PI_L1OUT_ENDPOINT").trimmed();
+        // 方案 §5.9：静态地址兜底除 edge.json 外还有 cloud.json。端不直连云，
+        // 这里只把它的 endpoint 当作「经边代理的模型地址」的兜底。
+        if (endpoint.isEmpty()) {
+            QFile cloudFile(QStringLiteral("/etc/orange-pi-terminal/cloud.json"));
+            if (cloudFile.open(QIODevice::ReadOnly)) {
+                const QJsonObject cloud = QJsonDocument::fromJson(cloudFile.readAll()).object();
+                endpoint = cloud.value(QStringLiteral("endpoint")).toString().trimmed();
+                if (endpoint.isEmpty())
+                    endpoint = cloud.value(QStringLiteral("cloud_endpoint")).toString().trimmed();
+            }
+        }
+        baseL1Out_.endpoint = QUrl(endpoint);
         baseL1Out_.caFile = qEnvironmentVariable("ORANGE_PI_L1OUT_CA").trimmed();
         baseL1Out_.certFile = qEnvironmentVariable("ORANGE_PI_L1OUT_CERT").trimmed();
         baseL1Out_.keyFile = qEnvironmentVariable("ORANGE_PI_L1OUT_KEY").trimmed();

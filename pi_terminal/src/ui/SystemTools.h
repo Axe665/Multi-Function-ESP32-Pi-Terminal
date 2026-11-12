@@ -115,11 +115,11 @@ public:
     Q_INVOKABLE void setLauncherOpacity(double value);
     Q_INVOKABLE void setModuleOpacity(double value);
     bool energySaving() const { return settings_.value("energySaving", true).toBool(); }
-    int retentionDays() const { return settings_.value("privacy/retentionDays", 90).toInt(); }
+    int retentionDays() const { return settings_.value("privacy/retentionDays", 365).toInt(); }
     bool largeText() const { return settings_.value("accessibility/largeText", false).toBool(); }
     QString uiLanguage() const { return settings_.value("uiLanguage", QStringLiteral("zh")).toString(); }
     Q_INVOKABLE void setEnergySaving(bool value);
-    // 只接受 0/30/90/180；其他值拒绝，避免写入无意义保留期。
+    // 只接受 0/30/90/180/365；其他值拒绝，避免写入无意义保留期。
     Q_INVOKABLE bool setRetentionDays(int days);
     // 方案 §8.4：磁盘水位要能在设置页看到，而不是只在写入失败时暴露。
     Q_INVOKABLE qint64 diskAvailableBytes() const;

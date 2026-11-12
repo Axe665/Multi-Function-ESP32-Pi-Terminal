@@ -1,0 +1,52 @@
+name: build-test
+
+# 方案 §11/§7：把契约校验与单元测试接进门禁。
+# 之前只有 large-files.yml，性能预算、schema、契约测试再全也没人自动跑。
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  static:
+    name: 契约与 schema 静态校验
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: 校验 contracts 与 vendor 校验和
+        run: python3 tools/contracts/check_contracts.py --check
+      - name: 示例模块 schema 与代码一致
+        run: |
+          set -e
+          for m in module-devkit/examples/blood-pressure module-devkit/examples/smart-planter; do
+            if [ -f "$m/manifest.json" ]; then
+              echo "== $m"
+              python3 module-devkit/module_devkit.py schema check "$m"
+            fi
+          done
+
+  build-test:
+    name: 构建与单元测试
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: 安装依赖
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build cmake g++ python3 \
+            qt6-base-dev qt6-declarative-dev qt6-multimedia-dev \
+            libssl-dev libsqlcipher-dev
+      - name: 配置
+        run: cmake -S pi_terminal -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+      - name: 构建
+        run: cmake --build build --parallel 4
+      # UI 审计要 Xvfb + 真实显示，三台/72h 要硬件；其余（schema、契约、
+      # hypervisor、隐私、性能预算）必须全绿。
+      - name: 测试
+        run: |
+          ctest --test-dir build --output-on-failure \
+            -E "ui_responsive_touch|ui_highdpi_touch|signed_package_integration"

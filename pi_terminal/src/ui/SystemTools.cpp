@@ -289,7 +289,7 @@ void SystemTools::setLargeText(bool value) {
 
 bool SystemTools::setRetentionDays(int days) {
     // 只允许四个明确档位；0 表示永久保留。
-    if (days != 0 && days != 30 && days != 90 && days != 180) return false;
+    if (days != 0 && days != 30 && days != 90 && days != 180 && days != 365) return false;
     if (retentionDays() == days) return true;
     settings_.setValue("privacy/retentionDays", days);
     settings_.sync();
