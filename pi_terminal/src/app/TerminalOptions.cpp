@@ -36,6 +36,8 @@ void configure(QCommandLineParser &parser) {
                        {"ui-audit", "Run responsive layout and injected touch tests", "directory"},
                        {"ui-test", "Exercise dynamic page/actions/disconnect automatically"},
                        // 首次管理员初始化：本地受控、无默认 PIN。注册表非空时拒绝。
+                       // 桥板身份注册（调试）：注册公钥后退出，用于 PBR secure 握手联调。
+                       {"pair-bridge", "Register a bridge identity public key and exit (bridgeId:pubkeyHex)", "spec"},
                        {"init-admin", "Create the first administrator (local initialisation only); "
                                       "asks for PIN on stdin unless --init-pin-stdin is given", "display-name"},
                        {"init-pin-stdin", "Read the initial administrator PIN from stdin instead of a TTY prompt"},

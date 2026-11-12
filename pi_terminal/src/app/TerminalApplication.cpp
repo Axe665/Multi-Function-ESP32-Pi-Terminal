@@ -28,6 +28,7 @@
 #include "net/NetPolicy.h"
 #include "net/NetworkPolicyController.h"
 #include "security/SqlCipherStore.h"
+#include "security/TrustStore.h"
 #include "security/uid_index_key.h"
 
 namespace {
@@ -215,6 +216,25 @@ void TerminalApplication::startNetworkProxy()
 
 int TerminalApplication::initialize(const QCommandLineParser &options) {
     loadTerminalEnvFile(QStringLiteral("/etc/orange-pi-terminal/terminal.env"));
+    // 调试：注册桥板身份公钥后退出（PBR secure 握手联调用）。
+    // 直接走 TrustStore，不经过 requireAdmin——CLI 没有登录会话。
+    if (options.isSet("pair-bridge")) {
+        const QString spec = options.value(QStringLiteral("pair-bridge"));
+        const int separator = spec.indexOf(QLatin1Char(':'));
+        if (separator <= 0 || separator + 1 >= spec.size()) {
+            qCritical().noquote() << "--pair-bridge expects <bridgeId>:<pubkey-hex>";
+            return 2;
+        }
+        const QString bridgeId = spec.left(separator).trimmed();
+        const QByteArray publicKey =
+            QByteArray::fromHex(spec.mid(separator + 1).trimmed().toLatin1());
+        TrustStore store;
+        QString error;
+        const bool ok = store.enrollIdentity(bridgeId, publicKey, &error);
+        qInfo().noquote() << "pair-bridge" << (ok ? "ok" : "FAILED") << bridgeId
+                          << (ok ? QString() : error);
+        return ok ? 0 : 1;
+    }
     if (options.isSet("paint-test")) {
         QObject::connect(&connection_, &ConnectionManager::trustRequired, &connection_,
             [this](const QString &instance, const QString &, const QStringList &) {
