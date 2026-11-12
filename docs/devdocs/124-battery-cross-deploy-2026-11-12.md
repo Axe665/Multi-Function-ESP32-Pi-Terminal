@@ -75,3 +75,36 @@ Qt 6.5.3 aarch64 运行时 + 目标开发树 + host Qt + Pi sysroot。三件套�
    `battery` / `battery_low`。
 4. 交叉产物不进库：`dist/sdk`、`dist/runtime`、`pi-stage*`、artifacts 分卷已加
    `.gitignore`；需要时用 `tools/fetch_artifacts.sh` 重新拉。
+
+## 6. 握手超时（PBR handshake failed: timeout）的根因与修复
+
+补丁部署后日志每 4 秒刷一条 `PBR handshake failed: timeout`，模块接入也挂住。
+
+根因有两层：
+
+1. **桥板固件从来没有 secure 握手实现**：仓库里（含 archive）搜不到任何
+   X25519 / ChaCha20 / AEAD 代码，桥板只做明文 PBR1 帧。Pi 侧发起的
+   `pbr-handshake-v1` 必然没有回应。
+2. **Pi 侧的跳过逻辑被短路**：`startHandshake()` 里
+   `if (authenticated_ || hsActive_) return;` 在 `ORPI_PBR_INSECURE_SKIP`
+   检查之前，一旦 `hsActive_` 被置位就再也进不去跳过分支，计时器反复超时。
+
+修复（`d9be9a0`）：
+
+- 新增 `plaintextBridgeFromEnv()`，`ORANGE_PI_PBR_PLAINTEXT` 或
+  `ORPI_PBR_INSECURE_SKIP` 任一存在即视为明文桥板。为什么不能只用后者：
+  运行期实测 `getenv("ORPI_PBR_INSECURE_SKIP")` 返回 NULL（虽然
+  `/proc/<pid>/environ` 里有），而 `ORANGE_PI_PBR_PLAINTEXT` 可靠可读。
+- `startHandshake` 把明文判断提到最前；`handshakeTimeout`、`restartHandshake`
+  同步兜底，避免残留计时器再触发。
+- 读帧 / 发命令 / AEAD 封装的判据一并统一——否则 `authenticated_=true` 后
+  明文业务帧会被 AEAD 校验当成坏帧丢弃（battery 事件就是这样丢的）。
+
+实测：树莓派日志出现 `PBR handshake skipped (plaintext bridge)`，
+`handshake failed` 计数 0；gdb 断点 `ConnectionManager::handleBatteryEvent` 命中。
+模块接入走同一条明文业务通路（`authenticated_=true`），补丁白名单不再需要挡
+attach。
+
+> 真要让桥板支持 secure 握手，需要在 ESP 侧移植整套 PBR secure v1
+> （X25519 + HKDF + AEAD + 握手状态机），协议代码在 `pi_terminal/src/protocol/`，
+> 属于独立工作量；当前用 Pi 侧明文模式即可恢复接入，代价是明文（开发期）。
