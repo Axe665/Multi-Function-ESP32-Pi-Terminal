@@ -440,12 +440,25 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
     engine_.rootContext()->setContextProperty("edgePairing", &edgePairing_);
     // 方案 §0.1：RTC 回退。只读 RTC，不改变系统时钟；网络校时全失败时由 QML 用它兜底。
     engine_.rootContext()->setContextProperty("rtcClock", &rtcClock_);
-    // 边侧配对 API 未定：codeSubmitted 之后由宿主调边校验并 confirm()。
-    // 演示环境（ORANGE_PI_PAIRING_DEMO=1）自动确认，便于走通 UI。
-    QObject::connect(&edgePairing_, &EdgePairing::codeSubmitted, &edgePairing_,
-                     [this](const QString &, const QString &) {
-        if (qEnvironmentVariableIsSet("ORANGE_PI_PAIRING_DEMO"))
+    // 边侧配对 API：codeSubmitted 之后由宿主生成 CSR 并 POST 边的 /pair/redeem，
+    // 拿到证书后 confirm()。演示环境（ORANGE_PI_PAIRING_DEMO=1）直接确认。
+    QObject::connect(&edgePairing_, &EdgePairing::codeSubmitted,
+                     [this](const QString &address, const QString &code) {
+        if (qEnvironmentVariableIsSet("ORANGE_PI_PAIRING_DEMO")) {
             edgePairing_.confirm(true);
+            return;
+        }
+        const QString configured = qEnvironmentVariable("ORANGE_PI_EDGE_URL").trimmed();
+        const QString baseUrl = configured.isEmpty()
+                                    ? QStringLiteral("http://") + address
+                                    : configured;
+        const QString token = qEnvironmentVariable("ORANGE_PI_EDGE_INGEST_TOKEN").trimmed();
+        qInfo().noquote() << "edge pairing: redeem start" << baseUrl << "code" << code;
+        QString error;
+        const bool ok = edgePairing_.redeemWithEdge(baseUrl, token, code, &error);
+        qInfo().noquote() << "edge pairing: redeem result" << ok << (ok ? QString() : error);
+        edgePairing_.confirm(ok);
+        if (!ok) qWarning().noquote() << "edge pairing failed:" << error;
     });
     engine_.rootContext()->setContextProperty("desktopDebug", options.isSet("demo"));
     // 登录/锁屏：QML 只调这些方法，服务端再做会话与权限校验。

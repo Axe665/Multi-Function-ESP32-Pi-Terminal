@@ -157,6 +157,8 @@ set(TERMINAL_SECURITY_SOURCES
 set(MBEDTLS_ROOT "${TERMINAL_VENDOR_DEPS}" CACHE PATH "mbedtls install prefix (contains include/ and lib/)")
 find_path(MBEDTLS_INCLUDE_DIR mbedtls/ecdsa.h HINTS "${MBEDTLS_ROOT}/include")
 find_library(MBEDTLS_CRYPTO_LIBRARY NAMES mbedcrypto HINTS "${MBEDTLS_ROOT}/lib" "${MBEDTLS_ROOT}/lib/x86_64-linux-gnu")
+# 设备配对要写 CSR（mbedtls_x509write_csr_*），这些符号在 libmbedx509，不在 libmbedcrypto。
+find_library(MBEDTLS_X509_LIBRARY NAMES mbedx509 HINTS "${MBEDTLS_ROOT}/lib" "${MBEDTLS_ROOT}/lib/x86_64-linux-gnu")
 if(MBEDTLS_INCLUDE_DIR AND MBEDTLS_CRYPTO_LIBRARY)
     message(STATUS "pbr: mbedtls found at ${MBEDTLS_INCLUDE_DIR} -> HostIdentity enabled (T-03b)")
     list(APPEND TERMINAL_SECURITY_SOURCES src/security/HostIdentity.cpp src/security/HostIdentity.h)
@@ -189,7 +191,7 @@ target_include_directories(terminal_security PRIVATE ${SQLCIPHER_INCLUDE_DIR})
 target_compile_options(terminal_security PRIVATE -Wall -Wextra -Wpedantic)
 if(TERMINAL_SECURITY_HAVE_MBEDTLS)
     target_include_directories(terminal_security PRIVATE ${MBEDTLS_INCLUDE_DIR})
-    target_link_libraries(terminal_security PUBLIC ${MBEDTLS_CRYPTO_LIBRARY})
+    target_link_libraries(terminal_security PUBLIC ${MBEDTLS_CRYPTO_LIBRARY} ${MBEDTLS_X509_LIBRARY})
 endif()
 
 add_library(terminal_transports STATIC

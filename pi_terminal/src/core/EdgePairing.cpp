@@ -8,6 +8,24 @@
 #include <QTimer>
 #include <QSslCertificate>
 #include <QSslKey>
+#include <QEventLoop>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QNetworkRequest>
+#include <QStandardPaths>
+#include <QSysInfo>
+#include <QDir>
+#include <QProcess>
+
+#if defined(TERMINAL_HAVE_MBEDTLS)
+#include <mbedtls/ctr_drbg.h>
+#include <mbedtls/ecp.h>
+#include <mbedtls/entropy.h>
+#include <mbedtls/pk.h>
+#include <mbedtls/x509_csr.h>
+#endif
 
 namespace {
 constexpr auto kSettingsGroup = "edge/pairing";
@@ -197,6 +215,101 @@ QVariantMap EdgePairing::confirm(bool accepted)
             {QStringLiteral("error"), QStringLiteral("REJECTED")},
             {QStringLiteral("attempts_left"), attemptsLeft()},
             {QStringLiteral("locked_until"), lockedUntil_}};
+}
+
+bool EdgePairing::redeemWithEdge(const QString &baseUrl, const QString &ingestToken,
+                                 const QString &code, QString *error)
+{
+    const auto fail = [error](const QString &text) {
+        if (error) *error = text;
+        return false;
+    };
+    // 用系统 openssl 生成标准 CSR：mbedTLS 的 x509write_csr 产出会被
+    // 边侧 Python cryptography 判成 "Csr::signature_alg ExtraData"。
+    const QString keyPath = QDir::tempPath() + QStringLiteral("/orpi-edge-pair.key");
+    const QString csrPath = QDir::tempPath() + QStringLiteral("/orpi-edge-pair.csr");
+    QProcess openssl;
+    openssl.start(QStringLiteral("openssl"),
+                  {QStringLiteral("req"), QStringLiteral("-new"),
+                   QStringLiteral("-newkey"), QStringLiteral("ec"),
+                   QStringLiteral("-pkeyopt"), QStringLiteral("ec_paramgen_curve:P-256"),
+                   QStringLiteral("-nodes"),
+                   QStringLiteral("-keyout"), keyPath,
+                   QStringLiteral("-out"), csrPath,
+                   QStringLiteral("-subj"), QStringLiteral("/CN=") + QSysInfo::machineHostName()});
+    if (!openssl.waitForFinished(8000) || openssl.exitCode() != 0) {
+        return fail(QStringLiteral("生成 CSR 失败：%1")
+                        .arg(QString::fromUtf8(openssl.readAllStandardError()).left(160)));
+    }
+    QFile keyFile(keyPath);
+    QFile csrFile(csrPath);
+    if (!keyFile.open(QIODevice::ReadOnly) || !csrFile.open(QIODevice::ReadOnly))
+        return fail(QStringLiteral("读取 CSR/私钥失败"));
+    const QByteArray keyPem = keyFile.readAll();
+    const QByteArray csrPem = csrFile.readAll();
+    keyFile.close();
+    csrFile.close();
+    QFile::remove(keyPath);
+    QFile::remove(csrPath);
+    if (csrPem.isEmpty() || keyPem.isEmpty()) return fail(QStringLiteral("CSR 为空"));
+
+    // POST /api/v1/pair/redeem
+    QNetworkAccessManager nam;
+    QNetworkRequest request(QUrl(baseUrl + QStringLiteral("/api/v1/pair/redeem")));
+    request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+    if (!ingestToken.isEmpty())
+        request.setRawHeader("Authorization", "Bearer " + ingestToken.toUtf8());
+    const QJsonObject body{{QStringLiteral("code"), code},
+                           {QStringLiteral("csr"), QString::fromUtf8(csrPem)}};
+    QNetworkReply *reply = nam.post(
+        request, QJsonDocument(body).toJson(QJsonDocument::Compact));
+    QEventLoop loop;
+    QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
+    QTimer::singleShot(8000, &loop, &QEventLoop::quit);
+    loop.exec();
+    if (!reply->isFinished()) {
+        reply->abort();
+        reply->deleteLater();
+        return fail(QStringLiteral("边响应超时"));
+    }
+    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    const QByteArray payload = reply->readAll();
+    reply->deleteLater();
+    if (status != 200) {
+        const QJsonObject err = QJsonDocument::fromJson(payload).object();
+        const QString detail = err.value(QStringLiteral("detail")).toString();
+        return fail(detail.isEmpty() ? QStringLiteral("边返回 %1").arg(status) : detail);
+    }
+    const QJsonObject result = QJsonDocument::fromJson(payload).object();
+    const QByteArray certPem = result.value(QStringLiteral("cert_pem")).toString().toUtf8();
+    if (certPem.isEmpty()) return fail(QStringLiteral("边没有返回证书"));
+
+    // 保存到用户配置目录（私钥 0600）
+    const QString dir = QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation);
+    QDir().mkpath(dir);
+    const QString savedKey = dir + QStringLiteral("/edge-device.key");
+    const QString savedCert = dir + QStringLiteral("/edge-device.crt");
+    {
+        QFile out(savedKey);
+        if (!out.open(QIODevice::WriteOnly)) return fail(QStringLiteral("无法保存设备私钥"));
+        out.write(keyPem);
+        out.close();
+        QFile::setPermissions(savedKey, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+    }
+    {
+        QFile out(savedCert);
+        if (!out.open(QIODevice::WriteOnly)) return fail(QStringLiteral("无法保存设备证书"));
+        out.write(certPem);
+        out.close();
+    }
+    certificateFile_ = savedCert;
+    QSettings settings;
+    settings.beginGroup(QLatin1String(kSettingsGroup));
+    settings.setValue(QStringLiteral("certificate_file"), savedCert);
+    settings.setValue(QStringLiteral("device_id"), result.value(QStringLiteral("device_id")).toString());
+    settings.endGroup();
+    emit changed();
+    return true;
 }
 
 void EdgePairing::cancel()
