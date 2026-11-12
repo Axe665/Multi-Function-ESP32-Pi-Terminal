@@ -41,5 +41,6 @@ int pbr_secure_handle_pi_frame(uint8_t kind, const uint8_t *payload, size_t leng
 size_t pbr_secure_wrap_tx(uint8_t kind, const uint8_t *plain, size_t plain_len,
                           uint8_t *out, size_t out_capacity);
 
-// 诊断：当前是否已完成握手、对端 bridge_id。
+// 诊断：当前是否已完成握手、对端 bridge_id、握手时的 boot_id（8 hex）。
 const char *pbr_secure_bridge_id(void);
+void pbr_secure_boot_id_hex(char out[9]);

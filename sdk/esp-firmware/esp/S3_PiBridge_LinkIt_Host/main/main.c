@@ -20,7 +20,7 @@
 #include "max17043.h"
 #include "pbr_secure.h"
 
-#define LINKIT_TASK_STACK_BYTES 8192U
+#define LINKIT_TASK_STACK_BYTES 16384U
 #define LINKIT_TASK_PRIORITY    8U
 
 #define POGO_HOST_MODULE_ID     0x00u /* module_id used when host sends frames */
@@ -127,8 +127,11 @@ static bool pbr_send_frame(uint8_t kind, const char *json)
     const char *payload_json = json;
     const char *bridge_id = pbr_secure_bridge_id();
     if (pbr_secure_authenticated() && bridge_id && bridge_id[0] && json[0] == '{') {
-        const int written = snprintf(with_id, sizeof(with_id), "{\"bridge_id\":\"%s\",%s",
-                                     bridge_id, json + 1);
+        char boot_id[9];
+        pbr_secure_boot_id_hex(boot_id);
+        const int written = snprintf(with_id, sizeof(with_id),
+                                     "{\"bridge_id\":\"%s\",\"boot_id\":\"%s\",\"ttl_ms\":3000,%s",
+                                     bridge_id, boot_id, json + 1);
         if (written <= 0 || (size_t)written >= sizeof(with_id)) return false;
         payload_json = with_id;
     }

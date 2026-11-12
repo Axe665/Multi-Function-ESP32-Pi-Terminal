@@ -58,6 +58,7 @@ typedef struct {
     uint8_t pi_eph_pub[32];   /* Pi 临时公钥（标准小端） */
     uint8_t t2[140];
     uint8_t t3[226];
+    uint8_t boot_id[4];
     bool have_req;
 } handshake_t;
 
@@ -426,10 +427,12 @@ static int pbr_handle_hello_req(const uint8_t *body, size_t body_len,
     msg2[0] = 1;
     msg2[1] = 1;
     memcpy(msg2 + 34, nonce16, 16);
-    msg2[50] = (uint8_t)(esp_random() & 0xff);
-    msg2[51] = (uint8_t)(esp_random() & 0xff);
-    msg2[52] = (uint8_t)(esp_random() & 0xff);
-    msg2[53] = (uint8_t)(esp_random() & 0xff);
+    const uint32_t random_boot = esp_random();
+    s_hs.boot_id[0] = (uint8_t)(random_boot & 0xff);
+    s_hs.boot_id[1] = (uint8_t)((random_boot >> 8) & 0xff);
+    s_hs.boot_id[2] = (uint8_t)((random_boot >> 16) & 0xff);
+    s_hs.boot_id[3] = (uint8_t)((random_boot >> 24) & 0xff);
+    memcpy(msg2 + 50, s_hs.boot_id, 4);
     msg2[54] = s_id.key_id;
 
     size_t offset = pbr_element("pbr_hello_req", body, 50, s_hs.t2, sizeof(s_hs.t2));
@@ -549,6 +552,16 @@ bool pbr_secure_authenticated(void)
 const char *pbr_secure_bridge_id(void)
 {
     return s_id.bridge_id ? s_id.bridge_id : "";
+}
+
+void pbr_secure_boot_id_hex(char out[9])
+{
+    static const char kDigits[] = "0123456789abcdef";
+    for (int i = 0; i < 4; ++i) {
+        out[i * 2] = kDigits[s_hs.boot_id[i] >> 4];
+        out[i * 2 + 1] = kDigits[s_hs.boot_id[i] & 0x0f];
+    }
+    out[8] = '\0';
 }
 
 size_t pbr_secure_wrap_tx(uint8_t kind, const uint8_t *plain, size_t plain_len,
