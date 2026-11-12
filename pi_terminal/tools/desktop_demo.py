@@ -28,13 +28,24 @@ def main():
         parser.error('Build first: bash scripts/build.sh')
     work.mkdir(parents=True, exist_ok=True)
     plugin = work / 'plugin'; plugin.mkdir(exist_ok=True)
-    for name in ('manifest.json', 'libexample_module.so'):
-        shutil.copy2(build / 'modules/example' / name, plugin / name)
-    shutil.copytree(root / 'modules/example/qml', plugin / 'qml', dirs_exist_ok=True)
+    # 模块 80 的插件源：优先仓库里的盆栽假模块（module-devkit/examples/planter-fake，
+    # 它自己有 build/libmodule.so + qml/ModulePage.qml）；没构建过才回退到 example 模块。
+    # 不再往 build/modules/example 里铺包 —— 那会污染 signed_package_integration 的载荷。
+    planter = root.parent / 'module-devkit' / 'examples' / 'planter-fake'
+    if (planter / 'manifest.json').is_file() and (planter / 'build' / 'libmodule.so').is_file():
+        plugin_source = planter
+    else:
+        plugin_source = build / 'modules/example'
+    plugin_manifest = json.loads((plugin_source / 'manifest.json').read_text())
+    library = plugin_manifest.get('library', 'libexample_module.so')
+    for name in ('manifest.json', library):
+        shutil.copy2(plugin_source / name, plugin / name)
+    shutil.copytree(plugin_source / 'qml', plugin / 'qml', dirs_exist_ok=True)
     if not (work / 'keys/private.pem').exists():
         subprocess.run([sys.executable, str(root / 'tools/package_tool.py'), 'keys', str(work / 'keys')], check=True)
         (work / 'keys/private.pem').chmod(0o600)
-    arch = json.loads((plugin / 'manifest.json').read_text())['host_arch'][0]
+    _archs = json.loads((plugin / 'manifest.json').read_text())['host_arch']
+    arch = 'x86_64' if 'x86_64' in _archs else _archs[0]
     package_tool.build(plugin, work / 'http', work / 'keys/private.pem', arch)
     token = secrets.token_hex(24)
     # §0.8.1：模块业务面是 TLS server，Pi 用 SHA-256 指纹固定，且证书 CN 必须等于 module_id。
@@ -117,9 +128,12 @@ def main():
             signal.pause()
         else:
             control_device = "" if diagnostic_ui else bridge.path
+            # 桌面演示不碰 /usr/lib：INSTALL_LOCAL=1 让模块根用配置里的 cache，
+            # 走 package_tool 直接安装，不再经 pkexec/模块安装 helper。
             process = subprocess.Popen(command, env=dict(os.environ, ORANGE_PI_CONTROL_DEVICE=control_device,
                                                          ORPI_PBR_INSECURE_SKIP="1",
-                                                         ORANGE_PI_AUTO_TRUST="1"))
+                                                         ORANGE_PI_AUTO_TRUST="1",
+                                                         ORANGE_PI_MODULE_INSTALL_LOCAL="1"))
             if '--ui-test' in extra:
                 # Send a short startup burst while the test process opens its
                 # PTY-backed serial port. Repeated attach for this instance is

@@ -146,10 +146,15 @@ Item {
         QVERIFY(host.hasPage());
         auto *item = qobject_cast<QQuickItem *>(host.page());
         QVERIFY(item);
-        // 页面必须真的挂进容器并占满尺寸，否则用户看到的是空白。
+        // 页面必须真的挂进容器；宽度跟随容器，高度按页面自己的 implicitHeight 取。
+        // 宿主的容器在 Flickable 的 ColumnLayout 里，是被子项撑开的：把页面高度
+        // 写成容器高度会形成绑定环，长页面会塌成一条、外层也滚不动。
         QCOMPARE(item->parentItem(), container);
         QCOMPARE(item->width(), 1024.0);
-        QCOMPARE(item->height(), 600.0);
+        QCOMPARE(item->height(), 120.0);
+        // 内容变长（implicitHeight 变化）时高度要跟着长。
+        item->setImplicitHeight(240);
+        QTRY_COMPARE(item->height(), 240.0);
         QVERIFY(host.lastError().isEmpty());
     }
 

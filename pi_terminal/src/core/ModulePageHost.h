@@ -94,6 +94,9 @@ private:
     QQmlComponent *component_ = nullptr;
     QObject *page_ = nullptr;
     QQuickItem *container_ = nullptr;
+    // 已经接过"宽度跟随容器 / 高度跟随 implicitHeight"的页面项。
+    // setContainer 会被 pageChanged 反复调用，靠它避免重复连接。
+    QQuickItem *sizedItem_ = nullptr;
     QObject *moduleDataApi_ = nullptr;
     NetworkGate *networkGate_ = nullptr;
     QString networkInstance_;

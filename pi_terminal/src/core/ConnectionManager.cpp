@@ -696,6 +696,24 @@ void ConnectionManager::install(const QSharedPointer<Session> &s) {
             finishInstall(s, QStringLiteral("/usr/lib/orange-pi-terminal/modules/%1").arg(s->id));
             return;
         }
+        // 磁盘上已是同一 package_id + version 的包：不再走 helper（避免每次
+        // 重启都弹 root 认证，也防止 demo/旧包覆盖回去）。
+        {
+            const QString installedDir = QStringLiteral("/usr/lib/orange-pi-terminal/modules/%1").arg(s->id);
+            QFile installedFile(installedDir + QStringLiteral("/manifest.json"));
+            QFile servedFile(verifiedPath + QStringLiteral("/manifest.json"));
+            if (installedFile.open(QIODevice::ReadOnly) && servedFile.open(QIODevice::ReadOnly)) {
+                const QJsonObject installed = QJsonDocument::fromJson(installedFile.readAll()).object();
+                const QJsonObject served = QJsonDocument::fromJson(servedFile.readAll()).object();
+                if (!installed.isEmpty() && !served.isEmpty()
+                    && installed.value(QStringLiteral("package_id")) == served.value(QStringLiteral("package_id"))
+                    && installed.value(QStringLiteral("version")) == served.value(QStringLiteral("version"))) {
+                    qInfo().noquote() << "module package already installed:" << installedDir;
+                    finishInstall(s, installedDir);
+                    return;
+                }
+            }
+        }
         s->progress = 85; state(s, "installing_package", "正在安装到只读模块目录");
         auto *installer = new QProcess(this);
         s->installer = installer;

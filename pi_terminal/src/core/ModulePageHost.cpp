@@ -190,7 +190,10 @@ bool ModulePageHost::load(const QUrl &source, QObject *sessionModel, const QVari
             if (container_) {
                 item->setParentItem(container_);
                 item->setWidth(container_->width());
-                item->setHeight(container_->height());
+                // 模块页高度交给页面自己的 implicitHeight：宿主容器是固定高度，
+                // 写死高度会把长页面裁掉、且外层无法滚动。
+                const qreal implicit = item->implicitHeight();
+                item->setHeight(implicit > 0 ? implicit : container_->height());
             }
         }
     }
@@ -265,18 +268,33 @@ void ModulePageHost::grantFileWrite(const QString &path) {
 void ModulePageHost::setContainer(QObject *container) {
     container_ = qobject_cast<QQuickItem *>(container);
     if (!container_ || !page_) return;
-    if (auto *item = qobject_cast<QQuickItem *>(page_)) {
-        item->setParentItem(container_);
-        // 页面尺寸必须**持续**跟随容器：容器初始 width 可能是 0，
-        // 只在 setContainer 时取一次会让页面停在 0 宽。
-        item->setWidth(container_->width());
-        item->setHeight(container_->height());
-        QQuickItem *box = container_;
-        QObject::connect(box, &QQuickItem::widthChanged, item,
-                         [box, item] { item->setWidth(box->width()); });
-        QObject::connect(box, &QQuickItem::heightChanged, item,
-                         [box, item] { item->setHeight(box->height()); });
-    }
+    auto *item = qobject_cast<QQuickItem *>(page_);
+    if (!item) return;
+    item->setParentItem(container_);
+
+    QQuickItem *box = container_;
+    // 宽度跟随容器（容器初始宽度可能是 0，不能只在 setContainer 时取一次）。
+    auto sync = [box, item] {
+        item->setWidth(box->width());
+        // 高度只看页面自己的 implicitHeight：宿主容器在 Flickable/ColumnLayout 里
+        // 的高度是由子项撑开的（preferredHeight: childrenRect.height），如果反过来
+        // 把页面高度写成容器高度，就会形成绑定环，长页面塌成一条、也滚不动。
+        // 页面没给 implicitHeight 时（老页面/纯装饰页）才退回容器高度。
+        const qreal implicit = item->implicitHeight();
+        item->setHeight(implicit > 0 ? implicit : box->height());
+    };
+    sync();
+    if (sizedItem_ == item) return;
+    sizedItem_ = item;
+    QObject::connect(box, &QQuickItem::widthChanged, item, [sync] { sync(); });
+    // 容器变高只对"没有 implicitHeight 的页面"有意义；对正常页面 sync() 会
+    // 把高度重新钉回 implicitHeight，写同一个值不会再触发 heightChanged。
+    QObject::connect(box, &QQuickItem::heightChanged, item, [sync] { sync(); });
+    // 页面内容变长（建议历史变多）时 implicitHeight 会变，高度要跟着长。
+    QObject::connect(item, &QQuickItem::implicitHeightChanged, item, [sync] { sync(); });
+    QObject::connect(item, &QQuickItem::destroyed, item, [this, item] {
+        if (sizedItem_ == item) sizedItem_ = nullptr;
+    });
 }
 
 void ModulePageHost::updateUserContext(const UserContext &context) {
