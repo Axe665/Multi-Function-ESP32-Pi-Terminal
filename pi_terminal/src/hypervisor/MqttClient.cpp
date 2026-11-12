@@ -1,4 +1,5 @@
 #include "hypervisor/MqttClient.h"
+#include "hypervisor/TlsRevocation.h"
 
 #include "hypervisor/HypervisorIdentity.h"
 
@@ -217,6 +218,12 @@ void MqttClient::connectToBroker()
             if (!hypervisor::DeviceIdentity::certificateMatchesPin(socket_->peerCertificate(),
                                                        config_.certificatePin)) {
                 emit errorOccurred(QStringLiteral("certificate_pin_mismatch"));
+                socket_->abort();
+                return;
+            }
+            // 方案 §11.1：吊销检查（序号清单；见 core/TlsRevocation.h）。
+            if (security::TlsRevocation::isRevoked(socket_->peerCertificate())) {
+                emit errorOccurred(QStringLiteral("certificate_revoked"));
                 socket_->abort();
                 return;
             }

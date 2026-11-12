@@ -1,4 +1,5 @@
 #include "core/L1OutClient.h"
+#include "hypervisor/TlsRevocation.h"
 
 #include "hypervisor/HypervisorIdentity.h"
 #include "hypervisor/HypervisorTextFilter.h"
@@ -8,6 +9,7 @@
 #include <QFile>
 #include <QSaveFile>
 #include <QCryptographicHash>
+#include <QDateTime>
 #include <QJsonDocument>
 #include <QNetworkAccessManager>
 #include <QNetworkProxy>
@@ -40,6 +42,12 @@ QJsonObject itemOf(const QJsonValue &value)
         {QStringLiteral("risk"), object.value(QStringLiteral("risk")).toString()},
         {QStringLiteral("confidence"), object.value(QStringLiteral("confidence")).toDouble(0.0)},
         {QStringLiteral("metric"), object.value(QStringLiteral("metric")).toString()},
+        // 方案 §4.5：items 带 generated_at；边/云没回时用收到的时间兜底，
+        // 否则 api 来源的建议在历史里没有时间戳。
+        {QStringLiteral("generated_at"),
+         object.contains(QStringLiteral("generated_at"))
+             ? object.value(QStringLiteral("generated_at")).toDouble()
+             : static_cast<double>(QDateTime::currentMSecsSinceEpoch())},
     };
 }
 }  // namespace
@@ -319,6 +327,13 @@ void L1OutClient::request(const QJsonArray &metrics, const QString &locale,
         if (error != QNetworkReply::NoError) {
             ++failures_;
             lastError_ = reply->errorString();
+            emit completed({}, lastError_, id);
+            return;
+        }
+        // 方案 §11.1：对端证书若已吊销，立刻按失败处理（请求结果作废）。
+        if (security::TlsRevocation::isRevoked(reply->sslConfiguration().peerCertificate())) {
+            ++failures_;
+            lastError_ = QStringLiteral("certificate_revoked");
             emit completed({}, lastError_, id);
             return;
         }

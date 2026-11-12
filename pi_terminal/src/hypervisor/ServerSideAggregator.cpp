@@ -51,7 +51,8 @@ void ServerSideAggregator::resetQualityStats()
 double ServerSideAggregator::kGte5Ratio() const
 {
     const int decisions = emittedBatches_ + suppressedBuckets_;
-    if (decisions <= 0) return 1.0;
+    // 没有决策时返回 0 而不是 1.0：空态给满分会让「没数据」看起来像「全部达标」。
+    if (decisions <= 0) return 0.0;
     return static_cast<double>(emittedBatches_) / static_cast<double>(decisions);
 }
 
@@ -127,12 +128,20 @@ int ServerSideAggregator::flush(const FeatureStore &store, qint64 nowMs, bool fo
             continue;
         }
         pending.sort();
+        QStringList truncatedSubjects;
+        truncatedSubjects.reserve(pending.size());
+        for (const QString &subject : pending) truncatedSubjects.append(subject.left(16));
         const int nSubjects = pending.size();
         for (const QString &subject : pending) {
             bucket.emitted.insert(subject);
             // 方案 §4.2 设备聚合库：逐 subject 落 agg；k<5 的桶不进入。
             if (analytics_ && analytics_->isOpen()) {
-                analytics_->upsertAggregate(bucket.metric, bucket.hourMs, subject, bucket.moduleId,
+                // 方案 §4.2「窗口聚合」：bucket_ms 记的是窗口起点（5 min），
+                // 不是出端用的 1 h 桶起点 —— 行内 n/mean/std/slope/z 都来自这个窗口。
+                const qint64 windowStart = bucket.subjects.value(subject).windowStartMs;
+                analytics_->upsertAggregate(bucket.metric,
+                                            windowStart > 0 ? windowStart : bucket.hourMs,
+                                            subject, bucket.moduleId,
                                             bucket.subjects.value(subject), nowMs);
             }
         }
@@ -150,6 +159,10 @@ int ServerSideAggregator::flush(const FeatureStore &store, qint64 nowMs, bool fo
             {QStringLiteral("z"), zSum / nSubjects},
             // 方案 §4.6 示例：k 是桶内实际匿名度，不是固定阈值。
             {QStringLiteral("k"), nSubjects},
+            // 端内内部字段：删除权据此撤回未出端批次里的该 subject 贡献。
+            // 只存假名前 16 hex（与 agg 表的 subject 列、deleteSubject 的前缀一致），
+            // 出端前由 OutboxSender 剔除，不会出现在线上 payload 里。
+            {QStringLiteral("_subjects"), QJsonArray::fromStringList(truncatedSubjects)},
         });
         // 方案 §11.4：记录本次出端批次的 k 值，供 health 报「k 值分布」。
         ++emittedBatches_;

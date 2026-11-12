@@ -134,7 +134,13 @@ int OutboxSender::flush(AnalyticsStore &store, qint64 nowMs)
         int sent = 0;
         pruneAckWindow(nowMs);
         for (const AnalyticsStore::OutboxRow &row : rows) {
-            const QByteArray payload = row.payload.toUtf8();
+            // 方案 §8.3：payload 里的 _subjects 是端内「删除权」用的内部字段，
+            // 出端前必须剔除 —— 边/云的 Aggregate 契约不允许额外字段。
+            const QByteArray stored = row.payload.toUtf8();
+            QJsonObject batch = QJsonDocument::fromJson(stored).object();
+            batch.remove(QStringLiteral("_subjects"));
+            const QByteArray payload = batch.isEmpty()
+                ? stored : QJsonDocument(batch).toJson(QJsonDocument::Compact);
             const QByteArray batchId = batchIdFor(config_.deviceId, payload).toUtf8();
             const quint16 packetId = mqtt_->publish(config_.mqttTopic, payload);
             if (packetId == 0) continue;

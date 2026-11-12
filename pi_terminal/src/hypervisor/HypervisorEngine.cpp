@@ -257,17 +257,13 @@ void HypervisorEngine::dropSubjectFromMemoryOutbox(const QString &subject)
 {
     const QString prefix = subject.left(16);
     for (auto it = memoryOutbox_.begin(); it != memoryOutbox_.end();) {
+        // 方案 §8.3：用批次里的内部字段 _subjects 判断（与磁盘 outbox 同一口径）。
         bool hit = false;
-        const QJsonArray aggregates = it->second.value(QStringLiteral("aggregates")).toArray();
-        for (const QJsonValue &aggregate : aggregates) {
-            for (const QJsonValue &candidate :
-                 aggregate.toObject().value(QStringLiteral("subjects")).toArray()) {
-                if (candidate.toString() == prefix) {
-                    hit = true;
-                    break;
-                }
+        for (const QJsonValue &candidate : it->second.value(QStringLiteral("_subjects")).toArray()) {
+            if (candidate.toString() == prefix) {
+                hit = true;
+                break;
             }
-            if (hit) break;
         }
         if (hit) {
             it = memoryOutbox_.erase(it);
@@ -373,6 +369,31 @@ const DataSchema *HypervisorEngine::schemaForModule(int moduleId)
     return &schemaCache_[moduleId].second;
 }
 
+QString HypervisorEngine::schemaRejection(const RecordInput &input)
+{
+    const DataSchema *schema = schemaForModule(input.moduleId);
+    const QStringList legacyFields = legacyRecordFields(input.record);
+    const bool legacyRecord = !legacyFields.isEmpty();
+    if (schema) {
+        const auto record = schema->record(input.record);
+        if (record) {
+            const QString error = schema->validateRecord(input.record, input.payload);
+            if (!error.isEmpty()) return error;
+        } else if (legacyRecord) {
+            for (auto it = input.payload.begin(); it != input.payload.end(); ++it) {
+                if (!legacyFields.contains(it.key()))
+                    return QStringLiteral("SCHEMA_UNKNOWN_FIELD:%1").arg(it.key());
+            }
+        } else {
+            return QStringLiteral("SCHEMA_UNKNOWN_RECORD");
+        }
+    } else if (!legacyRecord && requireModuleSchema_) {
+        // 生产 fail-closed：未安装/无法解析 manifest 的 module_id 不能跳过二验。
+        return QStringLiteral("SCHEMA_UNAVAILABLE");
+    }
+    return {};
+}
+
 void HypervisorEngine::setAnalyticsPath(const QString &path)
 {
     analytics_.close();
@@ -421,10 +442,6 @@ bool HypervisorEngine::configureIdentity(const QString &stateDir, QString *error
     } else {
         qWarning("hypervisor: model layer disabled: %s", qPrintable(modelError));
     }
-    // 方案 §4.3：0.5B LLM 兜底是可选层，模型/llama-cli 任一缺失就禁用。
-    llm_.setModelPath(qEnvironmentVariable("ORPI_HV_LLM_MODEL"));
-    if (!llm_.modelPath().isEmpty())
-        qInfo("hypervisor: llm fallback %s", llm_.available() ? "ready" : "disabled");
     return true;
 }
 
@@ -641,6 +658,9 @@ QJsonObject HypervisorEngine::qualityReport() const
         {QStringLiteral("k"), QJsonObject{
             {QStringLiteral("emitted_batches"), serverSide_.emittedBatches()},
             {QStringLiteral("suppressed_buckets"), serverSide_.suppressedBuckets()},
+            // 方案 §11.4：空态 ratio=0 时用 decisions 区分「没数据」与「真的不达标」。
+            {QStringLiteral("decisions"),
+             serverSide_.emittedBatches() + serverSide_.suppressedBuckets()},
             {QStringLiteral("gte5_ratio"), serverSide_.kGte5Ratio()},
             {QStringLiteral("histogram"), kDistribution},
         }},
@@ -898,10 +918,11 @@ QJsonObject HypervisorEngine::advise(const QJsonObject &params, Session *session
     if (!record.isEmpty() && (!kRecordRe.match(record).hasMatch() || record.size() > 128))
         return ipc::failure(QString(), QStringLiteral("INVALID_ARGUMENT"), QStringLiteral("invalid record"));
     const qint64 windowMs = static_cast<qint64>(params.value(QStringLiteral("window_ms")).toDouble(0));
-    if (windowMs != 0 && windowMs != 5LL * 60 * 1000 && windowMs != 60LL * 60 * 1000
-        && windowMs != 24LL * 60 * 60 * 1000)
+    // 方案 §4.5 的请求示例用 7 天窗口（604800000）。规则只定义 5m/1h/24h，
+    // 非三档窗口按「参考窗口」处理：接受、但不据此收窄规则。
+    if (windowMs < 0 || windowMs > 7LL * 24 * 60 * 60 * 1000)
         return ipc::failure(QString(), QStringLiteral("INVALID_ARGUMENT"),
-                            QStringLiteral("window_ms must be 300000/3600000/86400000"));
+                            QStringLiteral("window_ms must be 0..604800000"));
     AdviceFilter filter;
     filter.windowMs = windowMs;
     filter.recordPrefix = record;
@@ -1187,7 +1208,11 @@ void HypervisorEngine::setGroupAnalyticsEnabled(bool enabled)
 QJsonObject HypervisorEngine::withAck(QJsonObject result)
 {
     // 方案 §4.1 的 ack / error：同步应答用 ok/error 表达，ack 显式回执。
-    result.insert(QStringLiteral("ack"), QJsonObject{{QStringLiteral("code"), QStringLiteral("OK")}});
+    // ack 载荷是 {code, message}（§4.1 表格），message 给人读的原因。
+    result.insert(QStringLiteral("ack"), QJsonObject{
+        {QStringLiteral("code"), QStringLiteral("OK")},
+        {QStringLiteral("message"), QStringLiteral("ok")},
+    });
     return result;
 }
 
@@ -1205,6 +1230,8 @@ void HypervisorEngine::appendAudit(const Session &session, const QString &event,
     };
     QFile file(auditPath_);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Append)) return;
+    // 方案 §8.3：审计行里有 subject 前缀，文件不能全局可读（默认 umask 会给 0644）。
+    QFile::setPermissions(auditPath_, QFile::ReadOwner | QFile::WriteOwner);
     file.write(QJsonDocument(entry).toJson(QJsonDocument::Compact));
     file.write("\n");
 }
@@ -1270,11 +1297,40 @@ QJsonObject HypervisorEngine::dbGrant(const QJsonObject &params, Session *sessio
         grantExpiresAtMs_ = 0;
         return ipc::failure(QString(), QStringLiteral("STORAGE_UNAVAILABLE"), rows.error);
     }
+    // 方案 §4.2：补读同样要过包内 schema —— 否则被篡改的宿主可以经只读通道
+    // 把任意字段灌进聚合库。原始身份字段也在这一层拦，计数进 quality。
+    QHash<int, int> backfilledByModule;
+    int skipped = 0;
+    QString lastRejection;
     for (const RecordInput &record : rows.records) {
-        if (store_.ingest(session->userKey, record, nowMs, true).accepted) ++backfilledRows_;
+        QString rawField;
+        if (hasRawIdentityField(record.payload, &rawField)) {
+            ++quality_.rawFieldBlocked;
+            ++skipped;
+            lastRejection = QStringLiteral("SCHEMA_RAW_IDENTITY_FIELD");
+            continue;
+        }
+        const QString rejection = schemaRejection(record);
+        if (!rejection.isEmpty()) {
+            ++skipped;
+            lastRejection = rejection;
+            qInfo().noquote() << "hv backfill rejected:" << rejection;
+            continue;
+        }
+        if (store_.ingest(session->userKey, record, nowMs, true).accepted) {
+            ++backfilledRows_;
+            ++backfilledByModule[record.moduleId];
+        }
     }
     appendAudit(*session, QStringLiteral("db.grant"), 0, rows.records.size(),
-                QStringLiteral("OK"), nowMs);
+                skipped > 0 ? QStringLiteral("OK,skipped=%1,%2").arg(skipped).arg(lastRejection)
+                            : QStringLiteral("OK"),
+                nowMs);
+    // 方案 §8.3/§11.4：审计要能按模块定位（原来 module_id 恒 0）。
+    for (auto it = backfilledByModule.constBegin(); it != backfilledByModule.constEnd(); ++it) {
+        appendAudit(*session, QStringLiteral("db.read.module"), it.key(), it.value(),
+                    QStringLiteral("OK"), nowMs);
+    }
     return ipc::success(QString(), withAck(QJsonObject{
         {QStringLiteral("grant_id"), ipc::newId()},
         {QStringLiteral("expires_at"), static_cast<double>(grantExpiresAtMs_)},
@@ -1346,12 +1402,13 @@ bool HypervisorEngine::domainAdvice(const FeatureSnapshot &snapshot, int moduleI
 
         const AdviceTextWriter::Result written = writer_.write(input);
         if (!written.ok) continue;
-        if (written.confidence < AdviceTextWriter::kDomainAdviceMinConfidence) continue;
 
         AdviceItem item;
         item.text = written.text;
         item.risk = QStringLiteral("info");
-        item.confidence = written.confidence;
+        // 方案 §4.3：这条是「低置信度领域建议」，不该再要求高置信度门槛；
+        // 置信度压到 0.35 以下，明确低于规则建议，文本仍走同一套校验。
+        item.confidence = qMin(written.confidence, 0.35);
         item.metric = metric.metric;
         item.ruleId = QStringLiteral("model.domain");
         *out = item;

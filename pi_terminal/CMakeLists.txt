@@ -227,7 +227,6 @@ add_library(terminal_hypervisor STATIC
     src/hypervisor/AdviceTextWriter.cpp src/hypervisor/AdviceTextWriter.h
     src/hypervisor/SharedStudentModel.cpp src/hypervisor/SharedStudentModel.h
     src/hypervisor/SharedStudentAdvisor.cpp src/hypervisor/SharedStudentAdvisor.h
-    src/hypervisor/LlmFallback.cpp src/hypervisor/LlmFallback.h
     src/hypervisor/FeatureStore.cpp src/hypervisor/FeatureStore.h
     src/hypervisor/HypervisorAnalyticsStore.cpp src/hypervisor/HypervisorAnalyticsStore.h
     src/hypervisor/HypervisorEngine.cpp src/hypervisor/HypervisorEngine.h
@@ -242,6 +241,7 @@ add_library(terminal_hypervisor STATIC
     src/hypervisor/HypervisorServer.cpp src/hypervisor/HypervisorServer.h
     src/hypervisor/HypervisorTypes.h
     src/hypervisor/RuleEngine.cpp src/hypervisor/RuleEngine.h
+    src/hypervisor/TlsRevocation.cpp src/hypervisor/TlsRevocation.h
     src/hypervisor/ServerSideAggregator.cpp src/hypervisor/ServerSideAggregator.h)
 target_include_directories(terminal_hypervisor PUBLIC src)
 target_link_libraries(terminal_hypervisor PUBLIC Qt6::Core Qt6::Network OpenSSL::Crypto ${SQLCIPHER_LIB} terminal_schema)
@@ -254,6 +254,12 @@ target_compile_options(terminal_hypervisor PRIVATE -Wall -Wextra -Wpedantic)
 # 方案 §11.1：无头核心（不创建 QML 引擎），用于 10 用户轮换验收。
 qt_add_executable(orange_pi_terminal_headless src/app/HeadlessMain.cpp)
 target_compile_definitions(orange_pi_terminal_headless PRIVATE ORANGE_PI_VERSION="${PROJECT_VERSION}")
+# 方案 §5.10：--user-rotate 是测试构建专用参数，生产构建里必须被拒绝。
+if(BUILD_TESTING)
+    target_compile_definitions(orange_pi_terminal_headless PRIVATE TERMINAL_ALLOW_USER_ROTATE=1)
+else()
+    target_compile_definitions(orange_pi_terminal_headless PRIVATE TERMINAL_ALLOW_USER_ROTATE=0)
+endif()
 
 qt_add_executable(hypervisord src/hypervisor/main.cpp)
 target_link_libraries(hypervisord PRIVATE terminal_hypervisor)
@@ -1114,6 +1120,10 @@ if(BUILD_TESTING)
     add_executable(module_advice_api_test tests/module_advice_api_test.cpp)
     target_link_libraries(module_advice_api_test PRIVATE terminal_core Qt6::Test)
     add_test(NAME module_advice_api COMMAND module_advice_api_test)
+
+    add_executable(tls_revocation_test tests/tls_revocation_test.cpp)
+    target_link_libraries(tls_revocation_test PRIVATE terminal_core Qt6::Test)
+    add_test(NAME tls_revocation COMMAND tls_revocation_test)
 
     add_executable(module_page_host_test tests/module_page_host_test.cpp)
     target_link_libraries(module_page_host_test PRIVATE terminal_core Qt6::Test Qt6::Qml Qt6::Quick)

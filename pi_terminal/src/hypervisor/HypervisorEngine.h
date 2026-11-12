@@ -8,7 +8,6 @@
 #include "hypervisor/RuleEngine.h"
 #include "core/DataSchema.h"
 #include "hypervisor/ServerSideAggregator.h"
-#include "hypervisor/LlmFallback.h"
 #include "hypervisor/AdviceTextWriter.h"
 #include "hypervisor/SharedStudentAdvisor.h"
 
@@ -147,6 +146,9 @@ private:
     void appendAudit(const Session &session, const QString &event, int moduleId, int rows,
                      const QString &result, qint64 nowMs);
     const DataSchema *schemaForModule(int moduleId);
+    // 方案 §3.4/§4.2：一条记录是否被包内 schema 允许。
+    // 实时 record 通道与只读直连补读共用同一判据，返回空串表示通过。
+    QString schemaRejection(const RecordInput &input);
     static QJsonObject withAck(QJsonObject result);
     QJsonObject adviceHistory(Session *session, const QJsonObject &params, qint64 nowMs) const;
     QJsonObject adviceFor(const QString &requestId, int moduleId, const QVector<AdviceItem> &items,
@@ -164,7 +166,6 @@ private:
     RuleEngine rules_;
     ServerSideAggregator serverSide_;
     SharedStudentAdvisor model_;
-    LlmFallback llm_;
     AdviceTextWriter writer_;
     DeviceIdentity identity_;
     qint64 startedAtMs_ = 0;
