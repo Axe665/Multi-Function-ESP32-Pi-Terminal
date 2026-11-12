@@ -7,6 +7,17 @@
 #include <QRandomGenerator>
 #include <QSet>
 
+namespace {
+// 明文桥板判据：桥板固件只有明文 PBR1（没有 X25519/AEAD 握手）。
+// plaintextMode_ 来自 ORANGE_PI_PBR_PLAINTEXT，构造时读取；ORPI_PBR_INSECURE_SKIP
+// 保留兼容（实测这条在运行期会被某些启动路径清掉，所以不能只依赖它）。
+bool plaintextBridgeFromEnv()
+{
+    return qEnvironmentVariableIsSet("ORANGE_PI_PBR_PLAINTEXT")
+        || qEnvironmentVariableIsSet("ORPI_PBR_INSECURE_SKIP");
+}
+}  // namespace
+
 PogoControlTransport::PogoControlTransport(QObject *parent) : TransportBase(parent) {
     pbrClock_.start();
     // 开发期明文桥板：必须显式设置环境变量，默认关闭。
@@ -91,7 +102,7 @@ bool PogoControlTransport::sendCommandInternal(const QJsonObject &command,
                                                 quint32 *sequenceOut, bool handshakeMessage) {
     if (!serial_.isOpen()) return false;
     if (!handshakeMessage) {
-        const bool insecure = qEnvironmentVariableIsSet("ORPI_PBR_INSECURE_SKIP");
+        const bool insecure = plaintextBridgeFromEnv();
         if (!insecure && hsActive_) {
             emit error(QStringLiteral("SESSION_REHANDSHAKING"));
             return false;
@@ -109,7 +120,7 @@ bool PogoControlTransport::sendCommandInternal(const QJsonObject &command,
         }
     }
     QByteArray payload = QJsonDocument(command).toJson(QJsonDocument::Compact);
-    if (authenticated_ && !handshakeMessage && !qEnvironmentVariableIsSet("ORPI_PBR_INSECURE_SKIP")) {
+    if (authenticated_ && !handshakeMessage && !plaintextBridgeFromEnv()) {
         PbrAead::Result result = PbrAead::Result::Malformed;
         payload = PbrAead::seal(payload, piToBridgeKey_, noncePrefix_, piAuthSeq_,
                                 piKeyId_, quint8(PiBridge::ControlCommand), 0, &result);
@@ -198,7 +209,7 @@ void PogoControlTransport::readAvailable() {
             // 顺序不能调换：先查序号会让未认证的伪造帧推高窗口（DoS）。
             QByteArray plaintext = payload;
 
-            if (authenticated_ && !qEnvironmentVariableIsSet("ORPI_PBR_INSECURE_SKIP")) {
+            if (authenticated_ && !plaintextBridgeFromEnv()) {
                 if (bridgeToPiKey_.size() != 32) continue;
 
                 PbrAead::Envelope envelope;
@@ -254,7 +265,7 @@ void PogoControlTransport::readAvailable() {
             }
 
             // 第 6 步：认证通过后才解析 JSON。
-            if (qEnvironmentVariableIsSet("ORPI_PBR_INSECURE_SKIP")) {
+            if (plaintextBridgeFromEnv()) {
                 // 开发联调：不校验 boot_id/ttl/bridge_id，直接把明文事件交给上层。
                 const QJsonObject raw = PiBridge::event(plaintext);
                 if (!raw.isEmpty())
@@ -340,6 +351,14 @@ void PogoControlTransport::readAvailable() {
 }
 
 void PogoControlTransport::restartHandshake() {
+    // 明文模式不需要重握手：直接恢复明文态，避免又走一轮必死的握手。
+    if (plaintextBridgeFromEnv()) {
+        authenticated_ = true;
+        hsActive_ = false;
+        hsStage_ = 0;
+        hsTimer_.stop();
+        return;
+    }
     if (hsActive_) return;
     // 主动重握手：销毁旧会话密钥，handshake 消息仍走明文；握手期间
     // sendCommand() 会明确返回 SESSION_REHANDSHAKING，不回退到明文命令。
@@ -394,14 +413,19 @@ void PogoControlTransport::sendHandshake(const QJsonObject &message) {
 }
 
 void PogoControlTransport::startHandshake() {
-    if (authenticated_ || hsActive_) return;
-    // 仅供桌面 mock bridge 联调：跳过 PBR1 握手与 AEAD，不用于生产。
-    if (qEnvironmentVariableIsSet("ORPI_PBR_INSECURE_SKIP")) {
+    // 明文桥板（ORPI_PBR_INSECURE_SKIP）：桥板固件只有明文 PBR1，没有
+    // X25519/AEAD 握手实现。必须**先**处理，否则 hsActive_ 一旦被置位，
+    // 下面的 early-return 会让跳过逻辑永远不执行，握手计时器每 4 s 超时一次。
+    if (plaintextBridgeFromEnv()) {
         authenticated_ = true;
         hsActive_ = false;
-        qInfo().noquote() << "PBR handshake skipped (ORPI_PBR_INSECURE_SKIP)";
+        hsStage_ = 0;
+        hsRetries_ = 0;
+        hsTimer_.stop();
+        qInfo().noquote() << "PBR handshake skipped (plaintext bridge)";
         return;
     }
+    if (authenticated_ || hsActive_) return;
     if (!hsContext_.candidates || !hsContext_.verify || !hsContext_.sign
         || !hsContext_.piPublicKey || !hsContext_.piKeyId)
         return;
@@ -446,6 +470,14 @@ void PogoControlTransport::startHandshake() {
 }
 
 void PogoControlTransport::handshakeTimeout() {
+    // 明文模式下不应有握手计时器；若旧状态残留，停掉而不是继续重试。
+    if (plaintextBridgeFromEnv()) {
+        hsTimer_.stop();
+        hsActive_ = false;
+        hsStage_ = 0;
+        authenticated_ = true;
+        return;
+    }
     if (!hsActive_) return;
     if (hsStage_ == 2 && hsLastMessage_.value(QStringLiteral("msg")).toString()
                               == QStringLiteral("hello_ok")) {
