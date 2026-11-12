@@ -43,6 +43,11 @@ public:
     Q_INVOKABLE QVariantMap submit(const QString &code);
     // 边侧结果回填：true 表示配对成功，false 记一次失败。
     Q_INVOKABLE QVariantMap confirm(bool accepted);
+
+    // 真实配对：生成 EC P-256 设备密钥 + CSR，POST 到边的 /pair/redeem，
+    // 保存边签发的证书与本地私钥后返回 true。失败时 error 带原因。
+    bool redeemWithEdge(const QString &baseUrl, const QString &ingestToken,
+                        const QString &code, QString *error = nullptr);
     Q_INVOKABLE void cancel();
 
     static constexpr int kMaxAttempts = 5;

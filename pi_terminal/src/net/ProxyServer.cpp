@@ -454,8 +454,12 @@ bool ProxyServer::targetAllowed(const QString &channel, const QString &host, qui
     }
     // 方案 §4.7：advice 通道只允许局域网（边/云内网），公有 API 由云端出网。
     // 之前这里对 advice 也走 isPublicHost，结果端→局域网边必被拒、反而放行公网。
-    if (channel == QLatin1String(NetChannels::Advice))
-        return PublicNetwork::isPrivateHost(host);
+    // 方案 §4.7：advice 通道只允许「局域网 + HTTPS 端口」（443/8443），
+    // 避免把 34007 当成任意内网 TCP 隧道。
+    if (channel == QLatin1String(NetChannels::Advice)) {
+        const bool httpsPort = port == 443 || port == 8443;
+        return httpsPort && PublicNetwork::isPrivateHost(host);
+    }
     return PublicNetwork::isPublicHost(host);
 }
 

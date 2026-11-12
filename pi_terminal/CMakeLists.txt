@@ -157,6 +157,8 @@ set(TERMINAL_SECURITY_SOURCES
 set(MBEDTLS_ROOT "${TERMINAL_VENDOR_DEPS}" CACHE PATH "mbedtls install prefix (contains include/ and lib/)")
 find_path(MBEDTLS_INCLUDE_DIR mbedtls/ecdsa.h HINTS "${MBEDTLS_ROOT}/include")
 find_library(MBEDTLS_CRYPTO_LIBRARY NAMES mbedcrypto HINTS "${MBEDTLS_ROOT}/lib" "${MBEDTLS_ROOT}/lib/x86_64-linux-gnu")
+# 设备配对要写 CSR（mbedtls_x509write_csr_*），这些符号在 libmbedx509，不在 libmbedcrypto。
+find_library(MBEDTLS_X509_LIBRARY NAMES mbedx509 HINTS "${MBEDTLS_ROOT}/lib" "${MBEDTLS_ROOT}/lib/x86_64-linux-gnu")
 if(MBEDTLS_INCLUDE_DIR AND MBEDTLS_CRYPTO_LIBRARY)
     message(STATUS "pbr: mbedtls found at ${MBEDTLS_INCLUDE_DIR} -> HostIdentity enabled (T-03b)")
     list(APPEND TERMINAL_SECURITY_SOURCES src/security/HostIdentity.cpp src/security/HostIdentity.h)
@@ -189,7 +191,7 @@ target_include_directories(terminal_security PRIVATE ${SQLCIPHER_INCLUDE_DIR})
 target_compile_options(terminal_security PRIVATE -Wall -Wextra -Wpedantic)
 if(TERMINAL_SECURITY_HAVE_MBEDTLS)
     target_include_directories(terminal_security PRIVATE ${MBEDTLS_INCLUDE_DIR})
-    target_link_libraries(terminal_security PUBLIC ${MBEDTLS_CRYPTO_LIBRARY})
+    target_link_libraries(terminal_security PUBLIC ${MBEDTLS_CRYPTO_LIBRARY} ${MBEDTLS_X509_LIBRARY})
 endif()
 
 add_library(terminal_transports STATIC
@@ -1292,7 +1294,12 @@ if(BUILD_TESTING)
                 SKIP_RETURN_CODE 77
                 ENVIRONMENT "TERMINAL_QT_VERSION=${Qt6_VERSION}")
         endif()
-        add_test(NAME signed_package_integration COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_integration.py ${CMAKE_CURRENT_BINARY_DIR})
+        if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../tools/perf/headless_memory.sh")
+        add_test(NAME headless_memory
+                 COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/../tools/perf/headless_memory.sh ${CMAKE_CURRENT_BINARY_DIR})
+        set_tests_properties(headless_memory PROPERTIES LABELS perf TIMEOUT 600)
+    endif()
+    add_test(NAME signed_package_integration COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_integration.py ${CMAKE_CURRENT_BINARY_DIR})
         # GUI 集成用例会起 xvfb + WebEngine，和其他用例并行时会被 CPU 抢占导致 ui-test
         # 在 7 s 内跑不完（退出码 3）；这里禁止它与别人并行。
         set_tests_properties(signed_package_integration PROPERTIES TIMEOUT 260 RUN_SERIAL TRUE)

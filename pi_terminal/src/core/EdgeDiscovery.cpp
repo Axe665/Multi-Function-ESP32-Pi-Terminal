@@ -5,6 +5,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QRegularExpression>
 #include <QProcess>
 #include <QStandardPaths>
 #include <QTimer>
@@ -62,13 +63,29 @@ std::optional<EdgeDiscovery::EdgeService> EdgeDiscovery::parseResolvedLine(const
     service.address = fields.at(7);
     service.port = fields.at(8).toUShort();
     if (service.address.isEmpty() || service.port == 0) return std::nullopt;
-    QString txt = fields.at(9);
-    if (txt.startsWith(QLatin1Char('"')) && txt.endsWith(QLatin1Char('"')))
-        txt = txt.mid(1, txt.size() - 2);
-    for (const QString &pair : txt.split(QLatin1Char(','))) {
-        const int equals = pair.indexOf(QLatin1Char('='));
-        if (equals <= 0) continue;
-        service.txt.insert(unescape(pair.left(equals)), unescape(pair.mid(equals + 1)));
+    // avahi-browse -p 的 TXT 是空格分隔的 "k=v" "k2=v2"（不是逗号，
+    // 旧实现按逗号切会把 ca_fp 连同后面的字段一起吞掉，指纹永远不匹配）。
+    const QString txt = fields.at(9);
+    static const QRegularExpression quoted(QStringLiteral("\"([^\"]*)\""));
+    bool parsedAny = false;
+    for (auto it = quoted.globalMatch(txt); it.hasNext();) {
+        const QRegularExpressionMatch match = it.next();
+        // 每个引号对里可能是单个 k=v（avahi -p 真实格式），
+        // 也可能是逗号分隔的多条（历史测试/旧格式）。
+        for (const QString &pair : match.captured(1).split(QLatin1Char(','))) {
+            const int equals = pair.indexOf(QLatin1Char('='));
+            if (equals <= 0) continue;
+            service.txt.insert(unescape(pair.left(equals)), unescape(pair.mid(equals + 1)));
+            parsedAny = true;
+        }
+    }
+    if (!parsedAny) {
+        // 兜底：兼容逗号分隔的历史格式。
+        for (const QString &pair : txt.split(QLatin1Char(','))) {
+            const int equals = pair.indexOf(QLatin1Char('='));
+            if (equals <= 0) continue;
+            service.txt.insert(unescape(pair.left(equals)), unescape(pair.mid(equals + 1)));
+        }
     }
     // 方案附录 C 的 TXT 字段是 ca_fp；历史边固件用 ca，两种都接受。
     service.caFingerprint = service.txt.value(QStringLiteral("ca"));

@@ -183,26 +183,30 @@ int main(int argc, char **argv)
                         .arg(index + 1)
                         .arg(roster.size())
                         .arg(session.database() ? QStringLiteral("open") : QStringLiteral("closed")));
-            // 每个用户会话写一条 mock 采样，走 ModuleDataApi → recordSink → HV。
+            // 方案 §5.10：每用户 30 s 会话按 1 Hz 注入（30 条），5 min 窗口内
+            // 每人至少一次且 n 足够，k 分布与趋势可复现。
             mockData.setSessionManager(&session);
             mockData.setDatabase(session.database());
-            QVariantMap sample;
-            sample.insert(QStringLiteral("temperature_c"), 21.0 + (index % 7) * 0.3);
-            sample.insert(QStringLiteral("humidity_rh"), 45.0 + (index % 5));
-            sample.insert(QStringLiteral("sample_seq"), index);
-            if (mockData.appendSample(sample))
-                logLine(QStringLiteral("mock record forwarded (seq=%1)").arg(index));
-            // 血压假数据：偏高值触发 bp-systolic-alert/watch，用来验证端侧建议链路。
-            QVariantMap blood;
-            const bool spike = index % 2 == 0;
-            blood.insert(QStringLiteral("systolic"), spike ? 158 : 126);
-            blood.insert(QStringLiteral("diastolic"), spike ? 98 : 82);
-            blood.insert(QStringLiteral("pulse"), 86);
-            blood.insert(QStringLiteral("unit"), QStringLiteral("mmHg"));
-            blood.insert(QStringLiteral("device_model"), QStringLiteral("fake-bp"));
-            blood.insert(QStringLiteral("measured_at"), QDateTime::currentMSecsSinceEpoch());
-            if (mockData.appendMeasurement(blood))
-                logLine(QStringLiteral("mock blood_pressure forwarded (seq=%1)").arg(index));
+            constexpr int kMockTicksPerSession = 30;
+            for (int tick = 0; tick < kMockTicksPerSession; ++tick) {
+                QVariantMap sample;
+                sample.insert(QStringLiteral("temperature_c"),
+                              21.0 + ((index + tick) % 7) * 0.3);
+                sample.insert(QStringLiteral("humidity_rh"), 45.0 + ((index + tick) % 5));
+                sample.insert(QStringLiteral("sample_seq"), index * kMockTicksPerSession + tick);
+                mockData.appendSample(sample);
+                // 血压假数据：偏高值触发 bp-systolic-alert/watch，用来验证端侧建议链路。
+                QVariantMap blood;
+                const bool spike = tick % 2 == 0;
+                blood.insert(QStringLiteral("systolic"), spike ? 158 : 126);
+                blood.insert(QStringLiteral("diastolic"), spike ? 98 : 82);
+                blood.insert(QStringLiteral("pulse"), 86);
+                blood.insert(QStringLiteral("unit"), QStringLiteral("mmHg"));
+                blood.insert(QStringLiteral("device_model"), QStringLiteral("fake-bp"));
+                blood.insert(QStringLiteral("measured_at"), QDateTime::currentMSecsSinceEpoch());
+                mockData.appendMeasurement(blood);
+            }
+            logLine(QStringLiteral("mock 1Hz forwarded (%1 records/user)").arg(kMockTicksPerSession));
         }
         ++index;
         if (index % roster.size() == 0) {

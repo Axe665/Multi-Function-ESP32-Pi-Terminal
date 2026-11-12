@@ -259,6 +259,15 @@ void MqttClient::stopKeepAlive()
 void MqttClient::onKeepAlive()
 {
     if (!socket_ || !ready_) return;
+    // 方案 §5.7.6：吊销要在 1 min 内让「已建立」的连接断开，不能只在握手时查。
+    // keepalive 周期（默认 60 s）正好满足这个上限。
+    if (socket_->isEncrypted()
+        && security::TlsRevocation::isRevoked(socket_->peerCertificate())) {
+        emit errorOccurred(QStringLiteral("certificate_revoked"));
+        stopKeepAlive();
+        socket_->abort();
+        return;
+    }
     if (pingPending_) {
         // 上一次 PINGREQ 没有 PINGRESP：判定链路失效，主动断开触发重连。
         ++keepAliveMisses_;

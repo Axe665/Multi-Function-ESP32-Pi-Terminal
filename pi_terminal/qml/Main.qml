@@ -153,6 +153,168 @@ ApplicationWindow {
             }
         }
     }
+    // 边配对弹窗：开始 → 输入配对码 → 等待确认 → 成功/失败。
+    // 之前点「配对此边」没有任何可见反馈，用户以为按钮坏了。
+    Dialog {
+        id: edgePairDialog
+        objectName: "edgePairDialog"
+        // z 必须低于屏上键盘(36000)，否则软键盘被弹窗盖住。
+        parent: Overlay.overlay; z: 35000; modal: true
+        x: (win.width - width) / 2; y: (win.height - height) / 2
+        width: Math.min(560 * uiScale, win.width - Theme.gap * 2)
+        height: Math.min(480 * uiScale, win.height - Theme.gap * 2)
+        padding: Theme.shapeExtraLarge
+        background: Rectangle { color: Theme.surface; radius: Theme.shapeExtraLarge; border.width: 1; border.color: Theme.outline }
+        property string edgeName: ""
+        property string edgeEndpoint: ""
+        // idle / waiting_code / waiting / success / failed
+        property string state: "idle"
+        property string message: ""
+        readonly property real innerWidth: width - padding * 2
+        readonly property bool busy: state === "waiting"
+        readonly property bool failed: state === "failed"
+        readonly property bool done: state === "success" || state === "failed"
+        function openFor(name, endpoint) {
+            edgeName = name
+            edgeEndpoint = endpoint
+            state = "idle"
+            message = ""
+            if (!edgePairing.begin(endpoint)) {
+                state = "failed"
+                message = I18n.t("已锁定或正在配对，请稍后重试")
+            } else {
+                state = "waiting_code"
+                message = I18n.t("输入边侧「接入」页显示的 6 位配对码")
+            }
+            open()
+        }
+        onClosed: {
+            if (state === "waiting_code" || state === "waiting") edgePairing.cancel()
+        }
+        contentItem: Column {
+            width: edgePairDialog.innerWidth
+            spacing: Theme.gap
+            Row {
+                spacing: Theme.gap / 1.5
+                MaterialIcon { width: 26 * uiScale; height: width; name: edgePairDialog.failed ? "lock" : "verified_user" }
+                CarText { text: I18n.t("配对此边"); heading: true }
+            }
+            CarText {
+                width: parent.width; wrapMode: Text.Wrap
+                text: edgePairDialog.edgeName + " · " + edgePairDialog.edgeEndpoint
+            }
+            CarText {
+                visible: edgePairing.deviceFingerprint.length > 0
+                width: parent.width; wrapMode: Text.Wrap; subdued: true
+                text: I18n.t("本机设备公钥指纹：%1").arg(edgePairing.deviceFingerprint)
+            }
+            // 进度：等待边确认时显示不确定进度条
+            Rectangle {
+                width: parent.width; height: 6; radius: 3
+                color: Theme.surfaceContainerHigh
+                visible: edgePairDialog.busy
+                Rectangle {
+                    width: parent.width / 3; height: parent.height; radius: 3
+                    color: Theme.accent
+                    SequentialAnimation on x {
+                        running: edgePairDialog.busy; loops: Animation.Infinite
+                        NumberAnimation { from: 0; to: edgePairDialog.innerWidth * 2 / 3; duration: 900 }
+                    }
+                }
+            }
+            CarText {
+                objectName: "edgePairStatus"
+                width: parent.width; wrapMode: Text.Wrap
+                visible: edgePairDialog.message.length > 0
+                color: edgePairDialog.failed ? Theme.danger : Theme.foreground
+                text: edgePairDialog.state === "success"
+                      ? I18n.t("配对成功，边端点已登记")
+                      : (edgePairDialog.state === "waiting" ? I18n.t("已提交，等待边确认…") : edgePairDialog.message)
+            }
+            // 配对码输入（只在等待输入时显示）
+            CarField {
+                id: edgePairCodeField
+                objectName: "edgePairCodeField"
+                width: parent.width
+                visible: edgePairDialog.state === "waiting_code"
+                Layout.preferredHeight: Theme.hit
+                placeholderText: I18n.t("6 位配对码")
+                inputMethodHints: Qt.ImhDigitsOnly
+                maximumLength: 6
+                // Pi 没有物理键盘：点输入框必须唤出屏上键盘。
+                onKeyboardRequested: screenKeyboard.show()
+            }
+            Row {
+                width: parent.width
+                spacing: Theme.gap / 2
+                visible: edgePairDialog.state === "waiting_code"
+                Item { width: parent.width - submitBtn.width - closeBtn.width - Theme.gap; height: 1 }
+                CarButton {
+                    id: closeBtn
+                    text: I18n.t("取消")
+                    onClicked: edgePairDialog.close()
+                }
+                CarButton {
+                    id: submitBtn
+                    objectName: "edgePairSubmit"
+                    text: I18n.t("提交配对码")
+                    accent: true
+                    enabled: edgePairCodeField.text.length === 6
+                    onClicked: {
+                        const r = edgePairing.submit(edgePairCodeField.text)
+                        if (r.ok) {
+                            // 宿主可能同步完成兑换（confirm 在 submit 返回前就发出
+                            // pairedChanged/failed）：不能把结果盖回 waiting。
+                            if (edgePairing.paired) {
+                                edgePairDialog.state = "success"
+                                edgePairDialog.message = ""
+                            } else if (edgePairDialog.state !== "failed") {
+                                edgePairDialog.state = "waiting"
+                                edgePairDialog.message = ""
+                            }
+                        } else if (r.error === "LOCKED") {
+                            edgePairDialog.state = "failed"
+                            edgePairDialog.message = I18n.t("失败次数过多，请 10 分钟后再试")
+                        } else if (r.error === "INVALID_CODE") {
+                            edgePairDialog.message = I18n.t("配对码无效，还剩 %1 次机会").arg(r.attempts_left)
+                        } else {
+                            edgePairDialog.state = "failed"
+                            edgePairDialog.message = String(r.error || "")
+                        }
+                    }
+                }
+            }
+            Item {
+                width: parent.width
+                height: doneBtn.height
+                visible: edgePairDialog.done
+                CarButton {
+                    id: doneBtn
+                    anchors.right: parent.right
+                    text: I18n.t("知道了")
+                    accent: true
+                    onClicked: edgePairDialog.close()
+                }
+            }
+        }
+    }
+    Connections {
+        target: edgePairing
+        function onPairedChanged(paired) {
+            if (paired && edgePairDialog.opened) {
+                edgePairDialog.state = "success"
+                edgePairDialog.message = ""
+            }
+        }
+        function onFailed(errorCode) {
+            if (!edgePairDialog.opened) return
+            edgePairDialog.state = "failed"
+            edgePairDialog.message = errorCode === "LOCKED"
+                ? I18n.t("失败次数过多，请 10 分钟后再试")
+                : (errorCode === "INVALID_CODE" ? I18n.t("配对码无效") : String(errorCode || ""))
+        }
+    }
+
     // 开发者选项：仅管理员可见（入口在设置里），全英文、原样输出。
     DeveloperPanel {
         id:developerPanel
@@ -3008,6 +3170,10 @@ ApplicationWindow {
                                         width:parent.width
                                         text:modelData.name+" · "+modelData.address+":"+modelData.port
                                         subdued:true;maximumLineCount:1;elide:Text.ElideMiddle
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            onClicked: edgePairDialog.openFor(modelData.name, modelData.address+":"+modelData.port)
+                                        }
                                     }
                                     // 方案 §4.7：mDNS 只做发现与信任根校验；出端 endpoint 仍由部署配置。
                                     CarText {
@@ -3018,10 +3184,7 @@ ApplicationWindow {
                                     CarButton {
                                         objectName:"pairWithEdge"
                                         text:I18n.t("配对此边")
-                                        onClicked:{
-                                            if(!edgePairing.begin(modelData.address+":"+modelData.port))
-                                                notify(I18n.t("无法开始配对"),I18n.t("已锁定或正在配对，请稍后重试"),true,I18n.t("配对"),"radar")
-                                        }
+                                        onClicked: edgePairDialog.openFor(modelData.name, modelData.address+":"+modelData.port)
                                     }
                                 }
                             }
@@ -3040,7 +3203,7 @@ ApplicationWindow {
                             RowLayout {
                                 Layout.fillWidth:true
                                 spacing:Theme.gap/2
-                                TextField {
+                                CarField {
                                     id:pairingCodeField
                                     objectName:"pairingCodeField"
                                     Layout.fillWidth:true
@@ -3048,6 +3211,7 @@ ApplicationWindow {
                                     placeholderText:I18n.t("6 位配对码")
                                     inputMethodHints:Qt.ImhDigitsOnly
                                     maximumLength:6
+                                    onKeyboardRequested: screenKeyboard.show()
                                 }
                                 CarButton {
                                     objectName:"pairingSubmit"

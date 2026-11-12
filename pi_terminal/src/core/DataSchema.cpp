@@ -91,8 +91,14 @@ DataSchema DataSchema::parseManifest(const QJsonObject &manifest, QString *error
     }
 
     double version = 0;
-    if (!integerValue(object.value(QStringLiteral("version")), &version) || version != 1) {
-        schema.error_ = QStringLiteral("data_schema.version must be 1");
+    if (!integerValue(object.value(QStringLiteral("version")), &version))
+        version = -1;
+    if (version != 1) {
+        // 独立错误码：宿主只支持 1，高于/低于都拒载并提示升级宿主。
+        schema.error_ = QStringLiteral("UNSUPPORTED_VERSION: data_schema.version %1 "
+                                       "not supported (host supports 1)")
+                            .arg(version < 0 ? QStringLiteral("invalid")
+                                             : QString::number(static_cast<int>(version)));
         if (error) *error = schema.error_;
         return schema;
     }
