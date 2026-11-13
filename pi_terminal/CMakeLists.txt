@@ -39,8 +39,8 @@ add_library(OrangePi::ModuleSDK ALIAS pi_module_sdk)
 set_target_properties(pi_module_sdk PROPERTIES EXPORT_NAME ModuleSDK)
 target_include_directories(pi_module_sdk INTERFACE $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/modules/api> $<INSTALL_INTERFACE:include/orange-pi-terminal>)
 target_compile_features(pi_module_sdk INTERFACE cxx_std_17)
-find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Widgets Network Bluetooth Qml Quick QuickControls2 SerialPort OpenGL WebEngineQuick WebEngineWidgets WebEngineCore QuickWidgets WebChannel Concurrent Svg PrintSupport Multimedia TextToSpeech StateMachine)
-find_package(Qt6 6.4 REQUIRED COMPONENTS ShaderTools)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Widgets Network Bluetooth Qml Quick QuickControls2 SerialPort OpenGL WebEngineQuick WebEngineWidgets WebEngineCore QuickWidgets WebChannel Concurrent Svg PrintSupport Multimedia TextToSpeech StateMachine)
+find_package(Qt6 6.5 REQUIRED COMPONENTS ShaderTools)
 # QQuickTheme 的私有接口只在带私有头的 Qt 安装里可用：官方/aqt SDK 自带，
 # Debian/Ubuntu 拆成 qt6-declarative-private-dev（Qt 6.4.2 系统包默认不带）。
 # 三个判定来源都要用上，缺一个就会误判：
@@ -48,7 +48,7 @@ find_package(Qt6 6.4 REQUIRED COMPONENTS ShaderTools)
 #   2) 目标 sysroot（Debian）：该属性缺失，但私有 target 的 include 是普通路径，
 #      文件在不在可以直接判；
 #   3) 本机系统 Qt（发行版未装 private-dev）：target 存在但路径不存在 → FALSE。
-find_package(Qt6 6.4 QUIET COMPONENTS QuickTemplates2Private)
+find_package(Qt6 6.5 QUIET COMPONENTS QuickTemplates2Private)
 # 诊断开关：强制走“无私有头”的回退路径，用来隔离 Qt 6.4 上的布局问题。
 option(TERMINAL_DISABLE_QUICKTHEME_PRIVATE
        "Force-disable QQuickTheme private font overrides (diagnostics)" OFF)
@@ -106,7 +106,7 @@ set(VIPER_EMBEDDED ON CACHE BOOL "Build the Viper browser engine as embedded ter
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../third_party/Viper-Browser
                  ${CMAKE_CURRENT_BINARY_DIR}/third_party/Viper-Browser)
 if(BUILD_TESTING)
-    find_package(Qt6 6.4 REQUIRED COMPONENTS Test)
+    find_package(Qt6 6.5 REQUIRED COMPONENTS Test)
 endif()
 add_library(terminal_protocol STATIC
     src/protocol/pibridge_protocol.cpp
@@ -731,7 +731,7 @@ endif()
 # 时 fliteReady 在进程内被缓存成不可用。
 add_dependencies(orange_pi_terminal terminal_flite_zh hypervisord)
 if(TERMINAL_REPAIR_AUDIT)
-    find_package(Qt6 6.4 REQUIRED COMPONENTS Test)
+    find_package(Qt6 6.5 REQUIRED COMPONENTS Test)
     target_link_libraries(orange_pi_terminal PRIVATE Qt6::Test)
     target_compile_definitions(orange_pi_terminal PRIVATE TERMINAL_REPAIR_AUDIT)
 endif()
