@@ -489,13 +489,26 @@ void ConnectionManager::handleBatteryEvent(const QJsonObject &event) {
 
 void ConnectionManager::setActiveUserId(const QString &userId) {
     if (activeUserId_ == userId) return;
+    const bool wasEmpty = activeUserId_.isEmpty();
     activeUserId_ = userId;
     // 切用户/退出：所有已建立的 lane 认证立即作废，业务数据不得继续流入。
     for (auto it = sessions_.begin(); it != sessions_.end(); ++it) {
-        if (it.value() && it.value()->laneGate)
-            it.value()->laneGate->invalidateAll(
-                userId.isEmpty() ? QStringLiteral("logged out")
-                                 : QStringLiteral("active user changed"));
+        if (!it.value() || !it.value()->laneGate) continue;
+        it.value()->laneGate->invalidateAll(
+            userId.isEmpty() ? QStringLiteral("logged out")
+                             : QStringLiteral("active user changed"));
+        // 登录（空 → 非空）时必须把已经 attach 的会话重新绑到当前用户上。
+        // 模块往往在用户登录之前就已经 attach（桥板一直在发），那时
+        // beginAttach() 拿到的是空 userId，attached() 恒为 false，此后所有业务
+        // 数据都被判「no active session」永久拒绝，直到会话被重建。
+        // 这里不重建传输：TLS/BLE 的链路认证没有失效，失效的只是用户归属，
+        // 所以重新 beginAttach + 对还活着的 lane 补一次 markAuthenticated。
+        if (wasEmpty && !userId.isEmpty()) {
+            auto s = it.value();
+            s->laneGate->beginAttach(activeUserId_, s->instance);
+            if (s->lanConnected) s->laneGate->markAuthenticated(LaneGate::Lane::Lan);
+            if (s->bleConnected) s->laneGate->markAuthenticated(LaneGate::Lane::Ble);
+        }
     }
 }
 
@@ -628,11 +641,15 @@ void ConnectionManager::receive(const QString &instance, quint8 t, const QByteAr
             if (verdict != LaneGate::Verdict::Accepted) {
                 qWarning().noquote() << "business data rejected by lane gate:" << instance
                                      << s->laneGate->lastReason();
-                state(s, "error",
-                      verdict == LaneGate::Verdict::RejectedNoSession ||
-                              verdict == LaneGate::Verdict::RejectedUnbound
-                          ? "STORAGE_UNAVAILABLE"
-                          : "TRANSPORT_SECURITY_REQUIRED");
+                // 未登录（会话还没有绑定用户）时业务数据被拒是正常流程的一部分：
+                // 模块会话本身是健康的，不能因此把 session 打成 error——状态机的
+                // error 只能经 connecting 复出，用户登录后也回不到 ready，卡片会
+                // 一直显示「连接失败」。这里只记警告，等 setActiveUserId() 把会话
+                // 重新绑到用户上，下一条数据就会放行。
+                // 真正需要报错的是安全层拒绝（指纹不匹配、挑战失败）。
+                if (verdict != LaneGate::Verdict::RejectedNoSession &&
+                    verdict != LaneGate::Verdict::RejectedUnbound)
+                    state(s, "error", "TRANSPORT_SECURITY_REQUIRED");
                 return;
             }
         }

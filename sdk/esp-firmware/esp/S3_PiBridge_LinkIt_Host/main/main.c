@@ -478,11 +478,17 @@ static void linkit_task(void *arg)
 
         linkit_link_status_t pbr_status = {0};
         const bool status_valid = linkit_get_link_status(&pbr_status) == ESP_OK;
-        const bool contact_present = gpio_get_level(POGO_PIN_DET) == 0;
+        const bool linkit_wired = status_valid
+            && pbr_status.wired_state == LINKIT_FLOW_S4_DUAL_MODE_RUNTIME;
+        // DET 只是辅助信号：单根检测线在实机上会抖（杜邦线/触点接触电阻），
+        // 一抖就清掉 module_config 并补发 detach，Pi 侧会话被反复打成
+        // contact_detached。LinkIt 明确处于 wired 运行态时模块一定在位，
+        // 此时以链路状态为准；真拔出会让 LinkIt 掉线，wired 也随之消失。
+        const bool det_low = gpio_get_level(POGO_PIN_DET) == 0;
+        const bool contact_present = det_low || linkit_wired;
         // Once a module has been identified, a LinkIt recovery/temporary status
         // failure is not a physical eject. Report detach from debounced DET.
-        const bool attached = contact_present && (pbr_attached ||
-            (status_valid && pbr_status.wired_state == LINKIT_FLOW_S4_DUAL_MODE_RUNTIME));
+        const bool attached = contact_present && (pbr_attached || linkit_wired);
         const TickType_t pbr_now = xTaskGetTickCount();
         if (contact_present) removal_since = 0;
         else if (!removal_since) removal_since = pbr_now;
