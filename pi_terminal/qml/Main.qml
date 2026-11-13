@@ -369,6 +369,21 @@ ApplicationWindow {
         target: networkPolicy
         function onChanged() { win.applyModulePermissions() }
     }
+    // 全量检查发现的断线：AlarmEngine/TimeTools/WeatherTools 都声明了
+    // announceRequested，但主界面从来没接，整点报时、天气播报、计时器提示
+    // 实际一声不出。统一接到 announce()（走 Speech 单例与总开关）。
+    Connections {
+        target: alarmEngine
+        function onAnnounceRequested(text) { win.announce(text) }
+    }
+    Connections {
+        target: timePage
+        function onAnnounceRequested(text) { win.announce(text) }
+    }
+    Connections {
+        target: weatherPage
+        function onAnnounceRequested(text) { win.announce(text) }
+    }
     Connections {
         target: typeof hypervisorClient !== "undefined" ? hypervisorClient : null
         // 智能建议播报：手动「提建议」完成后读第一条；夜间自动推理单独在
@@ -1119,7 +1134,7 @@ ApplicationWindow {
                 files && networkPolicy.moduleFileEnabled(id))
         }
     }
-    function announce(text) { if(systemTools.speechEnabled) systemTools.speak(text) }
+    function announce(text) { if(systemTools.speechEnabled) Speech.say(text) }
     // 指定音色播报（后续功能用）；同样受总开关/300 字/降音约束。
     function announceWithVoice(text, voiceId) { if(systemTools.speechEnabled) systemTools.speakWithVoice(text, voiceId) }
     function refreshFiles() {
