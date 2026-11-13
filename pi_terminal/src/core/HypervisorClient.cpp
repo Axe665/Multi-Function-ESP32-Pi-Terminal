@@ -382,6 +382,7 @@ void HypervisorClient::sendHello()
         if (response.value(QStringLiteral("ok")).toBool()) {
             qInfo("hypervisor client: hello ok");
             helloDone_ = true;
+            refreshFeatureCount();
             setStatus(QStringLiteral("ready"));
             refreshHealth();
             startHelloRefresh();
@@ -786,6 +787,11 @@ QVariantMap HypervisorClient::requestLocalAdvice()
     }
     if (localInference_)
         return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("busy")}};
+    // 没有任何指标数据时直接拦下：不要先弹「推理中」再瞬间关闭。
+    if (featureMetricCount_ == 0) {
+        refreshFeatureCount();   // 顺手刷新一次，数据刚上报时下次就能点
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("no_data")}};
+    }
     localInference_ = true;
     adviceReadOnly_ = false;
     emit stateChanged();
@@ -869,6 +875,23 @@ void HypervisorClient::pushNightAdvice()
                  {QStringLiteral("start_min"), config.value(QStringLiteral("start_min")).toInt()},
                  {QStringLiteral("end_min"), config.value(QStringLiteral("end_min")).toInt()}},
                 [](const QJsonObject &) {});
+}
+
+void HypervisorClient::refreshFeatureCount()
+{
+    if (!connected_ || !helloDone_) return;
+    const int moduleId = lastModuleId_ > 0 ? lastModuleId_ : 83;
+    sendRequest(QStringLiteral("features.req"),
+                {{QStringLiteral("module_id"), moduleId},
+                 {QStringLiteral("window_ms"), lastWindowMs_ > 0 ? lastWindowMs_ : 300000}},
+                [this](const QJsonObject &response) {
+        if (!response.value(QStringLiteral("ok")).toBool()) return;
+        const int count = response.value(QStringLiteral("result")).toObject()
+                              .value(QStringLiteral("metrics")).toArray().size();
+        if (count == featureMetricCount_) return;
+        featureMetricCount_ = count;
+        emit adviceFeatureCountChanged();
+    });
 }
 
 void HypervisorClient::applyAdvicePayload(const QJsonObject &advice)

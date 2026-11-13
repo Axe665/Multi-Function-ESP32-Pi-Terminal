@@ -130,6 +130,12 @@ Item {
     function requestAdvice() {
         const result = hypervisorClient.requestLocalAdvice()
         if (!result.ok) {
+            // no_data：不弹「推理中」，直接说明没有可推理的数据。
+            if (result.error === "no_data") {
+                root.notifyRequested(I18n.t("无法提建议"),
+                                     I18n.t("无可给出建议的数据，等模块上报后再试"), true)
+                return
+            }
             const reason = result.error === "connecting"
                 ? I18n.t("正在建立会话，请稍候再试")
                 : (result.error || I18n.t("不可用"))
