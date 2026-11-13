@@ -1160,12 +1160,6 @@ QJsonObject HypervisorEngine::health(qint64 nowMs) const
             {QStringLiteral("backfilled"), backfilledRows_},
         }},
         // 方案 §11.4：端内可自证的数据质量指标（批次到达率/补传完整率需边侧对账）。
-        // 方案 §4.3 增强路径：trend-mlp 需要 ONNX 产物，当前未接入。
-        // 判断仍由规则 + 端侧模型（SharedStudent INT8）承担，不阻塞主链路。
-        {QStringLiteral("trend_model"), QJsonObject{
-            {QStringLiteral("available"), false},
-            {QStringLiteral("note"), QStringLiteral("trend-mlp.onnx not installed")},
-        }},
         // 方案 §4.3：文案后端的可用性与实际加载的模型文件，便于验收定位。
         // 方案 §5.9：端侧 mDNS 广播（_orpi-device._tcp）是否在跑。
         {QStringLiteral("mdns"), QJsonObject{
