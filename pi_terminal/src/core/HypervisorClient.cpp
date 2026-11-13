@@ -796,14 +796,22 @@ QVariantMap HypervisorClient::requestLocalAdvice()
                        {QStringLiteral("window_ms"), lastWindowMs_ > 0 ? lastWindowMs_ : 300000},
                        {QStringLiteral("request_id"), requestId}};
     if (!lastRecord_.isEmpty()) params.insert(QStringLiteral("record"), lastRecord_);
+    adviceError_.clear();
+    emit adviceErrorChanged();
     sendRequest(QStringLiteral("advice.req"), params,
                 [this](const QJsonObject &response) {
         localInference_ = false;
         emit stateChanged();
-        qInfo().noquote() << "advice.req result ok=" << response.value(QStringLiteral("ok")).toBool()
-                          << "code=" << response.value(QStringLiteral("error")).toObject()
+        const QString code = response.value(QStringLiteral("error")).toObject()
                                  .value(QStringLiteral("code")).toString();
-        if (!response.value(QStringLiteral("ok")).toBool()) return;
+        qInfo().noquote() << "advice.req result ok=" << response.value(QStringLiteral("ok")).toBool()
+                          << "code=" << code;
+        if (!response.value(QStringLiteral("ok")).toBool()) {
+            // 让 UI 区分「真跑了但没建议」与「请求失败」，别再统一显示「推理完成」。
+            adviceError_ = code.isEmpty() ? QStringLiteral("FAILED") : code;
+            emit adviceErrorChanged();
+            return;
+        }
         const QJsonObject result = response.value(QStringLiteral("result")).toObject();
         const QString status = result.value(QStringLiteral("status")).toString();
         if (status == QLatin1String("pending")) {

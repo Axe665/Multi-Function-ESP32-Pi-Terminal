@@ -124,6 +124,9 @@ Item {
         return risk === "alert" ? I18n.t("高风险")
              : risk === "watch" ? I18n.t("关注") : I18n.t("提示")
     }
+    // 只有用户主动点「提建议」触发的推理结束才给通知；
+    // 登录/重连导致的 localInference 归零不算（之前会误弹「推理完成」）。
+    property bool adviceRequestedByUser: false
     function requestAdvice() {
         const result = hypervisorClient.requestLocalAdvice()
         if (!result.ok) {
@@ -133,6 +136,7 @@ Item {
             root.notifyRequested(I18n.t("无法提建议"), reason, true)
             return
         }
+        adviceRequestedByUser = true
         localInferencePopup.open()
         systemTools.pauseBackground()
     }
@@ -906,14 +910,20 @@ Item {
     Connections {
         target: hypervisorClient
         function onLocalInferenceChanged() {
-            if (!hypervisorClient.localInference) {
-                localInferencePopup.close()
-                systemTools.resumeBackground()
-                // 推理可能正常结束但没有建议：给明确反馈，避免看起来没跑。
-                if ((hypervisorClient.advice || []).length === 0)
-                    root.notifyRequested(I18n.t("推理完成"),
-                                         I18n.t("未发现需要提示的异常"), false)
-            }
+            if (hypervisorClient.localInference) return
+            localInferencePopup.close()
+            systemTools.resumeBackground()
+            if (!root.adviceRequestedByUser) return
+            root.adviceRequestedByUser = false
+            if ((hypervisorClient.advice || []).length > 0) return
+            // 没有建议时不要再报「推理完成」：分清「跑了但没建议」和「请求没成功」。
+            const code = hypervisorClient.adviceError || ""
+            if (code === "NO_ADVICE")
+                root.notifyRequested(I18n.t("暂无建议"),
+                                     I18n.t("当前数据不足以生成建议，等模块上报后再试"), false)
+            else if (code !== "")
+                root.notifyRequested(I18n.t("提建议失败"), code, true)
+            // 既无错误也无建议：界面本身有空态说明，不再弹通知
         }
     }
 }

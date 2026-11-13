@@ -65,6 +65,8 @@ class HypervisorClient : public QObject {
     void setAdviceModelVariant(const QString &variant);
     void pushAdviceModelVariant();
     Q_PROPERTY(bool localInference READ localInference NOTIFY stateChanged)
+    // 上一次 advice.req 的 daemon 错误码（NO_ADVICE 等）；空串表示成功或无错误。
+    Q_PROPERTY(QString adviceError READ adviceError NOTIFY adviceErrorChanged)
     Q_PROPERTY(bool adviceReadOnly READ adviceReadOnly NOTIFY adviceChanged)
     // 方案 §4.5：历史建议（advice.history）。与 advice 分开，避免覆盖当前建议流。
     Q_PROPERTY(QVariantList adviceHistory READ adviceHistory NOTIFY adviceHistoryChanged)
@@ -104,6 +106,7 @@ public:
     QString modelStatus() const;
     int adviceUnreadCount() const;
     bool localInference() const { return localInference_; }
+    QString adviceError() const { return adviceError_; }
     bool adviceReadOnly() const { return adviceReadOnly_; }
     QVariantList adviceHistory() const { return adviceHistory_; }
     bool adviceHistoryLoading() const { return adviceHistoryLoading_; }
@@ -148,6 +151,7 @@ signals:
     void adviceChanged();
     void adviceHistoryChanged();
     void adviceCollectiveChanged();
+    void adviceErrorChanged();
     void nightAdviceChanged();
     void nightAdviceSettingsChanged();
     // 未登录也弹通知：daemon 的广播建议（含静默时段的自动推理结果）。
@@ -228,6 +232,7 @@ private:
     QVariantList adviceHistory_;
     QVariantList adviceCollective_;
     QVariantList nightAdvice_;
+    QString adviceError_;
     void pushNightAdvice();
     bool adviceHistoryLoading_ = false;
     QVariantMap health_;
