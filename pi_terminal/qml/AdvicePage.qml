@@ -130,16 +130,17 @@ Item {
     function requestAdvice() {
         const result = hypervisorClient.requestLocalAdvice()
         if (!result.ok) {
-            // no_data：不弹「推理中」，直接说明没有可推理的数据。
-            if (result.error === "no_data") {
-                root.notifyRequested(I18n.t("无法提建议"),
-                                     I18n.t("无可给出建议的数据，等模块上报后再试"), true)
-                return
-            }
-            const reason = result.error === "connecting"
-                ? I18n.t("正在建立会话，请稍候再试")
-                : (result.error || I18n.t("不可用"))
-            root.notifyRequested(I18n.t("无法提建议"), reason, true)
+            // 未开始推理：不进入「推理中」，直接给一个需要确认的提示弹窗。
+            const text = result.error === "no_data"
+                ? I18n.t("无可给出建议的数据，等模块上报后再试")
+                : result.error === "connecting"
+                  ? I18n.t("正在建立会话，请稍候再试")
+                  : result.error === "busy"
+                    ? I18n.t("上一次推理还没结束，请稍候")
+                    : (result.error || I18n.t("不可用"))
+            localInferencePopup.mode = "info"
+            localInferencePopup.infoText = text
+            localInferencePopup.open()
             return
         }
         adviceRequestedByUser = true
@@ -701,6 +702,10 @@ Item {
     }
 
     // ------------------------------------------------------ 本地推理弹窗
+    // 两种形态：
+    //   generating —— 推理中，等 daemon 推送结果；
+    //   info       —— 没有可给的结论（无数据/无新建议/失败），等用户点「知道了」。
+    // 弹窗至少显示 minShowMs，避免推理极快时一闪而过。
     Popup {
         id: localInferencePopup
         objectName: "adviceLocalInferencePopup"
@@ -709,6 +714,11 @@ Item {
         width: 340 * Theme.scaleFactor
         closePolicy: Popup.NoAutoClose
         padding: Theme.gap
+        readonly property int minShowMs: 1500
+        property string mode: "generating"
+        property string infoText: ""
+        property double openedAt: 0
+        onOpened: openedAt = Date.now()
         contentItem: Item {
             // 内容宽度必须固定：弹窗高度由内容 implicitHeight 推出，如果文字宽度
             // 再反过来依赖弹窗的可用宽高，换行一变就会触发 implicitHeight 绑定环
@@ -721,7 +731,8 @@ Item {
                 spacing: Theme.gap / 2
                 BusyIndicator {
                     anchors.horizontalCenter: parent.horizontalCenter
-                    running: localInferencePopup.visible
+                    visible: localInferencePopup.mode === "generating"
+                    running: localInferencePopup.visible && localInferencePopup.mode === "generating"
                     implicitWidth: 56 * Theme.scaleFactor
                     implicitHeight: 56 * Theme.scaleFactor
                 }
@@ -729,7 +740,9 @@ Item {
                     width: parent.width
                     horizontalAlignment: Text.AlignHCenter
                     wrapMode: Text.Wrap
-                    text: I18n.t("无网络，pastel 本地推理中，请等待")
+                    text: localInferencePopup.mode === "generating"
+                          ? I18n.t("无网络，pastel 本地推理中，请等待")
+                          : localInferencePopup.infoText
                 }
                 CarText {
                     width: parent.width
@@ -737,12 +750,13 @@ Item {
                     fontPixelSize: Theme.fontNote
                     subdued: true
                     wrapMode: Text.Wrap
+                    visible: localInferencePopup.mode === "generating"
                     text: I18n.t("已暂停媒体/浏览器/天气，%1 秒超时")
                           .arg(Math.round(systemTools.adviceTimeoutMs / 1000))
                 }
                 CarButton {
                     width: parent.width
-                    text: I18n.t("取消")
+                    text: localInferencePopup.mode === "generating" ? I18n.t("取消") : I18n.t("知道了")
                     onClicked: {
                         localInferencePopup.close()
                         systemTools.resumeBackground()
@@ -750,6 +764,39 @@ Item {
                 }
             }
         }
+    }
+
+    // 让极快返回的结果也至少把弹窗显示满 minShowMs 再关。
+    Timer {
+        id: finishDelayTimer
+        property bool hasAdvice: false
+        property string text: ""
+        interval: 100
+        onTriggered: root.applyInferenceFinish(hasAdvice, text)
+    }
+
+    function finishInference(hasAdvice, text) {
+        const remaining = localInferencePopup.minShowMs
+                          - (Date.now() - localInferencePopup.openedAt)
+        if (remaining > 0) {
+            finishDelayTimer.hasAdvice = hasAdvice
+            finishDelayTimer.text = text
+            finishDelayTimer.interval = Math.round(remaining)
+            finishDelayTimer.restart()
+            return
+        }
+        applyInferenceFinish(hasAdvice, text)
+    }
+
+    function applyInferenceFinish(hasAdvice, text) {
+        if (hasAdvice) {
+            localInferencePopup.close()
+            return
+        }
+        // 没有可给的结论：转成需要用户确认的提示，而不是自动消失。
+        localInferencePopup.mode = "info"
+        localInferencePopup.infoText = text
+        if (!localInferencePopup.visible) localInferencePopup.open()
     }
 
     // ------------------------------------------------------ 二级：建议历史
@@ -922,19 +969,21 @@ Item {
         }
         function onLocalInferenceChanged() {
             if (hypervisorClient.localInference) return
-            localInferencePopup.close()
             systemTools.resumeBackground()
             if (!root.adviceRequestedByUser) return
             root.adviceRequestedByUser = false
-            if ((hypervisorClient.advice || []).length > 0) return
-            // 没有建议时不要再报「推理完成」：分清「跑了但没建议」和「请求没成功」。
+            const hasAdvice = (hypervisorClient.advice || []).length > 0
+            if (hasAdvice) {
+                root.finishInference(true, "")
+                return
+            }
             const code = hypervisorClient.adviceError || ""
-            if (code === "NO_ADVICE")
-                root.notifyRequested(I18n.t("暂无建议"),
-                                     I18n.t("当前数据不足以生成建议，等模块上报后再试"), false)
-            else if (code !== "")
-                root.notifyRequested(I18n.t("提建议失败"), code, true)
-            // 既无错误也无建议：界面本身有空态说明，不再弹通知
+            const text = code === "NO_ADVICE"
+                ? I18n.t("无可给出建议的数据，等模块上报后再试")
+                : code !== ""
+                  ? I18n.t("提建议失败：%1").arg(code)
+                  : I18n.t("本次没有新的建议，可稍后再试")
+            root.finishInference(false, text)
         }
     }
 }
