@@ -26,7 +26,10 @@ public:
     // 方案 §11.2：文案生成 p95 ≤15 s。生成跑在 worker 线程（AdviceAsyncWorker），
     // 主线程不再被阻塞，所以这里按规格给满 15 s；超时才回规则模板。
     // 旧值 3 s 是「同步等待卡死 daemon」时期的止血，异步化后已无必要。
-    static constexpr int kDefaultTimeoutMs = 15000;
+    // Pi 3B 实测：UI 空闲时 fast 档约 17 s；UI 全速渲染（VC4 + WebEngine）时
+    // 270M 模型要 25–45 s（CPU 争抢），这是硬件上限而不是链路问题。
+    // 异步 worker 不阻塞 daemon 主线程，所以按最坏情况给 60 s；超时才回规则模板。
+    static constexpr int kDefaultTimeoutMs = 60000;
     // 空候选时模型补的领域建议要求更高的置信度才发（§4.3）。
     static constexpr double kDomainAdviceMinConfidence = 0.6;
     // 方案 §4.3：模型 logprob 低于阈值一律回规则模板。

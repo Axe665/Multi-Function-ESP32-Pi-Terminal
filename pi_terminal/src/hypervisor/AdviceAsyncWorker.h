@@ -16,6 +16,7 @@ class AdviceAsyncWorker : public QObject {
     Q_OBJECT
 public:
     explicit AdviceAsyncWorker(QObject *parent = nullptr);
+    ~AdviceAsyncWorker() override;
 
 public slots:
     void configure(const QString &executable, const QString &modelDir, const QString &variant);
@@ -31,7 +32,12 @@ signals:
     void availabilityChanged(bool available);
 
 private:
-    AdviceTextWriter writer_;
+    // QProcess 必须在它所属的线程里构造：worker 对象是先在主线程 new、再
+    // moveToThread 过去的，值成员会在主线程创建，跨线程使用会让 QSocketNotifier
+    // 报 "cannot be enabled or disabled from another thread" 并崩溃（Pi 上实测）。
+    AdviceTextWriter *ensureWriter();
+
+    AdviceTextWriter *writer_ = nullptr;
 };
 
 }  // namespace hypervisor

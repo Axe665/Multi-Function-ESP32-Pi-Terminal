@@ -174,7 +174,7 @@ def infer_cli(request: dict) -> dict:
     try:
         result = subprocess.run(
             [LLAMA, "-m", path, "-p", prompt, "-n", "48", "--temp", "0",
-             "-st", "--no-warmup", "--no-display-prompt", "-t", "4"],
+             "-st", "--no-warmup", "--no-display-prompt", "-t", "2"],
             capture_output=True, text=True, timeout=120, env=env,
             stdin=subprocess.DEVNULL)
     except Exception as exc:  # noqa: BLE001
