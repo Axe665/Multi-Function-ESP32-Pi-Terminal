@@ -15,6 +15,7 @@
 #include <QDateTime>
 #include <QDir>
 #include <QStandardPaths>
+#include <QEventLoop>
 #include <QTimer>
 
 #include <cstdio>
@@ -162,6 +163,8 @@ int main(int argc, char **argv)
     int completedRounds = 0;
     // 方案 §8.3「默认关闭」：无头演示对群体分析的开启也要留审计，不能只改内存开关。
     bool groupAnalyticsAudited = false;
+    // 外层轮换定时器在 mock 循环期间暂停，避免 QEventLoop 内重入轮换。
+    QTimer timer;
     auto rotate = [&] {
         if (session.loggedIn()) session.logout();
         const auto &user = roster.at(index % roster.size());
@@ -183,17 +186,25 @@ int main(int argc, char **argv)
                         .arg(index + 1)
                         .arg(roster.size())
                         .arg(session.database() ? QStringLiteral("open") : QStringLiteral("closed")));
-            // 方案 §5.10：每用户 30 s 会话按 1 Hz 注入（30 条），5 min 窗口内
-            // 每人至少一次且 n 足够，k 分布与趋势可复现。
+            // 方案 §5.10：会话存活期间按 1 Hz 持续注入（默认 30 s = 30 条），
+            // 不是一次性 burst；期间事件循环仍在跑，IPC/审计照常处理。
             mockData.setSessionManager(&session);
             mockData.setDatabase(session.database());
-            constexpr int kMockTicksPerSession = 30;
-            for (int tick = 0; tick < kMockTicksPerSession; ++tick) {
+            timer.stop();
+            const int ticks = qBound(1, intervalSeconds, 300);
+            QEventLoop mockLoop;
+            QTimer mockTimer;
+            int tick = 0;
+            QObject::connect(&mockTimer, &QTimer::timeout, &mockLoop, [&] {
+                if (tick >= ticks) {
+                    mockLoop.quit();
+                    return;
+                }
                 QVariantMap sample;
                 sample.insert(QStringLiteral("temperature_c"),
                               21.0 + ((index + tick) % 7) * 0.3);
                 sample.insert(QStringLiteral("humidity_rh"), 45.0 + ((index + tick) % 5));
-                sample.insert(QStringLiteral("sample_seq"), index * kMockTicksPerSession + tick);
+                sample.insert(QStringLiteral("sample_seq"), index * ticks + tick);
                 mockData.appendSample(sample);
                 // 血压假数据：偏高值触发 bp-systolic-alert/watch，用来验证端侧建议链路。
                 QVariantMap blood;
@@ -205,8 +216,15 @@ int main(int argc, char **argv)
                 blood.insert(QStringLiteral("device_model"), QStringLiteral("fake-bp"));
                 blood.insert(QStringLiteral("measured_at"), QDateTime::currentMSecsSinceEpoch());
                 mockData.appendMeasurement(blood);
-            }
-            logLine(QStringLiteral("mock 1Hz forwarded (%1 records/user)").arg(kMockTicksPerSession));
+                ++tick;
+            });
+            mockTimer.start(1000);
+            mockLoop.exec();
+            mockTimer.stop();
+            timer.start();
+            logLine(QStringLiteral("mock 1Hz forwarded (%1 records/user over %2 s)")
+                        .arg(tick)
+                        .arg(ticks));
         }
         ++index;
         if (index % roster.size() == 0) {
@@ -220,7 +238,6 @@ int main(int argc, char **argv)
         }
     };
 
-    QTimer timer;
     timer.setInterval(intervalSeconds * 1000);
 #if defined(TERMINAL_ALLOW_USER_ROTATE) && TERMINAL_ALLOW_USER_ROTATE == 1
     if (parser.isSet(rotateOption)) {
