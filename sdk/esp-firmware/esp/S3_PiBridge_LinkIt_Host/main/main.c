@@ -129,9 +129,13 @@ static bool pbr_send_frame(uint8_t kind, const char *json)
     if (pbr_secure_authenticated() && bridge_id && bridge_id[0] && json[0] == '{') {
         char boot_id[9];
         pbr_secure_boot_id_hex(boot_id);
+        // Pi 端 §6.4 用发送端单调时钟判事件年龄；只有 ttl_ms 没有 uptime_ms
+        // 时会被判过期（EVENT_EXPIRED），模块 attach 永远进不来。
         const int written = snprintf(with_id, sizeof(with_id),
-                                     "{\"bridge_id\":\"%s\",\"boot_id\":\"%s\",\"ttl_ms\":3000,%s",
-                                     bridge_id, boot_id, json + 1);
+                                     "{\"bridge_id\":\"%s\",\"boot_id\":\"%s\",\"ttl_ms\":3000,"
+                                     "\"uptime_ms\":%lld,%s",
+                                     bridge_id, boot_id,
+                                     (long long)(esp_timer_get_time() / 1000), json + 1);
         if (written <= 0 || (size_t)written >= sizeof(with_id)) return false;
         payload_json = with_id;
     }
@@ -147,16 +151,21 @@ static bool pbr_send_link_event(bool attached, uint8_t module_id)
 {
     char json[512];
     int json_len;
+    // Pi 端要求 event_id（1..2^32-1）用于去重与 ACK；旧固件没带，事件会被
+    // validateControlEvent 直接拒掉。
+    static uint32_t s_link_event_seq;
+    if (++s_link_event_seq == 0) s_link_event_seq = 1;
     if (attached) {
         if (!s_module_config_valid) return false;
         json_len = snprintf(json, sizeof(json),
-            "{\"event\":\"attach\",\"module_id\":%u,\"module_instance\":\"%s\","
+            "{\"event_id\":%lu,\"event\":\"attach\",\"module_id\":%u,\"module_instance\":\"%s\","
             "\"module_config\":{\"schema\":\"module-transport-v1\",\"transport_mode\":\"%s\",\"package_transport\":\"%s\"}}",
-            module_id, PBRIDGE_INSTANCE, s_module_transport_mode, s_module_package_transport);
+            (unsigned long)s_link_event_seq, module_id, PBRIDGE_INSTANCE,
+            s_module_transport_mode, s_module_package_transport);
     } else {
         json_len = snprintf(json, sizeof(json),
-            "{\"event\":\"detach\",\"module_id\":%u,\"module_instance\":\"%s\"}",
-            module_id, PBRIDGE_INSTANCE);
+            "{\"event_id\":%lu,\"event\":\"detach\",\"module_id\":%u,\"module_instance\":\"%s\"}",
+            (unsigned long)s_link_event_seq, module_id, PBRIDGE_INSTANCE);
     }
     if (json_len <= 0 || (size_t)json_len >= sizeof(json)) return false;
     return pbr_send_frame(1, json);
@@ -430,6 +439,18 @@ static void linkit_task(void *arg)
         if (contact_present) removal_since = 0;
         else if (!removal_since) removal_since = pbr_now;
         if (!contact_present) s_module_config_valid = false;
+        /* 模块通常先于 PBR 握手接入：那时 attach 只能是明文，Pi 端会丢弃。
+         * 握手完成后补发一次加密 attach，否则 Pi 永远不知道模块在位。 */
+        static bool s_last_authenticated;
+        const bool auth_now = pbr_secure_authenticated();
+        if (auth_now && !s_last_authenticated && contact_present) {
+            if (pbr_send_link_event(true, PBRIDGE_MODULE_ID)) {
+                pbr_attached = true; s_contact_attached = true;
+                last_pbr_announce_tick = pbr_now;
+                ESP_LOGI(TAG, "re-announce attach after handshake");
+            }
+        }
+        s_last_authenticated = auth_now;
         if (attached && (!pbr_attached ||
             (pbr_now - last_pbr_announce_tick) >= pdMS_TO_TICKS(PBRIDGE_ANNOUNCE_MS))) {
             /* LinkIt status.module_id is the peer's generic LinkIt type (1),
