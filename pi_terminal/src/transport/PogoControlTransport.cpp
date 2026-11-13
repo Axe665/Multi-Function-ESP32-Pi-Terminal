@@ -165,6 +165,19 @@ void PogoControlTransport::readAvailable() {
     if (buffer_.size() > 16384) { buffer_.clear(); emit error("PBR1 receive limit"); return; }
     quint8 direction = 0; PiBridge::Kind kind{}; quint32 sequence = 0; QByteArray payload;
     while (PiBridge::decode(buffer_, direction, kind, sequence, payload)) {
+        // 全帧诊断：定位「桥板到底发了什么」时用；限频避免刷屏。
+        {
+            static qint64 lastFrameLogMs = 0;
+            const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
+            if (nowMs - lastFrameLogMs >= 1000) {
+                lastFrameLogMs = nowMs;
+                qInfo().noquote() << "PBR1 frame dir=" << int(direction)
+                                  << "kind=" << int(kind)
+                                  << "seq=" << sequence
+                                  << "len=" << payload.size()
+                                  << "hex=" << QString::fromLatin1(payload.left(16).toHex());
+            }
+        }
         if (direction != 1) continue;
         if (haveReceiveSequence_) {
             const quint32 distance = sequence - lastReceiveSequence_;
@@ -299,9 +312,28 @@ void PogoControlTransport::readAvailable() {
                     emit controlEvent(raw);
                 continue;
             }
-            if (!PbrControl::payloadAcceptable(plaintext)) continue;
+            if (!PbrControl::payloadAcceptable(plaintext)) {
+                // 解密成功但明文未通过原始字节检查（重复键/深度/长度）。
+                static qint64 lastRejectLog = 0;
+                const qint64 nowReject = QDateTime::currentMSecsSinceEpoch();
+                if (nowReject - lastRejectLog >= 1000) {
+                    lastRejectLog = nowReject;
+                    qWarning().noquote() << "PBR event: payload rejected"
+                                         << plaintext.left(120);
+                }
+                continue;
+            }
             auto event = PiBridge::event(plaintext);
-            if (event.isEmpty()) continue;
+            if (event.isEmpty()) {
+                static qint64 lastEmptyLog = 0;
+                const qint64 nowEmpty = QDateTime::currentMSecsSinceEpoch();
+                if (nowEmpty - lastEmptyLog >= 1000) {
+                    lastEmptyLog = nowEmpty;
+                    qWarning().noquote() << "PBR event: 解密后不是合法 JSON"
+                                         << plaintext.left(120);
+                }
+                continue;
+            }
 
             // §3.5：hello_resp 里的 boot_id4 必须与事件 boot_id 的前 8 个 hex 相等。
             const QString bootId = event.value(QStringLiteral("boot_id")).toString();

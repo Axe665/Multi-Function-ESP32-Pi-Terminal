@@ -131,11 +131,20 @@ static bool pbr_send_frame(uint8_t kind, const char *json)
         pbr_secure_boot_id_hex(boot_id);
         // Pi 端 §6.4 用发送端单调时钟判事件年龄；只有 ttl_ms 没有 uptime_ms
         // 时会被判过期（EVENT_EXPIRED），模块 attach 永远进不来。
-        const int written = snprintf(with_id, sizeof(with_id),
-                                     "{\"bridge_id\":\"%s\",\"boot_id\":\"%s\",\"ttl_ms\":3000,"
-                                     "\"uptime_ms\":%lld,%s",
-                                     bridge_id, boot_id,
-                                     (long long)(esp_timer_get_time() / 1000), json + 1);
+        // 但电量等事件自身已经带 uptime_ms：再注入一次会变成重复键，
+        // Pi 端的 payloadAcceptable 会整帧拒收（实测 battery 就是这样丢的）。
+        int written;
+        if (strstr(json, "\"uptime_ms\"") != NULL) {
+            written = snprintf(with_id, sizeof(with_id),
+                               "{\"bridge_id\":\"%s\",\"boot_id\":\"%s\",\"ttl_ms\":3000,%s",
+                               bridge_id, boot_id, json + 1);
+        } else {
+            written = snprintf(with_id, sizeof(with_id),
+                               "{\"bridge_id\":\"%s\",\"boot_id\":\"%s\",\"ttl_ms\":3000,"
+                               "\"uptime_ms\":%lld,%s",
+                               bridge_id, boot_id,
+                               (long long)(esp_timer_get_time() / 1000), json + 1);
+        }
         if (written <= 0 || (size_t)written >= sizeof(with_id)) return false;
         payload_json = with_id;
     }
@@ -168,6 +177,10 @@ static bool pbr_send_link_event(bool attached, uint8_t module_id)
             (unsigned long)s_link_event_seq, module_id, PBRIDGE_INSTANCE);
     }
     if (json_len <= 0 || (size_t)json_len >= sizeof(json)) return false;
+    ESP_LOGI(TAG, "link event %s module=0x%02X seq=%lu len=%d authenticated=%d",
+             attached ? "attach" : "detach", (unsigned)module_id,
+             (unsigned long)s_link_event_seq, json_len,
+             (int)pbr_secure_authenticated());
     return pbr_send_frame(1, json);
 }
 
@@ -475,6 +488,10 @@ static void linkit_task(void *arg)
         }
         last_log_tick = now_tick;
 
+        ESP_LOGI(TAG, "state: DET=%d contact=%d attached=%d config_valid=%d auth=%d",
+                 (int)gpio_get_level(POGO_PIN_DET), (int)contact_present,
+                 (int)pbr_attached, (int)s_module_config_valid,
+                 (int)pbr_secure_authenticated());
         linkit_link_status_t st = {0};
         if (linkit_get_link_status(&st) != ESP_OK) {
             ESP_LOGW(TAG, "[LINK] status unavailable");
