@@ -10,6 +10,7 @@
 #include <QJsonDocument>
 #include <QLocalSocket>
 #include <QProcess>
+#include <QProcessEnvironment>
 #include <QTemporaryDir>
 #include <QtEndian>
 
@@ -372,6 +373,90 @@ private slots:
         socket.disconnectFromServer();
         process.kill();
         process.waitForFinished(5000);
+    }
+
+    // 方案 §4.3/§11.2：文案模型可用时 advice.req 立即回 pending，
+    // 生成完成后 daemon 用服务端主动帧推送结果（主线程不被 llama 阻塞）。
+    void asyncAdvicePush()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString backend = dir.filePath(QStringLiteral("fake-advice-backend.sh"));
+        {
+            QFile file(backend);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write("#!/bin/sh\n"
+                       "while IFS= read -r line; do\n"
+                       "  printf '%s\\n' '{\"ok\":true,\"text\":\"建议复测并关注晨间读数\","
+                       "\"confidence\":0.9,\"logprob\":-0.05}'\n"
+                       "done\n");
+            file.close();
+            QVERIFY(QFile::setPermissions(backend, QFile::ReadOwner | QFile::WriteOwner
+                                                       | QFile::ExeOwner));
+        }
+        const QString modelDir = dir.filePath(QStringLiteral("models"));
+        QVERIFY(QDir().mkpath(modelDir));
+        QFile dummy(modelDir + QStringLiteral("/advice-270m-q4_0.gguf"));
+        QVERIFY(dummy.open(QIODevice::WriteOnly));
+        dummy.write("x");
+        dummy.close();
+
+        const QString socketPath = dir.filePath(QStringLiteral("hv.sock"));
+        QProcess process;
+        process.setProgram(QString::fromUtf8(HYPERVISORD_PATH));
+        process.setArguments({QStringLiteral("--socket"), socketPath});
+        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+        env.insert(QStringLiteral("ORPI_ADVICE_TEXT_BIN"), backend);
+        env.insert(QStringLiteral("ORPI_ADVICE_TEXT_DIR"), modelDir);
+        process.setProcessEnvironment(env);
+        process.start();
+        QVERIFY2(process.waitForStarted(5000), qPrintable(process.errorString()));
+
+        QLocalSocket socket;
+        QElapsedTimer connectTimer;
+        connectTimer.start();
+        while (!QFileInfo::exists(socketPath) && connectTimer.elapsed() < 5000) QTest::qWait(20);
+        QVERIFY2(QFileInfo::exists(socketPath), qPrintable(process.readAllStandardError()));
+        socket.connectToServer(socketPath);
+        QVERIFY2(socket.waitForConnected(5000), qPrintable(socket.errorString()));
+
+        const QJsonObject hello = call(&socket, QStringLiteral("hello"),
+            {{QStringLiteral("user_id"), QStringLiteral("async-user")},
+             {QStringLiteral("protocol_versions"), QJsonArray{1}},
+             {QStringLiteral("locale"), QStringLiteral("zh-CN")}});
+        QVERIFY2(hello.value(QStringLiteral("ok")).toBool(),
+                 qPrintable(QJsonDocument(hello).toJson(QJsonDocument::Compact)));
+
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        for (int i = 2; i >= 0; --i) {
+            const QJsonObject recorded =
+                call(&socket, QStringLiteral("record"), recordParams(now - i * 60000, 150));
+            QVERIFY(recorded.value(QStringLiteral("ok")).toBool());
+        }
+        const QString asyncRequestId = ipc::newId();
+        const QJsonObject advise = call(&socket, QStringLiteral("advice.req"),
+            {{QStringLiteral("module_id"), 83},
+             {QStringLiteral("request_id"), asyncRequestId}});
+        QVERIFY2(advise.value(QStringLiteral("ok")).toBool(),
+                 qPrintable(QJsonDocument(advise).toJson(QJsonDocument::Compact)));
+        QCOMPARE(advise.value(QStringLiteral("result")).toObject()
+                     .value(QStringLiteral("status")).toString(), QStringLiteral("pending"));
+
+        // 主动帧：没有发起对应请求，只能来自 adviceResultReady。
+        const QJsonObject pushed = readResponse(&socket, 15000);
+        QVERIFY2(pushed.value(QStringLiteral("ok")).toBool(),
+                 qPrintable(QJsonDocument(pushed).toJson(QJsonDocument::Compact)));
+        const QJsonObject result = pushed.value(QStringLiteral("result")).toObject();
+        QCOMPARE(result.value(QStringLiteral("request_id")).toString(), asyncRequestId);
+        const QJsonArray items = result.value(QStringLiteral("advice")).toObject()
+                                     .value(QStringLiteral("items")).toArray();
+        QVERIFY(!items.isEmpty());
+        QVERIFY(items.first().toObject().value(QStringLiteral("text")).toString()
+                    .contains(QStringLiteral("复测")));
+
+        socket.disconnectFromServer();
+        process.terminate();
+        QVERIFY(process.waitForFinished(5000));
     }
 };
 

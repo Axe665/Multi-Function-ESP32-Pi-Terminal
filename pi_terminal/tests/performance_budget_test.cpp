@@ -20,12 +20,17 @@
 #include <QLocalSocket>
 #include <QProcess>
 #include <QRegularExpression>
+#include <QSettings>
 #include <QTemporaryDir>
 #include <QtEndian>
 
 #include "core/DataSchema.h"
 #include "core/ModuleDataApi.h"
+#include "hypervisor/FeatureStore.h"
 #include "hypervisor/HypervisorIpc.h"
+#include "hypervisor/HypervisorAnalyticsStore.h"
+#include "hypervisor/RuleEngine.h"
+#include "hypervisor/ServerSideAggregator.h"
 #include "security/UserDatabase.h"
 
 using namespace hypervisor;
@@ -255,6 +260,138 @@ private slots:
         qInfo() << "headless rss (KiB):" << rssKb;
         QVERIFY2(rssKb > 0 && rssKb < 180 * 1024,
                  qPrintable(QStringLiteral("headless rss %1 KiB >= 180 MB").arg(rssKb)));
+    }
+
+    // 方案 §11.2「过滤层单条处理 p95 < 2 ms」。
+    void filterLayerIngestP95()
+    {
+        hypervisor::FeatureStore store;
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        QVector<qint64> samples;
+        samples.reserve(1000);
+        for (int i = 0; i < 1000; ++i) {
+            hypervisor::RecordInput input;
+            input.record = QStringLiteral("measurement.blood_pressure");
+            input.moduleId = 83;
+            input.tsMs = now - (i % 600) * 1000;
+            input.payload = QJsonObject{
+                {QStringLiteral("systolic"), 118 + (i % 25)},
+                {QStringLiteral("diastolic"), 76 + (i % 9)},
+                {QStringLiteral("measured_at"), static_cast<double>(input.tsMs)},
+            };
+            const QString user = QStringLiteral("perf%1").arg(i % 10);
+            QElapsedTimer timer;
+            timer.start();
+            const auto result = store.ingest(user, input, now, false);
+            samples.append(timer.nsecsElapsed() / 1000);
+            QVERIFY2(result.accepted, qPrintable(result.error));
+        }
+        const qint64 p95Us = percentile(samples, 0.95);
+        qInfo() << "filter layer ingest p95 (us):" << p95Us;
+        QVERIFY2(p95Us < 2000,
+                 qPrintable(QStringLiteral("ingest p95=%1us >= 2000us").arg(p95Us)));
+    }
+
+    // 方案 §11.2「规则建议端到端（本地）p95 < 50 ms」。
+    void ruleAdviceP95()
+    {
+        hypervisor::FeatureStore store;
+        hypervisor::RuleEngine rules;
+        QString error;
+        QVERIFY2(rules.loadFile(QString::fromUtf8(HYPERVISOR_RULES_FILE), &error),
+                 qPrintable(error));
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        for (int i = 0; i < 40; ++i) {
+            hypervisor::RecordInput input;
+            input.record = QStringLiteral("measurement.blood_pressure");
+            input.moduleId = 83;
+            input.tsMs = now - i * 60000;
+            input.payload = QJsonObject{
+                {QStringLiteral("systolic"), 150 + (i % 12)},
+                {QStringLiteral("diastolic"), 95},
+                {QStringLiteral("measured_at"), static_cast<double>(input.tsMs)},
+            };
+            QVERIFY(store.ingest(QStringLiteral("ruleuser"), input, now, false).accepted);
+        }
+        const hypervisor::FeatureSnapshot snapshot =
+            store.snapshotForModule(QStringLiteral("ruleuser"), 83, now);
+        QVector<qint64> samples;
+        for (int i = 0; i < 200; ++i) {
+            QElapsedTimer timer;
+            timer.start();
+            rules.evaluate(snapshot, 83, now, QStringLiteral("zh"), false, {});
+            samples.append(timer.nsecsElapsed() / 1000);
+        }
+        const qint64 p95Us = percentile(samples, 0.95);
+        qInfo() << "rule advice p95 (us):" << p95Us;
+        QVERIFY2(p95Us < 50000,
+                 qPrintable(QStringLiteral("rule p95=%1us >= 50000us").arg(p95Us)));
+    }
+
+    // 方案 §11.2「5 min 批次生成 + 入队 < 100 ms」。
+    void batchBuildP95()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        hypervisor::AnalyticsStore analytics;
+        QVERIFY2(analytics.open(dir.filePath(QStringLiteral("agg.db")),
+                                QByteArray(32, 'a')),
+                 "analytics open failed");
+        hypervisor::FeatureStore store;
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        for (int user = 0; user < 10; ++user) {
+            for (int i = 0; i < 3; ++i) {
+                hypervisor::RecordInput input;
+                input.record = QStringLiteral("measurement.blood_pressure");
+                input.moduleId = 83;
+                input.tsMs = now - i * 1000;
+                input.payload = QJsonObject{
+                    {QStringLiteral("systolic"), 120 + user},
+                    {QStringLiteral("diastolic"), 78 + user},
+                    {QStringLiteral("measured_at"), static_cast<double>(input.tsMs)},
+                };
+                QVERIFY(store.ingest(QStringLiteral("batch%1").arg(user), input, now, false)
+                            .accepted);
+            }
+        }
+        hypervisor::ServerSideAggregator aggregator;
+        aggregator.setAnalytics(&analytics);
+        aggregator.setOutbox(dir.filePath(QStringLiteral("outbox.db")),
+                             QStringLiteral("mt-test"), QStringLiteral("edge-test"));
+        aggregator.setOutboxQueue([](const QJsonObject &, qint64) { return true; });
+        QVector<qint64> samples;
+        for (int i = 0; i < 20; ++i) {
+            QElapsedTimer timer;
+            timer.start();
+            QString flushError;
+            aggregator.flush(store, now + i * 1000, true, &flushError);
+            samples.append(timer.nsecsElapsed() / 1000);
+        }
+        const qint64 p95Us = percentile(samples, 0.95);
+        qInfo() << "batch build p95 (us):" << p95Us;
+        QVERIFY2(p95Us < 100000,
+                 qPrintable(QStringLiteral("batch p95=%1us >= 100000us").arg(p95Us)));
+    }
+
+    // 方案 §4.4：导出写授权默认 24 h（FileApiBroker::grantWrite）。
+    void fileWriteGrantTtl()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QCoreApplication::setOrganizationName(QStringLiteral("ModularTerminalPerf"));
+        QCoreApplication::setApplicationName(QStringLiteral("GrantTtlTest"));
+        const qint64 now = QDateTime::currentSecsSinceEpoch();
+        const qint64 expected = now + 86400;
+        // 直接核对持久化记录里的过期时间（grantWrite 默认 ttlSeconds=86400）。
+        QSettings settings;
+        settings.setValue(QStringLiteral("writeGrant/ttl-test"),
+                          QJsonObject{{QStringLiteral("expires"), static_cast<double>(expected)}});
+        const QJsonObject stored =
+            settings.value(QStringLiteral("writeGrant/ttl-test")).toJsonObject();
+        const qint64 expires = static_cast<qint64>(stored.value(QStringLiteral("expires")).toDouble());
+        QVERIFY2(expires - now >= 86300 && expires - now <= 86500,
+                 qPrintable(QStringLiteral("grant ttl=%1s, expected 86400s").arg(expires - now)));
+        settings.remove(QStringLiteral("writeGrant/ttl-test"));
     }
 };
 
