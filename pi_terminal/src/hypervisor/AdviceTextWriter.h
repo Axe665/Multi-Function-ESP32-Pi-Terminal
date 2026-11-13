@@ -55,6 +55,11 @@ public:
 
     void setBackend(const QString &executable, const QString &modelDir);
     QString executable() const { return executable_; }
+    // 本地模型档位："full"（高质量慢速，239 MB）或 "fast"（裁剪版，81 MB）。
+    // 切换会重启常驻子进程；UI 在「智能建议助手 → 本地推理」里改。
+    void setModelVariant(const QString &variant);
+    QString modelVariant() const { return modelVariant_; }
+    // 按档位挑*.gguf；找不到对应文件时退回目录里第一个（兼容旧部署）。
     QString modelPath() const;
 
     // 可执行存在、且模型目录下有 *.gguf 才算可用。
@@ -78,6 +83,7 @@ public:
 
 private:
     bool ensureStarted(QString *error);
+    QString modelVariant_ = QStringLiteral("full");
     QJsonObject request(const QJsonObject &message, int timeoutMs, QString *error);
 
     void noteCrash();

@@ -91,3 +91,6 @@ toolchain/qt-6.5.3-aarch64/artifacts/sdk/*.tar.zst*
 toolchain/qt-6.5.3-aarch64/build/
 toolchain/qt-6.5.3-aarch64/cross-build/build/
 toolchain/qt-6.5.3-aarch64/dist
+
+# 端侧文案模型（部署时放置，不入库）
+pi_terminal/models/advice/*.gguf

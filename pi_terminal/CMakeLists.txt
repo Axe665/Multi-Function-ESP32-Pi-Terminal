@@ -1414,3 +1414,8 @@ if(BUILD_TESTING AND CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm")
         message(STATUS "tests: aarch64 超时 ×${TERMINAL_TEST_TIMEOUT_SCALE}")
     endif()
 endif()
+
+# 方案 §4.3：端侧文案模型（完整版/裁剪版）
+install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/models/advice
+        DESTINATION share/orange-pi-terminal/models
+        OPTIONAL)

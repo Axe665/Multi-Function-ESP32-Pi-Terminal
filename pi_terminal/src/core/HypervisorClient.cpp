@@ -52,6 +52,12 @@ QString defaultBinary()
 
 HypervisorClient::HypervisorClient(QObject *parent) : QObject(parent)
 {
+    // 本地模型档位从 QSettings 恢复（与 UI 设置页共用同一键）。
+    QSettings settings;
+    const QString saved = settings.value(QStringLiteral("advice/modelVariant"),
+                                         QStringLiteral("full")).toString();
+    adviceModelVariant_ = saved == QStringLiteral("fast") ? QStringLiteral("fast")
+                                                          : QStringLiteral("full");
     // 方案 §4.5：L1-out 出端；无 endpoint 时 request() 立即回退本地。
     l1out_ = new L1OutClient(this);
     // 建议来源要能在正常页面看到（不只是调试页）。
@@ -1109,4 +1115,19 @@ void HypervisorClient::requestAdvice(int generation)
         emit adviceChanged();
         emit adviceCompleted(lastModuleId_, QVariantList{}, QStringLiteral("local"), code);
     });
+}
+
+void HypervisorClient::setAdviceModelVariant(const QString &variant)
+{
+    const QString next = variant == QStringLiteral("fast") ? QStringLiteral("fast")
+                                                            : QStringLiteral("full");
+    if (next == adviceModelVariant_) return;
+    adviceModelVariant_ = next;
+    QSettings settings;
+    settings.setValue(QStringLiteral("advice/modelVariant"), adviceModelVariant_);
+    emit adviceModelVariantChanged();
+    // daemon 侧切换档位并重启常驻子进程（失败时 UI 仍显示本地选择，下次 hello 再同步）。
+    sendRequest(QStringLiteral("advice.set_model"),
+                {{QStringLiteral("variant"), adviceModelVariant_}},
+                [](const QJsonObject &) {});
 }

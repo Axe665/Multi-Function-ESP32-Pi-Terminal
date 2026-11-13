@@ -55,8 +55,14 @@ class HypervisorClient : public QObject {
     Q_PROPERTY(QString adviceOrigin READ adviceOrigin NOTIFY stateChanged)
     // 模型层状态：就绪/head/LLM，按本地部署文件推断（daemon 的加载结果另见日志）。
     Q_PROPERTY(QString modelStatus READ modelStatus NOTIFY stateChanged)
+    // 本地文案模型档位：full（239 MB，高质量慢速）/ fast（81 MB，裁剪版快速）。
+    Q_PROPERTY(QString adviceModelVariant READ adviceModelVariant WRITE setAdviceModelVariant
+               NOTIFY adviceModelVariantChanged)
     // 建议页/角标（方案 §4.3/§4.5）：未读 = 未读的 watch+alert，忽略到状态变化才恢复。
     Q_PROPERTY(int adviceUnreadCount READ adviceUnreadCount NOTIFY adviceChanged)
+
+    QString adviceModelVariant() const { return adviceModelVariant_; }
+    void setAdviceModelVariant(const QString &variant);
     Q_PROPERTY(bool localInference READ localInference NOTIFY stateChanged)
     Q_PROPERTY(bool adviceReadOnly READ adviceReadOnly NOTIFY adviceChanged)
     // 方案 §4.5：历史建议（advice.history）。与 advice 分开，避免覆盖当前建议流。
@@ -126,6 +132,7 @@ public:
 
 signals:
     void stateChanged();
+    void adviceModelVariantChanged();
     void adviceChanged();
     void adviceHistoryChanged();
     void healthChanged();
@@ -192,6 +199,8 @@ private:
     QString userId_;
     QString status_ = QStringLiteral("stopped");
     QString adviceSource_ = QStringLiteral("local");
+    // 本地模型档位（full/fast），QSettings 持久化并在 hello 后同步给 daemon。
+    QString adviceModelVariant_ = QStringLiteral("full");
     QString adviceOrigin_ = QStringLiteral("rule");
     QString lastError_;
     QVariantList advice_;

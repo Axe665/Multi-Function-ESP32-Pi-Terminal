@@ -1480,6 +1480,23 @@ QJsonObject HypervisorEngine::handle(const QJsonObject &request, Session *sessio
         response = record(params, session, nowMs);
     } else if (method == QLatin1String("advise") || method == QLatin1String("advice.req")) {
         response = advise(params, session, nowMs);
+    } else if (method == QLatin1String("advice.set_model")) {
+        // 方案 §4.3：本地模型档位（full=高质量慢速 / fast=裁剪版快速）。
+        if (!session || !session->bound)
+            response = ipc::failure(QString(), QStringLiteral("NO_SESSION"),
+                                    QStringLiteral("hello required"));
+        else if (session->expiresAtMs > 0 && nowMs > session->expiresAtMs)
+            response = ipc::failure(QString(), QStringLiteral("NO_SESSION"),
+                                    QStringLiteral("session expired"));
+        else {
+            const QString variant =
+                params.value(QStringLiteral("variant")).toString().trimmed().toLower();
+            writer_.setModelVariant(variant);
+            response = ipc::success(QString(), QJsonObject{
+                {QStringLiteral("variant"), writer_.modelVariant()},
+                {QStringLiteral("available"), writer_.available()},
+            });
+        }
     } else if (method == QLatin1String("advice.history")) {
         response = adviceHistory(params, session);
     } else if (method == QLatin1String("report.now")) {

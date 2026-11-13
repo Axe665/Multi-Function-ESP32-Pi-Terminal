@@ -64,10 +64,30 @@ void AdviceTextWriter::setBackend(const QString &executable, const QString &mode
     modelDir_ = modelDir;
 }
 
+void AdviceTextWriter::setModelVariant(const QString &variant)
+{
+    const QString next = variant == QStringLiteral("fast") ? QStringLiteral("fast")
+                                                            : QStringLiteral("full");
+    if (next == modelVariant_) return;
+    modelVariant_ = next;
+    // 换模型必须重启子进程（可执行只在 ensureStarted 用 --model 拉起一次）。
+    if (process_.state() != QProcess::NotRunning) {
+        process_.closeWriteChannel();
+        if (!process_.waitForFinished(1000)) process_.kill();
+    }
+}
+
 QString AdviceTextWriter::modelPath() const
 {
     if (modelDir_.isEmpty()) return {};
     const QDir dir(modelDir_);
+    // 模型目录约定：
+    //   full -> advice-270m-q4_0.gguf（239 MB）
+    //   fast -> advice-270m-pruned-q4_0.gguf（81 MB，词表裁剪版）
+    const QString preferred = modelVariant_ == QStringLiteral("fast")
+        ? QStringLiteral("advice-270m-pruned-q4_0.gguf")
+        : QStringLiteral("advice-270m-q4_0.gguf");
+    if (QFileInfo::exists(dir.filePath(preferred))) return dir.filePath(preferred);
     const QStringList entries = dir.entryList({QStringLiteral("*.gguf")}, QDir::Files, QDir::Name);
     if (entries.isEmpty()) return {};
     return dir.filePath(entries.first());

@@ -112,6 +112,32 @@ ColumnLayout {
                 }
                 Item { Layout.fillWidth: true }
             }
+            // 本地文案模型档位（方案 §4.3）：完整版 239 MB 质量优先，
+            // 裁剪版 81 MB（词表 39,504）生成更快；切换会重启 daemon 的子进程。
+            CarText {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                fontPixelSize: Theme.fontNote
+                subdued: true
+                text: I18n.t("端侧文案模型：完整版约 239 MB，语句更自然；裁剪版约 81 MB，生成更快。")
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: Theme.gap / 2
+                Repeater {
+                    model: [
+                        { label: I18n.t("完整版（高质量慢速）"), value: "full" },
+                        { label: I18n.t("裁剪版（低质量快速）"), value: "fast" }
+                    ]
+                    delegate: CarButton {
+                        required property var modelData
+                        text: modelData.label
+                        checked: hypervisorClient.adviceModelVariant === modelData.value
+                        onClicked: hypervisorClient.adviceModelVariant = modelData.value
+                    }
+                }
+                Item { Layout.fillWidth: true }
+            }
             CarText {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
