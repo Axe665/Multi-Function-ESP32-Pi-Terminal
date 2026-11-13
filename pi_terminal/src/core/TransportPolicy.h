@@ -1,6 +1,8 @@
 #pragma once
 
+#include <QDebug>
 #include <QJsonObject>
+#include <QRegularExpression>
 #include <QString>
 
 // Product profiles select one primary session lane at a time. The PBR1
@@ -23,6 +25,22 @@ struct TransportPolicy final {
         // 插件包另租一次热点（例如包源在另一台设备上）。
         (*hostProfile)["transport_mode"] = mode;
         (*hostProfile)["package_transport"] = packageName;
+        // LAN 数据面是 TLS（§0.8.1），Pi 侧靠证书指纹认身份。模块把自己的
+        // SHA256 指纹（64 hex）放在 module_config 里上报，这里首次登记：
+        // 没有它 connectData() 会拒绝建会话，表现为「模块接不进来」。
+        const auto pin = moduleConfig.value("pin_sha256").toString();
+        static const QRegularExpression kPinPattern(QStringLiteral("^[0-9a-f]{64}$"));
+        if (kPinPattern.match(pin).hasMatch()) {
+            const auto hostPin = (*hostProfile).value("pin_sha256").toString();
+            if (hostPin.isEmpty()) {
+                (*hostProfile)["pin_sha256"] = pin;
+            } else if (hostPin != pin) {
+                // 已登记的指纹不允许被模块单方面替换——那等于模块自己能改写
+                // 信任锚。保留 host 值，让随后的 TLS 握手按预期失败。
+                qWarning().noquote()
+                    << "module pin_sha256 differs from host profile; keeping host value";
+            }
+        }
         return true;
     }
 

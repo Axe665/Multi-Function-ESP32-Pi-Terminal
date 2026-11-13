@@ -66,6 +66,9 @@ static bool s_contact_attached;
 static bool s_module_config_valid;
 static char s_module_transport_mode[32];
 static char s_module_package_transport[24];
+// 模块公钥指纹（SHA256，64 个 hex）。LAN 数据面改成 TLS 后，Pi 端靠它做
+// 证书固定；桥板只负责透传，不解析也不校验它的内容。
+static char s_module_pin_sha256[65];
 
 static uint16_t pbr_crc16(const uint8_t *data, size_t length)
 {
@@ -179,11 +182,19 @@ static bool pbr_send_link_event(bool attached, uint8_t module_id)
     if (++s_link_event_seq == 0) s_link_event_seq = 1;
     if (attached) {
         if (!s_module_config_valid) return false;
+        // 指纹随 module_config 透传给 Pi：LAN 走 TLS 后它靠这个值做证书固定。
+        // 模块没给（旧固件）时留空，Pi 侧按「未登记」拒绝，不伪造。
+        char pin_field[96];
+        if (s_module_pin_sha256[0])
+            snprintf(pin_field, sizeof(pin_field), ",\"pin_sha256\":\"%s\"", s_module_pin_sha256);
+        else
+            pin_field[0] = '\0';
         json_len = snprintf(json, sizeof(json),
             "{\"event_id\":%lu,\"event\":\"attach\",\"module_id\":%u,\"module_instance\":\"%s\","
-            "\"module_config\":{\"schema\":\"module-transport-v1\",\"transport_mode\":\"%s\",\"package_transport\":\"%s\"}}",
+            "\"module_config\":{\"schema\":\"module-transport-v1\",\"transport_mode\":\"%s\","
+            "\"package_transport\":\"%s\"%s}}",
             (unsigned long)s_link_event_seq, module_id, PBRIDGE_INSTANCE,
-            s_module_transport_mode, s_module_package_transport);
+            s_module_transport_mode, s_module_package_transport, pin_field);
     } else {
         json_len = snprintf(json, sizeof(json),
             "{\"event_id\":%lu,\"event\":\"detach\",\"module_id\":%u,\"module_instance\":\"%s\"}",
@@ -390,6 +401,7 @@ static void linkit_task(void *arg)
                 const cJSON *schema = cJSON_GetObjectItemCaseSensitive(config, "schema");
                 const cJSON *mode = cJSON_GetObjectItemCaseSensitive(config, "transport_mode");
                 const cJSON *package = cJSON_GetObjectItemCaseSensitive(config, "package_transport");
+                const cJSON *pin = cJSON_GetObjectItemCaseSensitive(config, "pin_sha256");
                 const bool valid = cJSON_IsObject(config) && cJSON_IsString(schema) &&
                     strcmp(schema->valuestring, "module-transport-v1") == 0 &&
                     cJSON_IsString(mode) &&
@@ -401,11 +413,20 @@ static void linkit_task(void *arg)
                 if (combo_valid) {
                     strlcpy(s_module_transport_mode, mode->valuestring, sizeof(s_module_transport_mode));
                     strlcpy(s_module_package_transport, package->valuestring, sizeof(s_module_package_transport));
+                    // 指纹缺失时清空而不是沿用上一块模块的：Pi 侧会把空值
+                    // 当成「未登记」去拒绝 LAN 会话，比拿错指纹去连安全。
+                    if (cJSON_IsString(pin) && strlen(pin->valuestring) == 64) {
+                        strlcpy(s_module_pin_sha256, pin->valuestring, sizeof(s_module_pin_sha256));
+                    } else {
+                        s_module_pin_sha256[0] = '\0';
+                    }
                     s_module_config_valid = true;
-                    ESP_LOGI(TAG, "module transport config accepted mode=%s package=%s",
-                             s_module_transport_mode, s_module_package_transport);
+                    ESP_LOGI(TAG, "module transport config accepted mode=%s package=%s pin=%s",
+                             s_module_transport_mode, s_module_package_transport,
+                             s_module_pin_sha256[0] ? s_module_pin_sha256 : "(none)");
                 } else {
                     s_module_config_valid = false;
+                    s_module_pin_sha256[0] = '\0';
                     ESP_LOGW(TAG, "reject invalid module transport configuration frame");
                     (void)pbr_send_frame(3, "invalid module transport configuration");
                 }
@@ -418,6 +439,7 @@ static void linkit_task(void *arg)
             if (linkit_state != LINKIT_STATE_WIRED && s_module_config_valid) {
                 ESP_LOGI(TAG, "LinkIt left wired state; discard cached module transport config");
                 s_module_config_valid = false;
+                s_module_pin_sha256[0] = '\0';
             }
             last_linkit_state = linkit_state;
         }
@@ -464,7 +486,7 @@ static void linkit_task(void *arg)
         const TickType_t pbr_now = xTaskGetTickCount();
         if (contact_present) removal_since = 0;
         else if (!removal_since) removal_since = pbr_now;
-        if (!contact_present) s_module_config_valid = false;
+        if (!contact_present) { s_module_config_valid = false; s_module_pin_sha256[0] = '\0'; }
         /* 模块通常先于 PBR 握手接入：那时 attach 只能是明文，Pi 端会丢弃。
          * 握手完成后补发一次加密 attach，否则 Pi 永远不知道模块在位。 */
         static bool s_last_authenticated;

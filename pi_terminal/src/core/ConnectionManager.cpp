@@ -238,7 +238,8 @@ void ConnectionManager::attach(const QJsonObject &e) {
         qInfo().noquote() << "Module-provided config:" << instance
                           << "schema=" << moduleConfig.value("schema").toString()
                           << "mode=" << moduleConfig.value("transport_mode").toString()
-                          << "package=" << moduleConfig.value("package_transport").toString();
+                          << "package=" << moduleConfig.value("package_transport").toString()
+                          << "pin=" << moduleConfig.value("pin_sha256").toString();
     }
     if (type == "detach") {
         // 位置事件先过槽位路由：迟到的 detach 不得解掉新设备的绑定，
