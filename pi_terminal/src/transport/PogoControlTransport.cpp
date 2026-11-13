@@ -216,6 +216,28 @@ void PogoControlTransport::readAvailable() {
                 PbrAead::Aad aad;
                 PbrAead::Result aeadResult = PbrAead::Result::Malformed;
                 if (!PbrAead::parseEnvelope(payload, &envelope, nullptr, &aad, &aeadResult)) {
+                    // 旧版桥板固件在握手成功后仍发明文 attach/detach（payload 远小于
+                    // 信封长度 30）。不做兼容的话模块永远接不进来；这里只放行这两类
+                    // 低风险事件，其余照旧丢弃，并记录来源。
+                    const QJsonObject plainEvent = PiBridge::event(payload);
+                    const QString plainName = plainEvent.value(QStringLiteral("event")).toString();
+                    if (aeadResult == PbrAead::Result::Malformed
+                        && (plainName == QLatin1String("attach")
+                            || plainName == QLatin1String("detach"))
+                        && PbrControl::payloadAcceptable(payload)) {
+                        static bool warnedPlainLinkEvent = false;
+                        if (!warnedPlainLinkEvent) {
+                            warnedPlainLinkEvent = true;
+                            qWarning().noquote()
+                                << "PBR event: 明文" << plainName
+                                << "（旧固件不支持加密业务帧），按兼容路径处理";
+                        }
+                        QJsonObject forwarded = plainEvent;
+                        forwarded[QStringLiteral("_plaintext")] = true;
+                        forwarded[QStringLiteral("_bridge_sequence")] = double(sequence);
+                        emit controlEvent(forwarded);
+                        continue;
+                    }
                     // 第 3 步失败：整帧丢弃、不回应（不给攻击者 oracle）。
                     qWarning() << "PBR event: bad envelope" << int(aeadResult);
                     continue;
@@ -285,10 +307,24 @@ void PogoControlTransport::readAvailable() {
             }
             // §6.4：ACK 没有 ttl/event_id；其余事件必须按对端单调时钟判龄。
             const QString eventName = event.value(QStringLiteral("event")).toString();
-            if (eventName != QLatin1String("ack")) {
+            // 旧版桥板固件（如 S3_PiBridge 当前主线）只注入 bridge_id/boot_id/ttl_ms，
+            // 没有 uptime_ms；拿 0 判龄会一律判过期，模块永远接不进来。
+            // 没有发送端时钟时跳过 TTL 判定并记一次，避免静默丢弃。
+            const qint64 senderUptimeMs = qint64(event.value(QStringLiteral("uptime_ms")).toDouble());
+            const bool hasSenderClock = event.value(QStringLiteral("uptime_ms")).isDouble()
+                                        && senderUptimeMs > 0;
+            if (eventName != QLatin1String("ack") && !hasSenderClock) {
+                static bool warnedNoUptime = false;
+                if (!warnedNoUptime) {
+                    warnedNoUptime = true;
+                    qWarning().noquote()
+                        << "PBR event: bridge 事件缺少 uptime_ms（旧固件），跳过 TTL 判龄";
+                }
+            }
+            if (eventName != QLatin1String("ack") && hasSenderClock) {
                 const auto ttlVerdict = EventTtl::evaluateWithOffset(
                     qint64(event.value(QStringLiteral("ttl_ms")).toDouble()),
-                    qint64(event.value(QStringLiteral("uptime_ms")).toDouble()),
+                    senderUptimeMs,
                     pbrClock_.elapsed(), ttlOffsetMs_, ttlOffsetValid_);
                 if (ttlVerdict != EventTtl::Verdict::Ok) {
                     const qint64 senderMs = qint64(event.value(QStringLiteral("uptime_ms")).toDouble());
