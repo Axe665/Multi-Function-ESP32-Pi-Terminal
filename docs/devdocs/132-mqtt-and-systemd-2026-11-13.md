@@ -101,3 +101,45 @@ WantedBy=default.target
 2. 终端的 `pi-module-terminal.service` 仍是最后一段手工 drop-in 拼的，建议把
    `40-hypervisor.conf` 的内容并进正式安装脚本；
 3. 文案模型在 Pi 3B 上的算力上限（见 devdocs 131）未变。
+
+## 四、补记：`bad hello signature` 与状态目录不一致
+
+部署 systemd 单元后，客户端点「提建议」仍然失败，日志是：
+
+```
+hypervisor client: hello failed NOT_AUTHORIZED bad hello signature
+```
+
+### 根因
+
+daemon 的 `--state-dir` 是 `~/.local/share/orpi-hypervisor`（沿用旧手工部署的路径），
+而客户端 `DeviceIdentity::defaultStateDir()` 按 XDG 规范取
+`~/.local/state/orange-pi-terminal`。两边各自 `loadOrCreate` 出了**不同的 device-salt**，
+于是派生出不同的 device-key，`hello` 的 HMAC 签名对不上 → `helloDone_` 永远 false
+→ 点「提建议」报 `not connected`。
+
+> 客户端注释里其实写了这条约束（"用户级 daemon 用的是自己的 state-dir key；
+> 此时读系统 key 会签错"），但部署时没意识到 `--state-dir` 和默认目录不是同一处。
+
+### 修复
+
+1. 把旧的 `device-salt` / `device-key` 复制到 `~/.local/state/orange-pi-terminal`
+   （**salt 必须沿用**，否则假名与聚合库密钥全部变化）；
+2. systemd 单元去掉 `--state-dir`，改用默认目录；
+3. 重启后 `analytics.db` 因密钥变化被重命名为 `.corrupt-<ts>` 并重建（历史聚合丢失，
+   用户库不受影响）。
+
+### 验证
+
+用当前 `device-key` 手工签一个 `hello{session,uid,exp,sig}` 发给 daemon：
+
+```
+signed hello ok: True
+```
+
+说明两端密钥已一致。客户端重启后重新加载 key，登录即可正常 `hello`。
+
+### 部署约束（写进 checklist）
+
+`mt-hypervisor --state-dir X` 与终端侧 `ORANGE_PI_HV_STATE_DIR`（或默认 XDG 目录）
+必须指向同一处；否则表现为**能连上但 hello 一直失败**，UI 只会显示 `not connected`。
