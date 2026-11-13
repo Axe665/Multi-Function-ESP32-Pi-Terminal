@@ -1415,7 +1415,13 @@ if(BUILD_TESTING AND CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm")
     endif()
 endif()
 
-# 方案 §4.3：端侧文案模型（完整版/裁剪版）
-install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/models/advice
-        DESTINATION share/orange-pi-terminal/models
+# 方案 §4.3：端侧文案模型（完整版/裁剪版）与子进程后端
+install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/models/advice/
+        DESTINATION share/orange-pi-terminal/models/advice-270m
+        OPTIONAL)
+install(PROGRAMS ${CMAKE_CURRENT_SOURCE_DIR}/scripts/advice_backend.py
+        DESTINATION libexec/orange-pi-terminal
+        RENAME advice-270m)
+install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/third_party/llama-aarch64/
+        DESTINATION libexec/orange-pi-terminal/llama
         OPTIONAL)

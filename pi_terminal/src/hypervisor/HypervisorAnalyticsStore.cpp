@@ -389,13 +389,27 @@ int AnalyticsStore::deleteSubjectOutbox(const QString &subject, int kAnonymity)
     // mean/slope/z/n_samples，含它的未发批次只能整批丢弃。
     int removed = 0;
     for (const Row &row : rows) {
-        // 方案 §8.3：批次里的 _subjects 是端内内部字段（出端前剔除）。
+        // 方案 §8.3：批次里的 _subjects 是端内内部字段（出端前剔除），
+        // 实际写在 aggregates[]；根字段兼容旧批次。
         // 没有该字段的旧批次无法判断是否含该 subject —— 宁可不删也不误删。
         bool hit = false;
         for (const QJsonValue &candidate : row.payload.value(QStringLiteral("_subjects")).toArray()) {
             if (candidate.toString() == prefix) {
                 hit = true;
                 break;
+            }
+        }
+        if (!hit) {
+            for (const QJsonValue &aggregateValue :
+                 row.payload.value(QStringLiteral("aggregates")).toArray()) {
+                for (const QJsonValue &candidate :
+                     aggregateValue.toObject().value(QStringLiteral("_subjects")).toArray()) {
+                    if (candidate.toString() == prefix) {
+                        hit = true;
+                        break;
+                    }
+                }
+                if (hit) break;
             }
         }
         if (!hit) continue;

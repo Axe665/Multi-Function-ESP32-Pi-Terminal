@@ -18,3 +18,11 @@ if [ "$RSS" -ge 184320 ]; then
     echo "over 180 MiB budget" >&2
     exit 1
 fi
+# 方案 §11.2/§5.10：不仅看内存，还要每个用户都真的注入过数据
+# （否则登录被 RATE_LIMITED 时脚本也会 PASS）。
+RECORDS="$(printf '%s\n' "$OUT" | grep -c "mock 1Hz forwarded" || true)"
+if [ "${RECORDS:-0}" -lt "$USERS" ]; then
+    echo "only $RECORDS users forwarded mock data (expected $USERS)" >&2
+    exit 1
+fi
+echo "mock forwarded users: $RECORDS"

@@ -257,12 +257,25 @@ void HypervisorEngine::dropSubjectFromMemoryOutbox(const QString &subject)
 {
     const QString prefix = subject.left(16);
     for (auto it = memoryOutbox_.begin(); it != memoryOutbox_.end();) {
-        // 方案 §8.3：用批次里的内部字段 _subjects 判断（与磁盘 outbox 同一口径）。
+        // 方案 §8.3：_subjects 在 aggregates[] 里（根字段兼容旧批次），与磁盘 outbox 同一口径。
         bool hit = false;
         for (const QJsonValue &candidate : it->second.value(QStringLiteral("_subjects")).toArray()) {
             if (candidate.toString() == prefix) {
                 hit = true;
                 break;
+            }
+        }
+        if (!hit) {
+            for (const QJsonValue &aggregateValue :
+                 it->second.value(QStringLiteral("aggregates")).toArray()) {
+                for (const QJsonValue &candidate :
+                     aggregateValue.toObject().value(QStringLiteral("_subjects")).toArray()) {
+                    if (candidate.toString() == prefix) {
+                        hit = true;
+                        break;
+                    }
+                }
+                if (hit) break;
             }
         }
         if (hit) {
@@ -1263,6 +1276,16 @@ QJsonObject HypervisorEngine::dbGrant(const QJsonObject &params, Session *sessio
     if (QFileInfo(dbPath).dir().dirName() != session->userId)
         return ipc::failure(QString(), QStringLiteral("NOT_AUTHORIZED"),
                             QStringLiteral("db owner mismatch"));
+    // 方案 §4.2：只读库只能来自用户数据根，系统目录一律拒绝（防被篡改宿主指向 /etc 等）。
+    static const QStringList kForbiddenRoots = {
+        QStringLiteral("/etc"), QStringLiteral("/usr"), QStringLiteral("/bin"),
+        QStringLiteral("/sbin"), QStringLiteral("/boot"), QStringLiteral("/dev"),
+        QStringLiteral("/proc"), QStringLiteral("/sys")};
+    for (const QString &root : kForbiddenRoots) {
+        if (dbPath.startsWith(root + QLatin1Char('/')))
+            return ipc::failure(QString(), QStringLiteral("NOT_AUTHORIZED"),
+                                QStringLiteral("db_path outside user data root"));
+    }
     if (!QFileInfo::exists(dbPath))
         return ipc::failure(QString(), QStringLiteral("STORAGE_UNAVAILABLE"),
                             QStringLiteral("database not found"));

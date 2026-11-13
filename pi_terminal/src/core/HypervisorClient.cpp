@@ -386,6 +386,9 @@ void HypervisorClient::sendHello()
             sendDbGrant();
             // 开关状态只在宿主持久化；每次 hello 后补发一次给 daemon。
             pushPrivacy();
+            // 模型档位同样在 host 侧持久化：daemon 重启后 UI 显示 fast 而 daemon 是 full，
+            // 必须在 hello 后补发（§4.3 档位切换）。
+            pushAdviceModelVariant();
         } else {
             setStatus(QStringLiteral("error"),
                       response.value(QStringLiteral("error")).toObject()
@@ -1126,7 +1129,12 @@ void HypervisorClient::setAdviceModelVariant(const QString &variant)
     QSettings settings;
     settings.setValue(QStringLiteral("advice/modelVariant"), adviceModelVariant_);
     emit adviceModelVariantChanged();
-    // daemon 侧切换档位并重启常驻子进程（失败时 UI 仍显示本地选择，下次 hello 再同步）。
+    pushAdviceModelVariant();
+}
+
+void HypervisorClient::pushAdviceModelVariant()
+{
+    // hello 后与切换时都走这里：daemon 侧 setModelVariant + 重启子进程。
     sendRequest(QStringLiteral("advice.set_model"),
                 {{QStringLiteral("variant"), adviceModelVariant_}},
                 [](const QJsonObject &) {});

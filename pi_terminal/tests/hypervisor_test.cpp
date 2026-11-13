@@ -1746,6 +1746,29 @@ private slots:
         QCOMPARE(predictions.first().metric, metric.metric);
     }
 
+    void outboxStripsInternalSubjects()
+    {
+        // _subjects 端内写在 aggregates[] 里（删除权用），出端前必须剔除：
+        // 根字段与每个 aggregate 里的都不能残留，否则边仓 extra=forbid 整批拒收。
+        QJsonObject batch;
+        batch.insert(QStringLiteral("schema"), QStringLiteral("orpi.telemetry.v1"));
+        batch.insert(QStringLiteral("_subjects"),
+                     QJsonArray{QStringLiteral("0123456789abcdef")});
+        batch.insert(QStringLiteral("aggregates"), QJsonArray{
+            QJsonObject{
+                {QStringLiteral("metric"), QStringLiteral("m")},
+                {QStringLiteral("_subjects"),
+                 QJsonArray{QStringLiteral("0123456789abcdef")}},
+            },
+        });
+        const QJsonObject stripped = OutboxSender::stripInternalFields(batch);
+        QVERIFY(!stripped.contains(QStringLiteral("_subjects")));
+        for (const QJsonValue &value : stripped.value(QStringLiteral("aggregates")).toArray())
+            QVERIFY(!value.toObject().contains(QStringLiteral("_subjects")));
+        // 其余字段保留（脱敏后的聚合值不能被误删）。
+        QCOMPARE(stripped.value(QStringLiteral("aggregates")).toArray().size(), 1);
+    }
+
     void serverSideAggregationIsAnonymous()
     {
         FeatureStore store;

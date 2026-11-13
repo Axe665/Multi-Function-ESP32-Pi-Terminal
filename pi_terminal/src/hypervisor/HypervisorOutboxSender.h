@@ -90,6 +90,9 @@ public:
     // 方案 §5.2：batch_id = SHA256(deviceId + from + to) 前 16 hex，由边计算；
     // 端只是按同一算法把自己的批次对回去。纯函数，便于单测。
     static QString batchIdFor(const QString &deviceId, const QByteArray &payload);
+    // 出端前剔除端内字段：根 _subjects 与 aggregates[]._subjects（删除权用）。
+    // 边仓 Aggregate 模型 extra=forbid，残留会让整批被拒（§4.6/§8.3）。
+    static QJsonObject stripInternalFields(const QJsonObject &batch);
 
     // 方案 §4.6-4：边/云返回的集体化建议只带 edge/device/module，不带 subject。
     // 纯函数，便于白名单单测；非法条目（空文本/未知 risk/越界 confidence）丢弃。

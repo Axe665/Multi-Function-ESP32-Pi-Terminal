@@ -137,8 +137,8 @@ int OutboxSender::flush(AnalyticsStore &store, qint64 nowMs)
             // 方案 §8.3：payload 里的 _subjects 是端内「删除权」用的内部字段，
             // 出端前必须剔除 —— 边/云的 Aggregate 契约不允许额外字段。
             const QByteArray stored = row.payload.toUtf8();
-            QJsonObject batch = QJsonDocument::fromJson(stored).object();
-            batch.remove(QStringLiteral("_subjects"));
+            const QJsonObject stored_batch = QJsonDocument::fromJson(stored).object();
+            const QJsonObject batch = stripInternalFields(stored_batch);
             const QByteArray payload = batch.isEmpty()
                 ? stored : QJsonDocument(batch).toJson(QJsonDocument::Compact);
             const QByteArray batchId = batchIdFor(config_.deviceId, payload).toUtf8();
@@ -398,3 +398,18 @@ void OutboxSender::ingestAdvice(AnalyticsStore &store, const QByteArray &body, q
 }
 
 }  // namespace hypervisor
+
+QJsonObject hypervisor::OutboxSender::stripInternalFields(const QJsonObject &batch)
+{
+    QJsonObject out = batch;
+    out.remove(QStringLiteral("_subjects"));
+    // _subjects 实际写在每个 aggregate 里（端内删除权用），出端前逐条剔除。
+    QJsonArray aggregates = out.value(QStringLiteral("aggregates")).toArray();
+    for (int i = 0; i < aggregates.size(); ++i) {
+        QJsonObject aggregate = aggregates.at(i).toObject();
+        aggregate.remove(QStringLiteral("_subjects"));
+        aggregates.replace(i, aggregate);
+    }
+    if (!aggregates.isEmpty()) out.insert(QStringLiteral("aggregates"), aggregates);
+    return out;
+}

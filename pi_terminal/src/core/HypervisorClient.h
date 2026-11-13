@@ -63,6 +63,7 @@ class HypervisorClient : public QObject {
 
     QString adviceModelVariant() const { return adviceModelVariant_; }
     void setAdviceModelVariant(const QString &variant);
+    void pushAdviceModelVariant();
     Q_PROPERTY(bool localInference READ localInference NOTIFY stateChanged)
     Q_PROPERTY(bool adviceReadOnly READ adviceReadOnly NOTIFY adviceChanged)
     // 方案 §4.5：历史建议（advice.history）。与 advice 分开，避免覆盖当前建议流。
