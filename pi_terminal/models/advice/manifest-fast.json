@@ -1,14 +1,12 @@
 {
-  "model_id": "advice-270m",
-  "variant": "fast",
+  "model_id": "advice-270m-pruned",
   "base": "google/gemma-3-270m",
   "quant": "q4_0",
-  "notes": "中文词表裁剪版：词表 39,504 / 参数 125.6 M / Q4_0 81 MB",
   "files": [
     {
-      "path": "advice-270m-pruned-q4_0.gguf",
-      "size": 82241536,
-      "sha256": "43b8527dbed71f459eae0901583ca61ed7809c4a788dddf10ed75e9669ec1c04"
+      "path": "advice-270m-q4_0.gguf",
+      "size": 84844992,
+      "sha256": "dfba1bb6023e2626c59958df4ed6d5b75fbc20e282a5b291f56f9146776c89c6"
     }
   ],
   "runtime": {

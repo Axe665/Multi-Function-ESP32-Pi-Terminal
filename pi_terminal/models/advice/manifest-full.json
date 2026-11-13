@@ -5,8 +5,8 @@
   "files": [
     {
       "path": "advice-270m-q4_0.gguf",
-      "size": 249612128,
-      "sha256": "9ff9820bcaf33d67fb4e23990158f96364ebb4498909708cbf9332cb91922628"
+      "size": 249578176,
+      "sha256": "237de084bd416df1f02678159c187ce31eeefce6e073df2f6fae402dbeb388ba"
     }
   ],
   "runtime": {
