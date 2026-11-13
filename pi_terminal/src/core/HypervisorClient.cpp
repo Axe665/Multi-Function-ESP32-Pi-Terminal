@@ -770,16 +770,26 @@ QVariantMap HypervisorClient::requestLocalAdvice()
 
 QString HypervisorClient::modelStatus() const
 {
-    // 端侧模型文件在 /usr/share/orange-pi-terminal/models/shared_student；
-    // LLM 兜底看 ORPI_HV_LLM_MODEL 是否指向存在的文件。
-    const QString dir = QStringLiteral("/usr/share/orange-pi-terminal/models/shared_student");
-    const bool model = QFileInfo::exists(dir + QStringLiteral("/shared_student_int8.orpi"));
-    const bool head = QFileInfo::exists(dir + QStringLiteral("/head_generic.orpi"));
-    const QString llmPath = qEnvironmentVariable("ORPI_HV_LLM_MODEL").trimmed();
-    const bool llm = !llmPath.isEmpty() && QFileInfo::exists(llmPath);
-    if (!model) return QStringLiteral("missing");
-    if (!head) return QStringLiteral("base");
-    return llm ? QStringLiteral("full") : QStringLiteral("head");
+    // 端侧文案模型（advice-270m）优先：deploy 在 /opt，deb 在 /usr/share，
+    // ORPI_ADVICE_TEXT_DIR 可覆盖。有任一 gguf 就认为「端侧模型就绪」，
+    // 不再依赖 shared_student（ONNX）是否存在。
+    const QString envDir = qEnvironmentVariable("ORPI_ADVICE_TEXT_DIR").trimmed();
+    QStringList adviceDirs;
+    if (!envDir.isEmpty()) {
+        adviceDirs.append(envDir);
+    } else {
+        adviceDirs << QStringLiteral("/opt/orange-pi-terminal/share/orange-pi-terminal/models/advice-270m")
+                   << QStringLiteral("/usr/share/orange-pi-terminal/models/advice-270m");
+    }
+    for (const QString &dir : adviceDirs) {
+        if (!dir.isEmpty() && !QDir(dir).entryList({QStringLiteral("*.gguf")}, QDir::Files).isEmpty())
+            return QStringLiteral("full");
+    }
+    // 没有文案模型时退回 shared_student 的旧口径（base/head）。
+    const QString studentDir = QStringLiteral("/usr/share/orange-pi-terminal/models/shared_student");
+    const bool student = QFileInfo::exists(studentDir + QStringLiteral("/shared_student_int8.orpi"));
+    if (!student) return QStringLiteral("missing");
+    return QStringLiteral("base");
 }
 
 QVariantMap HypervisorClient::reportNow()
