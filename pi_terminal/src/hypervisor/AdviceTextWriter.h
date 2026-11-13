@@ -23,10 +23,10 @@ class AdviceTextWriter {
 public:
     // 方案 §4.3：端侧输出 ≤40 字、p95 ≤15 s。
     static constexpr int kMaxChars = 40;
-    // 模型子进程是同步等待（llama-cli 在 Pi 3B 上 full ≈43 s、fast ≈15 s），
-    // daemon 单线程 IPC 等这么久会把 UI 全部请求卡住。这里压到 3 s：超时直接
-    // 回规则模板，保证「提建议」不拖死界面；真正的异步推理需要重构 engine 并发。
-    static constexpr int kDefaultTimeoutMs = 3000;
+    // 方案 §11.2：文案生成 p95 ≤15 s。生成跑在 worker 线程（AdviceAsyncWorker），
+    // 主线程不再被阻塞，所以这里按规格给满 15 s；超时才回规则模板。
+    // 旧值 3 s 是「同步等待卡死 daemon」时期的止血，异步化后已无必要。
+    static constexpr int kDefaultTimeoutMs = 15000;
     // 空候选时模型补的领域建议要求更高的置信度才发（§4.3）。
     static constexpr double kDomainAdviceMinConfidence = 0.6;
     // 方案 §4.3：模型 logprob 低于阈值一律回规则模板。

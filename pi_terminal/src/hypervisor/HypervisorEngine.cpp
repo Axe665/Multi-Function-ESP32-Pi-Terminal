@@ -1639,6 +1639,9 @@ QVector<AdviceItem> HypervisorEngine::modelAdvice(const FeatureSnapshot &snapsho
     for (const MetricFeature &metric : snapshot.metrics) {
         if (moduleId > 0 && metric.moduleId != moduleId) continue;
         const SharedStudentAdvisor::Result prediction = model_.evaluate(metric.windows);
+        qInfo("model advice: metric=%s valid=%d conf=%.2f risk=%s err=%s",
+              qPrintable(metric.metric), prediction.valid, prediction.confidence,
+              qPrintable(prediction.risk), qPrintable(prediction.error));
         // 方案 §4.3 增强路径：shared student 不可用时，trend-mlp 的趋势分也能补一条。
         double trendScore = -1.0;
         if (!prediction.valid && trendModel_.ready())
