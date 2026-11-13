@@ -47,15 +47,32 @@ def infer(request: dict) -> dict:
     prompt = (PROMPT_HEAD
               + json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
               + "<end_of_turn>\n<start_of_turn>model\n")
+    # llama-cli 的 libggml*/libllama* 与它同目录（libexec/.../llama），
+    # 没有 RPATH，必须显式给 LD_LIBRARY_PATH，否则 dlopen 失败。
+    llama_dir = str(HERE / "llama")
+    env = os.environ.copy()
+    env["LD_LIBRARY_PATH"] = llama_dir + (
+        ":" + env["LD_LIBRARY_PATH"] if env.get("LD_LIBRARY_PATH") else "")
     try:
         result = subprocess.run(
             [LLAMA, "-m", path, "-p", prompt, "-n", "48", "--temp", "0",
-             "-no-cnv", "--no-warmup", "-t", "4"],
-            capture_output=True, text=True, timeout=15)
+             "-st", "--no-warmup", "--no-display-prompt", "-t", "4"],
+            capture_output=True, text=True, timeout=45, env=env,
+            stdin=subprocess.DEVNULL)
     except Exception as exc:  # noqa: BLE001
-        return {"ok": False, "reason": str(exc)[:80]}
-    lines = [ln.strip() for ln in (result.stdout or "").splitlines() if ln.strip()]
-    text = lines[-1] if lines else ""
+        return {"ok": False, "reason": f"{type(exc).__name__}: {exc}"[:200]}
+    # llama-cli 的 stdout 混有 \r 进度、"> " 提示符与 [ Prompt: x t/s ] 性能行，
+    # 只取最后一段真正的生成文本。
+    text = ""
+    for line in (result.stdout or "").replace("\r", "\n").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        if line.startswith(("[", ">", "Exiting", "Loading", "llama_", "print_info")):
+            continue
+        if "t/s" in line or "n_predict" in line or "stop" in line.lower():
+            continue
+        text = line
     if not text:
         return {"ok": False, "reason": "empty"}
     return {"ok": True, "text": text[:MAX_CHARS], "confidence": 0.8}
