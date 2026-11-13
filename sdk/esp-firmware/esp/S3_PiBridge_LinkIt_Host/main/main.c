@@ -127,22 +127,35 @@ static bool pbr_send_frame(uint8_t kind, const char *json)
     const char *payload_json = json;
     const char *bridge_id = pbr_secure_bridge_id();
     if (pbr_secure_authenticated() && bridge_id && bridge_id[0] && json[0] == '{') {
-        char boot_id[9];
-        pbr_secure_boot_id_hex(boot_id);
-        // Pi 端 §6.4 用发送端单调时钟判事件年龄；只有 ttl_ms 没有 uptime_ms
-        // 时会被判过期（EVENT_EXPIRED），模块 attach 永远进不来。
-        // 但电量等事件自身已经带 uptime_ms：再注入一次会变成重复键，
+        char boot_id[33];
+        char session_id[33];
+        pbr_secure_boot_id_hex32(boot_id);
+        pbr_secure_session_id_hex(session_id);
+        // p0-control-v1 §4.2：schema / key_id / boot_id / session_id / slot_id /
+        // binding_generation 都是 attach/detach/status 的必需字段。
+        // 只注入 bridge_id + boot_id4 时，Pi 侧 PbrControl::validate 会判
+        // INVALID_MESSAGE 并静默丢弃整条事件 —— 表现为「桥板一直在发 attach，
+        // Pi 一直显示模块未接入」（实测）。boot_id 必须是 32 hex：前 8 位
+        // 保持 boot_id4，后面补零。
+        // 电量等事件自身已经带 uptime_ms：再注入一次会变成重复键，
         // Pi 端的 payloadAcceptable 会整帧拒收（实测 battery 就是这样丢的）。
         int written;
         if (strstr(json, "\"uptime_ms\"") != NULL) {
             written = snprintf(with_id, sizeof(with_id),
-                               "{\"bridge_id\":\"%s\",\"boot_id\":\"%s\",\"ttl_ms\":3000,%s",
-                               bridge_id, boot_id, json + 1);
+                               "{\"schema\":\"p0-control-v1\",\"bridge_id\":\"%s\","
+                               "\"key_id\":\"%02x\",\"boot_id\":\"%s\","
+                               "\"session_id\":\"%s\",\"binding_generation\":\"%s\","
+                               "\"slot_id\":0,\"ttl_ms\":3000,%s",
+                               bridge_id, (unsigned)pbr_secure_key_id(), boot_id,
+                               session_id, boot_id, json + 1);
         } else {
             written = snprintf(with_id, sizeof(with_id),
-                               "{\"bridge_id\":\"%s\",\"boot_id\":\"%s\",\"ttl_ms\":3000,"
-                               "\"uptime_ms\":%lld,%s",
-                               bridge_id, boot_id,
+                               "{\"schema\":\"p0-control-v1\",\"bridge_id\":\"%s\","
+                               "\"key_id\":\"%02x\",\"boot_id\":\"%s\","
+                               "\"session_id\":\"%s\",\"binding_generation\":\"%s\","
+                               "\"slot_id\":0,\"ttl_ms\":3000,\"uptime_ms\":%lld,%s",
+                               bridge_id, (unsigned)pbr_secure_key_id(), boot_id,
+                               session_id, boot_id,
                                (long long)(esp_timer_get_time() / 1000), json + 1);
         }
         if (written <= 0 || (size_t)written >= sizeof(with_id)) return false;

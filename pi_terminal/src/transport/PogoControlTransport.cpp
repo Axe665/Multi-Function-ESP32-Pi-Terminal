@@ -181,7 +181,20 @@ void PogoControlTransport::readAvailable() {
         if (direction != 1) continue;
         if (haveReceiveSequence_) {
             const quint32 distance = sequence - lastReceiveSequence_;
-            if (distance == 0 || distance >= 0x80000000u) continue;
+            if (distance == 0 || distance >= 0x80000000u) {
+                // 桥板每烧录一次就重启、序号归 1；Pi 侧若还停在旧值，
+                // 所有帧都会在这里被整帧丢弃，表现为「桥板发了但没反应」。
+                static qint64 lastSeqRejectLog = 0;
+                const qint64 nowSeqReject = QDateTime::currentMSecsSinceEpoch();
+                if (nowSeqReject - lastSeqRejectLog >= 1000) {
+                    lastSeqRejectLog = nowSeqReject;
+                    qWarning().noquote() << "PBR1 frame: 接收序号被拒 seq=" << sequence
+                                         << "last=" << lastReceiveSequence_
+                                         << "distance=" << distance
+                                         << "（对端可能已重启）";
+                }
+                continue;
+            }
         }
         lastReceiveSequence_ = sequence; haveReceiveSequence_ = true;
         if (kind == PiBridge::ControlEvent) {
@@ -223,7 +236,18 @@ void PogoControlTransport::readAvailable() {
             QByteArray plaintext = payload;
 
             if (authenticated_ && !plaintextBridgeFromEnv()) {
-                if (bridgeToPiKey_.size() != 32) continue;
+                if (bridgeToPiKey_.size() != 32) {
+                    // 握手成功却没拿到桥→Pi 会话密钥：后续所有加密帧都会静默
+                    // 丢弃，模块永远接不进来。这条必须说出来。
+                    static bool warnedNoKey = false;
+                    if (!warnedNoKey) {
+                        warnedNoKey = true;
+                        qWarning().noquote()
+                            << "PBR event: 已认证但 bridgeToPiKey_ 长度=" << bridgeToPiKey_.size()
+                            << "（应为 32），丢弃加密帧";
+                    }
+                    continue;
+                }
 
                 PbrAead::Envelope envelope;
                 PbrAead::Aad aad;
@@ -269,9 +293,38 @@ void PogoControlTransport::readAvailable() {
                     continue;
                 }
 
+                // 诊断：tag 已通过说明密钥与 AAD 完全一致，帧确实来自已认证桥板。
+                // 前 8 帧把明文原样打出来，之后降为每秒一条事件名摘要——否则
+                // 「解密成功却在后续分支被丢」看上去和「根本没解密」一模一样。
+                {
+                    static int openLogBudget = 8;
+                    static qint64 lastOpenLog = 0;
+                    const qint64 nowOpen = QDateTime::currentMSecsSinceEpoch();
+                    if (openLogBudget > 0) {
+                        --openLogBudget;
+                        qInfo().noquote() << "PBR event: 解密成功 auth_seq="
+                                          << qulonglong(envelope.authSeq)
+                                          << "len=" << plaintext.size()
+                                          << "plain=" << plaintext.left(160);
+                    } else if (nowOpen - lastOpenLog >= 1000) {
+                        lastOpenLog = nowOpen;
+                        qInfo().noquote() << "PBR event: 解密成功 auth_seq="
+                                          << qulonglong(envelope.authSeq)
+                                          << "len=" << plaintext.size()
+                                          << "event=" << PiBridge::event(plaintext)
+                                                             .value(QStringLiteral("event")).toString();
+                    }
+                }
+
                 // 第 5 步：tag 通过后序号才可信。
                 const auto seqVerdict = replay_.check(envelope.authSeq);
                 if (seqVerdict != ReplayGuard::Verdict::Accepted) {
+                    // 序号被拒 = 帧被整条丢弃。必须留下 verdict，否则表现为
+                    // 「bridge 一直发、Pi 一直没反应」。
+                    qWarning().noquote() << "PBR event: auth_seq 被拒 verdict="
+                                         << int(seqVerdict)
+                                         << "auth_seq=" << qulonglong(envelope.authSeq)
+                                         << "last_accepted=" << qulonglong(replay_.lastAccepted());
                     // 已认证对端才回 REPLAY；未认证期不回。
                     emit controlEvent(QJsonObject{{"event", "replay"},
                                                   {"auth_seq", double(envelope.authSeq)}});
@@ -404,6 +457,8 @@ void PogoControlTransport::readAvailable() {
                 const auto verdict = dedup_.check(dedupKey);
                 if (verdict == EventDedup::Verdict::Duplicate) {
                     // 重复事件：回 duplicate，不重复分派。
+                    qInfo().noquote() << "PBR event: 重复事件 event_id="
+                                      << event.value("event_id").toDouble();
                     emit controlEvent(QJsonObject{{"event", "ack"},
                                                   {"ack_event_id", event.value("event_id")},
                                                   {"result", "duplicate"}});
@@ -416,6 +471,9 @@ void PogoControlTransport::readAvailable() {
             }
 
             event["_bridge_sequence"] = double(sequence);
+            qInfo().noquote() << "PBR event: 分派 event="
+                              << event.value("event").toString()
+                              << "event_id=" << event.value("event_id").toDouble();
             emit controlEvent(event);
         }
         else if (kind == PiBridge::Error) emit error(QStringLiteral("PBR1 bridge error: ") + QString::fromUtf8(payload).left(512));
