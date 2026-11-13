@@ -93,6 +93,18 @@ Item {
                     checked: systemTools.speechEnabled
                     onToggled: systemTools.setSpeechEnabled(checked)
                 }
+                // 播报分类：重要通知（安全/连接/失败）单独开关，
+                // 与「智能建议播报」互不影响。
+                Switch {
+                    objectName: "speechNotifySwitch"
+                    Layout.fillWidth: true
+                    text: I18n.t("播报重要通知")
+                    font.pointSize: Theme.body
+                    implicitHeight: Theme.hit
+                    enabled: systemTools.speechEnabled
+                    checked: systemTools.speechNotifyEnabled
+                    onToggled: systemTools.setSpeechNotifyEnabled(checked)
+                }
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: Theme.gap / 2

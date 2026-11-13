@@ -28,6 +28,8 @@ class SystemTools : public QObject {
     Q_PROPERTY(QString filesRoot READ filesRoot CONSTANT)
     Q_PROPERTY(QVariantList removableDevices READ removableDevices NOTIFY removableDevicesChanged)
     Q_PROPERTY(bool speechEnabled READ speechEnabled NOTIFY changed)
+    Q_PROPERTY(bool speechNotifyEnabled READ speechNotifyEnabled NOTIFY changed)
+    Q_PROPERTY(bool speechAdviceEnabled READ speechAdviceEnabled NOTIFY changed)
     Q_PROPERTY(SystemVolume* systemVolume READ systemVolume CONSTANT)
     Q_PROPERTY(QString voiceId READ voiceId NOTIFY voiceChanged)
     Q_PROPERTY(QString voiceName READ voiceName NOTIFY voiceChanged)
@@ -179,6 +181,12 @@ public:
     Q_INVOKABLE bool rename(const QString &from, const QString &to);
     Q_INVOKABLE bool remove(const QString &relative);
     bool speechEnabled() const { return settings_.value("speech", true).toBool(); }
+    // 语音播报分类：重要通知（安全/连接）与智能建议分开控制，
+    // 避免用户只想听建议却被迫听所有系统提醒。
+    bool speechNotifyEnabled() const { return settings_.value("speechNotify", true).toBool(); }
+    bool speechAdviceEnabled() const { return settings_.value("speechAdvice", true).toBool(); }
+    Q_INVOKABLE void setSpeechNotifyEnabled(bool enabled);
+    Q_INVOKABLE void setSpeechAdviceEnabled(bool enabled);
     SystemVolume *systemVolume() { return &systemVolume_; }
     bool duckMediaForSpeech() const { return settings_.value("duckMediaForSpeech", true).toBool(); }
     bool speechActive() const { return speechActive_; }

@@ -146,6 +146,32 @@ ColumnLayout {
                 text: I18n.t("推理期间会暂停媒体、浏览器与天气刷新，结束后自动恢复。")
             }
 
+            // 建议播报：手动「提建议」与夜间自动推理的结果都读出来。
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: Theme.gap / 2
+                CarText {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    fontPixelSize: Theme.fontNote
+                    text: I18n.t("语音播报建议")
+                }
+                CarButton {
+                    objectName: "adviceSpeechButton"
+                    text: systemTools.speechAdviceEnabled ? I18n.t("已开启") : I18n.t("已关闭")
+                    checked: systemTools.speechAdviceEnabled
+                    enabled: systemTools.speechEnabled
+                    onClicked: systemTools.setSpeechAdviceEnabled(!systemTools.speechAdviceEnabled)
+                }
+            }
+            CarText {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                fontPixelSize: Theme.fontNote
+                subdued: true
+                text: I18n.t("总开关在「设置 → 声音与语音 → 中文语音播报」。")
+            }
+
             // 夜间自动推理：静默时段内 daemon 自己跑，不需要登录会话；
             // 连不到边时按本地推理处理，结果在登录页也会弹通知。
             Rectangle {

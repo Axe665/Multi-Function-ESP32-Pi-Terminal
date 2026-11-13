@@ -371,12 +371,21 @@ ApplicationWindow {
     }
     Connections {
         target: typeof hypervisorClient !== "undefined" ? hypervisorClient : null
+        // 智能建议播报：手动「提建议」完成后读第一条；夜间自动推理单独在
+        // onNightAdviceReady 里播。开关在「智能建议助手 → 本地推理」。
+        function onAdviceCompleted(moduleId, items, source, error) {
+            if (error || !items || items.length === 0) return
+            if (!systemTools.speechAdviceEnabled) return
+            const first = items[0] && items[0].text ? items[0].text : ""
+            if (first) Speech.say(first)
+        }
         // 夜间自动推理：daemon 广播，未登录（登录页）也要弹通知；
         // 边不可达时标题带标注，说明这是纯本地推理的结果。
         function onNightAdviceReady(text, risk, edgeReachable) {
             if (!text || !text.trim() || !win.startupComplete) return
             const title = edgeReachable ? I18n.t("夜间推理") : I18n.t("夜间推理 · 边未连接")
             win.notify(title, text, risk === "alert", I18n.t("智能建议助手"), "notifications")
+            if (systemTools.speechAdviceEnabled) Speech.say(text)
         }
     }
     Connections {
@@ -810,6 +819,10 @@ ApplicationWindow {
         recountNotifications()
         bannerTitle=title;bannerMessage=message;bannerAppName=sourceName;bannerIconName=sourceIcon;bannerTime=Qt.formatTime(new Date(),"hh:mm");bannerImportant=important
         notificationBanner.open();bannerTimer.interval=important?10000:5000;bannerTimer.restart()
+        // 全量语音播报策略：只有 important 的通知出声（安全/连接/失败类），
+        // 普通提示只进通知中心，避免把终端变成话痨。开关在「声音与语音」。
+        if(important && systemTools.speechNotifyEnabled && message)
+            Speech.say((title?title+"，":"")+message)
     }
     property string activeSession: ""
     property string pendingWriteInstance: ""
@@ -1970,7 +1983,7 @@ ApplicationWindow {
         }
         function onBridgeUnavailable() {
             win.notify("",I18n.t("超过5秒未连接控制桥，请检查USB连接。现有无线数据会话不受此提示影响。"),true,I18n.t("控制桥"),"lan")
-            systemTools.speak(I18n.t("控制桥已断开，请检查USB连接"))
+            Speech.say(I18n.t("控制桥已断开，请检查USB连接"))
         }
         function onBridgeConnectionChanged() {
             if(connectionManager.bridgeConnected) showBridgeConnectedPrompt()

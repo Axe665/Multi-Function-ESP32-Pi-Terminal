@@ -1263,6 +1263,18 @@ void SystemTools::setSpeechEnabled(bool e) {
     }
     emit changed();
 }
+void SystemTools::setSpeechNotifyEnabled(bool enabled) {
+    settings_.setValue("speechNotify", enabled);
+    settings_.sync();
+    emit changed();
+}
+
+void SystemTools::setSpeechAdviceEnabled(bool enabled) {
+    settings_.setValue("speechAdvice", enabled);
+    settings_.sync();
+    emit changed();
+}
+
 void SystemTools::setSpeechActive(bool active) {
     if (speechActive_ == active) return;
     speechActive_ = active;
