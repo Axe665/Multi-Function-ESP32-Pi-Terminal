@@ -369,12 +369,36 @@ ApplicationWindow {
         target: networkPolicy
         function onChanged() { win.applyModulePermissions() }
     }
+    // 夜间推理结果播报策略：报时开启时先攒着，在早上（5–11 点）第一次整点报时
+    // 后接着读；报时关闭时退回「收到就播」。12 h 未播则丢弃，避免播隔夜旧建议。
+    property string pendingMorningAdvice: ""
+    property double pendingMorningAdviceAt: 0
+    property string chimeExtra: ""
     // 全量检查发现的断线：AlarmEngine/TimeTools/WeatherTools 都声明了
     // announceRequested，但主界面从来没接，整点报时、天气播报、计时器提示
     // 实际一声不出。统一接到 announce()（走 Speech 单例与总开关）。
     Connections {
         target: alarmEngine
-        function onAnnounceRequested(text) { win.announce(text) }
+        // 整点报时前先准备附加文本：早上第一次报时把夜间建议拼进同一条播报，
+        // 避免两次 Speech.say 互相覆盖（单槽合并）。
+        function onChimeFired(hour) {
+            chimeExtra = ""
+            if (hour < 5 || hour > 11) return
+            if (!pendingMorningAdvice) return
+            if (pendingMorningAdviceAt > 0
+                && Date.now() - pendingMorningAdviceAt > 12 * 3600 * 1000) {
+                pendingMorningAdvice = ""
+                return
+            }
+            chimeExtra = pendingMorningAdvice
+            pendingMorningAdvice = ""
+            pendingMorningAdviceAt = 0
+        }
+        function onAnnounceRequested(text) {
+            const extra = chimeExtra
+            chimeExtra = ""
+            win.announce(extra ? text + "。" + extra : text)
+        }
     }
     Connections {
         target: timePage
@@ -400,7 +424,15 @@ ApplicationWindow {
             if (!text || !text.trim() || !win.startupComplete) return
             const title = edgeReachable ? I18n.t("夜间推理") : I18n.t("夜间推理 · 边未连接")
             win.notify(title, text, risk === "alert", I18n.t("智能建议助手"), "notifications")
-            if (systemTools.speechAdviceEnabled) Speech.say(text)
+            if (systemTools.speechAdviceEnabled) {
+                if (alarmEngine && alarmEngine.chimeEnabled) {
+                    // 等早上第一次报时一起读，夜里不出声打扰。
+                    pendingMorningAdvice = text
+                    pendingMorningAdviceAt = Date.now()
+                } else {
+                    Speech.say(text)
+                }
+            }
         }
     }
     Connections {

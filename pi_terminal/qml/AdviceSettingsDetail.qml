@@ -169,7 +169,8 @@ ColumnLayout {
                 wrapMode: Text.Wrap
                 fontPixelSize: Theme.fontNote
                 subdued: true
-                text: I18n.t("总开关在「设置 → 声音与语音 → 中文语音播报」。")
+                text: I18n.t("总开关在「设置 → 声音与语音 → 中文语音播报」。开启整点报时后，"
+                             + "夜间自动推理不再即时播报，改在早上第一次报时后连报时一起读出。")
             }
 
             // 夜间自动推理：静默时段内 daemon 自己跑，不需要登录会话；
