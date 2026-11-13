@@ -305,6 +305,26 @@ int main(int argc, char **argv)
     // 测试/联调可把 tick 调短（生产默认 60 s，对应 5 min 批次节奏）。
     const int tickMs = qEnvironmentVariableIntValue("ORPI_HV_TICK_MS");
     outboxTimer.start(tickMs > 0 ? qMax(200, tickMs) : 60000);
+    // 夜间自动推理：默认开启（23:00–07:00），可用环境变量在部署侧覆盖；
+    // 宿主登录后仍可用 advice.night 改写（写 QSettings 并下发）。
+    {
+        const bool enabledByEnv = qEnvironmentVariableIntValue("ORPI_NIGHT_ADVICE") != 0
+                                  || !qEnvironmentVariableIsSet("ORPI_NIGHT_ADVICE");
+        const QString startEnv = qEnvironmentVariable("ORPI_NIGHT_START_MIN");
+        const QString endEnv = qEnvironmentVariable("ORPI_NIGHT_END_MIN");
+        engine.setNightAdvice(enabledByEnv,
+                              startEnv.isEmpty() ? 23 * 60 : startEnv.toInt(),
+                              endEnv.isEmpty() ? 7 * 60 : endEnv.toInt());
+    }
+    // 夜间自动推理：每分钟检查静默时段；开关与时段由宿主经 advice.night 下发。
+    QTimer nightTimer;
+    QObject::connect(&nightTimer, &QTimer::timeout, [&engine] {
+        engine.tickNightAdvice(QDateTime::currentMSecsSinceEpoch());
+    });
+    // 联调可把夜间检查调短（ORPI_HV_NIGHT_TICK_MS），生产默认 60 s。
+    const int nightTickMs = qEnvironmentVariableIntValue("ORPI_HV_NIGHT_TICK_MS");
+    nightTimer.start(nightTickMs > 0 ? qMax(100, nightTickMs) : 60000);
+
     // 启动后立即 tick 一次：否则 status/cmd 要等第一个 60 s 周期才连上，
     // 界面上的「边：未连接」会白挂一分钟。
     QTimer::singleShot(500, &app, [&engine] {

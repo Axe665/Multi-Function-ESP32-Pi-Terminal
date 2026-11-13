@@ -105,8 +105,18 @@ public:
     // 方案 §4.3/§4.8：advice.req 在文案模型可用时立即回 pending，生成完成后
     // 通过这条信号把最终 payload 推给发起连接的宿主（IPC 服务端主动帧）。
     // userKey 用于把结果送回正确的会话，不落盘、不回显。
+    // 方案（夜间自动推理）：不依赖登录会话，按静默时段自动跑一轮本地推理，
+    // 结果广播给所有连接（含登录页），由宿主弹通知。
+    void setNightAdvice(bool enabled, int startMinute, int endMinute);
+    bool nightAdviceEnabled() const { return nightEnabled_; }
+    // 由 daemon 定时器每分钟调用；不在静默时段内或未到节流间隔时直接返回。
+    void tickNightAdvice(qint64 nowMs);
+    bool inQuietWindow(qint64 nowMs) const;
+
 signals:
     void adviceResultReady(const QString &userKey, const QJsonObject &message);
+    // 夜间推理/设备级建议：广播给所有连接（Server 不做会话绑定校验）。
+    void adviceBroadcast(const QJsonObject &message);
     // 主线程 → worker 线程的生成请求（排队执行，daemon 主线程不阻塞）。
     void adviceGenerationRequested(const QString &requestId, const QString &userKey,
                                    const QHash<QString, AdviceTextWriter::Input> &inputs,
@@ -206,6 +216,15 @@ private:
     QThread *adviceThread_ = nullptr;
     AdviceAsyncWorker *adviceWorker_ = nullptr;
     QHash<QString, PendingAdvice> pendingAdvice_;
+    // 夜间自动推理：静默时段 + 最近一次会话 subject（无登录时也允许本地推理）。
+    // 默认开启：静默时段（23:00–07:00）内 daemon 自主推理，不依赖登录。
+    bool nightEnabled_ = true;
+    int nightStartMinute_ = 23 * 60;
+    int nightEndMinute_ = 7 * 60;
+    qint64 lastNightRunMs_ = 0;
+    qint64 lastNightResultMs_ = 0;
+    QString lastNightText_;
+    QString lastUserKey_;
 
     FeatureStore store_;
     RuleEngine rules_;

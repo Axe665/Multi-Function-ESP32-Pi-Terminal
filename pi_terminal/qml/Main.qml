@@ -370,6 +370,16 @@ ApplicationWindow {
         function onChanged() { win.applyModulePermissions() }
     }
     Connections {
+        target: typeof hypervisorClient !== "undefined" ? hypervisorClient : null
+        // 夜间自动推理：daemon 广播，未登录（登录页）也要弹通知；
+        // 边不可达时标题带标注，说明这是纯本地推理的结果。
+        function onNightAdviceReady(text, risk, edgeReachable) {
+            if (!text || !text.trim() || !win.startupComplete) return
+            const title = edgeReachable ? I18n.t("夜间推理") : I18n.t("夜间推理 · 边未连接")
+            win.notify(title, text, risk === "alert", I18n.t("智能建议助手"), "notifications")
+        }
+    }
+    Connections {
         target: modulePageHost
         function onFileWriteAccessRequested(instance, packageId) {
             win.pendingWriteInstance = instance

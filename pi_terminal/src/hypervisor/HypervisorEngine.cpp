@@ -738,6 +738,8 @@ QJsonObject HypervisorEngine::hello(const QJsonObject &params, Session *session,
     // 方案 §4.2：subject = HMAC-SHA256(device_salt, userId)[0:8]（16 hex / 64-bit）。
     // device-salt 不可用时回退旧 SHA-256，并在 health 标注 fallback。
     session->userKey = identity_.valid() ? identity_.subjectFor(userId) : userKeyForId(userId);
+    // 夜间自动推理在没有新会话时沿用最近一次登录的 subject（只存假名，不存明文 userId）。
+    lastUserKey_ = session->userKey;
     // 方案 §11.4「subject 碰撞 0（64-bit）」：每次会话绑定登记一次，检测前缀冲突。
     registerSubject(session->userKey, userId);
     session->locale = localeOf(params.value(QStringLiteral("locale")));
@@ -928,6 +930,101 @@ void HypervisorEngine::onAdviceGenerated(const QString &requestId, const QString
             {QStringLiteral("elapsed_ms"), static_cast<double>(nowMs - pending.requestedAtMs)},
         }));
     emit adviceResultReady(pending.userKey, payload);
+}
+
+void HypervisorEngine::setNightAdvice(bool enabled, int startMinute, int endMinute)
+{
+    nightEnabled_ = enabled;
+    // 允许跨零点（23:00 → 07:00）；非法输入回默认值，不拒绝调用。
+    nightStartMinute_ = qBound(0, startMinute, 24 * 60 - 1);
+    nightEndMinute_ = qBound(0, endMinute, 24 * 60 - 1);
+    // 配置变化立即生效：清掉上一次的 30 min 节流窗口，用户打开开关马上能测到。
+    lastNightRunMs_ = 0;
+    lastNightResultMs_ = 0;
+}
+
+bool HypervisorEngine::inQuietWindow(qint64 nowMs) const
+{
+    const QDateTime local = QDateTime::fromMSecsSinceEpoch(nowMs);
+    const int minute = local.time().hour() * 60 + local.time().minute();
+    if (nightStartMinute_ == nightEndMinute_) return true;   // 全天
+    if (nightStartMinute_ < nightEndMinute_)
+        return minute >= nightStartMinute_ && minute < nightEndMinute_;
+    // 跨零点：23:00–07:00 视为 [23:00,24:00) ∪ [00:00,07:00)
+    return minute >= nightStartMinute_ || minute < nightEndMinute_;
+}
+
+void HypervisorEngine::tickNightAdvice(qint64 nowMs)
+{
+    if (!nightEnabled_) return;
+    if (!inQuietWindow(nowMs)) return;
+
+    QString text;
+    QString risk = QStringLiteral("info");
+    int moduleId = 0;
+    QString source = QStringLiteral("local");
+    if (!lastUserKey_.isEmpty()) {
+        const FeatureSnapshot snapshot = store_.snapshotForModule(lastUserKey_, 0, nowMs);
+        const QVector<AdviceItem> items =
+            rules_.evaluate(snapshot, 0, nowMs, QStringLiteral("zh"), false, {});
+        if (!items.isEmpty()) {
+            text = items.first().text;
+            risk = items.first().risk;
+            moduleId = snapshot.metrics.isEmpty() ? 0 : snapshot.metrics.first().moduleId;
+        }
+    }
+    if (text.isEmpty()) {
+        // 从未登录过 / 内存窗口已清：用设备级聚合库的最近建议兜底，仍算「自动推理」。
+        const QVector<QVariantMap> collective = analytics_.collectiveAdvice(1);
+        if (!collective.isEmpty()) {
+            text = collective.first().value(QStringLiteral("text")).toString();
+            moduleId = collective.first().value(QStringLiteral("module_id")).toInt();
+            source = QStringLiteral("edge");
+        }
+    }
+    if (text.isEmpty()) {
+        qInfo("night advice: no data yet (user=%s)", lastUserKey_.isEmpty() ? "-" : "known");
+        return;   // 没有数据就不假装有建议，也不占用节流窗口
+    }
+    // 静默时段内 30 min 一次：足够发现趋势，又不会把库刷满/反复弹通知。
+    // 必须放在「确认有结果」之后：否则启动早期无数据的那次 tick 会把窗口占满。
+    if (lastNightRunMs_ > 0 && nowMs - lastNightRunMs_ < 30LL * 60 * 1000) return;
+    lastNightRunMs_ = nowMs;
+    // 同一条文案不重复弹（用户可能在夜里被反复打扰）。
+    if (text == lastNightText_ && lastNightResultMs_ > 0
+        && nowMs - lastNightResultMs_ < 6LL * 60 * 60 * 1000)
+        return;
+    lastNightText_ = text;
+    lastNightResultMs_ = nowMs;
+
+    QJsonArray items;
+    items.append(QJsonObject{
+        {QStringLiteral("text"), text},
+        {QStringLiteral("risk"), risk},
+        {QStringLiteral("confidence"), 0.6},
+        {QStringLiteral("metric"), QString()},
+        {QStringLiteral("rule_id"), QStringLiteral("night.auto")},
+        {QStringLiteral("generated_at"), static_cast<double>(nowMs)},
+    });
+    const QJsonObject advice{
+        {QStringLiteral("schema"), QStringLiteral("orpi.advice.v1")},
+        {QStringLiteral("module_id"), moduleId},
+        {QStringLiteral("request_id"), ipc::newId()},
+        {QStringLiteral("items"), items},
+        {QStringLiteral("source"), source},
+        {QStringLiteral("origin"), QStringLiteral("night")},
+        {QStringLiteral("night"), true},
+        {QStringLiteral("generated_at"), static_cast<double>(nowMs)},
+    };
+    qInfo("night advice: broadcast module=%d risk=%s", moduleId, qPrintable(risk));
+    emit adviceBroadcast(ipc::success(
+        ipc::newId(),
+        withAck(QJsonObject{
+            {QStringLiteral("status"), QStringLiteral("ok")},
+            {QStringLiteral("night"), true},
+            {QStringLiteral("advice"), advice},
+            {QStringLiteral("edge_reachable"), outboxSender_.mqttSubscribed()},
+        })));
 }
 
 QJsonObject HypervisorEngine::adviceHistory(const QJsonObject &params, Session *session)
@@ -1716,6 +1813,22 @@ QJsonObject HypervisorEngine::handle(const QJsonObject &request, Session *sessio
             response = ipc::success(QString(), QJsonObject{
                 {QStringLiteral("variant"), writer_.modelVariant()},
                 {QStringLiteral("available"), writer_.available()},
+            });
+        }
+    } else if (method == QLatin1String("advice.night")) {
+        // 夜间自动推理：开关 + 静默时段（分钟数，允许跨零点）。
+        if (!session || !session->bound)
+            response = ipc::failure(QString(), QStringLiteral("NO_SESSION"),
+                                    QStringLiteral("hello required"));
+        else {
+            const bool enabled = params.value(QStringLiteral("enabled")).toBool();
+            const int startMin = params.value(QStringLiteral("start_min")).toInt(23 * 60);
+            const int endMin = params.value(QStringLiteral("end_min")).toInt(7 * 60);
+            setNightAdvice(enabled, startMin, endMin);
+            response = ipc::success(QString(), QJsonObject{
+                {QStringLiteral("enabled"), nightAdviceEnabled()},
+                {QStringLiteral("start_min"), startMin},
+                {QStringLiteral("end_min"), endMin},
             });
         }
     } else if (method == QLatin1String("advice.history")) {

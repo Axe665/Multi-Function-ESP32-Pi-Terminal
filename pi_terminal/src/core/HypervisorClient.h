@@ -71,6 +71,9 @@ class HypervisorClient : public QObject {
     Q_PROPERTY(bool adviceHistoryLoading READ adviceHistoryLoading NOTIFY adviceHistoryChanged)
     // 方案 §4.6-4：边/云返回的集体建议（source=edge，subject 为空）。
     Q_PROPERTY(QVariantList adviceCollective READ adviceCollective NOTIFY adviceCollectiveChanged)
+    // 夜间自动推理（未登录也生效）：开关 + 静默时段。
+    Q_PROPERTY(QVariantList nightAdvice READ nightAdvice NOTIFY nightAdviceChanged)
+    Q_PROPERTY(bool nightAdviceEnabled READ nightAdviceEnabled NOTIFY nightAdviceSettingsChanged)
     // 方案 §11.4/§4.3：daemon health（数据质量、模型可用性、磁盘水位、RTC）。
     Q_PROPERTY(QVariantMap health READ health NOTIFY healthChanged)
 
@@ -105,6 +108,11 @@ public:
     QVariantList adviceHistory() const { return adviceHistory_; }
     bool adviceHistoryLoading() const { return adviceHistoryLoading_; }
     QVariantList adviceCollective() const { return adviceCollective_; }
+    QVariantList nightAdvice() const { return nightAdvice_; }
+    bool nightAdviceEnabled() const;
+    // 夜间设置：enabled + 静默时段（分钟数，允许跨零点）。
+    Q_INVOKABLE QVariantMap nightAdviceSettings() const;
+    Q_INVOKABLE void setNightAdviceSettings(bool enabled, int startMin, int endMin);
     QVariantMap health() const { return health_; }
     // 用户点「提建议」：只在无网/按需时调用，HV 侧跑规则 + 本地模型。
     Q_INVOKABLE QVariantMap requestLocalAdvice();
@@ -140,6 +148,10 @@ signals:
     void adviceChanged();
     void adviceHistoryChanged();
     void adviceCollectiveChanged();
+    void nightAdviceChanged();
+    void nightAdviceSettingsChanged();
+    // 未登录也弹通知：daemon 的广播建议（含静默时段的自动推理结果）。
+    void nightAdviceReady(const QString &text, const QString &risk, bool edgeReachable);
     void healthChanged();
     // advise 请求完成（成功或 NO_ADVICE/错误）；供模块页 appAdvice 使用。
     // source：local（规则/回退）| api（L1-out 边/云模型，方案 §4.5）。
@@ -215,6 +227,8 @@ private:
     QVariantList advice_;
     QVariantList adviceHistory_;
     QVariantList adviceCollective_;
+    QVariantList nightAdvice_;
+    void pushNightAdvice();
     bool adviceHistoryLoading_ = false;
     QVariantMap health_;
     bool started_ = false;

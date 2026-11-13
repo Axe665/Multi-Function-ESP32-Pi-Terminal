@@ -63,6 +63,8 @@ HypervisorServer::HypervisorServer(HypervisorEngine *engine, QObject *parent)
     // 主线程发出（queued 回调），server 在主线程，直接写 socket 安全。
     connect(engine_, &HypervisorEngine::adviceResultReady, this,
             &HypervisorServer::pushAdvice, Qt::QueuedConnection);
+    connect(engine_, &HypervisorEngine::adviceBroadcast, this,
+            &HypervisorServer::broadcastAdvice, Qt::QueuedConnection);
 
     server_ = new QLocalServer(this);
     server_->setSocketOptions(QLocalServer::UserAccessOption);
@@ -182,6 +184,11 @@ void HypervisorServer::pushAdvice(const QString &userKey, const QJsonObject &mes
         if (it.value().session.userKey != userKey) continue;
         send(it.key(), message);
     }
+}
+
+void HypervisorServer::broadcastAdvice(const QJsonObject &message)
+{
+    for (auto it = clients_.begin(); it != clients_.end(); ++it) send(it.key(), message);
 }
 
 void HypervisorServer::send(QLocalSocket *socket, const QJsonObject &response)

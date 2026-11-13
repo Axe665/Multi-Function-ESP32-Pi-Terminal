@@ -245,10 +245,10 @@ void HypervisorClient::ensureProcess()
 
 void HypervisorClient::connectSocket()
 {
-    if (stopping_ || !started_ || userId_.isEmpty()) {
-        if (userId_.isEmpty()) setStatus(QStringLiteral("waiting_login"));
-        return;
-    }
+    if (stopping_ || !started_) return;
+    // 未登录也要连：只收 daemon 的夜间推理广播（不发 hello，不建会话），
+    // 否则登录页收不到「不登录也弹」的通知。
+    if (userId_.isEmpty()) setStatus(QStringLiteral("waiting_login"));
     if (socket_ && socket_->state() == QLocalSocket::ConnectedState) return;
     if (!socket_) {
         socket_ = new QLocalSocket(this);
@@ -261,13 +261,14 @@ void HypervisorClient::connectSocket()
     }
     if (socket_->state() == QLocalSocket::UnconnectedState) {
         setStatus(QStringLiteral("connecting"));
+        qInfo("hypervisor client: connecting %s", qPrintable(socketPath_));
         socket_->connectToServer(socketPath_);
     }
 }
 
 void HypervisorClient::scheduleReconnect()
 {
-    if (stopping_ || !started_ || userId_.isEmpty()) return;
+    if (stopping_ || !started_) return;
     if (reconnectTimer_ && !reconnectTimer_->isActive()) {
         // 1 s → 5 s → 30 s（封顶），成功后由 onSocketConnected 清零。
         static const int kBackoffMs[] = {1000, 5000, 30000};
@@ -282,6 +283,7 @@ void HypervisorClient::onSocketConnected()
 {
     reconnectAttempts_ = 0;
     connected_ = true;
+    qInfo("hypervisor client: connected (user=%s)", userId_.isEmpty() ? "-" : "set");
     buffer_.clear();
     assembler_.clear();
     sendHello();
@@ -389,6 +391,8 @@ void HypervisorClient::sendHello()
             // 模型档位同样在 host 侧持久化：daemon 重启后 UI 显示 fast 而 daemon 是 full，
             // 必须在 hello 后补发（§4.3 档位切换）。
             pushAdviceModelVariant();
+            // 夜间自动推理开关/时段同样在 host 侧持久化，hello 后补发。
+            pushNightAdvice();
         } else {
             setStatus(QStringLiteral("error"),
                       response.value(QStringLiteral("error")).toObject()
@@ -565,6 +569,36 @@ void HypervisorClient::onReadyRead()
         if (callback) { callback(response); continue; }
         // 方案 §4.3：异步建议的主动帧（服务端发起，id 不在 pending_ 里）。
         const QJsonObject pushResult = response.value(QStringLiteral("result")).toObject();
+        // 夜间自动推理：daemon 广播（不绑定会话），未登录也要弹通知。
+        if (pushResult.value(QStringLiteral("night")).toBool()) {
+            const QJsonObject advice = pushResult.value(QStringLiteral("advice")).toObject();
+            QVariantList items;
+            QString firstText;
+            QString firstRisk;
+            for (const QJsonValue &value : advice.value(QStringLiteral("items")).toArray()) {
+                const QJsonObject item = value.toObject();
+                const QString text = item.value(QStringLiteral("text")).toString();
+                if (text.isEmpty()) continue;
+                if (firstText.isEmpty()) {
+                    firstText = text;
+                    firstRisk = item.value(QStringLiteral("risk")).toString();
+                }
+                QVariantMap row;
+                row.insert(QStringLiteral("text"), text);
+                row.insert(QStringLiteral("risk"), item.value(QStringLiteral("risk")).toString());
+                row.insert(QStringLiteral("confidence"), item.value(QStringLiteral("confidence")).toDouble());
+                row.insert(QStringLiteral("generated_at"), item.value(QStringLiteral("generated_at")).toDouble());
+                items.append(row);
+            }
+            nightAdvice_ = items;
+            qInfo("night advice received: items=%d", items.size());
+            emit nightAdviceChanged();
+            if (!firstText.isEmpty()) {
+                emit nightAdviceReady(firstText, firstRisk,
+                                      pushResult.value(QStringLiteral("edge_reachable")).toBool());
+            }
+            continue;
+        }
         const QString pushRequestId = pushResult.value(QStringLiteral("request_id")).toString();
         if (!pendingAdviceRequestId_.isEmpty() && pushRequestId == pendingAdviceRequestId_) {
             pendingAdviceRequestId_.clear();
@@ -779,6 +813,43 @@ QVariantMap HypervisorClient::requestLocalAdvice()
         emit stateChanged();
     });
     return {{QStringLiteral("ok"), true}};
+}
+
+bool HypervisorClient::nightAdviceEnabled() const
+{
+    QSettings settings;
+    // 与 daemon 默认一致：首次启动就是开启状态（23:00–07:00）。
+    return settings.value(QStringLiteral("advice/night/enabled"), true).toBool();
+}
+
+QVariantMap HypervisorClient::nightAdviceSettings() const
+{
+    QSettings settings;
+    return {{QStringLiteral("enabled"), settings.value(QStringLiteral("advice/night/enabled"), true).toBool()},
+            {QStringLiteral("start_min"), settings.value(QStringLiteral("advice/night/start_min"), 23 * 60).toInt()},
+            {QStringLiteral("end_min"), settings.value(QStringLiteral("advice/night/end_min"), 7 * 60).toInt()}};
+}
+
+void HypervisorClient::setNightAdviceSettings(bool enabled, int startMin, int endMin)
+{
+    QSettings settings;
+    settings.setValue(QStringLiteral("advice/night/enabled"), enabled);
+    settings.setValue(QStringLiteral("advice/night/start_min"), qBound(0, startMin, 24 * 60 - 1));
+    settings.setValue(QStringLiteral("advice/night/end_min"), qBound(0, endMin, 24 * 60 - 1));
+    settings.sync();
+    emit nightAdviceSettingsChanged();
+    pushNightAdvice();
+}
+
+void HypervisorClient::pushNightAdvice()
+{
+    if (!helloDone_ || !connected_) return;
+    const QVariantMap config = nightAdviceSettings();
+    sendRequest(QStringLiteral("advice.night"),
+                {{QStringLiteral("enabled"), config.value(QStringLiteral("enabled")).toBool()},
+                 {QStringLiteral("start_min"), config.value(QStringLiteral("start_min")).toInt()},
+                 {QStringLiteral("end_min"), config.value(QStringLiteral("end_min")).toInt()}},
+                [](const QJsonObject &) {});
 }
 
 void HypervisorClient::applyAdvicePayload(const QJsonObject &advice)

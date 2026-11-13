@@ -145,6 +145,72 @@ ColumnLayout {
                 subdued: true
                 text: I18n.t("推理期间会暂停媒体、浏览器与天气刷新，结束后自动恢复。")
             }
+
+            // 夜间自动推理：静默时段内 daemon 自己跑，不需要登录会话；
+            // 连不到边时按本地推理处理，结果在登录页也会弹通知。
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.topMargin: Theme.gap / 2
+                implicitHeight: 1
+                color: Theme.outlineVariant
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: Theme.gap / 2
+                CarText {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    fontPixelSize: Theme.fontNote
+                    text: I18n.t("夜间自动推理（静默时段内自动跑，不需要登录）")
+                }
+                CarButton {
+                    text: hypervisorClient.nightAdviceEnabled ? I18n.t("已开启") : I18n.t("已关闭")
+                    checked: hypervisorClient.nightAdviceEnabled
+                    onClicked: {
+                        const s = hypervisorClient.nightAdviceSettings()
+                        hypervisorClient.setNightAdviceSettings(!s.enabled, s.start_min, s.end_min)
+                    }
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: Theme.gap / 2
+                CarText { text: I18n.t("静默时段"); fontPixelSize: Theme.fontNote }
+                ComboBox {
+                    id: nightStartBox
+                    Layout.preferredWidth: 104 * root.uiScale
+                    model: 24
+                    displayText: (currentIndex < 10 ? "0" : "") + currentIndex + ":00"
+                    onActivated: {
+                        const s = hypervisorClient.nightAdviceSettings()
+                        hypervisorClient.setNightAdviceSettings(s.enabled, currentIndex * 60, s.end_min)
+                    }
+                }
+                CarText { text: "—"; fontPixelSize: Theme.fontNote }
+                ComboBox {
+                    id: nightEndBox
+                    Layout.preferredWidth: 104 * root.uiScale
+                    model: 24
+                    displayText: (currentIndex < 10 ? "0" : "") + currentIndex + ":00"
+                    onActivated: {
+                        const s = hypervisorClient.nightAdviceSettings()
+                        hypervisorClient.setNightAdviceSettings(s.enabled, s.start_min, currentIndex * 60)
+                    }
+                }
+                Item { Layout.fillWidth: true }
+            }
+            Component.onCompleted: {
+                const s = hypervisorClient.nightAdviceSettings()
+                nightStartBox.currentIndex = Math.floor(s.start_min / 60)
+                nightEndBox.currentIndex = Math.floor(s.end_min / 60)
+            }
+            CarText {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                fontPixelSize: Theme.fontNote
+                subdued: true
+                text: I18n.t("时段可跨零点（如 23:00 — 07:00）；同一建议 6 小时内不重复通知。")
+            }
         }
     }
 
