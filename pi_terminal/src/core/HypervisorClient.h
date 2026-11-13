@@ -155,6 +155,9 @@ signals:
     void adviceHistoryChanged();
     void adviceCollectiveChanged();
     void adviceErrorChanged();
+    // daemon 确认受理（status=pending）后才发：UI 据此才打开「推理中」弹窗，
+    // 避免 NO_ADVICE 这类即时拒绝时弹窗一闪而过。
+    void adviceGenerationStarted();
     void adviceFeatureCountChanged();
     void nightAdviceChanged();
     void nightAdviceSettingsChanged();

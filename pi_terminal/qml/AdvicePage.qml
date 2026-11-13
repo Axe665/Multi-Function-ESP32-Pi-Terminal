@@ -143,8 +143,8 @@ Item {
             return
         }
         adviceRequestedByUser = true
-        localInferencePopup.open()
-        systemTools.pauseBackground()
+        // 不在这里开弹窗：等 daemon 确认受理（adviceGenerationStarted）再开，
+        // 否则 NO_ADVICE 这种即时拒绝会让弹窗一闪而过。
     }
 
     // ------------------------------------------------------ 一级内容
@@ -915,6 +915,11 @@ Item {
 
     Connections {
         target: hypervisorClient
+        // daemon 受理（pending）后才显示「推理中」，避免瞬开瞬关。
+        function onAdviceGenerationStarted() {
+            localInferencePopup.open()
+            systemTools.pauseBackground()
+        }
         function onLocalInferenceChanged() {
             if (hypervisorClient.localInference) return
             localInferencePopup.close()

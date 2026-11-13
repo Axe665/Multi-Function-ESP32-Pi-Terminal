@@ -350,7 +350,12 @@ void HypervisorClient::startHelloRefresh()
         healthTimer_ = new QTimer(this);
         healthTimer_->setInterval(30 * 1000);
         connect(healthTimer_, &QTimer::timeout, this, [this] {
-            if (connected_ && helloDone_) refreshHealth();
+            if (connected_ && helloDone_) {
+                refreshHealth();
+                // 顺带刷新可推理指标数：数据由模块上报后才出现，
+                // 缓存为 0 会让「提建议」误判无可推理数据。
+                refreshFeatureCount();
+            }
         });
     }
     healthTimer_->start();
@@ -825,6 +830,7 @@ QVariantMap HypervisorClient::requestLocalAdvice()
             pendingAdviceRequestId_ = result.value(QStringLiteral("request_id")).toString();
             localInference_ = true;
             emit stateChanged();
+            emit adviceGenerationStarted();
             return;
         }
         applyAdvicePayload(result.value(QStringLiteral("advice")).toObject());
