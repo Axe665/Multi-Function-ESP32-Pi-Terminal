@@ -809,6 +809,8 @@ QVariantMap HypervisorClient::requestLocalAdvice()
     if (!lastRecord_.isEmpty()) params.insert(QStringLiteral("record"), lastRecord_);
     adviceError_.clear();
     emit adviceErrorChanged();
+    qInfo("advice.req send module_id=%d window_ms=%lld record=%s",
+          moduleId, static_cast<long long>(lastWindowMs_), qPrintable(lastRecord_));
     sendRequest(QStringLiteral("advice.req"), params,
                 [this](const QJsonObject &response) {
         localInference_ = false;

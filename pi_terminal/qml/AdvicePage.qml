@@ -129,6 +129,7 @@ Item {
     property bool adviceRequestedByUser: false
     function requestAdvice() {
         const result = hypervisorClient.requestLocalAdvice()
+        console.log("ADVICE_CLICK ok=" + result.ok + " err=" + (result.error || ""))
         if (!result.ok) {
             // 未开始推理：不进入「推理中」，直接给一个需要确认的提示弹窗。
             const text = result.error === "no_data"
@@ -138,9 +139,7 @@ Item {
                   : result.error === "busy"
                     ? I18n.t("上一次推理还没结束，请稍候")
                     : (result.error || I18n.t("不可用"))
-            localInferencePopup.mode = "info"
-            localInferencePopup.infoText = text
-            localInferencePopup.open()
+            localInferencePopup.show("info", text)
             return
         }
         adviceRequestedByUser = true
@@ -719,6 +718,14 @@ Item {
         property string infoText: ""
         property double openedAt: 0
         onOpened: openedAt = Date.now()
+        function show(mode, text) {
+            // 先记时间再 open：onOpened 是异步的，结果如果抢在前面回来，
+            // openedAt 还是 0，最小停留会被算成负数而立刻关闭（弹窗一闪）。
+            openedAt = Date.now()
+            localInferencePopup.mode = mode
+            if (text !== undefined) localInferencePopup.infoText = text
+            localInferencePopup.open()
+        }
         contentItem: Item {
             // 内容宽度必须固定：弹窗高度由内容 implicitHeight 推出，如果文字宽度
             // 再反过来依赖弹窗的可用宽高，换行一变就会触发 implicitHeight 绑定环
@@ -789,14 +796,13 @@ Item {
     }
 
     function applyInferenceFinish(hasAdvice, text) {
+        console.log("ADVICE_FINISH hasAdvice=" + hasAdvice + " text=" + text)
         if (hasAdvice) {
             localInferencePopup.close()
             return
         }
         // 没有可给的结论：转成需要用户确认的提示，而不是自动消失。
-        localInferencePopup.mode = "info"
-        localInferencePopup.infoText = text
-        if (!localInferencePopup.visible) localInferencePopup.open()
+        localInferencePopup.show("info", text)
     }
 
     // ------------------------------------------------------ 二级：建议历史
@@ -964,10 +970,15 @@ Item {
         target: hypervisorClient
         // daemon 受理（pending）后才显示「推理中」，避免瞬开瞬关。
         function onAdviceGenerationStarted() {
-            localInferencePopup.open()
+            console.log("ADVICE_GENERATION_STARTED")
+            localInferencePopup.show("generating", "")
             systemTools.pauseBackground()
         }
         function onLocalInferenceChanged() {
+            console.log("ADVICE_INFERENCE_CHANGED local=" + hypervisorClient.localInference
+                        + " byUser=" + root.adviceRequestedByUser
+                        + " advice=" + (hypervisorClient.advice || []).length
+                        + " err=" + (hypervisorClient.adviceError || ""))
             if (hypervisorClient.localInference) return
             systemTools.resumeBackground()
             if (!root.adviceRequestedByUser) return
