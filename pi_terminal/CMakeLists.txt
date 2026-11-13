@@ -225,6 +225,7 @@ target_link_libraries(terminal_schema PUBLIC Qt6::Core)
 target_compile_options(terminal_schema PRIVATE -Wall -Wextra -Wpedantic)
 
 add_library(terminal_hypervisor STATIC
+    src/hypervisor/AdviceAsyncWorker.cpp src/hypervisor/AdviceAsyncWorker.h
     src/hypervisor/AdviceModel.cpp src/hypervisor/AdviceModel.h
     src/hypervisor/AdviceTextWriter.cpp src/hypervisor/AdviceTextWriter.h
     src/hypervisor/SharedStudentModel.cpp src/hypervisor/SharedStudentModel.h
@@ -244,6 +245,7 @@ add_library(terminal_hypervisor STATIC
     src/hypervisor/HypervisorTypes.h
     src/hypervisor/RuleEngine.cpp src/hypervisor/RuleEngine.h
     src/hypervisor/TlsRevocation.cpp src/hypervisor/TlsRevocation.h
+    src/hypervisor/TrendModelClient.cpp src/hypervisor/TrendModelClient.h
     src/hypervisor/ServerSideAggregator.cpp src/hypervisor/ServerSideAggregator.h)
 target_include_directories(terminal_hypervisor PUBLIC src)
 target_link_libraries(terminal_hypervisor PUBLIC Qt6::Core Qt6::Network OpenSSL::Crypto ${SQLCIPHER_LIB} terminal_schema)
@@ -1422,6 +1424,13 @@ install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/models/advice/
 install(PROGRAMS ${CMAKE_CURRENT_SOURCE_DIR}/scripts/advice_backend.py
         DESTINATION libexec/orange-pi-terminal
         RENAME advice-270m)
+# 方案 §4.3 增强路径：trend-mlp 子进程（缺 onnx 产物时后端自报 ok=false）。
+install(PROGRAMS ${CMAKE_CURRENT_SOURCE_DIR}/scripts/trend_model_backend.py
+        DESTINATION libexec/orange-pi-terminal
+        RENAME trend-mlp)
+install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/models/trend-mlp.onnx
+        DESTINATION share/orange-pi-terminal/models
+        OPTIONAL)
 install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/third_party/llama-aarch64/
         DESTINATION libexec/orange-pi-terminal/llama
         OPTIONAL)

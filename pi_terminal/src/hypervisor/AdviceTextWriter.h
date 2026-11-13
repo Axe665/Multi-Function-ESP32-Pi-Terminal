@@ -29,6 +29,9 @@ public:
     static constexpr int kDefaultTimeoutMs = 3000;
     // 空候选时模型补的领域建议要求更高的置信度才发（§4.3）。
     static constexpr double kDomainAdviceMinConfidence = 0.6;
+    // 方案 §4.3：模型 logprob 低于阈值一律回规则模板。
+    // 取生成 token 的平均 logprob；exp(-1.2)≈0.30，即平均置信度不足三成不发。
+    static constexpr double kDefaultMinLogprob = -1.2;
     static constexpr auto kModelName = "advice-270m";
     // 方案 §4.8：连续 3 次崩溃后本会话不再拉起子进程。
     static constexpr int kMaxCrashes = 3;
@@ -93,6 +96,8 @@ private:
 
     QString executable_;
     QString modelDir_;
+    // 方案 §4.3：可按部署覆盖的 logprob 阈值（ORPI_ADVICE_MIN_LOGPROB）。
+    double minLogprob_ = kDefaultMinLogprob;
     QProcess process_;
     int crashCount_ = 0;
 };

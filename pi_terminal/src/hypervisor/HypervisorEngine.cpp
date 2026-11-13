@@ -3,6 +3,7 @@
 
 #include "hypervisor/HypervisorIdentity.h"
 
+#include "hypervisor/AdviceAsyncWorker.h"
 #include "hypervisor/AdviceModel.h"
 #include "hypervisor/HypervisorIpc.h"
 #include "hypervisor/HypervisorPaths.h"
@@ -14,7 +15,9 @@
 #include <QDir>
 #include <QFile>
 #include <QSet>
+#include <QMetaObject>
 #include <QStorageInfo>
+#include <QThread>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -167,8 +170,15 @@ bool validatePayload(const QString &record, const QJsonObject &payload, QString 
 }
 }  // namespace
 
-HypervisorEngine::HypervisorEngine() : startedAtMs_(QDateTime::currentMSecsSinceEpoch())
+HypervisorEngine::HypervisorEngine(QObject *parent) : QObject(parent),
+                                                     startedAtMs_(QDateTime::currentMSecsSinceEpoch())
 {
+    // 方案 §4.3：文案子进程跨线程排队需要注册类型。
+    qRegisterMetaType<AdviceTextWriter::Input>();
+    qRegisterMetaType<AdviceTextWriter::Result>();
+    qRegisterMetaType<QHash<QString, AdviceTextWriter::Input>>();
+    qRegisterMetaType<QHash<QString, AdviceTextWriter::Result>>();
+    startAdviceWorker();
     // 默认目录：ORANGE_PI_HV_STATE_DIR > XDG state。失败不阻塞启动，
     // hello 会回退旧 SHA-256，并在 health 标注 fallback-sha256。
     QString identityError;
@@ -887,6 +897,39 @@ QJsonObject HypervisorEngine::record(const QJsonObject &params, Session *session
     return ipc::success(QString(), withAck(result));
 }
 
+void HypervisorEngine::onAdviceGenerated(const QString &requestId, const QString &userKey,
+                                         const QHash<QString, AdviceTextWriter::Result> &results)
+{
+    Q_UNUSED(userKey);
+    auto it = pendingAdvice_.find(requestId);
+    if (it == pendingAdvice_.end()) return;
+    PendingAdvice pending = it.value();
+    pendingAdvice_.erase(it);
+    int rewritten = 0;
+    for (AdviceItem &item : pending.items) {
+        const auto result = results.constFind(item.metric);
+        if (result == results.constEnd() || !result->ok) continue;
+        item.text = result->text;
+        // §4.3：领域建议是「低置信度补充」，不能被模型自己抬到规则建议之上。
+        item.confidence = item.ruleId == QStringLiteral("model.domain")
+                              ? qMin(result->confidence, 0.35)
+                              : result->confidence;
+        ++rewritten;
+    }
+    const qint64 nowMs = currentTimeMs();
+    QJsonObject payload = ipc::success(
+        ipc::newId(),
+        withAck(QJsonObject{
+            {QStringLiteral("status"), QStringLiteral("ok")},
+            {QStringLiteral("request_id"), requestId},
+            {QStringLiteral("advice"),
+             adviceFor(requestId, pending.moduleId, pending.items, nowMs, pending.origin)},
+            {QStringLiteral("rewritten"), rewritten},
+            {QStringLiteral("elapsed_ms"), static_cast<double>(nowMs - pending.requestedAtMs)},
+        }));
+    emit adviceResultReady(pending.userKey, payload);
+}
+
 QJsonObject HypervisorEngine::adviceHistory(const QJsonObject &params, Session *session)
 {
     if (!session || !session->bound)
@@ -904,9 +947,22 @@ QJsonObject HypervisorEngine::adviceHistory(const QJsonObject &params, Session *
             {QStringLiteral("source"), row.value(QStringLiteral("source")).toString()},
         });
     }
+    // 方案 §4.6-4：边/云返回的集体建议与个人历史并列返回，source=edge。
+    QJsonArray collective;
+    for (const QVariantMap &row : analytics_.collectiveAdvice(20)) {
+        collective.append(QJsonObject{
+            {QStringLiteral("module_id"), row.value(QStringLiteral("module_id")).toInt()},
+            {QStringLiteral("text"), row.value(QStringLiteral("text")).toString()},
+            {QStringLiteral("risk"), row.value(QStringLiteral("risk")).toString()},
+            {QStringLiteral("confidence"), row.value(QStringLiteral("confidence")).toDouble()},
+            {QStringLiteral("generated_at"), row.value(QStringLiteral("generated_at")).toDouble()},
+            {QStringLiteral("source"), row.value(QStringLiteral("source")).toString()},
+        });
+    }
     return ipc::success(QString(), QJsonObject{
         {QStringLiteral("schema"), QStringLiteral("orpi.advice.v1")},
         {QStringLiteral("items"), items},
+        {QStringLiteral("collective"), collective},
         {QStringLiteral("limit"), limit},
     });
 }
@@ -943,13 +999,18 @@ QJsonObject HypervisorEngine::advise(const QJsonObject &params, Session *session
     QVector<AdviceItem> items =
         rules_.evaluate(snapshot, moduleId, nowMs, session->locale, false, filter);
     const int ruleCount = items.size();
-    const QVector<AdviceItem> modelItems = modelAdvice(snapshot, moduleId, nowMs, items);
+    // 方案 §4.3/§11.2：文案模型可用时，规则候选与模型判断都交给 worker 线程重写，
+    // 主线程立即回 pending，不再同步等 llama-cli。
+    const bool asyncText = adviceAsyncReady();
+    QHash<QString, AdviceTextWriter::Input> deferred;
+    const QVector<AdviceItem> modelItems =
+        modelAdvice(snapshot, moduleId, nowMs, items, asyncText ? &deferred : nullptr);
     items += modelItems;
     // 方案 §4.3 第 3 条：规则候选为空时，文案模型可以补一条低置信度领域建议。
     bool domainUsed = false;
     if (items.isEmpty()) {
         AdviceItem domain;
-        if (domainAdvice(snapshot, moduleId, &domain)) {
+        if (domainAdvice(snapshot, moduleId, &domain, asyncText ? &deferred : nullptr)) {
             items.append(domain);
             domainUsed = true;
         }
@@ -957,11 +1018,53 @@ QJsonObject HypervisorEngine::advise(const QJsonObject &params, Session *session
     if (items.isEmpty())
         return ipc::failure(QString(), QStringLiteral("NO_ADVICE"), QStringLiteral("no matching rule"));
     if (requestId.isEmpty()) requestId = ipc::newId();
+    if (asyncText) {
+        // 规则候选也要走文案模型（§4.3 输入 = 特征 + 规则候选）；
+        // modelAdvice/domainAdvice 已经收集过的 metric 不重复投递。
+        const QVector<AdviceItem> snapshotItems = items;
+        for (const AdviceItem &item : snapshotItems) {
+            if (deferred.contains(item.metric)) continue;
+            WindowFeature window;
+            for (const MetricFeature &metric : snapshot.metrics) {
+                if (metric.moduleId != moduleId || metric.metric != item.metric) continue;
+                window = metric.windows.value(QStringLiteral("5m"));
+                break;
+            }
+            if (window.n <= 0) continue;
+            AdviceTextWriter::Input input;
+            input.metric = item.metric;
+            input.moduleId = moduleId;
+            input.window = window;
+            input.baselineZ = window.z;
+            input.candidates = snapshotItems;
+            const QPair<QString, QString> labelUnit = schemaLabelUnit(moduleId, item.metric);
+            input.label = labelUnit.first;
+            input.unit = labelUnit.second;
+            input.locale = session->locale;
+            deferred.insert(item.metric, input);
+        }
+    }
     // 建议落库只走 record 路径（同一命中不重复写 SQLCipher）；advice.req 保持只读，
     // 端到端延迟预算 §11.2 p95 <50 ms。
     const QString origin = ruleCount == 0 && (!modelItems.isEmpty() || domainUsed)
                                ? QStringLiteral("model")
                                : QStringLiteral("rule");
+    if (!deferred.isEmpty() && adviceWorker_) {
+        PendingAdvice pending;
+        pending.userKey = session->userKey;
+        pending.moduleId = moduleId;
+        pending.items = items;
+        pending.requestedAtMs = nowMs;
+        pending.origin = origin;
+        pendingAdvice_.insert(requestId, pending);
+        emit adviceGenerationRequested(requestId, session->userKey, deferred,
+                                       AdviceTextWriter::kDefaultTimeoutMs);
+        return ipc::success(QString(), withAck(QJsonObject{
+            {QStringLiteral("status"), QStringLiteral("pending")},
+            {QStringLiteral("request_id"), requestId},
+            {QStringLiteral("window_ms"), static_cast<double>(windowMs)},
+        }));
+    }
     const QJsonObject advice = adviceFor(requestId, moduleId, items, nowMs, origin);
     return ipc::success(QString(), withAck(QJsonObject{
         {QStringLiteral("status"), QStringLiteral("ok")},
@@ -989,6 +1092,11 @@ QJsonObject HypervisorEngine::health(qint64 nowMs) const
             {QStringLiteral("salt_path"), identity_.saltPath()},
         }},
         {QStringLiteral("outbox"), serverSide_.enabled()},
+        {QStringLiteral("trend_model"), QJsonObject{
+            {QStringLiteral("configured"), trendModel_.configured()},
+            {QStringLiteral("ready"), trendModel_.ready()},
+            {QStringLiteral("error"), trendModel_.lastError()},
+        }},
         {QStringLiteral("agg_suppressed"), serverSide_.suppressedBuckets()},
         {QStringLiteral("agg_suppressed_reason"), serverSide_.lastSuppressedReason()},
         {QStringLiteral("group_analytics"), groupAnalyticsEnabled_},
@@ -1365,9 +1473,74 @@ QJsonObject HypervisorEngine::dbGrant(const QJsonObject &params, Session *sessio
     }));
 }
 
+HypervisorEngine::~HypervisorEngine()
+{
+    if (!adviceWorker_ || !adviceThread_) return;
+    if (adviceThread_->isRunning()) {
+        // 让 worker 自己收掉常驻子进程，再退出线程循环。
+        QMetaObject::invokeMethod(adviceWorker_, "shutdown", Qt::BlockingQueuedConnection);
+        adviceThread_->quit();
+        adviceThread_->wait(3000);
+    }
+    adviceWorker_ = nullptr;
+    adviceThread_ = nullptr;
+}
+
+void HypervisorEngine::startAdviceWorker()
+{
+    if (adviceThread_) return;
+    adviceThread_ = new QThread;
+    adviceThread_->setObjectName(QStringLiteral("advice-text"));
+    adviceWorker_ = new AdviceAsyncWorker;
+    adviceWorker_->moveToThread(adviceThread_);
+    connect(adviceThread_, &QThread::finished, adviceWorker_, &QObject::deleteLater);
+    connect(adviceWorker_, &AdviceAsyncWorker::finished, this,
+            &HypervisorEngine::onAdviceGenerated, Qt::QueuedConnection);
+    connect(this, &HypervisorEngine::adviceGenerationRequested, adviceWorker_,
+            &AdviceAsyncWorker::generate, Qt::QueuedConnection);
+    adviceThread_->start();
+}
+
+void HypervisorEngine::setAdviceTextBackend(const QString &executable, const QString &modelDir)
+{
+    writer_.setBackend(executable, modelDir);
+    adviceExecutable_ = executable;
+    adviceModelDir_ = modelDir;
+    if (adviceWorker_) {
+        QMetaObject::invokeMethod(adviceWorker_, "configure", Qt::QueuedConnection,
+                                  Q_ARG(QString, executable), Q_ARG(QString, modelDir),
+                                  Q_ARG(QString, writer_.modelVariant()));
+    }
+}
+
+bool HypervisorEngine::adviceAsyncReady() const
+{
+    return adviceWorker_ && adviceThread_ && adviceThread_->isRunning() && writer_.available();
+}
+
+namespace {
+QJsonObject windowsToJson(const QMap<QString, WindowFeature> &windows)
+{
+    QJsonObject out;
+    for (auto it = windows.constBegin(); it != windows.constEnd(); ++it) {
+        const WindowFeature &window = it.value();
+        out.insert(it.key(), QJsonObject{
+            {QStringLiteral("n"), window.n},
+            {QStringLiteral("mean"), window.mean},
+            {QStringLiteral("std"), window.std},
+            {QStringLiteral("slope"), window.slope},
+            {QStringLiteral("z"), window.z},
+            {QStringLiteral("window_ms"), static_cast<double>(window.windowMs)},
+        });
+    }
+    return out;
+}
+}  // namespace
+
 QVector<AdviceItem> HypervisorEngine::modelAdvice(const FeatureSnapshot &snapshot, int moduleId,
                                                   qint64 nowMs,
-                                                  const QVector<AdviceItem> &ruleCandidates)
+                                                  const QVector<AdviceItem> &ruleCandidates,
+                                                  QHash<QString, AdviceTextWriter::Input> *deferred)
 {
     Q_UNUSED(nowMs);
     QVector<AdviceItem> out;
@@ -1375,17 +1548,24 @@ QVector<AdviceItem> HypervisorEngine::modelAdvice(const FeatureSnapshot &snapsho
     for (const MetricFeature &metric : snapshot.metrics) {
         if (moduleId > 0 && metric.moduleId != moduleId) continue;
         const SharedStudentAdvisor::Result prediction = model_.evaluate(metric.windows);
-        if (!prediction.valid) continue;
-        // 低置信度不再用 LLM 兜底：方案 §4.3 把「判断」留给规则/ONNX，
-        // 模型只在有明确风险时补一条文案。
-        if (prediction.confidence < 0.6) continue;
-        if (prediction.risk == QLatin1String("info")) continue;
+        // 方案 §4.3 增强路径：shared student 不可用时，trend-mlp 的趋势分也能补一条。
+        double trendScore = -1.0;
+        if (!prediction.valid && trendModel_.ready())
+            trendScore = trendModel_.score(metric.metric, metric.moduleId,
+                                           windowsToJson(metric.windows));
+        if (!prediction.valid && trendScore < 0.65) continue;
+        if (prediction.valid) {
+            // 低置信度不再用 LLM 兜底：方案 §4.3 把「判断」留给规则/ONNX。
+            if (prediction.confidence < 0.6) continue;
+            if (prediction.risk == QLatin1String("info")) continue;
+        }
 
         AdviceItem item;
-        item.risk = prediction.risk;
-        item.confidence = prediction.confidence;
+        item.risk = prediction.valid ? prediction.risk : QStringLiteral("watch");
+        item.confidence = prediction.valid ? prediction.confidence : trendScore;
         item.metric = metric.metric;
-        item.ruleId = QStringLiteral("model.shared_student");
+        item.ruleId = prediction.valid ? QStringLiteral("model.shared_student")
+                                       : QStringLiteral("model.trend_mlp");
 
         // 文案阶段：把窗口特征 + 7 天基线 + 规则候选交给文案模型重写；
         // 不可用或校验不过时 writer 内部已经回退成规则模板。
@@ -1399,15 +1579,23 @@ QVector<AdviceItem> HypervisorEngine::modelAdvice(const FeatureSnapshot &snapsho
         input.label = labelUnit.first;
         input.unit = labelUnit.second;
 
-        const AdviceTextWriter::Result written = writer_.write(input);
-        item.text = written.text;
-        if (written.ok) item.confidence = written.confidence;
+        if (deferred) {
+            // 异步模式：主线程只放规则模板占位，文案交给 worker 线程重写，
+            // daemon 主线程不再等 llama-cli（方案 §4.3 / §11.2）。
+            deferred->insert(metric.metric, input);
+            item.text = AdviceTextWriter::ruleTemplate(input);
+        } else {
+            const AdviceTextWriter::Result written = writer_.write(input);
+            item.text = written.text;
+            if (written.ok) item.confidence = written.confidence;
+        }
         out.append(item);
     }
     return out;
 }
 
-bool HypervisorEngine::domainAdvice(const FeatureSnapshot &snapshot, int moduleId, AdviceItem *out)
+bool HypervisorEngine::domainAdvice(const FeatureSnapshot &snapshot, int moduleId, AdviceItem *out,
+                                    QHash<QString, AdviceTextWriter::Input> *deferred)
 {
     if (!out) return false;
     // 规则与模型都没有候选时，允许文案模型补一条「低置信度领域建议」，
@@ -1426,8 +1614,17 @@ bool HypervisorEngine::domainAdvice(const FeatureSnapshot &snapshot, int moduleI
         input.label = labelUnit.first;
         input.unit = labelUnit.second;
 
-        const AdviceTextWriter::Result written = writer_.write(input);
-        if (!written.ok) continue;
+        AdviceTextWriter::Result written;
+        if (deferred) {
+            deferred->insert(metric.metric, input);
+            written.ok = true;
+            written.text = AdviceTextWriter::ruleTemplate(input);
+            written.source = QStringLiteral("template");
+            written.confidence = 0.5;
+        } else {
+            written = writer_.write(input);
+            if (!written.ok) continue;
+        }
 
         AdviceItem item;
         item.text = written.text;
@@ -1515,6 +1712,13 @@ QJsonObject HypervisorEngine::handle(const QJsonObject &request, Session *sessio
             const QString variant =
                 params.value(QStringLiteral("variant")).toString().trimmed().toLower();
             writer_.setModelVariant(variant);
+            if (adviceWorker_) {
+                // 档位切换要同时换 worker 线程里真正执行的子进程。
+                QMetaObject::invokeMethod(adviceWorker_, "configure", Qt::QueuedConnection,
+                                          Q_ARG(QString, adviceExecutable_),
+                                          Q_ARG(QString, adviceModelDir_),
+                                          Q_ARG(QString, writer_.modelVariant()));
+            }
             response = ipc::success(QString(), QJsonObject{
                 {QStringLiteral("variant"), writer_.modelVariant()},
                 {QStringLiteral("available"), writer_.available()},

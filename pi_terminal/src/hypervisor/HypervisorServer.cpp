@@ -60,6 +60,10 @@ bool peerIsCurrentUser(QLocalSocket *socket)
 HypervisorServer::HypervisorServer(HypervisorEngine *engine, QObject *parent)
     : QObject(parent), engine_(engine)
 {
+    // 主线程发出（queued 回调），server 在主线程，直接写 socket 安全。
+    connect(engine_, &HypervisorEngine::adviceResultReady, this,
+            &HypervisorServer::pushAdvice, Qt::QueuedConnection);
+
     server_ = new QLocalServer(this);
     server_->setSocketOptions(QLocalServer::UserAccessOption);
     connect(server_, &QLocalServer::newConnection, this, [this] { acceptConnection(); });
@@ -167,6 +171,16 @@ void HypervisorServer::readClient(QLocalSocket *socket)
         const QJsonObject response = engine_->handle(request, &client.session,
                                                       engine_->currentTimeMs());
         send(socket, response);
+    }
+}
+
+void HypervisorServer::pushAdvice(const QString &userKey, const QJsonObject &message)
+{
+    if (userKey.isEmpty()) return;
+    for (auto it = clients_.begin(); it != clients_.end(); ++it) {
+        if (!it.value().session.bound) continue;
+        if (it.value().session.userKey != userKey) continue;
+        send(it.key(), message);
     }
 }
 

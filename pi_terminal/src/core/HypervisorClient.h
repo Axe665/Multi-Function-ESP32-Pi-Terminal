@@ -69,6 +69,8 @@ class HypervisorClient : public QObject {
     // 方案 §4.5：历史建议（advice.history）。与 advice 分开，避免覆盖当前建议流。
     Q_PROPERTY(QVariantList adviceHistory READ adviceHistory NOTIFY adviceHistoryChanged)
     Q_PROPERTY(bool adviceHistoryLoading READ adviceHistoryLoading NOTIFY adviceHistoryChanged)
+    // 方案 §4.6-4：边/云返回的集体建议（source=edge，subject 为空）。
+    Q_PROPERTY(QVariantList adviceCollective READ adviceCollective NOTIFY adviceCollectiveChanged)
     // 方案 §11.4/§4.3：daemon health（数据质量、模型可用性、磁盘水位、RTC）。
     Q_PROPERTY(QVariantMap health READ health NOTIFY healthChanged)
 
@@ -102,6 +104,7 @@ public:
     bool adviceReadOnly() const { return adviceReadOnly_; }
     QVariantList adviceHistory() const { return adviceHistory_; }
     bool adviceHistoryLoading() const { return adviceHistoryLoading_; }
+    QVariantList adviceCollective() const { return adviceCollective_; }
     QVariantMap health() const { return health_; }
     // 用户点「提建议」：只在无网/按需时调用，HV 侧跑规则 + 本地模型。
     Q_INVOKABLE QVariantMap requestLocalAdvice();
@@ -136,6 +139,7 @@ signals:
     void adviceModelVariantChanged();
     void adviceChanged();
     void adviceHistoryChanged();
+    void adviceCollectiveChanged();
     void healthChanged();
     // advise 请求完成（成功或 NO_ADVICE/错误）；供模块页 appAdvice 使用。
     // source：local（规则/回退）| api（L1-out 边/云模型，方案 §4.5）。
@@ -196,6 +200,10 @@ private:
     int reconnectAttempts_ = 0;
     QByteArray buffer_;
     QHash<QString, Callback> pending_;
+    // 方案 §4.3：文案模型异步生成时 daemon 先回 pending，结果用主动帧回推；
+    // 这里记住待匹配的 request_id。
+    QString pendingAdviceRequestId_;
+    void applyAdvicePayload(const QJsonObject &advice);
     QString socketPath_;
     QString userId_;
     QString status_ = QStringLiteral("stopped");
@@ -206,6 +214,7 @@ private:
     QString lastError_;
     QVariantList advice_;
     QVariantList adviceHistory_;
+    QVariantList adviceCollective_;
     bool adviceHistoryLoading_ = false;
     QVariantMap health_;
     bool started_ = false;

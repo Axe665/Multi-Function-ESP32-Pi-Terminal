@@ -62,6 +62,9 @@ void AdviceTextWriter::setBackend(const QString &executable, const QString &mode
 {
     executable_ = executable;
     modelDir_ = modelDir;
+    bool ok = false;
+    const double configured = qEnvironmentVariable("ORPI_ADVICE_MIN_LOGPROB").toDouble(&ok);
+    if (ok) minLogprob_ = configured;
 }
 
 void AdviceTextWriter::setModelVariant(const QString &variant)
@@ -314,10 +317,25 @@ AdviceTextWriter::Result AdviceTextWriter::write(const Input &input, int timeout
         result.rejectReason = reject;
         return result;
     }
+    // 方案 §4.3：logprob 低于阈值一律回规则模板。
+    // 后端给 null/缺省时退回模型自报的 confidence（兼容只走 llama-cli 的部署）。
+    const QJsonValue logprobValue = response.value(QStringLiteral("logprob"));
+    double reported = response.value(QStringLiteral("confidence")).toDouble(0.0);
+    if (!logprobValue.isUndefined() && !logprobValue.isNull()) {
+        const double logprob = logprobValue.toDouble(0.0);
+        if (logprob < minLogprob_) {
+            result.text = ruleTemplate(input);
+            result.rejectReason = QStringLiteral("low_logprob");
+            return result;
+        }
+        // 平均 logprob → 概率；与模型自报值取小，避免后端虚高。
+        const double fromLogprob = std::exp(logprob);
+        reported = reported > 0 ? qMin(reported, fromLogprob) : fromLogprob;
+    }
     result.ok = true;
     result.source = QStringLiteral("llm");
     result.text = text;
-    result.confidence = response.value(QStringLiteral("confidence")).toDouble(0.5);
+    result.confidence = reported > 0 ? reported : 0.5;
     if (result.confidence <= 0) result.confidence = 0.5;
     return result;
 }

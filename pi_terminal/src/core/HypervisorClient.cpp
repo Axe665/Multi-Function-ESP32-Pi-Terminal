@@ -562,7 +562,16 @@ void HypervisorClient::onReadyRead()
         if (!complete || response.isEmpty()) continue;
         const QString id = response.value(QStringLiteral("id")).toString();
         const auto callback = pending_.take(id);
-        if (callback) callback(response);
+        if (callback) { callback(response); continue; }
+        // 方案 §4.3：异步建议的主动帧（服务端发起，id 不在 pending_ 里）。
+        const QJsonObject pushResult = response.value(QStringLiteral("result")).toObject();
+        const QString pushRequestId = pushResult.value(QStringLiteral("request_id")).toString();
+        if (!pendingAdviceRequestId_.isEmpty() && pushRequestId == pendingAdviceRequestId_) {
+            pendingAdviceRequestId_.clear();
+            localInference_ = false;
+            emit stateChanged();
+            applyAdvicePayload(pushResult.value(QStringLiteral("advice")).toObject());
+        }
     }
 }
 
@@ -695,6 +704,20 @@ QVariantMap HypervisorClient::requestAdviceHistory()
         // 历史与当前建议流分开存：历史页只读，不能覆盖「提建议」出来的结果。
         adviceHistory_ = items;
         emit adviceHistoryChanged();
+        QVariantList collective;
+        for (const QJsonValue &value : advice.value(QStringLiteral("collective")).toArray()) {
+            const QJsonObject item = value.toObject();
+            QVariantMap row;
+            row.insert(QStringLiteral("text"), item.value(QStringLiteral("text")).toString());
+            row.insert(QStringLiteral("risk"), item.value(QStringLiteral("risk")).toString());
+            row.insert(QStringLiteral("confidence"), item.value(QStringLiteral("confidence")).toDouble());
+            row.insert(QStringLiteral("module_id"), item.value(QStringLiteral("module_id")).toInt());
+            row.insert(QStringLiteral("source"), item.value(QStringLiteral("source")).toString());
+            row.insert(QStringLiteral("generated_at"), item.value(QStringLiteral("generated_at")).toDouble());
+            collective.append(row);
+        }
+        adviceCollective_ = collective;
+        emit adviceCollectiveChanged();
     });
     return {{QStringLiteral("ok"), true}};
 }
@@ -736,26 +759,16 @@ QVariantMap HypervisorClient::requestLocalAdvice()
                           << "code=" << response.value(QStringLiteral("error")).toObject()
                                  .value(QStringLiteral("code")).toString();
         if (!response.value(QStringLiteral("ok")).toBool()) return;
-        const QJsonObject advice = response.value(QStringLiteral("result")).toObject()
-                                       .value(QStringLiteral("advice")).toObject();
-        QVariantList items;
-        for (const QJsonValue &value : advice.value(QStringLiteral("items")).toArray()) {
-            const QJsonObject item = value.toObject();
-            QVariantMap row;
-            row.insert(QStringLiteral("text"), item.value(QStringLiteral("text")).toString());
-            row.insert(QStringLiteral("risk"), item.value(QStringLiteral("risk")).toString());
-            row.insert(QStringLiteral("confidence"), item.value(QStringLiteral("confidence")).toDouble());
-            row.insert(QStringLiteral("metric"), item.value(QStringLiteral("metric")).toString());
-            row.insert(QStringLiteral("ruleId"), item.value(QStringLiteral("rule_id")).toString());
-            row.insert(QStringLiteral("module_id"), advice.value(QStringLiteral("module_id")).toInt());
-            row.insert(QStringLiteral("generated_at"), item.value(QStringLiteral("generated_at")).toDouble());
-            items.append(row);
+        const QJsonObject result = response.value(QStringLiteral("result")).toObject();
+        const QString status = result.value(QStringLiteral("status")).toString();
+        if (status == QLatin1String("pending")) {
+            // 文案模型在 worker 线程生成中：保持 localInference_，等主动帧。
+            pendingAdviceRequestId_ = result.value(QStringLiteral("request_id")).toString();
+            localInference_ = true;
+            emit stateChanged();
+            return;
         }
-        advice_ = items;
-        qInfo().noquote() << "advice.req items=" << items.size();
-        const QString origin = advice.value(QStringLiteral("origin")).toString();
-        if (!origin.isEmpty() && adviceOrigin_ != origin) adviceOrigin_ = origin;
-        emit adviceChanged();
+        applyAdvicePayload(result.value(QStringLiteral("advice")).toObject());
     });
     // 默认 60 s，设置页可改；超时按取消处理，回退规则建议。
     QSettings timeoutSettings;
@@ -766,6 +779,28 @@ QVariantMap HypervisorClient::requestLocalAdvice()
         emit stateChanged();
     });
     return {{QStringLiteral("ok"), true}};
+}
+
+void HypervisorClient::applyAdvicePayload(const QJsonObject &advice)
+{
+    QVariantList items;
+    for (const QJsonValue &value : advice.value(QStringLiteral("items")).toArray()) {
+        const QJsonObject item = value.toObject();
+        QVariantMap row;
+        row.insert(QStringLiteral("text"), item.value(QStringLiteral("text")).toString());
+        row.insert(QStringLiteral("risk"), item.value(QStringLiteral("risk")).toString());
+        row.insert(QStringLiteral("confidence"), item.value(QStringLiteral("confidence")).toDouble());
+        row.insert(QStringLiteral("metric"), item.value(QStringLiteral("metric")).toString());
+        row.insert(QStringLiteral("ruleId"), item.value(QStringLiteral("rule_id")).toString());
+        row.insert(QStringLiteral("module_id"), advice.value(QStringLiteral("module_id")).toInt());
+        row.insert(QStringLiteral("generated_at"), item.value(QStringLiteral("generated_at")).toDouble());
+        items.append(row);
+    }
+    advice_ = items;
+    qInfo().noquote() << "advice items=" << items.size();
+    const QString origin = advice.value(QStringLiteral("origin")).toString();
+    if (!origin.isEmpty() && adviceOrigin_ != origin) adviceOrigin_ = origin;
+    emit adviceChanged();
 }
 
 QString HypervisorClient::modelStatus() const

@@ -199,6 +199,13 @@ int main(int argc, char **argv)
                              QStringLiteral("/usr/libexec/orange-pi-terminal/advice-270m")),
         qEnvironmentVariable("ORPI_ADVICE_TEXT_DIR",
                              QStringLiteral("/usr/share/orange-pi-terminal/models/advice-270m")));
+    // 方案 §4.3 增强路径：trend-mlp 子进程。缺产物或 onnxruntime 时后端返回
+    // ok=false，引擎自动回退 shared student / 规则，不影响主链路。
+    engine.setTrendModelBackend(
+        qEnvironmentVariable("ORPI_TREND_MODEL_BIN",
+                             QStringLiteral("/usr/libexec/orange-pi-terminal/trend-mlp")),
+        qEnvironmentVariable("ORPI_TREND_MODEL_PATH",
+                             QStringLiteral("/usr/share/orange-pi-terminal/models/trend-mlp.onnx")));
     // 方案 §4.6：生产单元用 EnvironmentFile 下发地址；CLI 参数优先，便于联调。
     const QString envMqttHost = qEnvironmentVariable("ORPI_HV_MQTT_HOST").trimmed();
     if (parser.isSet(mqttHostOption) || !envMqttHost.isEmpty()) {

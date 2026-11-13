@@ -8,20 +8,27 @@
 #include "hypervisor/RuleEngine.h"
 #include "core/DataSchema.h"
 #include "hypervisor/ServerSideAggregator.h"
+#include "hypervisor/TrendModelClient.h"
 #include "hypervisor/AdviceTextWriter.h"
 #include "hypervisor/SharedStudentAdvisor.h"
 
 #include <QHash>
 #include <QJsonObject>
+#include <QObject>
 #include <QPair>
 #include <QString>
 #include <QVector>
 
+class QThread;
+
 namespace hypervisor {
 
+class AdviceAsyncWorker;
 class DeviceAdvertiser;
 
-class HypervisorEngine {
+class HypervisorEngine : public QObject {
+    Q_OBJECT
+
 public:
     struct Session {
         bool bound = false;
@@ -34,7 +41,8 @@ public:
         QString locale = QStringLiteral("zh");
     };
 
-    HypervisorEngine();
+    explicit HypervisorEngine(QObject *parent = nullptr);
+    ~HypervisorEngine() override;
 
     bool loadRulesFile(const QString &path, QString *error = nullptr);
     bool loadRulesJson(const QJsonObject &root, QString *error = nullptr);
@@ -63,10 +71,12 @@ public:
     // 测试/部署可覆盖 analytics.db 路径；默认 <state-dir>/analytics.db。
     void setAnalyticsPath(const QString &path);
     // 方案 §4.3 文案生成后端：可执行 + 模型目录；缺一即回规则模板。
-    void setAdviceTextBackend(const QString &executable, const QString &modelDir)
-    {
-        writer_.setBackend(executable, modelDir);
+    void setAdviceTextBackend(const QString &executable, const QString &modelDir);
+    // 方案 §4.3 增强路径：trend-mlp 子进程（缺产物/运行时自动降级）。
+    void setTrendModelBackend(const QString &executable, const QString &modelPath) {
+        trendModel_.setBackend(executable, modelPath);
     }
+    bool trendModelReady() const { return trendModel_.ready(); }
     bool adviceTextAvailable() const { return writer_.available(); }
     QString adviceTextModelPath() const { return writer_.modelPath(); }
 
@@ -91,6 +101,22 @@ public:
     int ruleCount() const { return rules_.ruleCount(); }
 
     QJsonObject handle(const QJsonObject &request, Session *session, qint64 nowMs);
+
+    // 方案 §4.3/§4.8：advice.req 在文案模型可用时立即回 pending，生成完成后
+    // 通过这条信号把最终 payload 推给发起连接的宿主（IPC 服务端主动帧）。
+    // userKey 用于把结果送回正确的会话，不落盘、不回显。
+signals:
+    void adviceResultReady(const QString &userKey, const QJsonObject &message);
+    // 主线程 → worker 线程的生成请求（排队执行，daemon 主线程不阻塞）。
+    void adviceGenerationRequested(const QString &requestId, const QString &userKey,
+                                   const QHash<QString, AdviceTextWriter::Input> &inputs,
+                                   int timeoutMs);
+
+private slots:
+    void onAdviceGenerated(const QString &requestId, const QString &userKey,
+                           const QHash<QString, AdviceTextWriter::Result> &results);
+
+public:
     // 方案 §11.4 数据质量：端内可自证的四项（批次到达率/补传完整率需边侧对账）。
     // 只统计本进程生命周期内的事件，daemon 重启清零。
     struct QualityCounters {
@@ -156,17 +182,37 @@ private:
     // 方案 §4.3：模型层只补趋势/统计异常，方向/安全语义仍以规则为准。
     // ruleCandidates 是规则已经给出的候选，文案阶段把它们交给文案模型重写。
     QVector<AdviceItem> modelAdvice(const FeatureSnapshot &snapshot, int moduleId, qint64 nowMs,
-                                    const QVector<AdviceItem> &ruleCandidates);
+                                    const QVector<AdviceItem> &ruleCandidates,
+                                    QHash<QString, AdviceTextWriter::Input> *deferred);
     // 规则候选为空时，让文案模型补一条低置信度领域建议（§4.3 第 3 条）。
-    bool domainAdvice(const FeatureSnapshot &snapshot, int moduleId, AdviceItem *out);
+    bool domainAdvice(const FeatureSnapshot &snapshot, int moduleId, AdviceItem *out,
+                      QHash<QString, AdviceTextWriter::Input> *deferred);
     // metric（record.field）→ schema 里的 label / unit；查不到就留空。
     QPair<QString, QString> schemaLabelUnit(int moduleId, const QString &metric);
+
+    // 方案 §4.3：文案生成跑在独立线程（同步子进程调用不占 daemon 主线程）。
+    void startAdviceWorker();
+    bool adviceAsyncReady() const;
+    QString adviceOrigin(bool ruleOnly, bool modelHit, bool domainHit) const;
+    struct PendingAdvice {
+        QString userKey;
+        int moduleId = 0;
+        QVector<AdviceItem> items;
+        qint64 requestedAtMs = 0;
+        QString origin;
+    };
+    QString adviceExecutable_;
+    QString adviceModelDir_;
+    QThread *adviceThread_ = nullptr;
+    AdviceAsyncWorker *adviceWorker_ = nullptr;
+    QHash<QString, PendingAdvice> pendingAdvice_;
 
     FeatureStore store_;
     RuleEngine rules_;
     ServerSideAggregator serverSide_;
     SharedStudentAdvisor model_;
     AdviceTextWriter writer_;
+    TrendModelClient trendModel_;
     DeviceIdentity identity_;
     qint64 startedAtMs_ = 0;
     bool requireHelloSignature_ = false;

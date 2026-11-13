@@ -33,6 +33,9 @@ private:
     };
 
     void acceptConnection();
+    // 方案 §4.3：文案生成在 worker 线程完成后，daemon 用服务端主动帧回推给
+    // 发起 advice.req 的会话（帧里带 result.request_id 供宿主匹配）。
+    void pushAdvice(const QString &userKey, const QJsonObject &message);
     void readClient(QLocalSocket *socket);
     void send(QLocalSocket *socket, const QJsonObject &response);
     void drop(QLocalSocket *socket);
