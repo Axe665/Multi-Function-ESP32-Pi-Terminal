@@ -239,7 +239,12 @@ void PogoControlTransport::readAvailable() {
                         continue;
                     }
                     // 第 3 步失败：整帧丢弃、不回应（不给攻击者 oracle）。
-                    qWarning() << "PBR event: bad envelope" << int(aeadResult);
+                    // 打出长度与前 32 字节：用于区分「心跳短帧」与「被 CDC 日志
+                    // 截断的 attach 帧」（两者都表现为 Malformed）。
+                    qWarning().noquote()
+                        << "PBR event: bad envelope" << int(aeadResult)
+                        << "len=" << payload.size()
+                        << "hex=" << QString::fromLatin1(payload.left(32).toHex());
                     continue;
                 }
                 aad.kind = quint8(kind);
