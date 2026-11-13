@@ -135,7 +135,9 @@ int L1OutClient::daysUntil(const QDateTime &expiry, const QDateTime &now)
 void L1OutClient::configureSsl(QNetworkRequest &request) const
 {
     QSslConfiguration ssl = request.sslConfiguration();
-    ssl.setProtocol(QSsl::TlsV1_3);
+    // 与 mosquitto 协商 TLS 1.2+：强制 1.3 会在部分 broker/OpenSSL 组合上
+    // 报 "tlsv1 alert decrypt error"（Pi 实测）。1.2OrLater 仍优先 1.3。
+    ssl.setProtocol(QSsl::TlsV1_2OrLater);
     if (!config_.caFile.isEmpty()) {
         QFile file(config_.caFile);
         if (file.open(QIODevice::ReadOnly)) {
