@@ -127,8 +127,10 @@ Item {
     function requestAdvice() {
         const result = hypervisorClient.requestLocalAdvice()
         if (!result.ok) {
-            root.notifyRequested(I18n.t("无法提建议"),
-                                 result.error || I18n.t("不可用"), true)
+            const reason = result.error === "connecting"
+                ? I18n.t("正在建立会话，请稍候再试")
+                : (result.error || I18n.t("不可用"))
+            root.notifyRequested(I18n.t("无法提建议"), reason, true)
             return
         }
         localInferencePopup.open()

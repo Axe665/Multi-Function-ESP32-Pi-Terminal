@@ -380,6 +380,7 @@ void HypervisorClient::sendHello()
     }
     sendRequest(QStringLiteral("hello"), params, [this](const QJsonObject &response) {
         if (response.value(QStringLiteral("ok")).toBool()) {
+            qInfo("hypervisor client: hello ok");
             helloDone_ = true;
             setStatus(QStringLiteral("ready"));
             refreshHealth();
@@ -394,9 +395,13 @@ void HypervisorClient::sendHello()
             // 夜间自动推理开关/时段同样在 host 侧持久化，hello 后补发。
             pushNightAdvice();
         } else {
-            setStatus(QStringLiteral("error"),
-                      response.value(QStringLiteral("error")).toObject()
-                          .value(QStringLiteral("message")).toString());
+            const QString message = response.value(QStringLiteral("error")).toObject()
+                                        .value(QStringLiteral("message")).toString();
+            const QString code = response.value(QStringLiteral("error")).toObject()
+                                     .value(QStringLiteral("code")).toString();
+            qWarning("hypervisor client: hello failed %s %s",
+                     qPrintable(code), qPrintable(message));
+            setStatus(QStringLiteral("error"), message);
         }
     });
 }
@@ -771,8 +776,14 @@ QVariantMap HypervisorClient::refreshHealth()
 
 QVariantMap HypervisorClient::requestLocalAdvice()
 {
-    if (!helloDone_ || !connected_)
+    if (!connected_)
         return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("not connected")}};
+    if (!helloDone_) {
+        // socket 已连、会话还没建好（刚登录）：补发一次 hello，并让 UI 提示稍候，
+        // 而不是笼统报 "not connected"。
+        sendHello();
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("connecting")}};
+    }
     if (localInference_)
         return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("busy")}};
     localInference_ = true;
