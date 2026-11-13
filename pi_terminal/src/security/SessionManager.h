@@ -273,6 +273,8 @@ private:
     QHash<QString, TaskCapability *> tasks_;
     QHash<QString, qint64> taskGenerations_;
     bool unlocking_ = false;
+    // unlocking_ 残留时的兜底复位：清掉超时未完成的解锁态并返回 true。
+    bool staleUnlockingReset();
     // 临时会话状态。库密钥只存内存（随机生成，不落盘），退出即随对象销毁。
     bool guestSession_ = false;
     QString guestUserId_;

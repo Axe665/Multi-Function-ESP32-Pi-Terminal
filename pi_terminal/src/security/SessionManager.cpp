@@ -512,7 +512,9 @@ bool SessionManager::removeOwnAvatar() {
 }
 
 bool SessionManager::loginWithWorker(const QString &userId, const QString &pin) {
-    if (unlocking_) return false;
+    if (unlocking_) {
+        if (!staleUnlockingReset()) return false;
+    }
     if (!authService_) {
         setMessage(QStringLiteral("STORAGE_UNAVAILABLE"));
         emit loginFinished(QStringLiteral("STORAGE_UNAVAILABLE"));
@@ -583,7 +585,9 @@ bool SessionManager::loginWithWorker(const QString &userId, const QString &pin) 
 }
 
 bool SessionManager::unlockWithWorker(const QString &pin) {
-    if (unlocking_) return false;
+    if (unlocking_) {
+        if (!staleUnlockingReset()) return false;
+    }
     if (!locked_) { emit unlockFinished(QString()); return true; }
     if (!authService_ || activeUserId_.isEmpty()) {
         setMessage(QStringLiteral("SESSION_EXPIRED"));
@@ -989,6 +993,14 @@ QString SessionManager::unlockWithPin(const QString &pin) {
         result = authService_->verifyPin(activeUserId_, pin);
     }
     if (result.code != QLatin1String(AuthResult::Ok)) {
+        // 失败也必须清解锁态。unlocking_ 一旦卡在 true，之后每次解锁都会在
+        // unlockWithWorker() 的第一行 `if (unlocking_) return false;` 直接返回，
+        // 而 QML 又不消费那个返回值——界面就永远停在「正在解锁」，
+        // 表现为「输错一次 PIN 之后再也解不开」（实测）。
+        authStage_.clear();
+        unlocking_ = false;
+        emit authStageChanged();
+        emit unlockingChanged();
         setMessage(result.code, result.retryAfterMs);
         return result.code;
     }
@@ -1015,6 +1027,22 @@ QString SessionManager::unlockWithPin(const QString &pin) {
     emit changed();
     emit lockStateChanged();
     return QString();
+}
+
+bool SessionManager::staleUnlockingReset() {
+    // 兜底：任何一个失败分支漏清 unlocking_，界面就永远停在「正在解锁」——
+    // unlockWithWorker() 直接返回 false，而 QML 不消费这个返回值。
+    // KdfClient 自己的超时是 15 s，正常情况下 unlocking_ 不会长时间为真；
+    // 超过 45 s 就认为上一次尝试已经死了，强制复位后继续。
+    constexpr qint64 kStaleMs = 45000;
+    if (asyncAuthClock_.isValid() && asyncAuthClock_.elapsed() < kStaleMs) return false;
+    qWarning() << "session: stale unlocking state reset after"
+               << (asyncAuthClock_.isValid() ? asyncAuthClock_.elapsed() : -1) << "ms";
+    authStage_.clear();
+    unlocking_ = false;
+    emit authStageChanged();
+    emit unlockingChanged();
+    return true;
 }
 
 void SessionManager::lockNow() {
