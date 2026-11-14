@@ -60,9 +60,12 @@ void AdviceAsyncWorker::generate(const QString &requestId, const QString &userKe
     for (const QString &metric : metrics) {
         // 单条失败只影响该条：writer 内部已回退成规则模板，不会抛。
         const AdviceTextWriter::Result result = writer->write(inputs.value(metric), timeoutMs);
-        qInfo("advice text: metric=%s ok=%d source=%s reject=%s",
+        // 方案 §4.3：来源必须可审计（规则模板 / 模型文案），否则「模型有没有
+        // 真的参与」只能靠猜。origin 是 writer 给出的精确来源（llama /
+        // rule_template），source 保留既有粗粒度取值。
+        qInfo("advice text: metric=%s ok=%d source=%s origin=%s reject=%s",
               qPrintable(metric), result.ok, qPrintable(result.source),
-              qPrintable(result.rejectReason));
+              qPrintable(result.origin), qPrintable(result.rejectReason));
         results.insert(metric, result);
     }
     emit availabilityChanged(writer->available());

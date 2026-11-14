@@ -121,6 +121,7 @@ bool ModulePageHost::load(const QUrl &source, QObject *sessionModel, const QVari
 
     // 全新 context：每次加载都不复用，避免上一页的注入项残留。
     auto *context = new QQmlContext(engine_, this);
+    context_ = context;
     context->setContextProperty(QStringLiteral("sessionModel"), sessionModel);
     context->setContextProperty(QStringLiteral("userContext"),
                                 new UserContextObject(userContext_, context));
@@ -236,6 +237,11 @@ void ModulePageHost::unload() {
     if (component_) {
         delete component_;
         component_ = nullptr;
+    }
+    // page_/component_ 都已释放，此时才能安全删 context（它持有注入对象指针）。
+    if (context_) {
+        delete context_;
+        context_ = nullptr;
     }
     emit pageChanged();
 }

@@ -130,7 +130,8 @@ private slots:
         QCOMPARE(rows.size(), 3);
         const QVariantMap newest = rows.first().toMap();
         QCOMPARE(newest.value(QStringLiteral("systolic")).toInt(), 122);
-        QCOMPARE(newest.value(QStringLiteral("source")).toString(), QStringLiteral("device.auto"));
+        // 第 5 条：v3 写接口的 source 由宿主赋值（module.append），模块自填无效。
+        QCOMPARE(newest.value(QStringLiteral("source")).toString(), QStringLiteral("module.append"));
         QVERIFY(newest.value(QStringLiteral("valid")).toBool());
 
         const QVariantList buckets = api.series(QStringLiteral("measurement.blood_pressure"),
@@ -221,7 +222,8 @@ private slots:
                                                    -1, QDateTime::currentMSecsSinceEpoch());
         QCOMPARE(samples.size(), 1);
         QCOMPARE(samples.first().payload.value(QStringLiteral("temperature_c")).toDouble(), 22.5);
-        QCOMPARE(samples.first().source, QStringLiteral("device.auto"));
+        // 第 5 条：legacy 写入口的 source 由宿主赋值（module.legacy），不再透传模块值。
+        QCOMPARE(samples.first().source, QStringLiteral("module.legacy"));
 
         const auto measurements = db.queryModuleRecords(80, QStringLiteral("inst-1"),
                                                         QStringLiteral("measurement.blood_pressure"),
@@ -323,7 +325,8 @@ private slots:
                                                       -1, now + 1000);
         QCOMPARE(rows.size(), 1);
         QCOMPARE(rows.first().payload.value(QStringLiteral("systolic")).toInt(), 130);
-        QCOMPARE(rows.first().source, QStringLiteral("device.auto"));
+        // 第 5 条：v3 写接口的 source 由宿主赋值，备份恢复后仍是 module.append。
+        QCOMPARE(rows.first().source, QStringLiteral("module.append"));
     }
 
     void purgeClearsModuleRecordsAndHistory()

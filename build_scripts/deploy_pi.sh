@@ -24,6 +24,44 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD="${1:-$ROOT/pi_terminal/build}"
 PREFIX=/usr
 
+# 文档 §13.1：三台终端（Pi 3B / A64-DB-2G / Rock64）是 arm64/armv7，开发机是
+# x86_64，同一个部署脚本都要能跑。共享库安装目录随 Debian multiarch triplet
+# 变化，不能写死 x86_64-linux-gnu（这是纯部署 bug，不是新增板型配置）。
+# 产品口径（v2.3 §13.1）：板型 profile 暂不做，待补 config/boards/*.json；
+# 现在只按 triplet 决定路径，三台终端共用同一构建。
+detect_multiarch() {
+    local triplet=""
+    # Debian 系首选 dpkg 自己报告的架构：dpkg --print-architecture 在 dpkg 本体
+    # 里，目标机一定有；dpkg-architecture 属于 dpkg-dev，最小镜像可能没装。
+    if command -v dpkg >/dev/null 2>&1; then
+        case "$(dpkg --print-architecture 2>/dev/null || true)" in
+            amd64) triplet=x86_64-linux-gnu ;;
+            arm64) triplet=aarch64-linux-gnu ;;
+            armhf) triplet=arm-linux-gnueabihf ;;
+            armel) triplet=arm-linux-gnueabi ;;
+            riscv64) triplet=riscv64-linux-gnu ;;
+            i386) triplet=i386-linux-gnu ;;
+        esac
+    fi
+    if [ -z "$triplet" ] && command -v dpkg-architecture >/dev/null 2>&1; then
+        triplet="$(dpkg-architecture -qDEB_HOST_MULTIARCH 2>/dev/null || true)"
+    fi
+    # 连 dpkg 都没有（非 Debian 开发环境）才退回 uname -m。
+    if [ -z "$triplet" ]; then
+        case "$(uname -m)" in
+            x86_64) triplet=x86_64-linux-gnu ;;
+            aarch64|arm64) triplet=aarch64-linux-gnu ;;
+            armv7l|armv6l|armv8l) triplet=arm-linux-gnueabihf ;;
+            riscv64) triplet=riscv64-linux-gnu ;;
+            i?86) triplet=i386-linux-gnu ;;
+            *) triplet="$(uname -m)-linux-gnu" ;;
+        esac
+    fi
+    printf '%s' "$triplet"
+}
+# 允许部署方覆盖（例如交叉构建装到自定义前缀时）。
+LIB_MULTIARCH="${ORPI_LIB_MULTIARCH:-$(detect_multiarch)}"
+
 # 出口白名单（orpi-egress）只在真机启用：真机上终端由 kiosk/自启动拉起，
 # 绑 app.slice 才有意义；开发机上终端是手动启动的，规则会把整个用户会话
 # （浏览器、微信、DSH）一起 reject——2026-11-11 本机踩过一次。
@@ -84,7 +122,23 @@ for bin in "$PREFIX/bin/orange_pi_terminal" "$PREFIX/bin/orange_pi_terminal_head
            "$PREFIX/libexec/orange-pi-terminal/module_worker"; do
     ensure_qt_rpath "$bin"
 done
-for lib in "$PREFIX/lib/x86_64-linux-gnu/orange-pi-terminal"/libterminal_*.so.*; do
+# 共享库目录不再写死 x86_64。两个候选都要看：
+#   · CMAKE_INSTALL_PREFIX 在配置期决定 GNUInstallDirs 的 LIBDIR：用默认
+#     /usr/local 配置时是 lib/，用 /usr 配置时 Debian 才给 multiarch 目录；
+#   · 部署又用 `cmake --install --prefix /usr` 重定位，所以两种落点都可能。
+shopt -s nullglob
+libs=()
+for libdir in "$PREFIX/lib/$LIB_MULTIARCH/orange-pi-terminal" \
+              "$PREFIX/lib/orange-pi-terminal"; do
+    for candidate in "$libdir"/libterminal_*.so.*; do
+        libs+=( "$candidate" )
+    done
+done
+shopt -u nullglob
+if [ "${#libs[@]}" -eq 0 ]; then
+    echo "  警告：$PREFIX/lib/$LIB_MULTIARCH/orange-pi-terminal 与 $PREFIX/lib/orange-pi-terminal 下都没有共享库（triplet=$LIB_MULTIARCH）" >&2
+fi
+for lib in "${libs[@]}"; do
     ensure_qt_rpath "$lib"
 done
 
@@ -148,6 +202,25 @@ DB_OWNER="${SUDO_USER:-root}"
 install -d -m 0750 -o "$DB_OWNER" -g "$DB_OWNER" /var/lib/orange-pi-terminal/users
 install -d -m 0750 -o "$DB_OWNER" -g "$DB_OWNER" /var/lib/orange-pi-terminal/exports
 
+# 方案 §13.1：无头机（A64-DB-2G / Rock64）跑 mock_bridge_multi + mock_module。
+# 部署入口 = orpi-headless.service → orpi-headless-mock.sh → mock_bridge_multi.py；
+# 带屏机只装文件不启用（避免同一个二进制被两个单元同时拉起）。
+# 产品口径：板型 profile 暂不做，待补 config/boards/*.json；两类机器共用本构建。
+HEADLESS_TOOLS=/usr/lib/orange-pi-terminal/tools
+install -d -m 0755 "$HEADLESS_TOOLS"
+install -m 0644 "$ROOT/pi_terminal/tools/mock_bridge_multi.py" "$HEADLESS_TOOLS/mock_bridge_multi.py"
+if [ -f "$ROOT/pi_terminal/tools/mock_module.py" ]; then
+    install -m 0755 "$ROOT/pi_terminal/tools/mock_module.py" "$HEADLESS_TOOLS/mock_module.py"
+fi
+install -m 0755 "$ROOT/pi_terminal/packaging/orpi-headless-mock-bridge.py" \
+    "$HEADLESS_TOOLS/orpi-headless-mock-bridge.py"
+install -Dm755 "$ROOT/pi_terminal/packaging/orpi-headless-mock.sh" \
+    /usr/local/sbin/orpi-headless-mock.sh
+install -Dm644 "$ROOT/pi_terminal/packaging/orpi-headless.service" \
+    "$UNITS/orpi-headless.service"
+install -d -m 0750 -o "$DB_OWNER" -g "$DB_OWNER" /var/lib/orange-pi-terminal/headless
+systemctl daemon-reload
+
 echo "== 5/6 启用服务 =="
 # 旧版本曾在缺库/缺 token 时反复重启，systemd 会留下 restart 计数并拒绝再启；
 # 每次部署先 reset-failed，避免“修好了但仍显示 failed”。
@@ -175,6 +248,18 @@ fi
 # 没有 WiFi 接口时脚本自身会 no-op，不会误切有线。
 systemctl restart orpi-wifi-failover.timer || echo "  wifi-failover 定时器启动失败，见 journalctl -u orpi-wifi-failover"
 
+# 方案 §13.1：无头机专属单元。带屏机上默认不启用（同一套二进制不能被两个
+# 单元同时拉起）；无头机部署时用 ORPI_ENABLE_HEADLESS=1。
+if [ "${ORPI_ENABLE_HEADLESS:-0}" = 1 ]; then
+    systemctl enable orpi-headless.service >/dev/null 2>&1 || true
+    systemctl reset-failed orpi-headless.service >/dev/null 2>&1 || true
+    systemctl restart orpi-headless.service || echo "  headless 启动失败，见 journalctl -u orpi-headless"
+else
+    systemctl disable orpi-headless.service >/dev/null 2>&1 || true
+    systemctl stop orpi-headless.service >/dev/null 2>&1 || true
+    echo "  无头单元未启用（带屏机；无头机用 ORPI_ENABLE_HEADLESS=1 重新部署）"
+fi
+
 echo "== 6/6 自检 =="
 ok=0
 chk() { if eval "$2" >/dev/null 2>&1; then echo "  [ok]   $1"; else echo "  [缺]   $1"; ok=1; fi; }
@@ -183,7 +268,7 @@ chk "module_worker"   "test -x $PREFIX/libexec/orange-pi-terminal/module_worker"
 chk "net-policy-helper" "test -x $PREFIX/libexec/orange-pi-terminal/net-policy-helper"
 chk "network_proxy"   "test -x $PREFIX/bin/network_proxy"
 chk "kdf worker"      "test -x $PREFIX/bin/terminal_kdf_worker"
-chk "共享库"          "test -f $PREFIX/lib/orange-pi-terminal/libterminal_ui.so"
+chk "共享库"          "test -f $PREFIX/lib/orange-pi-terminal/libterminal_ui.so || test -f $PREFIX/lib/$LIB_MULTIARCH/orange-pi-terminal/libterminal_ui.so"
 chk "声库"            "test -d $PREFIX/share/orange-pi-terminal/voices"
 chk "polkit 策略"     "test -f /usr/share/polkit-1/actions/com.orangepi.terminal.network-policy.policy"
 chk "模块目录"        "test -d /usr/lib/orange-pi-terminal/modules"
@@ -196,6 +281,12 @@ else
 fi
 chk "file-daemon 运行中" "systemctl is-active --quiet orange-pi-file-daemon"
 chk "wifi-failover 定时器" "systemctl is-active --quiet orpi-wifi-failover.timer"
+if [ "${ORPI_ENABLE_HEADLESS:-0}" = 1 ]; then
+    chk "headless 运行中" "systemctl is-active --quiet orpi-headless"
+    chk "mock_bridge_multi 入口" "test -x /usr/lib/orange-pi-terminal/tools/orpi-headless-mock-bridge.py"
+else
+    echo "  [skip] headless（带屏机不启用；无头机用 ORPI_ENABLE_HEADLESS=1）"
+fi
 
 echo
 if [ "$ok" -eq 0 ]; then

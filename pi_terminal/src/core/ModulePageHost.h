@@ -7,6 +7,7 @@
 
 class QQmlEngine;
 class QQmlComponent;
+class QQmlContext;
 class QQuickItem;
 class NetworkGate;
 class AppNetworkBroker;
@@ -92,6 +93,10 @@ signals:
 private:
     QQmlEngine *engine_ = nullptr;
     QQmlComponent *component_ = nullptr;
+    // 每个模块页一个独立 context，随 unload() 一起释放。
+    // 原实现 new 了以 this 为 parent 的 context 却从不 delete，
+    // 每次打开模块页泄漏一个（含 6+ 个 context property）。
+    QQmlContext *context_ = nullptr;
     QObject *page_ = nullptr;
     QQuickItem *container_ = nullptr;
     // 已经接过"宽度跟随容器 / 高度跟随 implicitHeight"的页面项。

@@ -18,6 +18,7 @@
 #include <QSysInfo>
 #include <QDir>
 #include <QProcess>
+#include <QTemporaryDir>
 
 #if defined(TERMINAL_HAVE_MBEDTLS)
 #include <mbedtls/ctr_drbg.h>
@@ -156,9 +157,18 @@ void EdgePairing::clearPending()
 
 bool EdgePairing::begin(const QString &edgeAddress, int windowSeconds)
 {
-    if (edgeAddress.trimmed().isEmpty() || windowSeconds <= 0) return false;
+    const QString address = edgeAddress.trimmed();
+    if (address.isEmpty() || windowSeconds <= 0) return false;
     if (nowMs() < lockedUntil_) return false;
-    pendingAddress_ = edgeAddress.trimmed();
+    // 方案 §0.2：配对码 6 位、10 min 窗口、一次性。原实现每次 begin 都重设
+    // windowDeadlineMs_，调用方可以反复 begin 把窗口无限续期。现在窗口只由
+    // 第一次 begin 设定：窗口未到期时再 begin 不刷新 deadline，只允许同一
+    // 目标继续使用剩余窗口（配对被拒后重开对话框）；换目标一律拒绝。
+    // 窗口到期或显式 cancel() 后才算开始新的一次配对。
+    if (waitingConfirmation_) return false;
+    if (windowDeadlineMs_ > 0 && nowMs() < windowDeadlineMs_)
+        return pendingAddress_ == address;
+    pendingAddress_ = address;
     waitingConfirmation_ = false;
     windowDeadlineMs_ = nowMs() + static_cast<qint64>(windowSeconds) * 1000;
     emit changed();
@@ -184,7 +194,9 @@ QVariantMap EdgePairing::submit(const QString &code)
     }
     static const QRegularExpression pattern(QStringLiteral("^[0-9]{6}$"));
     if (!pattern.match(code.trimmed()).hasMatch()) {
-        recordFailure();
+        // 方案 §0.2：5 次失败锁定是针对「向边侧猜码」的暴力破解。格式错误
+        // 根本不会发到边，原实现也扣一次失败/触发锁定，既误伤用户，又让
+        // 攻击者用垃圾输入把合法用户锁死。这里只提示格式，不消耗次数。
         return fail(QStringLiteral("INVALID_CODE"));
     }
     // 本地格式通过：交给宿主调边侧 API，结果用 confirm() 回填。
@@ -231,10 +243,18 @@ bool EdgePairing::redeemWithEdge(const QString &baseUrl, const QString &ingestTo
         if (error) *error = text;
         return false;
     };
+    // 方案 §8.4「Information disclosure：密钥不落盘」：原实现把设备私钥固定写到
+    // /tmp/orpi-edge-pair.key（路径可预测、-nodes 无口令、只删成功路径），
+    // waitForFinished 失败/文件打不开时直接 return，私钥留在 /tmp；同机其他用户
+    // 还能预建同名文件或符号链接劫持写入。现在改为 0700 随机临时目录
+    // （QTemporaryDir，文件名随机）+ 随机文件名，私钥只在生成 CSR 的几秒内存在，
+    // 函数任意 return（含所有失败分支）都会由 RAII 删掉整个目录。
+    QTemporaryDir privateDir(QDir::tempPath() + QStringLiteral("/orpi-pair-XXXXXX"));
+    if (!privateDir.isValid()) return fail(QStringLiteral("无法创建临时目录"));
+    const QString keyPath = privateDir.filePath(QStringLiteral("device.key"));
+    const QString csrPath = privateDir.filePath(QStringLiteral("device.csr"));
     // 用系统 openssl 生成标准 CSR：mbedTLS 的 x509write_csr 产出会被
     // 边侧 Python cryptography 判成 "Csr::signature_alg ExtraData"。
-    const QString keyPath = QDir::tempPath() + QStringLiteral("/orpi-edge-pair.key");
-    const QString csrPath = QDir::tempPath() + QStringLiteral("/orpi-edge-pair.csr");
     QProcess openssl;
     openssl.start(QStringLiteral("openssl"),
                   {QStringLiteral("req"), QStringLiteral("-new"),
@@ -244,7 +264,14 @@ bool EdgePairing::redeemWithEdge(const QString &baseUrl, const QString &ingestTo
                    QStringLiteral("-keyout"), keyPath,
                    QStringLiteral("-out"), csrPath,
                    QStringLiteral("-subj"), QStringLiteral("/CN=") + QSysInfo::machineHostName()});
-    if (!openssl.waitForFinished(8000) || openssl.exitCode() != 0) {
+    if (!openssl.waitForFinished(8000)) {
+        // 超时后进程可能还活着、继续往临时目录写；先杀掉再让 RAII 删目录，
+        // 避免删完又出现一个半截私钥文件。
+        openssl.kill();
+        openssl.waitForFinished(2000);
+        return fail(QStringLiteral("生成 CSR 超时"));
+    }
+    if (openssl.exitCode() != 0) {
         return fail(QStringLiteral("生成 CSR 失败：%1")
                         .arg(QString::fromUtf8(openssl.readAllStandardError()).left(160)));
     }
@@ -252,12 +279,13 @@ bool EdgePairing::redeemWithEdge(const QString &baseUrl, const QString &ingestTo
     QFile csrFile(csrPath);
     if (!keyFile.open(QIODevice::ReadOnly) || !csrFile.open(QIODevice::ReadOnly))
         return fail(QStringLiteral("读取 CSR/私钥失败"));
+    // openssl 写私钥的权限受 umask 影响，这里显式收紧到 0600（目录本身 0700）。
+    QFile::setPermissions(keyPath, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
     const QByteArray keyPem = keyFile.readAll();
     const QByteArray csrPem = csrFile.readAll();
     keyFile.close();
     csrFile.close();
-    QFile::remove(keyPath);
-    QFile::remove(csrPath);
+    // 不再需要显式删除：privateDir 析构时整体清理（成功与失败路径一致）。
     if (csrPem.isEmpty() || keyPem.isEmpty()) return fail(QStringLiteral("CSR 为空"));
 
     // POST /api/v1/pair/redeem
@@ -298,16 +326,31 @@ bool EdgePairing::redeemWithEdge(const QString &baseUrl, const QString &ingestTo
     const QString savedCert = dir + QStringLiteral("/edge-device.crt");
     {
         QFile out(savedKey);
-        if (!out.open(QIODevice::WriteOnly)) return fail(QStringLiteral("无法保存设备私钥"));
-        out.write(keyPem);
-        out.close();
+        if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate))
+            return fail(QStringLiteral("无法保存设备私钥"));
+        // 打开后立刻收紧，避免 umask=0644 时私钥在落盘瞬间对同机用户可读。
         QFile::setPermissions(savedKey, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+        const bool written = out.write(keyPem) == keyPem.size();
+        out.close();
+        if (!written) {
+            QFile::remove(savedKey);
+            return fail(QStringLiteral("无法保存设备私钥"));
+        }
     }
     {
         QFile out(savedCert);
-        if (!out.open(QIODevice::WriteOnly)) return fail(QStringLiteral("无法保存设备证书"));
-        out.write(certPem);
+        if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            // 证书写失败时不能把刚保存的私钥留成孤儿文件。
+            QFile::remove(savedKey);
+            return fail(QStringLiteral("无法保存设备证书"));
+        }
+        const bool written = out.write(certPem) == certPem.size();
         out.close();
+        if (!written) {
+            QFile::remove(savedKey);
+            QFile::remove(savedCert);
+            return fail(QStringLiteral("无法保存设备证书"));
+        }
     }
     certificateFile_ = savedCert;
     QSettings settings;

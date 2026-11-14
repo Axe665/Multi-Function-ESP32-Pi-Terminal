@@ -5,6 +5,7 @@
 
 #include <QDir>
 #include <QFile>
+#include <QHostAddress>
 #include <QSslCertificate>
 #include <QSslConfiguration>
 #include <QSslKey>
@@ -24,6 +25,15 @@ static QSslKey loadAnyPrivateKey(const QByteArray &pem)
     return key;
 }
 constexpr int kMaxQueue = 200;
+
+// 方案 §5.8：明文只允许连本机（单测/本机联调用假 broker）；回环地址之外的
+// host 一律不降级，避免环境变量/配置注入把遥测链路变成明文。
+bool isLoopbackHost(const QString &host)
+{
+    if (host.compare(QLatin1String("localhost"), Qt::CaseInsensitive) == 0) return true;
+    QHostAddress address;
+    return address.setAddress(host) && address.isLoopback();
+}
 }
 
 MqttClient::MqttClient(QObject *parent) : QObject(parent)
@@ -180,6 +190,19 @@ void MqttClient::connectToBroker()
         emit errorOccurred(QStringLiteral("mqtt broker not configured"));
         return;
     }
+    // 方案 §8.4/§5.8：TLS 链路要么有证书 pin，要么有显式配置的边 CA；
+    // 两者都没有时拒绝连接（不再静默退回系统 CA —— 那等于没有固定信任根）。
+    if (config_.useTls && config_.certificatePin.trimmed().isEmpty()
+        && config_.caFile.isEmpty()) {
+        emit errorOccurred(QStringLiteral("certificate_trust_not_configured"));
+        return;
+    }
+    // 方案 §5.8：明文只允许本机 broker。远程地址即便调用方把 useTls 设为
+    // false（例如环境变量误用）也拒绝，避免遥测/建议链路被降级为明文。
+    if (!config_.useTls && !isLoopbackHost(config_.host)) {
+        emit errorOccurred(QStringLiteral("mqtt_plaintext_refused"));
+        return;
+    }
     // 证书已吊销：不再无限重连，先让用户重新配对（setConfig 会清掉这个标记）。
     if (revoked_) {
         emit errorOccurred(QStringLiteral("certificate_revoked"));
@@ -221,9 +244,13 @@ void MqttClient::connectToBroker()
         }
         socket_->setSslConfiguration(ssl);
         connect(socket_, &QSslSocket::encrypted, this, [this] {
-            // 方案 §8.4：证书固定；不匹配直接断开。
-            if (!hypervisor::DeviceIdentity::certificateMatchesPin(socket_->peerCertificate(),
-                                                       config_.certificatePin)) {
+            // 方案 §8.4：证书固定；配置了 pin 就必须匹配，不匹配直接断开。
+            // pin 为空时仅当显式配置了 caFile 才允许退回 CA 校验（connectToBroker
+            // 已拒绝「pin 与 CA 都缺」的配置）。
+            const QString pin = config_.certificatePin.trimmed();
+            if (!pin.isEmpty()
+                && !hypervisor::DeviceIdentity::certificateMatchesPin(
+                       socket_->peerCertificate(), pin)) {
                 emit errorOccurred(QStringLiteral("certificate_pin_mismatch"));
                 socket_->abort();
                 return;

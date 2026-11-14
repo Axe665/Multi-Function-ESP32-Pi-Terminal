@@ -73,10 +73,17 @@ public:
     // options: {from,to,limit}；返回扁平字段行 + id/record/recorded_at/received_at/source/valid。
     Q_INVOKABLE QVariantList query(const QString &record, const QVariantMap &options = {}) const;
     // options: {spanMs,stepMs}；返回 [{t,n,mean,min,max}]，空桶省略。
+    // 文档 §3.5：spanMs ≤ 365 天、stepMs ≥ 1000、桶数 ≤ 10000（超限自动放大 step）；
+    // 参数非法时返回空列表并置 lastError=INVALID_ARGUMENT[:字段]。
+    // 文档 §3.3：valid=false 的行不进聚合（异常读数不能污染曲线）。
     Q_INVOKABLE QVariantList series(const QString &record, const QString &field,
                                     const QVariantMap &options = {}) const;
     // 按 schema 的 retention_days 与用户设置取更短者清理；返回删除行数。
-    Q_INVOKABLE int pruneRecords(int userRetentionDays);
+    // 文档 §3.5：QML 表面只有 append/query/series/setValue 等数据接口，
+    // pruneRecords 是宿主的保留期维护，不再暴露给模块页（第 6 条 P2：
+    // 模块页可 Q_INVOKABLE 触发会误删自己的历史数据）。
+    // 因此去掉 Q_INVOKABLE，仅保留 C++ 可见性给 TerminalApplication 调用。
+    int pruneRecords(int userRetentionDays);
     // 方案 §4.3：模块页也可以触发一次按需建议（等同助手卡片的「提建议」）。
     Q_INVOKABLE QVariantMap requestAdvice();
     Q_INVOKABLE QStringList records() const { return schema_.recordNames(); }
@@ -127,6 +134,12 @@ public:
 
 private:
     static bool keyIsValid(const QString &key);
+    // 第 9 条（P3）：错误处理唯一出口 —— 设置 lastError_ 并 emit lastErrorChanged()。
+    // 之前 append 早退不设 lastError_、query 的 const_cast 写了却不发信号，
+    // 于是 QML 绑定 lastError 时看到的是上一条错误。这里统一。
+    // const：只读接口（query/series/value）也必须能把错误暴露给 QML；
+    // 错误码是诊断元数据，不算逻辑状态，所以 lastError_ 声明为 mutable。
+    void fail(const QString &code) const;
     bool checkReady() const;
     bool writesBlocked() const;
     bool allowWrite(int count = 1);
@@ -144,6 +157,7 @@ private:
     QString instance_;
     DataSchema schema_;
     int retentionDays_ = 0;
-    QString lastError_;
+    // mutable：见 fail() 的说明（const 只读接口也要能报错）。
+    mutable QString lastError_;
     RecordSink recordSink_;
 };

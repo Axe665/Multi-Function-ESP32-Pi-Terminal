@@ -120,6 +120,24 @@ browser/music/tv/qml/timesync/updates/advice 七项；每项只有
 组播、广播与保留地址；域名先解析并检查全部地址。唯一例外是 `music` 的
 `http://127.0.0.1:3000`。浏览器/电视启用后也只做公网 HTTP(S)。
 
+**advice 边界（方案 §4.7）**：`advice` 34007 只允许「局域网 HTTPS（边/云）」：
+目标地址必须是 RFC1918（10/8、172.16/12、192.168/16）或 CGNAT（100.64/10），
+`::ffff:a.b.c.d` 按内嵌 IPv4 判定；端口只放行 443/8443。回环（127/8、::1、
+`localhost`）显式拒绝——它是端内本机服务，不是边/云，否则 34007 会成为访问本机
+任意 HTTPS 服务的跳板。拒绝日志带具体原因：`advice-target-loopback`、
+`advice-port-not-https`、`advice-target-not-lan`、`advice-target-unresolved`。
+
+**已知偏差（端口白名单）**：非 `advice` 通道对公网只做地址校验、不限端口，
+`CONNECT host:22/25/3306` 也会被放行。CONNECT 看不到 URL 路径，端口是唯一可用的
+粗粒度约束；当前产品口径是功能优先、保持行为不变，端口白名单留待后续。这与本文
+「只允许公网 HTTP(S)」的功能语义有偏差，属已知风险
+（`ProxyServer::targetAllowed` 内已有同内容注释）。
+
+**数据面背压（方案 §4.8）**：隧道两个方向都设 256 KiB 读缓冲，并在目标 socket
+待写超过 128 KiB 高水位时暂停读源 socket，降到 32 KiB 低水位后恢复；单方向在途
+数据超过 1 MiB 硬上限时关闭会话并记 `net-proxy: buffer hard limit` 日志，
+避免被慢速对端拖到内存耗尽。
+
 **可观测**：`net-proxy: allow #N channel=... target=host:port` 与
 `net-proxy: deny #N channel=... why=... line=...`，各限流到 1/20 条。
 

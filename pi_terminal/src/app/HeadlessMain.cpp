@@ -2,6 +2,7 @@
 // 用法：
 //   orange_pi_terminal_headless --data-root /tmp/orpi-headless --users 10 \
 //       --interval 30 --pin 246810 --rounds 1
+#include "core/ConnectionManager.h"
 #include "core/HypervisorClient.h"
 #include "core/ModuleDataApi.h"
 #include "core/PrivacySettings.h"
@@ -77,12 +78,24 @@ int main(int argc, char **argv)
         QStringLiteral("user-rotate"),
         QStringLiteral("test-only：逗号分隔的用户 ID 列表，只轮换这些人"),
         QStringLiteral("list"));
+    // 方案 §5.10/§13.1：无头机的桥板由 mock_bridge_multi 顶替，走真实 PTY。
+    // 缺省不打开：数据库轮换验收（headless_rotation）不需要模块链路。
+    const QCommandLineOption bridgeDeviceOption(
+        QStringLiteral("bridge-device"),
+        QStringLiteral("控制桥设备路径（PTY/串口）；接 mock_bridge_multi 时传 PTY 从属端"),
+        QStringLiteral("path"));
+    const QCommandLineOption moduleConfigOption(
+        QStringLiteral("module-config"),
+        QStringLiteral("模块 profiles/handshake 配置 JSON（可选，ConnectionManager::configure）"),
+        QStringLiteral("path"));
     parser.addOption(rootOption);
     parser.addOption(usersOption);
     parser.addOption(intervalOption);
     parser.addOption(pinOption);
     parser.addOption(roundsOption);
     parser.addOption(rotateOption);
+    parser.addOption(bridgeDeviceOption);
+    parser.addOption(moduleConfigOption);
     parser.process(app);
 #if !defined(TERMINAL_ALLOW_USER_ROTATE) || TERMINAL_ALLOW_USER_ROTATE == 0
     if (parser.isSet(rotateOption)) {
@@ -105,6 +118,27 @@ int main(int argc, char **argv)
     security::UserService users(root + QStringLiteral("/users.json"));
     security::AuthService auth(users);
     security::SessionManager session(&users, &auth);
+    // 方案 §5.10：无头构建只加载 QtCore/QtNetwork、ModuleManager、ModuleDataApi、
+    // HypervisorBridge。ModuleManager 由 ConnectionManager 持有，headless 以前
+    // 完全没构造它——mock_bridge_multi 的 attach 事件没有消费者，模块链路等于
+    // 没跑。这里接进来但不创建 QML 引擎（仍不链接 QtQuick/Qml）；
+    // 只有给了 --bridge-device 才真正打开控制桥。
+    ConnectionManager connection;
+    if (parser.isSet(moduleConfigOption) && !parser.value(moduleConfigOption).isEmpty()) {
+        if (connection.configure(parser.value(moduleConfigOption)))
+            logLine(QStringLiteral("模块配置已加载：%1").arg(parser.value(moduleConfigOption)));
+        else
+            logLine(QStringLiteral("模块配置不可用（继续，模块链路可能无法加载）：%1")
+                        .arg(parser.value(moduleConfigOption)));
+    }
+    // 模块观测写当前用户的加密库，与 GUI 宿主同一条约定（报告 §6.1）。
+    connection.observationSink = [&session](const QString &, double value) {
+        return session.recordObservation(QStringLiteral("module"), value);
+    };
+    QObject::connect(&session, &security::SessionManager::changed, &connection,
+                     [&connection, &session] {
+        connection.setActiveUserId(session.activeUserId());
+    });
     // 无头模式不做网络门控与模块沙箱：只验证核心/HV 链路。
 
     QString adminId;
@@ -158,6 +192,16 @@ int main(int argc, char **argv)
                     .arg(hypervisor.status(), hypervisor.lastError()));
     });
     hypervisor.start();
+
+    // 方案 §13.1：无头机用 mock_bridge_multi（PTY）顶替真实桥板。
+    // 打开失败只记录并继续跑用户轮换：模块链路不可用不等于验收进程该退出。
+    const QString bridgeDevice = parser.value(bridgeDeviceOption);
+    if (!bridgeDevice.isEmpty()) {
+        if (connection.start(bridgeDevice))
+            logLine(QStringLiteral("控制桥已打开：%1").arg(bridgeDevice));
+        else
+            logLine(QStringLiteral("控制桥打开失败（模块链路不可用）：%1").arg(bridgeDevice));
+    }
 
     int index = 0;
     int completedRounds = 0;

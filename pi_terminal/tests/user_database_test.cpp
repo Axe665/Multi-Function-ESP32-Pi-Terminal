@@ -19,6 +19,21 @@ using namespace security;
 namespace {
 QByteArray keyOf(char fill) { return QByteArray(32, fill); }
 
+// 第 3 条：测试视角的旁路校验 —— 直接读库里的 meta.schema_version。
+QString storedSchemaVersion(const QString &path, char key)
+{
+    SqlCipherStore store;
+    if (!store.open(path, keyOf(key))) return {};
+    void *stmt = nullptr;
+    if (!store.prepare(QStringLiteral("SELECT value FROM meta WHERE key='schema_version'"),
+                       &stmt))
+        return {};
+    QString value;
+    if (store.step(stmt)) value = store.columnText(stmt, 0);
+    store.finalize(stmt);
+    return value;
+}
+
 SensorSample sampleWith(double temperature, qint64 seq) {
     SensorSample sample;
     sample.receivedAtMs = 1000 + seq;
@@ -536,6 +551,148 @@ private slots:
         QCOMPARE(log->count(), 1);
         QCOMPARE(log->prune(QDateTime::currentMSecsSinceEpoch() + 1000), 1);
         QCOMPARE(log->count(), 0);
+    }
+
+    // 第 3 条（P2）：schema 版本先读后写 —— 新库落版本、旧库（1）打开后升级。
+    void schemaVersionIsWrittenOnUpgradeOnly()
+    {
+        QTemporaryDir fresh;
+        QVERIFY(fresh.isValid());
+        {
+            UserDatabase db(fresh.path());
+            QVERIFY(db.openForSession(QStringLiteral("usera"), keyOf('a')));
+        }
+        const QString current = storedSchemaVersion(
+            fresh.path() + QStringLiteral("/usera/data.db"), 'a');
+        QVERIFY2(!current.isEmpty(), "新库必须写入 schema 版本");
+
+        QTemporaryDir old;
+        QVERIFY(old.isValid());
+        QVERIFY(QDir().mkpath(old.path() + QStringLiteral("/usera")));
+        const QString oldPath = old.path() + QStringLiteral("/usera/data.db");
+        {
+            SqlCipherStore store;
+            QVERIFY(store.open(oldPath, keyOf('a')));
+            QVERIFY(store.exec(QStringLiteral(
+                "CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL)")));
+            QVERIFY(store.exec(QStringLiteral(
+                "INSERT INTO meta(key, value) VALUES('schema_version','1')")));
+        }
+        {
+            UserDatabase db(old.path());
+            QVERIFY(db.openForSession(QStringLiteral("usera"), keyOf('a')));
+            QVERIFY(db.isOpen());
+        }
+        // 旧版本库打开后被升级到本程序支持的版本。
+        QCOMPARE(storedSchemaVersion(oldPath, 'a'), current);
+    }
+
+    // 第 3 条（P2）：库 schema 比程序新时必须拒绝打开，且不把版本号改回去。
+    void newerSchemaIsRejectedAndVersionNotRewritten()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QVERIFY(QDir().mkpath(dir.path() + QStringLiteral("/usera")));
+        const QString path = dir.path() + QStringLiteral("/usera/data.db");
+        {
+            SqlCipherStore store;
+            QVERIFY(store.open(path, keyOf('a')));
+            QVERIFY(store.exec(QStringLiteral(
+                "CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL)")));
+            QVERIFY(store.exec(QStringLiteral(
+                "INSERT INTO meta(key, value) VALUES('schema_version','99')")));
+        }
+        UserDatabase db(dir.path());
+        QVERIFY2(!db.openForSession(QStringLiteral("usera"), keyOf('a')),
+                 "库 schema 比本程序新时必须拒绝打开");
+        QVERIFY(!db.isOpen());
+        QCOMPARE(db.errorCode(), QStringLiteral("SCHEMA_NEWER_THAN_BUILD"));
+        // 版本号仍是 99：旧程序没有把它改回自己支持的版本。
+        QCOMPARE(storedSchemaVersion(path, 'a'), QStringLiteral("99"));
+    }
+
+    // 第 4 条（P2）：迁移探测的 prepare 失败不能被当成「没有新数据」。
+    void migrationProbeFailureIsNotSuccess()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QVERIFY(QDir().mkpath(dir.path() + QStringLiteral("/usera")));
+        const QString path = dir.path() + QStringLiteral("/usera/data.db");
+        {
+            SqlCipherStore store;
+            QVERIFY(store.open(path, keyOf('a')));
+            QVERIFY(store.exec(QStringLiteral(
+                "CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL)")));
+            // 与内置 samples 列同名、但没有 rowid 的表：kSchema 的
+            // CREATE TABLE IF NOT EXISTS 会静默跳过它，而迁移探测 SQL
+            // （WHERE rowid > n）在 prepare 阶段就失败。
+            QVERIFY(store.exec(QStringLiteral(
+                "CREATE TABLE samples("
+                " id INTEGER PRIMARY KEY, received_at_ms INTEGER NOT NULL,"
+                " sample_seq INTEGER NOT NULL, device_id TEXT NOT NULL,"
+                " temperature_c REAL, humidity_rh REAL, pressure_hpa REAL,"
+                " light_lux REAL, battery_v REAL, battery_pct INTEGER,"
+                " source TEXT NOT NULL DEFAULT 'unknown',"
+                " valid INTEGER NOT NULL DEFAULT 1, invalid_reason TEXT)"
+                " WITHOUT ROWID")));
+            // 有 rowid 水位才会拼出 WHERE rowid > 0，让探测 SQL 真的失败。
+            QVERIFY(store.exec(QStringLiteral(
+                "INSERT INTO meta(key, value) VALUES('legacy_rowid_samples','0')")));
+        }
+        UserDatabase db(dir.path());
+        // 方案 §3.4：迁移失败不阻塞登录，但必须留失败标记（openForSession 置）。
+        QVERIFY(db.openForSession(QStringLiteral("usera"), keyOf('a')));
+        QVERIFY2(db.legacyMigrationFailed(), "探测失败必须被记为迁移失败");
+        QVERIFY2(!db.migrateLegacyRecords(),
+                 "探测 prepare 失败必须返回 false，不能表现为迁移成功");
+    }
+
+    // 第 4 条（P2）：源表还有未迁移的行时，pruneLegacyTables 必须拒绝 DROP。
+    void pruneRefusesDropWhenLegacyRowsRemain()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        UserDatabase db(dir.path());
+        QVERIFY(db.openForSession(QStringLiteral("legacyuser"), keyOf('a')));
+        QVERIFY(db.appendSample(sampleWith(22.0, 1)));
+        QVERIFY(db.appendSample(sampleWith(23.0, 2)));
+        QVERIFY(db.migrateLegacyRecords());
+        QVERIFY(db.moduleRecordCount() >= 2);
+        // 模拟「迁移后的记录丢了、旧表成了唯一副本」：清空 module_records。
+        QVERIFY(db.clearModuleRecords());
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        const QString path = db.databasePath();
+        db.close();
+        {
+            sqlite3 *raw = nullptr;
+            QVERIFY(sqlite3_open(path.toUtf8().constData(), &raw) == SQLITE_OK);
+            sqlite3_key(raw, keyOf('a').constData(), keyOf('a').size());
+            const QString update = QStringLiteral(
+                "UPDATE meta SET value='%1' WHERE key='legacy_migrated_at'")
+                .arg(now - 31LL * 24 * 60 * 60 * 1000);
+            QVERIFY(sqlite3_exec(raw, update.toUtf8().constData(), nullptr, nullptr, nullptr)
+                    == SQLITE_OK);
+            sqlite3_close(raw);
+        }
+        UserDatabase reopened(dir.path());
+        QVERIFY(reopened.openForSession(QStringLiteral("legacyuser"), keyOf('a')));
+        // 源表 2 行、module_records 里 0 行 → 拒绝 DROP。
+        QCOMPARE(reopened.pruneLegacyTables(now), 0);
+        const QString checkPath = reopened.databasePath();
+        reopened.close();
+
+        sqlite3 *check = nullptr;
+        QVERIFY(sqlite3_open(checkPath.toUtf8().constData(), &check) == SQLITE_OK);
+        sqlite3_key(check, keyOf('a').constData(), keyOf('a').size());
+        sqlite3_stmt *stmt = nullptr;
+        QVERIFY(sqlite3_prepare_v2(
+                    check,
+                    "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='samples'",
+                    -1, &stmt, nullptr) == SQLITE_OK);
+        QVERIFY(sqlite3_step(stmt) == SQLITE_ROW);
+        QCOMPARE(sqlite3_column_int(stmt, 0), 1);   // 旧表还在
+        sqlite3_finalize(stmt);
+        sqlite3_close(check);
     }
 
 };

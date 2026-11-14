@@ -39,7 +39,9 @@ public:
     qint64 lockedUntilMs() const;
     bool waitingConfirmation() const { return waitingConfirmation_; }
 
-    // 开始一次配对（10 min 窗口）。锁定中或已在配对中返回 false。
+    // 开始一次配对（10 min 窗口）。锁定中或正在等待边确认时返回 false；
+    // 窗口只由第一次 begin 设定，窗口内重复调用不续期（同一目标可继续用
+    // 剩余窗口，换目标拒绝，方案 §0.2）。
     Q_INVOKABLE bool begin(const QString &edgeAddress, int windowSeconds = 600);
     // 提交 6 位码：格式/锁定/窗口校验；通过后进入 waiting_confirmation，
     // 发 codeSubmitted，由宿主调用边 API 后再 confirm()。

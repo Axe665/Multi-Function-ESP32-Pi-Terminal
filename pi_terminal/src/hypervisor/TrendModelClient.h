@@ -22,6 +22,10 @@ public:
     bool ready() const;
     QString lastError() const { return lastError_; }
     QString executable() const { return executable_; }
+    // 单次推理的读等待上限（默认按 §11.2 的 <50 ms 预算）。
+    // 仅供测试/现场诊断调大；生产不要改 —— 超时即回规则路径（§4.3）。
+    void setInferTimeoutMs(int timeoutMs);
+    int inferTimeoutMs() const { return inferTimeoutMs_; }
 
     // 返回 <0 表示不可用；否则是 0..1 的趋势分。
     double score(const QString &metric, int moduleId, const QJsonObject &windows);
@@ -36,6 +40,10 @@ private:
     QString lastError_;
     QProcess process_;
     int crashCount_ = 0;
+    int inferTimeoutMs_ = kInferTimeoutMs;
+    // 方案 §4.3：trend-mlp 超时/崩溃只能降级，不能让本轮迟到的响应被下一次
+    // 请求当成本轮结果。请求体带 id，响应回显；不匹配即丢弃。
+    int requestSeq_ = 0;
 };
 
 }  // namespace hypervisor

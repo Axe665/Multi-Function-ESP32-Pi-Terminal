@@ -31,6 +31,35 @@ QStringList legacyFieldsFor(const QString &record)
 }
 constexpr int kMaxLegacyPayloadBytes = 8192;
 
+// 文档 §3.3：kv 值 ≤ 64 KiB、键长 ≤ 64（键长由 keyIsValid 管）。
+// 超限必须在 API 层就给出明确错误码，不能只返回 false ——
+// 模块无法区分「键未声明」「值太大」「库未就绪」，只能猜。
+constexpr int kMaxKvValueBytes = 64 * 1024;
+
+// 文档 §3.5 / §3.3 的 series 边界：
+//   - spanMs ≤ 365 天：超过会让 now - spanMs 溢出 qint64（spanMs=LLONG_MAX 直接 UB 级错误）；
+//   - stepMs 下限 1 秒：stepMs=1 时 1 天窗口要造 8640 万个桶；
+//   - 桶数上限 10000：超了自动放大 step（模块页「7 天 + 1 分钟」= 10080 桶，不该直接失败）。
+constexpr qint64 kMaxSeriesSpanMs = 365LL * 24 * 60 * 60 * 1000;
+constexpr qint64 kMinSeriesStepMs = 1000;
+constexpr qint64 kMaxSeriesBuckets = 10000;
+
+// 文档 §3.2 / UserDatabase.cpp 的建表注释：source 是**宿主元数据**。
+// 第 5 条（P2）：模块自填 source 可伪造来源（例如把手工录入标成 device.auto），
+// 因此改由宿主按调用路径赋固定值，模块传入的 source 一律丢弃。
+//   v3 写接口（append/appendBatch） -> module.append
+//   legacy 写接口（appendSample 等）-> module.legacy
+const QString &hostSourceV3()
+{
+    static const QString value = QStringLiteral("module.append");
+    return value;
+}
+const QString &hostSourceLegacy()
+{
+    static const QString value = QStringLiteral("module.legacy");
+    return value;
+}
+
 QString sourceName(security::SampleSource source) {
     switch (source) {
     case security::SampleSource::DeviceAuto: return QStringLiteral("device.auto");
@@ -75,6 +104,18 @@ void ModuleDataApi::setDataSchema(const DataSchema &schema)
 {
     schema_ = schema;
     emit schemaChanged();
+}
+
+void ModuleDataApi::fail(const QString &code) const
+{
+    // 第 9 条（P3）：设 lastError_ 与 emit 必须成对出现，否则 QML 的
+    // lastError 绑定会一直停在上一条错误上（读接口尤其明显）。
+    // 错误码格式统一为 CODE[:detail]，与 DataSchema 的
+    // SCHEMA_UNKNOWN_FIELD:<field> 一致（空格会让日志/断言split失败）。
+    lastError_ = code;
+    // 信号在 Qt 里不是 const 成员；这里只发通知、不改逻辑状态，
+    // 因此用 const_cast 让 const 只读接口也能报错。
+    emit const_cast<ModuleDataApi *>(this)->lastErrorChanged();
 }
 
 QString ModuleDataApi::validateRecord(const QString &record, const QVariantMap &fields) const
@@ -123,8 +164,7 @@ bool ModuleDataApi::allowWrite(int count)
         window.count = 0;
     }
     if (window.count + count > 100) {
-        lastError_ = QStringLiteral("RATE_LIMITED");
-        emit lastErrorChanged();
+        fail(QStringLiteral("RATE_LIMITED"));
         return false;
     }
     window.count += count;
@@ -137,19 +177,16 @@ bool ModuleDataApi::appendRaw(const QString &record, const QString &kind, int sc
                               qint64 *idOut, bool enforceLegacyFields)
 {
     if (!checkReady() || instance_.isEmpty()) {
-        lastError_ = QStringLiteral("NOT_READY");
-        emit lastErrorChanged();
+        fail(QStringLiteral("NOT_READY"));
         return false;
     }
     if (writesBlocked()) {
-        lastError_ = QStringLiteral("BUSY_BACKUP");
-        emit lastErrorChanged();
+        fail(QStringLiteral("BUSY_BACKUP"));
         return false;
     }
     // 方案 §8.4：磁盘水位保护；低于阈值时明确返回 STORAGE_LOW。
     if (database_ && database_->storageLow()) {
-        lastError_ = QStringLiteral("STORAGE_LOW");
-        emit lastErrorChanged();
+        fail(QStringLiteral("STORAGE_LOW"));
         return false;
     }
     if (!allowWrite()) return false;
@@ -167,16 +204,16 @@ bool ModuleDataApi::appendRaw(const QString &record, const QString &kind, int sc
     if (!legacyFields.isEmpty()) {
         for (auto it = fields.begin(); it != fields.end(); ++it) {
             if (!legacyFields.contains(it.key())) {
-                lastError_ = QStringLiteral("SCHEMA_UNKNOWN_FIELD: ") + it.key();
-                emit lastErrorChanged();
+                // 第 9 条：错误码统一 CODE[:detail]，不再带空格
+                // （DataSchema 自己的格式是 SCHEMA_UNKNOWN_FIELD:<field>）。
+                fail(QStringLiteral("SCHEMA_UNKNOWN_FIELD:") + it.key());
                 return false;
             }
         }
         const QByteArray encoded =
             QJsonDocument(QJsonObject::fromVariantMap(fields)).toJson(QJsonDocument::Compact);
         if (encoded.size() > kMaxLegacyPayloadBytes) {
-            lastError_ = QStringLiteral("SCHEMA_RECORD_TOO_LARGE");
-            emit lastErrorChanged();
+            fail(QStringLiteral("SCHEMA_RECORD_TOO_LARGE"));
             return false;
         }
     }
@@ -187,8 +224,7 @@ bool ModuleDataApi::appendRaw(const QString &record, const QString &kind, int sc
     if (!database_->appendModuleRecord(moduleId_, instance_, record, kind, schemaVersion,
                                        retentionDays, recorded, now, source,
                                        QJsonObject::fromVariantMap(fields), valid, &id)) {
-        lastError_ = QStringLiteral("STORAGE_UNAVAILABLE");
-        emit lastErrorChanged();
+        fail(QStringLiteral("STORAGE_UNAVAILABLE"));
         return false;
     }
     if (idOut) *idOut = id;
@@ -215,28 +251,38 @@ bool ModuleDataApi::appendRaw(const QString &record, const QString &kind, int sc
 
 QVariantMap ModuleDataApi::append(const QString &record, const QVariantMap &fields)
 {
-    if (!checkReady()) return {{QStringLiteral("ok"), false},
-                               {QStringLiteral("error"), QStringLiteral("NOT_READY")}};
-    if (!schema_.isValid()) return {{QStringLiteral("ok"), false},
-                                     {QStringLiteral("error"), QStringLiteral("SCHEMA_UNAVAILABLE")}};
+    // 第 9 条：早退也必须置 lastError_ 并通知，否则 QML 只看到上一条错误。
+    if (!checkReady()) {
+        fail(QStringLiteral("NOT_READY"));
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), lastError_}};
+    }
+    if (!schema_.isValid()) {
+        fail(QStringLiteral("SCHEMA_UNAVAILABLE"));
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), lastError_}};
+    }
     const auto definition = schema_.record(record);
-    if (!definition) return {{QStringLiteral("ok"), false},
-                              {QStringLiteral("error"), QStringLiteral("SCHEMA_UNKNOWN_RECORD")}};
+    if (!definition) {
+        fail(QStringLiteral("SCHEMA_UNKNOWN_RECORD"));
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), lastError_}};
+    }
 
     QVariantMap data = fields;
-    const QString source = data.contains(QStringLiteral("source"))
-        ? data.take(QStringLiteral("source")).toString() : QStringLiteral("device.auto");
+    const QString source = hostSourceV3();
     const bool valid = data.contains(QStringLiteral("valid"))
         ? data.take(QStringLiteral("valid")).toBool() : true;
     qint64 recordedAt = data.contains(QStringLiteral("recorded_at"))
         ? data.take(QStringLiteral("recorded_at")).toLongLong() : 0;
     data.remove(QStringLiteral("invalid_reason"));
+    // 第 5 条：source 由宿主赋值后，模块传的 source 不能再原样当元数据用。
+    // 但若 data_schema 显式声明了 source 字段，它就是业务字段（受类型/范围校验），
+    // 保留在 payload 里；没声明则丢弃，避免被当成「声明外字段」整条拒绝。
+    if (!definition->fields.contains(QStringLiteral("source")))
+        data.remove(QStringLiteral("source"));
 
     const QJsonObject payload = QJsonObject::fromVariantMap(data);
     const QString validation = schema_.validateRecord(record, payload);
     if (!validation.isEmpty()) {
-        lastError_ = validation;
-        emit lastErrorChanged();
+        fail(validation);
         return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), validation}};
     }
     if (recordedAt <= 0 && data.contains(QStringLiteral("measured_at")))
@@ -252,25 +298,36 @@ QVariantMap ModuleDataApi::append(const QString &record, const QVariantMap &fiel
 
 QVariantMap ModuleDataApi::appendBatch(const QString &record, const QVariantList &rows)
 {
-    if (!checkReady()) return {{QStringLiteral("ok"), false},
-                               {QStringLiteral("error"), QStringLiteral("NOT_READY")}};
-    if (!schema_.isValid()) return {{QStringLiteral("ok"), false},
-                                     {QStringLiteral("error"), QStringLiteral("SCHEMA_UNAVAILABLE")}};
-    const auto definition = schema_.record(record);
-    if (!definition) return {{QStringLiteral("ok"), false},
-                              {QStringLiteral("error"), QStringLiteral("SCHEMA_UNKNOWN_RECORD")}};
-    if (rows.isEmpty() || rows.size() > 64) return {{QStringLiteral("ok"), false},
-                                                     {QStringLiteral("error"), QStringLiteral("BATCH_LIMIT")}};
-    if (writesBlocked()) return {{QStringLiteral("ok"), false},
-                                  {QStringLiteral("error"), QStringLiteral("BUSY_BACKUP")}};
-    // 方案 §8.4：批量写入也要走磁盘水位保护（单条路径已有）。
-    if (database_ && database_->storageLow()) {
-        lastError_ = QStringLiteral("STORAGE_LOW");
-        emit lastErrorChanged();
+    if (!checkReady()) {
+        fail(QStringLiteral("NOT_READY"));
         return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), lastError_}};
     }
-    if (!allowWrite(rows.size())) return {{QStringLiteral("ok"), false},
-                                           {QStringLiteral("error"), QStringLiteral("RATE_LIMITED")}};
+    if (!schema_.isValid()) {
+        fail(QStringLiteral("SCHEMA_UNAVAILABLE"));
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), lastError_}};
+    }
+    const auto definition = schema_.record(record);
+    if (!definition) {
+        fail(QStringLiteral("SCHEMA_UNKNOWN_RECORD"));
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), lastError_}};
+    }
+    if (rows.isEmpty() || rows.size() > 64) {
+        fail(QStringLiteral("BATCH_LIMIT"));
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), lastError_}};
+    }
+    if (writesBlocked()) {
+        fail(QStringLiteral("BUSY_BACKUP"));
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), lastError_}};
+    }
+    // 方案 §8.4：批量写入也要走磁盘水位保护（单条路径已有）。
+    if (database_ && database_->storageLow()) {
+        fail(QStringLiteral("STORAGE_LOW"));
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), lastError_}};
+    }
+    if (!allowWrite(rows.size())) {
+        // allowWrite 内部已通过 fail() 置 RATE_LIMITED。
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), lastError_}};
+    }
 
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
     QVector<security::UserDatabase::ModuleRecord> records;
@@ -278,18 +335,19 @@ QVariantMap ModuleDataApi::appendBatch(const QString &record, const QVariantList
     for (int index = 0; index < rows.size(); ++index) {
         const QVariantMap input = rows.at(index).toMap();
         QVariantMap data = input;
-        const QString source = data.contains(QStringLiteral("source"))
-            ? data.take(QStringLiteral("source")).toString() : QStringLiteral("device.auto");
+        // 第 5 条：整批都用宿主赋的来源，模块每行自填的 source 不再进库。
+        const QString source = hostSourceV3();
         const bool valid = data.contains(QStringLiteral("valid"))
             ? data.take(QStringLiteral("valid")).toBool() : true;
         qint64 recordedAt = data.contains(QStringLiteral("recorded_at"))
             ? data.take(QStringLiteral("recorded_at")).toLongLong() : 0;
         data.remove(QStringLiteral("invalid_reason"));
+        if (!definition->fields.contains(QStringLiteral("source")))
+            data.remove(QStringLiteral("source"));
         const QJsonObject payload = QJsonObject::fromVariantMap(data);
         const QString validation = schema_.validateRecord(record, payload);
         if (!validation.isEmpty()) {
-            lastError_ = QStringLiteral("BATCH_ITEM_%1:%2").arg(index).arg(validation);
-            emit lastErrorChanged();
+            fail(QStringLiteral("BATCH_ITEM_%1:%2").arg(index).arg(validation));
             return {{QStringLiteral("ok"), false},
                     {QStringLiteral("error"), lastError_},
                     {QStringLiteral("index"), index}};
@@ -312,8 +370,7 @@ QVariantMap ModuleDataApi::appendBatch(const QString &record, const QVariantList
     }
 
     if (!database_->appendModuleRecords(records)) {
-        lastError_ = QStringLiteral("STORAGE_UNAVAILABLE");
-        emit lastErrorChanged();
+        fail(QStringLiteral("STORAGE_UNAVAILABLE"));
         return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), lastError_}};
     }
     // 方案 §4.2：批量写入同样实时转发，不能只覆盖 appendRaw。
@@ -341,36 +398,40 @@ QVariantMap ModuleDataApi::appendBatch(const QString &record, const QVariantList
 QVariantList ModuleDataApi::query(const QString &record, const QVariantMap &options) const
 {
     QVariantList out;
-    if (!checkReady()) return out;
-    if (!schema_.isValid() || !schema_.record(record)) {
-        const_cast<ModuleDataApi *>(this)->lastError_ = QStringLiteral("SCHEMA_UNKNOWN_RECORD");
+    if (!checkReady()) {
+        fail(QStringLiteral("NOT_READY"));
+        return out;
+    }
+    // 第 9 条：原来只 const_cast 写 lastError_、不发信号，QML 看不到。
+    const auto definition = schema_.record(record);
+    if (!schema_.isValid() || !definition) {
+        fail(QStringLiteral("SCHEMA_UNKNOWN_RECORD"));
         return out;
     }
     const qint64 from = options.value(QStringLiteral("from"), -1).toLongLong();
     const qint64 to = options.value(QStringLiteral("to"),
                                     QDateTime::currentMSecsSinceEpoch()).toLongLong();
     const int limit = qBound(1, options.value(QStringLiteral("limit"), 100).toInt(), 5000);
-    // 方案 §3.3：读方向只返回声明内字段；迁移/legacy 行里的 device_id 等不回给模块。
-    const auto definition = schema_.record(record);
     QSet<QString> declared;
-    if (definition) {
-        for (const QString &key : definition->fields.keys()) declared.insert(key);
-    }
+    for (const QString &key : definition->fields.keys()) declared.insert(key);
     for (const auto &entry : database_->queryModuleRecords(moduleId_, instance_, record,
                                                            from, to, limit)) {
         QVariantMap row = entry.payload.toVariantMap();
-        if (!declared.isEmpty()) {
-            for (auto it = row.begin(); it != row.end();) {
-                if (!declared.contains(it.key()) && it.key() != QStringLiteral("measured_at"))
-                    it = row.erase(it);
-                else
-                    ++it;
-            }
+        // 第 7 条（P2）：文档 §3.3「读方向只返回声明内字段」。
+        // 原来对 measured_at 单独放行，等于给所有 record 多开一个声明外字段；
+        // 现在一律以 schema 声明为准（声明了 measured_at 的模块照常拿到）。
+        for (auto it = row.begin(); it != row.end();) {
+            if (!declared.contains(it.key()))
+                it = row.erase(it);
+            else
+                ++it;
         }
-        // 方案 §3.2/§3.3：payload 里不写 device_id，读方向从 instance 补回，
-        // 既保留白名单语义，又让调用方仍能区分设备。
-        if (!row.contains(QStringLiteral("device_id")))
-            row.insert(QStringLiteral("device_id"), entry.instance);
+        // 第 7 条：instance 是宿主元数据，作为**顶层**键返回，不再塞进 payload
+        // 字段（原实现插入 device_id，既超出「只返回声明内字段」，也可能与
+        // 模块自己声明的 device_id 同名冲突）。scope 与 ModuleDataApi::scope()
+        // 一致（module-<id>/<instance>），便于调用方直接归属。
+        row.insert(QStringLiteral("instance"), entry.instance);
+        row.insert(QStringLiteral("scope"), scope());
         row.insert(QStringLiteral("id"), entry.id);
         row.insert(QStringLiteral("record"), entry.record);
         row.insert(QStringLiteral("kind"), entry.kind);
@@ -387,20 +448,57 @@ QVariantList ModuleDataApi::series(const QString &record, const QString &field,
                                    const QVariantMap &options) const
 {
     QVariantList out;
-    if (!checkReady() || !schema_.isValid()) return out;
+    if (!checkReady()) {
+        fail(QStringLiteral("NOT_READY"));
+        return out;
+    }
+    if (!schema_.isValid()) {
+        fail(QStringLiteral("SCHEMA_UNAVAILABLE"));
+        return out;
+    }
     const auto definition = schema_.record(record);
-    if (!definition || !definition->fields.contains(field)) return out;
+    if (!definition) {
+        fail(QStringLiteral("SCHEMA_UNKNOWN_RECORD"));
+        return out;
+    }
+    if (!definition->fields.contains(field)) {
+        fail(QStringLiteral("SCHEMA_UNKNOWN_FIELD:") + field);
+        return out;
+    }
     const QString type = definition->fields.value(field).type;
-    if (type != QLatin1String("int") && type != QLatin1String("double")) return out;
+    if (type != QLatin1String("int") && type != QLatin1String("double")) {
+        fail(QStringLiteral("SCHEMA_TYPE_MISMATCH:") + field);
+        return out;
+    }
 
-    const qint64 spanMs = options.value(QStringLiteral("spanMs"), 24LL * 3600 * 1000).toLongLong();
-    const qint64 stepMs = options.value(QStringLiteral("stepMs"), 3600LL * 1000).toLongLong();
-    if (spanMs <= 0 || stepMs <= 0) return out;
+    // 第 2 条（P2）：参数必须先收敛再用于 SQL/除法。
+    // 原实现直接用调用方给的 spanMs/stepMs：stepMs=1 时 1 天窗口要造 8640 万桶，
+    // spanMs=LLONG_MAX 时 now - spanMs 直接溢出成负数。
+    qint64 spanMs = options.value(QStringLiteral("spanMs"), 24LL * 3600 * 1000).toLongLong();
+    qint64 stepMs = options.value(QStringLiteral("stepMs"), 3600LL * 1000).toLongLong();
+    if (spanMs <= 0 || spanMs > kMaxSeriesSpanMs) {
+        fail(QStringLiteral("INVALID_ARGUMENT:spanMs"));
+        return out;
+    }
+    if (stepMs <= 0) {
+        fail(QStringLiteral("INVALID_ARGUMENT:stepMs"));
+        return out;
+    }
+    // stepMs 物理下限 1 秒：再细没有意义（模块写入限流本身就是 100 条/秒）。
+    stepMs = qMax(stepMs, kMinSeriesStepMs);
+    if (spanMs / stepMs > kMaxSeriesBuckets) {
+        // 桶数超限：自动放大 step 而不是拒绝。模块页的常见请求是
+        // 「7 天 + 1 分钟」= 10080 桶，直接报错会让曲线整段空掉。
+        stepMs = qMax((spanMs + kMaxSeriesBuckets - 1) / kMaxSeriesBuckets, kMinSeriesStepMs);
+    }
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
     struct Bucket { double sum = 0; double low = 0; double high = 0; int count = 0; };
     QMap<qint64, Bucket> buckets;
     for (const auto &entry : database_->queryModuleRecords(moduleId_, instance_, record,
                                                            now - spanMs, now, 10000)) {
+        // 第 1 条（P2）：valid=false 是异常读数（§12.1 标无效但不删），
+        // 不能参与 mean/min/max，否则模块页曲线会被异常值污染。
+        if (!entry.valid) continue;
         const QJsonValue value = entry.payload.value(field);
         if (!value.isDouble()) continue;
         const double number = value.toDouble();
@@ -425,8 +523,10 @@ QVariantList ModuleDataApi::series(const QString &record, const QString &field,
 
 QVariantMap ModuleDataApi::requestAdvice()
 {
-    if (!checkReady()) return {{QStringLiteral("ok"), false},
-                               {QStringLiteral("error"), QStringLiteral("NOT_READY")}};
+    if (!checkReady()) {
+        fail(QStringLiteral("NOT_READY"));
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), lastError_}};
+    }
     emit adviceRequested();
     return {{QStringLiteral("ok"), true}};
 }
@@ -434,7 +534,11 @@ QVariantMap ModuleDataApi::requestAdvice()
 int ModuleDataApi::pruneRecords(int userRetentionDays)
 {
     if (!checkReady() || !database_ || writesBlocked()) return 0;
-    // 方案 §3.2/§12.1：用户选择"永久保留"（0）时不能按 schema retention 删。
+    // 第 6 条：本方法已从 QML 表面移除（不再是 Q_INVOKABLE），只由宿主的
+    // TerminalApplication 在登录/切换用户时调用。
+    // 第 8 条：保留期口径**保持不变** —— 用户选择优先于模块声明。
+    // 用户选"永久保留"（<=0）时不能按 schema 的 retention_days 删；
+    // 所以下面 UserDatabase::pruneModuleRecords 的 else 分支当前无可达调用方。
     if (userRetentionDays <= 0) return 0;
     const int days = userRetentionDays;
     retentionDays_ = days;
@@ -474,7 +578,10 @@ bool ModuleDataApi::keyIsValid(const QString &key) {
 
 bool ModuleDataApi::appendSample(const QVariantMap &sample)
 {
-    if (!checkReady() || instance_.isEmpty()) return false;
+    if (!checkReady() || instance_.isEmpty()) {
+        fail(QStringLiteral("NOT_READY"));
+        return false;
+    }
 
     QVariantMap payload;
     const auto putNumber = [&sample, &payload](const char *source, const char *target) {
@@ -498,10 +605,12 @@ bool ModuleDataApi::appendSample(const QVariantMap &sample)
     // 表达，sample_seq/invalid_reason 不是 data_schema 字段，不能进 payload
     // （否则 HV 二验会按包内 schema 拒掉整条）。
 
-    const QString source = sample.value(QStringLiteral("source")).toString();
+    // 第 5 条：legacy 写入口的 source 同样由宿主赋值（module.legacy），
+    // 模块传入的 sample.source 丢弃 —— 否则可把手工录入标成 device.auto。
     const bool valid = sample.value(QStringLiteral("valid"), true).toBool();
     return appendRaw(QStringLiteral("sample.environment"), QStringLiteral("sample"), 1, 365,
-                     payload, source, QDateTime::currentMSecsSinceEpoch(), valid, nullptr, true);
+                     payload, hostSourceLegacy(), QDateTime::currentMSecsSinceEpoch(), valid,
+                     nullptr, true);
 }
 
 QVariantList ModuleDataApi::recentSamples(int limit) const
@@ -557,7 +666,10 @@ QVariantList ModuleDataApi::historySeries(qint64 spanMs, qint64 stepMs) const {
 
 bool ModuleDataApi::appendMeasurement(const QVariantMap &measurement)
 {
-    if (!checkReady()) return false;
+    if (!checkReady()) {
+        fail(QStringLiteral("NOT_READY"));
+        return false;
+    }
 
     QVariantMap payload;
     const auto take = [&measurement, &payload](const char *key) {
@@ -582,10 +694,10 @@ bool ModuleDataApi::appendMeasurement(const QVariantMap &measurement)
     qint64 recordedAt = measured.isValid() && !measured.isNull() ? measured.toLongLong() : 0;
     if (recordedAt > 0) payload.insert(QStringLiteral("measured_at"), double(recordedAt));
 
-    const QString source = measurement.value(QStringLiteral("source"), QStringLiteral("unknown")).toString();
+    // 第 5 条：来源由宿主按调用路径赋值，模块自填的 source 不再写库。
     const bool valid = measurement.value(QStringLiteral("valid"), true).toBool();
     return appendRaw(QStringLiteral("measurement.blood_pressure"), QStringLiteral("measurement"), 1,
-                     365, payload, source, recordedAt, valid, nullptr, true);
+                     365, payload, hostSourceLegacy(), recordedAt, valid, nullptr, true);
 }
 
 QVariantList ModuleDataApi::recentMeasurements(int limit) const
@@ -633,7 +745,10 @@ QVariantList ModuleDataApi::recentMeasurements(int limit) const
 
 bool ModuleDataApi::appendReading(const QVariantMap &reading)
 {
-    if (!checkReady()) return false;
+    if (!checkReady()) {
+        fail(QStringLiteral("NOT_READY"));
+        return false;
+    }
     const QVariant rawValue = reading.value(QStringLiteral("value"));
     if (!rawValue.isValid() || rawValue.isNull()) return false;
     bool ok = false;
@@ -651,10 +766,10 @@ bool ModuleDataApi::appendReading(const QVariantMap &reading)
     qint64 recordedAt = measured.isValid() && !measured.isNull() ? measured.toLongLong() : 0;
     if (recordedAt > 0) payload.insert(QStringLiteral("measured_at"), double(recordedAt));
 
-    const QString source = reading.value(QStringLiteral("source")).toString();
+    // 第 5 条：来源由宿主赋值，模块自填的 source 不再写库。
     const bool valid = reading.value(QStringLiteral("valid"), true).toBool();
     return appendRaw(QStringLiteral("reading.generic"), QStringLiteral("reading"), 1, 365,
-                     payload, source, recordedAt, valid, nullptr, true);
+                     payload, hostSourceLegacy(), recordedAt, valid, nullptr, true);
 }
 
 QVariantList ModuleDataApi::recentReadings(int limit) const
@@ -704,16 +819,43 @@ QVariantList ModuleDataApi::recentReadings(int limit) const
 }
 
 bool ModuleDataApi::setValue(const QString &key, const QVariant &value) {
-    if (!checkReady() || writesBlocked() || !keyIsValid(key) || instance_.isEmpty()) return false;
+    // 第 9 条：每个失败分支都要有明确错误码，模块才能区分
+    // 「键未声明」「值太大」「库未就绪」，而不是只拿到 false。
+    if (!checkReady()) {
+        fail(QStringLiteral("NOT_READY"));
+        return false;
+    }
+    if (writesBlocked()) {
+        fail(QStringLiteral("BUSY_BACKUP"));
+        return false;
+    }
+    if (!keyIsValid(key)) {
+        fail(QStringLiteral("KV_INVALID_KEY"));
+        return false;
+    }
+    if (instance_.isEmpty()) {
+        fail(QStringLiteral("NOT_READY"));
+        return false;
+    }
     // 方案 §3.3：只允许 data_schema.kv_keys 内的键；未声明则全部拒绝。
     if (!schema_.kvKeys().contains(key)) {
-        lastError_ = QStringLiteral("KV_UNDECLARED");
-        emit lastErrorChanged();
+        fail(QStringLiteral("KV_UNDECLARED"));
         return false;
     }
     const QJsonValue json = QJsonValue::fromVariant(value);
     const QByteArray encoded = QJsonDocument(QJsonArray{json}).toJson(QJsonDocument::Compact);
-    if (!database_->setModuleValue(moduleId_, instance_, key, encoded)) return false;
+    // 文档 §3.3：kv 值 ≤ 64 KiB。原来只在 UserDatabase 里静默失败，
+    // 模块无法区分「太大」和「没声明」，这里在 API 层先给明确码。
+    if (encoded.size() > kMaxKvValueBytes) {
+        fail(QStringLiteral("KV_TOO_LARGE"));
+        return false;
+    }
+    if (!database_->setModuleValue(moduleId_, instance_, key, encoded)) {
+        fail(QStringLiteral("STORAGE_UNAVAILABLE"));
+        return false;
+    }
+    lastError_.clear();
+    emit lastErrorChanged();
     emit dataChanged();
     return true;
 }
@@ -729,10 +871,30 @@ QVariant ModuleDataApi::value(const QString &key, const QVariant &fallback) cons
 }
 
 bool ModuleDataApi::removeValue(const QString &key) {
-    if (!checkReady() || writesBlocked() || !keyIsValid(key)) return false;
-    if (!schema_.kvKeys().contains(key)) return false;
+    if (!checkReady()) {
+        fail(QStringLiteral("NOT_READY"));
+        return false;
+    }
+    if (writesBlocked()) {
+        fail(QStringLiteral("BUSY_BACKUP"));
+        return false;
+    }
+    if (!keyIsValid(key)) {
+        fail(QStringLiteral("KV_INVALID_KEY"));
+        return false;
+    }
+    if (!schema_.kvKeys().contains(key)) {
+        fail(QStringLiteral("KV_UNDECLARED"));
+        return false;
+    }
     const bool ok = database_->removeModuleValue(moduleId_, instance_, key);
-    if (ok) emit dataChanged();
+    if (ok) {
+        lastError_.clear();
+        emit lastErrorChanged();
+        emit dataChanged();
+    } else {
+        fail(QStringLiteral("STORAGE_UNAVAILABLE"));
+    }
     return ok;
 }
 

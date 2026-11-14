@@ -257,6 +257,20 @@ void HypervisorEngine::tickOutbox(qint64 nowMs)
     // 方案 §4.8：关闭群体分析时不出端，但内存队列仍要按 1 h 超时丢弃并计数，
     // 否则「开→入队→关」后残留批次会无限期驻留。
     drainMemoryOutbox(nowMs);
+    // 方案 §4.3：清理超时未回的待写文案请求（worker 崩溃/信号丢失时不会自己回）。
+    if (!pendingAdvice_.isEmpty()) {
+        const qint64 deadline =
+            nowMs - (AdviceTextWriter::kDefaultTimeoutMs + kPendingAdviceGraceMs);
+        for (auto it = pendingAdvice_.begin(); it != pendingAdvice_.end();) {
+            if (it->requestedAtMs > deadline) { ++it; continue; }
+            qWarning("advice: pending request %s timed out (metric pending, user=%s)",
+                     qPrintable(it.key()), qPrintable(it->userKey.left(8)));
+            emit adviceResultReady(it->userKey, ipc::failure(
+                it->requestId, QStringLiteral("TIMEOUT"),
+                QStringLiteral("advice text generation timed out")));
+            it = pendingAdvice_.erase(it);
+        }
+    }
     // 方案 §5.2：status/cmd/ack 三条主题与群体分析开关无关，先保证 MQTT 在线。
     outboxSender_.tick(nowMs);
     if (!groupAnalyticsEnabled_) return;
@@ -469,13 +483,17 @@ bool HypervisorEngine::configureIdentity(const QString &stateDir, QString *error
 }
 
 void HypervisorEngine::setEdgeConfig(const QUrl &endpoint, const QString &caFile,
-                                     const QString &certFile, const QString &keyFile)
+                                     const QString &certFile, const QString &keyFile,
+                                     const QString &certificatePin)
 {
     OutboxSender::Config config;
     config.endpoint = endpoint;
     config.caFile = caFile;
     config.certFile = certFile;
     config.keyFile = keyFile;
+    // §8.4 证书固定：HTTPS 兜底出端也要能 pin。不透传的话 send() 只能退回
+    // CA 校验（甚至系统 CA），等于这条路径没有固定。
+    config.certificatePin = certificatePin;
     outboxSender_.setConfig(config);
 }
 
@@ -904,6 +922,8 @@ QJsonObject HypervisorEngine::record(const QJsonObject &params, Session *session
     // 本地模型只在用户点「提建议」时经 advise 触发，避免 Pi 3B 被推理拖垮。
     const QVector<AdviceItem> items = rules_.evaluate(snapshot, input.moduleId, nowMs, session->locale, true);
     const int ruleCount = items.size();
+    // 说明：ONNX 模型（IAdviceModel）目前没有接入 advise 主路径，modelItems 恒为空，
+    // 所以这里 origin 恒为 rule。保留该变量是为了将来接入模型判定时不必改结构。
     const QVector<AdviceItem> modelItems;
     if (!items.isEmpty()) {
         const QString origin = ruleCount == 0 && !modelItems.isEmpty() ? QStringLiteral("model")
@@ -967,7 +987,10 @@ bool HypervisorEngine::inQuietWindow(qint64 nowMs) const
 {
     const QDateTime local = QDateTime::fromMSecsSinceEpoch(nowMs);
     const int minute = local.time().hour() * 60 + local.time().minute();
-    if (nightStartMinute_ == nightEndMinute_) return true;   // 全天
+    // start == end 视为**空窗口**（夜间推理关闭），不是全天。
+    // 原实现返回 true：用户在设置里把起止都填 23:00（想关掉或只想留一个时间点）
+    // 会变成「全天都在做夜间推理并广播」，既耗电又刷建议。
+    if (nightStartMinute_ == nightEndMinute_) return false;
     if (nightStartMinute_ < nightEndMinute_)
         return minute >= nightStartMinute_ && minute < nightEndMinute_;
     // 跨零点：23:00–07:00 视为 [23:00,24:00) ∪ [00:00,07:00)
@@ -1124,13 +1147,12 @@ QJsonObject HypervisorEngine::advise(const QJsonObject &params, Session *session
         modelAdvice(snapshot, moduleId, nowMs, items, asyncText ? &deferred : nullptr);
     items += modelItems;
     // 方案 §4.3 第 3 条：规则候选为空时，文案模型可以补一条低置信度领域建议。
-    bool domainUsed = false;
+    // 这条建议是模板 + 阈值生成的，不是 ONNX 判定，所以**不参与 origin 判定**
+    // （见下面 origin 的注释）。
     if (items.isEmpty()) {
         AdviceItem domain;
-        if (domainAdvice(snapshot, moduleId, &domain, asyncText ? &deferred : nullptr)) {
+        if (domainAdvice(snapshot, moduleId, &domain, asyncText ? &deferred : nullptr))
             items.append(domain);
-            domainUsed = true;
-        }
     }
     if (items.isEmpty())
         return ipc::failure(QString(), QStringLiteral("NO_ADVICE"), QStringLiteral("no matching rule"));
@@ -1163,12 +1185,22 @@ QJsonObject HypervisorEngine::advise(const QJsonObject &params, Session *session
     }
     // 建议落库只走 record 路径（同一命中不重复写 SQLCipher）；advice.req 保持只读，
     // 端到端延迟预算 §11.2 p95 <50 ms。
-    const QString origin = ruleCount == 0 && (!modelItems.isEmpty() || domainUsed)
-                               ? QStringLiteral("model")
-                               : QStringLiteral("rule");
+    //
+    // 方案 §4.3：LLM 只负责写文案，不能成为建议来源；§4.5 的 origin 只区分
+    // 「规则判定」与「模型判定」。domainAdvice() 产出的是**模板文本**（不是 ONNX
+    // 判定结果），因此不能把 origin 抬成 model —— 原实现会让「没有任何规则/模型
+    // 判定、LLM 后端还不可用」的场景也标成 origin=model。
+    const QString origin = ruleCount == 0 && !modelItems.isEmpty() ? QStringLiteral("model")
+                                                                   : QStringLiteral("rule");
     if (!deferred.isEmpty() && adviceWorker_) {
+        if (pendingAdvice_.size() >= kMaxPendingAdvice) {
+            // worker 长期异常时不再接新请求，避免 QHash 无界增长。
+            return ipc::failure(QString(), QStringLiteral("BUSY"),
+                                QStringLiteral("too many pending advice requests"));
+        }
         PendingAdvice pending;
         pending.userKey = session->userKey;
+        pending.requestId = requestId;
         pending.moduleId = moduleId;
         pending.items = items;
         pending.requestedAtMs = nowMs;
@@ -1298,7 +1330,7 @@ QJsonObject HypervisorEngine::health(qint64 nowMs) const
             {QStringLiteral("error"), advertiser_ ? advertiser_->lastError() : QString()},
         }},
         {QStringLiteral("advice_text"), QJsonObject{
-            {QStringLiteral("available"), writer_.available()},
+            {QStringLiteral("available"), adviceTextAvailable_},
             {QStringLiteral("model"), QFileInfo(writer_.modelPath()).fileName()},
             {QStringLiteral("max_chars"), AdviceTextWriter::kMaxChars},
             {QStringLiteral("timeout_ms"), AdviceTextWriter::kDefaultTimeoutMs},
@@ -1623,15 +1655,28 @@ QJsonObject HypervisorEngine::dbGrant(const QJsonObject &params, Session *sessio
 
 HypervisorEngine::~HypervisorEngine()
 {
-    if (!adviceWorker_ || !adviceThread_) return;
+    if (!adviceThread_) return;
     if (adviceThread_->isRunning()) {
         // 让 worker 自己收掉常驻子进程，再退出线程循环。
-        QMetaObject::invokeMethod(adviceWorker_, "shutdown", Qt::BlockingQueuedConnection);
+        //
+        // 这里用 QueuedConnection 而不是 BlockingQueuedConnection：后者会排在
+        // 正在执行的 write() 之后，最坏阻塞一整个文案超时（15 s），
+        // 关机/退出时表现为「卡十几秒」。
+        if (adviceWorker_)
+            QMetaObject::invokeMethod(adviceWorker_, "shutdown", Qt::QueuedConnection);
         adviceThread_->quit();
-        adviceThread_->wait(3000);
+        if (!adviceThread_->wait(5000)) {
+            // worker 卡在子进程读写上：只能强制结束，好过让进程挂着不退出。
+            qWarning("hypervisor: advice worker thread did not stop in 5 s, terminating");
+            adviceThread_->terminate();
+            adviceThread_->wait(1000);
+        }
     }
-    adviceWorker_ = nullptr;
+    // QThread 原先只置空不 delete（`new QThread` 无 parent），每次构造/析构
+    // 泄漏一个线程对象及其事件分发器。
+    delete adviceThread_;
     adviceThread_ = nullptr;
+    adviceWorker_ = nullptr;   // worker 由 adviceThread_->finished → deleteLater 回收
 }
 
 void HypervisorEngine::startAdviceWorker()
@@ -1644,9 +1689,16 @@ void HypervisorEngine::startAdviceWorker()
     connect(adviceThread_, &QThread::finished, adviceWorker_, &QObject::deleteLater);
     connect(adviceWorker_, &AdviceAsyncWorker::finished, this,
             &HypervisorEngine::onAdviceGenerated, Qt::QueuedConnection);
+    // 后端可用性由 worker 线程发出，主线程缓存一份供 health / adviceTextReady 使用。
+    connect(adviceWorker_, &AdviceAsyncWorker::availabilityChanged, this,
+            [this](bool available) { adviceTextAvailable_ = available; },
+            Qt::QueuedConnection);
     connect(this, &HypervisorEngine::adviceGenerationRequested, adviceWorker_,
             &AdviceAsyncWorker::generate, Qt::QueuedConnection);
     adviceThread_->start();
+    // configure 在 worker 线程启动后由 adviceSetModel 触发，这里先按部署情况
+    // 给一个初值（与 worker 里的 available() 判定一致：可执行文件存在）。
+    adviceTextAvailable_ = !writer_.executable().isEmpty() && QFileInfo::exists(writer_.executable());
 }
 
 void HypervisorEngine::setAdviceTextBackend(const QString &executable, const QString &modelDir)
@@ -1663,7 +1715,7 @@ void HypervisorEngine::setAdviceTextBackend(const QString &executable, const QSt
 
 bool HypervisorEngine::adviceAsyncReady() const
 {
-    return adviceWorker_ && adviceThread_ && adviceThread_->isRunning() && writer_.available();
+    return adviceWorker_ && adviceThread_ && adviceThread_->isRunning() && adviceTextAvailable_;
 }
 
 namespace {
@@ -1872,7 +1924,7 @@ QJsonObject HypervisorEngine::handle(const QJsonObject &request, Session *sessio
             }
             response = ipc::success(QString(), QJsonObject{
                 {QStringLiteral("variant"), writer_.modelVariant()},
-                {QStringLiteral("available"), writer_.available()},
+                {QStringLiteral("available"), adviceTextAvailable_},
             });
         }
     } else if (method == QLatin1String("advice.night")) {

@@ -276,6 +276,21 @@ private:
     QHash<QString, TaskCapability *> tasks_;
     QHash<QString, qint64> taskGenerations_;
     bool unlocking_ = false;
+    // 文档 §5.10「迟到事件凭代次拒绝，不得挂到新用户」：
+    // loginGeneration_ 跟着会话走（clear()/切换/登出时递增），
+    // authAttempt_ 跟着"这次认证尝试"走（每次发起或强制复位时递增）。
+    // 异步 KDF 回调必须同时匹配两者，否则丢弃；否则旧 KDF 结果会覆盖新会话
+    // （实测：访客会话建立后，上一次慢登录的回调把 activeUserId_ 改回旧用户，
+    //  database_ 却还指着访客库）。
+    quint64 loginGeneration_ = 0;
+    quint64 authAttempt_ = 0;
+    // 异步回调是否仍属于当前会话/当前尝试；不一致时记录并拒绝。
+    bool authCallbackIsCurrent(quint64 attempt, quint64 generation,
+                               const QString &expectedUserId) const;
+    // 会话被外部切换/登出时收掉上一次认证的 UI 进度状态（unlocking_/authStage_）。
+    // 不能放进 clear()：begin()/login() 内部也会调 clear()，那里的中间态由
+    // 登录流程自己收尾，提前发信号会让 QML 的遮罩闪一下。
+    void resetAuthProgress();
     // unlocking_ 残留时的兜底复位：清掉超时未完成的解锁态并返回 true。
     bool staleUnlockingReset();
     // 临时会话状态。库密钥只存内存（随机生成，不落盘），退出即随对象销毁。

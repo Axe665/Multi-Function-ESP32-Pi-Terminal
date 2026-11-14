@@ -41,6 +41,22 @@ private slots:
             "=;eth0;IPv4;edge-1;_orpi-edge._tcp;local;host;10.0.0.1;0;\"ca=x\";")).has_value());
     }
 
+    // 审计缺陷 6：TXT 的 port 与 SRV 记录是 MQTT 端口（默认 8883），不能拿去拼
+    // https://<ip>:<port>/v1/model/trend；API 端口只认 TXT 的 api_port，缺省 443。
+    void apiPortDefaultsToHttps()
+    {
+        QMap<QString, QString> txt;
+        QCOMPARE(EdgeDiscovery::apiPortFromTxt(txt), quint16(443));
+        txt.insert(QStringLiteral("api_port"), QStringLiteral("8443"));
+        QCOMPARE(EdgeDiscovery::apiPortFromTxt(txt), quint16(8443));
+        txt.insert(QStringLiteral("api_port"), QStringLiteral("0"));
+        QCOMPARE(EdgeDiscovery::apiPortFromTxt(txt), quint16(443));
+        txt.insert(QStringLiteral("api_port"), QStringLiteral("not-a-port"));
+        QCOMPARE(EdgeDiscovery::apiPortFromTxt(txt), quint16(443));
+        txt.insert(QStringLiteral("api_port"), QStringLiteral("70000"));
+        QCOMPARE(EdgeDiscovery::apiPortFromTxt(txt), quint16(443));
+    }
+
     void fingerprintsAreNormalized()
     {
         QVERIFY(EdgeDiscovery::fingerprintMatches(

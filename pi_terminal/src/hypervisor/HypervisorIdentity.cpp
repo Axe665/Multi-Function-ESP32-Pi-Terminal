@@ -29,6 +29,20 @@ QByteArray hmacSha256(const QByteArray &key, const QByteArray &data)
     return QByteArray(reinterpret_cast<const char *>(out), static_cast<int>(length));
 }
 
+// 方案 §8.4「证书固定」：pin/token 一类安全值必须常量时间比较，
+// 不能让按字节提前返回把匹配前缀通过响应时间泄露出去。
+// 长度不同直接返回 false —— 长度本身是公开的（pin 固定 64 hex）。
+bool constantTimeEquals(const QByteArray &left, const QByteArray &right)
+{
+    if (left.size() != right.size()) return false;
+    unsigned char diff = 0;
+    for (int i = 0; i < left.size(); ++i) {
+        diff = static_cast<unsigned char>(diff
+            | static_cast<unsigned char>(left.at(i) ^ right.at(i)));
+    }
+    return diff == 0;
+}
+
 }  // namespace
 
 bool DeviceIdentity::certificateMatchesPin(const QSslCertificate &cert, const QString &pin)
@@ -36,10 +50,13 @@ bool DeviceIdentity::certificateMatchesPin(const QSslCertificate &cert, const QS
     QString normalized = pin.trimmed().toLower();
     normalized.remove(QLatin1Char(':'));
     normalized.remove(QLatin1Char(' '));
-    if (normalized.isEmpty()) return true;   // 未配置 pin：沿用 CA 校验
+    // 方案 §8.4：未配置 pin 不再无条件放行。原实现返回 true，等于把「证书固定」
+    // 降级成「什么都不校」；现在由调用方显式决定「pin 空但已配置 CA 才可退回
+    // CA 校验」，两者都缺则拒绝（见 MqttClient::connectToBroker）。
+    if (normalized.isEmpty()) return false;
     if (cert.isNull()) return false;
     const QByteArray digest = cert.digest(QCryptographicHash::Sha256).toHex();
-    return QString::fromLatin1(digest) == normalized;
+    return constantTimeEquals(digest, normalized.toLatin1());
 }
 
 QString DeviceIdentity::defaultStateDir()
@@ -190,13 +207,8 @@ bool DeviceIdentity::verifyHello(const QByteArray &deviceKey, const QString &ses
     if (sig.size() != 64) return false;
     const QString expected = signHello(deviceKey, session, uid, exp);
     if (expected.isEmpty() || expected.size() != sig.size()) return false;
-    // 常量时间比较，避免按字节提前返回泄露前缀。
-    unsigned char diff = 0;
-    const QByteArray a = expected.toLatin1();
-    const QByteArray b = sig.toLower().toLatin1();
-    for (int i = 0; i < a.size(); ++i)
-        diff = static_cast<unsigned char>(diff | static_cast<unsigned char>(a[i] ^ b[i]));
-    return diff == 0;
+    // 方案 §8.4：常量时间比较，避免按字节提前返回泄露前缀。
+    return constantTimeEquals(expected.toLatin1(), sig.toLower().toLatin1());
 }
 
 }  // namespace hypervisor

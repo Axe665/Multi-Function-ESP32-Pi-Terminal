@@ -21,6 +21,8 @@
 #include <QTimer>
 #include <QUuid>
 
+#include <cmath>
+
 namespace {
 
 // 边 CA 签发的客户端证书是 EC P-256（security.issue 里 generate_private_key(EC)），
@@ -34,11 +36,34 @@ static QSslKey loadAnyPrivateKey(const QByteArray &pem)
 }
 constexpr int kTimeoutMs = 10000;
 
-QJsonObject itemOf(const QJsonValue &value)
+// 方案 §0.2-13「建议文本按不可信数据处理…字段白名单」+ §4.3 本地文案 40 字上限。
+// 边/云返回的是不可信自由文本，必须限长：本地 kMaxChars=40 是「模型只写一句
+// 中文建议」的端侧规格，云端 Qwen 的文案允许略长，故这里放宽到 200 字；
+// 超过 200 字仍按截断处理（不能把无限长文本塞进 QML/DB/网络）。
+constexpr int kMaxApiTextChars = 200;
+// 方案 §4.5/§0.2-13：一次响应最多采纳 10 条，避免边/云返回超长数组打爆 UI。
+constexpr int kMaxApiItems = 10;
+
+// 方案 §4.6-3「mean 取 1 位小数」：出端与签名必须用同一个舍入值，
+// 否则签名覆盖的是未舍入的本地值，边侧对账/去重会与 payload 对不上。
+double roundMean(double value)
+{
+    return std::round(value * 10.0) / 10.0;
+}
+
+QJsonObject itemOf(const QJsonValue &value, int moduleId)
 {
     const QJsonObject object = value.toObject();
+    // 方案 §4.5：api 来源的建议行在 QML 里和本地建议同构消费——
+    // 忽略按钮按 (module_id, ruleId) 记忆，未读计数也按这两个字段算。
+    // 原来只拷贝 text/risk/confidence/metric/generated_at，两个字段恒空，
+    // 导致忽略无效、未读口径与本地建议不一致。
+    const QString ruleId = object.value(QStringLiteral("rule_id")).toString().isEmpty()
+        ? QStringLiteral("api.trend")
+        : object.value(QStringLiteral("rule_id")).toString();
     return QJsonObject{
-        {QStringLiteral("text"), object.value(QStringLiteral("text")).toString()},
+        {QStringLiteral("text"),
+         object.value(QStringLiteral("text")).toString().left(kMaxApiTextChars)},
         {QStringLiteral("risk"), object.value(QStringLiteral("risk")).toString()},
         {QStringLiteral("confidence"), object.value(QStringLiteral("confidence")).toDouble(0.0)},
         {QStringLiteral("metric"), object.value(QStringLiteral("metric")).toString()},
@@ -48,6 +73,11 @@ QJsonObject itemOf(const QJsonValue &value)
          object.contains(QStringLiteral("generated_at"))
              ? object.value(QStringLiteral("generated_at")).toDouble()
              : static_cast<double>(QDateTime::currentMSecsSinceEpoch())},
+        // snake_case 是线上/审计口径；camelCase 是宿主 → QML 的既有键名
+        // （本地建议行用的是 ruleId，QML/AdvicePage 读的也是 row.ruleId）。
+        {QStringLiteral("module_id"), moduleId},
+        {QStringLiteral("rule_id"), ruleId},
+        {QStringLiteral("ruleId"), ruleId},
     };
 }
 }  // namespace
@@ -71,7 +101,9 @@ QJsonObject L1OutClient::buildPayload(const QJsonArray &metrics, const QString &
             {QStringLiteral("metric"), metric.value(QStringLiteral("metric")).toString()},
             {QStringLiteral("window_ms"), metric.value(QStringLiteral("window_ms")).toDouble()},
             {QStringLiteral("n"), metric.value(QStringLiteral("n")).toInt()},
-            {QStringLiteral("mean"), metric.value(QStringLiteral("mean")).toDouble()},
+            // 方案 §4.6-3「mean 取 1 位小数」：出端前统一舍入。
+            {QStringLiteral("mean"),
+             roundMean(metric.value(QStringLiteral("mean")).toDouble())},
             {QStringLiteral("slope"), metric.value(QStringLiteral("slope")).toDouble()},
             {QStringLiteral("z"), metric.value(QStringLiteral("z")).toDouble()},
         });
@@ -98,7 +130,9 @@ QByteArray L1OutClient::payloadSignature(const QJsonArray &metrics)
             {QStringLiteral("metric"), metric.value(QStringLiteral("metric")).toString()},
             {QStringLiteral("window_ms"), metric.value(QStringLiteral("window_ms")).toDouble()},
             {QStringLiteral("n"), metric.value(QStringLiteral("n")).toInt()},
-            {QStringLiteral("mean"), metric.value(QStringLiteral("mean")).toDouble()},
+            // 与 buildPayload 用同一舍入，保证签名覆盖的正是实际发出去的 payload。
+            {QStringLiteral("mean"),
+             roundMean(metric.value(QStringLiteral("mean")).toDouble())},
             {QStringLiteral("slope"), metric.value(QStringLiteral("slope")).toDouble()},
             {QStringLiteral("z"), metric.value(QStringLiteral("z")).toDouble()},
         });
@@ -238,6 +272,12 @@ bool L1OutClient::requestCertificateRenewal()
         if (reply->isRunning()) reply->abort();
     });
     connect(reply, &QNetworkReply::encrypted, this, [this, reply] {
+        // §8.4 证书固定的语义：**配了 pin 才固定**。
+        // DeviceIdentity::certificateMatchesPin() 现在对空 pin 返回 false（fail-closed），
+        // 直接套用会让「只配 CA / 走 mTLS」的部署出不了端 —— 而 §5.8 允许
+        // HTTPS + mTLS 作为等效信任手段。所以这里显式区分：未配置 pin 时交给
+        // sslConfiguration 里的 CA 校验（配置项在 requestL1Out 里已设）。
+        if (config_.certificatePin.isEmpty()) return;
         if (hypervisor::DeviceIdentity::certificateMatchesPin(
                 reply->sslConfiguration().peerCertificate(), config_.certificatePin))
             return;
@@ -298,7 +338,7 @@ bool L1OutClient::requestCertificateRenewal()
 }
 
 void L1OutClient::request(const QJsonArray &metrics, const QString &locale,
-                          const QString &requestId)
+                          const QString &requestId, int moduleId)
 {
     if (!configured()) {
         emit completed({}, QStringLiteral("l1out not configured"), requestId);
@@ -307,6 +347,8 @@ void L1OutClient::request(const QJsonArray &metrics, const QString &locale,
     // 回调必须能判断“这是哪次请求的响应”：切模块后旧响应要丢弃。
     const QString id = requestId.isEmpty() ? QUuid::createUuid().toString(QUuid::WithoutBraces)
                                            : requestId;
+    // 按次指定的 moduleId 优先；否则用 Config 里的当前模块。
+    const int effectiveModuleId = moduleId > 0 ? moduleId : config_.moduleId;
     QNetworkRequest request(config_.endpoint);
     request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
     configureSsl(request);
@@ -317,13 +359,19 @@ void L1OutClient::request(const QJsonArray &metrics, const QString &locale,
         if (reply->isRunning()) reply->abort();
     });
     connect(reply, &QNetworkReply::encrypted, this, [this, reply] {
+        // §8.4 证书固定的语义：**配了 pin 才固定**。
+        // DeviceIdentity::certificateMatchesPin() 现在对空 pin 返回 false（fail-closed），
+        // 直接套用会让「只配 CA / 走 mTLS」的部署出不了端 —— 而 §5.8 允许
+        // HTTPS + mTLS 作为等效信任手段。所以这里显式区分：未配置 pin 时交给
+        // sslConfiguration 里的 CA 校验（配置项在 requestL1Out 里已设）。
+        if (config_.certificatePin.isEmpty()) return;
         if (hypervisor::DeviceIdentity::certificateMatchesPin(
                 reply->sslConfiguration().peerCertificate(), config_.certificatePin))
             return;
         reply->setProperty("pinMismatch", true);
         reply->abort();
     });
-    connect(reply, &QNetworkReply::finished, this, [this, reply, id] {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, id, effectiveModuleId] {
         const QByteArray body = reply->readAll();
         const QNetworkReply::NetworkError error = reply->error();
         reply->deleteLater();
@@ -350,7 +398,10 @@ void L1OutClient::request(const QJsonArray &metrics, const QString &locale,
         const QJsonArray items = root.value(QStringLiteral("items")).toArray();
         QVariantList out;
         for (const QJsonValue &value : items) {
-            const QJsonObject item = itemOf(value);
+            // 方案 §0.2-13「字段白名单」+ 不可信数组限条数：只采纳前 10 条，
+            // 不让边/云返回一个超长数组把 UI/DB/未读计数打爆。
+            if (out.size() >= kMaxApiItems) break;
+            const QJsonObject item = itemOf(value, effectiveModuleId);
             const QString text = item.value(QStringLiteral("text")).toString();
             if (text.isEmpty()) continue;
             // 方案 §8.2/§8.4：边/云返回的是不可信自由文本，必须和本地建议一样过二次脱敏。

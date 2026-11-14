@@ -60,19 +60,19 @@ WindowFeature statsFromPoints(const QVector<Point> &points)
     WindowFeature feature;
     if (points.isEmpty()) return feature;
     feature.n = points.size();
+    // 方案 §4.2-3「slope 用最小二乘对窗口内样本点拟合」。
+    // 原实现 x 取「自纪元小时数」（≈5e5 h），再用 n*Σx²-(Σx)² 展开式相减：
+    // 两个 1e13 量级的数相减，双精度只剩 ~15 位有效数字，而 5 min 窗口内
+    // x 的真实差异只有 0.083 h —— 差值被舍入吃掉，斜率达到 5–15% 误差。
+    // 现在 x 取「相对窗口起点的小时数」，并用协方差形式
+    // Σ(x-x̄)(y-ȳ)/Σ(x-x̄)²，不再出现大数相减。
+    const double t0 = static_cast<double>(points.first().tsMs);
     double sum = 0.0;
     double sumX = 0.0;
-    double sumY = 0.0;
-    double sumXX = 0.0;
-    double sumXY = 0.0;
     qint64 lastTs = std::numeric_limits<qint64>::min();
     for (const Point &point : points) {
         sum += point.value;
-        const double x = static_cast<double>(point.tsMs) / 3600000.0;
-        sumX += x;
-        sumY += point.value;
-        sumXX += x * x;
-        sumXY += x * point.value;
+        sumX += (static_cast<double>(point.tsMs) - t0) / 3600000.0;
         if (point.tsMs > lastTs) {
             lastTs = point.tsMs;
             feature.last = point.value;
@@ -86,9 +86,15 @@ WindowFeature statsFromPoints(const QVector<Point> &points)
         // 样本标准差（n-1），与方案 §4.2 的 std 口径一致。
         feature.std = std::sqrt(std::max(0.0, variance * feature.n / (feature.n - 1)));
     }
-    const double denominator = feature.n * sumXX - sumX * sumX;
-    feature.slope = std::abs(denominator) > 1e-12
-        ? (feature.n * sumXY - sumX * sumY) / denominator : 0.0;
+    const double meanX = sumX / feature.n;
+    double sxx = 0.0;
+    double sxy = 0.0;
+    for (const Point &point : points) {
+        const double dx = (static_cast<double>(point.tsMs) - t0) / 3600000.0 - meanX;
+        sxy += dx * (point.value - feature.mean);
+        sxx += dx * dx;
+    }
+    feature.slope = sxx > 0.0 ? sxy / sxx : 0.0;
     feature.min = points.first().value;
     feature.max = points.first().value;
     for (const Point &point : points) {

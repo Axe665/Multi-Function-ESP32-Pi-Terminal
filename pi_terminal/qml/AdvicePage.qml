@@ -20,6 +20,13 @@ Item {
 
     property bool active: false
     property real uiScale: 1
+    // 文档 §4.5「未读建议」：未读数在 C++ 侧是 HypervisorClient::adviceUnreadCount，
+    // 每次求值都构造 QSettings 并读盘（见 src/core/HypervisorClient.cpp），而本页有
+    // 6 处绑定引用它，其中 3 处在同一个表达式里读两次——一次 adviceChanged 会构造
+    // 十几次 QSettings。这里把求值点收敛成唯一一处，其余绑定改读本属性。
+    // C++ 侧该属性 NOTIFY adviceChanged，advice 列表/忽略规则/标记已读都会触发它，
+    // 所以本属性随信号自动刷新，不需要另外的轮询。
+    property int unreadCount: hypervisorClient.adviceUnreadCount
     // 复用宿主已有的 FloatingKeyboard：这里只负责「请宿主打开键盘」。
     signal keyboardRequested()
     // 子页面不能直接调 Main.qml 的 notify()（不是 context property）。
@@ -308,8 +315,8 @@ Item {
                         heading: true
                         maximumLineCount: 1
                         elide: Text.ElideRight
-                        text: hypervisorClient.adviceUnreadCount > 0
-                              ? I18n.t("%1 条未读建议").arg(hypervisorClient.adviceUnreadCount)
+                        text: root.unreadCount > 0
+                              ? I18n.t("%1 条未读建议").arg(root.unreadCount)
                               : I18n.t("暂无未读建议")
                     }
                     CarText {
@@ -481,17 +488,17 @@ Item {
                         Item {
                             Layout.fillWidth: true
                             // 没有未读就不占这一行：左栏纵向空间得优先留给模块列表。
-                            visible: hypervisorClient.adviceUnreadCount > 0
+                            visible: root.unreadCount > 0
                             implicitHeight: unreadText.implicitHeight
                             CarText {
                                 id: unreadText
                                 anchors.fill: parent
                                 horizontalAlignment: Text.AlignHCenter
-                                color: unreadMouse.containsMouse && hypervisorClient.adviceUnreadCount > 0
+                                color: unreadMouse.containsMouse && root.unreadCount > 0
                                        ? Theme.foreground
-                                       : (hypervisorClient.adviceUnreadCount > 0 ? Theme.pastel : Theme.disabledText)
-                                text: hypervisorClient.adviceUnreadCount > 0
-                                      ? I18n.t("%1 条未读 · 点此标记已读").arg(hypervisorClient.adviceUnreadCount)
+                                       : (root.unreadCount > 0 ? Theme.pastel : Theme.disabledText)
+                                text: root.unreadCount > 0
+                                      ? I18n.t("%1 条未读 · 点此标记已读").arg(root.unreadCount)
                                       : I18n.t("没有未读建议")
                             }
                             MouseArea {
@@ -499,7 +506,7 @@ Item {
                                 objectName: "adviceAssistantUnreadTap"
                                 anchors.fill: parent
                                 hoverEnabled: true
-                                enabled: hypervisorClient.adviceUnreadCount > 0
+                                enabled: root.unreadCount > 0
                                 onClicked: hypervisorClient.markAdviceRead()
                             }
                         }

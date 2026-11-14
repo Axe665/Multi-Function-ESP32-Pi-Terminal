@@ -992,6 +992,18 @@ if(BUILD_TESTING)
     add_test(NAME advice_text_writer COMMAND advice_text_writer_test)
     set_tests_properties(advice_text_writer PROPERTIES LABELS unit TIMEOUT 120)
 
+    # 方案 §4.3：trend-mlp 超时后排空管道 + request_id 关联，防「B 指标拿到 A 的分数」。
+    add_executable(trend_model_client_test tests/trend_model_client_test.cpp)
+    target_link_libraries(trend_model_client_test PRIVATE terminal_hypervisor Qt6::Test)
+    add_test(NAME trend_model_client COMMAND trend_model_client_test)
+    set_tests_properties(trend_model_client PROPERTIES LABELS unit TIMEOUT 120)
+
+    # 方案 §4.2-3：最小二乘斜率（相对窗口起点的小时数 + 协方差形式，避免灾难性抵消）。
+    add_executable(feature_store_slope_test tests/feature_store_slope_test.cpp)
+    target_link_libraries(feature_store_slope_test PRIVATE terminal_hypervisor Qt6::Test)
+    add_test(NAME feature_store_slope COMMAND feature_store_slope_test)
+    set_tests_properties(feature_store_slope PROPERTIES LABELS unit TIMEOUT 60)
+
     # 方案 §11.1 无头验收：不渲染 QML、轮换 10 用户、10 个隔离库。
     add_executable(headless_rotation_test tests/headless_rotation_test.cpp)
     target_link_libraries(headless_rotation_test PRIVATE Qt6::Test Qt6::Core)

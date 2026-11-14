@@ -86,8 +86,9 @@ public:
     void setModulesDir(const QString &dir);
     QString modulesDir() const { return modulesDir_; }
     // 方案 §4.6：server-side 出端（边侧 ingest）；未配置时只留在本地 outbox。
-    void setEdgeConfig(const QUrl &endpoint, const QString &caFile = {},
-                       const QString &certFile = {}, const QString &keyFile = {});
+    void setEdgeConfig(const QUrl &endpoint, const QString &caFile,
+                       const QString &certFile, const QString &keyFile,
+                       const QString &certificatePin = QString());
     // 方案 §4.6：优先 MQTT（TLS1.3+mTLS）；未配置 broker 时走 HTTPS endpoint。
     void setEdgeMqttConfig(const QString &host, quint16 port, const QString &topic,
                            const QString &caFile = {}, const QString &certFile = {},
@@ -189,7 +190,6 @@ private:
     // 实时 record 通道与只读直连补读共用同一判据，返回空串表示通过。
     QString schemaRejection(const RecordInput &input);
     static QJsonObject withAck(QJsonObject result);
-    QJsonObject adviceHistory(Session *session, const QJsonObject &params, qint64 nowMs) const;
     QJsonObject adviceFor(const QString &requestId, int moduleId, const QVector<AdviceItem> &items,
                           qint64 nowMs, const QString &origin = QStringLiteral("rule")) const;
     // 方案 §4.3：模型层只补趋势/统计异常，方向/安全语义仍以规则为准。
@@ -206,9 +206,14 @@ private:
     // 方案 §4.3：文案生成跑在独立线程（同步子进程调用不占 daemon 主线程）。
     void startAdviceWorker();
     bool adviceAsyncReady() const;
-    QString adviceOrigin(bool ruleOnly, bool modelHit, bool domainHit) const;
+    // 方案 §4.3：worker 崩溃/信号丢失时请求不能永久挂起。超过超时 + 宽限
+    // 仍未收到 adviceAsyncReady 的条目由 tickOutbox 清理并回错误帧。
+    // 上限防止 worker 持续异常时 QHash 无限增长。
+    static constexpr int kMaxPendingAdvice = 32;
+    static constexpr qint64 kPendingAdviceGraceMs = 5000;
     struct PendingAdvice {
         QString userKey;
+        QString requestId;
         int moduleId = 0;
         QVector<AdviceItem> items;
         qint64 requestedAtMs = 0;
@@ -217,6 +222,10 @@ private:
     QString adviceExecutable_;
     QString adviceModelDir_;
     QThread *adviceThread_ = nullptr;
+    // 文案后端是否可用：真实状态在 worker 线程的 writer 里，Engine 这份是
+    // 由 availabilityChanged 同步过来的缓存（原来 health/adviceTextReady()
+    // 读主线程 writer_，而那个 writer 从未配置 backend，恒为 false）。
+    bool adviceTextAvailable_ = false;
     AdviceAsyncWorker *adviceWorker_ = nullptr;
     QHash<QString, PendingAdvice> pendingAdvice_;
     // 夜间自动推理：静默时段 + 最近一次会话 subject（无登录时也允许本地推理）。

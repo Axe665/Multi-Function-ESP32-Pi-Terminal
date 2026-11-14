@@ -32,6 +32,20 @@
 #include <QCryptographicHash>
 #include <QRegularExpression>
 #include <cmath>
+
+namespace {
+// UI 审计（P3）：TTS 输入按 UTF-16 码元 left(300) 截断会切断代理对——
+// emoji、部分生僻字都是代理对，下游 flite/espeak 会拿到半个码点，
+// 表现为末尾乱码/替换字符。这里按"不切断代理对"截断：left(n) 保留
+// [0, n)，若第 n-1 个码元是高代理，说明低代理被切掉，往前退一个码元。
+QString truncateForSpeech(const QString &text, int maxUnits = 300) {
+    if (maxUnits <= 0 || text.size() <= maxUnits) return text;
+    int cut = maxUnits;
+    if (cut > 0 && text.at(cut - 1).isHighSurrogate()) --cut;
+    return text.left(cut);
+}
+}  // namespace
+
 QString SystemTools::saveCameraFrame(const QString &frame, const QUrl &destination) {
     const auto path=destination.isLocalFile()?destination.toLocalFile():destination.scheme().isEmpty()?destination.toString():QString{};
     if (!QDir::isAbsolutePath(path)) return "请输入本机文件的完整路径";
@@ -1109,7 +1123,7 @@ void SystemTools::setVoiceTestMode(bool enabled) {
 }
 void SystemTools::speakWithVoice(const QString &text, const QString &id) {
     if (!settings_.value("speech", true).toBool()) return;
-    const QString trimmed = text.left(300);
+    const QString trimmed = truncateForSpeech(text);
     if (trimmed.trimmed().isEmpty()) return;
     if (!fliteReady(id)) { log(QStringLiteral("语音音色不可用：") + id); return; }
     if (speechProcess_.state() != QProcess::NotRunning) {
@@ -1147,7 +1161,7 @@ bool SystemTools::speechReady() const { return fliteReady(voiceId()); }
 
 void SystemTools::speak(const QString &s) {
     if (!settings_.value("speech",true).toBool() || s.trimmed().isEmpty()) return;
-    const QString text = s.left(300);
+    const QString text = truncateForSpeech(s);
     if ((containsHan(text) || !englishVoiceFile().isEmpty()) && fliteReady(voiceId())) {
         pendingSpeech_ = text; startPendingSpeech(); return;
     }

@@ -61,8 +61,16 @@ public:
         double confidence = 0.0;
         // ok=false 时的原因，便于 health/审计定位是「后端不可用」还是「校验拒绝」。
         QString rejectReason;
-        // "llm" 或 "template"
+        // 粗粒度来源（既有契约，保留原值以免破坏 AdviceAsyncWorker 日志与既有测试）：
+        //   "llm"      = 模型真的写了这句，且通过了 validate() 与 logprob 阈值；
+        //   "template" = 任何回退分支（不可用/超时/后端报错/校验拒绝/未验证）。
         QString source;
+        // 方案 §4.3「规则 + ONNX 负责判断，LLM 只负责写文案，不能成为建议来源」：
+        // 来源必须从返回结构里就能分辨，不能让调用方靠 ok 反推。
+        //   "llama"         = 文案确由模型写出（此时 ok=true）；
+        //   "rule_template" = 回退规则模板（此时 ok=false，rejectReason 给出原因）。
+        // 与 source 的区别：string 值更精确、语义不再与历史取值耦合，用于审计/健康上报。
+        QString origin;
     };
 
     void setBackend(const QString &executable, const QString &modelDir);

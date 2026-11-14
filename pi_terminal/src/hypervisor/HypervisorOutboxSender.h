@@ -39,6 +39,9 @@ public:
         QString mqttKeyFile;
         // 方案 §8.4：边证书 SHA256 固定（可带冒号）。
         QString mqttCertificatePin;
+        // 方案 §4.7/§8.4：HTTPS 兜底出端（endpoint 直连边）同样要做证书固定。
+        // 为空时回退 mqttCertificatePin（Engine 目前只透传一个 pin，见报告）。
+        QString certificatePin;
         // 方案 §4.6-4：返回建议只带 edge_id/device_id；端侧校验防串路。
         QString deviceId = QStringLiteral("orpi-terminal");
         QString edgeId = QStringLiteral("local-edge");

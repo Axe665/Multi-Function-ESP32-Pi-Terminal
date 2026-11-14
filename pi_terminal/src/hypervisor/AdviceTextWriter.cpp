@@ -284,7 +284,12 @@ QString AdviceTextWriter::ruleTemplate(const Input &input)
 AdviceTextWriter::Result AdviceTextWriter::write(const Input &input, int timeoutMs)
 {
     Result result;
+    // 方案 §4.3：判断归规则/ONNX，模型只负责写文案。因此「模型写了」与
+    // 「回退模板」必须在返回值里可分辨：默认先按回退标注，只有模型文案
+    // 真正通过全部校验（含 logprob 阈值）时才改写成 llama + ok=true。
+    // 不允许出现 ok=true 但 source 仍是模板的组合（旧实现靠 confidence 兜底）。
     result.source = QStringLiteral("template");
+    result.origin = QStringLiteral("rule_template");
     if (!available()) {
         result.text = ruleTemplate(input);
         result.rejectReason = QStringLiteral("backend_unavailable");
@@ -321,11 +326,34 @@ AdviceTextWriter::Result AdviceTextWriter::write(const Input &input, int timeout
         result.rejectReason = reject;
         return result;
     }
-    // 方案 §4.3：logprob 低于阈值一律回规则模板。
-    // 后端给 null/缺省时退回模型自报的 confidence（兼容只走 llama-cli 的部署）。
+    // 方案 §4.3「模型 logprob 低于阈值，或数字与输入不一致、单位不匹配、
+    // 命中禁词、超过 40 字，一律回规则模板」。
+    //
+    // 旧实现在 logprob 为 null 时**跳过**阈值检查、改用后端自报的
+    // confidence=0.8 直接判 ok —— 这条路径等于「无验证即发布」：拿不到 token
+    // 概率就无法证明这句话不是幻觉。现在按校验不通过处理。
+    // 后端显式声明 verified=false（例如 llama-cli 拿不到 logprob）时同样回退。
+    const QJsonValue verifiedValue = response.value(QStringLiteral("verified"));
+    if (verifiedValue.isBool() && !verifiedValue.toBool()) {
+        result.text = ruleTemplate(input);
+        result.rejectReason = QStringLiteral("unverified");
+        return result;
+    }
     const QJsonValue logprobValue = response.value(QStringLiteral("logprob"));
+    if (logprobValue.isNull()) {
+        result.text = ruleTemplate(input);
+        result.rejectReason = QStringLiteral("logprob_missing");
+        return result;
+    }
+    // 只有老后端（协议里既没有 logprob 也没有 verified 字段）才走这条兼容
+    // 分支：它必须显式给出 confidence，否则同样按未验证回退。
     double reported = response.value(QStringLiteral("confidence")).toDouble(0.0);
-    if (!logprobValue.isUndefined() && !logprobValue.isNull()) {
+    if (logprobValue.isUndefined() && reported <= 0) {
+        result.text = ruleTemplate(input);
+        result.rejectReason = QStringLiteral("unverified");
+        return result;
+    }
+    if (!logprobValue.isUndefined()) {
         const double logprob = logprobValue.toDouble(0.0);
         if (logprob < minLogprob_) {
             result.text = ruleTemplate(input);
@@ -338,6 +366,7 @@ AdviceTextWriter::Result AdviceTextWriter::write(const Input &input, int timeout
     }
     result.ok = true;
     result.source = QStringLiteral("llm");
+    result.origin = QStringLiteral("llama");
     result.text = text;
     result.confidence = reported > 0 ? reported : 0.5;
     if (result.confidence <= 0) result.confidence = 0.5;

@@ -270,6 +270,38 @@ private slots:
         client.connectToBroker();
         QTRY_VERIFY(publishedSpy.count() > 0);
     }
+
+    // 方案 §5.8：明文只允许本机假 broker；非回环 host 一律拒绝降级，
+    // 环境变量/配置注入不能把远端遥测链路变成明文。
+    void refusesPlaintextToRemoteBroker()
+    {
+        MqttClient client;
+        MqttClient::Config config;
+        config.host = QStringLiteral("192.0.2.10");  // TEST-NET-1，不可路由
+        config.useTls = false;
+        client.setConfig(config);
+        QSignalSpy errorSpy(&client, &MqttClient::errorOccurred);
+        client.connectToBroker();
+        QCOMPARE(errorSpy.count(), 1);
+        QCOMPARE(errorSpy.first().at(0).toString(), QStringLiteral("mqtt_plaintext_refused"));
+        QVERIFY(!client.connecting());
+    }
+
+    // 方案 §8.4：pin 与显式 CA 都缺时不再静默退回系统 CA，直接拒绝连接。
+    void refusesTlsWithoutPinOrCa()
+    {
+        MqttClient client;
+        MqttClient::Config config;
+        config.host = QStringLiteral("127.0.0.1");
+        config.useTls = true;
+        client.setConfig(config);
+        QSignalSpy errorSpy(&client, &MqttClient::errorOccurred);
+        client.connectToBroker();
+        QCOMPARE(errorSpy.count(), 1);
+        QCOMPARE(errorSpy.first().at(0).toString(),
+                 QStringLiteral("certificate_trust_not_configured"));
+        QVERIFY(!client.connecting());
+    }
 };
 
 QTEST_MAIN(MqttClientTest)

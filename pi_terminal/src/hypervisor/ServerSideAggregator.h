@@ -48,6 +48,17 @@ public:
     // force=true 供测试/手动刷新使用；默认按 5min 节流。
     int flush(const FeatureStore &store, qint64 nowMs, bool force = false, QString *error = nullptr);
 
+    // 方案 §4.6「端→边 5 min 聚合批次」：结算节奏只由时间决定，与
+    // 「本周期有没有新 record」无关。record 只决定桶里有没有新贡献；
+    // 到点就必须允许结算，否则最后一批贡献会一直压在内存里等下一个 record，
+    // 断流场景（用户停用模块）会永远出不了端。
+    // 首次调用（lastFlushMs_==0）立即放行，避免启动后干等一个间隔。
+    bool flushDue(qint64 nowMs, bool force = false) const
+    {
+        if (force) return true;
+        return lastFlushMs_ <= 0 || nowMs - lastFlushMs_ >= flushIntervalMs_;
+    }
+
     static constexpr int kAnonymity = 5;
     static constexpr qint64 kMinIntervalMs = 5LL * 60 * 1000;
 

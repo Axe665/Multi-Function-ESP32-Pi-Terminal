@@ -36,6 +36,20 @@ bool within(const QString &path, const QString &root)
     return path == root || path.startsWith(root + QLatin1Char('/'));
 }
 
+// 方案 §8.4：会话 token 与 capability 签名属于安全值，必须常量时间比较。
+// 原来用 QString/QByteArray 的 operator!=，字符串比较按首字节差异提前返回，
+// 同机进程可以靠响应时间逐字节试出 token / 签名前缀。
+bool constantTimeEquals(const QByteArray &left, const QByteArray &right)
+{
+    if (left.size() != right.size()) return false;
+    unsigned char diff = 0;
+    for (int i = 0; i < left.size(); ++i) {
+        diff = static_cast<unsigned char>(
+            diff | static_cast<unsigned char>(left.at(i) ^ right.at(i)));
+    }
+    return diff == 0;
+}
+
 // 路径的目录段里是否出现过 dir（按段匹配，避免 "foo/.config/ModularTerminal-backup"
 // 之外的子串误判，也避免 "x/orange-pi-terminal" 被 ".config/orange-pi-terminal" 漏掉）。
 bool hasDirSegment(const QStringList &parts, const QString &dir)
@@ -197,7 +211,8 @@ void FileDaemonServer::dispatch(QLocalSocket *socket, const QByteArray &frame)
     QJsonObject response;
     if (request.isEmpty()) {
         response = FileProtocol::response(id, false, {}, QStringLiteral("bad frame"));
-    } else if (request.value(QStringLiteral("token")).toString() != token_) {
+    } else if (!constantTimeEquals(request.value(QStringLiteral("token")).toString().toUtf8(),
+                                   token_.toUtf8())) {
         response = FileProtocol::response(id, false, {}, QStringLiteral("auth failed"));
     } else {
         response = FileProtocol::response(id, true, handle(request));
@@ -222,7 +237,8 @@ QJsonObject FileDaemonServer::handle(const QJsonObject &request)
     const QString signature = request.value(QStringLiteral("capability_sig")).toString();
     if (op != QLatin1String("ping")) {
         if (capability.isEmpty()) return error(QStringLiteral("capability required"));
-        if (signature != QString::fromLatin1(FileProtocol::signCapability(token_, capability)))
+        if (!constantTimeEquals(signature.toLatin1(),
+                                FileProtocol::signCapability(token_, capability)))
             return error(QStringLiteral("capability signature invalid"));
         if (capability.value(QStringLiteral("expires")).toInteger()
             <= QDateTime::currentSecsSinceEpoch())

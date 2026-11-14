@@ -62,6 +62,8 @@ public:
     bool isOpen() const;
     // 当前打开的用户（不透明 ID）。备份用它做归属校验。
     QString openUserId() const { return openUserId_; }
+    // 失败原因码；打开被拒时返回具体原因（如 SCHEMA_NEWER_THAN_BUILD），
+    // 否则返回底层存储码（STORAGE_UNAVAILABLE 等）。第 3 条。
     QString errorCode() const;
 
     // 备份/恢复期间冻结外部写入。读仍可用；restoreHistoryBucket 等内部
@@ -179,7 +181,10 @@ public:
                                              const QString &record, qint64 fromMs,
                                              qint64 toMs, int limit = 500) const;
 
-    // 实际保留期 = userRetentionDays==0 ? retention_days : min(user, retention_days)。
+    // 实际保留期口径（第 8 条：产品已定，保持现状 —— 用户选择优先于模块声明）：
+    //   userRetentionDays > 0  -> 删除 recorded_at 早于 now - min(userRetentionDays, retention_days) 的行
+    //   userRetentionDays <= 0 -> 用户选了「永久保留」，不删任何行
+    // 旧注释写成 userRetentionDays==0 ? retention_days : min(...)，与实现相反。
     // 用记录里的 retention_days，未打开模块也能被正确清理。返回删除行数。
     // moduleId>0 时只清理该模块自己的记录（方案 §3.3 跨模块隔离）。
     int pruneModuleRecords(qint64 nowMs, int userRetentionDays, int moduleId = 0,
@@ -279,6 +284,9 @@ private:
     SqlCipherStore *store_ = nullptr;
     bool externalWritesBlocked_ = false;
     bool legacyMigrationFailed_ = false;
+    // 第 3 条：打开被拒的明确原因（如库 schema 比本程序新）。
+    // 打开失败时 store_ 已被销毁，只有它能区分「key 错」与「版本不兼容」。
+    QString openErrorCode_;
 };
 
 }  // namespace security

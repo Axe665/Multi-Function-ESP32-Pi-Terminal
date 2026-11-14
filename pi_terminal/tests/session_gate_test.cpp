@@ -2,6 +2,7 @@
 // 走真实 SessionManager + UserService + AuthService，不 mock 认证。
 #include "security/AuditLog.h"
 #include "security/AuthService.h"
+#include "security/KdfClient.h"
 #include "security/SessionManager.h"
 #include "security/UserService.h"
 #include "security/UserDatabase.h"
@@ -15,6 +16,8 @@
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtTest>
+
+#include <unistd.h>
 
 using namespace security;
 
@@ -540,6 +543,104 @@ private slots:
         UserRecord adminRecord;
         QVERIFY(users.lookup(admin, &adminRecord));
         QCOMPARE(adminRecord.lockTimeoutMinutes, 15);
+    }
+
+    // 文档 §5.10：KDF 是异步的，迟到的成功回调不得覆盖已经切换的新会话。
+    // 旧实现里回调只捕获 userId、成功即 completeLogin()，会把 activeUserId_
+    // 改回旧用户（库却还是访客库）。修复后靠 authAttempt_/loginGeneration_ 拒绝。
+    void lateLoginCallbackCannotOverrideNewSession() {
+        if (QStandardPaths::findExecutable(QStringLiteral("python3")).isEmpty())
+            QSKIP("需要 python3 才能驱动慢速 KDF worker");
+        UserService users(registry_());
+        AuthService auth(users, locks_());
+        SessionManager session(&users, &auth);
+        const QString id = users.createInitialAdmin(QStringLiteral("Z"), QStringLiteral("246810"));
+        session.refreshUsers();
+
+        // 慢速 KDF worker：收到请求后 800 ms 才返回正确 KEK，制造"回调迟到"。
+        const QString worker = dir_.filePath(QStringLiteral("slow_kdf.py"));
+        QFile script(worker);
+        QVERIFY(script.open(QIODevice::WriteOnly | QIODevice::Text));
+        script.write(
+            "#!/usr/bin/env python3\n"
+            "import hashlib, sys, time\n"
+            "for line in sys.stdin:\n"
+            "    line = line.strip()\n"
+            "    if not line:\n"
+            "        continue\n"
+            "    if line == 'quit':\n"
+            "        break\n"
+            "    parts = line.split()\n"
+            "    iterations = int(parts[1])\n"
+            "    salt = bytes.fromhex(parts[2])\n"
+            "    pin = bytes.fromhex(parts[3])\n"
+            "    time.sleep(0.8)\n"
+            "    kek = hashlib.pbkdf2_hmac('sha256', pin, salt, iterations, 32)\n"
+            "    sys.stdout.write('ok ' + kek.hex() + '\\n')\n"
+            "    sys.stdout.flush()\n");
+        script.close();
+        QVERIFY(script.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                                      | QFileDevice::ExeOwner));
+        KdfClient kdf;
+        QVERIFY2(kdf.start(worker), qPrintable(kdf.lastError()));
+        session.setKdfClient(&kdf);
+
+        QVERIFY(session.loginWithWorker(id, QStringLiteral("246810")));
+        QVERIFY(!session.loggedIn());
+        // 回调还在路上：先切到访客。clear() 让会话代次前进。
+        QCOMPARE(session.startGuestSession(), QString());
+        const QString guestId = session.activeUserId();
+        QVERIFY(guestId.startsWith(QStringLiteral("guest")));
+        QVERIFY(session.isGuest());
+        // 切会话必须把上一次的「正在解锁」状态收掉，否则 45 s 内登录全被拒。
+        QVERIFY(!session.unlocking());
+        QVERIFY(session.authStage().isEmpty());
+
+        // 等慢 worker 回包 + 迟到回调进入事件循环。
+        QTest::qWait(1600);
+        // 迟到回调必须被丢弃：会话、库、提示都不被旧登录改写。
+        QCOMPARE(session.activeUserId(), guestId);
+        QVERIFY(session.isGuest());
+        QVERIFY(session.database() != nullptr);
+        QCOMPARE(session.message(), QString());
+        QVERIFY(!session.unlocking());
+    }
+
+    // 文档 §5.10：访客切库必须先证明新库能开，再丢弃旧会话。
+    // 旧实现的 clear()→begin()→openDatabase() 顺序在开库失败时会落到
+    // "已登出且没有库"；修复后失败时旧会话与旧库原样保留。
+    void failedGuestDatabaseOpenKeepsPreviousSession() {
+        if (::geteuid() == 0) QSKIP("root 不受目录权限限制，无法注入开库失败");
+        UserService users(registry_());
+        AuthService auth(users, locks_());
+        SessionManager session(&users, &auth);
+        users.createInitialAdmin(QStringLiteral("Z"), QStringLiteral("246810"));
+        session.refreshUsers();
+        QCOMPARE(session.startGuestSession(), QString());
+        const QString firstGuest = session.activeUserId();
+        QVERIFY(!firstGuest.isEmpty());
+        QVERIFY(session.database() && session.database()->isOpen());
+
+        const QFileDevice::Permissions original = QFile::permissions(usersRoot_());
+        struct RestorePermissions {
+            QString path;
+            QFileDevice::Permissions permissions;
+            ~RestorePermissions() { QFile::setPermissions(path, permissions); }
+        } restore{usersRoot_(), original};
+        // 去掉写位：新访客目录建不出来（模拟 SD 卡只读/满盘）。
+        QVERIFY(QFile::setPermissions(usersRoot_(),
+                                      QFileDevice::ReadOwner | QFileDevice::ExeOwner));
+        QCOMPARE(session.startGuestSession(), QStringLiteral("STORAGE_UNAVAILABLE"));
+        QFile::setPermissions(usersRoot_(), original);
+
+        // 旧会话、旧库、旧用户都必须还在。
+        QCOMPARE(session.activeUserId(), firstGuest);
+        QVERIFY(session.isGuest());
+        QVERIFY(session.database() && session.database()->isOpen());
+        QCOMPARE(session.message(), QStringLiteral("STORAGE_UNAVAILABLE"));
+
+        session.endGuestSession();
+        QVERIFY(!session.loggedIn());
     }
 
     void avatarRequiresSession() {

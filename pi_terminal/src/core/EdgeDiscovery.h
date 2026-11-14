@@ -28,6 +28,8 @@ public:
         QString name;
         QString host;
         QString address;
+        // avahi-browse 解析出的 SRV 端口，即 MQTT 端口（默认 8883）。
+        // 它不是模型 API 的 HTTPS 端口；对外条目另存 api_port（见下）。
         quint16 port = 0;
         QString caFingerprint;
         QMap<QString, QString> txt;
@@ -58,6 +60,12 @@ public:
 
     // 纯函数：解析 `avahi-browse -rpt` 的 `=` 行；TXT 为逗号分隔的 k=v。
     static std::optional<EdgeService> parseResolvedLine(const QString &line);
+    // 方案 §4.7/§5.9：发现条目同时暴露两个端口语义——
+    //   port / mqtt_port = SRV 记录的 MQTT 端口（配对、MQTT 重连用）；
+    //   api_port         = 模型 API 的 HTTPS 端口，TXT 提供 api_port 时优先，
+    //                      否则回退 443。不能用 8883 拼 https://.../v1/model/trend：
+    //                      advice 通道只放行 443/8443（见 docs §4.7）。
+    static quint16 apiPortFromTxt(const QMap<QString, QString> &txt);
     // 规范化（去冒号/空白、小写）后比较。
     static bool fingerprintMatches(const QString &trusted, const QString &advertised);
 

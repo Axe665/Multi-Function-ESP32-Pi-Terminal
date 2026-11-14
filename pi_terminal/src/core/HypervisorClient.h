@@ -238,6 +238,9 @@ private:
     QVariantMap l1outCert_;
     QVariantMap l1outStatus_;
     QString lastRefreshError_;
+    // 每次「提建议」递增；超时兜底定时器据此判断自己是否属于当前这次请求。
+    // 原先只判 localInference_，连点两次时上一次的定时器会误杀第二次。
+    int adviceRequestSeq_ = 0;
     // 方案 §4.1：断线按 1 s / 5 s / 30 s 退避，连接成功后清零。
     int reconnectAttempts_ = 0;
     QByteArray buffer_;

@@ -50,8 +50,11 @@ public:
     bool channelAllowed(const QString &channel) const;
     // resolved 是调用方解析好的地址列表：判定和实际连接必须用同一份结果，
     // 否则两次解析之间可被 DNS rebinding 换成私网地址（审计缺陷 2）。
+    // why 非空时写入可读的拒绝原因（如 advice-target-loopback），
+    // 供 net-proxy 的 deny 日志区分「通道关」「端口不符」「目标不是局域网」。
     bool targetAllowed(const QString &channel, const QString &host, quint16 port,
-                       bool tunneling, const QList<QHostAddress> &resolved) const;
+                       bool tunneling, const QList<QHostAddress> &resolved,
+                       QString *why = nullptr) const;
 
 private:
     // 一条连接的全部状态都在 cpp 里的 Session（收头/判通道/连上游/双向转发）。

@@ -140,9 +140,37 @@ RightSlidePage {
         return "apps"
     }
 
-    function commit() {
+    // 文档 §0.1-9「联网策略由 root helper 写入」+ 审计 P2「保存时同步等 pkexec，
+    // 界面冻结最长 13 s」：
+    // networkPolicy.save() 是同步 Q_INVOKABLE（src/net/NetworkPolicyController.cpp
+    // 里 waitForStarted(5000)+waitForFinished(8000)），QML 单线程，阻塞期间事件循环
+    // 不转。src/ 是别人的域，不能改成信号驱动，所以这里只做 QML 侧能做到的部分：
+    //   1) 点保存后**先**把 saving=true（按钮变「保存中…」且禁用）和提示写进界面，
+    //      再让出一次事件循环去执行阻塞调用——旧实现里这两行和阻塞调用在同一个
+    //      同步块里，界面根本没机会重绘，看起来就是"点了没反应，然后突然好了"；
+    //   2) 保存期间禁止重复提交（pkexec 不能并发跑两次）。
+    // 为什么不按审计建议"用 Timer 轮询 saving"：阻塞的是 GUI 线程，定时器在冻结
+    // 期间根本不会触发，轮询只能看到进入前/返回后的两个值；真正异步要等 C++ 侧
+    // 把 save() 拆成异步，属 src/ 域，不在本次 QML 修复范围内。
+    Timer {
+        id: saveTimer
+        interval: 50          // 一帧多点，保证「保存中…」先画出来
+        repeat: false
+        onTriggered: page.commit()
+    }
+
+    // UI 入口：先把状态画出来，再进阻塞调用。
+    function requestSave() {
         if (page.saving) return
         page.saving = true
+        page.saveStatus = I18n.t("保存中…")
+        saveTimer.restart()
+    }
+
+    // 真正落盘的同步实现。保持同步语义：网络策略页的 QML 用例在直接调用本函数
+    // 之后立刻断言后端已收到保存请求，不能把阻塞体挪进异步回调。
+    function commit() {
+        if (!page.saving) page.saving = true
         const result = networkPolicy.save(page.draftApps, page.moduleDraft, adminPinField.text)
         page.saving = false
         if (result.ok) {
@@ -266,7 +294,10 @@ RightSlidePage {
                         Layout.fillWidth: true
                         visible: page.saveStatus !== ""
                         wrapMode: Text.Wrap
-                        color: page.saveStatus === I18n.t("策略已保存并生效") ? Theme.accent : Theme.warning
+                        // 「保存中…」是进行态，不用警告色；结果才分成功/失败。
+                        color: page.saving
+                               ? Theme.outline
+                               : (page.saveStatus === I18n.t("策略已保存并生效") ? Theme.accent : Theme.warning)
                         text: page.saveStatus
                     }
 
@@ -464,7 +495,8 @@ RightSlidePage {
                 echoMode: TextInput.Password
                 inputMethodHints: Qt.ImhDigitsOnly | Qt.ImhNoPredictiveText
                 onKeyboardRequested: page.keyboardRequested()
-                onAccepted: page.commit()
+                // 交给 requestSave()：先渲染「保存中…」再进阻塞的 pkexec 调用。
+                onAccepted: page.requestSave()
             }
             // 保存失败时把原因直接显示在弹窗里：pkexec/helper 的错误不会再让
             // 用户面对一个"输入 PIN 之后没反应"的弹窗。
@@ -472,7 +504,7 @@ RightSlidePage {
                 Layout.fillWidth: true
                 visible: adminPinDialog.opened && page.saveStatus !== ""
                 text: page.saveStatus
-                color: Theme.warning
+                color: page.saving ? Theme.outline : Theme.warning
                 fontPixelSize: Theme.fontCaption
                 wrapMode: Text.Wrap
             }
@@ -490,7 +522,7 @@ RightSlidePage {
                     text: page.saving ? I18n.t("保存中…") : I18n.t("确认保存")
                     accent: true
                     enabled: !page.saving && adminPinField.text.length >= 6
-                    onClicked: page.commit()
+                    onClicked: page.requestSave()
                 }
             }
         }

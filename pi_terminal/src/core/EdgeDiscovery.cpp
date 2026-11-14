@@ -51,6 +51,19 @@ bool EdgeDiscovery::fingerprintMatches(const QString &trusted, const QString &ad
     return !left.isEmpty() && left == right;
 }
 
+quint16 EdgeDiscovery::apiPortFromTxt(const QMap<QString, QString> &txt)
+{
+    // 方案 §4.7：advice 只允许「局域网 HTTPS（边/云）」，端口只放行 443/8443。
+    // TXT 里的 port（旧固件也有）与 SRV 记录都是 MQTT 端口（默认 8883），
+    // 拿它拼 https://<ip>:8883/v1/model/trend 会被代理拒绝，所以 API 端口
+    // 只认 TXT 显式的 api_port，边端没给就回退 443（不是 8883）。
+    const QString raw = txt.value(QStringLiteral("api_port")).trimmed();
+    bool ok = false;
+    const uint value = raw.toUInt(&ok);
+    if (ok && value > 0U && value <= 65535U) return static_cast<quint16>(value);
+    return static_cast<quint16>(443);
+}
+
 std::optional<EdgeDiscovery::EdgeService> EdgeDiscovery::parseResolvedLine(const QString &line)
 {
     // 格式：=;iface;proto;name;type;domain;host;address;port;"txt";flags
@@ -147,11 +160,21 @@ void EdgeDiscovery::consumeLine(const QString &line)
         {QStringLiteral("name"), parsed->name},
         {QStringLiteral("host"), parsed->host},
         {QStringLiteral("address"), parsed->address},
+        // 方案 §4.7/§5.9：port 保留 SRV 的 MQTT 端口（EdgePairing.begin 用它配对），
+        // 并额外暴露 mqtt_port / api_port。API 端点必须用 api_port，不能用 port——
+        // 8883 是 MQTT，advice 的 HTTPS 只放行 443/8443。
         {QStringLiteral("port"), parsed->port},
+        {QStringLiteral("mqtt_port"), parsed->port},
+        {QStringLiteral("api_port"), apiPortFromTxt(parsed->txt)},
         {QStringLiteral("ca"), parsed->caFingerprint},
     };
     for (auto it = parsed->txt.constBegin(); it != parsed->txt.constEnd(); ++it) {
         if (it.key() == QLatin1String("ca") || it.key() == QLatin1String("ca_fp")) continue;
+        // 端口字段已归一为上面的三种语义，不让 TXT 原值覆盖（历史固件在 TXT
+        // 里也放了 port=8883/8443，覆盖回去会让消费方再次拿错端口）。
+        if (it.key() == QLatin1String("port") || it.key() == QLatin1String("mqtt_port")
+            || it.key() == QLatin1String("api_port"))
+            continue;
         entry.insert(it.key(), it.value());
     }
     addEdge(entry);
@@ -192,11 +215,21 @@ void EdgeDiscovery::loadStaticEndpoints()
         }
         const QString address = edge.value(QStringLiteral("address")).toString();
         if (address.isEmpty()) continue;
+        // 静态 edge.json 沿用同样语义：port 是 MQTT，HTTPS API 端口优先读
+        // api_port，缺省 443（与 mDNS 条目保持一致，见头文件注释）。
+        const quint16 mqttPort =
+            static_cast<quint16>(edge.value(QStringLiteral("port")).toInt(8883));
+        const int apiPortRaw = edge.value(QStringLiteral("api_port")).toInt(443);
+        const quint16 apiPort = (apiPortRaw > 0 && apiPortRaw <= 65535)
+            ? static_cast<quint16>(apiPortRaw)
+            : static_cast<quint16>(443);
         addEdge(QVariantMap{
             {QStringLiteral("name"), edge.value(QStringLiteral("name")).toString(QStringLiteral("static-edge"))},
             {QStringLiteral("host"), edge.value(QStringLiteral("host")).toString()},
             {QStringLiteral("address"), address},
-            {QStringLiteral("port"), static_cast<quint16>(edge.value(QStringLiteral("port")).toInt(8883))},
+            {QStringLiteral("port"), mqttPort},
+            {QStringLiteral("mqtt_port"), mqttPort},
+            {QStringLiteral("api_port"), apiPort},
             {QStringLiteral("ca"), ca},
             {QStringLiteral("static"), true},
         });

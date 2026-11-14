@@ -167,6 +167,8 @@ void HypervisorClient::syncSession()
         socket_ = nullptr;
     }
     pending_.clear();
+    // 换用户/换会话：让所有在途的兜底定时器失效。
+    ++adviceRequestSeq_;
     // 未连接期间缓存的 record 属于上一个用户：切换会话时必须一并清空，
     // 否则新用户 hello 成功后 flushPendingRecords() 会把这些记录以新用户的
     // session 发出去，HV 按新用户 subject 入库（§5.10「迟到事件不得挂到新用户」）。
@@ -250,8 +252,17 @@ void HypervisorClient::ensureProcess()
     QString dataRoot = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
     if (dataRoot.isEmpty()) dataRoot = QDir::homePath() + QStringLiteral("/.local/share/orange-pi-terminal");
     const QString outbox = dataRoot + QStringLiteral("/hypervisor/outbox.jsonl");
+    // 显式传 --state-dir：不传的话 daemon 用 XDG 默认目录，而 systemd 单元
+    // 用的是 /var/lib/orange-pi-terminal —— 同一台机器会出现两套 device-salt，
+    // subject 前后不一致（历史聚合对不上、§11.4「subject 稳定」被破坏）。
+    // 优先跟随系统级部署的 state dir（若存在且可读），否则退回用户级默认。
+    QString stateDir = hypervisor::DeviceIdentity::defaultStateDir();
+    const QString systemStateDir = QStringLiteral("/var/lib/orange-pi-terminal");
+    if (QFileInfo::exists(systemStateDir + QStringLiteral("/device-salt")))
+        stateDir = systemStateDir;
     process_->setArguments({QStringLiteral("--socket"), socketPath_,
-                            QStringLiteral("--outbox"), outbox});
+                            QStringLiteral("--outbox"), outbox,
+                            QStringLiteral("--state-dir"), stateDir});
     process_->setProcessChannelMode(QProcess::ForwardedChannels);
     connect(process_, &QProcess::errorOccurred, this, [this](auto) {
         setStatus(QStringLiteral("unavailable"), process_ ? process_->errorString() : QString());
@@ -681,7 +692,10 @@ void HypervisorClient::maybeRequestL1Out(int generation)
         // 只记录签名用于去重；时间戳等请求真正成功后再推进 —— 否则一次网络
         // 抖动会白占 5 min 窗口，用户在这段时间里点建议不会补发。
         lastL1OutSignature_ = signature;
-        l1out_->request(metrics, QStringLiteral("zh-CN"), QString::number(generation));
+        // 带上当前模块：边/云返回的建议行需要 module_id 才能被 QML 的
+        // 忽略规则与未读计数正确处理（否则恒为 0，忽略按钮对该行无效）。
+        l1out_->request(metrics, QStringLiteral("zh-CN"), QString::number(generation),
+                        lastModuleId_);
     });
 }
 
@@ -899,7 +913,15 @@ QVariantMap HypervisorClient::requestLocalAdvice()
     // 默认 60 s，设置页可改；超时按取消处理，回退规则建议。
     QSettings timeoutSettings;
     const int timeoutMs = timeoutSettings.value(QStringLiteral("advice/timeoutMs"), 15000).toInt();
-    QTimer::singleShot(qBound(10000, timeoutMs, 300000), this, [this] {
+    // 捕获本次请求的代次：上一次请求的定时器若在这次请求开始后才到期，
+    // 会把**当前**请求的 localInference_ 置 false，导致「推理中」提前结束，
+    // 随后真正的推送到达时 QML 已按「无建议」收尾。
+    // 捕获本次请求的序号：上一次请求的兜底定时器若在这次请求开始后才到期，
+    // 会把**当前**请求的 localInference_ 置 false，导致「推理中」提前结束，
+    // 随后真正的推送到达时 QML 已按「无建议」收尾。
+    const int timeoutSeq = ++adviceRequestSeq_;
+    QTimer::singleShot(qBound(5000, timeoutMs, 300000), this, [this, timeoutSeq] {
+        if (adviceRequestSeq_ != timeoutSeq) return;    // 已有更新的请求，本定时器作废
         if (!localInference_) return;
         localInference_ = false;
         emit stateChanged();

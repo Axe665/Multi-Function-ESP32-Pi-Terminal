@@ -3,6 +3,7 @@
 #include <QElapsedTimer>
 
 #include <QCommandLineParser>
+#include <QDateTime>
 #include <QDir>
 #include <QHostAddress>
 #include <QTcpSocket>
@@ -19,6 +20,7 @@
 #include <QStandardPaths>
 #include <QSysInfo>
 #include <QTimer>
+#include <QtConcurrent>
 
 #include "core/DataSchema.h"
 #include "core/ModuleAdviceApi.h"
@@ -55,7 +57,11 @@ void loadTerminalEnvFile(const QString &path)
 // 会让启动直接落到锁屏或半初始化状态（列表里有账户但库打不开）。
 // 只清「肯定属于旧用户」的部分：登录锁定、UID 索引、各用户库、
 // 语音包与浏览器缓存；日志保留，方便排查。
-void purgeStaleProfile() {
+//
+// 缺陷（P2）：原地 removeRecursively() 在主线程删 users/ 与 WebEngine 缓存，
+// SD 卡上可达秒级，整个 splash 期间 UI 冻结（§11.2 要求启动在预算内）。
+// 现在拆成两步：主线程只做 rename（同文件系统 O(1)），递归删除进线程池。
+QStringList retireStaleProfile() {
     const QString configDir = QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation);
     const QString dataDir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
     const QStringList targets{
@@ -69,15 +75,36 @@ void purgeStaleProfile() {
         dataDir + QStringLiteral("/viper-browser"),
         dataDir + QStringLiteral("/QtWebEngine"),
     };
-    QStringList removed;
+    const QString suffix = QStringLiteral(".stale-")
+        + QString::number(QDateTime::currentMSecsSinceEpoch());
+    QStringList retired;
     for (const QString &path : targets) {
-        const QFileInfo info(path);
-        if (!info.exists()) continue;
-        const bool ok = info.isDir() ? QDir(path).removeRecursively() : QFile::remove(path);
-        if (ok) removed << path;
+        if (!QFileInfo::exists(path)) continue;
+        // rename 走同一文件系统，不会复制数据；失败（跨设备/权限）就跳过，
+        // 下次启动还有机会，绝不在启动路径上退回同步删除。
+        const QString moved = path + suffix;
+        if (QDir().rename(path, moved)) retired << moved;
+        else qWarning().noquote() << "profile: could not retire" << path;
     }
-    if (!removed.isEmpty())
-        qInfo().noquote() << "profile: cleared stale data from a previous run:" << removed.join(QLatin1String(", "));
+    return retired;
+}
+
+void purgeRetiredProfile(const QStringList &retired) {
+    if (retired.isEmpty()) return;
+    // 删除的是已经改名的旧目录：onboarding 期间新建的用户库在原名路径上，
+    // 不会被这里误删（这是"后台删"能安全并行的前提）。
+    QtConcurrent::run([retired] {
+        QStringList removed;
+        for (const QString &path : retired) {
+            const QFileInfo info(path);
+            const bool ok = info.isDir() ? QDir(path).removeRecursively() : QFile::remove(path);
+            if (ok) removed << path;
+            else qWarning().noquote() << "profile: could not remove retired data" << path;
+        }
+        if (!removed.isEmpty())
+            qInfo().noquote() << "profile: cleared stale data from a previous run:"
+                              << removed.join(QLatin1String(", "));
+    });
 }
 
 } // namespace
@@ -209,9 +236,23 @@ void TerminalApplication::startNetworkProxy()
         proxyProcess_.terminate();
         if (!proxyProcess_.waitForFinished(1500)) proxyProcess_.kill();
     });
+    // 文档 §5.9/§11.2：启动路径不能为可选子进程同步等待。
+    // 原实现 proxyProcess_.waitForStarted(3000) + kdfClient_.start() 里的
+    // waitForStarted(3000) 是串行的，最坏在窗口出现前白等 6 s。这里改成
+    // QProcess::started 信号驱动：起不来只是 fail-closed（出网全拒），
+    // 不阻塞主流程；SingleShotConnection 保证重启时不会累积重复处理器。
+    QObject::connect(&proxyProcess_, &QProcess::started, &proxyProcess_, [this] {
+        qInfo("net-proxy: started (pid %lld)",
+              static_cast<long long>(proxyProcess_.processId()));
+    }, Qt::SingleShotConnection);
+    QObject::connect(&proxyProcess_, &QProcess::errorOccurred, &proxyProcess_,
+                     [this](QProcess::ProcessError error) {
+        // 启动失败不会走 finished，所以重启看护不会因此空转。
+        if (error == QProcess::FailedToStart)
+            qWarning("net-proxy: did not start: %s",
+                     qPrintable(proxyProcess_.errorString()));
+    }, Qt::SingleShotConnection);
     proxyProcess_.start();
-    if (!proxyProcess_.waitForStarted(3000))
-        qWarning("net-proxy: did not start: %s", qPrintable(proxyProcess_.errorString()));
 }
 
 int TerminalApplication::initialize(const QCommandLineParser &options) {
@@ -349,12 +390,22 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
 
     // KDF 子进程：PBKDF2 600k 在 Pi 上约 6 s，放主线程会让整个界面卡住。
     // 子进程只做派生，PIN 走管道、不落盘；不可用时 SessionManager 自动退回同步路径。
-    if (kdfClient_.start(QCoreApplication::applicationDirPath()
-                         + QStringLiteral("/terminal_kdf_worker"))) {
-        session_.setKdfClient(&kdfClient_);
-    } else {
-        qWarning() << "kdf-worker: unavailable, login will block on the main thread";
-    }
+    // 缺陷（P2）：KdfClient::start() 内部仍是同步 waitForStarted(3000)（KdfClient.cpp
+    // 不属本次改动域），这段等待原来直接叠在 initialize() 里，与上面代理的
+    // waitForStarted 串行、最坏让窗口晚出现 6 s。这里把拉起动作挪到事件循环
+    // 之后：窗口先出来，失败只是回退同步登录，不影响启动主流程。
+    // 注意：TerminalApplication 不是 QObject，不能作 singleShot 的 context
+    // （编译期会报 no type named 'Object'）。用 session_ 作 context：它是 QObject，
+    // 且生命周期覆盖整个应用。
+    QTimer::singleShot(0, &session_, [this] {
+        const QString worker = QCoreApplication::applicationDirPath()
+            + QStringLiteral("/terminal_kdf_worker");
+        if (kdfClient_.start(worker)) {
+            session_.setKdfClient(&kdfClient_);
+        } else {
+            qWarning() << "kdf-worker: unavailable, login will block on the main thread";
+        }
+    });
 
     // 音乐服务与浏览器控制器自己不知道设置从哪来，宿主把门控指针交给它们。
     // 浏览器这一路由 Viper 的 RequestInterceptor 兜底：关闭后**所有**请求都被取消，
@@ -550,8 +601,17 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
     // 否则这台终端永远没人能管理。
     const bool onboardingRequired = !onboardingBypassed && !userService_.hasAdminUser();
     // 只有「完全没有任何用户」时才清理旧数据；只剩普通用户时必须原样保留。
-    if (onboardingRequired && !userService_.hasAnyUser() && !options.isSet("keep-stale-data"))
-        purgeStaleProfile();
+    // 缺陷（P2）：这段清理原来在启动路径上同步执行（主线程递归删 users/、
+    // WebEngine 缓存，SD 卡上秒级）。依据 §11.2「启动不得卡在非关键路径」，
+    // 推迟到 onboarding 界面出现、用户开始操作之后：
+    //   · 主线程只做 rename（毫秒级）；
+    //   · 递归删除交给 QtConcurrent；
+    //   · rename 后原名路径已让位，向导随后新建的用户库不会被误删。
+    if (onboardingRequired && !userService_.hasAnyUser() && !options.isSet("keep-stale-data")) {
+        QTimer::singleShot(3000, &session_, [] {
+            purgeRetiredProfile(retireStaleProfile());
+        });
+    }
     onboarding_.setStartupRequirement(onboardingRequired);
     if (onboardingBypassed && !userService_.hasAdminUser())
         qInfo().noquote() << "onboarding: bypassed by debug flag, no administrator";

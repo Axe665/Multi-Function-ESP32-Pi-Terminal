@@ -267,6 +267,50 @@ private slots:
         QVERIFY(origin.requests.first().startsWith(QStringLiteral("GET /tunnel HTTP/1.1")));
     }
 
+    // 审计缺陷 1：advice 只允许 RFC1918/CGNAT 的 443/8443。本机 HTTPS 服务
+    // （127.0.0.1:443、localhost）不是边/云，必须拒；拒绝原因要能写进日志。
+    void adviceChannelRejectsLoopbackAndNonHttps()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.filePath(QStringLiteral("policy.json"));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QJsonObject channels;
+        channels.insert(QString::fromLatin1(NetChannels::Advice),
+                        QJsonObject{{QStringLiteral("enabled"), true}});
+        file.write(QJsonDocument(QJsonObject{
+                                     {QStringLiteral("version"), NetChannels::PolicyVersion},
+                                     {QStringLiteral("channels"), channels}})
+                       .toJson(QJsonDocument::Compact));
+        file.close();
+        ProxyServer proxy({{QString::fromLatin1(NetChannels::Advice), 0}}, path);
+
+        const QString channel = QString::fromLatin1(NetChannels::Advice);
+        const QList<QHostAddress> lan{QHostAddress(QStringLiteral("192.168.1.20"))};
+        const QList<QHostAddress> loopback{QHostAddress::LocalHost};
+        const QList<QHostAddress> publicAddress{QHostAddress(QStringLiteral("8.8.8.8"))};
+        const QList<QHostAddress> cgnat{QHostAddress(QStringLiteral("100.64.1.2"))};
+        QString why;
+
+        QVERIFY(!proxy.targetAllowed(channel, QStringLiteral("127.0.0.1"), 443, true,
+                                     loopback, &why));
+        QCOMPARE(why, QStringLiteral("advice-target-loopback"));
+        QVERIFY(!proxy.targetAllowed(channel, QStringLiteral("localhost"), 443, true,
+                                     {QHostAddress(QStringLiteral("127.0.0.1"))}, &why));
+        QCOMPARE(why, QStringLiteral("advice-target-loopback"));
+        QVERIFY(!proxy.targetAllowed(channel, QStringLiteral("192.168.1.20"), 8883, true,
+                                     lan, &why));
+        QCOMPARE(why, QStringLiteral("advice-port-not-https"));
+        QVERIFY(!proxy.targetAllowed(channel, QStringLiteral("8.8.8.8"), 443, true,
+                                     publicAddress, &why));
+        QCOMPARE(why, QStringLiteral("advice-target-not-lan"));
+        QVERIFY(proxy.targetAllowed(channel, QStringLiteral("192.168.1.20"), 443, true,
+                                    lan, &why));
+        // CGNAT 100.64/10 是 4G/5G 边/云的常见地址，必须算局域网。
+        QVERIFY(proxy.targetAllowed(channel, QStringLiteral("100.64.1.2"), 8443, true,
+                                    cgnat, &why));
+    }
+
     void networkProxyProcessSmoke()
     {
 #ifdef PROXY_BINARY

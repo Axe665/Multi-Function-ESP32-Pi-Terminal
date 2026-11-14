@@ -3248,7 +3248,7 @@ ApplicationWindow {
                                     // 方案 §4.7：mDNS 只做发现与信任根校验；出端 endpoint 仍由部署配置。
                                     CarText {
                                         width:parent.width
-                                        text:I18n.t("建议端点：")+"https://"+modelData.address+":"+modelData.port+"/v1/model/trend"
+                                        text:I18n.t("建议端点：")+"https://"+modelData.address+":"+(modelData.api_port||443)+"/v1/model/trend"
                                         subdued:true;maximumLineCount:1;elide:Text.ElideMiddle
                                     }
                                     CarButton {
@@ -3264,47 +3264,17 @@ ApplicationWindow {
                                 subdued:true;Layout.fillWidth:true;wrapMode:Text.Wrap
                             }
                             // 方案 §0.1-10/§0.2-4：配对码（6 位、10 min、5 次锁定、一次性）。
+                            // 审计 P2「配对 UI 有两套重复实现」：这里原来还有一套内嵌的
+                            // pairingCodeField/pairingSubmit/pairingCancel，直接调
+                            // edgePairing.submit()，可它没有先 begin(endpoint)，submit()
+                            // 只会返回 NOT_STARTED，错误文案也只走 notify 横幅，与
+                            // edgePairDialog（显示 attempts_left、锁定、等待确认、指纹）
+                            // 完全不一致。现在配对交互只保留 edgePairDialog 一处：本列表
+                            // 只负责用「配对此边」/点边名打开它，下面两行是纯只读状态。
                             CarText {
                                 objectName:"deviceFingerprint"
                                 visible:edgePairing.deviceFingerprint.length>0
                                 text:I18n.t("本机设备公钥指纹：%1").arg(edgePairing.deviceFingerprint)
-                                subdued:true;Layout.fillWidth:true;wrapMode:Text.Wrap
-                            }
-                            RowLayout {
-                                Layout.fillWidth:true
-                                spacing:Theme.gap/2
-                                CarField {
-                                    id:pairingCodeField
-                                    objectName:"pairingCodeField"
-                                    Layout.fillWidth:true
-                                    Layout.preferredHeight:Theme.hit
-                                    placeholderText:I18n.t("6 位配对码")
-                                    inputMethodHints:Qt.ImhDigitsOnly
-                                    maximumLength:6
-                                    onKeyboardRequested: screenKeyboard.show()
-                                }
-                                CarButton {
-                                    objectName:"pairingSubmit"
-                                    text:I18n.t("提交配对码")
-                                    onClicked:{
-                                        const r=edgePairing.submit(pairingCodeField.text)
-                                        if(r.ok) notify(I18n.t("已提交"),I18n.t("等待边确认配对码"),false,I18n.t("配对"),"radar")
-                                        else if(r.error==="LOCKED") notify(I18n.t("已锁定"),I18n.t("失败次数过多，请 10 分钟后再试"),true,I18n.t("配对"),"radar")
-                                        else if(r.error==="INVALID_CODE") notify(I18n.t("配对码无效"),I18n.t("还剩 %1 次机会").arg(r.attempts_left),true,I18n.t("配对"),"radar")
-                                        else notify(I18n.t("配对失败"),String(r.error||""),true,I18n.t("配对"),"radar")
-                                    }
-                                }
-                                CarButton {
-                                    objectName:"pairingCancel"
-                                    visible:edgePairing.waitingConfirmation
-                                    text:I18n.t("取消配对")
-                                    onClicked:edgePairing.cancel()
-                                }
-                            }
-                            CarText {
-                                objectName:"pairingWaiting"
-                                visible:edgePairing.waitingConfirmation
-                                text:I18n.t("已提交配对码，等待边确认…")
                                 subdued:true;Layout.fillWidth:true;wrapMode:Text.Wrap
                             }
                             CarText {

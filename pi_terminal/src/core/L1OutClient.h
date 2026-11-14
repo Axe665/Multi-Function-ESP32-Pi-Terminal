@@ -25,6 +25,9 @@ public:
         QString keyFile;
         // 方案 §8.4：边证书 SHA256 固定（可带冒号）；空表示只校 CA。
         QString certificatePin;
+        // api 来源的建议行要和本地建议一样带 module_id（QML 用它算未读/忽略）。
+        // 调用方在 setConfig 时填入当前模块；request() 也可以按次覆盖。
+        int moduleId = 0;
     };
 
     explicit L1OutClient(QObject *parent = nullptr);
@@ -75,8 +78,9 @@ public:
 
     // 异步；无配置/网络失败都通过 completed(items=空, error) 回退到本地。
     // requestId 由调用方指定时回显到 completed，用于丢弃过期响应（切模块）。
+    // moduleId < 0 表示用 Config::moduleId，用于给 api 建议行补 module_id。
     void request(const QJsonArray &metrics, const QString &locale,
-                 const QString &requestId = {});
+                 const QString &requestId = {}, int moduleId = -1);
 
 signals:
     void completed(const QVariantList &items, const QString &error,

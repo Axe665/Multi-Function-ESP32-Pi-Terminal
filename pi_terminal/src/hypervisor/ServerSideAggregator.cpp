@@ -68,7 +68,12 @@ int ServerSideAggregator::flush(const FeatureStore &store, qint64 nowMs, bool fo
         analytics_->prune(nowMs);
         lastPruneMs_ = nowMs;
     }
-    if (!force && lastFlushMs_ > 0 && nowMs - lastFlushMs_ < flushIntervalMs_) return 0;
+    // 方案 §4.6：5 min 一批。注意这里的门限只看时间（flushDue），不看
+    // store 里有没有新 record —— 新 record 决定桶里有几个 subject，
+    // 到没到点决定能不能结算。flushDue 保证首次调用立即放行、
+    // 之后每满 flushIntervalMs_ 放行一次；未满 k 的桶会保留到下一次
+    // （pending 每次重算，emitted 只排除已出端的 subject），不会漏。
+    if (!flushDue(nowMs, force)) return 0;
 
     // 清理 2 小时前的桶，避免无界增长。
     const qint64 hourBucket = nowMs - (nowMs % 3600000LL);

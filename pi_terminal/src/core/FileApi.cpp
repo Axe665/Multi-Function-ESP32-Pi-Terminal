@@ -3,6 +3,7 @@
 #include "core/FileApiBroker.h"
 #include "core/NetworkGate.h"
 
+#include <QDir>
 #include <QJsonArray>
 #include <QJsonDocument>
 
@@ -49,10 +50,23 @@ QVariantMap FileApi::request(const QString &op, const QVariantMap &args)
     body.insert(QStringLiteral("appId"), packageId_);
     const QString path = args.value(QStringLiteral("path")).toString();
     // 方案 §4.4：附件目录只在 data_schema.attachments=true 时放开。
-    if (!attachments_ && !appRoot_.isEmpty()
-        && path.startsWith(appRoot_ + QStringLiteral("/attachments/")))
-        return denied(QStringLiteral("attachments not declared"));
-    const bool insideApp = path == appRoot_ || path.startsWith(appRoot_ + QLatin1Char('/'));
+    // 必须先把路径规范化再比对：原实现按原始字符串判断前缀，模块传
+    // "appRoot/x/../attachments/foo" 时不匹配前缀、绕过声明检查，而 daemon
+    // canonical 后路径仍落在 appRoot 内，照样能读。QDir::cleanPath 不要求
+    // 路径已存在，write 场景同样适用。
+    const QString normalizedPath = QDir::cleanPath(path);
+    const QString normalizedRoot = QDir::cleanPath(appRoot_);
+    if (args.contains(QStringLiteral("path")))
+        body.insert(QStringLiteral("path"), normalizedPath);
+    if (!attachments_) {
+        const QString attachmentsRoot =
+            QDir::cleanPath(normalizedRoot + QStringLiteral("/attachments"));
+        if (normalizedPath == attachmentsRoot
+            || normalizedPath.startsWith(attachmentsRoot + QLatin1Char('/')))
+            return denied(QStringLiteral("attachments not declared"));
+    }
+    const bool insideApp = normalizedPath == normalizedRoot
+        || normalizedPath.startsWith(normalizedRoot + QLatin1Char('/'));
     const bool useGrant = !writeToken_.isEmpty() && !insideApp;
     if (useGrant) body.insert(QStringLiteral("writeToken"), writeToken_);
     const bool write = op == QLatin1String("write") || op == QLatin1String("mkdir")

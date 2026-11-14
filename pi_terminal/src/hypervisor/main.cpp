@@ -291,7 +291,13 @@ int main(int argc, char **argv)
         const QString key = parser.isSet(edgeKeyOption)
                                 ? parser.value(edgeKeyOption)
                                 : qEnvironmentVariable("ORPI_HV_EDGE_KEY");
-        engine.setEdgeConfig(QUrl(url), ca, cert, key);
+        // §8.4 证书固定：HTTPS 兜底出端复用 MQTT 的 pin 参数（两者指向同一个
+        // 边证书），避免再多一个几乎没人配置的开关。不传 pin 时 send() 只能
+        // 退回 CA 校验。
+        const QString edgePin = parser.isSet(mqttCertPinOption)
+                                    ? parser.value(mqttCertPinOption)
+                                    : qEnvironmentVariable("ORPI_HV_MQTT_CERT_PIN");
+        engine.setEdgeConfig(QUrl(url), ca, cert, key, edgePin);
     }
     // status 主题要用 device_id；没有 --outbox 时也要先设好身份。
     engine.setDeviceIdentity(deviceId, edgeId);

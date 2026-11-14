@@ -22,7 +22,8 @@ struct RecordInput {
     QJsonObject payload;
 };
 
-// 单个特征窗口。slope 的单位是“值/小时”，z 以 24h 窗口为基线。
+// 单个特征窗口。slope 的单位是「值/小时」；z 以「近 7 天同时段基线」为参照
+// （方案 §4.2，见下面 z 字段的注释）。
 struct WindowFeature {
     int n = 0;
     double mean = 0.0;

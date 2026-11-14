@@ -2,14 +2,22 @@
 """advice-270m 的 line-JSON 后端（方案 §4.3 子进程协议）。
 
 stdin  每行: {"op":"infer","model":"advice-270m","variant":"full|fast","input":{...}}
-stdout 每行: {"ok":true,"text":"...","confidence":0.8,"logprob":-0.42} 或
+stdout 每行: {"ok":true,"text":"...","logprob":-0.42,"verified":true} 或
+             {"ok":true,"text":"...","logprob":null,"verified":false} 或
              {"ok":false,"reason":"..."}
+
+方案 §4.3「模型 logprob 低于阈值 → 一律回规则模板」：
+  · 拿不到 token 平均 logprob 时**不猜置信度**，显式返回 logprob=null 且
+    verified=false，由宿主按「校验不通过」回退规则模板；
+  · 不自报 confidence（置信度只由规则/ONNX 判定给出，模型只写文案）；
+  · 不截断 text —— 超 40 字由宿主 validate() 判 too_long 后回模板，
+    静默截断会让「校验」形同虚设，还会把半句话发给用户。
 
 后端选择（按可用性自动降级，不改协议）：
   1. llama-server 常驻（同目录 llama/llama-server，或 LLAMA_SERVER 指定）：
-     一次启动、多次推理，返回 token 平均 logprob，供宿主按 §4.3 阈值校验；
-  2. llama-cli 单次推理（无常驻）：能出文案但没有 logprob，返回 logprob=null，
-     宿主退回模型自报 confidence。
+    一次启动、多次推理，返回 token 平均 logprob，verified=true；
+  2. llama-cli 单次推理（无常驻）：能出文案但拿不到 logprob，返回
+     logprob=null / verified=false，宿主据此回退规则模板。
 
 模型目录由 ORPI_ADVICE_TEXT_DIR 指定，默认 share/orange-pi-terminal/models/advice。
 """
@@ -25,7 +33,6 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-MAX_CHARS = 40
 HERE = Path(__file__).resolve().parent
 LLAMA = os.environ.get("LLAMA_CLI") or str(HERE / "llama" / "llama-cli")
 SERVER = os.environ.get("LLAMA_SERVER") or str(HERE / "llama" / "llama-server")
@@ -147,14 +154,15 @@ def infer_server(request: dict) -> dict:
             continue
         if probability > 0:
             logprobs.append(math.log(probability))
-    result = {"ok": True, "text": text[:MAX_CHARS]}
+    result = {"ok": True, "text": text}   # 原文返回，长度校验留给宿主（§4.3 超 40 字回模板）
     if logprobs:
         result["logprob"] = sum(logprobs) / len(logprobs)
-        result["confidence"] = max(0.0, min(1.0, math.exp(result["logprob"])))
+        result["verified"] = True
     else:
-        # 后端没给 token 概率：明确返回 null，让宿主知道「没验过」。
+        # 后端没给 token 概率：明确返回 null + verified=false，让宿主按
+        # 「校验不通过」回退规则模板，而不是拿一个编出来的 0.8 蒙混过关。
         result["logprob"] = None
-        result["confidence"] = 0.8
+        result["verified"] = False
     return result
 
 
@@ -193,7 +201,7 @@ def infer_cli(request: dict) -> dict:
         text = line
     if not text:
         return {"ok": False, "reason": "empty"}
-    return {"ok": True, "text": text[:MAX_CHARS], "confidence": 0.8, "logprob": None}
+    return {"ok": True, "text": text, "logprob": None, "verified": False}
 
 
 def infer(request: dict) -> dict:

@@ -227,6 +227,8 @@ bool UserDatabase::discardSession(const QString &userId)
 
 bool UserDatabase::openForSession(const QString &userId, const QByteArray &dbKey) {
     close();
+    // 第 3 条：上一次打开失败的明确原因（schema 版本不兼容等）不能残留到这次。
+    openErrorCode_.clear();
     // userId 不透明且由服务端给定；仍做一次字符集检查，防止路径穿越。
     if (userId.isEmpty()) return false;
     for (const QChar c : userId) {
@@ -249,6 +251,48 @@ bool UserDatabase::openForSession(const QString &userId, const QByteArray &dbKey
         close();
         return false;
     }
+    // 第 3 条（P2）：schema 版本必须「先读后写」。
+    // 原实现每次 open 都无条件 INSERT OR REPLACE meta('schema_version','2')：
+    // 旧版本程序打开新库会把版本号改回去，后续升级再也判断不出真实结构。
+    // 这里先读；库版本高于本程序支持的上限就拒绝打开（不能猜未来结构），
+    // 只有 stored <= kSchemaVersion 时才写入本程序的版本。
+    {
+        QString storedText;
+        void *versionStmt = nullptr;
+        if (!store_->prepare(QStringLiteral(
+                "SELECT value FROM meta WHERE key='schema_version'"), &versionStmt)) {
+            qWarning("user database schema version probe failed: %s (%s)",
+                     qPrintable(path), qPrintable(store_->lastError()));
+            close();
+            return false;
+        }
+        if (store_->step(versionStmt)) storedText = store_->columnText(versionStmt, 0);
+        store_->finalize(versionStmt);
+        bool parseOk = false;
+        const int stored = storedText.trimmed().toInt(&parseOk);
+        if (!storedText.isEmpty() && !parseOk) {
+            // 版本号读不懂时同样失败关闭：猜一个版本去写库比拒绝更危险。
+            qWarning("user database schema version is unreadable ('%s'): %s",
+                     qPrintable(storedText), qPrintable(path));
+            openErrorCode_ = QStringLiteral("SCHEMA_VERSION_INVALID");
+            close();
+            return false;
+        }
+        if (stored > kSchemaVersion) {
+            qWarning("user database schema is newer than this build: %s (stored=%d supported=%d)",
+                     qPrintable(path), stored, kSchemaVersion);
+            openErrorCode_ = QStringLiteral("SCHEMA_NEWER_THAN_BUILD");
+            close();
+            return false;
+        }
+        if (stored < kSchemaVersion
+            && !store_->exec(QStringLiteral(
+                   "INSERT OR REPLACE INTO meta(key, value) VALUES('schema_version', '%1')")
+                   .arg(kSchemaVersion))) {
+            close();
+            return false;
+        }
+    }
     // P1 开发期表结构演进：旧 P1 库可能没有 source/retention_days。
     // 只做 ADD COLUMN，不删数据；新库由 kSchema 一次建好。
     {
@@ -268,9 +312,7 @@ bool UserDatabase::openForSession(const QString &userId, const QByteArray &dbKey
         if (!hasRetention)
             store_->exec(QStringLiteral("ALTER TABLE module_records ADD COLUMN retention_days INTEGER NOT NULL DEFAULT 365"));
     }
-    // 记录 schema 版本与锁定的 SQLCipher 大版本（§0.1：DB 不跨大版本互换）。
-    store_->exec(QStringLiteral("INSERT OR REPLACE INTO meta(key, value) VALUES('schema_version', '%1')")
-                     .arg(kSchemaVersion));
+    // 锁定的 SQLCipher 大版本（§0.1：DB 不跨大版本互换）；schema 版本已在上面读写过。
     const QString cipher = store_->cipherVersion();
     if (!cipher.isEmpty()) {
         const QString major = cipher.section(QLatin1Char(' '), 0, 0).section(QLatin1Char('.'), 0, 0);
@@ -341,6 +383,9 @@ bool UserDatabase::deleteUserData(const QString &userId) {
 bool UserDatabase::isOpen() const { return store_ && store_->isOpen(); }
 
 QString UserDatabase::errorCode() const {
+    // 第 3 条：库比程序新这类「打开被拒」的原因必须能被调用方看到，
+    // 否则只会得到 STORAGE_UNAVAILABLE，排查时分不清「key 错」和「库太新」。
+    if (!openErrorCode_.isEmpty()) return openErrorCode_;
     return store_ ? store_->errorCode() : QString::fromLatin1(StorageCode::Unavailable);
 }
 
@@ -1173,6 +1218,11 @@ int UserDatabase::pruneModuleRecords(qint64 nowMs, int userRetentionDays, int mo
         sql = QStringLiteral(
             "DELETE FROM module_records WHERE recorded_at < ? - (MIN(?, retention_days) * ?)");
     } else {
+        // 第 8 条：保留期口径**保持现状**（用户选择优先于模块声明），本分支
+        // 因此当前无可达调用方：ModuleDataApi::pruneRecords 在
+        // userRetentionDays<=0 时直接返回 0，SessionManager::applyRetention
+        // 也只在 >0 时调用。保留给未来口径变更（例如改成「用户未设置时按
+        // schema 的 retention_days」），不要因为看起来是死代码就删掉。
         sql = QStringLiteral(
             "DELETE FROM module_records WHERE recorded_at < ? - (retention_days * ?)");
     }
@@ -1256,14 +1306,31 @@ bool UserDatabase::migrateLegacyRecords()
         return true;
     };
 
+    // 统一失败出口：回滚并返回 false。注意探测阶段还没 BEGIN IMMEDIATE，
+    // 此时的 ROLLBACK 是空操作（SQLite 报「没有活动事务」），不影响返回值。
+    const auto fail = [this]() {
+        store_->exec(QStringLiteral("ROLLBACK"));
+        return false;
+    };
+
     bool hasNew = false;
     for (const Plan &plan : plans) {
         QString where;
+        // 表不存在是正常情况（新库 / 已 DROP 的旧库），continue 是对的。
         if (!buildWhere(plan, &where)) continue;
         void *stmt = nullptr;
         const QString sql = QStringLiteral("SELECT 1 FROM %1%2 LIMIT 1")
                                 .arg(QString::fromLatin1(plan.table), where);
-        if (!store_->prepare(sql, &stmt)) continue;
+        if (!store_->prepare(sql, &stmt)) {
+            // 第 4 条（P2）：prepare 失败 ≠「没有新数据」。
+            // 原实现 continue，三张表都探测失败时 hasNew=false → 返回 true
+            // （表现为迁移成功），30 天后 pruneLegacyTables 直接 DROP 旧表，
+            // 而数据从未迁移，不可恢复。这里必须当失败处理：不写水位、
+            // 不写完成标记，openForSession 会置 legacyMigrationFailed_ 并记审计。
+            qWarning("legacy migration probe failed for %s: %s",
+                     plan.table, qPrintable(store_->lastError()));
+            return fail();
+        }
         if (store_->step(stmt)) hasNew = true;
         store_->finalize(stmt);
         if (hasNew) break;
@@ -1296,11 +1363,6 @@ bool UserDatabase::migrateLegacyRecords()
         store_->finalize(stmt);
         return ok;
     };
-    const auto fail = [this]() {
-        store_->exec(QStringLiteral("ROLLBACK"));
-        return false;
-    };
-
     // samples -> sample.environment（module_id 旧表未记录，迁为 0=legacy）
     {
         QString where;
@@ -1508,14 +1570,59 @@ int UserDatabase::pruneLegacyTables(qint64 nowMs, int retentionDays) {
         store_->finalize(existsStmt);
         return exists;
     };
+    // 第 4 条（P2）：DROP 不可恢复，必须确认源表的每一行都已经落到
+    // module_records。原实现只看 exec 的返回值就 DROP：一旦迁移被跳过
+    // （例如探测 prepare 失败被当成「没有新数据」），旧表是唯一副本，
+    // DROP 之后数据永久丢失。
+    // 只比行数（源 ≤ 已迁移），不比对内容：迁移是增量+幂等的，
+    // 行数覆盖是「可以安全删除」的必要条件；行数不足一律拒绝。
+    const auto countRows = [this](const QString &sql) -> qint64 {
+        void *countStmt = nullptr;
+        if (!store_->prepare(sql, &countStmt)) return -1;
+        qint64 count = -1;
+        if (store_->step(countStmt)) count = store_->columnInt(countStmt, 0);
+        store_->finalize(countStmt);
+        return count;
+    };
     if (!store_->exec(QStringLiteral("BEGIN IMMEDIATE"))) return 0;
+    static const struct LegacyTable {
+        const char *table;
+        const char *record;   // 迁移后落在 module_records 里的 record 名
+    } legacyTables[] = {
+        {"samples", "sample.environment"},
+        {"measurements", "measurement.blood_pressure"},
+        {"readings", "reading.generic"},
+    };
     int dropped = 0;
-    for (const char *table : {"samples", "measurements", "readings"}) {
-        const QString name = QString::fromLatin1(table);
+    int refused = 0;
+    for (const auto &legacy : legacyTables) {
+        const QString name = QString::fromLatin1(legacy.table);
         if (!tableExists(name)) continue;
+        const qint64 sourceRows = countRows(QStringLiteral("SELECT count(*) FROM %1").arg(name));
+        const qint64 migratedRows = countRows(
+            QStringLiteral("SELECT count(*) FROM module_records"
+                           " WHERE module_id=0 AND record='%1'")
+                .arg(QString::fromLatin1(legacy.record)));
+        if (sourceRows < 0 || migratedRows < 0 || migratedRows < sourceRows) {
+            // 源表里还有没迁走的行（或核验查询本身失败）：保留该表。
+            qWarning("legacy prune refused for %s: source=%s migrated=%s",
+                     legacy.table, qPrintable(QString::number(sourceRows)),
+                     qPrintable(QString::number(migratedRows)));
+            // 方案 §3.4：迁移/删除必须留审计痕迹（只记动作与结果，不记数据值）。
+            if (audit_)
+                audit_->record(openUserId_, security::AuditAction::MigrateData,
+                               QStringLiteral("legacy.prune"),
+                               security::AuditResult::Failed);
+            ++refused;
+            continue;
+        }
         if (store_->exec(QStringLiteral("DROP TABLE %1").arg(name))) ++dropped;
+        else ++refused;
     }
-    store_->exec(QStringLiteral("DELETE FROM meta WHERE key='legacy_migrated_at'"));
+    // 有表被拒绝时保留 legacy_migrated_at：下次打开会重新核验，
+    // 否则被跳过的表永远不再检查（migratedAt<=0 直接 return 0）。
+    if (refused == 0)
+        store_->exec(QStringLiteral("DELETE FROM meta WHERE key='legacy_migrated_at'"));
     if (!store_->exec(QStringLiteral("COMMIT"))) {
         store_->exec(QStringLiteral("ROLLBACK"));
         return 0;

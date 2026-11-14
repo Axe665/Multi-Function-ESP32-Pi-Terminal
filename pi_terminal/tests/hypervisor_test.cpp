@@ -387,11 +387,12 @@ private slots:
                               &session, kNow).value(QStringLiteral("ok")).toBool());
     }
 
-    // 方案 §8.4：证书固定；空 pin 只校 CA，非空 pin 必须匹配证书 SHA256。
+    // 方案 §8.4：证书固定；空 pin 不再无条件放行（是否退回 CA 校验由调用方
+    // 显式判定），非空 pin 必须匹配证书 SHA256。
     void certificatePinMatches()
     {
         const QSslCertificate empty;
-        QVERIFY(DeviceIdentity::certificateMatchesPin(empty, QString()));
+        QVERIFY(!DeviceIdentity::certificateMatchesPin(empty, QString()));
         QVERIFY(!DeviceIdentity::certificateMatchesPin(empty, QStringLiteral("00")));
     }
 

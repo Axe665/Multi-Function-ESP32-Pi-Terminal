@@ -29,9 +29,21 @@ bool isPublicIPv4(quint32 ip)
 bool isPrivateIPv4(quint32 ip)
 {
     return (ip >> 24) == 10 || (ip >> 24) == 127
+        || (ip & 0xffc00000U) == 0x64400000U      // 100.64/10 CGNAT：4G/5G 边/云
         || (ip & 0xfff00000U) == 0xac100000U      // 172.16/12
-        || (ip & 0xffff0000U) == 0xc0a80000U      // 192.168/16
-        || (ip & 0xffff0000U) == 0xa9fe0000U;     // link-local 169.254/16
+        || (ip & 0xffff0000U) == 0xc0a80000U       // 192.168/16
+        || (ip & 0xffff0000U) == 0xa9fe0000U;      // link-local 169.254/16
+}
+
+// 方案 §4.7：advice 的「局域网」= RFC1918 + CGNAT，不含 127/8 与 localhost。
+// 与 isPrivateIPv4 的差别只在回环和链路本地：它们能证明「不是公网」，
+// 证明不了「发往边/云」，放行等于把 34007 变成访问本机服务的跳板。
+bool isLanIPv4(quint32 ip)
+{
+    return (ip >> 24) == 10
+        || (ip & 0xffc00000U) == 0x64400000U      // 100.64/10 CGNAT
+        || (ip & 0xfff00000U) == 0xac100000U      // 172.16/12
+        || (ip & 0xffff0000U) == 0xc0a80000U;     // 192.168/16
 }
 
 bool isIPv4Mapped(const Q_IPV6ADDR &v6)
@@ -121,6 +133,8 @@ bool isPrivateAddress(const QHostAddress &address)
 {
     if (address.isNull()) return false;
     // 不用 isSiteLocal：Qt6 对 IPv4 私有网段的行为与 Qt5 不同，直接按前缀判断更稳。
+    // CGNAT 100.64/10 也算私网：4G/5G 与运营商双栈环境里的边/云就在这一段，
+    // 不补会让 advice 把可达的边当成公网而拒绝（审计缺陷 2）。
     if (address.protocol() == QAbstractSocket::IPv4Protocol)
         return isPrivateIPv4(address.toIPv4Address());
     // IPv4-mapped 同样复用 IPv4 判定，否则 advice 通道会把 ::ffff:192.168.1.1
@@ -138,6 +152,45 @@ bool isPrivateHost(const QString &host)
     if (normalized.isEmpty()) return false;
     if (normalized == QLatin1String("localhost")) return true;
     return isPrivateAddressList(resolveHost(normalized));
+}
+
+bool isLanAddress(const QHostAddress &address)
+{
+    if (address.isNull()) return false;
+    if (address.protocol() == QAbstractSocket::IPv4Protocol)
+        return isLanIPv4(address.toIPv4Address());
+    // 双栈映射地址（::ffff:a.b.c.d）先还原成 IPv4 再判定，否则
+    // QHostAddress 会把 ::ffff:192.168.1.1 当成普通 IPv6 而漏判。
+    if (address.protocol() == QAbstractSocket::IPv6Protocol) {
+        const Q_IPV6ADDR v6 = address.toIPv6Address();
+        if (isIPv4Mapped(v6)) return isLanIPv4(mappedIPv4(v6));
+    }
+    return false;
+}
+
+bool isLanAddressList(const QList<QHostAddress> &addresses)
+{
+    if (addresses.isEmpty()) return false;
+    for (const QHostAddress &address : addresses)
+        if (!isLanAddress(address)) return false;
+    return true;
+}
+
+bool isLoopbackHost(const QString &host)
+{
+    const QString normalized = host.trimmed().toLower();
+    if (normalized.isEmpty()) return false;
+    // localhost 不解析：解析结果依赖 /etc/hosts，显式拒绝更可靠。
+    if (normalized == QLatin1String("localhost")) return true;
+    for (const QHostAddress &address : resolveHost(normalized)) {
+        if (address.isLoopback()) return true;
+        // Qt 对 ::ffff:127.0.0.1 的 isLoopback() 不保证为 true，显式拆映射。
+        if (address.protocol() == QAbstractSocket::IPv6Protocol) {
+            const Q_IPV6ADDR v6 = address.toIPv6Address();
+            if (isIPv4Mapped(v6) && (mappedIPv4(v6) >> 24) == 127) return true;
+        }
+    }
+    return false;
 }
 
 bool isPublicHost(const QString &host)

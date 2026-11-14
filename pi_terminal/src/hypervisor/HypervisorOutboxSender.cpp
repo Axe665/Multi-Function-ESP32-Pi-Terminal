@@ -1,8 +1,10 @@
 #include "hypervisor/HypervisorOutboxSender.h"
+#include "hypervisor/HypervisorIdentity.h"
 #include "hypervisor/HypervisorTextFilter.h"
 
 #include <QCryptographicHash>
 #include <QDateTime>
+#include <QHostAddress>
 #include <QJsonParseError>
 #include <QFile>
 #include <QNetworkAccessManager>
@@ -31,6 +33,15 @@ static QSslKey loadAnyPrivateKey(const QByteArray &pem)
 }
 constexpr int kTimeoutMs = 15000;
 constexpr int kBatch = 10;
+
+// 方案 §5.8：明文 MQTT 只允许本机假 broker（单测/联调）；回环地址之外的
+// broker 永远不降级，环境变量不能把生产遥测链路变成明文。
+bool isLoopbackHost(const QString &host)
+{
+    if (host.compare(QLatin1String("localhost"), Qt::CaseInsensitive) == 0) return true;
+    QHostAddress address;
+    return address.setAddress(host) && address.isLoopback();
+}
 
 qint64 backoffMs(int tries)
 {
@@ -97,9 +108,16 @@ void OutboxSender::setConfig(const Config &config)
     mqtt.certFile = config_.mqttCertFile;
     mqtt.keyFile = config_.mqttKeyFile;
     mqtt.certificatePin = config_.mqttCertificatePin;
-    // 生产强制 TLS1.3+mTLS。只有单测/联调（假 broker 不讲 TLS）才允许
-    // 通过环境变量关掉；部署脚本不会设置它。
-    mqtt.useTls = !qEnvironmentVariableIsSet("ORPI_HV_MQTT_PLAINTEXT");
+    // 方案 §5.8「HTTPS + mTLS」：原实现只要注入 ORPI_HV_MQTT_PLAINTEXT 就能把
+    // 遥测/建议链路整体降级为明文。现在只对本机假 broker（测试用）保留这个开关，
+    // 非回环地址一律忽略并告警，生产构建无法靠环境变量关闭 TLS。
+    bool plaintext = qEnvironmentVariableIsSet("ORPI_HV_MQTT_PLAINTEXT");
+    if (plaintext && !isLoopbackHost(config_.mqttHost)) {
+        qWarning("hypervisor: ignoring ORPI_HV_MQTT_PLAINTEXT for non-loopback broker %s",
+                 qPrintable(config_.mqttHost));
+        plaintext = false;
+    }
+    mqtt.useTls = !plaintext;
     mqtt_->setConfig(mqtt);
     // 方案 §5.2：status 是 retained 的"在线状态"，每 60 s 刷一次。
     if (!statusTimer_) {
@@ -298,6 +316,23 @@ void OutboxSender::expireInflight(qint64 nowMs)
 
 void OutboxSender::send(AnalyticsStore &store, const AnalyticsStore::OutboxRow &row)
 {
+    // 方案 §4.7「端不直连」+ §8.4「证书固定」：HTTPS 兜底分支原来只做 CA 校验，
+    // 没有 pin，等于放弃了对边的证书固定。这里与 MQTT 分支同一策略：
+    //   有 pin → 必须匹配；无 pin → 只在显式配置了 CA 时允许退回 CA 校验；
+    //   两者都缺 → 拒发（不再静默用系统 CA 把批次发出去）。
+    // pin 优先取 HTTPS 专用字段，兼容 Engine 只透传 mqttCertificatePin 的现状。
+    const QString pin = config_.certificatePin.trimmed().isEmpty()
+                            ? config_.mqttCertificatePin.trimmed()
+                            : config_.certificatePin.trimmed();
+    if (pin.isEmpty() && config_.caFile.isEmpty()) {
+        qWarning("hypervisor outbox https: certificate pin and ca both missing, refusing send");
+        const int tries = row.tries + 1;
+        store.markOutboxFailed(row.id, tries,
+                               QDateTime::currentMSecsSinceEpoch() + backoffMs(tries));
+        ++failed_;
+        return;
+    }
+
     QNetworkRequest request(config_.endpoint);
     request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
     QSslConfiguration ssl = request.sslConfiguration();
@@ -335,6 +370,17 @@ void OutboxSender::send(AnalyticsStore &store, const AnalyticsStore::OutboxRow &
                            : QJsonDocument(stripped).toJson(QJsonDocument::Compact);
 
     QNetworkReply *reply = manager_->post(request, outbound);
+    if (!pin.isEmpty()) {
+        // 方案 §8.4：握手完成即比对边证书 SHA256；不匹配立刻中止，连请求体
+        // 都不等回包（payload 已在 post 时写出，但连接被掐断，边不会落库）。
+        connect(reply, &QNetworkReply::encrypted, this, [reply, pin] {
+            if (!hypervisor::DeviceIdentity::certificateMatchesPin(
+                    reply->sslConfiguration().peerCertificate(), pin)) {
+                reply->setProperty("pinMismatch", true);
+                reply->abort();
+            }
+        });
+    }
     QTimer::singleShot(kTimeoutMs, reply, [reply] {
         if (reply->isRunning()) reply->abort();
     });
@@ -342,7 +388,14 @@ void OutboxSender::send(AnalyticsStore &store, const AnalyticsStore::OutboxRow &
         const qint64 now = QDateTime::currentMSecsSinceEpoch();
         const bool ok = reply->error() == QNetworkReply::NoError;
         const QByteArray body = reply->readAll();
+        const bool pinMismatch = reply->property("pinMismatch").toBool();
         reply->deleteLater();
+        if (pinMismatch) {
+            qWarning("hypervisor outbox https: certificate pin mismatch");
+            store.markOutboxFailed(row.id, row.tries + 1, now + backoffMs(row.tries + 1));
+            ++failed_;
+            return;
+        }
         if (ok) {
             store.markOutboxSent(row.id, now);
             ++delivered_;

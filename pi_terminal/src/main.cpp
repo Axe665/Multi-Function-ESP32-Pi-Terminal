@@ -224,9 +224,10 @@ int main(int argc, char **argv) {
     QCommandLineParser options;
     TerminalOptions::configure(options);
     options.process(application);
-    if (options.isSet(QStringLiteral("quit-after")))
-        QTimer::singleShot(options.value(QStringLiteral("quit-after")).toInt(),
-                           &application, [&application] { application.quit(); });
+    // 缺陷修复：--quit-after 只由 TerminalRuntime 注册一次（那里在 QML 引擎
+    // 初始化之后、事件循环之前）。这里原来也注册了一个 singleShot，会在
+    // TerminalApplication 初始化之前就可能 fire；两个定时器语义重复且时序
+    // 不可控，删掉这一处，保留 TerminalRuntime 里带截图逻辑的那一个。
 
     // 首次管理员初始化在起 UI 之前完成：无用户时可运行，之后永久拒绝。
     const int initResult = AdminInitializer::run(options);
@@ -242,13 +243,17 @@ int main(int argc, char **argv) {
     application.processEvents();
 
     // QML 窗口一可见就撤掉 splash（轮询，避免依赖 QML 侧信号）。
+    // 缺陷修复：关闭 splash 后必须把 watcher 一并停掉；原来即使 splash 已经
+    // 关掉，200 ms 一次的 topLevelWindows() 遍历仍跑到进程结束（splash 的
+    // QWindow 也已销毁，纯属空转）。
     QTimer splashWatcher;
-    QObject::connect(&splashWatcher, &QTimer::timeout, &splash, [&splash] {
+    QObject::connect(&splashWatcher, &QTimer::timeout, &splash, [&splash, &splashWatcher] {
         for (QWindow *w : QGuiApplication::topLevelWindows()) {
             if (w == splash.windowHandle()) continue;
             if (w->isVisible() && w->isExposed()) {
                 splash.note(QStringLiteral("OK: 桌面窗口已呈现，关闭启动日志"));
                 splash.close();
+                splashWatcher.stop();
                 break;
             }
         }

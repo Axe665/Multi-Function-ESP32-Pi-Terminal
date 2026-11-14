@@ -7,7 +7,7 @@
 namespace hypervisor {
 
 // 设备级假名身份（方案 §4.2 / §8.2）：
-//   subject = HMAC-SHA256(device_salt, userId)[0:16]  → 32 hex
+//   subject = HMAC-SHA256(device_salt, userId)[0:8]   → 16 hex（64-bit，方案 §0.2-15）
 //   device_salt 每设备独立、0600、首次启动生成、不随导出、不烘焙进镜像。
 //
 // 目录优先级：显式 --state-dir > ORANGE_PI_HV_STATE_DIR > XDG state/orange-pi-terminal。
@@ -40,7 +40,8 @@ public:
                             const QString &uid, qint64 exp, const QString &sig);
 
     static QString defaultStateDir();
-    // 方案 §8.4：证书固定。pin 为 SHA256 hex（可带冒号），空 pin 表示只校 CA。
+    // 方案 §8.4：证书固定。pin 为 SHA256 hex（可带冒号）；
+    // 空 pin 一律返回 false，是否退回 CA 校验由调用方显式判定（不再静默放行）。
     static bool certificateMatchesPin(const QSslCertificate &cert, const QString &pin);
 
 private:
