@@ -1163,9 +1163,15 @@ Item {
 
                     // 左：历史里出现过的模块
                     Rectangle {
-                        Layout.preferredWidth: Math.min(220 * root.uiScale,
-                                                        Math.max(150 * root.uiScale,
-                                                                 parent.width * 0.3))
+                        // 容器极窄时必须让出宽度：RowLayout 里左栏只要还占着
+                        // 150dp 下限，右侧 fillWidth 就会算出负宽度，Qt 的布局
+                        // 两轮收敛不了，报 "Layout polish loop detected"。
+                        // ui_responsive_touch / ui_highdpi_touch 就是在隐藏层被
+                        // 排成 1x1 时踩到这个的。
+                        Layout.preferredWidth: parent.width > 320 * root.uiScale
+                            ? Math.min(220 * root.uiScale,
+                                       Math.max(150 * root.uiScale, parent.width * 0.3))
+                            : 0
                         Layout.fillHeight: true
                         radius: Theme.shapeMedium
                         color: Theme.surfaceContainer
