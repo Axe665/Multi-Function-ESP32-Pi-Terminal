@@ -302,6 +302,8 @@ ColumnLayout {
                     // 边不可用时置灰：没有边就只能本地推理，这个开关没有意义。
                     enabled: hypervisorClient.cloudAdviceAvailable
                              && hypervisorClient.cloudAdviceUnavailableReason === ""
+                    // Switch 自带的 disabled 视觉在深色主题下不够明显，再压一层透明度。
+                    opacity: enabled ? 1.0 : 0.45
                     onToggled: hypervisorClient.cloudAdviceAuto = checked
                     implicitHeight: Theme.hit
                 }
@@ -323,6 +325,8 @@ ColumnLayout {
                 spacing: Theme.gap / 2
                 enabled: hypervisorClient.cloudAdviceAvailable
                        && hypervisorClient.cloudAdviceAuto
+                // 不可选时整体压暗，避免看起来还能点。
+                opacity: enabled ? 1.0 : 0.45
                 Repeater {
                     model: [1, 5, 15, 30, 60, 120, 240]
                     delegate: CarButton {
