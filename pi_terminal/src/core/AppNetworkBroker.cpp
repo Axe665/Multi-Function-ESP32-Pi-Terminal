@@ -107,6 +107,10 @@ void AppNetworkBroker::request(const QString &appId, const QJsonObject &request,
     }
 
     QNetworkRequest networkRequest(url);
+    // 审计缺陷 3：自动重定向只校验了初始 URL，302 到内网就能绕过 permits()（SSRF）。
+    // Qt 6.5.3 实测：ManualRedirectPolicy 下 redirected() 不会发射（reply 直接以 3xx
+    // 结束），所以要保留自动跟随、但在每一跳的 redirected() 里重跑 permits()，
+    // 不合规立即 abort；abort 发生在向目标建连之前，内网目标收不到请求。
     networkRequest.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
                                QNetworkRequest::NoLessSafeRedirectPolicy);
     networkRequest.setMaximumRedirectsAllowed(kMaxRedirects);
@@ -135,6 +139,16 @@ void AppNetworkBroker::request(const QString &appId, const QJsonObject &request,
     // 裸指针会泄漏；shared_ptr 随两个 lambda 的销毁自动释放。
     auto buffer = QSharedPointer<QByteArray>::create();
     auto tooLarge = QSharedPointer<bool>::create(false);
+    // 非空 = 某一跳重定向的目标没通过 permits()，finished 里按这个原因上报。
+    auto redirectDenied = QSharedPointer<QString>::create();
+    QObject::connect(reply, &QNetworkReply::redirected, reply,
+                     [this, appId = QString(appId), reply, redirectDenied](const QUrl &target) {
+        QString why;
+        if (permits(appId, target, &why)) return;
+        *redirectDenied = why.isEmpty()
+            ? QStringLiteral("redirect target is not public") : why;
+        reply->abort();
+    });
     QObject::connect(reply, &QNetworkReply::readyRead, reply, [reply, buffer, tooLarge] {
         if (*tooLarge) return;
         *buffer += reply->readAll();
@@ -144,10 +158,12 @@ void AppNetworkBroker::request(const QString &appId, const QJsonObject &request,
         }
     });
     QObject::connect(reply, &QNetworkReply::finished, reply,
-                     [reply, buffer, tooLarge, done = std::move(done)]() mutable {
+                     [reply, buffer, tooLarge, redirectDenied, done = std::move(done)]() mutable {
         *buffer += reply->readAll();
         QJsonObject out;
-        if (*tooLarge) {
+        if (!redirectDenied->isEmpty()) {
+            out = errorResponse(*redirectDenied);
+        } else if (*tooLarge) {
             out = errorResponse(QStringLiteral("response too large"));
         } else if (reply->error() != QNetworkReply::NoError) {
             out = errorResponse(reply->errorString());

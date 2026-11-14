@@ -48,9 +48,20 @@ table inet $TABLE {
         socket cgroupv2 level $level "$cgroup" ip  daddr 127.0.0.0/8 accept
         socket cgroupv2 level $level "$cgroup" ip6 daddr ::1 accept
 
-        # 局域网与链路本地：模块的 BLE/LAN 链路、USB 网卡、邻居发现。
-        socket cgroupv2 level $level "$cgroup" ip  daddr { 192.168.0.0/16, 10.0.0.0/8, 172.16.0.0/12, 169.254.0.0/16 } accept
-        socket cgroupv2 level $level "$cgroup" ip6 daddr { fe80::/10, fc00::/7 } accept
+        # 私网/链路本地只放行最小必要端口（审计缺陷 4）。原规则对私网全端口 accept，
+        # 忘走代理的直连也能通，与文档矛盾：
+        #   - 方案 §4.7「代理策略｜只允许局域网 HTTPS（边/云）」；
+        #   - docs/networking.md 语义表「目的地边界｜应用开关打开后只允许公网；
+        #     本机/私网/链路本地/组播一律拒绝」与「公网边界」段。
+        # 保留的两条通道：
+        #   1) mDNS 5353/udp —— §4.7 边发现（_orpi-edge._tcp / avahi-browse）；
+        #   2) advice 通道 443/8443/tcp —— §4.7 的「局域网 HTTPS」（边/云），
+        #      与 ProxyServer::targetAllowed 对 advice 的端口约束一致。
+        # 其余私网端口落到底部 tcp reject / 全协议 reject。
+        socket cgroupv2 level $level "$cgroup" ip  daddr { 192.168.0.0/16, 10.0.0.0/8, 172.16.0.0/12, 169.254.0.0/16 } udp dport 5353 accept
+        socket cgroupv2 level $level "$cgroup" ip6 daddr { fe80::/10, fc00::/7 } udp dport 5353 accept
+        socket cgroupv2 level $level "$cgroup" ip  daddr { 192.168.0.0/16, 10.0.0.0/8, 172.16.0.0/12, 169.254.0.0/16 } tcp dport { 443, 8443 } accept
+        socket cgroupv2 level $level "$cgroup" ip6 daddr { fe80::/10, fc00::/7 } tcp dport { 443, 8443 } accept
 
         # 其余一律拒绝：TCP 回 RST（快速失败，不让界面等超时），UDP 直接丢。
         socket cgroupv2 level $level "$cgroup" meta l4proto tcp counter reject with tcp reset

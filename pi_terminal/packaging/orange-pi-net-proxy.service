@@ -9,11 +9,24 @@ After=network.target
 DynamicUser=yes
 
 # 策略文件目录：主程序（普通用户）要写得进，代理（DynamicUser）要读得到。
-# 所以是 0777 的公共目录 + 0644 的文件。
-# 这在本项目的威胁模型内（只防应用遗漏与绕过，不防同一登录用户的恶意进程）；
-# 若要防后者，需要改成 root 持有策略 + polkit 授权，见 docs/networking.md。
+# 审计缺陷 5：原来是 0777 公共目录，任何本机用户都能改写 policy.json，
+# 绕开 root 策略与 gate。现改为 0755 —— 目录与文件只有终端用户可写，
+# 其他本机用户只能读。
+# 为什么不把文件做成 root:root 0644：宿主是同用户的普通进程，root 拥有的
+# 文件它写不了；改走 pkexec helper 会在每次运行期策略回写时弹管理员认证
+# （helper 目前也只写 /etc 策略），属于行为变更，不在本次最小修复范围。
+# 属主=终端用户意味着「同一登录用户的恶意进程」仍能改写，这与
+# docs/networking.md 声明的威胁模型一致（只防应用遗漏与绕过，不防同 UID 进程）。
+# UID 1000 与 orpi-egress.service 的 user-1000 绑定的是同一个终端用户；
+# 目标机若用别的用户，部署时同步改这里。
 RuntimeDirectory=orpi-net-proxy
-RuntimeDirectoryMode=0777
+RuntimeDirectoryMode=0755
+
+# systemd 先按 RuntimeDirectory 建目录（属主 DynamicUser），这里再用 root
+# 把目录和策略文件收给终端用户：
+# - 目录 0755 属主终端用户：宿主可用 QSaveFile 原子替换策略文件；
+# - 文件显式 0644：宿主可写、代理可读、其他用户只读。
+ExecStartPre=+/bin/sh -c 'install -d -o 1000 -g 1000 -m 0755 /run/orpi-net-proxy; [ -e /run/orpi-net-proxy/policy.json ] || install -o 1000 -g 1000 -m 0644 /dev/null /run/orpi-net-proxy/policy.json; chown 1000:1000 /run/orpi-net-proxy/policy.json; chmod 0644 /run/orpi-net-proxy/policy.json'
 
 # 与 cmake --install 的 BINDIR 一致；默认前缀 /usr 时就是 /usr/bin。
 # 装到别的前缀时改这一行。主进程用 applicationDirPath()/network_proxy 查找它。

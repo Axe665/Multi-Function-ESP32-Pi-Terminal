@@ -130,9 +130,13 @@ private:
     bool checkReady() const;
     bool writesBlocked() const;
     bool allowWrite(int count = 1);
+    // enforceLegacyFields 只给 appendSample/appendMeasurement/appendReading 这三个
+    // 固定 record 名的旧入口用。v3 的 append/appendBatch 必须只走 data_schema
+    // 校验，否则模块沿用文档里的内置 record 名时会被旧三表的固定列拦住。
     bool appendRaw(const QString &record, const QString &kind, int schemaVersion,
                    int retentionDays, const QVariantMap &fields, const QString &source,
-                   qint64 recordedAt, bool valid, qint64 *idOut = nullptr);
+                   qint64 recordedAt, bool valid, qint64 *idOut = nullptr,
+                   bool enforceLegacyFields = false);
 
     security::UserDatabase *database_ = nullptr;
     security::SessionManager *session_ = nullptr;

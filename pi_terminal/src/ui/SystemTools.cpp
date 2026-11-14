@@ -342,7 +342,10 @@ void SystemTools::setUiLanguage(const QString &language) {
 }
 SystemTools::SystemTools(QObject *p) : QObject(p), speech_(this) {
     qApp->installEventFilter(this);
-    loadPinyinDictionaries();
+    // 不在构造函数里同步解析词典（46 万行，Pi 3B 上 2–6 s），先让首帧出来。
+    QTimer::singleShot(0, this, [this] {
+        if (!dictionariesLoaded_) loadPinyinDictionaries();
+    });
     settingsSyncTimer_.setSingleShot(true);
     settingsSyncTimer_.setInterval(300);
     connect(&settingsSyncTimer_, &QTimer::timeout, this, [this] { settings_.sync(); });
@@ -610,7 +613,13 @@ QString SystemTools::pinyinPhraseDictionary() const {
     }();
     return contents;
 }
+void SystemTools::ensurePinyinDictionaries() const {
+    if (dictionariesLoaded_) return;
+    const_cast<SystemTools *>(this)->loadPinyinDictionaries();
+}
+
 void SystemTools::loadPinyinDictionaries() {
+    dictionariesLoaded_ = true;
     QHash<QString,int> frequencies;
     QFile frequencyFile(QStringLiteral(":/pinyin/jieba-dict.txt"));
     if(frequencyFile.open(QIODevice::ReadOnly|QIODevice::Text)) {
@@ -656,6 +665,7 @@ void SystemTools::loadPinyinDictionaries() {
     }
 }
 QStringList SystemTools::pinyinCandidates(const QString &input) const {
+    ensurePinyinDictionaries();
     QString code=input.toLower();code.remove(QLatin1Char('\''));code.replace(QChar(0x00fc),QLatin1Char('v'));
     if (code.isEmpty() || code.size() > 32) return {};
     struct Path { QString text; double score; };
@@ -1431,12 +1441,12 @@ void SystemTools::connectWifi(const QString &ssid, const QString &password) {
 int SystemTools::adviceTimeoutMs() const
 {
     QSettings settings;
-    return settings.value(QStringLiteral("advice/timeoutMs"), 60000).toInt();
+    return settings.value(QStringLiteral("advice/timeoutMs"), 15000).toInt();
 }
 
 void SystemTools::setAdviceTimeoutMs(int value)
 {
-    const int bounded = qBound(10000, value, 300000);
+    const int bounded = qBound(5000, value, 60000);
     QSettings settings;
     settings.setValue(QStringLiteral("advice/timeoutMs"), bounded);
     emit adviceTimeoutMsChanged();

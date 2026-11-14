@@ -244,6 +244,11 @@ private slots:
         process.setArguments({QStringLiteral("--socket"), socketPath,
                               QStringLiteral("--state-dir"), statePath,
                               QStringLiteral("--allow-unsigned-hello")});
+        // db.grant 只接受固定用户数据根下的 <root>/<uid>/data.db（方案 §4.4），
+        // 测试把根指到临时目录。
+        QProcessEnvironment dbEnv = QProcessEnvironment::systemEnvironment();
+        dbEnv.insert(QStringLiteral("ORANGE_PI_HV_DB_ROOT"), dir.path());
+        process.setProcessEnvironment(dbEnv);
         process.start();
         QVERIFY(process.waitForStarted(5000));
         QElapsedTimer timer;

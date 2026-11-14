@@ -33,11 +33,29 @@ void AdviceAsyncWorker::generate(const QString &requestId, const QString &userKe
 {
     AdviceTextWriter *writer = ensureWriter();
     QHash<QString, AdviceTextWriter::Result> results;
-    // metric 顺序固定，避免同一批请求出现两种文本顺序（便于测试复现）。
-    // Pi 3B 上单次 llama 调用已接近 20 s；逐条重写会串行到分钟级，
-    // 因此一次请求只重写排序后的第一条（通常是主指标），其余保留规则模板。
+    // Pi 3B 上单次 llama 调用已接近 20 s，逐条重写会串行到分钟级，
+    // 因此一次请求只重写一条，其余保留规则模板。
+    //
+    // 选哪一条按 risk 优先级（alert > watch > info），risk 相同再按 metric 名
+    // 保证确定性。原实现直接 metric 字典序取首条，等于把「哪条建议被写成自然
+    // 语言」交给字母表决定（anomaly 永远排最前），与 §4.3 的文案职责不符。
     QStringList metrics = inputs.keys();
-    metrics.sort();
+    const auto riskRank = [](const AdviceTextWriter::Input &input) {
+        int best = 0;
+        for (const auto &candidate : input.candidates) {
+            const int rank = candidate.risk == QLatin1String("alert") ? 3
+                           : candidate.risk == QLatin1String("watch") ? 2 : 1;
+            if (rank > best) best = rank;
+        }
+        return best;
+    };
+    std::stable_sort(metrics.begin(), metrics.end(),
+                     [&inputs, &riskRank](const QString &a, const QString &b) {
+                         const int ra = riskRank(inputs.value(a));
+                         const int rb = riskRank(inputs.value(b));
+                         if (ra != rb) return ra > rb;
+                         return a < b;
+                     });
     if (metrics.size() > 1) metrics = QStringList{metrics.first()};
     for (const QString &metric : metrics) {
         // 单条失败只影响该条：writer 内部已回退成规则模板，不会抛。

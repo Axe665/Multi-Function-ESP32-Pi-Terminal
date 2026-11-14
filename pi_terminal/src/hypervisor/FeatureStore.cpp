@@ -327,10 +327,16 @@ FeatureSnapshot FeatureStore::snapshotForModule(const QString &userKey, int modu
         WindowFeature fiveZ = five;
         WindowFeature hourZ = hour;
         WindowFeature dayZ = day;
-        if (base.n > 0 && base.std > 1e-9) {
-            if (fiveZ.n > 0) fiveZ.z = (five.mean - base.mean) / base.std;
-            if (hourZ.n > 0) hourZ.z = (hour.mean - base.mean) / base.std;
-            if (dayZ.n > 0) dayZ.z = (day.mean - base.mean) / base.std;
+        // 方案 §4.2-4：z = (mean - baseline) / max(std, ε)。
+        // 原实现只判 std > 1e-9，没有下限：常量型指标（量化台阶、只抖动末位）
+        // 的 std 会落在 1e-9~1e-3 之间，0.3 的偏差就能算成 z=300~300000，
+        // 直接产出「偏离 300σ」的 alert —— 踩在医疗建议误报的红线上。
+        constexpr double kZScaleEpsilon = 1e-3;
+        if (base.n > 0) {
+            const double scale = std::max(base.std, kZScaleEpsilon);
+            if (fiveZ.n > 0) fiveZ.z = (five.mean - base.mean) / scale;
+            if (hourZ.n > 0) hourZ.z = (hour.mean - base.mean) / scale;
+            if (dayZ.n > 0) dayZ.z = (day.mean - base.mean) / scale;
         }
         // 方案 §4.3：稳健 z 用 MAD；MAD 太小（数据全同）时保持 0，规则侧回退到 z。
         if (base.n > 0 && base.mad > 1e-9) {

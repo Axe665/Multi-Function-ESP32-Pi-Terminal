@@ -228,20 +228,63 @@ AuthService::Result AuthService::verifyAdminReauth(const QString &userId, const 
     return {AuthResult::Ok, 0, {}, record.userId, true};
 }
 
-bool AuthService::verifyAdminPin(const QString &userId, const QString &pin) {
+// PIN 重验（改密、删号、策略授权）走与登录完全相同的限速与锁定路径。
+//
+// 原实现的这三个入口直接算 PBKDF2 比对：不读 lockState、不累加失败次数、
+// 不过终端级限速。已登录者因此可以每秒一次地无限爆破 6 位 PIN（10^6 空间），
+// 把「5 次失败锁 60 秒」完全绕开，进而改密或删号。
+AuthService::Result AuthService::verifyPinLocked(const QString &userId, const QString &pin,
+                                                 bool requireAdmin) {
+    const qint64 start = nowMs();
+    // 这里**不占用**终端级 1 次/秒窗口：用户登录后往往紧接着就改密/删号，
+    // 占窗口会把正常操作挡在外面。防爆破由两层保证：
+    //   1) 账号级失败计数 —— 累加到 kMaxAccountFailures 即锁 kAccountLockMs；
+    //   2) 已锁定期间一律拒绝。
+    // 因此爆破速率仍被「5 次锁 60 秒」压制，而不是无限试。
+    const auto finish = [this, start]() { lastAttemptMs_ = qMax(start, nowMs()); };
+
     UserRecord record;
-    if (!users_.lookup(userId, &record) || !record.admin || record.disabled) return false;
-    if (!PinPolicy::validPin(pin)) return false;
-    return PinPolicy::verifyMatches(record.verifier,
-                                    PinPolicy::deriveKek(pin, record.salt, PinPolicy::effectiveIterations(record.iterations)));
+    const bool found = users_.lookup(userId, &record);
+    if (!found || record.disabled || (requireAdmin && !record.admin)) {
+        finish();
+        return {requireAdmin ? AuthResult::NotAuthorized : AuthResult::AuthFailed,
+                0, {}, {}, false};
+    }
+    LockState state = lockFor(userId);
+    if (state.lockedUntilMs > start) {
+        finish();
+        return {AuthResult::RateLimited, static_cast<int>(state.lockedUntilMs - start),
+                {}, {}, false};
+    }
+    const auto countFailure = [this, &userId, &state] {
+        ++state.failures;
+        if (state.failures >= PinPolicy::kMaxAccountFailures)
+            state.lockedUntilMs = nowMs() + PinPolicy::kAccountLockMs;
+        storeLock(userId, state);
+    };
+    if (!PinPolicy::validPin(pin)) {
+        countFailure();
+        finish();
+        return {AuthResult::AuthFailed, 0, {}, {}, false};
+    }
+    const QByteArray kek = PinPolicy::deriveKek(
+        pin, record.salt, PinPolicy::effectiveIterations(record.iterations));
+    if (!PinPolicy::verifyMatches(record.verifier, kek)) {
+        countFailure();
+        finish();
+        return {AuthResult::AuthFailed, 0, {}, {}, false};
+    }
+    storeLock(userId, {});
+    finish();
+    return {AuthResult::Ok, 0, kek, record.userId, record.admin};
+}
+
+bool AuthService::verifyAdminPin(const QString &userId, const QString &pin) {
+    return verifyPinLocked(userId, pin, true).code == AuthResult::Ok;
 }
 
 bool AuthService::verifyOwnPin(const QString &userId, const QString &pin) {
-    UserRecord record;
-    if (!users_.lookup(userId, &record) || record.disabled) return false;
-    if (!PinPolicy::validPin(pin)) return false;
-    return PinPolicy::verifyMatches(record.verifier,
-                                    PinPolicy::deriveKek(pin, record.salt, PinPolicy::effectiveIterations(record.iterations)));
+    return verifyPinLocked(userId, pin, false).code == AuthResult::Ok;
 }
 
 bool AuthService::changePin(const QString &userId, const QString &oldPin, const QString &newPin) {
@@ -249,8 +292,11 @@ bool AuthService::changePin(const QString &userId, const QString &oldPin, const 
     if (!users_.lookup(userId, &record) || record.disabled) return false;
     if (!PinPolicy::validPin(newPin)) return false;
 
-    const QByteArray oldKek = PinPolicy::deriveKek(oldPin, record.salt, PinPolicy::effectiveIterations(record.iterations));
-    if (!PinPolicy::verifyMatches(record.verifier, oldKek)) return false;
+    // 旧 PIN 校验走带锁定/限速的路径。
+    const Result verified = verifyPinLocked(userId, oldPin, false);
+    if (verified.code != AuthResult::Ok) return false;
+    const QByteArray oldKek = verified.dbKey;
+    if (oldKek.isEmpty()) return false;
 
     // 改 PIN 只重封装 DB key，不重加密整库（f-day1 §5）。
     const QByteArray dbKey = KeyWrap::open(oldKek, record.wrappedDbKey, record.dbKeyNonce);

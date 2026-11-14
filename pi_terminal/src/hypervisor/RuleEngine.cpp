@@ -269,16 +269,42 @@ QVector<AdviceItem> RuleEngine::evaluate(const FeatureSnapshot &snapshot, int mo
         }
         if (out.size() >= 32) break;
     }
-    // 方案 §4.3：异常检测 = 稳健 z（基线 std 近似 MAD）+ 连续窗口。
+    // 方案 §4.3：异常检测 = 稳健 z（基线 std 近似 MAD）+ 连续 N 窗口。
     // 规则表只覆盖绝对阈值，异常要单独用偏离度判断。
+    //
+    // 原实现直接遍历全部 metrics：既不遵守 advice.req 的 filter（record 前缀、
+    // window），也不看冷却，还不要求连续窗口 —— 单点抖动就产出 alert 并写进
+    // 365 天保留的 advice 表（历史页刷屏），且按 record 过滤的请求会返回别的
+    // record 的异常项。
+    const qint64 anomalyWindowMs = filter.windowMs > 0 ? filter.windowMs : 300000LL;
+    QString anomalyWindow = RuleEngine::windowName(anomalyWindowMs);
+    if (anomalyWindow.isEmpty()) anomalyWindow = QStringLiteral("5m");
+    const qint64 anomalyWindowSlot = nowMs / qMax<qint64>(1, anomalyWindowMs);
     for (const MetricFeature &metric : snapshot.metrics) {
         if (moduleId > 0 && metric.moduleId != moduleId) continue;
-        const auto it = metric.windows.constFind(QStringLiteral("5m"));
+        if (!filter.recordPrefix.isEmpty() && !metric.metric.startsWith(filter.recordPrefix))
+            continue;
+        const auto it = metric.windows.constFind(anomalyWindow);
         if (it == metric.windows.constEnd()) continue;
         const WindowFeature &feature = it.value();
         // 方案 §4.3：优先用稳健 z（MAD）；基线 MAD 为 0 时回退到普通 z。
         const double deviation = std::fabs(feature.robustZ) > 1e-9 ? feature.robustZ : feature.z;
-        if (feature.n < 3 || std::fabs(deviation) < 3.0) continue;
+        const QString anomalyKey =
+            QStringLiteral("%1|%2|anomaly.z").arg(metric.moduleId).arg(metric.metric);
+        if (feature.n < 3 || std::fabs(deviation) < 3.0) {
+            // 偏离回落就清零，避免「历史上抖过一次」永久累计。
+            if (updateCooldown) streaks_.remove(anomalyKey);
+            continue;
+        }
+        // 连续窗口计数：同一窗口内重复评估不重复计数。
+        Streak &streak = streaks_[anomalyKey];
+        if (streak.windowMark != anomalyWindowSlot) {
+            streak.windowMark = anomalyWindowSlot;
+            ++streak.count;
+        }
+        // 连续 2 个窗口都超阈值才算异常（方案 §4.3「连续 N 窗口」，默认 N=2）。
+        if (streak.count < 2) continue;
+        if (updateCooldown && nowMs < cooldownUntil_.value(anomalyKey, 0)) continue;
         AdviceItem item;
         item.text = locale == QLatin1String("en")
             ? QStringLiteral("%1 deviates %.1fσ from the 7-day baseline; recheck and watch the trend.")
@@ -292,6 +318,7 @@ QVector<AdviceItem> RuleEngine::evaluate(const FeatureSnapshot &snapshot, int mo
         item.metric = metric.metric;
         item.ruleId = QStringLiteral("anomaly.z");
         out.append(item);
+        if (updateCooldown) cooldownUntil_.insert(anomalyKey, nowMs + 30LL * 60 * 1000);
         if (out.size() >= 32) break;
     }
     return out;

@@ -89,7 +89,8 @@ class Session : public QObject {
 public:
     Session(QString channel, QTcpSocket *client,
             std::function<bool(const QString &)> channelAllowed,
-            std::function<bool(const QString &, const QString &, quint16, bool)> targetAllowed)
+            std::function<bool(const QString &, const QString &, quint16, bool,
+                               const QList<QHostAddress> &)> targetAllowed)
         : QObject(client), channel_(std::move(channel)), client_(client),
           channelAllowed_(std::move(channelAllowed)), targetAllowed_(std::move(targetAllowed))
     {
@@ -172,11 +173,14 @@ private:
                 reject(400, QStringLiteral("bad-target"));
                 return;
             }
-            if (!targetAllowed_(channel_, host, port, true)) {
+            // 一次解析、判定与连接复用同一份地址列表：先解析成公网、连接时再
+            // 解析成内网（DNS rebinding）的窗口在这里被关掉（审计缺陷 2）。
+            const QList<QHostAddress> resolved = PublicNetwork::resolveHost(host);
+            if (!targetAllowed_(channel_, host, port, true, resolved)) {
                 reject(403, QStringLiteral("target-not-public"));
                 return;
             }
-            startTunnel(host, port, true, {});
+            startTunnel(host, port, resolved, true, {});
             return;
         }
 
@@ -196,7 +200,8 @@ private:
             reject(400, QStringLiteral("bad-target"));
             return;
         }
-        if (!targetAllowed_(channel_, host, port, false)) {
+        const QList<QHostAddress> resolved = PublicNetwork::resolveHost(host);
+        if (!targetAllowed_(channel_, host, port, false, resolved)) {
             reject(403, QStringLiteral("target-not-public"));
             return;
         }
@@ -207,7 +212,7 @@ private:
             reject(400, why);
             return;
         }
-        startTunnel(host, port, false, forwardHead);
+        startTunnel(host, port, resolved, false, forwardHead);
     }
 
     // 把代理形式的绝对 URI 改写成 origin-form，并清掉 hop-by-hop 头。
@@ -273,10 +278,13 @@ private:
         return true;
     }
 
-    void startTunnel(const QString &host, quint16 port, bool isConnect,
+    void startTunnel(const QString &host, quint16 port,
+                     const QList<QHostAddress> &addresses, bool isConnect,
                      const QByteArray &forwardHead)
     {
         forwardHead_ = forwardHead;
+        upstreamAddresses_ = addresses;
+        upstreamPort_ = port;
         // 放行也要留痕：否则只能证明"被拒了"，证明不了"确实经过了代理"。
         const int count = ++s_allowed;
         if (count == 1 || count % 20 == 0)
@@ -304,10 +312,31 @@ private:
         });
         QObject::connect(upstream_, &QTcpSocket::errorOccurred, this,
                          [this](QAbstractSocket::SocketError) {
-            if (!tunneling_) reject(502, QStringLiteral("upstream-unreachable"));
-            else finishClient();
+            if (tunneling_) {
+                finishClient();
+                return;
+            }
+            // 同一域名解析出的多个地址依次尝试（IPv6/IPv4 双栈很常见），
+            // 全部失败才报 502。尝试的一直是校验过的那份固定地址列表。
+            if (upstreamIndex_ < upstreamAddresses_.size()) {
+                QTimer::singleShot(0, this, [this] { connectUpstream(); });
+                return;
+            }
+            reject(502, QStringLiteral("upstream-unreachable"));
         });
-        upstream_->connectToHost(host, port);
+        connectUpstream();
+    }
+
+    // 用 QHostAddress 连接（而不是域名），避免 connectToHost(host) 再解析一次。
+    void connectUpstream()
+    {
+        if (closing_ || !upstream_) return;
+        if (upstreamIndex_ >= upstreamAddresses_.size()) {
+            reject(502, QStringLiteral("upstream-unreachable"));
+            return;
+        }
+        const QHostAddress address = upstreamAddresses_.at(upstreamIndex_++);
+        upstream_->connectToHost(address, upstreamPort_);
     }
 
     // 上游正常关闭时不能立刻 abort 客户端：响应还在客户端 socket 的写缓冲里。
@@ -366,6 +395,10 @@ private:
     QTcpSocket *client_ = nullptr;
     QTcpSocket *upstream_ = nullptr;
     QTimer *timer_ = nullptr;
+    // 校验过、并用于实际连接的固定地址列表（DNS 只解析这一次）。
+    QList<QHostAddress> upstreamAddresses_;
+    int upstreamIndex_ = 0;
+    quint16 upstreamPort_ = 0;
     QByteArray buffer_;
     QByteArray rest_;
     QByteArray firstLine_;
@@ -374,7 +407,8 @@ private:
     bool closing_ = false;
     bool clientFinishing_ = false;
     std::function<bool(const QString &)> channelAllowed_;
-    std::function<bool(const QString &, const QString &, quint16, bool)> targetAllowed_;
+    std::function<bool(const QString &, const QString &, quint16, bool,
+                       const QList<QHostAddress> &)> targetAllowed_;
 };
 
 }  // namespace
@@ -443,14 +477,14 @@ bool ProxyServer::channelAllowed(const QString &channel) const
 }
 
 bool ProxyServer::targetAllowed(const QString &channel, const QString &host, quint16 port,
-                                bool tunneling) const
+                                bool tunneling, const QList<QHostAddress> &resolved) const
 {
     if (!channelAllowed(channel)) return false;
     // 应用级开关打开后仍只允许公网；音乐本机 Node 是唯一明文/内网例外。
     if (isMusicLocalNode(channel, host, port, tunneling)) return true;
     if (allowLoopbackForTests_) {
-        QHostAddress literal;
-        if (literal.setAddress(host) && literal.isLoopback()) return true;
+        for (const QHostAddress &address : resolved)
+            if (address.isLoopback()) return true;
     }
     // 方案 §4.7：advice 通道只允许局域网（边/云内网），公有 API 由云端出网。
     // 之前这里对 advice 也走 isPublicHost，结果端→局域网边必被拒、反而放行公网。
@@ -458,9 +492,10 @@ bool ProxyServer::targetAllowed(const QString &channel, const QString &host, qui
     // 避免把 34007 当成任意内网 TCP 隧道。
     if (channel == QLatin1String(NetChannels::Advice)) {
         const bool httpsPort = port == 443 || port == 8443;
-        return httpsPort && PublicNetwork::isPrivateHost(host);
+        return httpsPort && PublicNetwork::isPrivateAddressList(resolved);
     }
-    return PublicNetwork::isPublicHost(host);
+    // 判定与连接共用调用方解析好的地址列表（审计缺陷 2）。
+    return PublicNetwork::isPublicAddressList(resolved);
 }
 
 quint16 ProxyServer::portFor(const QString &channel) const
@@ -488,8 +523,8 @@ bool ProxyServer::start()
                 new Session(name, client,
                             [this](const QString &which) { return channelAllowed(which); },
                             [this](const QString &which, const QString &host, quint16 port,
-                                   bool tunneling) {
-                                return targetAllowed(which, host, port, tunneling);
+                                   bool tunneling, const QList<QHostAddress> &resolved) {
+                                return targetAllowed(which, host, port, tunneling, resolved);
                             });
             }
         });

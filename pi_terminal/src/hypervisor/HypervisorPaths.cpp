@@ -44,7 +44,10 @@ QString defaultSocketPath()
 
 QString userKeyForId(const QString &userId)
 {
-    // 不保存明文 user_id；同一用户在同一进程生命周期内得到稳定键。
+    // 注意：**不是**方案 §4.2 的假名。无盐 SHA-256(userId) 可被任何拿到
+    // users.json 的人直接反算，且各设备结果相同。
+    // 仅保留给「device-salt 缺失时的诊断/迁移工具」使用；正常会话绑定路径
+    // 已改为 fail-closed（见 HypervisorEngine::handleHello），不再回退到这里。
     return QString::fromLatin1(
         QCryptographicHash::hash(userId.toUtf8(), QCryptographicHash::Sha256).toHex());
 }

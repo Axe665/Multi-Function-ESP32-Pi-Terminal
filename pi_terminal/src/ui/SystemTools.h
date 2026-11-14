@@ -273,6 +273,11 @@ private:
     QHash<QString, QVector<PinyinCandidate>> characterPinyin_;
     QHash<QString, QVector<PinyinCandidate>> phrasePinyin_;
     void loadPinyinDictionaries();
+    // 词典是 46 万行（jieba 34.9 万 + pinyin 6.5 万 + phrases 4.7 万），
+    // 同步解析会把主线程占住数秒，首帧渲染不出来。改为事件循环启动后加载，
+    // 并在首次查询时兜底同步加载一次（保证正确性优先于延迟）。
+    void ensurePinyinDictionaries() const;
+    mutable bool dictionariesLoaded_ = false;
     QTextToSpeech speech_;
     QProcess speechProcess_;
     QSoundEffect *speechSound_ = nullptr;

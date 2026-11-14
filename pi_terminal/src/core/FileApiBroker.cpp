@@ -168,7 +168,12 @@ QJsonObject FileApiBroker::requestSync(const QString &op, const QJsonObject &inp
     const QString writeToken = params.take(QStringLiteral("writeToken")).toString();
     const bool writeOp = op == QLatin1String("write") || op == QLatin1String("mkdir")
         || op == QLatin1String("rename") || op == QLatin1String("remove");
-    QString selectedRoot = params.take(QStringLiteral("selectedRoot")).toString();
+    // readRoot 不能由模块自己指定：原实现把 params 里的 selectedRoot 直接签进
+    // capability，模块传 {selectedRoot: "/etc"} 就能拿到任意目录的读根
+    // （§4.4 的三类白名单应由宿主决定，不能由被授权方自填）。
+    // 现在只认两种来源：宿主显式授权（writeGrant）或模块自己的 appRoot。
+    params.remove(QStringLiteral("selectedRoot"));
+    QString selectedRoot;
     QString writeRoot = params.take(QStringLiteral("writeRoot")).toString();
     qint64 expiresAt = QDateTime::currentSecsSinceEpoch() + 3600;
     if (!writeToken.isEmpty()) {
@@ -178,6 +183,7 @@ QJsonObject FileApiBroker::requestSync(const QString &op, const QJsonObject &inp
             lastError_ = QStringLiteral("invalid or expired write grant");
             return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), lastError_}};
         }
+        // 用户确认过的目录既是 readRoot 也是 writeRoot。
         selectedRoot = grant->root;
         if (writeOp) writeRoot = grant->root;
         expiresAt = grant->expiresAt;

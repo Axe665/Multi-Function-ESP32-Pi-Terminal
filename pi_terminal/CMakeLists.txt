@@ -399,6 +399,12 @@ target_include_directories(net_policy_helper PRIVATE src)
 target_link_libraries(net_policy_helper PRIVATE Qt6::Core)
 set_target_properties(net_policy_helper PROPERTIES OUTPUT_NAME net-policy-helper)
 target_compile_options(net_policy_helper PRIVATE -Wall -Wextra -Wpedantic)
+# 仅测试构建暴露 helper 的 --policy（审计缺陷 5）：契约测试与 NetworkPolicyController
+# 的开发/测试模式要写临时路径。生产打包请显式 -DBUILD_TESTING=OFF，让 root helper
+# 只认固定的 /etc/orange-pi-terminal/network-policy.json。
+if(BUILD_TESTING)
+    target_compile_definitions(net_policy_helper PRIVATE PI_NET_POLICY_HELPER_ALLOW_POLICY_PATH)
+endif()
 
 add_executable(security_preview tools/security_preview/main.cpp)
 target_link_libraries(security_preview PRIVATE terminal_core Qt6::Quick)

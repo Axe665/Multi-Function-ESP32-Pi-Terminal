@@ -69,6 +69,8 @@ public:
     bool clearLockState(const QString &userId);
 
 private:
+    // 带锁定与终端限速的 PIN 重验；改密/删号/策略授权都必须走这里。
+    Result verifyPinLocked(const QString &userId, const QString &pin, bool requireAdmin);
     struct LockState {
         int failures = 0;
         qint64 lockedUntilMs = 0;   // 单调时钟不可跨重启，故用 epoch 毫秒

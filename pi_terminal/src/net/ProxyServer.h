@@ -2,6 +2,7 @@
 
 #include <QFileSystemWatcher>
 #include <QHash>
+#include <QHostAddress>
 #include <QList>
 #include <QObject>
 #include <QString>
@@ -47,8 +48,10 @@ public:
     QStringList listeningPorts() const;
     quint16 portFor(const QString &channel) const;
     bool channelAllowed(const QString &channel) const;
+    // resolved 是调用方解析好的地址列表：判定和实际连接必须用同一份结果，
+    // 否则两次解析之间可被 DNS rebinding 换成私网地址（审计缺陷 2）。
     bool targetAllowed(const QString &channel, const QString &host, quint16 port,
-                       bool tunneling) const;
+                       bool tunneling, const QList<QHostAddress> &resolved) const;
 
 private:
     // 一条连接的全部状态都在 cpp 里的 Session（收头/判通道/连上游/双向转发）。

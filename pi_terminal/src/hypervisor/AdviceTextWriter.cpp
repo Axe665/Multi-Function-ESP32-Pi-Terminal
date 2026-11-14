@@ -295,6 +295,10 @@ AdviceTextWriter::Result AdviceTextWriter::write(const Input &input, int timeout
     const QJsonObject message{
         {QStringLiteral("op"), QStringLiteral("infer")},
         {QStringLiteral("model"), QString::fromLatin1(kModelName)},
+        // 后端按**请求体**里的 variant 选模型文件（advice_backend.py:111,163），
+        // 它不解析 argv。此前只把路径塞进被忽略的 --model，切换 fast 档后
+        // 推理仍跑 239 MB 的 full 模型，用户切档没有任何性能收益。
+        {QStringLiteral("variant"), modelVariant_},
         {QStringLiteral("input"), inputToJson(input)},
     };
     const QJsonObject response = ensureStarted(&error) ? request(message, timeoutMs, &error)

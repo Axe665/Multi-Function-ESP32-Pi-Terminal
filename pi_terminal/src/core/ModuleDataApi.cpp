@@ -134,7 +134,7 @@ bool ModuleDataApi::allowWrite(int count)
 bool ModuleDataApi::appendRaw(const QString &record, const QString &kind, int schemaVersion,
                               int retentionDays, const QVariantMap &fields,
                               const QString &source, qint64 recordedAt, bool valid,
-                              qint64 *idOut)
+                              qint64 *idOut, bool enforceLegacyFields)
 {
     if (!checkReady() || instance_.isEmpty()) {
         lastError_ = QStringLiteral("NOT_READY");
@@ -156,7 +156,14 @@ bool ModuleDataApi::appendRaw(const QString &record, const QString &kind, int sc
 
     // 方案 §3.3/§3.4：旧 API 也必须过字段白名单与 8 KiB 上限，
     // 之前 appendSample 等直接 appendRaw，schema 校验被整体绕开。
-    const QStringList legacyFields = legacyFieldsFor(record);
+    //
+    // 反过来，v3 的 append()/appendBatch() 不能再套这张表：它们已经过了
+    // data_schema 的 validateRecord，而 legacyFieldsFor() 是按 record 名字
+    // （sample.environment / measurement.blood_pressure / reading.generic）
+    // 匹配的 —— 模块只要沿用这些文档内置名，就会被固定列拦住，
+    // 契约示例里的 spo2 会直接报 SCHEMA_UNKNOWN_FIELD。
+    const QStringList legacyFields =
+        enforceLegacyFields ? legacyFieldsFor(record) : QStringList{};
     if (!legacyFields.isEmpty()) {
         for (auto it = fields.begin(); it != fields.end(); ++it) {
             if (!legacyFields.contains(it.key())) {
@@ -494,7 +501,7 @@ bool ModuleDataApi::appendSample(const QVariantMap &sample)
     const QString source = sample.value(QStringLiteral("source")).toString();
     const bool valid = sample.value(QStringLiteral("valid"), true).toBool();
     return appendRaw(QStringLiteral("sample.environment"), QStringLiteral("sample"), 1, 365,
-                     payload, source, QDateTime::currentMSecsSinceEpoch(), valid);
+                     payload, source, QDateTime::currentMSecsSinceEpoch(), valid, nullptr, true);
 }
 
 QVariantList ModuleDataApi::recentSamples(int limit) const
@@ -578,7 +585,7 @@ bool ModuleDataApi::appendMeasurement(const QVariantMap &measurement)
     const QString source = measurement.value(QStringLiteral("source"), QStringLiteral("unknown")).toString();
     const bool valid = measurement.value(QStringLiteral("valid"), true).toBool();
     return appendRaw(QStringLiteral("measurement.blood_pressure"), QStringLiteral("measurement"), 1,
-                     365, payload, source, recordedAt, valid);
+                     365, payload, source, recordedAt, valid, nullptr, true);
 }
 
 QVariantList ModuleDataApi::recentMeasurements(int limit) const
@@ -647,7 +654,7 @@ bool ModuleDataApi::appendReading(const QVariantMap &reading)
     const QString source = reading.value(QStringLiteral("source")).toString();
     const bool valid = reading.value(QStringLiteral("valid"), true).toBool();
     return appendRaw(QStringLiteral("reading.generic"), QStringLiteral("reading"), 1, 365,
-                     payload, source, recordedAt, valid);
+                     payload, source, recordedAt, valid, nullptr, true);
 }
 
 QVariantList ModuleDataApi::recentReadings(int limit) const

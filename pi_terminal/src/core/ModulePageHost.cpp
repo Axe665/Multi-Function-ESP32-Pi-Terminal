@@ -96,14 +96,28 @@ bool ModulePageHost::load(const QUrl &source, QObject *sessionModel, const QVari
     if (source.isEmpty()) return false;
 
     // 方案 §6.1：每次加载按 moduleId + instance 重建数据接口。
-    // 旧实现把 factory 只赋值、从不调用，导致 appData/moduleData/appAdvice 永不注册。
-    if (dataApiFactory_ && !networkInstance_.isEmpty()
-        && dataApiInstance_ != networkInstance_) {
-        if (QObject *api = dataApiFactory_(networkInstance_)) {
-            setModuleDataApi(api);
-            dataApiInstance_ = networkInstance_;
+    // 先清空上一页的接口：工厂返回空（moduleId 反查失败、卡片列表还没刷新、
+    // 重装后打开等）时必须 fail-closed，否则新模块页会拿到上一个模块的
+    // ModuleDataApi，能读写别人的记录与 kv（§3.3「API 实例只绑定自己的 moduleId」）。
+    if (dataApiFactory_) {
+        // 有 factory（生产路径）：先清空上一页的接口再重建。工厂返回空时必须
+        // fail-closed，否则新模块页会拿到上一个模块的 ModuleDataApi，能读写
+        // 别人的记录与 kv（§3.3「API 实例只绑定自己的 moduleId」）。
+        setModuleDataApi(nullptr);
+        if (!networkInstance_.isEmpty()) {
+            if (QObject *api = dataApiFactory_(networkInstance_)) {
+                setModuleDataApi(api);
+                dataApiInstance_ = networkInstance_;
+            } else {
+                dataApiInstance_.clear();
+                qWarning("module page: data api unavailable for instance '%s'; "
+                         "appData/moduleData will not be injected",
+                         qPrintable(networkInstance_));
+            }
         }
     }
+    // 没有 factory 时是「宿主手动注入」模式（测试与 headless）：保留调用方
+    // 通过 setModuleDataApi() 设置的对象，不要清空。
 
     // 全新 context：每次加载都不复用，避免上一页的注入项残留。
     auto *context = new QQmlContext(engine_, this);

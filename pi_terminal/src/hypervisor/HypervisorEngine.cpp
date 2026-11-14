@@ -615,10 +615,22 @@ void HypervisorEngine::setServerSideOutbox(const QString &path, const QString &d
 
 bool HypervisorEngine::hasRawIdentityField(const QJsonObject &payload, QString *field)
 {
+    // 递归检查：FeatureStore::flattenPayload() 会把嵌套对象展开成
+    // "meta.userid"、"profile.phone" 这类度量名进入特征库，若只查顶层 key，
+    // 身份数字会以均值/斜率形式进聚合并按 k≥5 出端（§8.1「0 漏网」不成立）。
     for (auto it = payload.constBegin(); it != payload.constEnd(); ++it) {
-        if (kRawIdentityKeys.contains(it.key().toLower())) {
+        const QString key = it.key().toLower();
+        if (kRawIdentityKeys.contains(key)) {
             if (field) *field = it.key();
             return true;
+        }
+        if (it.value().isObject()) {
+            if (hasRawIdentityField(it.value().toObject(), field)) return true;
+        } else if (it.value().isArray()) {
+            for (const QJsonValue &entry : it.value().toArray()) {
+                if (entry.isObject() && hasRawIdentityField(entry.toObject(), field))
+                    return true;
+            }
         }
     }
     return false;
@@ -738,9 +750,14 @@ QJsonObject HypervisorEngine::hello(const QJsonObject &params, Session *session,
     if (!supported)
         return ipc::failure(QString(), QStringLiteral("INVALID_ARGUMENT"),
                             QStringLiteral("protocol version unsupported"));
-    // 方案 §4.2：subject = HMAC-SHA256(device_salt, userId)[0:8]（16 hex / 64-bit）。
-    // device-salt 不可用时回退旧 SHA-256，并在 health 标注 fallback。
-    session->userKey = identity_.valid() ? identity_.subjectFor(userId) : userKeyForId(userId);
+    // 方案 §4.2/§8.2：subject = HMAC-SHA256(device_salt, userId)[0:8]（16 hex / 64-bit）。
+    // device-salt 不可用时**不回退**：无盐 SHA-256(userId) 可被任何人反算，
+    // 且三台设备对同一 userId 会得到相同假名，假名化等于失效。按 fail-closed
+    // 拒绝绑定会话，让运维看到明确错误，而不是静默降级。
+    if (!identity_.valid())
+        return ipc::failure(QString(), QStringLiteral("NOT_AUTHORIZED"),
+                            QStringLiteral("device-salt unavailable: refusing salted pseudonym fallback"));
+    session->userKey = identity_.subjectFor(userId);
     // 夜间自动推理在没有新会话时沿用最近一次登录的 subject（只存假名，不存明文 userId）。
     lastUserKey_ = session->userKey;
     // 方案 §11.4「subject 碰撞 0（64-bit）」：每次会话绑定登记一次，检测前缀冲突。
@@ -1020,7 +1037,7 @@ void HypervisorEngine::tickNightAdvice(qint64 nowMs)
         {QStringLiteral("generated_at"), static_cast<double>(nowMs)},
     };
     qInfo("night advice: broadcast module=%d risk=%s", moduleId, qPrintable(risk));
-    emit adviceBroadcast(ipc::success(
+    emit adviceBroadcast(lastUserKey_, ipc::success(
         ipc::newId(),
         withAck(QJsonObject{
             {QStringLiteral("status"), QStringLiteral("ok")},
@@ -1478,16 +1495,21 @@ QJsonObject HypervisorEngine::dbGrant(const QJsonObject &params, Session *sessio
     if (QFileInfo(dbPath).dir().dirName() != session->userId)
         return ipc::failure(QString(), QStringLiteral("NOT_AUTHORIZED"),
                             QStringLiteral("db owner mismatch"));
-    // 方案 §4.2：只读库只能来自用户数据根，系统目录一律拒绝（防被篡改宿主指向 /etc 等）。
-    static const QStringList kForbiddenRoots = {
-        QStringLiteral("/etc"), QStringLiteral("/usr"), QStringLiteral("/bin"),
-        QStringLiteral("/sbin"), QStringLiteral("/boot"), QStringLiteral("/dev"),
-        QStringLiteral("/proc"), QStringLiteral("/sys")};
-    for (const QString &root : kForbiddenRoots) {
-        if (dbPath.startsWith(root + QLatin1Char('/')))
-            return ipc::failure(QString(), QStringLiteral("NOT_AUTHORIZED"),
-                                QStringLiteral("db_path outside user data root"));
-    }
+    // 方案 §4.4：用户库固定在同一数据根下的 <root>/<uid>/data.db，不接受任意
+    // 绝对路径。原来是「系统目录黑名单」，/tmp/<uid>/data.db、/srv/<uid>/data.db
+    // 都能通过 —— 一旦宿主被替换，daemon 会以 root 打开任意 SQLCipher 库。
+    // 默认根是系统级部署路径；用户级/开发部署可用 ORANGE_PI_HV_DB_ROOT 显式改根。
+    QString userDataRoot = QStringLiteral("/var/lib/orange-pi-terminal/users");
+    const QString rootOverride = qEnvironmentVariable("ORANGE_PI_HV_DB_ROOT").trimmed();
+    if (!rootOverride.isEmpty()) userDataRoot = rootOverride;
+    while (userDataRoot.endsWith(QLatin1Char('/'))) userDataRoot.chop(1);
+    const QString expectedPath =
+        userDataRoot + QLatin1Char('/') + session->userId + QStringLiteral("/data.db");
+    const QString canonicalExpected = QFileInfo(expectedPath).canonicalFilePath();
+    const QString canonicalActual = QFileInfo(dbPath).canonicalFilePath();
+    if (canonicalExpected.isEmpty() || canonicalActual != canonicalExpected)
+        return ipc::failure(QString(), QStringLiteral("NOT_AUTHORIZED"),
+                            QStringLiteral("db_path outside user data root"));
     if (!QFileInfo::exists(dbPath))
         return ipc::failure(QString(), QStringLiteral("STORAGE_UNAVAILABLE"),
                             QStringLiteral("database not found"));

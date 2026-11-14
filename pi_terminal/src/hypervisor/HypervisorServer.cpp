@@ -186,9 +186,15 @@ void HypervisorServer::pushAdvice(const QString &userKey, const QJsonObject &mes
     }
 }
 
-void HypervisorServer::broadcastAdvice(const QJsonObject &message)
+void HypervisorServer::broadcastAdvice(const QString &userKey, const QJsonObject &message)
 {
-    for (auto it = clients_.begin(); it != clients_.end(); ++it) send(it.key(), message);
+    // 只发给绑定了同一 subject 的会话。没有匹配会话就不发——
+    // 夜间建议含个人健康趋势，未登录页与其他用户都不该看到。
+    if (userKey.isEmpty()) return;
+    for (auto it = clients_.begin(); it != clients_.end(); ++it) {
+        if (!it->session.bound || it->session.userKey != userKey) continue;
+        send(it.key(), message);
+    }
 }
 
 void HypervisorServer::send(QLocalSocket *socket, const QJsonObject &response)

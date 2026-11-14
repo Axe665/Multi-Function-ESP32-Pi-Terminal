@@ -657,6 +657,17 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
         securityService_.noteRequestedCapabilities(moduleId, capabilities);
     };
     // 账户删除：卡索引/权限矩阵不在加密库里，由宿主在同一事件循环内清理。
+    // 方案 §8.3：账号删除前后要给 daemon 一次机会删掉该 subject 的聚合数据。
+    // 这个信号在 removeRecord 之前发出，此时会话仍然有效，privacy.delete 才能
+    // 通过 hello 身份校验。
+    QObject::connect(&session_, &security::SessionManager::accountDeletionRequested,
+                     &hypervisorClient_, [this](const QString &) {
+        const QVariantMap result = hypervisorClient_.deleteMyAnalytics();
+        if (!result.value(QStringLiteral("ok")).toBool()) {
+            qWarning() << "account deletion: hypervisor analytics purge failed"
+                       << result.value(QStringLiteral("error")).toString();
+        }
+    });
     QObject::connect(&session_, &security::SessionManager::userDeleted,
                      &securityService_, [this](const QString &userId) {
         securityService_.forgetUser(userId);

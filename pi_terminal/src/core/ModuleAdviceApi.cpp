@@ -73,7 +73,19 @@ void ModuleAdviceApi::request(const QVariantMap &options)
     // 复用宿主既有的“拉 7 天记录 → record → advise”链路；授权与用户绑定都在宿主侧。
     // record 必须带进请求（方案 §4.5）：否则只能靠「库里第一条记录」猜。
     const int windowMs = options.value(QStringLiteral("windowMs"), 300000).toInt();
-    client_->refresh(moduleId_, windowMs, pendingRecord_);
+    if (!client_->refresh(moduleId_, windowMs, pendingRecord_)) {
+        // 未受理（未连接/忙/库未开）：必须结束自己的 loading 状态并回报失败，
+        // 否则模块页永远停在 refreshing。原来 refresh 是 void，三条早退分支
+        // 都不回调，pending_ 永远为 true。
+        const QString code = client_->lastRefreshError().isEmpty()
+                                 ? QStringLiteral("UNAVAILABLE")
+                                 : client_->lastRefreshError();
+        pending_ = false;
+        setState(QStringLiteral("unavailable"), code);
+        emit adviceFailed(pendingRequestId_, code);
+        pendingRequestId_.clear();
+        pendingRecord_.clear();
+    }
 }
 
 void ModuleAdviceApi::loadHistory()

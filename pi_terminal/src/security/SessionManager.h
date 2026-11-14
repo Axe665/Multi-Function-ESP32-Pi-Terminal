@@ -221,6 +221,9 @@ signals:
     void sessionInvalidated();
     // 账户已从注册表移除：宿主据此清理卡索引/权限矩阵等非库内状态。
     void userDeleted(const QString &userId);
+    // 账号即将被删除：宿主必须在此刻（用户还有会话）让 daemon 删掉该 subject 的
+    // 聚合数据，否则删除后 daemon 侧的假名行会残留到保留期结束。
+    void accountDeletionRequested(const QString &userId);
     // 当前用户的加密库被打开/关闭（含切用户、退出、删号）。
     // SecurityService、ModuleDataApi 等持有者必须换指针；否则库关闭后仍用
     // 旧指针，或者一直拿不到库而误报 NOT_AUTHORIZED。

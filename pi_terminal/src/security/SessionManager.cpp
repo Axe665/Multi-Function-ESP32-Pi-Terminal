@@ -251,6 +251,11 @@ void SessionManager::auditAccountDeletion(const QString &targetUserId, const QSt
 
 bool SessionManager::deleteAccountData(const QString &userId) {
     if (userId.isEmpty() || !usersService_) return false;
+    // 方案 §8.3「可删除」：daemon 侧的 agg/advice/outbox 里还留着该 subject 的
+    // 假名行（agg 90 天、advice 365 天、outbox 7 天）。账号一旦删除用户就无法
+    // 再登录，也就再没有机会点「删除我的分析数据」，所以必须先通知 daemon。
+    // 信号是同步发出的，宿主据此向 daemon 发送 privacy.delete。
+    emit accountDeletionRequested(userId);
     // 注册表移除是提交点：一旦成功，该账号就不能再登录；文件删除失败只会留下
     // 无法解密的孤儿目录，下次仍可由管理员/启动清理处理，不会出现"账户还在但库没了"。
     if (!usersService_->removeRecord(userId)) return false;

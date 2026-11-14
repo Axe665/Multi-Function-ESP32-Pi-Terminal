@@ -888,6 +888,9 @@ private slots:
         QVERIFY(createUserDatabase(path, key, 3, kNow));
         const QString keyB64 = QString::fromLatin1(key.toBase64());
 
+        // db.grant 只接受固定用户数据根下的 <root>/<uid>/data.db（方案 §4.4），
+        // 进程内用例把根指到临时目录。
+        qputenv("ORANGE_PI_HV_DB_ROOT", dir.path().toUtf8());
         HypervisorEngine engine;
         engine.setRequireHelloSignature(false);  // 进程内直调，无 socket 层签名
         QVERIFY(engine.loadDefaultRules());

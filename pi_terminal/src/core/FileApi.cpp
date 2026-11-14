@@ -42,6 +42,9 @@ QVariantMap FileApi::request(const QString &op, const QVariantMap &args)
     if (appRoot_.isEmpty()) return denied(QStringLiteral("app data root unavailable"));
 
     QJsonObject body = QJsonObject::fromVariantMap(args);
+    // 模块不能指定自己的读根：readRoot 只能来自宿主授权的 writeGrant 或 appRoot。
+    // 这里主动丢掉，避免调用方把 selectedRoot 塞进 args。
+    body.remove(QStringLiteral("selectedRoot"));
     body.insert(QStringLiteral("appRoot"), appRoot_);
     body.insert(QStringLiteral("appId"), packageId_);
     const QString path = args.value(QStringLiteral("path")).toString();

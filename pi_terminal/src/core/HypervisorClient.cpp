@@ -88,7 +88,11 @@ HypervisorClient::HypervisorClient(QObject *parent) : QObject(parent)
         }
         l1outStatus_.insert(QStringLiteral("failures"), 0);
         l1outStatus_.insert(QStringLiteral("last_error"), QString());
+        // 出端真正成功后才推进节流时间戳（失败不占 5 min 窗口）。
+        lastL1OutMs_ = QDateTime::currentMSecsSinceEpoch();
         emit stateChanged();
+        // 顺序：先写 advice_ 再发信号，避免 QML 在同一次 stateChanged 里
+        // 读到上一批（历史上有过同类 bug）。
         advice_ = items;
         emit adviceChanged();
         // L1-out 的建议来自边/云端本地模型，端侧按 api 展示（方案 §4.5）。
@@ -647,12 +651,26 @@ void HypervisorClient::maybeRequestL1Out(int generation)
                               privacy_->personalizationEnabled()))
         return;
     if (!gate_ || !gate_->allow(QStringLiteral("advice"))) return;
+    // features.req 只接受 5m / 1h / 24h 三档（HypervisorEngine::features）。
+    // 而 §4.5 的示例是 windowMs: 604800000（7 天）——原样透传会被 daemon 判
+    // INVALID_ARGUMENT，回调里 ok=false 直接 return，表现为「按文档调用却永远
+    // 不出端」，且没有任何可观测信号。这里把任意窗口夹到最接近的支持档位。
+    const qint64 supportableWindow = lastWindowMs_ >= 24LL * 60 * 60 * 1000
+                                   ? 24LL * 60 * 60 * 1000
+                                   : (lastWindowMs_ >= 60LL * 60 * 1000 ? 60LL * 60 * 1000
+                                                                       : 5LL * 60 * 1000);
     sendRequest(QStringLiteral("features.req"),
                 QJsonObject{{QStringLiteral("module_id"), lastModuleId_},
-                            {QStringLiteral("window_ms"), lastWindowMs_}},
+                            {QStringLiteral("window_ms"), supportableWindow}},
                 [this, generation](const QJsonObject &response) {
         if (generation != generation_) return;
-        if (!response.value(QStringLiteral("ok")).toBool()) return;
+        if (!response.value(QStringLiteral("ok")).toBool()) {
+            // 出端链路失败要留痕，否则「点了建议但没有云端结果」无从排查。
+            qWarning("l1out: features.req failed: %s",
+                     qPrintable(response.value(QStringLiteral("error")).toObject()
+                                    .value(QStringLiteral("code")).toString()));
+            return;
+        }
         const QJsonArray metrics = response.value(QStringLiteral("result")).toObject()
                                        .value(QStringLiteral("metrics")).toArray();
         if (metrics.isEmpty()) return;
@@ -660,7 +678,8 @@ void HypervisorClient::maybeRequestL1Out(int generation)
         const QByteArray signature = L1OutClient::payloadSignature(metrics);
         const qint64 now = QDateTime::currentMSecsSinceEpoch();
         if (L1OutClient::throttled(now, lastL1OutMs_, lastL1OutSignature_, signature)) return;
-        lastL1OutMs_ = now;
+        // 只记录签名用于去重；时间戳等请求真正成功后再推进 —— 否则一次网络
+        // 抖动会白占 5 min 窗口，用户在这段时间里点建议不会补发。
         lastL1OutSignature_ = signature;
         l1out_->request(metrics, QStringLiteral("zh-CN"), QString::number(generation));
     });
@@ -879,7 +898,7 @@ QVariantMap HypervisorClient::requestLocalAdvice()
     });
     // 默认 60 s，设置页可改；超时按取消处理，回退规则建议。
     QSettings timeoutSettings;
-    const int timeoutMs = timeoutSettings.value(QStringLiteral("advice/timeoutMs"), 60000).toInt();
+    const int timeoutMs = timeoutSettings.value(QStringLiteral("advice/timeoutMs"), 15000).toInt();
     QTimer::singleShot(qBound(10000, timeoutMs, 300000), this, [this] {
         if (!localInference_) return;
         localInference_ = false;
@@ -1114,17 +1133,22 @@ QVariantMap HypervisorClient::writeExport(const QString &prefix, const QJsonObje
     return {{QStringLiteral("ok"), true}, {QStringLiteral("path"), path}};
 }
 
-void HypervisorClient::refresh(int moduleId, int windowMs, const QString &record)
+bool HypervisorClient::refresh(int moduleId, int windowMs, const QString &record)
 {
     if (!started_) start();
     if (!helloDone_ || !connected_) {
+        lastRefreshError_ = QStringLiteral("NOT_READY");
         setStatus(QStringLiteral("not_ready"), QStringLiteral("HyperVisor not connected"));
-        return;
+        return false;
     }
-    if (busy_) return;
+    if (busy_) {
+        lastRefreshError_ = QStringLiteral("BUSY");
+        return false;
+    }
     if (!database_ || !database_->isOpen()) {
+        lastRefreshError_ = QStringLiteral("STORAGE_UNAVAILABLE");
         setStatus(QStringLiteral("error"), QStringLiteral("user database is not open"));
-        return;
+        return false;
     }
     if (moduleId <= 0 || moduleId > 255) moduleId = 83;
     // 方案 §4.5 的请求示例是 7 天窗口。daemon 对非 5m/1h/24h 的窗口按
@@ -1160,12 +1184,14 @@ void HypervisorClient::refresh(int moduleId, int windowMs, const QString &record
         row.insert(QStringLiteral("payload"), record.payload.toVariantMap());
         rows.append(row);
     }
+    lastRefreshError_.clear();
     setStatus(QStringLiteral("refreshing"));
     if (rows.isEmpty()) {
         requestAdvice(generation);
-        return;
+        return true;
     }
     refreshNext(generation, 0, rows);
+    return true;
 }
 
 void HypervisorClient::forwardRecord(const QVariantMap &row)

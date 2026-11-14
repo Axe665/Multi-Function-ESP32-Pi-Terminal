@@ -25,11 +25,14 @@ public:
     static constexpr int kMaxChars = 40;
     // 方案 §11.2：文案生成 p95 ≤15 s。生成跑在 worker 线程（AdviceAsyncWorker），
     // 主线程不再被阻塞，所以这里按规格给满 15 s；超时才回规则模板。
-    // 旧值 3 s 是「同步等待卡死 daemon」时期的止血，异步化后已无必要。
-    // Pi 3B 实测：UI 空闲时 fast 档约 17 s；UI 全速渲染（VC4 + WebEngine）时
-    // 270M 模型要 25–45 s（CPU 争抢），这是硬件上限而不是链路问题。
-    // 异步 worker 不阻塞 daemon 主线程，所以按最坏情况给 60 s；超时才回规则模板。
-    static constexpr int kDefaultTimeoutMs = 60000;
+    // 方案 §11.2 的性能预算是「端侧文案生成（Gemma 3 270M，40 字）p95 ≤ 15 s」。
+    // 原值 60 s 是预算的 4 倍：一次卡住的调用会把模型子进程占满一分钟，
+    // 夜间批量推理时直接排队。
+    // 注意：代码注释曾记录 Pi 3B 实测 17–45 s（UI 全速渲染时 CPU 争抢），
+    // 那是**超出预算**的实测，不是可以放宽超时的理由 —— 按文档取 15 s，
+    // 超时即回退规则模板（§4.3「超时按取消处理，回退规则建议」）。
+    // 若现场确实需要更长时间，应优化模型/降低渲染占用，而不是抬高这个值。
+    static constexpr int kDefaultTimeoutMs = 15000;
     // 空候选时模型补的领域建议要求更高的置信度才发（§4.3）。
     static constexpr double kDomainAdviceMinConfidence = 0.6;
     // 方案 §4.3：模型 logprob 低于阈值一律回规则模板。

@@ -1147,6 +1147,11 @@ bool UserDatabase::purgeUserData()
         store_->exec(QStringLiteral("ROLLBACK"));
         return false;
     }
+    // 方案 §8.3「可删除」：SQLcipher 的 DELETE 只把页标成 free，旧页仍在库里；
+    // 持有库密钥的人（后续接手设备者）可以从中恢复被删记录。清空后做一次
+    // VACUUM 把 free page 真正重写，才算物理删除。
+    if (!store_->exec(QStringLiteral("VACUUM")))
+        qWarning("user database: VACUUM after purge failed; deleted pages may remain");
     return true;
 }
 

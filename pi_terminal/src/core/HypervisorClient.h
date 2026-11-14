@@ -114,6 +114,8 @@ public:
     int lastModuleId() const { return lastModuleId_; }
     QVariantMap l1outCertificate() const { return l1outCert_; }
     QVariantMap l1outStatus() const { return l1outStatus_; }
+    // 上一次 refresh 被拒的原因（refresh 返回 false 时有效）。
+    Q_INVOKABLE QString lastRefreshError() const { return lastRefreshError_; }
     QString adviceSource() const { return adviceSource_; }
     QString adviceOrigin() const { return adviceOrigin_; }
     QString modelStatus() const;
@@ -142,7 +144,10 @@ public:
     Q_INVOKABLE bool adviceIgnored(int moduleId, const QString &ruleId, const QString &risk) const;
 
     // windowMs 只影响 L1-out 的 features 窗口；只接受 5m/1h/24h 三档。
-    Q_INVOKABLE void refresh(int moduleId, int windowMs = 300000, const QString &record = QString());
+    // 返回 false 表示没有真正受理（未连接 / 忙 / 库未开），调用方据此结束自己的
+    // loading 状态；否则调用方会永远停在 refreshing（§4.8 要求可观测的降级）。
+    Q_INVOKABLE bool refresh(int moduleId, int windowMs = 300000,
+                             const QString &record = QString());
     // 方案 §4.2：模块写库后实时转发一条 record（不触发建议刷新）。
     void forwardRecord(const QVariantMap &row);
     // hello 前/断连期间的实时记录先缓存，握手成功后补发（容量上限 256）。
@@ -232,6 +237,7 @@ private:
     QByteArray lastL1OutSignature_;
     QVariantMap l1outCert_;
     QVariantMap l1outStatus_;
+    QString lastRefreshError_;
     // 方案 §4.1：断线按 1 s / 5 s / 30 s 退避，连接成功后清零。
     int reconnectAttempts_ = 0;
     QByteArray buffer_;

@@ -3,7 +3,9 @@
 #include "files/FileProtocol.h"
 
 #include <QDateTime>
+#include <QDebug>
 #include <QDir>
+#include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -92,6 +94,18 @@ QJsonObject fileInfoJson(const QFileInfo &info)
             {QStringLiteral("modified"), static_cast<double>(info.lastModified().toMSecsSinceEpoch())}};
 }
 
+// 目录列表单次返回上限：与 exportL0 的 5000 上限 + truncated 标记同风格
+// （方案 §8.3/§4.4）。broker 是同步调用，无上限的大目录会把宿主主线程卡在
+// 编码/解析上，条目多到一定程度还会超过 24 MiB 帧上限。单条约 200 字节，
+// 4096 条约 800 KiB，留足余量。
+constexpr int kMaxListEntries = 4096;
+
+// 文档 §4.4 要求按 1 MiB 分块，历史默认块 256 KiB 与之不符。宿主 FileApi::request
+// 原样透传 args，调用方仍可显式传 length，因此对齐到 1 MiB 只影响未指定 length
+// 的调用（响应帧 base64 后约 1.4 MiB，远低于 kMaxFrameBytes；宿主默认 5 s 同步
+// 超时足够本地读取），不会破坏既有宿主侧读取逻辑。
+constexpr qint64 kDefaultChunkBytes = FileProtocol::kMaxChunkBytes;
+
 }  // namespace
 
 FileDaemonServer::FileDaemonServer(QString socketPath, QString token, QObject *parent)
@@ -123,9 +137,20 @@ void FileDaemonServer::onNewConnection()
         auto *socket = server_->nextPendingConnection();
         ucred credentials{};
         socklen_t size = sizeof(credentials);
+        // 文档 §4.4：敏感操作必须 fail-closed。getsockopt(SO_PEERCRED) 失败意味着
+        // 无法确认对端 uid（例如对端在本进程 socket 关闭后残留、或内核拒绝提供
+        // 凭据），此时不能按“同用户”放行，必须拒绝并记录日志；只有成功取到
+        // 凭据且与当前 uid 不同时才拒绝。两条拒绝路径都走 deleteLater()，
+        // 不能在 QLocalServer::newConnection 回调栈里同步 delete。
         if (getsockopt(socket->socketDescriptor(), SOL_SOCKET, SO_PEERCRED,
-                       &credentials, &size) == 0
-            && credentials.uid != getuid()) {
+                       &credentials, &size)
+            != 0) {
+            qWarning("file-daemon: SO_PEERCRED failed, rejecting connection");
+            socket->disconnectFromServer();
+            socket->deleteLater();
+            continue;
+        }
+        if (credentials.uid != getuid()) {
             socket->disconnectFromServer();
             socket->deleteLater();
             continue;
@@ -146,8 +171,15 @@ void FileDaemonServer::onReadyRead(QLocalSocket *socket)
             | (quint32(quint8(buffer[2])) << 16)
             | (quint32(quint8(buffer[3])) << 24);
         if (declared > quint32(FileProtocol::kMaxFrameBytes)) {
+            // 文档 §4.4：单帧上限 24 MiB，超限帧不是合法请求，直接断开该连接。
+            // 不能在 readyRead 回调里 delete socket：disconnectFromServer() 已经
+            // 同步 emit 了 disconnected，而信号发射栈仍持有这个 QLocalSocket，
+            // 回调返回后 Qt 会继续访问已释放对象（UAF；只要发 4 字节帧头
+            // 0x02000000 就能走到这里，可被用来长期打挂文件服务）。
+            // 与上方拒绝连接路径一致改用 deleteLater()，删除请求已排队后立即
+            // return，不再访问 socket（因此函数末尾的 setProperty 不会执行）。
             socket->disconnectFromServer();
-            delete socket;
+            socket->deleteLater();
             return;
         }
         if (quint32(buffer.size()) < declared + 4) break;
@@ -226,18 +258,39 @@ QJsonObject FileDaemonServer::handle(const QJsonObject &request)
     if (op == QLatin1String("list")) {
         QDir dir(path);
         if (!dir.exists()) return error(QStringLiteral("not found"));
+        // 缺陷 3：原实现把整个目录塞进一个响应，既可能撑爆 24 MiB 帧上限，
+        // 也会让同步的 broker 长时间阻塞宿主主线程。这里用 QDirIterator 惰性
+        // 遍历（不预先全量 stat），取满 4096 条即停，并在响应里明确声明
+        // truncated —— 与 exportL0 的「上限 + truncated」风格保持一致，
+        // 调用方不会把不完整列表误当全量。
         QJsonArray entries;
-        const auto list = dir.entryInfoList(QDir::AllEntries | QDir::NoDotAndDotDot);
-        for (const QFileInfo &entry : list) entries.append(fileInfoJson(entry));
-        return {{QStringLiteral("entries"), entries}};
+        bool truncated = false;
+        QDirIterator it(path, QDir::AllEntries | QDir::NoDotAndDotDot);
+        while (it.hasNext()) {
+            it.next();
+            if (entries.size() >= kMaxListEntries) {
+                truncated = true;
+                break;
+            }
+            entries.append(fileInfoJson(it.fileInfo()));
+        }
+        return {{QStringLiteral("entries"), entries},
+                {QStringLiteral("truncated"), truncated}};
     }
     if (op == QLatin1String("read")) {
         QFile file(path);
         if (!file.open(QIODevice::ReadOnly)) return error(file.errorString());
         const qint64 offset = qMax<qint64>(0, request.value(QStringLiteral("offset")).toInteger());
-        const qint64 length = qBound<qint64>(qint64(1),
-            request.value(QStringLiteral("length")).toInteger(256 * 1024),
-            qint64(FileProtocol::kMaxChunkBytes));
+        // 文档 §4.4：读写单块上限 1 MiB。原实现用 qBound 把超限 length 静默
+        // 截成 1 MiB 并返回 ok=true，调用方无从得知只拿到部分数据；write 侧对
+        // 超限是明确报错的，这里对齐 write 的语义，显式返回 TOO_LARGE。
+        // 未传 length 时使用 kDefaultChunkBytes（1 MiB，与文档分块一致）。
+        const qint64 requested = request.value(QStringLiteral("length"))
+                                     .toInteger(kDefaultChunkBytes);
+        if (requested > qint64(FileProtocol::kMaxChunkBytes))
+            return error(QStringLiteral("TOO_LARGE"));
+        const qint64 length = qBound<qint64>(qint64(1), requested,
+                                             qint64(FileProtocol::kMaxChunkBytes));
         if (!file.seek(offset)) return error(QStringLiteral("seek failed"));
         const QByteArray data = file.read(length);
         return {{QStringLiteral("dataBase64"), QString::fromLatin1(data.toBase64())},

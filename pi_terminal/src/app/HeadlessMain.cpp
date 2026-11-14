@@ -221,7 +221,12 @@ int main(int argc, char **argv)
             mockTimer.start(1000);
             mockLoop.exec();
             mockTimer.stop();
-            timer.start();
+            // 方案 §0.2「轮换间隔 30 s，5 min 窗口内每人至少一次」：
+            // 每用户占用 = mock 阶段 interval 秒，切换本身不应再等一轮。
+            // 原来这里 timer.start() 用默认 interval 又等 interval 秒，
+            // 每人实际 2×interval，10 人一轮 10 min —— 5 min 窗口内只有前 5 人，
+            // 正好卡在 k=5 的边界上，任一用户登录失败就漏人。
+            timer.start(0);
             logLine(QStringLiteral("mock 1Hz forwarded (%1 records/user over %2 s)")
                         .arg(tick)
                         .arg(ticks));

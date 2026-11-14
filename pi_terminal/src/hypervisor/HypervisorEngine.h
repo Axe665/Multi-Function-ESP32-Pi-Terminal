@@ -116,7 +116,9 @@ public:
 signals:
     void adviceResultReady(const QString &userKey, const QJsonObject &message);
     // 夜间推理/设备级建议：广播给所有连接（Server 不做会话绑定校验）。
-    void adviceBroadcast(const QJsonObject &message);
+    // 夜间建议是个人健康内容：必须按 subject 定向投递，不能广播给所有连接
+    // （§4.5「只允许当前登录用户 + 自己的 module_id」）。
+    void adviceBroadcast(const QString &userKey, const QJsonObject &message);
     // 主线程 → worker 线程的生成请求（排队执行，daemon 主线程不阻塞）。
     void adviceGenerationRequested(const QString &requestId, const QString &userKey,
                                    const QHash<QString, AdviceTextWriter::Input> &inputs,

@@ -43,7 +43,10 @@ if [[ $want_pi -eq 1 ]]; then
         echo "跳过：找不到交叉工具链（${PI_TOOLCHAIN:-$HOME/pi-cross/toolchain-pi642.cmake}）" >&2
         echo "      /tmp 会被清理，工具链不要放那里。" >&2
     else
-        cmake -S pi_terminal -B build-pi >/dev/null
+        # 生产包必须关掉 BUILD_TESTING：net-policy-helper 的 --policy
+        # （任意路径写入）只在测试构建里启用，见 CMakeLists.txt 里
+        # PI_NET_POLICY_HELPER_ALLOW_POLICY_PATH 的定义条件。
+        cmake -S pi_terminal -B build-pi -DBUILD_TESTING=OFF >/dev/null
         cmake --build build-pi -j8 --target orange_pi_terminal module_worker network_proxy terminal_kdf_worker
         pi_dest="$dest/pi-aarch64"
         mkdir -p "$pi_dest/lib/orange-pi-terminal"

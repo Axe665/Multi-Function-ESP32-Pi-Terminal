@@ -152,7 +152,8 @@ browser/music/tv/qml/timesync/updates/advice 七项；每项只有
 ```ini
 DynamicUser=yes                                    # 独立 UID
 RuntimeDirectory=orpi-net-proxy
-RuntimeDirectoryMode=0777                          # 宿主可写、代理可读
+RuntimeDirectoryMode=0755                          # 目录 0755、policy.json 属主为终端用户 0644
+                                                   # （其他本机用户只读；同 UID 恶意进程仍可改写，见威胁模型）
 ExecStart=/usr/bin/network_proxy --policy /run/orpi-net-proxy/policy.json
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 ```
