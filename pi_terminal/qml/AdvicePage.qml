@@ -1123,9 +1123,21 @@ Item {
                         border.width: 1
                         border.color: Theme.outlineVariant
 
-                        ColumnLayout {
+                        // 模块多时会超出卡片：必须放进 Flickable 并裁剪，
+                        // 否则后面的条目会画到卡片外面（实测「模块 85」溢出）。
+                        Flickable {
+                            id: historyModuleScroll
                             anchors.fill: parent
                             anchors.margins: Theme.gap / 2
+                            clip: true
+                            contentWidth: width
+                            contentHeight: historyModuleColumn.implicitHeight
+                            boundsBehavior: Flickable.StopAtBounds
+                            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                        ColumnLayout {
+                            id: historyModuleColumn
+                            width: parent.width
                             spacing: 2 * Theme.scaleFactor
 
                             Rectangle {
@@ -1191,11 +1203,12 @@ Item {
                                     }
                                 }
                             }
-                            Item { Layout.fillHeight: true }
+                        }
                         }
                     }
 
                     Flickable {
+                        id: historyListScroll
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         clip: true
