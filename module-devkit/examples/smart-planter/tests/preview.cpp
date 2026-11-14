@@ -119,6 +119,11 @@ QtObject {
     QTimer::singleShot(2900, [&] {
         view.rootObject()->setProperty("showAdvice", true);
     });
+    // 滑入进行中抓一帧：240ms OutCubic 在 ~80ms 时约走完七成，
+    // 能看出整幅色板是从右边缘推入而不是淡入/瞬切。
+    QTimer::singleShot(2980, [&] {
+        if (!view.grabWindow().save(QString::fromLocal8Bit(argv[2]) + "-slide.png")) warnings = true;
+    });
     QTimer::singleShot(3500, [&] {
         if (!view.grabWindow().save(QString::fromLocal8Bit(argv[2]) + "-advice.png")) warnings = true;
         app.exit(warnings ? 1 : 0);

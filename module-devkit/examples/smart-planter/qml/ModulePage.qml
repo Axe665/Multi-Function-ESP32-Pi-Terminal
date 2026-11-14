@@ -16,6 +16,10 @@ Rectangle {
     // 宿主注入的 appAdvice 负责“当前用户 + 本模块”的建议与历史；
     // 页面只做展示，不接触 user_id、数据库或 IPC。
     property bool showAdvice: false
+    // 关闭时保留最后一帧，等滑出动画跑完再隐藏——与
+    // pi_terminal/qml/RightSlidePage.qml 的 shown/parked 同一套做法。
+    property bool adviceShown: false
+    property int slideDuration: 240
     property var adviceItems: []
     property var historyItems: []
     property string adviceStatus: ""
@@ -136,9 +140,23 @@ Rectangle {
         if (s === "battery_guard_active") return "电池保护已启用，低于3.40V持续20秒后休眠"
         return "等待固件状态"
     }
+    onShowAdviceChanged: {
+        if (showAdvice) {
+            adviceHideTimer.stop()
+            adviceShown = true
+        } else if (adviceShown) {
+            adviceHideTimer.restart()
+        }
+    }
+    Timer {
+        id: adviceHideTimer
+        interval: page.slideDuration + 20
+        repeat: false
+        onTriggered: if (!page.showAdvice) page.adviceShown = false
+    }
     Material.theme: Material.Light
     Material.accent: "#23734f"
-    implicitHeight: (page.showAdvice ? adviceContent.height : content.height) + 40
+    implicitHeight: Math.max(content.implicitHeight, adviceContent.implicitHeight) + 40
     color: "#edf4ed"
     radius: 20
     function number(v) { return v === null || v === undefined || typeof v === "boolean" ? NaN : Number(v) }
@@ -148,7 +166,6 @@ Rectangle {
     // ===================================================== 首页
     Column {
         id: content
-        visible: !page.showAdvice
         x: 20; y: 20; width: parent.width - 40; spacing: 16
 
         // 建议入口：放在整页最上面。它本身带一句当前建议摘要，
@@ -284,11 +301,22 @@ Rectangle {
         }
     }
 
-    // ===================================================== 建议页
-    Column {
-        id: adviceContent
-        visible: page.showAdvice
-        x: 20; y: 20; width: parent.width - 40; spacing: 14
+    // ===================================================== 建议页（右侧滑入）
+    // 整幅同色底把首页完全盖住，再整体平移；只滑一块卡片会让下面透出来。
+    Rectangle {
+        id: adviceSurface
+        width: parent.width; height: parent.height
+        radius: page.radius
+        color: "#edf4ed"
+        visible: page.adviceShown
+        x: page.showAdvice ? 0 : page.width
+        Behavior on x {
+            NumberAnimation { duration: page.slideDuration; easing.type: Easing.OutCubic }
+        }
+
+        Column {
+            id: adviceContent
+            x: 20; y: 20; width: parent.width - 40; spacing: 14
 
         Row {
             width: parent.width; spacing: 12
@@ -478,5 +506,6 @@ Rectangle {
             width: parent.width; wrapMode: Text.Wrap; font.pixelSize: 12; color: "#58705f"
             text: "建议由端侧规则与本地模型生成，不联网；不同植物品种的最佳温湿度不同，请结合实际情况判断。"
         }
+    }
     }
 }
