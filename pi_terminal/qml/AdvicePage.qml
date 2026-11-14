@@ -257,9 +257,9 @@ Item {
             id: contentLoader
 
             width: Math.max(0, flick.width)
-            // 一律按内容高。原来双栏钉成 flick.height：整行永远等于视口，
-            // 左栏加了模块列表之后比视口长，只能溢出到卡片外，页面也不会滚动。
-            height: Math.max(0, implicitHeight)
+            // 双栏给视口高：左右栏都 fillHeight，各自内部用 Flickable 滚动，
+            // 这样内容再长也不会溢出到卡片外。单栏仍按内容高整页滚动。
+            height: root.twoPane ? Math.max(0, flick.height) : implicitHeight
             // 只用宽度判定，不用 active：--window-size 的首帧 active 已经是 true，
             // 但 width 还是 0，此时实例化 ColumnLayout 会算出 0 宽并报 polish loop。
             active: root.width >= 240
@@ -335,8 +335,9 @@ Item {
                 // 双栏时给明确高度（视口减页头），刻意不用 fillHeight：
                 // fillHeight 会让本行高度依赖 ColumnLayout 的剩余空间分配，
                 // 而 ColumnLayout 的 implicitHeight 又依赖本行，形成收敛循环。
-                // 行高按内容：左栏含模块列表，可能比视口高，交给整页滚动。
-                Layout.preferredHeight: -1
+                Layout.preferredHeight: root.twoPane
+                                       ? Math.max(0, flick.height - headerRow.implicitHeight - Theme.gap)
+                                       : -1
                 // 底部留一格：卡片圆角不能贴着页面边缘被裁掉。
                 Layout.bottomMargin: Theme.gap
                 columns: root.twoPane ? 2 : 1
@@ -353,20 +354,31 @@ Item {
                     objectName: "adviceAssistantPane"
                     Layout.fillWidth: !root.twoPane
                     Layout.preferredWidth: root.twoPane ? root.leftPaneWidth : -1
-                    // implicitHeight 现在由 Rectangle 自己算准，不再 fillHeight：
-                    // 钉在行高上会让「身份 + 模块列表」超出卡片被裁掉。
+                    // 照历史页那套：双栏时高度由行高给定，内部 Flickable 铺满并滚动。
+                    // 不再靠 implicitHeight 自算——那条路在这个页面里反复被外层
+                    // 的固定行高吃掉，列表会画到卡片外面。
+                    Layout.fillHeight: root.twoPane
                     Layout.alignment: Qt.AlignTop
                     radius: Theme.shapeLarge
                     color: Theme.surface
                     border.color: Theme.outlineVariant
                     border.width: 1
-                    implicitHeight: assistantInner.implicitHeight + Theme.gap * 2
+                    // 单栏（上下堆叠）时没有行高可用，退回内容高度。
+                    implicitHeight: root.twoPane ? 0 : assistantInner.implicitHeight + Theme.gap * 2
+
+                    Flickable {
+                        id: assistantScroll
+                        anchors.fill: parent
+                        anchors.margins: Theme.gap
+                        clip: true
+                        contentWidth: width
+                        contentHeight: assistantInner.implicitHeight
+                        boundsBehavior: Flickable.StopAtBounds
+                        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
                     ColumnLayout {
                         id: assistantInner
-                        x: Theme.gap
-                        y: Theme.gap
-                        width: Math.max(1, parent.width - Theme.gap * 2)
+                        width: parent.width
                         // 行距压到 gap/4：卡片高度只有约 213dp，头像放大后要给它腾地方。
                         spacing: Theme.gap / 4
 
@@ -486,20 +498,10 @@ Item {
                                 text: I18n.t("%1 个").arg(root.moduleEntries.length)
                             }
                         }
-                        Flickable {
-                            Layout.fillWidth: true
-                            // 固定可视高度，模块多时在列表内部滚动。外层 Rectangle
-                            // 现在按 assistantInner.implicitHeight 算高度，Flickable
-                            // 必须给确定高度才会被计入。
-                            implicitHeight: 110 * root.uiScale
-                            clip: true
-                            contentWidth: width
-                            contentHeight: moduleListColumn.implicitHeight
-                            boundsBehavior: Flickable.StopAtBounds
-
+                        // 直接排布：外层 assistantScroll 已经负责滚动，
+                        // 这里再套一层 Flickable 只会让高度更难算。
                         ColumnLayout {
-                            id: moduleListColumn
-                            width: parent.width
+                            Layout.fillWidth: true
                             spacing: 2 * Theme.scaleFactor
 
                             Rectangle {
@@ -573,7 +575,7 @@ Item {
                                 }
                             }
                         }
-                        }
+                    }
                     }
                 }
 
