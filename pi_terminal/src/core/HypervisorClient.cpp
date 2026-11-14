@@ -616,6 +616,8 @@ void HypervisorClient::onReadyRead()
             localInference_ = false;
             emit stateChanged();
             applyAdvicePayload(pushResult.value(QStringLiteral("advice")).toObject());
+            // 异步文案这条路也要出端，不能只有同步路径才追云端。
+            maybeRequestL1Out(generation_);
         }
     }
 }
@@ -813,14 +815,15 @@ QVariantMap HypervisorClient::requestLocalAdvice()
           moduleId, static_cast<long long>(lastWindowMs_), qPrintable(lastRecord_));
     sendRequest(QStringLiteral("advice.req"), params,
                 [this](const QJsonObject &response) {
-        localInference_ = false;
-        emit stateChanged();
         const QString code = response.value(QStringLiteral("error")).toObject()
                                  .value(QStringLiteral("code")).toString();
         qInfo().noquote() << "advice.req result ok=" << response.value(QStringLiteral("ok")).toBool()
                           << "code=" << code;
         if (!response.value(QStringLiteral("ok")).toBool()) {
-            // 让 UI 区分「真跑了但没建议」与「请求失败」，别再统一显示「推理完成」。
+            // 真失败才结束推理态。让 UI 区分「真跑了但没建议」与「请求失败」，
+            // 别再统一显示「推理完成」。
+            localInference_ = false;
+            emit stateChanged();
             adviceError_ = code.isEmpty() ? QStringLiteral("FAILED") : code;
             emit adviceErrorChanged();
             return;
@@ -829,13 +832,23 @@ QVariantMap HypervisorClient::requestLocalAdvice()
         const QString status = result.value(QStringLiteral("status")).toString();
         if (status == QLatin1String("pending")) {
             // 文案模型在 worker 线程生成中：保持 localInference_，等主动帧。
+            //
+            // 这里绝不能在前面先置一次 false 再置回 true：false 那一刻 QML 的
+            // onLocalInferenceChanged 会按「没有建议」收尾，弹出一个 info 提示，
+            // 紧接着 adviceGenerationStarted 又弹出「推理中」——两个弹窗互相
+            // 覆盖，用户看到的就是一条闪一下就没的进度条。
             pendingAdviceRequestId_ = result.value(QStringLiteral("request_id")).toString();
             localInference_ = true;
             emit stateChanged();
             emit adviceGenerationStarted();
             return;
         }
+        localInference_ = false;
+        emit stateChanged();
         applyAdvicePayload(result.value(QStringLiteral("advice")).toObject());
+        // 方案 §4.5：user-side 默认出端。本地先回一版，随后把脱敏趋势交给
+        // 边/云端模型；成功则覆盖本地结果（source=api），失败保留本地。
+        maybeRequestL1Out(generation_);
     });
     // 默认 60 s，设置页可改；超时按取消处理，回退规则建议。
     QSettings timeoutSettings;
@@ -919,8 +932,14 @@ void HypervisorClient::applyAdvicePayload(const QJsonObject &advice)
     }
     advice_ = items;
     qInfo().noquote() << "advice items=" << items.size();
+    // 方案 §4.5：payload 带 source=local|api 与 origin=rule|model。两个都要落到
+    // 属性上并发 stateChanged，否则页面上的来源标签停在旧值（origin 变了不刷）。
+    bool stateDirty = false;
     const QString origin = advice.value(QStringLiteral("origin")).toString();
-    if (!origin.isEmpty() && adviceOrigin_ != origin) adviceOrigin_ = origin;
+    if (!origin.isEmpty() && adviceOrigin_ != origin) { adviceOrigin_ = origin; stateDirty = true; }
+    const QString source = advice.value(QStringLiteral("source")).toString();
+    if (!source.isEmpty() && adviceSource_ != source) { adviceSource_ = source; stateDirty = true; }
+    if (stateDirty) emit stateChanged();
     emit adviceChanged();
 }
 

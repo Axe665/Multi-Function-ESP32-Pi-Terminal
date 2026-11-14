@@ -105,9 +105,11 @@ Item {
         if (pending > 0) return I18n.t("边：已连接 · 待上送 %1 批").arg(pending)
         return I18n.t("边：已连接")
     }
-    readonly property string originLabel: hypervisorClient.adviceOrigin === "model" ? I18n.t("本地模型")
-                                        : hypervisorClient.adviceOrigin === "llm" ? I18n.t("本地 LLM")
-                                        : hypervisorClient.adviceSource === "api" ? I18n.t("云端")
+    // 方案 §4.5：payload 的 source=local|api 才是权威来源；origin=rule|model 只是
+    // 本地产出方式。之前把 origin 放在前面判断，导致云端结果也显示「本地模型」。
+    // （origin=llm 从未由 daemon 产生，那个分支已删除。）
+    readonly property string originLabel: hypervisorClient.adviceSource === "api" ? I18n.t("云端")
+                                        : hypervisorClient.adviceOrigin === "model" ? I18n.t("本地模型")
                                         : I18n.t("本地规则")
     readonly property string connectionLabel: {
         if (typeof hypervisorClient === "undefined") return I18n.t("HyperVisor 未配置")
@@ -713,6 +715,14 @@ Item {
         width: 340 * Theme.scaleFactor
         closePolicy: Popup.NoAutoClose
         padding: Theme.gap
+        // 之前只有 contentItem：没有面板，转圈和文字直接压在遮罩上，
+        // 读起来像"浮在桌面上的几行字"，也难怪像一条一闪而过的进度条。
+        background: Rectangle {
+            radius: Theme.shapeLarge
+            color: Theme.surfaceContainerHigh
+            border.width: 1
+            border.color: Theme.outline
+        }
         readonly property int minShowMs: 1500
         property string mode: "generating"
         property string infoText: ""
@@ -742,6 +752,7 @@ Item {
                     running: localInferencePopup.visible && localInferencePopup.mode === "generating"
                     implicitWidth: 56 * Theme.scaleFactor
                     implicitHeight: 56 * Theme.scaleFactor
+                    // 颜色跟随 Main.qml 的 Material.accent（Theme.accent）。
                 }
                 CarText {
                     width: parent.width
