@@ -1201,7 +1201,7 @@ QtObject {
         "管理员 PIN 验证失败":"Administrator PIN verification failed",
         "只有管理员可以修改联网权限。当前配置由管理员策略决定。":"Only an administrator can change network access; the current policy is set by the administrator.",
         "所有应用默认拒绝；管理员可逐项开启，天气/校时/音乐/更新还需配置 HTTPS 域名白名单。":"All apps are denied by default. Administrators can enable them one by one; weather/time/music/updates also need an HTTPS host allowlist.",
-        "所有应用默认拒绝；管理员可逐项开启。开启后只允许公网，本机与局域网始终拒绝。":"All apps are denied by default. Administrators can enable them one by one; enabled apps reach the public internet only, while loopback and LAN remain denied.",
+        "所有应用默认拒绝；管理员可逐项开启。开启后允许公网、局域网与链路本地地址，其余一律拒绝。":"All apps are denied by default. Administrators can enable them one by one; enabled apps may reach the public internet, the LAN and link-local addresses, and everything else stays denied.",
         "联网总闸：已开启":"Network master: on",
         "联网总闸：已关闭":"Network master: off",
         "恢复码（6 组，每组 4 位）":"Recovery code (6 groups of 4)",

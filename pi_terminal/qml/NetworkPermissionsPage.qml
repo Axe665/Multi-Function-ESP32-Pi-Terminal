@@ -8,7 +8,8 @@ import QtQuick.Layouts
 // - 页面只编辑草稿；真正写入必须点“保存”，再重验当前管理员 PIN；
 // - 保存经 NetworkPolicyController → Polkit/pkexec → root helper 写 root 策略；
 // - 默认拒绝；v2 只有应用级开关，不再维护域名 allowlist。
-// - 代理仍只允许公网目的地；音乐本机 Node 例外。
+// - 代理实际放行回环、局域网与链路本地（见 packaging/net-egress.sh 的 nft 规则），
+//   其余拒绝；音乐本机 Node 只是回环里的一个用途，不是唯一例外。
 // - 本页不做网络请求；networkGate 只在保存成功、策略重载后更新。
 RightSlidePage {
     id: page
@@ -247,7 +248,7 @@ RightSlidePage {
                             wrapMode: Text.Wrap
                             fontPixelSize: Theme.fontCaption
                             subdued: true
-                            text: I18n.t("开启后允许访问公网；本机、局域网、链路本地和组播地址始终拒绝。音乐本机 Node 是唯一例外。")
+                            text: I18n.t("开启后允许访问公网、局域网与链路本地地址（模块链路、边/云模型都走这条）；其余目标一律拒绝。")
                         }
                         CarButton {
                             objectName: "networkPolicySave"
