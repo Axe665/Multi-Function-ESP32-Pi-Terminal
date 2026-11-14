@@ -63,11 +63,17 @@ class HypervisorClient : public QObject {
     // 建议页是否显示 pastel 品牌图案（左栏徽章与空状态各一处）。默认显示。
     Q_PROPERTY(bool showPastelLogo READ showPastelLogo WRITE setShowPastelLogo
                NOTIFY showPastelLogoChanged)
+    // pastel 彩蛋：正常形态是「hyper 智能助手」，连点标题 5 次才露出
+    // 「hyper pastel v1.0」这个身份与图案开关。状态持久化。
+    Q_PROPERTY(bool pastelEggUnlocked READ pastelEggUnlocked WRITE setPastelEggUnlocked
+               NOTIFY pastelEggUnlockedChanged)
 
     QString adviceModelVariant() const { return adviceModelVariant_; }
     void setAdviceModelVariant(const QString &variant);
     bool showPastelLogo() const { return showPastelLogo_; }
     void setShowPastelLogo(bool on);
+    bool pastelEggUnlocked() const { return pastelEggUnlocked_; }
+    void setPastelEggUnlocked(bool on);
     void pushAdviceModelVariant();
     Q_PROPERTY(bool localInference READ localInference NOTIFY stateChanged)
     // 上一次 advice.req 的 daemon 错误码（NO_ADVICE 等）；空串表示成功或无错误。
@@ -157,6 +163,7 @@ signals:
     void stateChanged();
     void adviceModelVariantChanged();
     void showPastelLogoChanged();
+    void pastelEggUnlockedChanged();
     void adviceChanged();
     void adviceHistoryChanged();
     void adviceCollectiveChanged();
@@ -241,6 +248,8 @@ private:
     QString adviceModelVariant_ = QStringLiteral("full");
     // 品牌图案开关，QSettings 持久化（advice/showPastelLogo）。
     bool showPastelLogo_ = true;
+    // pastel 彩蛋解锁状态（advice/pastelEgg），默认关闭。
+    bool pastelEggUnlocked_ = false;
     QString adviceOrigin_ = QStringLiteral("rule");
     QString lastError_;
     QVariantList advice_;

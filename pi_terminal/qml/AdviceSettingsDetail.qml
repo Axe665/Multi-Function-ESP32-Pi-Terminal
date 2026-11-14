@@ -64,8 +64,10 @@ ColumnLayout {
             // 边证书剩余天数在「设置 → 隐私与数据」，磁盘可用与 mDNS 状态在
             // 「设置 → 网络连接管理 / 关于本机」。这里只留建议链路本身的状态。
             // 品牌图案开关：只影响本页两处 pastel 图案，不动任何数据与建议逻辑。
+            // 未解锁 pastel 彩蛋时整行不出现（连点二级页标题 5 次解锁）。
             RowLayout {
                 Layout.fillWidth: true
+                visible: hypervisorClient.pastelEggUnlocked
                 spacing: Theme.gap
                 CarText {
                     Layout.fillWidth: true

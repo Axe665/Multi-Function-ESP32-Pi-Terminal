@@ -59,6 +59,7 @@ HypervisorClient::HypervisorClient(QObject *parent) : QObject(parent)
     adviceModelVariant_ = saved == QStringLiteral("fast") ? QStringLiteral("fast")
                                                           : QStringLiteral("full");
     showPastelLogo_ = settings.value(QStringLiteral("advice/showPastelLogo"), true).toBool();
+    pastelEggUnlocked_ = settings.value(QStringLiteral("advice/pastelEgg"), false).toBool();
     // 方案 §4.5：L1-out 出端；无 endpoint 时 request() 立即回退本地。
     l1out_ = new L1OutClient(this);
     // 建议来源要能在正常页面看到（不只是调试页）。
@@ -1340,6 +1341,16 @@ void HypervisorClient::setShowPastelLogo(bool on)
     settings.setValue(QStringLiteral("advice/showPastelLogo"), showPastelLogo_);
     settings.sync();
     emit showPastelLogoChanged();
+}
+
+void HypervisorClient::setPastelEggUnlocked(bool on)
+{
+    if (pastelEggUnlocked_ == on) return;
+    pastelEggUnlocked_ = on;
+    QSettings settings;
+    settings.setValue(QStringLiteral("advice/pastelEgg"), pastelEggUnlocked_);
+    settings.sync();
+    emit pastelEggUnlockedChanged();
 }
 
 void HypervisorClient::pushAdviceModelVariant()

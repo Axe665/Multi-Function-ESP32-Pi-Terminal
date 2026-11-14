@@ -39,6 +39,23 @@ Item {
     property int settingsSection: -1
     // 建议历史（§4.5）：daemon 的 advice.history，与当前建议流分开显示。
     property bool historyOpen: false
+    // 彩蛋：连点二级页标题 5 次，露出「hyper pastel v1.0」身份与图案开关。
+    property int pastelTapCount: 0
+    property double pastelTapStarted: 0
+    function tapPastelEggTitle() {
+        const now = Date.now()
+        if (now - pastelTapStarted > 1800) pastelTapCount = 0
+        pastelTapStarted = now
+        if (++pastelTapCount >= 5) {
+            pastelTapCount = 0
+            hypervisorClient.pastelEggUnlocked = !hypervisorClient.pastelEggUnlocked
+            notifyRequested(I18n.t("智能建议助手"),
+                            hypervisorClient.pastelEggUnlocked
+                                ? I18n.t("已切换到 hyper pastel v1.0")
+                                : I18n.t("已切回 hyper 智能助手"),
+                            false)
+        }
+    }
     function openHistory() {
         historyOpen = true
         const result = hypervisorClient.requestAdviceHistory()
@@ -200,6 +217,9 @@ Item {
     // 只有用户主动点「提建议」触发的推理结束才给通知；
     // 登录/重连导致的 localInference 归零不算（之前会误弹「推理完成」）。
     property bool adviceRequestedByUser: false
+    // 徽章是否可见 = 彩蛋已解锁（存在 pastel 身份）且用户没关掉图案。
+    readonly property bool pastelIdentityVisible:
+        hypervisorClient.pastelEggUnlocked && hypervisorClient.showPastelLogo
     // 上一次「用户主动请求」成功后拿到的建议签名。用来区分「有新建议」和
     // 「daemon 返回了和上次一模一样的几条」——后者内容没有任何变化，不给提示
     // 的话用户只会觉得按钮坏了（第二次点击确实什么都看不到）。
@@ -389,7 +409,8 @@ Item {
 
                             Image {
                                 objectName: "adviceAssistantBadge"
-                                visible: hypervisorClient.showPastelLogo
+                                // 未解锁彩蛋时不存在「pastel」这个身份，图案也不该出现。
+                                visible: root.pastelIdentityVisible
                                 // 左半区域里居中；尺寸受左栏高度约束——目标屏上卡片只有
                                 // 约 213dp，再大就会把下面三行顶出卡片。
                                 Layout.alignment: Qt.AlignVCenter | Qt.AlignHCenter
@@ -418,9 +439,11 @@ Item {
                                     wrapMode: Text.Wrap
                                     // 徽章在左，文字靠右；徽章关掉后整行只剩文字，
                                     // 动态改回居中，否则会贴在左边缘显得空。
-                                    horizontalAlignment: hypervisorClient.showPastelLogo
+                                    horizontalAlignment: root.pastelIdentityVisible
                                                          ? Text.AlignRight : Text.AlignHCenter
-                                    text: "hyper pastel O1"
+                                    text: hypervisorClient.pastelEggUnlocked
+                                          ? "hyper pastel v1.0"
+                                          : I18n.t("hyper 智能助手")
                                 }
                                 CarText {
                                     objectName: "adviceAssistantSubtitle"
@@ -428,7 +451,7 @@ Item {
                                     fontPixelSize: Theme.fontNote
                                     subdued: true
                                     wrapMode: Text.Wrap
-                                    horizontalAlignment: hypervisorClient.showPastelLogo
+                                    horizontalAlignment: root.pastelIdentityVisible
                                                          ? Text.AlignRight : Text.AlignHCenter
                                     text: I18n.t("智能建议助手")
                                 }
@@ -440,7 +463,7 @@ Item {
                             objectName: "adviceAssistantState"
                             Layout.fillWidth: true
                             // 与上面两行保持一致：有徽章靠右，无徽章居中。
-                            horizontalAlignment: hypervisorClient.showPastelLogo
+                            horizontalAlignment: root.pastelIdentityVisible
                                                  ? Text.AlignRight : Text.AlignHCenter
                             subdued: true
                             wrapMode: Text.Wrap
@@ -701,7 +724,7 @@ Item {
                                 spacing: Theme.gap / 2
                                 visible: root.visibleGroups.length === 0
                                 Image {
-                                    visible: hypervisorClient.showPastelLogo
+                                    visible: root.pastelIdentityVisible
                                     Layout.alignment: Qt.AlignHCenter
                                     Layout.preferredWidth: 72 * root.uiScale
                                     Layout.preferredHeight: 72 * root.uiScale
@@ -785,11 +808,20 @@ Item {
                     Layout.fillWidth: true
                     spacing: Theme.gap / 2
                     CarText {
+                        id: settingsTitle
                         Layout.fillWidth: true
                         heading: true
                         elide: Text.ElideRight
                         maximumLineCount: 1
-                        text: "hyper pastel O1 智能建议设置"
+                        text: (hypervisorClient.pastelEggUnlocked
+                               ? "hyper pastel v1.0"
+                               : I18n.t("hyper 智能助手"))
+                              + I18n.t(" 智能建议设置")
+                        // 与「语音播报」「显示与个性化」同一套彩蛋触发：连点标题 5 次。
+                        // 这里标题是普通 CarText，所以自己记计数（1.8s 内连续才算）。
+                        TapHandler {
+                            onTapped: root.tapPastelEggTitle()
+                        }
                     }
                     IconButton {
                         objectName: "adviceSettingsBack"
