@@ -133,7 +133,15 @@ Item {
         const result = hypervisorClient.requestLocalAdvice()
         console.log("ADVICE_CLICK ok=" + result.ok + " err=" + (result.error || ""))
         if (!result.ok) {
-            // 未开始推理：不进入「推理中」，直接给一个需要确认的提示弹窗。
+            // 正在推理时重复点击：不能把「推理中」弹窗改写成 info——mode 一变
+            // 转圈就消失，用户会以为这次已经出结果/失败了。此时静默忽略，
+            // 让第一次请求的进度自己走完。
+            if (result.error === "busy" && localInferencePopup.visible
+                    && localInferencePopup.mode === "generating") {
+                console.log("ADVICE_CLICK ignored: inference already running")
+                return
+            }
+            // 其余情况（没在推理）：直接给一个需要确认的提示弹窗。
             const text = result.error === "no_data"
                 ? I18n.t("无可给出建议的数据，等模块上报后再试")
                 : result.error === "connecting"
@@ -994,18 +1002,19 @@ Item {
             systemTools.resumeBackground()
             if (!root.adviceRequestedByUser) return
             root.adviceRequestedByUser = false
-            const hasAdvice = (hypervisorClient.advice || []).length > 0
-            if (hasAdvice) {
-                root.finishInference(true, "")
+            // 必须先看本次请求的错误码：advice 里可能还留着上一次的建议，
+            // 拿「列表非空」当成「这次有结果」会让 NO_ADVICE 完全静默——点了
+            // 第二次什么都不弹，用户只会以为按钮坏了。
+            const code = hypervisorClient.adviceError || ""
+            if (code !== "") {
+                const text = code === "NO_ADVICE"
+                    ? I18n.t("当前数据没有需要提醒的异常，稍后有了新变化会再提示")
+                    : I18n.t("提建议失败：%1").arg(code)
+                root.finishInference(false, text)
                 return
             }
-            const code = hypervisorClient.adviceError || ""
-            const text = code === "NO_ADVICE"
-                ? I18n.t("无可给出建议的数据，等模块上报后再试")
-                : code !== ""
-                  ? I18n.t("提建议失败：%1").arg(code)
-                  : I18n.t("本次没有新的建议，可稍后再试")
-            root.finishInference(false, text)
+            const hasAdvice = (hypervisorClient.advice || []).length > 0
+            root.finishInference(hasAdvice, hasAdvice ? "" : I18n.t("本次没有新的建议，可稍后再试"))
         }
     }
 }
