@@ -695,6 +695,9 @@ QJsonObject HypervisorEngine::hello(const QJsonObject &params, Session *session,
     if (!session) return ipc::failure(QString(), QStringLiteral("INTERNAL"), QStringLiteral("no session"));
     // 方案 §4.1：持连接方可以在 exp 到期前重发 hello 续期。
     // 旧实现直接 already bound，宿主 20 h 重握手必失败 → 24 h 后全链路 NO_SESSION。
+    // 已绑定的会话可以被新的 hello 重新绑定（用户切换 / 迟到重连都靠它）。
+    // 「无签名 hello 换掉已登录用户」已由上面的 requireHelloSignature_ 检查挡住：
+    // 默认强制签名时，无签名的 hello 根本到不了这里。
     if (session->bound) *session = Session{};
     // 方案 §4.1：{session, uid, exp, sig}；旧宿主只发 user_id，未强制签名时继续接受。
     QString userId = params.value(QStringLiteral("uid")).toString().trimmed();

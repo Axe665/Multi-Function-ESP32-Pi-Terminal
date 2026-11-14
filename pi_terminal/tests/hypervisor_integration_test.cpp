@@ -128,7 +128,8 @@ private slots:
         const QString socketPath = dir.filePath(QStringLiteral("hv.sock"));
         QProcess process;
         process.setProgram(QString::fromUtf8(HYPERVISORD_PATH));
-        process.setArguments({QStringLiteral("--socket"), socketPath});
+        process.setArguments({QStringLiteral("--socket"), socketPath,
+                              QStringLiteral("--allow-unsigned-hello")});
         process.start();
         QVERIFY2(process.waitForStarted(5000), qPrintable(process.errorString()));
 
@@ -187,7 +188,8 @@ private slots:
         const QString socketPath = dir.filePath(QStringLiteral("hv.sock"));
         QProcess process;
         process.setProgram(QString::fromUtf8(HYPERVISORD_PATH));
-        process.setArguments({QStringLiteral("--socket"), socketPath});
+        process.setArguments({QStringLiteral("--socket"), socketPath,
+                              QStringLiteral("--allow-unsigned-hello")});
         process.start();
         QVERIFY(process.waitForStarted(5000));
         QElapsedTimer timer;
@@ -240,7 +242,8 @@ private slots:
         QProcess process;
         process.setProgram(QString::fromUtf8(HYPERVISORD_PATH));
         process.setArguments({QStringLiteral("--socket"), socketPath,
-                              QStringLiteral("--state-dir"), statePath});
+                              QStringLiteral("--state-dir"), statePath,
+                              QStringLiteral("--allow-unsigned-hello")});
         process.start();
         QVERIFY(process.waitForStarted(5000));
         QElapsedTimer timer;
@@ -299,7 +302,7 @@ private slots:
         QVERIFY(process.waitForFinished(5000));
     }
 
-    // 方案 §4.1：--require-hello-sig 时，只有带 HMAC 会话签名的 hello 能绑定。
+    // 方案 §4.1：hello 必须带 HMAC 会话签名才能绑定（daemon 默认行为）。
     void signedHelloIsRequired()
     {
         QTemporaryDir dir;
@@ -308,9 +311,10 @@ private slots:
         const QString statePath = dir.filePath(QStringLiteral("state"));
         QProcess process;
         process.setProgram(QString::fromUtf8(HYPERVISORD_PATH));
+        // 方案 §4.1：hello 必须带 HMAC 会话签名，这已是 daemon 的默认行为
+        // （旧的 --require-hello-sig 参数已移除，降级需要显式 --allow-unsigned-hello）。
         process.setArguments({QStringLiteral("--socket"), socketPath,
-                              QStringLiteral("--state-dir"), statePath,
-                              QStringLiteral("--require-hello-sig")});
+                              QStringLiteral("--state-dir"), statePath});
         process.start();
         QVERIFY(process.waitForStarted(5000));
         QElapsedTimer timer;
@@ -357,7 +361,8 @@ private slots:
         const QString socketPath = dir.filePath(QStringLiteral("hv.sock"));
         QProcess process;
         process.setProgram(QString::fromUtf8(HYPERVISORD_PATH));
-        process.setArguments({QStringLiteral("--socket"), socketPath});
+        process.setArguments({QStringLiteral("--socket"), socketPath,
+                              QStringLiteral("--allow-unsigned-hello")});
         process.start();
         QVERIFY(process.waitForStarted(5000));
         QLocalSocket socket;
@@ -404,7 +409,8 @@ private slots:
         const QString socketPath = dir.filePath(QStringLiteral("hv.sock"));
         QProcess process;
         process.setProgram(QString::fromUtf8(HYPERVISORD_PATH));
-        process.setArguments({QStringLiteral("--socket"), socketPath});
+        process.setArguments({QStringLiteral("--socket"), socketPath,
+                              QStringLiteral("--allow-unsigned-hello")});
         QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
         env.insert(QStringLiteral("ORPI_ADVICE_TEXT_BIN"), backend);
         env.insert(QStringLiteral("ORPI_ADVICE_TEXT_DIR"), modelDir);

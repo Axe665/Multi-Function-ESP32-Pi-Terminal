@@ -413,42 +413,111 @@ int AnalyticsStore::deleteSubjectOutbox(const QString &subject, int kAnonymity)
     }
     sqlite3_finalize(statement);
 
-    // 方案 §8.3：出端 payload 只有聚合值，删掉一个 subject 无法精确重算
-    // mean/slope/z/n_samples，含它的未发批次只能整批丢弃。
+    // 方案 §0.2-3 / §8.3：per-subject contribution token，可删除/重算。
+    // 批次的 aggregates[]._subjects 里带每个 subject 的分量（n/mean/slope/z），
+    // 因此删除某个 subject 时可以从批次里剔除它并重算，而不是把整批丢掉
+    // （整批丢弃会连带销毁同批其他用户的贡献，与界面承诺「其他用户不受影响」矛盾）。
     int removed = 0;
+    int recomputed = 0;
     for (const Row &row : rows) {
-        // 方案 §8.3：批次里的 _subjects 是端内内部字段（出端前剔除），
-        // 实际写在 aggregates[]；根字段兼容旧批次。
-        // 没有该字段的旧批次无法判断是否含该 subject —— 宁可不删也不误删。
-        bool hit = false;
-        for (const QJsonValue &candidate : row.payload.value(QStringLiteral("_subjects")).toArray()) {
-            if (candidate.toString() == prefix) {
-                hit = true;
-                break;
-            }
-        }
-        if (!hit) {
-            for (const QJsonValue &aggregateValue :
-                 row.payload.value(QStringLiteral("aggregates")).toArray()) {
-                for (const QJsonValue &candidate :
-                     aggregateValue.toObject().value(QStringLiteral("_subjects")).toArray()) {
-                    if (candidate.toString() == prefix) {
-                        hit = true;
-                        break;
+        QJsonArray aggregates = row.payload.value(QStringLiteral("aggregates")).toArray();
+        bool touched = false;
+        bool legacyHit = false;
+        QJsonArray keptAggregates;
+        for (const QJsonValue &aggregateValue : aggregates) {
+            QJsonObject aggregate = aggregateValue.toObject();
+            const QJsonArray tokens = aggregate.value(QStringLiteral("_subjects")).toArray();
+            QJsonArray keptTokens;
+            bool dropped = false;
+            for (const QJsonValue &tokenValue : tokens) {
+                if (tokenValue.isObject()) {
+                    // 新格式：contribution token，按假名前缀匹配后剔除。
+                    const QJsonObject token = tokenValue.toObject();
+                    if (token.value(QStringLiteral("s")).toString() == prefix) {
+                        dropped = true;
+                        continue;
                     }
+                    keptTokens.append(token);
+                } else {
+                    // 旧格式（纯字符串数组）：没有分量，无法重算。
+                    if (tokenValue.toString() == prefix) legacyHit = true;
+                    keptTokens.append(tokenValue);
                 }
-                if (hit) break;
             }
+            if (!dropped) {
+                // 根字段兼容：旧批次把 _subjects 放在 payload 根上。
+                keptAggregates.append(aggregate);
+                continue;
+            }
+            touched = true;
+            if (keptTokens.isEmpty()) continue;  // 该 aggregate 只剩被删的 subject
+
+            // 重算聚合值：按剩余 token 的分量重新求和。
+            int nSubjects = 0;
+            int samples = 0;
+            double meanSum = 0.0;
+            double slopeSum = 0.0;
+            double zSum = 0.0;
+            for (const QJsonValue &tokenValue : keptTokens) {
+                const QJsonObject token = tokenValue.toObject();
+                ++nSubjects;
+                samples += token.value(QStringLiteral("n")).toInt();
+                meanSum += token.value(QStringLiteral("mean")).toDouble();
+                slopeSum += token.value(QStringLiteral("slope")).toDouble();
+                zSum += token.value(QStringLiteral("z")).toDouble();
+            }
+            aggregate.insert(QStringLiteral("n_subjects"), nSubjects);
+            aggregate.insert(QStringLiteral("n_samples"), samples);
+            aggregate.insert(QStringLiteral("mean"),
+                             std::round((meanSum / nSubjects) * 10.0) / 10.0);
+            aggregate.insert(QStringLiteral("slope"), slopeSum / nSubjects);
+            aggregate.insert(QStringLiteral("z"), zSum / nSubjects);
+            aggregate.insert(QStringLiteral("k"), nSubjects);
+            aggregate.insert(QStringLiteral("_subjects"), keptTokens);
+            keptAggregates.append(aggregate);
         }
-        if (!hit) continue;
-        sqlite3_stmt *del = nullptr;
-        if (sqlite3_prepare_v2(db_, "DELETE FROM outbox WHERE id = ?", -1, &del, nullptr)
+
+        if (!touched) {
+            // 旧格式批次命中：没有分量可用于重算，只能整批作废（保留原行为）。
+            if (!legacyHit) continue;
+            sqlite3_stmt *del = nullptr;
+            if (sqlite3_prepare_v2(db_, "DELETE FROM outbox WHERE id = ?", -1, &del, nullptr)
+                != SQLITE_OK)
+                continue;
+            sqlite3_bind_int64(del, 1, row.id);
+            if (sqlite3_step(del) == SQLITE_DONE) removed += sqlite3_changes(db_);
+            sqlite3_finalize(del);
+            continue;
+        }
+
+        if (keptAggregates.isEmpty()) {
+            // 该批次只剩被删 subject 的贡献：整行删除。
+            sqlite3_stmt *del = nullptr;
+            if (sqlite3_prepare_v2(db_, "DELETE FROM outbox WHERE id = ?", -1, &del, nullptr)
+                != SQLITE_OK)
+                continue;
+            sqlite3_bind_int64(del, 1, row.id);
+            if (sqlite3_step(del) == SQLITE_DONE) removed += sqlite3_changes(db_);
+            sqlite3_finalize(del);
+            continue;
+        }
+
+        // 仍有其他用户的贡献：就地重写 payload，批次继续有效。
+        QJsonObject updated = row.payload;
+        updated.insert(QStringLiteral("aggregates"), keptAggregates);
+        updated.remove(QStringLiteral("_subjects"));
+        const QByteArray json = QJsonDocument(updated).toJson(QJsonDocument::Compact);
+        sqlite3_stmt *upd = nullptr;
+        if (sqlite3_prepare_v2(db_, "UPDATE outbox SET payload = ? WHERE id = ?", -1, &upd, nullptr)
             != SQLITE_OK)
             continue;
-        sqlite3_bind_int64(del, 1, row.id);
-        if (sqlite3_step(del) == SQLITE_DONE) removed += sqlite3_changes(db_);
-        sqlite3_finalize(del);
+        sqlite3_bind_text(upd, 1, json.constData(), json.size(), SQLITE_TRANSIENT);
+        sqlite3_bind_int64(upd, 2, row.id);
+        if (sqlite3_step(upd) == SQLITE_DONE) ++recomputed;
+        sqlite3_finalize(upd);
     }
+    if (recomputed > 0)
+        qInfo("analytics: %d pending batches recomputed after subject deletion", recomputed);
     return removed;
 }
 

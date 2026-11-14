@@ -234,7 +234,9 @@ private:
     TrendModelClient trendModel_;
     DeviceIdentity identity_;
     qint64 startedAtMs_ = 0;
-    bool requireHelloSignature_ = false;
+    // §4.1 的 hello 形态是 {session, uid, exp, sig}——sig 是协议的一部分，
+    // 默认必须校验。只有显式传 --allow-unsigned-hello 才降级（调试/兼容旧宿主）。
+    bool requireHelloSignature_ = true;
     bool requireModuleSchema_ = false;
     bool groupAnalyticsEnabled_ = false;
     ReadOnlyDb readDb_;

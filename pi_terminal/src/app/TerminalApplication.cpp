@@ -444,16 +444,32 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
     // 拿到证书后 confirm()。演示环境（ORANGE_PI_PAIRING_DEMO=1）直接确认。
     QObject::connect(&edgePairing_, &EdgePairing::codeSubmitted,
                      [this](const QString &address, const QString &code) {
-        if (qEnvironmentVariableIsSet("ORANGE_PI_PAIRING_DEMO")) {
+        // 演示短路只在演示模式里生效：§5.9 信任由「CA 指纹 + 配对码 + mTLS」完成，
+        // 单独一个环境变量就能跳过校验的话，任何本机进程都能完成配对。
+        if (demoMode_.active() && qEnvironmentVariableIsSet("ORANGE_PI_PAIRING_DEMO")) {
             edgePairing_.confirm(true);
             return;
         }
+        // §5.9/§8.4：配对必须走 TLS。原实现在没有 ORANGE_PI_EDGE_URL 时兜底
+        // "http://"+address，把配对码、CSR 和 Bearer token 全发明文；同网段
+        // 可嗅探并替换 CSR 换走边签发的客户端证书。这里改为 fail-closed。
         const QString configured = qEnvironmentVariable("ORANGE_PI_EDGE_URL").trimmed();
-        const QString baseUrl = configured.isEmpty()
-                                    ? QStringLiteral("http://") + address
-                                    : configured;
+        if (configured.isEmpty()) {
+            qWarning() << "edge pairing: ORANGE_PI_EDGE_URL 未配置，拒绝明文配对"
+                       << address;
+            edgePairing_.confirm(false);
+            return;
+        }
+        const QString baseUrl = configured;
+        if (!baseUrl.startsWith(QStringLiteral("https://"), Qt::CaseInsensitive)) {
+            qWarning() << "edge pairing: 端点不是 https，拒绝配对" << baseUrl;
+            edgePairing_.confirm(false);
+            return;
+        }
         const QString token = qEnvironmentVariable("ORANGE_PI_EDGE_INGEST_TOKEN").trimmed();
-        qInfo().noquote() << "edge pairing: redeem start" << baseUrl << "code" << code;
+        // 配对码不进日志：journald 可读，泄漏后 10 min 窗口内可重放。
+        qInfo().noquote() << "edge pairing: redeem start" << baseUrl
+                          << "code_len" << code.size();
         QString error;
         const bool ok = edgePairing_.redeemWithEdge(baseUrl, token, code, &error);
         qInfo().noquote() << "edge pairing: redeem result" << ok << (ok ? QString() : error);

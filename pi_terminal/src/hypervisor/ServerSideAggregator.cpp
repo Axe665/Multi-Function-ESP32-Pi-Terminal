@@ -145,7 +145,22 @@ int ServerSideAggregator::flush(const FeatureStore &store, qint64 nowMs, bool fo
                                             bucket.subjects.value(subject), nowMs);
             }
         }
-        // 方案 §4.6 的示例载荷里 aggress 只有 8 个字段，不带 subject 前缀列表；
+        // 方案 §0.2-3：per-subject contribution token，可删除/重算。
+        // 每个 subject 连同它的 n/mean/slope/z 一起记进端内字段，删除某个
+        // subject 时才能从批次里剔除它并重算均值，而不是整批丢弃（连带毁掉
+        // 同批其他用户的贡献）。
+        QJsonArray contributions;
+        for (const QString &subject : pending) {
+            const auto &feature = bucket.subjects.value(subject);
+            contributions.append(QJsonObject{
+                {QStringLiteral("s"), subject.left(16)},
+                {QStringLiteral("n"), feature.n},
+                {QStringLiteral("mean"), feature.mean},
+                {QStringLiteral("slope"), feature.slope},
+                {QStringLiteral("z"), feature.z},
+            });
+        }
+        // 方案 §4.6 的示例载荷里 aggregates 只有 8 个字段，不带 subject 前缀列表；
         // 边仓的 Aggregate 模型是 extra="forbid"，发 subjects 会让整批被拒。
         // subject 的前缀在 agg 表里保留（端内去重与删除权用），不出端。
         aggregates.append(QJsonObject{
@@ -160,9 +175,9 @@ int ServerSideAggregator::flush(const FeatureStore &store, qint64 nowMs, bool fo
             // 方案 §4.6 示例：k 是桶内实际匿名度，不是固定阈值。
             {QStringLiteral("k"), nSubjects},
             // 端内内部字段：删除权据此撤回未出端批次里的该 subject 贡献。
-            // 只存假名前 16 hex（与 agg 表的 subject 列、deleteSubject 的前缀一致），
+            // 存的是 contribution token（假名前 16 hex + 该 subject 的分量），
             // 出端前由 OutboxSender 剔除，不会出现在线上 payload 里。
-            {QStringLiteral("_subjects"), QJsonArray::fromStringList(truncatedSubjects)},
+            {QStringLiteral("_subjects"), contributions},
         });
         // 方案 §11.4：记录本次出端批次的 k 值，供 health 报「k 值分布」。
         ++emittedBatches_;
@@ -209,7 +224,17 @@ int ServerSideAggregator::flush(const FeatureStore &store, qint64 nowMs, bool fo
         if (advice.size() >= 4) break;
     }
 
-    // 方案 §4.6：窗口描述的是 1 h 聚合桶，不是固定 now-5min。
+    // 上报窗口取「最近一个 5 min 桶」，不是 1 h。
+    //
+    // 依据 §0.1-20「端→边 5 min 聚合批次」——决策章与正文冲突时以决策章为准。
+    // §5.2 的 batch_id = deviceId + window.from + window.to，若窗口恒为整点 1 h，
+    // 同一小时内每次 flush 的 from/to 完全相同 → batch_id 完全相同 → 边侧按
+    // (device_id, batch_id) 唯一约束把第 2 批起全部判 duplicate（端侧还把
+    // duplicate 记成成功），数据永久丢失。
+    // 1 h 仍作为去重桶使用（§4.6-2「同一 subject × metric × 1h 桶最多贡献 1 次」）。
+    const qint64 windowMs = flushIntervalMs_ > 0 ? flushIntervalMs_ : kMinIntervalMs;
+    const qint64 windowTo = nowMs - (nowMs % windowMs);
+    const qint64 windowFrom = windowTo - windowMs;
     const qint64 hourStart = nowMs - (nowMs % 3600000LL);
     int minK = kAnonymity;
     for (const QJsonValue &value : aggregates) {
@@ -221,9 +246,9 @@ int ServerSideAggregator::flush(const FeatureStore &store, qint64 nowMs, bool fo
         {QStringLiteral("device_id"), deviceId_},
         {QStringLiteral("edge_id"), edgeId_},
         {QStringLiteral("sent_at"), static_cast<double>(nowMs)},
-        {QStringLiteral("window"), QJsonObject{{QStringLiteral("from"), static_cast<double>(hourStart)},
-                                                {QStringLiteral("to"), static_cast<double>(hourStart + 3600000LL)},
-                                                {QStringLiteral("step_ms"), 300000}}},
+        {QStringLiteral("window"), QJsonObject{{QStringLiteral("from"), static_cast<double>(windowFrom)},
+                                                {QStringLiteral("to"), static_cast<double>(windowTo)},
+                                                {QStringLiteral("step_ms"), static_cast<double>(windowMs)}}},
         {QStringLiteral("aggregates"), aggregates},
         {QStringLiteral("advice"), advice},
         {QStringLiteral("privacy"), QJsonObject{{QStringLiteral("k"), minK},

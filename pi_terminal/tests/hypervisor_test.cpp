@@ -150,6 +150,7 @@ private slots:
     void healthReportsIdentityAndCapabilities()
     {
         HypervisorEngine engine;
+        engine.setRequireHelloSignature(false);  // 进程内直调，无 socket 层签名
         const QJsonObject health = engine.handle(request(QStringLiteral("health"), {}), nullptr, kNow);
         QVERIFY(health.value(QStringLiteral("ok")).toBool());
         const QJsonObject identity = health.value(QStringLiteral("result")).toObject()
@@ -171,6 +172,7 @@ private slots:
     void adviceReqAliasMatchesAdvise()
     {
         HypervisorEngine engine;
+        engine.setRequireHelloSignature(false);  // 进程内直调，无 socket 层签名
         QVERIFY(engine.loadDefaultRules());
         HypervisorEngine::Session session;
         QVERIFY(engine.handle(request(QStringLiteral("hello"),
@@ -195,6 +197,7 @@ private slots:
     void reportNowFlushesOutbox()
     {
         HypervisorEngine engine;
+        engine.setRequireHelloSignature(false);  // 进程内直调，无 socket 层签名
         QVERIFY(engine.loadDefaultRules());
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
@@ -233,6 +236,7 @@ private slots:
     void groupAnalyticsDefaultsOffAndBlocksOutbox()
     {
         HypervisorEngine engine;
+        engine.setRequireHelloSignature(false);  // 进程内直调，无 socket 层签名
         QVERIFY(engine.loadDefaultRules());
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
@@ -301,6 +305,7 @@ private slots:
     void privacySetRequiresSessionAndValidatesArgument()
     {
         HypervisorEngine engine;
+        engine.setRequireHelloSignature(false);  // 进程内直调，无 socket 层签名
         QVERIFY(engine.loadDefaultRules());
         const QJsonObject noSession = engine.handle(
             request(QStringLiteral("privacy.set"),
@@ -350,6 +355,7 @@ private slots:
         file.close();
 
         HypervisorEngine engine;
+        engine.setRequireHelloSignature(false);  // 进程内直调，无 socket 层签名
         QVERIFY(engine.loadDefaultRules());
         engine.setModulesDir(modules.path());
         HypervisorEngine::Session session;
@@ -490,6 +496,7 @@ private slots:
     void engineAcceptsBackfillFlag()
     {
         HypervisorEngine engine;
+        engine.setRequireHelloSignature(false);  // 进程内直调，无 socket 层签名
         QVERIFY(engine.loadDefaultRules());
         HypervisorEngine::Session session;
         QVERIFY(engine.handle(request(QStringLiteral("hello"),
@@ -582,6 +589,7 @@ private slots:
     void recordCarriesKindSchemaVersionAndAck()
     {
         HypervisorEngine engine;
+        engine.setRequireHelloSignature(false);  // 进程内直调，无 socket 层签名
         QVERIFY(engine.loadDefaultRules());
         HypervisorEngine::Session session;
         QVERIFY(engine.handle(request(QStringLiteral("hello"),
@@ -619,6 +627,7 @@ private slots:
     void featuresExportOnlyL1Out()
     {
         HypervisorEngine engine;
+        engine.setRequireHelloSignature(false);  // 进程内直调，无 socket 层签名
         QVERIFY(engine.loadDefaultRules());
         HypervisorEngine::Session session;
         QVERIFY(engine.handle(request(QStringLiteral("hello"),
@@ -668,6 +677,7 @@ private slots:
     void recordPayloadIsRevalidated()
     {
         HypervisorEngine engine;
+        engine.setRequireHelloSignature(false);  // 进程内直调，无 socket 层签名
         QVERIFY(engine.loadDefaultRules());
         HypervisorEngine::Session session;
         QVERIFY(engine.handle(request(QStringLiteral("hello"),
@@ -713,6 +723,7 @@ private slots:
     void healthReportsOutboxBacklog()
     {
         HypervisorEngine engine;
+        engine.setRequireHelloSignature(false);  // 进程内直调，无 socket 层签名
         QVERIFY(engine.loadDefaultRules());
         // 独立 analytics 库：共享库可能残留其他用例的 outbox 行。
         QTemporaryDir analyticsDir;
@@ -732,6 +743,7 @@ private slots:
     void healthReportsMonotonicClock()
     {
         HypervisorEngine engine;
+        engine.setRequireHelloSignature(false);  // 进程内直调，无 socket 层签名
         QVERIFY(engine.loadDefaultRules());
         const QJsonObject health = engine.handle(request(QStringLiteral("health"), {}), nullptr, kNow);
         const QJsonObject clock = health.value(QStringLiteral("result")).toObject()
@@ -745,6 +757,7 @@ private slots:
     void adviceReqAppliesRecordAndWindow()
     {
         HypervisorEngine engine;
+        engine.setRequireHelloSignature(false);  // 进程内直调，无 socket 层签名
         QVERIFY(engine.loadDefaultRules());
         HypervisorEngine::Session session;
         QVERIFY(engine.handle(request(QStringLiteral("hello"),
@@ -800,6 +813,7 @@ private slots:
     void reportNowValidatesReason()
     {
         HypervisorEngine engine;
+        engine.setRequireHelloSignature(false);  // 进程内直调，无 socket 层签名
         QVERIFY(engine.loadDefaultRules());
         HypervisorEngine::Session session;
         QVERIFY(engine.handle(request(QStringLiteral("hello"),
@@ -875,6 +889,7 @@ private slots:
         const QString keyB64 = QString::fromLatin1(key.toBase64());
 
         HypervisorEngine engine;
+        engine.setRequireHelloSignature(false);  // 进程内直调，无 socket 层签名
         QVERIFY(engine.loadDefaultRules());
         QTemporaryDir auditDir;
         engine.setAuditLogPath(auditDir.filePath(QStringLiteral("audit.jsonl")));
@@ -939,6 +954,7 @@ private slots:
     void telemetryCarriesLowConfidenceAdvice()
     {
         HypervisorEngine engine;
+        engine.setRequireHelloSignature(false);  // 进程内直调，无 socket 层签名
         QVERIFY(engine.loadDefaultRules());
         HypervisorEngine::Session sessions[5];
         for (int i = 0; i < 5; ++i) {
@@ -1083,6 +1099,7 @@ private slots:
         const QByteArray previous = qgetenv("ORANGE_PI_HV_STATE_DIR");
         qputenv("ORANGE_PI_HV_STATE_DIR", dir.path().toUtf8());
         HypervisorEngine engine;
+        engine.setRequireHelloSignature(false);  // 进程内直调，无 socket 层签名
         qputenv("ORANGE_PI_HV_STATE_DIR", previous);
         QVERIFY(engine.loadDefaultRules());
         const QJsonObject health = engine.handle(request(QStringLiteral("health"), {}), nullptr, kNow);
@@ -1195,6 +1212,7 @@ private slots:
     void analyticsKeepsKAnonymousBuckets()
     {
         HypervisorEngine engine;
+        engine.setRequireHelloSignature(false);  // 进程内直调，无 socket 层签名
         QVERIFY(engine.loadDefaultRules());
         // 独立 analytics 库，避免吃到其他用例写入的建议。
         QTemporaryDir analyticsDir;
@@ -1263,6 +1281,7 @@ private slots:
     void statusPayloadIsDeviceLevel()
     {
         HypervisorEngine engine;
+        engine.setRequireHelloSignature(false);  // 进程内直调，无 socket 层签名
         QVERIFY(engine.loadDefaultRules());
         const QByteArray payload = engine.statusPayload();
         const QJsonObject status = QJsonDocument::fromJson(payload).object();
@@ -1283,6 +1302,7 @@ private slots:
     void edgeCommandsAreWhitelistedAndBounded()
     {
         HypervisorEngine engine;
+        engine.setRequireHelloSignature(false);  // 进程内直调，无 socket 层签名
         QVERIFY(engine.loadDefaultRules());
         const auto flushInterval = [&engine] {
             const QJsonObject health = engine.handle(
@@ -1339,6 +1359,7 @@ private slots:
     void adviceHistoryIsPerSubject()
     {
         HypervisorEngine engine;
+        engine.setRequireHelloSignature(false);  // 进程内直调，无 socket 层签名
         QVERIFY(engine.loadDefaultRules());
         QTemporaryDir stateDir;
         QVERIFY(stateDir.isValid());
@@ -1410,6 +1431,7 @@ private slots:
     void helloBindsSession()
     {
         HypervisorEngine engine;
+        engine.setRequireHelloSignature(false);  // 进程内直调，无 socket 层签名
         QVERIFY(engine.loadDefaultRules());
         HypervisorEngine::Session session;
         const QJsonObject response = engine.handle(request(QStringLiteral("hello"),
@@ -1466,6 +1488,7 @@ private slots:
     void helloSignatureIsVerified()
     {
         HypervisorEngine engine;
+        engine.setRequireHelloSignature(false);  // 进程内直调，无 socket 层签名
         QVERIFY(engine.loadDefaultRules());
         DeviceIdentity identity;
         QVERIFY(identity.loadOrCreate(stateDir_->path()));
@@ -1524,6 +1547,7 @@ private slots:
     void healthReportsHelloSignatureMode()
     {
         HypervisorEngine engine;
+        engine.setRequireHelloSignature(false);  // 进程内直调，无 socket 层签名
         QVERIFY(engine.loadDefaultRules());
         const QJsonObject optional = engine.handle(request(QStringLiteral("health"), {}), nullptr, kNow);
         QCOMPARE(optional.value(QStringLiteral("result")).toObject()
@@ -1537,6 +1561,7 @@ private slots:
     void recordRequiresHello()
     {
         HypervisorEngine engine;
+        engine.setRequireHelloSignature(false);  // 进程内直调，无 socket 层签名
         QVERIFY(engine.loadDefaultRules());
         HypervisorEngine::Session session;
         const QJsonObject response = engine.handle(request(QStringLiteral("record"),
@@ -1549,6 +1574,7 @@ private slots:
     void recordAndAdvice()
     {
         HypervisorEngine engine;
+        engine.setRequireHelloSignature(false);  // 进程内直调，无 socket 层签名
         QVERIFY(engine.loadDefaultRules());
         HypervisorEngine::Session session;
         QVERIFY(engine.handle(request(QStringLiteral("hello"),
@@ -1586,6 +1612,7 @@ private slots:
     void usersAreIsolated()
     {
         HypervisorEngine engine;
+        engine.setRequireHelloSignature(false);  // 进程内直调，无 socket 层签名
         QVERIFY(engine.loadDefaultRules());
         HypervisorEngine::Session first;
         HypervisorEngine::Session second;
@@ -1609,6 +1636,7 @@ private slots:
     void cooldownSuppressesRepeatRecord()
     {
         HypervisorEngine engine;
+        engine.setRequireHelloSignature(false);  // 进程内直调，无 socket 层签名
         QVERIFY(engine.loadDefaultRules());
         HypervisorEngine::Session session;
         engine.handle(request(QStringLiteral("hello"),
@@ -1625,6 +1653,7 @@ private slots:
     void adviseWithoutHitIsNoAdvice()
     {
         HypervisorEngine engine;
+        engine.setRequireHelloSignature(false);  // 进程内直调，无 socket 层签名
         QVERIFY(engine.loadDefaultRules());
         HypervisorEngine::Session session;
         engine.handle(request(QStringLiteral("hello"), {{QStringLiteral("user_id"), QStringLiteral("u")}}),
@@ -1639,6 +1668,7 @@ private slots:
     void recordValidationAndDedup()
     {
         HypervisorEngine engine;
+        engine.setRequireHelloSignature(false);  // 进程内直调，无 socket 层签名
         QVERIFY(engine.loadDefaultRules());
         HypervisorEngine::Session session;
         engine.handle(request(QStringLiteral("hello"), {{QStringLiteral("user_id"), QStringLiteral("u")}}),

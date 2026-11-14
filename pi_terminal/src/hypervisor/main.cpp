@@ -57,8 +57,9 @@ int main(int argc, char **argv)
     QCommandLineOption requireSchemaOption(
         QStringLiteral("require-module-schema"),
         QStringLiteral("record 找不到模块 manifest 时拒绝（生产 fail-closed）"));
-    QCommandLineOption requireSigOption(QStringLiteral("require-hello-sig"),
-        QStringLiteral("拒绝未签名的 hello（方案 §4.1，系统级部署建议开启）"));
+    QCommandLineOption allowUnsignedOption(QStringLiteral("allow-unsigned-hello"),
+        QStringLiteral("允许未签名的 hello（调试用；方案 §4.1 要求 hello 带 sig，"
+                       "默认强制校验）"));
     QCommandLineOption edgeUrlOption(QStringLiteral("edge-endpoint"),
         QStringLiteral("边侧 ingest URL（HTTPS；缺省不出端，只留本地 outbox）"),
         QStringLiteral("url"));
@@ -122,7 +123,7 @@ int main(int argc, char **argv)
     parser.addOption(deviceOption);
     parser.addOption(edgeOption);
     parser.addOption(requireSchemaOption);
-    parser.addOption(requireSigOption);
+    parser.addOption(allowUnsignedOption);
     parser.addOption(auditOption);
     parser.addOption(edgeUrlOption);
     parser.addOption(edgeCaOption);
@@ -189,7 +190,7 @@ int main(int argc, char **argv)
         if (!engine.configureIdentity(parser.value(stateOption), &identityError))
             qWarning("mt-hypervisor: state dir unusable: %s", qPrintable(identityError));
     }
-    if (parser.isSet(requireSigOption)) engine.setRequireHelloSignature(true);
+    if (parser.isSet(allowUnsignedOption)) engine.setRequireHelloSignature(false);
     if (parser.isSet(requireSchemaOption)) engine.setRequireModuleSchema(true);
     engine.setModulesDir(parser.value(modulesOption));
     // 方案 §4.3：文案模型后端。可执行与模型目录都可被部署/联调覆盖；

@@ -61,6 +61,7 @@ private slots:
     void acceptedRecordIsCounted()
     {
         HypervisorEngine engine;
+        engine.setRequireHelloSignature(false);  // 进程内直调，无 socket 层签名
         QVERIFY(engine.loadDefaultRules());
         HypervisorEngine::Session session;
         QVERIFY(bind(engine, session, QStringLiteral("u-accept")));
@@ -100,6 +101,7 @@ private slots:
         file.close();
 
         HypervisorEngine engine;
+        engine.setRequireHelloSignature(false);  // 进程内直调，无 socket 层签名
         QVERIFY(engine.loadDefaultRules());
         engine.setModulesDir(modules.path());
         HypervisorEngine::Session session;
@@ -132,6 +134,7 @@ private slots:
     {
         QFETCH(QString, field);
         HypervisorEngine engine;
+        engine.setRequireHelloSignature(false);  // 进程内直调，无 socket 层签名
         QVERIFY(engine.loadDefaultRules());
         HypervisorEngine::Session session;
         QVERIFY(bind(engine, session, QStringLiteral("u-raw")));
@@ -153,6 +156,7 @@ private slots:
     void repeatedHelloDoesNotDuplicateSubject()
     {
         HypervisorEngine engine;
+        engine.setRequireHelloSignature(false);  // 进程内直调，无 socket 层签名
         QVERIFY(engine.loadDefaultRules());
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
@@ -170,6 +174,7 @@ private slots:
     void distinctUsersAreCountedSeparately()
     {
         HypervisorEngine engine;
+        engine.setRequireHelloSignature(false);  // 进程内直调，无 socket 层签名
         QVERIFY(engine.loadDefaultRules());
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
@@ -186,6 +191,7 @@ private slots:
     void healthCarriesQualityBlock()
     {
         HypervisorEngine engine;
+        engine.setRequireHelloSignature(false);  // 进程内直调，无 socket 层签名
         QVERIFY(engine.loadDefaultRules());
         HypervisorEngine::Session session;
         QVERIFY(bind(engine, session, QStringLiteral("u-health")));
@@ -215,6 +221,7 @@ private slots:
     void resetClearsCounters()
     {
         HypervisorEngine engine;
+        engine.setRequireHelloSignature(false);  // 进程内直调，无 socket 层签名
         QVERIFY(engine.loadDefaultRules());
         HypervisorEngine::Session session;
         QVERIFY(bind(engine, session, QStringLiteral("u-reset")));

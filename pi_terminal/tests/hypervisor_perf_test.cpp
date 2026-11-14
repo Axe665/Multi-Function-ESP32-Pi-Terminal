@@ -47,6 +47,7 @@ private slots:
     void recordProcessingP95()
     {
         HypervisorEngine engine;
+        engine.setRequireHelloSignature(false);  // 进程内直调，无 socket 层签名
         QVERIFY(engine.loadDefaultRules());
         QTemporaryDir analyticsDir;
         engine.setAnalyticsPath(analyticsDir.filePath(QStringLiteral("analytics.db")));
@@ -75,6 +76,7 @@ private slots:
     void localAdviceP95()
     {
         HypervisorEngine engine;
+        engine.setRequireHelloSignature(false);  // 进程内直调，无 socket 层签名
         QVERIFY(engine.loadDefaultRules());
         QTemporaryDir analyticsDir;
         engine.setAnalyticsPath(analyticsDir.filePath(QStringLiteral("analytics.db")));
@@ -105,6 +107,7 @@ private slots:
     void batchBuildP95()
     {
         HypervisorEngine engine;
+        engine.setRequireHelloSignature(false);  // 进程内直调，无 socket 层签名
         QVERIFY(engine.loadDefaultRules());
         QTemporaryDir analyticsDir;
         engine.setAnalyticsPath(analyticsDir.filePath(QStringLiteral("analytics.db")));

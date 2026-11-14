@@ -180,7 +180,9 @@ private slots:
                               QStringLiteral("--rules"), QString::fromUtf8(HYPERVISOR_RULES_FILE),
                               QStringLiteral("--state-dir"), dir.filePath(QStringLiteral("state")),
                               QStringLiteral("--modules-dir"),
-                              dir.filePath(QStringLiteral("modules"))});
+                              dir.filePath(QStringLiteral("modules")),
+                              // 性能用例不关心 hello 签名，显式降级（生产默认强制签名）。
+                              QStringLiteral("--allow-unsigned-hello")});
         process.start();
         QVERIFY2(process.waitForStarted(10000), qPrintable(process.errorString()));
 

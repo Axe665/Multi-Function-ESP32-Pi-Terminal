@@ -163,6 +163,14 @@ void HypervisorClient::syncSession()
         socket_ = nullptr;
     }
     pending_.clear();
+    // 未连接期间缓存的 record 属于上一个用户：切换会话时必须一并清空，
+    // 否则新用户 hello 成功后 flushPendingRecords() 会把这些记录以新用户的
+    // session 发出去，HV 按新用户 subject 入库（§5.10「迟到事件不得挂到新用户」）。
+    if (!pendingRecords_.isEmpty()) {
+        qWarning("hypervisor client: dropping %lld pending records from previous session",
+                 static_cast<long long>(pendingRecords_.size()));
+        pendingRecords_.clear();
+    }
     if (!started_) {
         setStatus(userId_.isEmpty() ? QStringLiteral("waiting_login") : QStringLiteral("connecting"));
         return;

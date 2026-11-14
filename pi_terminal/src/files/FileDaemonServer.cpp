@@ -34,6 +34,22 @@ bool within(const QString &path, const QString &root)
     return path == root || path.startsWith(root + QLatin1Char('/'));
 }
 
+// 路径的目录段里是否出现过 dir（按段匹配，避免 "foo/.config/ModularTerminal-backup"
+// 之外的子串误判，也避免 "x/orange-pi-terminal" 被 ".config/orange-pi-terminal" 漏掉）。
+bool hasDirSegment(const QStringList &parts, const QString &dir)
+{
+    const QStringList dirParts = dir.split(QLatin1Char('/'), Qt::SkipEmptyParts);
+    if (dirParts.isEmpty() || parts.size() < dirParts.size()) return false;
+    for (int i = 0; i + dirParts.size() <= parts.size(); ++i) {
+        bool match = true;
+        for (int j = 0; j < dirParts.size(); ++j) {
+            if (parts[i + j] != dirParts[j]) { match = false; break; }
+        }
+        if (match) return true;
+    }
+    return false;
+}
+
 bool sensitivePath(const QString &path, const QString &appRoot)
 {
     if (within(path, appRoot)) return false;
@@ -41,16 +57,28 @@ bool sensitivePath(const QString &path, const QString &appRoot)
     if (parts.contains(QStringLiteral(".ssh")) || parts.contains(QStringLiteral(".gnupg"))
         || parts.contains(QStringLiteral(".pki")) || parts.contains(QStringLiteral(".password-store")))
         return true;
-    const QString tail = parts.mid(qMax(0, parts.size() - 5)).join(QLatin1Char('/'));
-    if (tail.contains(QStringLiteral(".local/share/keyrings")))
-        return true;
-    const QString relative = tail;
-    if (relative.contains(QStringLiteral(".config/orange-pi-terminal")))
-        return true;
-    if (relative.contains(QStringLiteral(".local/share/ModularTerminal")))
-        return true;
-    if (relative.contains(QStringLiteral(".local/share/orange-pi-terminal")))
-        return true;
+
+    // 本应用自己的配置 / 数据 / 状态目录全部拒绝。这些目录里有：
+    //   .config/ModularTerminal      users.json（verifier + wrapped DB key）、
+    //                                host_identity.pem、uid_index.key、auth_locks.json
+    //   .local/state/orange-pi-terminal  device-salt、device-key（假名与 analytics 密钥之源）
+    //   .local/share/...             模块数据与缓存
+    // 原先只按 ".config/orange-pi-terminal" 等字符串匹配，而宿主真实的
+    // AppConfigLocation 是 ".config/ModularTerminal"（main.cpp 里 organizationName+
+    // applicationName），一条都没命中 —— 模块可直接读走 users.json。
+    static const QStringList kSensitiveDirs{
+        QStringLiteral(".config/ModularTerminal"),
+        QStringLiteral(".config/orange-pi-terminal"),
+        QStringLiteral(".local/share/ModularTerminal"),
+        QStringLiteral(".local/share/orange-pi-terminal"),
+        QStringLiteral(".local/state/ModularTerminal"),
+        QStringLiteral(".local/state/orange-pi-terminal"),
+        QStringLiteral(".local/share/keyrings"),
+    };
+    for (const QString &dir : kSensitiveDirs) {
+        if (hasDirSegment(parts, dir)) return true;
+    }
+
     const QString name = parts.isEmpty() ? QString() : parts.last();
     return name == QLatin1String(".netrc") || name == QLatin1String(".git-credentials");
 }

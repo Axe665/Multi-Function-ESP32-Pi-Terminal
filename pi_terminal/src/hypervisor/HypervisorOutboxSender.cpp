@@ -324,7 +324,17 @@ void OutboxSender::send(AnalyticsStore &store, const AnalyticsStore::OutboxRow &
     }
     request.setSslConfiguration(ssl);
 
-    QNetworkReply *reply = manager_->post(request, row.payload.toUtf8());
+    // 与 MQTT 分支保持同一条出端前处理：payload 里的 _subjects 是端内
+    // 「删除权」用的内部字段，边/云的 Aggregate 契约 additionalProperties=false，
+    // 带上它整批会被拒收，同时把假名前缀泄漏出端。原实现只有 MQTT 分支做了
+    // stripInternalFields，HTTPS 兜底分支直接发原始 payload。
+    const QJsonObject storedBatch = QJsonDocument::fromJson(row.payload.toUtf8()).object();
+    const QJsonObject stripped = stripInternalFields(storedBatch);
+    const QByteArray outbound =
+        stripped.isEmpty() ? row.payload.toUtf8()
+                           : QJsonDocument(stripped).toJson(QJsonDocument::Compact);
+
+    QNetworkReply *reply = manager_->post(request, outbound);
     QTimer::singleShot(kTimeoutMs, reply, [reply] {
         if (reply->isRunning()) reply->abort();
     });
