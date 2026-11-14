@@ -63,6 +63,20 @@ class HypervisorClient : public QObject {
     // 建议页是否显示 pastel 品牌图案（左栏徽章与空状态各一处）。默认显示。
     Q_PROPERTY(bool showPastelLogo READ showPastelLogo WRITE setShowPastelLogo
                NOTIFY showPastelLogoChanged)
+    // ------------------------------------------------------ 云推理自动上报
+    // 产品需求：边存在时默认把脱敏趋势自动上报给边做云推理，按分钟级间隔。
+    // 用户在设置里可以关掉；边不可用时（未配置端点 / 通道未授权）整个选项置灰。
+    Q_PROPERTY(bool cloudAdviceAuto READ cloudAdviceAuto WRITE setCloudAdviceAuto
+               NOTIFY cloudAdviceAutoChanged)
+    Q_PROPERTY(int cloudAdviceIntervalMin READ cloudAdviceIntervalMin
+               WRITE setCloudAdviceIntervalMin NOTIFY cloudAdviceIntervalChanged)
+    // 边是否可用：驱动 QML 的置灰。不可用时 reason 说明原因。
+    Q_PROPERTY(bool cloudAdviceAvailable READ cloudAdviceAvailable NOTIFY cloudAdviceStateChanged)
+    Q_PROPERTY(QString cloudAdviceUnavailableReason READ cloudAdviceUnavailableReason
+               NOTIFY cloudAdviceStateChanged)
+    // 最近一次自动上报距今秒数（-1 表示还没跑过），供设置页显示「上次 N 分钟前」。
+    Q_PROPERTY(int cloudAdviceLastRunAgoSec READ cloudAdviceLastRunAgoSec
+               NOTIFY cloudAdviceStateChanged)
     // pastel 彩蛋：正常形态是「hyper 智能助手」，连点标题 5 次才露出
     // 「hyper pastel v1.0」这个身份与图案开关。状态刻意不持久化。
     Q_PROPERTY(bool pastelEggUnlocked READ pastelEggUnlocked WRITE setPastelEggUnlocked
@@ -72,6 +86,13 @@ class HypervisorClient : public QObject {
     void setAdviceModelVariant(const QString &variant);
     bool showPastelLogo() const { return showPastelLogo_; }
     void setShowPastelLogo(bool on);
+    bool cloudAdviceAuto() const { return cloudAdviceAuto_; }
+    void setCloudAdviceAuto(bool on);
+    int cloudAdviceIntervalMin() const { return cloudAdviceIntervalMin_; }
+    void setCloudAdviceIntervalMin(int minutes);
+    bool cloudAdviceAvailable() const;
+    QString cloudAdviceUnavailableReason() const;
+    int cloudAdviceLastRunAgoSec() const;
     bool pastelEggUnlocked() const { return pastelEggUnlocked_; }
     void setPastelEggUnlocked(bool on);
     void pushAdviceModelVariant();
@@ -168,6 +189,9 @@ signals:
     void stateChanged();
     void adviceModelVariantChanged();
     void showPastelLogoChanged();
+    void cloudAdviceAutoChanged();
+    void cloudAdviceIntervalChanged();
+    void cloudAdviceStateChanged();
     void pastelEggUnlockedChanged();
     void adviceChanged();
     void adviceHistoryChanged();
@@ -257,6 +281,12 @@ private:
     QString adviceModelVariant_ = QStringLiteral("full");
     // 品牌图案开关，QSettings 持久化（advice/showPastelLogo）。
     bool showPastelLogo_ = true;
+    // 云推理自动上报：默认开启（产品需求），间隔按分钟，默认 30 min。
+    bool cloudAdviceAuto_ = true;
+    int cloudAdviceIntervalMin_ = 30;
+    qint64 lastAutoAdviceMs_ = 0;
+    QTimer *autoAdviceTimer_ = nullptr;
+    void tickAutoAdvice();
     // pastel 彩蛋解锁状态，默认关闭，不持久化。
     bool pastelEggUnlocked_ = false;
     QString adviceOrigin_ = QStringLiteral("rule");

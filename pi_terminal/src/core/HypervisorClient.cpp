@@ -59,6 +59,14 @@ HypervisorClient::HypervisorClient(QObject *parent) : QObject(parent)
     adviceModelVariant_ = saved == QStringLiteral("fast") ? QStringLiteral("fast")
                                                           : QStringLiteral("full");
     showPastelLogo_ = settings.value(QStringLiteral("advice/showPastelLogo"), true).toBool();
+    cloudAdviceAuto_ = settings.value(QStringLiteral("advice/cloud/autoEnabled"), true).toBool();
+    cloudAdviceIntervalMin_ =
+        qBound(1, settings.value(QStringLiteral("advice/cloud/intervalMin"), 30).toInt(), 1440);
+    // 每分钟检查一次是否到点（间隔本身是分钟级，tick 粒度 60 s 足够）。
+    autoAdviceTimer_ = new QTimer(this);
+    autoAdviceTimer_->setInterval(60 * 1000);
+    connect(autoAdviceTimer_, &QTimer::timeout, this, &HypervisorClient::tickAutoAdvice);
+    autoAdviceTimer_->start();
     // 彩蛋状态刻意不持久化：每次启动都回到「hyper 智能助手」，必须重新
     // 连点标题 5 次才会出现 pastel 形态。顺手把历史版本写进去的值清掉。
     settings.remove(QStringLiteral("advice/pastelEgg"));
@@ -1400,6 +1408,81 @@ void HypervisorClient::setShowPastelLogo(bool on)
     settings.setValue(QStringLiteral("advice/showPastelLogo"), showPastelLogo_);
     settings.sync();
     emit showPastelLogoChanged();
+}
+
+bool HypervisorClient::cloudAdviceAvailable() const
+{
+    // 「边存在」= 出端端点已配置（来自部署环境变量、cloud.json 或配对回填）。
+    return l1out_ && l1out_->configured();
+}
+
+QString HypervisorClient::cloudAdviceUnavailableReason() const
+{
+    if (!l1out_ || !l1out_->configured())
+        return QStringLiteral("未发现边或边端点未配置");
+    // 通道未授权时云推理同样跑不起来（§4.7 的门控）。
+    if (!gate_ || !gate_->allow(QStringLiteral("advice")))
+        return QStringLiteral("联网权限未开放「智能建议」通道");
+    if (privacy_ && !privacy_->personalizationEnabled())
+        return QStringLiteral("个性化分析已关闭");
+    return QString();
+}
+
+int HypervisorClient::cloudAdviceLastRunAgoSec() const
+{
+    if (lastAutoAdviceMs_ <= 0) return -1;
+    return static_cast<int>((QDateTime::currentMSecsSinceEpoch() - lastAutoAdviceMs_) / 1000);
+}
+
+void HypervisorClient::setCloudAdviceAuto(bool on)
+{
+    if (cloudAdviceAuto_ == on) return;
+    cloudAdviceAuto_ = on;
+    QSettings settings;
+    settings.setValue(QStringLiteral("advice/cloud/autoEnabled"), cloudAdviceAuto_);
+    settings.sync();
+    emit cloudAdviceAutoChanged();
+    emit cloudAdviceStateChanged();
+}
+
+void HypervisorClient::setCloudAdviceIntervalMin(int minutes)
+{
+    // 产品要求：最小单位分钟；上下界给 1 min – 24 h。
+    const int bounded = qBound(1, minutes, 1440);
+    if (cloudAdviceIntervalMin_ == bounded) return;
+    cloudAdviceIntervalMin_ = bounded;
+    QSettings settings;
+    settings.setValue(QStringLiteral("advice/cloud/intervalMin"), cloudAdviceIntervalMin_);
+    settings.sync();
+    emit cloudAdviceIntervalChanged();
+    emit cloudAdviceStateChanged();
+}
+
+void HypervisorClient::tickAutoAdvice()
+{
+    // 边状态可能随时变化（配对/断连/通道授权），每次都发一次，
+    // 让 QML 的置灰与「上次 N 分钟前」跟着刷新。
+    emit cloudAdviceStateChanged();
+
+    if (!cloudAdviceAuto_) return;
+    if (!cloudAdviceAvailable()) return;
+    if (!cloudAdviceUnavailableReason().isEmpty()) return;
+    // 没有模块上下文时不自动跑（还没打开过任何模块页）。
+    if (lastModuleId_ <= 0) return;
+    // 推理进行中/正在刷新时不叠加。
+    if (localInference_ || busy_) return;
+    if (!connected_ || !helloDone_) return;
+
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    const qint64 intervalMs = static_cast<qint64>(cloudAdviceIntervalMin_) * 60 * 1000;
+    if (lastAutoAdviceMs_ > 0 && now - lastAutoAdviceMs_ < intervalMs) return;
+
+    lastAutoAdviceMs_ = now;
+    qInfo("cloud advice: auto run module=%d interval=%dmin",
+          lastModuleId_, cloudAdviceIntervalMin_);
+    // 走与「提建议」同一条链路：本地先出建议，随后 maybeRequestL1Out() 追边/云。
+    // 不设置 QML 的 adviceRequestedByUser，所以不会弹「推理中」窗口。
+    requestLocalAdvice();
 }
 
 void HypervisorClient::setPastelEggUnlocked(bool on)

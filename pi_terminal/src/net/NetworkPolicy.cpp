@@ -79,6 +79,17 @@ Policy defaults() {
     return policy;
 }
 
+Policy initialPolicy() {
+    Policy policy;
+    for (const QString &id : kApps) {
+        // 产品决策（覆盖 §4.7 对 advice 的「默认关闭」）：边存在即自动上报云推理，
+        // 所以首次生成策略时 advice 默认放行；其余六个通道维持默认拒绝。
+        const bool enabled = id == QLatin1String("advice");
+        policy.apps.append(AppPolicy{id, enabled});
+    }
+    return policy;
+}
+
 bool parse(const QJsonObject &root, Policy *out, QString *error) {
     if (!out) return false;
     const QString schema = root.value(QStringLiteral("schema")).toString();

@@ -46,10 +46,25 @@ private slots:
 
     void defaultIsDenyEverywhere()
     {
+        // 产品决策（覆盖 §4.7 对 advice 的默认关闭）：云推理要求「边存在即自动
+        // 上报」，所以 advice 是唯一默认放行的通道。其余六个通道仍默认拒绝，
+        // 且 NetworkPolicy::defaults()（策略文件损坏时的回落）仍是全拒。
         NetworkGate gate;
         const QJsonObject channels = NetPolicy::build(gate).value(QStringLiteral("channels")).toObject();
-        for (auto it = channels.begin(); it != channels.end(); ++it)
-            QCOMPARE(it.value().toObject().value(QStringLiteral("enabled")).toBool(), false);
+        for (auto it = channels.begin(); it != channels.end(); ++it) {
+            const bool expected = it.key() == QLatin1String("advice");
+            QCOMPARE(it.value().toObject().value(QStringLiteral("enabled")).toBool(), expected);
+        }
+        for (const NetworkPolicy::AppPolicy &app : NetworkPolicy::defaults().apps)
+            QCOMPARE(app.enabled, false);
+    }
+
+    void initialPolicyOnlyEnablesAdvice()
+    {
+        for (const NetworkPolicy::AppPolicy &app : NetworkPolicy::initialPolicy().apps) {
+            const bool expected = app.id == QLatin1String("advice");
+            QCOMPARE(app.enabled, expected);
+        }
     }
 
     void weatherAndTimeSyncDoNotFollowEachOther()

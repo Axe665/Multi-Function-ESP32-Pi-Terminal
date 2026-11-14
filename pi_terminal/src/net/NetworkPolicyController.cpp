@@ -96,9 +96,16 @@ void NetworkPolicyController::refresh() {
     policy_ = NetworkPolicy::loadFile(path_, &error);
     loaded_ = error.isEmpty();
     if (!loaded_) {
-        // 读不到/损坏 = 默认拒绝；不要沿用上次的内存策略。
-        policy_ = NetworkPolicy::defaults();
-        lastError_ = error;
+        // 分两种情况：文件**不存在**（首次运行）用 initialPolicy 给一个可用起点
+        // （advice 默认放行）；文件**存在但损坏/不可读**必须 fail-closed 全拒，
+        // 不能因为解析失败就退回宽松默认。
+        if (QFileInfo::exists(path_)) {
+            policy_ = NetworkPolicy::defaults();
+            lastError_ = error;
+        } else {
+            policy_ = NetworkPolicy::initialPolicy();
+            lastError_.clear();
+        }
     } else {
         lastError_.clear();
     }

@@ -158,7 +158,10 @@ private:
     bool weatherAllowed_ = false;
     bool timeSyncAllowed_ = false;
     bool updatesAllowed_ = false;
-    bool adviceAllowed_ = false;
+    // 产品决策（覆盖 v2.3 §4.7 的「advice 通道默认关闭」）：
+    // 云推理要求「边存在即自动上报」，所以 advice 通道默认放行。
+    // 其余六个通道维持默认关闭 —— 这一条只对 advice 生效。
+    bool adviceAllowed_ = true;
 
     // 模块实例 → 是否允许公网。缺省拒绝。
     QHash<QString, bool> moduleAllowed_;

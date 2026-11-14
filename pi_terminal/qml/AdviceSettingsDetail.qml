@@ -261,6 +261,95 @@ ColumnLayout {
         }
     }
 
+    // ------------------------------------------------------ 云推理（经边）
+    // 产品需求：边存在时默认把**脱敏趋势**自动上报给边做云推理；用户可关。
+    // 边不可用（未发现/端点未配/通道未授权/关了个性化）时整组置灰不可改。
+    SettingsGroup {
+        objectName: "adviceSettingsCloud"
+        visible: root.section === 1
+        Layout.fillWidth: true
+        iconName: "cloud"
+        title: I18n.t("云推理（经边）")
+        subtitle: I18n.t("自动上报脱敏趋势，由边/云端模型给建议")
+        accentColor: "#35a9ff"
+
+        ColumnLayout {
+            Layout.fillWidth: true
+            spacing: Theme.gap / 2
+
+            // 不可用原因：放在最上面，用户一眼知道为什么点不动。
+            CarText {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                fontPixelSize: Theme.fontNote
+                visible: !hypervisorClient.cloudAdviceAvailable
+                         || hypervisorClient.cloudAdviceUnavailableReason !== ""
+                color: Theme.warning
+                text: hypervisorClient.cloudAdviceUnavailableReason
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: Theme.gap
+                CarText {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    text: I18n.t("自动云推理")
+                }
+                Switch {
+                    objectName: "adviceCloudAutoSwitch"
+                    checked: hypervisorClient.cloudAdviceAuto
+                    // 边不可用时置灰：没有边就只能本地推理，这个开关没有意义。
+                    enabled: hypervisorClient.cloudAdviceAvailable
+                             && hypervisorClient.cloudAdviceUnavailableReason === ""
+                    onToggled: hypervisorClient.cloudAdviceAuto = checked
+                    implicitHeight: Theme.hit
+                }
+            }
+
+            CarText {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                fontPixelSize: Theme.fontNote
+                subdued: true
+                enabled: hypervisorClient.cloudAdviceAvailable
+                text: I18n.t("间隔 %1 分钟自动上报一次（最小 1 分钟）")
+                      .arg(hypervisorClient.cloudAdviceIntervalMin)
+            }
+
+            // 间隔档位：分钟级，最小 1 min。档位之外的当前值会额外显示成「自定义」。
+            Flow {
+                Layout.fillWidth: true
+                spacing: Theme.gap / 2
+                enabled: hypervisorClient.cloudAdviceAvailable
+                       && hypervisorClient.cloudAdviceAuto
+                Repeater {
+                    model: [1, 5, 15, 30, 60, 120, 240]
+                    delegate: CarButton {
+                        required property var modelData
+                        text: modelData < 60 ? I18n.t("%1 分钟").arg(modelData)
+                                             : I18n.t("%1 小时").arg(modelData / 60)
+                        checked: hypervisorClient.cloudAdviceIntervalMin === modelData
+                        onClicked: hypervisorClient.cloudAdviceIntervalMin = modelData
+                    }
+                }
+            }
+
+            CarText {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                fontPixelSize: Theme.fontNote
+                subdued: true
+                visible: hypervisorClient.cloudAdviceLastRunAgoSec >= 0
+                text: {
+                    const sec = hypervisorClient.cloudAdviceLastRunAgoSec
+                    if (sec < 60) return I18n.t("上次自动上报：%1 秒前").arg(sec)
+                    return I18n.t("上次自动上报：%1 分钟前").arg(Math.floor(sec / 60))
+                }
+            }
+        }
+    }
+
     // ------------------------------------------------------ 网络（只读状态）
     // WiFi 配网与边发现/配对都在「设置 → 网络连接管理」里：同一功能原来有两套
     // 界面，状态字段还不一致。这里只显示当前状态并指路。
