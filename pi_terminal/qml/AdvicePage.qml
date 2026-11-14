@@ -200,6 +200,17 @@ Item {
     // 只有用户主动点「提建议」触发的推理结束才给通知；
     // 登录/重连导致的 localInference 归零不算（之前会误弹「推理完成」）。
     property bool adviceRequestedByUser: false
+    // 上一次「用户主动请求」成功后拿到的建议签名。用来区分「有新建议」和
+    // 「daemon 返回了和上次一模一样的几条」——后者内容没有任何变化，不给提示
+    // 的话用户只会觉得按钮坏了（第二次点击确实什么都看不到）。
+    property string lastAdviceSignature: ""
+    function adviceSignature() {
+        const rows = hypervisorClient.advice || []
+        const parts = []
+        for (let i = 0; i < rows.length; ++i)
+            parts.push((rows[i].ruleId || "") + ":" + (rows[i].text || ""))
+        return parts.join("|")
+    }
     function requestAdvice() {
         const result = hypervisorClient.requestLocalAdvice()
         console.log("ADVICE_CLICK ok=" + result.ok + " err=" + (result.error || ""))
@@ -1300,7 +1311,21 @@ Item {
                 return
             }
             const hasAdvice = (hypervisorClient.advice || []).length > 0
-            root.finishInference(hasAdvice, hasAdvice ? "" : I18n.t("本次没有新的建议，可稍后再试"))
+            if (!hasAdvice) {
+                root.finishInference(false, I18n.t("本次没有新的建议，可稍后再试"))
+                return
+            }
+            // 有建议，但和上一次完全一样：内容没变，仍然要给一句提示，
+            // 否则点第二次看起来「什么都没发生」。
+            const signature = root.adviceSignature()
+            const unchanged = root.lastAdviceSignature !== "" && signature === root.lastAdviceSignature
+            root.lastAdviceSignature = signature
+            // applyInferenceFinish 在 hasAdvice=true 时只关弹窗、忽略文案，
+            // 所以「内容没变」必须走 false 分支才能把提示显示出来；
+            // 建议列表本身不受影响（advice_ 仍然非空）。
+            root.finishInference(!unchanged, unchanged
+                ? I18n.t("没有新的建议，当前这几条仍然适用")
+                : "")
         }
     }
 }

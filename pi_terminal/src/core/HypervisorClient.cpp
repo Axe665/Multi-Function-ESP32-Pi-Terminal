@@ -853,9 +853,14 @@ QVariantMap HypervisorClient::requestLocalAdvice()
             emit adviceGenerationStarted();
             return;
         }
+        // 顺序与异步推送那条一致：先把内容写进 advice_，再结束推理态。
+        // onLocalInferenceChanged 挂在 stateChanged 上，是同步跑的；先发信号
+        // 会让它读到上一次的旧值（首次为空），于是明明拿到建议也判成
+        // hasAdvice=false，弹出「本次没有新的建议」。28ca275 只修了推送路径，
+        // 这里漏了——同步返回（无文案模型改写）走的就是这条。
+        applyAdvicePayload(result.value(QStringLiteral("advice")).toObject());
         localInference_ = false;
         emit stateChanged();
-        applyAdvicePayload(result.value(QStringLiteral("advice")).toObject());
         // 方案 §4.5：user-side 默认出端。本地先回一版，随后把脱敏趋势交给
         // 边/云端模型；成功则覆盖本地结果（source=api），失败保留本地。
         maybeRequestL1Out(generation_);
