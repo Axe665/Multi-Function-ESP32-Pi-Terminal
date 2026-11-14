@@ -12,6 +12,82 @@ Rectangle {
     property var historyPoints: []
     property string storeMessage: ""
 
+    // ---- 建议（方案 §4.5）----
+    // 宿主注入的 appAdvice 负责“当前用户 + 本模块”的建议与历史；
+    // 页面只做展示，不接触 user_id、数据库或 IPC。
+    property bool showAdvice: false
+    property var adviceItems: []
+    property var historyItems: []
+    property string adviceStatus: ""
+    property bool adviceBusy: false
+
+    function requestAdviceNow() {
+        if (typeof appAdvice === "undefined" || !appAdvice) return
+        adviceBusy = true
+        adviceStatus = "refreshing"
+        appAdvice.request({ windowMs: 300000 })
+        appAdvice.loadHistory()
+    }
+    function formatTime(ms) {
+        if (!ms) return "--"
+        return new Date(Number(ms)).toLocaleString(Qt.locale("zh_CN"), "MM-dd hh:mm")
+    }
+    function riskOf(item) {
+        if (!item) return "normal"
+        return item.risk === "alert" ? "alert" : item.risk === "watch" ? "watch" : "normal"
+    }
+    function riskText(risk) { return risk === "alert" ? "需关注" : risk === "watch" ? "留意" : "正常" }
+    function alertCount() {
+        let n = 0
+        for (let i = 0; i < historyItems.length; ++i) if (riskOf(historyItems[i]) === "alert") ++n
+        for (let j = 0; j < adviceItems.length; ++j) if (riskOf(adviceItems[j]) === "alert") ++n
+        return n
+    }
+    // 入口条右侧的徽标只放“有信息量的数字”：有需关注就先说需关注，
+    // 否则说条数，都没有才退回“查看”。不要放一个永远不变的箭头。
+    function badgeText() {
+        const n = alertCount()
+        if (n > 0) return "需关注 " + n
+        if (adviceItems.length > 0) return adviceItems.length + " 条建议"
+        if (historyItems.length > 0) return historyItems.length + " 条记录"
+        return "查看"
+    }
+    function summaryLine() {
+        if (typeof appAdvice === "undefined" || !appAdvice) return "连接宿主后可查看端侧生成的养护建议"
+        if (!appAdvice.ready) return "登录后可查看端侧生成的养护建议"
+        if (adviceBusy || adviceStatus === "refreshing") return "正在根据最近 5 分钟环境数据生成建议…"
+        if (adviceStatus === "error") return "生成失败：" + (appAdvice.lastError || "未知原因")
+        const first = adviceItems.length > 0 ? adviceItems[0] : (historyItems.length > 0 ? historyItems[0] : null)
+        if (first && first.text) return first.text
+        return "当前没有需要提醒的异常，植物状态平稳"
+    }
+    function currentAdvice() { return adviceItems.length > 0 ? adviceItems[0] : null }
+    function otherAdvices() {
+        // 当前建议单独展示，剩下的作为「同批其它提示」。
+        const out = []
+        for (let i = 1; i < adviceItems.length; ++i) out.push(adviceItems[i])
+        return out
+    }
+
+    Connections {
+        target: typeof appAdvice !== "undefined" ? appAdvice : null
+        function onAdviceReady(requestId, payload) {
+            page.adviceBusy = false
+            page.adviceItems = (payload && payload.items) ? payload.items : []
+            page.adviceStatus = page.adviceItems.length > 0 ? "ready" : "NO_ADVICE"
+        }
+        function onAdviceFailed(requestId, code) {
+            page.adviceBusy = false
+            page.adviceStatus = "error"
+        }
+        function onHistoryChanged() {
+            page.historyItems = appAdvice ? appAdvice.history : []
+        }
+        function onStateChanged() {
+            if (appAdvice && appAdvice.ready) appAdvice.loadHistory()
+        }
+    }
+
     function refreshHistory() {
         if (typeof moduleData === "undefined" || !moduleData) return
         historyPoints = moduleData.historySeries(7 * 24 * 3600 * 1000, 60 * 60 * 1000)
@@ -33,7 +109,10 @@ Rectangle {
         else { storeMessage = ""; page.refreshHistory() }
     }
 
-    Component.onCompleted: refreshHistory()
+    Component.onCompleted: {
+        refreshHistory()
+        if (typeof appAdvice !== "undefined" && appAdvice && appAdvice.ready) appAdvice.loadHistory()
+    }
 
     Connections {
         target: typeof moduleData !== "undefined" ? moduleData : null
@@ -59,15 +138,66 @@ Rectangle {
     }
     Material.theme: Material.Light
     Material.accent: "#23734f"
-    implicitHeight: content.height + 40
+    implicitHeight: (page.showAdvice ? adviceContent.height : content.height) + 40
     color: "#edf4ed"
     radius: 20
     function number(v) { return v === null || v === undefined || typeof v === "boolean" ? NaN : Number(v) }
     function format(v, d) { return isFinite(v) ? v.toFixed(d) : "--" }
     Timer { interval: 1000; running: page.visible; repeat: true; onTriggered: page.clock = Date.now() }
+
+    // ===================================================== 首页
     Column {
         id: content
+        visible: !page.showAdvice
         x: 20; y: 20; width: parent.width - 40; spacing: 16
+
+        // 建议入口：放在整页最上面。它本身带一句当前建议摘要，
+        // 所以不点进去也能知道植物今天有没有状况。
+        Rectangle {
+            width: parent.width; height: 68; radius: 20; color: "#183f31"
+            // 叶子标记：两个错位的圆构成叶片，和 hero 卡里的 PlantScene 同一套形状语言。
+            Item {
+                x: 14; y: 14; width: 40; height: 40
+                Rectangle { x: 7; y: 2; width: 24; height: 24; radius: 12; color: "#7fbf95" }
+                Rectangle { x: 7; y: 12; width: 24; height: 24; radius: 12; color: "#4e936c" }
+                Rectangle { x: 18.5; y: 24; width: 3; height: 14; radius: 1.5; color: "#cfe6d6" }
+            }
+            Column {
+                x: 68; y: 12; spacing: 3
+                width: parent.width - 68 - badge.width - 44
+                Text { text: "种植建议"; color: "#f0f6dd"; font.pixelSize: 17; font.bold: true }
+                Text {
+                    width: parent.width; text: page.summaryLine()
+                    color: "#b3cdba"; font.pixelSize: 13
+                    elide: Text.ElideRight; maximumLineCount: 1
+                }
+            }
+            Rectangle {
+                id: badge
+                anchors.right: parent.right; anchors.rightMargin: 16
+                anchors.verticalCenter: parent.verticalCenter
+                height: 32; radius: 16
+                width: badgeLabel.implicitWidth + 26
+                color: page.alertCount() > 0 ? "#7a3a2c" : "#2b5141"
+                Text {
+                    id: badgeLabel
+                    anchors.centerIn: parent
+                    text: page.badgeText()
+                    color: page.alertCount() > 0 ? "#ffd9cc" : "#cfe6d6"
+                    font.pixelSize: 13
+                }
+            }
+            MouseArea {
+                anchors.fill: parent
+                cursorShape: Qt.PointingHandCursor
+                onClicked: {
+                    page.showAdvice = true
+                    if (typeof appAdvice !== "undefined" && appAdvice && appAdvice.ready)
+                        page.requestAdviceNow()
+                }
+            }
+        }
+
         Row {
             width: parent.width; spacing: 12
             Column {
@@ -151,6 +281,202 @@ Rectangle {
         Text {
             width: parent.width; wrapMode: Text.Wrap; font.pixelSize: 12; color: "#58705f"
             text: "最后更新：" + (page.latest.received_at ? new Date(Number(page.latest.received_at)).toLocaleString(Qt.locale("zh_CN"), "MM-dd hh:mm:ss") : "尚未收到数据") + "   ·   本地采集，不依赖天气互联网服务"
+        }
+    }
+
+    // ===================================================== 建议页
+    Column {
+        id: adviceContent
+        visible: page.showAdvice
+        x: 20; y: 20; width: parent.width - 40; spacing: 14
+
+        Row {
+            width: parent.width; spacing: 12
+            Rectangle {
+                width: 48; height: 48; radius: 24; color: "#e6efe5"
+                Text { anchors.centerIn: parent; text: "‹"; font.pixelSize: 26; color: "#275d3d"; anchors.verticalCenterOffset: -1 }
+                MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: page.showAdvice = false }
+            }
+            Column {
+                width: parent.width - 48 - 12 - 118 - 12; height: 48; spacing: 2
+                anchors.verticalCenter: parent.verticalCenter
+                Text { text: "种植建议"; color: "#163d2e"; font.pixelSize: 24; font.bold: true }
+                Text {
+                    width: parent.width; color: "#58705f"; font.pixelSize: 12
+                    elide: Text.ElideRight; maximumLineCount: 1
+                    text: typeof appAdvice === "undefined" || !appAdvice
+                          ? "宿主未连接"
+                          : !appAdvice.ready ? "登录后可用"
+                          : "依据最近 5 分钟数据 · 端侧规则 + 本地模型"
+                }
+            }
+            Button {
+                id: adviceButton
+                width: 118; height: 48
+                enabled: typeof appAdvice !== "undefined" && appAdvice && appAdvice.ready && !page.adviceBusy
+                onClicked: page.requestAdviceNow()
+                contentItem: Text {
+                    text: page.adviceBusy ? "生成中…" : "提建议"
+                    color: adviceButton.enabled ? "white" : "#9db3a4"
+                    font.pixelSize: 16; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
+                }
+                background: Rectangle {
+                    radius: 24
+                    color: adviceButton.enabled ? (adviceButton.pressed ? "#1f5c3c" : "#286f49") : "#e6efe5"
+                }
+            }
+        }
+
+        // 当前建议：与 hero 卡同一深绿，是整页唯一的强对比块。
+        Rectangle {
+            width: parent.width; radius: 22; color: "#183f31"
+            height: currentInner.height + 36
+            Column {
+                id: currentInner
+                x: 18; y: 18; width: parent.width - 36; spacing: 12
+                Row {
+                    width: parent.width; spacing: 10
+                    Text {
+                        text: "当前建议"; color: "#f0f6dd"; font.pixelSize: 20; font.bold: true
+                        width: parent.width - riskChip.width - 10
+                    }
+                    Rectangle {
+                        id: riskChip
+                        visible: page.currentAdvice() !== null
+                        height: 30; radius: 15; width: riskLabel.implicitWidth + 24
+                        color: page.riskOf(page.currentAdvice()) === "alert" ? "#7a3a2c"
+                             : page.riskOf(page.currentAdvice()) === "watch" ? "#6b5a2a" : "#2b5141"
+                        Text {
+                            id: riskLabel; anchors.centerIn: parent
+                            text: page.riskText(page.riskOf(page.currentAdvice()))
+                            color: page.riskOf(page.currentAdvice()) === "alert" ? "#ffd9cc"
+                                 : page.riskOf(page.currentAdvice()) === "watch" ? "#f4e4b8" : "#cfe6d6"
+                            font.pixelSize: 13
+                        }
+                    }
+                }
+                Text {
+                    width: parent.width; wrapMode: Text.Wrap
+                    color: "#e8f3dd"; font.pixelSize: 17; lineHeight: 1.25
+                    text: {
+                        if (page.adviceBusy) return "正在根据最近 5 分钟环境数据生成建议…"
+                        const current = page.currentAdvice()
+                        if (current && current.text) return current.text
+                        if (page.adviceStatus === "NO_ADVICE") return "当前数据没有命中需要提醒的规则，植物状态平稳。"
+                        if (page.historyItems.length > 0) return "本次未生成新建议；下方是已记录的 " + page.historyItems.length + " 条历史建议。"
+                        return "还没有建议。点右上角「提建议」，端侧会按当前温湿度与光照生成一条。"
+                    }
+                }
+                Row {
+                    width: parent.width; spacing: 18
+                    visible: page.currentAdvice() !== null
+                    Text {
+                        color: "#9dbfa8"; font.pixelSize: 12
+                        text: "置信度 " + page.format(page.number(page.currentAdvice() ? page.currentAdvice().confidence : NaN), 2)
+                    }
+                    Text {
+                        color: "#9dbfa8"; font.pixelSize: 12
+                        text: "生成于 " + page.formatTime(page.currentAdvice() ? page.currentAdvice().generated_at : 0)
+                    }
+                }
+                // 同批其它提示：不抢当前建议的位置，做安静的第二层。
+                Repeater {
+                    model: page.otherAdvices()
+                    Rectangle {
+                        width: parent.width; radius: 12; color: "#2b5141"
+                        height: otherText.implicitHeight + 20
+                        Rectangle {
+                            x: 0; y: 10; width: 3; height: parent.height - 20; radius: 1.5
+                            color: page.riskOf(modelData) === "alert" ? "#e29a86"
+                                 : page.riskOf(modelData) === "watch" ? "#dfc47f" : "#7fbf95"
+                        }
+                        Text {
+                            id: otherText
+                            x: 14; y: 10; width: parent.width - 26; wrapMode: Text.Wrap
+                            color: "#d8eacb"; font.pixelSize: 14
+                            text: modelData.text
+                        }
+                    }
+                }
+            }
+        }
+
+        // 历史汇总：先是统计，再是倒序明细。
+        Rectangle {
+            width: parent.width; radius: 20; color: "#ffffff"; border.color: "#d8e4d9"
+            height: historyInner.height + 28
+            Column {
+                id: historyInner
+                x: 16; y: 14; width: parent.width - 32; spacing: 12
+                Row {
+                    width: parent.width; spacing: 10
+                    Text { text: "历史建议"; color: "#193f2e"; font.pixelSize: 20; font.bold: true
+                           width: parent.width - summaryRow.width - 10 }
+                    Row {
+                        id: summaryRow
+                        spacing: 8
+                        Rectangle {
+                            height: 28; radius: 14; width: totalLabel.implicitWidth + 22; color: "#eef4ee"
+                            Text { id: totalLabel; anchors.centerIn: parent; color: "#33503f"; font.pixelSize: 12
+                                   text: "共 " + page.historyItems.length + " 条" }
+                        }
+                        Rectangle {
+                            height: 28; radius: 14; width: alertLabel.implicitWidth + 22
+                            color: page.alertCount() > 0 ? "#f7e4e0" : "#eef4ee"
+                            Text { id: alertLabel; anchors.centerIn: parent; font.pixelSize: 12
+                                   color: page.alertCount() > 0 ? "#a1352b" : "#33503f"
+                                   text: "需关注 " + page.alertCount() + " 条" }
+                        }
+                    }
+                }
+                Rectangle { width: parent.width; height: 1; color: "#e4ece4" }
+                Repeater {
+                    model: page.historyItems
+                    Item {
+                        width: parent.width
+                        height: lineText.implicitHeight + metaRow.height + 14
+                        Rectangle {
+                            x: 0; y: 4; width: 3; height: parent.height - 10; radius: 1.5
+                            color: page.riskOf(modelData) === "alert" ? "#c8695a"
+                                 : page.riskOf(modelData) === "watch" ? "#c9a86a" : "#7fbf95"
+                        }
+                        Text {
+                            id: lineText
+                            x: 14; width: parent.width - 14
+                            wrapMode: Text.Wrap; font.pixelSize: 14; color: "#33503f"
+                            lineHeight: 1.2
+                            text: modelData.text
+                        }
+                        Item {
+                            id: metaRow
+                            x: 14; y: lineText.implicitHeight + 4
+                            width: parent.width - 14; height: 18
+                            Text {
+                                anchors.left: parent.left
+                                text: page.formatTime(modelData.generated_at)
+                                color: "#7b9182"; font.pixelSize: 12
+                            }
+                            Text {
+                                anchors.right: parent.right
+                                text: page.riskText(page.riskOf(modelData))
+                                      + (modelData.confidence !== undefined ? "  ·  置信度 " + page.format(page.number(modelData.confidence), 2) : "")
+                                color: page.riskOf(modelData) === "alert" ? "#a1352b" : "#7b9182"
+                                font.pixelSize: 12
+                            }
+                        }
+                    }
+                }
+                Text {
+                    width: parent.width; visible: page.historyItems.length === 0
+                    wrapMode: Text.Wrap; font.pixelSize: 13; color: "#7b9182"
+                    text: "还没有历史建议。提建议之后，每一条都会记录在当前用户的加密库里，只在本模块可见。"
+                }
+            }
+        }
+
+        Text {
+            width: parent.width; wrapMode: Text.Wrap; font.pixelSize: 12; color: "#58705f"
+            text: "建议由端侧规则与本地模型生成，不联网；不同植物品种的最佳温湿度不同，请结合实际情况判断。"
         }
     }
 }
