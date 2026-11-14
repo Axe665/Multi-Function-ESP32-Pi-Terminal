@@ -64,7 +64,7 @@ class HypervisorClient : public QObject {
     Q_PROPERTY(bool showPastelLogo READ showPastelLogo WRITE setShowPastelLogo
                NOTIFY showPastelLogoChanged)
     // pastel 彩蛋：正常形态是「hyper 智能助手」，连点标题 5 次才露出
-    // 「hyper pastel v1.0」这个身份与图案开关。状态持久化。
+    // 「hyper pastel v1.0」这个身份与图案开关。状态刻意不持久化。
     Q_PROPERTY(bool pastelEggUnlocked READ pastelEggUnlocked WRITE setPastelEggUnlocked
                NOTIFY pastelEggUnlockedChanged)
 
@@ -248,7 +248,7 @@ private:
     QString adviceModelVariant_ = QStringLiteral("full");
     // 品牌图案开关，QSettings 持久化（advice/showPastelLogo）。
     bool showPastelLogo_ = true;
-    // pastel 彩蛋解锁状态（advice/pastelEgg），默认关闭。
+    // pastel 彩蛋解锁状态，默认关闭，不持久化。
     bool pastelEggUnlocked_ = false;
     QString adviceOrigin_ = QStringLiteral("rule");
     QString lastError_;

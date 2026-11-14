@@ -819,8 +819,11 @@ Item {
                               + I18n.t(" 智能建议设置")
                         // 与「语音播报」「显示与个性化」同一套彩蛋触发：连点标题 5 次。
                         // 这里标题是普通 CarText，所以自己记计数（1.8s 内连续才算）。
-                        TapHandler {
-                            onTapped: root.tapPastelEggTitle()
+                        // 用 MouseArea 而不是 TapHandler：CarText 内部是自绘文本，
+                        // TapHandler 挂上去拿不到点击。
+                        MouseArea {
+                            anchors.fill: parent
+                            onClicked: root.tapPastelEggTitle()
                         }
                     }
                     IconButton {

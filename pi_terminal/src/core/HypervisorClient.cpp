@@ -59,7 +59,10 @@ HypervisorClient::HypervisorClient(QObject *parent) : QObject(parent)
     adviceModelVariant_ = saved == QStringLiteral("fast") ? QStringLiteral("fast")
                                                           : QStringLiteral("full");
     showPastelLogo_ = settings.value(QStringLiteral("advice/showPastelLogo"), true).toBool();
-    pastelEggUnlocked_ = settings.value(QStringLiteral("advice/pastelEgg"), false).toBool();
+    // 彩蛋状态刻意不持久化：每次启动都回到「hyper 智能助手」，必须重新
+    // 连点标题 5 次才会出现 pastel 形态。顺手把历史版本写进去的值清掉。
+    settings.remove(QStringLiteral("advice/pastelEgg"));
+    pastelEggUnlocked_ = false;
     // 方案 §4.5：L1-out 出端；无 endpoint 时 request() 立即回退本地。
     l1out_ = new L1OutClient(this);
     // 建议来源要能在正常页面看到（不只是调试页）。
@@ -1347,9 +1350,7 @@ void HypervisorClient::setPastelEggUnlocked(bool on)
 {
     if (pastelEggUnlocked_ == on) return;
     pastelEggUnlocked_ = on;
-    QSettings settings;
-    settings.setValue(QStringLiteral("advice/pastelEgg"), pastelEggUnlocked_);
-    settings.sync();
+    // 不写 QSettings：彩蛋是当次会话的临时状态。
     emit pastelEggUnlockedChanged();
 }
 
