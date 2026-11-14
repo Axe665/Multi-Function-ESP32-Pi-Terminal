@@ -112,22 +112,38 @@ int TerminalRuntime::run() {
             const auto hex32 = [](quint32 seed) {
                 return QStringLiteral("%1").arg(seed, 32, 16, QLatin1Char('0'));
             };
-            connection.attach({{"schema", "p0-control-v1"},
-                               {"event", "attach"},
-                               {"bridge_id", "bridge-demo"},
-                               {"key_id", "00"},
-                               {"boot_id", hex32(1)},
-                               {"session_id", hex32(2)},
-                               {"uptime_ms", 0},
-                               {"event_id", 1},
-                               {"ttl_ms", 3000},
-                               {"slot_id", 0},
-                               {"binding_generation", hex32(3)},
-                               {"device_id", "demo-device"},
-                               {"module_id", 80},
-                               {"module_instance", "desktop-demo"},
-                               {"module_config", QJsonObject{{"schema", "module-transport-v1"},
-                                   {"transport_mode", "fixed_hotspot_lan"}, {"package_transport", "data"}}}});
+            // 演示模式一次注入一批模块，方便人工核对「左侧模块汇总」在多个
+            // 模块并存时的排版与选中效果。全部是假身份，不会连上任何真实设备。
+            struct DemoModule { int id; const char *instance; const char *label; };
+            static const DemoModule kDemoModules[] = {
+                {80, "desktop-demo",   "智能盆栽"},
+                {81, "demo-air",       "空气质量"},
+                {82, "demo-water",     "水质监测"},
+                {83, "demo-bp",        "血压计"},
+                {84, "demo-scale",     "体重秤"},
+                {85, "demo-light",     "环境光"},
+            };
+            quint32 demoEventId = 1;
+            for (const DemoModule &demo : kDemoModules) {
+                connection.attach({{"schema", "p0-control-v1"},
+                                   {"event", "attach"},
+                                   {"bridge_id", "bridge-demo"},
+                                   {"key_id", "00"},
+                                   {"boot_id", hex32(1)},
+                                   {"session_id", hex32(2)},
+                                   {"uptime_ms", 0},
+                                   {"event_id", double(demoEventId++)},
+                                   {"ttl_ms", 3000},
+                                   // 每个模块占不同插槽；都用 0 会互相覆盖，
+                                   // 最后只剩一张卡（实测 cards=1）。
+                                   {"slot_id", demo.id - 80},
+                                   {"binding_generation", hex32(3)},
+                                   {"device_id", QStringLiteral("demo-device-%1").arg(demo.id)},
+                                   {"module_id", demo.id},
+                                   {"module_instance", QString::fromLatin1(demo.instance)},
+                                   {"module_config", QJsonObject{{"schema", "module-transport-v1"},
+                                       {"transport_mode", "fixed_hotspot_lan"}, {"package_transport", "data"}}}});
+            }
         });
     }
     if (options_.isSet("open-module")) {

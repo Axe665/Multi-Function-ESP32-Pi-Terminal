@@ -86,7 +86,8 @@ Item {
             const cards = connectionManager.cards || []
             for (let i = 0; i < cards.length; ++i) {
                 const card = cards[i]
-                add(card.moduleId || card.id || 0, card.name || card.instance || "", true)
+                add(card.moduleId || card.id || 0,
+                    card.title || card.instance || "", true)
             }
         }
         for (let i = 0; i < root.groups.length; ++i)
@@ -245,9 +246,9 @@ Item {
             id: contentLoader
 
             width: Math.max(0, flick.width)
-            // 双栏给满高，GridLayout 的 fillHeight 才有空间可分；
-            // 单栏用内容高（Loader.implicitHeight 来自 item，不与自身 height 循环）。
-            height: root.twoPane ? Math.max(0, flick.height) : implicitHeight
+            // 一律按内容高。原来双栏钉成 flick.height：整行永远等于视口，
+            // 左栏加了模块列表之后比视口长，只能溢出到卡片外，页面也不会滚动。
+            height: Math.max(0, implicitHeight)
             // 只用宽度判定，不用 active：--window-size 的首帧 active 已经是 true，
             // 但 width 还是 0，此时实例化 ColumnLayout 会算出 0 宽并报 polish loop。
             active: root.width >= 240
@@ -323,9 +324,8 @@ Item {
                 // 双栏时给明确高度（视口减页头），刻意不用 fillHeight：
                 // fillHeight 会让本行高度依赖 ColumnLayout 的剩余空间分配，
                 // 而 ColumnLayout 的 implicitHeight 又依赖本行，形成收敛循环。
-                Layout.preferredHeight: root.twoPane
-                                       ? Math.max(0, flick.height - headerRow.implicitHeight - Theme.gap)
-                                       : -1
+                // 行高按内容：左栏含模块列表，可能比视口高，交给整页滚动。
+                Layout.preferredHeight: -1
                 // 底部留一格：卡片圆角不能贴着页面边缘被裁掉。
                 Layout.bottomMargin: Theme.gap
                 columns: root.twoPane ? 2 : 1
@@ -342,7 +342,9 @@ Item {
                     objectName: "adviceAssistantPane"
                     Layout.fillWidth: !root.twoPane
                     Layout.preferredWidth: root.twoPane ? root.leftPaneWidth : -1
-                    Layout.fillHeight: root.twoPane
+                    // implicitHeight 现在由 Rectangle 自己算准，不再 fillHeight：
+                    // 钉在行高上会让「身份 + 模块列表」超出卡片被裁掉。
+                    Layout.alignment: Qt.AlignTop
                     radius: Theme.shapeLarge
                     color: Theme.surface
                     border.color: Theme.outlineVariant
@@ -473,8 +475,20 @@ Item {
                                 text: I18n.t("%1 个").arg(root.moduleEntries.length)
                             }
                         }
-                        ColumnLayout {
+                        Flickable {
                             Layout.fillWidth: true
+                            // 固定可视高度，模块多时在列表内部滚动。外层 Rectangle
+                            // 现在按 assistantInner.implicitHeight 算高度，Flickable
+                            // 必须给确定高度才会被计入。
+                            implicitHeight: 110 * root.uiScale
+                            clip: true
+                            contentWidth: width
+                            contentHeight: moduleListColumn.implicitHeight
+                            boundsBehavior: Flickable.StopAtBounds
+
+                        ColumnLayout {
+                            id: moduleListColumn
+                            width: parent.width
                             spacing: 2 * Theme.scaleFactor
 
                             Rectangle {
@@ -547,6 +561,7 @@ Item {
                                     }
                                 }
                             }
+                        }
                         }
                     }
                 }
