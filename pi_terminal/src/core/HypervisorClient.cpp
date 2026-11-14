@@ -613,9 +613,13 @@ void HypervisorClient::onReadyRead()
         const QString pushRequestId = pushResult.value(QStringLiteral("request_id")).toString();
         if (!pendingAdviceRequestId_.isEmpty() && pushRequestId == pendingAdviceRequestId_) {
             pendingAdviceRequestId_.clear();
+            // 顺序：先把内容写进 advice_，再结束推理态。
+            // onLocalInferenceChanged 是同一次 stateChanged 里同步跑的，它会
+            // 立刻读 advice 判断「本次有没有建议」；先发信号会让它读到推送前
+            // 的旧值（空），于是明明拿到 1 条也判成「本次没有新的建议」。
+            applyAdvicePayload(pushResult.value(QStringLiteral("advice")).toObject());
             localInference_ = false;
             emit stateChanged();
-            applyAdvicePayload(pushResult.value(QStringLiteral("advice")).toObject());
             // 异步文案这条路也要出端，不能只有同步路径才追云端。
             maybeRequestL1Out(generation_);
         }
@@ -822,10 +826,15 @@ QVariantMap HypervisorClient::requestLocalAdvice()
         if (!response.value(QStringLiteral("ok")).toBool()) {
             // 真失败才结束推理态。让 UI 区分「真跑了但没建议」与「请求失败」，
             // 别再统一显示「推理完成」。
-            localInference_ = false;
-            emit stateChanged();
+            //
+            // 顺序很关键：必须先写 adviceError_ 再发 stateChanged。QML 的
+            // onLocalInferenceChanged 是挂在 stateChanged 上的，它在同一个回调里
+            // 读 adviceError —— 先发信号会让它读到上一次的旧值（通常为空），
+            // 于是 NO_ADVICE 被当成「没有新建议」，错误码文案永远不生效。
             adviceError_ = code.isEmpty() ? QStringLiteral("FAILED") : code;
             emit adviceErrorChanged();
+            localInference_ = false;
+            emit stateChanged();
             return;
         }
         const QJsonObject result = response.value(QStringLiteral("result")).toObject();
