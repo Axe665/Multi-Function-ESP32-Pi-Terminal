@@ -393,10 +393,9 @@ Item {
                                 // 左半区域里居中；尺寸受左栏高度约束——目标屏上卡片只有
                                 // 约 213dp，再大就会把下面三行顶出卡片。
                                 Layout.alignment: Qt.AlignVCenter | Qt.AlignHCenter
-                                // 72 而不是 104：左栏现在要同时装身份和模块列表，
-                                // 徽章小一圈能多让出一行列表的高度。
-                                Layout.preferredWidth: Math.min(72 * root.uiScale,
-                                                                 (root.leftPaneWidth - Theme.gap * 3) / 3)
+                                // 放大到 96：徽章仍在文字左侧。
+                                Layout.preferredWidth: Math.min(96 * root.uiScale,
+                                                                 (root.leftPaneWidth - Theme.gap * 3) / 2.4)
                                 Layout.preferredHeight: Layout.preferredWidth
                                 source: "qrc:/pastel/pastel-head.svg"
                                 sourceSize.width: Layout.preferredWidth * 3
@@ -417,9 +416,10 @@ Item {
                                     Layout.fillWidth: true
                                     fontPixelSize: Theme.fontStrong
                                     wrapMode: Text.Wrap
-                                    // 隐藏品牌图案后整行只剩文字，左对齐会显得歪，改成居中。
+                                    // 徽章在左，文字靠右；徽章关掉后整行只剩文字，
+                                    // 动态改回居中，否则会贴在左边缘显得空。
                                     horizontalAlignment: hypervisorClient.showPastelLogo
-                                                         ? Text.AlignLeft : Text.AlignHCenter
+                                                         ? Text.AlignRight : Text.AlignHCenter
                                     text: "hyper pastel O1"
                                 }
                                 CarText {
@@ -428,6 +428,8 @@ Item {
                                     fontPixelSize: Theme.fontNote
                                     subdued: true
                                     wrapMode: Text.Wrap
+                                    horizontalAlignment: hypervisorClient.showPastelLogo
+                                                         ? Text.AlignRight : Text.AlignHCenter
                                     text: I18n.t("智能建议助手")
                                 }
                             }
@@ -437,7 +439,9 @@ Item {
                         CarText {
                             objectName: "adviceAssistantState"
                             Layout.fillWidth: true
-                            horizontalAlignment: Text.AlignHCenter
+                            // 与上面两行保持一致：有徽章靠右，无徽章居中。
+                            horizontalAlignment: hypervisorClient.showPastelLogo
+                                                 ? Text.AlignRight : Text.AlignHCenter
                             subdued: true
                             wrapMode: Text.Wrap
                             text: {
