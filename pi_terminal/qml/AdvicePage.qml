@@ -65,6 +65,75 @@ Item {
     // 口径沿用旧页：按模块分组；组间按组内最高 risk，组内按时间。
     property int pageSize: 20
     property int visibleCount: 20
+    // ------------------------------------------------------ 左侧模块汇总
+    property int selectedModuleId: 0
+    property int selectedHistoryModuleId: 0
+    readonly property var moduleEntries: {
+        const seen = ({})
+        const out = []
+        function add(id, name, connected) {
+            if (!id) return
+            if (seen[id]) {
+                if (name && !seen[id].name) seen[id].name = name
+                if (connected) seen[id].connected = true
+                return
+            }
+            const entry = { moduleId: id, name: name || "", connected: connected }
+            seen[id] = entry
+            out.push(entry)
+        }
+        if (typeof connectionManager !== "undefined" && connectionManager) {
+            const cards = connectionManager.cards || []
+            for (let i = 0; i < cards.length; ++i) {
+                const card = cards[i]
+                add(card.moduleId || card.id || 0, card.name || card.instance || "", true)
+            }
+        }
+        for (let i = 0; i < root.groups.length; ++i)
+            add(root.groups[i].moduleId, "", false)
+        out.sort(function(a, b) { return a.moduleId - b.moduleId })
+        return out
+    }
+    function moduleLabel(entry) {
+        if (!entry) return ""
+        if (entry.name) return entry.name
+        return entry.moduleId > 0 ? I18n.t("模块 %1").arg(entry.moduleId) : I18n.t("未知模块")
+    }
+    function adviceCountFor(moduleId) {
+        for (let i = 0; i < root.groups.length; ++i)
+            if (root.groups[i].moduleId === moduleId) return root.groups[i].rows.length
+        return 0
+    }
+    readonly property var visibleGroups: {
+        if (root.selectedModuleId === 0) return root.groups
+        const out = []
+        for (let i = 0; i < root.groups.length; ++i)
+            if (root.groups[i].moduleId === root.selectedModuleId) out.push(root.groups[i])
+        return out
+    }
+    readonly property var historyModules: {
+        const seen = ({})
+        const out = []
+        const rows = hypervisorClient.adviceHistory || []
+        for (let i = 0; i < rows.length; ++i) {
+            const id = rows[i].module_id || 0
+            if (seen[id]) { seen[id] += 1; continue }
+            seen[id] = 1
+            out.push({ moduleId: id, count: 0 })
+        }
+        for (let i = 0; i < out.length; ++i) out[i].count = seen[out[i].moduleId]
+        out.sort(function(a, b) { return a.moduleId - b.moduleId })
+        return out
+    }
+    readonly property var filteredHistory: {
+        const rows = hypervisorClient.adviceHistory || []
+        if (root.selectedHistoryModuleId === 0) return rows
+        const out = []
+        for (let i = 0; i < rows.length; ++i)
+            if ((rows[i].module_id || 0) === root.selectedHistoryModuleId) out.push(rows[i])
+        return out
+    }
+
     readonly property var groups: {
         const order = { alert: 3, watch: 2, info: 1 }
         const byModule = {}
@@ -91,7 +160,8 @@ Item {
     }
     readonly property int visibleAdviceCount: {
         let total = 0
-        for (let i = 0; i < root.groups.length; ++i) total += root.groups[i].rows.length
+        for (let i = 0; i < root.visibleGroups.length; ++i)
+            total += root.visibleGroups[i].rows.length
         return total
     }
     // 方案 §5.2：边链路状态在界面上要看得见（原来只有调试面板里才有）。
@@ -263,17 +333,27 @@ Item {
                 rowSpacing: Theme.gap
 
                 // ---------------- 左栏：助手身份与主行动
-                SettingsGroup {
+                // 不用 SettingsGroup：它内部是 Column，而子项用的是 ColumnLayout 的
+                // Layout 属性（在 Column 里不生效），implicitHeight 会算成一个极小值
+                // （实测 24）。于是 GridLayout 认为这一栏只有 24 高，任何「按内容变高」
+                // 的写法都失效。这里换成自管高度的 Rectangle，内部用一个真正的
+                // ColumnLayout，implicitHeight 才准确。
+                Rectangle {
                     objectName: "adviceAssistantPane"
                     Layout.fillWidth: !root.twoPane
                     Layout.preferredWidth: root.twoPane ? root.leftPaneWidth : -1
                     Layout.fillHeight: root.twoPane
-                    // 品牌位自己承担识别，不再叠 SettingsGroup 的 Material 图标。
-                    headerVisible: false
-                    accentColor: Theme.pastel
+                    radius: Theme.shapeLarge
+                    color: Theme.surface
+                    border.color: Theme.outlineVariant
+                    border.width: 1
+                    implicitHeight: assistantInner.implicitHeight + Theme.gap * 2
 
                     ColumnLayout {
-                        Layout.fillWidth: true
+                        id: assistantInner
+                        x: Theme.gap
+                        y: Theme.gap
+                        width: Math.max(1, parent.width - Theme.gap * 2)
                         // 行距压到 gap/4：卡片高度只有约 213dp，头像放大后要给它腾地方。
                         spacing: Theme.gap / 4
 
@@ -371,6 +451,103 @@ Item {
                                 onClicked: hypervisorClient.markAdviceRead()
                             }
                         }
+
+                        // ---------------- 模块汇总（左选右看）
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.topMargin: Theme.gap / 2
+                            implicitHeight: 1
+                            color: Theme.outlineVariant
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: Theme.gap / 2
+                            CarText {
+                                Layout.fillWidth: true
+                                fontPixelSize: Theme.fontLabel
+                                text: I18n.t("模块")
+                            }
+                            CarText {
+                                fontPixelSize: Theme.fontNote
+                                subdued: true
+                                text: I18n.t("%1 个").arg(root.moduleEntries.length)
+                            }
+                        }
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 2 * Theme.scaleFactor
+
+                            Rectangle {
+                                Layout.fillWidth: true
+                                implicitHeight: Theme.hit * 0.75
+                                radius: Theme.shapeSmall
+                                color: root.selectedModuleId === 0
+                                       ? Theme.surfaceContainerHigh : "transparent"
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: Theme.gap / 2
+                                    anchors.rightMargin: Theme.gap / 2
+                                    spacing: Theme.gap / 2
+                                    CarText {
+                                        Layout.fillWidth: true
+                                        elide: Text.ElideRight
+                                        text: I18n.t("全部模块")
+                                    }
+                                    CarText {
+                                        fontPixelSize: Theme.fontNote
+                                        subdued: true
+                                        text: (hypervisorClient.advice || []).length
+                                    }
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    onClicked: root.selectedModuleId = 0
+                                }
+                            }
+
+                            Repeater {
+                                model: root.moduleEntries
+                                delegate: Rectangle {
+                                    required property var modelData
+                                    Layout.fillWidth: true
+                                    implicitHeight: Theme.hit * 0.75
+                                    radius: Theme.shapeSmall
+                                    color: root.selectedModuleId === modelData.moduleId
+                                           ? Theme.surfaceContainerHigh : "transparent"
+                                    RowLayout {
+                                        anchors.fill: parent
+                                        anchors.leftMargin: Theme.gap / 2
+                                        anchors.rightMargin: Theme.gap / 2
+                                        spacing: Theme.gap / 2
+                                        Rectangle {
+                                            Layout.preferredWidth: 8 * root.uiScale
+                                            Layout.preferredHeight: 8 * root.uiScale
+                                            radius: width / 2
+                                            color: modelData.connected
+                                                   ? Theme.pastel : Theme.disabledText
+                                        }
+                                        CarText {
+                                            Layout.fillWidth: true
+                                            elide: Text.ElideRight
+                                            text: root.moduleLabel(modelData)
+                                        }
+                                        CarText {
+                                            fontPixelSize: Theme.fontNote
+                                            subdued: true
+                                            text: root.adviceCountFor(modelData.moduleId)
+                                        }
+                                    }
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        onClicked: {
+                                            root.selectedModuleId = modelData.moduleId
+                                            if (modelData.moduleId > 0)
+                                                hypervisorClient.refresh(modelData.moduleId)
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -421,7 +598,7 @@ Item {
                             }
 
                             Repeater {
-                                model: root.groups
+                                model: root.visibleGroups
                                 delegate: ColumnLayout {
                                     required property var modelData
                                     Layout.fillWidth: true
@@ -490,7 +667,7 @@ Item {
                                 Layout.fillWidth: true
                                 Layout.topMargin: Theme.gap
                                 spacing: Theme.gap / 2
-                                visible: root.groups.length === 0
+                                visible: root.visibleGroups.length === 0
                                 Image {
                                     visible: hypervisorClient.showPastelLogo
                                     Layout.alignment: Qt.AlignHCenter
@@ -904,12 +1081,100 @@ Item {
                     text: I18n.t("还没有历史建议。规则建议会在数据上报时自动产生。")
                 }
 
-                Flickable {
+                RowLayout {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    clip: true
-                    contentWidth: width
-                    contentHeight: historyColumn.implicitHeight
+                    spacing: Theme.gap
+
+                    // 左：历史里出现过的模块
+                    Rectangle {
+                        Layout.preferredWidth: Math.min(220 * root.uiScale,
+                                                        Math.max(150 * root.uiScale,
+                                                                 parent.width * 0.3))
+                        Layout.fillHeight: true
+                        radius: Theme.shapeMedium
+                        color: Theme.surfaceContainer
+                        border.width: 1
+                        border.color: Theme.outlineVariant
+
+                        ColumnLayout {
+                            anchors.fill: parent
+                            anchors.margins: Theme.gap / 2
+                            spacing: 2 * Theme.scaleFactor
+
+                            Rectangle {
+                                Layout.fillWidth: true
+                                implicitHeight: Theme.hit * 0.75
+                                radius: Theme.shapeSmall
+                                color: root.selectedHistoryModuleId === 0
+                                       ? Theme.surfaceContainerHigh : "transparent"
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: Theme.gap / 2
+                                    anchors.rightMargin: Theme.gap / 2
+                                    spacing: Theme.gap / 2
+                                    CarText {
+                                        Layout.fillWidth: true
+                                        elide: Text.ElideRight
+                                        fontPixelSize: Theme.fontNote
+                                        text: I18n.t("全部模块")
+                                    }
+                                    CarText {
+                                        fontPixelSize: Theme.fontCaption
+                                        subdued: true
+                                        text: (hypervisorClient.adviceHistory || []).length
+                                    }
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    onClicked: root.selectedHistoryModuleId = 0
+                                }
+                            }
+
+                            Repeater {
+                                model: root.historyModules
+                                delegate: Rectangle {
+                                    required property var modelData
+                                    Layout.fillWidth: true
+                                    implicitHeight: Theme.hit * 0.75
+                                    radius: Theme.shapeSmall
+                                    color: root.selectedHistoryModuleId === modelData.moduleId
+                                           ? Theme.surfaceContainerHigh : "transparent"
+                                    RowLayout {
+                                        anchors.fill: parent
+                                        anchors.leftMargin: Theme.gap / 2
+                                        anchors.rightMargin: Theme.gap / 2
+                                        spacing: Theme.gap / 2
+                                        CarText {
+                                            Layout.fillWidth: true
+                                            elide: Text.ElideRight
+                                            fontPixelSize: Theme.fontNote
+                                            text: modelData.moduleId > 0
+                                                  ? I18n.t("模块 %1").arg(modelData.moduleId)
+                                                  : I18n.t("未知模块")
+                                        }
+                                        CarText {
+                                            fontPixelSize: Theme.fontCaption
+                                            subdued: true
+                                            text: modelData.count
+                                        }
+                                    }
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        onClicked: root.selectedHistoryModuleId = modelData.moduleId
+                                    }
+                                }
+                            }
+                            Item { Layout.fillHeight: true }
+                        }
+                    }
+
+                    Flickable {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        clip: true
+                        contentWidth: width
+                        contentHeight: historyColumn.implicitHeight
                     boundsBehavior: Flickable.StopAtBounds
                     ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
@@ -919,7 +1184,7 @@ Item {
                         spacing: Theme.gap / 2
 
                         Repeater {
-                            model: hypervisorClient.adviceHistory || []
+                            model: root.filteredHistory
                             delegate: Rectangle {
                                 id: historyRow
                                 required property var modelData
@@ -987,6 +1252,7 @@ Item {
                     }
                 }
             }
+        }
         }
     }
 
