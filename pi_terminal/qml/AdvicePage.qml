@@ -284,6 +284,7 @@ Item {
 
                             Image {
                                 objectName: "adviceAssistantBadge"
+                                visible: hypervisorClient.showPastelLogo
                                 // 左半区域里居中；尺寸受左栏高度约束——目标屏上卡片只有
                                 // 约 213dp，再大就会把下面三行顶出卡片。
                                 Layout.alignment: Qt.AlignVCenter | Qt.AlignHCenter
@@ -309,6 +310,9 @@ Item {
                                     Layout.fillWidth: true
                                     fontPixelSize: Theme.fontStrong
                                     wrapMode: Text.Wrap
+                                    // 隐藏品牌图案后整行只剩文字，左对齐会显得歪，改成居中。
+                                    horizontalAlignment: hypervisorClient.showPastelLogo
+                                                         ? Text.AlignLeft : Text.AlignHCenter
                                     text: "hyper pastel O1"
                                 }
                                 CarText {
@@ -488,6 +492,7 @@ Item {
                                 spacing: Theme.gap / 2
                                 visible: root.groups.length === 0
                                 Image {
+                                    visible: hypervisorClient.showPastelLogo
                                     Layout.alignment: Qt.AlignHCenter
                                     Layout.preferredWidth: 72 * root.uiScale
                                     Layout.preferredHeight: 72 * root.uiScale

@@ -60,9 +60,14 @@ class HypervisorClient : public QObject {
                NOTIFY adviceModelVariantChanged)
     // 建议页/角标（方案 §4.3/§4.5）：未读 = 未读的 watch+alert，忽略到状态变化才恢复。
     Q_PROPERTY(int adviceUnreadCount READ adviceUnreadCount NOTIFY adviceChanged)
+    // 建议页是否显示 pastel 品牌图案（左栏徽章与空状态各一处）。默认显示。
+    Q_PROPERTY(bool showPastelLogo READ showPastelLogo WRITE setShowPastelLogo
+               NOTIFY showPastelLogoChanged)
 
     QString adviceModelVariant() const { return adviceModelVariant_; }
     void setAdviceModelVariant(const QString &variant);
+    bool showPastelLogo() const { return showPastelLogo_; }
+    void setShowPastelLogo(bool on);
     void pushAdviceModelVariant();
     Q_PROPERTY(bool localInference READ localInference NOTIFY stateChanged)
     // 上一次 advice.req 的 daemon 错误码（NO_ADVICE 等）；空串表示成功或无错误。
@@ -151,6 +156,7 @@ public:
 signals:
     void stateChanged();
     void adviceModelVariantChanged();
+    void showPastelLogoChanged();
     void adviceChanged();
     void adviceHistoryChanged();
     void adviceCollectiveChanged();
@@ -233,6 +239,8 @@ private:
     QString adviceSource_ = QStringLiteral("local");
     // 本地模型档位（full/fast），QSettings 持久化并在 hello 后同步给 daemon。
     QString adviceModelVariant_ = QStringLiteral("full");
+    // 品牌图案开关，QSettings 持久化（advice/showPastelLogo）。
+    bool showPastelLogo_ = true;
     QString adviceOrigin_ = QStringLiteral("rule");
     QString lastError_;
     QVariantList advice_;

@@ -63,6 +63,23 @@ ColumnLayout {
             }
             // 边证书剩余天数在「设置 → 隐私与数据」，磁盘可用与 mDNS 状态在
             // 「设置 → 网络连接管理 / 关于本机」。这里只留建议链路本身的状态。
+            // 品牌图案开关：只影响本页两处 pastel 图案，不动任何数据与建议逻辑。
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: Theme.gap
+                CarText {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    fontPixelSize: Theme.fontNote
+                    text: I18n.t("显示 pastel 品牌图案")
+                }
+                Switch {
+                    objectName: "adviceShowPastelLogo"
+                    checked: hypervisorClient.showPastelLogo
+                    onToggled: hypervisorClient.showPastelLogo = checked
+                    implicitHeight: Theme.hit
+                }
+            }
             CarText {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
