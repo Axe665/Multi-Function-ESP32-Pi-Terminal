@@ -13,6 +13,7 @@
 #include "hypervisor/SharedStudentAdvisor.h"
 
 #include <QHash>
+#include <memory>
 #include <QJsonObject>
 #include <QObject>
 #include <QPair>
@@ -241,7 +242,18 @@ private:
     bool requireHelloSignature_ = true;
     bool requireModuleSchema_ = false;
     bool groupAnalyticsEnabled_ = false;
-    ReadOnlyDb readDb_;
+    // 方案 §4.2「按用户/模块/过期时间限定」：只读授权必须按会话隔离。
+    // 原来 readDb_ / expiresAt / backfilled 都是引擎级单值，B 的 db.grant 会
+    // 直接 close 掉 A 的连接（10 用户轮换时 A 的补读被打断），过期审计还会
+    // 记到当前请求的 session 上（subject 错位）。
+    struct ReadGrant {
+        std::unique_ptr<ReadOnlyDb> db;
+        qint64 expiresAtMs = 0;
+        int backfilledRows = 0;
+        QString userId;
+    };
+    QHash<QString, std::shared_ptr<ReadGrant>> readGrants_;  // key = session userKey
+    ReadGrant *grantFor(const QString &userKey) const;
     AnalyticsStore analytics_;
     OutboxSender outboxSender_;
     DeviceAdvertiser *advertiser_ = nullptr;

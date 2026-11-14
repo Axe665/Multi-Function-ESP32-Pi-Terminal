@@ -936,9 +936,12 @@ QVector<UserDatabase::ModuleRecord> UserDatabase::queryModuleRecords(
     QString sql = QStringLiteral(
         "SELECT id, module_id, instance, record, kind, schema_version, retention_days,"
         " recorded_at, received_at, source, payload, valid FROM module_records"
-        // v16：迁移行统一 module_id=0（旧表无 module_id），查询要能一并读到，
-        // 否则旧数据在 30 天 DROP 后对 UI 永久不可见。
-        " WHERE (module_id=? OR module_id=0) AND recorded_at<=?");
+        // 本模块自己的行，加上「迁移行且 instance 与本模块一致」的行。
+        // v16 用的是 "module_id=? OR module_id=0"：迁移行统一写 module_id=0
+        // （旧三表没有模块归属），于是任何模块都能读到全部迁移数据
+        // （违反 §3.3「跨模块访问直接拒绝」）。这里收紧为按 instance 归属，
+        // 既保住「旧数据在 30 天 DROP 后仍对原模块可见」，又不跨模块泄漏。
+        " WHERE (module_id=? OR (module_id=0 AND instance=?)) AND recorded_at<=?");
     if (fromMs >= 0) sql += QStringLiteral(" AND recorded_at>=?");
     if (!record.isEmpty()) sql += QStringLiteral(" AND record=?");
     if (!instance.isEmpty()) sql += QStringLiteral(" AND instance=?");
@@ -948,6 +951,9 @@ QVector<UserDatabase::ModuleRecord> UserDatabase::queryModuleRecords(
     if (!store_->prepare(sql, &stmt)) return out;
     int index = 1;
     store_->bindInt(stmt, index++, moduleId);
+    // 迁移行的归属判定：instance 为空时绑空串，不会匹配任何迁移行（迁移行
+    // 的 instance 记的是旧 device_id，非空）。
+    store_->bindText(stmt, index++, instance.isEmpty() ? QString() : instance);
     store_->bindInt(stmt, index++, upper);
     if (fromMs >= 0) store_->bindInt(stmt, index++, fromMs);
     if (!record.isEmpty()) store_->bindText(stmt, index++, record);

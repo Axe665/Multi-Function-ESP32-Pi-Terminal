@@ -1270,12 +1270,25 @@ QJsonObject HypervisorEngine::health(qint64 nowMs) const
             {QStringLiteral("minimum_bytes"), static_cast<double>(storageMinimumBytes())},
             {QStringLiteral("low"), storageAvailable >= 0 && storageAvailable < storageMinimumBytes()},
         }},
-        {QStringLiteral("read_db"), QJsonObject{
-            {QStringLiteral("granted"),
-             readDb_.isOpen() && (grantExpiresAtMs_ == 0 || nowMs <= grantExpiresAtMs_)},
-            {QStringLiteral("expires_at"), static_cast<double>(grantExpiresAtMs_)},
-            {QStringLiteral("backfilled"), backfilledRows_},
-        }},
+        {QStringLiteral("read_db"), [this, nowMs] {
+            // 授权按会话隔离，health 汇总：任一开放 + 最晚过期 + 累计回填。
+            bool granted = false;
+            qint64 latestExpiry = 0;
+            int backfilled = 0;
+            for (const auto &grant : readGrants_) {
+                if (!grant) continue;
+                if (grant->db && grant->db->isOpen()
+                    && (grant->expiresAtMs == 0 || nowMs <= grant->expiresAtMs)) {
+                    granted = true;
+                    latestExpiry = qMax(latestExpiry, grant->expiresAtMs);
+                }
+                backfilled += grant->backfilledRows;
+            }
+            return QJsonObject{{QStringLiteral("granted"), granted},
+                               {QStringLiteral("expires_at"), static_cast<double>(latestExpiry)},
+                               {QStringLiteral("backfilled"), backfilled},
+                               {QStringLiteral("sessions"), readGrants_.size()}};
+        }()},
         // 方案 §11.4：端内可自证的数据质量指标（批次到达率/补传完整率需边侧对账）。
         // 方案 §4.3：文案后端的可用性与实际加载的模型文件，便于验收定位。
         // 方案 §5.9：端侧 mDNS 广播（_orpi-device._tcp）是否在跑。
@@ -1470,13 +1483,24 @@ void HypervisorEngine::appendAudit(const Session &session, const QString &event,
 
 void HypervisorEngine::expireGrant(qint64 nowMs, const Session *session)
 {
-    if (grantExpiresAtMs_ <= 0 || nowMs <= grantExpiresAtMs_) return;
-    if (readDb_.isOpen() && session)
-        appendAudit(*session, QStringLiteral("db.grant.expire"), 0, backfilledRows_,
+    // 只清理**该会话自己的**授权。原来这里操作引擎级单值，B 的任何请求都会
+    // 顺手把 A 的只读连接关掉（10 用户轮换时 A 的补读被打断）。
+    if (!session || session->userKey.isEmpty()) return;
+    const auto it = readGrants_.find(session->userKey);
+    if (it == readGrants_.end() || !*it) return;
+    ReadGrant &grant = **it;
+    if (grant.expiresAtMs <= 0 || nowMs <= grant.expiresAtMs) return;
+    if (grant.db && grant.db->isOpen())
+        appendAudit(*session, QStringLiteral("db.grant.expire"), 0, grant.backfilledRows,
                     QStringLiteral("expired"), nowMs);
-    readDb_.close();
-    grantExpiresAtMs_ = 0;
-    backfilledRows_ = 0;
+    if (grant.db) grant.db->close();
+    readGrants_.erase(it);
+}
+
+HypervisorEngine::ReadGrant *HypervisorEngine::grantFor(const QString &userKey) const
+{
+    const auto it = readGrants_.constFind(userKey);
+    return it == readGrants_.constEnd() || !*it ? nullptr : it->get();
 }
 
 QJsonObject HypervisorEngine::dbGrant(const QJsonObject &params, Session *session, qint64 nowMs)
@@ -1521,30 +1545,38 @@ QJsonObject HypervisorEngine::dbGrant(const QJsonObject &params, Session *sessio
         return ipc::failure(QString(), QStringLiteral("INVALID_ARGUMENT"),
                             QStringLiteral("ttl_ms must be 60s..600s"));
 
-    if (readDb_.isOpen()) {
-        appendAudit(*session, QStringLiteral("db.grant.revoke"), 0, backfilledRows_,
+    // 每个会话一份授权：B 的 db.grant 不再关掉 A 的连接。
+    auto &slot = readGrants_[session->userKey];
+    if (!slot) slot = std::make_shared<ReadGrant>();
+    ReadGrant &grant = *slot;
+    grant.userId = session->userId;
+    if (grant.db && grant.db->isOpen()) {
+        appendAudit(*session, QStringLiteral("db.grant.revoke"), 0, grant.backfilledRows,
                     QStringLiteral("replaced"), nowMs);
-        readDb_.close();
+        grant.db->close();
     }
     QString error;
-    if (!readDb_.open(dbPath, key, &error)) {
+    grant.db = std::make_unique<ReadOnlyDb>();
+    if (!grant.db->open(dbPath, key, &error)) {
         key.fill('\0');
+        grant.db.reset();
+        readGrants_.remove(session->userKey);
         appendAudit(*session, QStringLiteral("db.grant"), 0, 0, error, nowMs);
         return ipc::failure(QString(), QStringLiteral("STORAGE_UNAVAILABLE"), error);
     }
     key.fill('\0');
-    grantExpiresAtMs_ = nowMs + ttlMs;
-    backfilledRows_ = 0;
+    grant.expiresAtMs = nowMs + ttlMs;
+    grant.backfilledRows = 0;
     // 方案 §4.2 的“补读/对账”：只读直连拉近 7 天，全部走回填通道进特征库。
     // 方案 §4.2：授权可限定到单个模块（module_id），未指定才回填该用户全部模块。
     const int grantModuleId = params.value(QStringLiteral("module_id")).toInt();
-    const ReadOnlyDb::QueryResult rows = readDb_.recordsSince(
+    const ReadOnlyDb::QueryResult rows = grant.db->recordsSince(
         nowMs - 7LL * 24 * 60 * 60 * 1000, nowMs + 5LL * 60 * 1000, 2000,
         (grantModuleId > 0 && grantModuleId <= 255) ? grantModuleId : 0);
     if (!rows.ok) {
         appendAudit(*session, QStringLiteral("db.read"), 0, 0, rows.error, nowMs);
-        readDb_.close();
-        grantExpiresAtMs_ = 0;
+        grant.db->close();
+        grant.expiresAtMs = 0;
         return ipc::failure(QString(), QStringLiteral("STORAGE_UNAVAILABLE"), rows.error);
     }
     // 方案 §4.2：补读同样要过包内 schema —— 否则被篡改的宿主可以经只读通道
@@ -1568,7 +1600,7 @@ QJsonObject HypervisorEngine::dbGrant(const QJsonObject &params, Session *sessio
             continue;
         }
         if (store_.ingest(session->userKey, record, nowMs, true).accepted) {
-            ++backfilledRows_;
+            ++grant.backfilledRows;
             ++backfilledByModule[record.moduleId];
         }
     }
@@ -1583,9 +1615,9 @@ QJsonObject HypervisorEngine::dbGrant(const QJsonObject &params, Session *sessio
     }
     return ipc::success(QString(), withAck(QJsonObject{
         {QStringLiteral("grant_id"), ipc::newId()},
-        {QStringLiteral("expires_at"), static_cast<double>(grantExpiresAtMs_)},
+        {QStringLiteral("expires_at"), static_cast<double>(grant.expiresAtMs)},
         {QStringLiteral("readable"), true},
-        {QStringLiteral("backfilled"), backfilledRows_},
+        {QStringLiteral("backfilled"), grant.backfilledRows},
     }));
 }
 

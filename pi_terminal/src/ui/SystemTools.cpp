@@ -343,7 +343,9 @@ void SystemTools::setUiLanguage(const QString &language) {
 SystemTools::SystemTools(QObject *p) : QObject(p), speech_(this) {
     qApp->installEventFilter(this);
     // 不在构造函数里同步解析词典（46 万行，Pi 3B 上 2–6 s），先让首帧出来。
-    QTimer::singleShot(0, this, [this] {
+    // 延后到启动完成之后：singleShot(0) 会落在事件循环第一轮，与启动动画、
+    // 首屏交互、UI 自动化用例的操作窗口重叠，反而把它们卡住。
+    QTimer::singleShot(3000, this, [this] {
         if (!dictionariesLoaded_) loadPinyinDictionaries();
     });
     settingsSyncTimer_.setSingleShot(true);

@@ -517,13 +517,26 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
     // 方案 §0.1-10/§4.7：配对成功后，若部署未指定 endpoint，用配对的边作为出端地址；
     // CA/证书仍来自部署（边侧签发接口待定）。
     QObject::connect(&edgePairing_, &EdgePairing::pairedChanged, &edgePairing_, [this](bool paired) {
-        if (!paired || !baseL1Out_.endpoint.isEmpty()) return;
-        const QString endpoint = edgePairing_.pairedEndpoint();
-        if (endpoint.isEmpty()) return;
+        if (!paired) return;
         L1OutClient::Config config = baseL1Out_;
-        config.endpoint = QUrl(endpoint);
+        if (config.endpoint.isEmpty()) {
+            const QString endpoint = edgePairing_.pairedEndpoint();
+            if (endpoint.isEmpty()) return;
+            config.endpoint = QUrl(endpoint);
+        }
+        // §5.9：配对拿到的设备证书必须接进出端链路，否则「已配对」只是状态，
+        // mTLS 仍用部署环境的旧证书（或没有证书）→ 边侧拒绝。
+        const QString pairedCert = edgePairing_.certificateFile();
+        if (!pairedCert.isEmpty() && QFileInfo::exists(pairedCert)) {
+            config.certFile = pairedCert;
+            // 私钥与证书同目录同名（.crt/.key），配对流程一起写入。
+            QString keyPath = pairedCert;
+            keyPath.replace(QStringLiteral(".crt"), QStringLiteral(".key"));
+            if (QFileInfo::exists(keyPath)) config.keyFile = keyPath;
+        }
         hypervisorClient_.setL1OutConfig(config);
-        qInfo("paired edge endpoint applied: %s", qPrintable(endpoint));
+        qInfo("paired edge applied: endpoint=%s cert=%s",
+              qPrintable(config.endpoint.toString()), qPrintable(config.certFile));
     });
     engine_.rootContext()->setContextProperty("hypervisorClient", &hypervisorClient_);
     hypervisorClient_.start();

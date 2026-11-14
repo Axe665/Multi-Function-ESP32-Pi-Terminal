@@ -88,6 +88,13 @@ void EdgePairing::load()
     paired_ = settings.value(QStringLiteral("paired"), false).toBool() && !pairedAddress_.isEmpty();
     attempts_ = settings.value(QStringLiteral("attempts"), 0).toInt();
     lockedUntil_ = settings.value(QStringLiteral("locked_until"), 0).toLongLong();
+    // 配对时边签发的设备证书要读回来：原来只写不读，重启后 mTLS 材料丢失，
+    // 「配对成功」的状态还在但客户端证书没了（§5.9 发现后仍走 mTLS）。
+    const QString savedCert = settings.value(QStringLiteral("certificate_file")).toString();
+    if (!savedCert.isEmpty() && QFileInfo::exists(savedCert))
+        certificateFile_ = savedCert;
+    else
+        certificateFile_.clear();
     settings.endGroup();
     // 锁定已过期：清空失败计数，允许重新开始。
     if (lockedUntil_ > 0 && nowMs() >= lockedUntil_) {
