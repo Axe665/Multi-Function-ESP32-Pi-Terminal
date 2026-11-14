@@ -1063,7 +1063,15 @@ Item {
     function applyInferenceFinish(hasAdvice, text) {
         console.log("ADVICE_FINISH hasAdvice=" + hasAdvice + " text=" + text)
         if (hasAdvice) {
-            localInferencePopup.close()
+            if (localInferencePopup.visible) {
+                localInferencePopup.close()
+                return
+            }
+            // daemon 同步返回结果时 adviceGenerationStarted 从未发出，弹窗
+            // 自始至终没打开过，这里的 close() 是空操作。用户点「提建议」
+            // 后看到的界面完全没有变化，以为按钮坏了。补一句明确反馈。
+            localInferencePopup.show("info",
+                I18n.t("已获取 %1 条建议").arg((hypervisorClient.advice || []).length))
             return
         }
         // 没有可给的结论：转成需要用户确认的提示，而不是自动消失。
