@@ -393,8 +393,10 @@ Item {
                                 // 左半区域里居中；尺寸受左栏高度约束——目标屏上卡片只有
                                 // 约 213dp，再大就会把下面三行顶出卡片。
                                 Layout.alignment: Qt.AlignVCenter | Qt.AlignHCenter
-                                Layout.preferredWidth: Math.min(104 * root.uiScale,
-                                                                 (root.leftPaneWidth - Theme.gap * 3) / 2)
+                                // 72 而不是 104：左栏现在要同时装身份和模块列表，
+                                // 徽章小一圈能多让出一行列表的高度。
+                                Layout.preferredWidth: Math.min(72 * root.uiScale,
+                                                                 (root.leftPaneWidth - Theme.gap * 3) / 3)
                                 Layout.preferredHeight: Layout.preferredWidth
                                 source: "qrc:/pastel/pastel-head.svg"
                                 sourceSize.width: Layout.preferredWidth * 3
@@ -430,31 +432,29 @@ Item {
                                 }
                             }
                         }
+                        // 状态 · 来源 · 置信度 合成一行。原来占两行，左栏总共只有
+                        // 约 250dp，省下来的这一行直接给了下面的模块列表。
                         CarText {
                             objectName: "adviceAssistantState"
                             Layout.fillWidth: true
                             horizontalAlignment: Text.AlignHCenter
                             subdued: true
                             wrapMode: Text.Wrap
-                            text: root.connectionLabel
-                        }
-
-                        // 来源与置信度：一行说清「这条建议是谁算的、有多确信」。
-                        CarText {
-                            Layout.fillWidth: true
-                            horizontalAlignment: Text.AlignHCenter
-                            color: Theme.pastelSoft
                             text: {
                                 const first = (hypervisorClient.advice || [])[0]
                                 const confidence = first && first.confidence !== undefined
                                     ? Math.round((first.confidence || 0) * 100) + "%" : "—"
-                                return I18n.t("来源 %1 · 置信度 %2").arg(root.originLabel).arg(confidence)
+                                // connectionLabel 本身已经说了「建议来自X」，
+                                // 再拼一次 originLabel 会得到「…本地规则 · 本地规则」。
+                                return root.connectionLabel + " · 置信度 " + confidence
                             }
                         }
                         // 未读：点一下即标记已读（接 HypervisorClient::markAdviceRead）。
                         // 之前只显示数字没有写入点，未读永远不清零。
                         Item {
                             Layout.fillWidth: true
+                            // 没有未读就不占这一行：左栏纵向空间得优先留给模块列表。
+                            visible: hypervisorClient.adviceUnreadCount > 0
                             implicitHeight: unreadText.implicitHeight
                             CarText {
                                 id: unreadText
