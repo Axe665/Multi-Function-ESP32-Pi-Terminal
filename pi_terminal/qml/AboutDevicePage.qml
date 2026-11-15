@@ -449,7 +449,7 @@ RightSlidePage {
                     title: I18n.t("开发者与感谢")
                     subtitle: I18n.t("参与这台终端的人")
 
-                    // 入口行：左侧人数摘要，右侧箭头；悬停时整行提亮。
+                    // 入口行：左侧说明，右侧箭头；悬停时整行提亮。
                     Rectangle {
                         objectName: "creditsEntry"
                         Layout.fillWidth: true
@@ -465,9 +465,9 @@ RightSlidePage {
                             anchors.right: entryChevron.left
                             anchors.rightMargin: Theme.gap / 2
                             anchors.verticalCenter: parent.verticalCenter
-                            text: I18n.t("开发者 D 致谢 T")
-                                      .replace("D", String(credits.developers.length))
-                                      .replace("T", String(credits.thanks.length))
+                            // 不显示人数：名单长度随时会变，写死在入口上既容易过期，
+                            // 也没必要让用户在进页之前先数人头。
+                            text: I18n.t("感谢参与开发、测试与素材创作的人")
                             fontPixelSize: Theme.body
                             color: Theme.foreground
                             elide: Text.ElideRight

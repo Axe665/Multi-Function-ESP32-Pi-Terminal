@@ -2704,6 +2704,13 @@ ApplicationWindow {
     // 目前支持 advice-history / advice-settings。
     function auditPanel(name) {
         if(name==="developer") { win.developerPanelOpen=true; return true }
+        // 致谢页平时是「关于本机」连点版本号的彩蛋，截图/审计需要直接打开它。
+        if(name==="credits") {
+            win.aboutDeviceOpen=true
+            aboutDevicePage.creditsRevealed=true
+            aboutDevicePage.creditsOpen=true
+            return true
+        }
         if(name==="test-mode") { win.testModeOpen=true; return true }
         if(name==="advice-history") { if(advicePage) advicePage.openHistory(); return true }
         // advice-settings 或 advice-settings:<分类序号>（分类序号同 AdviceSettings.cards）
