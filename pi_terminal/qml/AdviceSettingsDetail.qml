@@ -234,10 +234,7 @@ ColumnLayout {
                     }
                 }
             }
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: Theme.gap / 2
-                // 夜间语音播报：默认关。夜里只弹通知不发声，避免吵醒用户。
+            // 夜间语音播报：默认关。夜里只弹通知不发声，避免吵醒用户。
             RowLayout {
                 Layout.fillWidth: true
                 spacing: Theme.gap / 2
@@ -255,6 +252,9 @@ ColumnLayout {
                 }
             }
             // 时段选择与开关同一条件：云推理在用时不接受修改。
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: Theme.gap / 2
                 enabled: hypervisorClient.nightAdviceAvailable
                 opacity: enabled ? 1.0 : 0.45
                 CarText { text: I18n.t("静默时段"); fontPixelSize: Theme.fontNote }
