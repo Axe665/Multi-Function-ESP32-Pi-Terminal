@@ -8,6 +8,7 @@
 #include <mutex>
 #include <thread>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include <QString>
@@ -56,6 +57,23 @@ public:
     /// Anything registered with this method after calling run() will not be instantiated
     void addWorker(const std::string &name, std::function<std::unique_ptr<DatabaseWorker>()> construction);
 
+    /**
+     * @brief Replaces the worker registered under \p name at runtime (adds it if absent)
+     * @param name Registry key of the worker
+     * @param construction Factory invoked on the worker thread to build the new instance
+     *
+     * Used to point a store at a different database file (e.g. a per-user history /
+     * bookmark database) without tearing down the whole application.
+     *
+     * The previous instance is *retired*, not destroyed: callers capture the raw
+     * pointer into queued tasks (`std::ref(m_store)`), so destroying it here would
+     * leave those tasks with a dangling pointer. Retired instances are kept alive
+     * until the scheduler is destroyed. Callers that cache the pointer (see
+     * HistoryManager::reloadFromStore) must refresh it with a task posted *after*
+     * this call — the queue is FIFO, so the refresh observes the new worker.
+     */
+    void replaceWorker(const std::string &name, std::function<std::unique_ptr<DatabaseWorker>()> construction);
+
     /// Starts the worker thread
     void run();
 
@@ -85,6 +103,13 @@ private:
 
     /// Pending tasks
     std::deque<std::function<void()>> m_tasks;
+
+    /// Workers waiting to be (re)built on the worker thread, see replaceWorker()
+    std::deque<std::pair<std::string, std::function<std::unique_ptr<DatabaseWorker>()>>> m_workersToReplace;
+
+    /// Workers displaced by replaceWorker(). Kept alive so queued tasks that already
+    /// captured their raw pointer stay valid.
+    std::vector<std::unique_ptr<DatabaseWorker>> m_retiredWorkers;
 
     /// Callbacks to be executed after insantiating all of the database workers in the worker thread
     std::vector<std::function<void()>> m_initCallbacks;

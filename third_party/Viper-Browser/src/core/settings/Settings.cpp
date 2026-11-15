@@ -66,6 +66,20 @@ QVariant Settings::getValue(BrowserSetting key)
     return m_settings.value(m_settingMap.value(key, QStringLiteral("unknown")));
 }
 
+void Settings::setStorageRoot(const QString &root)
+{
+    QString normalized = root.trimmed();
+    if (normalized.isEmpty())
+        return;
+    if (!normalized.endsWith(QLatin1Char('/')))
+        normalized += QLatin1Char('/');
+
+    QDir().mkpath(normalized);
+    m_storagePath = normalized;
+    m_settings.setValue(QStringLiteral("StoragePath"), normalized);
+    m_settings.sync();
+}
+
 void Settings::setValue(BrowserSetting key, const QVariant &value)
 {
     if (getValue(key) == value)

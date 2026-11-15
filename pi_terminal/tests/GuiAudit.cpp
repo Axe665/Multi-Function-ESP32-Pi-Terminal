@@ -13,6 +13,7 @@
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QJSValue>
 #include <QFile>
 #include <QDir>
 #include <QFont>
@@ -669,6 +670,30 @@ int runGuiAudit(QQuickWindow *window, const QString &outputDirectory) {
                                  "skipped, not faked")
                              .arg(platform.isEmpty()?QStringLiteral("default"):platform));
         }
+
+        // 键盘注入探针：网页里的输入框拿到焦点必须把软键盘弹出来。
+        // 页面内的 focusin 由注入脚本经 console 通道回传（见
+        // Main.qml 的 browserKeyboardScript / handleBrowserKeyboardMessage），
+        // 这条断言覆盖「在网页里点输入框没有任何反应」那个回归。
+        //
+        // 这里额外手动派发一次 focusin：xvfb 下窗口没有真实系统焦点，
+        // Chromium 的 element.focus() 只更新 activeElement、不产生焦点事件序列，
+        // 光靠 focus() 永远等不到。派发的是标准 FocusEvent，走的是页面里同一个
+        // 监听器，不是绕过被测代码。
+        QMetaObject::invokeMethod(web,"runJavaScript",Q_ARG(QString,QStringLiteral(
+            "(function(){var i=document.getElementById('kbprobe');"
+            "if(!i)return;"
+            "i.focus();"
+            "try{i.dispatchEvent(new FocusEvent('focusin',{bubbles:true}))}catch(e){}})()")),
+            Q_ARG(QJSValue,QJSValue()));
+        const bool sawBrowserKeyboard=waitUntil([&]{
+            const QVariant keyboard=window->property("virtualKeyboard");
+            auto *item=keyboard.value<QObject*>();
+            return item && item->property("visible").toBool();
+        },3000);
+        check(sawBrowserKeyboard,"Focusing a page input did not raise the on-screen keyboard");
+        QMetaObject::invokeMethod(window,"dismissScreenKeyboard");
+        QTest::qWait(120);
     }
     page(0);QTest::qWait(200);
     QMetaObject::invokeMethod(window,"auditOpenWindow",Q_ARG(QVariant,QVariant(2)));QTest::qWait(100);

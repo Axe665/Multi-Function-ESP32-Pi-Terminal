@@ -162,106 +162,62 @@ void ViperBrowserController::clearLastError()
 
 void ViperBrowserController::setGuestProfile(bool guest, const QString &guestId)
 {
-    auto *target = profile();
-    if (!target) return;
-
-    // P0-1（最要命的一条）：TerminalApplication 把本函数挂在
-    // SessionManager::changed 上，而 lock()/unlock()/login()/logout() 全都会 emit
-    // changed。锁屏并不会改变 isGuest()/activeUserId()，所以「会话身份没变」时
-    // 必须直接返回 —— 既不清 cookie，也不删访客目录。
-    // 原实现每次 changed 都 deleteAllCookies()，用户锁一次屏就被所有网站登出。
+    // 会话身份没变（锁屏/解锁）时什么都不做：既不清 cookie，也不动标签。
     if (guest == guestActive_ && guestId == guestId_)
         return;
 
-    const QString base = guestBasePath();
     if (guest) {
-        // P2-13：guestId 直接拼路径，先过滤 / 与 ..。
+        // guestId 会被拼进残留目录路径与日志，先过滤 / 与 ..。
         const QString safeId = sanitizeGuestId(guestId);
         if (safeId.isEmpty()) {
-            // 参数非法：不更新 guestActive_/guestId_，保持与真实状态一致，
-            // 免得下次真正的切换被误判成「身份没变」而整段逻辑被跳过。
+            // 参数非法：不更新状态，保持与真实情况一致，
+            // 免得下次真正的切换被误判成「身份没变」而整段跳过。
             qWarning("browser profile: 拒绝非法的 guestId，保持当前 profile 不变");
             return;
         }
         guestActive_ = true;
-        guestId_ = guestId;
-        // P0-2 隔离钩子：上游书签/历史没有用户维度，只能靠这个标记做到
-        // 「访客读不到、也写不进主用户的数据」。
+        guestId_ = safeId;
         guestSession_ = true;
         sessionUserId_ = safeId;
-
-        const QString dir = base + QLatin1Char('/') + safeId;
-        if (profileUsed_) {
-            // P0-4a：Qt 要求 setPersistentStoragePath()/setCachePath() 在任何 page
-            // 创建之前调用；浏览器已经跑起来之后再调会被**静默忽略**（不报错、
-            // 也不生效）。所以这里不要再改路径制造「看起来切了」的假象，
-            // 只做能做的：清 cookie + 清还清得掉的 web 存储，并明确警告。
-            target->cookieStore()->deleteAllCookies();
-            purgeGuestWebStorage(dir);
-            qWarning("browser profile: 浏览器已运行，无法在运行中把存储切到访客目录 %s；"
-                     "已清除 cookie，但 localStorage/IndexedDB 等仍与主用户共用，"
-                     "需要重启浏览器才能完全隔离（sessionUser=%s）",
-                     qPrintable(dir), qPrintable(sessionUserId_));
-            return;
-        }
-
-        ensurePrivateDir(dir + QStringLiteral("/storage"));
-        ensurePrivateDir(dir + QStringLiteral("/cache"));
-        ensurePrivateDir(dir + QStringLiteral("/downloads"));
-        target->setPersistentStoragePath(dir + QStringLiteral("/storage"));
-        target->setCachePath(dir + QStringLiteral("/cache"));
-        target->setDownloadPath(dir + QStringLiteral("/downloads"));
-        // 访客不继承任何持久 cookie：先把现有 store 清掉，避免上一个用户的书签态泄漏。
-        // cookies_ 列表由 cookieStore 的 cookieRemoved 信号更新，这里不再手动 emit。
-        target->cookieStore()->deleteAllCookies();
-        qInfo("browser profile: guest at %s (sessionUser=%s)",
-              qPrintable(dir), qPrintable(sessionUserId_));
+        // 访客一律无痕：QML 侧 `profile: privateMode ? terminalPrivateProfile
+        // : terminalViperProfile`，而访客态下新开的每个标签 privateMode 都是 true。
+        // off-the-record profile 不写 cookie / localStorage / IndexedDB / 缓存，
+        // 退出即消失；这同时绕开了「Qt 要求 page 创建前设 persistentStoragePath、
+        // 运行中改会被静默忽略」这个死结——访客根本不需要一份持久目录。
+        qInfo("browser profile: guest session (sessionUser=%s), using off-the-record profile",
+              qPrintable(safeId));
+        // 清掉早期「切持久目录」方案留下的访客目录，不让旧数据留在盘上。
+        QDir(guestBasePath()).removeRecursively();
     } else {
-        // 能走到这里说明上一次确实是访客（函数开头的比较已经保证了这一点）。
-        // 只有「访客 → 主用户/退出」才需要清 cookie、删访客目录（P0-1）。
         guestActive_ = false;
         guestId_.clear();
         guestSession_ = false;
         sessionUserId_.clear();
-
-        target->cookieStore()->deleteAllCookies();
-
-        if (profileUsed_) {
-            qWarning("browser profile: 浏览器已运行，存储路径仍停留在访客目录，"
-                     "需要重启浏览器才能回到主用户存储");
-        } else {
-            // P0-4b：**不能**传空串。空串会让 Qt 漂到它自己的默认目录，
-            // 与 QML 里 persistentStoragePath: viperBrowser.profileStoragePath()
-            // 配的 .../viper-browser 不一致，下次启动会读到另一份 profile 数据。
-            target->setPersistentStoragePath(profileStoragePath());
-            target->setCachePath(profileCachePath());
-            target->setDownloadPath(downloadDirectory());
-            qInfo("browser profile: back to default (%s)", qPrintable(profileStoragePath()));
-        }
-
-        // 访客目录整棵删掉：退出即清理，不等到下次开机。
-        QDir(base).removeRecursively();
+        QDir(guestBasePath()).removeRecursively();
+        qInfo("browser profile: left guest session, back to the persistent profile");
     }
+    // QML 收到后清空标签并按新状态重建，避免访客看到上一个用户的页面。
+    emit guestModeChanged();
 }
 
-void ViperBrowserController::purgeGuestWebStorage(const QString &guestDir)
+void ViperBrowserController::setSessionUser(const QString &userId)
 {
-    auto *target = profile();
-    if (!target || guestDir.isEmpty())
+    // 同 setGuestProfile 的入口校验：id 会被拼进路径。
+    const QString safe = userId.trimmed().isEmpty() ? QString() : sanitizeGuestId(userId);
+    if (safe == storageUserId_)
         return;
-    const QString cleanGuest = QDir::cleanPath(guestDir);
-    // 只有当当前 profile 的持久存储目录**确实是**这个访客目录时才敢删这些子目录。
-    // 否则 persistentStoragePath 还指着主用户的目录，删掉 localStorage/IndexedDB
-    // 就是毁主用户数据 —— 那不是隔离，是数据丢失。
-    if (QDir::cleanPath(target->persistentStoragePath()) != cleanGuest)
-        return;
-    const QStringList webStorageDirs{
-        QStringLiteral("Local Storage"), QStringLiteral("Session Storage"),
-        QStringLiteral("IndexedDB"), QStringLiteral("Service Worker"),
-        QStringLiteral("Cache"), QStringLiteral("GPUCache")
-    };
-    for (const QString &name : webStorageDirs)
-        QDir(cleanGuest + QLatin1Char('/') + name).removeRecursively();
+    storageUserId_ = safe;
+    if (safe.isEmpty())
+        return;   // 未登录：不碰任何库
+
+    // 每用户一个独立目录，history.db / bookmarks.db 由 Viper 的 StoragePath
+    // 拼出来（Settings::getPathValue 就是 m_storagePath + 文件名）。
+    const QString root = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)
+                         + QStringLiteral("/viper-browser/users/") + safe + QLatin1Char('/');
+    QDir().mkpath(root);
+    if (browser_)
+        browser_->switchUserStorage(root);
+    qInfo("browser storage: history/bookmarks switched to user database at %s", qPrintable(root));
 }
 
 QQuickWebEngineProfile *ViperBrowserController::profile() const

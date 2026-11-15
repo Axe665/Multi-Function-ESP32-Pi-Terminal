@@ -78,6 +78,18 @@ public:
     /// Returns a pointer to the application settings object
     Settings *getSettings();
 
+    /**
+     * @brief Points history and bookmark storage at \p rootDir and swaps both
+     *        database workers over to the files inside it
+     * @param rootDir Per-user directory (created if missing)
+     *
+     * Only these two stores are per-user: cookies/localStorage already follow the
+     * WebEngine profile, and the favicon/thumbnail caches are regenerable. The
+     * switch happens on the scheduler's worker thread; the managers re-fetch their
+     * store pointer through reloadFromStore(), which is queued after the swap.
+     */
+    void switchUserStorage(const QString &rootDir);
+
     /// Returns the download manager
     DownloadManager *getDownloadManager();
 

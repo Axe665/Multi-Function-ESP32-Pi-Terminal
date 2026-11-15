@@ -57,6 +57,27 @@ HistoryManager::~HistoryManager()
     }
 }
 
+void HistoryManager::reloadFromStore()
+{
+    m_taskScheduler.post([this](){
+        m_historyStore = static_cast<HistoryStore*>(m_taskScheduler.getWorker("HistoryStore"));
+        if (!m_historyStore)
+        {
+            qWarning() << "HistoryManager::reloadFromStore - no history store registered";
+            return;
+        }
+
+        // 换库后内存里的条目属于上一个用户，必须先清掉再按新库重载，
+        // 否则界面会把 A 用户的记录当成 B 用户的。
+        m_historyItems.clear();
+        m_recentItems.clear();
+        m_lastVisitId = 0;
+
+        onRecentItemsLoaded(m_historyStore->getRecentItems());
+        m_lastVisitId = m_historyStore->getLastVisitId();
+    });
+}
+
 void HistoryManager::clearAllHistory()
 {
     m_recentItems.clear();

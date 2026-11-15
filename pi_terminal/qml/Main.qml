@@ -65,14 +65,17 @@ ApplicationWindow {
     readonly property var virtualKeyboard: screenKeyboard
 
     function updateKeyboardShift() {
-        if (!screenKeyboard || !screenKeyboard.visible) { keyboardShift = 0; return }
+        if (!screenKeyboard || !screenKeyboard.visible) { keyboardShift = 0; win.pushBrowserKeyboardInset(); return }
         const focusItem = win.activeFocusItem
-        if (!focusItem) { keyboardShift = 0; return }
+        if (!focusItem) { keyboardShift = 0; win.pushBrowserKeyboardInset(); return }
         // 用「未偏移」的位置算，否则位移会自己把自己越推越远。
         const rawBottom = focusItem.mapToItem(win.contentItem, 0, focusItem.height).y + keyboardShift
         const keyboardTop = screenKeyboard.y
         const overlap = rawBottom + 12 * uiScale - keyboardTop
         keyboardShift = Math.min(Math.max(0, overlap), screenKeyboard.height + 24 * uiScale)
+        // 网页里的输入框看不到 QML 的 keyboardShift，必须把键盘高度告诉页面，
+        // 由页面自己把输入框滚出遮挡区（见 browserKeyboardScript 的 avoid()）。
+        win.pushBrowserKeyboardInset()
     }
     // 收起虚拟键盘。切标签 / 最小化 / 关闭应用时必须调：SystemTools 的
     // keyboardTarget_ 只在 FocusIn 时更新，焦点对象被隐藏后它仍指向旧的
@@ -1140,6 +1143,8 @@ ApplicationWindow {
     property bool exitPending:false
     readonly property bool permissionPending:trustDialog.visible
     property int browserViewGeneration: 0
+    // 上一次推给网页的键盘高度。页面切换时重置为 -1，让新页面一定收到一次。
+    property int browserKeyboardInsetPushed: -1
     // 浏览器视图在 Loader 里懒创建；未打开过浏览器时这里为 null。
     // StackLayout 没有可靠的 currentItem 暴露，改为按 Repeater 的 index
     // 找到当前标签的 WebEngineView；否则 activeBrowser 会一直停在第一页。
@@ -1662,6 +1667,84 @@ ApplicationWindow {
         }
         return null
     }
+    // 网页内输入框的焦点上报与键盘避让。
+    //
+    // 为什么必须注入：WebEngineView 自己一直持有 focus，网页里的 input/textarea
+    // 获得焦点**不会**触发 QML 的 FocusIn，于是 screenKeyboard 永远不会自己弹出来，
+    // 用户在网页里点输入框没有任何反应（地址栏那条走的是 CarField.keyboardRequested，
+    // 和这里不是同一条路径）。页面内也拿不到键盘高度，无法把输入框滚出遮挡区。
+    //
+    // 通道：页面 console.log 一条带前缀的消息，QML 侧 onJavaScriptConsoleMessage
+    // 解析。Qt 6.5 的 QQuickWebEngineView 有这个信号（qquickwebengineview_p.h）。
+    // 只在 focusin/focusout/inset 变化时发，量很小。
+    function browserKeyboardScript() {
+        return [
+            "(function(){",
+            "if(window.__orpiKb)return;window.__orpiKb={inset:0};",
+            "function editable(el){",
+            " if(!el)return false;var t=(el.tagName||'').toLowerCase();",
+            " if(t==='textarea')return true;",
+            " if(t==='input'){var ty=(el.type||'text').toLowerCase();",
+            "  return ['hidden','checkbox','radio','button','submit','reset','file','image','range','color'].indexOf(ty)<0;}",
+            " return el.isContentEditable===true;",
+            "}",
+            "function report(kind,el){",
+            " var r=(el&&el.getBoundingClientRect)?el.getBoundingClientRect():null;",
+            " var m={kind:kind,top:r?Math.round(r.top):0,bottom:r?Math.round(r.bottom):0,",
+            "  height:r?Math.round(r.height):0,vh:window.innerHeight,inset:window.__orpiKb.inset};",
+            " try{console.log('__ORPI_KB__'+JSON.stringify(m))}catch(e){}",
+            "}",
+            "function avoid(el){",
+            " var inset=window.__orpiKb.inset||0;if(inset<=0)return;",
+            " var viewport=window.innerHeight-inset;",
+            " try{el.scrollIntoView({block:'center',inline:'nearest'})}catch(e){el.scrollIntoView();}",
+            " var r=el.getBoundingClientRect();",
+            " if(r.bottom>viewport-8)window.scrollBy(0,r.bottom-(viewport-8));",
+            "}",
+            "document.addEventListener('focusin',function(e){",
+            " if(!editable(e.target))return;report('focus',e.target);",
+            " setTimeout(function(){avoid(e.target)},80);",
+            "},true);",
+            "document.addEventListener('focusout',function(e){",
+            " if(!editable(e.target))return;report('blur',e.target);",
+            "},true);",
+            "window.__orpiSetKeyboardInset=function(px){",
+            " window.__orpiKb.inset=px||0;var el=document.activeElement;",
+            " if(editable(el)){avoid(el);report('inset',el)}",
+            "};",
+            "})();"
+        ].join("")
+    }
+    // 把页面里发来的焦点事件转成键盘动作。字符输入本身仍走 SystemTools 的
+    // QInputMethodEvent 路径：网页输入框聚焦时当前 focus 是 WebEngine 内部的
+    // RenderWidget，acceptsTextInput() 认它，所以 commit 能送到页面里。
+    function handleBrowserKeyboardMessage(raw) {
+        let data={}
+        try{data=JSON.parse(raw)}catch(e){return}
+        if(!data || !data.kind)return
+        if(data.kind==="focus"){
+            // 先清掉旧目标（可能还指着地址栏）：不清的话 pickKeyboardTarget()
+            // 会继续把按键投给地址栏，网页里打了字却没反应。
+            if(systemTools.clearKeyboardTarget)systemTools.clearKeyboardTarget()
+            systemTools.captureKeyboardTarget()
+            if(!screenKeyboard.visible)screenKeyboard.show()
+            win.pushBrowserKeyboardInset()
+        }else if(data.kind==="blur"){
+            // 焦点离开输入框（点页面空白、跳到链接）：收键盘，别再把按键
+            // 送进已经失焦的输入框。
+            win.dismissScreenKeyboard()
+        }
+    }
+    // 键盘高度变了才推送，避免 updateKeyboardShift 的高频调用把 runJavaScript
+    // 刷爆（它挂在键盘 y/height 变化上）。
+    function pushBrowserKeyboardInset() {
+        const view=win.activeBrowser
+        if(!view)return
+        const inset=screenKeyboard.visible?Math.round(screenKeyboard.height):0
+        if(inset===win.browserKeyboardInsetPushed)return
+        win.browserKeyboardInsetPushed=inset
+        view.runJavaScript("window.__orpiSetKeyboardInset&&window.__orpiSetKeyboardInset("+inset+")")
+    }
     // P1-1(b)：C++ 的 getStylesheet() 返回的是 "<style>…</style>" 形式的 HTML 片段
     // （FilterContainer::getCombinedFilterStylesheet 里就是这样拼的），把它直接丢给
     // runJavaScript() 必然是 SyntaxError —— 这是广告过滤失效的第二个根因。
@@ -2112,7 +2195,8 @@ ApplicationWindow {
                 if (attempt<60) Qt.callLater(function(){ start(attempt+1) })
                 return
             }
-            view.loadHtml("<html><body style='font-size:32px'><a id='go' target='_blank' href='https://touch-link.example/'>TOUCH LINK</a><div style='height:1800px'>TOUCH SCROLL TARGET</div></body></html>")
+            // kbprobe：审计用它验证「网页输入框获得焦点会弹出软键盘」。
+            view.loadHtml("<html><body style='font-size:32px'><a id='go' target='_blank' href='https://touch-link.example/'>TOUCH LINK</a><input id='kbprobe' style='font-size:24px'><div style='height:1800px'>TOUCH SCROLL TARGET</div></body></html>")
         }
         Qt.callLater(function(){ start(0) })
     }
@@ -2181,7 +2265,27 @@ ApplicationWindow {
     }
     function addBrowserTab() {
         if(tabs.count>=8){win.showBrowserNotice(I18n.t("标签已达上限（8 个），请先关闭一个标签"));return}
-        tabs.append({address:viperBrowser.newTabUrl(),privateMode:false});browserTabs.currentIndex=tabs.count-1
+        // 访客态下每个新标签都走 off-the-record profile：不写 cookie、
+        // localStorage、IndexedDB 或缓存，退出即消失。
+        tabs.append({address:viperBrowser.newTabUrl(),privateMode:viperBrowser.guestMode});browserTabs.currentIndex=tabs.count-1
+    }
+    // 会话身份切换（主用户 ↔ 访客）时必须重建标签：标签用哪个 profile 由
+    // privateMode 在创建时决定（见 WebEngineView 的 profile 绑定），
+    // QQuickWebEngineProfile 不能在运行中换，只能销毁视图重来。
+    // 顺序与视图回收一致：先解除 activeBrowser 引用，再销毁视图树，
+    // 否则正在析构的视图中途会被裸指针绑定求值。
+    function applyGuestBrowserMode() {
+        const guest=viperBrowser.guestMode
+        activeBrowser=null
+        browserLoaded=false
+        browserStatus=""
+        tabs.clear()
+        tabs.append({address:viperBrowser.newTabUrl(),pageTitle:"",privateMode:guest,error:"",errorCode:""})
+        browserTabs.currentIndex=0
+        browserViewGeneration++
+        Qt.callLater(function(){win.refreshActiveBrowser()})
+        win.showBrowserNotice(guest?I18n.t("访客模式：浏览记录、Cookie 与书签都不会保存")
+                                  :I18n.t("已退出访客模式，恢复保存浏览数据"))
     }
     function closeBrowserTab() {
         if(tabs.count<=1)return
@@ -3550,7 +3654,20 @@ ApplicationWindow {
                                     // 原生手势处理双指缩放（QML 侧不再加
                                     // PinchHandler，避免和原生手势抢第二指）。
                                     runJavaScript("document.documentElement.style.touchAction='pan-x pan-y pinch-zoom'; if(document.body) document.body.style.touchAction='pan-x pan-y pinch-zoom';")
+                                    // 每个新文档都要重新装一次焦点监听（页面内的
+                                    // window 是新的）。同时把 inset 标记复位，
+                                    // 保证新页面一定会收到一次键盘高度。
+                                    win.browserKeyboardInsetPushed=-1
+                                    runJavaScript(win.browserKeyboardScript())
+                                    win.pushBrowserKeyboardInset()
                                 }
+                            }
+                            // 网页输入框聚焦/失焦由注入脚本用 console 通道回传，
+                            // 再转成「弹键盘 / 收键盘」（见 handleBrowserKeyboardMessage）。
+                            onJavaScriptConsoleMessage:function(level,message,line,source) {
+                                const text=String(message||"")
+                                if(text.indexOf("__ORPI_KB__")!==0)return
+                                win.handleBrowserKeyboardMessage(text.substring(11))
                             }
                             // P1-10：证书错误原来没有任何 handler。Qt 默认把连接判为失败，
                             // 用户看到 ERR_CERT_* 却不知道问题在哪，也没有"我知道了，继续"的入口。
@@ -5147,6 +5264,8 @@ ApplicationWindow {
         target:viperBrowser
         function onBookmarksChanged() { browserBookmarks=viperBrowser.bookmarks() }
         function onHistoryChanged() { browserHistory=viperBrowser.recentHistory() }
+        // 访客 ↔ 主用户切换：标签绑的 profile 变了，必须重建（见 applyGuestBrowserMode）。
+        function onGuestModeChanged() { win.applyGuestBrowserMode() }
         function onAdBlockDataReady(token,css,script) {
             // P1-1(a)：不能直接引用 browserRepeater（它在 sourceComponent 内部，
             // 本 Connections 在 Window 根作用域，跨组件引用会 ReferenceError）。

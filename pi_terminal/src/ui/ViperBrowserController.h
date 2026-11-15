@@ -24,10 +24,23 @@ public:
     // 联网门控：宿主注入后，浏览器里**所有**请求都受总开关与「浏览器联网」约束。
     void setNetworkGate(NetworkGate *gate);
 
-    // 访客隔离：把 WebEngine 的存储、缓存、下载目录切到会话专属的临时目录。
-    // 退出时传 guest=false 恢复默认路径，并删除该访客目录。
-    // 只切路径不换 profile：换 profile 会丢掉正在运行的页面与 cookie store 连接。
+    // 访客隔离：访客**不落盘**，一律走 off-the-record profile
+    // （QML 侧 `profile: privateMode ? terminalPrivateProfile : terminalViperProfile`，
+    // 访客态下所有标签的 privateMode 都是 true）。所以这里不再切
+    // persistentStoragePath —— 切了也没用：Qt 要求页面创建前设置，运行中会被
+    // 静默忽略，而访客根本不需要一份持久目录。
+    // 登录/退出时由 QML 监听 guestModeChanged 清空标签，避免看到上一个用户的页面。
     Q_INVOKABLE void setGuestProfile(bool guest, const QString &guestId);
+
+    // 当前会话是否处于访客态。QML 用它决定新标签的 privateMode。
+    Q_PROPERTY(bool guestMode READ guestMode NOTIFY guestModeChanged)
+    bool guestMode() const { return guestActive_; }
+
+    // 会话用户（非访客）变化时调用。每个用户的历史与书签各自一个库文件：
+    //   <AppData>/viper-browser/users/<id>/{history.db,bookmarks.db}
+    // 传空串表示未登录：不切库（未登录时也不该往任何人的库里写）。
+    // 访客不调用（访客走无痕 profile，根本不产生持久记录）。
+    Q_INVOKABLE void setSessionUser(const QString &userId);
 
     Q_INVOKABLE QVariantList bookmarks() const;
     Q_INVOKABLE QString downloadDirectory() const;
@@ -78,6 +91,7 @@ public:
 
 signals:
     void profileReadyChanged();
+    void guestModeChanged();
     void bookmarksChanged();
     void adBlockDataReady(int token, const QString &css, const QString &script);
     void historyChanged();
@@ -100,7 +114,6 @@ private:
     void ensurePrivateDir(const QString &path) const;
     // 访客 web 存储（localStorage/IndexedDB）能清的那部分：只在路径确实是当前
     // profile 的存储目录时才动手，绝不误删主用户数据。
-    void purgeGuestWebStorage(const QString &guestDir);
     void applyNetworkGate();
     void setLastError(const QString &code, const QString &message);
     void clearLastError();
@@ -132,6 +145,9 @@ private:
     // 「访客态下不读、不写主用户的收藏与历史」。
     bool guestSession_ = false;
     QString sessionUserId_;
+
+    // 历史/书签库当前指向哪个用户（空 = 还没切过，仍用应用默认的一份）。
+    QString storageUserId_;
 
     QString lastError_;
     QString lastErrorCode_;

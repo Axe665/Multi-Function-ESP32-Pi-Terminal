@@ -469,6 +469,10 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
     QObject::connect(&session_, &security::SessionManager::changed, &session_, [this] {
         const bool guest = session_.isGuest();
         browserController_.setGuestProfile(guest, guest ? session_.activeUserId() : QString());
+        // 每个非访客用户一份独立的历史/书签库；访客走无痕 profile，不参与。
+        browserController_.setSessionUser((session_.loggedIn() && !guest)
+                                              ? session_.activeUserId()
+                                              : QString());
     });
 
     // KDF 子进程：PBKDF2 600k 在 Pi 上约 6 s，放主线程会让整个界面卡住。
