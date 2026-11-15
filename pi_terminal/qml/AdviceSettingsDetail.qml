@@ -201,6 +201,17 @@ ColumnLayout {
                 implicitHeight: 1
                 color: Theme.outlineVariant
             }
+            // 夜间推理是「云不可用时的兜底」：边在线且用户开着自动云推理时，
+            // 夜里照样走云，端上再跑一遍本地模型既慢（Pi 3B 15-45 s）又和
+            // 白天的手动建议抢模型子进程。此时整组置灰并说明原因。
+            CarText {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                fontPixelSize: Theme.fontNote
+                visible: !hypervisorClient.nightAdviceAvailable
+                color: Theme.warning
+                text: hypervisorClient.nightAdviceUnavailableReason
+            }
             RowLayout {
                 Layout.fillWidth: true
                 spacing: Theme.gap / 2
@@ -208,11 +219,15 @@ ColumnLayout {
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
                     fontPixelSize: Theme.fontNote
+                    enabled: hypervisorClient.nightAdviceAvailable
                     text: I18n.t("夜间自动推理（静默时段内自动跑，不需要登录）")
                 }
                 CarButton {
                     text: hypervisorClient.nightAdviceEnabled ? I18n.t("已开启") : I18n.t("已关闭")
                     checked: hypervisorClient.nightAdviceEnabled
+                    // 云推理在用时不接受切换，避免出现「一边走云一边还在端上跑夜间」
+                    enabled: hypervisorClient.nightAdviceAvailable
+                    opacity: enabled ? 1.0 : 0.45
                     onClicked: {
                         const s = hypervisorClient.nightAdviceSettings()
                         hypervisorClient.setNightAdviceSettings(!s.enabled, s.start_min, s.end_min)
@@ -222,6 +237,9 @@ ColumnLayout {
             RowLayout {
                 Layout.fillWidth: true
                 spacing: Theme.gap / 2
+                // 时段选择与开关同一条件：云推理在用时不接受修改。
+                enabled: hypervisorClient.nightAdviceAvailable
+                opacity: enabled ? 1.0 : 0.45
                 CarText { text: I18n.t("静默时段"); fontPixelSize: Theme.fontNote }
                 ComboBox {
                     id: nightStartBox

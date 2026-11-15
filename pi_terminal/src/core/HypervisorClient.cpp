@@ -1443,6 +1443,8 @@ void HypervisorClient::setCloudAdviceAuto(bool on)
     settings.sync();
     emit cloudAdviceAutoChanged();
     emit cloudAdviceStateChanged();
+    // 关掉自动云推理 = 用户选择了本地，夜间推理随即变得可选。
+    emit nightAdviceStateChanged();
 }
 
 void HypervisorClient::setCloudAdviceIntervalMin(int minutes)
@@ -1463,6 +1465,7 @@ void HypervisorClient::tickAutoAdvice()
     // 边状态可能随时变化（配对/断连/通道授权），每次都发一次，
     // 让 QML 的置灰与「上次 N 分钟前」跟着刷新。
     emit cloudAdviceStateChanged();
+    emit nightAdviceStateChanged();
 
     if (!cloudAdviceAuto_) return;
     if (!cloudAdviceAvailable()) return;
@@ -1483,6 +1486,35 @@ void HypervisorClient::tickAutoAdvice()
     // 走与「提建议」同一条链路：本地先出建议，随后 maybeRequestL1Out() 追边/云。
     // 不设置 QML 的 adviceRequestedByUser，所以不会弹「推理中」窗口。
     requestLocalAdvice();
+}
+
+bool HypervisorClient::edgeOnline() const
+{
+    if (!l1out_ || !l1out_->configured()) return false;
+    // 最近一次出端失败就认定「连不到边」。还没跑过（failures 为 0）时按在线
+    // 处理：端点配好了但一次没试过，不能凭空判它不可达。
+    return l1outStatus_.value(QStringLiteral("failures")).toInt() == 0;
+}
+
+bool HypervisorClient::cloudAdviceInUse() const
+{
+    if (!cloudAdviceAuto_) return false;                 // 用户手动选了本地
+    if (!l1out_ || !l1out_->configured()) return false;   // 没有边
+    if (!edgeOnline()) return false;                      // 边不在线
+    if (!cloudAdviceUnavailableReason().isEmpty()) return false;  // 通道/个性化没开
+    return true;
+}
+
+bool HypervisorClient::nightAdviceAvailable() const
+{
+    return !cloudAdviceInUse();
+}
+
+QString HypervisorClient::nightAdviceUnavailableReason() const
+{
+    if (!cloudAdviceInUse()) return QString();
+    return QStringLiteral("边在线且已开启自动云推理，夜间建议由边/云端生成；"
+                          "要改用端侧夜间推理，请先关闭「自动云推理」");
 }
 
 void HypervisorClient::setPastelEggUnlocked(bool on)

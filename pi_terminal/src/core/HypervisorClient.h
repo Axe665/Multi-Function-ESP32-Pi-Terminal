@@ -77,6 +77,14 @@ class HypervisorClient : public QObject {
     // 最近一次自动上报距今秒数（-1 表示还没跑过），供设置页显示「上次 N 分钟前」。
     Q_PROPERTY(int cloudAdviceLastRunAgoSec READ cloudAdviceLastRunAgoSec
                NOTIFY cloudAdviceStateChanged)
+    // ------------------------------------------------------ 夜间本地推理的互斥
+    // 夜间推理是「云不可用时的兜底」：边在线、用户又开着自动云推理时，
+    // 夜间照样能走云，不需要再在端上跑一遍本地模型（Pi 3B 上要 15-45 s，
+    // 还会和白天的手动建议抢模型子进程）。所以此时夜间开关置灰。
+    Q_PROPERTY(bool nightAdviceAvailable READ nightAdviceAvailable
+               NOTIFY nightAdviceStateChanged)
+    Q_PROPERTY(QString nightAdviceUnavailableReason READ nightAdviceUnavailableReason
+               NOTIFY nightAdviceStateChanged)
     // pastel 彩蛋：正常形态是「hyper 智能助手」，连点标题 5 次才露出
     // 「hyper pastel v1.0」这个身份与图案开关。状态刻意不持久化。
     Q_PROPERTY(bool pastelEggUnlocked READ pastelEggUnlocked WRITE setPastelEggUnlocked
@@ -93,6 +101,8 @@ class HypervisorClient : public QObject {
     bool cloudAdviceAvailable() const;
     QString cloudAdviceUnavailableReason() const;
     int cloudAdviceLastRunAgoSec() const;
+    bool nightAdviceAvailable() const;
+    QString nightAdviceUnavailableReason() const;
     bool pastelEggUnlocked() const { return pastelEggUnlocked_; }
     void setPastelEggUnlocked(bool on);
     void pushAdviceModelVariant();
@@ -192,6 +202,7 @@ signals:
     void cloudAdviceAutoChanged();
     void cloudAdviceIntervalChanged();
     void cloudAdviceStateChanged();
+    void nightAdviceStateChanged();
     void pastelEggUnlockedChanged();
     void adviceChanged();
     void adviceHistoryChanged();
@@ -287,6 +298,10 @@ private:
     qint64 lastAutoAdviceMs_ = 0;
     QTimer *autoAdviceTimer_ = nullptr;
     void tickAutoAdvice();
+    // 云推理是否真的在用：端点已配 + 通道已授权 + 个性化开着 + 用户没关 +
+    // 边在线（最近一次出端没有连续失败）。
+    bool cloudAdviceInUse() const;
+    bool edgeOnline() const;
     // pastel 彩蛋解锁状态，默认关闭，不持久化。
     bool pastelEggUnlocked_ = false;
     QString adviceOrigin_ = QStringLiteral("rule");
