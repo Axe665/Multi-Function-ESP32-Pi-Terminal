@@ -1,3 +1,9 @@
+// 【已退役，勿接回 UI】产品 QML 里没有任何地方调用本文件的函数：
+// 唯一 import 它的 BrowserJoystick.qml 自身从未被 Main.qml 实例化（见该文件顶注）。
+// installationScript() 在产品里零调用，只被 third_party/vlc/tests/browser_context_test.cpp
+// 当产品代码调用（ctest #104）；删本文件必须同步清那份测试与
+// pi_terminal/CMakeLists.txt:634/704，以及 third_party/vlc/tests/CMakeLists.txt:54。
+// 细节见 BrowserJoystick.qml 顶部注释。
 // Kept independent of the UI so the exact page script is integration-tested.
 function installContextTracking() {
     function install(doc) {

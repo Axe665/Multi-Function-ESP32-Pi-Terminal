@@ -14,6 +14,14 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QNetworkProxy>
+// P2-11：三态驱动的数据源。QNetworkInformation 自 Qt 6.1 起在 QtNetwork 里，
+// 但个别裁剪过的 Qt 构建会把它摘掉，所以按头文件存在与否条件编译。
+#if defined(__has_include)
+#  if __has_include(<QNetworkInformation>)
+#    define TERMINAL_HAVE_NETWORK_INFORMATION 1
+#    include <QNetworkInformation>
+#  endif
+#endif
 #include <QProcess>
 #include <QQmlContext>
 #include <QQmlNetworkAccessManagerFactory>
@@ -56,11 +64,24 @@ void loadTerminalEnvFile(const QString &path)
 // 新机器 / 新用户：注册表为空却留着上一次的鉴权与用户数据，
 // 会让启动直接落到锁屏或半初始化状态（列表里有账户但库打不开）。
 // 只清「肯定属于旧用户」的部分：登录锁定、UID 索引、各用户库、
-// 语音包与浏览器缓存；日志保留，方便排查。
+// 语音包与音乐缓存；日志保留，方便排查。
 //
 // 缺陷（P2）：原地 removeRecursively() 在主线程删 users/ 与 WebEngine 缓存，
 // SD 卡上可达秒级，整个 splash 期间 UI 冻结（§11.2 要求启动在预算内）。
 // 现在拆成两步：主线程只做 rename（同文件系统 O(1)），递归删除进线程池。
+//
+// P2-12（缺陷）：**浏览器 profile 不在清理范围内**（原来的 viper-browser /
+// QtWebEngine 两项已移除）。原因：
+//   · 触发点在 `QTimer::singleShot(3000, ...)` 里，而它在 engine_.load(Main.qml)
+//     之前就注册好了；Main.qml 是同步加载的，WebEngineProfile 一创建就
+//     mkpath 了 <data>/viper-browser。于是启动约 3 秒后，**正在使用**的
+//     浏览器 profile 目录被改名、紧接着被线程池递归删除——缓存写入失败、
+//     cookie 丢失，WebEngine 侧报 "Failed to write cache"。
+//   · 浏览器缓存不属于「旧用户的鉴权/用户数据」，清它既没有启动正确性上的必要，
+//     代价（丢掉登录态与离线缓存）也最高。
+//   缓存清理交给 Qt 自己的 QWebEngineProfile::clearHttpCache() / deleteAllCookies()
+//   （QML 侧 profile 逻辑与设置页），它们知道当前 profile 用的是哪个目录，
+//   不会和运行中的 WebEngine 抢文件。
 QStringList retireStaleProfile() {
     const QString configDir = QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation);
     const QString dataDir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
@@ -72,8 +93,7 @@ QStringList retireStaleProfile() {
         dataDir + QStringLiteral("/voice-packs"),
         dataDir + QStringLiteral("/music-api"),
         dataDir + QStringLiteral("/music-covers"),
-        dataDir + QStringLiteral("/viper-browser"),
-        dataDir + QStringLiteral("/QtWebEngine"),
+        // 注意：不要在这里加 viper-browser / QtWebEngine（P2-12）。
     };
     const QString suffix = QStringLiteral(".stale-")
         + QString::number(QDateTime::currentMSecsSinceEpoch());
@@ -93,7 +113,9 @@ void purgeRetiredProfile(const QStringList &retired) {
     if (retired.isEmpty()) return;
     // 删除的是已经改名的旧目录：onboarding 期间新建的用户库在原名路径上，
     // 不会被这里误删（这是"后台删"能安全并行的前提）。
-    QtConcurrent::run([retired] {
+    // QtConcurrent::run 的返回值标记了 nodiscard（QFuture）：这里是刻意
+    // fire-and-forget，不等待也不取消，所以显式忽略，避免 -Wunused-result。
+    Q_UNUSED(QtConcurrent::run([retired] {
         QStringList removed;
         for (const QString &path : retired) {
             const QFileInfo info(path);
@@ -104,8 +126,65 @@ void purgeRetiredProfile(const QStringList &retired) {
         if (!removed.isEmpty())
             qInfo().noquote() << "profile: cleared stale data from a previous run:"
                               << removed.join(QLatin1String(", "));
-    });
+    }));
 }
+
+} // namespace
+
+namespace {
+
+// P2-11：把 NetworkGate 的三态里「接口就绪 / 互联网可达」接到真实数据源。
+//
+// 原来 NetworkGate.cpp 的 setInterfaceReady / setInternetReachable 全项目没有
+// 任何调用方：Q_PROPERTY 永远是初始值 false，QML 读到的状态是死的
+//（§9.3 要求三态互不替代，实际连一态都没被驱动）。这里接
+// QNetworkInformation（Qt 6.1+，Linux 上有 NetworkManager / systemd-resolved
+// 后端时可用）：
+//   · Reachability::Local / Site / Online → 接口已经承载网络；
+//   · Reachability::Online               → 互联网真的可达；
+//   · Unknown / Disconnected             → 两态都置 false（保守，不把「接口有 IP」
+//     推导成「能上网」——这正是 §9.3 第 3 条要求避免的）。
+//
+// 为什么放在宿主而不是 NetworkGate：NetworkGate 单独成静态库 terminal_gate，
+// 只链 Qt6::Core（见 CMakeLists.txt 的注释），引入 QtNetwork 会破坏这条边界。
+//
+// 第三态 moduleLinkReady（模块链路）不在这里伪造：它应由 BLE/Pogo 传输层的
+// 实际连接状态驱动（ConnectionManager / TransportBase），与互联网可达性无关。
+#ifdef TERMINAL_HAVE_NETWORK_INFORMATION
+void initNetworkReachability(NetworkGate *gate)
+{
+    using Information = QNetworkInformation;
+    if (!Information::loadDefaultBackend()) {
+        qWarning("network-state: no QNetworkInformation backend available; "
+                 "interface/internet state stays false (unknown)");
+        return;
+    }
+    Information *information = Information::instance();
+    if (!information) return;
+
+    const auto apply = [gate, information] {
+        const Information::Reachability reachability = information->reachability();
+        gate->setInterfaceReady(reachability == Information::Reachability::Local
+                                || reachability == Information::Reachability::Site
+                                || reachability == Information::Reachability::Online);
+        gate->setInternetReachable(reachability == Information::Reachability::Online);
+    };
+    QObject::connect(information, &Information::reachabilityChanged, gate,
+                     [apply](Information::Reachability) { apply(); });
+    apply();
+    qInfo("network-state: driven by QNetworkInformation backend=%s reachability=%d",
+          qPrintable(information->backendName()), int(information->reachability()));
+}
+#else
+void initNetworkReachability(NetworkGate *gate)
+{
+    Q_UNUSED(gate)
+    // 构建里的 Qt 没有 QNetworkInformation（Qt < 6.1 或裁剪构建）：
+    // 三态保持 false，界面按「未知」显示。记录一次，避免部署后误判成 bug。
+    qWarning("network-state: QNetworkInformation unavailable in this Qt build; "
+             "interface/internet state stays false");
+}
+#endif
 
 } // namespace
 
@@ -348,6 +427,10 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
     // return，运行期改开关就再也不会重写策略（生产形态的实际 bug）。
     QObject::connect(&networkGate_, &NetworkGate::settingChanged, &networkGate_,
                      [this] { writeNetPolicy(); });
+    // P2-11：接口就绪 / 互联网可达两态由 QNetworkInformation 驱动（见上面的
+    // initNetworkReachability 说明）。放在权限页接线之前：QML 首次绑定这两个
+    // 属性时就能读到真实状态，而不是先显示「未知」再跳变。
+    initNetworkReachability(&networkGate_);
     networkPolicy_.setSessionManager(&session_);
     networkPolicy_.setGate(&networkGate_);
     connection_.setNetworkGate(&networkGate_);
@@ -601,12 +684,15 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
     // 否则这台终端永远没人能管理。
     const bool onboardingRequired = !onboardingBypassed && !userService_.hasAdminUser();
     // 只有「完全没有任何用户」时才清理旧数据；只剩普通用户时必须原样保留。
-    // 缺陷（P2）：这段清理原来在启动路径上同步执行（主线程递归删 users/、
-    // WebEngine 缓存，SD 卡上秒级）。依据 §11.2「启动不得卡在非关键路径」，
+    // 缺陷（P2）：这段清理原来在启动路径上同步执行（主线程递归删 users/，
+    // SD 卡上秒级）。依据 §11.2「启动不得卡在非关键路径」，
     // 推迟到 onboarding 界面出现、用户开始操作之后：
     //   · 主线程只做 rename（毫秒级）；
     //   · 递归删除交给 QtConcurrent；
     //   · rename 后原名路径已让位，向导随后新建的用户库不会被误删。
+    // 另有 P2-12：清理清单里不再包含 viper-browser / QtWebEngine —— WebEngineProfile
+    // 在 Main.qml 加载时就已 mkpath 这些目录，而这个定时器早于 load() 注册，
+    // 3 秒后会把正在使用的 profile 目录改名再删掉（详见 retireStaleProfile 的说明）。
     if (onboardingRequired && !userService_.hasAnyUser() && !options.isSet("keep-stale-data")) {
         QTimer::singleShot(3000, &session_, [] {
             purgeRetiredProfile(retireStaleProfile());

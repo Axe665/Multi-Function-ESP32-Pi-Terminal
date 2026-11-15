@@ -41,5 +41,23 @@ PrivateTmp=yes
 NoNewPrivileges=yes
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 
+# P2-9（观测，非鉴权）：代理监听 127.0.0.1，本机任何进程都能连上来借用已经
+# 放行的通道（docs/networking.md 的威胁模型只声明「不防同 UID 进程」）。
+# 现在代理对每条接入连接记录 SO_PEERCRED 给出的 uid/pid（抽样写日志，
+# 见 src/net/ProxyServer.cpp 的 logPeerCredential），事后可以核对
+# 「有没有别的 UID 在用这些通道」。
+#
+# 为什么这里没有配 Proxy-Authorization 鉴权：加鉴权会让现有链路全部 407 ——
+# Chromium 的 --proxy-server 不带凭据，宿主 QNAM（qml/timesync 通道）与
+# GStreamer souphttpsrc 的 proxy= 也都不带凭据，要改就得同时改浏览器启动参数
+# 和每一条 Qt 网络栈的 QNetworkProxy 用户名/密码，属于跨模块改动且会破坏
+# 音乐/视频/校时。真正的边界仍由上层 nftables（orpi-egress.service +
+# net-egress.sh，按 cgroup 限制主进程只能连回环）承担。
+# 如果将来要在这台机器上开启鉴权，改动点：
+#   1) main.cpp 的 --proxy-server 带上 user:pass@；
+#   2) TerminalApplication 的 ProxiedNamFactory / TimeSyncClient /
+#      AppNetworkBroker 的 QNetworkProxy 设置用户名密码；
+#   3) 本单元用 EnvironmentFile 下发同一份凭据（0600）。
+
 [Install]
 WantedBy=multi-user.target

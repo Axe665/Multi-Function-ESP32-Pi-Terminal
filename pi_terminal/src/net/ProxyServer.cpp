@@ -8,6 +8,7 @@
 #include <QHostAddress>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QPointer>
 #include <QSet>
 #include <QTcpServer>
 #include <QTcpSocket>
@@ -17,11 +18,80 @@
 #include <atomic>
 #include <functional>
 
+#if defined(Q_OS_LINUX)
+#include <sys/socket.h>
+#include <sys/types.h>
+#endif
+
 namespace {
 
 // 被拒的请求要能在日志里核对，又不能刷屏。
 std::atomic_int s_denied { 0 };
 std::atomic_int s_allowed { 0 };
+
+// P2-9（观测）：本地代理的 SO_PEERCRED 记录。
+//
+// 监听在 127.0.0.1，同一台机器上的任何进程都能连上来借用已经放行的通道。
+// docs/networking.md 的威胁模型只声明「不防同 UID 进程」，但此前连「是谁连的」
+// 都没有记录，事后无法判断有没有别的进程在用这些通道。
+// 这里把内核给出的对端 uid/pid 写进日志，作为观测手段。
+//
+// 为什么不直接加 Proxy-Authorization 鉴权（会破坏现有链路，故未做）：
+//   · Chromium 的 --proxy-server 不带任何凭据，加鉴权会让浏览器全部 407；
+//   · 宿主 QNAM（QmlPort/TimeSyncPort，见 TerminalApplication 的
+//     ProxiedNamFactory 与 TimeSyncClient）、GStreamer souphttpsrc 的 proxy=
+//     同样不带凭据，改动会波及天气/校时/音乐/视频；
+//   · 这些调用方都在同一 UID 下，真正要防的是「同机其他 UID」，而 127.0.0.1
+//     上拿 UID 用 SO_PEERCRED 就够了。
+// 真要上鉴权，需要 Chromium 启动参数带上凭据（--proxy-server=http://user:pass@…）
+// 并给每条 Qt 网络栈配 QNetworkProxy 的用户名密码，属于跨模块改动。
+//
+// 观测能力的边界（实测）：Linux 上 SO_PEERCRED 的可靠语义只覆盖 AF_UNIX；
+// 对 TCP 连接内核通常返回 uid=-1 / pid=0（表示未知）。所以这条日志目前只能
+// 证明「有一条连接进来、来自哪个端口」，拿不到真实的进程归属。要拿到进程
+// 归属，需要把代理改成 AF_UNIX 监听 + 每条网络栈支持 unix socket（Chromium
+// 不支持），或用 /proc/net/tcp 的 inode 反查 —— 都超出本次修复范围。
+#ifdef SO_PEERCRED
+// glibc 只在 _GNU_SOURCE 下暴露 struct ucred。为一个日志字段去改全局宏不划算，
+// 按 ABI（pid_t/uid_t/gid_t 依次）自己定义同布局的结构，getsockopt 只按缓冲区
+// 大小拷贝，结构体名字无意义。
+struct PeerCredential {
+    pid_t pid;
+    uid_t uid;
+    gid_t gid;
+};
+
+void logPeerCredential(QTcpSocket *client, const QString &channel)
+{
+    static std::atomic_int s_peerLogged { 0 };
+    const int count = ++s_peerLogged;
+    // 浏览器一次页面加载会开几十条隧道，每条一行会刷屏；抽样足够看出
+    //「连接从哪些端口进来、有没有异常客户端」。
+    if (count > 8 && count % 64 != 0) return;
+
+    const qintptr descriptor = client->socketDescriptor();
+    PeerCredential credential {};
+    socklen_t length = sizeof(credential);
+    const bool read = descriptor >= 0
+        && ::getsockopt(static_cast<int>(descriptor), SOL_SOCKET, SO_PEERCRED,
+                        &credential, &length) == 0;
+    // TCP 上内核给的是 uid=-1 的「未知」值，别把它当成真实进程打印出来。
+    const bool known = read && credential.uid != static_cast<uid_t>(-1);
+    if (known) {
+        qInfo("net-proxy: accept #%d channel=%s peer=%s:%u uid=%u pid=%d", count,
+              qPrintable(channel), qPrintable(client->peerAddress().toString()),
+              client->peerPort(), static_cast<unsigned>(credential.uid),
+              static_cast<int>(credential.pid));
+        return;
+    }
+    qInfo("net-proxy: accept #%d channel=%s peer=%s:%u (peer credentials unavailable "
+          "for TCP; see logPeerCredential)",
+          count, qPrintable(channel), qPrintable(client->peerAddress().toString()),
+          client->peerPort());
+}
+#else
+void logPeerCredential(QTcpSocket *, const QString &) {}
+#endif
 
 // 方案 §4.8 的资源上限精神（磁盘满时保留内存队列也要有上限）：代理数据面
 // 不能无界缓存。两处一起设，缺一不可：
@@ -62,11 +132,20 @@ QByteArray reasonPhrase(int status)
     }
 }
 
-QByteArray bodyFor(int status)
+// P2-8：拒绝原因必须进响应体，不能只进日志。
+// 原来 403 恒为 "network access denied"，浏览器（XHR/fetch）和联调方只能看到
+// 一个笼统的 403，分不清是「通道被关」「目标不是公网」还是「解析失败」；
+// 而这三者对应的用户操作完全不同（去开开关 / 换地址 / 查 DNS）。
+// why 全部来自本文件与 NetworkPolicy 的固定枚举（channel-off、target-not-public、
+// target-unresolved、advice-* 等），不含用户输入，不会放大信息面。
+QByteArray bodyFor(int status, const QString &why)
 {
     switch (status) {
     case 400: return QByteArrayLiteral("bad request");
-    case 403: return QByteArrayLiteral("network access denied");
+    case 403:
+        return QStringLiteral("network access denied: %1")
+            .arg(why.isEmpty() ? QStringLiteral("unspecified") : why)
+            .toUtf8();
     case 502: return QByteArrayLiteral("bad gateway");
     default: return QByteArrayLiteral("proxy error");
     }
@@ -99,11 +178,11 @@ QByteArray hostHeaderValue(const QString &host, quint16 port)
 // 不做 keep-alive 复用（一条客户端连接对应一条上游连接），先求可推理。
 class Session : public QObject {
 public:
-    Session(QString channel, QTcpSocket *client,
+    Session(QString channel, QTcpSocket *client, ProxyServer *owner,
             std::function<bool(const QString &)> channelAllowed,
             std::function<bool(const QString &, const QString &, quint16, bool,
                                const QList<QHostAddress> &, QString *)> targetAllowed)
-        : QObject(client), channel_(std::move(channel)), client_(client),
+        : QObject(client), channel_(std::move(channel)), client_(client), owner_(owner),
           channelAllowed_(std::move(channelAllowed)), targetAllowed_(std::move(targetAllowed))
     {
         // 方案 §4.8：单条会话的缓冲有上限；客户端方向在构造时就限住，
@@ -120,9 +199,35 @@ public:
         QObject::connect(client_, &QTcpSocket::bytesWritten, this,
                          [this](qint64) { resumeUpstreamToClient(); });
         QObject::connect(client_, &QTcpSocket::disconnected, this, &Session::close);
+        // P1-6：登记到 ProxyServer 的活动会话表。通道在连接建立之后被关掉时，
+        // reloadPolicy() 会通过这个回调立刻断开本会话——只在收请求头时判一次
+        // 不够：CONNECT 隧道可以挂很久，用户点「关闭浏览器联网」后它还在收发。
+        if (owner_) {
+            QPointer<Session> self(this);
+            recheckToken_ = owner_->registerSessionRecheck([self] {
+                if (self) self->recheckPolicy();
+            });
+        }
+    }
+
+    ~Session() override
+    {
+        // 先注销登记再让基类析构。owner_ 是 QPointer：ProxyServer 可能已经先
+        // 一步析构（它析构时会清空登记表，此时注销是一次空 erase）。
+        if (owner_ && recheckToken_ != 0)
+            owner_->unregisterSessionRecheck(recheckToken_);
     }
 
 private:
+    // P1-6：策略变化后的复查。通道已被关掉就立即断开，不等到下一次请求。
+    void recheckPolicy()
+    {
+        if (closing_ || channelAllowed_(channel_)) return;
+        qInfo("net-proxy: channel %s disabled while session is in flight; aborting "
+              "tunnel=%d upstream_port=%u",
+              qPrintable(channel_), tunneling_ ? 1 : 0, upstreamPort_);
+        close();
+    }
     void onClientReady()
     {
         if (tunneling_) {
@@ -451,7 +556,8 @@ private:
     {
         logDenied(channel_, firstLine_, why, status);
         if (client_ && client_->state() == QAbstractSocket::ConnectedState) {
-            const QByteArray body = bodyFor(status);
+            // P2-8：why 进响应体（见 bodyFor 的说明），日志里仍然保留一份。
+            const QByteArray body = bodyFor(status, why);
             client_->write("HTTP/1.1 " + QByteArray::number(status) + ' '
                            + reasonPhrase(status) + "\r\n"
                            "Content-Type: text/plain; charset=utf-8\r\n"
@@ -488,6 +594,10 @@ private:
 
     QString channel_;
     QTcpSocket *client_ = nullptr;
+    // 所属服务端（弱引用：ProxyServer 先析构时自动置空）。
+    QPointer<ProxyServer> owner_;
+    // 活动会话登记表里的 token；0 表示未登记。
+    quint64 recheckToken_ = 0;
     QTcpSocket *upstream_ = nullptr;
     QTimer *timer_ = nullptr;
     // 校验过、并用于实际连接的固定地址列表（DNS 只解析这一次）。
@@ -525,6 +635,40 @@ ProxyServer::ProxyServer(const QList<Channel> &channels, QString policyPath,
     reloadPolicy();
 }
 
+ProxyServer::~ProxyServer()
+{
+    // 会话对象是 client socket 的子对象，client socket 是 QTcpServer 的
+    // 子对象，而 QTcpServer 是本对象的子对象：Qt 的父子关系会按序销毁它们，
+    // 不会泄漏也不会悬空。这里只需清空复查登记表——否则回调可能在析构中途
+    // 被触发，访问到半销毁状态（Session 析构时会做一次空 erase，无副作用）。
+    sessionRechecks_.clear();
+}
+
+quint64 ProxyServer::registerSessionRecheck(std::function<void()> recheck)
+{
+    if (!recheck) return 0;
+    const quint64 token = nextSessionToken_++;
+    sessionRechecks_.insert(token, std::move(recheck));
+    return token;
+}
+
+void ProxyServer::unregisterSessionRecheck(quint64 token)
+{
+    sessionRechecks_.remove(token);
+}
+
+// P1-6：策略可能已经变了，通知所有在途会话复查自己的通道。
+// 拷贝一份再遍历：回调里会话断开会在自己的析构中注销登记，
+// 直接遍历 sessionRechecks_ 会被边遍历边改（未定义行为）。
+void ProxyServer::recheckSessions()
+{
+    if (sessionRechecks_.isEmpty()) return;
+    const auto rechecks = sessionRechecks_;
+    for (const auto &recheck : rechecks) {
+        if (recheck) recheck();
+    }
+}
+
 void ProxyServer::reloadPolicy()
 {
     // 策略文件不存在 = 还没人告诉过我们谁能出网 → 全拒（fail-closed）。
@@ -536,6 +680,9 @@ void ProxyServer::reloadPolicy()
         policy_ = next;
         qWarning("net-proxy: policy missing (%s), denying every channel",
                  qPrintable(policyPath_));
+        // fail-closed 同样要落到在途连接上：策略文件被删/读不到时，
+        // 隧道不能继续用旧策略收发。
+        recheckSessions();
         return;
     }
     const QJsonObject root = QJsonDocument::fromJson(file.readAll()).object();
@@ -567,6 +714,10 @@ void ProxyServer::reloadPolicy()
     for (auto it = policy_.cbegin(); it != policy_.cend(); ++it)
         if (it.value().enabled) allowed << it.key();
     qInfo("net-proxy: policy loaded, allowed=[%s]", qPrintable(allowed.join(QLatin1Char(','))));
+
+    // P1-6：新策略立即作用到在途连接上——用户关掉某功能后，不用等它下次发
+    // 请求头（隧道可能永远不再发新的请求行）。
+    recheckSessions();
 }
 
 bool ProxyServer::channelAllowed(const QString &channel) const
@@ -647,7 +798,10 @@ bool ProxyServer::start()
                 QTcpSocket *client = server->nextPendingConnection();
                 if (!client) continue;
                 const QString name = channel.name;
-                new Session(name, client,
+                // P2-9（观测）：把内核给出的对端 uid/pid 记进日志，
+                // 便于事后判断「有没有别的进程在借用这条通道」。
+                logPeerCredential(client, name);
+                new Session(name, client, this,
                             [this](const QString &which) { return channelAllowed(which); },
                             [this](const QString &which, const QString &host, quint16 port,
                                    bool tunneling, const QList<QHostAddress> &resolved,

@@ -50,6 +50,17 @@ ApplicationWindow {
     // 键盘避让：聚焦输入框被浮动键盘盖住时，内容整体上移刚好的距离。
     // 宠物菜单那套是「缩小容器到键盘上方」，全屏页面不能缩，只能位移。
     property real keyboardShift:0
+    // P2-14：浏览器页不能整页位移——那会把顶部工具栏一起顶出屏幕，而网页
+    // 视口高度没变，底部内容照样被盖住。这里改成「工具栏固定 + 视口底部让出
+    // 键盘高度」（见 browserColumn 的 bottomMargin）。
+    // 只在焦点确实在网页内部时才收缩（焦点在地址栏时不需要）；收缩量用键盘
+    // 高度和 browserFlick 高度算，不依赖焦点坐标——否则「视口缩小 → 焦点底部
+    // 上移 → 收缩量变小」会形成绑定反馈环。
+    readonly property bool browserKeyboardAvoid: screenKeyboard.visible && section===2
+        && !!activeFocusItem && activeFocusItem.objectName==="browserWebView"
+    readonly property real browserViewportInset: browserKeyboardAvoid
+        ? Math.min(screenKeyboard.height + Theme.gap, Math.max(0, browserFlick.height * 0.55))
+        : 0
     // 供 Popup 自己避让用：它们在 overlay 上，不在 pages 里，吃不到上面的位移。
     readonly property var virtualKeyboard: screenKeyboard
 
@@ -62,6 +73,19 @@ ApplicationWindow {
         const keyboardTop = screenKeyboard.y
         const overlap = rawBottom + 12 * uiScale - keyboardTop
         keyboardShift = Math.min(Math.max(0, overlap), screenKeyboard.height + 24 * uiScale)
+    }
+    // 收起虚拟键盘。切标签 / 最小化 / 关闭应用时必须调：SystemTools 的
+    // keyboardTarget_ 只在 FocusIn 时更新，焦点对象被隐藏后它仍指向旧的
+    // RenderWidget/输入框，键盘继续把按键送进已经不可见的页面。
+    // 注意：C++ 侧没有 clearKeyboardTarget()，QML 只能先收键盘止损；
+    // 彻底清目标需要 SystemTools 暴露该接口（已在本次报告中说明）。
+    // 收起浮动键盘并清掉键盘目标：只 hide() 的话 keyboardTarget_ 仍指着
+    // 上一个文本控件，切标签/最小化后按键还会往已隐藏的页面里送
+    // （SystemTools 的 FocusIn 才更新目标，切走时不会自动清）。
+    function dismissScreenKeyboard() {
+        if (screenKeyboard) screenKeyboard.hide()
+        if (typeof systemTools !== "undefined" && systemTools
+                && systemTools.clearKeyboardTarget) systemTools.clearKeyboardTarget()
     }
     // 启动后 8 秒内的日志（音频设备切换等）不弹横幅，只进运行记录。
     property double bootAt:Date.now()
@@ -785,7 +809,32 @@ ApplicationWindow {
     // 浏览器懒加载：第一次打开浏览器才创建 WebEngineView（渲染进程）。
     // 主页/天气/媒体等页面不再在启动时就拉起 WebEngine。
     property bool browserLoaded: false
-    onSectionChanged: if(section===2) browserLoaded=true
+    // 一旦真正打开过浏览器就置 true。视图被回收后 browserLoaded 已是 false，
+    // 但关闭/最小化/退出时仍要能保存标签会话，所以另用一个"脏"标记。
+    property bool browserSessionDirty: false
+    onSectionChanged: {
+        if(section===2){browserSessionDirty=true;browserLoaded=true;browserReclaimTimer.stop()}
+        else if(browserLoaded) browserReclaimTimer.restart()
+    }
+    onAppMinimizedChanged: if(appMinimized && section===2) browserReclaimTimer.restart()
+    // 切走浏览器（回主页/切到别的应用/关闭）后延迟回收整棵 WebEngineView 树：
+    // 每个标签一个 WebEngineView，8 个常驻视图各带独立的 Chromium 渲染上下文，
+    // Pi 3B 的 1GB 内存会被 OOM killer 直接杀掉进程。延迟 3 秒而不是立刻销毁，
+    // 一是避开关闭动画期间销毁大量子项，二是"切到别的应用又马上切回"不必重建。
+    // 取舍：回收会丢页面内状态（滚动位置、表单内容、页面内 history），但标签
+    // 地址保存在 tabs 模型里，回来时按每个标签记下的地址重建并重新加载。
+    // 最小化到桌面同样会回收；restoreApp() 里按需重建。
+    Timer {
+        id:browserReclaimTimer;interval:3000;repeat:false
+        onTriggered:{
+            if(win.section===2 && !win.appMinimized)return
+            // 顺序很重要：先把 activeBrowser 置空，让轮盘/工具栏/书签这些
+            // targetView 绑定先断开（它们持有的是裸指针），再销毁 Loader 里的
+            // 整棵视图树；反过来做会让绑定在对象析构过程中被求值。
+            win.activeBrowser=null
+            win.browserLoaded=false
+        }
+    }
     property string phase:"home"
     property real openProgress:0
     property real originX:width/2
@@ -796,6 +845,10 @@ ApplicationWindow {
     property bool appMinimized:false
     property bool appMaximized:false
     property bool videoFullscreen:false
+    // 网页全屏（<video> 请求全屏等）与本地视频播放器的 videoFullscreen 是
+    // 两套状态：前者由 WebEngine 的 fullScreenRequested 驱动、退出也由 Chromium
+    // 决定，混用会让「网页退出全屏」把视频播放器的全屏一起关掉。
+    readonly property bool webFullscreen: !!activeBrowser && activeBrowser.isFullScreen
     property bool petEasterEggEnabled:false
     property bool appMinimizeAnimating:false
     readonly property bool appSurfaceVisible:appShell.visible
@@ -962,10 +1015,39 @@ ApplicationWindow {
     property bool fileEditable: true
     property var browserBookmarks: []
     property var browserHistory: []
+    // 触摸拖动累计位移：只给审计快照看，生产逻辑不再据此滚动页面
+    // （滚动已交回 Chromium 原生手势，见 WebEngineView 里的 DragHandler）。
     property real browserTouchDragDistance:0
     property var browserDownloads: []
     property var pendingBrowserAuth:null
+    // P1-3：权限请求必须排队。原来只有单个 pendingBrowserPermission，第二个请求
+    // 直接把第一个覆盖掉——WebEngine 端第一个请求永远等不到答复，页面 API 挂死，
+    // 用户看到的却是"弹窗闪了一下就没了"。现在新请求入队，答复只处理队头。
+    property var pendingBrowserPermissions: []
+    // 队头请求（弹窗只读它）：保留原属性名，避免弹窗侧逻辑大改。
     property var pendingBrowserPermission:null
+    // P1-6：按 "origin|feature" 记住本会话的授权结果，同一站点重复请求不再弹窗。
+    property var browserPermissionGrants: ({})
+    // P1-5：HTTP 认证失败记录。错误密码会让 WebEngine 反复重发
+    // authenticationDialogRequested，形成关不掉的弹窗循环；这里记次数并在
+    // 第 3 次起直接拒绝，本会话内不再打扰用户。
+    property var browserAuthAttempts: ({})
+    property var deniedAuthOrigins: ({})
+    readonly property int browserAuthMaxAttempts: 3
+    // P1-11：渲染进程崩溃后自动 reload 的次数。只允许重试一次，
+    // 否则"崩溃 → 重载 → 再崩溃"会把这个嵌入式终端拖死。
+    property int browserCrashReloads: 0
+    // P1-10：待处理的证书错误（defer 过，必须由用户确认后 accept/reject）。
+    property var pendingBrowserCertificate:null
+    // 下载确认：尚未得到用户答复、已 accept 但处于暂停态等待确认的请求。
+    property var pendingBrowserDownloads: []
+    readonly property int browserDownloadMaxConcurrent: 3
+    readonly property int browserDownloadMaxBytes: 512 * 1024 * 1024
+    // P1-8/P1-9：当前标签的错误页状态。用独立的字符串属性而不是每次现读
+    // tabs.get(i).error，绑定刷新更可靠（切标签时从该行的 errorCode 恢复）。
+    property string browserErrorCode: ""
+    property string browserErrorDetail: ""
+    property string browserErrorRaw: ""
     // 任务栏/首页时钟跟随设置里的时间格式（24 小时 / 上午·下午），
     // 每秒由 clockTick 触发重算；切换格式时绑定会立即重算。
     property int clockTick: 0
@@ -1062,20 +1144,77 @@ ApplicationWindow {
     // StackLayout 没有可靠的 currentItem 暴露，改为按 Repeater 的 index
     // 找到当前标签的 WebEngineView；否则 activeBrowser 会一直停在第一页。
     property var activeBrowser: null
-    function refreshActiveBrowser() {
+    function refreshActiveBrowser(attempt) {
         const layout=browserViewLoader.item
         if(!layout){activeBrowser=null;return}
-        let fallback=null
-        for(let i=0;i<layout.children.length;++i){
+        for(let i=0;i<layout.children.length;++i) {
             const view=layout.children[i]
             if(!view || view.index===undefined) continue
-            if(!fallback) fallback=view
             if(view.index===browserTabs.currentIndex){activeBrowser=view;return}
         }
-        activeBrowser=fallback
+        // 没有任何视图对应当前标签，说明 Repeater 还没把 delegate 建出来。
+        // 以前这里回退到第 0 个视图，于是工具栏/书签/滚轮会操作到错页，
+        // 甚至对着隐藏的标签执行 goBack/reload。现在保持 null，下一轮事件
+        // 循环再试（最多 10 次，避免模型为空时无限重排）。
+        activeBrowser=null
+        if(typeof attempt!=="number")attempt=0
+        if(attempt<10)Qt.callLater(function(){win.refreshActiveBrowser(attempt+1)})
+    }
+    // 地址栏唯一同步入口。优先用传进来的显式地址；否则用标签模型里记下的
+    // 地址（onUrlChanged 会实时回写成当前页，所以它代表"最后已知地址"，
+    // 正在加载新页时也比视图里还停留的旧页准确）；都没有才回退视图 URL。
+    // 用户正在地址栏输入时不覆盖（否则 onUrlChanged 会把输入吃掉），
+    // 只有关闭标签这类必须刷新的场景才传 force=true。
+    function syncBrowserLocation(explicitUrl, force) {
+        if(!location)return
+        if(location.activeFocus && !force)return
+        let text=(typeof explicitUrl==="string")?explicitUrl:""
+        const view=activeBrowser
+        if(!text && browserTabs.currentIndex>=0 && browserTabs.currentIndex<tabs.count)
+            text=tabs.get(browserTabs.currentIndex).address
+        if(!text && view && view.url)text=view.url.toString()
+        location.text=text || defaultBrowserUrl
+    }
+    // 轻量页内提示：「标签已达上限」这类瞬时消息不该进通知中心（那里有持久
+    // 历史），用页内一行文字 + 定时消失，避免静默失败。
+    property string browserNotice: ""
+    property bool browserNoticeVisible: false
+    Timer {id:browserNoticeTimer;interval:2600;onTriggered:win.browserNoticeVisible=false}
+    function showBrowserNotice(text) {
+        browserNotice=text;browserNoticeVisible=true;browserNoticeTimer.restart()
     }
     property bool browserWheelEnabled: false
-    readonly property string defaultBrowserUrl: "https://baidu.com"
+    // P2-11：上下文菜单状态。WebEngine 传进来的 request 是 C++ 侧临时对象，
+    // 菜单是异步打开的，所以打开前先把要用到的字段拍平成 QML 自己的属性，
+    // 菜单项触发时只认这份快照。
+    property var browserContextView: null
+    property bool browserContextCanCopy: false
+    property bool browserContextCanCut: false
+    property bool browserContextCanPaste: false
+    property bool browserContextHasLink: false
+    function showBrowserContextMenu(view, request) {
+        if (!view || !request) return
+        // position 是网页视口坐标（CSS 像素）：放大后要乘 zoomFactor 才是 QML 的 dp。
+        const zoom = Math.max(0.1, view.zoomFactor || 1)
+        const point = view.mapToItem(win.contentItem,
+                                     request.position.x * zoom, request.position.y * zoom)
+        browserContextView = view
+        browserContextCanCopy = request.selectedText.length > 0
+        browserContextCanCut = request.isContentEditable && request.selectedText.length > 0
+        browserContextCanPaste = request.isContentEditable
+        browserContextHasLink = request.linkUrl.toString().length > 0
+        // 菜单还没打开时 implicitHeight 可能是 0，用最多 5 项 × 48dp 估一个
+        // 下界，保证 y 只做「不越出窗口」的收边，不会算成贴在屏幕顶上。
+        const menuHeight = Math.max(browserContextMenu.implicitHeight, 5 * Theme.hit + 16)
+        browserContextMenu.x = Math.max(8, Math.min(point.x, win.width - browserContextMenu.width - 8))
+        browserContextMenu.y = Math.max(8, Math.min(point.y, win.height - menuHeight - 8))
+        browserContextMenu.open()
+    }
+    function runBrowserContextAction(action) {
+        if (browserContextView) browserContextView.triggerWebAction(action)
+        browserContextMenu.close()
+    }
+    readonly property string defaultBrowserUrl: "about:blank"
     Timer { interval: 1000; running: true; repeat: true; onTriggered: win.clockTick++ }
     function builtin(page) {
         const entry = ({1:{entryId:"connections",title:I18n.t("连接管理"),iconName:"lan",accentColor:"#ad8cff",route:1,instance:"",ready:true},
@@ -1143,6 +1282,38 @@ ApplicationWindow {
         win.connectionSettingsOpen=false
         win.developerPanelOpen=false
         win.testModeOpen=false
+        // P1-4：权限/认证/证书弹窗也是"应用级"浮层，切应用、最小化、关闭时必须收起。
+        // 旧实现完全不碰它们：浏览器里弹出的授权框会盖到下一个应用上，
+        // 且 pending* 一直被占着，回到浏览器时新请求排队排不进去。
+        // 收起时还要把未答复的请求明确拒绝——WebEngine 端若收不到答复，
+        // 页面上的权限 API 会永远挂起（getUserMedia 之类直接卡死）。
+        if (win.pendingBrowserAuth) {
+            if (win.pendingBrowserAuth.request) win.pendingBrowserAuth.request.dialogReject()
+            win.pendingBrowserAuth=null
+        }
+        if (win.pendingBrowserCertificate) {
+            if (win.pendingBrowserCertificate.error) win.pendingBrowserCertificate.error.rejectCertificate()
+            win.pendingBrowserCertificate=null
+        }
+        if (win.pendingBrowserPermissions.length>0) {
+            win.rejectBrowserPermissions(win.pendingBrowserPermissions)
+            win.pendingBrowserPermissions=[]
+        }
+        win.pendingBrowserPermission=null
+        // 下载确认框同理：切应用时取消待确认的下载，否则确认框会盖在下一个应用上，
+        // 而那个下载请求又一直停在暂停态占着并发名额。
+        if (win.pendingBrowserDownloads.length>0) {
+            const downloads=win.pendingBrowserDownloads
+            win.pendingBrowserDownloads=[]
+            for (let i=0;i<downloads.length;++i)
+                if (downloads[i] && downloads[i].request) downloads[i].request.cancel()
+        }
+        if (browserDownloadConfirmDialog.visible) browserDownloadConfirmDialog.close()
+        if (browserAuthDialog.visible) browserAuthDialog.close()
+        if (browserPermissionDialog.visible) browserPermissionDialog.close()
+        if (browserCertificateDialog.visible) browserCertificateDialog.close()
+        browserAuthUser.text=""
+        browserAuthPassword.text=""
         if (!immediate) return
         closePopupsUnder(settingsPageLoader.item)
         closePopupsUnder(aboutDevicePage)
@@ -1476,6 +1647,128 @@ ApplicationWindow {
         return true
     }
     function go(page) {if(page===0)closeApp();else launch(builtin(page),width/2,contentItem.height/2)}
+    // P1-1(a)：广告过滤注入需要"按标签序号取回 WebEngineView"。
+    // 原实现在 Window 根作用域的 Connections 里直接引用 browserRepeater，
+    // 而该 Repeater 声明在 browserViewLoader 的 sourceComponent 内部，
+    // 属于另一个组件作用域 —— 运行时必然 ReferenceError（qmllint 也报
+    // Unqualified access），于是过滤样式一次都没注入成功过。
+    // 这里改用与 refreshActiveBrowser 相同的遍历方式，不跨组件引用。
+    function browserViewAt(index) {
+        const layout=browserViewLoader.item
+        if(!layout)return null
+        for(let i=0;i<layout.children.length;++i) {
+            const view=layout.children[i]
+            if(view && view.index===index)return view
+        }
+        return null
+    }
+    // P1-1(b)：C++ 的 getStylesheet() 返回的是 "<style>…</style>" 形式的 HTML 片段
+    // （FilterContainer::getCombinedFilterStylesheet 里就是这样拼的），把它直接丢给
+    // runJavaScript() 必然是 SyntaxError —— 这是广告过滤失效的第二个根因。
+    // 这里剥掉 <style> 标签，把纯 CSS 文本 JSON 转义后通过 DOM 注入。
+    function adBlockStyleSheetScript(markup) {
+        const text=String(markup||"")
+        if(text==="")return ""
+        const open=text.indexOf(">")
+        const close=text.toLowerCase().lastIndexOf("</style>")
+        let inner=text
+        if(open>=0 && close>open) inner=text.substring(open+1,close)
+        else if(close>=0) inner=text.substring(0,close)
+        if(inner.replace(/\s+/g,"")==="")return ""
+        return "(function(){var s=document.createElement('style');s.textContent=" + JSON.stringify(inner) + ";(document.head||document.documentElement).appendChild(s)})()"
+    }
+    // P1-9：从 Chromium 的 errorString（形如 "net::ERR_NAME_NOT_RESOLVED"）里
+    // 抠出错误码，再给一条中文说明 + 处置建议。旧实现把英文串直接怼到状态条上，
+    // 1024×600 的触摸屏上用户既看不懂也没法处理。
+    function browserErrorCodeOf(errorString) {
+        const text=String(errorString||"")
+        const match=text.match(/ERR_[A-Z0-9_]+/)
+        return match?match[0]:""
+    }
+    function browserErrorText(code) {
+        const value=String(code||"")
+        if(value==="ERR_NAME_NOT_RESOLVED")return I18n.t("域名解析失败：找不到这台服务器。请检查网址是否拼错，或到设置 → 联网权限确认 DNS/联网通道是否可用。")
+        if(value==="ERR_TIMED_OUT" || value==="ERR_CONNECTION_TIMED_OUT")return I18n.t("连接超时：对方服务器在规定时间内没有响应。请确认网络信号稳定后重试，或换一个网站。")
+        if(value==="ERR_TUNNEL_CONNECTION_FAILED")return I18n.t("联网代理不可用：终端的上网通道没有建立。请到设置 → 联网权限检查浏览器联网与代理通道是否已打开。")
+        if(value.indexOf("ERR_CERT_")===0)return I18n.t("证书有问题：该网站的 HTTPS 证书无效、已过期或为自签名，连接可能被中间人劫持。确认信任该网站后再继续。")
+        if(value==="ERR_INTERNET_DISCONNECTED")return I18n.t("网络已断开：终端当前没有可用的网络连接。请先到设置里连接 Wi-Fi 或有线网络。")
+        if(value==="ERR_CONNECTION_REFUSED")return I18n.t("服务器拒绝连接：目标端口没有服务在监听。请检查网址与端口，或确认该网站是否已停止服务。")
+        if(value==="ERR_CONNECTION_RESET" || value==="ERR_CONNECTION_CLOSED")return I18n.t("连接被中断：网络链路不稳定或对方主动断开。请重试。")
+        if(value==="ERR_BLOCKED_BY_CLIENT")return I18n.t("请求被拦截：可能被广告过滤规则或联网权限策略阻止。可在浏览器设置里临时关闭广告过滤后重试。")
+        if(value==="ERR_TOO_MANY_REDIRECTS")return I18n.t("重定向次数过多：网站跳转配置有误，或站点被劫持。请稍后重试。")
+        if(value==="ERR_ABORTED")return I18n.t("加载被取消：页面在完成前被停止或跳转走了。")
+        if(value==="ERR_ADDRESS_UNREACHABLE")return I18n.t("地址不可达：目标地址不在当前网络的可达范围内。请检查网络配置。")
+        if(value==="ERR_EMPTY_RESPONSE")return I18n.t("服务器没有返回任何内容：对端可能异常关闭了连接。请稍后重试。")
+        return I18n.t("网络请求失败：请检查网址是否正确、网络是否可用，然后重试。")
+    }
+    // 把错误写进该标签自己的行（切走再切回来仍在），同时同步当前显示态。
+    function setBrowserTabError(index,errorString) {
+        const code=browserErrorCodeOf(errorString)
+        const detail=browserErrorText(code)
+        if(index>=0 && index<tabs.count) {
+            tabs.setProperty(index,"errorCode",code)
+            tabs.setProperty(index,"error",detail)
+        }
+        // 后台标签的加载失败只记录进模型：它不能把前台标签的错误卡片/状态条改掉。
+        if(index!==browserTabs.currentIndex)return
+        browserErrorCode=code===""?"UNKNOWN":code
+        browserErrorDetail=detail
+        browserErrorRaw=String(errorString||"")
+    }
+    function clearBrowserTabError(index) {
+        if(index>=0 && index<tabs.count && String(tabs.get(index).errorCode||"")!=="") {
+            tabs.setProperty(index,"errorCode","")
+            tabs.setProperty(index,"error","")
+        }
+        // 同理：后台标签加载成功不应清掉前台标签正在显示的错误。
+        if(index!==browserTabs.currentIndex)return
+        browserErrorCode=""
+        browserErrorDetail=""
+        browserErrorRaw=""
+    }
+    // 切标签时从该行恢复错误态：这是"切标签即清空"的正面修法。
+    function restoreBrowserTabError(index) {
+        if(index<0 || index>=tabs.count) {browserErrorCode="";browserErrorDetail="";browserErrorRaw="";return}
+        const row=tabs.get(index)
+        const code=row&&row.errorCode?String(row.errorCode):""
+        browserErrorCode=code
+        browserErrorDetail=row&&row.error?String(row.error):""
+        browserErrorRaw=""
+    }
+    function retryActiveBrowser() {
+        clearBrowserTabError(browserTabs.currentIndex)
+        if(activeBrowser)activeBrowser.reload()
+    }
+    function leaveBrowserError() {
+        const index=browserTabs.currentIndex
+        clearBrowserTabError(index)
+        if(!activeBrowser)return
+        if(activeBrowser.canGoBack)activeBrowser.goBack()
+        else {
+            // 只调 load()：直接写 activeBrowser.url 会绕过单向导航链路，
+            // 而且 model 里的 address 记不到新地址（重建/会话恢复会回到错误页）。
+            const home=viperBrowser.newTabUrl()
+            if(index>=0 && index<tabs.count)tabs.setProperty(index,"address",home)
+            activeBrowser.load(home)
+        }
+    }
+    // P1-10：证书错误被 defer() 之后必须显式答复，否则连接会一直悬着
+    // （Qt 在 handler 返回后才等这个结果）。先清 pending 再关窗，
+    // 避免 Dialog.onClosed 里的兜底 reject 重复调用同一个对象。
+    function acceptBrowserCertificate() {
+        const pending=win.pendingBrowserCertificate
+        win.pendingBrowserCertificate=null
+        if(browserCertificateDialog.visible)browserCertificateDialog.close()
+        if(pending && pending.error)pending.error.acceptCertificate()
+    }
+    function rejectBrowserCertificate() {
+        const pending=win.pendingBrowserCertificate
+        win.pendingBrowserCertificate=null
+        if(browserCertificateDialog.visible)browserCertificateDialog.close()
+        if(pending && pending.error)pending.error.rejectCertificate()
+    }
+    // P1-2：未知 feature 返回空串，而不再是"未知权限"这种看着像正常说明的文案。
+    // 弹窗据此禁用"允许"，resolveBrowserPermission 也会强制拒绝。
     function browserPermissionName(feature) {
         if(feature===WebEngineView.Geolocation)return I18n.t("访问位置")
         if(feature===WebEngineView.MediaAudioCapture)return I18n.t("访问麦克风")
@@ -1484,26 +1777,111 @@ ApplicationWindow {
         if(feature===WebEngineView.DesktopVideoCapture)return I18n.t("捕获屏幕画面")
         if(feature===WebEngineView.DesktopAudioVideoCapture)return I18n.t("捕获屏幕画面和声音")
         if(feature===WebEngineView.Notifications)return I18n.t("发送通知")
-        return I18n.t("未知权限")
+        // 注意：QML 侧的 WebEngineView.Feature 只导出了 7 个值
+        // （见 QtWebEngine/plugins.qmltypes），MouseLock 未导出，
+        // 所以这里不引用它——未知 feature 一律走空串、fail-closed。
+        return ""
+    }
+    // P1-7：高危权限（需要单独警示）。Qt 6.5.3 的 QWebEnginePage::Feature 里
+    // 还没有剪贴板/本地字体这两项（6.6 才加入），因此这里只覆盖摄像头、麦克风
+    // 与屏幕捕获；等基线升到 6.6 再补 ClipboardReadWrite。
+    function browserPermissionHighRisk(feature) {
+        return feature===WebEngineView.MediaAudioCapture
+            || feature===WebEngineView.MediaVideoCapture
+            || feature===WebEngineView.MediaAudioVideoCapture
+            || feature===WebEngineView.DesktopVideoCapture
+            || feature===WebEngineView.DesktopAudioVideoCapture
+    }
+    function browserPermissionKey(origin,feature) { return String(origin)+"|"+String(feature) }
+    // P1-5：认证按 origin（scheme://host:port）计数，而不是完整 URL——
+    // 同一站点不同路径的 401 属于同一次认证失败，按完整 URL 记会无限放行。
+    function browserAuthOriginKey(value) {
+        const text=String(value||"")
+        const match=text.match(/^([a-z][a-z0-9+.-]*:\/\/[^\/?#]+)/i)
+        return match?match[1].toLowerCase():text
+    }
+    // P1-3/P1-6：请求入口。已记忆过的授权直接答复，不弹窗；否则排队。
+    function queueBrowserPermission(view,origin,feature) {
+        if(!view)return
+        const key=browserPermissionKey(origin,feature)
+        const remembered=browserPermissionGrants[key]
+        if(remembered!==undefined) {
+            view.grantFeaturePermission(origin,feature,!!remembered)
+            return
+        }
+        pendingBrowserPermissions=pendingBrowserPermissions.concat([{view:view,origin:origin,feature:feature}])
+        showNextBrowserPermission()
+    }
+    // 队头出队并打开弹窗。队列非空但弹窗已开时什么都不做，避免抢焦点。
+    function showNextBrowserPermission() {
+        if(browserPermissionDialog.visible)return
+        if(pendingBrowserPermissions.length===0) { pendingBrowserPermission=null;return }
+        const entry=pendingBrowserPermissions[0]
+        pendingBrowserPermission=entry
+        browserPermissionDialog.origin=String(entry.origin)
+        browserPermissionDialog.feature=entry.feature
+        browserPermissionDialog.open()
+    }
+    // 把一批请求统一按"拒绝"收尾（切应用/关标签时调用），
+    // 保证 WebEngine 端不会留下永远等不到答复的 pending 请求。
+    function rejectBrowserPermissions(entries) {
+        if(!entries)return
+        for(let i=0;i<entries.length;++i) {
+            const entry=entries[i]
+            if(!entry||!entry.view)continue
+            entry.view.grantFeaturePermission(entry.origin,entry.feature,false)
+        }
     }
     function resolveBrowserPermission(granted) {
-        if(pendingBrowserPermission)pendingBrowserPermission.view.grantFeaturePermission(pendingBrowserPermission.origin,pendingBrowserPermission.feature,granted)
-        pendingBrowserPermission=null;browserPermissionDialog.close()
+        const entry=pendingBrowserPermissions.length>0?pendingBrowserPermissions[0]:null
+        pendingBrowserPermissions=pendingBrowserPermissions.slice(1)
+        pendingBrowserPermission=null
+        browserPermissionDialog.close()
+        if(entry) {
+            // P1-2：认不出的 feature 不允许放行——即使调用方（或未来的按钮）传了 true。
+            const known=browserPermissionName(entry.feature)!==""
+            const allowed=granted && known
+            if(entry.view && entry.view.grantFeaturePermission)
+                entry.view.grantFeaturePermission(entry.origin,entry.feature,allowed)
+            // P1-6：只记忆能识别的权限，未知 feature 不入表。
+            if(known) {
+                const grants=Object.assign({},browserPermissionGrants)
+                grants[browserPermissionKey(entry.origin,entry.feature)]=allowed
+                browserPermissionGrants=grants
+            }
+        }
+        // 队列里还有请求：等当前弹窗真正关掉再弹下一个。
+        if(pendingBrowserPermissions.length>0)Qt.callLater(showNextBrowserPermission)
+    }
+    // 三个出口（关闭应用 / 最小化 / 退出程序）都调用它。以前只有"在浏览器页
+    // 点关闭"才保存，最小化到桌面后再退出就丢了本次标签。用 browserSessionDirty
+    // 守卫：从没打开过浏览器时不能用初始标签覆盖上次保存的会话。
+    function saveBrowserSession() {
+        if(!browserSessionDirty || tabs.count<=0)return
+        const savedTabs=[]
+        for(let i=0;i<tabs.count;++i)savedTabs.push({address:tabs.get(i).address,pageTitle:tabs.get(i).pageTitle,privateMode:tabs.get(i).privateMode})
+        viperBrowser.saveSession(savedTabs,browserTabs.currentIndex)
     }
     function closeApp() {
         if(phase==="home" || phase==="closing")return
         closeAuxiliaryPanels(true)
+        // 关应用先收键盘：否则焦点对象随页面隐藏，键盘还挂着并继续往里打字。
+        dismissScreenKeyboard()
         // 关闭 = 彻底停止：电视立即停播并释放解码器，不靠 active 变化兜底。
         if(section===11) tvPage.stopPlayback()
-        if(section===2){const savedTabs=[];for(let i=0;i<tabs.count;++i)savedTabs.push({address:tabs.get(i).address,pageTitle:tabs.get(i).pageTitle,privateMode:tabs.get(i).privateMode});viperBrowser.saveSession(savedTabs,browserTabs.currentIndex)}
+        saveBrowserSession()
         zoomAnimation.stop();phase="closing";zoomAnimation.to=0;zoomAnimation.duration=200;zoomAnimation.easing.type=Easing.InCubic;zoomAnimation.restart()
     }
     function minimizeApp() {
         if(phase!=="open") return
         closeAuxiliaryPanels(true)
+        // 最小化同关闭：键盘跟着页面一起收，避免它盖在桌面上继续往旧页面打字。
+        dismissScreenKeyboard()
         // 电视最小化按“后台播放”处理：保留管线，音频继续。
         if(section===11) tvPage.enterBackgroundPlayback()
         closeModulePopups()
+        // 最小化也要落盘：用户往往最小化到桌面后直接从桌面退出程序。
+        saveBrowserSession()
         appMinimizeAnimating=true;phase="minimizing"
         minimizeAnimation.from=openProgress;minimizeAnimation.to=0.06;minimizeAnimation.restart()
         announce(I18n.t("最小化应用"))
@@ -1517,6 +1895,9 @@ ApplicationWindow {
         minimizeAnimation.stop()
         restoreAnimation.stop()
         appMinimized=false
+        // 最小化超过回收宽限期时浏览器视图已被销毁；恢复时重建（标签数据仍在
+        // tabs 模型里，地址也已回写，重建后按各标签当前地址重新加载）。
+        if(section===2 && !browserLoaded)browserLoaded=true
         if(activeSession!=="") {
             const page=connectionManager.pageProvider.page(activeSession)
             const model=connectionManager.pageProvider.model(activeSession)
@@ -1564,6 +1945,9 @@ ApplicationWindow {
     }
     function arrangeWindows() { }
     function exitApplication() {
+        // 从桌面直接退出时 phase 已经是 home，浏览器早已被关掉（视图也可能
+        // 已回收）；这里补一次保存，避免"最小化 → 桌面退出"丢掉标签。
+        saveBrowserSession()
         if(phase==="home"){ Qt.quit(); return }
         exitPending=true; announce(I18n.t("正在退出")); closeApp()
     }
@@ -1661,9 +2045,19 @@ ApplicationWindow {
         showDevicePanel(false);return false
     }
     function loadBrowserAddress(address) {
-        if(browserTabs.currentIndex>=0 && browserTabs.currentIndex<tabs.count)tabs.setProperty(browserTabs.currentIndex,"address",address)
+        if(browserTabs.currentIndex>=0 && browserTabs.currentIndex<tabs.count){
+            tabs.setProperty(browserTabs.currentIndex,"address",address)
+            // 地址被显式改写后旧标题立刻失效，否则标签会一直挂着上一个站点
+            // 的标题（初始模型里的「百度」就是这么残留的）。
+            tabs.setProperty(browserTabs.currentIndex,"pageTitle","")
+        }
         location.text=address
-        if(activeBrowser){browserStatus=I18n.t("正在加载");activeBrowser.forceActiveFocus();activeBrowser.url=address}
+        if(activeBrowser){
+            browserStatus=I18n.t("正在加载");activeBrowser.forceActiveFocus()
+            // 只调 load()：不再写 url 属性。url 与 address 的双向绑定是双加载
+            // 的根源——Qt 的 setUrl 在地址相同时也会 load()。
+            activeBrowser.load(address)
+        }
     }
     function navigateBrowser(text) {
         let address=viperBrowser.resolveAddress(text)
@@ -1721,7 +2115,9 @@ ApplicationWindow {
         }
         Qt.callLater(function(){ start(0) })
     }
-    function auditBrowserClickLink() { if(activeBrowser) activeBrowser.runJavaScript("document.getElementById('go').click()") }
+    // auditBrowserClickLink() 已删除：审计改用 QTest::touchEvent 走真实触摸链路后，
+    // 这个"直接调 document.getElementById('go').click()"的捷径没有任何调用点，
+    // 留着只会让后来的人以为链接点击是靠它验证的。
     function auditBrowserTouchReset() { if(activeBrowser) activeBrowser.runJavaScript("window.scrollTo(0,0)") }
     function auditBrowserTabCount() { return tabs.count }
     function auditBrowserTabAddress() {
@@ -1780,57 +2176,271 @@ ApplicationWindow {
         browserBookmarks=viperBrowser.bookmarks()
     }
     function addBrowserTab() {
-        if(tabs.count>=8)return
+        if(tabs.count>=8){win.showBrowserNotice(I18n.t("标签已达上限（8 个），请先关闭一个标签"));return}
         tabs.append({address:viperBrowser.newTabUrl(),privateMode:false});browserTabs.currentIndex=tabs.count-1
     }
     function closeBrowserTab() {
         if(tabs.count<=1)return
-        const index=browserTabs.currentIndex;browserTabs.currentIndex=0;tabs.remove(index)
+        const index=browserTabs.currentIndex
+        // 先算出删除后的落点，再删。旧实现先 currentIndex=0 再 remove(index)，
+        // 于是关掉第 3 个标签会跳回第 1 页；这里删当前标签后优先落到前一个。
+        const target=index>0?index-1:0
+        tabs.remove(index)
+        browserTabs.currentIndex=Math.max(0,Math.min(target,tabs.count-1))
+        // 关的是第 0 个时前后 currentIndex 都是 0，不会触发 onCurrentIndexChanged，
+        // 地址栏会停在已关闭标签的 URL 上；等 Repeater 删完 delegate 后显式刷新。
+        Qt.callLater(function(){
+            win.refreshActiveBrowser()
+            win.syncBrowserLocation("",true)
+        })
     }
     function enqueueBrowserDownload(request) {
         if(!request)return
         const directory=viperBrowser.downloadDirectory()
         const name=safeBrowserDownloadName(request.suggestedFileName)
-        if(!directory) {
+        // 并发上限：恶意页面循环触发下载能把 SD 卡/根分区写满，
+        // 嵌入式设备上这是最难恢复的故障（系统服务全部写日志失败），
+        // 所以超限一律取消并如实记录原因。
+        const active=activeBrowserDownloadCount()
+        if(active>=browserDownloadMaxConcurrent) {
             request.cancel()
-            browserDownloads=browserDownloads.concat([{request:null,name:name,url:request.url.toString(),path:"",status:I18n.t("下载目录不可用"),received:0,total:0}])
+            browserDownloads=browserDownloads.concat([{request:null,name:name,url:request.url.toString(),path:"",status:I18n.t("下载被拒绝：并发下载数已达上限"),received:0,total:0,removable:false}])
             Qt.callLater(function(){browserDownloadsDialog.open()})
             return
         }
+        if(!directory) {
+            request.cancel()
+            browserDownloads=browserDownloads.concat([{request:null,name:name,url:request.url.toString(),path:"",status:I18n.t("下载目录不可用"),received:0,total:0,removable:false}])
+            Qt.callLater(function(){browserDownloadsDialog.open()})
+            return
+        }
+        // 单文件大小上限。totalBytes 在 DownloadRequested 阶段常常还是 -1，
+        // 未知时留到 updateBrowserDownload 里按累计字节兜底。
+        if(request.totalBytes>browserDownloadMaxBytes) {
+            request.cancel()
+            browserDownloads=browserDownloads.concat([{request:null,name:name,url:request.url.toString(),path:"",status:I18n.t("下载被拒绝：文件超过单文件大小上限"),received:0,total:request.totalBytes,removable:false}])
+            Qt.callLater(function(){browserDownloadsDialog.open()})
+            return
+        }
+        // 同名不去重会静默覆盖用户已有文件，这里按 name(1).ext 递增。
+        const uniqueName=uniqueBrowserDownloadName(directory,name)
         if(request.state===WebEngineDownloadRequest.DownloadRequested) {
             request.downloadDirectory=directory
-            request.downloadFileName=name
+            request.downloadFileName=uniqueName
         }
-        browserDownloads=browserDownloads.concat([{request:request,name:name,url:request.url.toString(),path:directory+"/"+name,status:I18n.t("正在下载"),received:0,total:0}])
+        browserDownloads=browserDownloads.concat([{request:request,name:uniqueName,url:request.url.toString(),path:directory+"/"+uniqueName,status:I18n.t("正在下载"),received:0,total:request.totalBytes>0?request.totalBytes:0,removable:false}])
         // Qt 6.4 destroys an unaccepted QML download request as soon as this
         // signal handler returns. Accept synchronously before showing any UI.
         if(request.state===WebEngineDownloadRequest.DownloadRequested)request.accept()
+        // P1（下载）：askDownload 这个设置项在 QML 里从来没被读过——
+        // 用户在设置里打开"下载前询问"也毫无作用，页面一点就直接落盘。
+        // 这里按设置先暂停并排队确认；确认后 resume，取消则 cancel。
+        if(viperBrowser.preferences.askDownload && !request.isFinished) {
+            request.pause()
+            updateBrowserDownload(request,{status:I18n.t("等待确认")})
+            queueBrowserDownloadConfirm(request,uniqueName,directory+"/"+uniqueName,request.totalBytes)
+            return
+        }
         if(request.isFinished)finishBrowserDownload(request)
         Qt.callLater(function(){browserDownloadsDialog.open()})
+    }
+    function activeBrowserDownloadCount() {
+        let count=0
+        for(let i=0;i<browserDownloads.length;++i) {
+            const row=browserDownloads[i]
+            if(row.request && !row.request.isFinished)++count
+        }
+        return count
+    }
+    // 同名去重：本次会话记录里已占用、或主目录范围内磁盘上已存在，
+    // 都按 "name(1).ext" 递增，避免静默覆盖。
+    function uniqueBrowserDownloadName(directory,name) {
+        const slash=String(name||"").lastIndexOf(".")
+        const base=slash>0?name.substring(0,slash):name
+        const ext=slash>0?name.substring(slash):""
+        function exists(candidate) {
+            const full=directory+"/"+candidate
+            for(let i=0;i<browserDownloads.length;++i) {
+                if(browserDownloads[i].path===full)return true
+            }
+            const root=String(systemTools.filesRoot||"")
+            if(root!=="" && full.indexOf(root+"/")===0) {
+                const relative=full.substring(root.length+1)
+                const cut=relative.lastIndexOf("/")
+                const rows=systemTools.files(cut>=0?relative.substring(0,cut):"")
+                for(let i=0;i<rows.length;++i)if(String(rows[i].name)===candidate)return true
+            }
+            return false
+        }
+        if(!exists(name))return name
+        for(let i=1;i<1000;++i) {
+            const candidate=base+"("+i+")"+ext
+            if(!exists(candidate))return candidate
+        }
+        return base+"("+Date.now()+")"+ext
     }
     function safeBrowserDownloadName(value) {
         let name=String(value||"").trim().replace(/[\\/]/g,"_").replace(/[\x00-\x1f\x7f]/g,"_")
         if(name==="."||name==="..")name=""
+        // 文件名限长：超过文件系统上限时 accept 阶段直接失败且错误原因不可读，
+        // 这里按 UTF-8 字节截到 200（留出目录与 "name(1).ext" 的余量）。
+        name=truncateBrowserDownloadName(name,200)
         return name||("download-"+Date.now())
+    }
+    function truncateBrowserDownloadName(name,limit) {
+        const text=String(name||"")
+        let bytes=0
+        let out=""
+        for(let i=0;i<text.length;++i) {
+            const code=text.charCodeAt(i)
+            const size=code<0x80?1:code<0x800?2:code<0x10000?3:4
+            if(bytes+size>limit)break
+            bytes+=size
+            out+=text.charAt(i)
+        }
+        // 去掉尾随的点与空格：部分文件系统会静默改名，导致记录里的 path 与实际不符。
+        out=out.replace(/[. ]+$/,"")
+        return out
+    }
+    function formatBrowserDownloadSize(bytes) {
+        const value=Number(bytes)||0
+        if(value>=1024*1024*1024)return (value/(1024*1024*1024)).toFixed(1)+" GB"
+        if(value>=1024*1024)return Math.round(value/(1024*1024))+" MB"
+        if(value>=1024)return Math.round(value/1024)+" KB"
+        return value+" B"
+    }
+    // 下载确认队列：askDownload 打开时，每次下载先暂停、排一个确认框。
+    // 用队列而不是单变量，避免同时触发两个下载时后一个把前一个挤掉。
+    function queueBrowserDownloadConfirm(request,name,path,totalBytes) {
+        pendingBrowserDownloads=pendingBrowserDownloads.concat([{request:request,name:name,path:path,total:totalBytes}])
+        showNextBrowserDownloadConfirm()
+    }
+    function showNextBrowserDownloadConfirm() {
+        if(browserDownloadConfirmDialog.visible)return
+        if(pendingBrowserDownloads.length===0)return
+        const entry=pendingBrowserDownloads[0]
+        // 复位答复标记：上一次 close 的 closed 信号若被合并/丢弃，残留的
+        // answeredEntry 会让下一次"用户直接关窗"被误判成程序性关闭。
+        browserDownloadConfirmDialog.answeredEntry=null
+        browserDownloadConfirmDialog.fileName=entry.name
+        browserDownloadConfirmDialog.filePath=entry.path
+        browserDownloadConfirmDialog.sizeText=entry.total>0?formatBrowserDownloadSize(entry.total):I18n.t("大小未知")
+        browserDownloadConfirmDialog.open()
+    }
+    function confirmPendingBrowserDownload() {
+        const entry=pendingBrowserDownloads.length>0?pendingBrowserDownloads[0]:null
+        pendingBrowserDownloads=pendingBrowserDownloads.slice(1)
+        // 标记"本次关闭是用户主动答复"，避免 onClosed 把下一项也一起取消。
+        browserDownloadConfirmDialog.answeredEntry=entry
+        if(browserDownloadConfirmDialog.visible)browserDownloadConfirmDialog.close()
+        if(entry && entry.request) {
+            entry.request.resume()
+            updateBrowserDownload(entry.request,{status:I18n.t("正在下载")})
+        }
+        if(pendingBrowserDownloads.length>0)Qt.callLater(showNextBrowserDownloadConfirm)
+        else Qt.callLater(function(){browserDownloadsDialog.open()})
+    }
+    function cancelPendingBrowserDownload() {
+        const entry=pendingBrowserDownloads.length>0?pendingBrowserDownloads[0]:null
+        pendingBrowserDownloads=pendingBrowserDownloads.slice(1)
+        browserDownloadConfirmDialog.answeredEntry=entry
+        if(browserDownloadConfirmDialog.visible)browserDownloadConfirmDialog.close()
+        if(entry && entry.request) {
+            entry.request.cancel()
+            // 保留 path 并标记 removable，用户可一键清掉已写入的残留分片。
+            updateBrowserDownload(entry.request,{status:I18n.t("已取消下载"),path:entry.path,request:null,removable:true})
+        }
+        if(pendingBrowserDownloads.length>0)Qt.callLater(showNextBrowserDownloadConfirm)
+    }
+    // 删除中断/取消下载留下的残留文件（只在主目录范围内操作）。
+    function removeBrowserDownloadFile(index) {
+        if(index<0 || index>=browserDownloads.length)return
+        const rows=browserDownloads.slice()
+        const row=rows[index]
+        const path=String(row.path||"")
+        const root=String(systemTools.filesRoot||"")
+        let removed=false
+        if(path!=="" && root!=="" && path.indexOf(root+"/")===0)
+            removed=systemTools.remove(path.substring(root.length+1))
+        rows[index]=Object.assign({},row,{removable:false,
+            status:removed?I18n.t("残留文件已删除"):I18n.t("残留文件删除失败")})
+        browserDownloads=rows
     }
     function updateBrowserDownload(request,patch) {
         const records=browserDownloads.slice()
-        for(let i=0;i<records.length;++i)if(records[i].request===request){records[i]=Object.assign({},records[i],patch);browserDownloads=records;return i}
+        for(let i=0;i<records.length;++i) {
+            if(records[i].request!==request)continue
+            const merged=Object.assign({},records[i],patch)
+            // 大小上限兜底：DownloadRequested 阶段 totalBytes 常常是 -1，
+            // 只有累计到量才知道超限。这里在下一次进度回调里取消，避免写满分区。
+            if(Number(merged.received||0)>win.browserDownloadMaxBytes && !request.isFinished) {
+                request.cancel()
+                merged.status=I18n.t("已取消：文件超过单文件大小上限")
+                merged.removable=true
+            }
+            // 进度节流：receivedBytesChanged 触发极频繁，而 browserDownloads 是
+            // 普通数组，每次赋新数组都会让下载列表的 Repeater 全量重建，
+            // delegate 内的 Connections 也跟着重建——而更新恰恰是从那个即将被
+            // 销毁的 delegate 里发起的，时序不可控（表现为进度卡住或列表闪烁）。
+            // 百分比/状态/路径没有实际变化时直接返回，保住其它项的引用。
+            const oldPercent=Math.floor(Number(records[i].received||0)*100/Math.max(1,Number(records[i].total||0)))
+            const newPercent=Math.floor(Number(merged.received||0)*100/Math.max(1,Number(merged.total||0)))
+            if(merged.status===records[i].status && merged.removable===records[i].removable
+               && merged.path===records[i].path && oldPercent===newPercent)
+                return i
+            records[i]=merged
+            browserDownloads=records
+            return i
+        }
         return -1
+    }
+    // 下载中断原因中文映射：Qt 给的是 Chromium 的英文枚举名，
+    // 直接显示在终端上用户既看不懂也不知道下一步该做什么。
+    function browserDownloadInterruptText(reason) {
+        const text=String(reason||"")
+        if(text===""||text.toLowerCase().indexOf("unknown reason or not interrupted")>=0)return I18n.t("原因未知")
+        if(text.indexOf("FileAccessDenied")>=0)return I18n.t("没有写入权限或目标文件被占用")
+        if(text.indexOf("FileNoSpace")>=0)return I18n.t("存储空间不足")
+        if(text.indexOf("FileNameTooLong")>=0)return I18n.t("文件名过长")
+        if(text.indexOf("FileTooLarge")>=0)return I18n.t("文件超过系统限制")
+        if(text.indexOf("FileTooShort")>=0)return I18n.t("文件内容不完整")
+        if(text.indexOf("FileTransientError")>=0)return I18n.t("写入时发生临时错误，请重试")
+        if(text.indexOf("FileBlocked")>=0)return I18n.t("目标文件被安全策略阻止")
+        if(text.indexOf("FileSecurityCheckFailed")>=0)return I18n.t("文件安全检查失败")
+        if(text.indexOf("NetworkTimeout")>=0)return I18n.t("网络超时")
+        if(text.indexOf("NetworkDisconnected")>=0)return I18n.t("网络已断开")
+        if(text.indexOf("NetworkServerDown")>=0)return I18n.t("服务器不可用")
+        if(text.indexOf("NetworkInvalidRequest")>=0)return I18n.t("请求无效")
+        if(text.indexOf("NetworkFailed")>=0)return I18n.t("网络中断")
+        if(text.indexOf("ServerCertProblem")>=0)return I18n.t("服务器证书有问题")
+        if(text.indexOf("ServerUnauthorized")>=0)return I18n.t("需要登录才能下载")
+        if(text.indexOf("ServerForbidden")>=0)return I18n.t("服务器拒绝访问")
+        if(text.indexOf("ServerUnreachable")>=0)return I18n.t("服务器不可达")
+        if(text.indexOf("ServerNoRange")>=0)return I18n.t("服务器不支持断点续传")
+        if(text.indexOf("ServerBadContent")>=0)return I18n.t("服务器返回内容异常")
+        if(text.indexOf("ServerContentLengthMismatch")>=0)return I18n.t("下载内容长度不符，可能被截断")
+        if(text.indexOf("ServerCrossOriginRedirect")>=0)return I18n.t("跨域重定向被阻止")
+        if(text.indexOf("ServerFailed")>=0)return I18n.t("服务器端错误")
+        if(text.indexOf("UserCanceled")>=0)return I18n.t("用户取消")
+        if(text.indexOf("UserShutdown")>=0)return I18n.t("应用关闭导致中断")
+        return text
     }
     function browserDownloadFinishedStatus(request) {
         if(request.state===WebEngineDownloadRequest.DownloadCompleted)return I18n.t("已完成")
         if(request.state===WebEngineDownloadRequest.DownloadCancelled)return I18n.t("已取消")
-        if(request.state===WebEngineDownloadRequest.DownloadInterrupted) {
-            const reason=request.interruptReasonString||""
-            if(!reason||reason.toLowerCase().indexOf("unknown reason or not interrupted")>=0)
-                return I18n.t("下载中断，原因未知")
-            return I18n.t("下载中断")+"："+reason
-        }
-        return request.interruptReasonString||I18n.t("下载中断，原因未知")
+        if(request.state===WebEngineDownloadRequest.DownloadInterrupted)
+            return I18n.t("下载中断")+"："+browserDownloadInterruptText(request.interruptReasonString)
+        return browserDownloadInterruptText(request.interruptReasonString)
     }
     function finishBrowserDownload(request) {
-        updateBrowserDownload(request,{status:browserDownloadFinishedStatus(request),received:request.receivedBytes,total:request.totalBytes,path:request.downloadDirectory+"/"+request.downloadFileName,request:null})
+        const directory=String(request.downloadDirectory||viperBrowser.downloadDirectory()||"")
+        const fileName=String(request.downloadFileName||"")
+        const path=(directory&&fileName)?directory+"/"+fileName:""
+        const interrupted=request.state===WebEngineDownloadRequest.DownloadInterrupted
+        updateBrowserDownload(request,{status:browserDownloadFinishedStatus(request),
+            received:request.receivedBytes,total:request.totalBytes,path:path,request:null,
+            // 中断的下载会在盘上留半截文件，标记 removable 让用户能一键清掉。
+            removable:interrupted&&path!==""})
     }
     function auditOpenWindow(route) {go(route);zoomAnimation.complete()}
     function auditTaskCount(){return openTasks.count}
@@ -1955,7 +2565,10 @@ ApplicationWindow {
             if(key.keySize<40*uiScale || key.keySize>calculatorGrid.width/4+1)fit=false
         }
         if(section===6 && calculatorGrid.height>calculatorFlick.height+1)fit=false
-        const browserView=section===2?browserRepeater.itemAt(browserTabs.currentIndex):null
+        // 审计必须走 browserViewAt()：browserRepeater 声明在 browserViewLoader 的
+        // inline Component 里，根作用域直接引用会抛 ReferenceError，
+        // 而异常会让整条 UI_PAGE_GEOMETRY 行静默消失（退出码仍是 0，CI 发现不了）。
+        const browserView=section===2?win.browserViewAt(browserTabs.currentIndex):null
         const browserWheelButton=section===2?findControl(win.contentItem,"browserWheelToggle"):null
         const browserWheelItem=section===2?findControl(win.contentItem,"browserWheel"):null
         return JSON.stringify({section:section,maximized:appMaximized,calculatorKeyCount:count,calculatorFits:fit,
@@ -2167,7 +2780,8 @@ ApplicationWindow {
 
     footer:StatusDock {
         id:statusDock
-        visible:!win.repairBackdropOnly && !win.videoFullscreen
+        // 网页全屏时底部状态栏同样让位，否则网页内容区被它压掉一截。
+        visible:!win.repairBackdropOnly && !win.videoFullscreen && !win.webFullscreen
         status:{
             const base=systemTools.deviceStatus
             // 桥板 MAX17043 遥测优先；未接电量计时保持 sysfs/unknown 语义。
@@ -2278,8 +2892,10 @@ ApplicationWindow {
     }
     Item {
         id:appShell;objectName:"animatedAppSurface"
-        x:videoFullscreen || appMaximized || narrow?0:win.width*0.08; y:videoFullscreen || appMaximized || narrow?0:win.contentItem.height*0.06
-        width:videoFullscreen || appMaximized || narrow?win.width:win.width*0.84; height:videoFullscreen || appMaximized || narrow?win.contentItem.height:win.contentItem.height*0.84
+        // 网页全屏（webFullscreen）按和本地视频全屏一样的方式铺满窗口；
+        // 两者状态独立，见 webFullscreen 的声明处。
+        x:videoFullscreen || webFullscreen || appMaximized || narrow?0:win.width*0.08; y:videoFullscreen || webFullscreen || appMaximized || narrow?0:win.contentItem.height*0.06
+        width:videoFullscreen || webFullscreen || appMaximized || narrow?win.width:win.width*0.84; height:videoFullscreen || webFullscreen || appMaximized || narrow?win.contentItem.height:win.contentItem.height*0.84
         visible:section!==0 && !appMinimized;enabled:phase==="open";opacity:openProgress
         // 二级页从 pages 右缘滑入时仍属于 appShell；不裁切会让页面的右半截
         // 在应用窗口外再画一份，随缩放看起来像"上一个菜单闪了一下"。
@@ -2299,8 +2915,9 @@ ApplicationWindow {
              visible:!repairRawAppBlur;levels:efficientRendering?2:4;resolutionScale:windowBlurCache.ready?windowBlurCache.activeTexture.resolutionScale:efficientRendering?0.25:0.5;strength:2;cornerRadius:Theme.shapeExtraLarge}
         Rectangle {objectName:"windowTint";anchors.fill:parent;color:Theme.background;opacity:systemTools.moduleOpacity;radius:Theme.shapeExtraLarge}
         Item {
-             anchors.fill:parent;anchors.margins:videoFullscreen?0:Math.max(win.edge,Theme.shapeExtraLarge+Theme.gap/2)
-             RowLayout {id:windowTitleBar;objectName:"windowTitleBar";visible:!videoFullscreen;anchors.left:parent.left;anchors.right:parent.right;anchors.top:parent.top;height:Theme.hit;spacing:Theme.gap
+             anchors.fill:parent;anchors.margins:videoFullscreen || webFullscreen?0:Math.max(win.edge,Theme.shapeExtraLarge+Theme.gap/2)
+             // 网页全屏时连标题栏一起让位：只在 <video> 内容上留出整块视口。
+             RowLayout {id:windowTitleBar;objectName:"windowTitleBar";visible:!videoFullscreen && !webFullscreen;anchors.left:parent.left;anchors.right:parent.right;anchors.top:parent.top;height:Theme.hit;spacing:Theme.gap
                  AppIcon {visible:!narrow;iconName:appIcon;accentColor:({connections:"#ad8cff",browser:"#4fd4a4",files:"#ffbd54",settings:"#4c9dff",calculator:"#ff9d37",paint:"#ff6584",notes:"#36c8db",music:"#d889e8",video:"#65c9bd"})[appEntryId] || "#85deff";Layout.preferredWidth:36*uiScale;Layout.preferredHeight:36*uiScale}
                 CarText {text:appTitle;heading:true;Layout.fillWidth:true;maximumLineCount:1;elide:Text.ElideRight}
                 IconButton {visible:!narrow;iconName:"minimize";label:I18n.t("最小化应用窗口");onClicked:minimizeApp()}
@@ -2308,12 +2925,15 @@ ApplicationWindow {
                 IconButton {objectName:"closeAppButton";iconName:"close";label:I18n.t("关闭当前应用");onClicked:{announce(I18n.t("关闭当前应用"));closeApp()}}
             }
             StackLayout {
-        id:pages;anchors.left:parent.left;anchors.right:parent.right;anchors.top:videoFullscreen?parent.top:windowTitleBar.bottom;anchors.bottom:parent.bottom;anchors.topMargin:videoFullscreen?0:Theme.gap;currentIndex:Math.max(0,win.section-1)
+        id:pages;anchors.left:parent.left;anchors.right:parent.right;anchors.top:videoFullscreen || webFullscreen?parent.top:windowTitleBar.bottom;anchors.bottom:parent.bottom;anchors.topMargin:videoFullscreen || webFullscreen?0:Theme.gap;currentIndex:Math.max(0,win.section-1)
         // 键盘避让（参考宠物菜单：按键盘 y 收可用高度）。
         // 1) 可视区底部收到键盘上沿，页面在剩下的空间里滚动，下半屏不会被键盘永久盖住；
         // 2) 聚焦输入框若仍被遮，再用 translate 整体上移补足。
         transform: Translate {
-            y: -win.keyboardShift
+            // P2-14：浏览器页（section===2）不整页上移：顶部工具栏要固定，
+            // 键盘避让改由 browserColumn 的 bottomMargin 收缩视口实现。
+            // 其它页面维持原来的整体位移。
+            y: win.section===2 ? 0 : -win.keyboardShift
             // 只在键盘可见时做动画：收起键盘的瞬间内容已经在重新布局，
             // 再叠一段位移动画会看到「先弹上去再落回来」。
             Behavior on y {
@@ -2405,13 +3025,26 @@ ApplicationWindow {
             interactive:false
             ColumnLayout {
                 id:browserColumn; anchors.fill:parent; spacing:Theme.gap
+                // P2-14：键盘弹出时只从底部收走视口高度，Layout.fillHeight 的
+                // WebEngine 那一行随之缩小；上面 Toolbar 各行位置不变，不再整页
+                // 被顶起。（原来整页 translate 会把工具栏顶出屏幕。）
+                anchors.bottomMargin: win.browserViewportInset
                 RowLayout {Layout.fillWidth:true;spacing:Theme.gap/2
                     IconButton {visible:!narrow;iconName:"arrow_back";label:I18n.t("后退");enabled:!!(activeBrowser && activeBrowser.canGoBack);onClicked:if(activeBrowser)activeBrowser.goBack()}
                     IconButton {visible:!narrow;iconName:"arrow_forward";label:I18n.t("前进");enabled:!!(activeBrowser && activeBrowser.canGoForward);onClicked:if(activeBrowser)activeBrowser.goForward()}
                     IconButton {iconName:activeBrowser && activeBrowser.loading?"close":"refresh";label:activeBrowser && activeBrowser.loading?I18n.t("停止加载"):I18n.t("刷新");enabled:!!activeBrowser;onClicked:{if(activeBrowser.loading)activeBrowser.stop();else activeBrowser.reload()}}
                     IconButton {objectName:"browserWheelToggle";iconName:"gamepad";label:I18n.t("网页方向轮盘");Accessible.name:I18n.t(win.browserWheelEnabled?"关闭网页方向轮盘":"打开网页方向轮盘");filled:win.browserWheelEnabled;enabled:!!win.activeBrowser;onClicked:win.browserWheelEnabled=!win.browserWheelEnabled}
                     CarField {id:location;objectName:"browserAddressField";Layout.fillWidth:true;Layout.minimumWidth:Math.max(48,Theme.hit*0.75);Layout.minimumHeight:Theme.hit;Layout.preferredHeight:Theme.hit;implicitWidth:0
-                        text:activeBrowser?activeBrowser.url.toString():defaultBrowserUrl;placeholderText:"";onAccepted:navigateBrowser(text)}
+                        // 不再把 text 绑到 activeBrowser.url：那样 onUrlChanged /
+                        // 切换标签都会直接覆盖用户正在输入的地址。地址栏统一由
+                        // syncBrowserLocation() 刷新，输入框聚焦期间不覆盖；
+                        // 失焦后补一次同步，把没提交的草稿换回真实地址。
+                        text:defaultBrowserUrl;placeholderText:"";onAccepted:navigateBrowser(text)
+                        onActiveFocusChanged:if(!activeFocus)Qt.callLater(function(){win.syncBrowserLocation()})
+                        // 地址栏必须自己接 CarField 的 keyboardRequested 信号：
+                        // CarField 只负责发信号，不接就只会聚焦、虚拟键盘不弹
+                        // （触摸屏没有物理键盘，等于完全无法输入地址）。
+                        onKeyboardRequested:screenKeyboard.show()}
                     IconButton {visible:!win.compactBrowserToolbar;iconName:"arrow_forward";label:I18n.t("前往");onClicked:navigateBrowser(location.text)}
                         IconButton {iconName:"tune";label:I18n.t("浏览器工具");onClicked:browserTools.open()
                         Menu {
@@ -2529,22 +3162,73 @@ ApplicationWindow {
                         MenuItem {objectName:"browserHistoryAction";text:I18n.t("浏览历史");icon.source:systemTools.monochromeIcon("history",true);onTriggered:browserHistoryDialog.open()}
                         MenuItem {objectName:"browserDownloadsAction";text:I18n.t("下载管理");icon.source:systemTools.monochromeIcon("download",true);onTriggered:browserDownloadsDialog.open()}
                         MenuItem {objectName:"browserPrintPdfAction";text:I18n.t("保存为 PDF");icon.source:systemTools.monochromeIcon("print",true);enabled:!!activeBrowser;onTriggered:{browserPdfPath.text=viperBrowser.downloadDirectory()+"/webpage-"+Date.now()+".pdf";browserPdfDialog.open()}}
-                        MenuItem {objectName:"browserPrivateMode";text:I18n.t("新建无痕标签");icon.source:systemTools.monochromeIcon("visibility_off",true);enabled:tabs.count<8;onTriggered:{tabs.append({address:viperBrowser.newTabUrl(),privateMode:true});browserTabs.currentIndex=tabs.count-1}}
+                        MenuItem {objectName:"browserPrivateMode";text:I18n.t("新建无痕标签");icon.source:systemTools.monochromeIcon("visibility_off",true);onTriggered:{
+                            // 不在这里静默禁用：满额时给出明确提示，而不是点了没反应。
+                            if(tabs.count>=8){win.showBrowserNotice(I18n.t("标签已达上限（8 个），请先关闭一个标签"));return}
+                            tabs.append({address:viperBrowser.newTabUrl(),privateMode:true});browserTabs.currentIndex=tabs.count-1
+                        }}
                         MenuItem {objectName:"browserUpdateFilters";text:I18n.t("更新广告过滤规则");icon.source:systemTools.monochromeIcon("sync",true);onTriggered:viperBrowser.updateSubscriptions()}
                         MenuItem {objectName:"browserAdvancedSettings";text:I18n.t("浏览器设置与扩展");icon.source:systemTools.monochromeIcon("settings",true);onTriggered:browserConfigDialog.open()}
-                        MenuItem {objectName:"browserPopupSetting";text:I18n.t("允许弹出窗口");checkable:true;checked:viperBrowser.javascriptPopupsEnabled;onTriggered:viperBrowser.setJavascriptPopupsEnabled(checked)}
+                        // 「允许弹出窗口」开关已移除：delegate 的
+                        // settings.javascriptCanOpenWindows 必须恒为 true，
+                        // 否则 Chromium 根本不会发 newWindowRequested，
+                        // target=_blank 链接会被静默拒绝。QtWebEngine 的
+                        // NewViewRequest 无法区分 window.open 与 target=_blank，
+                        // 所以这个开关无论怎么拨都不会产生用户预期的差异——
+                        // 留着就是骗人。新窗口请求统一转成新标签（不真弹窗）。
+                    }
+                    // P2-11：长按/右键上下文菜单。动作全部走 WebEngine 的
+                    // triggerWebAction，而不是往页面里塞 execCommand——后者在
+                    // 跨域 iframe / 只读文档里会失效，也绕过了站点自己的编辑逻辑。
+                    // 图标集里没有 copy/cut/paste，这里只放文字，靠 48dp 高度保证
+                    // 触摸热区（设备没有鼠标，别用小号菜单项）。
+                    Menu {
+                        id:browserContextMenu;objectName:"browserContextMenu";parent:Overlay.overlay
+                        width:Math.min(280,win.width-24);padding:8;margins:8
+                        background:Rectangle {color:Theme.surfaceContainerHigh;radius:Theme.shapeMedium;border.width:1;border.color:Theme.outlineVariant}
+                        delegate:MenuItem {implicitHeight:Math.max(48,Theme.hit)}
+                        MenuItem {objectName:"browserContextCopy";text:I18n.t("复制");visible:win.browserContextCanCopy
+                            onTriggered:win.runBrowserContextAction(WebEngineView.Copy)}
+                        MenuItem {objectName:"browserContextCut";text:I18n.t("剪切");visible:win.browserContextCanCut
+                            onTriggered:win.runBrowserContextAction(WebEngineView.Cut)}
+                        MenuItem {objectName:"browserContextPaste";text:I18n.t("粘贴");visible:win.browserContextCanPaste
+                            onTriggered:win.runBrowserContextAction(WebEngineView.Paste)}
+                        MenuItem {objectName:"browserContextOpenLinkInNewTab";text:I18n.t("在新标签页打开链接");visible:win.browserContextHasLink
+                            onTriggered:win.runBrowserContextAction(WebEngineView.OpenLinkInNewTab)}
+                        // 始终留一项「全选」：空白处长按时上面几项都不可见，
+                        // 菜单会变成空的（看不见也点不到），至少给一个可用动作。
+                        MenuItem {objectName:"browserContextSelectAll";text:I18n.t("全选")
+                            onTriggered:win.runBrowserContextAction(WebEngineView.SelectAll)}
                     }
                 }
-                CarText {visible:browserStatus.indexOf(I18n.t("加载失败"))===0;text:browserStatus;color:Theme.warning;subdued:true;Layout.fillWidth:true;maximumLineCount:1;elide:Text.ElideRight}
+                // P2-12：状态条原来只在 browserStatus 以"加载失败"开头时可见，
+                // PDF 保存成功/失败、认证失败次数超限这些提示写进去也永远不会显示
+                // （用户点"保存为 PDF"完全没有反馈）。改为"非空且不是瞬时加载态"就显示；
+                // 加载失败另有错误卡片兜底（见视图区叠加层）。
+                CarText {
+                    objectName:"browserStatusBar"
+                    visible:browserStatus.length>0 && browserStatus!==I18n.t("正在加载")
+                    text:browserStatus;color:Theme.warning;subdued:true;Layout.fillWidth:true;maximumLineCount:1;elide:Text.ElideRight
+                }
                 Flow { Layout.fillWidth:true; spacing:Theme.gap
                     Repeater { model:tabs; CarButton {
                         required property int index;required property var model;text:model.pageTitle || (I18n.t("网页 ")+(index+1));width:Math.max(48,Math.min(160*uiScale,Math.max(92*uiScale,(browserColumn.width-Theme.gap*(tabs.count+1)-Theme.hit*2)/Math.max(1,tabs.count))));height:Theme.hit;checked:browserTabs.currentIndex===index
                         onClicked:browserTabs.currentIndex=index
                     } }
-                    IconButton {iconName:"add";label:I18n.t("新标签页");enabled:tabs.count<8;onClicked:{tabs.append({address:viperBrowser.newTabUrl(),privateMode:false});browserTabs.currentIndex=tabs.count-1}
+                    IconButton {iconName:"add";label:I18n.t("新标签页");onClicked:win.addBrowserTab()
                         contentItem:Image {source:"qrc:/icons/browser-new-tab.svg";sourceSize.width:48;sourceSize.height:48;anchors.centerIn:parent;fillMode:Image.PreserveAspectFit}
                     }
-                    IconButton {iconName:"close";label:I18n.t("关闭当前标签页");enabled:tabs.count>1;onClicked:{let i=browserTabs.currentIndex;browserTabs.currentIndex=0;tabs.remove(i)}}
+                    // 关闭按钮统一走 closeBrowserTab()：原实现就地 currentIndex=0
+                    // 再 remove，关非首个标签会跳回第 1 页。
+                    IconButton {iconName:"close";label:I18n.t("关闭当前标签页");enabled:tabs.count>1;onClicked:win.closeBrowserTab()}
+                }
+                // 标签上限等瞬时提示放在标签栏下面：不进通知中心（那里是持久
+                // 历史），也不覆盖网页内容。
+                CarText {
+                    objectName:"browserTabLimitNotice"
+                    visible:win.browserNoticeVisible
+                    text:win.browserNotice
+                    color:Theme.warning;subdued:true;Layout.fillWidth:true;maximumLineCount:1;elide:Text.ElideRight
                 }
                 ProgressBar {
                     objectName:"browserWheelInjectionProgress"
@@ -2562,6 +3246,10 @@ ApplicationWindow {
                     property int currentIndex:0
                     onCurrentIndexChanged: {
                         win.browserViewGeneration++
+                        // 切标签会换掉按下时那个网页的焦点对象：键盘必须立刻收，
+                        // 否则 SystemTools 记下的旧 keyboardTarget_ 还在，输入的
+                        // 字符会送进已经隐藏的标签页（用户看不到任何反馈）。
+                        win.dismissScreenKeyboard()
                         // StackLayout can clamp its currentIndex while a
                         // Repeater row is being added, which removes the
                         // declarative binding. Re-apply the selected tab so
@@ -2571,12 +3259,29 @@ ApplicationWindow {
                         win.refreshActiveBrowser()
                         Qt.callLater(function(){win.refreshActiveBrowser()})
                         if (currentIndex>=0 && currentIndex<tabs.count) {
-                            location.text=tabs.get(currentIndex).address
-                            browserStatus=""
+                            // 地址栏统一由 syncBrowserLocation() 刷新：优先当前视图
+                            // 的真实 URL（切回来的标签可能已经导航过），聚焦输入中
+                            // 不覆盖。不再直接读模型里的 address——它只记录
+                            // "这个标签请求/停留的地址"。
+                            win.syncBrowserLocation()
+                            // P1-8：切标签只清"正在加载"这类瞬时状态。
+                            // 旧实现无条件 browserStatus=""，把失败信息也一起清掉了，
+                            // 用户切回来只剩白页，连错误码都看不到。
+                            // 失败态改为存放在各标签自己的 error/errorCode 字段里，
+                            // 只有该标签重新加载成功才会消失。切回来时从这里恢复。
+                            if (browserStatus===I18n.t("正在加载"))browserStatus=""
+                            win.restoreBrowserTabError(currentIndex)
                         }
                     }
                 }
-                ListModel { id:tabs; ListElement { address:"https://baidu.com";pageTitle:"百度";privateMode:false } }
+                // P1-8：error / errorCode 按标签持久化，切走再切回来错误页仍在。
+                // ListModel 的角色由第一次插入定型，所以这两个字段必须在首行
+                // ListElement 里声明，之后 tabs.setProperty(index,"error",…) 才有效。
+                // 空地址 + 空标题：默认不把用户带去任何网站（旧版首标签写死
+                // https://baidu.com 并带「百度」标题，改地址后标题还会残留）。
+                // 真正的启动页由 Component.onCompleted 按 preferences.homePage /
+                // startupMode 决定。
+                ListModel { id:tabs; ListElement { address:"about:blank";pageTitle:"";privateMode:false;error:"";errorCode:"" } }
                 // 懒加载：只有第一次打开浏览器（win.browserLoaded）才创建
                 // WebEngineView，避免启动时就拉起 QtWebEngineProcess。
                 // 联网权限：入口不拒绝（否则"请求被拦"这条路径根本走不到），
@@ -2614,10 +3319,15 @@ ApplicationWindow {
                         color: Theme.accent
                     }
                 }
+                // P1-8：视图区外面再包一层 Item，用于把"无法打开此网页"卡片叠加在
+                // 网页视图之上。Loader 仍然懒加载（browserLoaded 才创建 WebEngineView）。
+                Item {
+                    objectName:"browserViewHost"
+                    Layout.fillWidth:true;Layout.fillHeight:true;Layout.minimumHeight:0
                 Loader {
                     id:browserViewLoader
                     objectName:"browserViewLoader"
-                    Layout.fillWidth:true; Layout.fillHeight:true;Layout.minimumHeight:0
+                    anchors.fill:parent
                     active:win.browserLoaded
                     onLoaded:win.refreshActiveBrowser()
                     sourceComponent:Component {
@@ -2633,37 +3343,69 @@ ApplicationWindow {
                             id:browserWebViewItem
                             objectName:"browserWebView"
                             Layout.fillWidth:true; Layout.fillHeight:true
-                            required property string address;required property int index;url:address;zoomFactor:1.0
+                            // 单向导航链路：url 不再绑定 address。Qt 的 setUrl 在
+                            // 地址相同时也会 load()，做成绑定后任何一次模型回写都会
+                            // 触发重新加载；关标签时 Repeater 前移复用 delegate、
+                            // address 重新绑定，就是"关一个标签、其余全部重新加载"
+                            // 的根因。
+                            required property string address;required property int index;zoomFactor:1.0
                             required property bool privateMode
                             profile:privateMode?terminalPrivateProfile:terminalViperProfile
                             activeFocusOnPress:true
+                            // address 只作为 delegate 创建时的初始地址。空字符串表示
+                            // 占位标签（target=_blank 由 openIn 驱动首次加载），这里
+                            // 不 load，否则会先加载一次空白页再被 openIn 覆盖（双加载）。
+                            // 视图被回收后重建时同样按 address 恢复各标签当前页。
+                            Component.onCompleted: {
+                                if(address && address.length>0 && address!=="about:blank")load(address)
+                                if(index===browserTabs.currentIndex)win.syncBrowserLocation()
+                            }
                             settings.javascriptEnabled:viperBrowser.preferences.javascript
-                            settings.javascriptCanOpenWindows:viperBrowser.preferences.popups
+                            // Chromium 只在 javascriptCanOpenWindows=true 时才发
+                            // newWindowRequested；跟随默认 false 的偏好会让所有
+                            // target=_blank 链接被静默拒绝（既不弹窗也不开标签）。
+                            // 这里始终放行请求，由 onNewWindowRequested 统一转成
+                            // 新标签（不真的弹窗），满额时给提示。
+                            settings.javascriptCanOpenWindows: true
                             settings.autoLoadImages:viperBrowser.preferences.images
+                            // P2-12：打开网页全屏支持，<video>/全屏 API 才有机会
+                            // 走到 onFullScreenRequested。默认 false 时请求会被
+                            // Chromium 直接拒掉，视频永远只能内嵌播放。
+                            settings.fullScreenSupportEnabled:true
+                            // P1-4：触摸滚动交给 Chromium 原生手势（启动参数已有
+                            // --touch-events=enabled，原生滚动带惯性、且正确作用在
+                            // div{overflow:auto}/iframe 上）。这里原来用
+                            // runJavaScript("window.scrollBy(...)") 再注入一次，
+                            // 与原生滚动叠加：速度翻倍、还只滚顶层 window。
+                            //
+                            // 现在 DragHandler 降级为纯统计/阈值判定，不再注入任何
+                            // 滚动；dragThreshold 提到 20dp（默认约 10dp 太小，
+                            // 点链接时手指一抖就被判成拖动）。grabPermissions 也
+                            // 收回默认值：之前 CanTakeOverFromAnything 会把触摸流
+                            // 从 Chromium 手里抢走，正好和原生手势打架。
                             DragHandler {
                                 id:browserTouchScroll;objectName:"browserTouchScrollFallback"
                                 target:null;acceptedDevices:PointerDevice.TouchScreen
-                                // WebEngine takes the touch stream for its own
-                                // gesture handling on some backends. Keep this
-                                // fallback able to take over so a swipe still
-                                // scrolls even when Chromium declines it.
-                                grabPermissions:PointerHandler.CanTakeOverFromAnything|PointerHandler.ApprovesTakeOverByAnything
+                                dragThreshold:20*win.uiScale
                                 property real previousTranslationY:0
                                 onActiveChanged:previousTranslationY=translation.y
                                 onTranslationChanged:function() {
                                     if(!active)return
                                     const delta=translation.y-previousTranslationY
                                     previousTranslationY=translation.y
+                                    // 只累加给审计看；生产逻辑不再据此滚动页面。
                                     win.browserTouchDragDistance+=delta
-                                    if(Math.abs(delta)>0.1)
-                                        browserWebViewItem.runJavaScript("window.scrollBy(0,"+(-delta)+")")
                                 }
                             }
                             onTitleChanged:if(index>=0 && index<tabs.count)tabs.setProperty(index,"pageTitle",title)
                             onNavigationRequested:function(request) {
-                                if (index>=0 && index<tabs.count && request.url.toString()!==tabs.get(index).address)
-                                    tabs.setProperty(index,"address",request.url.toString())
-                                if (index===browserTabs.currentIndex) { location.text=request.url.toString(); browserStatus=I18n.t("正在加载") }
+                                // 导航交给 WebEngine 自己完成（request.accept()）。
+                                // 以前这里把目标地址回写进 model，与 url:address 绑定
+                                // 形成回环：每次点击链接都会再触发一次 load()。
+                                if (index===browserTabs.currentIndex) {
+                                    win.syncBrowserLocation(request.url.toString())
+                                    browserStatus=I18n.t("正在加载")
+                                }
                                 request.accept()
                             }
                             onNewWindowRequested:function(request) {
@@ -2673,29 +3415,87 @@ ApplicationWindow {
                                 // opens its tab; record the activation itself.
                                 if(target.indexOf("touch-link.example")>=0)browserTouchLinkPassed=true
                                 if (tabs.count>=8) {
-                                    request.openIn(browserWebViewItem)
+                                    // 满额时不能再 openIn 到当前视图：那会把用户正在看
+                                    // 的页面直接覆盖掉，属于静默丢失内容。不调用
+                                    // openIn 即拒绝这次新窗口请求，并明确提示。
+                                    win.showBrowserNotice(I18n.t("标签已达上限（8 个），请先关闭一个标签"))
                                     return
                                 }
-                                tabs.append({address:target || viperBrowser.newTabUrl(),privateMode:privateMode})
+                                // address 留空：首次加载完全交给 openIn，避免 delegate
+                                // 创建时先按 address 加载一次再被 openIn 覆盖（双加载）。
+                                tabs.append({address:"",privateMode:privateMode,error:"",errorCode:""})
                                 browserTabs.currentIndex=tabs.count-1
                                 const newView=browserRepeater.itemAt(tabs.count-1)
                                 if(newView)request.openIn(newView)
-                                else browserStatus=I18n.t("加载失败：")+I18n.t("无法打开此网页")
+                                else {
+                                    // Repeater 的 delegate 创建是异步的，这一帧可能还
+                                    // 拿不到视图：退回"地址占位"模式，让
+                                    // Component.onCompleted 按 address 加载，至少不丢
+                                    // 这次跳转（不能延迟调用 openIn，request 在信号返回
+                                    // 后即失效）。
+                                    tabs.setProperty(tabs.count-1,"address",target || viperBrowser.newTabUrl())
+                                    browserStatus=I18n.t("正在加载")
+                                }
                             }
                             onAuthenticationDialogRequested:function(request) {
+                                // P1-5：HTTP 认证没有失败上限。密码输错后 WebEngine 会
+                                // 立刻重发本信号，弹窗关掉又弹出来，用户永远走不出循环。
+                                // 按 origin 记次数：第 3 次起（或已明确拒绝过）直接
+                                // dialogReject()，本会话内不再弹窗。
+                                const key=win.browserAuthOriginKey(request.url)
+                                const attempts=(win.browserAuthAttempts[key]||0)+1
+                                const counted=Object.assign({},win.browserAuthAttempts)
+                                counted[key]=attempts
+                                win.browserAuthAttempts=counted
+                                if(win.deniedAuthOrigins[key] || attempts>win.browserAuthMaxAttempts) {
+                                    if(!win.deniedAuthOrigins[key]) {
+                                        const denied=Object.assign({},win.deniedAuthOrigins)
+                                        denied[key]=true
+                                        win.deniedAuthOrigins=denied
+                                    }
+                                    request.dialogReject()
+                                    if(index===browserTabs.currentIndex)
+                                        browserStatus=I18n.t("认证失败次数过多，已停止重试。请检查账号密码后刷新页面。")
+                                    return
+                                }
                                 win.pendingBrowserAuth={view:browserWebViewItem,request:request}
                                 browserAuthDialog.url=request.url.toString();browserAuthDialog.realm=request.realm;browserAuthDialog.open()
                             }
+                            // P2-12：网页全屏请求（<video>、全屏 API）。只负责
+                            // accept/reject，不改 QML 状态：win.webFullscreen 绑的
+                            // 是 isFullScreen，网页自己退出、按 ESC、切标签都会让
+                            // 布局自动恢复，避免和 videoFullscreen 互相覆盖。
+                            onFullScreenRequested:function(request) {
+                                request.accept()
+                            }
+                            // P2-11：长按/右键上下文菜单。Qt 只发信号、不弹默认菜单，
+                            // 不接这个信号时触摸屏上完全没有复制/粘贴/新标签打开链接
+                            // 的入口。accepted=true 表示由我们自己处理，抑制默认菜单。
+                            onContextMenuRequested:function(request) {
+                                request.accepted=true
+                                win.showBrowserContextMenu(browserWebViewItem,request)
+                            }
+                            // P1-3/P1-6：权限请求入队，命中"origin|feature"记忆就直接答复，
+                            // 不再覆盖单个 pendingBrowserPermission 变量。
                             onFeaturePermissionRequested:function(origin,feature) {
-                                win.pendingBrowserPermission={view:browserWebViewItem,origin:origin,feature:feature}
-                                browserPermissionDialog.origin=origin.toString();browserPermissionDialog.feature=feature;browserPermissionDialog.open()
+                                win.queueBrowserPermission(browserWebViewItem,origin,feature)
                             }
                             property string filterInjectedUrl:""
                             onUrlChanged: {
                                 if(filterInjectedUrl!==url.toString())filterInjectedUrl=""
                                 if(url.host==="touch-link.example")browserTouchLinkPassed=true
-                                if(index>=0 && index<tabs.count && tabs.get(index).address!==url.toString())tabs.setProperty(index,"address",url.toString())
-                                if(index===browserTabs.currentIndex)location.text=url.toString()
+                                // address 是"这个标签现在停在哪"的唯一数据源：切走
+                                // 浏览器再回来要按它重建视图、会话保存也用它。
+                                //
+                                // 这里的回写是**安全的，不要删**：delegate 上已经没有
+                                // url:address 绑定，写 model 只会触发 dataChanged，
+                                // 不会触发任何 load()；真正造成双加载的是那条绑定。
+                                // 如果删掉回写，回收重建后会退回标签的初始地址，
+                                // 会话文件里也会存下过期的 URL。
+                                const current=url.toString()
+                                if(index>=0 && index<tabs.count && tabs.get(index).address!==current)
+                                    tabs.setProperty(index,"address",current)
+                                if(index===browserTabs.currentIndex)win.syncBrowserLocation(current)
                             }
                             onLoadProgressChanged: {
                                 if(loadProgress<22 || !url || !url.host || filterInjectedUrl===url.toString())return
@@ -2703,18 +3503,96 @@ ApplicationWindow {
                                 viperBrowser.requestAdBlockData(url,index)
                             }
                             onLoadingChanged:function(request) {
+                                // P1-8：失败态按标签持久化到 tabs 的 error/errorCode，
+                                // 不再只写进全局 browserStatus（切标签就被清空）。
+                                if (request.status===WebEngineView.LoadFailedStatus) win.setBrowserTabError(index,request.errorString)
+                                else if (request.status===WebEngineView.LoadStartedStatus || request.status===WebEngineView.LoadSucceededStatus) win.clearBrowserTabError(index)
+                                if (request.status===WebEngineView.LoadStartedStatus) {
+                                    // P1-5：一次新的导航开始 = 认证重试重新计数。
+                                    // 401 重发不会触发 LoadStarted，所以"输错 3 次就停"
+                                    // 的循环保护不会被这条清理绕过。
+                                    const authKey=win.browserAuthOriginKey(url.toString())
+                                    if(win.browserAuthAttempts[authKey]!==undefined || win.deniedAuthOrigins[authKey]!==undefined) {
+                                        const attempts=Object.assign({},win.browserAuthAttempts)
+                                        delete attempts[authKey]
+                                        win.browserAuthAttempts=attempts
+                                        const denied=Object.assign({},win.deniedAuthOrigins)
+                                        delete denied[authKey]
+                                        win.deniedAuthOrigins=denied
+                                    }
+                                }
                                 if (index===browserTabs.currentIndex) {
-                                    if (request.status===WebEngineView.LoadStartedStatus) browserStatus=I18n.t("正在加载")
+                                    if (request.status===WebEngineView.LoadStartedStatus) {
+                                        browserStatus=I18n.t("正在加载")
+                                        // 新页面开始加载即清掉旧标题，否则标签上会一直
+                                        // 挂着上一个站点的标题（初始模型的「百度」就是
+                                        // 这样残留的）。
+                                        if(index>=0 && index<tabs.count)tabs.setProperty(index,"pageTitle","")
+                                    }
                                     else if (request.status===WebEngineView.LoadSucceededStatus) {browserStatus="";viperBrowser.recordVisit(url,title)}
-                                    else if (request.status===WebEngineView.LoadFailedStatus) browserStatus=I18n.t("加载失败：")+(request.errorString || I18n.t("无法打开此网页"))
+                                    else if (request.status===WebEngineView.LoadFailedStatus) browserStatus=I18n.t("加载失败：")+win.browserErrorDetail
                                 }
                                 if(browserTestRunning && request.status===WebEngineView.LoadSucceededStatus && title==="Local terminal test")
                                     runJavaScript("21 * 2",function(value){browserTestPassed=value===42 && tabs.count===2;browserTestRunning=false})
                                 if(request.status===WebEngineView.LoadSucceededStatus) {
-                                    runJavaScript("document.documentElement.style.touchAction='pan-x pan-y'; if(document.body) document.body.style.touchAction='pan-x pan-y';")
+                                    // P2-10：原来写死 'pan-x pan-y' 把 Chrome 的
+                                    // 默认 pinch-zoom 也一起禁掉了，触摸屏上没法
+                                    // 捏合缩放。显式补上 pinch-zoom，让 Chromium
+                                    // 原生手势处理双指缩放（QML 侧不再加
+                                    // PinchHandler，避免和原生手势抢第二指）。
+                                    runJavaScript("document.documentElement.style.touchAction='pan-x pan-y pinch-zoom'; if(document.body) document.body.style.touchAction='pan-x pan-y pinch-zoom';")
+                                }
+                            }
+                            // P1-10：证书错误原来没有任何 handler。Qt 默认把连接判为失败，
+                            // 用户看到 ERR_CERT_* 却不知道问题在哪，也没有"我知道了，继续"的入口。
+                            // 可覆盖（过期/自签名/域名不符）时交用户决定；不可覆盖
+                            // （吊销、弱签名等）直接拒绝，不给放行选项。
+                            onCertificateError:function(error) {
+                                if(!error.overridable) {
+                                    error.rejectCertificate()
+                                    win.setBrowserTabError(index,"net::ERR_CERT_INVALID")
+                                    return
+                                }
+                                // defer() 之后必须在用户答复时显式 accept/reject，
+                                // 否则 Qt 会在本函数返回后自行判失败。
+                                error.defer()
+                                // QWebEngineCertificateError 是 Q_GADGET，属性名是
+                                // description / url / overridable / type
+                                // （没有 errorDescription，写错只会拿到 undefined）。
+                                const detail=String(error.description||"")
+                                const target=error.url?error.url.toString():""
+                                win.pendingBrowserCertificate={view:browserWebViewItem,error:error,
+                                    url:target,detail:detail}
+                                browserCertificateDialog.url=target
+                                browserCertificateDialog.detail=detail
+                                browserCertificateDialog.open()
+                            }
+                            // P1-11：渲染进程崩溃后 WebEngine 只留一个白页，没有任何提示，
+                            // 用户只会以为"浏览器坏了"。这里给出可读原因并自动重载一次
+                            // （browserCrashReloads 上限 1 次，防止崩溃-重载死循环）。
+                            onRenderProcessTerminated:function(status,exitCode) {
+                                // 0 = NormalTerminationStatus，正常退出（关标签/换进程）不算崩溃。
+                                if(status===0)return
+                                const crashDetail=I18n.t("网页渲染进程已崩溃（退出码 ")+exitCode+I18n.t("）。页面已自动恢复一次；若仍失败，请点“重试”或换一个网站。")
+                                if(index>=0 && index<tabs.count) {
+                                    tabs.setProperty(index,"errorCode","RENDERER_CRASHED")
+                                    tabs.setProperty(index,"error",crashDetail)
+                                }
+                                if(index===browserTabs.currentIndex) {
+                                    // 崩溃不是网络错误，不走 browserErrorCodeOf 的 ERR_ 映射。
+                                    win.browserErrorCode="RENDERER_CRASHED"
+                                    win.browserErrorDetail=crashDetail
+                                    win.browserErrorRaw=""
+                                    win.browserStatus=I18n.t("页面已崩溃")
+                                }
+                                if(win.browserCrashReloads<1) {
+                                    win.browserCrashReloads++
+                                    Qt.callLater(function(){if(browserWebViewItem)browserWebViewItem.reload()})
                                 }
                             }
                             onPdfPrintingFinished:function(filePath,success) {
+                                // P2-12：结果写进 browserStatus；状态条可见条件已改为
+                                // "非空且不是正在加载"，所以这条提示现在真的会显示出来。
                                 if(index===browserTabs.currentIndex)browserStatus=success?I18n.t("PDF 已保存：")+filePath:I18n.t("PDF 保存失败")
                             }
                         }
@@ -2722,21 +3600,85 @@ ApplicationWindow {
                 }
                     }
                 }
+                    // P1-8：加载失败时把可操作的错误卡片叠在网页视图上。
+                    // Chromium 自带的错误页在 1024×600 的触摸屏上既没有中文解释，
+                    // 也没有可点的重试/返回入口；旧实现连这一层都没有，
+                    // 用户只能看到一张白页加一串英文状态。
+                    Rectangle {
+                        objectName:"browserErrorCard"
+                        anchors.fill:parent
+                        visible:win.browserErrorCode.length>0
+                        color:Theme.background
+                        radius:Theme.shapeMedium
+                        z:50
+                        ColumnLayout {
+                            anchors.centerIn:parent
+                            width:Math.min(parent.width-Theme.gap*4,520*uiScale)
+                            spacing:Theme.gap
+                            MaterialIcon {name:"link_off";Layout.alignment:Qt.AlignHCenter
+                                Layout.preferredWidth:48*uiScale;Layout.preferredHeight:48*uiScale}
+                            CarText {text:I18n.t("无法打开此网页");heading:true;Layout.fillWidth:true
+                                horizontalAlignment:Text.AlignHCenter}
+                            CarText {objectName:"browserErrorCodeLabel";text:win.browserErrorCode;subdued:true
+                                Layout.fillWidth:true;wrapMode:Text.Wrap;horizontalAlignment:Text.AlignHCenter}
+                            CarText {objectName:"browserErrorDetail";text:win.browserErrorDetail
+                                Layout.fillWidth:true;wrapMode:Text.Wrap;horizontalAlignment:Text.AlignHCenter}
+                            CarText {visible:win.browserErrorRaw.length>0;text:win.browserErrorRaw;subdued:true
+                                fontPixelSize:12;Layout.fillWidth:true;wrapMode:Text.Wrap
+                                horizontalAlignment:Text.AlignHCenter}
+                            Flow {Layout.alignment:Qt.AlignHCenter;spacing:Theme.gap
+                                CarButton {objectName:"browserErrorRetry";text:I18n.t("重试");accent:true
+                                    onClicked:win.retryActiveBrowser()}
+                                CarButton {objectName:"browserErrorBack";text:I18n.t("返回")
+                                    onClicked:win.leaveBrowserError()}
+                            }
+                        }
+                    }
+                }
             }
             BrowserWheel {
                 id: browserWheel
                 objectName:"browserWheel"
                 parent: browserFlick
-                width: 184 * uiScale
+                uiScale: win.uiScale
+                // P2-6：原来固定 184dp，在 600 高的屏上占了网页视口的大半。
+                // 改为最多占视口高度的 35%，同时留 96dp 下限保证手指点得到。
+                readonly property real viewportHeight: targetView ? targetView.height : browserFlick.height
+                width: Math.max(96 * uiScale, Math.min(184 * uiScale, viewportHeight * 0.35))
                 height: width
-                readonly property point pageOrigin: targetView ? targetView.mapToItem(browserFlick,0,0) : Qt.point(0,0)
-                x: pageOrigin.x + (targetView ? targetView.width : 0) - width - 16 * uiScale
-                y: pageOrigin.y + (targetView ? targetView.height : 0) - height - 16 * uiScale
+                // P2-7：映射点改成 targetView 的右下角，width/height 直接参与
+                // 表达式求值。原来只在 mapToItem 里读 (0,0)，而 mapToItem 只
+                // 跟随父链变换，于是工具栏换行、键盘避让、窗口缩放改变 view
+                // 几何时，轮盘会停在旧位置上不重算。
+                readonly property point pageBottomRight: targetView
+                    ? targetView.mapToItem(browserFlick, targetView.width, targetView.height)
+                    : Qt.point(0, 0)
+                x: pageBottomRight.x - width - 16 * uiScale
+                y: pageBottomRight.y - height - 16 * uiScale
                 targetView: win.activeBrowser
-                switchedOn: win.browserWheelEnabled && win.section===2 && browserFlick.visible
+                // P3-17：原来只判 browserFlick.visible，最小化动画/切页过渡期间
+                // 它仍可能是 true，轮盘会残留在桌面上。改成按「应用已打开 + 未
+                // 最小化 + 正停在浏览器分区」判定；网页全屏时让位给视频。
+                switchedOn: win.browserWheelEnabled && win.phase==="open"
+                    && !win.appMinimized && win.section===2 && !win.webFullscreen
                 language: systemTools.uiLanguage
                 translate: function(text) { return I18n.t(text) }
                 z: 100
+            }
+            // P2-12：网页全屏时给一个固定的退出入口。网页自带的退出按钮往往
+            // 在角落、又小，1024×600 触摸屏上几乎点不到；这里用 48dp 热区兜底。
+            IconButton {
+                objectName:"browserFullscreenExit"
+                parent: browserFlick
+                visible: win.webFullscreen
+                z: 101
+                anchors.top: browserFlick.top
+                anchors.right: browserFlick.right
+                anchors.margins: 8 * uiScale
+                iconName:"close_fullscreen"
+                label:I18n.t("退出网页全屏")
+                filled:true
+                onClicked: if(win.activeBrowser) win.activeBrowser.triggerWebAction(WebEngineView.ExitFullScreen)
             }
         }
         Flickable {
@@ -4197,9 +5139,12 @@ ApplicationWindow {
         function onBookmarksChanged() { browserBookmarks=viperBrowser.bookmarks() }
         function onHistoryChanged() { browserHistory=viperBrowser.recentHistory() }
         function onAdBlockDataReady(token,css,script) {
-            const view=browserRepeater.itemAt(token)
+            // P1-1(a)：不能直接引用 browserRepeater（它在 sourceComponent 内部，
+            // 本 Connections 在 Window 根作用域，跨组件引用会 ReferenceError）。
+            const view=win.browserViewAt(token)
             if(!view || view.url.toString()!==view.filterInjectedUrl)return
-            if(css)view.runJavaScript(css)
+            if(css)view.runJavaScript(win.adBlockStyleSheetScript(css))
+            // domain JavaScript 本身就是合法 JS，原样执行即可。
             if(script)view.runJavaScript(script)
         }
     }
@@ -4387,8 +5332,11 @@ ApplicationWindow {
                             ProgressBar {visible:modelData.request!==null;Layout.fillWidth:true;from:0;to:Math.max(1,modelData.total);value:modelData.received}
                         }
                         IconButton {visible:!!downloadRequest&&!downloadRequest.isFinished;iconName:downloadRequest&&downloadRequest.isPaused?"play_arrow":"pause";label:downloadRequest&&downloadRequest.isPaused?I18n.t("继续"):I18n.t("暂停");onClicked:if(downloadRequest){if(downloadRequest.isPaused)downloadRequest.resume();else downloadRequest.pause()}}
-                        IconButton {visible:!!downloadRequest&&!downloadRequest.isFinished;iconName:"close";label:I18n.t("取消下载");onClicked:if(downloadRequest)downloadRequest.cancel()}
-                        IconButton {visible:!downloadRequest;iconName:"delete";label:I18n.t("移除下载记录");onClicked:{let rows=browserDownloads.slice();rows.splice(index,1);browserDownloads=rows}}
+                        IconButton {visible:!!downloadRequest&&!downloadRequest.isFinished;iconName:"close";label:I18n.t("取消下载");onClicked:if(downloadRequest){downloadRequest.cancel();win.updateBrowserDownload(downloadRequest,{removable:true})}}
+                        // 取消/中断会在磁盘上留下半截文件，以前只能手动去文件管理里找。
+                        // 记录里带上 path 后，这里给一个"删除残留文件"的入口。
+                        IconButton {objectName:"browserDownloadRemoveFile";visible:!downloadRequest&&modelData.removable===true;iconName:"delete";label:I18n.t("删除残留文件");onClicked:win.removeBrowserDownloadFile(index)}
+                        IconButton {visible:!downloadRequest;iconName:"close";label:I18n.t("移除下载记录");onClicked:{let rows=browserDownloads.slice();rows.splice(index,1);browserDownloads=rows}}
                     }
                 }
             }
@@ -4407,6 +5355,42 @@ ApplicationWindow {
                     onClicked:{if(activeBrowser){activeBrowser.printToPdf(browserPdfPath.text);browserStatus=I18n.t("正在生成 PDF");browserPdfDialog.close()}}
                 }
             }
+        }
+    }
+    // 下载确认框（askDownload 打开时使用）。默认动作是取消，避免误触把大文件
+    // 直接写进 SD 卡；同时显示文件名与大小，用户至少知道要写多少。
+    Dialog {
+        id:browserDownloadConfirmDialog;objectName:"browserDownloadConfirmDialog"
+        modal:true;parent:Overlay.overlay;closePolicy:Popup.NoAutoClose
+        property string fileName:"";property string filePath:"";property string sizeText:""
+        // 用户主动答复过的条目：onClosed 据此区分"程序性关闭"与"用户直接关窗"。
+        property var answeredEntry:null
+        x:(win.width-width)/2;y:(win.height-height)/2;width:Math.min(600*uiScale,win.width-Theme.gap*2)
+        background:GlassSurface {color:Theme.surface;radius:Theme.shapeExtraLarge;borderColor:Theme.outline}
+        contentItem:ColumnLayout {spacing:Theme.gap
+            CarText {text:I18n.t("这个网站想下载文件");heading:true;Layout.fillWidth:true}
+            CarText {objectName:"browserDownloadConfirmName";text:browserDownloadConfirmDialog.fileName;Layout.fillWidth:true;wrapMode:Text.Wrap}
+            CarText {text:I18n.t("大小：")+browserDownloadConfirmDialog.sizeText;subdued:true;Layout.fillWidth:true}
+            CarText {text:I18n.t("保存到：")+browserDownloadConfirmDialog.filePath;subdued:true;Layout.fillWidth:true;wrapMode:Text.Wrap;elide:Text.ElideMiddle;maximumLineCount:2}
+            Flow {Layout.fillWidth:true;spacing:Theme.gap
+                CarButton {objectName:"browserDownloadConfirmCancel";text:I18n.t("取消下载");accent:true
+                    onClicked:win.cancelPendingBrowserDownload()}
+                CarButton {objectName:"browserDownloadConfirmAccept";text:I18n.t("开始下载")
+                    onClicked:win.confirmPendingBrowserDownload()}
+            }
+        }
+        // 用户直接按返回/关闭 = 取消这一项；answeredEntry 非空说明是按钮触发的关闭，
+        // 队头已经出队，这里不能再取消下一项。
+        onClosed: {
+            if(answeredEntry) {answeredEntry=null;return}
+            if(win.pendingBrowserDownloads.length===0)return
+            const entry=win.pendingBrowserDownloads[0]
+            win.pendingBrowserDownloads=win.pendingBrowserDownloads.slice(1)
+            if(entry && entry.request) {
+                entry.request.cancel()
+                win.updateBrowserDownload(entry.request,{status:I18n.t("已取消下载"),path:entry.path,request:null,removable:true})
+            }
+            if(win.pendingBrowserDownloads.length>0)Qt.callLater(win.showNextBrowserDownloadConfirm)
         }
     }
     Dialog {
@@ -4448,7 +5432,9 @@ ApplicationWindow {
                             MaterialIcon {name:"language";Layout.preferredWidth:Theme.icon;Layout.preferredHeight:Theme.icon}
                             CarText {text:bookmarkEntry.modelData.title+"，"+bookmarkEntry.modelData.url;Layout.fillWidth:true;elide:Text.ElideMiddle;maximumLineCount:1}
                             IconButton {iconName:"language";label:I18n.t("打开书签");onClicked:{
-                                if(activeBrowser)activeBrowser.url=bookmarkEntry.modelData.url
+                                // 书签也走统一导航入口：既要经过 http 明文警告，
+                                // 也不能再直接写 activeBrowser.url 绕过单向链路。
+                                win.navigateBrowser(bookmarkEntry.modelData.url)
                                 bookmarkDialog.close();go(2)
                             }}
                             IconButton {iconName:"clear";label:I18n.t("删除书签");onClicked:viperBrowser.removeBookmark(bookmarkEntry.modelData.url)}
@@ -4483,8 +5469,28 @@ ApplicationWindow {
                     ColumnLayout {id:browserPreferenceColumn;width:parent.width;spacing:Theme.gap
                         CarField {id:browserHomePage;Layout.fillWidth:true;placeholderText:I18n.t("主页网址");text:viperBrowser.preferences.homePage
                             onAccepted:{viperBrowser.setPreference("homePage",text);focus=false}}
+                        // 「恢复上次会话」原来只被代码读取、没有任何界面入口，
+                        // 用户根本打不开；这里补一个启动行为下拉。
+                        RowLayout {Layout.fillWidth:true;spacing:Theme.gap
+                            CarText {text:I18n.t("启动时");Layout.fillWidth:true}
+                            ComboBox {
+                                id:browserStartupMode
+                                Layout.preferredWidth:Math.min(260*uiScale,win.width*0.45)
+                                Layout.minimumHeight:Theme.hit;Layout.preferredHeight:Theme.hit
+                                model:[I18n.t("打开主页"),I18n.t("打开空白页"),I18n.t("打开新标签页"),I18n.t("恢复上次会话")]
+                                currentIndex:Math.max(0,Math.min(3,Number(viperBrowser.preferences.startupMode)||0))
+                                Accessible.name:I18n.t("启动时打开")
+                                onActivated:viperBrowser.setPreference("startupMode",currentIndex)
+                            }
+                        }
+                        // 这里原来还有 {key:"popups",label:"允许弹出窗口"}。该项已移除：
+                        // delegate 的 settings.javascriptCanOpenWindows 恒为 true，
+                        // 否则 Chromium 不发 newWindowRequested，target=_blank 会被
+                        // 静默拒绝；而 NewViewRequest 无法区分 window.open 与
+                        // target=_blank，所以这个开关拨动后不会有任何可见差异。
+                        // 真正的行为见下面的说明行。
                         Repeater {model:[
-                            {key:"javascript",label:"JavaScript"},{key:"popups",label:"允许弹出窗口"},
+                            {key:"javascript",label:"JavaScript"},
                             {key:"images",label:"自动加载图片"},{key:"cookies",label:"启用 Cookie"},
                             {key:"thirdPartyCookies",label:"允许第三方 Cookie"},{key:"sessionCookies",label:"关闭时清除 Cookie"},
                             {key:"doNotTrack",label:"发送 Do Not Track"},{key:"adBlock",label:"启用广告过滤"},
@@ -4495,6 +5501,7 @@ ApplicationWindow {
                                 onToggled:viperBrowser.setPreference(modelData.key,checked)
                             }
                         }
+                        CarText {text:I18n.t("新窗口链接（target=_blank）始终在新标签页打开，不会弹出独立窗口。");subdued:true;Layout.fillWidth:true;wrapMode:Text.Wrap}
                         CarText {text:I18n.t("搜索引擎");heading:true;Layout.fillWidth:true}
                         RowLayout {Layout.fillWidth:true
                             CarField {id:searchEngineName;Layout.fillWidth:true;placeholderText:I18n.t("名称")}
@@ -4569,15 +5576,25 @@ ApplicationWindow {
     Dialog {
         id:browserAuthDialog;objectName:"browserAuthDialog";modal:true;parent:Overlay.overlay;closePolicy:Popup.NoAutoClose
         property string url:"";property string realm:""
-        x:(win.width-width)/2;y:(win.height-height)/2;width:Math.min(540*uiScale,win.width-Theme.gap*2)
+        x:(win.width-width)/2;width:Math.min(540*uiScale,win.width-Theme.gap*2)
+        // 键盘从底部弹出会盖住「取消/键盘/登录」那一行：键盘可见时把认证框
+        // 上移半个键盘高度，保证两个输入框和按钮都还在可视区内。
+        y: screenKeyboard.visible ? Math.max(Theme.gap, (win.height-height)/2 - screenKeyboard.height*0.5)
+                                  : (win.height-height)/2
         background:GlassSurface {color:Theme.surface;radius:Theme.shapeExtraLarge;borderColor:Theme.outline}
         contentItem:ColumnLayout {spacing:Theme.gap
             CarText {text:I18n.t("需要网站身份验证");heading:true;Layout.fillWidth:true}
             CarText {text:browserAuthDialog.url+"，"+browserAuthDialog.realm;subdued:true;Layout.fillWidth:true;wrapMode:Text.Wrap}
-            CarField {id:browserAuthUser;Layout.fillWidth:true;placeholderText:I18n.t("用户名");onAccepted:browserAuthPassword.forceActiveFocus()}
-            CarField {id:browserAuthPassword;Layout.fillWidth:true;placeholderText:I18n.t("密码");echoMode:TextInput.Password;onAccepted:acceptBrowserAuth()}
+            CarField {id:browserAuthUser;Layout.fillWidth:true;placeholderText:I18n.t("用户名");onAccepted:browserAuthPassword.forceActiveFocus()
+                // 模态认证框里没有物理键盘，用户名/密码框必须自己唤起虚拟键盘。
+                onKeyboardRequested:screenKeyboard.show()}
+            CarField {id:browserAuthPassword;Layout.fillWidth:true;placeholderText:I18n.t("密码");echoMode:TextInput.Password;onAccepted:acceptBrowserAuth()
+                onKeyboardRequested:screenKeyboard.show()}
             Flow {Layout.fillWidth:true;spacing:Theme.gap
                 CarButton {text:I18n.t("取消");onClicked:rejectBrowserAuth()}
+                // 显式键盘按钮：焦点可能被 Dialog 抢走、或键盘被用户收起来后
+                // 想再输入，这两个输入框没有别的入口能重新弹键盘。
+                CarButton {objectName:"browserAuthKeyboard";text:I18n.t("键盘");onClicked:screenKeyboard.show()}
                 CarButton {text:I18n.t("登录");accent:true;onClicked:acceptBrowserAuth()}
             }
         }
@@ -4591,12 +5608,56 @@ ApplicationWindow {
         background:GlassSurface {color:Theme.surface;radius:Theme.shapeExtraLarge;borderColor:Theme.outline}
         contentItem:ColumnLayout {spacing:Theme.gap
             CarText {text:I18n.t("网站权限请求");heading:true;Layout.fillWidth:true}
-            CarText {text:browserPermissionDialog.origin+"\n"+browserPermissionName(browserPermissionDialog.feature);Layout.fillWidth:true;wrapMode:Text.Wrap}
+            // P1-2：认不出的权限类型不再显示"未知权限"这种看着像正常说明的文案，
+            // 而是明确告诉用户终端不认识它（browserPermissionName 对未知返回空串）。
+            CarText {text:browserPermissionDialog.origin+"\n"+(browserPermissionName(browserPermissionDialog.feature)||I18n.t("终端无法识别这项权限"));Layout.fillWidth:true;wrapMode:Text.Wrap}
+            // P1-7：高危权限单独警示。摄像头/麦克风/屏幕捕获一旦授予，
+            // 页面可以随时调用，用户必须看到后果。
+            CarText {objectName:"browserPermissionHighRiskWarning"
+                visible:browserPermissionHighRisk(browserPermissionDialog.feature)
+                text:I18n.t("高危权限：授予后该网站可随时调用摄像头、麦克风或录制屏幕内容。仅在你完全信任此网站时允许。")
+                color:Theme.warning;Layout.fillWidth:true;wrapMode:Text.Wrap}
+            // P1-2：无法识别的权限只保留"拒绝"，不给"允许"入口
+            // （resolveBrowserPermission(true) 里还有第二道强制拒绝）。
+            CarText {objectName:"browserPermissionUnknownNote"
+                visible:browserPermissionName(browserPermissionDialog.feature)===""
+                text:I18n.t("这类权限不在终端的已知范围内，只能拒绝。")
+                color:Theme.warning;Layout.fillWidth:true;wrapMode:Text.Wrap}
             Flow {Layout.fillWidth:true;spacing:Theme.gap
-                CarButton {text:I18n.t("拒绝");onClicked:resolveBrowserPermission(false)}
-                CarButton {text:I18n.t("允许");accent:true;onClicked:resolveBrowserPermission(true)}
+                // P1-7：危险动作的强调色给"拒绝"，"允许"退回次级样式——
+                // 原来 accent 放在"允许"上等于在引导用户点同意。
+                CarButton {objectName:"browserPermissionDeny";text:I18n.t("拒绝");accent:true;onClicked:resolveBrowserPermission(false)}
+                CarButton {objectName:"browserPermissionAllow";text:I18n.t("允许")
+                    enabled:browserPermissionName(browserPermissionDialog.feature)!==""
+                    onClicked:resolveBrowserPermission(true)}
             }
         }
+    }
+    // P1-10：证书错误确认框。WebEngineView 原来没有 certificateError handler，
+    // Qt 默认直接把连接判失败，用户只看到 ERR_CERT_* 却没有任何解释或继续入口。
+    // 这里按证书问题给出说明，确认=acceptCertificate，取消=rejectCertificate。
+    Dialog {
+        id:browserCertificateDialog;objectName:"browserCertificateDialog"
+        modal:true;parent:Overlay.overlay;closePolicy:Popup.NoAutoClose
+        property string url:"";property string detail:""
+        x:(win.width-width)/2;y:(win.height-height)/2;width:Math.min(560*uiScale,win.width-Theme.gap*2)
+        background:GlassSurface {color:Theme.surface;radius:Theme.shapeExtraLarge;borderColor:Theme.outline}
+        contentItem:ColumnLayout {spacing:Theme.gap
+            CarText {text:I18n.t("网站证书有问题");heading:true;Layout.fillWidth:true}
+            CarText {text:browserCertificateDialog.url;subdued:true;Layout.fillWidth:true;wrapMode:Text.Wrap}
+            CarText {objectName:"browserCertificateDetail"
+                text:I18n.t("该网站的 HTTPS 证书无效、已过期、为自签名，或与访问的域名不匹配。继续访问可能让第三方窃听或篡改你的数据。")+(browserCertificateDialog.detail?("\n"+browserCertificateDialog.detail):"")
+                color:Theme.warning;Layout.fillWidth:true;wrapMode:Text.Wrap}
+            Flow {Layout.fillWidth:true;spacing:Theme.gap
+                // 默认动作是"返回"，继续访问必须是次级样式，避免误触。
+                CarButton {objectName:"browserCertificateCancel";text:I18n.t("返回安全页面");accent:true
+                    onClicked:win.rejectBrowserCertificate()}
+                CarButton {objectName:"browserCertificateAccept";text:I18n.t("仍然继续（不安全）")
+                    onClicked:win.acceptBrowserCertificate()}
+            }
+        }
+        // 用户直接按返回/关闭时同样要 reject，不能让连接悬着。
+        onClosed:if(win.pendingBrowserCertificate)win.rejectBrowserCertificate()
     }
     Dialog {
         id:fileOperationDialog;modal:true;title:({newFile:I18n.t("新建文件"),newFolder:I18n.t("新建文件夹"),rename:I18n.t("重命名"),delete:I18n.t("确认删除")})[fileOperation] || I18n.t("文件操作")
@@ -4754,8 +5815,19 @@ ApplicationWindow {
         browserBookmarks=viperBrowser.bookmarks();syncCards()
         const prefs=viperBrowser.preferences
         if(prefs.startupMode===3){
-            const saved=viperBrowser.savedSession
-            if(saved.tabs && saved.tabs.length){tabs.clear();for(let i=0;i<saved.tabs.length && i<8;++i)tabs.append({address:saved.tabs[i].address || "about:blank",pageTitle:saved.tabs[i].pageTitle || "",privateMode:false});browserTabs.currentIndex=Math.max(0,Math.min(tabs.count-1,saved.currentIndex||0))}
+            // C++ 侧是 Q_INVOKABLE QVariantMap savedSession()，不是 Q_PROPERTY。
+            // 少写括号拿到的是 function 对象，saved.tabs 恒为 undefined，
+            // 于是"恢复上次会话"从来没生效过。
+            const saved=viperBrowser.savedSession()
+            if(saved.tabs && saved.tabs.length){
+                tabs.clear()
+                for(let i=0;i<saved.tabs.length && i<8;++i)
+                    tabs.append({address:saved.tabs[i].address || "about:blank",
+                                 pageTitle:saved.tabs[i].pageTitle || "",
+                                 privateMode:!!saved.tabs[i].privateMode,
+                                 error:"",errorCode:""})
+                browserTabs.currentIndex=Math.max(0,Math.min(tabs.count-1,saved.currentIndex||0))
+            }
         } else if(prefs.startupMode===1)tabs.setProperty(0,"address","about:blank")
         else if(prefs.startupMode===2)tabs.setProperty(0,"address",viperBrowser.newTabUrl())
         else if(prefs.homePage)tabs.setProperty(0,"address",prefs.homePage)

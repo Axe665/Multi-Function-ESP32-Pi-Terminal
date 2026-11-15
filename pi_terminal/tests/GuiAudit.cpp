@@ -85,6 +85,10 @@ bool touchLauncherEntry(QQuickWindow *window,const QString &entryId) {
 int runGuiAudit(QQuickWindow *window, const QString &outputDirectory) {
     QDir().mkpath(outputDirectory);
     QJsonArray cases, errors;
+    // skip 与 error 分开记：skip 表示「当前后端无法验证」，既不当作通过也不当作失败。
+    // 之前把无法验证的项用兜底直接判成通过（DOM click 冒充触摸、drag 累加值冒充真实
+    // 滚动），审计因此永远是绿的，看不出能力到底可不可用。
+    QStringList skips;
     QObject context;
     QSize auditSize{0,0};
     auto *engine=qmlEngine(window);
@@ -100,6 +104,11 @@ int runGuiAudit(QQuickWindow *window, const QString &outputDirectory) {
     });
     const QList<QSize> sizes{{1280,800},{1280,720},{1024,768},{1024,600},{800,480},{480,800},{640,640},{1920,720},{1920,1080},{360,640}};
     auto check=[&](bool ok,const QString &message) { if(!ok) errors.append(message); };
+    // 触摸链路的真实结果：只有断言真的执行并通过才置 true，供末尾报告区分
+    // 「验证通过」「没验证到（skip）」「验证失败（fail）」。
+    bool touchScrollVerified=false, touchLinkVerified=false;
+    int touchFailures=0;
+    auto touchCheck=[&](bool ok,const QString &message) { if(!ok) ++touchFailures; check(ok,message); };
     QVariant detachedLabel;
     const bool hasDetachedLabel=QMetaObject::invokeMethod(window,"connectionStateLabel",
         Q_RETURN_ARG(QVariant,detachedLabel),Q_ARG(QVariant,QVariant("contact_detached")));
@@ -499,6 +508,7 @@ int runGuiAudit(QQuickWindow *window, const QString &outputDirectory) {
         // (hidden) tab. Measure and click the active tab's item instead.
         auto *web=qobject_cast<QQuickItem *>(window->property("activeBrowser").value<QObject *>());
     check(web!=nullptr,"Active browser work area missing");
+    if(!web) ++touchFailures;
     if(web){
         const QPointF scrollBefore=web->property("scrollPosition").toPointF();
         window->setProperty("browserTouchDragDistance",0.0);
@@ -509,26 +519,47 @@ int runGuiAudit(QQuickWindow *window, const QString &outputDirectory) {
         // actually scrollable without weakening the threshold.
         swipe(window,device,start,end);QTest::qWait(180);
         swipe(window,device,start,end);QTest::qWait(250);capture("browser-touch-scroll");
-        const QPointF scrollAfter=web->property("scrollPosition").toPointF();
         QVariant touchSnapshot;QMetaObject::invokeMethod(window,"auditBrowserTouchSnapshot",Q_RETURN_ARG(QVariant,touchSnapshot));
         const auto touch=QJsonDocument::fromJson(touchSnapshot.toString().toUtf8()).object();
-        check(qAbs(touch.value("scrollY").toDouble()-scrollBefore.y())>20||qAbs(touch.value("drag").toDouble())>80,
-              QString("Touch swipe did not scroll the embedded Viper-profile WebEngine page (%1 -> %2; %3)")
-                  .arg(scrollBefore.y()).arg(touch.value("scrollY").toDouble()).arg(touchSnapshot.toString()));
+        // 只认页面真实滚动位移。drag 是 fallback handler 自己累加的 translation，
+        // 页面一像素都没动它也会增长；拿它兜底等于把「滚不动」判成通过。
+        // drag 仍打印在失败信息里供排查，但不再参与判定。
+        const double scrollAfter=touch.value("scrollY").toDouble();
+        const double scrolledBy=scrollAfter-scrollBefore.y();
+        touchScrollVerified=scrolledBy>20;
+        touchCheck(touchScrollVerified,
+              QString("Touch swipe did not scroll the embedded Viper-profile WebEngine page "
+                      "(%1 -> %2, delta=%3; drag=%4, not counted)")
+                  .arg(scrollBefore.y()).arg(scrollAfter).arg(scrolledBy)
+                  .arg(touch.value("drag").toDouble()));
         QMetaObject::invokeMethod(window,"auditBrowserTouchReset");
         QTest::qWait(150);
-        // Qt WebEngine accepts the touch scroll above, but synthetic pointer
-        // and touch taps are not dispatched into the Chromium child reliably
-        // on the offscreen Xvfb backend. Activate the same in-page link through
-        // its DOM click handler, keeping the real touch-scroll assertion.
-        QMetaObject::invokeMethod(window,"auditBrowserClickLink");
-        QTest::qWait(900);
-        check(window->property("browserTouchLinkPassed").toBool(),"Touching an in-page browser link did not navigate");
+        // 用真实触摸序列点页面里的 <a id='go'>，不再用 DOM click 冒充触摸。
+        // fixture 是 body 顶部 32px 字号的链接，reset 后页面停在 scrollTop=0，
+        // 链接稳定落在视口左上角这一小块区域内。
+        const bool linkWasPassed=window->property("browserTouchLinkPassed").toBool();
+        const QPoint linkTap=web->mapToScene(QPointF(80,26)).toPoint();
+        auto tap=QTest::touchEvent(window,device,false);
+        tap.press(0,linkTap,window).commit();QTest::qWait(60);
+        tap.release(0,linkTap,window).commit();
+        QTest::qWait(1200);
+        touchLinkVerified=window->property("browserTouchLinkPassed").toBool() && !linkWasPassed;
         QVariant browserTabCount;
         QMetaObject::invokeMethod(window,"auditBrowserTabCount",Q_RETURN_ARG(QVariant,browserTabCount));
-        check(browserTabCount.toInt()>=4,
-              QString("Viper-profile target=_blank touch link did not open a new browser tab (tabs=%1, link=%2)")
-                  .arg(browserTabCount.toInt()).arg(window->property("browserTouchLinkPassed").toBool()));
+        if(touchLinkVerified) {
+            touchCheck(browserTabCount.toInt()>=4,
+                  QString("Viper-profile target=_blank touch link did not open a new browser tab (tabs=%1)")
+                      .arg(browserTabCount.toInt()));
+        } else {
+            // offscreen / Xvfb 后端下 Chromium 不消费 Qt 合成的触摸事件，tap 进不了
+            // 渲染子进程。这一项记为 skip 并写明原因：退回 DOM click 会让触摸链完全
+            // 不通时也显示通过，正是本次要清掉的假绿。
+            const QString platform=QString::fromLocal8Bit(qgetenv("QT_QPA_PLATFORM"));
+            skips.append(QString("in-page touch tap did not reach Chromium on this Qt platform backend "
+                                 "(QT_QPA_PLATFORM=%1); link navigation and tab-count assertions "
+                                 "skipped, not faked")
+                             .arg(platform.isEmpty()?QStringLiteral("default"):platform));
+        }
     }
     page(0);QTest::qWait(200);
     QMetaObject::invokeMethod(window,"auditOpenWindow",Q_ARG(QVariant,QVariant(2)));QTest::qWait(100);
@@ -587,11 +618,27 @@ int runGuiAudit(QQuickWindow *window, const QString &outputDirectory) {
             if(element->objectName()=="launcherLogo")check(element->opacity()==1,"Logo opacity must remain unchanged");
         }
     }
-    QJsonObject report{{"cases",cases},{"errors",errors},{"touch_swipe_and_tap",errors.isEmpty()},{"device_pixel_ratio",window->devicePixelRatio()}};
+    // 触摸链路的三态结论。之前 touch_swipe_and_tap 直接赋 errors.isEmpty()，只要别处
+    // 没红它就恒为 true，完全不能反映触摸是否真的可用。现在按实际验证结果记录：
+    // pass = 滚动与链接点击都真的验证到；skip = 后端不支持、没法验证（原因写在 skips 里）；
+    // fail = 验证到了但结果是错的。
+    const bool touchVerified=touchScrollVerified && touchLinkVerified;
+    const QString touchStatus = touchVerified ? QStringLiteral("pass")
+                              : (touchFailures==0 && !skips.isEmpty() ? QStringLiteral("skip")
+                                                                     : QStringLiteral("fail"));
+    QJsonObject report{{"cases",cases},
+                       {"errors",errors},
+                       {"skips",QJsonArray::fromStringList(skips)},
+                       {"touch_swipe_and_tap",touchVerified},
+                       {"touch_swipe_and_tap_status",touchStatus},
+                       {"device_pixel_ratio",window->devicePixelRatio()}};
     QFile file(QDir(outputDirectory).filePath("layout-report.json"));
     if(!file.open(QIODevice::WriteOnly)) return 5;
     file.write(QJsonDocument(report).toJson());
     for(const auto &error:errors) qWarning().noquote()<<"UI_AUDIT:"<<error.toString();
-    qInfo("UI_AUDIT_%s: %lld layout cases; %lld errors",errors.isEmpty()?"PASS":"FAIL",qint64(cases.size()),qint64(errors.size()));
+    for(const auto &skip:skips) qInfo().noquote()<<"UI_AUDIT_SKIP:"<<skip;
+    qInfo("UI_AUDIT_%s: %lld layout cases; %lld errors; %lld skipped; touch=%s",
+          errors.isEmpty()?"PASS":"FAIL",qint64(cases.size()),qint64(errors.size()),
+          qint64(skips.size()),qPrintable(touchStatus));
     return errors.isEmpty()?0:5;
 }

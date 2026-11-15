@@ -16,6 +16,8 @@
 #include <QScreen>
 #include <QSysInfo>
 #include <QElapsedTimer>
+#include <QFile>
+#include <QProcess>
 #include <QStringList>
 #include <QQmlComponent>
 #include <QQmlEngine>
@@ -35,6 +37,119 @@
 extern "C" void __gcov_dump(void) __attribute__((weak));
 
 namespace {
+
+// QTWEBENGINE_CHROMIUM_FLAGS 由 Qt WebEngine 按「空白分隔、支持引号」的规则
+// 解析成 Chromium 命令行参数（QProcess::splitCommand 语义）。这里用同一套
+// 规则读写：只有自己 split/join 才谈得上「删掉某个参数」或「覆盖某个参数」；
+// 直接字符串拼接一旦遇到带空格的 --user-agent 就会被拆成多个参数。
+QStringList splitChromiumFlags(const QByteArray &raw)
+{
+    return QProcess::splitCommand(QString::fromLocal8Bit(raw));
+}
+
+QByteArray joinChromiumFlags(const QStringList &flags)
+{
+    QStringList rendered;
+    rendered.reserve(flags.size());
+    for (const QString &flag : flags) {
+        // 含空白的参数（目前只有 --user-agent）必须重新加引号，
+        // 否则下一次解析时会被拆坏。
+        if (flag.contains(QLatin1Char(' ')) || flag.contains(QLatin1Char('\t')))
+            rendered.append(QLatin1Char('"') + flag + QLatin1Char('"'));
+        else
+            rendered.append(flag);
+    }
+    return rendered.join(QLatin1Char(' ')).toLocal8Bit();
+}
+
+// 删掉某个开关的所有写法（"--name=value" 与裸 "--name"）。
+// 用于强制覆盖：环境里预先写好的 --proxy-server / --proxy-bypass-list
+// 一律作废，安全参数只认本进程下面追加的那一份。
+void eraseChromiumFlag(QStringList *flags, const QString &name)
+{
+    const QString prefix = name + QLatin1Char('=');
+    for (int index = flags->size() - 1; index >= 0; --index) {
+        const QString &flag = flags->at(index);
+        if (flag == name || flag.startsWith(prefix)) flags->removeAt(index);
+    }
+}
+
+// 补参数：环境里已经写了同名开关就不重复追加（最后一次解析以先出现的为准，
+// 重复值只会让日志和排查变脏）。
+void appendChromiumFlagIfMissing(QStringList *flags, const QString &value)
+{
+    const int equals = value.indexOf(QLatin1Char('='));
+    const QString name = equals > 0 ? value.left(equals) : value;
+    const QString prefix = name + QLatin1Char('=');
+    for (const QString &flag : *flags)
+        if (flag == name || flag.startsWith(prefix)) return;
+    flags->append(value);
+}
+
+// P2-5：Chromium 参数有两个来源，必须在进程里合并。
+//
+// 背景（systemd 语义，systemd 255 实测）：unit 文件里无法表达「默认值 +
+// 用户扩展」——
+//   · EnvironmentFile= 的优先级高于 Environment=（systemd.exec：「Settings
+//     from these files override settings made with Environment=」），写在
+//     Environment= 的默认值会被 terminal.env 整体覆盖；
+//   · Environment= 的值**不做变量展开**（systemd.exec 的示例明确写
+//     `"VAR3=$word 5 6"` 得到字面 `$word 5 6`；实测
+//     `Environment="FOO=${BAR:-baz}"` 传下去是字面量），所以
+//     `Environment="QTWEBENGINE_CHROMIUM_FLAGS=--disable-gpu ${QTWEBENGINE_CHROMIUM_FLAGS}"`
+//     拼不出来，只会把 `${...}` 当成一个参数传给 Chromium。
+//
+// 于是把合并放进进程：terminal.env 是部署侧与用户唯一可改的入口
+//（见 docs/DEPLOY.md 与 TerminalApplication::loadTerminalEnvFile 的同类处理），
+// 这里按同一套简单规则读一次，与从 unit/桌面环境继承的值合并；同名参数以
+// 文件为准。这样 systemd 启动与桌面直接启动（不经 systemd）行为一致，
+// 也不再依赖 systemd 版本的覆盖语义。
+QByteArray deploymentEnvValue(const QString &path, const QByteArray &key)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) return {};
+    const QByteArray prefix = key + '=';
+    for (const QByteArray &raw : file.readAll().split('\n')) {
+        const QByteArray line = raw.trimmed();
+        if (line.isEmpty() || line.startsWith('#')) continue;
+        if (!line.startsWith(prefix)) continue;
+        QByteArray value = line.mid(prefix.size()).trimmed();
+        // 按 systemd EnvironmentFile 的引号规则还原：整行值被引号包裹时，
+        // 外层引号是定界符、不是值的一部分，双引号内的 \" 与 \\ 还要解转义。
+        // 这一点对 Chromium 参数是必需的：带空格的 UA 必须写成
+        //   QTWEBENGINE_CHROMIUM_FLAGS="--user-agent=\"Mozilla/5.0 (X11; ...)\""
+        // systemd 交给进程的是带**内层**引号的字符串，再由 WebEngine 按
+        // splitCommand 语义解析。若只去掉外层引号而不解转义，splitCommand
+        // 会把 UA 按空格拆成多个参数。
+        if (value.size() >= 2 && value.startsWith('"') && value.endsWith('"')) {
+            value = value.mid(1, value.size() - 2);
+            value.replace("\\\"", "\"").replace("\\\\", "\\");
+        } else if (value.size() >= 2 && value.startsWith('\'') && value.endsWith('\'')) {
+            value = value.mid(1, value.size() - 2);
+        }
+        return value;
+    }
+    return {};
+}
+
+// 同名参数（"--name" 或 "--name=value"）以 fromDeployment 为准：
+// 部署文件是人工编辑的唯一入口，进程环境里的同项可能只是 unit 里的默认值。
+QStringList mergeChromiumFlags(const QStringList &fromEnvironment,
+                               const QStringList &fromDeployment)
+{
+    QStringList merged = fromEnvironment;
+    for (const QString &flag : fromDeployment) {
+        const int equals = flag.indexOf(QLatin1Char('='));
+        const QString name = equals > 0 ? flag.left(equals) : flag;
+        const QString prefix = name + QLatin1Char('=');
+        for (int index = merged.size() - 1; index >= 0; --index) {
+            const QString &existing = merged.at(index);
+            if (existing == name || existing.startsWith(prefix)) merged.removeAt(index);
+        }
+        merged.append(flag);
+    }
+    return merged;
+}
 
 // 启动期原生 splash：Linux 控制台风格的滚动日志。
 // 只显示真实信息（内核/架构/Qt/平台/配置），加一行真实耗时的“仍在初始化”，
@@ -176,23 +291,122 @@ void applyControlFontFamily(const QFont &applicationFont)
 }  // namespace
 
 int main(int argc, char **argv) {
-    QByteArray chromiumFlags=qgetenv("QTWEBENGINE_CHROMIUM_FLAGS");
-    if(!chromiumFlags.contains("--touch-events=")) {
-        if(!chromiumFlags.isEmpty()) chromiumFlags.append(' ');
-        chromiumFlags.append("--touch-events=enabled");
-    }
+    // P2-4 的判定要早于 Chromium 参数（software 后端下要补 --disable-gpu），
+    // 所以放在最前面。本次启动的图形后端只由这一个环境变量决定。
+    const QString quickBackend =
+        QString::fromLocal8Bit(qgetenv("QT_QUICK_BACKEND")).trimmed().toLower();
+    const bool softwareRendering = quickBackend == QLatin1String("software");
+
+    // P2-5：进程环境（systemd unit / 桌面会话）与部署文件 terminal.env 合并，
+    // 详见 mergeChromiumFlags 的说明。同名参数以 terminal.env 为准。
+    QStringList chromiumFlags = mergeChromiumFlags(
+        splitChromiumFlags(qgetenv("QTWEBENGINE_CHROMIUM_FLAGS")),
+        splitChromiumFlags(deploymentEnvValue(
+            QStringLiteral("/etc/orange-pi-terminal/terminal.env"),
+            QByteArrayLiteral("QTWEBENGINE_CHROMIUM_FLAGS"))));
+
+    // 触屏：桌面站点默认按鼠标/滚轮渲染，触摸事件必须显式打开。
+    // 这条现在是唯一的触摸滚动兜底：QML 側已删掉 DragHandler 里的
+    // window.scrollBy() 注入，改由 Chromium 原生触摸滚动接管
+    //（见 qml/BrowserWheel.qml / BrowserScroll.js），缺了它触摸滚动会完全失效。
+    appendChromiumFlagIfMissing(&chromiumFlags, QStringLiteral("--touch-events=enabled"));
+
+    // 捏合缩放：页面侧已把 touchAction 设成 "pan-x pan-y pinch-zoom"，但
+    // Chromium 只在该开关打开时才把双指手势识别成 pinch（否则当滚动处理），
+    // 不加这个参数触摸缩放仍然无效。
+    appendChromiumFlagIfMissing(&chromiumFlags, QStringLiteral("--enable-pinch"));
+
     // 浏览器是独立网络栈（Chromium），只能在进程启动前用参数把它指向本地代理。
     // 端口来自 NetChannels，避免与 TerminalApplication/代理端漂移；代理关闭该
     // 通道时会回 403，Chromium 表现为 ERR_TUNNEL_CONNECTION_FAILED。
+    //
+    // P0-1（安全，一行）：Chromium 在 --proxy-server 之外还有一条**隐式 bypass
+    // 规则**——localhost / 127.0.0.0/8 / ::1 一律直连，不经过代理
+    //（net/proxy_resolution/proxy_bypass_rules.cc 里 AddRuleFromString 对
+    // "<local>" 与回环地址的内置处理）。也就是说只设 --proxy-server 时，
+    // 网页里的 fetch("http://127.0.0.1:22") 会绕过代理直接打到本机任意端口，
+    // 代理那边的 channel/target 校验完全失效。`<-loopback>` 是 Chromium 专门
+    // 用来撤销这条隐式规则的写法（docs：chromium.googlesource.com 的
+    // proxy_config / net/docs/proxy.md），加上它之后回环流量也必须走代理，
+    // 由代理按 targetAllowed() 拒绝非公网目标。
+    //
+    // 同时这三个参数必须**强制覆盖**而不是「环境变量没写才补」：
+    // QTWEBENGINE_CHROMIUM_FLAGS 来自 terminal.env 或进程环境，任何能在环境里
+    // 写一个 --proxy-server=（或 --proxy-bypass-list=*）的东西，都能把这道边界
+    // 整个关掉。所以先删同名参数，再追加本进程的唯一一份。
+    //
     // --disable-quic：QUIC 走 UDP，不经过 HTTP 代理，必须关掉。
-    if(!chromiumFlags.contains("--proxy-server=")) {
-        if(!chromiumFlags.isEmpty()) chromiumFlags.append(' ');
-        chromiumFlags.append("--proxy-server=http://127.0.0.1:"
-                             + QByteArray::number(NetChannels::BrowserPort)
-                             + " --disable-quic");
+    eraseChromiumFlag(&chromiumFlags, QStringLiteral("--proxy-server"));
+    eraseChromiumFlag(&chromiumFlags, QStringLiteral("--proxy-bypass-list"));
+    eraseChromiumFlag(&chromiumFlags, QStringLiteral("--disable-quic"));
+    chromiumFlags.append(QStringLiteral("--proxy-server=http://127.0.0.1:%1")
+                             .arg(NetChannels::BrowserPort));
+    chromiumFlags.append(QStringLiteral("--proxy-bypass-list=<-loopback>"));
+    chromiumFlags.append(QStringLiteral("--disable-quic"));
+
+    // P2-3：WebRTC 的 ICE 候选默认可以走 UDP 直连，完全绕开 HTTP 代理
+    //（Chromium 的代理只接管 URLRequest，RTC 是独立 socket 栈）。
+    // disable_non_proxied_udp 要求所有 WebRTC 流量经代理，没有代理就不建连；
+    // 否则网页可以通过 RTCPeerConnection 把内网访问/外连绕过去。
+    appendChromiumFlagIfMissing(
+        &chromiumFlags,
+        QStringLiteral("--force-webrtc-ip-handling-policy=disable_non_proxied_udp"));
+
+    // P0-2：嵌入式必备的三个 flag。
+    // --disable-dev-shm-usage：小内存板卡/容器里 /dev/shm 往往只有 64 MB，
+    //   Chromium 的共享内存分配失败会让渲染进程直接崩（白屏、SIGBUS），
+    //   改成落到 /tmp。
+    // --renderer-process-limit=2：Pi 3B/4B 只有 1~4 GB 内存，单个渲染进程
+    //   50~150 MB；不设上限时多开标签页很快就会 OOM。
+    // --js-flags=--max-old-space-size=256：V8 默认堆上限按 64 位桌面机器给，
+    //   单个页面能吃掉几百 MB，压到 256 MB。
+    appendChromiumFlagIfMissing(&chromiumFlags, QStringLiteral("--disable-dev-shm-usage"));
+    appendChromiumFlagIfMissing(&chromiumFlags, QStringLiteral("--renderer-process-limit=2"));
+    appendChromiumFlagIfMissing(&chromiumFlags,
+                                QStringLiteral("--js-flags=--max-old-space-size=256"));
+
+    // P2-5：unit 文件里不再写 --disable-gpu —— 写在 Environment= 会被
+    // terminal.env 覆盖，写在 EnvironmentFile 又会反向吞掉用户设置，两边都
+    // 无法表达「默认值」。改由这里按图形后端补齐：软件渲染的板子（Pi 3B）
+    // 没有可用的 GL/EGL 上下文，Chromium 的 GPU 进程只会启动失败并反复重启，
+    // 直接关掉；有 GPU 的板子/开发机不设 QT_QUICK_BACKEND，保持硬件渲染。
+    if (softwareRendering)
+        appendChromiumFlagIfMissing(&chromiumFlags, QStringLiteral("--disable-gpu"));
+
+    // P3（指纹）：QtWebEngine 默认 UA 形如
+    //   Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko)
+    //   QtWebEngine/6.5.3 Chrome/... Safari/537.36
+    // 站点据此可精确识别「Qt 嵌入式终端」并做差异化处理。这里换成一个常见的
+    // 桌面 Chrome on Linux UA（去掉 QtWebEngine 段，平台与 Chrome 版本保持真实）。
+    // 不冲突的依据：third_party/Viper-Browser 在嵌入模式（VIPER_TERMINAL_EMBEDDED）
+    // 把 BrowserSetting::CustomUserAgent 强制为 false，WebSettings 随即
+    // setHttpUserAgent(QString()) 清掉 profile 级覆盖；而 Chromium 的
+    // content::GetUserAgent() 在命令行带 --user-agent 时优先返回它。若将来打开
+    // 自定义 UA，profile 的 httpUserAgent 会重新压过本参数（后者语义更强）。
+    appendChromiumFlagIfMissing(
+        &chromiumFlags,
+        QStringLiteral("--user-agent=Mozilla/5.0 (X11; Linux x86_64) "
+                       "AppleWebKit/537.36 (KHTML, like Gecko) "
+                       "Chrome/120.0.0.0 Safari/537.36"));
+
+    if (!chromiumFlags.isEmpty())
+        qputenv("QTWEBENGINE_CHROMIUM_FLAGS", joinChromiumFlags(chromiumFlags));
+
+    // P2-4：QT_QUICK_BACKEND=software 与 setGraphicsApi(OpenGL) 自相矛盾。
+    // 环境变量要求 Qt Quick 走软件光栅，setGraphicsApi 又把 scenegraph 后端换回
+    // OpenGL；两者同时存在时以 setGraphicsApi 为准，结果是既没有硬件加速，
+    // 还多出一个 GL 上下文，与 Chromium 的 GPU 进程抢上下文（Pi 3B 上尤其明显）。
+    //
+    // 二选一：产品在 packaging/pi-module-terminal.service 里给 Pi 3B 保留
+    // QT_QUICK_BACKEND=software（避免 Chromium GPU 进程与 Qt GL 抢上下文），
+    // 所以这里只在「没要求软件后端」时才设 OpenGL。有 GPU 的板子/开发机不设
+    // 该变量，行为与过去完全一致。
+    if (!softwareRendering) {
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
+    } else {
+        qInfo().noquote() << "render: QT_QUICK_BACKEND=software, keeping the software "
+                             "scenegraph backend (setGraphicsApi(OpenGL) skipped)";
     }
-    if(!chromiumFlags.isEmpty()) qputenv("QTWEBENGINE_CHROMIUM_FLAGS",chromiumFlags);
-    QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
     QQuickStyle::setStyle("Material");
     SchemeRegistry::registerSchemes();
     QtWebEngineQuick::initialize();

@@ -233,6 +233,14 @@ public:
     Q_INVOKABLE bool setFileWallpaper(const QString &relative);
     Q_INVOKABLE void captureKeyboardTarget();
     Q_INVOKABLE void captureKeyboardTargetItem(QObject *target);
+    // P1-10：显式清空键盘目标。QML 在键盘隐藏、页面切换、关闭视图时调用
+    // （例如 dismissScreenKeyboard()），避免按键投给已销毁/已切走的输入框。
+    //
+    // 注意：不在 FocusOut 里无条件清空 —— 浮层键盘（qml/FloatingKeyboard.qml）
+    // 的按键是 Qt.StrongFocus，点击它们会让输入框先丢失焦点，无条件清空会让
+    // 整个键盘无处投递。真正「谁该接收这一次按键」由 SystemTools.cpp 的
+    // pickKeyboardTarget() 在每次按键时按当前焦点重新判定，缓存只作回退。
+    Q_INVOKABLE void clearKeyboardTarget();
     Q_INVOKABLE void keyboardCommit(const QString &text);
     Q_INVOKABLE void keyboardBackspace();
     Q_INVOKABLE void keyboardReturn();

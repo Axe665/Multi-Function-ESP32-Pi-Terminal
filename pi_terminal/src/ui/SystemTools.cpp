@@ -22,6 +22,7 @@
 #include <QHash>
 #include <QGuiApplication>
 #include <QCoreApplication>
+#include <QQuickItem>
 #include <QSoundEffect>
 #include <QMediaDevices>
 #include <QAudioDevice>
@@ -572,46 +573,152 @@ SystemTools::SystemTools(QObject *p) : QObject(p), speech_(this) {
         });
     }
 }
+
+// P1-10：浮层键盘的目标解析。三个自由函数只在本文件内使用，
+// 不放进头文件（SystemTools.h 的接口保持不变）。
+namespace {
+
+// 能否接收输入法提交的「文本输入控件」判定。
+// 与改造前的启发式保持同一份规则：先按 QML 类型继承判断（QQuickTextInput /
+// QQuickTextEdit），再退回类名匹配 —— WebEngine 的 RenderWidget、
+// TextField 的包装类型既不是那两个 QQuick 类型，也不一定以 TextInput 命名。
+bool acceptsTextInput(QObject *object) {
+    if (!object) return false;
+    const auto name = QString::fromLatin1(object->metaObject()->className());
+    return object->inherits("QQuickTextInput") || object->inherits("QQuickTextEdit") ||
+           name.contains("TextInput") || name.contains("TextField") ||
+           name.contains("TextEdit") || name.contains("TextArea") ||
+           name.contains("RenderWidget") || name.contains("WebEngine");
+}
+
+// 缓存的键盘目标是否还能投递。QPointer 只解决「对象已被销毁」，
+// 解决不了「输入框所在页面/弹层已经隐藏」；向不可见的 QQuickItem 投递
+// 输入法事件会被静默丢弃，表现就是「键盘打字没反应」。
+// 非 QQuickItem 的目标（WebEngine 内部对象等）无法判断，按可用处理。
+bool keyboardTargetUsable(QObject *object) {
+    if (!object) return false;
+    if (auto *item = qobject_cast<QQuickItem *>(object))
+        return item->isVisible() && item->isEnabled();
+    return true;
+}
+
+// 本次按键要投递的目标：
+//   1) 当前焦点是文本控件 → 就用它，并更新缓存（修掉「目标残留」：
+//      用户换了输入框，按键立刻跟到新输入框，而不是继续打进旧的）；
+//   2) 否则回退到缓存目标（用户点了浮层键盘的按钮，焦点被按钮拿走，
+//      此时必须继续打到刚才那个输入框）；
+//   3) 缓存目标已不可用（销毁/隐藏）→ 清空并丢弃这次按键。
+QObject *pickKeyboardTarget(QPointer<QObject> *cached) {
+    if (QObject *focus = QGuiApplication::focusObject()) {
+        if (acceptsTextInput(focus) && keyboardTargetUsable(focus)) {
+            if (cached->data() != focus) *cached = focus;
+            return focus;
+        }
+    }
+    if (!keyboardTargetUsable(cached->data())) {
+        cached->clear();
+        return nullptr;
+    }
+    return cached->data();
+}
+
+}  // namespace
+
 bool SystemTools::eventFilter(QObject *watched, QEvent *event) {
+    // P1-10：键盘目标的生命周期管理。
+    //
+    // 原实现只在 FocusIn 时记录 keyboardTarget_，从不清理：焦点离开输入框后
+    // （切页面、关闭弹层、点别的控件），浮层键盘仍然把按键投给那个旧输入框，
+    // 表现是「键盘没反应」或「文字打到了别处」。QPointer 只解决对象销毁，
+    // 解决不了「焦点已经换了」。
+    //
+    // 为什么 FocusOut 不「立即无条件清空」：qml/FloatingKeyboard.qml 是同一
+    // 窗口内的浮层，点击它的按键时输入框先失去焦点（按键是 Qt.StrongFocus 的
+    // IconButton），无条件清空会让整个浮层键盘无处投递——这正是原实现干脆
+    // 不做 FocusOut 清理的原因。现在的规则：
+    //   · FocusIn 进文本控件 → 直接更新目标（用户换输入框时按键立刻跟过去）；
+    //   · FocusOut → 推迟到事件循环末尾再判定当前焦点：
+    //       焦点变成另一个文本控件 → 换成它；
+    //       焦点变空（窗口失活/视图销毁）→ 清空（没有可投递对象，留着就是残留）；
+    //       焦点被浮层键盘按钮拿走 → 保留，否则键盘「按一下就没反应」；
+    //   · 目标对象被销毁 → 清空（QPointer 也会同时置空）。
+    // 另外提供 Q_INVOKABLE clearKeyboardTarget()，让 QML 在键盘隐藏、页面切换
+    // 这些「C++ 看不到的语义时刻」显式清空（例如 dismissScreenKeyboard()）。
+    // 投递侧也再兜一层：pickKeyboardTarget() 每次都以当前焦点为准，缓存只作回退。
     if (event->type() == QEvent::FocusIn) {
-        const auto name = QString::fromLatin1(watched->metaObject()->className());
-        if (watched->inherits("QQuickTextInput") || watched->inherits("QQuickTextEdit") ||
-            name.contains("TextInput") || name.contains("TextField") || name.contains("TextEdit") || name.contains("TextArea") ||
-            name.contains("RenderWidget") || name.contains("WebEngine"))
-            keyboardTarget_ = watched;
+        if (acceptsTextInput(watched)) keyboardTarget_ = watched;
+    } else if (event->type() == QEvent::FocusOut) {
+        // 父项要求：目标失焦时清空。但「立即无条件清空」会破坏浮层键盘
+        // （点键盘按钮时输入框先失焦，之后按键无处投递），所以这里推迟到
+        // 事件循环末尾再判定当前焦点：
+        //   · 焦点已经变成另一个文本控件 → 清（交给 FocusIn 覆盖，缓存不留旧值）；
+        //   · 焦点为空（窗口失活/视图销毁）→ 清（没有可投递对象，留着就是残留）；
+        //   · 焦点是被非文本控件拿走（浮层键盘的 StrongFocus 按键）→ 保留，
+        //     否则键盘会「按一下就没反应」。
+        QPointer<QObject> leaving = keyboardTarget_;
+        if (leaving && watched == leaving.data()) {
+            QTimer::singleShot(0, this, [this, leaving] {
+                if (keyboardTarget_.data() != leaving.data()) return;  // 已被新焦点更新
+                QObject *focus = QGuiApplication::focusObject();
+                if (acceptsTextInput(focus) && keyboardTargetUsable(focus)) {
+                    keyboardTarget_ = focus;
+                    return;
+                }
+                if (!focus) keyboardTarget_.clear();
+            });
+        }
+    } else if (event->type() == QEvent::Destroy) {
+        if (watched == keyboardTarget_.data()) keyboardTarget_.clear();
     }
     return QObject::eventFilter(watched, event);
+}
+void SystemTools::clearKeyboardTarget() {
+    // P1-10：QML 的权威清理入口（键盘隐藏、页面切换、关闭视图时调用）。
+    // 放在这里而不是靠 FocusOut 自动清，是因为 FocusOut 分不清「用户点到了
+    // 浮层键盘」和「用户切走了页面」（见头文件注释）。
+    keyboardTarget_.clear();
 }
 void SystemTools::captureKeyboardTargetItem(QObject *target) {
     if (target) keyboardTarget_ = target;
 }
 void SystemTools::captureKeyboardTarget() {
-    if (auto *focus = QGuiApplication::focusObject()) {
-        const auto name = QString::fromLatin1(focus->metaObject()->className());
-        if (focus->inherits("QQuickTextInput") || focus->inherits("QQuickTextEdit") ||
-            name.contains("TextInput") || name.contains("TextField") || name.contains("TextEdit") || name.contains("TextArea") ||
-            name.contains("RenderWidget") || name.contains("WebEngine")) keyboardTarget_ = focus;
+    // 浮层键盘显示时由 QML 调用（qml/FloatingKeyboard.qml 的 onVisibleChanged）。
+    // 只在当前焦点确实是文本输入控件时才更新目标：焦点落在键盘按钮上时
+    // （qml/StatusDock.qml 的 IconButton 是 Qt.StrongFocus）保持上一次有效目标，
+    // 否则键盘会「记住」按钮本身，按键全部丢失。
+    QObject *focus = QGuiApplication::focusObject();
+    if (acceptsTextInput(focus) && keyboardTargetUsable(focus)) {
+        keyboardTarget_ = focus;
+        return;
     }
+    // 焦点不在文本控件上：缓存的旧目标仍可用就继续用它（用户从输入框点到
+    // 键盘按钮的正常路径）；不可用则清掉，避免向已销毁/已隐藏的输入框投递。
+    if (!keyboardTargetUsable(keyboardTarget_.data())) keyboardTarget_.clear();
 }
 void SystemTools::keyboardCommit(const QString &text) {
-    if (!keyboardTarget_ || text.isEmpty()) return;
+    // P1-10：空目标直接返回；目标改为按当前焦点重新解析（见 pickKeyboardTarget）。
+    if (text.isEmpty()) return;
+    QObject *target = pickKeyboardTarget(&keyboardTarget_);
+    if (!target) return;
     QInputMethodEvent event;
     event.setCommitString(text);
-    QCoreApplication::sendEvent(keyboardTarget_, &event);
+    QCoreApplication::sendEvent(target, &event);
 }
 void SystemTools::keyboardBackspace() {
-    if (!keyboardTarget_) return;
+    QObject *target = pickKeyboardTarget(&keyboardTarget_);
+    if (!target) return;
     QKeyEvent press(QEvent::KeyPress, Qt::Key_Backspace, Qt::NoModifier);
-    QCoreApplication::sendEvent(keyboardTarget_, &press);
+    QCoreApplication::sendEvent(target, &press);
     QKeyEvent release(QEvent::KeyRelease, Qt::Key_Backspace, Qt::NoModifier);
-    QCoreApplication::sendEvent(keyboardTarget_, &release);
+    QCoreApplication::sendEvent(target, &release);
 }
 void SystemTools::keyboardReturn() {
-    if (!keyboardTarget_) return;
+    QObject *target = pickKeyboardTarget(&keyboardTarget_);
+    if (!target) return;
     QKeyEvent press(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier, QStringLiteral("\r"));
-    QCoreApplication::sendEvent(keyboardTarget_, &press);
+    QCoreApplication::sendEvent(target, &press);
     QKeyEvent release(QEvent::KeyRelease, Qt::Key_Return, Qt::NoModifier, QStringLiteral("\r"));
-    QCoreApplication::sendEvent(keyboardTarget_, &release);
+    QCoreApplication::sendEvent(target, &release);
 }
 QString SystemTools::pinyinDictionary() const {
     static const QString contents = [] {

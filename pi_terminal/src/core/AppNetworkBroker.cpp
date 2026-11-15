@@ -1,9 +1,11 @@
 #include "core/AppNetworkBroker.h"
 
+#include "net/NetChannels.h"
 #include "net/PublicNetwork.h"
 
 #include <QEventLoop>
 #include <QJsonDocument>
+#include <QNetworkProxy>
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QSharedPointer>
@@ -39,6 +41,22 @@ QNetworkAccessManager *AppNetworkBroker::managerFor(const QString &appId)
     auto *manager = managers_.value(appId);
     if (manager) return manager;
     manager = new QNetworkAccessManager(this);
+    // P1-7：模块网络栈也必须经过本地代理。
+    //
+    // 原来这个 QNAM 没有 setProxy，模块请求是**直连**出网的：代理里的通道开关
+    // 与 targetAllowed() 校验对它完全不生效，模块只要拿到公网 URL 就能绕过
+    // 「关闭模块联网」直接出网。
+    //
+    // 指向 qml 通道（34004）与 QML 侧 XHR（TerminalApplication 的
+    // ProxiedNamFactory）走同一条出口：策略里的 qml 通道就是「应用层 HTTP(S)
+    // 请求」这一类的统一开关，模块 XHR 与模块 C++ 请求语义相同。
+    //
+    // 把「解析一次、校验、用同一份地址连接」的一致性交给代理（ProxyServer::
+    // onClientReady 里 resolveHost 一次并复用），从而消掉本类 permits() 里
+    // 「校验时解析一次、QNAM 连接时再解析一次」的 DNS rebinding 窗口（TOCTOU）。
+    // permits() 仍然保留：它挡掉明显的非公网目标，省一次代理往返，属纵深防御。
+    manager->setProxy(QNetworkProxy(QNetworkProxy::HttpProxy, QStringLiteral("127.0.0.1"),
+                                    NetChannels::QmlPort));
     // 独立 cookie jar（每个 QNAM 自带一个）；不跨 app 共享。
     managers_.insert(appId, manager);
     return manager;
@@ -64,6 +82,10 @@ bool AppNetworkBroker::permits(const QString &appId, const QUrl &url, QString *w
         if (why) *why = QStringLiteral("invalid url");
         return false;
     }
+    // 第一道闸：就地解析并拒绝非公网目标（宿主级快速失败，省一次代理往返）。
+    // 真正决定「能不能连」的是代理侧：它把解析结果固定下来，用同一份地址列表
+    // 校验并连接（见 ProxyServer::onClientReady），因此本函数里「解析一次」与
+    // QNAM 实际连接之间不存在可利用的 DNS rebinding 窗口——连接不是本进程做的。
     if (!PublicNetwork::isPublicHost(url.host())) {
         if (why) *why = QStringLiteral("destination is not public");
         return false;

@@ -7,6 +7,8 @@
 #include <QObject>
 #include <QString>
 
+#include <functional>
+
 class QTcpServer;
 class QTcpSocket;
 
@@ -37,13 +39,25 @@ public:
 
     ProxyServer(const QList<Channel> &channels, QString policyPath,
                 QObject *parent = nullptr, bool allowLoopbackForTests = false);
+    // 析构时清空活动会话登记表。会话对象本身是 client socket 的子对象、
+    // 随 QTcpServer（本对象的子对象）一起销毁，见 .cpp 里的说明。
+    ~ProxyServer() override;
 
     // 绑定全部通道端口并开始监听；任何一个绑不上都算启动失败。
     // port=0 时由内核分配（测试用），实际端口用 portFor() 查询。
     bool start();
 
     // 立即重读策略文件（构造后与文件变化时都会调用）。
+    // P1-6：读完还会复查所有在途会话——通道被关掉的连接立即断开，
+    // 而不是等它下一次发请求头（隧道可以挂很久，一直判不到）。
     void reloadPolicy();
+
+    // P1-6：活动会话登记。Session 是 .cpp 内的私有类型，头文件无法命名它，
+    // 所以登记的是一个「按当前策略复查自己」的回调，语义等价于
+    // QList<QPointer<Session>>。只供 .cpp 里的 Session 构造/析构调用。
+    // 返回 0 表示登记失败（服务端已在关闭）。
+    quint64 registerSessionRecheck(std::function<void()> recheck);
+    void unregisterSessionRecheck(quint64 token);
 
     QStringList listeningPorts() const;
     quint16 portFor(const QString &channel) const;
@@ -59,6 +73,9 @@ public:
 private:
     // 一条连接的全部状态都在 cpp 里的 Session（收头/判通道/连上游/双向转发）。
 
+    // 通知所有在途会话按当前策略复查自己的通道（P1-6）。
+    void recheckSessions();
+
     QList<Channel> channels_;
     QHash<QString, QTcpServer *> servers_;
     QHash<QString, ChannelPolicy> policy_;
@@ -66,4 +83,7 @@ private:
     QFileSystemWatcher watcher_;
     // 仅测试：允许本机 origin 验证 HTTP 改写/隧道。生产构造保持 false。
     bool allowLoopbackForTests_ = false;
+    // token → 「复查该会话的通道是否仍然放行」。reloadPolicy() 与析构时统一触发。
+    QHash<quint64, std::function<void()>> sessionRechecks_;
+    quint64 nextSessionToken_ = 1;
 };
