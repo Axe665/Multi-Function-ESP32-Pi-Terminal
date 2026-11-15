@@ -293,10 +293,10 @@ RightSlidePage {
                     fontPixelSize: Theme.fontCaption
                     wrapMode: Text.Wrap
                     text: root.tab === 0
-                          ? I18n.t("感谢参与开发、测试与素材创作的人。")
+                          ? I18n.t("感谢参与开发、测试与素材创作的人，排名不分先后。")
                           : (root.activeGroup
-                             ? I18n.t("共 COUNT 项").replace("COUNT", String(root.activeGroup.items.length))
-                             : I18n.t("按类别查看本项目所使用的第三方项目与数据来源。"))
+                             ? I18n.t("共 COUNT 项，排名不分先后").replace("COUNT", String(root.activeGroup.items.length))
+                             : I18n.t("按类别查看本项目所使用的第三方项目与数据来源，排名不分先后。"))
                 }
 
                 // ---------- 向人：每类一张卡片 ----------
