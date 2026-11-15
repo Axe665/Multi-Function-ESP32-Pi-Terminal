@@ -237,7 +237,24 @@ ColumnLayout {
             RowLayout {
                 Layout.fillWidth: true
                 spacing: Theme.gap / 2
-                // 时段选择与开关同一条件：云推理在用时不接受修改。
+                // 夜间语音播报：默认关。夜里只弹通知不发声，避免吵醒用户。
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: Theme.gap / 2
+                CarText {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    fontPixelSize: Theme.fontNote
+                    text: I18n.t("夜间建议语音播报（默认关，夜里只弹通知）")
+                }
+                Switch {
+                    objectName: "adviceNightSpeechSwitch"
+                    checked: hypervisorClient.nightAdviceSpeech
+                    onToggled: hypervisorClient.nightAdviceSpeech = checked
+                    implicitHeight: Theme.hit
+                }
+            }
+            // 时段选择与开关同一条件：云推理在用时不接受修改。
                 enabled: hypervisorClient.nightAdviceAvailable
                 opacity: enabled ? 1.0 : 0.45
                 CarText { text: I18n.t("静默时段"); fontPixelSize: Theme.fontNote }

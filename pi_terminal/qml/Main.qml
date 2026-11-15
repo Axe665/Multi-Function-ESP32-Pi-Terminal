@@ -429,9 +429,11 @@ ApplicationWindow {
             if (!text || !text.trim() || !win.startupComplete) return
             const title = edgeReachable ? I18n.t("夜间推理") : I18n.t("夜间推理 · 边未连接")
             win.notify(title, text, risk === "alert", I18n.t("智能建议助手"), "notifications")
-            if (systemTools.speechAdviceEnabled) {
+            // 夜间语音播报默认关：夜里自动跑出来的建议只弹通知，不发声。
+            // 打开后按原设计走——整点报时开着就攒到早上第一次报时一起读，
+            // 没开报时才即时出声。
+            if (hypervisorClient.nightAdviceSpeech && systemTools.speechAdviceEnabled) {
                 if (alarmEngine && alarmEngine.chimeEnabled) {
-                    // 等早上第一次报时一起读，夜里不出声打扰。
                     pendingMorningAdvice = text
                     pendingMorningAdviceAt = Date.now()
                 } else {

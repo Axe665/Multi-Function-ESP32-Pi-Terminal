@@ -62,6 +62,9 @@ HypervisorClient::HypervisorClient(QObject *parent) : QObject(parent)
     cloudAdviceAuto_ = settings.value(QStringLiteral("advice/cloud/autoEnabled"), true).toBool();
     morningCloudBatch_ =
         settings.value(QStringLiteral("advice/cloud/morningBatch"), true).toBool();
+    // 夜间语音播报默认关：夜里出建议只弹通知，不发声。
+    nightAdviceSpeech_ =
+        settings.value(QStringLiteral("advice/night/speech"), false).toBool();
     cloudAdviceIntervalMin_ =
         qBound(1, settings.value(QStringLiteral("advice/cloud/intervalMin"), 30).toInt(), 1440);
     // 每分钟检查一次是否到点（间隔本身是分钟级，tick 粒度 60 s 足够）。
@@ -1557,6 +1560,16 @@ void HypervisorClient::reportMorningBatch(int hour)
     // 用 24h 窗口重跑一次：内部会走 advise → maybeRequestL1Out，
     // 把整晚的脱敏趋势一并送去边/云。
     refresh(lastModuleId_, 24LL * 60 * 60 * 1000);
+}
+
+void HypervisorClient::setNightAdviceSpeech(bool on)
+{
+    if (nightAdviceSpeech_ == on) return;
+    nightAdviceSpeech_ = on;
+    QSettings settings;
+    settings.setValue(QStringLiteral("advice/night/speech"), nightAdviceSpeech_);
+    settings.sync();
+    emit nightAdviceSpeechChanged();
 }
 
 void HypervisorClient::setPastelEggUnlocked(bool on)

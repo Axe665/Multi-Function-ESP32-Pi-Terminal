@@ -282,13 +282,14 @@ SettingsGroup {
                                                      settings.alarmEngine.chimeToHour)
     }
     // 与智能建议的联动需要在设置里讲清楚，否则用户会以为夜间建议丢了。
+    // 字号与下面的说明行保持一致（默认 Theme.body）；之前用 fontCaption
+    // 比其他说明小一档，读起来像脚注而不是设置项的解释。
     CarText {
         Layout.fillWidth: true
         wrapMode: Text.Wrap
-        fontPixelSize: Theme.fontCaption
         subdued: true
-        text: I18n.t("开启后，夜间自动推理的建议会攒到早上（5–11 点）第一次整点报时，"
-                     + "跟在报时后面一起播报；关闭时收到即播。")
+        text: I18n.t("仅在「夜间建议语音播报」开启后生效：开启报时则攒到早上（5–11 点）"
+                     + "第一次整点报时一起播报，否则收到即播。")
     }
     RowLayout {
         Layout.fillWidth: true
