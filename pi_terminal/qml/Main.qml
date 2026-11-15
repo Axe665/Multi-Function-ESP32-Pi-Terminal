@@ -87,6 +87,9 @@ ApplicationWindow {
     // （SystemTools 的 FocusIn 才更新目标，切走时不会自动清）。
     function dismissScreenKeyboard() {
         if (screenKeyboard) screenKeyboard.hide()
+        // 键盘收了就不再是「正在往网页里打字」的状态，否则下一次在 QML 输入框
+        // 里打字会被误投给网页。
+        win.browserKeyboardActive=false
         if (typeof systemTools !== "undefined" && systemTools
                 && systemTools.clearKeyboardTarget) systemTools.clearKeyboardTarget()
     }
@@ -1145,6 +1148,9 @@ ApplicationWindow {
     property int browserViewGeneration: 0
     // 上一次推给网页的键盘高度。页面切换时重置为 -1，让新页面一定收到一次。
     property int browserKeyboardInsetPushed: -1
+    // 当前焦点是否在网页（含 iframe）里的可编辑元素上。软键盘的输入投递
+    // 据此分派：网页里走 DOM 注入，QML 控件走 QInputMethodEvent。
+    property bool browserKeyboardActive: false
     // 浏览器视图在 Loader 里懒创建；未打开过浏览器时这里为 null。
     // StackLayout 没有可靠的 currentItem 暴露，改为按 Repeater 的 index
     // 找到当前标签的 WebEngineView；否则 activeBrowser 会一直停在第一页。
@@ -1680,7 +1686,7 @@ ApplicationWindow {
     function browserKeyboardScript() {
         return [
             "(function(){",
-            "if(window.__orpiKb)return;window.__orpiKb={inset:0};",
+            "if(window.__orpiKb)return;window.__orpiKb={inset:0,lastInput:null};",
             "function editable(el){",
             " if(!el)return false;var t=(el.tagName||'').toLowerCase();",
             " if(t==='textarea')return true;",
@@ -1702,7 +1708,7 @@ ApplicationWindow {
             " if(r.bottom>viewport-8)window.scrollBy(0,r.bottom-(viewport-8));",
             "}",
             "document.addEventListener('focusin',function(e){",
-            " if(!editable(e.target))return;report('focus',e.target);",
+            " if(!editable(e.target))return;window.__orpiKb.lastInput=e.target;report('focus',e.target);",
             " setTimeout(function(){avoid(e.target)},80);",
             "},true);",
             "document.addEventListener('focusout',function(e){",
@@ -1712,6 +1718,36 @@ ApplicationWindow {
             " window.__orpiKb.inset=px||0;var el=document.activeElement;",
             " if(editable(el)){avoid(el);report('inset',el)}",
             "};",
+            // 字符投递：QInputMethodEvent 到不了 Chromium 渲染进程，只能自己写
+            // 进 DOM，并补发 input 事件让页面框架（React/Vue 之类）感知到值变了。
+            "window.__orpiInsertText=function(text){",
+            " var el=window.__orpiKb.lastInput||document.activeElement;if(!el)return false;",
+            " if(el.isContentEditable){try{document.execCommand('insertText',false,text);return true}catch(e){return false}}",
+            " if(el.tagName==='INPUT'||el.tagName==='TEXTAREA'){",
+            "  var s=el.selectionStart,e2=el.selectionEnd,v=el.value;",
+            "  if(s===undefined||s===null){s=v.length;e2=v.length}",
+            "  el.value=v.slice(0,s)+text+v.slice(e2);",
+            "  var p=s+text.length;try{el.selectionStart=p;el.selectionEnd=p}catch(e){}",
+            "  el.dispatchEvent(new Event('input',{bubbles:true}));return true}",
+            " return false};",
+            "window.__orpiBackspace=function(){",
+            " var el=window.__orpiKb.lastInput||document.activeElement;if(!el)return false;",
+            " if(el.isContentEditable){try{document.execCommand('delete',false);return true}catch(e){return false}}",
+            " if(el.tagName==='INPUT'||el.tagName==='TEXTAREA'){",
+            "  var s=el.selectionStart,e2=el.selectionEnd,v=el.value;",
+            "  if(s===undefined||s===null){s=v.length;e2=v.length}",
+            "  if(s===e2&&s>0)s=s-1;",
+            "  el.value=v.slice(0,s)+v.slice(e2);",
+            "  try{el.selectionStart=s;el.selectionEnd=s}catch(e){}",
+            "  el.dispatchEvent(new Event('input',{bubbles:true}));return true}",
+            " return false};",
+            "window.__orpiReturn=function(){",
+            " var el=window.__orpiKb.lastInput||document.activeElement;if(!el)return false;",
+            " if(el.tagName==='TEXTAREA')return window.__orpiInsertText('\\n');",
+            " if(el.form&&el.form.requestSubmit){try{el.form.requestSubmit();return true}catch(e){}}",
+            " el.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',keyCode:13,bubbles:true}));",
+            " el.dispatchEvent(new KeyboardEvent('keyup',{key:'Enter',keyCode:13,bubbles:true}));",
+            " return true};",
             "})();"
         ].join("")
     }
@@ -1727,13 +1763,33 @@ ApplicationWindow {
             // 会继续把按键投给地址栏，网页里打了字却没反应。
             if(systemTools.clearKeyboardTarget)systemTools.clearKeyboardTarget()
             systemTools.captureKeyboardTarget()
+            win.browserKeyboardActive=true
             if(!screenKeyboard.visible)screenKeyboard.show()
             win.pushBrowserKeyboardInset()
         }else if(data.kind==="blur"){
             // 焦点离开输入框（点页面空白、跳到链接）：收键盘，别再把按键
             // 送进已经失焦的输入框。
+            win.browserKeyboardActive=false
             win.dismissScreenKeyboard()
         }
+    }
+    // 软键盘的字符投递入口（FloatingKeyboard 通过 hostWindow 调它）。
+    // 网页里必须走 DOM 注入：QInputMethodEvent 发给 WebEngine 内部的
+    // RenderWidget 会被丢掉（实测键盘弹出、input.value 一直为空）。
+    function keyboardInput(kind, text) {
+        const view=win.activeBrowser
+        if(!win.browserKeyboardActive || !view) {
+            if(kind==="commit") systemTools.keyboardCommit(text)
+            else if(kind==="backspace") systemTools.keyboardBackspace()
+            else if(kind==="return") systemTools.keyboardReturn()
+            return
+        }
+        if(kind==="commit")
+            view.runJavaScript("window.__orpiInsertText&&window.__orpiInsertText("+JSON.stringify(String(text||""))+")",function(){})
+        else if(kind==="backspace")
+            view.runJavaScript("window.__orpiBackspace&&window.__orpiBackspace()",function(){})
+        else if(kind==="return")
+            view.runJavaScript("window.__orpiReturn&&window.__orpiReturn()",function(){})
     }
     // 键盘高度变了才推送，避免 updateKeyboardShift 的高频调用把 runJavaScript
     // 刷爆（它挂在键盘 y/height 变化上）。
@@ -2205,6 +2261,12 @@ ApplicationWindow {
     // 留着只会让后来的人以为链接点击是靠它验证的。
     function auditBrowserTouchReset() { if(activeBrowser) activeBrowser.runJavaScript("window.scrollTo(0,0)") }
     function auditBrowserTabCount() { return tabs.count }
+    // 审计用：把某个标签切到前台。网页输入框的键盘投递走 activeBrowser，
+    // 所以要在承载 fixture 的那个标签上验证，不能在后台标签上测。
+    function auditActivateBrowserTab(index) {
+        if(index>=0 && index<tabs.count) browserTabs.currentIndex=index
+        return browserTabs.currentIndex
+    }
     function auditBrowserTabAddress() {
         if (tabs.count<2) tabs.append({address:"about:blank",privateMode:false})
         tabs.setProperty(0,"address","https://first.example")

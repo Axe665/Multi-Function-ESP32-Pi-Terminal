@@ -671,6 +671,14 @@ int runGuiAudit(QQuickWindow *window, const QString &outputDirectory) {
                              .arg(platform.isEmpty()?QStringLiteral("default"):platform));
         }
 
+        // 承载 fixture 的标签可能已经不是前台的（审计中途开过新标签），
+        // 而键盘投递走 activeBrowser，所以先把 fixture 标签切回来。
+        const int fixtureTab=web->property("index").toInt();
+        QVariant activeTab;
+        QMetaObject::invokeMethod(window,"auditActivateBrowserTab",
+                                  Q_RETURN_ARG(QVariant,activeTab),Q_ARG(QVariant,QVariant(fixtureTab)));
+        QTest::qWait(400);
+
         // 键盘注入探针：网页里的输入框拿到焦点必须把软键盘弹出来。
         // 页面内的 focusin 由注入脚本经 console 通道回传（见
         // Main.qml 的 browserKeyboardScript / handleBrowserKeyboardMessage），
@@ -692,6 +700,26 @@ int runGuiAudit(QQuickWindow *window, const QString &outputDirectory) {
             return item && item->property("visible").toBool();
         },3000);
         check(sawBrowserKeyboard,"Focusing a page input did not raise the on-screen keyboard");
+
+        // 键盘弹出来只是第一步：字符必须真的进到网页输入框里。走的是软键盘
+        // 真正使用的分发入口 keyboardInput()（网页里改由 DOM 注入投递，
+        // 因为 QInputMethodEvent 到不了 Chromium 的渲染进程）。
+        if(sawBrowserKeyboard) {
+            QMetaObject::invokeMethod(window,"keyboardInput",
+                                      Q_ARG(QVariant,QVariant(QStringLiteral("commit"))),
+                                      Q_ARG(QVariant,QVariant(QStringLiteral("z"))));
+            QTest::qWait(400);
+            auto *active=window->property("activeBrowser").value<QObject*>();
+            QMetaObject::invokeMethod(active?active:static_cast<QObject*>(web),"runJavaScript",Q_ARG(QString,QStringLiteral(
+                "(function(){var i=document.getElementById('kbprobe');"
+                "document.title='KBVALUE:'+(i?i.value:'');})()")),
+                Q_ARG(QJSValue,QJSValue()));
+            QTest::qWait(350);
+            const QString typed=web->property("title").toString();
+            check(typed==QStringLiteral("KBVALUE:z"),
+                  "Typed character did not reach the page input: "+typed);
+        }
+
         QMetaObject::invokeMethod(window,"dismissScreenKeyboard");
         QTest::qWait(120);
     }
