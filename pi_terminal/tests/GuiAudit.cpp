@@ -62,6 +62,41 @@ static bool waitUntil(const std::function<bool()> &predicate, int timeoutMs = 30
     while (!predicate() && timer.elapsed() < timeoutMs) QTest::qWait(25);
     return predicate();
 }
+// 布局收敛等待。窄屏 + 大字号下，Flow/RowLayout 的重排要依赖文本测量与容器
+// 的隐式尺寸传播，往往不止一帧；固定 qWait 在 CI 的负载抖动下会采到中间
+// 状态，表现为「toolbar 溢出」这类只在部分轮次出现的误报（同一份代码连跑
+// 两次，一次报一次不报）。这里等到连续两次采样的几何完全一致才放行——只
+// 延长等待，不放宽任何断言：真的溢出会在收敛后依然溢出。
+static QString layoutFingerprint(QQuickWindow *window) {
+    QString fingerprint;
+    for (auto *item : visualItems(window->contentItem())) {
+        if (!item->isVisible()) continue;
+        fingerprint += item->objectName();
+        fingerprint += QLatin1Char(':');
+        fingerprint += QString::number(item->x()) + QLatin1Char(',')
+                     + QString::number(item->y()) + QLatin1Char(',')
+                     + QString::number(item->width()) + QLatin1Char(',')
+                     + QString::number(item->height()) + QLatin1Char(';');
+    }
+    return fingerprint;
+}
+static void waitForLayoutSettled(QQuickWindow *window, int timeoutMs = 1500) {
+    QElapsedTimer timer; timer.start();
+    QString previous;
+    while (timer.elapsed() < timeoutMs) {
+        // grabWindow() 会完整走一遍渲染，包括 polish 阶段的 Positioner/Layout
+        // 重排。只 update()+qWait 在 xvfb/llvmpipe 下不保证真的出帧，连续两次
+        // 采样可能都是「重排前」的旧几何，于是误判成已收敛，紧接着 inspect()
+        // 就在旧几何上断言——这正是 toolbar 溢出偶发误报的来源。
+        // 最小复现（360 宽、6 个按钮隐藏 3 个）：宽度同步改成 303 之后，
+        // 可见按钮仍是 159.6/212.8/266.0，出帧后才变成 0/53.2/106.4。
+        (void)window->grabWindow();
+        const QString current = layoutFingerprint(window);
+        if (current == previous) return;
+        previous = current;
+        QTest::qWait(30);
+    }
+}
 bool launcherEntryVisible(QQuickWindow *window,const QString &entryId) {
     for(auto *item:visualItems(window->contentItem())) {
         if(item->objectName()!="appTile" || item->property("entryId").toString()!=entryId || !item->isVisible()) continue;
@@ -211,8 +246,31 @@ int runGuiAudit(QQuickWindow *window, const QString &outputDirectory) {
                 const bool pixelFont=item->property("fontPixelSize").toDouble()>0 || item->property("font").value<QFont>().pixelSize()>0;
                 check(readablePointSize(item)+0.1>=(pixelFont?12:18*uiScale),name+": undersized button font");
                 auto *parent=item->parentItem();
-                if(parent && QString(parent->metaObject()->className()).contains("Flow"))
-                    check(item->x()>=-1 && item->x()+item->width()<=parent->width()+1,name+": overflowing toolbar button "+item->property("text").toString());
+                if(parent && QString(parent->metaObject()->className()).contains("Flow")) {
+                    // 报错带上几何：溢出可能是真的（单个控件比 Flow 还宽），
+                    // 也可能是浮点累计误差。没有 x/width 就只能反复重跑猜；
+                    // 溢出时再把整行子项 dump 出来，才能看出是哪一项、以及
+                    // Flow 是按多宽排的。
+                    const bool overflow=!(item->x()>=-1 && item->x()+item->width()<=parent->width()+1);
+                    if(overflow) {
+                        QString dump;
+                        for(auto *child:parent->childItems()) {
+                            dump+=QStringLiteral(" [id=%1 vis=%2 x=%3 w=%4 text=\"%5\"]")
+                                      .arg(child->objectName())
+                                      .arg(child->isVisible()?1:0)
+                                      .arg(child->x(),0,'f',1).arg(child->width(),0,'f',1)
+                                      .arg(child->property("text").toString());
+                        }
+                        qInfo().noquote()<<QStringLiteral("UI_AUDIT_FLOW_DUMP %1 flowW=%2%3")
+                                                .arg(name).arg(parent->width(),0,'f',1).arg(dump);
+                    }
+                    check(!overflow,name+": overflowing toolbar button "+item->property("text").toString()
+                          +QString(" (id=%1 x=%2 w=%3 flowW=%4 parent=%5)")
+                               .arg(item->objectName())
+                               .arg(item->x(),0,'f',1).arg(item->width(),0,'f',1)
+                               .arg(parent->width(),0,'f',1)
+                               .arg(QString(parent->metaObject()->className())));
+                }
                 for(auto *ancestor=parent;ancestor;ancestor=ancestor->parentItem())if(ancestor->objectName()=="systemStatusDock") {
                     check(QRectF(QPointF(0,0),QSizeF(window->size())).adjusted(-1,-1,1,1).contains(item->mapRectToScene(item->boundingRect())),name+": system status control clipped");break;
                 }
@@ -242,14 +300,14 @@ int runGuiAudit(QQuickWindow *window, const QString &outputDirectory) {
     for(const auto &size:sizes) {
         auditSize=size;
         qInfo("UI_AUDIT_SIZE: %dx%d",size.width(),size.height());
-        scale(1.0);page(0);window->resize(size);QTest::qWait(350);
+        scale(1.0);page(0);window->resize(size);QTest::qWait(200);waitForLayoutSettled(window);
         const auto name=QString("home-%1x%2").arg(size.width()).arg(size.height());
         inspect(name);capture(name);
         if(wallpaperItem)check(std::abs(wallpaperItem->width()-wallpaperItem->parentItem()->width())<1 && std::abs(wallpaperItem->height()-wallpaperItem->parentItem()->height())<1,name+": wallpaper does not fill the viewport");
         for(int number=1;number<=4;++number) {
-            // 切页后 Flow/RowLayout 需要一帧以上重排；200 ms 在窄屏 + 大字下
-            // 偶发会在中间布局状态上采样，误报 toolbar 溢出。
-            page(number);QTest::qWait(350);inspect(name+QString("-page%1").arg(number));
+            // 切页后 Flow/RowLayout 需要一帧以上重排；窄屏 + 大字下在中间
+            // 布局状态上采样会误报 toolbar 溢出（见 waitForLayoutSettled）。
+            page(number);QTest::qWait(200);waitForLayoutSettled(window);inspect(name+QString("-page%1").arg(number));
             check(wallpaperItem && wallpaperItem->isVisible(),"Wallpaper missing behind the open module");
             auto *surface=findItem(window,"animatedAppSurface");
             auto *tint=findItem(window,"windowTint");
@@ -262,9 +320,9 @@ int runGuiAudit(QQuickWindow *window, const QString &outputDirectory) {
         }
     }
     auditSize=QSize(360,640);
-    window->resize(360,640);scale(1.5);QTest::qWait(200);
+    window->resize(360,640);scale(1.5);QTest::qWait(200);waitForLayoutSettled(window);
     for(int number=0;number<=4;++number) {
-        page(number);QTest::qWait(350);inspect(QString("large-text-page%1").arg(number));
+        page(number);QTest::qWait(200);waitForLayoutSettled(window);inspect(QString("large-text-page%1").arg(number));
         capture(QString("large-text-page%1").arg(number));
         if(number==3) {
             auto *scroll=findItem(window,"fileScroll");
