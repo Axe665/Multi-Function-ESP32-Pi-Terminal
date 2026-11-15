@@ -62,16 +62,23 @@ QByteArray joinChromiumFlags(const QStringList &flags)
     return rendered.join(QLatin1Char(' ')).toLocal8Bit();
 }
 
-// 删掉某个开关的所有写法（"--name=value" 与裸 "--name"）。
-// 用于强制覆盖：环境里预先写好的 --proxy-server / --proxy-bypass-list
+// 删掉某个开关的所有写法（"--name=value" 与裸 "--name"），返回被删掉的原始
+// 写法。用于强制覆盖：环境里预先写好的 --proxy-server / --proxy-bypass-list
 // 一律作废，安全参数只认本进程下面追加的那一份。
-void eraseChromiumFlag(QStringList *flags, const QString &name)
+//
+// 返回被删项是为了打日志。覆盖本身是对的，但「配置文件里写了却不生效、且
+// 没有任何提示」是运维最难排查的一类问题——删掉什么必须让日志说得清楚。
+QStringList eraseChromiumFlag(QStringList *flags, const QString &name)
 {
+    QStringList erased;
     const QString prefix = name + QLatin1Char('=');
     for (int index = flags->size() - 1; index >= 0; --index) {
         const QString &flag = flags->at(index);
-        if (flag == name || flag.startsWith(prefix)) flags->removeAt(index);
+        if (flag != name && !flag.startsWith(prefix)) continue;
+        erased.prepend(flag);
+        flags->removeAt(index);
     }
+    return erased;
 }
 
 // 补参数：环境里已经写了同名开关就不重复追加（最后一次解析以先出现的为准，
@@ -309,7 +316,21 @@ int main(int argc, char **argv) {
     // 这条现在是唯一的触摸滚动兜底：QML 側已删掉 DragHandler 里的
     // window.scrollBy() 注入，改由 Chromium 原生触摸滚动接管
     //（见 qml/BrowserWheel.qml / BrowserScroll.js），缺了它触摸滚动会完全失效。
-    appendChromiumFlagIfMissing(&chromiumFlags, QStringLiteral("--touch-events=enabled"));
+    //
+    // 强制覆盖而不是「没写才补」：设备是 1024×600 触摸屏，通常没有鼠标，
+    // 触摸滚动失效等于浏览器不可用。terminal.env 是外部可改文件，里面任何
+    // 一行 --touch-events=disabled（多半是从桌面机器调参时抄过来的）都会让
+    // 整机的触摸滚动静默失效，而 QML 侧已经不再有 scrollBy 兜底。鼠标滚轮
+    // 不受该开关影响（它只决定 Chromium 是否上报触摸事件与
+    // 'ontouchstart' 的真假），所以在触屏机上把它钉死成 enabled 不会牺牲桌面
+    // 调试能力；真要关掉得改代码，并且日志里会写明覆盖了什么。
+    const QStringList overriddenTouchEvents =
+        eraseChromiumFlag(&chromiumFlags, QStringLiteral("--touch-events"));
+    if (!overriddenTouchEvents.isEmpty())
+        qWarning().noquote() << "chromium: 忽略配置里的"
+                             << overriddenTouchEvents.join(QLatin1Char(' '))
+                             << "，触摸终端强制使用 --touch-events=enabled";
+    chromiumFlags.append(QStringLiteral("--touch-events=enabled"));
 
     // 捏合缩放：页面侧已把 touchAction 设成 "pan-x pan-y pinch-zoom"，但
     // Chromium 只在该开关打开时才把双指手势识别成 pinch（否则当滚动处理），
