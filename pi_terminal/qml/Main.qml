@@ -1749,7 +1749,7 @@ ApplicationWindow {
             // 而且 model 里的 address 记不到新地址（重建/会话恢复会回到错误页）。
             const home=viperBrowser.newTabUrl()
             if(index>=0 && index<tabs.count)tabs.setProperty(index,"address",home)
-            activeBrowser.load(home)
+            activeBrowser.url=home
         }
     }
     // P1-10：证书错误被 defer() 之后必须显式答复，否则连接会一直悬着
@@ -2054,9 +2054,10 @@ ApplicationWindow {
         location.text=address
         if(activeBrowser){
             browserStatus=I18n.t("正在加载");activeBrowser.forceActiveFocus()
-            // 只调 load()：不再写 url 属性。url 与 address 的双向绑定是双加载
-            // 的根源——Qt 的 setUrl 在地址相同时也会 load()。
-            activeBrowser.load(address)
+            // 给 url 赋值而不是保留 url:address 绑定：绑定才是双加载的根源
+            // （onNavigationRequested 回写 address 会让绑定重算再 load 一次）。
+            // 注意 Qt 6 的 WebEngineView 没有 load() 方法，赋值 url 才是正确接口。
+            activeBrowser.url=address
         }
     }
     function navigateBrowser(text) {
@@ -3357,7 +3358,12 @@ ApplicationWindow {
                             // 不 load，否则会先加载一次空白页再被 openIn 覆盖（双加载）。
                             // 视图被回收后重建时同样按 address 恢复各标签当前页。
                             Component.onCompleted: {
-                                if(address && address.length>0 && address!=="about:blank")load(address)
+                                // Qt 6 的 WebEngineView 没有 load() 方法（只有 url 属性
+                                // 与 reload/goBack 等），QML 里调 load() 会抛
+                                // "ReferenceError: load is not defined"。这里靠给 url
+                                // 赋值触发首次加载；delegate 上已无 url:address 绑定，
+                                // 所以命令式赋值安全，不会形成回环。
+                                if(address && address.length>0 && address!=="about:blank")url=address
                                 if(index===browserTabs.currentIndex)win.syncBrowserLocation()
                             }
                             settings.javascriptEnabled:viperBrowser.preferences.javascript
