@@ -357,6 +357,36 @@ ColumnLayout {
                 }
             }
 
+            // 早上补报：夜间推理没在跑（云在用的状态）时，整晚的趋势没人管；
+            // 早上第一次整点报时后把 24h 窗口一并送去边/云。整点报时总开关在
+            // 「设置 → 声音与语音」。
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: Theme.gap
+                CarText {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    fontPixelSize: Theme.fontNote
+                    text: I18n.t("早上第一次报时后补报整晚数据")
+                }
+                Switch {
+                    objectName: "adviceMorningBatchSwitch"
+                    checked: hypervisorClient.morningCloudBatch
+                    enabled: hypervisorClient.cloudAdviceAvailable
+                             && hypervisorClient.cloudAdviceUnavailableReason === ""
+                    opacity: enabled ? 1.0 : 0.45
+                    onToggled: hypervisorClient.morningCloudBatch = checked
+                    implicitHeight: Theme.hit
+                }
+            }
+            CarText {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                fontPixelSize: Theme.fontNote
+                subdued: true
+                text: I18n.t("仅当夜间推理未进行时生效；整点报时总开关在「设置 → 声音与语音」。")
+            }
+
             CarText {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap

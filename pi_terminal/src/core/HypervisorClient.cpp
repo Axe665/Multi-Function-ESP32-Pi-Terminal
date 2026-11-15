@@ -60,6 +60,8 @@ HypervisorClient::HypervisorClient(QObject *parent) : QObject(parent)
                                                           : QStringLiteral("full");
     showPastelLogo_ = settings.value(QStringLiteral("advice/showPastelLogo"), true).toBool();
     cloudAdviceAuto_ = settings.value(QStringLiteral("advice/cloud/autoEnabled"), true).toBool();
+    morningCloudBatch_ =
+        settings.value(QStringLiteral("advice/cloud/morningBatch"), true).toBool();
     cloudAdviceIntervalMin_ =
         qBound(1, settings.value(QStringLiteral("advice/cloud/intervalMin"), 30).toInt(), 1440);
     // 每分钟检查一次是否到点（间隔本身是分钟级，tick 粒度 60 s 足够）。
@@ -1515,6 +1517,46 @@ QString HypervisorClient::nightAdviceUnavailableReason() const
     if (!cloudAdviceInUse()) return QString();
     return QStringLiteral("边在线且已开启自动云推理，夜间建议由边/云端生成；"
                           "要改用端侧夜间推理，请先关闭「自动云推理」");
+}
+
+void HypervisorClient::setMorningCloudBatch(bool on)
+{
+    if (morningCloudBatch_ == on) return;
+    morningCloudBatch_ = on;
+    QSettings settings;
+    settings.setValue(QStringLiteral("advice/cloud/morningBatch"), morningCloudBatch_);
+    settings.sync();
+    emit morningCloudBatchChanged();
+}
+
+void HypervisorClient::reportMorningBatch(int hour)
+{
+    if (!morningCloudBatch_) return;
+    // 只在「夜间推理没进行」时补报：云推理在用时夜里没跑本地推理，整晚的趋势
+    // 没人管；夜间推理本身在跑的话它已经覆盖了夜间数据，再补一次是重复。
+    if (nightAdviceAvailable()) return;
+    if (!cloudAdviceInUse()) return;
+    if (lastModuleId_ <= 0) return;
+    if (localInference_ || busy_) return;
+    if (!connected_ || !helloDone_) return;
+
+    // 「早上第一次」：以夜间窗口的结束小时为起点给 3 小时窗口
+    // （默认 23:00-07:00 → 7/8/9/10 点都算早上）。窗口外（半夜/下午）的
+    // 报时不触发。
+    const QVariantMap night = nightAdviceSettings();
+    const int endMinute = night.value(QStringLiteral("end_min")).toInt();
+    const int morningStartHour = qBound(0, endMinute / 60, 23);
+    if (hour < morningStartHour || hour > morningStartHour + 3) return;
+
+    // 当天去重：同一天多次整点报时只补一次。
+    const QDate today = QDate::currentDate();
+    if (lastMorningBatchDay_.isValid() && lastMorningBatchDay_ == today) return;
+    lastMorningBatchDay_ = today;
+
+    qInfo("cloud advice: morning batch at %02d:00, module=%d window=24h", hour, lastModuleId_);
+    // 用 24h 窗口重跑一次：内部会走 advise → maybeRequestL1Out，
+    // 把整晚的脱敏趋势一并送去边/云。
+    refresh(lastModuleId_, 24LL * 60 * 60 * 1000);
 }
 
 void HypervisorClient::setPastelEggUnlocked(bool on)

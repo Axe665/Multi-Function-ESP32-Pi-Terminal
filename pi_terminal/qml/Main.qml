@@ -383,6 +383,11 @@ ApplicationWindow {
         // 避免两次 Speech.say 互相覆盖（单槽合并）。
         function onChimeFired(hour) {
             chimeExtra = ""
+            // 早上第一次报时一并把整晚数据送去边/云推理（夜间推理没在跑时才需要）。
+            // 窗口、当天去重、云是否在用都在 C++ 的 reportMorningBatch() 里判，
+            // 这里只把报时的小时递过去；开关在「建议设置 → 云推理」。
+            if (typeof hypervisorClient !== "undefined")
+                hypervisorClient.reportMorningBatch(hour)
             if (hour < 5 || hour > 11) return
             if (!pendingMorningAdvice) return
             if (pendingMorningAdviceAt > 0

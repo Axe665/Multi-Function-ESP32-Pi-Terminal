@@ -85,6 +85,10 @@ class HypervisorClient : public QObject {
                NOTIFY nightAdviceStateChanged)
     Q_PROPERTY(QString nightAdviceUnavailableReason READ nightAdviceUnavailableReason
                NOTIFY nightAdviceStateChanged)
+    // 早上补报：夜间推理没跑（云在用的状态）时，整晚的趋势没人管；整点报时
+    // 的早上第一次触发时把 24h 窗口一并送去边/云，用户可关。
+    Q_PROPERTY(bool morningCloudBatch READ morningCloudBatch WRITE setMorningCloudBatch
+               NOTIFY morningCloudBatchChanged)
     // pastel 彩蛋：正常形态是「hyper 智能助手」，连点标题 5 次才露出
     // 「hyper pastel v1.0」这个身份与图案开关。状态刻意不持久化。
     Q_PROPERTY(bool pastelEggUnlocked READ pastelEggUnlocked WRITE setPastelEggUnlocked
@@ -103,6 +107,11 @@ class HypervisorClient : public QObject {
     int cloudAdviceLastRunAgoSec() const;
     bool nightAdviceAvailable() const;
     QString nightAdviceUnavailableReason() const;
+    bool morningCloudBatch() const { return morningCloudBatch_; }
+    void setMorningCloudBatch(bool on);
+    // 整点报时的早上第一次调用：把整晚数据（24h 窗口）送去边/云推理。
+    // hour 是报时的小时（0-23），窗口与去重都在实现里判。
+    Q_INVOKABLE void reportMorningBatch(int hour);
     bool pastelEggUnlocked() const { return pastelEggUnlocked_; }
     void setPastelEggUnlocked(bool on);
     void pushAdviceModelVariant();
@@ -203,6 +212,7 @@ signals:
     void cloudAdviceIntervalChanged();
     void cloudAdviceStateChanged();
     void nightAdviceStateChanged();
+    void morningCloudBatchChanged();
     void pastelEggUnlockedChanged();
     void adviceChanged();
     void adviceHistoryChanged();
@@ -294,6 +304,10 @@ private:
     bool showPastelLogo_ = true;
     // 云推理自动上报：默认开启（产品需求），间隔按分钟，默认 30 min。
     bool cloudAdviceAuto_ = true;
+    // 早上第一次报时后补报整晚数据（QSettings advice/cloud/morningBatch）。
+    bool morningCloudBatch_ = true;
+    // 当天是否已经补报过（按本地日期去重，进程内状态即可）。
+    QDate lastMorningBatchDay_;
     int cloudAdviceIntervalMin_ = 30;
     qint64 lastAutoAdviceMs_ = 0;
     QTimer *autoAdviceTimer_ = nullptr;
