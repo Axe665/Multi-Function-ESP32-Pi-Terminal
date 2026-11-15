@@ -2164,6 +2164,9 @@ ApplicationWindow {
         const quickButtonWidths=[]
         for(let i=0;i<quickButtons.length;++i){const button=findControl(quickContent,quickButtons[i]);quickButtonWidths.push(button?button.width:0)}
         return JSON.stringify({narrow:narrow,visible:browserTools.visible,height:menuVisual.height,
+            // winWidth/uiScale 是排查用：narrow 是 width<760*uiScale 的派生值，
+            // 只报 narrow 无法区分「窗口没缩下来」和「uiScale 被放大了」。
+            winWidth:win.width,uiScale:uiScale,
             width:menuVisual.width,x:menuPos.x,y:menuPos.y,
             right:menuPos.x+menuVisual.width,bottom:menuPos.y+menuVisual.height,quickHeight:quickMenuItem.height,
             quickRowWidth:quickRow?quickRow.implicitWidth:0,quickContentWidth:quickContent.width,

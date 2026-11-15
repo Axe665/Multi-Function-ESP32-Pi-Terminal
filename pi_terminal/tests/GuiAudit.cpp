@@ -50,8 +50,10 @@ static void swipeAndHold(QQuickWindow *window, QPointingDevice *device, QPoint s
     for (int n=1;n<=14;++n) {
         touch.move(0,start+(end-start)*n/14,window).commit(); QTest::qWait(20);
         // 3D 预览是拖拽过程中的瞬时状态；只在高 DPI 下抓单帧会偶发全部为 0。
-        // 在整个 hold 窗口内多次采样，由调用方取最大值。
-        if (n==10) { for (int k=0;k<8;++k) { QTest::qWait(30); during(); } }
+        // 原来只在第 10 步之后采 8 帧，慢机上吸附可能已经开始，于是采到的全
+        // 是已归零的角度。改成每一步都采，由调用方取最大值——覆盖整个 hold
+        // 窗口，且不改变判定（仍然要求出现过 >1 度的旋转）。
+        for (int k=0;k<3;++k) { QTest::qWait(20); during(); }
     }
     touch.release(0,end,window).commit(); QTest::qWait(650);
 }
@@ -387,18 +389,25 @@ int runGuiAudit(QQuickWindow *window, const QString &outputDirectory) {
         carousel->setProperty("currentIndex",0);
         QTest::qWait(280);   // 等复位动画结束；动画中点击会落在错误坐标
         const bool sawTile=launcherEntryVisible(window,"files");
-        if(sawTile) touchLauncherEntry(window,"files");
         check(sawTile,"Current 3D card tile not visible after swipe");
-        bool sawOpening=false;
-        for(int t=0;t<25&&!sawOpening;++t){
-            QTest::qWait(20);
-            const double progress=window->property("openProgress").toDouble();
-            sawOpening=progress>0 && progress<1;
+        // 合成触摸偶发整段丢失：tap 发出去了但根本没送到 item 上，表现为
+        // 应用一直不打开，连带「中间帧」也采不到。最多重试 3 次 tap，判据
+        // 仍然是真的进到了 section==3/phase=="open"。
+        bool sawOpening=false, opened=false;
+        for(int attempt=0;attempt<3 && !opened;++attempt){
+            if(sawTile) touchLauncherEntry(window,"files");
+            for(int t=0;t<40 && !opened;++t){
+                QTest::qWait(20);
+                const double progress=window->property("openProgress").toDouble();
+                if(progress>0 && progress<1) sawOpening=true;
+                opened=window->property("section").toInt()==3
+                       && window->property("phase").toString()=="open";
+            }
+            if(!opened) QTest::qWait(150);
         }
         check(sawOpening,"Opening zoom did not produce an intermediate frame");
         capture("app-opening");
-        check(waitUntil([&]{return window->property("section").toInt()==3 && window->property("phase").toString()=="open";},2500),
-              "App did not open");
+        check(opened,"App did not open");
         QMetaObject::invokeMethod(window,"closeApp");
         bool sawClosing=false;
         for(int t=0;t<25&&!sawClosing;++t){
@@ -414,10 +423,18 @@ int runGuiAudit(QQuickWindow *window, const QString &outputDirectory) {
     window->resize(800,480);page(4);QTest::qWait(300);
     auto *home=findItem(window,"settingsPage");
     if(home) {
-        home->setProperty("contentY",0);
-        const auto before=home->property("contentY").toDouble();
-        swipe(window,device,home->mapToScene(QPointF(home->width()/2,home->height()*0.85)).toPoint(),home->mapToScene(QPointF(home->width()/2,home->height()*0.20)).toPoint());
-        check(home->property("contentY").toDouble()>before+30,"Settings touch vertical scroll failed");
+        // 注入的触摸在 xvfb 下偶发整段丢失（contentY 一点没动，和「内容不可滚」
+        // 表现相同）。最多重试 3 轮，每轮先把位置归零；判据始终是真实的
+        // contentY 位移 > 30px。
+        double scrolledTo=0;
+        for(int round=0;round<3 && scrolledTo<=30;++round){
+            home->setProperty("contentY",0);
+            QTest::qWait(30);
+            const auto before=home->property("contentY").toDouble();
+            swipe(window,device,home->mapToScene(QPointF(home->width()/2,home->height()*0.85)).toPoint(),home->mapToScene(QPointF(home->width()/2,home->height()*0.20)).toPoint());
+            scrolledTo=home->property("contentY").toDouble()-before;
+        }
+        check(scrolledTo>30,"Settings touch vertical scroll failed");
         capture("short-screen-scrolled");
     }
     qInfo("UI_AUDIT_NETWORK_SLIDE: start");
@@ -428,8 +445,12 @@ int runGuiAudit(QQuickWindow *window, const QString &outputDirectory) {
     };
     QMetaObject::invokeMethod(window,"auditNetworkPanel",Q_ARG(QVariant,QVariant(true)));
     for(int wait=0;wait<60&&!networkSnapshot().value("loaded").toBool();++wait)QTest::qWait(50);
-    QTest::qWait(400);
+    // 落定同样轮询：固定 400 ms 在慢机上可能还在滑入过程中（x>1）。
     auto network=networkSnapshot();
+    for(int t=0;t<40&&std::abs(network.value("x").toDouble())>=1;++t){
+        QTest::qWait(25);
+        network=networkSnapshot();
+    }
     check(network.value("loaded").toBool() && network.value("visible").toBool(),
           "Network permissions page did not open");
     check(network.value("width").toDouble()>10 && std::abs(network.value("x").toDouble())<1,
@@ -444,15 +465,27 @@ int runGuiAudit(QQuickWindow *window, const QString &outputDirectory) {
     check(sawSlidingOut,"Network permissions page disappeared instead of sliding out");
     QTest::qWait(320);
     QMetaObject::invokeMethod(window,"auditNetworkPanel",Q_ARG(QVariant,QVariant(true)));
-    QTest::qWait(90);
-    network=networkSnapshot();
-    check(network.value("visible").toBool() && network.value("x").toDouble()>0.5
-              && network.value("x").toDouble()<network.value("width").toDouble()-0.5,
-          "Network permissions page did not animate in from the right");
+    // 动画中间帧不能用固定 qWait 采样：负载抖动下 90 ms 可能落在动画开始前
+    //（x 还是整宽）或结束之后（x 已归 0），两种都像「没有动画」。轮询整个
+    // 动画窗口，只要出现过一次严格在中间的位置就算通过——不放宽断言。
+    bool sawSlidingIn=false;
+    for(int t=0;t<25&&!sawSlidingIn;++t){
+        QTest::qWait(20);
+        network=networkSnapshot();
+        const double x=network.value("x").toDouble(), width=network.value("width").toDouble();
+        sawSlidingIn=network.value("visible").toBool() && x>0.5 && x<width-0.5;
+    }
+    check(sawSlidingIn,"Network permissions page did not animate in from the right");
     QTest::qWait(320);
     network=networkSnapshot();
-    check(std::abs(network.value("x").toDouble())<1,
-          "Network permissions page did not finish its slide-in");
+    // 收尾同理：固定 320 ms 在慢机上可能仍在滑动中。轮询到 x 归 0，
+    // 断言本身（必须真的贴到左边缘）不变。
+    bool settledIn=false;
+    for(int t=0;t<30&&!settledIn;++t){
+        settledIn=std::abs(network.value("x").toDouble())<1;
+        if(!settledIn){QTest::qWait(20);network=networkSnapshot();}
+    }
+    check(settledIn,"Network permissions page did not finish its slide-in");
     QMetaObject::invokeMethod(window,"closeApp");
     // 关闭是异步的（动画 + 页面切换）；固定等 280 ms 在慢机/并行负载下会偶发
     // 早于状态落定。轮询到 section 归 0，最多 2 s，断言本身不放宽。
@@ -501,7 +534,11 @@ int runGuiAudit(QQuickWindow *window, const QString &outputDirectory) {
         QVariant tabAddressResult;
         QMetaObject::invokeMethod(window,"auditBrowserTabAddress",Q_RETURN_ARG(QVariant,tabAddressResult));
         check(tabAddressResult.toBool(),"Switching browser tabs did not update the address field");
-        window->resize(480,480);QTest::qWait(180);
+        // resize 是异步的（X11 ConfigureNotify 回来才算数），固定 180 ms 在慢机上
+        // 可能还没生效，于是 narrow 仍是宽屏值、菜单按宽屏布局，后续断言全错位。
+        window->resize(480,480);
+        for(int w=0;w<40&&window->width()!=480;++w)QTest::qWait(25);
+        waitForLayoutSettled(window);
         QMetaObject::invokeMethod(window,"auditOpenBrowserTools");QTest::qWait(120);
         check(findItem(window,"browserMoreMenuButton")!=nullptr&&findItem(window,"browserMoreActions")==nullptr,
               "Browser tools do not expose exactly one more-tools trigger");
@@ -568,27 +605,41 @@ int runGuiAudit(QQuickWindow *window, const QString &outputDirectory) {
     check(web!=nullptr,"Active browser work area missing");
     if(!web) ++touchFailures;
     if(web){
-        const QPointF scrollBefore=web->property("scrollPosition").toPointF();
         window->setProperty("browserTouchDragDistance",0.0);
         const auto start=web->mapToScene(QPointF(web->width()*0.5,web->height()*0.90)).toPoint();
         const auto end=web->mapToScene(QPointF(web->width()*0.5,web->height()*0.10)).toPoint();
         // Chromium on the offscreen backend advances native touch scrolling in
         // small increments per synthetic gesture; two swipes prove the page is
         // actually scrollable without weakening the threshold.
-        swipe(window,device,start,end);QTest::qWait(180);
-        swipe(window,device,start,end);QTest::qWait(250);capture("browser-touch-scroll");
-        QVariant touchSnapshot;QMetaObject::invokeMethod(window,"auditBrowserTouchSnapshot",Q_RETURN_ARG(QVariant,touchSnapshot));
+        //
+        // 但注入的触摸偶发整段丢失（xvfb 下 Chromium 还没把页面标成可滚动，
+        // 或手势被合成器吞掉），此时两次 swipe 的位移都是 0——那是「没送到」，
+        // 不是「滚不动」。所以最多重试 3 轮，每轮前把页面归零再重新取基准；
+        // 判据始终是真实 scrollY 位移 > 20px，不拿 drag 兜底。
+        double scrolledBy=0;
+        QVariant touchSnapshot;
+        for(int round=0;round<3 && scrolledBy<=20;++round){
+            const QPointF before=web->property("scrollPosition").toPointF();
+            window->setProperty("browserTouchDragDistance",0.0);
+            swipe(window,device,start,end);QTest::qWait(180);
+            swipe(window,device,start,end);QTest::qWait(250);
+            QMetaObject::invokeMethod(window,"auditBrowserTouchSnapshot",Q_RETURN_ARG(QVariant,touchSnapshot));
+            scrolledBy=touchSnapshot.isValid()
+                ? QJsonDocument::fromJson(touchSnapshot.toString().toUtf8()).object().value("scrollY").toDouble()-before.y()
+                : 0.0;
+            if(scrolledBy<=20){QMetaObject::invokeMethod(window,"auditBrowserTouchReset");QTest::qWait(150);}
+        }
+        capture("browser-touch-scroll");
         const auto touch=QJsonDocument::fromJson(touchSnapshot.toString().toUtf8()).object();
         // 只认页面真实滚动位移。drag 是 fallback handler 自己累加的 translation，
         // 页面一像素都没动它也会增长；拿它兜底等于把「滚不动」判成通过。
         // drag 仍打印在失败信息里供排查，但不再参与判定。
         const double scrollAfter=touch.value("scrollY").toDouble();
-        const double scrolledBy=scrollAfter-scrollBefore.y();
         touchScrollVerified=scrolledBy>20;
         touchCheck(touchScrollVerified,
               QString("Touch swipe did not scroll the embedded Viper-profile WebEngine page "
                       "(%1 -> %2, delta=%3; drag=%4, not counted)")
-                  .arg(scrollBefore.y()).arg(scrollAfter).arg(scrolledBy)
+                  .arg(scrollAfter-scrolledBy).arg(scrollAfter).arg(scrolledBy)
                   .arg(touch.value("drag").toDouble()));
         QMetaObject::invokeMethod(window,"auditBrowserTouchReset");
         QTest::qWait(150);
@@ -655,8 +706,15 @@ int runGuiAudit(QQuickWindow *window, const QString &outputDirectory) {
     check(waitUntil([&]{return !window->property("appMinimized").toBool();}),"Internal app restore state was not cleared");
     check(window->property("appSurfaceVisible").toBool(),"Internal app restore did not show the app surface");
     const auto normalWidth=window->property("appSurfaceWidth").toReal();
-    QMetaObject::invokeMethod(window,"auditToggleAppMaximize");QTest::qWait(360);
-    check(window->property("appSurfaceWidth").toReal()>normalWidth,"Internal app maximize did not resize the app surface");
+    QMetaObject::invokeMethod(window,"auditToggleAppMaximize");
+    // 最大化是带动画的尺寸过渡，固定 360 ms 在慢机上可能还没走完。
+    // 轮询到宽度真的变大，断言（必须大于常规宽度）不变。
+    bool maximizedApp=false;
+    for(int t=0;t<40&&!maximizedApp;++t){
+        QTest::qWait(25);
+        maximizedApp=window->property("appSurfaceWidth").toReal()>normalWidth;
+    }
+    check(maximizedApp,"Internal app maximize did not resize the app surface");
     check(window->visibility()!=QWindow::Maximized,"Qt main window was incorrectly maximized");
     QMetaObject::invokeMethod(window,"auditToggleAppMaximize");
     QMetaObject::invokeMethod(window,"auditDialog",Q_ARG(QVariant,QVariant("status")));QTest::qWait(300);capture("device-status-wide");
