@@ -298,6 +298,22 @@ void applyControlFontFamily(const QFont &applicationFont)
 }  // namespace
 
 int main(int argc, char **argv) {
+    // 平台兜底：QQuickWidget 在 Wayland 下会偶发卡帧。
+    // Viper 的浏览器界面用 QQuickWidget 渲染到 FBO、再由 QWidget 合成，
+    // Wayland 的 frame 回调一旦丢失，主线程就长时间停在 poll 等合成器——
+    // 表现为解锁这类带动画的场景「卡死」（实测：卡住时主线程 S 态、
+    // wchan=poll_schedule_timeout、CPU 0~2%，不是死锁也不是死循环）。
+    // XWayland 下相同操作不卡。所以：系统同时提供 Wayland 与 X 时优先 xcb；
+    // 纯 Wayland（没有 DISPLAY）保持原样，避免强制切过去直接起不来。
+    // 想留在 Wayland 的设 ORANGE_PI_TERMINAL_ALLOW_WAYLAND=1。
+    if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")
+        && !qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY")
+        && !qEnvironmentVariableIsEmpty("DISPLAY")
+        && !qEnvironmentVariableIsSet("ORANGE_PI_TERMINAL_ALLOW_WAYLAND")) {
+        qputenv("QT_QPA_PLATFORM", QByteArrayLiteral("xcb"));
+        qInfo("platform: Wayland 桌面下 QQuickWidget 会偶发卡帧，改用 xcb（XWayland）");
+    }
+
     // P2-4 的判定要早于 Chromium 参数（software 后端下要补 --disable-gpu），
     // 所以放在最前面。本次启动的图形后端只由这一个环境变量决定。
     const QString quickBackend =
