@@ -7,6 +7,7 @@ import io
 import json
 import os
 from pathlib import Path, PurePosixPath
+import re
 import shutil
 import socket
 import subprocess
@@ -29,6 +30,133 @@ def safe(name):
     if not name or p.is_absolute() or '..' in p.parts or '\\' in name or str(p) != name:
         raise ValueError('unsafe path: ' + name)
     return p
+
+# A-1/A-2/A-3：与宿主 DataSchema.cpp::parseManifest 等价的 data_schema 校验。
+# 改这里必须同步：module-devkit/module_devkit.py、module-devkit/tools/package_tool.py
+# 与 pi_terminal/src/core/DataSchema.cpp。
+RECORD_NAME_RE = re.compile(r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$")
+FIELD_NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
+KINDS = ("sample", "measurement", "reading", "event")
+FIELD_TYPES = ("int", "double", "bool", "string", "enum")
+RESERVED_FIELDS = ("valid", "recorded_at", "source", "invalid_reason")
+SCHEMA_TOP_KEYS = ("version", "records", "kv_keys", "attachments")
+RECORD_KEYS = ("kind", "label", "retention_days", "fields")
+FIELD_KEYS = ("type", "unit", "min", "max", "required", "enum", "label", "description")
+
+def _is_int(value):
+    return isinstance(value, int) and not isinstance(value, bool)
+
+def _enum_value_matches(field_type, value):
+    if field_type == "int":
+        return _is_int(value)
+    if field_type == "double":
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+    if field_type == "bool":
+        return isinstance(value, bool)
+    if field_type == "string":
+        return isinstance(value, str)
+    return isinstance(value, (str, int, float, bool))
+
+def validate_data_schema(schema):
+    if not isinstance(schema, dict):
+        return "MANIFEST_SCHEMA_MISSING: data_schema must be an object"
+    for key in schema:
+        if key not in SCHEMA_TOP_KEYS:
+            return "data_schema unknown key: " + key
+    if not _is_int(schema.get("version")) or schema.get("version") != 1:
+        return "UNSUPPORTED_VERSION: data_schema.version must be 1"
+    attachments = schema.get("attachments")
+    if attachments is not None and not isinstance(attachments, bool):
+        return "data_schema.attachments must be bool"
+    records = schema.get("records")
+    if not isinstance(records, dict) or not records:
+        return "data_schema.records must be a non-empty object"
+    if len(records) > 128:
+        return "data_schema.records exceeds 128 entries"
+    for name, record in records.items():
+        if not isinstance(name, str) or not RECORD_NAME_RE.fullmatch(name):
+            return "invalid record name: " + str(name)
+        if not isinstance(record, dict):
+            return name + ": record must be an object"
+        for key in record:
+            if key not in RECORD_KEYS:
+                return name + ": unknown record key: " + key
+        kind = record.get("kind")
+        if kind not in KINDS:
+            return name + ": kind must be " + "/".join(KINDS)
+        if name.split(".", 1)[0] != kind:
+            return name + ": kind must match record prefix"
+        if "label" in record:
+            label = record["label"]
+            if not isinstance(label, str) or not label or len(label) > 64:
+                return name + ": label must be a non-empty string <=64 chars"
+        if "retention_days" in record:
+            retention = record["retention_days"]
+            if not _is_int(retention) or not 1 <= retention <= 3650:
+                return name + ": retention_days must be 1..3650"
+        fields = record.get("fields")
+        if not isinstance(fields, dict) or not fields:
+            return name + ": fields must be a non-empty object"
+        if len(fields) > 64:
+            return name + ": too many fields"
+        for field_name, field in fields.items():
+            prefix = name + "." + str(field_name)
+            if not isinstance(field_name, str) or len(field_name) > 64 \
+                    or not FIELD_NAME_RE.fullmatch(field_name):
+                return prefix + ": invalid field name"
+            if field_name in RESERVED_FIELDS:
+                return "SCHEMA_RESERVED_FIELD: " + prefix + " is host-reserved"
+            if not isinstance(field, dict):
+                return prefix + ": field must be an object"
+            for key in field:
+                if key not in FIELD_KEYS:
+                    return prefix + ": unknown field key: " + key
+            field_type = field.get("type")
+            if field_type not in FIELD_TYPES:
+                return prefix + ": invalid type"
+            if "required" in field and not isinstance(field["required"], bool):
+                return prefix + ": required must be bool"
+            if "unit" in field:
+                unit = field["unit"]
+                if not isinstance(unit, str) or not unit or len(unit) > 32:
+                    return prefix + ": invalid unit"
+            has_min, has_max = "min" in field, "max" in field
+            for edge in ("min", "max"):
+                if edge in field:
+                    edge_value = field[edge]
+                    if not isinstance(edge_value, (int, float)) or isinstance(edge_value, bool):
+                        return prefix + ": " + edge + " must be numeric"
+            if has_min and has_max and field["min"] > field["max"]:
+                return prefix + ": min > max"
+            if field_type in ("bool", "string", "enum") and (has_min or has_max):
+                return prefix + ": min/max only apply to int/double"
+            enum_values = field.get("enum")
+            if enum_values is not None:
+                if not isinstance(enum_values, list) or not 1 <= len(enum_values) <= 64:
+                    return prefix + ": enum must be a 1..64 item array"
+                seen = set()
+                for item in enum_values:
+                    if not _enum_value_matches(field_type, item):
+                        return prefix + ": enum value type mismatch"
+                    marker = json.dumps(item, ensure_ascii=False, sort_keys=True)
+                    if marker in seen:
+                        return prefix + ": duplicate enum value"
+                    seen.add(marker)
+            elif field_type == "enum":
+                return prefix + ": type=enum requires enum"
+    if "kv_keys" in schema:
+        kv_keys = schema["kv_keys"]
+        if not isinstance(kv_keys, list) or len(kv_keys) > 64:
+            return "kv_keys must be an array of at most 64 keys"
+        seen = set()
+        for item in kv_keys:
+            if not isinstance(item, str) or len(item) > 64 or not FIELD_NAME_RE.fullmatch(item):
+                return "invalid kv_keys entry"
+            if item in seen:
+                return "duplicate kv_keys entry: " + item
+            seen.add(item)
+    return None
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args):
         raise ValueError('redirects are not allowed')
@@ -69,11 +197,33 @@ def validate_tree(folder, desc):
         raise ValueError('package identity/version mismatch')
     if manifest.get('qt_major') != 6 or manifest.get('unload_contract') != 'synchronous-stop-v1':
         raise ValueError('Qt or lifecycle contract mismatch')
-    if manifest.get('platform_api') != 2 or manifest.get('min_host_api', 0) < 3:
+    if manifest.get('platform_api') != 2 or not _is_int(manifest.get('min_host_api')) \
+            or not 1 <= manifest.get('min_host_api') <= 3:
         raise ValueError('platform API v3 manifest required')
+    # A-2：与宿主 ModuleManager::verifyManifest 对齐；devkit 通过而宿主拒载
+    # 的路径必须先在这里被拦下。
+    for field in ('control_protocol', 'data_protocol'):
+        value = manifest.get(field)
+        if not isinstance(value, str) or not value.strip() or len(value) > 64:
+            raise ValueError('MANIFEST_PROTOCOL_MISSING: control_protocol/data_protocol '
+                             'must be non-empty and <=64 chars')
+    max_payload = manifest.get('max_payload')
+    if not _is_int(max_payload) or not 1 <= max_payload <= 65536:
+        raise ValueError('MANIFEST_MAX_PAYLOAD_INVALID: max_payload must be 1..65536')
+    capabilities = manifest.get('capabilities')
+    if not isinstance(capabilities, list) or len(capabilities) > 32 or any(
+            not isinstance(item, str) or not item.strip() or len(item) > 64
+            for item in capabilities):
+        raise ValueError('MANIFEST_CAPABILITIES_INVALID: capabilities must be '
+                         '<=32 non-empty strings of <=64 chars')
     schema = manifest.get('data_schema')
-    if not isinstance(schema, dict) or schema.get('version') != 1 or not isinstance(schema.get('records'), dict):
-        raise ValueError('MANIFEST_SCHEMA_MISSING: data_schema v1 required')
+    if not isinstance(schema, dict):
+        raise ValueError('MANIFEST_SCHEMA_MISSING: data_schema v1 required; '
+                         '旧模块请用 module_devkit.py schema init 生成后重新打包')
+    # A-1/A-3：与宿主同构的深校验（含保留字段名 SCHEMA_RESERVED_FIELD）。
+    error = validate_data_schema(schema)
+    if error:
+        raise ValueError(error)
     for key in ('library', 'qml_page'):
         if str(safe(manifest[key])) not in actual: raise ValueError('missing plugin entry')
     # Reject architecture mismatch before dlopen.

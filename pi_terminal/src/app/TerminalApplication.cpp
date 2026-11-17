@@ -39,6 +39,7 @@
 #include "net/NetworkPolicyController.h"
 #include "security/SqlCipherStore.h"
 #include "security/TrustStore.h"
+#include "security/UserDatabase.h"
 #include "security/uid_index_key.h"
 
 namespace {
@@ -334,6 +335,122 @@ void TerminalApplication::startNetworkProxy()
     proxyProcess_.start();
 }
 
+// ---- 设备绑定的 QML 桥（接口见 TerminalApplication.h） ----
+//
+// 这里刻意不缓存「绑定归属」：pending 列表每次都从 DeviceBindingManager 的
+// 全局注册表重读；发现状态只保留最近一次扫描的 uid/地址/传输方式。
+// 访客与未登录一律不读全局表——即使 pendingFor() 本身只读，也不调用。
+DeviceBindingUi::DeviceBindingUi(QObject *parent) : QObject(parent) {}
+
+void DeviceBindingUi::setManager(security::DeviceBindingManager *manager) {
+    manager_ = manager;
+    if (manager_) {
+        connect(manager_, &security::DeviceBindingManager::pendingChanged,
+                this, &DeviceBindingUi::refresh);
+    }
+    refresh();
+}
+
+void DeviceBindingUi::setUser(const QString &userId, bool guest) {
+    guest_ = guest;
+    userId_ = userId;
+    refresh();
+}
+
+void DeviceBindingUi::refresh() {
+    QVariantList next;
+    if (manager_ && !guest_ && !userId_.isEmpty()) {
+        const QList<security::DeviceBinding::PendingRequest> requests = manager_->pendingFor(userId_);
+        for (const auto &request : requests) {
+            const QString requester = request.requesterDisplayName.trimmed().isEmpty()
+                ? QStringLiteral("其他用户") : request.requesterDisplayName.trimmed();
+            next.append(QVariantMap{
+                {QStringLiteral("id"), request.id},
+                {QStringLiteral("deviceUid"), request.deviceUid},
+                {QStringLiteral("moduleId"), request.moduleId},
+                {QStringLiteral("deviceLabel"), deviceLabel(request.deviceUid, request.moduleId)},
+                {QStringLiteral("requesterDisplayName"), requester},
+                {QStringLiteral("createdMs"), request.createdMs}});
+        }
+    }
+    pending_ = next;
+    emit pendingBindingRequestsChanged();
+}
+
+void DeviceBindingUi::approveBindingRequest(const QString &requestId) {
+    if (!manager_ || guest_ || requestId.isEmpty()) return;
+    QString error;
+    if (!manager_->approve(requestId, &error)) {
+        lastActionError_ = error.isEmpty() ? QStringLiteral("APPROVE_FAILED") : error;
+        emit lastActionErrorChanged();
+        return;
+    }
+    lastActionError_.clear();
+    emit lastActionErrorChanged();
+    refresh();
+}
+
+void DeviceBindingUi::rejectBindingRequest(const QString &requestId) {
+    if (!manager_ || guest_ || requestId.isEmpty()) return;
+    QString error;
+    if (!manager_->reject(requestId, &error)) {
+        lastActionError_ = error.isEmpty() ? QStringLiteral("REJECT_FAILED") : error;
+        emit lastActionErrorChanged();
+        return;
+    }
+    lastActionError_.clear();
+    emit lastActionErrorChanged();
+    refresh();
+}
+
+void DeviceBindingUi::noteDeviceFound(const QString &deviceUid, int moduleId,
+                                      const QString &address, const QString &transport) {
+    if (deviceUid.isEmpty() || guest_) return;
+    const QString label = deviceLabel(deviceUid, moduleId);
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    for (int i = 0; i < presence_.size(); ++i) {
+        QVariantMap row = presence_.at(i).toMap();
+        if (row.value(QStringLiteral("deviceUid")).toString() != deviceUid) continue;
+        row[QStringLiteral("moduleId")] = moduleId;
+        row[QStringLiteral("label")] = label;
+        row[QStringLiteral("address")] = address;
+        row[QStringLiteral("transport")] = transport;
+        row[QStringLiteral("foundAtMs")] = now;
+        presence_[i] = row;
+        emit boundDevicePresenceChanged();
+        return;
+    }
+    // 上限 16：发现结果只用于提示，不承担任何持久职责，防止长时间运行累积。
+    if (presence_.size() >= 16) presence_.removeFirst();
+    presence_.append(QVariantMap{
+        {QStringLiteral("deviceUid"), deviceUid},
+        {QStringLiteral("moduleId"), moduleId},
+        {QStringLiteral("label"), label},
+        {QStringLiteral("address"), address},
+        {QStringLiteral("transport"), transport},
+        {QStringLiteral("foundAtMs"), now}});
+    emit boundDevicePresenceChanged();
+}
+
+void DeviceBindingUi::clearPresence() {
+    if (presence_.isEmpty()) return;
+    presence_.clear();
+    emit boundDevicePresenceChanged();
+}
+
+QString DeviceBindingUi::deviceLabel(const QString &deviceUid, int moduleId) const {
+    // 设备名优先用当前用户库里的 label（用户可改）；首位用户审批时申请者
+    // 的设备一定在本人库里，所以这里能显示用户改过的名字。
+    if (manager_) {
+        if (security::UserDatabase *database = manager_->userDatabase()) {
+            security::UserDatabase::BoundDevice bound;
+            if (database->boundDevice(deviceUid, &bound) && !bound.label.trimmed().isEmpty())
+                return bound.label.trimmed();
+        }
+    }
+    return moduleId > 0 ? QStringLiteral("模块 %1").arg(moduleId) : QStringLiteral("模块");
+}
+
 int TerminalApplication::initialize(const QCommandLineParser &options) {
     loadTerminalEnvFile(QStringLiteral("/etc/orange-pi-terminal/terminal.env"));
     // 调试：注册桥板身份公钥后退出（PBR secure 握手联调用）。
@@ -413,6 +530,26 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
         };
         connection_.setPogoHandshakeContext(handshake);
     }
+    // 设备绑定（_feat-device-binding/设计.md §4/§5）：业务层已完成，这里只做
+    // 创建、注入与 QML 门面。必须在 connection_.start() 之前注入——串口一打开
+    // 就可能立即 attach，晚一步的首次 attach 会走「未注入 manager」的旧路径，
+    // 判定被静默跳过。
+    deviceBinding_.setUserService(&userService_);
+    connection_.setDeviceBinding(&deviceBinding_);
+    deviceBindingUi_.setManager(&deviceBinding_);
+    engine_.rootContext()->setContextProperty("deviceBindingUi", &deviceBindingUi_);
+    // §4.5：发现结果只更新 UI 状态，并在同型号会话 data_lost 时触发一次公开的
+    // 重试入口；扫描**不替代** attach 判定（控制面仍是唯一可信插入信号，
+    // module_uid 只从 attach 事件取）。
+    QObject::connect(&moduleDiscovery_, &ModuleDiscovery::found, &moduleDiscovery_,
+                     [this](const QString &deviceUid, int moduleId, const QString &address,
+                            const QString &transport) {
+        deviceBindingUi_.noteDeviceFound(deviceUid, moduleId, address, transport);
+        // 按指纹精确匹配会话（不再按 moduleId 猜，避免同型号多台时连错）。
+        // 只对 error / data_lost 生效，已经在连或已连上的会话不动。
+        connection_.reconnectBoundDevice(deviceUid);
+    });
+
     if (!device.isEmpty())
         connection_.start(device);
 
@@ -716,6 +853,18 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
     // 否则 lane 门控拿不到用户，所有业务数据都会被拒。
     QObject::connect(&session_, &security::SessionManager::changed, &connection_, [this] {
         connection_.setActiveUserId(session_.activeUserId());
+        // 设备绑定（§4/§6）：会话身份变化时同步三处：
+        //   - ConnectionManager 的访客标志决定 attach 时是否 GuestBlocked；
+        //   - manager 的用户库只在「已登录且非访客」时注入，访客/未登录拿 nullptr，
+        //     从根上禁止读任何人的绑定数据；
+        //   - QML 门面刷新审批列表（访客直接清空）。
+        const bool guest = session_.isGuest();
+        const bool readable = session_.loggedIn() && !guest;
+        connection_.setGuestSession(guest);
+        deviceBinding_.setUserDatabase(readable ? session_.database() : nullptr);
+        deviceBindingUi_.setUser(readable ? session_.activeUserId() : QString(), guest);
+        if (!readable) deviceBindingUi_.clearPresence();
+        updateModuleDiscovery();
     });
     // 报告 §6.1：模块观测写进当前用户的加密库，模块侧不再写明文 JSON。
     connection_.observationSink = [this](const QString &, double value) {
@@ -853,6 +1002,15 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
             moduleDataApi_->pruneRecords(systemTools_.retentionDays());
         }
     });
+    // 设备绑定：用户库指针与 SecurityService 同一时机注入。登录时 changed 与
+    // databaseChanged 的先后不作保证，两个入口都同步一次，先到者把状态补齐。
+    QObject::connect(&session_, &security::SessionManager::databaseChanged,
+                     &deviceBindingUi_, [this](security::UserDatabase *database) {
+        const bool readable = session_.loggedIn() && !session_.isGuest();
+        deviceBinding_.setUserDatabase(readable ? database : nullptr);
+        deviceBindingUi_.refresh();
+        updateModuleDiscovery();
+    });
     securityService_.setUserDatabase(session_.database());
     // 调试/演示：ORANGE_PI_AUTO_LOGIN=<pin> 用第一个用户自动登录（见
     // docs/devdocs/09-debug-hooks.md）。PIN 只从环境读一次，不写日志、不落盘。
@@ -909,4 +1067,35 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
     engine_.rootContext()->setContextProperty("efficientRendering", systemTools().energySaving());
     engine_.load(QUrl("qrc:/qt/qml/OrangePiTerminal/Main.qml"));
     return engine_.rootObjects().isEmpty() ? 1 : 0;
+}
+
+// §4.5：登录后按当前用户库里的绑定记录扫描周边模块。
+// 只在「已登录 + 非访客 + 未锁屏 + 用户库已打开」时运行；登出/切用户/锁屏立即
+// 停止，避免常驻扫描耗电。扫描结果只用于 UI 提示（「已发现已绑定设备」）与
+// data_lost 时的重试尝试，绝不代替 attach 判定。
+void TerminalApplication::updateModuleDiscovery() {
+    const bool shouldRun = session_.loggedIn() && !session_.isGuest()
+                           && !session_.locked() && deviceBinding_.userDatabase() != nullptr;
+    if (!shouldRun) {
+        discoveryUids_.clear();
+        moduleDiscovery_.stop();
+        return;
+    }
+    QSet<QString> wanted;
+    const QVector<security::UserDatabase::BoundDevice> devices =
+        deviceBinding_.userDatabase()->boundDevices();
+    for (const auto &device : devices) {
+        if (device.autoConnect && !device.deviceUid.isEmpty())
+            wanted.insert(device.deviceUid);
+    }
+    if (wanted.isEmpty()) {
+        discoveryUids_.clear();
+        moduleDiscovery_.stop();
+        return;
+    }
+    // 集合没变且已在跑时不重启：changed 会在锁屏/解锁/业务状态变化时触发，
+    // 每次都重扫会无谓耗电。
+    if (moduleDiscovery_.running() && wanted == discoveryUids_) return;
+    discoveryUids_ = wanted;
+    moduleDiscovery_.start(wanted);
 }

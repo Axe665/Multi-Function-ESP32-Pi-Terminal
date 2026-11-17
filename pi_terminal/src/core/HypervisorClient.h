@@ -213,6 +213,10 @@ public:
 
 signals:
     void stateChanged();
+    // 推理进行中开关的专用信号：属性 NOTIFY 仍是 stateChanged（历史包袱），
+    // 但谁来监听「推理开始/结束」必须有粒度更细的通知，否则 QML 只能用
+    // onStateChanged 承担一切状态变化（会过度触发）。
+    void localInferenceChanged();
     void adviceModelVariantChanged();
     void showPastelLogoChanged();
     void cloudAdviceAutoChanged();

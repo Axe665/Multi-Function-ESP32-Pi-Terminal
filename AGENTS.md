@@ -67,7 +67,7 @@ rm -rf ~/.local/share/ModularTerminal/OrangePiTerminal
 ## 四、依赖边界
 
 - **已内置**：OpenSSL / mbedTLS / SQLCipher 在 `third_party/deps`，不要另装；
-- **必须外部**：Qt 6.4.2（目标机基线，发行版系统包）／6.5.3（开发可用，作者 SDK），最低 6.4、GStreamer、X11/OpenGL；
+- **必须外部**：Qt **6.5.3**（全项目唯一基线，目标机与开发机同版本；最低 6.5，6.4.x 已不支持）、GStreamer、X11/OpenGL；
 - **功能级**：`nft`、`python3`、`espeak-ng`；
 - **不要**把构建产物塞进仓库：SDK 交叉包走 GitHub Release（tag `sdk-v1`），
   仓库只留 `tools/artifacts.manifest` + `tools/fetch_artifacts.sh`（按需下载并校验 SHA256）。

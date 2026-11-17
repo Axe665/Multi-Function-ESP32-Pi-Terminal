@@ -36,6 +36,15 @@ case "${1:-}" in
 install)
     cgroup="${2:-}"
     [[ -n "$cgroup" ]] || usage
+    # 参数会被插值进 nft 规则文本（heredoc），必须校验字符集，
+    # 否则 `sudo ./net-egress.sh install 'x"; add rule ...'` 可注入任意 nft 规则（F-07）。
+    # 字符集取 systemd unit 名 + cgroup 路径的合法子集：字母数字与 . _ / @ : -。
+    # 必须保留 @（user@1000.service）与 :（unit 名允许），否则本文件第 13 行的
+    # 文档示例 `user.slice/.../user@1000.service/app.slice` 会被自己拒掉。
+    if [[ ${#cgroup} -gt 512 ]] || [[ ! "$cgroup" =~ ^[A-Za-z0-9._/@:-]+$ ]] || [[ "$cgroup" == *..* ]]; then
+        echo "非法 cgroup 路径：$cgroup（只允许字母数字与 . _ / @ : -，不含 ..，长度 <= 512）" >&2
+        exit 1
+    fi
     # 规则里的 level = cgroup 相对路径的层数
     level=$(awk -F/ '{print NF}' <<<"$cgroup")
     nft delete table inet "$TABLE" 2>/dev/null || true

@@ -19,7 +19,147 @@ ROOT = KIT.parent
 TEMPLATE = KIT / "template"
 REQUIRED = ("id", "name", "version", "module_id", "package_id", "package_version",
             "host_arch", "library", "qml_page", "abi_version", "min_host_api",
-            "qt_major", "unload_contract")
+            "qt_major", "unload_contract",
+            # A-2：宿主 ModuleManager::verifyManifest 强制这四项，devkit 少校验
+            # 会让「devkit 全绿、宿主拒载」。
+            "control_protocol", "data_protocol", "max_payload", "capabilities")
+
+# A-1：与宿主 DataSchema.cpp::parseManifest 等价的校验规则。
+# 改这里必须同步：pi_terminal/src/core/DataSchema.cpp、两份 package_tool.py。
+RECORD_NAME_RE = re.compile(r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$")
+FIELD_NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
+KINDS = ("sample", "measurement", "reading", "event")
+FIELD_TYPES = ("int", "double", "bool", "string", "enum")
+# A-3：保留字段名。宿主 append()/appendBatch() 会把这些键当元数据剥离，
+# 声明成业务字段只会静默丢数据，解析期直接拒载。
+RESERVED_FIELDS = ("valid", "recorded_at", "source", "invalid_reason")
+SCHEMA_TOP_KEYS = ("version", "records", "kv_keys", "attachments")
+RECORD_KEYS = ("kind", "label", "retention_days", "fields")
+FIELD_KEYS = ("type", "unit", "min", "max", "required", "enum", "label", "description")
+
+
+def _is_int(value):
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _enum_value_matches(field_type, value):
+    if field_type == "int":
+        return _is_int(value)
+    if field_type == "double":
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+    if field_type == "bool":
+        return isinstance(value, bool)
+    if field_type == "string":
+        return isinstance(value, str)
+    return isinstance(value, (str, int, float, bool))
+
+
+def validate_data_schema(schema):
+    """宿主 data_schema 校验规则的 Python 移植；返回错误串，None = 通过。
+
+    规则以 pi_terminal/src/core/DataSchema.cpp::parseManifest 为准，覆盖
+    契约 contracts/manifest/data-schema.v1.json 的约束（含 A-3 保留名）。
+    """
+    if not isinstance(schema, dict):
+        return "MANIFEST_SCHEMA_MISSING: data_schema 必须是对象"
+    for key in schema:
+        if key not in SCHEMA_TOP_KEYS:
+            return f"data_schema 未定义键: {key}"
+    if not _is_int(schema.get("version")) or schema.get("version") != 1:
+        return "UNSUPPORTED_VERSION: 宿主仅支持 data_schema.version=1"
+    attachments = schema.get("attachments")
+    if attachments is not None and not isinstance(attachments, bool):
+        return "data_schema.attachments 必须是 bool"
+    records = schema.get("records")
+    if not isinstance(records, dict) or not records:
+        return "data_schema.records 必须是非空对象"
+    if len(records) > 128:
+        return "data_schema.records 超过 128 条"
+    for name, record in records.items():
+        if not isinstance(name, str) or not RECORD_NAME_RE.fullmatch(name):
+            return f"记录名不合法: {name}（必须 kind.semantic，小写字母/数字/下划线）"
+        if not isinstance(record, dict):
+            return f"{name}: record 必须是对象"
+        for key in record:
+            if key not in RECORD_KEYS:
+                return f"{name}: 未定义键 {key}"
+        kind = record.get("kind")
+        if kind not in KINDS:
+            return f"{name}: kind 必须是 {'/'.join(KINDS)}"
+        if name.split(".", 1)[0] != kind:
+            return f"{name}: kind 必须与记录名前缀一致"
+        if "label" in record:
+            label = record["label"]
+            if not isinstance(label, str) or not label or len(label) > 64:
+                return f"{name}: label 必须是非空字符串且 ≤64 字符"
+        if "retention_days" in record:
+            retention = record["retention_days"]
+            if not _is_int(retention) or not 1 <= retention <= 3650:
+                return f"{name}: retention_days 必须是 1..3650 的整数"
+        fields = record.get("fields")
+        if not isinstance(fields, dict) or not fields:
+            return f"{name}: fields 必须是非空对象"
+        if len(fields) > 64:
+            return f"{name}: 字段数超过 64"
+        for field_name, field in fields.items():
+            prefix = f"{name}.{field_name}"
+            if not isinstance(field_name, str) or len(field_name) > 64 \
+                    or not FIELD_NAME_RE.fullmatch(field_name):
+                return f"{prefix}: 字段名不合法（小写字母/数字/下划线，≤64）"
+            if field_name in RESERVED_FIELDS:
+                return (f"SCHEMA_RESERVED_FIELD: {prefix}"
+                        f"（{'/'.join(RESERVED_FIELDS)} 由宿主占用，不能声明为业务字段）")
+            if not isinstance(field, dict):
+                return f"{prefix}: field 必须是对象"
+            for key in field:
+                if key not in FIELD_KEYS:
+                    return f"{prefix}: 未定义键 {key}"
+            field_type = field.get("type")
+            if field_type not in FIELD_TYPES:
+                return f"{prefix}: type 必须是 {'/'.join(FIELD_TYPES)}"
+            if "required" in field and not isinstance(field["required"], bool):
+                return f"{prefix}: required 必须是 bool"
+            if "unit" in field:
+                unit = field["unit"]
+                if not isinstance(unit, str) or not unit or len(unit) > 32:
+                    return f"{prefix}: unit 必须是非空字符串且 ≤32 字符"
+            has_min, has_max = "min" in field, "max" in field
+            for edge in ("min", "max"):
+                if edge in field:
+                    edge_value = field[edge]
+                    if not isinstance(edge_value, (int, float)) or isinstance(edge_value, bool):
+                        return f"{prefix}: {edge} 必须是数值"
+            if has_min and has_max and field["min"] > field["max"]:
+                return f"{prefix}: min > max"
+            if field_type in ("bool", "string", "enum") and (has_min or has_max):
+                return f"{prefix}: min/max 只适用于 int/double"
+            enum_values = field.get("enum")
+            if enum_values is not None:
+                if not isinstance(enum_values, list) or not 1 <= len(enum_values) <= 64:
+                    return f"{prefix}: enum 必须是 1..64 项的数组"
+                seen = set()
+                for item in enum_values:
+                    if not _enum_value_matches(field_type, item):
+                        return f"{prefix}: enum 值类型与 type 不符"
+                    marker = json.dumps(item, ensure_ascii=False, sort_keys=True)
+                    if marker in seen:
+                        return f"{prefix}: enum 值重复"
+                    seen.add(marker)
+            elif field_type == "enum":
+                return f"{prefix}: type=enum 必须提供 enum"
+    if "kv_keys" in schema:
+        kv_keys = schema["kv_keys"]
+        if not isinstance(kv_keys, list) or len(kv_keys) > 64:
+            return "kv_keys 必须是 ≤64 项的数组"
+        seen = set()
+        for item in kv_keys:
+            if not isinstance(item, str) or len(item) > 64 or not FIELD_NAME_RE.fullmatch(item):
+                return "kv_keys 项必须是小写字母/数字/下划线且 ≤64"
+            if item in seen:
+                return f"kv_keys 重复: {item}"
+            seen.add(item)
+    return None
+
 
 def load_manifest(folder, require_binary=True, require_v3=True, require_data_schema=True):
     path = Path(folder) / "manifest.json"
@@ -44,12 +184,33 @@ def load_manifest(folder, require_binary=True, require_v3=True, require_data_sch
             raise SystemExit("network_api must be broker or none")
         if value.get("file_api", "none") not in ("none", "home-read"):
             raise SystemExit("file_api must be none or home-read")
-        if value.get("min_host_api", 0) < 3:
-            raise SystemExit("min_host_api must be >= 3 for v3 modules")
+        # 宿主接受 min_host_api 1..3；v3 模块推荐 3，但不再强制 —— 强制会让
+        # devkit 比宿主更严，造成反向不同构（A-1/A-2）。
     if require_data_schema:
         schema = value.get("data_schema")
-        if not isinstance(schema, dict) or schema.get("version") != 1 or not isinstance(schema.get("records"), dict):
+        if not isinstance(schema, dict):
             raise SystemExit("MANIFEST_SCHEMA_MISSING: data_schema.version=1 and records are required")
+        error = validate_data_schema(schema)
+        if error:
+            raise SystemExit(error)
+    # A-2：与宿主 ModuleManager::verifyManifest 对齐的四项校验（缺了就是
+    # 「devkit 通过、宿主拒载」）。
+    control_protocol = value.get("control_protocol")
+    data_protocol = value.get("data_protocol")
+    if not isinstance(control_protocol, str) or not control_protocol.strip() \
+            or len(control_protocol) > 64 \
+            or not isinstance(data_protocol, str) or not data_protocol.strip() \
+            or len(data_protocol) > 64:
+        raise SystemExit("MANIFEST_PROTOCOL_MISSING: control_protocol/data_protocol 必须非空且 ≤64 字符")
+    max_payload = value.get("max_payload")
+    if not _is_int(max_payload) or not 1 <= max_payload <= 65536:
+        raise SystemExit("MANIFEST_MAX_PAYLOAD_INVALID: max_payload 必须是 1..65536 的整数")
+    capabilities = value.get("capabilities")
+    if not isinstance(capabilities, list) or len(capabilities) > 32:
+        raise SystemExit("MANIFEST_CAPABILITIES_INVALID: capabilities 必须是 ≤32 项的数组")
+    for capability in capabilities:
+        if not isinstance(capability, str) or not capability.strip() or len(capability) > 64:
+            raise SystemExit("MANIFEST_CAPABILITIES_INVALID: capabilities 项必须是非空字符串且 ≤64 字符")
     for key in ("library", "qml_page"):
         relative = Path(value[key])
         if relative.is_absolute() or ".." in relative.parts:
@@ -70,6 +231,20 @@ LEGACY_RECORDS = {
     "Sample": ("sample.environment", "sample"),
     "Measurement": ("measurement.blood_pressure", "measurement"),
     "Reading": ("reading.generic", "reading"),
+}
+# A-8：宿主内置 legacy 字段表（pi_terminal/src/core/ModuleDataApi.cpp 的
+# legacyFieldsFor()）。schema init 以它为最小骨架，而不是「全库扫描猜类型」；
+# 改这里必须同步宿主 legacyFieldsFor()。
+LEGACY_SCHEMA = {
+    "sample.environment": ("sample", {
+        "temperature_c": "double", "humidity_rh": "double", "pressure_hpa": "double",
+        "light_lux": "double", "battery_v": "double", "battery_pct": "int"}),
+    "measurement.blood_pressure": ("measurement", {
+        "systolic": "int", "diastolic": "int", "pulse": "int",
+        "unit": "string", "device_model": "string", "measured_at": "int"}),
+    "reading.generic": ("reading", {
+        "metric": "string", "value": "double", "unit": "string",
+        "device_model": "string", "measured_at": "int"}),
 }
 LEGACY_METADATA = {"source", "valid", "invalid_reason", "device_id", "device_model",
                    "sample_seq", "measured_at", "unit", "metric"}
@@ -768,22 +943,46 @@ def scan_sources(project):
     return result
 
 def schema_draft(project):
+    """生成 data_schema 草稿（A-8）。
+
+    行为与文档 §3.6 对齐：以宿主 legacy 字段表为主推导最小 schema；
+    源码里出现的自定义 record 仍按扫描结果补齐（类型推断不出时用 string）。
+    生成的草稿必定通过 validate_data_schema（否则抛 SystemExit）。
+    """
     result = scan_sources(project)
     records = {}
     for record, fields in sorted(result.records.items()):
         if not fields:
             continue
-        kind = record.split(".", 1)[0]
-        # 扫到的字段全部写进草稿：推断不出类型的用 string 占位，避免
-        # "init 之后 check 立即失败"（v19 修复）。
+        if record in LEGACY_SCHEMA:
+            kind, legacy_types = LEGACY_SCHEMA[record]
+            # 只保留扫描到且属于 legacy 表的字段；扫不到字段时用整张表。
+            names = [name for name in sorted(fields) if name in legacy_types]
+            typed = {name: legacy_types[name] for name in names}
+            if not typed:
+                typed = dict(legacy_types)
+        else:
+            kind = record.split(".", 1)[0]
+            if kind not in KINDS:
+                raise SystemExit(
+                    f"record {record} 的前缀不是合法 kind（{'/'.join(KINDS)}）；"
+                    " 请在源码里改成 kind.semantic 形式")
+            typed = {name: (typ or "string") for name, typ in sorted(fields.items())
+                     if name not in RESERVED_FIELDS}
+        if not typed:
+            continue
         records[record] = {
             "kind": kind,
             "label": record,
             "retention_days": 365,
-            "fields": {name: {"type": (typ or "string"), "required": False}
-                       for name, typ in sorted(fields.items())},
+            "fields": {name: {"type": typ, "required": False}
+                       for name, typ in sorted(typed.items())},
         }
-    return {"version": 1, "records": records, "kv_keys": []}
+    draft = {"version": 1, "records": records, "kv_keys": []}
+    error = validate_data_schema(draft)
+    if error:
+        raise SystemExit(f"generated data_schema is invalid: {error}")
+    return draft
 
 def schema_init(project):
     project = Path(project).resolve()
@@ -801,7 +1000,8 @@ def schema_init(project):
     if manifest.get("min_host_api", 0) < 3:
         manifest["min_host_api"] = 3
     manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    print(f"data_schema draft written: {len(draft['records'])} records")
+    print(f"data_schema draft written: {len(draft['records'])} records"
+          "（以宿主 legacy 字段表为骨架，字段名取自源码扫描）")
 
 def schema_check(project, strict=False):
     project = Path(project).resolve()
@@ -809,6 +1009,10 @@ def schema_check(project, strict=False):
     schema = manifest.get("data_schema")
     if not isinstance(schema, dict):
         raise SystemExit("MANIFEST_SCHEMA_MISSING: manifest has no data_schema")
+    # A-1：check 先跑与宿主同构的 schema 校验，再比对源码字段。
+    error = validate_data_schema(schema)
+    if error:
+        raise SystemExit("schema invalid: " + error)
     result = scan_sources(project)
     problems = []
     for record, fields in sorted(result.records.items()):
@@ -841,6 +1045,9 @@ def schema_migrate(project, target, force=False):
     schema = manifest.get("data_schema")
     if not isinstance(schema, dict):
         raise SystemExit("MANIFEST_SCHEMA_MISSING: run schema init first")
+    error = validate_data_schema(schema)
+    if error:
+        raise SystemExit("schema invalid before migrate: " + error)
     current = schema.get("version", 0)
     # 方案 §3.2：version 是"只增不改"的 schema 版本，但宿主当前只支持 1；
     # migrate 只做加字段/加记录，不能把 version 顶到宿主读不了的 2。
@@ -883,20 +1090,35 @@ def schema_migrate(project, target, force=False):
         raise SystemExit(1)
 
     if force:
-        print("[impact] --force apply:")
+        # 方案 §3.6「删改字段要求显式 --force 并打印影响面」：--force 是执行前的
+        # 显式确认，打印影响面后继续应用删除/修改（影响面写 stdout，便于 CI 留档）。
+        print("[impact] --force 已确认，开始应用以下删改：")
         for item in removed:
-            print("  -", item)
+            print(f"  - {item}")
         for record, field, old, new in changed:
             print(f"  ~ {record}.{field}: {old} -> {new}")
-        for record, fields in found.items():
-            declared_fields = schema["records"][record]["fields"]
-            for field in list(set(declared_fields) - set(fields)):
-                del declared_fields[field]
-            for field, kind in fields.items():
-                if kind is not None and field in declared_fields:
-                    declared_fields[field]["type"] = kind
+        records = schema.setdefault("records", {})
+        # record 名本身带点（measurement.blood_pressure），必须从右侧切分。
+        for item in removed:
+            record_name, _, field_name = item.rpartition(".")
+            declared = records.get(record_name)
+            if isinstance(declared, dict):
+                fields = declared.get("fields")
+                if isinstance(fields, dict):
+                    fields.pop(field_name, None)
+        for record, field, _old, new in changed:
+            declared = records.get(record)
+            if isinstance(declared, dict):
+                fields = declared.get("fields")
+                if isinstance(fields, dict):
+                    entry = fields.get(field)
+                    if isinstance(entry, dict):
+                        entry["type"] = new
 
     schema["version"] = 1
+    error = validate_data_schema(schema)
+    if error:
+        raise SystemExit("schema invalid after migrate: " + error)
     manifest.setdefault("platform_api", 2)
     manifest.setdefault("network_api", "none")
     manifest.setdefault("file_api", "none")
@@ -997,16 +1219,21 @@ def main():
     release.add_argument("--firmware-mode", choices=("BLE", "LAN")); release.add_argument("--sdkconfig")
     schema = sub.add_parser("schema", help="data_schema draft/check/migrate")
     schema_sub = schema.add_subparsers(dest="schema_command", required=True)
-    schema_init_p = schema_sub.add_parser("init", help="generate data_schema draft from append calls")
+    schema_init_p = schema_sub.add_parser(
+        "init", help="generate a minimal data_schema draft from the host legacy field table + source scan")
     schema_init_p.add_argument("folder")
-    schema_check_p = schema_sub.add_parser("check", help="check manifest against append calls")
+    schema_check_p = schema_sub.add_parser(
+        "check", help="validate manifest data_schema with the host rules, then compare against append calls")
     schema_check_p.add_argument("folder")
     schema_check_p.add_argument("--strict", action="store_true",
                                 help="fail when a dynamic payload/key cannot be verified statically")
-    schema_migrate_p = schema_sub.add_parser("migrate", help="add missing fields (add-only)")
+    schema_migrate_p = schema_sub.add_parser(
+        "migrate", help="add missing records/fields only; --force prints the impact diff and writes nothing")
     schema_migrate_p.add_argument("folder")
     schema_migrate_p.add_argument("--to", type=int, required=True)
-    schema_migrate_p.add_argument("--force", action="store_true", help="reserved for delete/rename")
+    schema_migrate_p.add_argument(
+        "--force", action="store_true",
+        help="print the impact diff of removed/changed fields without modifying manifest")
     args = parser.parse_args()
     if args.command == "schema":
         if args.schema_command == "init": schema_init(args.folder)

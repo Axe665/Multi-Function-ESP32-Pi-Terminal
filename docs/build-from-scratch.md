@@ -21,7 +21,7 @@ OpenSSL、mbedTLS、SQLCipher 都在这里找到，**不用装 `libssl-dev` / `l
 
 | 依赖 | 为什么不能内置 | 怎么来 |
 | --- | --- | --- |
-| **Qt 6.4.2**（目标机基线；开发可用 6.5.3；最低 6.4） | 与系统图形栈绑定，官方 SDK 约 1.2 GB | 发行版系统包，或 `build_scripts/check_deps.sh` 给出的 aqtinstall 命令 |
+| **Qt 6.5.3**（全项目唯一基线；最低 6.5，6.4.x 已不支持） | 与系统图形栈绑定，官方 SDK 约 1.2 GB | 发行版自带的 6.4.x 不可用，须用 `build_scripts/check_deps.sh` 给出的 aqtinstall 命令或官方安装器装 6.5.3 |
 | **GStreamer 运行时** | 与系统多媒体栈绑定 | 同上 |
 | **X11 / OpenGL 开发包** | 系统库 | 同上 |
 | Node.js（可选，仅在线音乐） | 运行时可选 | 同上 |
@@ -31,13 +31,12 @@ OpenSSL、mbedTLS、SQLCipher 都在这里找到，**不用装 `libssl-dev` / `l
 
 | | 版本 | 出处 |
 | --- | --- | --- |
-| **目标机基线** | **Qt 6.4.2**（Debian 12 / Ubuntu 24.04 系统包） | `pi_terminal/CMakePresets.json` 的 `linux-qt642` |
-| **开发机可用** | **Qt 6.5.3 gcc_64**（作者 SDK） | `linux-qt653` preset、`pi_terminal/scripts/env.sh` 的默认回退 |
-| 最低要求 | Qt 6.4 | `pi_terminal/CMakeLists.txt` 的 `find_package(Qt6 6.4 …)` |
+| **唯一基线（目标机 + 开发机）** | **Qt 6.5.3 gcc_64** | `pi_terminal/CMakePresets.json` 的 `linux-qt653`、`pi_terminal/scripts/env.sh` |
+| 最低要求 | Qt 6.5 | `pi_terminal/CMakeLists.txt` 的 `find_package(Qt6 6.5 …)` |
 | 必需组件 | Quick、QuickControls2、WebEngine(Quick/Widgets/Core)、Multimedia、TextToSpeech、SerialPort、Bluetooth、ShaderTools、Test | 同上 |
 
-低于 6.4 直接配置失败。6.4.2 是目标机基线，`linux-qt642` preset 与 CI 约定都以它为准；
-6.5.3 是开发机的可选加速路径，两条路径必须都能编过。
+低于 6.5 直接配置失败。项目已整体迁移到 **Qt 6.5.3**：目标机、开发机、交叉构建 sysroot
+必须是同一版本，原来的 `linux-qt642` preset 与「6.4.2 基线」口径已移除，不要再按 6.4 写构建脚本或文档。
 
 `QtQuickTemplates2` 的私有头（`QQuickTheme`）是可选的：官方安装器自带，Debian/Ubuntu 需要
 `qt6-declarative-private-dev`。缺失时主程序退化为仅 `QGuiApplication::setFont()`，构建与运行都不受影响。
@@ -59,7 +58,7 @@ export CMAKE_PREFIX_PATH=/path/to/qt/6.5.3/gcc_64
 
 cd pi_terminal
 source scripts/env.sh              # 把 SDK 的 Qt 加进 PATH / CMAKE_PREFIX_PATH
-cmake --preset linux-qt653         # 或 linux-qt642（系统 Qt 6.4.2 基线）
+cmake --preset linux-qt653         # Qt 6.5.3（全项目唯一基线）
 cmake --build --preset linux-qt653 --parallel 8
 ```
 

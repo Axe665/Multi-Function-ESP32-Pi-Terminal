@@ -1,0 +1,502 @@
+// 设备绑定（_feat-device-binding/设计.md §2、§4）：数据层与判定层。
+//
+// 覆盖：bound_devices 建表/幂等/跨用户隔离；全局注册表 0600、懒创建、
+// 损坏备份重建；evaluate 五态；管理员名不显示；请求/审批/拒绝流程。
+#include "security/DeviceBinding.h"
+#include "security/UserDatabase.h"
+
+#include <QCryptographicHash>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QTemporaryDir>
+#include <QtTest>
+
+using namespace security;
+
+namespace {
+
+QByteArray keyOf(char fill) { return QByteArray(32, fill); }
+
+const QString kUidA = QStringLiteral("0123456789abcdef0123456789abcdef");
+const QString kUidB = QStringLiteral("fedcba9876543210fedcba9876543210");
+
+// 全局注册表里某条请求的当前状态（审批流断言用；pendingFor 只返回 pending）。
+QString requestStatus(const DeviceBindingManager &manager, const QString &requestId)
+{
+    const QJsonArray requests =
+        manager.registry().value(QStringLiteral("requests")).toArray();
+    for (const QJsonValue &value : requests) {
+        const QJsonObject object = value.toObject();
+        if (object.value(QStringLiteral("id")).toString() == requestId)
+            return object.value(QStringLiteral("status")).toString();
+    }
+    return {};
+}
+
+// 测试侧参考实现（**不是主机生产代码**）：uid = SHA256(mac(6B) ‖ type(16B,
+// 不足补 0))[0:16] → 32 位小写 hex。主机目前没有该算法的实现（只在桥板/模块
+// 固件里，见 tests-uncertain.md），这里只用来固定「算法 + 字节布局 + 已知向量」，
+// 防止文档里的向量被无声改写、也供将来主机实现直接对齐。
+QByteArray moduleUidReference(const QByteArray &mac, const QString &moduleType)
+{
+    QByteArray payload = mac.left(6);
+    if (payload.size() < 6) return {};
+    // 固件两侧统一后的回退：NULL / 空串型号按 "GENERIC" 计算（protocol-done.md「验证」节）。
+    const QString type = moduleType.isEmpty() ? QStringLiteral("GENERIC") : moduleType;
+    QByteArray padded = type.toUtf8().left(16);
+    if (padded.size() < 16) padded.append(QByteArray(16 - padded.size(), '\0'));
+    payload += padded;
+    return QCryptographicHash::hash(payload, QCryptographicHash::Sha256).left(16).toHex();
+}
+
+}  // namespace
+
+class DeviceBindingTest final : public QObject
+{
+    Q_OBJECT
+private slots:
+    void boundDeviceTableIsUserScoped()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        UserDatabase database(root.path());
+        QVERIFY2(database.openForSession(QStringLiteral("usera"), keyOf('a')),
+                 qPrintable(database.errorCode()));
+
+        UserDatabase::BoundDevice device;
+        device.deviceUid = kUidA;
+        device.moduleId = 80;
+        device.label = QStringLiteral("desk-01");
+        device.firstBoundBy = QStringLiteral("usera");
+        device.boundAtMs = 1730000000000LL;
+        device.lastSeenMs = 1730000000000LL;
+        QVERIFY(database.upsertBoundDevice(device));
+        QCOMPARE(database.boundDevices().size(), 1);
+        QVERIFY(database.boundDevice(kUidA, nullptr));
+        QVERIFY(!database.boundDevice(kUidB, nullptr));
+
+        // 幂等：同 uid 再写只更新可变列，bound_at/first_bound_by 不被改写。
+        UserDatabase::BoundDevice again = device;
+        again.boundAtMs = 1;  // 尝试改首次绑定时间（必须被忽略）
+        again.label = QStringLiteral("renamed");
+        again.lastSeenMs = 1730000009000LL;
+        QVERIFY(database.upsertBoundDevice(again));
+        UserDatabase::BoundDevice stored;
+        QVERIFY(database.boundDevice(kUidA, &stored));
+        QCOMPARE(stored.boundAtMs, qint64(1730000000000LL));
+        QCOMPARE(stored.firstBoundBy, QStringLiteral("usera"));
+        QCOMPARE(stored.label, QStringLiteral("renamed"));
+        QCOMPARE(stored.lastSeenMs, qint64(1730000009000LL));
+
+        // touch 只前进不后退。
+        QVERIFY(database.touchBoundDevice(kUidA, 1730000005000LL));
+        QVERIFY(database.boundDevice(kUidA, &stored));
+        QCOMPARE(stored.lastSeenMs, qint64(1730000009000LL));
+        QVERIFY(!database.touchBoundDevice(kUidB, 1730000009000LL));  // 未绑定的不创建
+
+        // 删除。
+        QVERIFY(database.removeBoundDevice(kUidA));
+        QVERIFY(database.boundDevices().isEmpty());
+        database.close();
+
+        // 跨用户隔离：B 的库看不到 A 的绑定。
+        UserDatabase other(root.path());
+        QVERIFY2(other.openForSession(QStringLiteral("userb"), keyOf('b')),
+                 qPrintable(other.errorCode()));
+        QVERIFY(other.boundDevices().isEmpty());
+        QVERIFY(!other.boundDevice(kUidA, nullptr));
+    }
+
+    void registryIsLazyCreatedAndPrivate()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const QString path = QDir(root.path()).filePath(QStringLiteral("device-registry.json"));
+        QVERIFY(!QFile::exists(path));  // 懒创建：构造与 evaluate 都不落盘
+
+        UserDatabase database(root.path());
+        QVERIFY(database.openForSession(QStringLiteral("usera"), keyOf('a')));
+        DeviceBindingManager manager(path);
+        manager.setUserDatabase(&database);
+        const auto evaluation = manager.evaluate(kUidA, 80, QStringLiteral("usera"), false);
+        QCOMPARE(evaluation.verdict, DeviceBinding::Verdict::FirstBind);
+        QVERIFY(!QFile::exists(path));
+
+        QString error;
+        QVERIFY2(manager.bindFirst(kUidA, 80, QStringLiteral("usera"),
+                                   QStringLiteral("Alice"), false, &error),
+                 qPrintable(error));
+        QVERIFY(QFile::exists(path));
+        const QFile::Permissions permissions = QFile::permissions(path);
+        // 0600：只给 owner 读写，group/other 不得可读可写。
+        QVERIFY(permissions & QFile::ReadOwner);
+        QVERIFY(permissions & QFile::WriteOwner);
+        QVERIFY(!(permissions & QFile::ReadGroup));
+        QVERIFY(!(permissions & QFile::WriteGroup));
+        QVERIFY(!(permissions & QFile::ReadOther));
+        QVERIFY(!(permissions & QFile::WriteOther));
+
+        const QJsonObject registry = manager.registry();
+        QCOMPARE(registry.value(QStringLiteral("version")).toInt(), 1);
+        const QJsonObject entry = registry.value(QStringLiteral("devices"))
+                                      .toObject().value(kUidA).toObject();
+        QCOMPARE(entry.value(QStringLiteral("first_user_id")).toString(),
+                 QStringLiteral("usera"));
+        QCOMPARE(entry.value(QStringLiteral("module_id")).toInt(), 80);
+    }
+
+    void corruptRegistryIsBackedUpAndRebuilt()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const QString path = QDir(root.path()).filePath(QStringLiteral("device-registry.json"));
+        {
+            QFile file(path);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write("{ this is not json");
+        }
+        DeviceBindingManager manager(path);
+        // 损坏不崩溃：evaluate 按空表走 FirstBind。
+        QCOMPARE(manager.evaluate(kUidA, 80, QStringLiteral("usera"), false).verdict,
+                 DeviceBinding::Verdict::FirstBind);
+        QVERIFY(QFile::exists(path + QStringLiteral(".bak")));
+        QFile backup(path + QStringLiteral(".bak"));
+        QVERIFY(backup.open(QIODevice::ReadOnly));
+        QCOMPARE(backup.readAll(), QByteArray("{ this is not json"));
+
+        // 下一次写操作重建可用的空表。
+        UserDatabase database(root.path());
+        QVERIFY(database.openForSession(QStringLiteral("usera"), keyOf('a')));
+        manager.setUserDatabase(&database);
+        QString error;
+        QVERIFY2(manager.bindFirst(kUidA, 80, QStringLiteral("usera"),
+                                   QStringLiteral("Alice"), false, &error),
+                 qPrintable(error));
+        QVERIFY(QFile::exists(path));
+    }
+
+    void evaluateCoversFiveVerdicts()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const QString path = QDir(root.path()).filePath(QStringLiteral("device-registry.json"));
+        UserDatabase database(root.path());
+        QVERIFY(database.openForSession(QStringLiteral("usera"), keyOf('a')));
+        DeviceBindingManager manager(path);
+        manager.setUserDatabase(&database);
+
+        // 1) 空/非法 uid → NoUid（旧桥板）。
+        QCOMPARE(manager.evaluate(QString(), 80, QStringLiteral("usera"), false).verdict,
+                 DeviceBinding::Verdict::NoUid);
+        QCOMPARE(manager.evaluate(QStringLiteral("not-a-uid"), 80,
+                                  QStringLiteral("usera"), false).verdict,
+                 DeviceBinding::Verdict::NoUid);
+        // 2) 访客 → GuestBlocked（不读不写）。
+        QCOMPARE(manager.evaluate(kUidA, 80, QStringLiteral("usera"), true).verdict,
+                 DeviceBinding::Verdict::GuestBlocked);
+        // 3) 全局表无此 uid → FirstBind。
+        QCOMPARE(manager.evaluate(kUidA, 80, QStringLiteral("usera"), false).verdict,
+                 DeviceBinding::Verdict::FirstBind);
+        // 4) 自己已绑 → AlreadyBoundBySelf。
+        QVERIFY(manager.bindFirst(kUidA, 80, QStringLiteral("usera"),
+                                  QStringLiteral("Alice"), false));
+        QCOMPARE(manager.evaluate(kUidA, 80, QStringLiteral("usera"), false).verdict,
+                 DeviceBinding::Verdict::AlreadyBoundBySelf);
+        // 5) 他人已绑 → BoundByOther + owner。
+        const auto conflict = manager.evaluate(kUidA, 80, QStringLiteral("userb"), false);
+        QCOMPARE(conflict.verdict, DeviceBinding::Verdict::BoundByOther);
+        QCOMPARE(conflict.ownerUserId, QStringLiteral("usera"));
+        QCOMPARE(conflict.ownerDisplayName, QStringLiteral("Alice"));
+        QVERIFY(!conflict.ownerIsAdmin);
+
+        // 管理员 owner：名字必须为空（UI 显示「已被管理员绑定」）。
+        UserDatabase databaseB(root.path());
+        QVERIFY(databaseB.openForSession(QStringLiteral("admin"), keyOf('m')));
+        manager.setUserDatabase(&databaseB);
+        QVERIFY(manager.bindFirst(kUidB, 81, QStringLiteral("admin"),
+                                  QStringLiteral("AdminName"), true));
+        const auto adminConflict = manager.evaluate(kUidB, 81, QStringLiteral("userb"), false);
+        QCOMPARE(adminConflict.verdict, DeviceBinding::Verdict::BoundByOther);
+        QVERIFY(adminConflict.ownerIsAdmin);
+        QVERIFY(adminConflict.ownerDisplayName.isEmpty());
+    }
+
+    void requestApproveAndRejectFlow()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const QString path = QDir(root.path()).filePath(QStringLiteral("device-registry.json"));
+        UserDatabase ownerDb(root.path());
+        QVERIFY(ownerDb.openForSession(QStringLiteral("owner"), keyOf('o')));
+        DeviceBindingManager manager(path);
+        manager.setUserDatabase(&ownerDb);
+        QVERIFY(manager.bindFirst(kUidA, 80, QStringLiteral("owner"),
+                                  QStringLiteral("Owner"), false));
+
+        // 申请者不在登录态（首位用户审批时也打不开申请者库）。
+        QString error;
+        QVERIFY2(manager.requestAccess(kUidA, 80, QStringLiteral("requester"),
+                                       QStringLiteral("Req"), &error), qPrintable(error));
+        QCOMPARE(manager.pendingFor(QStringLiteral("owner")).size(), 1);
+        QCOMPARE(manager.pendingFor(QStringLiteral("requester")).size(), 0);
+        // 幂等：重复申请不新增。
+        QVERIFY(manager.requestAccess(kUidA, 80, QStringLiteral("requester"),
+                                      QStringLiteral("Req"), &error));
+        QCOMPARE(manager.pendingFor(QStringLiteral("owner")).size(), 1);
+
+        const QString requestId = manager.pendingFor(QStringLiteral("owner")).first().id;
+        QVERIFY2(manager.approve(requestId, &error), qPrintable(error));
+        QVERIFY(manager.pendingFor(QStringLiteral("owner")).isEmpty());
+        // 批准后申请者判定为「已被授权」（未落库由 attach 时 bindLocal 补）。
+        QCOMPARE(manager.evaluate(kUidA, 80, QStringLiteral("requester"), false).verdict,
+                 DeviceBinding::Verdict::AlreadyBoundBySelf);
+
+        // 申请者登录后落本库（跨用户隔离：owner 库不受影响）。
+        UserDatabase requesterDb(root.path());
+        QVERIFY(requesterDb.openForSession(QStringLiteral("requester"), keyOf('r')));
+        manager.setUserDatabase(&requesterDb);
+        QVERIFY2(manager.bindLocal(kUidA, 80, QStringLiteral("requester"), &error),
+                 qPrintable(error));
+        QCOMPARE(requesterDb.boundDevices().size(), 1);
+
+        // 拒绝：另一台设备的请求被拒后，申请者不会得到 AlreadyBoundBySelf。
+        UserDatabase ownerDb2(root.path());
+        QVERIFY(ownerDb2.openForSession(QStringLiteral("owner"), keyOf('o')));
+        manager.setUserDatabase(&ownerDb2);
+        QVERIFY(manager.requestAccess(kUidA, 80, QStringLiteral("userb"),
+                                      QStringLiteral("Bob"), &error));
+        const auto pending = manager.pendingFor(QStringLiteral("owner"));
+        QCOMPARE(pending.size(), 1);
+        QVERIFY2(manager.reject(pending.first().id, &error), qPrintable(error));
+        QCOMPARE(manager.evaluate(kUidA, 80, QStringLiteral("userb"), false).verdict,
+                 DeviceBinding::Verdict::BoundByOther);
+    }
+
+    // 审批流 §4.2：首次绑定必须同时落两处 —— 本用户库 + 全局表 first_user_id。
+    void firstBindWritesUserTableAndGlobalRegistry()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const QString path = QDir(root.path()).filePath(QStringLiteral("device-registry.json"));
+        UserDatabase database(root.path());
+        QVERIFY(database.openForSession(QStringLiteral("usera"), keyOf('a')));
+
+        DeviceBindingManager manager(path);
+        manager.setUserDatabase(&database);
+        QString error;
+        QVERIFY2(manager.bindFirst(kUidA, 80, QStringLiteral("usera"),
+                                   QStringLiteral("Alice"), false, &error),
+                 qPrintable(error));
+
+        // ① 本用户库：记录存在，且字段来自这次绑定（不是默认值）。
+        UserDatabase::BoundDevice stored;
+        QVERIFY2(database.boundDevice(kUidA, &stored), "首次绑定后用户库必须有记录");
+        QCOMPARE(stored.moduleId, 80);
+        QCOMPARE(stored.firstBoundBy, QStringLiteral("usera"));
+        QCOMPARE(stored.label, QString());  // 未改名时为空，由 UI 回退模块名
+        QVERIFY(stored.boundAtMs > 0);
+        QVERIFY(stored.autoConnect);                  // §2.1 默认自动连接
+        QCOMPARE(database.boundDevices().size(), 1);  // 用户隔离：只出现自己绑的
+
+        // ② 全局表：first_user_id 指向首位绑定者，且不含业务数据。
+        const QJsonObject entry = manager.registry().value(QStringLiteral("devices"))
+                                      .toObject().value(kUidA).toObject();
+        QCOMPARE(entry.value(QStringLiteral("first_user_id")).toString(),
+                 QStringLiteral("usera"));
+        QCOMPARE(entry.value(QStringLiteral("display_name")).toString(),
+                 QStringLiteral("Alice"));
+        QCOMPARE(entry.value(QStringLiteral("module_id")).toInt(), 80);
+        QVERIFY(!entry.value(QStringLiteral("is_admin")).toBool());
+    }
+
+    // §4.1 / §6：B attach 同一 uid → BoundByOther；evaluate 只判定，不得顺手把
+    // 绑定写进 B 的库。owner 是管理员时显示名必须为空（UI 写「已被管理员绑定」）。
+    void boundByOtherDoesNotWriteRequesterDatabase()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const QString path = QDir(root.path()).filePath(QStringLiteral("device-registry.json"));
+        UserDatabase ownerDb(root.path());
+        QVERIFY(ownerDb.openForSession(QStringLiteral("admin"), keyOf('m')));
+        DeviceBindingManager manager(path);
+        manager.setUserDatabase(&ownerDb);
+        QVERIFY(manager.bindFirst(kUidA, 80, QStringLiteral("admin"),
+                                  QStringLiteral("AdminName"), true));
+
+        // B 是登录态：自己的库打开着，attach 同一 uid。
+        UserDatabase requesterDb(root.path());
+        QVERIFY(requesterDb.openForSession(QStringLiteral("userb"), keyOf('b')));
+        manager.setUserDatabase(&requesterDb);
+
+        const auto conflict = manager.evaluate(kUidA, 80, QStringLiteral("userb"), false);
+        QCOMPARE(conflict.verdict, DeviceBinding::Verdict::BoundByOther);
+        QCOMPARE(conflict.ownerUserId, QStringLiteral("admin"));
+        QVERIFY(conflict.ownerIsAdmin);
+        QVERIFY2(conflict.ownerDisplayName.isEmpty(),
+                 "管理员作为 owner 时不得暴露显示名");
+        QVERIFY2(requesterDb.boundDevices().isEmpty(),
+                 "BoundByOther 是只读判定，不得写申请者库");
+    }
+
+    // §4.3 / §4.4：B 发请求 → A 能看到；A 拒绝后请求置 rejected，B 再 attach
+    // 仍是 BoundByOther，且未获授权时 bindLocal 必须拒绝（越权写防线）。
+    void rejectedRequestKeepsBoundByOtherAndBlocksLocalBind()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const QString path = QDir(root.path()).filePath(QStringLiteral("device-registry.json"));
+        UserDatabase ownerDb(root.path());
+        QVERIFY(ownerDb.openForSession(QStringLiteral("usera"), keyOf('a')));
+        DeviceBindingManager manager(path);
+        manager.setUserDatabase(&ownerDb);
+        QVERIFY(manager.bindFirst(kUidA, 80, QStringLiteral("usera"),
+                                  QStringLiteral("Alice"), false));
+
+        QString error;
+        QVERIFY2(manager.requestAccess(kUidA, 80, QStringLiteral("userb"),
+                                       QStringLiteral("Bob"), &error), qPrintable(error));
+        QCOMPARE(manager.pendingFor(QStringLiteral("usera")).size(), 1);
+        const QString requestId = manager.pendingFor(QStringLiteral("usera")).first().id;
+        QCOMPARE(requestStatus(manager, requestId), QStringLiteral("pending"));
+
+        // 未批准前：B 的 attach 仍是 BoundByOther，bindLocal 不能落库。
+        UserDatabase requesterDb(root.path());
+        QVERIFY(requesterDb.openForSession(QStringLiteral("userb"), keyOf('b')));
+        manager.setUserDatabase(&requesterDb);
+        QCOMPARE(manager.evaluate(kUidA, 80, QStringLiteral("userb"), false).verdict,
+                 DeviceBinding::Verdict::BoundByOther);
+        QVERIFY2(!manager.bindLocal(kUidA, 80, QStringLiteral("userb"), &error),
+                 "未获首位用户批准的申请者不得写库");
+        QCOMPARE(error, QStringLiteral("NOT_AUTHORIZED"));
+        QVERIFY(requesterDb.boundDevices().isEmpty());
+
+        // A 拒绝。
+        QVERIFY2(manager.reject(requestId, &error), qPrintable(error));
+        QCOMPARE(requestStatus(manager, requestId), QStringLiteral("rejected"));
+        QVERIFY(manager.pendingFor(QStringLiteral("usera")).isEmpty());
+        // B 再 attach：仍是 BoundByOther（拒绝不会变成「自己已绑」）。
+        QCOMPARE(manager.evaluate(kUidA, 80, QStringLiteral("userb"), false).verdict,
+                 DeviceBinding::Verdict::BoundByOther);
+        QVERIFY(requesterDb.boundDevices().isEmpty());
+    }
+
+    // §4.4.3 + 实现偏差（data-core-done §五-1）：允许只把请求置 approved，
+    // 申请者下次 attach 时 evaluate 返回 AlreadyBoundBySelf、由 bindLocal 懒落库。
+    void approvedRequestUnlocksLazyLocalBind()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const QString path = QDir(root.path()).filePath(QStringLiteral("device-registry.json"));
+        UserDatabase ownerDb(root.path());
+        QVERIFY(ownerDb.openForSession(QStringLiteral("usera"), keyOf('a')));
+        DeviceBindingManager manager(path);
+        manager.setUserDatabase(&ownerDb);
+        QVERIFY(manager.bindFirst(kUidA, 80, QStringLiteral("usera"),
+                                  QStringLiteral("Alice"), false));
+
+        QString error;
+        QVERIFY2(manager.requestAccess(kUidA, 80, QStringLiteral("userb"),
+                                       QStringLiteral("Bob"), &error), qPrintable(error));
+        const QString requestId = manager.pendingFor(QStringLiteral("usera")).first().id;
+        QVERIFY2(manager.approve(requestId, &error), qPrintable(error));
+        QCOMPARE(requestStatus(manager, requestId), QStringLiteral("approved"));
+        QVERIFY(manager.pendingFor(QStringLiteral("usera")).isEmpty());
+
+        // 审批只改全局表：申请者库此刻仍是空的（A 登录时打不开 B 的库）。
+        UserDatabase requesterDb(root.path());
+        QVERIFY(requesterDb.openForSession(QStringLiteral("userb"), keyOf('b')));
+        manager.setUserDatabase(&requesterDb);
+        QVERIFY(requesterDb.boundDevices().isEmpty());
+
+        // 下次 attach：已授权 → AlreadyBoundBySelf（懒落库路径）。
+        const auto evaluation = manager.evaluate(kUidA, 80, QStringLiteral("userb"), false);
+        QCOMPARE(evaluation.verdict, DeviceBinding::Verdict::AlreadyBoundBySelf);
+        QCOMPARE(evaluation.ownerUserId, QStringLiteral("usera"));
+        QVERIFY(requesterDb.boundDevices().isEmpty());  // evaluate 仍无副作用
+
+        // ConnectionManager 在此调 bindLocal()：本用户库补写，首位用户不变。
+        QVERIFY2(manager.bindLocal(kUidA, 80, QStringLiteral("userb"), &error),
+                 qPrintable(error));
+        QCOMPARE(requesterDb.boundDevices().size(), 1);
+        UserDatabase::BoundDevice stored;
+        QVERIFY(requesterDb.boundDevice(kUidA, &stored));
+        QCOMPARE(stored.firstBoundBy, QStringLiteral("userb"));
+        QCOMPARE(stored.moduleId, 80);
+        QCOMPARE(manager.evaluate(kUidA, 80, QStringLiteral("userb"), false).verdict,
+                 DeviceBinding::Verdict::AlreadyBoundBySelf);
+        // 全局表首位用户不受审批影响。
+        QCOMPARE(manager.registry().value(QStringLiteral("devices")).toObject()
+                     .value(kUidA).toObject()
+                     .value(QStringLiteral("first_user_id")).toString(),
+                 QStringLiteral("usera"));
+    }
+
+    // §6：访客不读不写任何绑定数据 —— 不创建注册表、不改动已有注册表。
+    void guestEvaluationLeavesRegistryUntouched()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const QString path = QDir(root.path()).filePath(QStringLiteral("device-registry.json"));
+
+        // ① 没有注册表：访客判定不得因「懒创建/损坏备份」产生文件。
+        DeviceBindingManager fresh(path);
+        QCOMPARE(fresh.evaluate(kUidA, 80, QStringLiteral("guest-user"), true).verdict,
+                 DeviceBinding::Verdict::GuestBlocked);
+        QVERIFY2(!QFile::exists(path), "访客判定不得创建全局注册表");
+        // uid 校验先于访客判定：无指纹仍是 NoUid（旧桥板语义优先）。
+        QCOMPARE(fresh.evaluate(QString(), 80, QStringLiteral("guest-user"), true).verdict,
+                 DeviceBinding::Verdict::NoUid);
+
+        // ② 已有注册表：访客判定前后内容逐字节不变。
+        UserDatabase ownerDb(root.path());
+        QVERIFY(ownerDb.openForSession(QStringLiteral("usera"), keyOf('a')));
+        fresh.setUserDatabase(&ownerDb);
+        QVERIFY(fresh.bindFirst(kUidA, 80, QStringLiteral("usera"),
+                                QStringLiteral("Alice"), false));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QByteArray before = file.readAll();
+        file.close();
+        QVERIFY(!before.isEmpty());
+
+        QCOMPARE(fresh.evaluate(kUidA, 80, QStringLiteral("guest-user"), true).verdict,
+                 DeviceBinding::Verdict::GuestBlocked);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), before);
+    }
+
+    // 指纹算法一致性（_feat-device-binding/设计.md §1 / protocol-done.md「验证」节）：
+    // uid = SHA256(module_mac(6B) ‖ module_type(16B 定长，不足补 0))[0:16] → 32 位小写 hex。
+    //
+    // 主机侧**没有**该算法的生产实现（只有桥板与模块固件各一份，两侧已用 7 组输入
+    // 对拍 7/7 一致）。本用例用测试侧参考实现固定「算法 + 字节布局 + 已知向量」：
+    // ① 防止文档/固件里的向量被无声改写；② 将来主机实现时可直接对齐同一组断言。
+    // 注意：这不是对生产代码的覆盖（见 tests-uncertain.md）。
+    void fingerprintVectorsMatchFirmwareAlgorithm()
+    {
+        const QByteArray mac = QByteArray::fromHex("246f28aabbcc");  // 24:6f:28:aa:bb:cc
+        QCOMPARE(mac.size(), 6);
+
+        struct Vector { const char *type; const char *uid; };
+        const Vector vectors[] = {
+            {"GENERIC", "c86b514f715ab8ca4870e37fe7e8e149"},
+            {"ABCDEFGHIJKLMNO", "ec6f1e93ebe935fe050e06d59191f9b2"},  // 15 字符
+            {"ENV SENSOR", "d4887c907199b771474e4cf8744f4ca1"},
+            // 固件两侧统一后的空/NULL 回退：按 "GENERIC" 计算。
+            {"", "c86b514f715ab8ca4870e37fe7e8e149"},
+        };
+        for (const Vector &vector : vectors) {
+            const QByteArray uid = moduleUidReference(mac, QString::fromLatin1(vector.type));
+            QCOMPARE(uid.size(), 32);
+            QCOMPARE(uid, QByteArray(vector.uid));
+            QCOMPARE(uid, uid.toLower());  // 必须小写：主机侧正则只认 [0-9a-f]{32}
+            QVERIFY(DeviceBinding::validDeviceUid(QString::fromLatin1(uid)));
+        }
+    }
+};
+
+QTEST_GUILESS_MAIN(DeviceBindingTest)
+#include "device_binding_test.moc"

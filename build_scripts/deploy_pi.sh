@@ -16,13 +16,45 @@ fi
 #      启用，开发机跳过并清理旧规则（见下方 ENABLE_EGRESS）
 #   6. 自检并打印状态
 #
-# 用法：sudo build_scripts/deploy_pi.sh [build-dir]   默认 build-dir=pi_terminal/build
+# 用法：sudo build_scripts/deploy_pi.sh [build-dir]
+#       不传 build-dir 时自动探测 pi_terminal/{build,build-x86,build-pi653}（取第一个已配置的）。
 #       ORPI_ENABLE_EGRESS=0/1 可强制跳过/启用出口白名单。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-BUILD="${1:-$ROOT/pi_terminal/build}"
+# 构建目录：显式传参优先；不传时自动探测。AGENTS.md 写的是 pi_terminal/build
+# （cmake -B build），实际开发机常用 build-x86，写死一个必然踩空。
+resolve_build_dir() {
+    if [ "$#" -gt 0 ] && [ -n "$1" ]; then
+        printf '%s' "$1"
+        return 0
+    fi
+    local candidate
+    for candidate in \
+        "$ROOT/pi_terminal/build" \
+        "$ROOT/pi_terminal/build-x86" \
+        "$ROOT/pi_terminal/build-pi653"; do
+        if [ -f "$candidate/CMakeCache.txt" ]; then
+            printf '%s' "$candidate"
+            return 0
+        fi
+    done
+    return 1
+}
+
+if ! BUILD="$(resolve_build_dir "$@")"; then
+    echo "找不到可用的构建目录（需含 CMakeCache.txt）；已尝试：" >&2
+    printf '  %s\n' \
+        "$ROOT/pi_terminal/build" \
+        "$ROOT/pi_terminal/build-x86" \
+        "$ROOT/pi_terminal/build-pi653" >&2
+    echo "先编译，或显式传目录：$0 <build-dir>" >&2
+    exit 1
+fi
 PREFIX=/usr
+# 演示用血压模块（module_id 201）的安装目录。单独提成常量，rm -rf 前用
+# ${VAR:?} 守卫，避免改了安装前缀后 rm 打到空路径（F-15）。
+MOD201_DIR="$PREFIX/lib/orange-pi-terminal/modules/201"
 
 # 文档 §13.1：三台终端（Pi 3B / A64-DB-2G / Rock64）是 arm64/armv7，开发机是
 # x86_64，同一个部署脚本都要能跑。共享库安装目录随 Debian multiarch triplet
@@ -66,25 +98,37 @@ LIB_MULTIARCH="${ORPI_LIB_MULTIARCH:-$(detect_multiarch)}"
 # 绑 app.slice 才有意义；开发机上终端是手动启动的，规则会把整个用户会话
 # （浏览器、微信、DSH）一起 reject——2026-11-11 本机踩过一次。
 # 判定：所有 x86 设备一律视为开发机、不自启；其它架构（aarch64/armv7）视为
-# 终端真机。可用 ORPI_ENABLE_EGRESS=0/1 强制覆盖。
-ENABLE_EGRESS="${ORPI_ENABLE_EGRESS:-}"
-if [ -z "$ENABLE_EGRESS" ]; then
-    case "$(uname -m)" in
-        x86_64|i386|i486|i586|i686) ENABLE_EGRESS=0 ;;
-        *) ENABLE_EGRESS=1 ;;
-    esac
+# 终端真机。可用 ORPI_ENABLE_EGRESS 强制覆盖；只接受 0/1，空值才回落到架构探测，
+# 其它值直接报错（原实现把 `=yes`/`=2` 都当三态外，语义含糊，F-14）。
+case "${ORPI_ENABLE_EGRESS:-}" in
+    0|1)
+        ENABLE_EGRESS="$ORPI_ENABLE_EGRESS"
+        ;;
+    "")
+        case "$(uname -m)" in
+            x86_64|i386|i486|i586|i686) ENABLE_EGRESS=0 ;;
+            *) ENABLE_EGRESS=1 ;;
+        esac
+        ;;
+    *)
+        echo "ORPI_ENABLE_EGRESS 只接受 0 或 1（当前值：$ORPI_ENABLE_EGRESS）" >&2
+        exit 2
+        ;;
+esac
+
+# 构建目录校验放在提权之前：路径错时不该先弹 sudo 密码、再报「找不到构建目录」（F-11）。
+if [ ! -f "$BUILD/CMakeCache.txt" ]; then
+    echo "找不到构建目录 $BUILD，先编译：" >&2
+    echo "  cd pi_terminal && source scripts/env.sh && cmake -S . -B build-x86 -DCMAKE_BUILD_TYPE=Release && cmake --build build-x86 -j8" >&2
+    echo "  或显式传目录：$0 <build-dir>（现役产物在 pi_terminal/build-x86）" >&2
+    exit 1
 fi
 
 # 没有 root 就自己申请提权：这一步是必须的，不能跳过。
-# 直接跑 ./build_scripts/deploy_pi.sh 即可，脚本会弹出权限申请。
+# 直接跑 ./build_scripts/deploy_pi.sh 即可，脚本会弹出密码提示。
 if [ "$(id -u)" -ne 0 ]; then
     echo "== 需要 root：正在申请提权（会提示输入密码）==" >&2
     exec sudo -- "$0" "$@"
-fi
-if [ ! -f "$BUILD/CMakeCache.txt" ]; then
-    echo "找不到构建目录 $BUILD，先编译：" >&2
-    echo "  cd pi_terminal && source scripts/env.sh && cmake -S . -B build && cmake --build build -j8" >&2
-    exit 1
 fi
 
 echo "== 1/6 安装到 $PREFIX =="
@@ -187,12 +231,12 @@ install -d -m 0755 /usr/lib/orange-pi-terminal/modules
 BP_SRC="$ROOT/pi_terminal/modules/blood_pressure"
 BP_SO="$BUILD/modules/example/libexample_module.so"
 if [ -f "$BP_SRC/manifest.json" ] && [ -f "$BP_SO" ]; then
-    install -d -m 0755 /usr/lib/orange-pi-terminal/modules/201
-    install -m 0644 "$BP_SRC/manifest.json" /usr/lib/orange-pi-terminal/modules/201/manifest.json
-    install -m 0755 "$BP_SO" /usr/lib/orange-pi-terminal/modules/201/libexample_module.so
-    rm -rf /usr/lib/orange-pi-terminal/modules/201/qml
-    cp -r "$BP_SRC/qml" /usr/lib/orange-pi-terminal/modules/201/qml
-    chmod -R a+rX /usr/lib/orange-pi-terminal/modules/201
+    install -d -m 0755 "$MOD201_DIR"
+    install -m 0644 "$BP_SRC/manifest.json" "$MOD201_DIR/manifest.json"
+    install -m 0755 "$BP_SO" "$MOD201_DIR/libexample_module.so"
+    rm -rf "${MOD201_DIR:?MOD201_DIR 未定义或为空}/qml"
+    cp -r "$BP_SRC/qml" "$MOD201_DIR/qml"
+    chmod -R a+rX "$MOD201_DIR"
     echo "  [ok]   血压假数据模块（201）"
 fi
 install -d -m 0755 /usr/lib/orange-pi-terminal
@@ -231,7 +275,7 @@ for unit in orange-pi-net-proxy.service orange-pi-file-daemon.service \
 done
 systemctl restart orange-pi-net-proxy.service  || echo "  net-proxy 启动失败，见 journalctl -u orange-pi-net-proxy"
 systemctl restart orange-pi-file-daemon.service || echo "  file-daemon 启动失败，见 journalctl -u orange-pi-file-daemon"
-if [ "$ENABLE_EGRESS" = 1 ]; then
+if [ "$ENABLE_EGRESS" = "1" ]; then
     systemctl enable orpi-egress.service >/dev/null 2>&1 || true
     systemctl reset-failed orpi-egress.service >/dev/null 2>&1 || true
     systemctl restart orpi-egress.service || echo "  orpi-egress 加载失败（nft 规则未生效），见 journalctl -u orpi-egress"
@@ -250,7 +294,7 @@ systemctl restart orpi-wifi-failover.timer || echo "  wifi-failover 定时器启
 
 # 方案 §13.1：无头机专属单元。带屏机上默认不启用（同一套二进制不能被两个
 # 单元同时拉起）；无头机部署时用 ORPI_ENABLE_HEADLESS=1。
-if [ "${ORPI_ENABLE_HEADLESS:-0}" = 1 ]; then
+if [ "${ORPI_ENABLE_HEADLESS:-0}" = "1" ]; then
     systemctl enable orpi-headless.service >/dev/null 2>&1 || true
     systemctl reset-failed orpi-headless.service >/dev/null 2>&1 || true
     systemctl restart orpi-headless.service || echo "  headless 启动失败，见 journalctl -u orpi-headless"
@@ -262,28 +306,42 @@ fi
 
 echo "== 6/6 自检 =="
 ok=0
-chk() { if eval "$2" >/dev/null 2>&1; then echo "  [ok]   $1"; else echo "  [缺]   $1"; ok=1; fi; }
-chk "主程序"          "test -x $PREFIX/bin/orange_pi_terminal"
-chk "module_worker"   "test -x $PREFIX/libexec/orange-pi-terminal/module_worker"
-chk "net-policy-helper" "test -x $PREFIX/libexec/orange-pi-terminal/net-policy-helper"
-chk "network_proxy"   "test -x $PREFIX/bin/network_proxy"
-chk "kdf worker"      "test -x $PREFIX/bin/terminal_kdf_worker"
-chk "共享库"          "test -f $PREFIX/lib/orange-pi-terminal/libterminal_ui.so || test -f $PREFIX/lib/$LIB_MULTIARCH/orange-pi-terminal/libterminal_ui.so"
-chk "声库"            "test -d $PREFIX/share/orange-pi-terminal/voices"
-chk "polkit 策略"     "test -f /usr/share/polkit-1/actions/com.orangepi.terminal.network-policy.policy"
-chk "模块目录"        "test -d /usr/lib/orange-pi-terminal/modules"
-chk "net-proxy 运行中" "systemctl is-active --quiet orange-pi-net-proxy"
-chk "策略引导 drop-in" "test -f /etc/systemd/system/orange-pi-net-proxy.service.d/10-policy-bootstrap.conf"
-if [ "$ENABLE_EGRESS" = 1 ]; then
-    chk "orpi-egress 规则"  "nft list table inet orpi_egress"
+# 断言直接以命令数组执行，不再拼字符串交给 eval：路径含空格/特殊字符不会破坏语义，
+# 断言内容也能被静态审计（与 verify_install.sh 的 F-09 修法保持一致）。
+chk() { local desc="$1"; shift; if "$@" >/dev/null 2>&1; then echo "  [ok]   $desc"; else echo "  [缺]   $desc"; ok=1; fi; }
+# 多处择一：命中任一即通过（如共享库可能在 lib 或 lib/<multiarch> 下）。
+chk_any() {
+    local desc="$1"; shift
+    local candidate
+    for candidate in "$@"; do
+        if [ -e "$candidate" ]; then echo "  [ok]   $desc"; return 0; fi
+    done
+    echo "  [缺]   $desc"
+    ok=1
+}
+chk "主程序"           test -x "$PREFIX/bin/orange_pi_terminal"
+chk "module_worker"    test -x "$PREFIX/libexec/orange-pi-terminal/module_worker"
+chk "net-policy-helper" test -x "$PREFIX/libexec/orange-pi-terminal/net-policy-helper"
+chk "network_proxy"    test -x "$PREFIX/bin/network_proxy"
+chk "kdf worker"       test -x "$PREFIX/bin/terminal_kdf_worker"
+chk_any "共享库" \
+    "$PREFIX/lib/orange-pi-terminal/libterminal_ui.so" \
+    "$PREFIX/lib/$LIB_MULTIARCH/orange-pi-terminal/libterminal_ui.so"
+chk "声库"             test -d "$PREFIX/share/orange-pi-terminal/voices"
+chk "polkit 策略"      test -f /usr/share/polkit-1/actions/com.orangepi.terminal.network-policy.policy
+chk "模块目录"         test -d /usr/lib/orange-pi-terminal/modules
+chk "net-proxy 运行中"  systemctl is-active --quiet orange-pi-net-proxy
+chk "策略引导 drop-in"  test -f /etc/systemd/system/orange-pi-net-proxy.service.d/10-policy-bootstrap.conf
+if [ "$ENABLE_EGRESS" = "1" ]; then
+    chk "orpi-egress 规则" nft list table inet orpi_egress
 else
     echo "  [skip] orpi-egress 规则（开发机不启用出口白名单）"
 fi
-chk "file-daemon 运行中" "systemctl is-active --quiet orange-pi-file-daemon"
-chk "wifi-failover 定时器" "systemctl is-active --quiet orpi-wifi-failover.timer"
-if [ "${ORPI_ENABLE_HEADLESS:-0}" = 1 ]; then
-    chk "headless 运行中" "systemctl is-active --quiet orpi-headless"
-    chk "mock_bridge_multi 入口" "test -x /usr/lib/orange-pi-terminal/tools/orpi-headless-mock-bridge.py"
+chk "file-daemon 运行中"  systemctl is-active --quiet orange-pi-file-daemon
+chk "wifi-failover 定时器" systemctl is-active --quiet orpi-wifi-failover.timer
+if [ "${ORPI_ENABLE_HEADLESS:-0}" = "1" ]; then
+    chk "headless 运行中"  systemctl is-active --quiet orpi-headless
+    chk "mock_bridge_multi 入口" test -x /usr/lib/orange-pi-terminal/tools/orpi-headless-mock-bridge.py
 else
     echo "  [skip] headless（带屏机不启用；无头机用 ORPI_ENABLE_HEADLESS=1）"
 fi

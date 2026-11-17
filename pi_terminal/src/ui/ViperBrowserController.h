@@ -13,6 +13,9 @@ class BrowserApplication;
 class NetworkGate;
 class ViperBrowserController final : public QObject {
     Q_OBJECT
+    // 浏览器的 WebEngineProfile 是否已挂上（attachProfile 成功后为 true）。
+    // 之前只有 getter + 信号没有 Q_PROPERTY，QML 读不到，浏览器页无法据此显示加载态。
+    Q_PROPERTY(bool profileReady READ profileReady NOTIFY profileReadyChanged)
     Q_PROPERTY(QVariantMap preferences READ preferences NOTIFY browserSettingsChanged)
     Q_PROPERTY(QVariantList cookies READ cookies NOTIFY cookiesChanged)
     Q_PROPERTY(QVariantList subscriptions READ subscriptions NOTIFY subscriptionsChanged)

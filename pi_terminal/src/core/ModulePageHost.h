@@ -72,10 +72,12 @@ public:
     // 宿主提供一个 QQuickItem 容器，页面以子项形式渲染进去。
     Q_INVOKABLE void setContainer(QObject *container);
 
-    // §8.4：模块页只能 import 白名单里的模块。
-    // 报告要求"禁止模块任意加载 QML/JavaScript"；P0 的过渡形态是允许
-    // 模块自带页面（这是产品特色），但**不允许**它 import 能访问
-    // 文件系统/网络/进程的模块。拦截在 QQmlEngine 的 import 层做。
+    // §8.4 / §E-7：模块页只能 import 白名单里的模块。
+    // 报告要求"禁止模块任意加载 QML/JavaScript"；产品允许模块自带页面，
+    // 但**不允许** import 能访问文件系统/网络/进程的模块。
+    // 这里返回的列表是加载路径与测试共用的**单一真值源**：load() 会在
+    // 加载前逐行解析 import，任一模块名不在表中即拒绝（不在表里 = 拒绝，
+    // 不是"只拦几类危险模块"）。
     static QStringList allowedImports();
 
     QObject *page() const { return page_; }

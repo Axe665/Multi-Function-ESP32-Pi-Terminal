@@ -90,7 +90,7 @@ cmake --build --preset aarch64-pgo-use
 
 ### 2.4 构建产物与 RUNPATH
 
-交叉产物部署前必须改 RUNPATH，否则到 Pi 上会解析到系统 Qt 6.4：
+交叉产物部署前必须改 RUNPATH，否则到 Pi 上会解析到发行版自带的 Qt 6.4（项目基线 6.5.3）：
 
 ```sh
 patchelf --set-rpath '$ORIGIN/../lib/orange-pi-terminal:/opt/qt653-arm64/lib' orange_pi_terminal

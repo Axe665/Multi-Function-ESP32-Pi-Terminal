@@ -10,24 +10,29 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 KIT = ROOT / "module-devkit"
+# 固件源码有两种布局：独立固件仓里是 <repo>/esp/，本仓快照里是
+# <repo>/sdk/esp-firmware/esp/。两种都要认，否则快照里跑 --check 会全部 SKIP。
+ESP_ROOT = ROOT / "esp"
+if not ESP_ROOT.is_dir():
+    ESP_ROOT = ROOT / "sdk/esp-firmware/esp"
 MANIFEST = KIT / "sdk" / "SOURCE-MANIFEST.json"
 
 
 def mappings():
     pairs = []
     for name in ("linkit_sdk", "board_pins", "diagnostics"):
-        pairs.append((ROOT / "esp/S3_Pi_Module/components" / name,
+        pairs.append((ESP_ROOT / "S3_Pi_Module/components" / name,
                       KIT / "sdk/esp32/components" / name))
     for name in ("module_data_service", "module_control_service"):
-        pairs.append((ROOT / "esp/shared" / name, KIT / "sdk/esp32/components" / name))
+        pairs.append((ESP_ROOT / "shared" / name, KIT / "sdk/esp32/components" / name))
     for name in ("lcd_st7789", "ui_env", "power_guard"):
-        pairs.append((ROOT / "esp/S3_Pi_Module/components" / name,
+        pairs.append((ESP_ROOT / "S3_Pi_Module/components" / name,
                       KIT / "examples/smart-planter/firmware/components" / name))
     for name in ("pi_sensor_device", "lvgl"):
-        pairs.append((ROOT / "esp/shared" / name,
+        pairs.append((ESP_ROOT / "shared" / name,
                       KIT / "examples/smart-planter/firmware/components" / name))
     for name in ("main/main.c", "main/Kconfig.projbuild", "partitions.csv"):
-        pairs.append((ROOT / "esp/S3_Pi_Module" / name,
+        pairs.append((ESP_ROOT / "S3_Pi_Module" / name,
                       KIT / "examples/smart-planter/firmware" / name))
     pairs.append((ROOT / "pi_terminal/src/modules/api/pi_module_api.h", KIT / "sdk/include/pi_module_api.h"))
     for name in ("package_tool.py", "mock_module.py"):

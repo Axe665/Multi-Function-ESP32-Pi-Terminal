@@ -63,6 +63,10 @@ public:
     int pendingOutboxCount(qint64 nowMs) const;
     bool markOutboxSent(qint64 id, qint64 nowMs);
     bool markOutboxFailed(qint64 id, int tries, qint64 nextAtMs);
+    // 重投次数超过上限时放弃该批次：删行（不是标记），并把数据计入
+    // outbox_dropped 统计。7 天保留期是兜底，这条路径让「边持续拒收」
+    // 的数据更早停止占用队列。
+    bool dropOutbox(qint64 id);
 
 private:
     bool exec(const QString &sql);

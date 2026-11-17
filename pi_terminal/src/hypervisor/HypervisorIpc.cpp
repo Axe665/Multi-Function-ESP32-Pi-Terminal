@@ -64,7 +64,8 @@ QByteArray encode(const QJsonObject &message, QString *error)
 QJsonObject decode(const QByteArray &frame, QString *error)
 {
     if (error) error->clear();
-    if (frame.size() < 4 || frame.size() > kMaxFrameBytes + 4) {
+    // 线上帧 = 4 字节长度前缀 + payload；上限与 encode() 的 payload 口径对齐。
+    if (frame.size() < 4 || frame.size() > kMaxWireFrameBytes) {
         if (error) *error = QStringLiteral("invalid frame length");
         return {};
     }

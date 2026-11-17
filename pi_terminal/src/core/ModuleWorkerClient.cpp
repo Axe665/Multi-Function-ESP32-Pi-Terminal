@@ -2,252 +2,398 @@
 #include "core/WorkerIpc.h"
 
 #include <QCoreApplication>
-#include <QElapsedTimer>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QLocalSocket>
 #include <QProcess>
-#include <QRegularExpression>
+#include <QProcessEnvironment>
 #include <QTimer>
 
 namespace security {
 
-ModuleWorkerClient::ModuleWorkerClient(QObject *parent) : QObject(parent) {}
+ModuleWorkerClient::ModuleWorkerClient(QObject *parent) : QObject(parent)
+{
+    connectTimeout_.setSingleShot(true);
+    connectTimeout_.setInterval(WorkerIpc::kTimeoutMs);
+    connect(&connectTimeout_, &QTimer::timeout, this, &ModuleWorkerClient::onConnectTimeout);
+}
 
-ModuleWorkerClient::~ModuleWorkerClient() { stop({}); }
+ModuleWorkerClient::~ModuleWorkerClient() { stop(); }
 
 bool ModuleWorkerClient::start(const QString &session, const QString &libraryPath,
-                               const QJsonObject &transport) {
-    stop(session);
+                               const QJsonObject &transport)
+{
+    // §E-1：本函数只做参数校验与流程发起，**不做任何阻塞等待**。
+    // 结果经 started(ok, code) 回传；调用方（ModuleManager）据此决定
+    // 会话是否进入 loading_plugin 之外的下一态。
     errorCode_.clear();
     lastError_.clear();
-    degraded_ = false;
     if (session.isEmpty() || libraryPath.isEmpty()) {
-        errorCode_ = QStringLiteral("INVALID_MESSAGE");
-        lastError_ = QStringLiteral("session and library path are required");
+        setError(QStringLiteral("INVALID_MESSAGE"),
+                 QStringLiteral("session and library path are required"));
         return false;
+    }
+
+    // 清理上一会话。stop() 本身不阻塞（systemctl stop 走 detached），
+    // 但重建会话时必须确认旧 unit 真的停了：否则紧接着的 systemctl start
+    // 对已 active 的 unit 是 no-op，会连到仍持有模块句柄的旧 worker，
+    // load 必然 ATTACH_REJECTED。这次同步等待只在"已有旧会话"时发生
+    // （首次加载 unitName_ 为空，跳过），上限 2 s。
+    const QString previousUnit = unitName_;
+    stop();
+    if (!previousUnit.isEmpty()) {
+        QProcess stopper;
+        stopper.start(QStringLiteral("systemctl"),
+                      {QStringLiteral("stop"), previousUnit});
+        stopper.waitForFinished(2000);
     }
 
     session_ = session;
-    const QString unit = WorkerIpc::unitName(session);
-    const QString socketPath = WorkerIpc::socketPath(session);
+    libraryPath_ = libraryPath;
+    transport_ = transport;
+    unitName_ = WorkerIpc::unitName(session);
+    socketPath_ = WorkerIpc::socketPath(session);
+    degraded_ = false;
+    buffer_.clear();
+    nextRequestId_ = 1;
+    loadRequestId_ = 0;
+    connectElapsed_.start();
+    connectTimeout_.start();
 
-    // 先探测 systemd 能否管这个 unit：只有它能提供 DynamicUser 等隔离。
+    process_ = new QProcess(this);
+    process_->setProcessChannelMode(QProcess::SeparateChannels);
+    connect(process_, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
+            [this](int code, QProcess::ExitStatus) { onProcessFinished(code); });
+    connect(process_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError) {
+        onProcessError();
+    });
+    connect(process_, &QProcess::started, this, &ModuleWorkerClient::onProcessStarted);
+
+    // 探测 systemd 能否管这个 unit：只有它能提供 DynamicUser 等隔离。
     // 测试可以显式要求降级（直接 spawn worker），否则装了模板 unit 的机器上
     // 单元测试会走 systemd 分支，与「不依赖已安装单元」的断言冲突。
     const bool forceDegraded =
-        qEnvironmentVariable("ORANGE_PI_WORKER_FORCE_DEGRADED") == QLatin1String("1");
-    bool systemdManaged = false;
-    if (!forceDegraded) {
-        QProcess probe;
-        probe.start(QStringLiteral("systemctl"), {QStringLiteral("cat"), unit});
-        systemdManaged = probe.waitForFinished(1500) && probe.exitCode() == 0;
-    }
-
-    if (systemdManaged) {
-        // unit 存在：先清掉上一次运行留下的 socket，再交给 systemd 起进程。
-        // socket 由 worker 自己创建，宿主不代为创建（否则属主是宿主，越权）。
-        QFile::remove(socketPath);
-        QProcess starter;
-        starter.start(QStringLiteral("systemctl"), {QStringLiteral("start"), unit});
-        if (!starter.waitForFinished(WorkerIpc::kTimeoutMs) || starter.exitCode() != 0) {
-            errorCode_ = QStringLiteral("WORKER_UNAVAILABLE");
-            lastError_ = QString::fromUtf8(starter.readAllStandardError()).trimmed();
-            return false;
-        }
-        degraded_ = false;
+        qEnvironmentVariableIntValue("ORANGE_PI_WORKER_FORCE_DEGRADED") == 1;
+    if (forceDegraded) {
+        phase_ = Phase::StartingWorker;
+        startDegradedWorker();
     } else {
-        // 降级：本机无 systemd unit 时直接起 worker。明确标记 degraded，
-        // 这种情形不构成隔离证据（§0.4）。
-        workerProcess_ = new QProcess(this);
-        workerProcess_->setProcessChannelMode(QProcess::SeparateChannels);
-        QString workerBinary = qEnvironmentVariable("ORANGE_PI_MODULE_WORKER");
-        if (workerBinary.isEmpty()) {
-            const QString installed = QStringLiteral("/usr/libexec/orange-pi-terminal/module_worker");
-            const QString sibling = QCoreApplication::applicationDirPath() + QStringLiteral("/module_worker");
-            workerBinary = QFileInfo::exists(installed) ? installed : sibling;
-        }
-        // 降级模式下 worker 也走 socket；用降级 socket 名避免和 systemd 单元抢路径。
-        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
-        env.insert(QStringLiteral("ORANGE_PI_WORKER_SOCKET"), socketPath);
-        workerProcess_->setProcessEnvironment(env);
-        workerProcess_->start(workerBinary, {});
-        if (!workerProcess_->waitForStarted(1500)) {
-            lastError_ = workerProcess_->errorString();
-            errorCode_ = QStringLiteral("WORKER_UNAVAILABLE");
-            delete workerProcess_;
-            workerProcess_ = nullptr;
-            return false;
-        }
-        degraded_ = true;
-        connect(workerProcess_, &QProcess::finished, this, [this](int code, QProcess::ExitStatus) {
-            emit workerExited(code);
-        });
-    }
-
-    // 连 socket。worker 启动到 listen 之间有窗口期，重试到超时。
-    socket_ = new QLocalSocket(this);
-    QElapsedTimer timer;
-    timer.start();
-    while (timer.elapsed() < WorkerIpc::kTimeoutMs) {
-        socket_->connectToServer(socketPath);
-        if (socket_->waitForConnected(200)) break;
-        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
-    }
-    if (socket_->state() != QLocalSocket::ConnectedState) {
-        errorCode_ = QStringLiteral("WORKER_UNAVAILABLE");
-        lastError_ = socket_->errorString();
-        delete socket_;
-        socket_ = nullptr;
-        return false;
-    }
-    connect(socket_, &QLocalSocket::readyRead, this, [this] {
-        buffer_.append(socket_->readAll());
-        // 只缓冲；真正的解析在 request() 的同步循环里做。
-    });
-
-    // 第一条请求带库路径与 transport，由 worker 自己加载并 attach。
-    QJsonObject body{{"library", libraryPath}, {"transport", transport}};
-    QJsonObject response;
-    if (!request(QStringLiteral("publishSample"), body, &response)) {
-        if (errorCode_.isEmpty()) errorCode_ = QStringLiteral("WORKER_UNAVAILABLE");
-        // 启动失败必须把连接与进程一起收掉：否则 isRunning() 仍然为真，
-        // 调用方会以为 worker 可用，后续发送只会拿到 TIMEOUT。
-        stop(session);
-        return false;
-    }
-    const QString code = response.value("code").toString();
-    if (code != QLatin1String("OK")) {
-        // worker 侧把库加载失败与 attach 拒绝分成了不同错误码，原样上抛，
-        // 便于界面区分"部署问题"与"模块拒绝"。
-        errorCode_ = code;
-        lastError_ = QStringLiteral("worker refused: ") + code;
-        stop(session);
-        return false;
+        phase_ = Phase::Probing;
+        process_->start(QStringLiteral("systemctl"),
+                        {QStringLiteral("cat"), unitName_});
     }
     return true;
 }
 
-void ModuleWorkerClient::stop(const QString &session) {
-    if (socket_) {
-        QJsonObject response;
-        request(QStringLiteral("stop"), {}, &response);
-        socket_->disconnectFromServer();
-        if (socket_->state() != QLocalSocket::UnconnectedState) socket_->waitForDisconnected(500);
-        delete socket_;
-        socket_ = nullptr;
+void ModuleWorkerClient::startDegradedWorker()
+{
+    // 降级：本机无 systemd unit 时直接起 worker。明确标记 degraded，
+    // 这种情形不构成隔离证据（§0.4）。
+    degraded_ = true;
+    QString workerBinary = qEnvironmentVariable("ORANGE_PI_MODULE_WORKER");
+    if (workerBinary.isEmpty()) {
+        const QString installed = QStringLiteral("/usr/libexec/orange-pi-terminal/module_worker");
+        const QString sibling = QCoreApplication::applicationDirPath()
+            + QStringLiteral("/module_worker");
+        workerBinary = QFileInfo::exists(installed) ? installed : sibling;
     }
-    if (workerProcess_) {
-        workerProcess_->closeWriteChannel();
-        if (!workerProcess_->waitForFinished(1000)) workerProcess_->kill();
-        delete workerProcess_;
-        workerProcess_ = nullptr;
-    }
-    if (!session_.isEmpty()) {
-        QProcess stopper;
-        stopper.start(QStringLiteral("systemctl"),
-                      {QStringLiteral("stop"), WorkerIpc::unitName(session_)});
-        stopper.waitForFinished(WorkerIpc::kTimeoutMs);
-    }
-    buffer_.clear();
-    session_.clear();
-    Q_UNUSED(session)
+    // 降级模式下 worker 也走 socket；用降级 socket 名避免和 systemd 单元抢路径。
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    env.insert(QStringLiteral("ORANGE_PI_WORKER_SOCKET"), socketPath_);
+    process_->setProcessEnvironment(env);
+    process_->start(workerBinary, {});
 }
 
-bool ModuleWorkerClient::isRunning() const {
+void ModuleWorkerClient::onProcessStarted()
+{
+    if (phase_ != Phase::StartingWorker) return;
+    // 长期运行的降级 worker 已起来：开始连 socket。
+    phase_ = Phase::Connecting;
+    tryConnect();
+}
+
+void ModuleWorkerClient::onProcessFinished(int code)
+{
+    if (phase_ == Phase::Probing) {
+        // `systemctl cat <unit>`：退出码 0 = unit 存在，交给 systemd 起。
+        if (code == 0) {
+            phase_ = Phase::StartingUnit;
+            process_->start(QStringLiteral("systemctl"),
+                            {QStringLiteral("start"), unitName_});
+        } else {
+            phase_ = Phase::StartingWorker;
+            startDegradedWorker();
+        }
+        return;
+    }
+    if (phase_ == Phase::StartingUnit) {
+        if (code != 0) {
+            setError(QStringLiteral("WORKER_UNAVAILABLE"),
+                     QString::fromUtf8(process_->readAllStandardError()).trimmed());
+            finishStart(false);
+            return;
+        }
+        phase_ = Phase::Connecting;
+        tryConnect();
+        return;
+    }
+    if (phase_ == Phase::StartingWorker || phase_ == Phase::Connecting
+        || phase_ == Phase::Loading) {
+        // 启动阶段/加载阶段的 worker 退出：按启动失败处理，不能假装成功。
+        setError(QStringLiteral("WORKER_UNAVAILABLE"),
+                 QStringLiteral("worker exited during startup"));
+        finishStart(false);
+        return;
+    }
+    // 已加载后 worker 自行退出：宿主必须存活，只报告。
+    emit workerExited(code);
+}
+
+void ModuleWorkerClient::onProcessError()
+{
+    if (phase_ == Phase::Idle) return;
+    setError(QStringLiteral("WORKER_UNAVAILABLE"),
+             process_ ? process_->errorString() : QString());
+    finishStart(false);
+}
+
+void ModuleWorkerClient::tryConnect()
+{
+    if (phase_ != Phase::Connecting) return;
+    if (socket_) {
+        socket_->disconnect(this);
+        socket_->abort();
+        socket_->deleteLater();
+        socket_ = nullptr;
+    }
+    socket_ = new QLocalSocket(this);
+    connect(socket_, &QLocalSocket::connected, this, &ModuleWorkerClient::onSocketConnected);
+    connect(socket_, &QLocalSocket::errorOccurred, this, [this](QLocalSocket::LocalSocketError) {
+        onSocketError();
+    });
+    connect(socket_, &QLocalSocket::readyRead, this, &ModuleWorkerClient::onSocketReadyRead);
+    socket_->connectToServer(socketPath_);
+}
+
+void ModuleWorkerClient::onSocketError()
+{
+    if (phase_ == Phase::Connecting) {
+        // worker 启动到 listen 之间有窗口期，重试到全局超时（不阻塞等待）。
+        if (connectElapsed_.elapsed() < WorkerIpc::kTimeoutMs) {
+            QTimer::singleShot(100, this, [this] { tryConnect(); });
+            return;
+        }
+        setError(QStringLiteral("WORKER_UNAVAILABLE"),
+                 socket_ ? socket_->errorString() : QString());
+        finishStart(false);
+        return;
+    }
+    if (phase_ == Phase::Loading) {
+        setError(QStringLiteral("WORKER_UNAVAILABLE"),
+                 socket_ ? socket_->errorString() : QString());
+        finishStart(false);
+    }
+}
+
+void ModuleWorkerClient::onSocketConnected()
+{
+    if (phase_ != Phase::Connecting) return;
+    phase_ = Phase::Loading;
+    loadRequestId_ = nextRequestId_++;
+    // 第一条请求：加载模块库并 on_attach（§E-5：独立的 load op）。
+    const QJsonObject body{{"library", libraryPath_}, {"transport", transport_}};
+    if (!writeFrame(WorkerIpc::request(loadRequestId_, QStringLiteral("load"), body))) {
+        finishStart(false);
+    }
+}
+
+void ModuleWorkerClient::onSocketReadyRead()
+{
+    if (!socket_) return;
+    buffer_.append(socket_->readAll());
+    while (buffer_.size() >= 4) {
+        const quint32 declared = quint32(quint8(buffer_[0])) | (quint32(quint8(buffer_[1])) << 8)
+            | (quint32(quint8(buffer_[2])) << 16) | (quint32(quint8(buffer_[3])) << 24);
+        if (declared > quint32(WorkerIpc::kMaxMessageBytes)) {
+            // 超长立即断开，按 §5 的要求。
+            setError(QStringLiteral("INVALID_MESSAGE"),
+                     QStringLiteral("worker frame exceeds kMaxMessageBytes"));
+            finishStart(false);
+            stop();
+            return;
+        }
+        if (quint32(buffer_.size()) < declared + 4) break;
+        const QByteArray frame = buffer_.left(int(declared) + 4);
+        buffer_.remove(0, int(declared) + 4);
+        const QJsonObject message = WorkerIpc::decode(frame);
+        if (message.isEmpty()) {
+            // §E-4：WorkerIpc.h 要求「失败返回空对象，调用方必须当拒绝处理」。
+            // 旧实现 continue 掉，最后只报 TIMEOUT，协议错误无法定位。
+            setError(QStringLiteral("INVALID_MESSAGE"),
+                     QStringLiteral("worker sent a malformed frame"));
+            if (phase_ != Phase::Idle) {
+                finishStart(false);
+            } else {
+                emit requestFailed(QStringLiteral("decode"), errorCode_);
+            }
+            stop();
+            return;
+        }
+        dispatch(message);
+    }
+}
+
+void ModuleWorkerClient::dispatch(const QJsonObject &message)
+{
+    const QString op = message.value(QStringLiteral("op")).toString();
+    if (op == QLatin1String("reportState")) {
+        const QJsonObject payload = message.value(QStringLiteral("body")).toObject();
+        emit eventReceived(payload.value(QStringLiteral("type")).toString(),
+                           payload.value(QStringLiteral("json")).toString());
+        return;
+    }
+    if (op == QLatin1String("appRequest")) {
+        const QJsonObject body = message.value(QStringLiteral("body")).toObject();
+        QJsonObject result;
+        if (appRequestHandler_)
+            result = appRequestHandler_(body);
+        else
+            result.insert(QStringLiteral("response"),
+                          QStringLiteral("{\"ok\":false,\"error\":\"app API unavailable\"}"));
+        const QJsonObject reply{
+            {QStringLiteral("app_request_id"), body.value(QStringLiteral("app_request_id"))},
+            {QStringLiteral("response"), result.value(QStringLiteral("response")).toString()}};
+        writeFrame(WorkerIpc::request(0, QStringLiteral("appResponse"), reply));
+        return;
+    }
+
+    const quint64 id = quint64(message.value(QStringLiteral("request_id")).toDouble());
+    const QString code = message.value(QStringLiteral("code")).toString();
+    if (phase_ == Phase::Loading && id == loadRequestId_) {
+        if (code == QLatin1String("OK")) {
+            phase_ = Phase::Idle;
+            connectTimeout_.stop();
+            // 延迟一轮事件循环再通知：避免宿主在 worker 自己的回调栈上
+            // 卸载/析构本对象（unload 会 delete worker）。
+            QTimer::singleShot(0, this, [this] { emit started(true, QString()); });
+        } else {
+            setError(code, QStringLiteral("worker refused: ") + code);
+            finishStart(false);
+        }
+        return;
+    }
+    // 业务数据/动作的响应：宿主不等待，但失败必须可见。
+    if (code != QLatin1String("OK") && !op.isEmpty()) {
+        const QString failedOp = op;
+        const QString failedCode = code;
+        QTimer::singleShot(0, this, [this, failedOp, failedCode] {
+            emit requestFailed(failedOp, failedCode);
+        });
+    }
+}
+
+void ModuleWorkerClient::onConnectTimeout()
+{
+    if (phase_ == Phase::Idle) return;
+    setError(QStringLiteral("TIMEOUT"),
+             QStringLiteral("worker did not respond within timeout"));
+    finishStart(false);
+}
+
+void ModuleWorkerClient::finishStart(bool ok)
+{
+    connectTimeout_.stop();
+    if (!ok) {
+        if (lastError_.isEmpty() && !errorCode_.isEmpty())
+            lastError_ = QStringLiteral("worker refused: ") + errorCode_;
+        // 启动失败必须把连接与进程一起收掉，否则 isRunning() 仍为真。
+        const QString code = errorCode_;
+        stop();
+        QTimer::singleShot(0, this, [this, code] { emit started(false, code); });
+    }
+}
+
+void ModuleWorkerClient::stop()
+{
+    connectTimeout_.stop();
+    if (socket_) {
+        if (socket_->state() == QLocalSocket::ConnectedState) {
+            // 尽力通知 worker 退出，不等响应（非阻塞）。
+            socket_->write(WorkerIpc::encode(WorkerIpc::request(0, QStringLiteral("stop"), {})));
+            socket_->flush();
+        }
+        socket_->disconnect(this);
+        socket_->abort();
+        socket_->deleteLater();
+        socket_ = nullptr;
+    }
+    if (process_) {
+        process_->disconnect(this);
+        if (process_->state() != QProcess::NotRunning) process_->kill();
+        process_->deleteLater();
+        process_ = nullptr;
+    }
+    buffer_.clear();
+    if (!unitName_.isEmpty()) {
+        // systemctl stop 交给 detached 子进程：不阻塞 GUI 线程。
+        QProcess::startDetached(QStringLiteral("systemctl"),
+                                {QStringLiteral("stop"), unitName_});
+    }
+    phase_ = Phase::Idle;
+    session_.clear();
+    connectElapsed_.invalidate();
+}
+
+bool ModuleWorkerClient::isRunning() const
+{
     return socket_ && socket_->state() == QLocalSocket::ConnectedState;
 }
 
-bool ModuleWorkerClient::sendData(const QByteArray &payload) {
-    if (!isRunning()) return false;
+bool ModuleWorkerClient::writeFrame(const QJsonObject &request)
+{
+    if (!socket_ || socket_->state() != QLocalSocket::ConnectedState) {
+        setError(QStringLiteral("WORKER_UNAVAILABLE"));
+        return false;
+    }
+    const QByteArray frame = WorkerIpc::encode(request);
+    if (socket_->write(frame) != frame.size()) {
+        setError(QStringLiteral("WRITE_FAILED"), socket_->errorString());
+        return false;
+    }
+    socket_->flush();
+    return true;
+}
+
+bool ModuleWorkerClient::sendData(const QByteArray &payload)
+{
+    if (!isRunning()) {
+        setError(QStringLiteral("WORKER_UNAVAILABLE"));
+        return false;
+    }
     if (payload.size() > LaneGate::kMaxBusinessPayload) {
-        errorCode_ = QStringLiteral("INVALID_MESSAGE");
+        setError(QStringLiteral("INVALID_MESSAGE"));
         return false;
     }
     // 业务数据的 op 是 publishSample（把数据交给模块），不是 readOwnRecords。
+    // §E-1：写帧即返回；worker 的拒绝经 requestFailed 异步上报。
     const QJsonObject body{{"payload", QString::fromLatin1(payload.toBase64())}};
-    QJsonObject response;
-    return request(QStringLiteral("publishSample"), body, &response)
-        && response.value("code").toString() == QLatin1String("OK");
+    return writeFrame(WorkerIpc::request(nextRequestId_++, QStringLiteral("publishSample"), body));
 }
 
-bool ModuleWorkerClient::invokeAction(const QString &action) {
+bool ModuleWorkerClient::invokeAction(const QString &action)
+{
     if (!isRunning() || action.isEmpty() || action.size() > 64) {
-        errorCode_ = QStringLiteral("INVALID_MESSAGE");
+        setError(QStringLiteral("INVALID_MESSAGE"));
         return false;
     }
-    QJsonObject response;
-    return request(QStringLiteral("invokeAction"), {{"action", action}}, &response)
-        && response.value("code").toString() == QLatin1String("OK");
+    return writeFrame(WorkerIpc::request(nextRequestId_++, QStringLiteral("invokeAction"),
+                                         {{"action", action}}));
 }
 
-bool ModuleWorkerClient::request(const QString &op, const QJsonObject &body, QJsonObject *response) {
-    if (!isRunning() || response == nullptr) {
-        errorCode_ = QStringLiteral("WORKER_UNAVAILABLE");
-        return false;
-    }
-    const quint64 id = nextRequestId_++;
-    const QByteArray frame = WorkerIpc::encode(WorkerIpc::request(id, op, body));
-    socket_->write(frame);
-    if (!socket_->waitForBytesWritten(WorkerIpc::kTimeoutMs)) {
-        errorCode_ = QStringLiteral("TIMEOUT");
-        return false;
-    }
-
-    // 同步等响应：P0 的请求都是短操作，不需要并发。
-    // worker 可能先发若干 reportState 事件，只等一次会被当成超时。
-    QElapsedTimer timer;
-    timer.start();
-    while (timer.elapsed() < WorkerIpc::kTimeoutMs) {
-        while (socket_->bytesAvailable() > 0) buffer_.append(socket_->readAll());
-        while (buffer_.size() >= 4) {
-            const quint32 declared = quint32(quint8(buffer_[0])) | (quint32(quint8(buffer_[1])) << 8)
-                | (quint32(quint8(buffer_[2])) << 16) | (quint32(quint8(buffer_[3])) << 24);
-            if (declared > quint32(WorkerIpc::kMaxMessageBytes)) {
-                // 超长立即断开，按 §5 的要求。
-                errorCode_ = QStringLiteral("INVALID_MESSAGE");
-                stop({});
-                return false;
-            }
-            if (quint32(buffer_.size()) < declared + 4) break;
-            const QByteArray frameBytes = buffer_.left(int(declared) + 4);
-            buffer_.remove(0, int(declared) + 4);
-            const QJsonObject message = WorkerIpc::decode(frameBytes);
-            if (message.isEmpty()) continue;
-            if (message.value("op").toString() == QLatin1String("reportState")) {
-                const QJsonObject payload = message.value("body").toObject();
-                emit eventReceived(payload.value("type").toString(), payload.value("json").toString());
-                continue;
-            }
-            if (message.value("op").toString() == QLatin1String("appRequest")) {
-                const QJsonObject body = message.value("body").toObject();
-                QJsonObject result;
-                if (appRequestHandler_)
-                    result = appRequestHandler_(body);
-                else
-                    result.insert(QStringLiteral("response"),
-                                  QStringLiteral("{\"ok\":false,\"error\":\"app API unavailable\"}"));
-                const QJsonObject reply{
-                    {QStringLiteral("app_request_id"), body.value(QStringLiteral("app_request_id"))},
-                    {QStringLiteral("response"), result.value(QStringLiteral("response")).toString()}};
-                socket_->write(WorkerIpc::encode(
-                    WorkerIpc::request(0, QStringLiteral("appResponse"), reply)));
-                socket_->flush();
-                continue;
-            }
-            if (static_cast<quint64>(message.value("request_id").toDouble()) != id) continue;
-            *response = message;
-            return true;
-        }
-        if (!socket_->waitForReadyRead(qMax<qint64>(50, WorkerIpc::kTimeoutMs - timer.elapsed()))) {
-            if (socket_->state() != QLocalSocket::ConnectedState) {
-                errorCode_ = QStringLiteral("WORKER_UNAVAILABLE");
-                return false;
-            }
-        }
-    }
-    errorCode_ = QStringLiteral("TIMEOUT");
-    return false;
+void ModuleWorkerClient::setError(const QString &code, const QString &message)
+{
+    errorCode_ = code;
+    if (!message.isEmpty()) lastError_ = message;
 }
 
 }  // namespace security

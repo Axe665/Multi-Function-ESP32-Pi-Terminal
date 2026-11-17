@@ -1,5 +1,6 @@
 #include "hypervisor/AdviceTextWriter.h"
 
+#include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -8,6 +9,11 @@
 #include <QStandardPaths>
 
 #include <cmath>
+
+#ifdef Q_OS_UNIX
+#include <csignal>
+#include <unistd.h>
+#endif
 
 namespace hypervisor {
 
@@ -58,6 +64,16 @@ const QStringList &knownUnits()
 
 }  // namespace
 
+AdviceTextWriter::AdviceTextWriter()
+{
+    // 方案 §4.1：模型子进程空闲 60 s 退出。定时器必须在本对象所属线程创建
+    // （AdviceAsyncWorker 在 worker 线程 new 本对象），否则 timeout 会投递到
+    // 主线程而 QProcess 在 worker 线程，跨线程操作 QProcess 会崩。
+    idleTimer_.setSingleShot(true);
+    idleTimer_.setInterval(kIdleExitMs);
+    QObject::connect(&idleTimer_, &QTimer::timeout, &idleTimer_, [this] { stopForIdle(); });
+}
+
 void AdviceTextWriter::setBackend(const QString &executable, const QString &modelDir)
 {
     executable_ = executable;
@@ -75,8 +91,9 @@ void AdviceTextWriter::setModelVariant(const QString &variant)
     modelVariant_ = next;
     // 换模型必须重启子进程（可执行只在 ensureStarted 用 --model 拉起一次）。
     if (process_.state() != QProcess::NotRunning) {
+        expectExit_ = true;
         process_.closeWriteChannel();
-        if (!process_.waitForFinished(1000)) process_.kill();
+        if (!process_.waitForFinished(1000)) killProcessTree();
     }
 }
 
@@ -112,11 +129,71 @@ void AdviceTextWriter::noteCrash()
         qWarning("advice text backend disabled after %d consecutive crashes", crashCount_);
 }
 
+void AdviceTextWriter::drainStderr()
+{
+    const QByteArray chunk = process_.readAllStandardError();
+    if (chunk.isEmpty()) return;
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    const int lines = chunk.count('\n') + (chunk.endsWith('\n') ? 0 : 1);
+    stderrLines_ += lines;
+    // 限流：每 5 s 最多转发一条摘要，其余只累加计数。目的是「读掉管道」而不是
+    // 把嗓门开大——不读才是真问题（缓冲无界增长）。
+    if (lastStderrLogMs_ != 0 && now - lastStderrLogMs_ < 5000) {
+        stderrDropped_ += lines;
+        return;
+    }
+    lastStderrLogMs_ = now;
+    QString text = QString::fromUtf8(chunk).trimmed();
+    if (text.size() > 400) text = text.left(400) + QStringLiteral("…");
+    qInfo("advice text backend stderr (+%d lines, dropped %d): %s",
+          lines, stderrDropped_, qPrintable(text));
+    stderrDropped_ = 0;
+}
+
+void AdviceTextWriter::killProcessTree()
+{
+    // 后端会自己再拉起 llama-server / llama-cli。只 kill 直接子进程会留下
+    // 孤儿并占住固定端口，导致下一次拉起永远就绪不了（文案生成永久降级）。
+    // 子进程由 setsid() 起成独立进程组（见 ensureStarted），这里按 pgid 整组杀。
+    expectExit_ = true;
+    const qint64 pid = process_.processId();
+#ifdef Q_OS_UNIX
+    if (pid > 1) ::kill(static_cast<pid_t>(-pid), SIGKILL);
+#endif
+    process_.kill();
+    // SIGKILL 是异步的：不等它真的退出，QProcess 可能仍报 Running，下一次
+    // ensureStarted() 会误判「已在运行」而继续对死进程写帧，表现成永久
+    // response timeout。这里同步收尾，保证状态回到 NotRunning。
+    if (process_.state() != QProcess::NotRunning)
+        process_.waitForFinished(1000);
+}
+
+void AdviceTextWriter::armIdleTimer()
+{
+    if (process_.state() == QProcess::Running) idleTimer_.start();
+}
+
+void AdviceTextWriter::stopForIdle()
+{
+    if (process_.state() == QProcess::NotRunning) return;
+    // 空闲退出是**预期**退出，不参与熔断计数。
+    expectExit_ = true;
+    process_.closeWriteChannel();
+    if (process_.waitForFinished(1000)) {
+        qInfo("advice text backend exited after %d ms idle", kIdleExitMs);
+        return;
+    }
+    killProcessTree();
+    qInfo("advice text backend force-exited after %d ms idle", kIdleExitMs);
+}
+
 void AdviceTextWriter::shutdown()
 {
+    idleTimer_.stop();
     if (process_.state() != QProcess::NotRunning) {
+        expectExit_ = true;
         process_.closeWriteChannel();
-        if (!process_.waitForFinished(1000)) process_.kill();
+        if (!process_.waitForFinished(1000)) killProcessTree();
     }
 }
 
@@ -128,13 +205,52 @@ bool AdviceTextWriter::ensureStarted(QString *error)
         return false;
     }
     // 约定：可执行读 stdin 行分隔 JSON，模型路径由第一个参数给出。
+    expectExit_ = false;   // 上一次的预期退出标记不能跨进程泄漏
     process_.setProcessChannelMode(QProcess::SeparateChannels);
+    // stderr 必须读掉（llama.cpp 每次推理都打日志），否则 QProcess 内部缓冲
+    // 无界增长。老连接只建一次，这里用唯一连接避免重启后重复投递。
+    // 注意：AdviceTextWriter 不是 QObject，连接上下文只能给 &process_，
+    // 不能给 this（QObject::connect 的 context 形参类型是 QObject*）。
+    QObject::disconnect(&process_, nullptr, &process_, nullptr);
+    QObject::connect(&process_, &QProcess::readyReadStandardError, &process_,
+                     [this] { drainStderr(); });
+    // 方案 §4.8：子进程在两次请求之间自己崩掉时，也要计入连续崩溃熔断。
+    QObject::connect(&process_, &QProcess::finished, &process_,
+            [this](int exitCode, QProcess::ExitStatus status) {
+                drainStderr();
+                if (expectExit_) {
+                    expectExit_ = false;
+                    return;
+                }
+                if (status == QProcess::CrashExit || exitCode != 0) {
+                    qWarning("advice text backend exited unexpectedly (code %d, status %d)",
+                             exitCode, static_cast<int>(status));
+                    noteCrash();
+                }
+            });
+    QObject::connect(&process_, &QProcess::errorOccurred, &process_,
+                     [this](QProcess::ProcessError error) {
+        // FailedToStart 已在 waitForStarted 分支计数，这里只兜进程运行期出错。
+        if (error == QProcess::FailedToStart) return;
+        // 主动 kill（超时/空闲退出/换实例）是预期退出，不参与熔断计数；
+        // 标记留给 finished 回调消费，避免一次 kill 被 error + finished 记两次。
+        if (expectExit_) return;
+        qWarning("advice text backend process error %d", static_cast<int>(error));
+        noteCrash();
+    });
+#ifdef Q_OS_UNIX
+    // 让子进程成为新会话/进程组首领，killProcessTree() 才能整组清理。
+    process_.setChildProcessModifier([] { ::setsid(); });
+#endif
     process_.start(executable_, {QStringLiteral("--model"), modelPath()});
     if (!process_.waitForStarted(5000)) {
         if (error) *error = QStringLiteral("cannot start %1").arg(executable_);
         noteCrash();
         return false;
     }
+    stderrLines_ = 0;
+    stderrDropped_ = 0;
+    lastStderrLogMs_ = 0;
     return true;
 }
 
@@ -145,16 +261,22 @@ QJsonObject AdviceTextWriter::request(const QJsonObject &message, int timeoutMs,
     process_.write(frame);
     if (!process_.waitForBytesWritten(timeoutMs)) {
         if (error) *error = QStringLiteral("write timeout");
-        process_.kill();
+        // 整组杀：后端拉起的 llama-server 也要一起清掉，否则端口被孤儿占住。
+        killProcessTree();
         noteCrash();
         return {};
     }
     // 行分隔：读到第一个换行为止。
+    // 读超时必须给总预算：单次 waitForReadyRead 超时只说明「这段时间没数据」，
+    // 若后端持续吐字节但不给换行，while 会无限循环占住 worker 线程。
+    const qint64 readDeadline = QDateTime::currentMSecsSinceEpoch() + timeoutMs;
     QByteArray line;
     while (!process_.canReadLine()) {
-        if (!process_.waitForReadyRead(qMin(timeoutMs, kResponseTimeoutMs))) {
+        const qint64 left = readDeadline - QDateTime::currentMSecsSinceEpoch();
+        if (left <= 0 || !process_.waitForReadyRead(static_cast<int>(qMin<qint64>(left, kResponseTimeoutMs)))) {
             if (error) *error = QStringLiteral("response timeout");
-            process_.kill();
+            // 整组杀：后端拉起的 llama-server 也要一起清掉，否则端口被孤儿占住。
+            killProcessTree();
             noteCrash();
             return {};
         }
@@ -282,6 +404,16 @@ QString AdviceTextWriter::ruleTemplate(const Input &input)
 }
 
 AdviceTextWriter::Result AdviceTextWriter::write(const Input &input, int timeoutMs)
+{
+    // 方案 §4.1：空闲 60 s 退出。请求期间必须停表，否则一次慢推理
+    // （Pi 3B 实测 17–45 s）会被空闲计时器半路杀掉。
+    idleTimer_.stop();
+    const Result result = writeInternal(input, timeoutMs);
+    armIdleTimer();
+    return result;
+}
+
+AdviceTextWriter::Result AdviceTextWriter::writeInternal(const Input &input, int timeoutMs)
 {
     Result result;
     // 方案 §4.3：判断归规则/ONNX，模型只负责写文案。因此「模型写了」与

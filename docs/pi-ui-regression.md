@@ -53,7 +53,7 @@
 
 独立修复优先扩展已有回归场景或原生测试，不要求每次另建临时脚本。只清理自动生成的图片、日志、字节码和一次性验证产物；保留通用脚本、长期测试、必要测试素材和报告中仍需追踪的问题。
 
-ARM64 产物按部署约定先在 PC 上使用 aarch64 工具链和 Pi Qt 6.4 target sysroot 交叉编译，并确认 ELF 架构；Pi 只运行目标机回归。主程序现依赖 `terminal_system`、`terminal_music`、`terminal_ui` 三个动态库，必须同步完整运行目录而非单个可执行文件，参见 `docs/native-runtime-modules.md`。然后执行：
+ARM64 产物按部署约定先在 PC 上使用 aarch64 工具链和 Pi Qt 6.5.3 target sysroot 交叉编译，并确认 ELF 架构；Pi 只运行目标机回归。主程序现依赖 `terminal_system`、`terminal_music`、`terminal_ui` 三个动态库，必须同步完整运行目录而非单个可执行文件，参见 `docs/native-runtime-modules.md`。然后执行：
 
 ```sh
 python3 pi_terminal/tests/screenshot_regression.py \
@@ -81,7 +81,10 @@ python3 pi_terminal/tests/screenshot_regression.py \
 
 这不是全部 CTest 或 Pi 验收：Xvfb 渲染器为 llvmpipe，host 截图不验证 GPU 模糊像素。启动日志仍可见两条无 QML 位置的 Qt 内部 `Detected recursive rearrange` 警告（审计开始前），不能宣称日志完全无警告；外部网页脚本和宿主多媒体/托盘环境警告也须单独区分。此次未部署或重启 Pi，实机及物理触摸仍需另验。
 
-## Qt 6.4.2 基线下的差异（2026-11-04）
+## 历史：Qt 6.4.2 基线下的差异（2026-11-04，**已废弃**）
+
+> 项目已于 2026-11 整体迁移到 **Qt 6.5.3**，`linux-qt642` preset 与 6.4 基线口径均已移除。
+> 本节保留当时的事实记录（6.4.x 上 `--ui-audit` 会跳过两个用例），不再作为当前行为依据。
 
 - `ui_responsive_touch` 与 `ui_highdpi_touch` 在 **Qt 6.4.2 + Xvfb** 下返回 77（CTest 记为
   `Skipped`）：`--ui-audit` 的多尺寸 resize 在页面切换后进入
@@ -93,5 +96,5 @@ python3 pi_terminal/tests/screenshot_regression.py \
   需要 `qt6-declarative-private-dev`。缺失时主程序退化为仅 `QGuiApplication::setFont()`：
   构建、启动、交互都不受影响，只是 Material 控件的字体族沿用样式默认值（日志
   `font-theme: QQuickTheme private API unavailable`）。
-- 两套构建入口：`linux-qt642`（系统 Qt，目标机基线）与 `linux-qt653`（作者 SDK）。同一份
-  源码、两套 preset，`env.sh` 会打印实际使用的 Qt 版本并拒绝低于 6.4.0 的安装。
+- 构建入口：`linux-qt653`（Qt 6.5.3，全项目唯一基线）。`env.sh` 会打印实际使用的 Qt
+  版本并拒绝低于 6.5.0 的安装；原 `linux-qt642` preset 已随 6.4 基线一起移除。

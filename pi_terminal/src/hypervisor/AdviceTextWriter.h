@@ -6,6 +6,7 @@
 #include <QProcess>
 #include <QString>
 #include <QStringList>
+#include <QTimer>
 #include <QVector>
 
 namespace hypervisor {
@@ -21,6 +22,7 @@ namespace hypervisor {
 // 调用方直接走模板，不影响 daemon 主循环。
 class AdviceTextWriter {
 public:
+    AdviceTextWriter();
     // 方案 §4.3：端侧输出 ≤40 字、p95 ≤15 s。
     static constexpr int kMaxChars = 40;
     // 方案 §11.2：文案生成 p95 ≤15 s。生成跑在 worker 线程（AdviceAsyncWorker），
@@ -41,6 +43,8 @@ public:
     static constexpr auto kModelName = "advice-270m";
     // 方案 §4.8：连续 3 次崩溃后本会话不再拉起子进程。
     static constexpr int kMaxCrashes = 3;
+    // 方案 §4.1：模型子进程空闲 60 s 退出（mt-hypervisor-model 的形态约定）。
+    static constexpr int kIdleExitMs = 60000;
 
     struct Input {
         QString metric;
@@ -75,7 +79,9 @@ public:
 
     void setBackend(const QString &executable, const QString &modelDir);
     QString executable() const { return executable_; }
-    // 本地模型档位："full"（高质量慢速，239 MB）或 "fast"（裁剪版，81 MB）。
+    // 本地模型档位："fast"（裁剪版 81 MB，默认）或 "full"（高质量慢速 238 MB）。
+    // 默认 fast 的理由：附录 G 的体积区间是「裁剪后 60–90 MB」，full 超出 66%，
+    // 且 mt-hypervisor 的 MemoryMax=320M 下 full 首次加载容易触 OOM。
     // 切换会重启常驻子进程；UI 在「智能建议助手 → 本地推理」里改。
     void setModelVariant(const QString &variant);
     QString modelVariant() const { return modelVariant_; }
@@ -103,10 +109,23 @@ public:
 
 private:
     bool ensureStarted(QString *error);
-    QString modelVariant_ = QStringLiteral("full");
+    // write() 的包装：请求期间停掉空闲计时器，返回后重新计时，
+    // 避免「正在推理时被空闲退出打断」。
+    Result writeInternal(const Input &input, int timeoutMs);
+    QString modelVariant_ = QStringLiteral("fast");
     QJsonObject request(const QJsonObject &message, int timeoutMs, QString *error);
 
     void noteCrash();
+    // 子进程 stderr 必须持续读掉：llama.cpp 每次推理都往 stderr 打日志，
+    // 只写不读会让 QProcess 内部缓冲无界增长（长时间运行必然 OOM）。
+    // 日志按「行数 + 时间窗」双重限流后转发，避免把 daemon 日志刷满。
+    void drainStderr();
+    // 杀整个进程组：后端会再拉起 llama-server 之类的孙子进程，
+    // 只 kill 直接子进程会把它们留成孤儿（并占住固定端口）。
+    void killProcessTree();
+    // 空闲 60 s 后优雅退出子进程（方案 §4.1），下次请求由 ensureStarted 重新拉起。
+    void armIdleTimer();
+    void stopForIdle();
 
     QString executable_;
     QString modelDir_;
@@ -114,6 +133,13 @@ private:
     double minLogprob_ = kDefaultMinLogprob;
     QProcess process_;
     int crashCount_ = 0;
+    // 子进程已退出但尚未被 waitForFinished 回收时，finished 信号会异步到达；
+    // 自己在 kill 前置位，避免「主动 kill」被记成一次崩溃（重复计熔断）。
+    bool expectExit_ = false;
+    int stderrLines_ = 0;
+    int stderrDropped_ = 0;
+    qint64 lastStderrLogMs_ = 0;
+    QTimer idleTimer_;
 };
 
 }  // namespace hypervisor

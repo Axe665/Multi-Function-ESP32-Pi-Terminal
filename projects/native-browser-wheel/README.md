@@ -14,7 +14,7 @@
 
 ## 构建
 
-要求 CMake 3.21+、C++17、Qt 6.4+（Quick/QuickControls2/WebEngineQuick/QuickTest）及 Qt 所需的 OpenGL 开发头文件。
+要求 CMake 3.21+、C++17、Qt 6.5.3（Quick/QuickControls2/WebEngineQuick/QuickTest）及 Qt 所需的 OpenGL 开发头文件。
 
 ```sh
 cmake -S . -B build -DCMAKE_PREFIX_PATH=/path/to/Qt/6.x/gcc_64

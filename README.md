@@ -8,7 +8,7 @@
 
 树莓派原生桌面 × ESP32-S3 模块 × 可打印外壳
 
-![Qt 6.4+](https://img.shields.io/badge/Qt-6.4%2B-214c3d?style=flat-square&logo=qt&logoColor=white)
+![Qt 6.5.3](https://img.shields.io/badge/Qt-6.5.3-214c3d?style=flat-square&logo=qt&logoColor=white)
 ![C++17](https://img.shields.io/badge/C%2B%2B-17-214c3d?style=flat-square&logo=cplusplus&logoColor=white)
 ![ESP32-S3](https://img.shields.io/badge/ESP32-S3-214c3d?style=flat-square&logo=espressif&logoColor=white)
 ![CAD](https://img.shields.io/badge/CAD-STL%20%C2%B7%20STEP%20%C2%B7%203MF-a07736?style=flat-square)
@@ -265,7 +265,7 @@ cd Multi-Function-ESP32-Pi-Terminal
 
 ### 2. 原生终端
 
-主机侧使用 **C++17、CMake 3.21+、Qt 6.4+**（目标机基线 **6.4.2**，开发机可用 6.5.3，见下方 Qt 版本说明）。Qt 组件包括 Quick/QuickControls2、Widgets、Network、Bluetooth、SerialPort、WebEngine、Multimedia、TextToSpeech、StateMachine 与构建期 ShaderTools；开启测试时还需要 Qt Test。完整组件清单以 [`pi_terminal/CMakeLists.txt`](pi_terminal/CMakeLists.txt) 为准。
+主机侧使用 **C++17、CMake 3.21+、Qt 6.5.3**（全项目唯一基线，目标机与开发机同版本；6.4.x 已不支持，见下方 Qt 版本说明）。Qt 组件包括 Quick/QuickControls2、Widgets、Network、Bluetooth、SerialPort、WebEngine、Multimedia、TextToSpeech、StateMachine 与构建期 ShaderTools；开启测试时还需要 Qt Test。完整组件清单以 [`pi_terminal/CMakeLists.txt`](pi_terminal/CMakeLists.txt) 为准。
 
 Linux 还需准备匹配的 GStreamer 运行库/插件与开发头文件；Qt WebEngine 等依赖不能仅靠安装 Qt Core 满足。现有 `third_party/gst/` 开发入口可用 [`tools/fetch_gst_headers.sh`](tools/fetch_gst_headers.sh) 准备。系统音量使用 `pactl`，可移动存储按需使用 `udisksctl`；在线音乐 API 另需 Node.js 和相应依赖，见 [音乐说明](docs/native-music.md)。
 
@@ -273,7 +273,7 @@ Linux 还需准备匹配的 GStreamer 运行库/插件与开发头文件；Qt We
 
 ```sh
 # 可选：指向自己的 Qt 安装，不指定时脚本会尝试默认 SDK 目录
-export OPI_QT_ROOT=/path/to/Qt/6.4.2/gcc_64   # 或开发机的 6.5.3
+export OPI_QT_ROOT=/path/to/Qt/6.5.3/gcc_64
 bash build_scripts/build_terminal.sh
 bash build_scripts/run_terminal.sh
 ```

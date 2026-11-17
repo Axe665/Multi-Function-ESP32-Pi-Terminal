@@ -19,7 +19,7 @@
 
 bool ModuleManager::inProcessMode() {
     // 只认显式的 "1"：默认走 worker，避免"忘了配"就悄悄退回非隔离路径。
-    return qEnvironmentVariable("ORANGE_PI_MODULE_INPROCESS") == QLatin1String("1");
+    return qEnvironmentVariableIntValue("ORANGE_PI_MODULE_INPROCESS") == 1;
 }
 
 ModuleManager::~ModuleManager() {
@@ -111,7 +111,7 @@ bool verifyManifest(const QJsonObject &m, int id, const QString &directory, QStr
 }  // namespace
 
 bool ModuleManager::load(const QString &session, int id, const QString &directory,
-                         const QJsonObject &transport) {
+                         const QJsonObject &transport, bool *pending, bool refresh) {
     auto fail = [this, &session](const QString &s) { emit error(session, s); return false; };
     if (instances_.contains(session)) return fail(QStringLiteral("duplicate session"));
 
@@ -197,6 +197,16 @@ bool ModuleManager::load(const QString &session, int id, const QString &director
         // worker 崩溃不得带崩宿主：只报告，由上层决定是否重连。
         emit error(session, QStringLiteral("worker exited with code %1").arg(code));
     });
+    // §E-1：加载结果是异步的；宿主不再阻塞等 IPC。
+    connect(i->worker, &security::ModuleWorkerClient::started, this,
+            [this, session, refresh](bool ok, const QString &code) {
+        emit loaded(session, ok, code, refresh);
+    });
+    connect(i->worker, &security::ModuleWorkerClient::requestFailed, this,
+            [this, session](const QString &op, const QString &code) {
+        // 写帧成功但 worker 拒绝：数据/动作失败必须可见，不能静默。
+        emit error(session, QStringLiteral("worker request failed (%1): %2").arg(op, code));
+    });
     if (!appNetworkBroker_ && networkGate_) {
         appNetworkBroker_ = new AppNetworkBroker(
             [this](const QString &instance) {
@@ -249,9 +259,11 @@ bool ModuleManager::load(const QString &session, int id, const QString &director
     if (!i->worker->start(session, libraryPath, transport)) {
         const QString reason = i->worker->lastError();
         delete i->worker;
+        i->worker = nullptr;
         return fail(QStringLiteral("worker start failed: %1").arg(reason));
     }
     instances_.insert(session, i);
+    if (pending) *pending = true;
     return true;
 }
 
@@ -260,7 +272,7 @@ void ModuleManager::unload(const QString &session) {
     if (!i || i->stopping) return;
     i->stopping = true;
     if (i->worker) {
-        i->worker->stop(session);
+        i->worker->stop();
         delete i->worker;
         i->worker = nullptr;
     }
@@ -378,6 +390,16 @@ int ModuleManager::sendData(void *c, uint8_t t, const uint8_t *p, uint32_t n) {
 }
 
 void ModuleManager::publishAction(const char *action, const char *text) {
+    // 已知缺口（用户决策：先标注，不打通）：模块主动通知宿主的动作事件当前
+    // 只写一条日志，不会到达任何会话、界面或 QML。
+    //   · worker 模式更彻底：module_worker_main.cpp 里的 publishAction 是空实现，
+    //     事件被直接丢弃、连日志都没有 —— **两种模式行为不一致**。
+    //   · 对比 publish_event：worker 模式下它走 reportState IPC 到宿主，是通的；
+    //     断的只有 publish_action。
+    //   · 方向别搞混：manifest 的 actions 是「宿主渲染按钮 → 调模块
+    //     pi_module_action」（宿主→模块，这条通）；publish_action 是
+    //     「模块 → 宿主」，当前无通路。
+    // 模块若需要用户可点的操作，请在 manifest 的 actions 里声明，由宿主驱动。
     qInfo("plugin action: %s (%s)", action ? action : "", text ? text : "");
 }
 

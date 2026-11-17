@@ -3,8 +3,12 @@
 class ModuleAdviceApi;
 
 
+#include <QObject>
+#include <QSet>
 #include <QProcess>
 #include <QTimer>
+#include <QVariantList>
+#include <QVariantMap>
 
 #include <QQmlApplicationEngine>
 
@@ -17,6 +21,7 @@ class ModuleAdviceApi;
 #include "core/ModulePageHost.h"
 #include "core/ModuleDataApi.h"
 #include "core/NetworkGate.h"
+#include "net/ModuleDiscovery.h"
 #include "net/NetChannels.h"
 #include "net/NetworkPolicyController.h"
 #include "core/PowerStatus.h"
@@ -29,6 +34,7 @@ class ModuleAdviceApi;
 #include "core/SecurityService.h"
 #include "core/SecurityStatus.h"
 #include "security/AuthService.h"
+#include "security/DeviceBinding.h"
 #include "security/KdfClient.h"
 #include "security/SessionManager.h"
 #include "security/UserService.h"
@@ -39,6 +45,59 @@ class ModuleAdviceApi;
 #include "ui/ViperBrowserController.h"
 
 class QCommandLineParser;
+
+// 设备绑定的 QML 桥（_feat-device-binding/设计.md §4.4、§5）。
+//
+// TerminalApplication 不是 QObject，不能直接挂 Q_PROPERTY；这个薄桥只做三件事：
+//   1) 把 DeviceBindingManager::pendingFor() 变成 QML 可读的 QVariantList；
+//   2) 转发 approve/reject；
+//   3) 把 ModuleDiscovery 的发现结果整理成「已发现已绑定设备」状态。
+// 不读写串口、不参与 attach 判定，也不缓存绑定数据（每次 refresh 都从 manager 读，
+// 避免和全局注册表出现两份真相）。
+class DeviceBindingUi final : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(QVariantList pendingBindingRequests READ pendingBindingRequests
+                   NOTIFY pendingBindingRequestsChanged)
+    Q_PROPERTY(QVariantList boundDevicePresence READ boundDevicePresence
+                   NOTIFY boundDevicePresenceChanged)
+    Q_PROPERTY(QString lastActionError READ lastActionError NOTIFY lastActionErrorChanged)
+public:
+    explicit DeviceBindingUi(QObject *parent = nullptr);
+
+    // 由 TerminalApplication 在 initialize() 里注入；可空（未注入时所有属性为空）。
+    void setManager(security::DeviceBindingManager *manager);
+    // 登录/切用户/登出/访客切换时调用。userId 为空或 guest=true 时清空 pending，
+    // 保证访客读不到任何人的绑定请求。
+    void setUser(const QString &userId, bool guest);
+    // 用户库打开/关闭后刷新（设备显示名从当前用户库取）。
+    void refresh();
+
+    QVariantList pendingBindingRequests() const { return pending_; }
+    QVariantList boundDevicePresence() const { return presence_; }
+    QString lastActionError() const { return lastActionError_; }
+
+    Q_INVOKABLE void approveBindingRequest(const QString &requestId);
+    Q_INVOKABLE void rejectBindingRequest(const QString &requestId);
+    // ModuleDiscovery::found 的转发入口；同一 deviceUid 只保留最新一条。
+    Q_INVOKABLE void noteDeviceFound(const QString &deviceUid, int moduleId,
+                                     const QString &address, const QString &transport);
+    void clearPresence();
+
+signals:
+    void pendingBindingRequestsChanged();
+    void boundDevicePresenceChanged();
+    void lastActionErrorChanged();
+
+private:
+    QString deviceLabel(const QString &deviceUid, int moduleId) const;
+
+    security::DeviceBindingManager *manager_ = nullptr;
+    QString userId_;
+    bool guest_ = true;
+    QVariantList pending_;
+    QVariantList presence_;
+    QString lastActionError_;
+};
 
 class TerminalApplication final {
 public:
@@ -99,6 +158,9 @@ private:
     security::SessionManager session_{&userService_, &authService_};
     // KDF 子进程：把 600k 次 PBKDF2 挪出主线程，登录期间界面不冻结。
     security::KdfClient kdfClient_;
+    // 设备绑定（_feat-device-binding/设计.md）：全局注册表 + 五态判定。
+    // 用户库在登录时注入、登出/访客置空；ConnectionManager 持有判定指针。
+    security::DeviceBindingManager deviceBinding_;
 
     // 首次开机向导（OOBE）：注册表为空时由 initialize() 打开。
     // 依赖 userService_ 与 session_，必须声明在它们之后。
@@ -112,5 +174,19 @@ private:
     // 当前模块页的数据接口（每实例一个，随会话重建）。
     ModuleDataApi *moduleDataApi_ = nullptr;
 
+    // 登录后的已绑定设备扫描（设计 §4.5）：只在「已登录、非访客、未锁屏」运行。
+    // 扫描只用于 UI 提示与发现状态，**不替代** attach 判定（控制面仍是唯一可信
+    // 插入信号，module_uid 只从 attach 事件取）。
+    ModuleDiscovery moduleDiscovery_;
+    QSet<QString> discoveryUids_;
+
+    // 设备绑定的 QML 门面：pending 审批列表 + 发现状态。声明在 engine_ 之前，
+    // 保证 engine_（含 QML 对象）先析构。
+    DeviceBindingUi deviceBindingUi_;
+
     QQmlApplicationEngine engine_;
+
+    // 按「已登录 + 非访客 + 未锁屏 + 用户库已打开」启停发现器；wanted 集合
+    // 没变且已在跑时不重启（避免每次 changed 都重新扫描耗电）。
+    void updateModuleDiscovery();
 };

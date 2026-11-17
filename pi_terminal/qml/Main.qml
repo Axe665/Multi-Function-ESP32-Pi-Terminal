@@ -818,6 +818,11 @@ ApplicationWindow {
     // 一旦真正打开过浏览器就置 true。视图被回收后 browserLoaded 已是 false，
     // 但关闭/最小化/退出时仍要能保存标签会话，所以另用一个"脏"标记。
     property bool browserSessionDirty: false
+    // 浏览器最近一次失败原因（订阅/规则/设置）。viperBrowser.lastError 是
+    // Q_INVOKABLE，不是可绑定属性，所以这里缓存一份并在 lastErrorChanged 时刷新；
+    // 关闭按钮只清 UI 缓存，不碰 C++ 侧状态，下一次失败会再次显示。
+    property string browserLastError: ""
+    property string browserLastErrorCode: ""
     onSectionChanged: {
         if(section===2){browserSessionDirty=true;browserLoaded=true;browserReclaimTimer.stop()}
         else if(browserLoaded) browserReclaimTimer.restart()
@@ -979,12 +984,8 @@ ApplicationWindow {
         }
         return Theme.background
     }
-    function connectionStateLabel(state) {
-        return ({attached:I18n.t("检测到模块"),connecting:I18n.t("正在连接"),downloading_package:I18n.t("下载功能包"),
-            verifying_package:I18n.t("验证签名"),awaiting_trust:I18n.t("等待权限确认"),loading_plugin:I18n.t("加载界面"),
-            ready:I18n.t("已连接"),contact_detached:I18n.t("无线已连接，触点已断开"),data_lost:I18n.t("正在重连"),
-            error:I18n.t("连接失败"),disconnecting:I18n.t("正在断开"),unloading:I18n.t("正在卸载"),closed:I18n.t("已断开")})[state] || state
-    }
+    // 连接状态文案统一由 C++ 提供（ConnectionManager::stateLabel）。
+    // QML 侧不再保留映射表：状态名只在状态机里定义一次，避免两边漂移。
     // v3 拒载原因通常是“模块包太旧”，不能只给用户看一句“连接失败”。
     function moduleErrorText(message) {
         if (!message) return ""
@@ -1658,6 +1659,15 @@ ApplicationWindow {
         return true
     }
     function go(page) {if(page===0)closeApp();else launch(builtin(page),width/2,contentItem.height/2)}
+    // 设备绑定（§4.5）：扫描到的已绑定设备只做提示，不替代 attach 判定。
+    // 最多显示前两台，避免一行拼出超长文本；空列表返回空串由 visible 隐藏。
+    function boundDevicePresenceText() {
+        const list=deviceBindingUi.boundDevicePresence
+        if(!list || list.length===0)return ""
+        let text=I18n.t("已发现已绑定设备：")+list[0].label
+        if(list.length>1)text+=I18n.t(" 等 ")+list.length+I18n.t(" 台")
+        return text
+    }
     // P1-1(a)：广告过滤注入需要"按标签序号取回 WebEngineView"。
     // 原实现在 Window 根作用域的 Connections 里直接引用 browserRepeater，
     // 而该 Repeater 声明在 browserViewLoader 的 sourceComponent 内部，
@@ -2082,7 +2092,6 @@ ApplicationWindow {
         if(section===11) tvPage.enterBackgroundPlayback()
         phase="home";Qt.callLater(function(){let next=pendingLaunch;pendingLaunch=null;launch(next.entry,next.x,next.y)})
     }
-    function arrangeWindows() { }
     function exitApplication() {
         // 从桌面直接退出时 phase 已经是 home，浏览器早已被关掉（视图也可能
         // 已回收）；这里补一次保存，避免"最小化 → 桌面退出"丢掉标签。
@@ -2115,7 +2124,12 @@ ApplicationWindow {
     NumberAnimation {id:minimizeAnimation;target:win;property:"openProgress";duration:300;easing.type:Easing.InCubic;onFinished:win.finishMinimizeAnimation()}
     NumberAnimation {id:restoreAnimation;target:win;property:"openProgress";duration:360;easing.type:Easing.OutCubic;onFinished:win.finishRestoreAnimation()}
     Shortcut {sequence:"Escape";enabled:phase==="open" && !videoFullscreen && !developerPanelOpen && !testModeOpen && !aboutDeviceOpen && !networkPermissionsOpen && !trustDialog.opened && !fileDialog.opened && !fileOperationDialog.opened && !bookmarkDialog.opened && !devicePanel.opened;onActivated:closeApp()}
-    function stateText(state) { return connectionStateLabel(state) }
+    // 连接状态文案统一由 C++ 提供（ConnectionManager::stateLabel，返回中文原文），
+    // 这里只负责包一层 I18n.t 做英文模式；状态机是唯一真值源。
+    // 审计脚本（tests/GuiAudit.cpp）仍按这个名字取状态文案；
+    // 真值源已在 C++（ConnectionManager::stateLabel），这里只做一层转发。
+    function connectionStateLabel(state) { return connectionManager.stateLabel(state) }
+    function stateText(state) { return I18n.t(connectionManager.stateLabel(state)) }
     // 应用卡片的默认顺序（内置应用）；编辑模式确认后会以 layout/apps 覆盖。
     readonly property var appDefaultRoutes: [2,3,1,4,6,7,8,9,10,12,15,14,11,16]
     readonly property var appDefaultOrder: {
@@ -3135,6 +3149,18 @@ ApplicationWindow {
                 sourceComponent:Component {
             ColumnLayout {
                 id:moduleColumn; width:moduleFlick.width; spacing:Theme.gap
+                // 设备绑定（§4.5）：登录后扫描到的已绑定设备只在这里提示，
+                // 不参与 attach 判定。单行 + 省略号，1024×600 不额外占高。
+                CarText {
+                    objectName:"boundDevicePresence"
+                    visible:deviceBindingUi.boundDevicePresence.length>0
+                    Layout.fillWidth:true
+                    maximumLineCount:1
+                    elide:Text.ElideRight
+                    fontPixelSize:Theme.fontCaption
+                    subdued:true
+                    text:win.boundDevicePresenceText()
+                }
                 RowLayout { Layout.fillWidth:true; spacing:Theme.gap
                     CarText {text:I18n.t("这里只管理连接。模块功能请从主页图标打开。");Layout.fillWidth:true;subdued:true}
                     // 访客只灰显（图标小，不加锁角标），点击弹无权限。
@@ -3470,6 +3496,30 @@ ApplicationWindow {
                     color:Theme.warning
                     wrapMode:Text.Wrap
                     text:I18n.t("联网已关闭：浏览器不会发出任何请求。请到设置 → 联网权限里打开浏览器联网。")
+                }
+                // 浏览器失败原因（订阅安装/更新/切换/删除、设置失败等）。
+                // lastError 是 Q_INVOKABLE，不能直接绑定，值由 onLastErrorChanged
+                // 同步到 win.browserLastError；关闭按钮只清 UI 缓存，下一次失败再显示。
+                RowLayout {
+                    objectName:"browserLastError"
+                    Layout.fillWidth:true
+                    visible: win.section===2 && win.browserLastError.length>0
+                    spacing: Theme.gap/2
+                    CarText {
+                        Layout.fillWidth:true
+                        wrapMode:Text.Wrap
+                        color:Theme.danger
+                        fontPixelSize:Theme.fontCaption
+                        text: win.browserLastError
+                              + (win.browserLastErrorCode.length>0
+                                 ? I18n.t("（错误码：%1）").arg(win.browserLastErrorCode) : "")
+                    }
+                    IconButton {
+                        objectName:"browserLastErrorDismiss"
+                        iconName:"close"
+                        label:I18n.t("关闭错误提示")
+                        onClicked:{ win.browserLastError=""; win.browserLastErrorCode="" }
+                    }
                 }
                 CarText {
                     objectName:"browserHttpWarning"
@@ -5335,6 +5385,13 @@ ApplicationWindow {
         function onHistoryChanged() { browserHistory=viperBrowser.recentHistory() }
         // 访客 ↔ 主用户切换：标签绑的 profile 变了，必须重建（见 applyGuestBrowserMode）。
         function onGuestModeChanged() { win.applyGuestBrowserMode() }
+        // 失败瞬间给一次横幅，同时把原因同步给页面内常驻错误条（见 browserLastError）。
+        function onLastErrorChanged() {
+            win.browserLastError=viperBrowser.lastError()
+            win.browserLastErrorCode=viperBrowser.lastErrorCode()
+            if(win.browserLastError.length>0)
+                win.notify(I18n.t("浏览器"),win.browserLastError,false,I18n.t("浏览器"),"language")
+        }
         function onAdBlockDataReady(token,css,script) {
             // P1-1(a)：不能直接引用 browserRepeater（它在 sourceComponent 内部，
             // 本 Connections 在 Window 根作用域，跨组件引用会 ReferenceError）。
@@ -5343,6 +5400,28 @@ ApplicationWindow {
             if(css)view.runJavaScript(win.adBlockStyleSheetScript(css))
             // domain JavaScript 本身就是合法 JS，原样执行即可。
             if(script)view.runJavaScript(script)
+        }
+    }
+    // 建议导出完成：daemon 写盘后回传路径（空串表示只提示完成）。
+    Connections {
+        target:hypervisorClient
+        function onAdviceExportCompleted(path) {
+            const exported=String(path||"")
+            win.notify(I18n.t("智能建议助手"),
+                       exported.length>0?I18n.t("已导出到 %1").arg(exported):I18n.t("导出完成"),
+                       false,I18n.t("智能建议助手"),"lightbulb")
+        }
+    }
+    // mDNS 发现失败：设备面板已有 edgeDiscovery.lastError 常驻条，这里补配对
+    // 弹窗的状态文本 + 一次横幅，避免点「扫描局域网」后没有任何反馈。
+    Connections {
+        target:edgeDiscovery
+        function onDiscoveryFailed(reason) {
+            const text=String(reason||"")
+            edgePairDialog.message=text
+            win.notify(I18n.t("边缘发现"),
+                       text.length>0?I18n.t("mDNS 发现失败：%1").arg(text):I18n.t("mDNS 发现失败"),
+                       false,I18n.t("边缘"),"wifi")
         }
     }
     Dialog {
@@ -6005,6 +6084,9 @@ ApplicationWindow {
     }
 
     TextFormatter {id:documentFormatter}
+    // 设备绑定三处弹窗（冲突/访客/审批）。组件内部用 Overlay.overlay 定位，
+    // 不占布局空间；三条触发链路都在 DeviceBindingDialogs.qml 里。
+    DeviceBindingDialogs { id:deviceBindingDialogs; objectName:"deviceBindingDialogs" }
     PictureViewer { id:pictureViewer; parent:Overlay.overlay }
     Component.onCompleted:{
         observedWallpaperUrl=systemTools.wallpaper.toString()

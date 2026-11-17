@@ -361,6 +361,33 @@ private slots:
         }
         machine.request("ready", "cannot resurrect"); QTest::qWait(30); QCOMPARE(states.count(), 0);
     }
+
+    // §E-2：install() 会用 installing_package，它必须在状态表与合法边里，
+    // 否则事件被 QStateMachine 静默丢弃（安装几秒内 UI 状态不更新）。
+    void installingPackageIsRegistered() {
+        SessionStateMachine machine; QSignalSpy states(&machine, &SessionStateMachine::changed);
+        // attached → connecting → downloading_package → installing_package
+        for (const auto *name : {"connecting", "downloading_package", "installing_package"}) {
+            QVERIFY2(machine.request(name, name), name);
+            QTRY_VERIFY(!states.isEmpty());
+            QCOMPARE(states.takeLast().first().toString(), QString(name));
+        }
+        // 安装成功 → loading_plugin；必须是一条合法边。
+        QVERIFY(machine.request("loading_plugin", "install done"));
+        QTRY_COMPARE(states.count(), 1);
+        QCOMPARE(states.takeLast().first().toString(), QStringLiteral("loading_plugin"));
+    }
+
+    // §E-2：非法/未注册的迁移必须返回 false（调用方据此告警），
+    // 而不是"返回 void、事件被静默丢弃"。
+    void requestReportsRejectedTransitions() {
+        SessionStateMachine machine; QSignalSpy states(&machine, &SessionStateMachine::changed);
+        QVERIFY(!machine.request("ready", "must not bypass verification"));
+        QVERIFY(!machine.request("not_a_state", "unregistered"));
+        QTest::qWait(30);
+        QCOMPARE(states.count(), 0);
+    }
+
     void chunkIdentityAndBounds() {
         PackageReceiver receiver; QSignalSpy requests(&receiver, &PackageReceiver::request), errors(&receiver, &PackageReceiver::failed);
         receiver.start("python3", "unused", "unused", 128);

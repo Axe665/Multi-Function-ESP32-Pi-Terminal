@@ -6,7 +6,7 @@
 
 ## 终端生命周期和构建
 
-- `pi_terminal/CMakeLists.txt`：Qt 6.4+ 组件、内置共享库、QML/资源归属、测试和安装。
+- `pi_terminal/CMakeLists.txt`：Qt 6.5.3 组件、内置共享库、QML/资源归属、测试和安装。
 - `src/main.cpp`：OpenGL、Qt WebEngine/Material 初始化、`initializeTerminalUi()`、字体、命令行。
 - `src/app/TerminalApplication.{h,cpp}`：系统/连接/音乐/桌面对象及 QML context；销毁顺序保护页面、会话和热点租约。
 - `src/app/TerminalRuntime.cpp`、`TerminalOptions.cpp`、`DiagnosticRunner.cpp`：窗口、调度、诊断；`--ui-test` 等待 startupComplete 后操作，REPAIR_PHASE 标记 setup/审计/采集。测试模式不能误触串口/热点。

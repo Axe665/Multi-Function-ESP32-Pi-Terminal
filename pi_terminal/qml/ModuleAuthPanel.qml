@@ -27,7 +27,17 @@ Item {
             const card = list[i]
             rowModel.append({
                 kind: "card", title: String(card.title || ""),
-                stateText: stateText(card), capability: "", granted: false,
+                // 文案统一由 C++ 提供（状态机是唯一真值源）；I18n.t 只负责英文模式。
+                // 这里顺带补上原实现缺的 data_lost（会显示「正在重连」而不是「连接中」）。
+                // 真值源在 C++（ConnectionManager::stateLabel）；这里保留 typeof 兜底，
+                // 避免任何没有 connectionManager 的加载上下文（旧版审计桩/独立预览）
+                // 因为一次方法解析失败把整个 refresh 抛掉、面板变空白。
+                stateText: !card ? I18n.t("未认证")
+                         : (typeof connectionManager !== "undefined"
+                            && typeof connectionManager.stateLabel === "function")
+                           ? I18n.t(connectionManager.stateLabel(card.state))
+                           : I18n.t(card.state || "连接中"),
+                capability: "", granted: false,
                 moduleId: Number(card.moduleId)
             })
             let caps = []
@@ -64,14 +74,6 @@ Item {
     Connections {
         target: connectionManager
         function onCardsChanged() { panel.refresh() }
-    }
-
-    function stateText(card) {
-        if (!card) return I18n.t("未认证")
-        if (card.ready) return I18n.t("已连接")
-        if (card.state === "awaiting_trust") return I18n.t("等待确认权限")
-        if (card.state === "error") return I18n.t("连接失败")
-        return I18n.t("连接中")
     }
 
     ColumnLayout {

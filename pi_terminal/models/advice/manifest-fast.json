@@ -4,7 +4,7 @@
   "quant": "q4_0",
   "files": [
     {
-      "path": "advice-270m-q4_0.gguf",
+      "path": "advice-270m-pruned-q4_0.gguf",
       "size": 84844992,
       "sha256": "dfba1bb6023e2626c59958df4ed6d5b75fbc20e282a5b291f56f9146776c89c6"
     }

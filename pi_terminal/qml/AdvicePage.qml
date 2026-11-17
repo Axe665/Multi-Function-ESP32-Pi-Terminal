@@ -189,6 +189,56 @@ Item {
             total += root.visibleGroups[i].rows.length
         return total
     }
+
+    // ------------------------------------------------------ 视图分段
+    // 产品要求（2026-11-17）：个人 / 集体 / 夜间用同一页的分段标签切换，不做子页面。
+    // 切换只换右栏内容；页头、左栏（助手身份与模块汇总）保持不动，避免整页重排。
+    property int viewSection: 0
+    readonly property var viewSectionLabels: [I18n.t("个人"), I18n.t("集体"), I18n.t("夜间")]
+    // 分段高度收在 44dp：1024×600 上页头已经很占地方，胶囊不能照搬 CreditsPage 的 56。
+    readonly property real viewSegmentHeight: 44 * Theme.scaleFactor
+    function selectViewSection(index) {
+        if (index === root.viewSection) return
+        root.viewSection = index
+        // 集体建议来自 advice.history 的 collective 段（只有拉历史时才下发），
+        // 切过去时静默刷新一次；失败就保持空态，不弹错打断用户。
+        if (index === 1 && typeof hypervisorClient !== "undefined")
+            hypervisorClient.requestAdviceHistory()
+    }
+    // 集体/夜间都是扁平列表：统一成卡片模型，sourceLabel 决定卡片右下角的来源文案。
+    readonly property var collectiveRows: {
+        const rows = hypervisorClient.adviceCollective || []
+        const out = []
+        for (let i = 0; i < rows.length; ++i) {
+            const row = rows[i]
+            out.push({ text: row.text || "", risk: row.risk || "info",
+                       confidence: row.confidence || 0,
+                       module_id: row.module_id || 0,
+                       generated_at: row.generated_at || 0,
+                       riskText: row.risk === "alert" ? I18n.t("高风险")
+                               : row.risk === "watch" ? I18n.t("关注") : I18n.t("提示"),
+                       sourceLabel: I18n.t("群体聚合") })
+        }
+        return out
+    }
+    readonly property var nightRows: {
+        const rows = hypervisorClient.nightAdvice || []
+        const out = []
+        for (let i = 0; i < rows.length; ++i) {
+            const row = rows[i]
+            out.push({ text: row.text || "", risk: row.risk || "info",
+                       confidence: row.confidence || 0,
+                       generated_at: row.generated_at || 0,
+                       riskText: row.risk === "alert" ? I18n.t("高风险")
+                               : row.risk === "watch" ? I18n.t("关注") : I18n.t("提示"),
+                       sourceLabel: I18n.t("夜间推理") })
+        }
+        return out
+    }
+    readonly property int sectionItemCount:
+        root.viewSection === 1 ? root.collectiveRows.length
+        : root.viewSection === 2 ? root.nightRows.length
+        : root.visibleAdviceCount
     // 方案 §5.2：边链路状态在界面上要看得见（原来只有调试面板里才有）。
     readonly property string edgeStatusLabel: {
         if (typeof hypervisorClient === "undefined") return ""
@@ -355,6 +405,56 @@ Item {
                 }
             }
 
+            // ------------------------------------------------ 视图分段
+            // 样式复用 CreditsPage 的胶囊分段（底槽 + 等宽分段 + 选中色块淡入），
+            // 只按本页密度收窄高度。放在页头下一行：1024×600 上比塞进页头更稳，
+            // 切段时页头/左栏都不动，只换右栏内容。
+            Rectangle {
+                id: adviceSegmented
+                objectName: "adviceViewSegmented"
+                Layout.preferredWidth: Math.min(360 * root.uiScale,
+                                                Math.max(200 * root.uiScale, root.width * 0.4))
+                Layout.preferredHeight: root.viewSegmentHeight
+                radius: height / 2
+                color: Theme.surfaceContainer
+                border.width: 1
+                border.color: Theme.outlineVariant
+
+                Row {
+                    anchors.fill: parent
+                    anchors.margins: 4 * Theme.scaleFactor
+                    spacing: 4 * Theme.scaleFactor
+
+                    Repeater {
+                        model: root.viewSectionLabels
+                        delegate: Rectangle {
+                            id: adviceSectionChip
+                            required property string modelData
+                            required property int index
+                            width: (adviceSegmented.width - 16 * Theme.scaleFactor) / 3
+                            height: parent.height
+                            radius: height / 2
+                            color: root.viewSection === adviceSectionChip.index
+                                   ? Theme.pastel : "transparent"
+                            Behavior on color {
+                                ColorAnimation { duration: 160; easing.type: Easing.OutCubic }
+                            }
+                            CarText {
+                                anchors.centerIn: parent
+                                text: adviceSectionChip.modelData
+                                fontPixelSize: Theme.fontLabel
+                                color: root.viewSection === adviceSectionChip.index
+                                       ? Theme.textOn(Theme.pastel) : Theme.outline
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                onClicked: root.selectViewSection(adviceSectionChip.index)
+                            }
+                        }
+                    }
+                }
+            }
+
             // ------------------------------------------------ 双栏
             GridLayout {
                 id: panes
@@ -363,7 +463,8 @@ Item {
                 // fillHeight 会让本行高度依赖 ColumnLayout 的剩余空间分配，
                 // 而 ColumnLayout 的 implicitHeight 又依赖本行，形成收敛循环。
                 Layout.preferredHeight: root.twoPane
-                                       ? Math.max(0, flick.height - headerRow.implicitHeight - Theme.gap)
+                                       ? Math.max(0, flick.height - headerRow.implicitHeight
+                                                     - root.viewSegmentHeight - Theme.gap * 2)
                                        : -1
                 // 底部留一格：卡片圆角不能贴着页面边缘被裁掉。
                 Layout.bottomMargin: Theme.gap
@@ -644,124 +745,223 @@ Item {
                             width: adviceScroll.width
                             spacing: Theme.gap / 2
 
+                            // 三段共用一个标题行：切段只换标题与计数，不重排整页。
                             RowLayout {
                                 Layout.fillWidth: true
                                 spacing: Theme.gap / 2
                                 CarText {
+                                    objectName: "adviceSectionTitle"
                                     Layout.fillWidth: true
                                     fontPixelSize: Theme.fontLabel
-                                    text: I18n.t("建议")
+                                    text: root.viewSection === 1 ? I18n.t("集体建议")
+                                        : root.viewSection === 2 ? I18n.t("夜间建议")
+                                        : I18n.t("建议")
                                 }
                                 CarText {
+                                    Layout.fillWidth: false
                                     fontPixelSize: Theme.fontNote
                                     subdued: true
-                                    text: I18n.t("%1 条").arg(root.visibleAdviceCount)
+                                    text: I18n.t("%1 条").arg(root.sectionItemCount)
                                 }
                             }
 
-                            Repeater {
-                                model: root.visibleGroups
-                                delegate: ColumnLayout {
-                                    required property var modelData
-                                    Layout.fillWidth: true
-                                    spacing: 4 * Theme.scaleFactor
+                            // ---------------- 个人：按模块分组的建议流（原有行为）
+                            ColumnLayout {
+                                objectName: "adviceSectionPersonal"
+                                visible: root.viewSection === 0
+                                Layout.fillWidth: true
+                                spacing: adviceColumn.spacing
 
-                                    CarText {
+                                Repeater {
+                                    model: root.visibleGroups
+                                    delegate: ColumnLayout {
+                                        required property var modelData
                                         Layout.fillWidth: true
-                                        fontPixelSize: Theme.fontLabel
-                                        color: Theme.pastelSoft
-                                        text: I18n.t("模块 %1").arg(modelData.moduleId)
-                                    }
+                                        spacing: 4 * Theme.scaleFactor
 
-                                    Repeater {
-                                        model: modelData.rows
-                                        delegate: Rectangle {
-                                            required property var modelData
+                                        CarText {
                                             Layout.fillWidth: true
-                                            implicitHeight: adviceBody.implicitHeight + Theme.gap
-                                            radius: Theme.shapeMedium
-                                            // 风险色沿用旧页的同一组，不引入新色。
-                                            color: modelData.risk === "alert" ? "#3a1a1a"
-                                                 : modelData.risk === "watch" ? "#3a2f1a"
-                                                 : Theme.surfaceContainer
-                                            Column {
-                                                id: adviceBody
-                                                x: Theme.gap / 2
-                                                y: Theme.gap / 2
-                                                width: parent.width - Theme.gap
-                                                spacing: 2 * Theme.scaleFactor
-                                                CarText {
-                                                    width: parent.width
-                                                    wrapMode: Text.Wrap
-                                                    text: modelData.text
-                                                }
-                                                RowLayout {
-                                                    width: parent.width
-                                                    spacing: Theme.gap / 2
+                                            fontPixelSize: Theme.fontLabel
+                                            color: Theme.pastelSoft
+                                            text: I18n.t("模块 %1").arg(modelData.moduleId)
+                                        }
+
+                                        Repeater {
+                                            model: modelData.rows
+                                            delegate: Rectangle {
+                                                required property var modelData
+                                                Layout.fillWidth: true
+                                                implicitHeight: adviceBody.implicitHeight + Theme.gap
+                                                radius: Theme.shapeMedium
+                                                // 风险色沿用旧页的同一组，不引入新色。
+                                                color: modelData.risk === "alert" ? "#3a1a1a"
+                                                     : modelData.risk === "watch" ? "#3a2f1a"
+                                                     : Theme.surfaceContainer
+                                                Column {
+                                                    id: adviceBody
+                                                    x: Theme.gap / 2
+                                                    y: Theme.gap / 2
+                                                    width: parent.width - Theme.gap
+                                                    spacing: 2 * Theme.scaleFactor
                                                     CarText {
-                                                        color: modelData.risk === "alert"
-                                                               ? Theme.warning : Theme.pastelSoft
-                                                        text: root.riskLabel(modelData.risk) + " · "
-                                                              + Math.round((modelData.confidence || 0) * 100) + "%"
+                                                        width: parent.width
+                                                        wrapMode: Text.Wrap
+                                                        text: modelData.text
                                                     }
-                                                    CarText {
-                                                        subdued: true
-                                                        text: (modelData.ruleId || "").indexOf("llm.") === 0 ? I18n.t("LLM")
-                                                             : (modelData.ruleId || "").indexOf("model.") === 0 ? I18n.t("模型")
-                                                             : I18n.t("规则")
-                                                    }
-                                                    Item { Layout.fillWidth: true }
-                                                    CarButton {
-                                                        text: I18n.t("忽略")
-                                                        onClicked: hypervisorClient.ignoreAdvice(
-                                                            modelData.module_id || 0,
-                                                            modelData.ruleId || "", modelData.risk)
+                                                    RowLayout {
+                                                        width: parent.width
+                                                        spacing: Theme.gap / 2
+                                                        CarText {
+                                                            color: modelData.risk === "alert"
+                                                                   ? Theme.warning : Theme.pastelSoft
+                                                            text: root.riskLabel(modelData.risk) + " · "
+                                                                  + Math.round((modelData.confidence || 0) * 100) + "%"
+                                                        }
+                                                        CarText {
+                                                            subdued: true
+                                                            text: (modelData.ruleId || "").indexOf("llm.") === 0 ? I18n.t("LLM")
+                                                                 : (modelData.ruleId || "").indexOf("model.") === 0 ? I18n.t("模型")
+                                                                 : I18n.t("规则")
+                                                        }
+                                                        Item { Layout.fillWidth: true }
+                                                        CarButton {
+                                                            text: I18n.t("忽略")
+                                                            onClicked: hypervisorClient.ignoreAdvice(
+                                                                modelData.module_id || 0,
+                                                                modelData.ruleId || "", modelData.risk)
+                                                        }
                                                     }
                                                 }
                                             }
                                         }
                                     }
                                 }
+
+                                // 空状态是邀请，不是空白：说清下一步做什么。
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    Layout.topMargin: Theme.gap
+                                    spacing: Theme.gap / 2
+                                    visible: root.visibleGroups.length === 0
+                                    Image {
+                                        visible: root.pastelIdentityVisible
+                                        Layout.alignment: Qt.AlignHCenter
+                                        Layout.preferredWidth: 72 * root.uiScale
+                                        Layout.preferredHeight: 72 * root.uiScale
+                                        source: "qrc:/pastel/pastel-head.svg"
+                                        sourceSize.width: Layout.preferredWidth * 3
+                                        sourceSize.height: Layout.preferredHeight * 3
+                                        fillMode: Image.PreserveAspectFit
+                                        opacity: 0.7
+                                        smooth: true
+                                    }
+                                    CarText {
+                                        Layout.fillWidth: true
+                                        horizontalAlignment: Text.AlignHCenter
+                                        fontPixelSize: Theme.fontLabel
+                                        text: I18n.t("暂时没有建议")
+                                    }
+                                    CarText {
+                                        Layout.fillWidth: true
+                                        horizontalAlignment: Text.AlignHCenter
+                                        subdued: true
+                                        wrapMode: Text.Wrap
+                                        text: I18n.t("规则会在数据上报时自动评估。想立刻看结果，点「提建议」。")
+                                    }
+                                }
+
+                                CarButton {
+                                    Layout.fillWidth: true
+                                    visible: (hypervisorClient.advice || []).length > root.visibleCount
+                                    text: I18n.t("加载更多")
+                                    onClicked: root.visibleCount += root.pageSize
+                                }
                             }
 
-                            // 空状态是邀请，不是空白：说清下一步做什么。
+                            // ---------------- 集体：匿名群体聚合（不是本机数据）
                             ColumnLayout {
+                                objectName: "adviceSectionCollective"
+                                visible: root.viewSection === 1
                                 Layout.fillWidth: true
-                                Layout.topMargin: Theme.gap
-                                spacing: Theme.gap / 2
-                                visible: root.visibleGroups.length === 0
-                                Image {
-                                    visible: root.pastelIdentityVisible
-                                    Layout.alignment: Qt.AlignHCenter
-                                    Layout.preferredWidth: 72 * root.uiScale
-                                    Layout.preferredHeight: 72 * root.uiScale
-                                    source: "qrc:/pastel/pastel-head.svg"
-                                    sourceSize.width: Layout.preferredWidth * 3
-                                    sourceSize.height: Layout.preferredHeight * 3
-                                    fillMode: Image.PreserveAspectFit
-                                    opacity: 0.7
-                                    smooth: true
-                                }
+                                spacing: adviceColumn.spacing
+
                                 CarText {
+                                    objectName: "adviceCollectiveHint"
                                     Layout.fillWidth: true
-                                    horizontalAlignment: Text.AlignHCenter
-                                    fontPixelSize: Theme.fontLabel
-                                    text: I18n.t("暂时没有建议")
-                                }
-                                CarText {
-                                    Layout.fillWidth: true
-                                    horizontalAlignment: Text.AlignHCenter
-                                    subdued: true
                                     wrapMode: Text.Wrap
-                                    text: I18n.t("规则会在数据上报时自动评估。想立刻看结果，点「提建议」。")
+                                    fontPixelSize: Theme.fontNote
+                                    subdued: true
+                                    text: I18n.t("群体聚合：同型号设备的匿名汇总，不是本机数据。")
+                                }
+
+                                Repeater {
+                                    model: root.collectiveRows
+                                    delegate: flatAdviceCard
+                                }
+
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    Layout.topMargin: Theme.gap
+                                    spacing: Theme.gap / 2
+                                    visible: root.collectiveRows.length === 0
+                                    CarText {
+                                        Layout.fillWidth: true
+                                        horizontalAlignment: Text.AlignHCenter
+                                        fontPixelSize: Theme.fontLabel
+                                        text: I18n.t("暂无集体建议")
+                                    }
+                                    CarText {
+                                        Layout.fillWidth: true
+                                        horizontalAlignment: Text.AlignHCenter
+                                        wrapMode: Text.Wrap
+                                        fontPixelSize: Theme.fontNote
+                                        subdued: true
+                                        text: I18n.t("同型号设备达到匿名聚合阈值后出现")
+                                    }
                                 }
                             }
 
-                            CarButton {
+                            // ---------------- 夜间：静默时段自动产生的建议
+                            ColumnLayout {
+                                objectName: "adviceSectionNight"
+                                visible: root.viewSection === 2
                                 Layout.fillWidth: true
-                                visible: (hypervisorClient.advice || []).length > root.visibleCount
-                                text: I18n.t("加载更多")
-                                onClicked: root.visibleCount += root.pageSize
+                                spacing: adviceColumn.spacing
+
+                                CarText {
+                                    objectName: "adviceNightHint"
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.Wrap
+                                    fontPixelSize: Theme.fontNote
+                                    subdued: true
+                                    text: I18n.t("夜间建议在静默时段自动生成，不回放播报。")
+                                }
+
+                                Repeater {
+                                    model: root.nightRows
+                                    delegate: flatAdviceCard
+                                }
+
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    Layout.topMargin: Theme.gap
+                                    spacing: Theme.gap / 2
+                                    visible: root.nightRows.length === 0
+                                    CarText {
+                                        Layout.fillWidth: true
+                                        horizontalAlignment: Text.AlignHCenter
+                                        fontPixelSize: Theme.fontLabel
+                                        text: I18n.t("夜间推理未产生建议")
+                                    }
+                                    CarText {
+                                        Layout.fillWidth: true
+                                        horizontalAlignment: Text.AlignHCenter
+                                        wrapMode: Text.Wrap
+                                        fontPixelSize: Theme.fontNote
+                                        subdued: true
+                                        text: I18n.t("夜里到点自动推理；结果会在登录页弹一次通知，也留在这里。")
+                                    }
+                                }
                             }
 
                             Item { Layout.preferredHeight: 1 }
@@ -1354,6 +1554,58 @@ Item {
                 }
             }
         }
+        }
+    }
+
+    // 集体/夜间共用的只读卡片：视觉沿用个人建议卡（风险底色 + 正文 + 元信息行），
+    // 但不带「忽略」——忽略规则只对当前用户的个人建议生效，群体/夜间数据上放忽略
+    // 按钮会让人误以为能影响别人看到的内容。
+    Component {
+        id: flatAdviceCard
+        Rectangle {
+            id: flatCard
+            required property var modelData
+            Layout.fillWidth: true
+            implicitHeight: flatBody.implicitHeight + Theme.gap
+            radius: Theme.shapeMedium
+            color: flatCard.modelData.risk === "alert" ? "#3a1a1a"
+                 : flatCard.modelData.risk === "watch" ? "#3a2f1a"
+                 : Theme.surfaceContainer
+            Column {
+                id: flatBody
+                x: Theme.gap / 2
+                y: Theme.gap / 2
+                width: parent.width - Theme.gap
+                spacing: 2 * Theme.scaleFactor
+                CarText {
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                    text: flatCard.modelData.text || ""
+                }
+                RowLayout {
+                    width: parent.width
+                    spacing: Theme.gap / 2
+                    CarText {
+                        color: flatCard.modelData.risk === "alert"
+                               ? Theme.warning : Theme.pastelSoft
+                        text: (flatCard.modelData.riskText || "") + " · "
+                              + Math.round((flatCard.modelData.confidence || 0) * 100) + "%"
+                    }
+                    CarText {
+                        objectName: "adviceFlatSource"
+                        subdued: true
+                        text: flatCard.modelData.sourceLabel || ""
+                    }
+                    Item { Layout.fillWidth: true }
+                    CarText {
+                        subdued: true
+                        visible: Number(flatCard.modelData.generated_at || 0) > 0
+                        text: Qt.formatDateTime(
+                                  new Date(Number(flatCard.modelData.generated_at || 0)),
+                                  "MM-dd hh:mm")
+                    }
+                }
+            }
         }
     }
 

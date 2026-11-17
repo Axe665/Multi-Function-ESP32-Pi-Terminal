@@ -2,11 +2,14 @@
 // 不测模型质量（那需要真实 Gemma 3 270M 产物），只测这条链路的结构与降级行为。
 #include <QtTest>
 
+#include <QElapsedTimer>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QTemporaryDir>
+#include <QVector>
+#include <algorithm>
 
 #include "hypervisor/AdviceTextWriter.h"
 
@@ -32,10 +35,12 @@ AdviceTextWriter::Input makeInput(const QString &metric = QStringLiteral("bp.sys
 }
 
 // 假后端：读一行 JSON，按 metric 决定返回什么，覆盖「合法」与四种校验失败。
+// 合法响应带 verified/logprob：协议里这两个字段才是「可发布」的凭据，
+// 只在 confidence 上打转等于「无验证即发布」（§4.3）。
 QByteArray fakeBackendScript()
 {
     return R"PY(#!/usr/bin/env python3
-import sys, json
+import sys, json, time
 for line in sys.stdin:
     line = line.strip()
     if not line:
@@ -54,11 +59,34 @@ for line in sys.stdin:
         sys.exit(3)          # 模拟子进程崩溃
     elif "boom" in metric:
         out = {"ok": False}
+    elif "slow" in metric:
+        # D-02 超时路径：睡过调用方给的超时预算，宿主必须回规则模板。
+        time.sleep(0.4)
+        out = {"ok": True, "text": "收缩压 132.4 mmHg 偏高，建议静坐后复测。",
+               "verified": True, "logprob": -0.05}
+    elif "unverified" in metric:
+        # 后端明确声明「拿不到 token logprob」：必须按校验不通过回退。
+        out = {"ok": True, "text": "收缩压 132.4 mmHg 偏高，建议静坐后复测。",
+               "verified": False, "logprob": None}
+    elif "lowlp" in metric:
+        # 平均 logprob 远低于阈值（默认 -1.2）：必须回退。
+        out = {"ok": True, "text": "收缩压 132.4 mmHg 偏高，建议静坐后复测。",
+               "verified": True, "logprob": -5.0}
     else:
-        out = {"ok": True, "text": "收缩压 132.4 mmHg 偏高，建议静坐后复测。", "confidence": 0.72}
+        out = {"ok": True, "text": "收缩压 132.4 mmHg 偏高，建议静坐后复测。",
+               "verified": True, "logprob": -0.05, "confidence": 0.72}
     sys.stdout.write(json.dumps(out, ensure_ascii=False) + "\n")
     sys.stdout.flush()
 )PY";
+}
+
+// 样本分位：与 performance_budget_test 同一口径。
+qint64 percentile(QVector<qint64> samples, double ratio)
+{
+    if (samples.isEmpty()) return 0;
+    std::sort(samples.begin(), samples.end());
+    const int index = qBound(0, static_cast<int>(samples.size() * ratio), samples.size() - 1);
+    return samples.at(index);
 }
 
 }  // namespace
@@ -74,6 +102,9 @@ private slots:
     void initTestCase()
     {
         QVERIFY(dir_.isValid());
+        // logprob 阈值可被 ORPI_ADVICE_MIN_LOGPROB 覆盖；用例里 "bp.lowlp" 依赖默认
+        // 阈值 -1.2，这里显式清掉，避免开发机/验收环境的环境变量让断言变成随机。
+        qunsetenv("ORPI_ADVICE_MIN_LOGPROB");
         const QString modelDir = dir_.filePath(QStringLiteral("models"));
         QVERIFY(QDir().mkpath(modelDir));
         QFile model(modelDir + QStringLiteral("/advice-270m.gguf"));
@@ -212,6 +243,81 @@ private slots:
         QCOMPARE(after.rejectReason, QStringLiteral("backend_unavailable"));
     }
 
+    // D-02（§11.2「端侧文案生成 p95 ≤15 s」）：把超时预算压到 120 ms、假后端固定
+    // 睡 400 ms，断言真正要锁的语义——
+    //   1) 超时后回规则模板（ok=false / source=template / origin=rule_template）；
+    //   2) rejectReason 是 response timeout，不是笼统的 backend_error；
+    //   3) 耗时受预算约束（不会真等满 15 s）；
+    //   4) 超时不熔断：下一次请求还能写成功。
+    // 性能阈值本身不在这里硬断言（见 textLatencyRecordedAgainstBudget）。
+    void textTimeoutFallsBackToTemplate()
+    {
+        AdviceTextWriter writer;
+        writer.setBackend(backend_, modelDir_);
+        QVERIFY(writer.available());
+
+        const AdviceTextWriter::Input input = makeInput(QStringLiteral("bp.slow"));
+        QElapsedTimer timer;
+        timer.start();
+        const AdviceTextWriter::Result result = writer.write(input, 120);
+        const qint64 elapsedMs = timer.elapsed();
+
+        QVERIFY2(!result.ok, "超时不允许把模型文案当成果发布");
+        QCOMPARE(result.rejectReason, QStringLiteral("response timeout"));
+        QCOMPARE(result.source, QStringLiteral("template"));
+        QCOMPARE(result.origin, QStringLiteral("rule_template"));
+        QCOMPARE(result.text, AdviceTextWriter::ruleTemplate(input));
+        QVERIFY2(elapsedMs < 3000,
+                 qPrintable(QStringLiteral("超时路径耗时 %1 ms，未受预算约束").arg(elapsedMs)));
+
+        // 超时只降级：重新拉起子进程后仍能拿到模型文案。
+        const AdviceTextWriter::Result after = writer.write(makeInput());
+        QVERIFY2(after.ok, qPrintable(after.rejectReason));
+        QCOMPARE(after.source, QStringLiteral("llm"));
+        writer.shutdown();
+    }
+
+    // D-02 配套：**性能记录**（不是真机门禁）。
+    // 假后端去掉延迟（本地实际 1–3 ms），测「写帧 + 读一行 + 四次校验」的端内开销，
+    // 打印 p50/p95/max 供 Pi 3B 对照；x86 上只锁数量级阈值 1000 ms。
+    // 真机 15 s 预算必须在 Pi 3B 上验收（x86 读数不能当达标证据）。
+    void textLatencyRecordedAgainstBudget()
+    {
+        AdviceTextWriter writer;
+        writer.setBackend(backend_, modelDir_);
+        QVERIFY(writer.available());
+
+        // 预热：首次调用含子进程拉起，不落在 §4.3 的推理预算里。
+        for (int i = 0; i < 3; ++i) {
+            const AdviceTextWriter::Result warm = writer.write(makeInput());
+            QVERIFY2(warm.ok, qPrintable(warm.rejectReason));
+        }
+
+        QVector<qint64> samples;
+        samples.reserve(20);
+        for (int i = 0; i < 20; ++i) {
+            QElapsedTimer timer;
+            timer.start();
+            const AdviceTextWriter::Result result = writer.write(makeInput());
+            samples.append(timer.elapsed());
+            QVERIFY2(result.ok, qPrintable(result.rejectReason));
+        }
+
+        const qint64 p50 = percentile(samples, 0.50);
+        const qint64 p95 = percentile(samples, 0.95);
+        const qint64 worst = percentile(samples, 1.0);
+        qInfo() << "[x86 代理指标] advice text round-trip ms: p50=" << p50
+                << "p95=" << p95 << "max=" << worst
+                << "（真机预算 §11.2 p95<=15000 ms，需 Pi 3B 另行验收）";
+        if (p95 >= 15000) {
+            qWarning() << "advice text p95 =" << p95 << "ms 已越过 §11.2 预算（x86 代理值）";
+        }
+        QVERIFY2(p95 < 1000,
+                 qPrintable(QStringLiteral("x86 代理 p95=%1 ms >= 1000 ms，端内开销异常")
+                                .arg(p95)));
+        writer.shutdown();
+    }
+
     // 后端返回的内容过不了校验时，必须回模板而不是把脏文本发出去。
     void invalidBackendOutputFallsBack()
     {
@@ -224,6 +330,9 @@ private slots:
             {"bp.num", "number_mismatch"},
             {"bp.unit", "unit_mismatch"},
             {"bp.boom", "backend_error"},
+            // §4.3：日志概率拿不到（verified=false）或低于阈值时一律回模板。
+            {"bp.unverified", "unverified"},
+            {"bp.lowlp", "low_logprob"},
         };
         for (const Case &one : cases) {
             AdviceTextWriter::Input input = makeInput(QString::fromLatin1(one.metric));

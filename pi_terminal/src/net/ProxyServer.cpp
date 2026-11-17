@@ -128,6 +128,7 @@ QByteArray reasonPhrase(int status)
     case 400: return QByteArrayLiteral("Bad Request");
     case 403: return QByteArrayLiteral("Forbidden");
     case 502: return QByteArrayLiteral("Bad Gateway");
+    case 503: return QByteArrayLiteral("Service Unavailable");
     default: return QByteArrayLiteral("Error");
     }
 }
@@ -195,9 +196,25 @@ public:
             reject(502, QStringLiteral("upstream-timeout"));
         });
         timer_->start();
+        // F-08：空闲回收。上面的 15 s 定时器只管「连上游」阶段；隧道建立后
+        // 如果两个方向都没有数据，说明是死连接（暂停的播放器、被丢弃的页面），
+        // 5 min 后主动断开，避免会话登记表与 socket 长期堆积。
+        idleTimer_ = new QTimer(this);
+        idleTimer_->setSingleShot(true);
+        idleTimer_->setInterval(ProxyServer::kIdleTimeoutMs);
+        QObject::connect(idleTimer_, &QTimer::timeout, this, [this] {
+            qInfo("net-proxy: idle session closed after %lld s channel=%s tunnel=%d",
+                  static_cast<long long>(ProxyServer::kIdleTimeoutMs / 1000),
+                  qPrintable(channel_), tunneling_ ? 1 : 0);
+            close();
+        });
+        idleTimer_->start();
         QObject::connect(client_, &QTcpSocket::readyRead, this, &Session::onClientReady);
         QObject::connect(client_, &QTcpSocket::bytesWritten, this,
-                         [this](qint64) { resumeUpstreamToClient(); });
+                         [this](qint64) {
+                             touchIdle();
+                             resumeUpstreamToClient();
+                         });
         QObject::connect(client_, &QTcpSocket::disconnected, this, &Session::close);
         // P1-6：登记到 ProxyServer 的活动会话表。通道在连接建立之后被关掉时，
         // reloadPolicy() 会通过这个回调立刻断开本会话——只在收请求头时判一次
@@ -219,6 +236,12 @@ public:
     }
 
 private:
+    // F-08：任一方向有数据往来就重置空闲计时（连接上游阶段由 timer_ 负责）。
+    void touchIdle()
+    {
+        if (!closing_ && idleTimer_) idleTimer_->start();
+    }
+
     // P1-6：策略变化后的复查。通道已被关掉就立即断开，不等到下一次请求。
     void recheckPolicy()
     {
@@ -230,6 +253,7 @@ private:
     }
     void onClientReady()
     {
+        touchIdle();
         if (tunneling_) {
             // 暂停期间不读：数据留在 Qt 内部缓冲/内核收队列里，由 TCP 窗口
             // 把背压传给客户端，而不是在进程里堆内存（方案 §4.8）。
@@ -346,6 +370,7 @@ private:
     void pumpClientToUpstream()
     {
         if (closing_ || clientFinishing_ || !upstream_ || !client_) return;
+        touchIdle();
         clientReadPaused_ = false;
         while (client_->bytesAvailable() > 0) {
             if (upstream_->bytesToWrite() >= kHardLimit) {
@@ -375,6 +400,7 @@ private:
     void pumpUpstreamToClient()
     {
         if (closing_ || !upstream_ || !client_) return;
+        touchIdle();
         upstreamReadPaused_ = false;
         while (upstream_->bytesAvailable() > 0) {
             if (client_->bytesToWrite() >= kHardLimit) {
@@ -503,7 +529,10 @@ private:
                 rest_.clear();
             }
             QObject::connect(upstream_, &QTcpSocket::bytesWritten, this,
-                             [this](qint64) { resumeClientToUpstream(); });
+                             [this](qint64) {
+                                 touchIdle();
+                                 resumeClientToUpstream();
+                             });
             QObject::connect(upstream_, &QTcpSocket::readyRead, this, [this] {
                 if (!upstreamReadPaused_) pumpUpstreamToClient();
             });
@@ -577,6 +606,7 @@ private:
         if (closing_) return;
         closing_ = true;
         if (timer_) timer_->stop();
+        if (idleTimer_) idleTimer_->stop();
         if (upstream_) {
             upstream_->disconnect(this);
             upstream_->abort();
@@ -600,6 +630,8 @@ private:
     quint64 recheckToken_ = 0;
     QTcpSocket *upstream_ = nullptr;
     QTimer *timer_ = nullptr;
+    // F-08：隧道空闲回收（见 ProxyServer::kIdleTimeoutMs）。
+    QTimer *idleTimer_ = nullptr;
     // 校验过、并用于实际连接的固定地址列表（DNS 只解析这一次）。
     QList<QHostAddress> upstreamAddresses_;
     int upstreamIndex_ = 0;
@@ -801,6 +833,22 @@ bool ProxyServer::start()
                 // P2-9（观测）：把内核给出的对端 uid/pid 记进日志，
                 // 便于事后判断「有没有别的进程在借用这条通道」。
                 logPeerCredential(client, name);
+                // F-08：并发会话上限。Session 构造时才登记，所以先按登记表判；
+                // 超限直接 503 拒绝并记日志（含通道名），不把连接交给 Session。
+                if (sessionCount() >= kMaxSessions) {
+                    const QByteArray body = QByteArrayLiteral("proxy session limit reached");
+                    qWarning("net-proxy: session limit %d reached, rejecting channel=%s",
+                             kMaxSessions, qPrintable(name));
+                    client->write("HTTP/1.1 503 Service Unavailable\r\n"
+                                  "Content-Type: text/plain; charset=utf-8\r\n"
+                                  "Content-Length: "
+                                  + QByteArray::number(static_cast<qlonglong>(body.size()))
+                                  + "\r\nConnection: close\r\n\r\n" + body);
+                    client->flush();
+                    client->disconnectFromHost();
+                    client->deleteLater();
+                    continue;
+                }
                 new Session(name, client, this,
                             [this](const QString &which) { return channelAllowed(which); },
                             [this](const QString &which, const QString &host, quint16 port,

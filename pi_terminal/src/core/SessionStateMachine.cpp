@@ -20,22 +20,40 @@ public:
     }
     void onTransition(QEvent *event) override { apply(*static_cast<StateEvent *>(event)); }
 };
-}
-SessionStateMachine::SessionStateMachine(QObject *parent) : QObject(parent) {
-    // All transport callbacks are serialized onto this machine's event queue.
-    const QHash<QString, QStringList> edges{
+
+// 13 个状态与显式出边；每态另有一条自环（构造时统一追加）。
+// 这是状态机的**单一真值源**：request() 的合法性判定与 QStateMachine 的
+// 转移表都由它生成，避免「调用方状态集」与「状态机状态集」再次分叉。
+const QHash<QString, QStringList> &stateEdges() {
+    static const QHash<QString, QStringList> edges{
         {"attached", {"connecting", "error", "disconnecting"}},
-        {"connecting", {"downloading_package", "data_lost", "error", "disconnecting"}},
-        {"downloading_package", {"verifying_package", "awaiting_trust", "loading_plugin", "data_lost", "error", "disconnecting"}},
-        {"verifying_package", {"downloading_package", "awaiting_trust", "loading_plugin", "data_lost", "error", "disconnecting"}},
+        {"connecting", {"downloading_package", "awaiting_trust", "ready",
+                        "contact_detached", "data_lost", "error", "disconnecting"}},
+        {"downloading_package", {"verifying_package", "installing_package", "awaiting_trust",
+                                 "loading_plugin", "data_lost", "error", "disconnecting"}},
+        {"verifying_package", {"downloading_package", "installing_package", "awaiting_trust",
+                               "loading_plugin", "data_lost", "error", "disconnecting"}},
+        // 安装到只读模块目录（ConnectionManager::install() 调 package_tool/helper）。
+        // 安装失败走 error、掉线走 data_lost、用户断开走 disconnecting。
+        {"installing_package", {"loading_plugin", "awaiting_trust", "data_lost",
+                                "error", "disconnecting"}},
         {"awaiting_trust", {"loading_plugin", "data_lost", "error", "disconnecting"}},
         {"loading_plugin", {"ready", "data_lost", "error", "disconnecting"}},
         {"ready", {"contact_detached", "data_lost", "error", "disconnecting"}},
         {"contact_detached", {"ready", "data_lost", "error", "disconnecting"}},
-        {"data_lost", {"ready", "contact_detached", "downloading_package", "verifying_package", "awaiting_trust", "loading_plugin", "error", "disconnecting"}},
+        {"data_lost", {"ready", "contact_detached", "downloading_package", "verifying_package",
+                       "installing_package", "awaiting_trust", "loading_plugin", "error",
+                       "disconnecting"}},
         {"error", {"connecting", "downloading_package", "disconnecting"}},
         {"disconnecting", {"unloading"}}, {"unloading", {"closed"}}, {"closed", {}}
     };
+    return edges;
+}
+}  // namespace
+
+SessionStateMachine::SessionStateMachine(QObject *parent) : QObject(parent) {
+    // All transport callbacks are serialized onto this machine's event queue.
+    const auto &edges = stateEdges();
     QHash<QString, QState *> states;
     for (auto it = edges.begin(); it != edges.end(); ++it) states[it.key()] = new QState(&machine_);
     for (auto it = edges.begin(); it != edges.end(); ++it) {
@@ -43,13 +61,38 @@ SessionStateMachine::SessionStateMachine(QObject *parent) : QObject(parent) {
         for (const auto &target : targets) {
             auto *transition = new Transition;
             transition->target = target; transition->setTargetState(states[target]);
-            transition->apply = [this](const StateEvent &e) { emit changed(e.target, e.message); };
+            transition->apply = [this](const StateEvent &e) {
+                current_ = e.target;
+                queued_ = e.target;
+                emit changed(e.target, e.message);
+            };
             states[it.key()]->addTransition(transition);
         }
     }
     machine_.setInitialState(states["attached"]); machine_.start();
 }
-void SessionStateMachine::request(const QString &state, const QString &message) {
-    if (machine_.isRunning()) machine_.postEvent(new StateEvent(state, message));
-    else QTimer::singleShot(0, this, [this, state, message] { request(state, message); });
+
+bool SessionStateMachine::request(const QString &state, const QString &message) {
+    const auto &edges = stateEdges();
+    if (!edges.contains(state)) {
+        qWarning().noquote() << "state machine: unknown state" << state << "-" << message;
+        return false;
+    }
+    // 以「已排队的最后一个目标态」为基准做边检查：postEvent 是异步的，
+    // 连续两次 request 之间 current_ 还没更新，用 current_ 会误拒合法边。
+    const QString from = queued_.isEmpty() ? current_ : queued_;
+    const bool selfLoop = (from == state);
+    if (!selfLoop && !edges.value(from).contains(state)) {
+        qWarning().noquote() << "state machine: illegal transition" << from << "->" << state
+                             << "-" << message;
+        return false;
+    }
+    if (!machine_.isRunning()) {
+        // 构造函数 start() 之前的极端情况：下一轮事件循环再试，不丢请求。
+        QTimer::singleShot(0, this, [this, state, message] { request(state, message); });
+        return true;
+    }
+    queued_ = state;
+    machine_.postEvent(new StateEvent(state, message));
+    return true;
 }

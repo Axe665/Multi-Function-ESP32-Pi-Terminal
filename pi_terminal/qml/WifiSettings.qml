@@ -36,6 +36,18 @@ SettingsGroup {
               : I18n.t("当前未连接 WiFi；有线仍可用时不影响使用。")
     }
 
+    // 连接中提示：SystemTools::wifiConnecting 由 connectWifi() 内部置位，
+    // 连接结束（成功/失败）才复位。此前这个属性 QML 零读，用户看不到进度。
+    CarText {
+        objectName: "networkWifiConnectingHint"
+        Layout.fillWidth: true
+        wrapMode: Text.Wrap
+        fontPixelSize: Theme.fontCaption
+        subdued: true
+        visible: systemTools.wifiConnecting
+        text: I18n.t("正在连接 WiFi…（认证中，最长 30 秒；期间不能重复发起）")
+    }
+
     RowLayout {
         Layout.fillWidth: true
         spacing: Theme.gap / 2
@@ -43,7 +55,8 @@ SettingsGroup {
             objectName: "networkWifiScan"
             Layout.fillWidth: true
             text: systemTools.wifiScanning ? I18n.t("扫描中…") : I18n.t("扫描 WiFi")
-            enabled: !systemTools.wifiScanning
+            // 连接中不允许再扫描：两条 nmcli 同步调用会互相阻塞/串结果。
+            enabled: !systemTools.wifiScanning && !systemTools.wifiConnecting
             onClicked: {
                 wifiScanPopup.open()
                 systemTools.scanWifi()
@@ -65,8 +78,13 @@ SettingsGroup {
         delegate: CarButton {
             required property var modelData
             Layout.fillWidth: true
-            text: modelData
+            // 连接中：目标行显示「正在连接…」，全部网络行禁用（避免重复点产生多条 nmcli）。
+            text: (systemTools.wifiConnecting && wifiConnectPopup.targetSsid === modelData)
+                  ? I18n.t("正在连接…")
+                  : modelData
+            enabled: !systemTools.wifiConnecting && !systemTools.wifiScanning
             onClicked: {
+                if (systemTools.wifiConnecting) return
                 wifiConnectPopup.targetSsid = modelData
                 wifiConnectPopup.open()
                 systemTools.connectWifi(modelData, wifiPassword.text)

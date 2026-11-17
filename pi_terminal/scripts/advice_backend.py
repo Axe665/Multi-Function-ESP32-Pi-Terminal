@@ -26,6 +26,8 @@ from __future__ import annotations
 import json
 import math
 import os
+import signal
+import socket
 import subprocess
 import sys
 import time
@@ -36,7 +38,14 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 LLAMA = os.environ.get("LLAMA_CLI") or str(HERE / "llama" / "llama-cli")
 SERVER = os.environ.get("LLAMA_SERVER") or str(HERE / "llama" / "llama-server")
+# 端口不再写死：宿主侧 15 s 超时会整组杀掉本进程，残留的 llama-server 若
+# 还占着固定端口，下一次拉起就永远就绪不了（文案生成永久降级）。
+# 先按配置值尝试，被占用则向后探测一个空闲端口。
 SERVER_PORT = int(os.environ.get("ORPI_ADVICE_SERVER_PORT", "18088"))
+# /completion 的 HTTP 超时必须短于宿主的读超时（AdviceTextWriter 15 s），
+# 否则宿主先超时、本进程还在等，layered timeout 只会放大问题。
+HTTP_TIMEOUT = float(os.environ.get("ORPI_ADVICE_HTTP_TIMEOUT", "10"))
+HEALTH_TIMEOUT_S = 40
 MODEL_DIR = os.environ.get("ORPI_ADVICE_TEXT_DIR") or str(
     HERE.parent.parent / "share" / "orange-pi-terminal" / "models" / "advice-270m")
 
@@ -48,6 +57,48 @@ PROMPT_HEAD = (
 
 _server: subprocess.Popen | None = None
 _server_model: str | None = None
+_server_port: int = 0
+
+
+def port_is_free(port: int) -> bool:
+    """探测 127.0.0.1:port 是否可绑定；已被占用说明有残留 server。"""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            probe.bind(("127.0.0.1", port))
+        except OSError:
+            return False
+    return True
+
+
+def pick_port(preferred: int, attempts: int = 16) -> int:
+    for offset in range(attempts):
+        candidate = preferred + offset
+        if port_is_free(candidate):
+            return candidate
+    return 0
+
+
+def stop_server() -> None:
+    """终止常驻 llama-server 并清空全局状态。幂等。"""
+    global _server, _server_model, _server_port
+    if _server is None:
+        _server_model = None
+        _server_port = 0
+        return
+    if _server.poll() is None:
+        _server.terminate()
+        try:
+            _server.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            _server.kill()
+            try:
+                _server.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
+    _server = None
+    _server_model = None
+    _server_port = 0
 
 
 def model_path(variant: str) -> str:
@@ -72,44 +123,49 @@ def server_available() -> bool:
 
 def start_server(model: str) -> bool:
     """启动常驻 llama-server；已有同模型实例直接复用。"""
-    global _server, _server_model
+    global _server, _server_model, _server_port
     if _server is not None and _server.poll() is None and _server_model == model:
         return True
-    if _server is not None and _server.poll() is None:
-        _server.terminate()
-        try:
-            _server.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            _server.kill()
-    _server = None
-    _server_model = None
+    # 旧实例：走统一清理（terminate → wait → kill），不再只 terminate 就往下走。
+    stop_server()
+    port = pick_port(SERVER_PORT)
+    if port == 0:
+        return False
     llama_dir = str(HERE / "llama")
     env = os.environ.copy()
     env["LD_LIBRARY_PATH"] = llama_dir + (
         ":" + env["LD_LIBRARY_PATH"] if env.get("LD_LIBRARY_PATH") else "")
     try:
+        # 注意：这里**不**用 start_new_session。宿主侧用 setsid 把本进程起成
+        # 进程组首领，超时时按 pgid 整组清理；llama-server 必须留在这个组里
+        # 才能被一起杀掉。若这里再开新会话，它就成了宿主 killpg 的漏网之鱼。
         _server = subprocess.Popen(
-            [SERVER, "-m", model, "--port", str(SERVER_PORT), "-t", "4",
+            [SERVER, "-m", model, "--port", str(port), "-t", "4",
              "-c", "512", "--no-webui"],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env,
             stdin=subprocess.DEVNULL)
     except Exception:  # noqa: BLE001
         _server = None
         return False
+    _server_port = port
     # 等 /health 就绪（Pi 3B 加载 81 MB 模型约 2-4 s）。
-    deadline = time.time() + 40
+    deadline = time.time() + HEALTH_TIMEOUT_S
     while time.time() < deadline:
         if _server.poll() is not None:
-            _server = None
+            # 进程自己退出（缺库/端口冲突/OOM）：必须清干净再返回，
+            # 否则下次会复用一个已经死掉的 Popen 句柄。
+            stop_server()
             return False
         try:
             with urllib.request.urlopen(
-                    f"http://127.0.0.1:{SERVER_PORT}/health", timeout=2) as response:
+                    f"http://127.0.0.1:{port}/health", timeout=2) as response:
                 if response.status == 200:
                     _server_model = model
                     return True
         except (urllib.error.URLError, OSError):
             time.sleep(0.5)
+    # 健康检查超时：不清进程会留下一个占着端口的僵尸 server，后续永远起不来。
+    stop_server()
     return False
 
 
@@ -131,9 +187,9 @@ def infer_server(request: dict) -> dict:
     }).encode()
     try:
         req = urllib.request.Request(
-            f"http://127.0.0.1:{SERVER_PORT}/completion", data=payload,
+            f"http://127.0.0.1:{_server_port}/completion", data=payload,
             headers={"Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=120) as response:
+        with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT) as response:
             body = json.loads(response.read().decode("utf-8"))
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "reason": f"{type(exc).__name__}: {exc}"[:200]}
@@ -231,14 +287,20 @@ def main() -> int:
                 continue
             print(json.dumps(infer(request), ensure_ascii=False), flush=True)
     finally:
-        if _server is not None and _server.poll() is None:
-            _server.terminate()
-            try:
-                _server.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                _server.kill()
+        # 除 SIGKILL 以外的一切退出路径都必须带走 llama-server：
+        # SIGTERM 由下面的 handler 转成正常退出，本 finally 才跑得到。
+        stop_server()
     return 0
 
 
+def _on_terminate(signum, _frame) -> None:
+    """把 SIGTERM/SIGINT 转成正常退出，让 main() 的 finally 清理子进程。"""
+    raise SystemExit(0)
+
+
 if __name__ == "__main__":
+    # 宿主 stop/shutdown 发 SIGTERM：默认处置会直接杀进程，finally 不执行，
+    # llama-server 就成了孤儿并占住端口。装 handler 先走正常退出。
+    signal.signal(signal.SIGTERM, _on_terminate)
+    signal.signal(signal.SIGINT, _on_terminate)
     sys.exit(main())

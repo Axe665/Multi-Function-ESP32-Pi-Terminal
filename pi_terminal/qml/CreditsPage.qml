@@ -4,7 +4,7 @@ import QtQuick.Layouts
 
 // 「开发者与感谢」二级页（2026-11-15 重写）。
 //
-// 一级分两块：「向人」与「向开源」。向开源不再一长条竖排，而是先给分类网格，
+// 一级分两块：「向个人，团体与组织」与「向开源」。向开源不再一长条竖排，而是先给分类网格，
 // 点进某一类才看条目——40+ 条平铺会让页面长得没法看。
 //
 // 收录原则：
@@ -12,12 +12,12 @@ import QtQuick.Layouts
 //   browser-new-tab.svg）一律不写，宁可缺一条也不编一条。
 // - 许可证一栏写的是该项目自己的授权方式；仓库里缺许可证文本属于分发问题，
 //   记在 docs/THIRD-PARTY-CREDITS.md，不在这里用「未确认」占位。
-// - 人名/组织名属于「向人」，开源项目属于「向开源」，两者不混。
+// - 人名/组织名属于「向个人，团体与组织」，开源项目属于「向开源」，两者不混。
 RightSlidePage {
     id: root
     objectName: "creditsPage"
 
-    // ---- 向人：开发者 / 致谢者 / 素材与内容创作者 ----
+    // ---- 向个人，团体与组织：开发者 / 致谢者 / 素材与内容创作者 ----
     property var peopleGroups: [
         {
             key: "developers", name: I18n.t("开发者"), icon: "developer_board", color: "#4c9dff",
@@ -123,7 +123,7 @@ RightSlidePage {
         }
     ]
 
-    // 0 = 向人，1 = 向开源。-1 表示还没进任何分类（显示网格）。
+    // 0 =「向个人，团体与组织」，1 =「向开源」。-1 表示还没进任何分类（显示网格）。
     property int tab: 0
     property int openGroup: -1
     readonly property color groupColor: tab === 0 ? "#4c9dff" : "#ad8cff"
@@ -221,7 +221,7 @@ RightSlidePage {
                     spacing: 5 * Theme.scaleFactor
 
                     Repeater {
-                        model: [I18n.t("向人"), I18n.t("向开源")]
+                        model: [I18n.t("向个人，团体与组织"), I18n.t("向开源")]
                         delegate: Rectangle {
                             id: segment
                             required property string modelData
@@ -299,7 +299,7 @@ RightSlidePage {
                              : I18n.t("按类别查看本项目所使用的第三方项目与数据来源，排名不分先后。"))
                 }
 
-                // ---------- 向人：每类一张卡片 ----------
+                // ---------- 向个人，团体与组织：每类一张卡片 ----------
                 Column {
                     id: peopleLayer
                     width: content.width

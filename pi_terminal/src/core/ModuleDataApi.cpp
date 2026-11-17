@@ -44,6 +44,17 @@ constexpr qint64 kMaxSeriesSpanMs = 365LL * 24 * 60 * 60 * 1000;
 constexpr qint64 kMinSeriesStepMs = 1000;
 constexpr qint64 kMaxSeriesBuckets = 10000;
 
+// A-6：recorded_at 允许范围。太远的过去会在下次 prune 时立刻删除；未来时间
+// 会让 retention_days 永远算不到（数据留存被模块绕过）。文档 §3.4 的
+// recorded_at 是「模块给的测量时间」，5 分钟足够覆盖时钟漂移。
+constexpr qint64 kMaxRecordAgeMs = 365LL * 24 * 60 * 60 * 1000;
+constexpr qint64 kMaxRecordFutureMs = 5LL * 60 * 1000;
+
+bool timestampInRange(qint64 recordedAt, qint64 now)
+{
+    return recordedAt >= now - kMaxRecordAgeMs && recordedAt <= now + kMaxRecordFutureMs;
+}
+
 // 文档 §3.2 / UserDatabase.cpp 的建表注释：source 是**宿主元数据**。
 // 第 5 条（P2）：模块自填 source 可伪造来源（例如把手工录入标成 device.auto），
 // 因此改由宿主按调用路径赋固定值，模块传入的 source 一律丢弃。
@@ -189,6 +200,14 @@ bool ModuleDataApi::appendRaw(const QString &record, const QString &kind, int sc
         fail(QStringLiteral("STORAGE_LOW"));
         return false;
     }
+    // A-6：recorded_at 越界（太旧/未来）会让 retention 失效。范围检查放在
+    // 限流之前 —— 非法时间不消耗写入配额。
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    const qint64 recorded = recordedAt > 0 ? recordedAt : now;
+    if (!timestampInRange(recorded, now)) {
+        fail(QStringLiteral("SCHEMA_TIMESTAMP_OUT_OF_RANGE"));
+        return false;
+    }
     if (!allowWrite()) return false;
 
     // 方案 §3.3/§3.4：旧 API 也必须过字段白名单与 8 KiB 上限，
@@ -218,8 +237,6 @@ bool ModuleDataApi::appendRaw(const QString &record, const QString &kind, int sc
         }
     }
 
-    const qint64 now = QDateTime::currentMSecsSinceEpoch();
-    const qint64 recorded = recordedAt > 0 ? recordedAt : now;
     qint64 id = 0;
     if (!database_->appendModuleRecord(moduleId_, instance_, record, kind, schemaVersion,
                                        retentionDays, recorded, now, source,
@@ -362,6 +379,13 @@ QVariantMap ModuleDataApi::appendBatch(const QString &record, const QVariantList
         entry.schemaVersion = schema_.version();
         entry.retentionDays = definition->retentionDays;
         entry.recordedAt = recordedAt > 0 ? recordedAt : now;
+        // A-6：整批任一行的测量时间越界就拒整批（与字段校验的原子语义一致）。
+        if (!timestampInRange(entry.recordedAt, now)) {
+            fail(QStringLiteral("SCHEMA_TIMESTAMP_OUT_OF_RANGE:%1").arg(index));
+            return {{QStringLiteral("ok"), false},
+                    {QStringLiteral("error"), lastError_},
+                    {QStringLiteral("index"), index}};
+        }
         entry.receivedAt = now;
         entry.source = source;
         entry.payload = payload;
@@ -402,9 +426,14 @@ QVariantList ModuleDataApi::query(const QString &record, const QVariantMap &opti
         fail(QStringLiteral("NOT_READY"));
         return out;
     }
-    // 第 9 条：原来只 const_cast 写 lastError_、不发信号，QML 看不到。
+    // A-11：schema 未就绪与「记录类型未声明」是两种错误，QML 需要区分
+    // 「模块包缺/坏了 schema」与「写错 record 名」。
+    if (!schema_.isValid()) {
+        fail(QStringLiteral("SCHEMA_UNAVAILABLE"));
+        return out;
+    }
     const auto definition = schema_.record(record);
-    if (!schema_.isValid() || !definition) {
+    if (!definition) {
         fail(QStringLiteral("SCHEMA_UNKNOWN_RECORD"));
         return out;
     }
@@ -900,5 +929,13 @@ bool ModuleDataApi::removeValue(const QString &key) {
 
 QStringList ModuleDataApi::keys() const {
     if (!checkReady()) return {};
-    return database_->moduleKeys(moduleId_, instance_);
+    // A-10：只返回声明内的键。schema 收缩/改名后，库里残留的历史键
+    // value()/removeValue() 已读不到，keys() 也必须一致，否则模块页会
+    // 列出「看得见读不到」的键。
+    const QStringList stored = database_->moduleKeys(moduleId_, instance_);
+    QStringList declared;
+    for (const QString &key : stored) {
+        if (schema_.kvKeys().contains(key)) declared.append(key);
+    }
+    return declared;
 }

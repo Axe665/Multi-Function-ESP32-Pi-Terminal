@@ -19,6 +19,11 @@ namespace hypervisor {
 class OutboxSender : public QObject {
     Q_OBJECT
 public:
+    // 重投上限：超过即放弃该批次（删行 + 计入 dropped）。
+    // 退避链 2/4/8/16/32/60 min，到 12 次累计约 8.7 小时；
+    // 与「7 天保留期兜底」相比，这条让边持续拒收的数据更早腾出队列。
+    static constexpr int kMaxOutboxTries = 12;
+
     struct Config {
         QUrl endpoint;
         QString caFile;
@@ -76,6 +81,7 @@ public:
     int flush(AnalyticsStore &store, qint64 nowMs);
     int delivered() const { return delivered_; }
     int failed() const { return failed_; }
+    int dropped() const { return dropped_; }
     int edgeAdvice() const { return edgeAdvice_; }
     // 方案 v2.3(1) §5.2：status/cmd/ack 三条主题的自证计数（进 health）。
     int statusPublished() const { return statusPublished_; }
@@ -110,6 +116,9 @@ signals:
     void batchAcknowledged(const QString &batchId, bool accepted, const QString &code);
 
 private:
+    // 统一的重投入口：未超上限就走退避重试，超了则丢弃并计入 dropped。
+    // 返回 true 表示该批次已被放弃（调用方不需要再做别的处置）。
+    bool retryOrDrop(AnalyticsStore &store, qint64 rowId, int nextTries, qint64 nowMs);
     void handleCommand(const QByteArray &payload);
     void handleAck(const QByteArray &payload, qint64 nowMs);
     void pruneAckWindow(qint64 nowMs);
@@ -132,13 +141,23 @@ private:
     Config config_;
     int delivered_ = 0;
     int failed_ = 0;
+    int dropped_ = 0;
     int edgeAdvice_ = 0;
     int identityMismatch_ = 0;
     QString mqttLastError_;
     StatusProvider statusProvider_;
     QTimer *statusTimer_ = nullptr;
-    // batch_id → 原始 payload：accepted=false 时用它把批次重新入队（10 min 窗口）。
-    QHash<QString, QPair<QByteArray, qint64>> ackWindow_;
+    // batch_id → 该批次在 outbox 里的原始行（10 min 窗口）。
+    // rowId 与 tries 必须一起记：暂时性 ACK 失败时要对**原行**做退避重投
+    // （markOutboxFailed），不能凭空插入新行——原行不处置的话它仍然是
+    // sent_at=NULL 且 next_at 已过期，下一 tick 会被 pendingOutbox 再次取到。
+    struct AckWindowEntry {
+        QByteArray payload;
+        qint64 sentAtMs = 0;
+        qint64 rowId = 0;
+        int tries = 0;
+    };
+    QHash<QString, AckWindowEntry> ackWindow_;
     int statusPublished_ = 0;
     int commandsHandled_ = 0;
     int ackAccepted_ = 0;

@@ -36,24 +36,29 @@ private:
 
 namespace {
 
-// 扫描 import 语句，命中禁止清单则返回模块名，否则返回空。
-QString blockedImportIn(const QString &sourceText)
+// §E-7：白名单判定（与 allowedImports() 共用同一份单一真值源）。
+// 逐行解析 `import <模块名>`，返回第一个不在白名单里的模块名；全部合法返回空。
+// 相对路径 import（`import "components"` / `import "./x.js" as X`）是模块包内
+// 文件，允许——越界由签名包校验（verifyManifest 的路径逃逸检查）兜底。
+// 必须**精确**匹配模块名，不能用前缀匹配，否则 `QtQuick.LocalStorage`
+// 会被 `QtQuick` 放行。
+QString firstUnallowedImport(const QString &sourceText)
 {
-    static const QStringList forbidden{
-        QStringLiteral("Qt.labs.platform"), QStringLiteral("Qt.labs.settings"),
-        QStringLiteral("Qt.labs.folderlistmodel"), QStringLiteral("QtQuick.LocalStorage"),
-        QStringLiteral("QtWebView"), QStringLiteral("QtWebEngine"),
-        QStringLiteral("QtQml.XmlListModel"), QStringLiteral("Qt.labs.qmlmodels")};
-
-    // 逐行找 "import X" 与 "import \"..."（JS/QML 目录 import 也要看）。
+    const QStringList allowed = ModulePageHost::allowedImports();
     const QStringList lines = sourceText.split(QLatin1Char('\n'));
     for (const QString &line : lines) {
         const QString trimmed = line.trimmed();
         if (!trimmed.startsWith(QLatin1String("import "))) continue;
         const QString rest = trimmed.mid(7).trimmed();
-        for (const QString &bad : forbidden) {
-            if (rest.startsWith(bad)) return bad;
-        }
+        if (rest.isEmpty()) continue;
+        if (rest.startsWith(QLatin1Char('"')) || rest.startsWith(QLatin1Char('\''))) continue;
+        // 模块名到第一个空白或分号为止（`import QtQuick 2.15` / `import QtQml;`）。
+        int end = 0;
+        while (end < rest.size() && !rest.at(end).isSpace() && rest.at(end) != QLatin1Char(';'))
+            ++end;
+        const QString named = rest.left(end);
+        if (named.isEmpty()) continue;
+        if (!allowed.contains(named)) return named;
     }
     return {};
 }
@@ -61,10 +66,13 @@ QString blockedImportIn(const QString &sourceText)
 }  // namespace
 
 QStringList ModulePageHost::allowedImports() {
-    // 只允许纯 UI 模块。明确排除：Qt.labs.platform（原生菜单/文件对话框）、
-    // Qt.labs.settings（读写宿主设置）、QtQuick.LocalStorage（本地存储）、
-    // QtWebView / QtWebEngine（网络与脚本执行）、Qt.labs.folderlistmodel
-    // （任意目录列目录）。
+    // §E-7：这是**单一真值源**，加载路径（firstUnallowedImport）与单元测试
+    // 都读它。只允许纯 UI 模块；不在表里的一律拒绝。
+    // 明确排除：Qt.labs.platform（原生菜单/文件对话框）、Qt.labs.settings
+    // （读写宿主设置）、QtQuick.LocalStorage（本地存储）、QtWebView /
+    // QtWebEngine（网络与脚本执行）、Qt.labs.folderlistmodel（任意目录列目录）、
+    // QtQuick.Dialogs（原生文件对话框）、QtMultimedia（摄像头/麦克风）。
+    // 新增模块必须改这里并走安全评审 —— 这才是白名单的意义。
     return {
         QStringLiteral("QtQuick"),
         QStringLiteral("QtQuick.Layouts"),
@@ -83,8 +91,8 @@ ModulePageHost::ModulePageHost(QObject *parent) : QObject(parent) {
     // 注意：不能清空 importPathList —— QtQuick 等基础模块靠它解析，
     // 清空会让模块页连 Connections 都找不到。隔离靠的是：
     //   1) 独立 QQmlEngine + 独立 context（宿主对象不可见）
-    //   2) load() 前扫描 import 语句，禁止 Qt.labs.* / WebEngine 等能
-    //      访问文件、网络、设置的模块（见 blockedImportIn）
+    //   2) load() 前按白名单扫描 import 语句，不在 allowedImports() 里的
+    //      模块（Qt.labs.*、WebEngine、LocalStorage…）一律拒绝加载。
 }
 
 ModulePageHost::~ModulePageHost() {
@@ -179,9 +187,10 @@ bool ModulePageHost::load(const QUrl &source, QObject *sessionModel, const QVari
         if (pageFile.open(QIODevice::ReadOnly)) {
             const QString sourceText = QString::fromUtf8(pageFile.readAll());
             pageFile.close();
-            const QString blocked = blockedImportIn(sourceText);
-            if (!blocked.isEmpty()) {
-                lastError_ = QStringLiteral("module page imports a forbidden module: ") + blocked;
+            const QString unallowed = firstUnallowedImport(sourceText);
+            if (!unallowed.isEmpty()) {
+                lastError_ = QStringLiteral("module page imports a non-whitelisted module: ")
+                    + unallowed;
                 qWarning().noquote() << "module page rejected:" << lastError_;
                 emit pageChanged();
                 return false;

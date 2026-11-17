@@ -194,6 +194,12 @@ Item {
     property int playlistOffset: 0
     property string repeatMode: "off"
     property bool shufflePlayback: false
+    // 播放模式持久化：这两个是播放逻辑唯一的输入（rebuildPlaybackOrder /
+    // navigatePlayback 都读它们），重启后保持用户上次的选择。
+    // 用 _restoring 挡住 onXxxChanged 在初始化阶段的写回，避免启动即写盘。
+    property bool _restoringPlayMode: true
+    onRepeatModeChanged: if (!root._restoringPlayMode) systemTools.settingsWrite("music/repeatMode", repeatMode)
+    onShufflePlaybackChanged: if (!root._restoringPlayMode) systemTools.settingsWrite("music/shuffle", shufflePlayback ? "1" : "0")
     property var playbackOrder: []
     readonly property var playingQueue: onlinePlayback ? onlineQueue : queue
     readonly property int playingIndex: onlinePlayback ? onlineQueueIndex : queueIndex
@@ -257,6 +263,28 @@ Item {
             if (repeatMode !== "all") return
         }
         playQueueIndex(playbackOrder[(target + playbackOrder.length) % playbackOrder.length])
+    }
+    // 播放模式按钮（MusicModeButton）与两个状态的双向映射：
+    //   off → shuffle → all → one → off，点一次走一格。
+    // 按钮的 Canvas 约定：shuffle 画交叉箭头、order 画列表、其它值画循环箭头
+    // （one 额外加 "1"），所以 "all"/"one"/"order"/"shuffle" 四值足够。
+    function playModeIcon() {
+        if (shufflePlayback) return "shuffle"
+        if (repeatMode === "one") return "one"
+        if (repeatMode === "all") return "all"
+        return "order"
+    }
+    function playModeLabel() {
+        if (shufflePlayback) return I18n.t("随机播放")
+        if (repeatMode === "one") return I18n.t("单曲循环")
+        if (repeatMode === "all") return I18n.t("列表循环")
+        return I18n.t("顺序播放")
+    }
+    function cyclePlayMode() {
+        if (shufflePlayback) { shufflePlayback = false; repeatMode = "all" }
+        else if (repeatMode === "all") { repeatMode = "one" }
+        else if (repeatMode === "one") { repeatMode = "off" }
+        else { shufflePlayback = true; repeatMode = "off" }
     }
     function updateLyricPosition() {
         const lines = lyricRows
@@ -416,7 +444,15 @@ Item {
         refresh()
     }
 
-    Component.onCompleted: openMusicFolder()
+    Component.onCompleted: {
+        openMusicFolder()
+        // 播放模式持久化恢复：必须在 _restoringPlayMode 置 false 之前完成，
+        // 否则赋值会触发 onXxxChanged 把同样的值写回一次（无害但多余）。
+        const savedMode = systemTools.settingsRead("music/repeatMode", "off")
+        root.repeatMode = (savedMode === "all" || savedMode === "one") ? savedMode : "off"
+        root.shufflePlayback = systemTools.settingsRead("music/shuffle", "0") === "1"
+        root._restoringPlayMode = false
+    }
     onActiveChanged: {
         if (!active) return
         updateContentViewport()
@@ -977,6 +1013,16 @@ Item {
                         IconButton { iconName: "arrow_back"; label: I18n.t("上一首"); enabled: root.playingQueue.length > 0; onClicked: root.navigatePlayback(-1, false) }
                          IconButton { iconName: audioPlayer.playbackState === MediaPlayer.PlayingState ? "pause" : "play_arrow"; label: root.onlinePaused ? I18n.t("继续播放") : I18n.t("暂停"); filled: true; accentColor: "#1ed760"; enabled: !root.onlineLoading && !root.seekCacheSourceSwap && audioPlayer.source.toString() !== ""; onClicked: audioPlayer.playbackState === MediaPlayer.PlayingState ? audioPlayer.pause() : audioPlayer.play() }
                         IconButton { iconName: "arrow_forward"; label: I18n.t("下一首"); enabled: root.playingQueue.length > 0; onClicked: root.navigatePlayback(1, false) }
+                        // 播放模式：与上面两个状态双向映射，点一次循环切换。
+                        // 尺寸继承 IconButton（Theme.hit），与同排按钮一致。
+                        MusicModeButton {
+                            objectName: "musicPlayModeButton"
+                            mode: root.playModeIcon()
+                            label: root.playModeLabel()
+                            filled: root.shufflePlayback || root.repeatMode !== "off"
+                            accentColor: "#1ed760"
+                            onClicked: root.cyclePlayMode()
+                        }
                     }
                     ProgressBar {
                         visible: root.onlineLoading

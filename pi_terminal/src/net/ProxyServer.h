@@ -70,7 +70,20 @@ public:
                        bool tunneling, const QList<QHostAddress> &resolved,
                        QString *why = nullptr) const;
 
+    // F-08：本地代理的并发会话上限与空闲回收。
+    //
+    // 依据：浏览器一次页面加载会并发开几十条 CONNECT 隧道（实测同页 40–80 条），
+    // 64 覆盖正常使用；超出通常意味着会话泄漏或异常客户端在借通道，按拒绝处理，
+    // 避免一个卡住的页面把整机内存/端口吃满。
+    static constexpr int kMaxSessions = 64;
+    // CONNECT 隧道不做 keep-alive 复用，空闲连接只占内存与端口。视频/音乐在播放
+    // 时持续有数据不会命中；暂停、切页留下的死隧道 5 min 回收，浏览器与 QNAM 会在
+    // 下次请求时自动重连。
+    static constexpr int kIdleTimeoutMs = 5 * 60 * 1000;
+
 private:
+    // 当前登记中的活动会话数（Session 构造时登记、析构时注销）。
+    int sessionCount() const { return static_cast<int>(sessionRechecks_.size()); }
     // 一条连接的全部状态都在 cpp 里的 Session（收头/判通道/连上游/双向转发）。
 
     // 通知所有在途会话按当前策略复查自己的通道（P1-6）。

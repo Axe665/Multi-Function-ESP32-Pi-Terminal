@@ -240,7 +240,8 @@ int ServerSideAggregator::flush(const FeatureStore &store, qint64 nowMs, bool fo
     const qint64 windowMs = flushIntervalMs_ > 0 ? flushIntervalMs_ : kMinIntervalMs;
     const qint64 windowTo = nowMs - (nowMs % windowMs);
     const qint64 windowFrom = windowTo - windowMs;
-    const qint64 hourStart = nowMs - (nowMs % 3600000LL);
+    // §4.6-2 的 1 h 去重桶由 batch_id（device+window.from+to）承担，这里不再单独
+    // 计算小时起点；保留注释说明口径，避免后来人误以为去重粒度是 flushInterval。
     int minK = kAnonymity;
     for (const QJsonValue &value : aggregates) {
         const int k = value.toObject().value(QStringLiteral("k")).toInt();

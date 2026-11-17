@@ -3,11 +3,13 @@
 #include "core/LaneGate.h"
 
 #include <QByteArray>
+#include <QElapsedTimer>
 #include <QJsonObject>
 #include <QLocalSocket>
 #include <QObject>
 #include <QProcess>
 #include <QString>
+#include <QTimer>
 
 #include <functional>
 #include <utility>
@@ -28,6 +30,13 @@ namespace security {
 // `systemd-run --pipe` 在非特权用户下不可用（exit 217），而运行期不得提权；
 // Unix socket 能在保持 DynamicUser 的同时让宿主以普通用户连上。
 //
+// §E-1：**所有方法都不阻塞调用线程**。旧实现在 request() 里用
+// waitForBytesWritten/waitForReadyRead 忙等最多 5 s，worker 卡死时 GUI
+// 线程会一起冻结。现在整个流程是事件驱动的：
+//   start() 提交后立即返回，结果经 started(ok, code) 信号回传；
+//   sendData()/invokeAction() 只写帧，失败经 requestFailed 信号上报。
+// 宿主（ModuleManager/ConnectionManager）必须按信号处理"加载中→已加载"。
+//
 // shortcut: 本机无 systemd unit 时降级为直接起 worker 二进制并标记 degraded，
 // Pi 上必须用 systemctl 路径；degraded 状态不得写入验收证据
 class ModuleWorkerClient : public QObject {
@@ -36,12 +45,15 @@ public:
     explicit ModuleWorkerClient(QObject *parent = nullptr);
     ~ModuleWorkerClient() override;
 
-    // 启动 worker 并加载模块库。失败返回 false，errorCode 给出原因。
+    // 发起加载（不阻塞）。返回 false 只表示参数/环境错误、未发起；
+    // true 表示已进入异步流程，成败由 started(ok, errorCode) 回传。
     bool start(const QString &session, const QString &libraryPath, const QJsonObject &transport);
-    void stop(const QString &session);
+    // 停止（不阻塞）：尽力通知 worker、断开 socket、systemctl stop 交给 detached 子进程。
+    void stop();
     bool isRunning() const;
 
-    // 业务数据（≤512 字节，由调用方 LaneGate 先判）。
+    // 业务数据（≤512 字节，由调用方 LaneGate 先判）。写帧成功即 true；
+    // worker 侧的拒绝经 requestFailed("publishSample", code) 异步上报。
     bool sendData(const QByteArray &payload);
 
     // 模块自定义动作（§8.4 白名单 ID）。调用方必须先用 manifest 的
@@ -63,22 +75,46 @@ public:
     QString sessionName() const { return session_; }
 
 signals:
+    // §E-1：异步加载结果。ok=false 时 errorCode 给出原因
+    // （ABI_VERSION_MISMATCH / LIBRARY_UNAVAILABLE / ATTACH_REJECTED /
+    //   WORKER_UNAVAILABLE / TIMEOUT / INVALID_MESSAGE）。
+    void started(bool ok, QString errorCode);
     // worker 主动上报的事件（reportState）
     void eventReceived(QString type, QString json);
     // worker 崩溃：宿主必须存活，只报告。
     void workerExited(int code);
+    // §E-4：异步请求失败（业务数据/动作被 worker 拒绝，或收到非法帧）。
+    void requestFailed(QString op, QString errorCode);
 
 private:
-    bool request(const QString &op, const QJsonObject &body, QJsonObject *response);
+    enum class Phase { Idle, Probing, StartingUnit, StartingWorker, Connecting, Loading };
+
+    void setError(const QString &code, const QString &message = QString());
+    void finishStart(bool ok);
+    void startDegradedWorker();
+    void tryConnect();
+    void onSocketConnected();
+    void onSocketError();
+    void onSocketReadyRead();
+    void onProcessStarted();
+    void onProcessFinished(int code);
+    void onProcessError();
+    void onConnectTimeout();
+    void dispatch(const QJsonObject &message);
+    bool writeFrame(const QJsonObject &request);
 
     QLocalSocket *socket_ = nullptr;
-    QProcess *workerProcess_ = nullptr;
+    QProcess *process_ = nullptr;
     QByteArray buffer_;
-    QString session_;
-    QString errorCode_;
-    QString lastError_;
+    QJsonObject transport_;
+    QString session_, unitName_, socketPath_, libraryPath_;
+    QString errorCode_, lastError_;
     bool degraded_ = false;
     quint64 nextRequestId_ = 1;
+    quint64 loadRequestId_ = 0;
+    Phase phase_ = Phase::Idle;
+    QTimer connectTimeout_;
+    QElapsedTimer connectElapsed_;
     AppRequestHandler appRequestHandler_;
 };
 

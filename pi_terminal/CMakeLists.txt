@@ -146,6 +146,7 @@ set(TERMINAL_SECURITY_SOURCES
     src/security/CardMatcher.cpp src/security/CardMatcher.h src/security/CardIndex.h
     src/security/SqlCipherStore.cpp src/security/SqlCipherStore.h
     src/security/UserDatabase.cpp src/security/UserDatabase.h
+    src/security/DeviceBinding.cpp src/security/DeviceBinding.h
     src/security/AuditLog.cpp src/security/AuditLog.h
     src/security/PermissionMatrix.cpp src/security/PermissionMatrix.h
     src/security/Backup.cpp src/security/Backup.h
@@ -303,7 +304,6 @@ add_library(terminal_core_base STATIC
     src/core/SecurityStatus.cpp src/core/SecurityStatus.h
     src/core/HypervisorClient.cpp src/core/HypervisorClient.h
     src/core/WorkerIpc.cpp src/core/WorkerIpc.h
-    src/core/ModuleWorkerLauncher.cpp src/core/ModuleWorkerLauncher.h
     src/core/ModuleWorkerClient.cpp src/core/ModuleWorkerClient.h
     src/core/AppNetworkBroker.cpp src/core/AppNetworkBroker.h
     src/core/FileApiBroker.cpp src/core/FileApiBroker.h
@@ -321,6 +321,7 @@ add_library(terminal_core_base STATIC
     src/core/RtcClock.cpp src/core/RtcClock.h
     src/core/ModuleDataApi.cpp src/core/ModuleDataApi.h
     src/core/FetchBudget.cpp src/core/FetchBudget.h
+    src/net/ModuleDiscovery.cpp src/net/ModuleDiscovery.h
     src/net/NetPolicy.cpp src/net/NetPolicy.h src/net/NetChannels.h
     src/net/PublicNetwork.cpp src/net/PublicNetwork.h
     src/net/NetworkPolicy.cpp src/net/NetworkPolicy.h
@@ -412,7 +413,6 @@ target_compile_definitions(security_preview PRIVATE
     PREVIEW_PAGE="${CMAKE_CURRENT_SOURCE_DIR}/qml/SecurityStatusPage.qml")
 
 add_library(terminal_music SHARED
-    src/ui/MusicPlayback.cpp src/ui/MusicPlayback.h
     src/ui/MusicService.cpp src/ui/MusicService.h)
 target_include_directories(terminal_music PUBLIC src)
 target_link_libraries(terminal_music PUBLIC terminal_gate Qt6::Core Qt6::Network)
@@ -637,7 +637,7 @@ set_source_files_properties(qml/ContextScroll.js PROPERTIES QT_RESOURCE_ALIAS Co
 set_source_files_properties(qml/WheelStrings.js PROPERTIES QT_RESOURCE_ALIAS WheelStrings.js)
 list(APPEND UI_QML_FILES qml/MusicText.qml)
 list(APPEND UI_QML_FILES qml/PictureViewer.qml qml/FileThumbnail.qml)
-list(APPEND UI_QML_FILES qml/QuickToggle.qml qml/EditorToolbar.qml)
+list(APPEND UI_QML_FILES qml/EditorToolbar.qml)
 list(APPEND UI_QML_FILES qml/QuickPanelTile.qml)
 list(APPEND UI_QML_FILES qml/KeyboardKey.qml)
 list(APPEND UI_QML_FILES qml/PinPad.qml qml/Avatar.qml qml/UserPicker.qml qml/LoginPage.qml qml/LockScreen.qml qml/SessionGate.qml)
@@ -663,6 +663,8 @@ list(APPEND UI_QML_FILES
     qml/onboarding/NetworkStep.qml
     qml/onboarding/DoneStep.qml)
 list(APPEND UI_QML_FILES qml/AdminPairingPage.qml qml/TaskFinishDialog.qml)
+# 设备绑定：冲突/访客/审批三处弹窗（_feat-device-binding/设计.md §4.3/§4.4/§6）。
+list(APPEND UI_QML_FILES qml/DeviceBindingDialogs.qml)
 # 注意：啸天围界与血压读数的页面属于**模块包**（module-devkit/examples/*/qml），
 # 不注册进宿主资源，由 ModulePageHost 在独立引擎里从模块包加载。
 list(APPEND UI_QML_FILES qml/BlurCache.qml)
@@ -784,6 +786,16 @@ if(BUILD_TESTING)
     add_executable(protocol_test tests/protocol_test.cpp)
     target_link_libraries(protocol_test PRIVATE terminal_protocol)
     add_test(NAME pibridge_protocol COMMAND protocol_test)
+
+    # 设备绑定 §4.5：ModuleDiscovery 的纯逻辑部分（wantedUids 过滤 / start-stop
+    # 状态机 / 空集合立即 finished）。真实 BLE 广播与 mDNS 报文匹配不在单测里。
+    add_executable(module_discovery_test tests/module_discovery_test.cpp
+        src/net/ModuleDiscovery.cpp src/net/ModuleDiscovery.h)
+    target_include_directories(module_discovery_test PRIVATE src)
+    target_link_libraries(module_discovery_test PRIVATE Qt6::Test Qt6::Core Qt6::Network Qt6::Bluetooth)
+    add_test(NAME module_discovery COMMAND module_discovery_test)
+    set_tests_properties(module_discovery PROPERTIES LABELS unit TIMEOUT 60)
+
     add_executable(slot_router_test tests/slot_router_test.cpp)
     target_link_libraries(slot_router_test PRIVATE terminal_routing)
     add_test(NAME pbr_slot_router COMMAND slot_router_test)
@@ -827,6 +839,11 @@ if(BUILD_TESTING)
     target_include_directories(user_database_test PRIVATE ${SQLCIPHER_INCLUDE_DIR})
     target_compile_definitions(user_database_test PRIVATE SQLITE_HAS_CODEC)
     add_test(NAME sqlcipher_user_isolation COMMAND user_database_test)
+    add_executable(device_binding_test tests/device_binding_test.cpp)
+    target_link_libraries(device_binding_test PRIVATE terminal_security Qt6::Test)
+    target_include_directories(device_binding_test PRIVATE ${SQLCIPHER_INCLUDE_DIR})
+    target_compile_definitions(device_binding_test PRIVATE SQLITE_HAS_CODEC)
+    add_test(NAME device_binding COMMAND device_binding_test)
     add_executable(login_qml_test tests/login_qml_test.cpp)
     target_link_libraries(login_qml_test PRIVATE Qt6::Test Qt6::Quick Qt6::Qml Qt6::QuickControls2)
     target_compile_definitions(login_qml_test PRIVATE
@@ -884,6 +901,9 @@ if(BUILD_TESTING)
     add_executable(module_data_api_test tests/module_data_api_test.cpp)
     target_link_libraries(module_data_api_test PRIVATE terminal_core terminal_security Qt6::Test)
     add_test(NAME module_data_api_scope COMMAND module_data_api_test)
+    # 这条会建/删 SQLite 用户库；与其它数据类测试在 -j4 下并行时偶尔抢到锁
+    # 报红（单独跑稳定 <1 s）。独占执行换确定性。
+    set_tests_properties(module_data_api_scope PROPERTIES RUN_SERIAL TRUE)
     add_executable(data_schema_test tests/data_schema_test.cpp)
     target_link_libraries(data_schema_test PRIVATE terminal_core Qt6::Test)
     add_test(NAME data_schema_contract COMMAND data_schema_test)
@@ -985,6 +1005,18 @@ if(BUILD_TESTING)
     add_dependencies(performance_budget_test orange_pi_terminal_headless hypervisord)
     add_test(NAME performance_budget COMMAND performance_budget_test)
     set_tests_properties(performance_budget PROPERTIES LABELS performance TIMEOUT 180)
+
+    # §11.1「72h 无崩溃 / 内存增长≤5%」与 §11.2「24h 崩溃 0 次」的可重复代理：
+    # 默认 60 s 持续 IPC（≈660 次请求），断言 daemon 不退出、IPC 不断链、RSS 增长在
+    # 5% 量级（x86 抖动另给 12 MiB 下限）。真机长时压测仍按 §11.1 单独跑。
+    add_executable(hypervisor_soak_test tests/hypervisor_soak_test.cpp)
+    target_link_libraries(hypervisor_soak_test PRIVATE terminal_hypervisor Qt6::Test Qt6::Network)
+    target_compile_definitions(hypervisor_soak_test PRIVATE
+        HYPERVISORD_PATH="$<TARGET_FILE:hypervisord>"
+        HYPERVISOR_RULES_FILE="${CMAKE_CURRENT_SOURCE_DIR}/config/hypervisor-rules.default.json")
+    add_dependencies(hypervisor_soak_test hypervisord)
+    add_test(NAME hypervisor_soak COMMAND hypervisor_soak_test)
+    set_tests_properties(hypervisor_soak PROPERTIES LABELS "performance;soak" TIMEOUT 180)
 
     # 方案 §4.3 文案生成：输入契约、子进程协议、四条校验、模板回退。
     add_executable(advice_text_writer_test tests/advice_text_writer_test.cpp)
@@ -1162,10 +1194,6 @@ if(BUILD_TESTING)
     target_link_libraries(worker_isolation_test PRIVATE terminal_core Qt6::Test)
     add_test(NAME worker_ipc_contract COMMAND worker_isolation_test)
     add_executable(runtime_test tests/runtime_test.cpp)
-    add_executable(music_playback_test tests/music_playback_test.cpp)
-    target_include_directories(music_playback_test PRIVATE src)
-    target_link_libraries(music_playback_test PRIVATE terminal_music Qt6::Test)
-    add_test(NAME music_playback_transactions COMMAND music_playback_test)
     add_executable(music_service_test tests/music_service_test.cpp
         src/net/ProxyServer.cpp src/net/ProxyServer.h
         src/net/PublicNetwork.cpp src/net/PublicNetwork.h
@@ -1180,7 +1208,12 @@ if(BUILD_TESTING)
     # Qt 6.4 的 GStreamer 后端在"本地单线程 HTTP 夹具 + 立即 seek"这条路径上会停在
     # QMediaPlayer::LoadingMedia（180 s 超时），同一份测试在 Qt 6.5 / ffmpeg 后端 19 s 通过。
     # 这里显式指定 ffmpeg 后端；目标机若只带 GStreamer 插件，删掉这一项或升级 Qt 即可。
-    set_tests_properties(music_http_seek_clock PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_MEDIA_BACKEND=ffmpeg" TIMEOUT 180)
+    # 这条测试依赖真实播放时钟（本地 HTTP 夹具 + 立即 seek 的 1× 时钟校验），
+    # 与 -j4 下的重负载用例并行会被 CPU 抢占拖到偶尔红（单独跑稳定 ~14 s）。
+    # 独占执行换确定性。
+    set_tests_properties(music_http_seek_clock PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_MEDIA_BACKEND=ffmpeg"
+        TIMEOUT 180 RUN_SERIAL TRUE)
     target_link_libraries(runtime_test PRIVATE terminal_core terminal_system Qt6::Test)
     add_test(NAME runtime_models_state_files COMMAND runtime_test)
     add_executable(plugin_scale_test tests/plugin_scale_test.cpp)
@@ -1233,8 +1266,11 @@ if(BUILD_TESTING)
     add_executable(about_ui_test tests/about_ui_test.cpp)
     target_link_libraries(about_ui_test PRIVATE terminal_ui Qt6::Test Qt6::QuickControls2)
     add_test(NAME about_credits_page COMMAND about_ui_test)
+    # 与 hypervisor_soak / performance 等重负载用例并行时，软件渲染会被 CPU 抢占
+    # 拖到超时（曾出现偶发红）。独占 4 s 换确定性。
     set_tests_properties(about_credits_page PROPERTIES LABELS "interface"
-        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software" TIMEOUT 60)
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software" TIMEOUT 60
+        RUN_SERIAL TRUE)
     # 应用卡片编辑模式：排序/持久化/取消恢复/恢复默认/模块置顶。
     add_executable(app_launcher_edit_test tests/app_launcher_edit_test.cpp)
     target_link_libraries(app_launcher_edit_test PRIVATE terminal_ui Qt6::Test Qt6::QuickControls2)
@@ -1306,10 +1342,10 @@ if(BUILD_TESTING)
             # 模糊缓存发布）。与 signed_package_integration 一样串行执行。
             set_tests_properties(ui_responsive_touch ui_highdpi_touch PROPERTIES
                 TIMEOUT 120 RUN_SERIAL TRUE)
-            # Qt 6.4.2 + Xvfb 下，--ui-audit 的多尺寸 resize 会在页面切换后进入
-            # QQuickLayout::effectiveSizePolicy_helper 崩溃（Qt 6.5 修复）。单尺寸
-            # --window-size 启动是稳定的，所以这不是产品回归；这两个用例在 6.4
-            # 上返回 77（CTest 记为 Skipped），并在 6.5.3 上照常执行。
+            # 历史上的 Qt 6.4.x 在 --ui-audit 多尺寸 resize 后会崩在
+            # QQuickLayout::effectiveSizePolicy_helper（Qt 6.5 修复），旧构建因此
+            # 返回 77 跳过。项目已整体迁移到 Qt 6.5.3，保留 SKIP_RETURN_CODE 只是
+            # 为了让旧的 6.4 环境仍能被识别为「跳过」而不是「失败」。
             set_tests_properties(ui_responsive_touch ui_highdpi_touch PROPERTIES
                 SKIP_RETURN_CODE 77
                 ENVIRONMENT "TERMINAL_QT_VERSION=${Qt6_VERSION}")
@@ -1415,7 +1451,9 @@ install(FILES assets/pinyin/LICENSE assets/pinyin/AUTHORS assets/pinyin/PYPINYIN
 install(TARGETS pi_module_sdk EXPORT OrangePiModuleSDKTargets)
 install(EXPORT OrangePiModuleSDKTargets NAMESPACE OrangePi:: DESTINATION lib/cmake/OrangePiModuleSDK)
 install(FILES cmake/OrangePiModuleSDKConfig.cmake DESTINATION lib/cmake/OrangePiModuleSDK)
-install(FILES src/modules/api/pi_module_api.h src/modules/api/IModulePlugin.h DESTINATION include/orange-pi-terminal)
+# 只装 C ABI 头。曾经的 IModulePlugin.h（C++ 纯虚接口）从未被宿主 include，
+# 却随 SDK 一起发给模块作者，照它写必然加载失败，已删除。
+install(FILES src/modules/api/pi_module_api.h DESTINATION include/orange-pi-terminal)
 
 # 目标板（Pi 3B / aarch64）比开发机慢数倍：KDF 600k 每次约 6 s，QML 场景启动也慢，
 # 而各测试的 TIMEOUT 是按 x86 调过的。这里按架构整体放宽，避免"功能通过、被超时判红"。

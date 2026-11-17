@@ -501,6 +501,18 @@ ColumnLayout {
                       : hypervisorClient.adviceOrigin === "llm" ? I18n.t("本地 LLM")
                       : hypervisorClient.adviceSource === "api" ? I18n.t("云端") : I18n.t("本地规则"))
             }
+            // 特征数：本次建议依据的指标条数（HypervisorClient::adviceFeatureCount，
+            // daemon 侧 features.req 的 metrics 数量）。字号与本节其它说明文字一致
+            // （Theme.fontNote + subdued），不单独缩小；未知/0 时整行不占位。
+            CarText {
+                objectName: "adviceFeatureCount"
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                fontPixelSize: Theme.fontNote
+                subdued: true
+                visible: hypervisorClient.adviceFeatureCount > 0
+                text: I18n.t("本次建议依据 %1 项特征").arg(hypervisorClient.adviceFeatureCount)
+            }
             CarText {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap

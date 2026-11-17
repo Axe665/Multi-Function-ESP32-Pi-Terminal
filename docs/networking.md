@@ -184,8 +184,8 @@ RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 否则两者会在同一个 cgroup 里，系统级规则会把代理也拦掉。
 
 **开发机验证的限制**：本机 `DynamicUser` 起不来——`ExecStart` 在 `$HOME` 下（0700，
-临时 UID 进不去），且二进制链接的是 `$HOME` 里那套 Qt SDK，退到系统 Qt 6.4 就报
-`version Qt_6.5 not found`。所以开发机用「独立 cgroup + 同 UID」的 transient unit
+临时 UID 进不去），且二进制链接的是 `$HOME` 里那套 Qt SDK，退到发行版自带的 Qt 6.4 就报
+`version Qt_6.5 not found`（项目基线是 6.5.3，部署侧不应再装 6.4）。所以开发机用「独立 cgroup + 同 UID」的 transient unit
 验证了链路（unit 在 `/system.slice/orpi-proxy-test.service`、app 探测复用、策略落到
 `/run/orpi-net-proxy/policy.json`）；**独立 UID 这一段标 NOT TESTED**，生产镜像里
 ExecStart 在系统前缀、链接目标机 Qt，不存在上述两个问题。

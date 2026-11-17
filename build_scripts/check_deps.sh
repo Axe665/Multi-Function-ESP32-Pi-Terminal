@@ -4,7 +4,7 @@
 # 分两类：
 #   1) 已经打包进仓库、不需要安装的：OpenSSL / mbedTLS / SQLCipher
 #      —— 在 third_party/deps，pi_terminal/CMakeLists.txt 会自动找到。
-#   2) 体积太大或与系统绑定、必须由使用者提供的：Qt 6.4+、GStreamer、X11/OpenGL、Node.js
+#   2) 体积太大或与系统绑定、必须由使用者提供的：Qt 6.5.3、GStreamer、X11/OpenGL、Node.js
 #      —— 本脚本只做检查并给出命令，不自动执行（避免动到你的系统）。
 set -uo pipefail
 
@@ -26,7 +26,7 @@ for mod in cryptography PIL numpy; do
     if python3 -c "import $mod" >/dev/null 2>&1; then say_ok "python: $mod"; else say_miss "python: $mod（pip install -r pi_terminal/tools/requirements.txt）"; fi
 done
 
-echo "== 2. Qt（必需，体积太大不内置）；目标机基线 6.4.2（系统包），开发可用 6.5.3，最低 6.4 =="
+echo "== 2. Qt（必需，体积太大不内置）；全项目基线 6.5.3，最低 6.5（6.4.x 已不支持） =="
 QT_OK=""
 # 作者 SDK 的默认落点（CMakePresets.json 里也指向这里）
 for q in "$HOME/.local/share/orange-pi-terminal-sdk/qt/6.5.3/gcc_64" "$HOME/Qt/6.5.3/gcc_64"; do
@@ -41,28 +41,33 @@ if [ -z "$QT_OK" ] && [ -n "${CMAKE_PREFIX_PATH:-}" ]; then
         [ -x "$p/bin/qmake6" ] && QT_OK="$("$p/bin/qmake6" -query QT_VERSION)" && break
     done
 fi
+QT_TOO_OLD=0
 if [ -n "$QT_OK" ]; then
-    say_ok "Qt $QT_OK"
+    # 找到 qmake 不等于能配：项目已统一到 Qt 6.5.3，6.4.x（Debian 12 / Ubuntu 24.04
+    # 的发行版包）会在 cmake 配置阶段直接失败，所以这里必须真判版本下限。
+    QT_MAJOR="$(printf '%s' "$QT_OK" | cut -d. -f1)"
+    QT_MINOR="$(printf '%s' "$QT_OK" | cut -d. -f2)"
+    if [ "${QT_MAJOR:-0}" -gt 6 ] || { [ "${QT_MAJOR:-0}" -eq 6 ] && [ "${QT_MINOR:-0}" -ge 5 ]; }; then
+        say_ok "Qt $QT_OK（满足 >= 6.5）"
+    else
+        say_miss "Qt $QT_OK 版本过低（项目基线 6.5.3，最低 6.5；6.4.x 已不支持）"
+        QT_TOO_OLD=1
+    fi
 else
-    say_miss "Qt 未找到（目标基线 6.4.2；开发可用 6.5.3；最低 6.4）"
+    say_miss "Qt 未找到（基线 6.5.3；最低要求 6.5，6.4.x 已不支持）"
+    QT_TOO_OLD=1
+fi
+if [ "$QT_TOO_OLD" = "1" ]; then
     cat <<'TIP'
-        三种来源任选其一：
-          a) 目标机基线：发行版系统包（Debian 12 / Ubuntu 24.04 自带 Qt 6.4.2）
-             sudo apt install qt6-base-dev qt6-declarative-dev qt6-webengine-dev \
-                  qt6-multimedia-dev qt6-speech-dev qt6-shadertools-dev \
-                  qt6-connectivity-dev qt6-serialport-dev qt6-svg-dev qt6-webchannel-dev
-             可选（控件字体逐 Scope 覆盖，缺了也能编过）：
-                  sudo apt install qt6-declarative-private-dev
-          b) 用官方安装器（需要 Qt 账号，选 Desktop gcc_64 + Qt WebEngine）：
-             https://www.qt.io/download-qt-installer
-          c) 或用 aqtinstall 命令行装（免登录）：
+        发行版自带的 Qt 是 6.4.x，已不在支持范围，必须自行安装 6.5.3：
+          a) aqtinstall 命令行（免登录，推荐）：
              python3 -m pip install aqtinstall
-             # 与目标机完全一致的基线：
-             python3 -m aqt install-qt linux desktop 6.4.2 gcc_64 -m qtwebengine qtmultimedia qtshadertools qtconnectivity qtserialport qtscxml
-             # 或开发用 6.5.3：
              python3 -m aqt install-qt linux desktop 6.5.3 gcc_64 -m qtwebengine qtmultimedia qtimageformats qtshadertools qtconnectivity qtserialport qtscxml
-             装完用 CMakePresets 的 linux-qt642 / linux-qt653，或：
-             export OPI_QT_ROOT=/path/to/<version>/gcc_64
+          b) 官方安装器（需要 Qt 账号，选 Desktop gcc_64 + Qt WebEngine）：
+             https://www.qt.io/download-qt-installer
+          c) 用已有 SDK 的落点（CMakePresets 的 linux-qt653 默认指向 /opt/Qt/6.5.3/gcc_64）：
+             export OPI_QT_ROOT=/path/to/6.5.3/gcc_64
+         装完确认：<prefix>/bin/qmake -query QT_VERSION  必须 >= 6.5
 TIP
 fi
 

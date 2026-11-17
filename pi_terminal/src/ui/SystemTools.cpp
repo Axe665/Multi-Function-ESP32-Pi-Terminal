@@ -122,31 +122,6 @@ QVariantMap SystemTools::localMusicMetadata(const QString &relative) const {
     localMusicMetadataCache_.insert(relative, result);
     return result;
 }
-QString musicCliExecutable() {
-    const auto fromPath=QStandardPaths::findExecutable(QStringLiteral("ncm-cli"));
-    if(!fromPath.isEmpty())return fromPath;
-    const QStringList candidates={
-        QDir::home().filePath(QStringLiteral(".local/opt/ncm-cli/bin/ncm-cli")),
-        QDir::home().filePath(QStringLiteral(".npm-global/bin/ncm-cli")),
-        QDir::home().filePath(QStringLiteral(".local/bin/ncm-cli"))
-    };
-    for(const auto &candidate:candidates)if(QFileInfo(candidate).isExecutable())return candidate;
-    return {};
-}
-QString musicCliPathEnvironment() {
-    const auto nodeBin=QDir::home().filePath(QStringLiteral(".local/opt/node-v24.22.0/bin"));
-    const auto cliBin=QDir::home().filePath(QStringLiteral(".local/opt/ncm-cli/bin"));
-    const auto mpvBin=QDir::home().filePath(QStringLiteral(".local/opt/mpv/usr/bin"));
-    return nodeBin+QLatin1Char(':')+cliBin+QLatin1Char(':')+mpvBin+QLatin1Char(':')+qEnvironmentVariable("PATH");
-}
-QString localMpvLibraryDirectory() {
-    auto arch=QSysInfo::currentCpuArchitecture();
-    if(arch==QStringLiteral("arm64") || arch.startsWith(QStringLiteral("armv8")))arch=QStringLiteral("aarch64");
-    return QDir::home().filePath(QStringLiteral(".local/opt/mpv/usr/lib/%1-linux-gnu").arg(arch));
-}
-bool SystemTools::musicCliAvailable() const {
-    return !musicCliExecutable().isEmpty();
-}
 void SystemTools::probeMusicNetwork() {
     QNetworkRequest request(QUrl(QStringLiteral("https://www.baidu.com/")));
     request.setTransferTimeout(2500);
@@ -157,135 +132,6 @@ void SystemTools::probeMusicNetwork() {
         if(musicNetworkOnline_==online)return;
         musicNetworkOnline_=online; emit musicNetworkChanged();
     });
-}
-bool SystemTools::prepareMusicCliProcess() {
-    if(musicCliProcess_.state()==QProcess::NotRunning)return true;
-    // Library requests may not interrupt another request or playback transport.
-    return false;
-}
-bool SystemTools::musicCliHasNextPlaylistPage() const {
-    if(musicCliPlaylistId_.isEmpty() || musicCliTracks_.size()<50 || musicCliPlaylistOffset_+musicCliTracks_.size()>=500)return false;
-    return musicCliPlaylistTotal_<=0 || musicCliPlaylistOffset_+musicCliTracks_.size()<musicCliPlaylistTotal_;
-}
-bool SystemTools::launchMusicCliSetup(const QString &action) {
-    if(action!=QStringLiteral("configure") && action!=QStringLiteral("login"))return false;
-    if(!musicCliAvailable()) {
-        musicCliError_=QStringLiteral("ncm-cli is not installed. Install Node.js 18+ and @music163/ncm-cli first.");
-        emit musicCliChanged();
-        return false;
-    }
-    const auto terminal=QStandardPaths::findExecutable(QStringLiteral("x-terminal-emulator"));
-    if(terminal.isEmpty()) {
-        musicCliError_=QStringLiteral("No terminal emulator was found to run the official interactive CLI.");
-        emit musicCliChanged();
-        return false;
-    }
-    const auto title=action==QStringLiteral("configure")?QStringLiteral("NetEase CLI setup"):QStringLiteral("NetEase QR login");
-    const auto mpvLibArch=QFileInfo(localMpvLibraryDirectory()).fileName();
-    const auto script=QStringLiteral("export PATH=\"$HOME/.local/opt/node-v24.22.0/bin:$HOME/.local/opt/ncm-cli/bin:$HOME/.local/opt/mpv/usr/bin:$PATH\"; export LD_LIBRARY_PATH=\"$HOME/.local/opt/mpv/usr/lib/%3:${LD_LIBRARY_PATH:-}\"; ncm-cli %1; rc=$?; echo; echo '%2'; read -r -p 'Press Enter to close...' _; exit $rc")
-        .arg(action,title,mpvLibArch);
-    qint64 pid=0;
-    const bool started=QProcess::startDetached(terminal,{QStringLiteral("-T"),title,QStringLiteral("-e"),QStringLiteral("/bin/bash"),QStringLiteral("-lc"),script},QDir::homePath(),&pid);
-    if(!started)musicCliError_=QStringLiteral("Could not open a terminal for the official CLI.");
-    else musicCliError_.clear();
-    emit musicCliChanged();
-    return started;
-}
-bool SystemTools::musicCliSearch(const QString &keyword,const QString &type) {
-    const auto executable=musicCliExecutable();
-    if(executable.isEmpty()) {
-        musicCliError_=QStringLiteral("ncm-cli is not installed."); emit musicCliChanged(); return false;
-    }
-    if(keyword.trimmed().isEmpty())return false;
-    if(type!=QStringLiteral("song") && type!=QStringLiteral("playlist"))return false;
-    if(!prepareMusicCliProcess())return false;
-    musicCliAction_=QStringLiteral("search"); musicCliSearchType_=type; musicCliOutput_.clear(); musicCliError_.clear(); musicCliTracks_.clear();
-    auto env=QProcessEnvironment::systemEnvironment();
-    env.insert(QStringLiteral("PATH"),musicCliPathEnvironment());
-    const auto mpvLib=localMpvLibraryDirectory();
-    env.insert(QStringLiteral("LD_LIBRARY_PATH"),mpvLib+QLatin1Char(':')+env.value(QStringLiteral("LD_LIBRARY_PATH")));
-    musicCliProcess_.setProcessEnvironment(env);
-    musicCliProcess_.setProgram(executable);
-    musicCliProcess_.setArguments({QStringLiteral("search"),type,QStringLiteral("--keyword"),keyword.trimmed(),QStringLiteral("--limit"),QStringLiteral("20"),QStringLiteral("--output"),QStringLiteral("json")});
-    musicCliProcess_.start();
-    emit musicCliChanged();
-    return true;
-}
-bool SystemTools::musicCliControl(const QString &action) {
-    if(action==QStringLiteral("state") || action==QStringLiteral("pause") || action==QStringLiteral("resume") || action==QStringLiteral("stop"))
-        return musicPlayback_.control(action);
-    const auto executable=musicCliExecutable();
-    if(executable.isEmpty()) {
-        musicCliError_=QStringLiteral("ncm-cli is not installed."); emit musicCliChanged(); return false;
-    }
-    QStringList args;
-    if(action==QStringLiteral("pause") || action==QStringLiteral("resume") || action==QStringLiteral("stop") ||
-       action==QStringLiteral("next") || action==QStringLiteral("prev") || action==QStringLiteral("state") ||
-       action==QStringLiteral("queue"))args.append(action);
-    else if(action==QStringLiteral("logout"))args={QStringLiteral("logout"),QStringLiteral("--output"),QStringLiteral("json")};
-    else if(action==QStringLiteral("recommend"))args={QStringLiteral("recommend"),QStringLiteral("daily"),QStringLiteral("--limit"),QStringLiteral("20")};
-    else return false;
-    if(!prepareMusicCliProcess())return false;
-    musicCliAction_=action; musicCliOutput_.clear(); musicCliError_.clear();
-    auto env=QProcessEnvironment::systemEnvironment(); env.insert(QStringLiteral("PATH"),musicCliPathEnvironment());
-    const auto mpvLib=localMpvLibraryDirectory();
-    env.insert(QStringLiteral("LD_LIBRARY_PATH"),mpvLib+QLatin1Char(':')+env.value(QStringLiteral("LD_LIBRARY_PATH")));
-    musicCliProcess_.setProcessEnvironment(env); musicCliProcess_.setProgram(executable); musicCliProcess_.setArguments(args); musicCliProcess_.start();
-    emit musicCliChanged(); return true;
-}
-bool SystemTools::musicCliPlaylists(const QString &scope) {
-    if(scope!=QStringLiteral("created") && scope!=QStringLiteral("collected"))return false;
-    const auto executable=musicCliExecutable();
-    if(executable.isEmpty()) { musicCliError_=QStringLiteral("ncm-cli is not installed."); emit musicCliChanged(); return false; }
-    if(!prepareMusicCliProcess())return false;
-    musicCliAction_=QStringLiteral("playlistList"); musicCliSearchType_=QStringLiteral("playlist"); musicCliPlaylistId_.clear(); musicCliPlaylistOffset_=0; musicCliPlaylistTotal_=0; musicCliOutput_.clear(); musicCliError_.clear(); musicCliTracks_.clear();
-    auto env=QProcessEnvironment::systemEnvironment(); env.insert(QStringLiteral("PATH"),musicCliPathEnvironment());
-    musicCliProcess_.setProcessEnvironment(env); musicCliProcess_.setProgram(executable);
-    musicCliProcess_.setArguments({QStringLiteral("playlist"),scope,QStringLiteral("--limit"),QStringLiteral("100"),QStringLiteral("--output"),QStringLiteral("json")});
-    musicCliProcess_.start(); emit musicCliChanged(); return true;
-}
-bool SystemTools::musicCliPlaylistTracks(const QString &playlistId,int offset,int total) {
-    static const QRegularExpression playlistIdPattern(QStringLiteral("^[A-Za-z0-9_-]{8,128}$"));
-    if(!playlistIdPattern.match(playlistId).hasMatch() || offset<0 || offset>=500)return false;
-    const auto executable=musicCliExecutable();
-    if(executable.isEmpty()) { musicCliError_=QStringLiteral("ncm-cli is not installed."); emit musicCliChanged(); return false; }
-    if(!prepareMusicCliProcess())return false;
-    musicCliAction_=QStringLiteral("playlistTracks"); musicCliSearchType_=QStringLiteral("song"); musicCliPlaylistId_=playlistId;
-    musicCliPlaylistOffset_=offset; musicCliPlaylistTotal_=qMax(0,total); musicCliOutput_.clear(); musicCliError_.clear(); musicCliTracks_.clear();
-    auto env=QProcessEnvironment::systemEnvironment(); env.insert(QStringLiteral("PATH"),musicCliPathEnvironment());
-    musicCliProcess_.setProcessEnvironment(env); musicCliProcess_.setProgram(executable);
-    musicCliProcess_.setArguments({QStringLiteral("playlist"),QStringLiteral("tracks"),QStringLiteral("--playlistId"),playlistId,QStringLiteral("--limit"),QStringLiteral("50"),QStringLiteral("--offset"),QString::number(offset),QStringLiteral("--output"),QStringLiteral("json")});
-    musicCliProcess_.start(); emit musicCliChanged(); return true;
-}
-bool SystemTools::musicCliPlay(const QString &encryptedId,const QString &originalId,const QString &type) {
-    static const QRegularExpression encryptedPattern(QStringLiteral("^[A-Za-z0-9_-]{16,128}$"));
-    static const QRegularExpression originalPattern(QStringLiteral("^[0-9]{1,20}$"));
-    if(!encryptedPattern.match(encryptedId).hasMatch() || !originalPattern.match(originalId).hasMatch() ||
-       (type!=QStringLiteral("song") && type!=QStringLiteral("playlist")))return false;
-    const auto executable=musicCliExecutable();
-    if(executable.isEmpty()) { musicCliError_=QStringLiteral("ncm-cli is not installed."); emit musicCliChanged(); return false; }
-    auto env=QProcessEnvironment::systemEnvironment(); env.insert(QStringLiteral("PATH"),musicCliPathEnvironment());
-    const auto mpvLib=localMpvLibraryDirectory();
-    env.insert(QStringLiteral("LD_LIBRARY_PATH"),mpvLib+QLatin1Char(':')+env.value(QStringLiteral("LD_LIBRARY_PATH")));
-    musicPlayback_.configure(executable,env);
-    return musicPlayback_.play({QStringLiteral("play"),type==QStringLiteral("playlist")?QStringLiteral("--playlist"):QStringLiteral("--song"),QStringLiteral("--encrypted-id"),encryptedId,QStringLiteral("--original-id"),originalId});
-}
-bool SystemTools::musicCliVolume(int volume) {
-    return musicPlayback_.control(QStringLiteral("volume"),QString::number(qBound(0,volume,100)));
-}
-bool SystemTools::musicCliCheckLogin() {
-    const auto executable=musicCliExecutable();
-    if(executable.isEmpty()) { musicCliAuthenticated_=false; musicCliError_=QStringLiteral("ncm-cli is not installed."); emit musicCliChanged(); return false; }
-    if(musicCliProcess_.state()!=QProcess::NotRunning)return false;
-    musicCliAction_=QStringLiteral("loginCheck"); musicCliOutput_.clear(); musicCliError_.clear();
-    auto env=QProcessEnvironment::systemEnvironment(); env.insert(QStringLiteral("PATH"),musicCliPathEnvironment());
-    musicCliProcess_.setProcessEnvironment(env); musicCliProcess_.setProgram(executable);
-    musicCliProcess_.setArguments({QStringLiteral("login"),QStringLiteral("--check")});
-    musicCliProcess_.start(); emit musicCliChanged(); return true;
-}
-bool SystemTools::musicCliSeek(int positionSeconds) {
-    if(positionSeconds<0)return false;
-    return musicPlayback_.control(QStringLiteral("seek"),QString::number(positionSeconds));
 }
 void SystemTools::setLauncherOpacity(double value) {
     if(!std::isfinite(value))return;
@@ -324,9 +170,10 @@ const QStringList &pageSettingPrefixes() {
     // layout/：应用卡片顺序（编辑模式确认后由 AppLauncher 写入）。
     // about/：本机名称（只落在应用设置里，不写 hostname）。
     // calc/：计算器历史（持久化，重启后仍在）。
+    // music/：播放模式与随机开关（MusicPlayer 持久化，重启后保持）。
     static const QStringList prefixes{QStringLiteral("time/"), QStringLiteral("weather/"),
                                       QStringLiteral("layout/"), QStringLiteral("about/"),
-                                      QStringLiteral("calc/")};
+                                      QStringLiteral("calc/"), QStringLiteral("music/")};
     return prefixes;
 }
 constexpr int kPageSettingMaxKey = 96;
@@ -429,114 +276,6 @@ SystemTools::SystemTools(QObject *p) : QObject(p), speech_(this) {
     connect(&speechProcess_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
         if (error == QProcess::FailedToStart) { speechTimeout_.stop(); pendingSpeech_.clear(); setSpeechActive(false); log("无法启动中文语音引擎"); }
     });
-    connect(&musicCliProcess_, qOverload<int,QProcess::ExitStatus>(&QProcess::finished), this, [this](int code, QProcess::ExitStatus status) {
-        if(musicCliAction_==QStringLiteral("loginCheck")) {
-            musicCliProcess_.readAllStandardOutput(); musicCliProcess_.readAllStandardError();
-            musicCliOutput_.clear(); musicCliError_.clear();
-            musicCliAuthenticated_=status==QProcess::NormalExit && code==0;
-            emit musicCliChanged();
-            return;
-        }
-        musicCliOutput_=QString::fromUtf8(musicCliProcess_.readAllStandardOutput()).trimmed();
-        musicCliError_=QString::fromUtf8(musicCliProcess_.readAllStandardError()).trimmed();
-        static const QRegularExpression ansi(QStringLiteral("\\x1B\\[[0-?]*[ -/]*[@-~]"));
-        musicCliOutput_.remove(ansi); musicCliError_.remove(ansi);
-        if(musicCliAction_==QStringLiteral("play") && !musicCliOutput_.isEmpty()) {
-            QJsonParseError playError;
-            const auto playResponse=QJsonDocument::fromJson(musicCliOutput_.toUtf8(),&playError);
-            if(playError.error==QJsonParseError::NoError && playResponse.isObject()) {
-                const auto object=playResponse.object();
-                const auto code=object.value(QStringLiteral("code"));
-                if(code.isDouble() && code.toInt()!=200) {
-                    musicCliError_=object.value(QStringLiteral("message")).toString();
-                    if(musicCliError_.isEmpty())musicCliError_=QStringLiteral("该歌曲当前无法播放");
-                }
-            }
-        }
-        if(musicCliAction_==QStringLiteral("logout")) {
-            if(status==QProcess::NormalExit && code==0) {
-                musicCliAuthenticated_=false;
-                musicCliTracks_.clear(); musicCliPlaybackState_.clear(); musicCliPlaylistId_.clear();
-                musicCliPlaylistOffset_=0; musicCliPlaylistTotal_=0; musicCliError_.clear();
-            }
-        } else if(musicCliAction_==QStringLiteral("state")) {
-            QJsonParseError parseError;
-            const auto response=QJsonDocument::fromJson(musicCliOutput_.toUtf8(),&parseError);
-            if(parseError.error==QJsonParseError::NoError && response.isObject()) {
-                const auto state=response.object().value(QStringLiteral("state")).toObject();
-                musicCliPlaybackState_={
-                    {QStringLiteral("status"),state.value(QStringLiteral("status")).toString()},
-                    {QStringLiteral("title"),state.value(QStringLiteral("title")).toString()},
-                    {QStringLiteral("position"),state.value(QStringLiteral("position")).toDouble()},
-                    {QStringLiteral("duration"),state.value(QStringLiteral("duration")).toDouble()},
-                    {QStringLiteral("volume"),state.value(QStringLiteral("volume")).isNull()?-1:state.value(QStringLiteral("volume")).toDouble()},
-                    {QStringLiteral("currentIndex"),state.value(QStringLiteral("currentIndex")).toInt()},
-                    {QStringLiteral("queueLength"),state.value(QStringLiteral("queueLength")).toInt()}
-                };
-            }
-        } else if(musicCliAction_==QStringLiteral("search") || musicCliAction_==QStringLiteral("recommend") ||
-                  musicCliAction_==QStringLiteral("playlistList") || musicCliAction_==QStringLiteral("playlistTracks")) {
-            musicCliTracks_.clear();
-            QJsonParseError parseError;
-            const auto response=QJsonDocument::fromJson(musicCliOutput_.toUtf8(),&parseError);
-            if(parseError.error==QJsonParseError::NoError && response.isObject()) {
-                    const auto data=response.object().value(QStringLiteral("data"));
-                QJsonArray records;
-                if(data.isObject()) {
-                    const auto object=data.toObject();
-                    records=object.value(QStringLiteral("records")).toArray();
-                    if(records.isEmpty())records=object.value(QStringLiteral("playlists")).toArray();
-                    if(records.isEmpty())records=object.value(QStringLiteral("list")).toArray();
-                }
-                else if(data.isArray())records=data.toArray();
-                for(const auto &value:records) {
-                    if(!value.isObject())continue;
-                    const auto song=value.toObject();
-                    QStringList artistNames;
-                    for(const auto &artist:song.value(QStringLiteral("artists")).toArray())
-                        if(artist.isObject())artistNames.append(artist.toObject().value(QStringLiteral("name")).toString());
-                    auto idString=[](const QJsonValue &id) {
-                        if(id.isString())return id.toString();
-                        if(id.isDouble())return QString::number(static_cast<qint64>(id.toDouble()));
-                        return QString{};
-                    };
-                    const auto album=song.value(QStringLiteral("album")).toObject();
-                    const auto creator=song.value(QStringLiteral("creator")).toObject();
-                    const auto recordType=(musicCliAction_==QStringLiteral("recommend") || musicCliAction_==QStringLiteral("playlistTracks"))?QStringLiteral("song"):musicCliSearchType_;
-                    auto creatorName=song.value(QStringLiteral("creatorNickName")).toString();
-                    if(creatorName.isEmpty())creatorName=creator.value(QStringLiteral("nickname")).toString();
-                    musicCliTracks_.append(QVariantMap{
-                        {QStringLiteral("name"),song.value(QStringLiteral("name")).toString()},
-                        {QStringLiteral("artist"),recordType==QStringLiteral("song")?artistNames.join(QStringLiteral(" / ")):creatorName},
-                        {QStringLiteral("album"),album.value(QStringLiteral("name")).toString()},
-                        {QStringLiteral("type"),recordType},
-                        {QStringLiteral("encryptedId"),song.value(QStringLiteral("id")).toString()},
-                        {QStringLiteral("originalId"),idString(song.value(QStringLiteral("originalId")))},
-                        {QStringLiteral("duration"),static_cast<qint64>(song.value(QStringLiteral("duration")).toDouble())},
-                        {QStringLiteral("trackCount"),static_cast<int>(song.value(QStringLiteral("trackCount")).toDouble())},
-                        {QStringLiteral("coverUrl"),song.value(QStringLiteral("coverImgUrl")).toString()},
-                        {QStringLiteral("playable"),recordType==QStringLiteral("playlist") || song.value(QStringLiteral("playFlag")).toBool()}
-                    });
-                }
-            }
-        }
-        if(status!=QProcess::NormalExit || code!=0) {
-            if(musicCliError_.isEmpty())musicCliError_=QStringLiteral("ncm-cli command failed (exit %1). Check setup and sign-in.").arg(code);
-        }
-        emit musicCliChanged();
-    });
-    connect(&musicCliProcess_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
-        if(error==QProcess::FailedToStart) {
-            musicCliError_=QStringLiteral("Could not start ncm-cli. Check Node.js and the CLI installation.");
-            emit musicCliChanged();
-        }
-    });
-    connect(&musicPlayback_, &MusicPlayback::changed, this, [this] {
-        musicCliError_=musicPlayback_.error();
-        emit musicCliChanged();
-    });
-    connect(&musicPlayback_, &MusicPlayback::ended, this, &SystemTools::musicPlaybackEnded);
-    QDir().mkpath(filesRoot());
     connect(&removableStorage_, &RemovableStorage::changed, this, &SystemTools::removableDevicesChanged);
     connect(&removableStorage_, &RemovableStorage::inserted, this, &SystemTools::removableDeviceInserted);
     connect(&removableStorage_, &RemovableStorage::ready, this, &SystemTools::removableDeviceReady);
@@ -852,9 +591,6 @@ SystemTools::~SystemTools() {
     speechProcess_.disconnect(this);
     if (speechProcess_.state()!=QProcess::NotRunning) {
         speechProcess_.kill(); speechProcess_.waitForFinished(1000);
-    }
-    if(musicCliProcess_.state()!=QProcess::NotRunning) {
-        musicCliProcess_.kill(); musicCliProcess_.waitForFinished(1000);
     }
     // nmcli helpers are asynchronous children. Kill and reap them before the
     // QObject base destructor deletes QProcess children; otherwise a quick
@@ -1422,13 +1158,25 @@ void SystemTools::setDuckMediaForSpeech(bool enabled) {
 void SystemTools::setInterfaceScale(double scale) { settings_.setValue("interface_scale",qBound(1.0,scale,1.5)); emit changed(); }
 void SystemTools::refreshStatus() {
     auto readText=[](const QString &path) { QFile f(path); return f.open(QIODevice::ReadOnly)?QString::fromUtf8(f.readAll()).trimmed():QString{}; };
-    bool online=false,wifi=false;
+    bool online=false,wifi=false,ethernet=false;
+    QString ethernetName;
+    // 虚拟网卡（docker/veth/bridge/tun）类型也是 Ethernet，会把「有线已连接」
+    // 误报成真；按名字前缀排除，只认物理口。
+    const auto isVirtualNic=[](const QString &name) {
+        static const QStringList prefixes{"veth","docker","br-","virbr","tun","tap","dummy","lo"};
+        for (const auto &prefix : prefixes) if (name.startsWith(prefix)) return true;
+        return false;
+    };
     for (const auto &nic:QNetworkInterface::allInterfaces()) {
         if (!(nic.flags()&QNetworkInterface::IsUp) || !(nic.flags()&QNetworkInterface::IsRunning) || (nic.flags()&QNetworkInterface::IsLoopBack)) continue;
         bool addressed=false;
         for(const auto &address:nic.addressEntries()) if(!address.ip().isNull() && !address.ip().isLoopback() && !address.ip().isLinkLocal()) addressed=true;
         online=online||addressed;
-        if(nic.type()==QNetworkInterface::Ieee80211) wifi=wifi||addressed;
+        if(nic.type()==QNetworkInterface::Ieee80211) { wifi=wifi||addressed; continue; }
+        if(nic.type()==QNetworkInterface::Ethernet && addressed && !ethernet && !isVirtualNic(nic.name())) {
+            ethernet=true;
+            ethernetName=nic.humanReadableName();
+        }
     }
     int battery=-1;QString batteryState;bool externalPower=false;QString externalPowerType;
     const QDir power("/sys/class/power_supply");
@@ -1454,6 +1202,7 @@ void SystemTools::refreshStatus() {
     QStorageInfo storage(filesRoot());
     const auto bluetoothState=bluetooth_.isValid()?bluetooth_.hostMode():QBluetoothLocalDevice::HostPoweredOff;
     deviceStatus_={{"networkOnline",online},{"wifiConnected",wifi},
+        {"ethernetConnected",ethernet},{"ethernetInterface",ethernetName},
         {"hotspotActive",hotspotActive_},{"hotspotKnown",hotspotKnown_},
         {"networkLabel",wifi?"Wi-Fi 已连接":online?"网络接口已连接":"网络未连接"},
         {"bluetoothAvailable",bluetooth_.isValid()},
@@ -1507,14 +1256,45 @@ void SystemTools::scanWifi() {
     connect(process, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
             [this, process](int, QProcess::ExitStatus) {
         QStringList out;
-        for (const QByteArray &line : process->readAllStandardOutput().split('\n')) {
-            const QString ssid = QString::fromUtf8(line).trimmed();
-            if (ssid.isEmpty() || out.contains(ssid)) continue;
+        QVariantList networks;
+        QSet<QString> seen;
+        // nmcli -t 的转义：值内的 ':' 写成 "\:"、'\' 写成 "\\"，字段之间才是裸 ':'。
+        // 必须逐字符扫描，不能直接 split(':')，否则带冒号的 SSID 会拆错。
+        const auto splitTerse=[](const QString &line) {
+            QStringList parts; QString current;
+            for (int i = 0; i < line.size(); ++i) {
+                const QChar ch = line.at(i);
+                if (ch == QLatin1Char('\\') && i + 1 < line.size()) {
+                    current.append(line.at(++i));
+                    continue;
+                }
+                if (ch == QLatin1Char(':')) { parts.append(current); current.clear(); continue; }
+                current.append(ch);
+            }
+            parts.append(current);
+            return parts;
+        };
+        for (const QByteArray &raw : process->readAllStandardOutput().split('\n')) {
+            const QString line = QString::fromUtf8(raw).trimmed();
+            if (line.isEmpty()) continue;
+            const QStringList fields = splitTerse(line);
+            if (fields.isEmpty()) continue;
+            const QString ssid = fields.value(0).trimmed();
+            if (ssid.isEmpty() || seen.contains(ssid)) continue;   // 隐藏 SSID 记为空，跳过
+            seen.insert(ssid);
             out.append(ssid);
+            networks.append(QVariantMap{
+                {QStringLiteral("ssid"), ssid},
+                {QStringLiteral("signal"), fields.value(1).toInt()},
+                {QStringLiteral("security"), fields.value(2).trimmed()},
+                {QStringLiteral("connected"), fields.value(3).trimmed() == QLatin1String("*")},
+            });
         }
         process->deleteLater();
         wifiScanning_ = false;
+        wifiNetworks_ = networks;
         emit wifiScanningChanged();
+        emit wifiNetworksChanged();
         emit wifiScanFinished(out);
     });
     connect(process, &QProcess::errorOccurred, this, [this, process](QProcess::ProcessError) {
@@ -1528,7 +1308,8 @@ void SystemTools::scanWifi() {
         if (process->state() != QProcess::NotRunning) process->kill();
     });
     process->start(QStringLiteral("nmcli"), {QStringLiteral("-t"), QStringLiteral("-f"),
-                                            QStringLiteral("SSID"), QStringLiteral("device"),
+                                            QStringLiteral("SSID,SIGNAL,SECURITY,IN-USE"),
+                                            QStringLiteral("device"),
                                             QStringLiteral("wifi"), QStringLiteral("list")});
 }
 

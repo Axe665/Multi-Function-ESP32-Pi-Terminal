@@ -13,7 +13,7 @@ ctest --test-dir /tmp/opencode/terminal-dev --output-on-failure
 ```
 
 正式版使用 `-DBUILD_TESTING=OFF -DTERMINAL_REPAIR_AUDIT=OFF`，不能把测量/GUI 审计和 Qt Test 当作产品必需依赖。
-`scripts/env.sh` 默认指向本机 Qt 6.5.3 SDK；CMake 最低 Qt 6.4。不要把 x86 Qt/Node/插件复制到 ARM。
+`scripts/env.sh` 默认指向本机 Qt 6.5.3 SDK；CMake 最低 Qt 6.5（6.4.x 已不支持）。不要把 x86 Qt/Node/插件复制到 ARM。
 模糊合成 shader 通过 Qt ShaderTools/qsb 构建并嵌入 UI 库，需匹配目标 Qt 的主机工具与开发包（Debian `qt6-shadertools-dev`），但目标运行不需要开发工具。新增 QML/shader 必须进入 CMake 资源。
 
 ## 动态库、安装与同步
@@ -30,7 +30,7 @@ ctest --test-dir /tmp/opencode/terminal-dev --output-on-failure
 
 ## ARM64 与真实设备
 
-保留项目部署约定：ARM64 在 PC 使用匹配 Pi Qt 6.4 的 target sysroot 和 aarch64 工具链交叉编译；Pi 只实测，不运行 cmake --build，除非用户明确改变约定。当前 Debian 12/Qt 6.4.2 可复用 SDK 位于 `$HOME/esp32_workspace/toolchains/pi-debian12-qt642-cross/`，先 source `env.sh` 再传入其中 `toolchain.cmake`；Pi 更新 Qt/OS 后现场刷新 sysroot，不复用旧 ABI。此目录是长期构建依赖，不纳入临时测试清理。
+保留项目部署约定：ARM64 在 PC 使用匹配 Pi Qt 6.5.3 的 target sysroot 和 aarch64 工具链交叉编译；Pi 只实测，不运行 cmake --build，除非用户明确改变约定。全项目已统一 **Qt 6.5.3**，可复用交叉 SDK 就是仓库内的 `toolchain/qt-6.5.3-aarch64/`（含 artifacts/sysroot），入口 `toolchain/qt-6.5.3-aarch64/cross-build/build-project.sh`；旧的 `pi-debian12-qt642-cross/` 已随 6.4 基线一同废弃，不要再引用。Pi 更新 Qt/OS 后现场刷新 sysroot，不复用旧 ABI。
 工具链路径必须现场查证，skill 不假造一个文件。同步前用 `file`/`readelf -h` 核 ELF 架构；同步完整安装/构建运行布局，rsync 用明确路径且不带 --delete。
 只有当前任务授权才操作 Pi 服务；事先核 ActiveState/MainPID/NRestarts/ExecStart、真实 exe、组合哈希和 session ready。用户要求不保留旧版资料：先验证候选完整运行包，再按授权更新，不默认另建旧版本目录。清理/skill 维护不得顺带切换或重启服务。
 

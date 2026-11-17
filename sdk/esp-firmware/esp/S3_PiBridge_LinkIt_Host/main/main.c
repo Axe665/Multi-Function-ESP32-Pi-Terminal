@@ -13,6 +13,8 @@
 #include "freertos/task.h"
 #include "freertos/semphr.h"
 
+#include "mbedtls/sha256.h"
+
 #include "linkit.h"
 #include "linkit_pins.h"
 #include "bridge_pins.h"
@@ -69,6 +71,51 @@ static char s_module_package_transport[24];
 // 模块公钥指纹（SHA256，64 个 hex）。LAN 数据面改成 TLS 后，Pi 端靠它做
 // 证书固定；桥板只负责透传，不解析也不校验它的内容。
 static char s_module_pin_sha256[65];
+
+// 模块设备绑定用的物理指纹原料（设计 §3.1）。来源是 linkit 握手：
+// peer_mac = 模块报的 ESP_MAC_WIFI_STA，module_type = 握手包里的 16 字节定长字段。
+// 只有握手成功且 MAC 非全零时才有效；否则 attach 不带 module_uid（宁缺勿造零值）。
+static uint8_t s_module_mac[6];
+static char s_module_type[LINKIT_MODULE_TYPE_LEN];
+static bool s_module_identity_valid;
+
+/* 模块指纹：module_uid = SHA256(module_mac ‖ module_type)[0:16] → 32 hex。
+ *
+ * 主机端 pi_terminal/src/protocol/control_event.cpp 只校验它是 32 hex，真正的
+ * 比对在 DeviceBindingManager；模块固件的 mDNS TXT（uid=）必须广播**同一个**值，
+ * 因此两侧的哈希输入布局必须逐字节一致，任何一侧改了都要同时改另一侧：
+ *   输入 = 6 字节 MAC（ESP_MAC_WIFI_STA）
+ *        + 16 字节定长 module_type（不足补 0，与 linkit_handshake_t.module_type
+ *          的字段布局一致；桥板与模块都只取前 LINKIT_MODULE_TYPE_LEN 字节）
+ * 输出固定 32 个小写 hex + NUL；失败返回 false，调用方必须当成"没有指纹"。
+ */
+static bool pbridge_module_uid(const uint8_t mac[6], const char *module_type, char out[33])
+{
+    if (mac == NULL || out == NULL) return false;
+    // 空/NULL 型号必须与模块固件回退到同一个默认值，否则同一台设备两侧算出
+    // 不同 uid（对拍已覆盖：module_data_module_uid 也回退 "GENERIC"）。
+    static const char kDefaultType[] = "GENERIC";
+    const char *type = (module_type != NULL && module_type[0] != '\0') ? module_type : kDefaultType;
+    uint8_t input[6 + LINKIT_MODULE_TYPE_LEN];
+    memset(input, 0, sizeof(input));
+    memcpy(input, mac, 6);
+    size_t type_len = strnlen(type, LINKIT_MODULE_TYPE_LEN);
+    if (type_len > LINKIT_MODULE_TYPE_LEN) type_len = LINKIT_MODULE_TYPE_LEN;
+    memcpy(input + 6, type, type_len);
+
+    unsigned char digest[32];
+    mbedtls_sha256_context ctx;
+    mbedtls_sha256_init(&ctx);
+    const int started = mbedtls_sha256_starts(&ctx, 0);
+    const int updated = started == 0 ? mbedtls_sha256_update(&ctx, input, sizeof(input)) : -1;
+    const int finished = updated == 0 ? mbedtls_sha256_finish(&ctx, digest) : -1;
+    mbedtls_sha256_free(&ctx);
+    if (finished != 0) return false;
+
+    for (int i = 0; i < 16; ++i) snprintf(out + i * 2, 3, "%02x", digest[i]);
+    out[32] = '\0';
+    return true;
+}
 
 static uint16_t pbr_crc16(const uint8_t *data, size_t length)
 {
@@ -189,12 +236,21 @@ static bool pbr_send_link_event(bool attached, uint8_t module_id)
             snprintf(pin_field, sizeof(pin_field), ",\"pin_sha256\":\"%s\"", s_module_pin_sha256);
         else
             pin_field[0] = '\0';
+        // 设计 §3.1：module_uid 可选。握手没拿到 MAC / 哈希失败时留空，
+        // 主机按"旧桥板/无指纹"完全退化为现行为——绝不发全零或占位值。
+        char uid_field[48];
+        uid_field[0] = '\0';
+        if (s_module_identity_valid) {
+            char uid[33];
+            if (pbridge_module_uid(s_module_mac, s_module_type, uid))
+                snprintf(uid_field, sizeof(uid_field), ",\"module_uid\":\"%s\"", uid);
+        }
         json_len = snprintf(json, sizeof(json),
             "{\"event_id\":%lu,\"event\":\"attach\",\"module_id\":%u,\"module_instance\":\"%s\","
             "\"module_config\":{\"schema\":\"module-transport-v1\",\"transport_mode\":\"%s\","
-            "\"package_transport\":\"%s\"%s}}",
+            "\"package_transport\":\"%s\"%s}%s}",
             (unsigned long)s_link_event_seq, module_id, PBRIDGE_INSTANCE,
-            s_module_transport_mode, s_module_package_transport, pin_field);
+            s_module_transport_mode, s_module_package_transport, pin_field, uid_field);
     } else {
         json_len = snprintf(json, sizeof(json),
             "{\"event_id\":%lu,\"event\":\"detach\",\"module_id\":%u,\"module_instance\":\"%s\"}",
@@ -486,13 +542,33 @@ static void linkit_task(void *arg)
         // 此时以链路状态为准；真拔出会让 LinkIt 掉线，wired 也随之消失。
         const bool det_low = gpio_get_level(POGO_PIN_DET) == 0;
         const bool contact_present = det_low || linkit_wired;
+        // 模块指纹原料只在握手拿得到 MAC 时有效；MAC 全零说明对端没报身份，
+        // 此时必须当作"无指纹"，而不是拿零 MAC 去算出一个看似合法的 uid。
+        if (status_valid) {
+            bool mac_nonzero = false;
+            for (size_t i = 0; i < sizeof(s_module_mac); ++i)
+                if (pbr_status.peer_mac[i]) { mac_nonzero = true; break; }
+            if (mac_nonzero) {
+                memcpy(s_module_mac, pbr_status.peer_mac, sizeof(s_module_mac));
+                memset(s_module_type, 0, sizeof(s_module_type));
+                strncpy(s_module_type, pbr_status.module_type, sizeof(s_module_type) - 1);
+                s_module_identity_valid = true;
+            } else {
+                s_module_identity_valid = false;
+            }
+        }
         // Once a module has been identified, a LinkIt recovery/temporary status
         // failure is not a physical eject. Report detach from debounced DET.
         const bool attached = contact_present && (pbr_attached || linkit_wired);
         const TickType_t pbr_now = xTaskGetTickCount();
         if (contact_present) removal_since = 0;
         else if (!removal_since) removal_since = pbr_now;
-        if (!contact_present) { s_module_config_valid = false; s_module_pin_sha256[0] = '\0'; }
+        if (!contact_present) {
+            s_module_config_valid = false;
+            s_module_pin_sha256[0] = '\0';
+            // 下一块模块可能不同，不能沿用上一块的指纹。
+            s_module_identity_valid = false;
+        }
         /* 模块通常先于 PBR 握手接入：那时 attach 只能是明文，Pi 端会丢弃。
          * 握手完成后补发一次加密 attach，否则 Pi 永远不知道模块在位。 */
         static bool s_last_authenticated;

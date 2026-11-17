@@ -54,8 +54,9 @@ HypervisorClient::HypervisorClient(QObject *parent) : QObject(parent)
 {
     // 本地模型档位从 QSettings 恢复（与 UI 设置页共用同一键）。
     QSettings settings;
+    // 默认 fast：full 档 238 MB 超出附录 G 的体积预算，见 AdviceTextWriter.h 的说明。
     const QString saved = settings.value(QStringLiteral("advice/modelVariant"),
-                                         QStringLiteral("full")).toString();
+                                         QStringLiteral("fast")).toString();
     adviceModelVariant_ = saved == QStringLiteral("fast") ? QStringLiteral("fast")
                                                           : QStringLiteral("full");
     showPastelLogo_ = settings.value(QStringLiteral("advice/showPastelLogo"), true).toBool();
@@ -659,7 +660,7 @@ void HypervisorClient::onReadyRead()
             // 立刻读 advice 判断「本次有没有建议」；先发信号会让它读到推送前
             // 的旧值（空），于是明明拿到 1 条也判成「本次没有新的建议」。
             applyAdvicePayload(pushResult.value(QStringLiteral("advice")).toObject());
-            localInference_ = false;
+            localInference_ = false; emit localInferenceChanged();
             emit stateChanged();
             // 异步文案这条路也要出端，不能只有同步路径才追云端。
             maybeRequestL1Out(generation_);
@@ -862,7 +863,7 @@ QVariantMap HypervisorClient::requestLocalAdvice()
         refreshFeatureCount();   // 顺手刷新一次，数据刚上报时下次就能点
         return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("no_data")}};
     }
-    localInference_ = true;
+    localInference_ = true; emit localInferenceChanged();
     adviceReadOnly_ = false;
     emit stateChanged();
     const QString requestId = QUuid::createUuid().toString(QUuid::WithoutBraces);
@@ -892,7 +893,7 @@ QVariantMap HypervisorClient::requestLocalAdvice()
             // 于是 NO_ADVICE 被当成「没有新建议」，错误码文案永远不生效。
             adviceError_ = code.isEmpty() ? QStringLiteral("FAILED") : code;
             emit adviceErrorChanged();
-            localInference_ = false;
+            localInference_ = false; emit localInferenceChanged();
             emit stateChanged();
             return;
         }
@@ -906,7 +907,7 @@ QVariantMap HypervisorClient::requestLocalAdvice()
             // 紧接着 adviceGenerationStarted 又弹出「推理中」——两个弹窗互相
             // 覆盖，用户看到的就是一条闪一下就没的进度条。
             pendingAdviceRequestId_ = result.value(QStringLiteral("request_id")).toString();
-            localInference_ = true;
+            localInference_ = true; emit localInferenceChanged();
             emit stateChanged();
             emit adviceGenerationStarted();
             return;
@@ -917,7 +918,7 @@ QVariantMap HypervisorClient::requestLocalAdvice()
         // hasAdvice=false，弹出「本次没有新的建议」。28ca275 只修了推送路径，
         // 这里漏了——同步返回（无文案模型改写）走的就是这条。
         applyAdvicePayload(result.value(QStringLiteral("advice")).toObject());
-        localInference_ = false;
+        localInference_ = false; emit localInferenceChanged();
         emit stateChanged();
         // 方案 §4.5：user-side 默认出端。本地先回一版，随后把脱敏趋势交给
         // 边/云端模型；成功则覆盖本地结果（source=api），失败保留本地。
@@ -936,7 +937,7 @@ QVariantMap HypervisorClient::requestLocalAdvice()
     QTimer::singleShot(qBound(5000, timeoutMs, 300000), this, [this, timeoutSeq] {
         if (adviceRequestSeq_ != timeoutSeq) return;    // 已有更新的请求，本定时器作废
         if (!localInference_) return;
-        localInference_ = false;
+        localInference_ = false; emit localInferenceChanged();
         emit stateChanged();
     });
     return {{QStringLiteral("ok"), true}};

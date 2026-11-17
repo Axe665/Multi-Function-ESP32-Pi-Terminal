@@ -398,7 +398,7 @@ private slots:
             file.write("#!/bin/sh\n"
                        "while IFS= read -r line; do\n"
                        "  printf '%s\\n' '{\"ok\":true,\"text\":\"建议复测并关注晨间读数\","
-                       "\"confidence\":0.9,\"logprob\":-0.05}'\n"
+                       "\"verified\":true,\"confidence\":0.9,\"logprob\":-0.05}'\n"
                        "done\n");
             file.close();
             QVERIFY(QFile::setPermissions(backend, QFile::ReadOwner | QFile::WriteOwner

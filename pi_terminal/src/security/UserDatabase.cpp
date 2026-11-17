@@ -37,7 +37,7 @@ QString defaultRoot() {
 }
 
 // schema 版本随库文件走，便于将来迁移时不猜兼容。
-constexpr int kSchemaVersion = 2;
+constexpr int kSchemaVersion = 3;
 
 const char *kSchema = R"SQL(
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -144,6 +144,18 @@ CREATE TABLE IF NOT EXISTS audit(
     result TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS audit_by_time ON audit(at_ms);
+-- 模块设备绑定（设备绑定功能 §2.1）。用户隔离：A 用户的库里只出现 A 绑过
+-- 的设备。device_uid 是模块指纹（32 hex），不存明文 MAC。
+CREATE TABLE IF NOT EXISTS bound_devices(
+    device_uid     TEXT PRIMARY KEY,
+    module_id      INTEGER NOT NULL,
+    label          TEXT NOT NULL DEFAULT '',
+    first_bound_by TEXT NOT NULL,
+    bound_at_ms    INTEGER NOT NULL,
+    last_seen_ms   INTEGER NOT NULL DEFAULT 0,
+    auto_connect   INTEGER NOT NULL DEFAULT 1
+);
+CREATE INDEX IF NOT EXISTS bound_devices_seen ON bound_devices(last_seen_ms);
 )SQL";
 
 }  // namespace
@@ -984,9 +996,14 @@ QVector<UserDatabase::ModuleRecord> UserDatabase::queryModuleRecords(
         // 本模块自己的行，加上「迁移行且 instance 与本模块一致」的行。
         // v16 用的是 "module_id=? OR module_id=0"：迁移行统一写 module_id=0
         // （旧三表没有模块归属），于是任何模块都能读到全部迁移数据
-        // （违反 §3.3「跨模块访问直接拒绝」）。这里收紧为按 instance 归属，
-        // 既保住「旧数据在 30 天 DROP 后仍对原模块可见」，又不跨模块泄漏。
-        " WHERE (module_id=? OR (module_id=0 AND instance=?)) AND recorded_at<=?");
+        // （违反 §3.3「跨模块访问直接拒绝」）。v17 收紧为按 instance 归属，
+        // A-9 再收紧一层：迁移只会写内置三种 record（见 migrateLegacyRecords），
+        // 限制 record 白名单后，同库内同名 instance 的自定义 record 不会被
+        // 当成「自己的迁移数据」读到。
+        " WHERE (module_id=?"
+        "        OR (module_id=0 AND instance=?"
+        "            AND record IN ('sample.environment','measurement.blood_pressure','reading.generic')))"
+        " AND recorded_at<=?");
     if (fromMs >= 0) sql += QStringLiteral(" AND recorded_at>=?");
     if (!record.isEmpty()) sql += QStringLiteral(" AND record=?");
     if (!instance.isEmpty()) sql += QStringLiteral(" AND instance=?");
@@ -1183,10 +1200,11 @@ bool UserDatabase::clearHistoryInTransaction()
 bool UserDatabase::purgeUserData()
 {
     if (!isOpen()) return false;
-    // 六张表必须一起清：任一张失败就回滚，避免“历史清了、模块记录还在”。
+    // 七张表必须一起清：任一张失败就回滚，避免“历史清了、模块记录还在”。
     // 账户、密钥与 module_kv（模块界面偏好）不在清理范围。
+    // bound_devices 属用户数据（谁绑了哪台模块），清空数据时一并删。
     static const char *tables[] = {"module_history", "module_records", "samples",
-                                   "measurements", "readings", "audit"};
+                                   "measurements", "readings", "audit", "bound_devices"};
     if (!store_->exec(QStringLiteral("BEGIN IMMEDIATE"))) return false;
     for (const char *table : tables) {
         if (!store_->exec(QStringLiteral("DELETE FROM %1").arg(QLatin1String(table)))) {
@@ -1204,6 +1222,128 @@ bool UserDatabase::purgeUserData()
     if (!store_->exec(QStringLiteral("VACUUM")))
         qWarning("user database: VACUUM after purge failed; deleted pages may remain");
     return true;
+}
+
+// ---- 模块设备绑定（设备绑定功能 §2.1）----
+
+bool UserDatabase::upsertBoundDevice(const BoundDevice &device)
+{
+    if (!isOpen() || externalWritesBlocked_ || device.deviceUid.isEmpty()) return false;
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    const qint64 boundAt = device.boundAtMs > 0 ? device.boundAtMs : now;
+    const qint64 seenAt = device.lastSeenMs > 0 ? device.lastSeenMs : now;
+    // 不用 ON CONFLICT DO UPDATE：bundled SQLCipher 的 SQLite 版本较老，
+    // upsert 语法不可依赖。INSERT OR IGNORE 保住首次的 first_bound_by /
+    // bound_at_ms，随后 UPDATE 只刷新可变列（last_seen 取较大值）。
+    void *stmt = nullptr;
+    if (!store_->prepare(QStringLiteral(
+            "INSERT OR IGNORE INTO bound_devices(device_uid, module_id, label,"
+            " first_bound_by, bound_at_ms, last_seen_ms, auto_connect)"
+            " VALUES(?,?,?,?,?,?,?)"), &stmt))
+        return false;
+    store_->bindText(stmt, 1, device.deviceUid);
+    store_->bindInt(stmt, 2, device.moduleId);
+    store_->bindText(stmt, 3, device.label);
+    store_->bindText(stmt, 4, device.firstBoundBy);
+    store_->bindInt(stmt, 5, boundAt);
+    store_->bindInt(stmt, 6, seenAt);
+    store_->bindInt(stmt, 7, device.autoConnect ? 1 : 0);
+    const bool inserted = !store_->step(stmt) && store_->lastSqliteCode() == 101;
+    store_->finalize(stmt);
+    if (!inserted) return false;
+
+    if (!store_->prepare(QStringLiteral(
+            "UPDATE bound_devices SET module_id=?, label=?, last_seen_ms=MAX(last_seen_ms, ?),"
+            " auto_connect=? WHERE device_uid=?"), &stmt))
+        return false;
+    store_->bindInt(stmt, 1, device.moduleId);
+    store_->bindText(stmt, 2, device.label);
+    store_->bindInt(stmt, 3, seenAt);
+    store_->bindInt(stmt, 4, device.autoConnect ? 1 : 0);
+    store_->bindText(stmt, 5, device.deviceUid);
+    const bool updated = !store_->step(stmt) && store_->lastSqliteCode() == 101;
+    store_->finalize(stmt);
+    return updated;
+}
+
+QVector<UserDatabase::BoundDevice> UserDatabase::boundDevices() const
+{
+    QVector<BoundDevice> out;
+    if (!isOpen()) return out;
+    void *stmt = nullptr;
+    if (!store_->prepare(QStringLiteral(
+            "SELECT device_uid, module_id, label, first_bound_by, bound_at_ms,"
+            " last_seen_ms, auto_connect FROM bound_devices"
+            " ORDER BY last_seen_ms DESC, bound_at_ms DESC"), &stmt))
+        return out;
+    while (store_->step(stmt)) {
+        BoundDevice device;
+        device.deviceUid = store_->columnText(stmt, 0);
+        device.moduleId = int(store_->columnInt(stmt, 1));
+        device.label = store_->columnText(stmt, 2);
+        device.firstBoundBy = store_->columnText(stmt, 3);
+        device.boundAtMs = store_->columnInt(stmt, 4);
+        device.lastSeenMs = store_->columnInt(stmt, 5);
+        device.autoConnect = store_->columnInt(stmt, 6) != 0;
+        out.append(device);
+    }
+    store_->finalize(stmt);
+    return out;
+}
+
+bool UserDatabase::boundDevice(const QString &deviceUid, BoundDevice *out) const
+{
+    if (!isOpen() || deviceUid.isEmpty()) return false;
+    void *stmt = nullptr;
+    if (!store_->prepare(QStringLiteral(
+            "SELECT device_uid, module_id, label, first_bound_by, bound_at_ms,"
+            " last_seen_ms, auto_connect FROM bound_devices WHERE device_uid=?"), &stmt))
+        return false;
+    store_->bindText(stmt, 1, deviceUid);
+    bool found = false;
+    if (store_->step(stmt)) {
+        found = true;
+        if (out) {
+            out->deviceUid = store_->columnText(stmt, 0);
+            out->moduleId = int(store_->columnInt(stmt, 1));
+            out->label = store_->columnText(stmt, 2);
+            out->firstBoundBy = store_->columnText(stmt, 3);
+            out->boundAtMs = store_->columnInt(stmt, 4);
+            out->lastSeenMs = store_->columnInt(stmt, 5);
+            out->autoConnect = store_->columnInt(stmt, 6) != 0;
+        }
+    }
+    store_->finalize(stmt);
+    return found;
+}
+
+bool UserDatabase::removeBoundDevice(const QString &deviceUid)
+{
+    if (!isOpen() || externalWritesBlocked_ || deviceUid.isEmpty()) return false;
+    void *stmt = nullptr;
+    if (!store_->prepare(QStringLiteral(
+            "DELETE FROM bound_devices WHERE device_uid=?"), &stmt))
+        return false;
+    store_->bindText(stmt, 1, deviceUid);
+    const bool ok = !store_->step(stmt) && store_->lastSqliteCode() == 101;
+    store_->finalize(stmt);
+    return ok;
+}
+
+bool UserDatabase::touchBoundDevice(const QString &deviceUid, qint64 seenMs)
+{
+    if (!isOpen() || externalWritesBlocked_ || deviceUid.isEmpty() || seenMs <= 0) return false;
+    void *stmt = nullptr;
+    if (!store_->prepare(QStringLiteral(
+            "UPDATE bound_devices SET last_seen_ms=MAX(last_seen_ms, ?)"
+            " WHERE device_uid=?"), &stmt))
+        return false;
+    store_->bindInt(stmt, 1, seenMs);
+    store_->bindText(stmt, 2, deviceUid);
+    const bool ok = !store_->step(stmt) && store_->lastSqliteCode() == 101;
+    const int changed = store_->changes();
+    store_->finalize(stmt);
+    return ok && changed > 0;
 }
 
 int UserDatabase::pruneModuleRecords(qint64 nowMs, int userRetentionDays, int moduleId,

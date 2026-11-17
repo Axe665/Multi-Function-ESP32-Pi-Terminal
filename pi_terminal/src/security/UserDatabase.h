@@ -4,6 +4,7 @@
 #include <QJsonObject>
 #include <QString>
 #include <QVector>
+#include <QtGlobal>
 
 namespace security {
 
@@ -72,6 +73,12 @@ public:
     bool externalWritesBlocked() const { return externalWritesBlocked_; }
 
     // 写入归属当前打开的用户；userId 参数不存在，防止越权写入他人库。
+    // A-4：以下三个 append* 是**旧三表**（samples/readings/measurements）
+    // 的写入入口，v3 起旧表只作只读兼容，生产新代码只应写 module_records
+    // （UserDatabase::appendModuleRecord / ModuleDataApi::append）。这里保留
+    // 可见性仅因为迁移前的旧库、测试与 headless mock 仍在使用；新调用一律
+    // 视为缺陷。彻底降为 private 需要同步改 app/HeadlessMain.cpp 与 tests/。
+    Q_DECL_DEPRECATED_X("旧三表已转只读兼容；新代码请写 module_records（appendModuleRecord）")
     bool appendSample(const SensorSample &sample);
 
     // ---- 模块页的键值存储（报告 §6.1：QML 不持有 DB/SQL）----
@@ -100,6 +107,8 @@ public:
         bool valid = true;
         QString invalidReason;
     };
+    // A-4：旧 measurements 表写入入口，只读兼容期后停用（见 appendSample 说明）。
+    Q_DECL_DEPRECATED_X("旧三表已转只读兼容；新代码请写 module_records（appendModuleRecord）")
     bool appendMeasurement(const Measurement &measurement);
     QVector<Measurement> queryMeasurements(int limit = 50) const;
 
@@ -125,6 +134,8 @@ public:
 
     // 设备上报的读数（报告 §12.1）：来源由调用方给定，与手工录入分开。
     // source 只接受 device.auto / device.manual，其它值按 device.auto 处理。
+    // A-4：旧 readings 表写入入口，只读兼容期后停用（见 appendSample 说明）。
+    Q_DECL_DEPRECATED_X("旧三表已转只读兼容；新代码请写 module_records（appendModuleRecord）")
     bool appendDeviceReading(double value, const QString &unit, const QString &deviceModel,
                              const QString &source, const QString &deviceId);
 
@@ -226,6 +237,26 @@ public:
     // 账户、密钥、模块 kv 保留；供“清空本用户数据”使用，单事务提交。
     bool purgeUserData();
 
+    // ---- 模块设备绑定（设备绑定功能 §2.1）----
+    // 用户隔离：A 用户的库里只出现 A 绑过的设备；device_uid 是模块指纹
+    // （SHA256(module_mac‖module_type)[0:16] → 32 hex），不存明文 MAC。
+    struct BoundDevice {
+        QString deviceUid;
+        int moduleId = 0;
+        QString label;              // 用户可改显示名；空则用模块名
+        QString firstBoundBy;       // 本用户库内即本用户；保留以支持导出
+        qint64 boundAtMs = 0;
+        qint64 lastSeenMs = 0;
+        bool autoConnect = true;
+    };
+    // 幂等：已存在则更新 module_id/label/last_seen/auto_connect，不动 bound_at
+    // 与 first_bound_by（首位绑定时间不允许被重连改写）。
+    bool upsertBoundDevice(const BoundDevice &device);
+    QVector<BoundDevice> boundDevices() const;
+    bool boundDevice(const QString &deviceUid, BoundDevice *out) const;
+    bool removeBoundDevice(const QString &deviceUid);
+    bool touchBoundDevice(const QString &deviceUid, qint64 seenMs);
+
     // ---- 模块历史的可信存储（替代模块自己写明文 JSON，报告 §6.1）----
     // 模块只发原始观测；聚合与持久化都在宿主侧完成，模块拿不到 DB。
     struct HistoryBucket {
@@ -263,6 +294,11 @@ public:
 
     QString databasePathFor(const QString &userId) const;
     // 当前打开用户库的绝对路径；未打开返回空。仅宿主内部用于下发只读授权。
+    // D-03 核对结论：只读直连**已实现**，不在本类 —— HyperVisor 侧
+    // hypervisor/HypervisorReadStore.cpp 的 ReadOnlyDb::open() 以
+    // SQLITE_OPEN_READONLY|immutable + PRAGMA query_only=ON 打开本路径；
+    // 短时授权由宿主经 HypervisorClient.cpp 的 "db.grant" 下发，查询审计在
+    // HypervisorEngine.cpp（appendAudit "db.grant"）。本类只负责给出路径。
     QString databasePath() const {
         return openUserId_.isEmpty() ? QString() : databasePathFor(openUserId_);
     }

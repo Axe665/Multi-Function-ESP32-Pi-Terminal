@@ -245,7 +245,7 @@ Item {
                     Layout.fillWidth: true
                     Layout.preferredWidth: 0
                     text: recoveryAck.cooldown > 0
-                          ? I18n.t("冷静期") + " " + recoveryAck.cooldown + " " + I18n.t("秒")
+                          ? I18n.t("请确认已保存") + " " + recoveryAck.cooldown + " " + I18n.t("秒")
                           : I18n.t("可以确认了")
                     color: recoveryAck.cooldown > 0 ? Theme.warning : Theme.secondary
                     font.pointSize: Theme.body * 0.78

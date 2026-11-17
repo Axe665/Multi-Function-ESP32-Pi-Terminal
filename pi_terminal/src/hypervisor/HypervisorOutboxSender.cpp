@@ -128,6 +128,23 @@ void OutboxSender::setConfig(const Config &config)
     statusTimer_->start();
 }
 
+bool OutboxSender::retryOrDrop(AnalyticsStore &store, qint64 rowId,
+                                int nextTries, qint64 nowMs)
+{
+    if (rowId <= 0) return false;
+    if (nextTries > kMaxOutboxTries) {
+        // 达到重投上限：删行，而不是继续等 7 天保留期兜底。边持续拒收时
+        // 这条数据已没有成功机会，早放弃能止住队列占用。
+        store.dropOutbox(rowId);
+        ++dropped_;
+        qWarning("hypervisor outbox: dropped row %lld after %d retries (max %d)",
+                 static_cast<long long>(rowId), nextTries, kMaxOutboxTries);
+        return true;
+    }
+    store.markOutboxFailed(rowId, nextTries, nowMs + backoffMs(nextTries));
+    return false;
+}
+
 void OutboxSender::tick(qint64 nowMs)
 {
     Q_UNUSED(nowMs);
@@ -157,14 +174,24 @@ int OutboxSender::flush(AnalyticsStore &store, qint64 nowMs)
             const QByteArray stored = row.payload.toUtf8();
             const QJsonObject stored_batch = QJsonDocument::fromJson(stored).object();
             const QJsonObject batch = stripInternalFields(stored_batch);
-            const QByteArray payload = batch.isEmpty()
-                ? stored : QJsonDocument(batch).toJson(QJsonDocument::Compact);
+            if (batch.isEmpty()) {
+                // 剔不掉内部字段（或 payload 根本不是对象）：宁可不发，也不能
+                // 把 `_` 开头的端内字段随批次带出端。原实现在这里回退成原始
+                // payload，等于把「剔除失败」直接变成「泄漏出端」。
+                qWarning("outbox: refusing to publish batch %lld (unclean payload)",
+                         static_cast<long long>(row.id));
+                ++failed_;
+                continue;
+            }
+            const QByteArray payload = QJsonDocument(batch).toJson(QJsonDocument::Compact);
             const QByteArray batchId = batchIdFor(config_.deviceId, payload).toUtf8();
             const quint16 packetId = mqtt_->publish(config_.mqttTopic, payload);
             if (packetId == 0) continue;
             mqttInflight_.insert(packetId, MqttInflight{row.id, nowMs, row.tries});
             // 保留 payload 10 min：边回 accepted=false 时用它重投。
-            if (!batchId.isEmpty()) ackWindow_.insert(QString::fromUtf8(batchId), {payload, nowMs});
+            if (!batchId.isEmpty())
+                ackWindow_.insert(QString::fromUtf8(batchId),
+                                  AckWindowEntry{payload, nowMs, row.id, row.tries});
             ++sent;
         }
         return sent;
@@ -261,14 +288,37 @@ void OutboxSender::handleAck(const QByteArray &payload, qint64 nowMs)
         emit batchAcknowledged(batchId, false, code);
         return;
     }
-    // 暂时性失败：把同一批次重新排进 outbox，下一次 flush 按退避取到它。
+    // 暂时性失败：对**原 outbox 行**做退避重投，而不是插一条新行。
+    //
+    // 原实现（两步都错）：
+    //   1. 新插一条 next_at=nowMs 的行 —— 下一次 flush（默认 60 s tick）立刻
+    //      重投，边持续返回 DISK_LOW 时形成重投风暴；
+    //   2. 原行从不处置 —— 它仍是 sent_at=NULL、next_at 早已过期，下一 tick
+    //      会被 pendingOutbox 再取到一次。于是每轮「原行 + 新行」双份重投，
+    //      且两行的 tries 都停在 0，退避永远不生效 → 行数指数增长。
+    //
+    // 现在改为 markOutboxFailed(rowId, tries+1, now+backoffMs(tries+1))：
+    //   · 退避与既有的发送失败路径完全同一条公式（2/4/8/16/32/60 min 封顶）；
+    //   · tries 继承原行并 +1，退避逐档递进；
+    //   · 不新增行 → outbox 不堆积；created_at 保持首次入队时间，所以既有
+    //     的「未发送行保留 7 天」prune（§0.1-20）仍然生效，重试有终点。
     // 边按 batch_id 幂等去重，所以重投不会写两份。
     ++ackRejected_;
     if (it != ackWindow_.end() && store_) {
-        const QJsonObject batch = QJsonDocument::fromJson(it->first).object();
-        if (!batch.isEmpty()) {
-            store_->enqueueOutbox(QStringLiteral("telemetry"), batch, nowMs);
-            qInfo("hypervisor mqtt ack rejected (%s), batch re-queued",
+        const int nextTries = it->tries + 1;
+        if (it->rowId > 0) {
+            // 注意 markOutboxFailed 是 UPDATE，对「已被 7 天保留期 prune 删掉的
+            // 行」影响 0 行但仍返回 true —— 那意味着这条数据已经过期，丢弃即可，
+            // 不需要额外分支。
+            retryOrDrop(*store_, it->rowId, nextTries, nowMs);
+            qInfo("hypervisor mqtt ack rejected (%s), row %lld retry #%d in %lld s",
+                  qPrintable(code.isEmpty() ? batchId : code),
+                  static_cast<long long>(it->rowId), nextTries,
+                  static_cast<long long>(backoffMs(nextTries) / 1000));
+        } else {
+            // 兜底：窗口条目没记到 rowId 时无处重投（正常路径不会出现，
+            // flush 的每个写入点都带 row.id）。
+            qInfo("hypervisor mqtt ack rejected (%s), no outbox row to retry",
                   qPrintable(code.isEmpty() ? batchId : code));
         }
         ackWindow_.erase(it);
@@ -280,7 +330,7 @@ void OutboxSender::pruneAckWindow(qint64 nowMs)
 {
     static constexpr qint64 kAckWindowMs = 10LL * 60 * 1000;
     for (auto it = ackWindow_.begin(); it != ackWindow_.end();) {
-        if (nowMs - it->second > kAckWindowMs) it = ackWindow_.erase(it);
+        if (nowMs - it->sentAtMs > kAckWindowMs) it = ackWindow_.erase(it);
         else ++it;
     }
 }
@@ -293,7 +343,7 @@ void OutboxSender::failAllInflight(qint64 nowMs)
     }
     for (const MqttInflight &entry : std::as_const(mqttInflight_)) {
         const int tries = entry.tries + 1;
-        store_->markOutboxFailed(entry.rowId, tries, nowMs + backoffMs(tries));
+        retryOrDrop(*store_, entry.rowId, tries, nowMs);
         ++failed_;
     }
     mqttInflight_.clear();
@@ -308,7 +358,7 @@ void OutboxSender::expireInflight(qint64 nowMs)
             continue;
         }
         const int tries = it->tries + 1;
-        store_->markOutboxFailed(it->rowId, tries, nowMs + backoffMs(tries));
+        retryOrDrop(*store_, it->rowId, tries, nowMs);
         ++failed_;
         it = mqttInflight_.erase(it);
     }
@@ -327,8 +377,7 @@ void OutboxSender::send(AnalyticsStore &store, const AnalyticsStore::OutboxRow &
     if (pin.isEmpty() && config_.caFile.isEmpty()) {
         qWarning("hypervisor outbox https: certificate pin and ca both missing, refusing send");
         const int tries = row.tries + 1;
-        store.markOutboxFailed(row.id, tries,
-                               QDateTime::currentMSecsSinceEpoch() + backoffMs(tries));
+        retryOrDrop(store, row.id, tries, QDateTime::currentMSecsSinceEpoch());
         ++failed_;
         return;
     }
@@ -365,9 +414,14 @@ void OutboxSender::send(AnalyticsStore &store, const AnalyticsStore::OutboxRow &
     // stripInternalFields，HTTPS 兜底分支直接发原始 payload。
     const QJsonObject storedBatch = QJsonDocument::fromJson(row.payload.toUtf8()).object();
     const QJsonObject stripped = stripInternalFields(storedBatch);
-    const QByteArray outbound =
-        stripped.isEmpty() ? row.payload.toUtf8()
-                           : QJsonDocument(stripped).toJson(QJsonDocument::Compact);
+    if (stripped.isEmpty()) {
+        // 同 MQTT 分支：剔除失败即放弃本次发送（fail-closed），不回退原始 payload。
+        qWarning("outbox: refusing to POST batch %lld (unclean payload)",
+                 static_cast<long long>(row.id));
+        ++failed_;
+        return;
+    }
+    const QByteArray outbound = QJsonDocument(stripped).toJson(QJsonDocument::Compact);
 
     QNetworkReply *reply = manager_->post(request, outbound);
     if (!pin.isEmpty()) {
@@ -392,7 +446,7 @@ void OutboxSender::send(AnalyticsStore &store, const AnalyticsStore::OutboxRow &
         reply->deleteLater();
         if (pinMismatch) {
             qWarning("hypervisor outbox https: certificate pin mismatch");
-            store.markOutboxFailed(row.id, row.tries + 1, now + backoffMs(row.tries + 1));
+            retryOrDrop(store, row.id, row.tries + 1, now);
             ++failed_;
             return;
         }
@@ -401,7 +455,7 @@ void OutboxSender::send(AnalyticsStore &store, const AnalyticsStore::OutboxRow &
             ++delivered_;
             ingestAdvice(store, body, now);
         } else {
-            store.markOutboxFailed(row.id, row.tries + 1, now + backoffMs(row.tries + 1));
+            retryOrDrop(store, row.id, row.tries + 1, now);
             ++failed_;
         }
     });
@@ -464,17 +518,65 @@ void OutboxSender::ingestAdvice(AnalyticsStore &store, const QByteArray &body, q
 
 }  // namespace hypervisor
 
+namespace {
+
+// 方案 §4.6/§8.3：出端前递归剔除所有端内字段（`_` 前缀）。
+// 原实现只认两处固定的 `_subjects`：一旦将来新增内部字段（或它在别的层级），
+// 就会随 batch 一起出端，泄漏「假名 + 该 subject 的分量」。改为「凡是 `_` 开头
+// 一律不出端」，并用 hasInternalFields 做发出前断言（fail-closed）。
+QJsonValue stripInternalRecursive(const QJsonValue &value);
+
+QJsonObject stripObject(const QJsonObject &object)
+{
+    QJsonObject out;
+    for (auto it = object.constBegin(); it != object.constEnd(); ++it) {
+        if (it.key().startsWith(QLatin1Char('_'))) continue;
+        out.insert(it.key(), stripInternalRecursive(it.value()));
+    }
+    return out;
+}
+
+QJsonArray stripArray(const QJsonArray &array)
+{
+    QJsonArray out;
+    for (const QJsonValue &entry : array) out.append(stripInternalRecursive(entry));
+    return out;
+}
+
+QJsonValue stripInternalRecursive(const QJsonValue &value)
+{
+    if (value.isObject()) return stripObject(value.toObject());
+    if (value.isArray()) return stripArray(value.toArray());
+    return value;
+}
+
+bool hasInternalFields(const QJsonValue &value)
+{
+    if (value.isObject()) {
+        const QJsonObject object = value.toObject();
+        for (auto it = object.constBegin(); it != object.constEnd(); ++it) {
+            if (it.key().startsWith(QLatin1Char('_'))) return true;
+            if (hasInternalFields(it.value())) return true;
+        }
+        return false;
+    }
+    if (value.isArray()) {
+        for (const QJsonValue &entry : value.toArray())
+            if (hasInternalFields(entry)) return true;
+    }
+    return false;
+}
+
+}  // namespace
+
 QJsonObject hypervisor::OutboxSender::stripInternalFields(const QJsonObject &batch)
 {
-    QJsonObject out = batch;
-    out.remove(QStringLiteral("_subjects"));
-    // _subjects 实际写在每个 aggregate 里（端内删除权用），出端前逐条剔除。
-    QJsonArray aggregates = out.value(QStringLiteral("aggregates")).toArray();
-    for (int i = 0; i < aggregates.size(); ++i) {
-        QJsonObject aggregate = aggregates.at(i).toObject();
-        aggregate.remove(QStringLiteral("_subjects"));
-        aggregates.replace(i, aggregate);
+    // 深拷贝重建：不复用原对象的任何分支，避免共享引用把端内字段带出去。
+    const QJsonObject out = stripObject(batch);
+    if (hasInternalFields(out)) {
+        // 理论上不可达（上面已递归剔除）；真发生时宁可整批不发也不泄漏。
+        qWarning("outbox: internal fields survived stripping, dropping batch");
+        return {};
     }
-    if (!aggregates.isEmpty()) out.insert(QStringLiteral("aggregates"), aggregates);
     return out;
 }

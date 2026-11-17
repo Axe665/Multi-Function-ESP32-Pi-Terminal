@@ -23,6 +23,12 @@ RightSlidePage {
     property string logsText: ""
     // 方案 §11.4 / §4.3：daemon health（数据质量、模型可用性、磁盘、RTC）。
     property string healthText: ""
+    // 出端批次 ACK（health.outbox_mqtt.ack_accepted / ack_rejected）。
+    // 只读展示：重试退避由 HypervisorOutboxSender 内部按 2/4/8/16/32/60 分钟控制，
+    // 界面不提供设置开关（ACK 链路本身就是内部闭环）。
+    property int ackAccepted: 0
+    property int ackRejected: 0
+    property bool ackKnown: false
     property string statusText: ""
     property string bridgeId: ""
     property string bridgeKey: ""
@@ -39,6 +45,22 @@ RightSlidePage {
         try { return JSON.stringify(value, null, 2) } catch (e) { return String(value) }
     }
 
+    // health 回包里的出端 ACK 计数：refreshHealth() 是异步的，结果经
+    // onHealthChanged 落到这里。health 未到达时 ackKnown=false（界面显示等待）。
+    function applyHealth() {
+        if (typeof hypervisorClient === "undefined" || !hypervisorClient) {
+            ackKnown = false
+            return
+        }
+        const health = hypervisorClient.health || {}
+        const mqtt = health.outbox_mqtt || {}
+        if (mqtt.ack_accepted !== undefined || mqtt.ack_rejected !== undefined) {
+            ackAccepted = Number(mqtt.ack_accepted || 0)
+            ackRejected = Number(mqtt.ack_rejected || 0)
+            ackKnown = true
+        }
+    }
+
     function allText() {
         return "=== RUNTIME ===\n" + runtimeText
              + "\n\n=== SESSION ===\n" + sessionText
@@ -49,6 +71,9 @@ RightSlidePage {
              + "\n\n=== STORAGE & CACHE ===\n" + cacheText
              + "\n\n=== NET POLICY / HELPER ===\n" + policyText
              + "\n\n=== HYPERVISOR HEALTH ===\n" + healthText
+             + "\n\n=== OUTBOUND ACK ===\n"
+             + (ackKnown ? ("accepted=" + ackAccepted + " rejected=" + ackRejected)
+                         : "unknown (health not received yet)")
              + "\n\n=== LOGS ===\n" + logsText
     }
 
@@ -56,6 +81,7 @@ RightSlidePage {
         runtimeText = developerProbe.runtimeJson
         // health 是异步 IPC：先取本地文本，回调到了再刷新 healthText。
         if (typeof hypervisorClient !== "undefined" && hypervisorClient) {
+            applyHealth()
             const asked = hypervisorClient.refreshHealth()
             healthText = asked.ok ? "requesting..." : ("unavailable: " + String(asked.error || ""))
         } else {
@@ -290,6 +316,26 @@ RightSlidePage {
                                     }
                                 }
                             }
+
+                            // 出端批次 ACK：边 accept/reject 的累计计数
+                            // （health.outbox_mqtt.ack_accepted / ack_rejected）。
+                            // 只读：让「这个功能存在」可见，重试节奏由 daemon 内部退避。
+                            CarText { text: "OUTBOUND BATCH ACK"; heading: true; Layout.fillWidth: true }
+                            CarText {
+                                objectName: "developerAckCounts"
+                                Layout.fillWidth: true
+                                text: page.ackKnown
+                                    ? I18n.t("出端批次 ACK：已接受 %1 / 已拒绝 %2")
+                                          .arg(page.ackAccepted).arg(page.ackRejected)
+                                    : I18n.t("出端批次 ACK：等待 daemon health…")
+                            }
+                            CarText {
+                                Layout.fillWidth: true
+                                wrapMode: Text.Wrap
+                                fontPixelSize: Theme.fontCaption
+                                subdued: true
+                                text: I18n.t("边持续拒收时计数会增长；重试按 2/4/8/16/32/60 分钟退避。")
+                            }
                         }
                     }
 
@@ -345,6 +391,9 @@ RightSlidePage {
     // health 是异步回调：属性变化时把结果落到面板文本里。
     Connections {
         target: typeof hypervisorClient !== "undefined" ? hypervisorClient : null
-        function onHealthChanged() { page.healthText = page.dump(hypervisorClient.health) }
+        function onHealthChanged() {
+            page.healthText = page.dump(hypervisorClient.health)
+            page.applyHealth()
+        }
     }
 }

@@ -1788,9 +1788,10 @@ QVector<AdviceItem> HypervisorEngine::modelAdvice(const FeatureSnapshot &snapsho
             deferred->insert(metric.metric, input);
             item.text = AdviceTextWriter::ruleTemplate(input);
         } else {
-            const AdviceTextWriter::Result written = writer_.write(input);
-            item.text = written.text;
-            if (written.ok) item.confidence = written.confidence;
+            // 文案 worker 未就绪（启动窗口）或后端不可用时，只用规则模板。
+            // 绝不在这里调 writer_.write()：那是同步 QProcess，一次 15 s 超时
+            // 会把 daemon 主线程上所有 IPC 会话一起卡住（F-19）。
+            item.text = AdviceTextWriter::ruleTemplate(input);
         }
         out.append(item);
     }
@@ -1825,8 +1826,9 @@ bool HypervisorEngine::domainAdvice(const FeatureSnapshot &snapshot, int moduleI
             written.source = QStringLiteral("template");
             written.confidence = 0.5;
         } else {
-            written = writer_.write(input);
-            if (!written.ok) continue;
+            // 没有可用的文案后端时，「让模型补一条领域建议」没有合法来源，
+            // 直接放弃（返回 false → 调用方回 NO_ADVICE），不在主线程同步等。
+            continue;
         }
 
         AdviceItem item;

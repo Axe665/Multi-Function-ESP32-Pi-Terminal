@@ -2,7 +2,7 @@
   "format": 1,
   "files": {
     "module_devkit.py": {
-      "sha256": "1a0843615f8c79eacc0abb384ccf6934e021eb0311ffe96ef9333040c8049b39"
+      "sha256": "7459697613e3b61b635aad009fcdd4f3754e77fbc4537118925c18c736118803"
     },
     "README.md": {
       "sha256": "3da4bf8605f006a64171e4c84c24bcc2dc83e2e944dc95e3cc5c742eb7357013"
@@ -17,7 +17,7 @@
       "sha256": "db3025ff105193c723428319606978567d7d6fb48c291d5bd276a40ef5e8b75c"
     },
     "tools/package_tool.py": {
-      "sha256": "22a4cd2f212d8c5704930afa46e53a9bcce732398eb475de785330a9b6971c3e"
+      "sha256": "9fcda28599a974d704515937fb04cfd465ee757aae0e0e0c5130e225057a99c3"
     },
     "examples/smart-planter/manifest.json": {
       "sha256": "55dd45a5e3adce79ddbf3b3a777604dc1fe4c6dfe5d1f05fd32342c684373edd"

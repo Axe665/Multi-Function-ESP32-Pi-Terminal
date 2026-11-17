@@ -16,7 +16,7 @@
 
 | 文档 | 内容 |
 |---|---|
-| [build-from-scratch.md](build-from-scratch.md) | 从零编译：依赖、Qt 6.4/6.5 两套、交叉工具链 |
+| [build-from-scratch.md](build-from-scratch.md) | 从零编译：依赖、Qt 6.5.3 基线、交叉工具链 |
 | [DEPLOY.md](DEPLOY.md) | 部署引导（给下一台电脑的 AI / 运维） |
 | [handover.md](handover.md) | **交接指南**：新机器从零到编译/部署/出 deb |
 | [deb-packaging.md](deb-packaging.md) | DEB 打包：两个包、/opt 布局、构建与校验 |
@@ -42,7 +42,7 @@
 |---|---|
 | [performance.md](performance.md) | **性能与优化总纲**：A53/LTO/PGO、启动与登录、测量方法、限制 |
 | [blur-performance.md](blur-performance.md) | 模糊预缓存算法与实机数据 |
-| [pi-ui-regression.md](pi-ui-regression.md) | UI 修复与无人值守截图回归（含 Qt 6.4 差异） |
+| [pi-ui-regression.md](pi-ui-regression.md) | UI 修复与无人值守截图回归（含已废弃的 Qt 6.4 历史差异） |
 
 ## 5. 功能专项
 

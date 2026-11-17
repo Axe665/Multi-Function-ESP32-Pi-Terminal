@@ -23,6 +23,20 @@ public:
         Invalid,
     };
 
+    // 宿主实现的模块平台 API 版本。manifest 的 min_host_api 不得高于它，
+    // 否则模块会按不存在的宿主能力运行（A-7：min_host_api 必须真正生效）。
+    // ModuleManager::verifyManifest 应改为调用 hostApiSupported()，
+    // 见 _audit-2026-11-17/fix/data-done.md 的「需 core-learn 配合」。
+    static constexpr int kHostApiVersion = 3;
+    static bool hostApiSupported(int minHostApi) {
+        return minHostApi >= 1 && minHostApi <= kHostApiVersion;
+    }
+
+    // 保留字段名（A-3）：这些键由宿主占用为元数据，模块把它们声明成业务
+    // 字段会被 append()/appendBatch() 静默剥离（valid/recorded_at/source/
+    // invalid_reason 被 take 掉），造成数据丢失。解析阶段直接拒载。
+    static const QStringList &reservedFieldNames();
+
     struct Field {
         QString name;
         QString type;   // int / double / bool / string / enum

@@ -1,6 +1,7 @@
 #include "ConnectionManager.h"
 
 #include "core/NetworkGate.h"
+#include "security/UserDatabase.h"
 #include "LaneGate.h"
 #include <QJsonDocument>
 #include <QJsonArray>
@@ -16,6 +17,13 @@
 static qint64 now() { return QDateTime::currentMSecsSinceEpoch(); }
 
 namespace {
+// §E-12：超时集中在这里，改平台/链路不必全局搜数字。
+// 安装 helper（pkexec 复制 + 校验）是本地文件操作，30 s 远大于实测（<2 s），
+// 超时只用于兜底"pkexec 卡在授权对话框"，避免会话永久停在 installing_package。
+constexpr int kInstallerTimeoutMs = 30000;
+// package_tool 下载 + 验签：1 MiB 包经热点/BLE 数据链路，官方实测 <20 s；
+// 取 90 s 是给热点关联留余量（模块刚开热点时 STA 关联可能数秒）。
+constexpr int kPackageToolTimeoutMs = 90000;
 // 位置事件的可路由形态（pbr-secure-v1 §4.3）。
 // 四项缺一不可：旧版桥板不发这些字段，缺失时保持既有行为、不路由，
 // 避免把兼容性做成回归。
@@ -146,6 +154,11 @@ ConnectionManager::ConnectionManager(QObject *parent) : QObject(parent), modules
             else if (s->retryAt && now() >= s->retryAt) { s->retryAt = now() + 3000; connectData(s); }
         }
     });
+    // §E-1：worker 模式的模块加载是异步的，结果统一在这里收口。
+    connect(&modules_, &ModuleManager::loaded, this,
+            [this](const QString &instance, bool ok, const QString &code, bool refresh) {
+        finishModuleLoad(instance, ok, code, refresh);
+    });
     tick_.start();
 }
 ConnectionManager::~ConnectionManager() {
@@ -208,6 +221,7 @@ QVariantList ConnectionManager::cards() const {
     QVariantList list;
     for (auto s : sessions_) {
         list.append(QVariantMap{{"instance", s->instance}, {"moduleId", s->id}, {"state", s->state},
+            {"deviceUid", s->deviceUid},
             {"message", s->message}, {"progress", s->progress}, {"contact", s->contact},
             {"ready", s->ready && s->loaded && !s->stopping}, {"page", modules_.page(s->instance)},
             {"title", modules_.manifest(s->instance).value("name").toString(QString("模块 %1").arg(s->id))},
@@ -225,9 +239,49 @@ QString ConnectionManager::modulePackageId(const QString &instance) const
     return modules_.manifest(instance).value(QStringLiteral("id")).toString();
 }
 
+QString ConnectionManager::stateLabel(const QString &state) const
+{
+    // 文案沿用 Main.qml 原有那套（中文原文，QML 侧再包 I18n.t 做英文）；
+    // 并补上 Main.qml 漏掉的 installing_package（安装到只读模块目录的 30 s 窗口）。
+    static const QHash<QString, QString> labels{
+        {QStringLiteral("attached"), QStringLiteral("检测到模块")},
+        {QStringLiteral("connecting"), QStringLiteral("正在连接")},
+        {QStringLiteral("downloading_package"), QStringLiteral("下载功能包")},
+        {QStringLiteral("verifying_package"), QStringLiteral("验证签名")},
+        {QStringLiteral("installing_package"), QStringLiteral("安装功能包")},
+        {QStringLiteral("awaiting_trust"), QStringLiteral("等待权限确认")},
+        {QStringLiteral("loading_plugin"), QStringLiteral("加载界面")},
+        {QStringLiteral("ready"), QStringLiteral("已连接")},
+        {QStringLiteral("contact_detached"), QStringLiteral("无线已连接，触点已断开")},
+        {QStringLiteral("data_lost"), QStringLiteral("正在重连")},
+        {QStringLiteral("error"), QStringLiteral("连接失败")},
+        {QStringLiteral("disconnecting"), QStringLiteral("正在断开")},
+        {QStringLiteral("unloading"), QStringLiteral("正在卸载")},
+        {QStringLiteral("closed"), QStringLiteral("已断开")},
+    };
+    const auto it = labels.constFind(state);
+    // 兜底与 Main.qml 原实现一致（|| state）：状态机新增状态而文案没跟上时，
+    // 至少把原始状态名交给调用方，不要静默显示空串。
+    return it == labels.constEnd() ? state : it.value();
+}
+
 void ConnectionManager::state(const QSharedPointer<Session> &s, const QString &value, const QString &text) {
+    logState(s, value, text);
+    // 迁移失败时 tryTransition 已打 warning；这里不重复处理，但仍不更新
+    // s->state / 不伪造进度，保证卡片显示与实际状态机一致。
+    tryTransition(s, value, text);
+}
+
+void ConnectionManager::logState(const QSharedPointer<Session> &s, const QString &value, const QString &text) {
     qInfo().noquote() << "Module session state:" << s->id << s->instance << value << text;
-    s->machine->request(value, text);
+}
+
+bool ConnectionManager::tryTransition(const QSharedPointer<Session> &s, const QString &value, const QString &text) {
+    if (!s || !s->machine) return false;
+    if (s->machine->request(value, text)) return true;
+    qWarning().noquote() << "Module session transition rejected:" << s->id << s->instance
+                         << value << "from" << s->state << "-" << text;
+    return false;
 }
 void ConnectionManager::attach(const QJsonObject &e) {
     if (!HostEventDetector::valid(e)) return;
@@ -235,11 +289,16 @@ void ConnectionManager::attach(const QJsonObject &e) {
     const auto type = e.value("event").toString();
     if (type == "attach") {
         const auto moduleConfig = e.value("module_config").toObject();
+        // §E-9：pin_sha256 是 TLS 信任锚指纹，完整值不进日志（会被审计导出/
+        // 工单附件带走）。只留前 8 位供排查"是不是同一把指纹"。
+        const QString pin = moduleConfig.value("pin_sha256").toString();
+        const QString pinHint = pin.isEmpty() ? QStringLiteral("none")
+                                              : pin.left(8) + QStringLiteral("...");
         qInfo().noquote() << "Module-provided config:" << instance
                           << "schema=" << moduleConfig.value("schema").toString()
                           << "mode=" << moduleConfig.value("transport_mode").toString()
                           << "package=" << moduleConfig.value("package_transport").toString()
-                          << "pin=" << moduleConfig.value("pin_sha256").toString();
+                          << "pin_prefix=" << pinHint;
     }
     if (type == "detach") {
         // 位置事件先过槽位路由：迟到的 detach 不得解掉新设备的绑定，
@@ -297,6 +356,9 @@ void ConnectionManager::attach(const QJsonObject &e) {
             stop(s, "模块传输配置已更新，正在按新配置重建会话");
             return;
         }
+        // 重复 attach 是幂等的：已绑定设备顺手刷新 last_seen（不重复判定/弹窗）。
+        if (!s->deviceUid.isEmpty() && deviceBinding_ && deviceBinding_->userDatabase())
+            deviceBinding_->userDatabase()->touchBoundDevice(s->deviceUid, now());
         if (s->contact) return; // Periodic live-state announcements are idempotent.
         s->contact = true;
         if (s->loaded && s->ready) state(s, "ready", "模块触点已恢复");
@@ -305,12 +367,22 @@ void ConnectionManager::attach(const QJsonObject &e) {
     if (sessions_.size() >= 8) { status_ = "模块数量已达上限"; emit cardsChanged(); return; }
     auto s = QSharedPointer<Session>::create(); s->id = int(numericId); s->instance = instance;
     s->profile = profiles_.value(QString::number(s->id)).toObject();
+    // 设备绑定（§3.1）：module_uid 可选；存在时必须是 32 hex，格式错拒绝本次
+    // attach（旧桥板不带该字段，直接继续，行为与引入本功能前一致）。
+    const QString moduleUid = e.value(QStringLiteral("module_uid")).toString();
+    if (!moduleUid.isEmpty() && !security::DeviceBinding::validDeviceUid(moduleUid)) {
+        qWarning().noquote() << "module attach rejected: invalid module_uid" << instance;
+        emit announcement(QStringLiteral("模块指纹格式错误：module_uid 必须是 32 位小写十六进制"));
+        return;
+    }
     const auto moduleConfig = e.value("module_config").toObject();
     // Module-provided configuration is authoritative for data/package lanes.
     // The host profile supplies only local credentials, BLE discovery identity,
     // trust key, and network endpoint details; it cannot override the module.
     const bool moduleConfigValid = TransportPolicy::applyModuleConfig(&s->profile, moduleConfig);
     sessions_.insert(instance, s);
+    // 设备绑定（§4.1）：只在带 module_uid 时判定；NoUid 不碰设备表。
+    if (!moduleUid.isEmpty()) applyBindingVerdict(s, moduleUid);
     QTimer::singleShot(0, this, [this, instance] {
         auto session = sessions_.value(instance);
         if (session && !session->stopping) emit deviceAttached(instance, session->id);
@@ -493,7 +565,13 @@ void ConnectionManager::setActiveUserId(const QString &userId) {
     activeUserId_ = userId;
     // 切用户/退出：所有已建立的 lane 认证立即作废，业务数据不得继续流入。
     for (auto it = sessions_.begin(); it != sessions_.end(); ++it) {
-        if (!it.value() || !it.value()->laneGate) continue;
+        if (!it.value()) continue;
+        // 登录（空 → 非空）时补落「登录前已 attach 并已信任」的首次绑定：
+        // attach 时 userId 为空，evaluate 只能给 FirstBind，等登录后再写两处。
+        if (!userId.isEmpty() && it.value()->binding.verdict == security::DeviceBinding::Verdict::FirstBind
+            && it.value()->loaded)
+            completeFirstBind(it.value());
+        if (!it.value()->laneGate) continue;
         it.value()->laneGate->invalidateAll(
             userId.isEmpty() ? QStringLiteral("logged out")
                              : QStringLiteral("active user changed"));
@@ -510,6 +588,75 @@ void ConnectionManager::setActiveUserId(const QString &userId) {
             if (s->bleConnected) s->laneGate->markAuthenticated(LaneGate::Lane::Ble);
         }
     }
+}
+
+void ConnectionManager::setDeviceBinding(security::DeviceBindingManager *binding) {
+    deviceBinding_ = binding;
+}
+
+void ConnectionManager::setGuestSession(bool guest) {
+    guestSession_ = guest;
+}
+
+void ConnectionManager::requestModuleBinding(const QString &deviceUid, int moduleId) {
+    if (!deviceBinding_ || activeUserId_.isEmpty() || guestSession_) return;
+    QString error;
+    if (!deviceBinding_->requestAccess(deviceUid, moduleId, activeUserId_, QString(), &error)) {
+        qWarning().noquote() << "device binding: request access failed:"
+                             << deviceUid << error;
+        return;
+    }
+    qInfo().noquote() << "device binding: access requested:" << deviceUid
+                      << "module" << moduleId;
+}
+
+void ConnectionManager::applyBindingVerdict(const QSharedPointer<Session> &s,
+                                            const QString &deviceUid) {
+    if (!deviceBinding_ || !s) return;
+    s->deviceUid = deviceUid;
+    // §4.1 五态判定：evaluate 只读全局表，不产生副作用。
+    s->binding = deviceBinding_->evaluate(deviceUid, s->id, activeUserId_, guestSession_);
+    qInfo().noquote() << "device binding:" << s->instance << deviceUid
+                      << security::DeviceBinding::verdictName(s->binding.verdict);
+    switch (s->binding.verdict) {
+    case security::DeviceBinding::Verdict::NoUid:
+        break;
+    case security::DeviceBinding::Verdict::GuestBlocked:
+        // §6：访客不读不写绑定数据，只提示；本次会话可用。
+        emit deviceBindingGuestBlocked(deviceUid, s->id);
+        break;
+    case security::DeviceBinding::Verdict::FirstBind:
+        // §4.2：等信任确认（loadVerified 前调用 completeFirstBind）。
+        break;
+    case security::DeviceBinding::Verdict::AlreadyBoundBySelf:
+        // §4.3：自己已绑不弹窗，直接继续；顺手刷新 last_seen 并懒落库
+        // （换设备/重装后本用户库可能缺记录）。
+        if (deviceBinding_->userDatabase()) {
+            deviceBinding_->userDatabase()->touchBoundDevice(deviceUid, now());
+            deviceBinding_->bindLocal(deviceUid, s->id, activeUserId_, nullptr);
+        }
+        break;
+    case security::DeviceBinding::Verdict::BoundByOther:
+        // §4.3：发信号给 UI 二选一；连接继续（「仅本次使用」是默认可用性）。
+        emit deviceBindingConflict(deviceUid, s->binding.ownerDisplayName,
+                                   s->binding.ownerIsAdmin, s->id);
+        break;
+    }
+}
+
+void ConnectionManager::completeFirstBind(const QSharedPointer<Session> &s) {
+    if (!deviceBinding_ || !s || s->bindingHandled || s->deviceUid.isEmpty()) return;
+    if (s->binding.verdict != security::DeviceBinding::Verdict::FirstBind) return;
+    if (activeUserId_.isEmpty() || guestSession_) return;
+    s->bindingHandled = true;
+    QString error;
+    if (!deviceBinding_->bindFirst(s->deviceUid, s->id, activeUserId_, QString(), false, &error)) {
+        // 绑定是附加动作（§4.2）：失败只告警，不阻塞连接。
+        qWarning().noquote() << "device binding: first bind failed:"
+                             << s->deviceUid << error;
+        return;
+    }
+    qInfo().noquote() << "device binding: bound" << s->deviceUid << "to" << activeUserId_;
 }
 
 void ConnectionManager::requestHotspot(const QSharedPointer<Session> &s, bool forPackage) {
@@ -692,7 +839,7 @@ void ConnectionManager::install(const QSharedPointer<Session> &s) {
     }
     s->progress = 10; state(s, "downloading_package", "正在下载并验证模块功能");
     const bool useHelper = !QFileInfo(moduleRoot()).isWritable()
-        && qEnvironmentVariable("ORANGE_PI_MODULE_INSTALL_LOCAL") != QLatin1String("1");
+        && qEnvironmentVariableIntValue("ORANGE_PI_MODULE_INSTALL_LOCAL") != 1;
     const QString targetRoot = useHelper ? moduleStagingRoot() : moduleRoot();
     s->installer = new QProcess(this);
     auto *process = s->installer; const auto id = s->instance;
@@ -778,7 +925,7 @@ void ConnectionManager::install(const QSharedPointer<Session> &s) {
             if (session && !session->stopping)
                 state(session, "error", "无法启动模块安装 helper: " + installer->errorString());
         });
-        QTimer::singleShot(30000, installer, [installer] {
+        QTimer::singleShot(kInstallerTimeoutMs, installer, [installer] {
             if (installer->state() != QProcess::NotRunning) installer->kill();
         });
         installer->start("pkexec", {helper,
@@ -796,7 +943,7 @@ void ConnectionManager::install(const QSharedPointer<Session> &s) {
     // A just-enabled hotspot can take several seconds to associate the module
     // STA. package_tool performs bounded transient HTTP retries; leave time for
     // that recovery without allowing an unbounded child process.
-    QTimer::singleShot(90000, process, [process] { if (process->state() != QProcess::NotRunning) process->kill(); });
+    QTimer::singleShot(kPackageToolTimeoutMs, process, [process] { if (process->state() != QProcess::NotRunning) process->kill(); });
 }
 void ConnectionManager::finishInstall(const QSharedPointer<Session> &s, const QString &path) {
     s->packagePath = path;
@@ -814,8 +961,9 @@ void ConnectionManager::finishInstall(const QSharedPointer<Session> &s, const QS
     QSettings settings;
     // 调试/演示：ORANGE_PI_AUTO_TRUST=1 跳过首次信任弹窗（见
     // docs/devdocs/09-debug-hooks.md）。生产不设置即可，默认行为不变。
+    // §P3-2：开关统一 IntValue()==1 口径（写 "0"/"false" 一律视为关闭）。
     const bool autoTrust =
-        qEnvironmentVariable("ORANGE_PI_AUTO_TRUST") == QLatin1String("1");
+        qEnvironmentVariableIntValue("ORANGE_PI_AUTO_TRUST") == 1;
     if (autoTrust || settings.value("trusted/" + s->trustKey, false).toBool())
         loadVerified(s);
     else {
@@ -840,14 +988,57 @@ void ConnectionManager::trust(const QString &id, bool always) {
     loadVerified(s);
 }
 void ConnectionManager::loadVerified(const QSharedPointer<Session> &s) {
+    // §4.2：信任确认后（trust()/已信任/autoTrust 都会走到这里）落首次绑定。
+    completeFirstBind(s);
     s->progress = 90; state(s, "loading_plugin", "正在准备功能界面");
     pages_.registerPage(s->instance, {});
     auto transport = s->profile; transport["module_instance"] = s->instance;
-    if (!modules_.load(s->instance, s->id, s->packagePath, transport)) { pages_.remove(s->instance); return; }
+    bool pending = false;
+    if (!modules_.load(s->instance, s->id, s->packagePath, transport, &pending)) {
+        pages_.remove(s->instance);
+        return;
+    }
+    // worker 模式是异步加载：registerPage/loaded/state 都交给 loaded 回调，
+    // 这里直接返回，避免把"已发起"当成"已加载"。
+    if (pending) return;
     pages_.registerPage(s->instance, modules_.page(s->instance));
     s->loaded = true; s->progress = 100;
     if (s->ready) { modules_.connected(s->instance, s->activeTransport ? s->activeTransport : (s->lanConnected ? 2 : 1)); state(s, "ready", "模块已连接"); }
     else state(s, "data_lost", "数据连接中断，功能已缓存");
+}
+
+void ConnectionManager::finishModuleLoad(const QString &instance, bool ok,
+                                         const QString &errorCode, bool refresh) {
+    auto s = sessions_.value(instance);
+    if (!s || s->stopping) {
+        // 会话已在加载期间结束：把 worker 实例收掉，避免泄漏。
+        // 必须延迟到下一轮事件循环——本函数可能正跑在 worker 的
+        // started 回调栈上，直接 unload 会在其信号发射期间析构发送者。
+        if (ok) QTimer::singleShot(0, this, [this, instance] { modules_.unload(instance); });
+        return;
+    }
+    if (!ok) {
+        QTimer::singleShot(0, this, [this, instance] { modules_.unload(instance); });
+        pages_.remove(instance);
+        const QString prefix = refresh ? QStringLiteral("热更新失败：")
+                                       : QStringLiteral("模块加载失败：");
+        state(s, "error", prefix + (errorCode.isEmpty() ? QStringLiteral("未知原因") : errorCode));
+        return;
+    }
+    pages_.registerPage(instance, modules_.page(instance));
+    s->loaded = true; s->progress = 100;
+    if (refresh) {
+        const QString version = modules_.packageVersion(instance);
+        qInfo().noquote() << "module refreshed:" << instance << version;
+        emit moduleRefreshed(instance, version);
+    }
+    if (s->ready) {
+        modules_.connected(instance, s->activeTransport ? s->activeTransport
+                                                        : (s->lanConnected ? 2 : 1));
+        state(s, s->contact ? "ready" : "contact_detached", "模块已连接");
+    } else {
+        state(s, "data_lost", "数据连接中断，功能已缓存");
+    }
 }
 bool ConnectionManager::refreshModule(const QString &instance) {
     auto s = sessions_.value(instance);
@@ -860,9 +1051,15 @@ bool ConnectionManager::refreshModule(const QString &instance) {
     pages_.remove(instance);
 
     const QJsonObject transport = s->profile;
-    if (!modules_.load(instance, s->id, s->packagePath, transport)) {
+    bool pending = false;
+    if (!modules_.load(instance, s->id, s->packagePath, transport, &pending, true)) {
         state(s, "error", "热更新失败：模块无法重新加载");
         return false;
+    }
+    if (pending) {
+        // §E-1：worker 热更新也是异步的，页面与 moduleRefreshed 由 loaded 回调补。
+        qInfo().noquote() << "module refresh started:" << instance << previousVersion << "-> ...";
+        return true;
     }
     pages_.registerPage(instance, modules_.page(instance));
     const QString newVersion = modules_.packageVersion(instance);
@@ -888,6 +1085,31 @@ void ConnectionManager::retry(const QString &id) {
         state(s, "connecting", "正在重试连接"); connectData(s);
     }
 }
+bool ConnectionManager::reconnectBoundDevice(const QString &deviceUid) {
+    if (deviceUid.isEmpty()) return false;
+    for (auto s : sessions_) {
+        if (s->stopping || s->installer || s->deviceUid != deviceUid) continue;
+        if (s->state == QStringLiteral("error")) {
+            retry(s->instance);
+            return true;
+        }
+        if (s->state == QStringLiteral("data_lost")) {
+            // 与 tick 里的自动重连走同一条 connectData 路径（data_lost → ready 是
+            // 状态机合法边），区别只是立刻执行，并把 30 s 超时窗口一起重置——
+            // 否则用户/扫描触发的这次重连可能被上一次窗口的 deadline 直接掐掉。
+            s->lostAt = now();
+            s->retryAt = now() + 3000;
+            connectData(s);
+            qInfo().noquote() << "device binding: reconnect on discovery" << deviceUid
+                              << s->instance;
+            return true;
+        }
+        // ready / connecting / downloading 等：已在连或已连上，不需要额外动作。
+        return false;
+    }
+    return false;
+}
+
 void ConnectionManager::lost(const QString &id, const QString &reason) {
     auto s = sessions_.value(id); if (!s || s->stopping) return;
     cancelDataPackageTransfer(s);
@@ -980,7 +1202,7 @@ QString ConnectionManager::moduleRoot() const
     // 静默回落到系统目录，避免“签名通过但永远 LIBRARY_UNAVAILABLE”。
     const QString home = QFileInfo(QDir::homePath()).canonicalFilePath();
     if (!home.isEmpty() && root.startsWith(home + QLatin1Char('/'))
-        && qEnvironmentVariable("ORANGE_PI_MODULE_INSTALL_LOCAL") != QLatin1String("1")) {
+        && qEnvironmentVariableIntValue("ORANGE_PI_MODULE_INSTALL_LOCAL") != 1) {
         qWarning().noquote() << "module cache points into HOME; using system module root";
         root = QStringLiteral("/usr/lib/orange-pi-terminal/modules");
     }

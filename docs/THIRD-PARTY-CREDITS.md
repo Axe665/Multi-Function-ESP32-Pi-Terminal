@@ -41,9 +41,7 @@ WebEngineWidgets, Widgets。
 | `espeak-ng` | 中文语音回退（`-v cmn-latn-pinyin`） | `SystemTools.cpp:379,1385` |
 | `flite_zh` | 中文语音主引擎（随包自建） | `SystemTools.cpp:1165,1261,1376` |
 | `ffprobe` / `ffmpeg` | 本地音乐元数据与封面提取 | `SystemTools.cpp:85,111` |
-| **`ncm-cli`（@music163/ncm-cli）+ `mpv`** | 网易云搜索与播放 | `SystemTools.cpp:126,208`、`MusicPlayback.cpp:159,166,189` |
 | `node` | 本地音乐 API 服务 | `MusicService.cpp:93` |
-| `x-terminal-emulator` + `bash` | 跑 `ncm-cli configure/login` | `SystemTools.cpp:177,188` |
 | `nmcli` | WiFi 扫描/连接/热点/掉线切换 | `SystemTools.cpp:880,882,1530,1559,1713,1768` |
 | `systemctl` | 模块 worker、file-daemon、电源 | `ModuleWorkerClient.cpp:43,52,148`、`FileApiBroker.cpp:91` |
 | `pkexec` | net-policy-helper、module_install_helper | `NetworkPolicyController.cpp:210,216` |
@@ -124,7 +122,7 @@ WebEngineWidgets, Widgets。
 | MET Norway | 天气（默认源二） | `WeatherMath.js:322` | **CC BY 4.0 + NLOD，已落实** |
 | OpenWeatherMap | 天气（可选，需 key） | `WeatherMath.js:314-317` | **CC BY-SA 4.0，已落实** |
 | worldtimeapi.org / timeapi.io | 校时 | `qml/TimeSync.qml:45,46,236,296` | 冗余双源 |
-| 网易云音乐（music.163.com） | 在线音乐，经 `ncm-cli` | `MusicService.cpp:90,101` | 第三方内容服务 |
+| 网易云音乐（music.163.com） | 在线音乐，经本地 `MusicService` 代理（`127.0.0.1:3000`） | `MusicService.cpp:90,101` | 第三方内容服务 |
 | `@neteaseapireborn/api` 本地服务 | 音乐 API（`127.0.0.1:3000`） | `music_api/server.cjs:7` | **MIT，npm 上已 deprecated** |
 | best-fan/iptv-sources | 网络电视源（74 条 m3u8） | `pi_terminal/assets/tv/china.json:2`、`SOURCE.md:26-30` | **第三方聚合、非官方授权、仅个人使用** |
 | gitee / imgur | 台标图片 | `assets/tv/china.json:12,30,47` | 仅显示用途 |
@@ -190,10 +188,7 @@ WebEngineWidgets, Widgets。
    - `assets/tts/README.md`（`zh_dict.bin` 的来源与 MIT 声明）没有安装（`:552` 只装 `.bin`），
      等于 `zh_dict.bin` 失去了来源说明。
 
-5. **`ncm-cli` 没有版本锁定，也没有许可证文本。** 它是运行期真实依赖
-   （`SystemTools.cpp:126,208`），但仓库既不随附也不约束版本，只要求用户自装。
-
-6. **mbedTLS 是 Apache-2.0 或 GPL-2+ 双许可**，选哪个影响整包许可策略，需要明确。
+5. **mbedTLS 是 Apache-2.0 或 GPL-2+ 双许可**，选哪个影响整包许可策略，需要明确。
 
 7. **仓库根没有 LICENSE / COPYING。** 致谢页讲完「感谢谁」之后，别人一定会问
    「你们自己是什么许可」。
@@ -207,7 +202,6 @@ WebEngineWidgets, Widgets。
 | `pi_terminal/qml/assets/pastel/` 四个文件 | 仅在打包清单里写作「Pastel O1 品牌资源」，无 URL、无 SOURCES、无 LICENSE | `CMakeLists.txt:715-723` |
 | `pi_terminal/qml/icons/browser-new-tab.svg` | `icons/NOTICE` 未覆盖，但被 `CMakeLists.txt:709` 打进 qrc | 同上 |
 | `pi_terminal/assets/orange_pi_terminal.svg` | 无作者/许可声明 | 仓库内无来源 |
-| `ncm-cli` | 见第八节第 5 条 | `SystemTools.cpp:126` |
 
 另外 `models/` 是双轨的，致谢页要分开说：
 `models/`（仓库根）只有元数据与 manifest，ONNX 走 GitHub Release `model-v1`；

@@ -57,6 +57,12 @@ Result validate(const QJsonObject &event) {
             !integer(event.value("module_id"), 1, 255)) return fail("INVALID_MESSAGE");
         if (!integer(event.value("slot_id"), 0, 1)) return fail("SLOT_MISMATCH");
         if (!hex128(event.value("binding_generation"))) return fail("INVALID_MESSAGE");
+        // 模块设备绑定（设计 §3.1）：module_uid = SHA256(module_mac ‖ module_type)
+        // 前 16 字节的 32 hex。**可选** —— 旧桥板不带该字段，必须完全退化为
+        // 现行为（主机按「无指纹」处理，不参与设备表），所以缺失时什么都不做。
+        // 出现则必须格式正确：伪造/截断的指纹会让绑定表指向另一台设备。
+        const QJsonValue moduleUid = event.value("module_uid");
+        if (!moduleUid.isUndefined() && !hex128(moduleUid)) return fail("INVALID_MESSAGE");
     }
     if (name == "rfid_card") {
         // RC522 is a bridge-level event: f-day1 §4.2 forbids inventing

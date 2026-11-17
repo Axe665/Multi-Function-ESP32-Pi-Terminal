@@ -218,6 +218,86 @@ private slots:
         QCOMPARE(k.value(QStringLiteral("gte5_ratio")).toDouble(), 0.0);
     }
 
+    // D-06（§11.4）：`quality` IPC 是验收脚本与边侧对账的入口，字段名与类型属契约，
+    // 改名/改类型（例如计数从 real 变 string）会让下游解析静默失败。
+    // 这里逐字段锁存在性 + 类型 + 取值范围，不依赖具体计数（计数由上面几个用例覆盖）。
+    void qualityIpcShapeIsStable()
+    {
+        HypervisorEngine engine;
+        engine.setRequireHelloSignature(false);  // 进程内直调，无 socket 层签名
+        QVERIFY(engine.loadDefaultRules());
+        HypervisorEngine::Session session;
+        QVERIFY(bind(engine, session, QStringLiteral("u-shape")));
+        engine.handle(request(QStringLiteral("record"), recordParams(83, kNow, validPayload())),
+                      &session, kNow);
+
+        const QJsonObject health =
+            engine.handle(request(QStringLiteral("health"), {}), &session, kNow)
+                .value(QStringLiteral("result")).toObject();
+        const QJsonValue qualityValue = health.value(QStringLiteral("quality"));
+        QVERIFY2(qualityValue.isObject(),
+                 qPrintable(QJsonDocument(health).toJson(QJsonDocument::Compact)));
+        const QJsonObject quality = qualityValue.toObject();
+
+        // records：接受量 / 拒收总量 / 按错误码分类。
+        const QJsonValue recordsValue = quality.value(QStringLiteral("records"));
+        QVERIFY(recordsValue.isObject());
+        const QJsonObject records = recordsValue.toObject();
+        QVERIFY2(records.value(QStringLiteral("accepted")).isDouble(),
+                 "quality.records.accepted 必须是数值");
+        QVERIFY2(records.value(QStringLiteral("rejected_total")).isDouble(),
+                 "quality.records.rejected_total 必须是数值");
+        QVERIFY2(records.value(QStringLiteral("rejected")).isObject(),
+                 "quality.records.rejected 必须是对象（错误码 → 计数）");
+        const QJsonObject rejected = records.value(QStringLiteral("rejected")).toObject();
+        for (auto it = rejected.begin(); it != rejected.end(); ++it) {
+            QVERIFY2(it.value().isDouble(),
+                     qPrintable(QStringLiteral("quality.records.rejected.%1 必须是数值")
+                                    .arg(it.key())));
+        }
+
+        // §8.1：原始身份字段拦截计数；非 0 即隐私事故。
+        QVERIFY2(quality.value(QStringLiteral("raw_field_blocked")).isDouble(),
+                 "quality.raw_field_blocked 必须是数值");
+
+        // subject：见过多少假名 / 64-bit 前缀碰撞次数。
+        const QJsonValue subjectValue = quality.value(QStringLiteral("subject"));
+        QVERIFY(subjectValue.isObject());
+        const QJsonObject subject = subjectValue.toObject();
+        QVERIFY2(subject.value(QStringLiteral("seen")).isDouble(),
+                 "quality.subject.seen 必须是数值");
+        QVERIFY2(subject.value(QStringLiteral("collisions")).isDouble(),
+                 "quality.subject.collisions 必须是数值");
+        QCOMPARE(subject.value(QStringLiteral("collisions")).toInt(), 0);
+
+        // §11.4：k≥5 分布。空态用 decisions=0 区分「没数据」与「真的不达标」。
+        const QJsonValue kValue = quality.value(QStringLiteral("k"));
+        QVERIFY(kValue.isObject());
+        const QJsonObject k = kValue.toObject();
+        QVERIFY2(k.value(QStringLiteral("emitted_batches")).isDouble(),
+                 "quality.k.emitted_batches 必须是数值");
+        QVERIFY2(k.value(QStringLiteral("suppressed_buckets")).isDouble(),
+                 "quality.k.suppressed_buckets 必须是数值");
+        QVERIFY2(k.value(QStringLiteral("decisions")).isDouble(),
+                 "quality.k.decisions 必须是数值");
+        QCOMPARE(k.value(QStringLiteral("decisions")).toInt(), 0);
+        QVERIFY2(k.value(QStringLiteral("gte5_ratio")).isDouble(),
+                 "quality.k.gte5_ratio 必须是数值");
+        const double ratio = k.value(QStringLiteral("gte5_ratio")).toDouble();
+        QVERIFY2(ratio >= 0.0 && ratio <= 1.0,
+                 qPrintable(QStringLiteral("gte5_ratio=%1 越界").arg(ratio)));
+        const QJsonValue histogramValue = k.value(QStringLiteral("histogram"));
+        QVERIFY2(histogramValue.isObject(),
+                 "quality.k.histogram 必须是对象（k → 桶数）");
+        const QJsonObject histogram = histogramValue.toObject();
+        for (auto it = histogram.begin(); it != histogram.end(); ++it) {
+            bool ok = false;
+            it.key().toInt(&ok);
+            QVERIFY2(ok, qPrintable(QStringLiteral("histogram 键必须是整数 k：%1").arg(it.key())));
+            QVERIFY2(it.value().isDouble(), "histogram 桶数必须是数值");
+        }
+    }
+
     void resetClearsCounters()
     {
         HypervisorEngine engine;

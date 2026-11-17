@@ -505,6 +505,11 @@ Item {
         visible: gate.unlockingUi || sessionManager.unlocking
         color: Qt.rgba(0, 0, 0, 0.55)
 
+        // 触摸屏蔽：Qt Quick 的 Rectangle 本身不消费输入事件，没有 MouseArea 时
+        // 点击会穿过半透明遮罩落到下面的 PinPad/登录页（用户实测：解锁弹窗出现后
+        // 下面的数字键还能继续按）。与 LockCreateUser.qml 的遮罩保持同一种写法。
+        MouseArea { anchors.fill: parent }
+
         readonly property real progress:
             sessionManager.authStage === "verifying" ? 0.35 :
             sessionManager.authStage === "opening"   ? 0.82 : 1.0

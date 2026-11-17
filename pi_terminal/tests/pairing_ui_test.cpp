@@ -169,6 +169,17 @@ class StubConnectionManager : public QObject {
 public:
     QVariantList cardList;
     QVariantList cards() const { return cardList; }
+    // 与真实 ConnectionManager 对齐：ModuleAuthPanel 现在把状态文案交给 C++，
+    // 桩必须提供同名可调用方法，否则 QML 调用失败会让整个 refresh 抛异常。
+    Q_INVOKABLE QString stateLabel(const QString &state) const
+    {
+        if (state == QStringLiteral("ready")) return QStringLiteral("已连接");
+        if (state == QStringLiteral("awaiting_trust")) return QStringLiteral("等待确认权限");
+        if (state == QStringLiteral("error")) return QStringLiteral("连接失败");
+        if (state == QStringLiteral("data_lost")) return QStringLiteral("正在重连");
+        if (state == QStringLiteral("contact_detached")) return QStringLiteral("无线已连接，触点已断开");
+        return QStringLiteral("连接中");
+    }
 signals:
     void cardsChanged();
 };

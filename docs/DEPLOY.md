@@ -53,7 +53,7 @@
 分三层报告：
 
 1. **内置**（`third_party/deps`，不用装）：OpenSSL / mbedTLS / SQLCipher；
-2. **编译必需**：Qt（目标机基线 6.4.2，开发可用 6.5.3，最低 6.4）、GStreamer 运行时、X11/OpenGL 开发包；
+2. **编译必需**：Qt **6.5.3**（全项目唯一基线，最低 6.5；6.4.x 已不支持）、GStreamer 运行时、X11/OpenGL 开发包；
 3. **功能级**（缺了不影响编译，但对应功能不可用）：
    `nft`（nftables，网络策略兜底）、`python3`（宠物库与测试脚本）、`espeak-ng`（中文语音播报）、
    可选 `node`（在线音乐 API）、`udisksctl`（U 盘自动挂载）。

@@ -8,20 +8,27 @@
 #include <QSet>
 
 namespace {
+// §F-04：开关一律用 `IntValue() == 1` 判定。原实现用 IsSet()，
+// 运维写 `ORANGE_PI_PBR_PLAINTEXT=0` 想关掉明文，反而**打开了明文**。
+// 旧名 ORPI_PBR_INSECURE_SKIP 保留，判定口径必须与主名一致。
+bool envFlagEnabled(const char *name)
+{
+    return qEnvironmentVariableIntValue(name) == 1;
+}
 // 明文桥板判据：桥板固件只有明文 PBR1（没有 X25519/AEAD 握手）。
-// plaintextMode_ 来自 ORANGE_PI_PBR_PLAINTEXT，构造时读取；ORPI_PBR_INSECURE_SKIP
-// 保留兼容（实测这条在运行期会被某些启动路径清掉，所以不能只依赖它）。
 bool plaintextBridgeFromEnv()
 {
-    return qEnvironmentVariableIsSet("ORANGE_PI_PBR_PLAINTEXT")
-        || qEnvironmentVariableIsSet("ORPI_PBR_INSECURE_SKIP");
+    return envFlagEnabled("ORANGE_PI_PBR_PLAINTEXT")
+        || envFlagEnabled("ORPI_PBR_INSECURE_SKIP");
 }
 }  // namespace
 
 PogoControlTransport::PogoControlTransport(QObject *parent) : TransportBase(parent) {
     pbrClock_.start();
-    // 开发期明文桥板：必须显式设置环境变量，默认关闭。
-    plaintextMode_ = qEnvironmentVariableIsSet("ORANGE_PI_PBR_PLAINTEXT");
+    // 开发期明文桥板：必须显式设置 `ORANGE_PI_PBR_PLAINTEXT=1`，默认关闭。
+    // 与 plaintextBridgeFromEnv() 共用同一判定，避免"未认证白名单"与
+    // "已认证后跳过校验"两条路径的开关口径分叉。
+    plaintextMode_ = plaintextBridgeFromEnv();
     reconnect_.setInterval(1000);
     connect(&reconnect_, &QTimer::timeout, this, [this] { if (enabled_ && !serial_.isOpen()) open(device_, baud_); });
     frameTimeout_.setInterval(1000); frameTimeout_.setSingleShot(true);

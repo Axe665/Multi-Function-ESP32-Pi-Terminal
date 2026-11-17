@@ -210,6 +210,17 @@ private:
         peer->flush();
     }
     static void publishEvent(const char *type, const char *json) { emitEventFrame(type, json); }
+    // 已知缺口（用户决策：先标注，不打通）：publish_action 是空实现，模块主动
+    // 通知宿主的动作事件在 worker 模式下被**直接丢弃**。
+    //   · 对比 publish_event：它是通的 —— 走 emitEventFrame() 发 reportState IPC
+    //     给宿主；publish_action 在 WorkerIpc 的 op 白名单里没有对应通道，
+    //     所以这里没有可发的帧。
+    //   · 与 inproc 模式**行为不一致**：ModuleManager::publishAction 至少打一条
+    //     qInfo，worker 模式连日志都没有（同一次模块调用在两种模式下表现不同）。
+    //   · 方向别搞混：manifest 的 actions 是「宿主渲染按钮 → 调模块
+    //     pi_module_action」（宿主→模块，这条通）；publish_action 是
+    //     「模块 → 宿主」，当前无通路。
+    // 模块若需要用户可点的操作，请在 manifest 的 actions 里声明，由宿主驱动。
     static void publishAction(const char *, const char *) {}
     static void emitEvent(void *, const char *type, const char *json) { emitEventFrame(type, json); }
     static void logMessage(int, const char *message) {
@@ -311,19 +322,22 @@ int main(int argc, char **argv) {
 
                 const QJsonObject body = request.value("body").toObject();
                 QString code = QStringLiteral("OK");
-                if (op == QLatin1String("publishSample")) {
-                    // 第一次 publishSample 带 library：加载并 attach。
-                    // 之后的 publishSample 是业务数据（宿主 sendData 走这个 op）。
-                    if (!body.value("library").toString().isEmpty()) {
-                        // 库加载失败与 attach 失败用不同错误码：
-                        // 前者是部署/路径问题，后者是模块自身拒绝。
-                        if (!worker.load(body.value("library").toString()))
-                            code = worker.abiMismatch() ? QStringLiteral("ABI_VERSION_MISMATCH")
-                                                        : QStringLiteral("LIBRARY_UNAVAILABLE");
-                        else if (!worker.attach(body.value("transport").toObject()))
-                            code = QStringLiteral("ATTACH_REJECTED");
-                    } else if (!worker.data(
-                                   QByteArray::fromBase64(body.value("payload").toString().toLatin1()))) {
+                if (op == QLatin1String("load")) {
+                    // §E-5：加载与业务数据分成两个 op，不再靠 body 形状区分。
+                    // 库加载失败与 attach 失败用不同错误码：前者是部署/路径
+                    // 问题，后者是模块自身拒绝（宿主据此给出不同提示）。
+                    if (body.value("library").toString().isEmpty()) {
+                        code = QStringLiteral("INVALID_MESSAGE");
+                    } else if (!worker.load(body.value("library").toString())) {
+                        code = worker.abiMismatch() ? QStringLiteral("ABI_VERSION_MISMATCH")
+                                                    : QStringLiteral("LIBRARY_UNAVAILABLE");
+                    } else if (!worker.attach(body.value("transport").toObject())) {
+                        code = QStringLiteral("ATTACH_REJECTED");
+                    }
+                } else if (op == QLatin1String("publishSample")) {
+                    // 业务数据（宿主 sendData 走这个 op）。
+                    if (!worker.data(
+                            QByteArray::fromBase64(body.value("payload").toString().toLatin1()))) {
                         code = QStringLiteral("INVALID_MESSAGE");
                     }
                 } else if (op == QLatin1String("readOwnRecords")) {

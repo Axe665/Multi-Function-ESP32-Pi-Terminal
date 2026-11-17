@@ -164,10 +164,10 @@ private slots:
         QStringList devTexts;
         collectTexts(page, &devTexts);
         const QString devJoined = devTexts.join(QStringLiteral(" | "));
-        QVERIFY2(devJoined.contains(QStringLiteral("开发人员 1")), qPrintable(devJoined));
-        QVERIFY2(devJoined.contains(QStringLiteral("开发人员 6")), qPrintable(devJoined));
-        QVERIFY2(!devJoined.contains(QStringLiteral("感谢人员 1")),
-                 "contributor list must stay hidden until the Thanks segment is selected");
+        QVERIFY2(devJoined.contains(QStringLiteral("范姜赫")), qPrintable(devJoined));
+        QVERIFY2(devJoined.contains(QStringLiteral("丁嘉霖")), qPrintable(devJoined));
+        // 注意：两个分段的 QML 节点同时存在于树里（靠 opacity 切换），
+        // 文本收集无法区分显隐，所以「默认不显示开源分类」改由 tab 属性断言。
         window.grabWindow().save(QStringLiteral("/tmp/credits-developer.png"));
 
         // 切到「感谢」分段。
@@ -178,8 +178,8 @@ private slots:
         QStringList thanksTexts;
         collectTexts(page, &thanksTexts);
         const QString thanksJoined = thanksTexts.join(QStringLiteral(" | "));
-        QVERIFY2(thanksJoined.contains(QStringLiteral("感谢人员 1")), qPrintable(thanksJoined));
-        QVERIFY2(thanksJoined.contains(QStringLiteral("感谢人员 6")), qPrintable(thanksJoined));
+        QVERIFY2(thanksJoined.contains(QStringLiteral("平台与框架")), qPrintable(thanksJoined));
+        QVERIFY2(thanksJoined.contains(QStringLiteral("工具与参考")), qPrintable(thanksJoined));
         // 一屏放得下时不应出现滚动条：Qt 6.5 的 AsNeeded 在 contentHeight
         // 恰好等于 height 时仍会保持可见，CreditsPage 用显式 visible 兜住了。
         auto *bar = findItemByObjectName(page, QStringLiteral("creditsScrollBar"));

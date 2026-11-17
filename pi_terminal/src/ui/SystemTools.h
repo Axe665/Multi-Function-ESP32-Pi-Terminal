@@ -16,7 +16,6 @@
 #include <QPointer>
 #include <QHash>
 #include <QVector>
-#include "MusicPlayback.h"
 #include "RemovableStorage.h"
 #include "SystemVolume.h"
 class QSoundEffect;
@@ -55,21 +54,7 @@ class SystemTools : public QObject {
     // 不是替换 Theme，而是让 Theme.scaleFactor 叠加，避免两套字号体系。
     Q_PROPERTY(bool largeText READ largeText NOTIFY changed)
     Q_PROPERTY(QString uiLanguage READ uiLanguage NOTIFY changed)
-    Q_PROPERTY(bool musicCliAvailable READ musicCliAvailable NOTIFY musicCliChanged)
     Q_PROPERTY(bool musicNetworkOnline READ musicNetworkOnline NOTIFY musicNetworkChanged)
-    Q_PROPERTY(bool musicCliAuthenticated READ musicCliAuthenticated NOTIFY musicCliChanged)
-    Q_PROPERTY(bool musicCliBusy READ musicCliBusy NOTIFY musicCliChanged)
-    Q_PROPERTY(bool musicCliLoading READ musicCliLoading NOTIFY musicCliChanged)
-    Q_PROPERTY(int musicCliPlayProgress READ musicCliPlayProgress NOTIFY musicCliChanged)
-    Q_PROPERTY(bool musicPlaybackSwitching READ musicPlaybackSwitching NOTIFY musicCliChanged)
-    Q_PROPERTY(QString musicCliOutput READ musicCliOutput NOTIFY musicCliChanged)
-    Q_PROPERTY(QString musicCliError READ musicCliError NOTIFY musicCliChanged)
-    Q_PROPERTY(QString musicCliAction READ musicCliAction NOTIFY musicCliChanged)
-    Q_PROPERTY(QVariantList musicCliTracks READ musicCliTracks NOTIFY musicCliChanged)
-    Q_PROPERTY(QVariantMap musicCliPlaybackState READ musicCliPlaybackState NOTIFY musicCliChanged)
-    Q_PROPERTY(int musicCliPlaylistOffset READ musicCliPlaylistOffset NOTIFY musicCliChanged)
-    Q_PROPERTY(int musicCliPlaylistTotal READ musicCliPlaylistTotal NOTIFY musicCliChanged)
-    Q_PROPERTY(bool musicCliHasNextPlaylistPage READ musicCliHasNextPlaylistPage NOTIFY musicCliChanged)
 public:
     Q_INVOKABLE QString saveCameraFrame(const QString &frame, const QUrl &destination);
     Q_INVOKABLE QString cameraPhotoPath() const;
@@ -85,33 +70,7 @@ public:
     Q_INVOKABLE bool tvAutoplay() const;
     // 仅测试：TERMINAL_TV_FULLSCREEN=1 时进入电视页即全屏。
     Q_INVOKABLE bool tvForceFullscreen() const { return qEnvironmentVariableIsSet("TERMINAL_TV_FULLSCREEN"); }
-    bool musicCliAvailable() const;
     bool musicNetworkOnline() const { return musicNetworkOnline_; }
-    bool musicCliAuthenticated() const { return musicCliAuthenticated_; }
-    bool musicCliBusy() const { return musicCliProcess_.state() != QProcess::NotRunning; }
-    bool musicCliLoading() const {
-        return musicCliProcess_.state() != QProcess::NotRunning && musicCliAction_ != QStringLiteral("state") &&
-            musicCliAction_ != QStringLiteral("volume") && musicCliAction_ != QStringLiteral("seek");
-    }
-    int musicCliPlayProgress() const { return musicPlayback_.progress(); }
-    bool musicPlaybackSwitching() const { return musicPlayback_.switching(); }
-    QString musicCliOutput() const { return musicCliOutput_; }
-    QString musicCliError() const { return musicCliError_; }
-    QString musicCliAction() const { return musicCliAction_; }
-    QVariantList musicCliTracks() const { return musicCliTracks_; }
-    QVariantMap musicCliPlaybackState() const { return musicPlayback_.state(); }
-    int musicCliPlaylistOffset() const { return musicCliPlaylistOffset_; }
-    int musicCliPlaylistTotal() const { return musicCliPlaylistTotal_; }
-    bool musicCliHasNextPlaylistPage() const;
-    Q_INVOKABLE bool launchMusicCliSetup(const QString &action);
-    Q_INVOKABLE bool musicCliSearch(const QString &keyword, const QString &type = QStringLiteral("song"));
-    Q_INVOKABLE bool musicCliControl(const QString &action);
-    Q_INVOKABLE bool musicCliPlaylists(const QString &scope);
-    Q_INVOKABLE bool musicCliPlaylistTracks(const QString &playlistId, int offset, int total);
-    Q_INVOKABLE bool musicCliPlay(const QString &encryptedId, const QString &originalId, const QString &type = QStringLiteral("song"));
-    Q_INVOKABLE bool musicCliVolume(int volume);
-    Q_INVOKABLE bool musicCliCheckLogin();
-    Q_INVOKABLE bool musicCliSeek(int positionSeconds);
     double launcherOpacity() const { return qBound(0.0,settings_.value("launcherOpacity",0.65).toDouble(),1.0); }
     double moduleOpacity() const { return qBound(0.0,settings_.value("moduleOpacity",0.65).toDouble(),1.0); }
     Q_INVOKABLE void setLauncherOpacity(double value);
@@ -129,7 +88,12 @@ public:
     // 异步扫描：同步 nmcli 会阻塞 UI 线程，看起来像卡死。
     Q_PROPERTY(bool wifiScanning READ wifiScanning NOTIFY wifiScanningChanged)
     Q_INVOKABLE void scanWifi();
+    // 结构化扫描结果（SSID/信号/加密/是否已连），供 OOBE 联网页这类需要
+    // 信号强度与加密状态的地方用；wifiScanFinished(QStringList) 保留给旧调用点。
+    Q_PROPERTY(QVariantList wifiNetworks READ wifiNetworks NOTIFY wifiNetworksChanged)
+    QVariantList wifiNetworks() const { return wifiNetworks_; }
     bool wifiScanning() const { return wifiScanning_; }
+    QVariantList wifiNetworks_;
     // 异步连接：同步 nmcli 会阻塞 UI 20 s，用户看不到"连没连上"。
     Q_PROPERTY(bool wifiConnecting READ wifiConnecting NOTIFY wifiConnectingChanged)
     Q_INVOKABLE void connectWifi(const QString &ssid, const QString &password);
@@ -253,6 +217,7 @@ public:
 signals:
     void wifiScanningChanged();
     void wifiScanFinished(const QStringList &networks);
+    void wifiNetworksChanged();
     void wifiConnectingChanged();
     void wifiConnectFinished(bool ok, const QString &message);
     void backgroundPausedChanged();
@@ -267,9 +232,7 @@ signals:
     void removableDeviceError(QString message);
     void notification(QString message);
     void hotspotLeaseReady(QString owner, bool ready);
-    void musicCliChanged();
     void musicNetworkChanged();
-    void musicPlaybackEnded();
 private:
     SystemVolume systemVolume_;
     bool speechActive_ = false;
@@ -296,14 +259,6 @@ private:
     void playSpeechWave(const QString &path);
     void bindDefaultAudioOutput();
     void finishSpeechAudio();
-    QProcess musicCliProcess_;
-    MusicPlayback musicPlayback_;
-    QString musicCliAction_, musicCliOutput_, musicCliError_, musicCliSearchType_;
-    QVariantList musicCliTracks_;
-    QVariantMap musicCliPlaybackState_;
-    QString musicCliPlaylistId_;
-    int musicCliPlaylistOffset_ = 0, musicCliPlaylistTotal_ = 0;
-    bool musicCliAuthenticated_ = false;
     bool musicNetworkOnline_ = false;
     QNetworkAccessManager musicNetworkManager_;
     QTimer musicNetworkProbeTimer_;
@@ -348,5 +303,4 @@ private:
     mutable QImage wallpaperSample_;
     QString safePath(const QString &relative, bool creating = false) const;
     mutable QHash<QString, QVariantMap> localMusicMetadataCache_;
-    bool prepareMusicCliProcess();
 };

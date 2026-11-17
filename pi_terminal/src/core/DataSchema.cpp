@@ -59,6 +59,19 @@ bool enumValueMatchesType(const QString &type, const QJsonValue &value)
 
 }  // namespace
 
+const QStringList &DataSchema::reservedFieldNames()
+{
+    // A-3：与 ModuleDataApi::append()/appendBatch() 的元数据剥离逻辑保持一致。
+    // 改这份表就要同步改 ModuleDataApi 与 module-devkit（validate_data_schema）。
+    static const QStringList names{
+        QStringLiteral("valid"),          // 行有效性，宿主元数据
+        QStringLiteral("recorded_at"),    // 测量时间，宿主元数据（毫秒）
+        QStringLiteral("source"),         // 数据来源，宿主按调用路径赋值
+        QStringLiteral("invalid_reason"), // valid=false 的原因，宿主元数据
+    };
+    return names;
+}
+
 DataSchema DataSchema::parseManifest(const QJsonObject &manifest, QString *error)
 {
     DataSchema schema;
@@ -94,9 +107,11 @@ DataSchema DataSchema::parseManifest(const QJsonObject &manifest, QString *error
     if (!integerValue(object.value(QStringLiteral("version")), &version))
         version = -1;
     if (version != 1) {
-        // 独立错误码：宿主只支持 1，高于/低于都拒载并提示升级宿主。
+        // 独立错误码：宿主只支持 1，高于/低于都拒载并提示升级宿主（A-16：
+        // 用户可见错误带中文指引，错误码前缀保持稳定供测试/日志匹配）。
         schema.error_ = QStringLiteral("UNSUPPORTED_VERSION: data_schema.version %1 "
-                                       "not supported (host supports 1)")
+                                       "not supported (host supports 1)；"
+                                       "宿主仅支持 data_schema.version=1，请升级宿主机或把包内版本降为 1")
                             .arg(version < 0 ? QStringLiteral("invalid")
                                              : QString::number(static_cast<int>(version)));
         if (error) *error = schema.error_;
@@ -208,6 +223,15 @@ DataSchema DataSchema::parseManifest(const QJsonObject &manifest, QString *error
             }
             if (!fieldPattern().match(fieldName).hasMatch()) {
                 schema.error_ = QStringLiteral("%1: invalid field name: %2").arg(recordName, fieldName);
+                if (error) *error = schema.error_;
+                return schema;
+            }
+            // A-3：保留名 fail-closed。append()/appendBatch() 会先把这些键
+            // 当元数据剥离，声明成业务字段只会静默丢数据，不如解析期就拒载。
+            if (reservedFieldNames().contains(fieldName)) {
+                schema.error_ = QStringLiteral("SCHEMA_RESERVED_FIELD: %1.%2（valid/recorded_at/"
+                                               "source/invalid_reason 由宿主占用，不能声明为业务字段）")
+                                    .arg(recordName, fieldName);
                 if (error) *error = schema.error_;
                 return schema;
             }

@@ -321,6 +321,18 @@ bool AnalyticsStore::markOutboxSent(qint64 id, qint64 nowMs)
     return ok;
 }
 
+bool AnalyticsStore::dropOutbox(qint64 id)
+{
+    if (!db_) return false;
+    static const char kSql[] = "DELETE FROM outbox WHERE id = ?";
+    sqlite3_stmt *statement = nullptr;
+    if (sqlite3_prepare_v2(db_, kSql, -1, &statement, nullptr) != SQLITE_OK) return false;
+    sqlite3_bind_int64(statement, 1, id);
+    const bool ok = sqlite3_step(statement) == SQLITE_DONE;
+    sqlite3_finalize(statement);
+    return ok;
+}
+
 bool AnalyticsStore::markOutboxFailed(qint64 id, int tries, qint64 nextAtMs)
 {
     if (!db_) return false;

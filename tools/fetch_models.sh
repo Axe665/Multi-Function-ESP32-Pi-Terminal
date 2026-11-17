@@ -65,4 +65,42 @@ for item in data.get("files", []):
 PY
 )
 
+# 端内随包模型（pi_terminal/models/advice/manifest.json，distribution.mode=bundle-only）：
+# 附录 G 规定「随整包发布；不热更、不从网络下载」，所以这里**只校验、不下载**。
+# 文件缺失不算失败——它由整包/交付包提供；校验不符才算失败（说明随包内容被改坏）。
+BUNDLE_MANIFEST="$ROOT/pi_terminal/models/advice/manifest.json"
+if [ -f "$BUNDLE_MANIFEST" ]; then
+    BUNDLE_DIR="$(dirname "$BUNDLE_MANIFEST")"
+    while IFS=$'\t' read -r path sha size; do
+        [ -n "$path" ] || continue
+        dest="$BUNDLE_DIR/$path"
+        label="pi_terminal/models/advice/$path"
+        if [ ! -f "$dest" ]; then
+            echo "SKIP $label（bundle-only：随整包发布，不从网络下载）" >&2
+            continue
+        fi
+        got="$(sha256sum "$dest" | cut -d' ' -f1)"
+        if [ "$got" != "$sha" ]; then
+            echo "FAIL $label（期望 $sha，实得 $got）" >&2
+            status=1
+            continue
+        fi
+        actual_size="$(stat -c '%s' "$dest")"
+        if [ "$actual_size" != "$size" ]; then
+            echo "FAIL $label（期望 $size 字节，实得 $actual_size）" >&2
+            status=1
+            continue
+        fi
+        echo "OK   $label（已存在）"
+    done < <(python3 - "$BUNDLE_MANIFEST" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1]))
+if data.get("distribution", {}).get("mode") != "bundle-only":
+    sys.exit(0)   # 非随包清单不归本段处理
+for item in data.get("files", []):
+    print("\t".join([item["path"], item["sha256"], str(item["size"])]))
+PY
+)
+fi
+
 exit "$status"

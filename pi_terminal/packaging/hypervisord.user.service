@@ -5,7 +5,8 @@ After=hypervisord.user.socket
 
 [Service]
 Type=simple
-ExecStart=%h/.local/bin/mt-hypervisor --systemd-socket --require-hello-sig --rules %h/.local/share/orange-pi-terminal/hypervisor-rules.default.json --outbox %h/.local/share/orange-pi-terminal/hypervisor/outbox.jsonl
+# 不传 --require-hello-sig（未注册选项，会让 QCommandLineParser exit(1)）；默认即强制签名。
+ExecStart=%h/.local/bin/mt-hypervisor --systemd-socket --rules %h/.local/share/orange-pi-terminal/hypervisor-rules.default.json --outbox %h/.local/share/orange-pi-terminal/hypervisor/outbox.jsonl
 Restart=on-failure
 RestartSec=3
 NoNewPrivileges=yes

@@ -69,6 +69,9 @@ public:
     // 不进入 payload，避免和模块字段混淆。
     Q_INVOKABLE QVariantMap append(const QString &record, const QVariantMap &fields);
     // 批量写入（≤64 条/批，原子）：任一条校验失败则整批不写。
+    // 文档 §3.4：recorded_at 由模块给（缺省用宿主接收时间），必须落在
+    // [now-365d, now+5min]；越界拒绝 SCHEMA_TIMESTAMP_OUT_OF_RANGE（A-6：
+    // 未来时间会让 retention_days 永远算不到）。
     Q_INVOKABLE QVariantMap appendBatch(const QString &record, const QVariantList &rows);
     // options: {from,to,limit}；返回扁平字段行 + id/record/recorded_at/received_at/source/valid。
     Q_INVOKABLE QVariantList query(const QString &record, const QVariantMap &options = {}) const;
@@ -110,6 +113,8 @@ public:
     Q_INVOKABLE bool setValue(const QString &key, const QVariant &value);
     Q_INVOKABLE QVariant value(const QString &key, const QVariant &fallback = QVariant()) const;
     Q_INVOKABLE bool removeValue(const QString &key);
+    // 只返回 data_schema.kv_keys 声明内的键（A-10）：schema 收缩后库里
+    // 残留的历史键 value()/removeValue() 已不可访问，这里同样不可见。
     Q_INVOKABLE QStringList keys() const;
 
 signals:

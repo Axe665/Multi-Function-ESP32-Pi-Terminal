@@ -1,6 +1,5 @@
 // IT-013 / T-11：worker IPC 边界与 unit 配置。
 // 真 UID / 拒网 / systemd 生效必须在 Pi 上验（本机无 nmcli，也可能无 systemd session）。
-#include "core/ModuleWorkerLauncher.h"
 #include "core/WorkerIpc.h"
 
 #include <QFile>
@@ -60,6 +59,8 @@ private slots:
     }
 
     void opWhitelistIsEnforced() {
+        // §E-5：加载与业务数据是两个独立的 op。
+        QVERIFY(WorkerIpc::opAllowed(QStringLiteral("load")));
         QVERIFY(WorkerIpc::opAllowed(QStringLiteral("publishSample")));
         QVERIFY(WorkerIpc::opAllowed(QStringLiteral("readOwnRecords")));
         QVERIFY(WorkerIpc::opAllowed(QStringLiteral("reportState")));
@@ -70,19 +71,16 @@ private slots:
         QVERIFY(!WorkerIpc::opAllowed(QString()));
     }
 
+    // §E-3：unit 名推导只有 WorkerIpc 一份（ModuleWorkerLauncher 已删除）。
     void unitNameIsSanitized() {
-        const QString unit = ModuleWorkerLauncher::unitName(QStringLiteral("sess/../evil"));
+        const QString unit = WorkerIpc::unitName(QStringLiteral("sess/../evil"));
         QVERIFY(!unit.contains(QStringLiteral("..")));
         QVERIFY(!unit.contains(QLatin1Char('/')));
         QVERIFY(unit.startsWith(QStringLiteral("orange-pi-worker@")));
-    }
-
-    void launcherUsesSystemctlNotRawProcess() {
-        const QStringList command = ModuleWorkerLauncher::startCommand(QStringLiteral("s1"));
-        // 必须经 systemctl：直接起二进制会绕过 DynamicUser/PrivateNetwork。
-        QCOMPARE(command.first(), QStringLiteral("systemctl"));
-        QCOMPARE(command.at(1), QStringLiteral("start"));
-        QVERIFY(command.at(2).contains(QStringLiteral("orange-pi-worker@")));
+        // 空 session 不得生成非法单元名（旧的第二份实现会生成 @.service）。
+        const QString empty = WorkerIpc::unitName(QString());
+        QVERIFY(empty.startsWith(QStringLiteral("orange-pi-worker@")));
+        QVERIFY(!empty.contains(QStringLiteral("@.")));
     }
 
     void unitFileDeclaresRequiredIsolation() {
