@@ -7,6 +7,11 @@ from PIL import Image
 from PIL import ImageChops, ImageMath
 import statistics
 
+# Pillow 10.3 起移除了 ImageMath.eval（文档建议改用 lambda_eval / unsafe_eval），
+# 但树莓派/Debian 12 上仍是 Pillow 9.x，只有 eval。同名函数在两边都是同一份
+# 原生实现，选哪个只影响名字，不影响这里依赖的 half-up 舍入行为。
+_imagemath_eval = getattr(ImageMath, "eval", None) or getattr(ImageMath, "unsafe_eval")
+
 
 def unpremultiply(frame, use_numpy=None):
     """Convert PMA RGBA to straight alpha without Python work per pixel.
@@ -44,7 +49,7 @@ def unpremultiply(frame, use_numpy=None):
     for channel in (red, green, blue):
         # Pillow's ImageMath executes this over image bands in native code.
         # Its half-up tie rounding differs from Python round() by at most 1.
-        expanded = ImageMath.eval(
+        expanded = _imagemath_eval(
             "convert((channel * 255 + alpha / 2) / safe_alpha, 'L')",
             channel=channel, alpha=alpha, safe_alpha=safe_alpha,
         )

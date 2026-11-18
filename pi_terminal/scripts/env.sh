@@ -20,6 +20,12 @@ terminal_resolve_qt() {
         printf '%s' "$SDK_HOME/qt/6.5.3/gcc_64"
         return 0
     fi
+    # aqtinstall 的默认落点，也是 CMakePresets 里 linux-qt653 的预设值。
+    # 不查这里的话，装完官方 SDK 仍会静默落到系统 Qt（Arch 滚动版给的是 6.12）。
+    if [[ -x "/opt/Qt/6.5.3/gcc_64/bin/qmake" ]]; then
+        printf '%s' "/opt/Qt/6.5.3/gcc_64"
+        return 0
+    fi
     if command -v qmake6 >/dev/null 2>&1; then
         qmake6 -query QT_INSTALL_PREFIX 2>/dev/null
         return 0

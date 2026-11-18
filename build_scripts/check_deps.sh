@@ -29,7 +29,7 @@ done
 echo "== 2. Qt（必需，体积太大不内置）；全项目基线 6.5.3，最低 6.5（6.4.x 已不支持） =="
 QT_OK=""
 # 作者 SDK 的默认落点（CMakePresets.json 里也指向这里）
-for q in "$HOME/.local/share/orange-pi-terminal-sdk/qt/6.5.3/gcc_64" "$HOME/Qt/6.5.3/gcc_64"; do
+for q in "$HOME/.local/share/orange-pi-terminal-sdk/qt/6.5.3/gcc_64" "$HOME/Qt/6.5.3/gcc_64" "/opt/Qt/6.5.3/gcc_64"; do
     [ -x "$q/bin/qmake" ] && QT_OK="$("$q/bin/qmake" -query QT_VERSION 2>/dev/null)" && break
 done
 # 系统 Qt：Debian/Ubuntu 用 qmake6（/usr/bin/qmake 可能不存在）
@@ -91,6 +91,10 @@ if [ "$missing" -eq 1 ]; then
                libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
                gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav \
                libpulse-dev
+        缺系统库时（Arch / CachyOS / Manjaro）：
+          sudo pacman -S --needed base-devel cmake ninja pkgconf mesa libx11 libxkbcommon \
+               gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-libav \
+               libpulse nss libxcomposite libxdamage libxrandr libxtst libcups alsa-lib
 TIP
 fi
 

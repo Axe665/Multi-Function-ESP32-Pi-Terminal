@@ -487,11 +487,48 @@ target_link_libraries(terminal_ui PUBLIC Qt6::Quick Qt6::Qml PRIVATE terminal_vl
 # 默认直接构建 third_party/flite（免安装、无外部依赖）；
 # 交叉编译或想复用系统 flite 时，用 -DFLITE_ROOT=<已构建的 flite 源码树> 覆盖。
 set(FLITE_ROOT "" CACHE PATH "可选：已构建的 flite 源码树（含 include/ 与 build/<arch>/lib/libflite.a）")
+
+# flite 的构建目录是 build/$(TARGET_PLATFORM)，而 TARGET_PLATFORM=$(TARGET_CPU)-$(TARGET_OS)
+# （见 config/common_make_rules），例如 x86_64-pc-linux-gnu 会落成 x86_64-linux-gnu。
+# 在 Debian/Ubuntu（含树莓派目标）上这恰好等于 CMAKE_LIBRARY_ARCHITECTURE（dpkg multiarch），
+# 所以第一分支保持原行为不变。该变量在 Arch/Gentoo/Fedora 等发行版上不存在，直接拼会得到
+# build//lib 这种空目录名，链接期报「找不到 libflite.a」，因此补两条兜底：
+#   1) 交叉编译但工具链没让 CMake 探测到 multiarch 时，从编译器名推（aarch64-linux-gnu-gcc）；
+#   2) 宿主编译非 Debian 时，问 flite 自带的 config.guess 去掉 vendor 段。
+if(CMAKE_LIBRARY_ARCHITECTURE)
+    set(ORPI_FLITE_PLATFORM "${CMAKE_LIBRARY_ARCHITECTURE}")
+elseif(CMAKE_CROSSCOMPILING)
+    get_filename_component(_flite_cc_name "${CMAKE_C_COMPILER}" NAME_WE)
+    if(_flite_cc_name MATCHES "^[A-Za-z0-9_]+-")
+        string(REGEX REPLACE "-gcc(.*)$|-clang(.*)$|-cc(.*)$" "" ORPI_FLITE_PLATFORM "${_flite_cc_name}")
+    else()
+        set(ORPI_FLITE_PLATFORM "${CMAKE_SYSTEM_PROCESSOR}-linux-gnu")
+    endif()
+    unset(_flite_cc_name)
+else()
+    set(_flite_guess "")
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/flite/config.guess")
+        execute_process(
+            COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/flite/config.guess"
+            OUTPUT_VARIABLE _flite_guess
+            OUTPUT_STRIP_TRAILING_WHITESPACE
+            ERROR_QUIET)
+    endif()
+    # x86_64-pc-linux-gnu → x86_64-linux-gnu（去掉 vendor 段）
+    if(_flite_guess MATCHES "^([^-]+)-[^-]+-(.+)$")
+        set(ORPI_FLITE_PLATFORM "${CMAKE_MATCH_1}-${CMAKE_MATCH_2}")
+    else()
+        set(ORPI_FLITE_PLATFORM "${CMAKE_SYSTEM_PROCESSOR}-linux-gnu")
+    endif()
+    unset(_flite_guess)
+endif()
+message(STATUS "flite 构建目录平台：${ORPI_FLITE_PLATFORM}")
+
 if(FLITE_ROOT)
     set(FLITE_INCLUDE_DIR "${FLITE_ROOT}/include")
-    set(FLITE_LIBRARY "${FLITE_ROOT}/build/${CMAKE_LIBRARY_ARCHITECTURE}/lib/libflite.a")
-    set(FLITE_LEX_LIBRARY "${FLITE_ROOT}/build/${CMAKE_LIBRARY_ARCHITECTURE}/lib/libflite_cmulex.a")
-    set(FLITE_EN_LIBRARY "${FLITE_ROOT}/build/${CMAKE_LIBRARY_ARCHITECTURE}/lib/libflite_usenglish.a")
+    set(FLITE_LIBRARY "${FLITE_ROOT}/build/${ORPI_FLITE_PLATFORM}/lib/libflite.a")
+    set(FLITE_LEX_LIBRARY "${FLITE_ROOT}/build/${ORPI_FLITE_PLATFORM}/lib/libflite_cmulex.a")
+    set(FLITE_EN_LIBRARY "${FLITE_ROOT}/build/${ORPI_FLITE_PLATFORM}/lib/libflite_usenglish.a")
     if(NOT EXISTS "${FLITE_LIBRARY}")
         message(FATAL_ERROR "找不到 ${FLITE_LIBRARY}，请先在 flite 源码树里 make -C src")
     endif()
@@ -499,9 +536,9 @@ else()
     set(FLITE_BUILD_DIR "${CMAKE_BINARY_DIR}/third_party-flite")
     set(FLITE_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/flite")
     set(FLITE_INCLUDE_DIR "${FLITE_BUILD_DIR}/include")
-    set(FLITE_LIBRARY "${FLITE_BUILD_DIR}/build/${CMAKE_LIBRARY_ARCHITECTURE}/lib/libflite.a")
-    set(FLITE_LEX_LIBRARY "${FLITE_BUILD_DIR}/build/${CMAKE_LIBRARY_ARCHITECTURE}/lib/libflite_cmulex.a")
-    set(FLITE_EN_LIBRARY "${FLITE_BUILD_DIR}/build/${CMAKE_LIBRARY_ARCHITECTURE}/lib/libflite_usenglish.a")
+    set(FLITE_LIBRARY "${FLITE_BUILD_DIR}/build/${ORPI_FLITE_PLATFORM}/lib/libflite.a")
+    set(FLITE_LEX_LIBRARY "${FLITE_BUILD_DIR}/build/${ORPI_FLITE_PLATFORM}/lib/libflite_cmulex.a")
+    set(FLITE_EN_LIBRARY "${FLITE_BUILD_DIR}/build/${ORPI_FLITE_PLATFORM}/lib/libflite_usenglish.a")
     # 交叉编译时把目标 triplet 传给 flite 的 configure，避免它按宿主编译器猜 host。
     set(FLITE_HOST_ARG "")
     if(CMAKE_CROSSCOMPILING)
