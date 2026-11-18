@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 全量 CTest 一键入口：配置（首次）→ 构建全部目标 → xvfb 下跑 81 项。
+# 全量 CTest 一键入口：配置（首次）→ 构建全部目标 → xvfb 下跑全部用例。
 #
 # 用法：
 #   bash build_scripts/test_all.sh                     # 默认 Qt=/opt/Qt/6.5.3/gcc_64
@@ -41,10 +41,19 @@ fi
 echo "构建全部目标（-j$JOBS）"
 ninja -C "$BUILD" -j"$JOBS"
 
-echo "全量 CTest（xvfb，失败项重试一次）"
-# UI 审计在 xvfb + 真实 GPU 下有已知的触摸/动画时序抖动（见
-# docs/devdocs/63-p0-hardening-2026-11-10.md §5）：单次运行偶发误报，
-# 连续失败才判失败。--repeat until-pass:2 只在失败时重跑，不影响全绿的耗时。
+# 分两段跑，避免「重复到通过」变成掩盖真实失败的温床：
+#   · 非 UI 用例严格跑一次，失败就是失败；
+#   · 只有两个 UI 布局审计允许一次重试——它们在 xvfb + 真实 GPU 下有已知的
+#     触摸/动画时序抖动（docs/devdocs/63-p0-hardening-2026-11-10.md §5），
+#     但这条豁免不该扩散到新加的测试上。
+UI_AUDIT_TESTS="ui_responsive_touch|ui_highdpi_touch"
+
+echo "全量 CTest（xvfb，非 UI 用例严格跑一次）"
 xvfb-run -a -s "-screen 0 2200x1800x24" \
     ctest --test-dir "$BUILD" -j"${ORPI_TEST_PARALLEL:-4}" --timeout 600 \
-          --repeat until-pass:2 --output-on-failure
+          --output-on-failure -E "$UI_AUDIT_TESTS"
+
+echo "UI 布局审计（已知时序抖动，允许一次重试）"
+xvfb-run -a -s "-screen 0 2200x1800x24" \
+    ctest --test-dir "$BUILD" -j1 --timeout 600 \
+          --repeat until-pass:2 --output-on-failure -R "$UI_AUDIT_TESTS"
