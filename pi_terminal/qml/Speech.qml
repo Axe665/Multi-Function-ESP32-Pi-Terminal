@@ -40,16 +40,4 @@ Item {
         return true
     }
 
-    function sayWithVoice(text, id) {
-        if (!text || !enabled || !ready) return false
-        systemTools.speakWithVoice(String(text), String(id))
-        return true
-    }
-
-    // 试听固定句，仅供音色页/后续设置界面使用。
-    function preview(id) {
-        if (!enabled || !ready) return false
-        systemTools.previewVoice(String(id))
-        return true
-    }
 }

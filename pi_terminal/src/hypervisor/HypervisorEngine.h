@@ -231,6 +231,8 @@ private:
     QString lastTextOrigin_;   // "llama" / "rule_template" / 空=还没跑过
     QString lastTextReject_;   // 最近一次回退原因（backend_error / unverified / ...）
     qint64 lastTextAtMs_ = 0;
+    // 文案回退次数（origin != llama）：health 用它区分「偶发回退」与「一直回退」。
+    qint64 textFallbackCount_ = 0;
     AdviceAsyncWorker *adviceWorker_ = nullptr;
     QHash<QString, PendingAdvice> pendingAdvice_;
     // 夜间自动推理：静默时段 + 最近一次会话 subject（无登录时也允许本地推理）。

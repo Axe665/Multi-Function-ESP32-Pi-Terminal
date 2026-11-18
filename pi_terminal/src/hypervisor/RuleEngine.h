@@ -25,8 +25,6 @@ public:
     QVector<AdviceItem> evaluate(const FeatureSnapshot &snapshot, int moduleId, qint64 nowMs,
                                  const QString &locale = QStringLiteral("zh"),
                                  bool updateCooldown = true, const AdviceFilter &filter = {});
-    QVector<MetricPrediction> predict(const FeatureSnapshot &snapshot, int moduleId, qint64 nowMs,
-                                      bool updateCooldown = false, const AdviceFilter &filter = {});
 
     int ruleCount() const { return rules_.size(); }
     QString disclaimer() const { return disclaimer_; }

@@ -64,13 +64,5 @@ struct AdviceItem {
     QString ruleId;    // 内部使用；advice.v1 不输出
 };
 
-// ONNX 后端将来只返回这个粒度；文案仍由本地模板生成。
-struct MetricPrediction {
-    QString metric;
-    int moduleId = -1;
-    QString ruleId;
-    QString risk;
-    double confidence = 0.0;
-};
 
 }  // namespace hypervisor

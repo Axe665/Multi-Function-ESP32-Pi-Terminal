@@ -1,6 +1,5 @@
 #pragma once
 
-#include "hypervisor/AdviceModel.h"
 #include "hypervisor/MqttClient.h"
 #include "hypervisor/HypervisorAnalyticsStore.h"
 

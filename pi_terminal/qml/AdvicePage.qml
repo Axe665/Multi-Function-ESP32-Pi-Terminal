@@ -1499,8 +1499,10 @@ Item {
                                                     ? Qt.formatDateTime(new Date(at), "MM-dd hh:mm")
                                                     : ""
                                                 const source = String(historyRow.modelData.source || "")
-                                                const origin = source === "api" ? I18n.t("云端")
-                                                             : source === "model" ? I18n.t("本地模型")
+                                                // advice 表的 source 只有 rule/model 两种取值
+                                                //（record 路径落 rule，模型建议的落库分支尚未接入），
+                                                // api 是 payload 层的值，不会进库。删掉死分支。
+                                                const origin = source === "model" ? I18n.t("本地模型")
                                                              : I18n.t("本地规则")
                                                 return when.length > 0
                                                        ? I18n.t("%1 · %2 · 模块 %3")

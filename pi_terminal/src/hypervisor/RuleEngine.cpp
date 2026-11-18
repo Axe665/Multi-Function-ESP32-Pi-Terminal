@@ -324,29 +324,6 @@ QVector<AdviceItem> RuleEngine::evaluate(const FeatureSnapshot &snapshot, int mo
     return out;
 }
 
-QVector<MetricPrediction> RuleEngine::predict(const FeatureSnapshot &snapshot, int moduleId, qint64 nowMs,
-                                              bool updateCooldown, const AdviceFilter &filter)
-{
-    QVector<MetricPrediction> out;
-    for (const AdviceItem &item : evaluate(snapshot, moduleId, nowMs, QStringLiteral("zh"),
-                                           updateCooldown, filter)) {
-        MetricPrediction prediction;
-        prediction.metric = item.metric;
-        prediction.moduleId = moduleId;
-        for (const MetricFeature &feature : snapshot.metrics) {
-            if (feature.metric == item.metric) {
-                prediction.moduleId = feature.moduleId;
-                break;
-            }
-        }
-        prediction.ruleId = item.ruleId;
-        prediction.risk = item.risk;
-        prediction.confidence = item.confidence;
-        out.append(prediction);
-    }
-    return out;
-}
-
 QJsonObject RuleEngine::defaultRulesJson()
 {
     const auto text = [](const QString &zh, const QString &en) {

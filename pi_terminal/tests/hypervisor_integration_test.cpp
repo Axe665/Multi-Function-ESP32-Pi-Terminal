@@ -85,7 +85,10 @@ QByteArray frame(const QJsonObject &object)
     return encoded;
 }
 
-QJsonObject readResponse(QLocalSocket *socket, int timeoutMs)
+// expectedId 为空时返回任意一帧（推送/广播测试用）；非空时只接受 id 匹配的响应，
+// 其余帧丢弃。请求-响应场景必须传 id：daemon 的上一帧可能还留在缓冲里，
+// 「读到第一帧就返回」会把 record 的响应当成 health 的（soak 测试踩过）。
+QJsonObject readResponse(QLocalSocket *socket, int timeoutMs, const QString &expectedId = QString())
 {
     QByteArray buffer;
     QElapsedTimer timer;
@@ -94,14 +97,17 @@ QJsonObject readResponse(QLocalSocket *socket, int timeoutMs)
         // systemdActivatedFd() 的 server/client 在同一线程，必须让 server 的
         // newConnection/readyRead 事件有机会跑；独立 daemon 测试不受影响。
         QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
-        if (buffer.size() >= 4) {
+        while (buffer.size() >= 4) {
             const quint32 declared = qFromLittleEndian<quint32>(buffer.constData());
-            if (buffer.size() >= static_cast<int>(declared) + 4) {
-                QString error;
-                const QJsonObject object = ipc::decode(buffer.left(declared + 4), &error);
-                Q_ASSERT_X(!object.isEmpty(), "readResponse", qPrintable(error));
+            if (buffer.size() < static_cast<int>(declared) + 4) break;
+            const QByteArray one = buffer.left(static_cast<int>(declared) + 4);
+            buffer.remove(0, static_cast<int>(declared) + 4);
+            QString error;
+            const QJsonObject object = ipc::decode(one, &error);
+            Q_ASSERT_X(!object.isEmpty(), "readResponse", qPrintable(error));
+            if (expectedId.isEmpty()
+                || object.value(QStringLiteral("id")).toString() == expectedId)
                 return object;
-            }
         }
         if (socket->bytesAvailable() == 0 && !socket->waitForReadyRead(100)) continue;
         buffer += socket->readAll();
@@ -114,7 +120,7 @@ QJsonObject call(QLocalSocket *socket, const QString &method, const QJsonObject 
     const QJsonObject request = ipc::request(ipc::newId(), method, params);
     socket->write(frame(request));
     socket->flush();
-    return readResponse(socket, 5000);
+    return readResponse(socket, 5000, request.value(QStringLiteral("id")).toString());
 }
 }  // namespace
 
@@ -130,6 +136,13 @@ private slots:
         process.setProgram(QString::fromUtf8(HYPERVISORD_PATH));
         process.setArguments({QStringLiteral("--socket"), socketPath,
                               QStringLiteral("--allow-unsigned-hello")});
+        // 关掉文案子进程，让 advise 走同步路径。否则当机器上装了 advice-270m 时
+        // daemon 会回 status=pending 且不带 advice 字段，下面的 module_id 断言
+        // 读到的是 0，测的就不是「载荷契约」而是「异步时序」了。
+        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+        env.insert(QStringLiteral("ORPI_ADVICE_TEXT_BIN"),
+                   QStringLiteral("/nonexistent/advice-270m-for-integration-test"));
+        process.setProcessEnvironment(env);
         process.start();
         QVERIFY2(process.waitForStarted(5000), qPrintable(process.errorString()));
 
@@ -169,11 +182,69 @@ private slots:
             {{QStringLiteral("module_id"), 83}});
         QVERIFY2(advise.value(QStringLiteral("ok")).toBool(),
                  qPrintable(QJsonDocument(advise).toJson(QJsonDocument::Compact)));
+        // module_id 在 advice 顶层（advice.v1 的 item 不含它）。宿主 refresh 路径
+        // 曾经没把它拷进每条建议里，导致右栏显示「模块 0」、忽略键错位。
+        // 这条断言把顶层字段固定下来，避免以后又被搬走。
+        const QJsonObject adviseResult = advise.value(QStringLiteral("result")).toObject();
+        QVERIFY2(adviseResult.value(QStringLiteral("status")).toString()
+                     != QLatin1String("pending"),
+                 "本用例要求同步路径（已禁用文案子进程），不应收到 pending");
+        QCOMPARE(adviseResult.value(QStringLiteral("advice")).toObject()
+                     .value(QStringLiteral("module_id")).toInt(), 83);
 
         struct stat info {};
         QCOMPARE(::stat(QFile::encodeName(socketPath).constData(), &info), 0);
         QCOMPARE(info.st_uid, ::getuid());
         QCOMPARE(info.st_mode & 0077, 0);
+
+        socket.disconnectFromServer();
+        process.terminate();
+        QVERIFY(process.waitForFinished(5000));
+    }
+
+    // 方案 §4.3：health 必须报告「文案层是否真的写出了文案」，而不是
+    // 「模型文件存在就算就绪」。原来只看 gguf 是否存在，缺少 llama-server 时
+    // CLI 路径恒 verified=false、文案永远是规则模板，界面却显示「就绪 · LLM」。
+    // 这条测试锁住字段契约：last_origin / last_reject / fallbacks 必须存在，
+    // 且未跑过时 last_origin 为空串（而不是伪装成 llama）。
+    void healthReportsModelState()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString socketPath = dir.filePath(QStringLiteral("hv.sock"));
+        QProcess process;
+        process.setProgram(QString::fromUtf8(HYPERVISORD_PATH));
+        process.setArguments({QStringLiteral("--socket"), socketPath,
+                              QStringLiteral("--allow-unsigned-hello")});
+        process.start();
+        QVERIFY2(process.waitForStarted(5000), qPrintable(process.errorString()));
+
+        QLocalSocket socket;
+        QElapsedTimer connectTimer;
+        connectTimer.start();
+        while (!QFileInfo::exists(socketPath) && connectTimer.elapsed() < 5000) QTest::qWait(20);
+        QVERIFY2(QFileInfo::exists(socketPath), qPrintable(process.readAllStandardError()));
+        socket.connectToServer(socketPath);
+        QVERIFY2(socket.waitForConnected(5000), qPrintable(socket.errorString()));
+
+        const QJsonObject health = call(&socket, QStringLiteral("health"), {});
+        QVERIFY2(health.value(QStringLiteral("ok")).toBool(),
+                 qPrintable(QJsonDocument(health).toJson(QJsonDocument::Compact)));
+        const QJsonObject result = health.value(QStringLiteral("result")).toObject();
+        const QJsonObject adviceText = result.value(QStringLiteral("advice_text")).toObject();
+        QVERIFY2(adviceText.contains(QStringLiteral("last_origin")),
+                 qPrintable(QJsonDocument(adviceText).toJson(QJsonDocument::Compact)));
+        QVERIFY(adviceText.contains(QStringLiteral("last_reject")));
+        QVERIFY(adviceText.contains(QStringLiteral("fallbacks")));
+        // 还没跑过任何一次生成：必须是空串，不能预先宣称 llama。
+        QCOMPARE(adviceText.value(QStringLiteral("last_origin")).toString(), QString());
+        QCOMPARE(adviceText.value(QStringLiteral("fallbacks")).toInt(), 0);
+
+        // 判断层与文案层是两条独立的链，状态要分开报。
+        const QJsonObject modelLayer = result.value(QStringLiteral("model_layer")).toObject();
+        QVERIFY2(modelLayer.contains(QStringLiteral("shared_student_ready")),
+                 qPrintable(QJsonDocument(modelLayer).toJson(QJsonDocument::Compact)));
+        QVERIFY(modelLayer.contains(QStringLiteral("trend_ready")));
 
         socket.disconnectFromServer();
         process.terminate();

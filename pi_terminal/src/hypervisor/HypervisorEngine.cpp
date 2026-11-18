@@ -4,7 +4,6 @@
 #include "hypervisor/HypervisorIdentity.h"
 
 #include "hypervisor/AdviceAsyncWorker.h"
-#include "hypervisor/AdviceModel.h"
 #include "hypervisor/HypervisorIpc.h"
 #include "hypervisor/HypervisorPaths.h"
 #include "hypervisor/HypervisorTextFilter.h"
@@ -956,6 +955,7 @@ void HypervisorEngine::onAdviceGenerated(const QString &requestId, const QString
     lastTextOrigin_ = textOrigin;
     lastTextReject_ = textReject;
     lastTextAtMs_ = currentTimeMs();
+    if (textOrigin != QLatin1String("llama")) ++textFallbackCount_;
 
     auto it = pendingAdvice_.find(requestId);
     if (it == pendingAdvice_.end()) return;
@@ -1341,6 +1341,13 @@ QJsonObject HypervisorEngine::health(qint64 nowMs) const
             {QStringLiteral("last_origin"), lastTextOrigin_},
             {QStringLiteral("last_reject"), lastTextReject_},
             {QStringLiteral("last_ok_ms"), static_cast<double>(lastTextAtMs_)},
+            {QStringLiteral("fallbacks"), static_cast<double>(textFallbackCount_)},
+        }},
+        // 方案 §4.3 的判断层（shared student）：与文案层是两条独立的链，
+        // 它决定 risk/confidence，不产文本。UI 需要分别如实显示。
+        {QStringLiteral("model_layer"), QJsonObject{
+            {QStringLiteral("shared_student_ready"), model_.ready()},
+            {QStringLiteral("trend_ready"), trendModel_.ready()},
         }},
         {QStringLiteral("quality"), qualityReport()},
     });

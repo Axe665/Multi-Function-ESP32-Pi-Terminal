@@ -87,10 +87,13 @@ QJsonObject recordParams(int moduleId, qint64 ts, int systolic)
 }
 
 // 方案 §11.2：走真实 daemon 的 IPC，把常驻态（会话、聚合、规则）跑热再量 RSS。
+// 按 request id 取响应：daemon 可能把上一条的响应留在缓冲里，
+// 不比对就会把别的请求结果当成这次的（同 hypervisor_soak 踩过的坑）。
 QJsonObject socketCall(QLocalSocket *socket, const QString &method, const QJsonObject &params)
 {
+    const QString requestId = ipc::newId();
     QString encodeError;
-    const QByteArray frame = ipc::encode(ipc::request(ipc::newId(), method, params), &encodeError);
+    const QByteArray frame = ipc::encode(ipc::request(requestId, method, params), &encodeError);
     if (frame.isEmpty()) return {};
     socket->write(frame);
     socket->flush();
@@ -98,12 +101,14 @@ QJsonObject socketCall(QLocalSocket *socket, const QString &method, const QJsonO
     QElapsedTimer timer;
     timer.start();
     while (timer.elapsed() < 5000) {
-        if (buffer.size() >= 4) {
+        while (buffer.size() >= 4) {
             const quint32 declared = qFromLittleEndian<quint32>(buffer.constData());
-            if (buffer.size() >= static_cast<int>(declared) + 4) {
-                QString decodeError;
-                return ipc::decode(buffer.left(static_cast<int>(declared) + 4), &decodeError);
-            }
+            if (buffer.size() < static_cast<int>(declared) + 4) break;
+            const QByteArray one = buffer.left(static_cast<int>(declared) + 4);
+            buffer.remove(0, static_cast<int>(declared) + 4);
+            QString decodeError;
+            const QJsonObject response = ipc::decode(one, &decodeError);
+            if (response.value(QStringLiteral("id")).toString() == requestId) return response;
         }
         if (socket->bytesAvailable() == 0 && !socket->waitForReadyRead(100)) continue;
         buffer += socket->readAll();

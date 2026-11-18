@@ -9,7 +9,6 @@
 #include <QSslCertificate>
 #include <QTemporaryDir>
 
-#include "hypervisor/AdviceModel.h"
 #include "hypervisor/FeatureStore.h"
 #include "hypervisor/HypervisorEngine.h"
 #include "hypervisor/HypervisorIdentity.h"
@@ -1726,29 +1725,6 @@ private slots:
         QCOMPARE(metric->windows.value(QStringLiteral("5m")).n, 3);
         QCOMPARE(metric->windows.value(QStringLiteral("1h")).n, 4);
         QCOMPARE(metric->windows.value(QStringLiteral("24h")).n, 4);
-    }
-
-    void ruleAdviceModelReturnsPredictions()
-    {
-        RuleEngine rules;
-        QVERIFY(rules.loadJson(RuleEngine::defaultRulesJson()));
-        RuleAdviceModel model(&rules);
-        FeatureSnapshot snapshot;
-        snapshot.userKey = QStringLiteral("k");
-        snapshot.generatedAtMs = kNow;
-        MetricFeature metric;
-        metric.metric = QStringLiteral("measurement.blood_pressure.systolic");
-        metric.moduleId = 83;
-        metric.moduleInstance = QStringLiteral("bp-1");
-        WindowFeature five;
-        five.n = 3;
-        five.last = 150.0;
-        metric.windows.insert(QStringLiteral("5m"), five);
-        snapshot.metrics.append(metric);
-        const QVector<MetricPrediction> predictions = model.infer(snapshot);
-        QCOMPARE(predictions.size(), 1);
-        QCOMPARE(predictions.first().risk, QStringLiteral("watch"));
-        QCOMPARE(predictions.first().metric, metric.metric);
     }
 
     void outboxStripsInternalSubjects()
