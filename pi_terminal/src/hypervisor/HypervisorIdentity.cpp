@@ -63,6 +63,12 @@ QString DeviceIdentity::defaultStateDir()
 {
     const QString override = qEnvironmentVariable("ORANGE_PI_HV_STATE_DIR").trimmed();
     if (!override.isEmpty()) return override;
+    // systemd 的 StateDirectory= 会注入 STATE_DIRECTORY（已是完整路径）。守护进程以
+    // root 运行且单元里有 ProtectHome=yes，HOME 为空，按 XDG 推导会落到
+    // "/.local/state"（实测日志：cannot create state dir: //.local/state/...）。
+    const QString systemdState = qEnvironmentVariable("STATE_DIRECTORY").trimmed();
+    if (!systemdState.isEmpty())
+        return systemdState.split(QLatin1Char(':'), Qt::SkipEmptyParts).first();
     // Qt 6.5 没有 GenericStateLocation；直接按 XDG 规范取 XDG_STATE_HOME。
     QString state = qEnvironmentVariable("XDG_STATE_HOME").trimmed();
     if (state.isEmpty()) state = QDir::homePath() + QStringLiteral("/.local/state");

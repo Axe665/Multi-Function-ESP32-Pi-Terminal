@@ -73,12 +73,19 @@ ln -sf mt-hypervisor /usr/libexec/orange-pi-terminal/hypervisord
 # 构建 rpath 还指向源码树（third_party/deps），系统安装后不能依赖它；
 # 这里重设为「安装树库目录 + Qt 目录」，再检查 ldd。
 QT_LIB="${ORPI_QT_LIB:-/opt/Qt/6.5.3/gcc_64/lib}"
-TRIPLET="$(uname -m)-linux-gnu"
-INSTALL_LIB="/usr/lib/$TRIPLET/orange-pi-terminal"
+# CMake 已按 $ORIGIN 写好安装树库目录（跨发行版：Debian 在 /usr/lib/<triplet>，
+# Arch/Fedora 在 /usr/lib）。这里只补开发机的 Qt 目录，绝不清空既有 rpath——
+# 原来按 uname 拼 /usr/lib/<triplet>/orange-pi-terminal，在 Arch 上指向不存在的
+# 目录，daemon 启动即报 libsqlcipher.so.0 not found。
+HYPERVISOR_BIN=/usr/libexec/orange-pi-terminal/mt-hypervisor
+# 注意：上面 install -Dm755 会用 build 目录的二进制覆盖 CMake 装好的那份，
+# 把 $ORIGIN 相对 rpath 又变成源码树绝对路径。所以这里必须重新写回，
+# 不能读旧值追加（旧值里没有安装树库目录）。
+INSTALL_RPATH_BASE='$ORIGIN/../../lib/orange-pi-terminal'
 if command -v patchelf >/dev/null 2>&1; then
-    NEW_RPATH="$INSTALL_LIB"
+    NEW_RPATH="$INSTALL_RPATH_BASE"
     [ -d "$QT_LIB" ] && NEW_RPATH="$NEW_RPATH:$QT_LIB"
-    patchelf --set-rpath "$NEW_RPATH" /usr/libexec/orange-pi-terminal/mt-hypervisor
+    patchelf --set-rpath "$NEW_RPATH" "$HYPERVISOR_BIN"
     echo "mt-hypervisor: rpath = $NEW_RPATH"
 fi
 if ldd /usr/libexec/orange-pi-terminal/mt-hypervisor 2>/dev/null | grep -q "not found"; then

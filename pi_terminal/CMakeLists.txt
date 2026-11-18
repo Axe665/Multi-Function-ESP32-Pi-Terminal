@@ -269,9 +269,16 @@ endif()
 qt_add_executable(hypervisord src/hypervisor/main.cpp)
 target_link_libraries(hypervisord PRIVATE terminal_hypervisor)
 # 系统级部署在 /usr/libexec/orange-pi-terminal；SQLCipher 由安装树提供。
+# rpath 必须相对 $ORIGIN：CMAKE_INSTALL_FULL_LIBDIR 在 Debian 是 /usr/lib/<triplet>、
+# 在 Arch/Fedora 是 /usr/lib，写绝对值会让 daemon 在非 Debian 发行版上找不到库
+# （实测 Arch 上启动即报 libsqlcipher.so.0 not found）。
+file(RELATIVE_PATH HYPERVISOR_LIBRARY_FROM_BIN
+     "${CMAKE_INSTALL_FULL_LIBEXECDIR}/orange-pi-terminal"
+     "${CMAKE_INSTALL_FULL_LIBDIR}/orange-pi-terminal")
 set_target_properties(hypervisord PROPERTIES
     OUTPUT_NAME mt-hypervisor
-    INSTALL_RPATH "${CMAKE_INSTALL_FULL_LIBDIR}/orange-pi-terminal")
+    BUILD_RPATH_USE_ORIGIN TRUE
+    INSTALL_RPATH "$ORIGIN/${HYPERVISOR_LIBRARY_FROM_BIN}")
 
 # 「关于本机」的 build 日期：每次构建由 CMake 重新生成 build-info.h。
 # 不用 __DATE__：只改 QML 的增量构建不会重编 main.cpp，日期会停在旧值。
