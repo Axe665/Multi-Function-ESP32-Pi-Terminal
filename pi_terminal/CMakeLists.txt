@@ -1531,6 +1531,11 @@ install(PROGRAMS ${CMAKE_CURRENT_SOURCE_DIR}/scripts/trend_model_backend.py
 install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/models/trend-mlp.onnx
         DESTINATION share/orange-pi-terminal/models
         OPTIONAL)
+# USE_SOURCE_PERMISSIONS 不能省：install(DIRECTORY) 默认把文件装成 0644，
+# 而 llama-cli 必须在目标机上可执行，否则 advice-270m 的两条推理路径全断
+# （llama-server 不存在就当常驻不可用，再调 llama-cli 又报权限不够），
+# 模型层会静默退化到规则模板。
 install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/third_party/llama-aarch64/
         DESTINATION libexec/orange-pi-terminal/llama
+        USE_SOURCE_PERMISSIONS
         OPTIONAL)
