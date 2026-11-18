@@ -192,11 +192,13 @@ def main() -> int:
             broker.connected.wait(10)
             assert broker.connected.is_set(), "daemon did not CONNECT to the broker"
 
-            # 1) 三条下行主题都要订阅。
-            wait_for(lambda: len(broker.subscribed) >= 3, 10, "SUBSCRIBE x3")
-            for suffix in ("/advice", "/cmd", "/ack"):
+            # 1) 两条下行主题都要订阅（v2.3 §5.2：advice 是端→边，端不订阅）。
+            wait_for(lambda: len(broker.subscribed) >= 2, 10, "SUBSCRIBE x2")
+            for suffix in ("/cmd", "/ack"):
                 assert any(topic.endswith(suffix) for topic in broker.subscribed), \
                     f"missing subscription {suffix}: {broker.subscribed}"
+            assert not any(topic.endswith("/advice") for topic in broker.subscribed), \
+                f"端不应订阅 advice（方向是端→边）: {broker.subscribed}"
 
             # 2) status：retained，online=true，且不含用户字段。
             status = wait_for(lambda: broker.messages("/status"), 10, "status publish")

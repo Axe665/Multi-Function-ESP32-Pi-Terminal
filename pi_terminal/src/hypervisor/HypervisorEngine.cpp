@@ -499,7 +499,7 @@ void HypervisorEngine::setEdgeConfig(const QUrl &endpoint, const QString &caFile
 
 void HypervisorEngine::setEdgeMqttConfig(const QString &host, quint16 port, const QString &topic,
                                          const QString &caFile, const QString &certFile,
-                                         const QString &keyFile, const QString &adviceTopic,
+                                         const QString &keyFile,
                                          const QString &certificatePin,
                                          const QString &statusTopic, const QString &cmdTopic,
                                          const QString &ackTopic)
@@ -511,7 +511,6 @@ void HypervisorEngine::setEdgeMqttConfig(const QString &host, quint16 port, cons
     config.mqttCaFile = caFile;
     config.mqttCertFile = certFile;
     config.mqttKeyFile = keyFile;
-    config.mqttAdviceTopic = adviceTopic;
     config.mqttCertificatePin = certificatePin;
     // 方案 v2.3(1) §5.2：status（端→边 retained）、cmd / ack（边→端）。
     config.mqttStatusTopic = statusTopic;
@@ -563,9 +562,8 @@ QByteArray HypervisorEngine::statusPayload(bool online)
     const QJsonObject payload{
         {QStringLiteral("schema"), QStringLiteral("orpi.status.v1")},
         // 边仓 orpi.status.v1 的字段名是 fw / version / online / link / queue_depth / modules；
-        // device_id / edge_id / ts_ms 是端侧附加字段（边的 schema 允许额外字段）。
+        // device_id / ts_ms 是端侧附加字段（边的 schema 允许额外字段，edge_id 由边自己按连接补）。
         {QStringLiteral("device_id"), config.deviceId},
-        {QStringLiteral("edge_id"), config.edgeId},
         {QStringLiteral("online"), online},
         {QStringLiteral("fw"), version},
         {QStringLiteral("version"), version},
@@ -617,7 +615,7 @@ void HypervisorEngine::handleEdgeCommand(const QJsonObject &command)
 void HypervisorEngine::setDeviceIdentity(const QString &deviceId, const QString &edgeId)
 {
     // 只影响 status/cmd/ack 与建议归属校验；聚合器的身份仍由 setServerSideOutbox 给。
-    outboxSender_.setIdentity(deviceId, edgeId);
+    outboxSender_.setIdentity(deviceId);
 }
 
 void HypervisorEngine::setServerSideOutbox(const QString &path, const QString &deviceId,
@@ -627,7 +625,7 @@ void HypervisorEngine::setServerSideOutbox(const QString &path, const QString &d
     // 明文 JSONL 仅联调时显式开启；默认只走 SQLCipher 的 outbox 表。
     serverSide_.setJsonlEnabled(qEnvironmentVariableIsSet("ORPI_HV_OUTBOX_JSONL"));
     // 方案 §4.6-4：MQTT/HTTPS 返回建议按同一身份校验。
-    outboxSender_.setIdentity(deviceId, edgeId);
+    outboxSender_.setIdentity(deviceId);
     serverSide_.setAnalytics(&analytics_);
 }
 
@@ -1016,15 +1014,8 @@ void HypervisorEngine::tickNightAdvice(qint64 nowMs)
             moduleId = snapshot.metrics.isEmpty() ? 0 : snapshot.metrics.first().moduleId;
         }
     }
-    if (text.isEmpty()) {
-        // 从未登录过 / 内存窗口已清：用设备级聚合库的最近建议兜底，仍算「自动推理」。
-        const QVector<QVariantMap> collective = analytics_.collectiveAdvice(1);
-        if (!collective.isEmpty()) {
-            text = collective.first().value(QStringLiteral("text")).toString();
-            moduleId = collective.first().value(QStringLiteral("module_id")).toInt();
-            source = QStringLiteral("edge");
-        }
-    }
+    // v2.3 §2.2/§4.6：server-side 的产物只上行给边，端侧不缓存回显；
+    // 没有会话数据就是没有数据，不拿别处文案顶替（原来这里读设备级建议库）。
     if (text.isEmpty()) {
         qInfo("night advice: no data yet (user=%s)", lastUserKey_.isEmpty() ? "-" : "known");
         return;   // 没有数据就不假装有建议，也不占用节流窗口
@@ -1087,22 +1078,10 @@ QJsonObject HypervisorEngine::adviceHistory(const QJsonObject &params, Session *
             {QStringLiteral("source"), row.value(QStringLiteral("source")).toString()},
         });
     }
-    // 方案 §4.6-4：边/云返回的集体建议与个人历史并列返回，source=edge。
-    QJsonArray collective;
-    for (const QVariantMap &row : analytics_.collectiveAdvice(20)) {
-        collective.append(QJsonObject{
-            {QStringLiteral("module_id"), row.value(QStringLiteral("module_id")).toInt()},
-            {QStringLiteral("text"), row.value(QStringLiteral("text")).toString()},
-            {QStringLiteral("risk"), row.value(QStringLiteral("risk")).toString()},
-            {QStringLiteral("confidence"), row.value(QStringLiteral("confidence")).toDouble()},
-            {QStringLiteral("generated_at"), row.value(QStringLiteral("generated_at")).toDouble()},
-            {QStringLiteral("source"), row.value(QStringLiteral("source")).toString()},
-        });
-    }
+    // v2.3 §2.2/§4.6：server-side 的建议只上行给边，端侧没有「集体建议」回显口径。
     return ipc::success(QString(), QJsonObject{
         {QStringLiteral("schema"), QStringLiteral("orpi.advice.v1")},
         {QStringLiteral("items"), items},
-        {QStringLiteral("collective"), collective},
         {QStringLiteral("limit"), limit},
     });
 }
@@ -1259,8 +1238,6 @@ QJsonObject HypervisorEngine::health(qint64 nowMs) const
             {QStringLiteral("last_error"), outboxSender_.mqttLastError()},
             {QStringLiteral("subscribed"), outboxSender_.mqttSubscribed()},
             {QStringLiteral("keepalive_misses"), outboxSender_.mqttKeepAliveMisses()},
-            {QStringLiteral("advice_topic"), outboxSender_.mqttAdviceTopic()},
-            {QStringLiteral("identity_mismatch"), outboxSender_.identityMismatch()},
             // 方案 v2.3(1) §5.2：三条主题的配置与自证计数。
             {QStringLiteral("status_topic"), outboxSender_.mqttStatusTopic()},
             {QStringLiteral("cmd_topic"), outboxSender_.mqttCmdTopic()},
@@ -1270,7 +1247,6 @@ QJsonObject HypervisorEngine::health(qint64 nowMs) const
             {QStringLiteral("ack_accepted"), outboxSender_.ackAccepted()},
             {QStringLiteral("ack_rejected"), outboxSender_.ackRejected()},
         }},
-        {QStringLiteral("edge_advice"), outboxSender_.edgeAdvice()},
         {QStringLiteral("outbox_dropped"), outboxDropped()},
         {QStringLiteral("clock"), QJsonObject{
             {QStringLiteral("source"), QStringLiteral("steady_clock")},

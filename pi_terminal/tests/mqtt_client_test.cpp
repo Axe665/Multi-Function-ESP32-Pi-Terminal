@@ -194,17 +194,17 @@ private slots:
         config.port = broker.port();
         config.clientId = QStringLiteral("orpi-subs");
         config.useTls = false;
-        config.adviceTopic = QStringLiteral("orpi/v1/dev-1/advice");
         config.cmdTopic = QStringLiteral("orpi/v1/dev-1/cmd");
         config.ackTopic = QStringLiteral("orpi/v1/dev-1/ack");
         client.setConfig(config);
         QSignalSpy readySpy(&client, &MqttClient::ready);
         client.connectToBroker();
         QVERIFY(readySpy.wait(3000) || readySpy.count() > 0);
-        QTRY_COMPARE(broker.subscribedTopics.size(), 3);
-        QVERIFY(broker.subscribedTopics.contains(QStringLiteral("orpi/v1/dev-1/advice")));
+        // v2.3 §5.2：下行只有 cmd / ack（advice 是端→边，端不订阅）。
+        QTRY_COMPARE(broker.subscribedTopics.size(), 2);
         QVERIFY(broker.subscribedTopics.contains(QStringLiteral("orpi/v1/dev-1/cmd")));
         QVERIFY(broker.subscribedTopics.contains(QStringLiteral("orpi/v1/dev-1/ack")));
+        QVERIFY(!broker.subscribedTopics.contains(QStringLiteral("orpi/v1/dev-1/advice")));
         QTRY_VERIFY(client.subscribed());
     }
 

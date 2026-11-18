@@ -84,10 +84,6 @@ int main(int argc, char **argv)
                                       QStringLiteral("MQTT 客户端证书 PEM"), QStringLiteral("path"));
     QCommandLineOption mqttKeyOption(QStringLiteral("mqtt-key"),
                                      QStringLiteral("MQTT 客户端私钥 PEM"), QStringLiteral("path"));
-    QCommandLineOption mqttAdviceTopicOption(
-        QStringLiteral("mqtt-advice-topic"),
-        QStringLiteral("边/云返回建议的订阅主题（契约由边侧给出；缺省不订阅）"),
-        QStringLiteral("topic"));
     QCommandLineOption mqttCertPinOption(
         QStringLiteral("mqtt-cert-pin"),
         QStringLiteral("边证书 SHA256 固定（可带冒号；缺省只校 CA）"),
@@ -135,7 +131,6 @@ int main(int argc, char **argv)
     parser.addOption(mqttCaOption);
     parser.addOption(mqttCertOption);
     parser.addOption(mqttKeyOption);
-    parser.addOption(mqttAdviceTopicOption);
     parser.addOption(mqttCertPinOption);
     parser.addOption(mqttStatusTopicOption);
     parser.addOption(mqttCmdTopicOption);
@@ -230,9 +225,6 @@ int main(int argc, char **argv)
         const QString key = parser.isSet(mqttKeyOption)
                                 ? parser.value(mqttKeyOption)
                                 : qEnvironmentVariable("ORPI_HV_MQTT_KEY");
-        const QString adviceTopic = parser.isSet(mqttAdviceTopicOption)
-                                        ? parser.value(mqttAdviceTopicOption)
-                                        : qEnvironmentVariable("ORPI_HV_MQTT_ADVICE_TOPIC");
         const QString pin = parser.isSet(mqttCertPinOption)
                                 ? parser.value(mqttCertPinOption)
                                 : qEnvironmentVariable("ORPI_HV_MQTT_CERT_PIN");
@@ -247,8 +239,6 @@ int main(int argc, char **argv)
                 : value;
         };
         // 附录 C：advice / status / cmd / ack 都按 deviceId 生成，避免生产漏配。
-        const QString effectiveAdviceTopic = topicOrDefault(mqttAdviceTopicOption,
-                                                            "ORPI_HV_MQTT_ADVICE_TOPIC", "advice");
         const QString effectiveStatusTopic = topicOrDefault(mqttStatusTopicOption,
                                                             "ORPI_HV_MQTT_STATUS_TOPIC", "status");
         const QString effectiveCmdTopic = topicOrDefault(mqttCmdTopicOption,
@@ -256,7 +246,7 @@ int main(int argc, char **argv)
         const QString effectiveAckTopic = topicOrDefault(mqttAckTopicOption,
                                                          "ORPI_HV_MQTT_ACK_TOPIC", "ack");
         engine.setEdgeMqttConfig(host, portOk ? port : 8883, mqttTopic, ca, cert, key,
-                                 effectiveAdviceTopic, pin, effectiveStatusTopic,
+                                 pin, effectiveStatusTopic,
                                  effectiveCmdTopic, effectiveAckTopic);
     }
     QString envEndpoint = qEnvironmentVariable("ORPI_HV_EDGE_ENDPOINT").trimmed();

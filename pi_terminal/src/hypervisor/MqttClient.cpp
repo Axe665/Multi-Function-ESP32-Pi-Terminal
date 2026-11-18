@@ -349,10 +349,8 @@ void MqttClient::onReadyRead()
                 emit ready();
                 flushQueue();
                 startKeepAlive();
-                // 方案 §4.6-4 + v2.3(1) §5.2：advice / cmd / ack 三条下行主题。
-                // advice 是边/云回建议；cmd 是边下发命令；ack 是边回执（幂等去重后）。
-                const QStringList topics = {config_.adviceTopic, config_.cmdTopic,
-                                            config_.ackTopic};
+                // v2.3 §5.2：cmd / ack 两条下行主题（advice 是端→边，端不订阅）。
+                const QStringList topics = {config_.cmdTopic, config_.ackTopic};
                 subscriptionIds_.clear();
                 for (const QString &topic : topics) {
                     if (topic.isEmpty()) continue;

@@ -25,8 +25,6 @@ public:
         QString caFile;
         QString certFile;
         QString keyFile;
-        // 方案 §4.6-4：边/云返回建议的订阅主题。
-        QString adviceTopic;
         // 方案 v2.3(1) §5.2：边→端的两条下行主题。
         QString cmdTopic;    // report_now / set_cadence / ping
         QString ackTopic;    // {batch_id, accepted, code}
@@ -46,7 +44,6 @@ public:
     // 正在握手/已连上（用于避免每个 tick 都重建连接）。
     bool connecting() const;
     bool subscribed() const { return subscribed_; }
-    QString adviceTopic() const { return config_.adviceTopic; }
     QString cmdTopic() const { return config_.cmdTopic; }
     QString ackTopic() const { return config_.ackTopic; }
     int keepAliveMisses() const { return keepAliveMisses_; }

@@ -93,7 +93,6 @@ public:
     void setEdgeMqttConfig(const QString &host, quint16 port, const QString &topic,
                            const QString &caFile = {}, const QString &certFile = {},
                            const QString &keyFile = {},
-                           const QString &adviceTopic = {},
                            const QString &certificatePin = {},
                            const QString &statusTopic = {}, const QString &cmdTopic = {},
                            const QString &ackTopic = {});

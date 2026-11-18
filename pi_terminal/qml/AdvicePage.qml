@@ -191,36 +191,18 @@ Item {
     }
 
     // ------------------------------------------------------ 视图分段
-    // 产品要求（2026-11-17）：个人 / 集体 / 夜间用同一页的分段标签切换，不做子页面。
+    // v2.3 §2.2/§4.6：端侧只展示个人（user-side）与夜间（本地推理）两类建议；
+    // server-side 的集体建议只上行给边，端上不做回显。
     // 切换只换右栏内容；页头、左栏（助手身份与模块汇总）保持不动，避免整页重排。
     property int viewSection: 0
-    readonly property var viewSectionLabels: [I18n.t("个人"), I18n.t("集体"), I18n.t("夜间")]
+    readonly property var viewSectionLabels: [I18n.t("个人"), I18n.t("夜间")]
     // 分段高度收在 44dp：1024×600 上页头已经很占地方，胶囊不能照搬 CreditsPage 的 56。
     readonly property real viewSegmentHeight: 44 * Theme.scaleFactor
     function selectViewSection(index) {
         if (index === root.viewSection) return
         root.viewSection = index
-        // 集体建议来自 advice.history 的 collective 段（只有拉历史时才下发），
-        // 切过去时静默刷新一次；失败就保持空态，不弹错打断用户。
-        if (index === 1 && typeof hypervisorClient !== "undefined")
-            hypervisorClient.requestAdviceHistory()
     }
-    // 集体/夜间都是扁平列表：统一成卡片模型，sourceLabel 决定卡片右下角的来源文案。
-    readonly property var collectiveRows: {
-        const rows = hypervisorClient.adviceCollective || []
-        const out = []
-        for (let i = 0; i < rows.length; ++i) {
-            const row = rows[i]
-            out.push({ text: row.text || "", risk: row.risk || "info",
-                       confidence: row.confidence || 0,
-                       module_id: row.module_id || 0,
-                       generated_at: row.generated_at || 0,
-                       riskText: row.risk === "alert" ? I18n.t("高风险")
-                               : row.risk === "watch" ? I18n.t("关注") : I18n.t("提示"),
-                       sourceLabel: I18n.t("群体聚合") })
-        }
-        return out
-    }
+    // 夜间是扁平列表：统一成卡片模型，sourceLabel 决定卡片右下角的来源文案。
     readonly property var nightRows: {
         const rows = hypervisorClient.nightAdvice || []
         const out = []
@@ -236,8 +218,7 @@ Item {
         return out
     }
     readonly property int sectionItemCount:
-        root.viewSection === 1 ? root.collectiveRows.length
-        : root.viewSection === 2 ? root.nightRows.length
+        root.viewSection === 1 ? root.nightRows.length
         : root.visibleAdviceCount
     // 方案 §5.2：边链路状态在界面上要看得见（原来只有调试面板里才有）。
     readonly property string edgeStatusLabel: {
@@ -431,7 +412,7 @@ Item {
                             id: adviceSectionChip
                             required property string modelData
                             required property int index
-                            width: (adviceSegmented.width - 16 * Theme.scaleFactor) / 3
+                            width: (adviceSegmented.width - 16 * Theme.scaleFactor) / 2
                             height: parent.height
                             radius: height / 2
                             color: root.viewSection === adviceSectionChip.index
@@ -753,8 +734,7 @@ Item {
                                     objectName: "adviceSectionTitle"
                                     Layout.fillWidth: true
                                     fontPixelSize: Theme.fontLabel
-                                    text: root.viewSection === 1 ? I18n.t("集体建议")
-                                        : root.viewSection === 2 ? I18n.t("夜间建议")
+                                    text: root.viewSection === 1 ? I18n.t("夜间建议")
                                         : I18n.t("建议")
                                 }
                                 CarText {
@@ -877,54 +857,10 @@ Item {
                                     onClicked: root.visibleCount += root.pageSize
                                 }
                             }
-
-                            // ---------------- 集体：匿名群体聚合（不是本机数据）
-                            ColumnLayout {
-                                objectName: "adviceSectionCollective"
-                                visible: root.viewSection === 1
-                                Layout.fillWidth: true
-                                spacing: adviceColumn.spacing
-
-                                CarText {
-                                    objectName: "adviceCollectiveHint"
-                                    Layout.fillWidth: true
-                                    wrapMode: Text.Wrap
-                                    fontPixelSize: Theme.fontNote
-                                    subdued: true
-                                    text: I18n.t("群体聚合：同型号设备的匿名汇总，不是本机数据。")
-                                }
-
-                                Repeater {
-                                    model: root.collectiveRows
-                                    delegate: flatAdviceCard
-                                }
-
-                                ColumnLayout {
-                                    Layout.fillWidth: true
-                                    Layout.topMargin: Theme.gap
-                                    spacing: Theme.gap / 2
-                                    visible: root.collectiveRows.length === 0
-                                    CarText {
-                                        Layout.fillWidth: true
-                                        horizontalAlignment: Text.AlignHCenter
-                                        fontPixelSize: Theme.fontLabel
-                                        text: I18n.t("暂无集体建议")
-                                    }
-                                    CarText {
-                                        Layout.fillWidth: true
-                                        horizontalAlignment: Text.AlignHCenter
-                                        wrapMode: Text.Wrap
-                                        fontPixelSize: Theme.fontNote
-                                        subdued: true
-                                        text: I18n.t("同型号设备达到匿名聚合阈值后出现")
-                                    }
-                                }
-                            }
-
                             // ---------------- 夜间：静默时段自动产生的建议
                             ColumnLayout {
                                 objectName: "adviceSectionNight"
-                                visible: root.viewSection === 2
+                                visible: root.viewSection === 1
                                 Layout.fillWidth: true
                                 spacing: adviceColumn.spacing
 
@@ -1557,7 +1493,7 @@ Item {
         }
     }
 
-    // 集体/夜间共用的只读卡片：视觉沿用个人建议卡（风险底色 + 正文 + 元信息行），
+    // 夜间只读卡片：视觉沿用个人建议卡（风险底色 + 正文 + 元信息行），
     // 但不带「忽略」——忽略规则只对当前用户的个人建议生效，群体/夜间数据上放忽略
     // 按钮会让人误以为能影响别人看到的内容。
     Component {

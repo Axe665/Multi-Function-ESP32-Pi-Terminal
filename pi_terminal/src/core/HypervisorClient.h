@@ -131,8 +131,6 @@ class HypervisorClient : public QObject {
     // 方案 §4.5：历史建议（advice.history）。与 advice 分开，避免覆盖当前建议流。
     Q_PROPERTY(QVariantList adviceHistory READ adviceHistory NOTIFY adviceHistoryChanged)
     Q_PROPERTY(bool adviceHistoryLoading READ adviceHistoryLoading NOTIFY adviceHistoryChanged)
-    // 方案 §4.6-4：边/云返回的集体建议（source=edge，subject 为空）。
-    Q_PROPERTY(QVariantList adviceCollective READ adviceCollective NOTIFY adviceCollectiveChanged)
     // 夜间自动推理（未登录也生效）：开关 + 静默时段。
     Q_PROPERTY(QVariantList nightAdvice READ nightAdvice NOTIFY nightAdviceChanged)
     Q_PROPERTY(bool nightAdviceEnabled READ nightAdviceEnabled NOTIFY nightAdviceSettingsChanged)
@@ -173,7 +171,6 @@ public:
     bool adviceReadOnly() const { return adviceReadOnly_; }
     QVariantList adviceHistory() const { return adviceHistory_; }
     bool adviceHistoryLoading() const { return adviceHistoryLoading_; }
-    QVariantList adviceCollective() const { return adviceCollective_; }
     QVariantList nightAdvice() const { return nightAdvice_; }
     bool nightAdviceEnabled() const;
     // 夜间设置：enabled + 静默时段（分钟数，允许跨零点）。
@@ -228,7 +225,6 @@ signals:
     void pastelEggUnlockedChanged();
     void adviceChanged();
     void adviceHistoryChanged();
-    void adviceCollectiveChanged();
     void adviceErrorChanged();
     // daemon 确认受理（status=pending）后才发：UI 据此才打开「推理中」弹窗，
     // 避免 NO_ADVICE 这类即时拒绝时弹窗一闪而过。
@@ -336,7 +332,6 @@ private:
     QString lastError_;
     QVariantList advice_;
     QVariantList adviceHistory_;
-    QVariantList adviceCollective_;
     QVariantList nightAdvice_;
     QString adviceError_;
     int featureMetricCount_ = -1;   // -1 = 未知

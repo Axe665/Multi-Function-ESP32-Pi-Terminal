@@ -815,20 +815,6 @@ QVariantMap HypervisorClient::requestAdviceHistory()
         // 历史与当前建议流分开存：历史页只读，不能覆盖「提建议」出来的结果。
         adviceHistory_ = items;
         emit adviceHistoryChanged();
-        QVariantList collective;
-        for (const QJsonValue &value : advice.value(QStringLiteral("collective")).toArray()) {
-            const QJsonObject item = value.toObject();
-            QVariantMap row;
-            row.insert(QStringLiteral("text"), item.value(QStringLiteral("text")).toString());
-            row.insert(QStringLiteral("risk"), item.value(QStringLiteral("risk")).toString());
-            row.insert(QStringLiteral("confidence"), item.value(QStringLiteral("confidence")).toDouble());
-            row.insert(QStringLiteral("module_id"), item.value(QStringLiteral("module_id")).toInt());
-            row.insert(QStringLiteral("source"), item.value(QStringLiteral("source")).toString());
-            row.insert(QStringLiteral("generated_at"), item.value(QStringLiteral("generated_at")).toDouble());
-            collective.append(row);
-        }
-        adviceCollective_ = collective;
-        emit adviceCollectiveChanged();
     });
     return {{QStringLiteral("ok"), true}};
 }

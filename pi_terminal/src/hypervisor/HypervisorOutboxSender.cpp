@@ -83,9 +83,7 @@ OutboxSender::OutboxSender(QObject *parent) : QObject(parent)
             handleAck(payload, now);
             return;
         }
-        if (!store_) return;
-        if (!config_.mqttAdviceTopic.isEmpty() && topic != config_.mqttAdviceTopic) return;
-        ingestAdvice(*store_, payload, now);
+        // v2.3 §5.2：下行只有 cmd / ack；advice 是端→边方向，端侧不再订阅。
     });
     // 断线时未收到 PUBACK 的行不能永远留在 inflight：按可重试失败交还 outbox。
     connect(mqtt_, &MqttClient::closed, this, [this] {
@@ -101,7 +99,6 @@ void OutboxSender::setConfig(const Config &config)
     mqtt.host = config_.mqttHost;
     mqtt.port = config_.mqttPort == 0 ? 8883 : config_.mqttPort;
     mqtt.topic = config_.mqttTopic;
-    mqtt.adviceTopic = config_.mqttAdviceTopic;
     mqtt.cmdTopic = config_.mqttCmdTopic;
     mqtt.ackTopic = config_.mqttAckTopic;
     mqtt.caFile = config_.mqttCaFile;
@@ -441,7 +438,8 @@ void OutboxSender::send(AnalyticsStore &store, const AnalyticsStore::OutboxRow &
     connect(reply, &QNetworkReply::finished, this, [this, &store, row, reply] {
         const qint64 now = QDateTime::currentMSecsSinceEpoch();
         const bool ok = reply->error() == QNetworkReply::NoError;
-        const QByteArray body = reply->readAll();
+        // v2.3 §5.2：响应体里不再承载建议，读掉即可（否则连接不能复用）。
+        reply->readAll();
         const bool pinMismatch = reply->property("pinMismatch").toBool();
         reply->deleteLater();
         if (pinMismatch) {
@@ -453,7 +451,6 @@ void OutboxSender::send(AnalyticsStore &store, const AnalyticsStore::OutboxRow &
         if (ok) {
             store.markOutboxSent(row.id, now);
             ++delivered_;
-            ingestAdvice(store, body, now);
         } else {
             retryOrDrop(store, row.id, row.tries + 1, now);
             ++failed_;
@@ -461,59 +458,9 @@ void OutboxSender::send(AnalyticsStore &store, const AnalyticsStore::OutboxRow &
     });
 }
 
-void OutboxSender::setIdentity(const QString &deviceId, const QString &edgeId)
+void OutboxSender::setIdentity(const QString &deviceId)
 {
     config_.deviceId = deviceId.isEmpty() ? QStringLiteral("orpi-terminal") : deviceId;
-    config_.edgeId = edgeId.isEmpty() ? QStringLiteral("local-edge") : edgeId;
-}
-
-QVector<AdviceItem> OutboxSender::parseAdviceResponse(const QByteArray &body, int *moduleId,
-                                                      QString *deviceId, QString *edgeId)
-{
-    QVector<AdviceItem> out;
-    const QJsonObject root = QJsonDocument::fromJson(body).object();
-    if (moduleId) *moduleId = root.value(QStringLiteral("module_id")).toInt(0);
-    if (deviceId) *deviceId = root.value(QStringLiteral("device_id")).toString();
-    if (edgeId) *edgeId = root.value(QStringLiteral("edge_id")).toString();
-    const QJsonArray advice = root.value(QStringLiteral("advice")).toArray();
-    for (const QJsonValue &value : advice) {
-        const QJsonObject object = value.toObject();
-        AdviceItem item;
-        item.text = object.value(QStringLiteral("text")).toString().trimmed();
-        item.risk = object.value(QStringLiteral("risk")).toString();
-        item.confidence = object.value(QStringLiteral("confidence")).toDouble();
-        item.metric = object.value(QStringLiteral("metric")).toString();
-        // 输出 schema 白名单（方案 §11.1 提示注入）：只接受契约字段与取值域。
-        if (item.text.isEmpty() || item.text.size() > 512) continue;
-        if (item.risk != QLatin1String("info") && item.risk != QLatin1String("watch")
-            && item.risk != QLatin1String("alert"))
-            continue;
-        if (item.confidence < 0.0 || item.confidence > 1.0) continue;
-        out.append(item);
-    }
-    return out;
-}
-
-void OutboxSender::ingestAdvice(AnalyticsStore &store, const QByteArray &body, qint64 nowMs)
-{
-    int moduleId = 0;
-    QString deviceId;
-    QString edgeId;
-    const QVector<AdviceItem> items =
-        parseAdviceResponse(body, &moduleId, &deviceId, &edgeId);
-    // 方案 §4.6-4：返回必须属于本设备/本边；空字段按旧行为放行。
-    if ((!deviceId.isEmpty() && !config_.deviceId.isEmpty() && deviceId != config_.deviceId)
-        || (!edgeId.isEmpty() && !config_.edgeId.isEmpty() && edgeId != config_.edgeId)) {
-        ++identityMismatch_;
-        return;
-    }
-    for (AdviceItem item : items) {
-        // 方案 §8.2：边/云返回的是不可信自由文本，与本地路径一样过二次脱敏。
-        item.text = redactText(item.text);
-        // 边/云返回的是设备级建议：subject 为空，source=edge。
-        if (store.insertAdvice(QString(), moduleId, item, QStringLiteral("edge"), nowMs))
-            ++edgeAdvice_;
-    }
 }
 
 }  // namespace hypervisor

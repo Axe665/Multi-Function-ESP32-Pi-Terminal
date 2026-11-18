@@ -33,8 +33,6 @@ public:
         QString mqttHost;
         quint16 mqttPort = 8883;
         QString mqttTopic = QStringLiteral("orpi/v1/{deviceId}/telemetry");
-        // 边/云返回建议的订阅主题。
-        QString mqttAdviceTopic;
         // 方案 v2.3(1) §5.2：status 是端→边 retained；cmd / ack 是边→端。
         QString mqttStatusTopic;
         QString mqttCmdTopic;
@@ -47,9 +45,8 @@ public:
         // 方案 §4.7/§8.4：HTTPS 兜底出端（endpoint 直连边）同样要做证书固定。
         // 为空时回退 mqttCertificatePin（Engine 目前只透传一个 pin，见报告）。
         QString certificatePin;
-        // 方案 §4.6-4：返回建议只带 edge_id/device_id；端侧校验防串路。
+        // 方案 §4.6/v2.3 §5.2：batch_id = SHA256(deviceId + from + to)，端按同一算法对回。
         QString deviceId = QStringLiteral("orpi-terminal");
-        QString edgeId = QStringLiteral("local-edge");
     };
 
     explicit OutboxSender(QObject *parent = nullptr);
@@ -65,13 +62,11 @@ public:
     bool mqttReady() const { return mqtt_ && mqtt_->isReady(); }
     bool mqttSubscribed() const { return mqtt_ && mqtt_->subscribed(); }
     int mqttKeepAliveMisses() const { return mqtt_ ? mqtt_->keepAliveMisses() : 0; }
-    QString mqttAdviceTopic() const { return config_.mqttAdviceTopic; }
     QString mqttStatusTopic() const { return config_.mqttStatusTopic; }
     QString mqttCmdTopic() const { return config_.mqttCmdTopic; }
     QString mqttAckTopic() const { return config_.mqttAckTopic; }
-    int identityMismatch() const { return identityMismatch_; }
-    // 与 ServerSideAggregator 的 device_id/edge_id 对齐；用于校验返回归属。
-    void setIdentity(const QString &deviceId, const QString &edgeId);
+    // 与 ServerSideAggregator 的 device_id 对齐（batch_id 计算用）。
+    void setIdentity(const QString &deviceId);
     QString mqttLastError() const { return mqttLastError_; }
 
     // 方案 §5.2：status/cmd/ack 是设备级链路，与「群体分析开关」无关。
@@ -82,7 +77,6 @@ public:
     int delivered() const { return delivered_; }
     int failed() const { return failed_; }
     int dropped() const { return dropped_; }
-    int edgeAdvice() const { return edgeAdvice_; }
     // 方案 v2.3(1) §5.2：status/cmd/ack 三条主题的自证计数（进 health）。
     int statusPublished() const { return statusPublished_; }
     int commandsHandled() const { return commandsHandled_; }
@@ -102,12 +96,6 @@ public:
     // 出端前剔除端内字段：根 _subjects 与 aggregates[]._subjects（删除权用）。
     // 边仓 Aggregate 模型 extra=forbid，残留会让整批被拒（§4.6/§8.3）。
     static QJsonObject stripInternalFields(const QJsonObject &batch);
-
-    // 方案 §4.6-4：边/云返回的集体化建议只带 edge/device/module，不带 subject。
-    // 纯函数，便于白名单单测；非法条目（空文本/未知 risk/越界 confidence）丢弃。
-    static QVector<AdviceItem> parseAdviceResponse(const QByteArray &body, int *moduleId = nullptr,
-                                                   QString *deviceId = nullptr,
-                                                   QString *edgeId = nullptr);
 
 signals:
     // 边下发的命令（cmd 主题）；engine 负责执行并把结果写回 status/日志。
@@ -130,7 +118,6 @@ private:
         int tries = 0;
     };
     void send(AnalyticsStore &store, const AnalyticsStore::OutboxRow &row);
-    void ingestAdvice(AnalyticsStore &store, const QByteArray &body, qint64 nowMs);
     void failAllInflight(qint64 nowMs);
     void expireInflight(qint64 nowMs);
     QNetworkAccessManager *manager_ = nullptr;
@@ -142,8 +129,6 @@ private:
     int delivered_ = 0;
     int failed_ = 0;
     int dropped_ = 0;
-    int edgeAdvice_ = 0;
-    int identityMismatch_ = 0;
     QString mqttLastError_;
     StatusProvider statusProvider_;
     QTimer *statusTimer_ = nullptr;

@@ -396,35 +396,6 @@ private slots:
         QVERIFY(!DeviceIdentity::certificateMatchesPin(empty, QStringLiteral("00")));
     }
 
-    // 方案 §4.6-4：边/云返回的建议只接受白名单字段与取值域。
-    void edgeAdviceResponseIsSanitized()
-    {
-        const QByteArray body = R"({
-            "edge_id":"edge-1","device_id":"dev-1","module_id":83,
-            "advice":[
-              {"text":"近 7 天收缩压缓慢上升","risk":"watch","confidence":0.72,"metric":"bp.systolic"},
-              {"text":"","risk":"info","confidence":0.5},
-              {"text":"bad risk","risk":"critical","confidence":0.5},
-              {"text":"bad confidence","risk":"info","confidence":1.5},
-              {"text":"ok info","risk":"info","confidence":0.2}
-            ]})";
-        int moduleId = 0;
-        QString deviceId;
-        QString edgeId;
-        const QVector<AdviceItem> items =
-            OutboxSender::parseAdviceResponse(body, &moduleId, &deviceId, &edgeId);
-        QCOMPARE(moduleId, 83);
-        QCOMPARE(deviceId, QStringLiteral("dev-1"));
-        QCOMPARE(edgeId, QStringLiteral("edge-1"));
-        QCOMPARE(items.size(), 2);
-        QCOMPARE(items.first().risk, QStringLiteral("watch"));
-        QCOMPARE(items.first().confidence, 0.72);
-        QCOMPARE(items.last().text, QStringLiteral("ok info"));
-        // 非 JSON / 无 advice 时返回空，不影响 outbox 送达。
-        QVERIFY(OutboxSender::parseAdviceResponse("not-json", &moduleId).isEmpty());
-        QVERIFY(OutboxSender::parseAdviceResponse("{}", nullptr).isEmpty());
-    }
-
     // 方案 §4.6：同一 subject×metric×1h 只贡献一次。
     void oneHourContributionIsDeduplicated()
     {
