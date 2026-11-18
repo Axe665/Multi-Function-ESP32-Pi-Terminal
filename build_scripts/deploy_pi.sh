@@ -145,6 +145,20 @@ fi
 echo "== 1/6 安装到 $PREFIX =="
 cmake --install "$BUILD" --prefix "$PREFIX"
 
+# 内置第三方库（OpenSSL / mbedTLS / SQLCipher）随仓库分发，目标机不保证有同 SONAME
+# 的系统库：Debian 有 libmbedtls14 提供 libmbedcrypto.so.7，Arch 系给的是 mbedtls 3.x
+# （SONAME .so.16），装上会直接 not found 起不来。主程序的 RUNPATH 已含
+# $ORIGIN/../lib/orange-pi-terminal，把 deps 里的共享库一并放进去自洽即可。
+DEPS_LIB_DIR="$ROOT/third_party/deps/lib/$LIB_MULTIARCH"
+if [ -d "$DEPS_LIB_DIR" ]; then
+    install -d "$PREFIX/lib/orange-pi-terminal"
+    for _dep in "$DEPS_LIB_DIR"/*.so*; do
+        [ -e "$_dep" ] || continue
+        cp -a "$_dep" "$PREFIX/lib/orange-pi-terminal/"
+    done
+    unset _dep
+fi
+
 # 开发机 Qt 在 /opt（目标机是发行版系统 Qt，ldconfig 直接可见）。
 # cmake --install 只保留 INSTALL_RPATH（$ORIGIN/...），Qt 路径会丢；
 # 这里统一补齐，否则 network_proxy / file-daemon / 主程序都起不来。
