@@ -26,7 +26,18 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # （cmake -B build），实际开发机常用 build-x86，写死一个必然踩空。
 resolve_build_dir() {
     if [ "$#" -gt 0 ] && [ -n "$1" ]; then
-        printf '%s' "$1"
+        case "$1" in
+            /*) printf '%s' "$1"; return 0 ;;
+        esac
+        # 相对路径先按 pi_terminal/ 解析，再退回仓库根目录。
+        # 不能直接交给 cmake --install 按 cwd 解析：仓库根目录历史上出现过
+        # 同名的旧构建副本（build-x86），会被当成本次构建，装进早已删掉的
+        # install 规则（实测报 IModulePlugin.h 找不到）。
+        if [ -f "$ROOT/pi_terminal/$1/CMakeCache.txt" ]; then
+            printf '%s' "$ROOT/pi_terminal/$1"
+        else
+            printf '%s' "$ROOT/$1"
+        fi
         return 0
     fi
     local candidate
