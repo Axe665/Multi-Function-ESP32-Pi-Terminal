@@ -920,13 +920,13 @@ QJsonObject HypervisorEngine::record(const QJsonObject &params, Session *session
     // 本地模型只在用户点「提建议」时经 advise 触发，避免 Pi 3B 被推理拖垮。
     const QVector<AdviceItem> items = rules_.evaluate(snapshot, input.moduleId, nowMs, session->locale, true);
     const int ruleCount = items.size();
-    // 说明：ONNX 模型（IAdviceModel）目前没有接入 advise 主路径，modelItems 恒为空，
-    // 所以这里 origin 恒为 rule。保留该变量是为了将来接入模型判定时不必改结构。
-    const QVector<AdviceItem> modelItems;
+    // record 路径只走规则（方案 §4.3：规则路径默认、纯 C++、<5 ms），模型判定在
+    // user-side 的 advise() 里才参与。原来这里留了个恒空的 modelItems 和恒为
+    // "rule" 的三元表达式，容易让人误以为模型建议会从这里落库。
+    Q_UNUSED(ruleCount);
     if (!items.isEmpty()) {
-        const QString origin = ruleCount == 0 && !modelItems.isEmpty() ? QStringLiteral("model")
-                                                                       : QStringLiteral("rule");
-        result.insert(QStringLiteral("advice"), adviceFor(QString(), input.moduleId, items, nowMs, origin));
+        result.insert(QStringLiteral("advice"),
+                      adviceFor(QString(), input.moduleId, items, nowMs, QStringLiteral("rule")));
         // 方案 §4.2/§8.1：建议文本进 analytics.advice（L3，365 天保留）。
         for (const AdviceItem &item : items)
             analytics_.insertAdvice(session->userKey, input.moduleId, item,
@@ -941,6 +941,22 @@ void HypervisorEngine::onAdviceGenerated(const QString &requestId, const QString
                                          const QHash<QString, AdviceTextWriter::Result> &results)
 {
     Q_UNUSED(userKey);
+    // 先记录本次真实结果，再处理业务——pending 可能已因超时被清掉（那时上面会
+    // 早退），但 health 仍应反映「这个后端到底能不能写出文案」。
+    QString textOrigin = QStringLiteral("rule_template");
+    QString textReject;
+    for (auto r = results.constBegin(); r != results.constEnd(); ++r) {
+        if (r->ok && r->origin == QLatin1String("llama")) {
+            textOrigin = QStringLiteral("llama");
+            textReject.clear();
+            break;
+        }
+        if (textReject.isEmpty()) textReject = r->rejectReason;
+    }
+    lastTextOrigin_ = textOrigin;
+    lastTextReject_ = textReject;
+    lastTextAtMs_ = currentTimeMs();
+
     auto it = pendingAdvice_.find(requestId);
     if (it == pendingAdvice_.end()) return;
     PendingAdvice pending = it.value();
@@ -1040,6 +1056,17 @@ void HypervisorEngine::tickNightAdvice(qint64 nowMs)
         {QStringLiteral("rule_id"), QStringLiteral("night.auto")},
         {QStringLiteral("generated_at"), static_cast<double>(nowMs)},
     });
+    // 方案 §4.2/§8.1：夜间建议也是 L3 建议文本，应与个人建议一样落 analytics.advice，
+    // 否则它只存在于广播帧里——重启即失、历史页永远查不到（原来就是这样）。
+    // subject 用 lastUserKey_：夜间推理是「该用户」的本地兜底，不是设备级。
+    if (!lastUserKey_.isEmpty() && analytics_.isOpen()) {
+        AdviceItem stored;
+        stored.text = text;
+        stored.risk = risk;
+        stored.confidence = 0.6;
+        stored.ruleId = QStringLiteral("night.auto");
+        analytics_.insertAdvice(lastUserKey_, moduleId, stored, QStringLiteral("rule"), nowMs);
+    }
     const QJsonObject advice{
         {QStringLiteral("schema"), QStringLiteral("orpi.advice.v1")},
         {QStringLiteral("module_id"), moduleId},
@@ -1306,10 +1333,14 @@ QJsonObject HypervisorEngine::health(qint64 nowMs) const
             {QStringLiteral("error"), advertiser_ ? advertiser_->lastError() : QString()},
         }},
         {QStringLiteral("advice_text"), QJsonObject{
+            // available 只表示「可执行文件在」，不代表能出文案（见 last_origin）。
             {QStringLiteral("available"), adviceTextAvailable_},
             {QStringLiteral("model"), QFileInfo(writer_.modelPath()).fileName()},
             {QStringLiteral("max_chars"), AdviceTextWriter::kMaxChars},
             {QStringLiteral("timeout_ms"), AdviceTextWriter::kDefaultTimeoutMs},
+            {QStringLiteral("last_origin"), lastTextOrigin_},
+            {QStringLiteral("last_reject"), lastTextReject_},
+            {QStringLiteral("last_ok_ms"), static_cast<double>(lastTextAtMs_)},
         }},
         {QStringLiteral("quality"), qualityReport()},
     });

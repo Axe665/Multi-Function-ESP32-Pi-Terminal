@@ -73,10 +73,17 @@ QJsonObject recordParams(int moduleId, qint64 ts, int systolic)
 }
 
 // 与 performance_budget_test 相同的同步 IPC 调用（一帧一响应，5 s 保护）。
+// 按 request id 取响应，而不是「读到第一帧就返回」。
+//
+// 原来的实现不带 id 比对：daemon 若把上一条请求的响应留在缓冲里（压测时
+// record 与 health 背靠背），这里就会把 record 的 result 当成 health 的，
+// 于是 quality 恒为空、accepted 恒为 0 —— 测试看起来在跑，其实读错了帧。
+// 这也是为什么 record_rtt_p95_ms 一直是 0：读到的都是已经到达的旧帧。
 QJsonObject socketCall(QLocalSocket *socket, const QString &method, const QJsonObject &params)
 {
+    const QString requestId = ipc::newId();
     QString encodeError;
-    const QByteArray frame = ipc::encode(ipc::request(ipc::newId(), method, params), &encodeError);
+    const QByteArray frame = ipc::encode(ipc::request(requestId, method, params), &encodeError);
     if (frame.isEmpty()) return {};
     socket->write(frame);
     socket->flush();
@@ -84,12 +91,15 @@ QJsonObject socketCall(QLocalSocket *socket, const QString &method, const QJsonO
     QElapsedTimer timer;
     timer.start();
     while (timer.elapsed() < 5000) {
-        if (buffer.size() >= 4) {
+        while (buffer.size() >= 4) {
             const quint32 declared = qFromLittleEndian<quint32>(buffer.constData());
-            if (buffer.size() >= static_cast<int>(declared) + 4) {
-                QString decodeError;
-                return ipc::decode(buffer.left(static_cast<int>(declared) + 4), &decodeError);
-            }
+            if (buffer.size() < static_cast<int>(declared) + 4) break;
+            const QByteArray one = buffer.left(static_cast<int>(declared) + 4);
+            buffer.remove(0, static_cast<int>(declared) + 4);
+            QString decodeError;
+            const QJsonObject response = ipc::decode(one, &decodeError);
+            if (response.value(QStringLiteral("id")).toString() == requestId) return response;
+            // 过期帧（上一条请求的迟到响应）直接丢弃，继续等本次的。
         }
         if (socket->bytesAvailable() == 0 && !socket->waitForReadyRead(100)) continue;
         buffer += socket->readAll();
@@ -228,8 +238,12 @@ private slots:
         const qint64 finalKb = procStatusKb("VmRSS:", statusPath);
         QJsonObject tail;
         if (stillRunning && socketUp) tail = socketCall(&socket, QStringLiteral("health"), {});
-        const QJsonObject quality =
-            tail.value(QStringLiteral("result")).toObject().value(QStringLiteral("quality")).toObject();
+        const QJsonObject result = tail.value(QStringLiteral("result")).toObject();
+        const QJsonObject quality = result.value(QStringLiteral("quality")).toObject();
+        // 对账失败时最需要知道的是「health 到底回了什么」——没有这行，
+        // accepted=0 既可能是计数没加，也可能是读取路径错，排查只能靠猜。
+        if (quality.isEmpty())
+            qInfo().noquote() << "soak: health tail =" << QJsonDocument(tail).toJson(QJsonDocument::Compact);
         const int accepted =
             quality.value(QStringLiteral("records")).toObject().value(QStringLiteral("accepted")).toInt();
 

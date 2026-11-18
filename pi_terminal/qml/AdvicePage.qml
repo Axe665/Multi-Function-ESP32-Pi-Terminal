@@ -248,6 +248,21 @@ Item {
         return I18n.t("连接中…")
     }
 
+    // 空态必须区分「建议服务不可用」与「确实没有数据」。
+    // 原来三处空态都直接说「没有建议」，把断链/未安装/未登录伪装成正常，
+    // 用户会以为规则没命中而反复点「提建议」。
+    readonly property string serviceUnavailableHint: {
+        if (typeof hypervisorClient === "undefined") return I18n.t("建议服务未配置")
+        const state = hypervisorClient.connected ? hypervisorClient.status : "offline"
+        // 正常态与「规则跑过但没命中」都返回空串，交给调用方显示自己的空态文案。
+        if (state === "ready" || state === "refreshing" || state === "no_advice") return ""
+        if (state === "waiting_login") return I18n.t("未登录，建议服务不可用")
+        if (state === "not_ready") return I18n.t("建议服务正在初始化")
+        if (state === "unavailable") return I18n.t("建议服务未安装")
+        if (state === "error") return I18n.t("建议服务不可用：%1").arg(hypervisorClient.lastError || "?")
+        return I18n.t("建议服务连接中…")
+    }
+
     function riskLabel(risk) {
         return risk === "alert" ? I18n.t("高风险")
              : risk === "watch" ? I18n.t("关注") : I18n.t("提示")
@@ -685,7 +700,15 @@ Item {
                                         onClicked: {
                                             root.selectedModuleId = modelData.moduleId
                                             if (modelData.moduleId > 0)
-                                                hypervisorClient.refresh(modelData.moduleId)
+                                                // refresh 返回 false 时给出原因：
+                                                // NOT_READY / BUSY / STORAGE_UNAVAILABLE
+                                                // 原来直接把返回值丢掉，点了没反应像是卡死。
+                                                if (!hypervisorClient.refresh(modelData.moduleId)) {
+                                                    root.notifyRequested(
+                                                        I18n.t("刷新失败"),
+                                                        I18n.t("原因：%1").arg(hypervisorClient.lastRefreshError()),
+                                                        false)
+                                                }
                                         }
                                     }
                                 }
@@ -839,14 +862,16 @@ Item {
                                         Layout.fillWidth: true
                                         horizontalAlignment: Text.AlignHCenter
                                         fontPixelSize: Theme.fontLabel
-                                        text: I18n.t("暂时没有建议")
+                                        text: root.serviceUnavailableHint || I18n.t("暂时没有建议")
                                     }
                                     CarText {
                                         Layout.fillWidth: true
                                         horizontalAlignment: Text.AlignHCenter
                                         subdued: true
                                         wrapMode: Text.Wrap
-                                        text: I18n.t("规则会在数据上报时自动评估。想立刻看结果，点「提建议」。")
+                                        text: root.serviceUnavailableHint
+                                              ? I18n.t("服务恢复后会自动刷新；也可以先检查守护进程是否在运行。")
+                                              : I18n.t("规则会在数据上报时自动评估。想立刻看结果，点「提建议」。")
                                     }
                                 }
 
@@ -887,7 +912,7 @@ Item {
                                         Layout.fillWidth: true
                                         horizontalAlignment: Text.AlignHCenter
                                         fontPixelSize: Theme.fontLabel
-                                        text: I18n.t("夜间推理未产生建议")
+                                        text: root.serviceUnavailableHint || I18n.t("夜间推理未产生建议")
                                     }
                                     CarText {
                                         Layout.fillWidth: true
@@ -1273,7 +1298,13 @@ Item {
                         objectName: "adviceHistoryRefresh"
                         iconName: "refresh"
                         label: I18n.t("刷新")
-                        onClicked: hypervisorClient.requestAdviceHistory()
+                        onClicked: {
+                            const result = hypervisorClient.requestAdviceHistory()
+                            if (!result.ok) {
+                                root.notifyRequested(I18n.t("无法读取历史"),
+                                                     result.error || I18n.t("不可用"), true)
+                            }
+                        }
                     }
                     IconButton {
                         objectName: "adviceHistoryBack"
@@ -1296,7 +1327,9 @@ Item {
                              && (hypervisorClient.adviceHistory || []).length === 0
                     subdued: true
                     wrapMode: Text.Wrap
-                    text: I18n.t("还没有历史建议。规则建议会在数据上报时自动产生。")
+                    text: hypervisorClient.adviceHistoryError
+                          ? I18n.t("历史拉取失败：%1").arg(hypervisorClient.adviceHistoryError)
+                          : I18n.t("还没有历史建议。规则建议会在数据上报时自动产生。")
                 }
 
                 RowLayout {
@@ -1549,7 +1582,10 @@ Item {
         target: hypervisorClient
         // daemon 受理（pending）后才显示「推理中」，避免瞬开瞬关。
         function onAdviceGenerationStarted() {
-            console.log("ADVICE_GENERATION_STARTED")
+            // 只有用户点了「提建议」才弹进度、暂停后台媒体；
+            // 自动云推理（定时/早上补报）走同一条 advice.req，用户没有操作，
+            // 弹窗和 pauseBackground 都会变成打扰。
+            if (!hypervisorClient.adviceRequestByUser) return
             localInferencePopup.show("generating", "")
             systemTools.pauseBackground()
         }

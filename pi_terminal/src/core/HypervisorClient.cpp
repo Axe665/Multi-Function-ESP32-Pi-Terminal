@@ -110,7 +110,11 @@ HypervisorClient::HypervisorClient(QObject *parent) : QObject(parent)
         advice_ = items;
         emit adviceChanged();
         // L1-out 的建议来自边/云端本地模型，端侧按 api 展示（方案 §4.5）。
-        emit adviceCompleted(lastModuleId_, items, QStringLiteral("api"), QString());
+        // 同一次推理已经发过本地结果时，这里只更新界面，不再发第二个完成事件。
+        if (!adviceCompletedEmitted_) {
+            adviceCompletedEmitted_ = true;
+            emit adviceCompleted(lastModuleId_, items, QStringLiteral("api"), QString());
+        }
         if (database_ && database_->isOpen()) {
             if (security::AuditLog *audit = database_->audit()) {
                 audit->record(database_->openUserId(), security::AuditAction::L1Out,
@@ -175,6 +179,13 @@ void HypervisorClient::syncSession()
     connected_ = false;
     advice_.clear();
     emit adviceChanged();
+    // 夜间建议与历史都是「某个 subject」的数据，换用户必须清，
+    // 否则新用户会看到上一位的健康趋势（syncSession 原来只清 advice_）。
+    nightAdvice_.clear();
+    emit nightAdviceChanged();
+    adviceHistory_.clear();
+    adviceHistoryError_.clear();
+    emit adviceHistoryChanged();
     if (socket_) {
         socket_->abort();
         socket_->deleteLater();
@@ -341,6 +352,12 @@ void HypervisorClient::onSocketDisconnected(const QString &error)
         socket_ = nullptr;
     }
     pending_.clear();
+    // 历史页的 loading 只由回调复位，断线时回调永远不会来 → 页面永久转圈。
+    // 这里显式收尾并记下原因，UI 才能显示「因断线未取到」而不是一直等。
+    adviceHistoryLoading_ = false;
+    adviceHistoryError_ = QStringLiteral("disconnected");
+    pendingAdviceRequestId_.clear();
+    emit adviceHistoryChanged();
     if (!stopping_ && !userId_.isEmpty()) {
         setStatus(QStringLiteral("disconnected"), error);
         scheduleReconnect();
@@ -787,17 +804,27 @@ void HypervisorClient::ignoreAdvice(int moduleId, const QString &ruleId, const Q
 
 QVariantMap HypervisorClient::requestAdviceHistory()
 {
-    if (!helloDone_ || !connected_)
+    if (!helloDone_ || !connected_) {
+        adviceHistoryError_ = QStringLiteral("not connected");
+        emit adviceHistoryChanged();
         return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("not connected")}};
+    }
     adviceHistoryLoading_ = true;
+    adviceHistoryError_.clear();
     emit adviceHistoryChanged();
     sendRequest(QStringLiteral("advice.history"), {{QStringLiteral("limit"), 100}},
                 [this](const QJsonObject &response) {
         adviceHistoryLoading_ = false;
         if (!response.value(QStringLiteral("ok")).toBool()) {
+            const QJsonObject error = response.value(QStringLiteral("error")).toObject();
+            adviceHistoryError_ = error.value(QStringLiteral("code")).toString();
+            if (adviceHistoryError_.isEmpty())
+                adviceHistoryError_ = response.value(QStringLiteral("error")).toString();
+            if (adviceHistoryError_.isEmpty()) adviceHistoryError_ = QStringLiteral("FAILED");
             emit adviceHistoryChanged();
             return;
         }
+        adviceHistoryError_.clear();
         const QJsonObject advice = response.value(QStringLiteral("result")).toObject();
         QVariantList items;
         for (const QJsonValue &value : advice.value(QStringLiteral("items")).toArray()) {
@@ -807,7 +834,8 @@ QVariantMap HypervisorClient::requestAdviceHistory()
             row.insert(QStringLiteral("risk"), item.value(QStringLiteral("risk")).toString());
             row.insert(QStringLiteral("confidence"), item.value(QStringLiteral("confidence")).toDouble());
             row.insert(QStringLiteral("module_id"), item.value(QStringLiteral("module_id")).toInt());
-            row.insert(QStringLiteral("ruleId"), item.value(QStringLiteral("rule_id")).toString());
+            // advice 表没有 rule_id 列，daemon 也不返回它——原来读出来永远是空串，
+            // 反而让来源标签依赖一个不存在的字段。历史行只用 source（rule/model）。
             row.insert(QStringLiteral("source"), item.value(QStringLiteral("source")).toString());
             row.insert(QStringLiteral("generated_at"), item.value(QStringLiteral("generated_at")).toDouble());
             items.append(row);
@@ -827,13 +855,18 @@ QVariantMap HypervisorClient::refreshHealth()
                 [this](const QJsonObject &response) {
         if (!response.value(QStringLiteral("ok")).toBool()) return;
         health_ = response.value(QStringLiteral("result")).toObject().toVariantMap();
+        // 边在线/离线会改变 cloudAdviceInUse()：翻转时重推夜间开关，
+        // 让「云在用时本地不跑、云退出后本地恢复」真正生效。
+        if (cloudAdviceInUse() != lastCloudInUseSent_) pushNightAdvice();
         emit healthChanged();
     });
     return {{QStringLiteral("ok"), true}};
 }
 
-QVariantMap HypervisorClient::requestLocalAdvice()
+QVariantMap HypervisorClient::requestLocalAdvice(bool userInitiated)
 {
+    adviceRequestByUser_ = userInitiated;
+    adviceCompletedEmitted_ = false;
     if (!connected_)
         return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("not connected")}};
     if (!helloDone_) {
@@ -850,7 +883,6 @@ QVariantMap HypervisorClient::requestLocalAdvice()
         return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("no_data")}};
     }
     localInference_ = true; emit localInferenceChanged();
-    adviceReadOnly_ = false;
     emit stateChanged();
     const QString requestId = QUuid::createUuid().toString(QUuid::WithoutBraces);
     // 未 refresh 过时 lastModuleId_ 为 0，HV 会拒绝；这里退回 83（无头/mock 模块号）。
@@ -906,6 +938,15 @@ QVariantMap HypervisorClient::requestLocalAdvice()
         applyAdvicePayload(result.value(QStringLiteral("advice")).toObject());
         localInference_ = false; emit localInferenceChanged();
         emit stateChanged();
+        // 方案 §4.5：本地结果也是一次「完成」。原来只有 refresh/L1-out 发这个事件，
+        // 导致建议页点「提建议」拿到结果后不播报（语音只在别的路径响）。
+        // 自动云推理由 QML 用 adviceRequestByUser 过滤，不会打扰用户。
+        if (!advice_.isEmpty()) {
+            const QVariantMap first = advice_.first().toMap();
+            adviceCompletedEmitted_ = true;
+            emit adviceCompleted(first.value(QStringLiteral("module_id")).toInt(),
+                                 advice_, adviceSource_, QString());
+        }
         // 方案 §4.5：user-side 默认出端。本地先回一版，随后把脱敏趋势交给
         // 边/云端模型；成功则覆盖本地结果（source=api），失败保留本地。
         maybeRequestL1Out(generation_);
@@ -959,11 +1000,26 @@ void HypervisorClient::pushNightAdvice()
 {
     if (!helloDone_ || !connected_) return;
     const QVariantMap config = nightAdviceSettings();
+    // 方案 §4.3/§8.5：夜间推理是「云端不可用时的端侧兜底」。云端在用时必须让
+    // daemon 真的停下本地夜间推理——只把设置页置灰是不够的，否则两边同时跑
+    // （Pi 3B 上本地文案模型 15–45 s，会和云请求抢 CPU 与模型子进程）。
+    const bool cloudInUse = cloudAdviceInUse();
+    const bool effective = config.value(QStringLiteral("enabled")).toBool() && !cloudInUse;
+    lastCloudInUseSent_ = cloudInUse;
     sendRequest(QStringLiteral("advice.night"),
-                {{QStringLiteral("enabled"), config.value(QStringLiteral("enabled")).toBool()},
+                {{QStringLiteral("enabled"), effective},
                  {QStringLiteral("start_min"), config.value(QStringLiteral("start_min")).toInt()},
                  {QStringLiteral("end_min"), config.value(QStringLiteral("end_min")).toInt()}},
-                [](const QJsonObject &) {});
+                [this](const QJsonObject &response) {
+        // 记录 daemon 实际生效值：云端在用时它会比用户偏好更保守（enabled=false）。
+        if (!response.value(QStringLiteral("ok")).toBool()) return;
+        const QJsonObject result = response.value(QStringLiteral("result")).toObject();
+        const bool enabled = result.value(QStringLiteral("enabled")).toBool();
+        if (enabled != nightAdviceDaemonEnabled_) {
+            nightAdviceDaemonEnabled_ = enabled;
+            emit nightAdviceSettingsChanged();
+        }
+    });
 }
 
 void HypervisorClient::refreshFeatureCount()
@@ -1033,6 +1089,21 @@ QString HypervisorClient::modelStatus() const
     const bool student = QFileInfo::exists(studentDir + QStringLiteral("/shared_student_int8.orpi"));
     if (!student) return QStringLiteral("missing");
     return QStringLiteral("base");
+}
+
+bool HypervisorClient::adviceTextReady() const
+{
+    const QVariantMap adviceText = health_.value(QStringLiteral("advice_text")).toMap();
+    return adviceText.value(QStringLiteral("last_origin")).toString() == QLatin1String("llama");
+}
+
+QString HypervisorClient::adviceTextDegradedReason() const
+{
+    const QVariantMap adviceText = health_.value(QStringLiteral("advice_text")).toMap();
+    const QString origin = adviceText.value(QStringLiteral("last_origin")).toString();
+    // origin 为空 = 后端还没跑过，不编造原因；只有明确回退过才给理由。
+    if (origin.isEmpty() || origin == QLatin1String("llama")) return QString();
+    return adviceText.value(QStringLiteral("last_reject")).toString();
 }
 
 QVariantMap HypervisorClient::reportNow()
@@ -1325,7 +1396,7 @@ void HypervisorClient::requestAdvice(int generation)
                        {QStringLiteral("request_id"), requestId}};
     if (!lastRecord_.isEmpty()) params.insert(QStringLiteral("record"), lastRecord_);
     sendRequest(QStringLiteral("advice.req"), params,
-                [this, generation, requestId](const QJsonObject &response) {
+                [this, generation, requestId, moduleId](const QJsonObject &response) {
         if (generation != generation_) return;
         // 宿主发出的 request_id 必须被回显；不一致说明响应串话，丢弃。
         const QString responseId = response.value(QStringLiteral("result")).toObject()
@@ -1338,6 +1409,18 @@ void HypervisorClient::requestAdvice(int generation)
         if (response.value(QStringLiteral("ok")).toBool()) {
             const QJsonObject advice = response.value(QStringLiteral("result")).toObject()
                                            .value(QStringLiteral("advice")).toObject();
+            // 文案模型异步改写时，这里先拿到 status=pending、items 为空。
+            // 原实现把它当成功：清空列表 → status=ready → 之后 worker 的推送帧
+            // 因 pendingAdviceRequestId_ 为空被丢弃，用户看到的是「刷新后什么都没了」。
+            if (advice.value(QStringLiteral("status")).toString() == QLatin1String("pending")) {
+                pendingAdviceRequestId_ = advice.value(QStringLiteral("request_id")).toString();
+                setStatus(QStringLiteral("refreshing"));
+                return;
+            }
+            // module_id 在 advice 顶层（advice.v1 的 item 不含它）。原来没拷进行里，
+            // 导致 refresh 路径的建议 module_id 恒 0：右栏显示「模块 0」，
+            // 忽略键也按 0 号模块算，与 requestLocalAdvice 路径不一致。
+            const int adviceModuleId = advice.value(QStringLiteral("module_id")).toInt(moduleId);
             QVariantList items;
             for (const QJsonValue &value : advice.value(QStringLiteral("items")).toArray()) {
                 const QJsonObject item = value.toObject();
@@ -1346,8 +1429,8 @@ void HypervisorClient::requestAdvice(int generation)
                 row.insert(QStringLiteral("risk"), item.value(QStringLiteral("risk")).toString());
                 row.insert(QStringLiteral("confidence"), item.value(QStringLiteral("confidence")).toDouble());
                 row.insert(QStringLiteral("metric"), item.value(QStringLiteral("metric")).toString());
-                // ruleId 只给 QML 用（来源标签/忽略某条建议），不进 wiring；
-                // module_id 在 advice 顶层，不必逐条重复（advice.v1 的 item 不含它）。
+                row.insert(QStringLiteral("module_id"), adviceModuleId);
+                // ruleId 只给 QML 用（来源标签/忽略某条建议），不进 wiring。
                 row.insert(QStringLiteral("ruleId"), item.value(QStringLiteral("rule_id")).toString());
                 // 方案 §4.5 payload：items 带 generated_at（ms）。
                 row.insert(QStringLiteral("generated_at"),
@@ -1477,7 +1560,8 @@ void HypervisorClient::tickAutoAdvice()
           lastModuleId_, cloudAdviceIntervalMin_);
     // 走与「提建议」同一条链路：本地先出建议，随后 maybeRequestL1Out() 追边/云。
     // 不设置 QML 的 adviceRequestedByUser，所以不会弹「推理中」窗口。
-    requestLocalAdvice();
+    // 自动云推理：不弹「推理中」、不暂停媒体（用户没有点任何按钮）。
+    requestLocalAdvice(false);
 }
 
 bool HypervisorClient::edgeOnline() const

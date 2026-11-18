@@ -79,7 +79,6 @@ public:
     }
     bool trendModelReady() const { return trendModel_.ready(); }
     bool adviceTextAvailable() const { return writer_.available(); }
-    QString adviceTextModelPath() const { return writer_.modelPath(); }
 
     // 方案 §4.2：按模块包内 data_schema 复核 record（防篡改宿主）。
     // 目录布局 <dir>/<module_id>/manifest.json；目录不存在时回退通用校验。
@@ -225,6 +224,13 @@ private:
     // 由 availabilityChanged 同步过来的缓存（原来 health/adviceTextReady()
     // 读主线程 writer_，而那个 writer 从未配置 backend，恒为 false）。
     bool adviceTextAvailable_ = false;
+    // 方案 §4.3：文案后端的**真实**执行结果，供 health 上报。
+    // 原来 health 只有 adviceTextAvailable_（=可执行文件存在），UI 据此显示
+    // 「端侧模型就绪 · LLM」，但后端可能每次都回退规则模板（实测缺少
+    // llama-server 时 CLI 路径恒 verified=false），形成假绿。
+    QString lastTextOrigin_;   // "llama" / "rule_template" / 空=还没跑过
+    QString lastTextReject_;   // 最近一次回退原因（backend_error / unverified / ...）
+    qint64 lastTextAtMs_ = 0;
     AdviceAsyncWorker *adviceWorker_ = nullptr;
     QHash<QString, PendingAdvice> pendingAdvice_;
     // 夜间自动推理：静默时段 + 最近一次会话 subject（无登录时也允许本地推理）。

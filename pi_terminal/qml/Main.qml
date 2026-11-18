@@ -403,6 +403,19 @@ ApplicationWindow {
     // 后接着读；报时关闭时退回「收到就播」。12 h 未播则丢弃，避免播隔夜旧建议。
     property string pendingMorningAdvice: ""
     property double pendingMorningAdviceAt: 0
+    // 「早上补报」原本只挂在整点报时上，而 chimeEnabled 默认关闭——
+    // 于是补报在默认配置下永远不触发。改成独立定时器：窗口（夜间结束后 3 h）
+    // 与当天去重都在 C++ 的 reportMorningBatch() 里判，这里只负责按时敲门。
+    Timer {
+        interval: 30 * 60 * 1000
+        running: true
+        repeat: true
+        triggeredOnStart: true
+        onTriggered: {
+            if (typeof hypervisorClient === "undefined") return
+            hypervisorClient.reportMorningBatch(new Date().getHours())
+        }
+    }
     property string chimeExtra: ""
     // 全量检查发现的断线：AlarmEngine/TimeTools/WeatherTools 都声明了
     // announceRequested，但主界面从来没接，整点报时、天气播报、计时器提示
@@ -450,15 +463,23 @@ ApplicationWindow {
         function onAdviceCompleted(moduleId, items, source, error) {
             if (error || !items || items.length === 0) return
             if (!systemTools.speechAdviceEnabled) return
+            // 自动云推理（定时/早上补报）也会走一次 advice.req，用户没点任何按钮，
+            // 不该突然开口说话。
+            if (!hypervisorClient.adviceRequestByUser) return
             const first = items[0] && items[0].text ? items[0].text : ""
             if (first) Speech.say(first)
         }
-        // 夜间自动推理：daemon 广播，未登录（登录页）也要弹通知；
+        // 夜间自动推理：daemon 广播，只有**已绑定同一 subject 的会话**能收到
+        // （HypervisorServer.cpp 有意按隐私收窄：夜间建议含个人健康趋势，
+        // 未登录页与其他用户都不该看到）。锁屏但会话未过期时仍可收到。
         // 边不可达时标题带标注，说明这是纯本地推理的结果。
         function onNightAdviceReady(text, risk, edgeReachable) {
             if (!text || !text.trim() || !win.startupComplete) return
             const title = edgeReachable ? I18n.t("夜间推理") : I18n.t("夜间推理 · 边未连接")
-            win.notify(title, text, risk === "alert", I18n.t("智能建议助手"), "notifications")
+            // 第 6 个参数 false：不要让 important 通知的语音旁路绕过 nightAdviceSpeech，
+            // 语音统一由下面的分支按「默认关 / 攒到早上」策略决定。
+            win.notify(title, text, risk === "alert",
+                       I18n.t("智能建议助手"), "notifications", false)
             // 夜间语音播报默认关：夜里自动跑出来的建议只弹通知，不发声。
             // 打开后按原设计走——整点报时开着就攒到早上第一次报时一起读，
             // 没开报时才即时出声。
@@ -928,7 +949,11 @@ ApplicationWindow {
         if(/模块/.test(message))return {app:I18n.t("模块"),icon:"extension"}
         return {app:I18n.t("模块化终端"),icon:"notifications"}
     }
-    function notify(title,message,important,appName,iconName) {
+    // allowSpeech：important 通知默认会走「全量语音播报」；夜间建议需要自己控制
+    // 语音时机（默认关、开启后还要攒到早上报时），所以调用方可以显式关闭，
+    // 否则 nightAdviceSpeech 关着也会因为 risk=alert 被读出来。
+    function notify(title,message,important,appName,iconName,allowSpeech) {
+        const speechAllowed = (allowSpeech === undefined) ? true : allowSpeech
         const identity=notificationIdentity(message)
         const sourceName=appName||identity.app, sourceIcon=iconName||identity.icon
         if(notices.count && notices.get(0).message===message && notices.get(0).title===title)return
@@ -939,8 +964,8 @@ ApplicationWindow {
         notificationBanner.open();bannerTimer.interval=important?10000:5000;bannerTimer.restart()
         // 全量语音播报策略：只有 important 的通知出声（安全/连接/失败类），
         // 普通提示只进通知中心，避免把终端变成话痨。开关在「声音与语音」。
-        if(important && systemTools.speechNotifyEnabled && message)
-            Speech.say((title?title+"，":"")+message)
+        if(important && speechAllowed && systemTools.speechNotifyEnabled && message)
+            Speech.say((title?title+"，" : "")+message)
     }
     property string activeSession: ""
     property string pendingWriteInstance: ""

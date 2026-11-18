@@ -53,13 +53,23 @@ ColumnLayout {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
                 fontPixelSize: Theme.fontNote
-                color: hypervisorClient.modelStatus === "missing" ? Theme.warning : Theme.pastelSoft
+                color: (hypervisorClient.modelStatus === "missing"
+                        || !hypervisorClient.adviceTextReady) ? Theme.warning : Theme.pastelSoft
                 text: {
+                    // 判断模型（shared_student）与文案模型（270M）是两条独立的链：
+                    // 前者决定 risk/confidence，后者只把结论写成人话。
+                    // 分开如实显示——只看「有没有 gguf」会把「装了模型但后端不可用」
+                    // 报成「就绪 · LLM」（缺少 llama-server 时实际恒回退规则模板）。
                     const state = hypervisorClient.modelStatus
-                    if (state === "missing") return I18n.t("端侧模型：未部署")
-                    if (state === "base") return I18n.t("端侧模型：就绪")
-                    if (state === "head") return I18n.t("端侧模型：就绪 · head")
-                    return I18n.t("端侧模型：就绪 · head · LLM")
+                    const judge = state === "missing" ? I18n.t("未部署")
+                                : state === "base" ? I18n.t("就绪")
+                                : I18n.t("就绪 · head")
+                    const reason = hypervisorClient.adviceTextDegradedReason
+                    const writer = hypervisorClient.adviceTextReady
+                                   ? I18n.t("LLM 生成")
+                                   : reason ? I18n.t("规则模板 · %1").arg(reason)
+                                            : I18n.t("规则模板 · 尚未使用")
+                    return I18n.t("端侧模型：判断 %1 ｜ 文案 %2").arg(judge).arg(writer)
                 }
             }
             // 边证书剩余天数在「设置 → 隐私与数据」，磁盘可用与 mDNS 状态在
@@ -79,6 +89,10 @@ ColumnLayout {
                 Switch {
                     objectName: "adviceShowPastelLogo"
                     checked: hypervisorClient.showPastelLogo
+                    Binding on checked {
+                        value: hypervisorClient.showPastelLogo
+                        restoreMode: Binding.RestoreNone
+                    }
                     onToggled: hypervisorClient.showPastelLogo = checked
                     implicitHeight: Theme.hit
                 }
@@ -111,7 +125,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 fontPixelSize: Theme.fontNote
                 subdued: true
-                text: I18n.t("超时后自动放弃并回到规则建议。当前 %1 秒。")
+                text: I18n.t("本机等待上限，超时自动回到规则建议。当前 %1 秒；daemon 侧的模型子进程另有 15 秒硬超时。")
                       .arg(Math.round(systemTools.adviceTimeoutMs / 1000))
             }
             RowLayout {
@@ -225,6 +239,10 @@ ColumnLayout {
                 CarButton {
                     text: hypervisorClient.nightAdviceEnabled ? I18n.t("已开启") : I18n.t("已关闭")
                     checked: hypervisorClient.nightAdviceEnabled
+                    Binding on checked {
+                        value: hypervisorClient.nightAdviceEnabled
+                        restoreMode: Binding.RestoreNone
+                    }
                     // 云推理在用时不接受切换，避免出现「一边走云一边还在端上跑夜间」
                     enabled: hypervisorClient.nightAdviceAvailable
                     opacity: enabled ? 1.0 : 0.45
@@ -247,6 +265,10 @@ ColumnLayout {
                 Switch {
                     objectName: "adviceNightSpeechSwitch"
                     checked: hypervisorClient.nightAdviceSpeech
+                    Binding on checked {
+                        value: hypervisorClient.nightAdviceSpeech
+                        restoreMode: Binding.RestoreNone
+                    }
                     onToggled: hypervisorClient.nightAdviceSpeech = checked
                     implicitHeight: Theme.hit
                 }
@@ -281,10 +303,22 @@ ColumnLayout {
                 }
                 Item { Layout.fillWidth: true }
             }
-            Component.onCompleted: {
-                const s = hypervisorClient.nightAdviceSettings()
-                nightStartBox.currentIndex = Math.floor(s.start_min / 60)
-                nightEndBox.currentIndex = Math.floor(s.end_min / 60)
+            // 原来只在 onCompleted 里灌一次值：之后从别处（部署脚本、另一个页面、
+            // 恢复默认）改了时段，这两个下拉框不会跟回来。改成双向绑定。
+            Binding {
+                target: nightStartBox; property: "currentIndex"
+                value: Math.floor(hypervisorClient.nightAdviceSettings().start_min / 60)
+                restoreMode: Binding.RestoreNone
+            }
+            Binding {
+                target: nightEndBox; property: "currentIndex"
+                value: Math.floor(hypervisorClient.nightAdviceSettings().end_min / 60)
+                restoreMode: Binding.RestoreNone
+            }
+            // nightAdviceSettings 是派生值，变化时靠这个信号驱动上面两个 Binding。
+            Connections {
+                target: hypervisorClient
+                function onNightAdviceSettingsChanged() {}
             }
             CarText {
                 Layout.fillWidth: true
@@ -334,6 +368,10 @@ ColumnLayout {
                 Switch {
                     objectName: "adviceCloudAutoSwitch"
                     checked: hypervisorClient.cloudAdviceAuto
+                    Binding on checked {
+                        value: hypervisorClient.cloudAdviceAuto
+                        restoreMode: Binding.RestoreNone
+                    }
                     // 边不可用时置灰：没有边就只能本地推理，这个开关没有意义。
                     enabled: hypervisorClient.cloudAdviceAvailable
                              && hypervisorClient.cloudAdviceUnavailableReason === ""
@@ -389,6 +427,10 @@ ColumnLayout {
                 Switch {
                     objectName: "adviceMorningBatchSwitch"
                     checked: hypervisorClient.morningCloudBatch
+                    Binding on checked {
+                        value: hypervisorClient.morningCloudBatch
+                        restoreMode: Binding.RestoreNone
+                    }
                     enabled: hypervisorClient.cloudAdviceAvailable
                              && hypervisorClient.cloudAdviceUnavailableReason === ""
                     opacity: enabled ? 1.0 : 0.45
@@ -496,10 +538,14 @@ ColumnLayout {
                 wrapMode: Text.Wrap
                 fontPixelSize: Theme.fontNote
                 subdued: true
+                // 与建议页的 originLabel 保持同一判定顺序：payload 的 source 才是
+                // 权威来源（api=云端覆盖），origin 只表示本地产出方式。原来这里把
+                // origin 放前面，云端结果会被显示成「本地模型」。
+                // 另外 origin 枚举只有 rule/model（daemon 从不产生 llm），删掉死分支。
                 text: I18n.t("当前来源：%1").arg(
-                      hypervisorClient.adviceOrigin === "model" ? I18n.t("本地模型")
-                      : hypervisorClient.adviceOrigin === "llm" ? I18n.t("本地 LLM")
-                      : hypervisorClient.adviceSource === "api" ? I18n.t("云端") : I18n.t("本地规则"))
+                      hypervisorClient.adviceSource === "api" ? I18n.t("云端")
+                      : hypervisorClient.adviceOrigin === "model" ? I18n.t("本地模型")
+                      : I18n.t("本地规则"))
             }
             // 特征数：本次建议依据的指标条数（HypervisorClient::adviceFeatureCount，
             // daemon 侧 features.req 的 metrics 数量）。字号与本节其它说明文字一致

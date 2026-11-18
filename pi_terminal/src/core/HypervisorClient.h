@@ -55,6 +55,20 @@ class HypervisorClient : public QObject {
     Q_PROPERTY(QString adviceOrigin READ adviceOrigin NOTIFY stateChanged)
     // 模型层状态：就绪/head/LLM，按本地部署文件推断（daemon 的加载结果另见日志）。
     Q_PROPERTY(QString modelStatus READ modelStatus NOTIFY stateChanged)
+    // 方案 §4.3：文案后端**是否真的能生成**（health.advice_text.last_origin == "llama"）。
+    // modelStatus 只表示「模型文件在不在」；把两者混为一谈会让「装了模型但后端
+    // 不可用」显示成「就绪 · LLM」（实测缺少 llama-server 时就是这种假绿）。
+    // 本次推理是否由用户主动触发：自动云推理也会走同一条 advice.req，
+    // 但它不该弹「推理中」弹窗、更不该暂停后台媒体。
+    Q_PROPERTY(bool adviceRequestByUser READ adviceRequestByUser NOTIFY stateChanged)
+    // daemon 侧实际生效的夜间开关/时段（advice.night 的返回值）。
+    // 宿主会因「云端推理在用」把 enabled 压成 false，UI 若只显示用户偏好就会
+    // 出现「开关是开的、但实际不跑」的错觉。
+    Q_PROPERTY(bool nightAdviceDaemonEnabled READ nightAdviceDaemonEnabled
+               NOTIFY nightAdviceSettingsChanged)
+    Q_PROPERTY(bool adviceTextReady READ adviceTextReady NOTIFY healthChanged)
+    Q_PROPERTY(QString adviceTextDegradedReason READ adviceTextDegradedReason
+               NOTIFY healthChanged)
     // 本地文案模型档位：full（239 MB，高质量慢速）/ fast（81 MB，裁剪版快速）。
     Q_PROPERTY(QString adviceModelVariant READ adviceModelVariant WRITE setAdviceModelVariant
                NOTIFY adviceModelVariantChanged)
@@ -116,9 +130,6 @@ class HypervisorClient : public QObject {
     void setMorningCloudBatch(bool on);
     bool nightAdviceSpeech() const { return nightAdviceSpeech_; }
     void setNightAdviceSpeech(bool on);
-    // 整点报时的早上第一次调用：把整晚数据（24h 窗口）送去边/云推理。
-    // hour 是报时的小时（0-23），窗口与去重都在实现里判。
-    Q_INVOKABLE void reportMorningBatch(int hour);
     bool pastelEggUnlocked() const { return pastelEggUnlocked_; }
     void setPastelEggUnlocked(bool on);
     void pushAdviceModelVariant();
@@ -127,10 +138,12 @@ class HypervisorClient : public QObject {
     Q_PROPERTY(QString adviceError READ adviceError NOTIFY adviceErrorChanged)
     // daemon 里当前会话可用的指标数（features.req 缓存）；0 表示没数据可推理。
     Q_PROPERTY(int adviceFeatureCount READ adviceFeatureCount NOTIFY adviceFeatureCountChanged)
-    Q_PROPERTY(bool adviceReadOnly READ adviceReadOnly NOTIFY adviceChanged)
     // 方案 §4.5：历史建议（advice.history）。与 advice 分开，避免覆盖当前建议流。
     Q_PROPERTY(QVariantList adviceHistory READ adviceHistory NOTIFY adviceHistoryChanged)
     Q_PROPERTY(bool adviceHistoryLoading READ adviceHistoryLoading NOTIFY adviceHistoryChanged)
+    // 历史拉取失败原因：空 = 成功或还没拉过。空态文案必须据此区分「没有历史」
+    // 与「拉取失败」，否则 daemon 回 NO_SESSION 时页面会显示「还没有历史建议」。
+    Q_PROPERTY(QString adviceHistoryError READ adviceHistoryError NOTIFY adviceHistoryChanged)
     // 夜间自动推理（未登录也生效）：开关 + 静默时段。
     Q_PROPERTY(QVariantList nightAdvice READ nightAdvice NOTIFY nightAdviceChanged)
     Q_PROPERTY(bool nightAdviceEnabled READ nightAdviceEnabled NOTIFY nightAdviceSettingsChanged)
@@ -161,16 +174,28 @@ public:
     QVariantMap l1outStatus() const { return l1outStatus_; }
     // 上一次 refresh 被拒的原因（refresh 返回 false 时有效）。
     Q_INVOKABLE QString lastRefreshError() const { return lastRefreshError_; }
+    // 早上补报：把整晚数据（24h 窗口）送去边/云推理。
+    // hour 是当前小时（0-23），窗口与当天去重都在实现里判。
+    //
+    // 注意：这条声明原来在类的 private 区（Q_OBJECT 之后、public: 之前）。
+    // Q_INVOKABLE 在私有区照样会被 moc 注册，但 QML 调用会报
+    // "Property 'reportMorningBatch' ... is not a function" —— 早上补报因此
+    // 从未真正跑通过（只有整点报时开着的设备才会踩到，默认配置下无人发现）。
+    Q_INVOKABLE void reportMorningBatch(int hour);
     QString adviceSource() const { return adviceSource_; }
     QString adviceOrigin() const { return adviceOrigin_; }
     QString modelStatus() const;
+    bool adviceRequestByUser() const { return adviceRequestByUser_; }
+    bool nightAdviceDaemonEnabled() const { return nightAdviceDaemonEnabled_; }
+    bool adviceTextReady() const;
+    QString adviceTextDegradedReason() const;
     int adviceUnreadCount() const;
     bool localInference() const { return localInference_; }
     QString adviceError() const { return adviceError_; }
     int adviceFeatureCount() const { return featureMetricCount_; }
-    bool adviceReadOnly() const { return adviceReadOnly_; }
     QVariantList adviceHistory() const { return adviceHistory_; }
     bool adviceHistoryLoading() const { return adviceHistoryLoading_; }
+    QString adviceHistoryError() const { return adviceHistoryError_; }
     QVariantList nightAdvice() const { return nightAdvice_; }
     bool nightAdviceEnabled() const;
     // 夜间设置：enabled + 静默时段（分钟数，允许跨零点）。
@@ -178,7 +203,7 @@ public:
     Q_INVOKABLE void setNightAdviceSettings(bool enabled, int startMin, int endMin);
     QVariantMap health() const { return health_; }
     // 用户点「提建议」：只在无网/按需时调用，HV 侧跑规则 + 本地模型。
-    Q_INVOKABLE QVariantMap requestLocalAdvice();
+    Q_INVOKABLE QVariantMap requestLocalAdvice(bool userInitiated = true);
     // 打开建议页时回显当前用户的历史建议。
     Q_INVOKABLE QVariantMap requestAdviceHistory();
     // 方案 §11.4：拉一次 daemon health（开发者面板/诊断用）。
@@ -338,6 +363,14 @@ private:
     void refreshFeatureCount();
     void pushNightAdvice();
     bool adviceHistoryLoading_ = false;
+    QString adviceHistoryError_;
+    bool adviceRequestByUser_ = true;
+    // 同一次推理里本地结果已经发过 adviceCompleted：云端改写回来只更新界面，
+    // 不再发第二个「完成」事件（否则会连着播两遍语音）。
+    bool adviceCompletedEmitted_ = false;
+    // 上一次下发给 daemon 的「云端是否在用」快照，用于状态翻转时重推夜间开关。
+    bool lastCloudInUseSent_ = false;
+    bool nightAdviceDaemonEnabled_ = false;
     QVariantMap health_;
     bool started_ = false;
     QTimer *helloRefreshTimer_ = nullptr;
@@ -346,7 +379,6 @@ private:
     QTimer *dbGrantRestoreTimer_ = nullptr;
     QVector<QJsonObject> pendingRecords_;
     bool localInference_ = false;
-    bool adviceReadOnly_ = false;
     bool stopping_ = false;
     bool connected_ = false;
     bool helloDone_ = false;
