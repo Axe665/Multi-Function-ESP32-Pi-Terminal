@@ -200,6 +200,20 @@ def infer_server(request: dict) -> dict:
     tokens = body.get("completion_probabilities") or []
     logprobs: list[float] = []
     for token in tokens:
+        # 两种返回格式都要认，否则升引擎会静默降级：
+        #   旧版：{"probs": [{ "prob": 0.93, ... }]}  —— 概率，需要取 log
+        #   新版（llama.cpp 1.0+）：{"token": ..., "logprob": -0.07, "top_logprobs": [...]}
+        #      —— 已经是 log 概率，直接用
+        # 只认旧格式时新版会一 token 都取不到 → logprob=null → verified=false →
+        # 宿主按「校验不通过」回退规则模板，模型写了字却等于没写。
+        if "logprob" in token:
+            try:
+                value = float(token["logprob"])
+            except (TypeError, ValueError):
+                continue
+            if math.isfinite(value):
+                logprobs.append(value)
+            continue
         probs = token.get("probs") or []
         if not probs:
             continue

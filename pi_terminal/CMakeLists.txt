@@ -1534,7 +1534,24 @@ install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/models/trend-mlp.onnx
 # 而 llama-cli 必须在目标机上可执行，否则 advice-270m 的两条推理路径全断
 # （llama-server 不存在就当常驻不可用，再调 llama-cli 又报权限不够），
 # 模型层会静默退化到规则模板。
-install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/third_party/llama-aarch64/
-        DESTINATION libexec/orange-pi-terminal/llama
-        USE_SOURCE_PERMISSIONS
-        OPTIONAL)
+# 推理引擎按**目标架构**选择：Pi 3B/A64/Rock64 是 aarch64，x86-64 嵌入式设备
+# 走 llama-x86_64。两者目录结构一致（llama-server + llama-cli + 同名 .so），
+# 运行时 advice_backend.py 只认 libexec/orange-pi-terminal/llama/，不关心来源。
+# 不能用宿主机架构判断——交叉编译时 CMAKE_SYSTEM_PROCESSOR 是目标架构，正好。
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64)$")
+    set(ORPI_LLAMA_ENGINE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/llama-aarch64")
+elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|x64)$")
+    set(ORPI_LLAMA_ENGINE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/llama-x86_64")
+else()
+    # 其它架构（armv7/riscv）暂未提供预编译引擎：留空，模型层自动降级到规则模板。
+    set(ORPI_LLAMA_ENGINE_DIR "")
+endif()
+if(ORPI_LLAMA_ENGINE_DIR AND EXISTS "${ORPI_LLAMA_ENGINE_DIR}")
+    message(STATUS "llama 推理引擎：${ORPI_LLAMA_ENGINE_DIR}")
+    install(DIRECTORY ${ORPI_LLAMA_ENGINE_DIR}/
+            DESTINATION libexec/orange-pi-terminal/llama
+            USE_SOURCE_PERMISSIONS
+            OPTIONAL)
+else()
+    message(STATUS "llama 推理引擎：目标架构 ${CMAKE_SYSTEM_PROCESSOR} 无预编译产物，文案层将降级到规则模板")
+endif()
