@@ -225,11 +225,11 @@ Item {
         if (typeof hypervisorClient === "undefined") return ""
         const health = hypervisorClient.health || {}
         const mqtt = health.outbox_mqtt || {}
-        if (!mqtt.configured) return I18n.t("边：未配置")
-        if (!mqtt.ready) return I18n.t("边：未连接")
+        if (!mqtt.configured) return I18n.t("云端：未启用")
+        if (!mqtt.ready) return I18n.t("云端：未连接")
         const pending = health.analytics ? Number(health.analytics.outbox_pending || 0) : 0
-        if (pending > 0) return I18n.t("边：已连接 · 待上送 %1 批").arg(pending)
-        return I18n.t("边：已连接")
+        if (pending > 0) return I18n.t("云端：已连接 · %1 条待发送").arg(pending)
+        return I18n.t("云端：已连接")
     }
     // 方案 §4.5：payload 的 source=local|api 才是权威来源；origin=rule|model 只是
     // 本地产出方式。之前把 origin 放在前面判断，导致云端结果也显示「本地模型」。
@@ -238,9 +238,9 @@ Item {
                                         : hypervisorClient.adviceOrigin === "model" ? I18n.t("本地模型")
                                         : I18n.t("本地规则")
     readonly property string connectionLabel: {
-        if (typeof hypervisorClient === "undefined") return I18n.t("HyperVisor 未配置")
+        if (typeof hypervisorClient === "undefined") return I18n.t("建议服务还没就绪")
         const state = hypervisorClient.connected ? hypervisorClient.status : "offline"
-        if (state === "ready") return I18n.t("在线，建议来自%1").arg(root.originLabel)
+        if (state === "ready") return I18n.t("在线 · 建议来自%1").arg(root.originLabel)
         if (state === "refreshing") return I18n.t("正在刷新建议…")
         if (state === "not_ready") return I18n.t("已连接，等待会话")
         if (state === "waiting_login") return I18n.t("等待登录")
@@ -252,15 +252,27 @@ Item {
     // 原来三处空态都直接说「没有建议」，把断链/未安装/未登录伪装成正常，
     // 用户会以为规则没命中而反复点「提建议」。
     readonly property string serviceUnavailableHint: {
-        if (typeof hypervisorClient === "undefined") return I18n.t("建议服务未配置")
+        if (typeof hypervisorClient === "undefined") return I18n.t("建议服务还没就绪")
         const state = hypervisorClient.connected ? hypervisorClient.status : "offline"
         // 正常态与「规则跑过但没命中」都返回空串，交给调用方显示自己的空态文案。
         if (state === "ready" || state === "refreshing" || state === "no_advice") return ""
         if (state === "waiting_login") return I18n.t("未登录，建议服务不可用")
-        if (state === "not_ready") return I18n.t("建议服务正在初始化")
-        if (state === "unavailable") return I18n.t("建议服务未安装")
-        if (state === "error") return I18n.t("建议服务不可用：%1").arg(hypervisorClient.lastError || "?")
-        return I18n.t("建议服务连接中…")
+        if (state === "not_ready") return I18n.t("正在准备…")
+        if (state === "unavailable") return I18n.t("这台设备没有建议功能")
+        if (state === "error") return I18n.t("暂时用不了：%1").arg(hypervisorClient.lastError || "?")
+        return I18n.t("正在连接…")
+    }
+
+    // refresh 失败时后端只给错误码（NOT_READY/BUSY/...），直接显示等于没说。
+    function refreshErrorText(code) {
+        const table = {
+            "NOT_READY": I18n.t("还没连上，稍等一下再试"),
+            "BUSY": I18n.t("正在处理上一条，稍后再点"),
+            "STORAGE_UNAVAILABLE": I18n.t("本地存储不可用"),
+            "NO_SESSION": I18n.t("需要先登录"),
+            "TIMEOUT": I18n.t("等太久了，已放弃")
+        }
+        return table[code] !== undefined ? table[code] : code
     }
 
     function riskLabel(risk) {
@@ -706,7 +718,7 @@ Item {
                                                 if (!hypervisorClient.refresh(modelData.moduleId)) {
                                                     root.notifyRequested(
                                                         I18n.t("刷新失败"),
-                                                        I18n.t("原因：%1").arg(hypervisorClient.lastRefreshError()),
+                                                        I18n.t("原因：%1").arg(root.refreshErrorText(hypervisorClient.lastRefreshError())),
                                                         false)
                                                 }
                                         }
@@ -870,8 +882,8 @@ Item {
                                         subdued: true
                                         wrapMode: Text.Wrap
                                         text: root.serviceUnavailableHint
-                                              ? I18n.t("服务恢复后会自动刷新；也可以先检查守护进程是否在运行。")
-                                              : I18n.t("规则会在数据上报时自动评估。想立刻看结果，点「提建议」。")
+                                              ? I18n.t("连上之后会自动更新，不用手动刷新。")
+                                              : I18n.t("设备有数据时会自动检查。想马上看到结果，点「提建议」。")
                                     }
                                 }
 
@@ -895,7 +907,7 @@ Item {
                                     wrapMode: Text.Wrap
                                     fontPixelSize: Theme.fontNote
                                     subdued: true
-                                    text: I18n.t("夜间建议在静默时段自动生成，不回放播报。")
+                                    text: I18n.t("夜里自动检查一次，不会在半夜出声。")
                                 }
 
                                 Repeater {
@@ -920,7 +932,7 @@ Item {
                                         wrapMode: Text.Wrap
                                         fontPixelSize: Theme.fontNote
                                         subdued: true
-                                        text: I18n.t("夜里到点自动推理；结果会在登录页弹一次通知，也留在这里。")
+                                        text: I18n.t("到点自动跑一次，结果会弹通知，也留在这里。")
                                     }
                                 }
                             }
@@ -1328,7 +1340,7 @@ Item {
                     subdued: true
                     wrapMode: Text.Wrap
                     text: hypervisorClient.adviceHistoryError
-                          ? I18n.t("历史拉取失败：%1").arg(hypervisorClient.adviceHistoryError)
+                          ? I18n.t("历史没读出来：%1").arg(hypervisorClient.adviceHistoryError)
                           : I18n.t("还没有历史建议。规则建议会在数据上报时自动产生。")
                 }
 

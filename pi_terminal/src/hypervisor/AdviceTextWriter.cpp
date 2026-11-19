@@ -391,16 +391,18 @@ QString AdviceTextWriter::ruleTemplate(const Input &input)
 {
     const QString name = input.label.isEmpty() ? input.metric : input.label;
     // 5 句模板，按「偏离程度 → 趋势 → 波动 → 平稳」的顺序挑。
+    // 措辞按「跟人说话」写：不写「基线偏离」「呈持续变化」这类统计口径，
+    // 用户看到的是提醒，不是实验结果。（测试只要求 5 句互不相同且含指标名。）
     if (std::fabs(input.baselineZ) >= 2.0)
-        return QStringLiteral("「%1」较近 7 天基线明显偏离，建议尽快复测确认。").arg(name);
+        return QStringLiteral("「%1」和最近一周比差得有点多，最好尽快再测一次。").arg(name);
     if (std::fabs(input.baselineZ) >= 1.0)
-        return QStringLiteral("「%1」较近 7 天基线有偏离，建议留意趋势并复测。").arg(name);
+        return QStringLiteral("「%1」比最近一周的平均值偏了一些，留意下，再测一次看看。").arg(name);
     if (std::fabs(input.window.slope) >= 0.5)
-        return QStringLiteral("「%1」近 1 小时呈持续变化，建议复测并观察。").arg(name);
+        return QStringLiteral("「%1」这一小时一直在往一个方向走，建议再测一次。").arg(name);
     if (input.window.std > 0 && input.window.mean != 0
         && input.window.std / std::fabs(input.window.mean) >= 0.15)
-        return QStringLiteral("「%1」波动较大，建议在安静状态下重测。").arg(name);
-    return QStringLiteral("「%1」目前平稳，继续保持日常监测。").arg(name);
+        return QStringLiteral("「%1」忽高忽低，安静坐一会儿重测会更准。").arg(name);
+    return QStringLiteral("「%1」很平稳，按平时的节奏留意就行。").arg(name);
 }
 
 AdviceTextWriter::Result AdviceTextWriter::write(const Input &input, int timeoutMs)

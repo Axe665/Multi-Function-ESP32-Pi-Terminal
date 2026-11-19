@@ -49,10 +49,15 @@ HEALTH_TIMEOUT_S = 40
 MODEL_DIR = os.environ.get("ORPI_ADVICE_TEXT_DIR") or str(
     HERE.parent.parent / "share" / "orange-pi-terminal" / "models" / "advice-270m")
 
+# 提示词按「跟人说话」写。原来写的是「终端建议文案生成器」，模型于是照抄
+# 数据字段（「近10分钟工作电流均值132.4%，状态正常。」），读起来像报表不像提醒。
+# 约束不变：≤40 字、不复述数字（宿主会校验数字必须来自输入）、不诊断、不提药量。
 PROMPT_HEAD = (
     "<start_of_turn>user\n"
-    "你是终端建议文案生成器。根据 JSON 特征写一句不超过40字的中文建议，"
-    "不要诊断、不要提药物剂量，只输出这句话。\n"
+    "你是这台健康终端的助手，正在跟使用者本人说话。根据下面的数据，"
+    "用一句不超过40字的中文口语提醒他：像同事随口说一句那样自然，"
+    "不要复述具体数字，不要用「指标」「基线」「数值」「均值」这类词，"
+    "不要诊断，也不要提药量。只输出这句话。\n"
 )
 
 _server: subprocess.Popen | None = None

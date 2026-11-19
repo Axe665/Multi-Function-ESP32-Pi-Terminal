@@ -11,6 +11,31 @@ ColumnLayout {
 
     // 0 运行状态 / 1 本地推理 / 2 网络与接入 / 3 来源说明
     property int section: 0
+    // 后端的拒绝原因是一串内部码（backend_error / low_logprob / too_long…），
+    // 直接显示给用户等于没说。这里翻成一句人话，认不出来的原样保留，
+    // 方便排查时还能看到真实原因。
+    function modelReasonText(code) {
+        const table = {
+            "backend_error": I18n.t("模型没启动起来"),
+            "unverified": I18n.t("模型没给出可信度"),
+            "logprob_missing": I18n.t("模型没给出可信度"),
+            "low_logprob": I18n.t("模型把握不大"),
+            "too_long": I18n.t("写得太长"),
+            "forbidden_word": I18n.t("用词不合适"),
+            "number_mismatch": I18n.t("数字和原始数据对不上"),
+            "unit_mismatch": I18n.t("单位对不上"),
+            "timeout": I18n.t("等太久了"),
+            "response timeout": I18n.t("等太久了"),
+            "write timeout": I18n.t("没及时回话"),
+            "cannot start": I18n.t("模型没启动起来"),
+            "empty response": I18n.t("模型没有输出"),
+            "empty": I18n.t("模型没有输出"),
+            "model_missing": I18n.t("没找到模型文件"),
+            "server_unavailable": I18n.t("模型没启动起来"),
+            "crash_limit": I18n.t("模型反复失败，本次跳过")
+        }
+        return table[code] !== undefined ? table[code] : code
+    }
     property real uiScale: 1
     // 推理超时档位；默认 15 s 在 C++（AdviceTextWriter::kDefaultTimeoutMs）。
     // 方案 §11.2 的预算是 p95 ≤ 15 s，档位从 15 s 起，不再提供「放宽到 2 分钟」。
@@ -63,13 +88,13 @@ ColumnLayout {
                     const state = hypervisorClient.modelStatus
                     const judge = state === "missing" ? I18n.t("未部署")
                                 : state === "base" ? I18n.t("就绪")
-                                : I18n.t("就绪 · head")
+                                : I18n.t("已就绪")
                     const reason = hypervisorClient.adviceTextDegradedReason
                     const writer = hypervisorClient.adviceTextReady
                                    ? I18n.t("LLM 生成")
-                                   : reason ? I18n.t("规则模板 · %1").arg(reason)
-                                            : I18n.t("规则模板 · 尚未使用")
-                    return I18n.t("端侧模型：判断 %1 ｜ 文案 %2").arg(judge).arg(writer)
+                                   : reason ? I18n.t("用规则生成（%1）").arg(root.modelReasonText(reason))
+                                            : I18n.t("用规则生成（还没用到模型）")
+                    return I18n.t("本地模型：判断 %1 ｜ 文字 %2").arg(judge).arg(writer)
                 }
             }
             // 边证书剩余天数在「设置 → 隐私与数据」，磁盘可用与 mDNS 状态在
@@ -125,7 +150,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 fontPixelSize: Theme.fontNote
                 subdued: true
-                text: I18n.t("本机等待上限，超时自动回到规则建议。当前 %1 秒；daemon 侧的模型子进程另有 15 秒硬超时。")
+                text: I18n.t("最多等 %1 秒；超时的话先用规则给一句。")
                       .arg(Math.round(systemTools.adviceTimeoutMs / 1000))
             }
             RowLayout {
@@ -443,7 +468,7 @@ ColumnLayout {
                 wrapMode: Text.Wrap
                 fontPixelSize: Theme.fontNote
                 subdued: true
-                text: I18n.t("仅当夜间推理未进行时生效；整点报时总开关在「设置 → 声音与语音」。")
+                text: I18n.t("只在夜里没自动检查时才用得上。整点报时的总开关在「设置 → 声音与语音」。")
             }
 
             CarText {
@@ -491,8 +516,8 @@ ColumnLayout {
                 fontPixelSize: Theme.fontNote
                 color: edgeDiscovery.rejected > 0 ? Theme.warning : Theme.foreground
                 text: edgePairing.paired
-                      ? I18n.t("边：已配对 %1").arg(edgePairing.edgeAddress)
-                      : I18n.t("边：未配对")
+                      ? I18n.t("云端：已配对 %1").arg(edgePairing.edgeAddress)
+                      : I18n.t("云端：未配对")
             }
             CarText {
                 Layout.fillWidth: true
@@ -557,7 +582,7 @@ ColumnLayout {
                 fontPixelSize: Theme.fontNote
                 subdued: true
                 visible: hypervisorClient.adviceFeatureCount > 0
-                text: I18n.t("本次建议依据 %1 项特征").arg(hypervisorClient.adviceFeatureCount)
+                text: I18n.t("参考了 %1 项数据").arg(hypervisorClient.adviceFeatureCount)
             }
             CarText {
                 Layout.fillWidth: true
