@@ -24,7 +24,7 @@ ColumnLayout {
         { icon: "developer_board", color: "#5ec9a0",
           title: I18n.t("运行状态"), subtitle: I18n.t("建议链路与端侧模型") },
         { icon: "memory", color: "#8f7bff",
-          title: I18n.t("本地推理"), subtitle: I18n.t("超时与后台暂停") },
+          title: I18n.t("本地 AI"), subtitle: I18n.t("等待时间与后台暂停") },
         { icon: "wifi", color: "#35a9ff",
           title: I18n.t("网络与接入"), subtitle: I18n.t("WiFi 与配对状态（在设置里修改）") },
         { icon: "info", color: "#4c9dff",

@@ -475,7 +475,7 @@ ApplicationWindow {
         // 边不可达时标题带标注，说明这是纯本地推理的结果。
         function onNightAdviceReady(text, risk, edgeReachable) {
             if (!text || !text.trim() || !win.startupComplete) return
-            const title = edgeReachable ? I18n.t("夜间推理") : I18n.t("夜间推理 · 边未连接")
+            const title = edgeReachable ? I18n.t("夜间提醒") : I18n.t("夜间提醒 · 云端未连接")
             // 第 6 个参数 false：不要让 important 通知的语音旁路绕过 nightAdviceSpeech，
             // 语音统一由下面的分支按「默认关 / 攒到早上」策略决定。
             win.notify(title, text, risk === "alert",

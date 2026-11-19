@@ -71,7 +71,7 @@ Item {
     }
     // 与 AdviceSettings.cards 的顺序一一对应（只用来做三级页标题）。
     readonly property var settingsCardTitles: [
-        I18n.t("运行状态"), I18n.t("本地推理"), I18n.t("网络与接入"), I18n.t("来源说明")
+        I18n.t("运行状态"), I18n.t("本地 AI"), I18n.t("网络与接入"), I18n.t("来源说明")
     ]
     // 切走/最小化时立即收起设置层，避免下次回来还停在上一个菜单。
     onActiveChanged: if (!active) {
@@ -213,7 +213,7 @@ Item {
                        generated_at: row.generated_at || 0,
                        riskText: row.risk === "alert" ? I18n.t("高风险")
                                : row.risk === "watch" ? I18n.t("关注") : I18n.t("提示"),
-                       sourceLabel: I18n.t("夜间推理") })
+                       sourceLabel: I18n.t("夜里自动生成") })
         }
         return out
     }
@@ -235,16 +235,16 @@ Item {
     // 本地产出方式。之前把 origin 放在前面判断，导致云端结果也显示「本地模型」。
     // （origin=llm 从未由 daemon 产生，那个分支已删除。）
     readonly property string originLabel: hypervisorClient.adviceSource === "api" ? I18n.t("云端")
-                                        : hypervisorClient.adviceOrigin === "model" ? I18n.t("本地模型")
-                                        : I18n.t("本地规则")
+                                        : hypervisorClient.adviceOrigin === "model" ? I18n.t("AI 写的")
+                                        : I18n.t("按标准判断")
     readonly property string connectionLabel: {
         if (typeof hypervisorClient === "undefined") return I18n.t("建议服务还没就绪")
         const state = hypervisorClient.connected ? hypervisorClient.status : "offline"
         if (state === "ready") return I18n.t("在线 · 建议来自%1").arg(root.originLabel)
         if (state === "refreshing") return I18n.t("正在刷新建议…")
         if (state === "not_ready") return I18n.t("已连接，等待会话")
-        if (state === "waiting_login") return I18n.t("等待登录")
-        if (state === "error") return I18n.t("不可用：%1").arg(hypervisorClient.lastError)
+        if (state === "waiting_login") return I18n.t("还没解锁")
+        if (state === "error") return I18n.t("暂时用不了：%1").arg(root.errorText(hypervisorClient.lastError))
         return I18n.t("连接中…")
     }
 
@@ -256,11 +256,33 @@ Item {
         const state = hypervisorClient.connected ? hypervisorClient.status : "offline"
         // 正常态与「规则跑过但没命中」都返回空串，交给调用方显示自己的空态文案。
         if (state === "ready" || state === "refreshing" || state === "no_advice") return ""
-        if (state === "waiting_login") return I18n.t("未登录，建议服务不可用")
+        if (state === "waiting_login") return I18n.t("解锁后显示你的建议")
         if (state === "not_ready") return I18n.t("正在准备…")
         if (state === "unavailable") return I18n.t("这台设备没有建议功能")
         if (state === "error") return I18n.t("暂时用不了：%1").arg(hypervisorClient.lastError || "?")
         return I18n.t("正在连接…")
+    }
+
+    // 后端/传输层给的错误是英文码或英文句子（"not connected" / NO_SESSION / BUSY…），
+    // 直接拼在界面上等于没翻译。这里统一转成一句中文；认不出来的原样返回，方便排查。
+    function errorText(code) {
+        const text = String(code || "")
+        const table = {
+            "not connected": I18n.t("还没连上"),
+            "Not connected": I18n.t("还没连上"),
+            "HyperVisor not connected": I18n.t("建议服务还没连上"),
+            "NO_SESSION": I18n.t("需要先登录"),
+            "SESSION_EXPIRED": I18n.t("登录已过期，请重新登录"),
+            "TIMEOUT": I18n.t("等太久了，已放弃"),
+            "BUSY": I18n.t("正在处理上一条，稍后再试"),
+            "NOT_READY": I18n.t("还没准备好，稍等"),
+            "NO_ADVICE": I18n.t("这次没有需要提醒的"),
+            "STORAGE_UNAVAILABLE": I18n.t("本地存储不可用"),
+            "INVALID_ARGUMENT": I18n.t("请求参数不对"),
+            "INTERNAL": I18n.t("内部出错"),
+            "refreshing": I18n.t("正在更新…")
+        }
+        return table[text] !== undefined ? table[text] : text
     }
 
     // refresh 失败时后端只给错误码（NOT_READY/BUSY/...），直接显示等于没说。
@@ -310,11 +332,11 @@ Item {
             }
             // 其余情况（没在推理）：直接给一个需要确认的提示弹窗。
             const text = result.error === "no_data"
-                ? I18n.t("无可给出建议的数据，等模块上报后再试")
+                ? I18n.t("现在还没有数据，等设备有数据后再试")
                 : result.error === "connecting"
                   ? I18n.t("正在建立会话，请稍候再试")
                   : result.error === "busy"
-                    ? I18n.t("上一次推理还没结束，请稍候")
+                    ? I18n.t("上一次还没处理完，请稍候")
                     : (result.error || I18n.t("不可用"))
             localInferencePopup.show("info", text)
             return
@@ -391,7 +413,7 @@ Item {
 
                 CarButton {
                     objectName: "advicePageRequest"
-                    text: hypervisorClient.localInference ? I18n.t("推理中…") : I18n.t("提建议")
+                    text: hypervisorClient.localInference ? I18n.t("处理中…") : I18n.t("提建议")
                     accent: true
                     enabled: !hypervisorClient.localInference && hypervisorClient.connected
                     onClicked: root.requestAdvice()
@@ -585,11 +607,13 @@ Item {
                             wrapMode: Text.Wrap
                             text: {
                                 const first = (hypervisorClient.advice || [])[0]
-                                const confidence = first && first.confidence !== undefined
-                                    ? Math.round((first.confidence || 0) * 100) + "%" : "—"
-                                // connectionLabel 本身已经说了「建议来自X」，
-                                // 再拼一次 originLabel 会得到「…本地规则 · 本地规则」。
-                                return root.connectionLabel + " · 置信度 " + confidence
+                                // 「置信度」是模型评估里的词，普通人看到只会问这是什么；
+                                // 没有建议时更不该显示一个「—」占位。没内容就只说连接状态，
+                                // 有内容才补一句「把握 N%」（说人话版的置信度）。
+                                if (!first || first.confidence === undefined)
+                                    return root.connectionLabel
+                                const pct = Math.round((first.confidence || 0) * 100)
+                                return root.connectionLabel + " · 把握 " + pct + "%"
                             }
                         }
                         // 未读：点一下即标记已读（接 HypervisorClient::markAdviceRead）。
@@ -829,14 +853,18 @@ Item {
                                                         CarText {
                                                             color: modelData.risk === "alert"
                                                                    ? Theme.warning : Theme.pastelSoft
-                                                            text: root.riskLabel(modelData.risk) + " · "
+                                                            // 裸百分比没有主语，「关注 · 72%」读不出 72% 指什么。
+                                                            // 补上「把握」二字，和左栏保持一致。
+                                                            text: root.riskLabel(modelData.risk) + " · 把握 "
                                                                   + Math.round((modelData.confidence || 0) * 100) + "%"
                                                         }
                                                         CarText {
                                                             subdued: true
-                                                            text: (modelData.ruleId || "").indexOf("llm.") === 0 ? I18n.t("LLM")
-                                                                 : (modelData.ruleId || "").indexOf("model.") === 0 ? I18n.t("模型")
-                                                                 : I18n.t("规则")
+                                                            // ruleId 的 llm. 前缀 daemon 从不产生（死分支），删掉；
+                                                            // 「模型 / 规则」也换成人话。
+                                                            text: (modelData.ruleId || "").indexOf("model.") === 0
+                                                                  ? I18n.t("AI 写的")
+                                                                  : I18n.t("按标准判断")
                                                         }
                                                         Item { Layout.fillWidth: true }
                                                         CarButton {
@@ -882,7 +910,11 @@ Item {
                                         subdued: true
                                         wrapMode: Text.Wrap
                                         text: root.serviceUnavailableHint
-                                              ? I18n.t("连上之后会自动更新，不用手动刷新。")
+                                              ? (root.serviceUnavailableHint.length > 0
+                                                  && typeof hypervisorClient !== "undefined"
+                                                  && hypervisorClient.status === "waiting_login"
+                                                  ? I18n.t("这些提醒跟你的账户走，不会显示给别人。解锁后就会出来。")
+                                                  : I18n.t("连上之后会自动更新，不用手动刷新。"))
                                               : I18n.t("设备有数据时会自动检查。想马上看到结果，点「提建议」。")
                                     }
                                 }
@@ -924,7 +956,7 @@ Item {
                                         Layout.fillWidth: true
                                         horizontalAlignment: Text.AlignHCenter
                                         fontPixelSize: Theme.fontLabel
-                                        text: root.serviceUnavailableHint || I18n.t("夜间推理未产生建议")
+                                        text: root.serviceUnavailableHint || I18n.t("夜里没有要提醒的事")
                                     }
                                     CarText {
                                         Layout.fillWidth: true
@@ -1196,7 +1228,7 @@ Item {
                     horizontalAlignment: Text.AlignHCenter
                     wrapMode: Text.Wrap
                     text: localInferencePopup.mode === "generating"
-                          ? I18n.t("无网络，pastel 本地推理中，请等待")
+                          ? I18n.t("没网络，正在用本地 AI 处理，请稍候")
                           : localInferencePopup.infoText
                 }
                 CarText {
@@ -1340,8 +1372,8 @@ Item {
                     subdued: true
                     wrapMode: Text.Wrap
                     text: hypervisorClient.adviceHistoryError
-                          ? I18n.t("历史没读出来：%1").arg(hypervisorClient.adviceHistoryError)
-                          : I18n.t("还没有历史建议。规则建议会在数据上报时自动产生。")
+                          ? I18n.t("历史没读出来：%1").arg(root.errorText(hypervisorClient.adviceHistoryError))
+                          : I18n.t("还没有历史建议。设备有数据时会自动生成。")
                 }
 
                 RowLayout {
@@ -1514,8 +1546,8 @@ Item {
                                                 // advice 表的 source 只有 rule/model 两种取值
                                                 //（record 路径落 rule，模型建议的落库分支尚未接入），
                                                 // api 是 payload 层的值，不会进库。删掉死分支。
-                                                const origin = source === "model" ? I18n.t("本地模型")
-                                                             : I18n.t("本地规则")
+                                                const origin = source === "model" ? I18n.t("AI 写的")
+                                                             : I18n.t("按标准判断")
                                                 return when.length > 0
                                                        ? I18n.t("%1 · %2 · 模块 %3")
                                                              .arg(when).arg(origin)

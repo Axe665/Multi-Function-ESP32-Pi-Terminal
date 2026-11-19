@@ -52,7 +52,7 @@ ColumnLayout {
         Layout.fillWidth: true
         iconName: "monitor_heart"
         title: I18n.t("运行状态")
-        subtitle: I18n.t("建议链路与端侧模型")
+        subtitle: I18n.t("建议与本地 AI")
         accentColor: Theme.pastel
 
         ColumnLayout {
@@ -69,7 +69,7 @@ ColumnLayout {
                     if (state === "ready") return I18n.t("连接：在线")
                     if (state === "refreshing") return I18n.t("连接：正在刷新建议")
                     if (state === "not_ready") return I18n.t("连接：已连接，等待会话")
-                    if (state === "waiting_login") return I18n.t("连接：等待登录")
+                    if (state === "waiting_login") return I18n.t("连接：登录后才能看")
                     if (state === "error") return I18n.t("连接：不可用 · %1").arg(hypervisorClient.lastError)
                     return I18n.t("连接：正在连接")
                 }
@@ -78,23 +78,22 @@ ColumnLayout {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
                 fontPixelSize: Theme.fontNote
-                color: (hypervisorClient.modelStatus === "missing"
-                        || !hypervisorClient.adviceTextReady) ? Theme.warning : Theme.pastelSoft
+                // 状态未知时整行不显示：这句话只在「能明确回答行不行」的时候出现。
+                // 原来会写「本地 AI 还没跑过」——「跑过」是内部状态，用户读不懂，
+                // 而且他并不关心后端执行过没有，只关心现在能不能用。
+                visible: text.length > 0
+                color: hypervisorClient.adviceTextReady ? Theme.pastelSoft : Theme.warning
                 text: {
-                    // 判断模型（shared_student）与文案模型（270M）是两条独立的链：
-                    // 前者决定 risk/confidence，后者只把结论写成人话。
-                    // 分开如实显示——只看「有没有 gguf」会把「装了模型但后端不可用」
-                    // 报成「就绪 · LLM」（缺少 llama-server 时实际恒回退规则模板）。
-                    const state = hypervisorClient.modelStatus
-                    const judge = state === "missing" ? I18n.t("未部署")
-                                : state === "base" ? I18n.t("就绪")
-                                : I18n.t("已就绪")
+                    if (hypervisorClient.modelStatus === "missing")
+                        return I18n.t("这台设备没有本地 AI，建议用固定话术生成。")
+                    if (hypervisorClient.adviceTextReady)
+                        return I18n.t("本地 AI 正常工作，建议由它来写。")
+                    // 只有确实失败过（后端回报了原因）才提示，且必须带原因；
+                    // 没失败过就什么都不说，不拿未知状态打扰用户。
                     const reason = hypervisorClient.adviceTextDegradedReason
-                    const writer = hypervisorClient.adviceTextReady
-                                   ? I18n.t("LLM 生成")
-                                   : reason ? I18n.t("用规则生成（%1）").arg(root.modelReasonText(reason))
-                                            : I18n.t("用规则生成（还没用到模型）")
-                    return I18n.t("本地模型：判断 %1 ｜ 文字 %2").arg(judge).arg(writer)
+                    if (!reason) return ""
+                    return I18n.t("本地 AI 用不了（%1），现在用固定话术。")
+                              .arg(root.modelReasonText(reason))
                 }
             }
             // 边证书剩余天数在「设置 → 隐私与数据」，磁盘可用与 mDNS 状态在
@@ -138,7 +137,7 @@ ColumnLayout {
         visible: root.section === 1
         Layout.fillWidth: true
         iconName: "memory"
-        title: I18n.t("本地推理")
+        title: I18n.t("本地 AI")
         subtitle: I18n.t("无网络时点「提建议」才会在本机跑")
         accentColor: Theme.pastel
 
@@ -178,7 +177,7 @@ ColumnLayout {
                 wrapMode: Text.Wrap
                 fontPixelSize: Theme.fontNote
                 subdued: true
-                text: I18n.t("端侧文案模型：完整版约 239 MB，语句更自然；裁剪版约 81 MB，生成更快。")
+                text: I18n.t("本地 AI 模型：完整版约 239 MB，写得更自然；裁剪版约 81 MB，出得更快。")
             }
             RowLayout {
                 Layout.fillWidth: true
@@ -202,7 +201,7 @@ ColumnLayout {
                 wrapMode: Text.Wrap
                 fontPixelSize: Theme.fontNote
                 subdued: true
-                text: I18n.t("推理期间会暂停媒体、浏览器与天气刷新，结束后自动恢复。")
+                text: I18n.t("处理期间会先关掉媒体、浏览器和天气更新，结束后自动恢复。")
             }
 
             // 建议播报：手动「提建议」与夜间自动推理的结果都读出来。
@@ -228,8 +227,8 @@ ColumnLayout {
                 wrapMode: Text.Wrap
                 fontPixelSize: Theme.fontNote
                 subdued: true
-                text: I18n.t("总开关在「设置 → 声音与语音 → 中文语音播报」。开启整点报时后，"
-                             + "夜间自动推理不再即时播报，改在早上第一次报时后连报时一起读出。")
+                text: I18n.t("总开关在「设置 → 声音与语音 → 中文语音播报」。"
+                             + "开了整点报时的话，夜里的提醒不马上读，等早上第一次报时一起念。")
             }
 
             // 夜间自动推理：静默时段内 daemon 自己跑，不需要登录会话；
@@ -259,7 +258,7 @@ ColumnLayout {
                     wrapMode: Text.Wrap
                     fontPixelSize: Theme.fontNote
                     enabled: hypervisorClient.nightAdviceAvailable
-                    text: I18n.t("夜间自动推理（静默时段内自动跑，不需要登录）")
+                    text: I18n.t("夜里自动检查（在你设定的时间段内，不用解锁）")
                 }
                 CarButton {
                     text: hypervisorClient.nightAdviceEnabled ? I18n.t("已开启") : I18n.t("已关闭")
@@ -363,8 +362,8 @@ ColumnLayout {
         visible: root.section === 1
         Layout.fillWidth: true
         iconName: "cloud"
-        title: I18n.t("云推理（经边）")
-        subtitle: I18n.t("自动上报脱敏趋势，由边/云端模型给建议")
+        title: I18n.t("云端 AI")
+        subtitle: I18n.t("把去掉个人信息的趋势发到云端，由云端 AI 给建议")
         accentColor: "#35a9ff"
 
         ColumnLayout {
@@ -388,7 +387,7 @@ ColumnLayout {
                 CarText {
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
-                    text: I18n.t("自动云推理")
+                    text: I18n.t("自动用云端 AI")
                 }
                 Switch {
                     objectName: "adviceCloudAutoSwitch"
@@ -413,7 +412,7 @@ ColumnLayout {
                 fontPixelSize: Theme.fontNote
                 subdued: true
                 enabled: hypervisorClient.cloudAdviceAvailable
-                text: I18n.t("间隔 %1 分钟自动上报一次（最小 1 分钟）")
+                text: I18n.t("每 %1 分钟自动同步一次（最少 1 分钟）")
                       .arg(hypervisorClient.cloudAdviceIntervalMin)
             }
 
@@ -479,8 +478,8 @@ ColumnLayout {
                 visible: hypervisorClient.cloudAdviceLastRunAgoSec >= 0
                 text: {
                     const sec = hypervisorClient.cloudAdviceLastRunAgoSec
-                    if (sec < 60) return I18n.t("上次自动上报：%1 秒前").arg(sec)
-                    return I18n.t("上次自动上报：%1 分钟前").arg(Math.floor(sec / 60))
+                    if (sec < 60) return I18n.t("上次同步：%1 秒前").arg(sec)
+                    return I18n.t("上次同步：%1 分钟前").arg(Math.floor(sec / 60))
                 }
             }
         }
@@ -569,8 +568,8 @@ ColumnLayout {
                 // 另外 origin 枚举只有 rule/model（daemon 从不产生 llm），删掉死分支。
                 text: I18n.t("当前来源：%1").arg(
                       hypervisorClient.adviceSource === "api" ? I18n.t("云端")
-                      : hypervisorClient.adviceOrigin === "model" ? I18n.t("本地模型")
-                      : I18n.t("本地规则"))
+                      : hypervisorClient.adviceOrigin === "model" ? I18n.t("AI 写的")
+                      : I18n.t("按标准判断"))
             }
             // 特征数：本次建议依据的指标条数（HypervisorClient::adviceFeatureCount，
             // daemon 侧 features.req 的 metrics 数量）。字号与本节其它说明文字一致
