@@ -382,7 +382,11 @@ ApplicationWindow {
         win.pendingLaunch = null
         win.releaseQueue = []
         win.openTaskIds = []
-        win.openTasks.clear()
+        // openTasks / notices 是 ListModel 的 id，不是 win 的属性：写成 win.openTasks
+        // 会抛 TypeError 让整个清理函数在这里中断，后面的桌宠/通知清理全不执行。
+        // 再加一层存在性判断：如果本函数在组件构造完成前被调用（例如启动时已带
+        // 持久会话），这些 ListModel 可能还没实例化。
+        if (openTasks) openTasks.clear()
         // 浏览器：先断 activeBrowser 再回收视图树（顺序与 browserReclaimTimer 一致）
         win.activeBrowser = null
         win.browserLoaded = false
@@ -392,7 +396,7 @@ ApplicationWindow {
         // 桌宠是「这个人开着」，换人就不该继续出现在桌面上
         win.petEasterEggEnabled = false
         // 通知中心里混着上一位用户的建议与健康提醒，一并清掉
-        notices.clear()
+        if (notices) notices.clear()
         win.unreadNotifications = 0
         modulePageHost.unload()
         activeSession = ""
