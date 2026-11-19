@@ -366,6 +366,39 @@ ApplicationWindow {
     }
     // 锁屏即撤销前台读取（f-day1 §2）：模块页可能显示传感器读数，必须卸载。
     // 不用 visible:false —— 那只是不画，数据仍在内存里可读。
+    // 会话相关的界面状态必须随用户切换清空：上一代用户打开的窗口、最小化标记、
+    // 浏览器视图、打开的任务、桌宠，都不该留给下一位登录者。原来登出只重置了
+    // phase/section，于是 A 开着的窗口和桌宠在 B 登录后原样还在。
+    // 只清「跟人走」的状态；字号、时钟表情、壁纸这类系统设置不动。
+    function resetUserScopedUiState() {
+        win.phase = "home"
+        win.section = 0
+        win.appMinimized = false
+        win.appMaximized = false
+        win.videoFullscreen = false
+        win.appTitle = ""
+        win.appIcon = "apps"
+        win.appEntryId = ""
+        win.pendingLaunch = null
+        win.releaseQueue = []
+        win.openTaskIds = []
+        win.openTasks.clear()
+        // 浏览器：先断 activeBrowser 再回收视图树（顺序与 browserReclaimTimer 一致）
+        win.activeBrowser = null
+        win.browserLoaded = false
+        win.browserSessionDirty = false
+        win.browserLastError = ""
+        win.browserLastErrorCode = ""
+        // 桌宠是「这个人开着」，换人就不该继续出现在桌面上
+        win.petEasterEggEnabled = false
+        // 通知中心里混着上一位用户的建议与健康提醒，一并清掉
+        notices.clear()
+        win.unreadNotifications = 0
+        modulePageHost.unload()
+        activeSession = ""
+        activeActions = []
+    }
+
     Connections {
         target: sessionManager
         function onLockStateChanged() {
@@ -379,11 +412,7 @@ ApplicationWindow {
             // 退出登录 / 删掉最后一个账户：先回到桌面首页。删号后向导会
             // 重新接管（onboarding.rearm），否则向导关掉时会停在已删账户的
             // 页面（例如用户与权限）上。
-            win.phase = "home"
-            win.section = 0
-            modulePageHost.unload()
-            activeSession = ""
-            activeActions = []
+            win.resetUserScopedUiState()
         }
         function onChanged() {
             // 会话切换（正式用户 ↔ 临时访客）会改变可见应用集合：
@@ -393,6 +422,12 @@ ApplicationWindow {
             // 最近使用是内存 ListModel（不落盘），但它跨会话存活：
             // 访客打开过什么会留给下一个登录的人看。登出即清。
             if (!sessionManager.loggedIn) recentApps.clear()
+            // 登录态翻转（登出 → 换人登录）时再清一次：只靠
+            // sessionInvalidated 不够，进程异常退出后重登会带着上一次的窗口状态。
+            if (sessionManager.loggedIn !== win._lastLoggedIn) {
+                win._lastLoggedIn = sessionManager.loggedIn
+                win.resetUserScopedUiState()
+            }
         }
     }
     Connections {
@@ -833,6 +868,8 @@ ApplicationWindow {
     Material.theme: Material.Dark; Material.accent: Theme.accent; Material.foreground: Theme.foreground
     Binding { target: Theme; property: "scaleFactor"; value: win.uiScale }
     property int section: 0
+    // 上一次观察到的登录态，用于在「换人登录」时重置界面（见 onChanged）。
+    property bool _lastLoggedIn: false
     // 浏览器懒加载：第一次打开浏览器才创建 WebEngineView（渲染进程）。
     // 主页/天气/媒体等页面不再在启动时就拉起 WebEngine。
     property bool browserLoaded: false
