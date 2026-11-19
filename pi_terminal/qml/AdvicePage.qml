@@ -234,9 +234,11 @@ Item {
     // 方案 §4.5：payload 的 source=local|api 才是权威来源；origin=rule|model 只是
     // 本地产出方式。之前把 origin 放在前面判断，导致云端结果也显示「本地模型」。
     // （origin=llm 从未由 daemon 产生，那个分支已删除。）
+    // 这个值会被拼进「建议来自 %1」，所以必须是名词短语（系统判断 / 本地 AI / 云端）。
+    // 原来写「按标准判断」，拼出来是「建议来自按标准判断」——语病。
     readonly property string originLabel: hypervisorClient.adviceSource === "api" ? I18n.t("云端")
-                                        : hypervisorClient.adviceOrigin === "model" ? I18n.t("AI 写的")
-                                        : I18n.t("按标准判断")
+                                        : hypervisorClient.adviceOrigin === "model" ? I18n.t("本地 AI")
+                                        : I18n.t("系统判断")
     readonly property string connectionLabel: {
         if (typeof hypervisorClient === "undefined") return I18n.t("建议服务还没就绪")
         const state = hypervisorClient.connected ? hypervisorClient.status : "offline"
@@ -268,9 +270,9 @@ Item {
     function errorText(code) {
         const text = String(code || "")
         const table = {
-            "not connected": I18n.t("还没连上"),
-            "Not connected": I18n.t("还没连上"),
-            "HyperVisor not connected": I18n.t("建议服务还没连上"),
+            "not connected": I18n.t("后台服务没响应"),
+            "Not connected": I18n.t("后台服务没响应"),
+            "HyperVisor not connected": I18n.t("后台服务没响应"),
             "NO_SESSION": I18n.t("需要先登录"),
             "SESSION_EXPIRED": I18n.t("登录已过期，请重新登录"),
             "TIMEOUT": I18n.t("等太久了，已放弃"),
@@ -607,11 +609,11 @@ Item {
                             wrapMode: Text.Wrap
                             text: {
                                 const first = (hypervisorClient.advice || [])[0]
-                                // 「置信度」是模型评估里的词，普通人看到只会问这是什么；
-                                // 没有建议时更不该显示一个「—」占位。没内容就只说连接状态，
-                                // 有内容才补一句「把握 N%」（说人话版的置信度）。
+                                // 「置信度」换成「把握」，但状态本身要保留：没有建议时
+                                // 明确写「暂无」，而不是把这半句删掉（那会让人不知道
+                                // 这块本来该显示什么）。
                                 if (!first || first.confidence === undefined)
-                                    return root.connectionLabel
+                                    return root.connectionLabel + " · 把握 暂无数据"
                                 const pct = Math.round((first.confidence || 0) * 100)
                                 return root.connectionLabel + " · 把握 " + pct + "%"
                             }

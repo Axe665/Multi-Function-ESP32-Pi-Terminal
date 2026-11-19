@@ -78,20 +78,19 @@ ColumnLayout {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
                 fontPixelSize: Theme.fontNote
-                // 状态未知时整行不显示：这句话只在「能明确回答行不行」的时候出现。
-                // 原来会写「本地 AI 还没跑过」——「跑过」是内部状态，用户读不懂，
-                // 而且他并不关心后端执行过没有，只关心现在能不能用。
-                visible: text.length > 0
+                // 三种状态都要说清楚，不能因为某个说法难懂就把状态藏起来：
+                //   没装 / 装好但还没用过 / 正常工作 / 用不了（附原因）
+                // 「还没跑过」这类内部说法换成「还没用上」，信息不丢。
+                visible: true
                 color: hypervisorClient.adviceTextReady ? Theme.pastelSoft : Theme.warning
                 text: {
                     if (hypervisorClient.modelStatus === "missing")
                         return I18n.t("这台设备没有本地 AI，建议用固定话术生成。")
                     if (hypervisorClient.adviceTextReady)
                         return I18n.t("本地 AI 正常工作，建议由它来写。")
-                    // 只有确实失败过（后端回报了原因）才提示，且必须带原因；
-                    // 没失败过就什么都不说，不拿未知状态打扰用户。
                     const reason = hypervisorClient.adviceTextDegradedReason
-                    if (!reason) return ""
+                    if (!reason)
+                        return I18n.t("本地 AI 已经装好，还没用上；现在由固定话术生成。")
                     return I18n.t("本地 AI 用不了（%1），现在用固定话术。")
                               .arg(root.modelReasonText(reason))
                 }
