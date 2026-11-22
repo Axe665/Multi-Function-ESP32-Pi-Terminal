@@ -414,7 +414,10 @@ void ConnectionManager::attach(const QJsonObject &e) {
         auto session = sessions_.value(instance);
         if (session && !session->stopping) emit deviceAttached(instance, session->id);
     });
-    s->machine = new SessionStateMachine(this);
+    // 直连判定要在建状态机之前拿到：attached→ready 这条边只对直连会话开放，
+    // 插件模块仍需经过下载/校验/加载（见 SessionStateMachine 的说明）。
+    s->direct = DeviceDirectPolicy::declared(moduleConfig);
+    s->machine = new SessionStateMachine(this, s->direct);
     connect(s->machine, &SessionStateMachine::changed, this, [this, instance](const QString &value, const QString &text) {
         auto session = sessions_.value(instance); if (!session) return;
         session->state = value; session->message = text; status_ = text;
@@ -430,8 +433,7 @@ void ConnectionManager::attach(const QJsonObject &e) {
     // 「认证信息 → 传输策略 → 建连接」流程，直接进入 ready。
     // 判定只看 module_config 的取值（business_adapter + https_port），不认
     // module_id —— 新模块只要这样自描述就能接进来，宿主代码不用改。
-    if (DeviceDirectPolicy::declared(moduleConfig)) {
-        s->direct = true;
+    if (s->direct) {
         s->profile["transport_mode"] = QStringLiteral("device_https");
         s->profile["business_adapter"] = DeviceDirectPolicy::adapter(moduleConfig);
         s->loaded = true;

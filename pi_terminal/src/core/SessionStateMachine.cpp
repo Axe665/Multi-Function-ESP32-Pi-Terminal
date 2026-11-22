@@ -24,11 +24,12 @@ public:
 // 13 个状态与显式出边；每态另有一条自环（构造时统一追加）。
 // 这是状态机的**单一真值源**：request() 的合法性判定与 QStateMachine 的
 // 转移表都由它生成，避免「调用方状态集」与「状态机状态集」再次分叉。
-const QHash<QString, QStringList> &stateEdges() {
-    static const QHash<QString, QStringList> edges{
-        // attached → ready：设备直连模块（自带业务服务端）不经传输协商，
-        // 也没有插件包要下载/加载，attach 完成后直接可用。
-        {"attached", {"connecting", "ready", "error", "disconnecting"}},
+// deviceDirect=true 的机器多一条 attached→ready：设备直连模块（自带业务
+// 服务端）没有包要下载、没有插件要加载，attach 完成即可用。插件模块那条
+// 路径**不能**开这条边——否则「跳过验证直接 ready」就成了合法迁移。
+QHash<QString, QStringList> stateEdges(bool deviceDirect) {
+    QHash<QString, QStringList> edges{
+        {"attached", {"connecting", "error", "disconnecting"}},
         {"connecting", {"downloading_package", "awaiting_trust", "ready",
                         "contact_detached", "data_lost", "error", "disconnecting"}},
         {"downloading_package", {"verifying_package", "installing_package", "awaiting_trust",
@@ -49,13 +50,15 @@ const QHash<QString, QStringList> &stateEdges() {
         {"error", {"connecting", "downloading_package", "disconnecting"}},
         {"disconnecting", {"unloading"}}, {"unloading", {"closed"}}, {"closed", {}}
     };
+    if (deviceDirect) edges[QStringLiteral("attached")].append(QStringLiteral("ready"));
     return edges;
 }
 }  // namespace
 
-SessionStateMachine::SessionStateMachine(QObject *parent) : QObject(parent) {
+SessionStateMachine::SessionStateMachine(QObject *parent, bool deviceDirect)
+    : QObject(parent), deviceDirect_(deviceDirect) {
     // All transport callbacks are serialized onto this machine's event queue.
-    const auto &edges = stateEdges();
+    const auto edges = stateEdges(deviceDirect_);
     QHash<QString, QState *> states;
     for (auto it = edges.begin(); it != edges.end(); ++it) states[it.key()] = new QState(&machine_);
     for (auto it = edges.begin(); it != edges.end(); ++it) {
@@ -75,7 +78,7 @@ SessionStateMachine::SessionStateMachine(QObject *parent) : QObject(parent) {
 }
 
 bool SessionStateMachine::request(const QString &state, const QString &message) {
-    const auto &edges = stateEdges();
+    const auto edges = stateEdges(deviceDirect_);
     if (!edges.contains(state)) {
         qWarning().noquote() << "state machine: unknown state" << state << "-" << message;
         return false;

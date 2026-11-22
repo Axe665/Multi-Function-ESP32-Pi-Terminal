@@ -355,11 +355,25 @@ private slots:
     }
     void rejectsIllegalTransitions() {
         SessionStateMachine machine; QSignalSpy states(&machine, &SessionStateMachine::changed);
+        // 插件模块的路径：attached 不能直接 ready（必须先下载/校验/加载）。
         machine.request("ready", "must not bypass verification"); QTest::qWait(30); QCOMPARE(states.count(), 0);
         for (const auto *name : {"connecting", "downloading_package", "awaiting_trust", "loading_plugin", "ready", "contact_detached", "ready", "disconnecting", "unloading", "closed"}) {
             machine.request(name, name); QTRY_VERIFY(!states.isEmpty()); QCOMPARE(states.takeLast().first().toString(), QString(name));
         }
         machine.request("ready", "cannot resurrect"); QTest::qWait(30); QCOMPARE(states.count(), 0);
+    }
+
+    // 设备直连模块（自带业务服务端）没有包要下载、没有插件要加载：
+    // 它的会话必须能从 attached 直接进 ready，否则这类模块永远接不进来。
+    // 这条边**只**对直连会话开放，插件模块仍被 rejectsIllegalTransitions 覆盖。
+    void deviceDirectReachesReadyFromAttached() {
+        SessionStateMachine machine(nullptr, /*deviceDirect=*/true);
+        QSignalSpy states(&machine, &SessionStateMachine::changed);
+        QVERIFY(machine.request("ready", "device-direct module"));
+        QTRY_COMPARE(states.count(), 1);
+        QCOMPARE(states.takeLast().first().toString(), QStringLiteral("ready"));
+        // 直连会话也不该凭空跳到下载/安装态。
+        QVERIFY(!machine.request("downloading_package", "no package lane"));
     }
 
     // §E-2：install() 会用 installing_package，它必须在状态表与合法边里，
