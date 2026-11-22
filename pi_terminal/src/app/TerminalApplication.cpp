@@ -631,6 +631,24 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
         }
     });
 
+    // 啸天红外模块的接收器：数据面是模块自建 HTTPS 8443，而标准模块插件跑在
+    // PrivateNetwork=yes 的 worker 沙箱里没有网络，所以由宿主进程拉起 Python
+    // worker 去拉数据，再经 QProcess 回灌给 QML。设备配对文件（token + 证书
+    // 指纹）由 provision RPC 生成，缺失时模块保持离线，不影响其它功能。
+    QTimer::singleShot(0, &session_, [this] {
+        const QString base = QCoreApplication::applicationDirPath()
+            + QStringLiteral("/../share/orange-pi-terminal/xiaotian");
+        const QString worker = QFileInfo(base + QStringLiteral("/worker.py")).absoluteFilePath();
+        const QString device = QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation)
+            + QStringLiteral("/xiaotian-device.json");
+        if (QFile::exists(worker) && QFile::exists(device)) {
+            xiaotianController_.start(QStringLiteral("python3"), worker,
+                                      {QStringLiteral("--device"), device});
+        } else {
+            qInfo() << "xiaotian: worker 或配对文件缺失，模块保持离线:" << worker << device;
+        }
+    });
+
     // 音乐服务与浏览器控制器自己不知道设置从哪来，宿主把门控指针交给它们。
     // 浏览器这一路由 Viper 的 RequestInterceptor 兜底：关闭后**所有**请求都被取消，
     // 包括开关关闭前就已经打开、还在跑 XHR 的页面。
@@ -661,6 +679,9 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
     engine_.rootContext()->setContextProperty("developerProbe", &developerProbe_);
     engine_.rootContext()->setContextProperty("testRunner", &testRunner_);
     engine_.rootContext()->setContextProperty("machineInfo", &machineInfo_);
+    // 啸天红外模块（module_id 81）：页面通过它读状态、发启停/记录指令。
+    // 数据面由宿主拉起的 worker.py 走 HTTPS 8443，不经过模块 worker 沙箱。
+    engine_.rootContext()->setContextProperty("xiaotianModule", &xiaotianController_);
     engine_.rootContext()->setContextProperty("musicService", &musicService_);
     engine_.rootContext()->setContextProperty("viperBrowser", &browserController_);
     engine_.rootContext()->setContextProperty("desktopShell", &desktopShell_);

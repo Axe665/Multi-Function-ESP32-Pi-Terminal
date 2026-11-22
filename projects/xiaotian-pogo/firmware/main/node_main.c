@@ -34,6 +34,12 @@ static nvs_handle_t store;
 static char device_id[32], boot_id[33], token[65], pin[65];
 static char cert_pem[2048], key_pem[1024], ip[20]="0.0.0.0", setup_pass[24];
 static bool wifi_up, setup_ap;
+/* 事件循环里只置位，由主循环负责打印：事件处理器跑在 esp_event 任务里，
+ * 直接在它里面 printf 会去抢 stdio 锁（内部 portENTER_CRITICAL），与事件
+ * 循环自身的临界区重入，IDF 5.5 上表现为
+ *   assert failed: spinlock_acquire spinlock.h:142 (lock->count == 0)
+ * 然后重启 —— 结果是 WiFi 一拿到 IP 就复位，wifi_up 永远读不到 true。 */
+static volatile bool wifi_ready_pending;
 
 static int rng(void *ctx, unsigned char *out, size_t n) { (void)ctx; esp_fill_random(out,n); return 0; }
 static void hex(const uint8_t *in, size_t n, char *out) {
@@ -206,7 +212,7 @@ static void wifi_event(void *arg,esp_event_base_t base,int32_t id,void *data) {
     if(base==IP_EVENT&&id==IP_EVENT_STA_GOT_IP) {
         ip_event_got_ip_t *e=data; xSemaphoreTake(lock,portMAX_DELAY);
         snprintf(ip,sizeof(ip),IPSTR,IP2STR(&e->ip_info.ip)); wifi_up=true; xSemaphoreGive(lock);
-        printf("{\"event\":\"WIFI_READY\",\"ip\":\"%s\",\"port\":8443}\n",ip);
+        wifi_ready_pending=true;
     }
 }
 static void init_wifi(void) {
@@ -285,7 +291,16 @@ void app_main(void) {
     puts("{\"event\":\"NODE_READY\",\"version\":\"" VERSION "\",\"enabled\":false,\"port\":8443}");
     int tick=0;
     for(;;) {
-        vTaskDelay(pdMS_TO_TICKS(1000)); xSemaphoreTake(lock,portMAX_DELAY);
+        vTaskDelay(pdMS_TO_TICKS(1000));
+        if(wifi_ready_pending) {
+            wifi_ready_pending=false;
+            char ready_ip[20];
+            xSemaphoreTake(lock,portMAX_DELAY);
+            snprintf(ready_ip,sizeof(ready_ip),"%s",ip);
+            xSemaphoreGive(lock);
+            printf("{\"event\":\"WIFI_READY\",\"ip\":\"%s\",\"port\":8443}\n",ready_ip);
+        }
+        xSemaphoreTake(lock,portMAX_DELAY);
         cJSON *j=status(); cJSON_AddStringToObject(j,"event","STATUS"); xSemaphoreGive(lock); print_json(j);
         if(++tick%3==0&&!setup_ap&&!wifi_up) esp_wifi_connect();
     }

@@ -484,7 +484,8 @@ qt_add_library(terminal_ui SHARED
     src/ui/BlurItem.cpp src/ui/BlurItem.h src/ui/TextFormatter.h
     src/ui/PetSpriteItem.cpp src/ui/PetSpriteItem.h
     src/ui/PetLibrary.cpp src/ui/PetLibrary.h
-    src/ui/GstVideoItem.cpp src/ui/GstVideoItem.h)
+    src/ui/GstVideoItem.cpp src/ui/GstVideoItem.h
+    src/ui/xiaotian/controller.cpp src/ui/xiaotian/controller.h)
 target_compile_definitions(terminal_ui PRIVATE ARKPETS_CONVERTER_SOURCE="${CMAKE_CURRENT_SOURCE_DIR}/tools/arkpets")
 target_include_directories(terminal_ui PUBLIC src)
 target_link_libraries(terminal_ui PUBLIC Qt6::Quick Qt6::Qml PRIVATE terminal_vlc Qt6::QuickControls2 Qt6::OpenGL)
@@ -663,6 +664,8 @@ set_target_properties(orange_pi_terminal_headless PROPERTIES
     BUILD_RPATH_USE_ORIGIN TRUE INSTALL_RPATH "$ORIGIN/${TERMINAL_LIBRARY_FROM_BIN}")
 set(UI_QML_FILES qml/Main.qml qml/Theme.qml qml/I18n.qml qml/GlassSurface.qml qml/CarText.qml qml/CarButton.qml qml/CarField.qml qml/MaterialIcon.qml qml/IconButton.qml qml/AppIcon.qml qml/PaintToolButton.qml qml/AppLauncher.qml qml/ApplicationDrawer.qml qml/StatusDock.qml qml/SettingsGroup.qml qml/FloatingKeyboard.qml qml/MusicPlayer.qml qml/VideoPlayer.qml)
 list(APPEND UI_QML_FILES qml/RightSlidePage.qml)
+# 啸天红外模块页：由宿主经 xiaotianModule 注入 IRController，页面本身只用标准 QtQuick。
+list(APPEND UI_QML_FILES qml/xiaotian/ModulePage.qml)
 list(APPEND UI_QML_FILES qml/ReadOnlyTextView.qml)
 list(APPEND UI_QML_FILES qml/ConnectionSettingsPage.qml qml/SecurityStatusSection.qml)
 list(APPEND UI_QML_FILES qml/AboutDevicePage.qml qml/AboutInfoRow.qml qml/CreditsPage.qml)
@@ -1470,6 +1473,10 @@ install(TARGETS terminal_music terminal_system terminal_ui LIBRARY DESTINATION $
 install(FILES music_api/server.cjs music_api/package.json music_api/package-lock.json DESTINATION libexec/orange-pi-terminal/music-api)
 install(DIRECTORY music_api/node_modules/ DESTINATION libexec/orange-pi-terminal/music-api/node_modules OPTIONAL)
 install(FILES tools/package_tool.py DESTINATION libexec/orange-pi-terminal)
+# 啸天红外模块的接收器脚本：宿主用 QProcess 拉起，走 HTTPS 8443 拉数据
+# （标准模块插件的 worker 沙箱 PrivateNetwork=yes，没有网络，所以不能走插件）。
+install(FILES scripts/xiaotian/worker.py scripts/xiaotian/node_client.py
+    DESTINATION share/orange-pi-terminal/xiaotian COMPONENT TerminalRuntime)
 install(PROGRAMS tools/module_install_helper.py DESTINATION libexec/orange-pi-terminal)
 install(FILES tools/arkpets/character_worker.py tools/arkpets/pack_sprites.py
     tools/arkpets/ExportSprites.java tools/arkpets/runtime-lock.json

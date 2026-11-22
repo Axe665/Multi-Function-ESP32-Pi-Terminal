@@ -43,6 +43,7 @@ class ModuleAdviceApi;
 #include "ui/SystemTools.h"
 #include "ui/TimeSyncClient.h"
 #include "ui/ViperBrowserController.h"
+#include "ui/xiaotian/controller.h"
 
 class QCommandLineParser;
 
@@ -183,6 +184,11 @@ private:
     // 设备绑定的 QML 门面：pending 审批列表 + 发现状态。声明在 engine_ 之前，
     // 保证 engine_（含 QML 对象）先析构。
     DeviceBindingUi deviceBindingUi_;
+
+    // 啸天红外模块（module_id 81）：不走标准模块包 —— 它的数据面是模块自建的
+    // HTTPS 8443，而标准插件跑在 PrivateNetwork=yes 的 worker 沙箱里没有网络。
+    // 这里用宿主进程拉起的 Python worker 访问模块，再经 QProcess 把状态喂给 QML。
+    IRController xiaotianController_{false};
 
     QQmlApplicationEngine engine_;
 

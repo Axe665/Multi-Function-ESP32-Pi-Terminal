@@ -27,9 +27,8 @@ static void send(uint8_t command,const char *payload) {
      * config_valid=0，现场表现是「心跳与电量通了、模块就是不出现」。
      * 旧代码用 (void) 吞掉返回值，这条链路失败时完全没有可观测点。 */
     if (command==0x03||rc!=ESP_OK) {
-        ESP_LOGW("XT_POGO","tx cmd=0x%02X len=%u rc=%s state=%d",
-                 command,(unsigned)frame.payload_len,esp_err_to_name(rc),
-                 (int)linkit_get_state());
+        ESP_LOGW("XT_POGO","tx cmd=0x%02X len=%u rc=%s",
+                 command,(unsigned)frame.payload_len,esp_err_to_name(rc));
     }
 }
 static void pump(void *arg) {
