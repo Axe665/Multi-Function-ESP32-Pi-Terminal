@@ -525,7 +525,8 @@ static void linkit_task(void *arg)
         pbr_poll_control();
         ESP_ERROR_CHECK_WITHOUT_ABORT(linkit_poll(0));
 
-        while (linkit_read_frame(&rx, 0) == ESP_OK) {
+        esp_err_t read_rc;
+        while ((read_rc = linkit_read_frame(&rx, 0)) == ESP_OK) {
             ESP_LOGI(TAG, "rx frame module=0x%02X msg=%u flags=0x%02X cmd=0x%02X len=%u",
                      rx.frame.module_id, rx.frame.msg_type, rx.frame.flags,
                      rx.frame.cmd_id, rx.frame.payload_len);
@@ -622,6 +623,11 @@ static void linkit_task(void *arg)
                 }
                 cJSON_Delete(config);
             }
+        }
+        /* 诊断：read_frame 既非 TIMEOUT 也非 NO_DATA，才说明收到了字节但解析失败
+         * （CRC/长度/状态机）。NO_DATA 是 ticks_to_wait=0 时的正常空转返回。 */
+        if (read_rc != ESP_ERR_TIMEOUT && read_rc != ESP_ERR_LINKIT_NO_DATA) {
+            ESP_LOGW(TAG, "linkit_read_frame rc=%s", esp_err_to_name(read_rc));
         }
 
         const linkit_state_t linkit_state = linkit_get_state();
