@@ -36,6 +36,10 @@ endif()
 #  2) 库侧会让链接记录 GLIBC_2.38 需求 -> 用 -L 把 sysroot 的 libc/libm 提到最前
 # 缺任何一项，产物在 Pi（glibc 2.36）上都会报 version `GLIBC_2.38' not found。
 set(_SYS_LIBS "-L${_SYSROOT}/usr/lib/aarch64-linux-gnu -L${_SYSROOT}/lib/aarch64-linux-gnu")
-set(CMAKE_EXE_LINKER_FLAGS_INIT    "${_SYS_LIBS} ${_STUB}")
-set(CMAKE_SHARED_LINKER_FLAGS_INIT "${_SYS_LIBS} ${_STUB}")
+# libEGL.so 这一类别名库会间接依赖 libGLdispatch.so.0 等；链接检查（Qt 的
+# HAVE_EGL/HAVE_GLESv2 try_compile）在没有 rpath-link 时会报 undefined reference，
+# 进而把 Qt6Gui 判成不可用。把两个库目录都加进 rpath-link。
+set(_SYS_RPATH_LINK "-Wl,-rpath-link,${_SYSROOT}/usr/lib/aarch64-linux-gnu -Wl,-rpath-link,${_SYSROOT}/lib/aarch64-linux-gnu")
+set(CMAKE_EXE_LINKER_FLAGS_INIT    "${_SYS_LIBS} ${_SYS_RPATH_LINK} ${_STUB}")
+set(CMAKE_SHARED_LINKER_FLAGS_INIT "${_SYS_LIBS} ${_SYS_RPATH_LINK} ${_STUB}")
 set(CMAKE_MODULE_LINKER_FLAGS_INIT "${_SYS_LIBS} ${_STUB}")

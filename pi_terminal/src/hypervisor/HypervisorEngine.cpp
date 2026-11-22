@@ -31,6 +31,19 @@
 namespace hypervisor {
 
 namespace {
+// 2026-11-21：把「趋势」从文案模型手里拿回来。
+//
+// 训练数据里 trend 与 slope 严格对应（up=slope>0 / flat=slope==0 / down=slope<0），
+// 但生产上 slope 是浮点、几乎不会恰好为 0，若照搬符号判定会导致几乎不出现 flat。
+// 因此这里用｜z｜做显著性门限：偏离基线不足 1 个标准差的视为平稳，其余按 slope 符号定向。
+// 训练分布窄于本判据（模型没见过「｜z｜<1 且 slope≠0」的 flat），所以 validate() 侧
+// 仍保留方向一致性校验，冲突就回模板 —— 宁可保守，不让模型改写结论。
+QString trendOf(double slope, double z)
+{
+    if (std::fabs(z) < 1.0) return QStringLiteral("flat");
+    return slope >= 0.0 ? QStringLiteral("up") : QStringLiteral("down");
+}
+
 qint64 storageMinimumBytes()
 {
     bool ok = false;
@@ -1182,6 +1195,11 @@ QJsonObject HypervisorEngine::advise(const QJsonObject &params, Session *session
             input.window = window;
             input.baselineZ = window.z;
             input.candidates = snapshotItems;
+            // 判断与措辞分离：规则/ONNX 已经定好 risk 与 trend，这里显式注入，
+            // 文案模型只负责换措辞（10M 迷你模型实测：不喂 trend 方向正确率 39.2%，
+            // 喂了升到 67.5%）。
+            input.risk = item.risk;
+            input.trend = trendOf(window.slope, window.z);
             const QPair<QString, QString> labelUnit = schemaLabelUnit(moduleId, item.metric);
             input.label = labelUnit.first;
             input.unit = labelUnit.second;

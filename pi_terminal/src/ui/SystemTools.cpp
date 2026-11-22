@@ -171,9 +171,12 @@ const QStringList &pageSettingPrefixes() {
     // about/：本机名称（只落在应用设置里，不写 hostname）。
     // calc/：计算器历史（持久化，重启后仍在）。
     // music/：播放模式与随机开关（MusicPlayer 持久化，重启后保持）。
+    // advice/：助手面板的显示偏好（打开动画样式）。注意建议的忽略规则不走这里，
+    //          由 HypervisorClient 直接写 QSettings 的 advice/ignored/*。
     static const QStringList prefixes{QStringLiteral("time/"), QStringLiteral("weather/"),
                                       QStringLiteral("layout/"), QStringLiteral("about/"),
-                                      QStringLiteral("calc/"), QStringLiteral("music/")};
+                                      QStringLiteral("calc/"), QStringLiteral("music/"),
+                                      QStringLiteral("advice/")};
     return prefixes;
 }
 constexpr int kPageSettingMaxKey = 96;

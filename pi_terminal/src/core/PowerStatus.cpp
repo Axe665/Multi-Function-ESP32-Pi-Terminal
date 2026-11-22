@@ -21,6 +21,14 @@ QString Status::chargeName(ChargeState value) {
     return QStringLiteral("unknown");
 }
 
+int calibratePercent(int rawPercent) {
+    if (rawPercent <= 0) return 0;
+    if (rawPercent > 100) rawPercent = 100;
+    // 四舍五入的线性映射：87 -> 100，44 -> 51，0 -> 0。
+    const int mapped = (rawPercent * 100 + kRawFullPercent / 2) / kRawFullPercent;
+    return mapped > 100 ? 100 : mapped;
+}
+
 bool Status::mayAutoShutdown() const {
     // §3.2：失联即未知，不能因未知电量自动关机。
     // 即使知道电量，也只有明确的电池供电且百分比可信时才允许。

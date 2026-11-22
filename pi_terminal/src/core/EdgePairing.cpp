@@ -7,6 +7,7 @@
 #include <QSettings>
 #include <QTimer>
 #include <QSslCertificate>
+#include <QSslConfiguration>
 #include <QSslKey>
 #include <QEventLoop>
 #include <QJsonDocument>
@@ -68,7 +69,15 @@ QString EdgePairing::pairedEndpoint() const
     const QString base = pairedAddress_.startsWith(QLatin1String("http"))
                              ? pairedAddress_
                              : QStringLiteral("https://") + pairedAddress_;
-    return base + QStringLiteral("/v1/model/trend");
+    QUrl url(base);
+    // 边的 HTTPS 建议入口固定在 8443（§4.7：端只允许局域网 + 443/8443）。
+    // 端口必须**无条件**覆盖：配对时用户填的是管理 API 地址（实测存的是
+    // 192.168.77.2:8001，那是明文端口），照抄它拼出 https://...:8001 永远连不上。
+    // 旧实现连端口都不补，默认 443 同样没有监听。两种情况都是「配对成功但
+    // 出端从未工作过」。
+    url.setPort(8443);
+    url.setPath(QStringLiteral("/v1/model/trend"));
+    return url.toString();
 }
 
 int EdgePairing::attemptsLeft() const
@@ -292,6 +301,24 @@ bool EdgePairing::redeemWithEdge(const QString &baseUrl, const QString &ingestTo
     QNetworkAccessManager nam;
     QNetworkRequest request(QUrl(baseUrl + QStringLiteral("/api/v1/pair/redeem")));
     request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+    // 边是内网自签 CA（cloud-ca / edge-ca 都不在系统根证书里），必须显式信任，
+    // 否则 QNetworkAccessManager 按系统根校验直接失败 —— 配对永远报网络错误。
+    // CA 与出端链路共用同一个部署变量，避免两套信任根。
+    {
+        const QString caPath = qEnvironmentVariable("ORANGE_PI_L1OUT_CA").trimmed();
+        if (!caPath.isEmpty()) {
+            QFile caFile(caPath);
+            if (caFile.open(QIODevice::ReadOnly)) {
+                const QList<QSslCertificate> cas =
+                    QSslCertificate::fromData(caFile.readAll(), QSsl::Pem);
+                if (!cas.isEmpty()) {
+                    QSslConfiguration ssl = request.sslConfiguration();
+                    ssl.setCaCertificates(cas);
+                    request.setSslConfiguration(ssl);
+                }
+            }
+        }
+    }
     if (!ingestToken.isEmpty())
         request.setRawHeader("Authorization", "Bearer " + ingestToken.toUtf8());
     const QJsonObject body{{QStringLiteral("code"), code},
@@ -360,6 +387,37 @@ bool EdgePairing::redeemWithEdge(const QString &baseUrl, const QString &ingestTo
     settings.endGroup();
     emit changed();
     return true;
+}
+
+void EdgePairing::unpair()
+{
+    // 解绑：彻底清掉配对状态与本地签发材料。
+    // 不动边侧的设备记录（那是边管理员的范围），但本地必须清干净，
+    // 否则 L1OutClient 会继续拿旧证书跑 mTLS，「已断开」只是 UI 上的字。
+    const QString certPath = certificateFile_;
+    paired_ = false;
+    pairedAddress_.clear();
+    certificateFile_.clear();
+    attempts_ = 0;
+    lockedUntil_ = 0;
+    windowDeadlineMs_ = 0;
+    pendingAddress_.clear();
+    waitingConfirmation_ = false;
+
+    QSettings settings;
+    settings.beginGroup(QLatin1String(kSettingsGroup));
+    settings.remove(QString());
+    settings.endGroup();
+    settings.sync();
+
+    if (!certPath.isEmpty()) {
+        QFile::remove(certPath);
+        QString keyPath = certPath;
+        keyPath.replace(QStringLiteral(".crt"), QStringLiteral(".key"));
+        QFile::remove(keyPath);
+    }
+    emit changed();
+    emit pairedChanged(false);
 }
 
 void EdgePairing::cancel()

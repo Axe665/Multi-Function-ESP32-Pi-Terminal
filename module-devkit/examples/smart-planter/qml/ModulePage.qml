@@ -2,6 +2,14 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
 
+// 宿主注入的上下文属性（ModulePageHost 每次加载新建 context，直接用名字）：
+//   appData      本模块数据接口（v3 名称；moduleData 是兼容别名，保留一个版本周期）
+//   appAdvice    建议通道（setModuleId + request，异步回 adviceReady / adviceFailed）
+//   appNetwork   异步 HTTP(S)：request -> finished(id, response)
+//   appFiles     受控文件：request(op, args)，写权限需先 requestWriteAccess()
+//   sessionModel 当前会话 / userContext 当前用户 / hostTheme 主题令牌
+// 完整说明见 docs/AI-CODING-GUIDE.md 的「宿主能提供什么」。
+
 Rectangle {
     id: page
     property bool weekView: false

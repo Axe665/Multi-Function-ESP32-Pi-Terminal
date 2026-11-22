@@ -1,5 +1,6 @@
 #include "GuiAudit.h"
 #include <QTest>
+#include <QSettings>
 #include <QMouseEvent>
 #include <QQuickWindow>
 #include <QQuickItem>
@@ -119,6 +120,34 @@ bool touchLauncherEntry(QQuickWindow *window,const QString &entryId) {
         return true;
     }
     return false;
+}
+// 真实触摸一个具名 Item（按 objectName 找，映射到场景中心再发触摸事件）。
+// 为什么要触摸而不是 setProperty：建议设置页那个「点了没反应」的根因是页面根 id
+// 与 QQuickItem 内置的 layer 属性撞名，导致内联作用域里的赋值静默丢失。
+// 直接 setProperty 正好绕过 QML 标识符解析，所以旧钩子一直显示"正常"。
+bool touchNamedItem(QQuickWindow *window, const QString &objectName) {
+    // 走 Item 树而不是 QObject 树：Repeater 创建的 delegate 在 QObject 树上
+    // 不一定挂在 window 下面（实测 findChild 找不到），但视觉树一定在。
+    auto *item = findItem(window, objectName);
+    if (!item) {
+        qInfo().noquote() << "TOUCH_PROBE" << objectName << "NOT FOUND";
+        return false;
+    }
+    const QPoint center = item->mapToScene(QPointF(item->width() / 2, item->height() / 2)).toPoint();
+    qInfo().noquote() << "TOUCH_PROBE" << objectName
+                      << "size=" << item->width() << "x" << item->height()
+                      << "visible=" << item->isVisible()
+                      << "opacity=" << item->opacity()
+                      << "center=" << center.x() << center.y()
+                      << "window=" << window->size().width() << "x" << window->size().height();
+    if (!item->isVisible() || item->width() < 1 || item->height() < 1) return false;
+    if (!QRect(QPoint(0, 0), window->size()).contains(center)) return false;
+    static auto *device = QTest::createTouchDevice(QInputDevice::DeviceType::TouchScreen);
+    auto touch = QTest::touchEvent(window, device, false);
+    touch.press(0, center, window).commit();
+    QTest::qWait(25);
+    touch.release(0, center, window).commit();
+    return true;
 }
 int runGuiAudit(QQuickWindow *window, const QString &outputDirectory) {
     QDir().mkpath(outputDirectory);
@@ -275,7 +304,14 @@ int runGuiAudit(QQuickWindow *window, const QString &outputDirectory) {
                                .arg(QString(parent->metaObject()->className())));
                 }
                 for(auto *ancestor=parent;ancestor;ancestor=ancestor->parentItem())if(ancestor->objectName()=="systemStatusDock") {
-                    check(QRectF(QPointF(0,0),QSizeF(window->size())).adjusted(-1,-1,1,1).contains(item->mapRectToScene(item->boundingRect())),name+": system status control clipped");break;
+                    const QRectF sceneRect=item->mapRectToScene(item->boundingRect());
+                    const QRectF windowRect=QRectF(QPointF(0,0),QSizeF(window->size())).adjusted(-1,-1,1,1);
+                    // 消息里带上控件名与几何：只说「被裁切」定位不到是哪一个。
+                    check(windowRect.contains(sceneRect),name+": system status control clipped ["
+                          +item->objectName()+" scene=("+QString::number(sceneRect.x(),'f',0)+","
+                          +QString::number(sceneRect.y(),'f',0)+" "+QString::number(sceneRect.width(),'f',0)+"x"
+                          +QString::number(sceneRect.height(),'f',0)+") window="
+                          +QString::number(window->width())+"x"+QString::number(window->height())+"]");break;
                 }
             }
             if(item->property("auditText").toBool()) {
@@ -306,6 +342,229 @@ int runGuiAudit(QQuickWindow *window, const QString &outputDirectory) {
         scale(1.0);page(0);window->resize(size);QTest::qWait(200);waitForLayoutSettled(window);
         const auto name=QString("home-%1x%2").arg(size.width()).arg(size.height());
         inspect(name);capture(name);
+        // 建议助手面板：展开后留一张视觉证据。避让动画 190ms，等它走完再截，
+        // 否则拍到的是主页缩小的中间态。
+        if(size==QSize(1024,600)) {
+            if(auto *advicePanel=window->findChild<QObject*>(QStringLiteral("adviceWidgetsPanelHost"))) {
+                // 缩放动画 190ms：60ms 采一次 scale，应该还在 0.12→1 的半路上。
+                advicePanel->setProperty("opened",true);
+                QTest::qWait(60);
+                auto *panelItem = findItem(window, QStringLiteral("adviceWidgetsPanelHost"));
+                const qreal midScale = panelItem ? panelItem->scale() : -1;
+                const qreal midOpacity = panelItem ? panelItem->opacity() : -1;
+                capture("advice-widgets-panel-sliding");
+                QTest::qWait(280);
+                qInfo().noquote() << "ANIM_PANEL_OPEN midScale=" << midScale
+                                  << "midOpacity=" << midOpacity
+                                  << "endScale=" << (panelItem ? panelItem->scale() : -1)
+                                  << "endOpacity=" << (panelItem ? panelItem->opacity() : -1);
+                waitForLayoutSettled(window);
+                capture("advice-widgets-panel-1024x600");
+                // 提建议的失败反馈：审计环境没有数据/未连接，点下去应该弹提示，
+                // 而不是像以前那样毫无反应。
+                QMetaObject::invokeMethod(advicePanel, "requestAdvice");
+                QTest::qWait(450);
+                // Popup 的视觉项挂在 overlay 上，视觉树里找不到，按 QObject 找。
+                if (auto *dlg = window->findChild<QObject *>(QStringLiteral("adviceWidgetDialog")))
+                    qInfo().noquote() << "ADVICE_DIALOG visible=" << dlg->property("visible");
+                else
+                    qInfo().noquote() << "ADVICE_DIALOG NOT FOUND";
+                capture("advice-widgets-dialog-1024x600");
+                // 它是 modal，必须关掉，否则会拦住后面所有触摸回归。
+                QMetaObject::invokeMethod(advicePanel, "closeAdviceDialog");
+                QTest::qWait(250);
+                // 滑入模式回归：面板每次打开都重新读设置，所以这里写设置文件来切。
+                QMetaObject::invokeMethod(advicePanel, "setAnimationStyle",
+                                          Q_ARG(QVariant, QVariant(QStringLiteral("slide"))));
+                advicePanel->setProperty("opened", false);
+                QTest::qWait(320);
+                advicePanel->setProperty("opened", true);
+                QTest::qWait(60);
+                const qreal slideMidX = panelItem ? panelItem->x() : 0;
+                QTest::qWait(340);
+                const qreal slideEndX = panelItem ? panelItem->x() : 0;
+                qInfo().noquote() << "ANIM_PANEL_SLIDE midX=" << slideMidX
+                                  << "endX=" << slideEndX
+                                  << "width=" << (panelItem ? panelItem->width() : 0);
+                check(std::abs(slideEndX) < 1,
+                      name + QStringLiteral(": 滑入模式下助手面板没有回到 x=0"));
+                QMetaObject::invokeMethod(advicePanel, "setAnimationStyle",
+                                          Q_ARG(QVariant, QVariant(QStringLiteral("zoom"))));
+                advicePanel->setProperty("opened", false);
+                QTest::qWait(340);
+                advicePanel->setProperty("opened", true);
+                QTest::qWait(260);
+                // 三页布局的人工核对截图。
+                QMetaObject::invokeMethod(advicePanel, "goPage", Q_ARG(QVariant, QVariant(1)));
+                QTest::qWait(320);
+                capture("advice-widgets-panel-night-1024x600");
+                QMetaObject::invokeMethod(advicePanel, "goPage", Q_ARG(QVariant, QVariant(2)));
+                QTest::qWait(320);
+                capture("advice-widgets-panel-modules-1024x600");
+                QMetaObject::invokeMethod(advicePanel, "goPage", Q_ARG(QVariant, QVariant(0)));
+                QTest::qWait(240);
+                // 夜间建议二级页：从建议页的一行入口滑入。
+                QMetaObject::invokeMethod(advicePanel, "openNightPage",
+                                          Q_ARG(QVariant, QVariant(true)));
+                QTest::qWait(420);
+                capture("advice-widgets-panel-nightpage-1024x600");
+                if (auto *nightItem = findItem(window, QStringLiteral("adviceWidgetNightPage")))
+                    qInfo().noquote() << "NIGHT_PAGE x=" << nightItem->x()
+                                      << "visible=" << nightItem->isVisible();
+                QMetaObject::invokeMethod(advicePanel, "openNightPage",
+                                          Q_ARG(QVariant, QVariant(false)));
+                QTest::qWait(380);
+                if (auto *nightItem = findItem(window, QStringLiteral("adviceWidgetNightPage")))
+                    qInfo().noquote() << "NIGHT_PAGE_CLOSED x=" << nightItem->x()
+                                      << "visible=" << nightItem->isVisible();
+                // 建议设置页：先切到设置分类（让 pages 有正常尺寸），再打开它。
+                QMetaObject::invokeMethod(window, "auditPage", Q_ARG(QVariant, QVariant(4)));
+                QTest::qWait(400);
+                // 打开动画：240ms 从右侧滑入。60ms 采一次 x，应当还在半路上。
+                auto *slideSurface = findItem(window, QStringLiteral("adviceSettingsSurface"));
+                window->setProperty("adviceSettingsOpen", true);
+                QTest::qWait(60);
+                const qreal openMidX = slideSurface ? slideSurface->x() : -1;
+                capture("advice-settings-sliding");
+                QTest::qWait(520);
+                if (slideSurface)
+                    qInfo().noquote() << "ANIM_SETTINGS_OPEN midX=" << openMidX
+                                      << "endX=" << slideSurface->x()
+                                      << "width=" << slideSurface->width();
+                if (auto *sp = window->findChild<QObject *>(QStringLiteral("adviceSettingsPage"))) {
+                    qInfo().noquote() << "ADVICE_SETTINGS_PAGE open=" << sp->property("open")
+                                      << "width=" << sp->property("width")
+                                      << "height=" << sp->property("height")
+                                      << "pickedSection=" << sp->property("pickedSection");
+                    capture("advice-settings-page");
+                    // 真实触摸回归：逐个点 4 张分类卡，断言 pickedSection 与详情层真的变了。
+                    // 必须走触摸事件——setProperty 会绕过「根 id 撞内置 layer 属性」那个 bug，
+                    // 正是旧钩子始终显示"正常"的原因。
+                    bool cardsOk = true;
+                    for (int card = 0; card < 4; ++card) {
+                        const bool touched = touchNamedItem(window, QStringLiteral("adviceSettingsCard%1").arg(card));
+                        // 详情层整页从右侧滑入：60ms 时 x 应当还在半路，240ms 后归零。
+                        auto *detailView = findItem(window, QStringLiteral("adviceSettingsDetailView"));
+                        QTest::qWait(60);
+                        const qreal detailMidX = detailView ? detailView->x() : -1;
+                        if (card == 0) capture("advice-settings-detail-sliding");
+                        QTest::qWait(420);
+                        const int picked = sp->property("pickedSection").toInt();
+                        const bool detailShown = detailView && std::abs(detailView->x()) < 1;
+                        QString title;
+                        if (auto *titleItem = findItem(window, QStringLiteral("adviceSettingsDetailTitle")))
+                            title = titleItem->property("text").toString();
+                        const bool ok = touched && picked == card && detailShown && !title.isEmpty();
+                        cardsOk = cardsOk && ok;
+                        qInfo().noquote() << "ADVICE_SETTINGS_CARD_CLICK card=" << card
+                                          << "touched=" << touched
+                                          << "picked=" << picked
+                                          << "detailShown=" << detailShown
+                                          << "slideMidX=" << detailMidX
+                                          << "title=" << title
+                                          << "verdict=" << (ok ? "PASS" : "FAIL");
+                        if (card == 0) capture("advice-settings-detail");
+                        // 返回列表，再点下一张；顺带验证返回按钮真的能回。
+                        touchNamedItem(window, QStringLiteral("adviceSettingsDetailBack"));
+                        QTest::qWait(420);
+                        if (sp->property("pickedSection").toInt() != -1) cardsOk = false;
+                    }
+                    qInfo().noquote() << "ADVICE_SETTINGS_CLICK_REGRESSION verdict="
+                                      << (cardsOk ? "PASS" : "FAIL");
+                    check(cardsOk, name + QStringLiteral(": 建议设置 4 张分类卡点击后详情层没有正常出现"));
+                } else {
+                    qInfo().noquote() << "ADVICE_SETTINGS_PAGE NOT FOUND";
+                }
+                // 残留回归：建议设置页开着时切到别的应用（auditPage 内部会 closeApp →
+                // closeAuxiliaryPanels），它必须自己收起来，不能压在新应用上面。
+                window->setProperty("adviceSettingsOpen", true);
+                QTest::qWait(400);
+                QMetaObject::invokeMethod(window, "auditPage", Q_ARG(QVariant, QVariant(6)));
+                QTest::qWait(600);
+                {
+                    auto *page = window->findChild<QObject *>(QStringLiteral("adviceSettingsPage"));
+                    auto *surface = findItem(window, QStringLiteral("adviceSettingsSurface"));
+                    const bool openLeft = page && page->property("open").toBool();
+                    const bool stillOnScreen = surface && surface->isVisible() && surface->x() < surface->width() - 1;
+                    qInfo().noquote() << "ADVICE_SETTINGS_RESIDUAL open=" << openLeft
+                                      << "surfaceVisible=" << (surface ? surface->isVisible() : false)
+                                      << "surfaceX=" << (surface ? surface->x() : -1);
+                    check(!openLeft && !stillOnScreen,
+                          name + QStringLiteral(": 切到其它应用后建议设置页没有收起（会压在新应用上）"));
+                }
+                window->setProperty("adviceSettingsOpen", false);
+                QTest::qWait(300);
+                // 避让场景取证：面板仍展开时打开计算器 / 文本便笺。1024×600 下应用
+                // 可用宽只有 458（512 - 2×27），这两页必须各自重排：
+                // 计算器走可滚动单栏（显示 → 键盘 → 历史），便笺工具栏收进「更多」。
+                QMetaObject::invokeMethod(window, "auditPage", Q_ARG(QVariant, QVariant(6)));
+                QTest::qWait(500);
+                if (auto *calc = findItem(window, QStringLiteral("calculatorPage"))) {
+                    auto *keypad = findItem(window, QStringLiteral("calculatorGrid"));
+                    const bool needsScroll = calc->property("contentHeight").toDouble() > calc->height() + 1;
+                    qInfo().noquote() << "DODGE_CALCULATOR width=" << calc->width()
+                                      << "height=" << calc->height()
+                                      << "contentHeight=" << calc->property("contentHeight")
+                                      << "interactive=" << calc->property("interactive")
+                                      << "narrow=" << calc->property("calcNarrow")
+                                      << "twoPane=" << calc->property("calcTwoPane")
+                                      << "keypadHeight=" << (keypad ? keypad->height() : -1);
+                    check(calc->property("calcNarrow").toBool(),
+                          name + QStringLiteral(": 建议面板展开时计算器没有进入窄宽布局"));
+                    check(!needsScroll || calc->property("interactive").toBool(),
+                          name + QStringLiteral(": 建议面板展开时计算器内容超出一屏却没有开启滚动"));
+                    capture("advice-dodge-calculator-1024x600");
+                    // 历史区回归：窄宽下历史接在键盘下面，必须真的能滚到、且高度正常。
+                    // 之前漏了 Layout.row/column，GridLayout 自动摆放会把它挤没。
+                    auto *history = findItem(window, QStringLiteral("calcHistoryBlock"));
+                    const qreal maxY = calc->property("contentHeight").toDouble() - calc->height();
+                    calc->setProperty("contentY", maxY > 0 ? maxY : 0);
+                    QTest::qWait(350);
+                    const bool historyOk = history && history->height() > 10 && history->isVisible();
+                    qInfo().noquote() << "DODGE_CALCULATOR_HISTORY height="
+                                      << (history ? history->height() : -1)
+                                      << "visible=" << (history ? history->isVisible() : false)
+                                      << "scrollY=" << calc->property("contentY");
+                    check(historyOk,
+                          name + QStringLiteral(": 建议面板展开时计算器历史区没有渲染出来"));
+                    capture("advice-dodge-calculator-history-1024x600");
+                    calc->setProperty("contentY", 0.0);
+                    QTest::qWait(200);
+                }
+                QMetaObject::invokeMethod(window, "auditPage", Q_ARG(QVariant, QVariant(8)));
+                QTest::qWait(500);
+                if (auto *toolbar = findItem(window, QStringLiteral("noteEditorToolbar"))) {
+                    qInfo().noquote() << "DODGE_NOTES toolbarWidth=" << toolbar->width()
+                                      << "compact=" << toolbar->property("compactToolbar");
+                    check(toolbar->property("compactToolbar").toBool(),
+                          name + QStringLiteral(": 建议面板展开时便笺工具栏没有收进更多菜单"));
+                    capture("advice-dodge-notes-1024x600");
+                }
+                advicePanel->setProperty("opened",false);
+                QTest::qWait(280);
+                // 全宽对照：面板收起后同一页必须回到原来的排布（双栏计算器 / 完整工具栏）。
+                // 这两张与上面两张配对看，就能证明窄宽分支没有污染正常宽度。
+                QMetaObject::invokeMethod(window, "auditPage", Q_ARG(QVariant, QVariant(6)));
+                QTest::qWait(500);
+                if (auto *calc = findItem(window, QStringLiteral("calculatorPage"))) {
+                    qInfo().noquote() << "WIDE_CALCULATOR width=" << calc->width()
+                                      << "narrow=" << calc->property("calcNarrow")
+                                      << "twoPane=" << calc->property("calcTwoPane");
+                    check(!calc->property("calcNarrow").toBool() || !calc->property("calcTwoPane").toBool(),
+                          name + QStringLiteral(": 全宽时计算器同时处于双栏与可滚动单栏"));
+                    capture("calculator-wide-1024x600");
+                }
+                QMetaObject::invokeMethod(window, "auditPage", Q_ARG(QVariant, QVariant(8)));
+                QTest::qWait(500);
+                if (auto *toolbar = findItem(window, QStringLiteral("noteEditorToolbar"))) {
+                    qInfo().noquote() << "WIDE_NOTES toolbarWidth=" << toolbar->width()
+                                      << "compact=" << toolbar->property("compactToolbar");
+                    check(!toolbar->property("compactToolbar").toBool(),
+                          name + QStringLiteral(": 全宽时便笺工具栏仍然收起了"));
+                    capture("notes-wide-1024x600");
+                }
+            }
+        }
         if(wallpaperItem)check(std::abs(wallpaperItem->width()-wallpaperItem->parentItem()->width())<1 && std::abs(wallpaperItem->height()-wallpaperItem->parentItem()->height())<1,name+": wallpaper does not fill the viewport");
         for(int number=1;number<=4;++number) {
             // 切页后 Flow/RowLayout 需要一帧以上重排；窄屏 + 大字下在中间

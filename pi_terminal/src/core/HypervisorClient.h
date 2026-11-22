@@ -49,6 +49,13 @@ class HypervisorClient : public QObject {
     Q_PROPERTY(QVariantMap l1outCertificate READ l1outCertificate NOTIFY stateChanged)
     // 方案 §11.1：出端连续失败可观测（证书吊销/网络/服务端问题）。
     Q_PROPERTY(QVariantMap l1outStatus READ l1outStatus NOTIFY stateChanged)
+    // L1-out（问边/云）是否还在飞。QML 用它决定「本地判了没有异常」时要不要
+    // 立刻弹结论：云端还要 1-2 秒才回来，先弹就等于告诉用户"没建议"再被打脸。
+    Q_PROPERTY(bool l1outPending READ l1outPending NOTIFY l1outPendingChanged)
+    // 出端端点是否配好了（决定「云端本地 AI」这一档是否存在）。
+    Q_PROPERTY(bool l1outConfigured READ l1outConfigured NOTIFY stateChanged)
+    // 云端降级提示：边超时/不可用时才非空，界面据此说明这批是端本地生成的。
+    Q_PROPERTY(QString cloudFallbackNotice READ cloudFallbackNotice NOTIFY stateChanged)
     // 最近一次建议的来源：local / api（方案 §4.5）。
     Q_PROPERTY(QString adviceSource READ adviceSource NOTIFY stateChanged)
     // 方案 §4.3/§4.5：建议来源三态 rule/model/llm，供助手卡片显示。
@@ -172,6 +179,9 @@ public:
     int lastModuleId() const { return lastModuleId_; }
     QVariantMap l1outCertificate() const { return l1outCert_; }
     QVariantMap l1outStatus() const { return l1outStatus_; }
+    bool l1outPending() const { return l1outPending_; }
+    bool l1outConfigured() const { return l1out_ && l1out_->configured(); }
+    QString cloudFallbackNotice() const { return cloudFallbackNotice_; }
     // 上一次 refresh 被拒的原因（refresh 返回 false 时有效）。
     Q_INVOKABLE QString lastRefreshError() const { return lastRefreshError_; }
     // 早上补报：把整晚数据（24h 窗口）送去边/云推理。
@@ -211,6 +221,10 @@ public:
     Q_INVOKABLE void markAdviceRead();
     Q_INVOKABLE void ignoreAdvice(int moduleId, const QString &ruleId, const QString &risk);
     Q_INVOKABLE bool adviceIgnored(int moduleId, const QString &ruleId, const QString &risk) const;
+    // 撤销忽略（模块管理页用）：删掉 advice/ignored/<模块>/<规则> 这一条。
+    Q_INVOKABLE void unignoreAdvice(int moduleId, const QString &ruleId);
+    // 已忽略规则清单 [{moduleId, ruleId, risk}]，供面板的「已忽略」区展示与撤销。
+    Q_INVOKABLE QVariantList ignoredAdviceRules() const;
 
     // windowMs 只影响 L1-out 的 features 窗口；只接受 5m/1h/24h 三档。
     // 返回 false 表示没有真正受理（未连接 / 忙 / 库未开），调用方据此结束自己的
@@ -249,6 +263,7 @@ signals:
     void nightAdviceSpeechChanged();
     void pastelEggUnlockedChanged();
     void adviceChanged();
+    void l1outPendingChanged();
     void adviceHistoryChanged();
     void adviceErrorChanged();
     // daemon 确认受理（status=pending）后才发：UI 据此才打开「推理中」弹窗，
@@ -315,6 +330,12 @@ private:
     QByteArray lastL1OutSignature_;
     QVariantMap l1outCert_;
     QVariantMap l1outStatus_;
+    bool l1outPending_ = false;
+    // 云端优先：边可用时本地结果先暂存，云端回来再决定显示哪一批。
+    bool deferLocalAdvice_ = false;
+    QVariantList deferredLocalAdvice_;
+    QVariantList deferredLocalAdviceExtra_;
+    QString cloudFallbackNotice_;
     QString lastRefreshError_;
     // 每次「提建议」递增；超时兜底定时器据此判断自己是否属于当前这次请求。
     // 原先只判 localInference_，连点两次时上一次的定时器会误杀第二次。
@@ -350,7 +371,8 @@ private:
     // 云推理是否真的在用：端点已配 + 通道已授权 + 个性化开着 + 用户没关 +
     // 边在线（最近一次出端没有连续失败）。
     bool cloudAdviceInUse() const;
-    bool edgeOnline() const;
+    bool edgeOnline() const;        // 给界面：真的成功过一次才算在线
+    bool edgeProbablyOnline() const;  // 给调度：没失败过就允许试一次
     // pastel 彩蛋解锁状态，默认关闭，不持久化。
     bool pastelEggUnlocked_ = false;
     QString adviceOrigin_ = QStringLiteral("rule");

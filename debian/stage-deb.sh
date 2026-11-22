@@ -111,6 +111,14 @@ install -m644 "$ROOT/pi_terminal/packaging/orange-pi-net-proxy.service.d/10-poli
     }
 install -m644 "$ROOT/pi_terminal/packaging/50-orpi-worker.rules" "$PKG/etc/polkit-1/rules.d/50-orpi-worker.rules"
 install -m644 "$ROOT/pi_terminal/packaging/orange-pi-terminal.desktop" "$PKG/usr/share/applications/orange-pi-terminal.desktop"
+# 应用图标：desktop 的 Icon=orange-pi-terminal 靠 hicolor 主题解析，
+# 不装这里的话安装后桌面/应用列表会显示成默认空白图标。
+for _orpi_size in 16 24 32 48 64 96 128 256 512; do
+    install -D -m644 "$ROOT/pi_terminal/assets/icons/png/pi-terminal-icon-${_orpi_size}.png" \
+        "$PKG/usr/share/icons/hicolor/${_orpi_size}x${_orpi_size}/apps/orange-pi-terminal.png"
+done
+install -D -m644 "$ROOT/pi_terminal/assets/icons/pi-terminal-icon.svg" \
+    "$PKG/usr/share/icons/hicolor/scalable/apps/orange-pi-terminal.svg"
 # 策略模板由 CMake 生成到 PREFIX/share/polkit-1/actions
 if [ -d "$PKG$PREFIX/share/polkit-1/actions" ]; then
     cp -a "$PKG$PREFIX/share/polkit-1/actions/." "$PKG/usr/share/polkit-1/actions/"

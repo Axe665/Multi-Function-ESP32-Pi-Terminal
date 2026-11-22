@@ -649,8 +649,10 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
             next.source = source.startsWith(QStringLiteral("battery"))
                 ? Power::Source::Battery : Power::Source::External;
             next.charge = Power::ChargeState::Unknown;
+            // 桥板报的是芯片原始 SOC：这块电池充满只到 87%，按 87=100%
+            // 标定后再显示（见 Power::calibratePercent 的说明）。
             next.hasPercent = true;
-            next.percent = percent;
+            next.percent = Power::calibratePercent(percent);
         }
         powerStatus_.update(next);
     });
@@ -711,7 +713,13 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
     }
     engine_.rootContext()->setContextProperty("edgeDiscovery", &edgeDiscovery_);
     // 方案 §0.1-10/§0.2-4：端↔边配对（端侧流程；码的校验由边侧 API 回填）。
-    edgePairing_.setCertificateFile(qEnvironmentVariable("ORANGE_PI_L1OUT_CERT").trimmed());
+    // 只在部署显式给了证书时才覆盖：环境变量没配时（正常情况，证书由配对签发
+    // 并已从 QSettings 读回）传空串会把 EdgePairing::load() 读到的证书清掉，
+    // 于是「已配对」但 mTLS 没有客户端证书，出端被边拒绝。
+    {
+        const QString envCert = qEnvironmentVariable("ORANGE_PI_L1OUT_CERT").trimmed();
+        if (!envCert.isEmpty()) edgePairing_.setCertificateFile(envCert);
+    }
     engine_.rootContext()->setContextProperty("edgePairing", &edgePairing_);
     // 方案 §0.1：RTC 回退。只读 RTC，不改变系统时钟；网络校时全失败时由 QML 用它兜底。
     engine_.rootContext()->setContextProperty("rtcClock", &rtcClock_);
@@ -791,28 +799,34 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
     }
     // 方案 §0.1-10/§4.7：配对成功后，若部署未指定 endpoint，用配对的边作为出端地址；
     // CA/证书仍来自部署（边侧签发接口待定）。
-    QObject::connect(&edgePairing_, &EdgePairing::pairedChanged, &edgePairing_, [this](bool paired) {
-        if (!paired) return;
+    // §5.9：把配对结果接进出端链路。抽成可调用体，因为「本次启动前就配好」的
+    // 情况不会触发 pairedChanged —— 旧实现只在信号里做回填，重启后端侧仍然用
+    // 部署环境里的显式 endpoint/证书，配对等于没生效。
+    const auto applyPairedEdge = [this]() {
+        if (!edgePairing_.paired()) return;
         L1OutClient::Config config = baseL1Out_;
         if (config.endpoint.isEmpty()) {
             const QString endpoint = edgePairing_.pairedEndpoint();
             if (endpoint.isEmpty()) return;
             config.endpoint = QUrl(endpoint);
         }
-        // §5.9：配对拿到的设备证书必须接进出端链路，否则「已配对」只是状态，
-        // mTLS 仍用部署环境的旧证书（或没有证书）→ 边侧拒绝。
+        // 配对拿到的设备证书必须接进出端链路，否则「已配对」只是状态。
         const QString pairedCert = edgePairing_.certificateFile();
         if (!pairedCert.isEmpty() && QFileInfo::exists(pairedCert)) {
             config.certFile = pairedCert;
-            // 私钥与证书同目录同名（.crt/.key），配对流程一起写入。
+            // 私钥与证书同目录同名（.crt/.key），配对流程一起写入（0600）。
             QString keyPath = pairedCert;
             keyPath.replace(QStringLiteral(".crt"), QStringLiteral(".key"));
             if (QFileInfo::exists(keyPath)) config.keyFile = keyPath;
         }
         hypervisorClient_.setL1OutConfig(config);
-        qInfo("paired edge applied: endpoint=%s cert=%s",
-              qPrintable(config.endpoint.toString()), qPrintable(config.certFile));
-    });
+        qInfo("paired edge applied: endpoint=%s cert=%s key=%s",
+              qPrintable(config.endpoint.toString()), qPrintable(config.certFile),
+              qPrintable(config.keyFile));
+    };
+    QObject::connect(&edgePairing_, &EdgePairing::pairedChanged, &edgePairing_,
+                     [applyPairedEdge](bool paired) { if (paired) applyPairedEdge(); });
+    applyPairedEdge();
     engine_.rootContext()->setContextProperty("hypervisorClient", &hypervisorClient_);
     hypervisorClient_.start();
     // 首次开机向导：只在“注册表里没有任何用户”时接管启动。

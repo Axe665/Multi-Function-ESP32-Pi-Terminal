@@ -27,6 +27,15 @@ enum class ChargeState {
     Full,
 };
 
+// 桥板 MAX17043 的 SOC 是芯片直接算的，但这块电池正常充满时它只报到 87%
+// （此前看到的 100% 是把电池强行灌到过充才出现的读数）。以 87% 作为满电
+// 标定，线性映射到 0..100；超过满电读数的按 100 处理。
+//
+// 标定放在 Pi 侧而不是桥板固件：改完不用重新烧板。将来若把标定挪进固件，
+// 必须同时删掉这里的映射，否则会双重放大。
+constexpr int kRawFullPercent = 87;
+int calibratePercent(int rawPercent);
+
 struct Status {
     Source source = Source::Unknown;
     ChargeState charge = ChargeState::Unknown;

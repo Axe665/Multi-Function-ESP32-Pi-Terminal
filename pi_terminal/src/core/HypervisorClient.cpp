@@ -89,26 +89,64 @@ HypervisorClient::HypervisorClient(QObject *parent) : QObject(parent)
     connect(l1out_, &L1OutClient::completed, this,
             [this](const QVariantList &items, const QString &error, const QString &requestId) {
         // 方案 §4.5：切模块/刷新后旧请求的响应不得覆盖新建议。
-        if (requestId != QString::number(generation_)) return;
+        if (requestId != QString::number(generation_)) {
+            if (l1outPending_) { l1outPending_ = false; emit l1outPendingChanged(); }
+            return;
+        }
         if (!error.isEmpty()) {
             // 方案 §11.1：连续失败（可能证书被吊销/服务端不可用）要可观测。
             l1outStatus_.insert(QStringLiteral("failures"),
                                 l1out_ ? l1out_->consecutiveFailures() : 0);
             l1outStatus_.insert(QStringLiteral("last_error"), error);
             emit stateChanged();
+            // 云端不可用：把刚才压住的本地结果放出来，并明确告诉用户
+            // 「本次由终端本地生成」—— 不能让它在云端失败后静默顶上本地文案，
+            // 那样用户会误以为看的是云端建议。
+            cloudFallbackNotice_ = QStringLiteral("云端不可用，本次由终端本地生成");
+            if (deferLocalAdvice_) {
+                deferLocalAdvice_ = false;
+                if (!deferredLocalAdvice_.isEmpty()) {
+                    advice_ = deferredLocalAdvice_;
+                    adviceSource_ = QStringLiteral("local");
+                    emit adviceChanged();
+                    qInfo("advice: cloud fallback, showing %d deferred local items",
+                          static_cast<int>(advice_.size()));
+                }
+            }
+            emit stateChanged();
             emit adviceCompleted(lastModuleId_, advice_, QStringLiteral("local"),
                                  QStringLiteral("L1OUT_FALLBACK"));
+            if (l1outPending_) { l1outPending_ = false; emit l1outPendingChanged(); }
             return;
         }
         l1outStatus_.insert(QStringLiteral("failures"), 0);
         l1outStatus_.insert(QStringLiteral("last_error"), QString());
+        // 成功证据：edgeOnline() 只认这个时间戳，界面据此判断「云端本地 AI」可用。
+        l1outStatus_.insert(QStringLiteral("last_ok_ms"),
+                            QDateTime::currentMSecsSinceEpoch());
         // 出端真正成功后才推进节流时间戳（失败不占 5 min 窗口）。
         lastL1OutMs_ = QDateTime::currentMSecsSinceEpoch();
+        // 方案 §4.5：这批文案来自边/云的模型，来源必须翻成 api。
+        // 缺陷：旧实现只在 adviceCompleted 回调里改 adviceSource_，而用户主动
+        // 请求时本地结果已经发过完成事件（adviceCompletedEmitted_=true），
+        // 云端文案覆盖上来后界面仍显示「本地」——用户看不出千问有没有生效。
+        // 赋值必须在 emit stateChanged() 之前，QML 才能在同一次刷新里读到。
+        // 云端赢了：暂存的本地结果不再需要（它不是失败，只是被云端取代）。
+        deferLocalAdvice_ = false;
+        deferredLocalAdvice_.clear();
+        cloudFallbackNotice_.clear();
+        adviceSource_ = QStringLiteral("api");
+        // 本地可能刚判过 no_advice（规则没命中），云端补上一条后状态必须回到
+        // ready，否则 QML 会一边显示「当前数据没有需要提醒的异常」，一边列出建议。
+        setStatus(QStringLiteral("ready"));
         emit stateChanged();
         // 顺序：先写 advice_ 再发信号，避免 QML 在同一次 stateChanged 里
         // 读到上一批（历史上有过同类 bug）。
         advice_ = items;
         emit adviceChanged();
+        // 必须在 adviceChanged 之后才复位：QML 收到 pending=false 时要去读
+        // advice_，先复位会让它读到上一批（空），云端建议被判成"没拿到"。
+        if (l1outPending_) { l1outPending_ = false; emit l1outPendingChanged(); }
         // L1-out 的建议来自边/云端本地模型，端侧按 api 展示（方案 §4.5）。
         // 同一次推理已经发过本地结果时，这里只更新界面，不再发第二个完成事件。
         if (!adviceCompletedEmitted_) {
@@ -336,7 +374,11 @@ void HypervisorClient::onSocketConnected()
 {
     reconnectAttempts_ = 0;
     connected_ = true;
-    qInfo("hypervisor client: connected (user=%s)", userId_.isEmpty() ? "-" : "set");
+    // 排障必需：L1-out 的特征按会话用户的假名取数，uid 不对就永远是 NO_DATA。
+    // 只打「有没有」时无法判断是「未登录」还是「登录成了别的名字」，实测为此
+    // 排查了多轮；这里直接打明文（终端本身就在本机，日志不进云端）。
+    qInfo("hypervisor client: connected (user=%s)",
+          userId_.isEmpty() ? "-" : qPrintable(userId_));
     buffer_.clear();
     assembler_.clear();
     sendHello();
@@ -677,49 +719,84 @@ void HypervisorClient::onReadyRead()
             // 立刻读 advice 判断「本次有没有建议」；先发信号会让它读到推送前
             // 的旧值（空），于是明明拿到 1 条也判成「本次没有新的建议」。
             applyAdvicePayload(pushResult.value(QStringLiteral("advice")).toObject());
+            // 出端必须在结束推理态之前启动：QML 的 onLocalInferenceChanged 是
+            // 同步跑的，它靠 l1outPending 决定「要不要等云端」。放在后面启动，
+            // QML 读到 false，就会立刻弹「没有需要提醒的异常」，随后云端建议
+            // 又冒出来 —— 用户看到的就是「先报没数据、再给建议」。
+            maybeRequestL1Out(generation_);
             localInference_ = false; emit localInferenceChanged();
             emit stateChanged();
-            // 异步文案这条路也要出端，不能只有同步路径才追云端。
-            maybeRequestL1Out(generation_);
         }
     }
 }
 
 void HypervisorClient::maybeRequestL1Out(int generation)
 {
-    if (!l1out_ || !privacy_) return;
+    // 出端这条路上每个 return 都必须留痕：历史上「点了提建议但没有云端文案」
+    // 排查了整条链路，最后发现是 NO_ADVICE 分支根本没调用这里。没有日志时
+    // 只能靠边/云日志反推，成本极高。
+    if (!l1out_ || !privacy_) {
+        qInfo("l1out: skip (client or privacy settings not wired)");
+        return;
+    }
     // 方案 §0.2/§4.5：个性化关闭后只给本地建议，L1-out 也不出端。
     if (!L1OutClient::allowed(l1out_->configured(), privacy_->l1OutEnabled(),
-                              privacy_->personalizationEnabled()))
+                              privacy_->personalizationEnabled())) {
+        qInfo("l1out: skip (configured=%d l1Out=%d personalization=%d)",
+              l1out_->configured() ? 1 : 0, privacy_->l1OutEnabled() ? 1 : 0,
+              privacy_->personalizationEnabled() ? 1 : 0);
         return;
-    if (!gate_ || !gate_->allow(QStringLiteral("advice"))) return;
+    }
+    if (!gate_ || !gate_->allow(QStringLiteral("advice"))) {
+        qInfo("l1out: skip (advice channel disabled by network policy)");
+        return;
+    }
     // features.req 只接受 5m / 1h / 24h 三档（HypervisorEngine::features）。
-    // 而 §4.5 的示例是 windowMs: 604800000（7 天）——原样透传会被 daemon 判
-    // INVALID_ARGUMENT，回调里 ok=false 直接 return，表现为「按文档调用却永远
-    // 不出端」，且没有任何可观测信号。这里把任意窗口夹到最接近的支持档位。
-    const qint64 supportableWindow = lastWindowMs_ >= 24LL * 60 * 60 * 1000
-                                   ? 24LL * 60 * 60 * 1000
-                                   : (lastWindowMs_ >= 60LL * 60 * 1000 ? 60LL * 60 * 1000
-                                                                       : 5LL * 60 * 1000);
+    // 这里固定用 24h：L1-out 要的是「趋势」（§4.5 示例甚至是 7 天），而 5 min
+    // 窗口在真实使用里经常是空的 —— 模块没上报、用户刚打开页面、隔了半小时
+    // 再点，features.req 直接 NO_DATA，出端永不触发，界面上看不出原因。
+    // 24h 既保证有样本算斜率，也在 daemon 支持的档位内。
+    const qint64 supportableWindow = 24LL * 60 * 60 * 1000;
+    // 立刻置位：features.req 是异步 IPC，等它的回调再置位，QML 早就把这个
+    // 属性读成 false 了（onLocalInferenceChanged 与本次调用在同一轮事件循环里
+    // 同步执行），于是判成「没有建议」先弹窗，云端结果随后才到。
+    if (!l1outPending_) { l1outPending_ = true; emit l1outPendingChanged(); }
     sendRequest(QStringLiteral("features.req"),
                 QJsonObject{{QStringLiteral("module_id"), lastModuleId_},
                             {QStringLiteral("window_ms"), supportableWindow}},
-                [this, generation](const QJsonObject &response) {
+                [this, generation, supportableWindow](const QJsonObject &response) {
         if (generation != generation_) return;
         if (!response.value(QStringLiteral("ok")).toBool()) {
             // 出端链路失败要留痕，否则「点了建议但没有云端结果」无从排查。
             qWarning("l1out: features.req failed: %s",
                      qPrintable(response.value(QStringLiteral("error")).toObject()
                                     .value(QStringLiteral("code")).toString()));
+            if (l1outPending_) { l1outPending_ = false; emit l1outPendingChanged(); }
             return;
         }
         const QJsonArray metrics = response.value(QStringLiteral("result")).toObject()
                                        .value(QStringLiteral("metrics")).toArray();
-        if (metrics.isEmpty()) return;
+        if (metrics.isEmpty()) {
+            // 窗口里没有可出端的特征：要么真的没数据，要么窗口选得不对。
+            qInfo("l1out: skip (no metrics in window, module=%d window=%lld)",
+                  lastModuleId_, static_cast<long long>(supportableWindow));
+            if (l1outPending_) { l1outPending_ = false; emit l1outPendingChanged(); }
+            return;
+        }
         // 方案 §4.5：相同指标不重复出端；否则至少间隔 5 min。
+        // 例外：用户自己在建议页点了「提建议」—— 他要的就是重算，
+        // 不能因为「和上次一样」就直接返回，那样连点两次会第二次什么都不做。
         const QByteArray signature = L1OutClient::payloadSignature(metrics);
         const qint64 now = QDateTime::currentMSecsSinceEpoch();
-        if (L1OutClient::throttled(now, lastL1OutMs_, lastL1OutSignature_, signature)) return;
+        if (!adviceRequestByUser_
+            && L1OutClient::throttled(now, lastL1OutMs_, lastL1OutSignature_, signature)) {
+            qInfo("l1out: skip (throttled, same signature within 5 min)");
+            if (l1outPending_) { l1outPending_ = false; emit l1outPendingChanged(); }
+            return;
+        }
+        qInfo("l1out: sending %d metrics (module=%d window=%lld)",
+              static_cast<int>(metrics.size()), lastModuleId_,
+              static_cast<long long>(supportableWindow));
         // 只记录签名用于去重；时间戳等请求真正成功后再推进 —— 否则一次网络
         // 抖动会白占 5 min 窗口，用户在这段时间里点建议不会补发。
         lastL1OutSignature_ = signature;
@@ -802,6 +879,42 @@ void HypervisorClient::ignoreAdvice(int moduleId, const QString &ruleId, const Q
     emit adviceChanged();
 }
 
+void HypervisorClient::unignoreAdvice(int moduleId, const QString &ruleId)
+{
+    if (ruleId.isEmpty()) return;
+    QSettings settings;
+    settings.remove(QStringLiteral("advice/ignored/%1/%2").arg(moduleId).arg(ruleId));
+    emit adviceChanged();
+}
+
+QVariantList HypervisorClient::ignoredAdviceRules() const
+{
+    QSettings settings;
+    QVariantList out;
+    const QString prefix = QStringLiteral("advice/ignored/");
+    const QStringList keys = settings.allKeys();
+    for (const QString &key : keys) {
+        if (!key.startsWith(prefix)) continue;
+        const QStringList parts = key.mid(prefix.size()).split(QLatin1Char('/'));
+        if (parts.size() < 2) continue;
+        QVariantMap row;
+        row.insert(QStringLiteral("moduleId"), parts.at(0).toInt());
+        row.insert(QStringLiteral("ruleId"), parts.at(1));
+        row.insert(QStringLiteral("risk"), settings.value(key).toString());
+        out.append(row);
+    }
+    std::sort(out.begin(), out.end(), [](const QVariant &a, const QVariant &b) {
+        const QVariantMap am = a.toMap();
+        const QVariantMap bm = b.toMap();
+        const int aid = am.value(QStringLiteral("moduleId")).toInt();
+        const int bid = bm.value(QStringLiteral("moduleId")).toInt();
+        if (aid != bid) return aid < bid;
+        return am.value(QStringLiteral("ruleId")).toString()
+             < bm.value(QStringLiteral("ruleId")).toString();
+    });
+    return out;
+}
+
 QVariantMap HypervisorClient::requestAdviceHistory()
 {
     if (!helloDone_ || !connected_) {
@@ -867,6 +980,27 @@ QVariantMap HypervisorClient::requestLocalAdvice(bool userInitiated)
 {
     adviceRequestByUser_ = userInitiated;
     adviceCompletedEmitted_ = false;
+    // 云端优先（§4.3：有网走云端，超时才回端上模型）：边可能可用时，
+    // 本地结果先暂存不显示，等云端回来再决定显示哪一批。否则用户会先看到
+    // 本地文案、1.5 s 后被云端替换，观感就是「闪了一下」。
+    deferLocalAdvice_ = userInitiated && l1out_ && l1out_->configured()
+                        && edgeProbablyOnline()
+                        && privacy_ && privacy_->l1OutEnabled()
+                        && gate_ && gate_->allow(QStringLiteral("advice"));
+    deferredLocalAdvice_.clear();
+    // 用户主动点击必须真的出端一次：清掉「同签名 5 分钟」去重，否则连点第二次
+    // 会被节流吞掉，云端一次没问，界面上却只剩本地结论（实测就是这个症状）。
+    // 自动建议（userInitiated=false）仍受节流保护，不额外打云端。
+    if (userInitiated) {
+        lastL1OutSignature_.clear();
+        lastL1OutMs_ = 0;
+    }
+    // 配了边但判定不可用（上次出端失败过 / 通道关 / 个性化关）：这一轮从
+    // 一开始就是端本地生成，必须当场说明，否则用户以为云端一直在工作。
+    if (!deferLocalAdvice_ && userInitiated && l1out_ && l1out_->configured())
+        cloudFallbackNotice_ = QStringLiteral("云端不可用，本次由终端本地生成");
+    else
+        cloudFallbackNotice_.clear();
     if (!connected_)
         return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("not connected")}};
     if (!helloDone_) {
@@ -911,6 +1045,8 @@ QVariantMap HypervisorClient::requestLocalAdvice(bool userInitiated)
             // 于是 NO_ADVICE 被当成「没有新建议」，错误码文案永远不生效。
             adviceError_ = code.isEmpty() ? QStringLiteral("FAILED") : code;
             emit adviceErrorChanged();
+            // 同上：先把出端点起来，再结束推理态，QML 才能看到 l1outPending。
+            if (code == QLatin1String("NO_ADVICE")) maybeRequestL1Out(generation_);
             localInference_ = false; emit localInferenceChanged();
             emit stateChanged();
             return;
@@ -936,6 +1072,8 @@ QVariantMap HypervisorClient::requestLocalAdvice(bool userInitiated)
         // hasAdvice=false，弹出「本次没有新的建议」。28ca275 只修了推送路径，
         // 这里漏了——同步返回（无文案模型改写）走的就是这条。
         applyAdvicePayload(result.value(QStringLiteral("advice")).toObject());
+        // 云端优先：出端要在结束推理态之前启动（见上面推送分支的说明）。
+        maybeRequestL1Out(generation_);
         localInference_ = false; emit localInferenceChanged();
         emit stateChanged();
         // 方案 §4.5：本地结果也是一次「完成」。原来只有 refresh/L1-out 发这个事件，
@@ -947,9 +1085,6 @@ QVariantMap HypervisorClient::requestLocalAdvice(bool userInitiated)
             emit adviceCompleted(first.value(QStringLiteral("module_id")).toInt(),
                                  advice_, adviceSource_, QString());
         }
-        // 方案 §4.5：user-side 默认出端。本地先回一版，随后把脱敏趋势交给
-        // 边/云端模型；成功则覆盖本地结果（source=api），失败保留本地。
-        maybeRequestL1Out(generation_);
     });
     // 默认 60 s，设置页可改；超时按取消处理，回退规则建议。
     QSettings timeoutSettings;
@@ -1041,6 +1176,33 @@ void HypervisorClient::refreshFeatureCount()
 
 void HypervisorClient::applyAdvicePayload(const QJsonObject &advice)
 {
+    // 云端的建议已经落地时，本地异步文案不得再覆盖它。
+    // 实测时序：云端 1.5 s 就回来，而本地 270M 写一句要几秒；本地那批
+    // 后到就会把「云端本地 AI」的结果整批换成本地文案 —— 云端明明算了
+    // （日志、GPU 占用都能看到），用户看到的却是本地的，来源标签也跟着错。
+    if (adviceSource_ == QLatin1String("api")) {
+        qInfo("advice: cloud result already applied, dropping late local payload");
+        return;
+    }
+    if (deferLocalAdvice_) {
+        // 云端优先：本地结果先存着不显示，云端失败/超时再放出来。
+        deferredLocalAdvice_.clear();
+        for (const QJsonValue &value : advice.value(QStringLiteral("items")).toArray()) {
+            const QJsonObject item = value.toObject();
+            QVariantMap row;
+            row.insert(QStringLiteral("text"), item.value(QStringLiteral("text")).toString());
+            row.insert(QStringLiteral("risk"), item.value(QStringLiteral("risk")).toString());
+            row.insert(QStringLiteral("confidence"), item.value(QStringLiteral("confidence")).toDouble());
+            row.insert(QStringLiteral("metric"), item.value(QStringLiteral("metric")).toString());
+            row.insert(QStringLiteral("ruleId"), item.value(QStringLiteral("rule_id")).toString());
+            row.insert(QStringLiteral("module_id"), advice.value(QStringLiteral("module_id")).toInt());
+            row.insert(QStringLiteral("generated_at"), item.value(QStringLiteral("generated_at")).toDouble());
+            deferredLocalAdvice_.append(row);
+        }
+        qInfo("advice: cloud-first, local payload deferred (%d items)",
+              static_cast<int>(deferredLocalAdvice_.size()));
+        return;
+    }
     QVariantList items;
     for (const QJsonValue &value : advice.value(QStringLiteral("items")).toArray()) {
         const QJsonObject item = value.toObject();
@@ -1252,8 +1414,20 @@ bool HypervisorClient::refresh(int moduleId, int windowMs, const QString &record
     recordFailures_ = 0;
     recordError_.clear();
     busy_ = true;
-    advice_.clear();
-    emit adviceChanged();
+    // 2026-11-21：不再在这里 clear()。
+    //
+    // 原实现一进 refresh 就 advice_.clear()，切模块/刷新时列表立刻变空，
+    // 用户看到的是「建议消失了」；随后推送回来只恢复本模块的条目，
+    // 再叠加「内容未变」的提示，整个交互读起来就是「点一下就没了，还不回来」。
+    //
+    // 现在保留旧列表，只把状态置 refreshing，由页面显示「正在生成…」；
+    // 新结果到达时 applyAdvicePayload() 会 overall 替换 advice_。
+    // 若请求失败（NO_ADVICE / 后端错误），对应分支仍会清空并给出原因，
+    // 所以不会出现「旧模块建议一直挂着」的假象。
+    setStatus(QStringLiteral("refreshing"));
+    // 换模块后本地结果重新有机会落地：不清掉上一批的 api 标记，
+    // 新模块的本地文案会被 applyAdvicePayload 的保护直接丢掉。
+    adviceSource_ = QStringLiteral("local");
     emit stateChanged();
     const int generation = ++generation_;
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
@@ -1407,13 +1581,22 @@ void HypervisorClient::requestAdvice(int generation)
         }
         busy_ = false;
         if (response.value(QStringLiteral("ok")).toBool()) {
-            const QJsonObject advice = response.value(QStringLiteral("result")).toObject()
-                                           .value(QStringLiteral("advice")).toObject();
+            const QJsonObject result = response.value(QStringLiteral("result")).toObject();
+            const QJsonObject advice = result.value(QStringLiteral("advice")).toObject();
             // 文案模型异步改写时，这里先拿到 status=pending、items 为空。
             // 原实现把它当成功：清空列表 → status=ready → 之后 worker 的推送帧
             // 因 pendingAdviceRequestId_ 为空被丢弃，用户看到的是「刷新后什么都没了」。
-            if (advice.value(QStringLiteral("status")).toString() == QLatin1String("pending")) {
-                pendingAdviceRequestId_ = advice.value(QStringLiteral("request_id")).toString();
+            //
+            // 2026-11-21 修（真机实测）：daemon 把 status / request_id 放在 **result 顶层**
+            //   {"result":{"ack":{...},"request_id":"...","status":"pending","window_ms":300000}}
+            // 而 advice 对象在 pending 时根本不存在。原来读 result.advice.status 永远是空串，
+            // 于是 pending 被当成「成功、items 为空」，直接清空建议并置 ready，
+            // 随后异步推送帧又因 pendingAdviceRequestId_ 为空被丢弃 —— 切换模块后建议再也回不来。
+            // 现在先看 result.status；非 pending 时才用 result.advice。
+            if (result.value(QStringLiteral("status")).toString()
+                    == QLatin1String("pending")) {
+                pendingAdviceRequestId_ = result.value(QStringLiteral("request_id")).toString();
+                if (pendingAdviceRequestId_.isEmpty()) pendingAdviceRequestId_ = requestId;
                 setStatus(QStringLiteral("refreshing"));
                 return;
             }
@@ -1460,6 +1643,10 @@ void HypervisorClient::requestAdvice(int generation)
         }
         emit adviceChanged();
         emit adviceCompleted(lastModuleId_, QVariantList{}, QStringLiteral("local"), code);
+        // 方案 §4.3-3：「规则候选为空时，模型可以补一条低置信度领域建议」。
+        // 旧实现在 NO_ADVICE 就地收工，于是数据平稳时用户点「提建议」永远只看到
+        // 「当前数据没有异常」，云端千问根本没被问过 —— 出端链路建好了也是摆设。
+        // 这里让出端继续跑；云端补上一条后会覆盖列表并把状态退回 ready。
     });
 }
 
@@ -1545,6 +1732,10 @@ void HypervisorClient::tickAutoAdvice()
     if (!cloudAdviceAuto_) return;
     if (!cloudAdviceAvailable()) return;
     if (!cloudAdviceUnavailableReason().isEmpty()) return;
+    // 自动建议只在云真的可能存在时才跑：端点没配 / 上次出端失败过，就完全
+    // 不跑，避免用户看到「自动建议」却永远是终端本地生成的文案。
+    // 夜间本地推理（nightAdvice）走另一条链路，不受这里影响。
+    if (!edgeProbablyOnline()) return;
     // 没有模块上下文时不自动跑（还没打开过任何模块页）。
     if (lastModuleId_ <= 0) return;
     // 推理进行中/正在刷新时不叠加。
@@ -1567,8 +1758,17 @@ void HypervisorClient::tickAutoAdvice()
 bool HypervisorClient::edgeOnline() const
 {
     if (!l1out_ || !l1out_->configured()) return false;
-    // 最近一次出端失败就认定「连不到边」。还没跑过（failures 为 0）时按在线
-    // 处理：端点配好了但一次没试过，不能凭空判它不可达。
+    // 旧实现把「没失败过」当成在线 —— 端点配好但一次都没试过时，界面就会
+    // 显示云端可用，实际从没成功过（实测：用户以为看的是云端建议，其实是
+    // 本地 270M 写的）。这里改成只认成功证据。
+    if (l1outStatus_.value(QStringLiteral("failures")).toInt() > 0) return false;
+    return l1outStatus_.value(QStringLiteral("last_ok_ms")).toLongLong() > 0;
+}
+
+bool HypervisorClient::edgeProbablyOnline() const
+{
+    // 调度用：一次没试过时也要给它机会，否则永远是「未验证」→ 自动建议永不触发。
+    if (!l1out_ || !l1out_->configured()) return false;
     return l1outStatus_.value(QStringLiteral("failures")).toInt() == 0;
 }
 

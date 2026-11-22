@@ -47,6 +47,18 @@ private slots:
         QVERIFY(status.mayAutoShutdown());
     }
 
+    // 桥板 SOC 标定：87% 原始读数就是满电，超过的按满电算。
+    void calibratesRawSocToFull()
+    {
+        QCOMPARE(calibratePercent(0), 0);
+        QCOMPARE(calibratePercent(87), 100);
+        QCOMPARE(calibratePercent(100), 100);   // 过充读数也只显示 100
+        QCOMPARE(calibratePercent(44), 51);     // 44 * 100 / 87 = 50.6 -> 51
+        QCOMPARE(calibratePercent(10), 11);     // 10 * 100 / 87 = 11.5 -> 11
+        QCOMPARE(calibratePercent(-5), 0);
+        QCOMPARE(calibratePercent(150), 100);   // 越界输入先夹到 100
+    }
+
     // 越界百分比必须被丢弃，界面不能显示假读数。
     void invalidPercentIsDropped()
     {

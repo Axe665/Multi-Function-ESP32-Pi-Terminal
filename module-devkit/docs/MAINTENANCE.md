@@ -32,6 +32,20 @@ python3 tools/sync_sdk_devkit.py --write
 让整条闸门失败；仍会校验 `pi_module_api.h`、`package_tool.py`、`mock_module.py`
 三份实际存在的副本。`ctest -R module_devkit_sync_check` 已接入同一检查。
 
+`sync_sdk_devkit.py` 的白名单覆盖的是「SDK 用户实际用到的东西」，不只是 CLI：
+
+- CLI 与文档：`module_devkit.py`、`README.md`、`docs/AI-CODING-GUIDE.md`；
+- API 头文件：`pi_module_api.h` **和** `pi_module_sdk.h`。后者是 v2/v3 新能力
+  （`network_request` / `file_request` / `data_directory`）的安全封装，漏同步会让
+  SDK 用户拿到只有 `send_json`/`publish`/`log` 的旧版；
+- 模板工程整包：`template/CMakeLists.txt`（Qt 6.5.3 门槛）、`module.cpp`、
+  `qml/ModulePage.qml`、`tests/module_test.cpp`、`manifest.json`、`module_manifest.h.in`；
+- 交叉工具链：`toolchain/module-aarch64.cmake`。
+
+模板与工具链必须同步，否则独立 SDK 会给出「不带 Qt 6.5.3 门槛、没有交叉工具链」
+的旧模板——使用者照着老版本开发，编出来的模块与当前宿主的 6.5.3 运行时对不上。
+这就是把模板和工具链放进白名单、而不是只同步 CLI 的原因。
+
 - `--check` 只读。
 - `--write` 只更新尚未被手工修改的已登记副本，或新增缺失文件。
 - SDK副本与上次登记哈希不符时拒绝覆盖，需维护者先审查合并。

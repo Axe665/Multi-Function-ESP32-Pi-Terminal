@@ -5,7 +5,8 @@
 # 任何一项 [FAIL] 都说明部署不完整，不允许宣称完成。
 set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-PREFIX=/usr
+# 默认本机 /usr 布局；树莓派用 deb 风格 /opt 布局，传 PREFIX=/opt/orange-pi-terminal 即可。
+PREFIX="${PREFIX:-/usr}"
 fail=0
 ok()   { printf '  [ OK ] %s\n' "$1"; }
 bad()  { printf '  [FAIL] %s\n' "$1"; fail=1; }

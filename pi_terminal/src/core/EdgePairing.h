@@ -54,6 +54,8 @@ public:
     bool redeemWithEdge(const QString &baseUrl, const QString &ingestToken,
                         const QString &code, QString *error = nullptr);
     Q_INVOKABLE void cancel();
+    // 解绑当前边：清配对状态与本地证书/私钥（不动边侧设备记录）。
+    Q_INVOKABLE void unpair();
 
     static constexpr int kMaxAttempts = 5;
     static constexpr qint64 kLockMs = 10LL * 60 * 1000;

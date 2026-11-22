@@ -8,7 +8,7 @@
 #include <QWindow>
 
 DesktopShell::DesktopShell(QObject *parent) : QObject(parent) {
-    tray_ = new QSystemTrayIcon(QIcon(QStringLiteral(":/icons/orange_pi_terminal.svg")), this);
+    tray_ = new QSystemTrayIcon(QIcon(QStringLiteral(":/icons/pi-terminal-icon.svg")), this);
 
     auto *menu = new QMenu;
     auto *showAction = menu->addAction(QStringLiteral("返回主界面"));

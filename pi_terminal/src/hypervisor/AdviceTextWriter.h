@@ -56,6 +56,16 @@ public:
         // 规则候选；为空表示「需要模型补一条领域建议」。
         QVector<AdviceItem> candidates;
         QString locale = QStringLiteral("zh");
+        // 2026-11-21：判断与措辞分离。规则/ONNX 已经定好「方向」和「风险等级」，
+        // 这里显式喂给文案模型，只让它换措辞，不让它从 slope/z 自己推断方向。
+        //
+        // 依据（10M 迷你模型真机实测）：不喂 trend 时方向正确率 39.2%（基线 32.5%，
+        // 等于没学会读 slope）；显式喂 trend+risk 后升到 67.5%，表态样本里 81.8% 正确。
+        // 详见 mini-advice-model/_learn/mini-model-2026-11-21.md §13.3。
+        //
+        // trend 取值与训练数据一致："up" / "down" / "flat"；risk："info" / "watch" / "alert"。
+        QString trend;
+        QString risk;
     };
 
     struct Result {

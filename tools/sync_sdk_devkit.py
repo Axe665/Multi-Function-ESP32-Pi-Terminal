@@ -26,9 +26,24 @@ ALLOWLIST = (
     "README.md",
     "docs/AI-CODING-GUIDE.md",
     "sdk/include/pi_module_api.h",
+    # C++ 封装层：v2/v3 的 network_request / file_request / data_directory 只有这里
+    # 有安全封装。不同步的话 SDK 用户拿到的是 36 行的旧版，得自己判空函数指针。
+    "sdk/include/pi_module_sdk.h",
+    # 模板工程：SDK 用户 expand 出来的就是这些文件。它们必须与主 devkit 逐字一致，
+    # 否则独立 SDK 会给出不带 Qt 6.5.3 门槛、没有交叉工具链的旧模板——正是
+    # 「照着老版本开发」的源头。
+    "template/CMakeLists.txt",
+    "template/module.cpp",
+    "template/module_manifest.h.in",
+    "template/qml/ModulePage.qml",
+    "template/tests/module_test.cpp",
+    "toolchain/module-aarch64.cmake",
     "template/manifest.json",
     "tools/package_tool.py",
     "examples/smart-planter/manifest.json",
+    # 示例页面的注入清单注释也必须同步：它是 SDK 用户照抄的样板，写着
+    # 「可用注入项只有三个」会把 appAdvice / appNetwork / appFiles 全漏掉。
+    "examples/smart-planter/qml/ModulePage.qml",
 )
 
 

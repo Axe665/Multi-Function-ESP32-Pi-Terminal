@@ -70,6 +70,44 @@ CRC16/CCITT-FALSE:多项式 `0x1021`,初值 `0xFFFF`,输入输出均不反射,�
 
 `tools/pbr1_tool.py` 是该协议的 Python 参考实现(编解码、串口 listen/send/verify、selftest),其中的 `iter_frames()` 展示了带噪声恢复的流式解析做法,树莓派端可直接参考或移植。
 
+## 模块身份与配置透传(通用,不含产品分支)
+
+桥板是**通用链路层**,固件里不认识任何具体产品。适配新模块**不需要改桥板固件**——只要模块按下面的
+约定自报身份与传输配置,桥板原样转发给树莓派。
+
+模块通过 `POGO_CMD_MODULE_CONFIG`(0x03)帧上报一段 `module-transport-v1` JSON:
+
+| 字段 | 是否必需 | 桥板处理 |
+| --- | --- | --- |
+| `schema` | 必需 | 必须等于 `module-transport-v1`,否则整帧拒绝 |
+| `transport_mode` | 必需 | `fixed_ble` / `fixed_hotspot_lan` |
+| `package_transport` | 必需 | `data` / `hotspot_lan` / `http` |
+| `pin_sha256` | 可选 | 64 hex 才采用,否则清空(不沿用上一块模块的值) |
+| `module_instance` | 可选 | 1–64 可见 ASCII,原样透传,**不校验前缀** |
+| `business_adapter` | 可选 | 1–31 可见 ASCII,原样透传,**不认具体名字** |
+| `https_port` | 可选 | 1–65535 整数,原样透传 |
+| `package_available` | 可选 | 布尔,原样透传 |
+| `module_uid` | 由 LinkIt 握手产生 | 有则带上,缺失不发全零或占位值 |
+
+`module_instance` / `business_adapter` 只做字符集校验(排除空白、控制字符、引号、反斜杠),因为这两个值
+会被拼进 JSON 转发给树莓派,校验目的只是**防注入**,不是限定产品。任何**出现但格式非法**的可选字段
+都会让整帧被拒(`s_module_config_valid=false`),不会把半截配置传给树莓派;换模块时透传缓冲区全部清空,
+不会沿用上一块的 adapter / 端口 / instance。
+
+身份兜底规则:
+
+- `module_id`:取模块在 LNK1 帧里自报的 ID(花盘 0x50、啸天 0x51 …);模块报通用类型 1 时回退
+  `CONFIG_PBRIDGE_MODULE_ID`。
+- `module_instance`:模块没自报时用 `CONFIG_PBRIDGE_INSTANCE`。
+
+**唯一需要与树莓派侧同步的是取值集合**,即上表的 `transport_mode` 与 `package_transport`。它们是协议级
+枚举,不是产品标识;改动时必须同步 `pi_terminal/src/core/TransportPolicy.h` 的
+`applyModuleConfig()`,两处判定集不一致会出现「桥板拒了 Pi 本可接受的配置」。桥板也不再额外限制
+业务 lane 与包通道的组合——Pi 侧明确允许 2×3 全部六种组合。
+
+树莓派侧目前只消费 `schema` / `transport_mode` / `package_transport` / `pin_sha256`;其余字段照透传,
+留给将来扩展,桥板不用再改。
+
 ## `rfid_card` 事件
 
 下面是**协议示例(合成占位数据),不是实机读卡结果**:

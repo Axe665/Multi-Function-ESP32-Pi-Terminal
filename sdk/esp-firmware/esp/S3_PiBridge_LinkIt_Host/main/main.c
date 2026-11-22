@@ -4,6 +4,7 @@
 #include "esp_timer.h"
 #include "cJSON.h"
 #include <stdio.h>
+#include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
 #include "esp_log.h"
@@ -66,6 +67,41 @@ static uint32_t s_control_sequence;
 static bool s_have_control_sequence;
 static bool s_contact_attached;
 static bool s_module_config_valid;
+/* 最近一次链路帧里对端自报的 product_id。桥板不写死产品号：模块在 LNK1
+ * 帧里带自己的 ID（花盘 0x50 / 啸天 0x51），透传即可 —— 接新模块只要它自报
+ * ID，就不用改桥板固件。报通用类型 1 的旧模块仍回退编译期配置。 */
+static uint8_t s_peer_module_id;
+
+/* 桥板是通用链路层，不认识任何具体产品：模块在 module-transport-v1 里自报
+ * 什么，桥板就原样透传什么。下面这些只是透传缓冲区，不参与取值判断，
+ * 所以新增模块（adapter 名、端口、instance 前缀都不同）不需要改桥板固件。
+ *
+ * 与 Pi 侧 TransportPolicy::applyModuleConfig 对齐：真正被消费的是
+ * transport_mode / package_transport / pin_sha256 三项；business_adapter /
+ * https_port / package_available 目前 Pi 侧不读，但照透传——将来 Pi 要支持
+ * 时桥板仍然不用改。 */
+static char s_module_instance[65];
+static bool s_module_has_instance;
+static char s_module_adapter[32];
+static bool s_module_has_adapter;
+static int  s_module_https_port;              /* 0 = 模块未提供 */
+static bool s_module_has_package_available;
+static bool s_module_package_available;
+
+/* 只做结构性校验（非空、长度、可打印、无 JSON 转义字符），**不校验前缀或取值**。
+ * 前缀是产品约定，属于模块自己和 Pi 的事，不该由桥板规定——一旦桥板认前缀，
+ * 接新产品就又要改桥板固件。 */
+static bool valid_module_ident(const char *s, size_t max_len) {
+    if (!s) return false;
+    const size_t n = strlen(s);
+    if (n == 0 || n >= max_len) return false;
+    for (size_t i = 0; i < n; ++i) {
+        const unsigned char c = (unsigned char)s[i];
+        if (c < 0x21 || c > 0x7e) return false;   /* 排除空白与控制字符 */
+        if (c == '"' || c == '\\') return false;  /* 防止拼进 JSON 时被转义 */
+    }
+    return true;
+}
 static char s_module_transport_mode[32];
 static char s_module_package_transport[24];
 // 模块公钥指纹（SHA256，64 个 hex）。LAN 数据面改成 TLS 后，Pi 端靠它做
@@ -219,10 +255,24 @@ static bool pbr_send_frame(uint8_t kind, const char *json)
     return pbr_send_frame_raw(kind, wrapped, wrapped_len);
 }
 
+/* 逐段拼接 JSON：可选字段「有才追加」，避免为每种产品写一条 snprintf。
+ * 返回 false 表示越界（调用方负责丢掉整帧，不发半截载荷）。 */
+static bool pbr_json_append(char *json, size_t cap, size_t *used, const char *fmt, ...)
+{
+    if (*used >= cap) return false;
+    va_list ap;
+    va_start(ap, fmt);
+    const int n = vsnprintf(json + *used, cap - *used, fmt, ap);
+    va_end(ap);
+    if (n < 0 || (size_t)n >= cap - *used) return false;
+    *used += (size_t)n;
+    return true;
+}
+
 static bool pbr_send_link_event(bool attached, uint8_t module_id)
 {
-    char json[512];
-    int json_len;
+    // 768：attach 载荷带 module_config 与可选透传字段，留足余量。
+    char json[768];
     // Pi 端要求 event_id（1..2^32-1）用于去重与 ACK；旧固件没带，事件会被
     // validateControlEvent 直接拒掉。
     static uint32_t s_link_event_seq;
@@ -238,31 +288,63 @@ static bool pbr_send_link_event(bool attached, uint8_t module_id)
             pin_field[0] = '\0';
         // 设计 §3.1：module_uid 可选。握手没拿到 MAC / 哈希失败时留空，
         // 主机按"旧桥板/无指纹"完全退化为现行为——绝不发全零或占位值。
-        char uid_field[48];
+        // 64：",\"module_uid\":\"" (16) + 32 hex + 引号与 NUL，48 装不下。
+        char uid_field[64];
         uid_field[0] = '\0';
         if (s_module_identity_valid) {
             char uid[33];
             if (pbridge_module_uid(s_module_mac, s_module_type, uid))
                 snprintf(uid_field, sizeof(uid_field), ",\"module_uid\":\"%s\"", uid);
         }
-        json_len = snprintf(json, sizeof(json),
-            "{\"event_id\":%lu,\"event\":\"attach\",\"module_id\":%u,\"module_instance\":\"%s\","
-            "\"module_config\":{\"schema\":\"module-transport-v1\",\"transport_mode\":\"%s\","
-            "\"package_transport\":\"%s\"%s}%s}",
-            (unsigned long)s_link_event_seq, module_id, PBRIDGE_INSTANCE,
-            s_module_transport_mode, s_module_package_transport, pin_field, uid_field);
-    } else {
-        json_len = snprintf(json, sizeof(json),
-            "{\"event_id\":%lu,\"event\":\"detach\",\"module_id\":%u,\"module_instance\":\"%s\"}",
-            (unsigned long)s_link_event_seq, module_id, PBRIDGE_INSTANCE);
+
+        /* 统一构造，不按产品分支：模块自报什么就写什么。
+         * 身份三元组（module_id / module_instance / 配置项）全部来自对端，
+         * 桥板只在模块没提供时回退到自己的编译期配置。 */
+        const unsigned peer_id = (unsigned)s_peer_module_id > 1
+                                     ? (unsigned)s_peer_module_id
+                                     : (unsigned)module_id;
+        const char *instance = s_module_has_instance ? s_module_instance : PBRIDGE_INSTANCE;
+        size_t used = 0;
+        bool ok = pbr_json_append(json, sizeof(json), &used,
+                    "{\"event_id\":%lu,\"event\":\"attach\",\"module_id\":%u,"
+                    "\"module_instance\":\"%s\",\"module_config\":{"
+                    "\"schema\":\"module-transport-v1\",\"transport_mode\":\"%s\","
+                    "\"package_transport\":\"%s\"",
+                    (unsigned long)s_link_event_seq, peer_id, instance,
+                    s_module_transport_mode, s_module_package_transport);
+        if (ok && s_module_has_adapter)
+            ok = pbr_json_append(json, sizeof(json), &used,
+                                 ",\"business_adapter\":\"%s\"", s_module_adapter);
+        if (ok && s_module_https_port > 0)
+            ok = pbr_json_append(json, sizeof(json), &used,
+                                 ",\"https_port\":%d", s_module_https_port);
+        if (ok && s_module_has_package_available)
+            ok = pbr_json_append(json, sizeof(json), &used,
+                                 ",\"package_available\":%s",
+                                 s_module_package_available ? "true" : "false");
+        if (ok)
+            ok = pbr_json_append(json, sizeof(json), &used, "%s%s}}", pin_field, uid_field);
+        if (!ok) return false;
+        ESP_LOGI(TAG, "link event attach module=0x%02X instance=%s len=%u authenticated=%d",
+                 peer_id, instance, (unsigned)used, (int)pbr_secure_authenticated());
+        return pbr_send_frame(1, json);
     }
-    if (json_len <= 0 || (size_t)json_len >= sizeof(json)) return false;
-    ESP_LOGI(TAG, "link event %s module=0x%02X seq=%lu len=%d authenticated=%d",
-             attached ? "attach" : "detach", (unsigned)module_id,
-             (unsigned long)s_link_event_seq, json_len,
-             (int)pbr_secure_authenticated());
-    return pbr_send_frame(1, json);
+
+    {
+        const unsigned peer_id = (unsigned)s_peer_module_id > 1
+                                     ? (unsigned)s_peer_module_id
+                                     : (unsigned)module_id;
+        const char *instance = s_module_has_instance ? s_module_instance : PBRIDGE_INSTANCE;
+        const int n = snprintf(json, sizeof(json),
+            "{\"event_id\":%lu,\"event\":\"detach\",\"module_id\":%u,\"module_instance\":\"%s\"}",
+            (unsigned long)s_link_event_seq, peer_id, instance);
+        if (n <= 0 || (size_t)n >= sizeof(json)) return false;
+        ESP_LOGI(TAG, "link event detach module=0x%02X instance=%s len=%d authenticated=%d",
+                 peer_id, instance, n, (int)pbr_secure_authenticated());
+        return pbr_send_frame(1, json);
+    }
 }
+#pragma GCC diagnostic pop
 
 static void pbr_handle_command(const uint8_t *payload, size_t length, uint32_t sequence)
 {
@@ -447,6 +529,7 @@ static void linkit_task(void *arg)
             ESP_LOGI(TAG, "rx frame module=0x%02X msg=%u flags=0x%02X cmd=0x%02X len=%u",
                      rx.frame.module_id, rx.frame.msg_type, rx.frame.flags,
                      rx.frame.cmd_id, rx.frame.payload_len);
+            if (rx.frame.module_id > 1) s_peer_module_id = rx.frame.module_id;
             if (rx.frame.cmd_id == POGO_CMD_MODULE_CONFIG &&
                 rx.frame.payload_len > 0 && rx.frame.payload_len < 256 &&
                 !memchr(rx.payload, '\0', rx.frame.payload_len)) {
@@ -458,15 +541,55 @@ static void linkit_task(void *arg)
                 const cJSON *mode = cJSON_GetObjectItemCaseSensitive(config, "transport_mode");
                 const cJSON *package = cJSON_GetObjectItemCaseSensitive(config, "package_transport");
                 const cJSON *pin = cJSON_GetObjectItemCaseSensitive(config, "pin_sha256");
+                /* 取值集合必须与 Pi 侧 TransportPolicy::applyModuleConfig 完全一致，
+                 * 否则会出现「桥板拒了 Pi 本可以接受的配置」——那正是接新模块还得
+                 * 改桥板的原因。两处任一改动都要同步另一处：
+                 *   transport_mode   : fixed_ble | fixed_hotspot_lan
+                 *   package_transport: data | hotspot_lan | http
+                 * 另外 Pi 侧明确允许 2 种业务 lane × 3 种包通道的**全部六种组合**，
+                 * 因此桥板不再加额外的组合限制（旧的 combo_valid 会把
+                 * fixed_hotspot_lan + hotspot_lan 这种合法组合拒掉）。 */
                 const bool valid = cJSON_IsObject(config) && cJSON_IsString(schema) &&
                     strcmp(schema->valuestring, "module-transport-v1") == 0 &&
                     cJSON_IsString(mode) &&
                     (!strcmp(mode->valuestring, "fixed_ble") || !strcmp(mode->valuestring, "fixed_hotspot_lan")) &&
                     cJSON_IsString(package) &&
-                    (!strcmp(package->valuestring, "data") || !strcmp(package->valuestring, "hotspot_lan"));
-                const bool combo_valid = valid &&
-                    (!strcmp(mode->valuestring, "fixed_ble") || !strcmp(package->valuestring, "data"));
-                if (combo_valid) {
+                    (!strcmp(package->valuestring, "data") ||
+                     !strcmp(package->valuestring, "hotspot_lan") ||
+                     !strcmp(package->valuestring, "http"));
+                const cJSON *adapter = cJSON_GetObjectItemCaseSensitive(config, "business_adapter");
+                const cJSON *cfg_instance = cJSON_GetObjectItemCaseSensitive(config, "module_instance");
+                const cJSON *https_port = cJSON_GetObjectItemCaseSensitive(config, "https_port");
+                const cJSON *pkg_available = cJSON_GetObjectItemCaseSensitive(config, "package_available");
+                /* 透传字段只做结构性校验，**不认取值**：桥板不认识具体产品，
+                 * 所以 adapter 叫什么、端口多少、instance 用什么前缀都不影响
+                 * 接受与否。任一透传字段格式非法就整帧拒绝，不把半截配置传给 Pi。 */
+                const bool adapter_ok = !adapter
+                    || (cJSON_IsString(adapter)
+                        && valid_module_ident(adapter->valuestring, sizeof(s_module_adapter)));
+                const bool instance_ok = !cfg_instance
+                    || (cJSON_IsString(cfg_instance)
+                        && valid_module_ident(cfg_instance->valuestring, sizeof(s_module_instance)));
+                bool port_ok = true;
+                int port_value = 0;
+                if (https_port) {
+                    port_ok = cJSON_IsNumber(https_port)
+                        && https_port->valuedouble >= 1.0 && https_port->valuedouble <= 65535.0
+                        && https_port->valuedouble == (double)(int)https_port->valuedouble;
+                    if (port_ok) port_value = (int)https_port->valuedouble;
+                }
+                const bool pkg_available_ok = !pkg_available || cJSON_IsBool(pkg_available);
+                if (valid && adapter_ok && instance_ok && port_ok && pkg_available_ok) {
+                    s_module_has_adapter = adapter != NULL;
+                    if (s_module_has_adapter)
+                        strlcpy(s_module_adapter, adapter->valuestring, sizeof(s_module_adapter));
+                    s_module_has_instance = cfg_instance != NULL;
+                    if (s_module_has_instance)
+                        strlcpy(s_module_instance, cfg_instance->valuestring,
+                                sizeof(s_module_instance));
+                    s_module_https_port = port_value;
+                    s_module_has_package_available = pkg_available != NULL;
+                    s_module_package_available = cJSON_IsTrue(pkg_available);
                     strlcpy(s_module_transport_mode, mode->valuestring, sizeof(s_module_transport_mode));
                     strlcpy(s_module_package_transport, package->valuestring, sizeof(s_module_package_transport));
                     // 指纹缺失时清空而不是沿用上一块模块的：Pi 侧会把空值
@@ -477,12 +600,23 @@ static void linkit_task(void *arg)
                         s_module_pin_sha256[0] = '\0';
                     }
                     s_module_config_valid = true;
-                    ESP_LOGI(TAG, "module transport config accepted mode=%s package=%s pin=%s",
+                    ESP_LOGI(TAG, "module transport config accepted mode=%s package=%s pin=%s adapter=%s port=%d instance=%s",
                              s_module_transport_mode, s_module_package_transport,
-                             s_module_pin_sha256[0] ? s_module_pin_sha256 : "(none)");
+                             s_module_pin_sha256[0] ? s_module_pin_sha256 : "(none)",
+                             s_module_has_adapter ? s_module_adapter : "(none)",
+                             s_module_https_port,
+                             s_module_has_instance ? s_module_instance : "(none)");
                 } else {
                     s_module_config_valid = false;
                     s_module_pin_sha256[0] = '\0';
+                    // 换模块时不能沿用上一块的透传值，否则会拿旧身份去 attach。
+                    s_module_has_adapter = false;
+                    s_module_adapter[0] = '\0';
+                    s_module_has_instance = false;
+                    s_module_instance[0] = '\0';
+                    s_module_https_port = 0;
+                    s_module_has_package_available = false;
+                    s_module_package_available = false;
                     ESP_LOGW(TAG, "reject invalid module transport configuration frame");
                     (void)pbr_send_frame(3, "invalid module transport configuration");
                 }
@@ -585,7 +719,9 @@ static void linkit_task(void *arg)
             (pbr_now - last_pbr_announce_tick) >= pdMS_TO_TICKS(PBRIDGE_ANNOUNCE_MS))) {
             /* LinkIt status.module_id is the peer's generic LinkIt type (1),
              * not the Pi product/profile ID. Map this tested module explicitly. */
-            pbr_module_id = PBRIDGE_MODULE_ID;
+            /* 透传模块自报的 product_id；只有通用类型(1)才回退编译期配置。
+             * 这样适配新模块不再需要改桥板固件。 */
+            pbr_module_id = (s_peer_module_id > 1) ? s_peer_module_id : PBRIDGE_MODULE_ID;
             if (pbr_send_link_event(true, pbr_module_id)) {
                 pbr_attached = true; s_contact_attached = true;
                 last_pbr_announce_tick = pbr_now;

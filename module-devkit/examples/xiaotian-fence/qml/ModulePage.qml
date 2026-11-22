@@ -4,10 +4,14 @@ import QtQuick.Controls.Material
 
 // 啸天红外围界模块页面（模块自带 QML，由宿主独立引擎加载）。
 //
-// 可用注入项只有三个（报告 §6.1 / §8.4）：
-//   sessionModel  模块实时数据
-//   moduleData    当前用户的数据接口（appendSample / historySeries / ...）
-//   hostTheme     主题值（background/surface/foreground/accent/scale）
+// 可用注入项（宿主 ModulePageHost 每次加载新建 context 注入，直接用名字）：
+//   appData      本模块数据接口（v3 名称；moduleData 是兼容别名，保留一个版本周期）
+//                appendSample / historySeries / query / records / moduleId / ready
+//   appAdvice    建议通道（setModuleId + request，异步回 adviceReady / adviceFailed）
+//   appNetwork   异步 HTTP(S)：request -> finished(id, response)
+//   appFiles     受控文件：request(op, args)，写权限需先 requestWriteAccess()
+//   sessionModel 当前会话 / userContext 当前用户 / hostTheme 主题令牌
+// 完整说明见 docs/AI-CODING-GUIDE.md 的「宿主能提供什么」。
 //
 // 拿不到宿主的 I18n：文案在本文件内自带中英双语。
 // 拿不到宿主的任何服务对象、数据库或密钥。

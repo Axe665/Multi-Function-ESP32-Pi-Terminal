@@ -144,9 +144,14 @@ def start_server(model: str) -> bool:
         # 注意：这里**不**用 start_new_session。宿主侧用 setsid 把本进程起成
         # 进程组首领，超时时按 pgid 整组清理；llama-server 必须留在这个组里
         # 才能被一起杀掉。若这里再开新会话，它就成了宿主 killpg 的漏网之鱼。
+        # --fit off：llama.cpp 新版的「内存自适应」在 Pi 3B 上会误判可用内存，
+        # 直接 abort（common_fit_params: was unable to fit model into system memory）。
+        # 实测 270M 加了这个开关后能正常加载并跑到 10 t/s；不加则任何模型都可能起不来。
+        # -c 512：PROMPT_HEAD 约 140 字 + JSON 约 120 字符 + 输出 40 字，合计 350+ token，
+        # 降到 256 会截断 prompt，所以保持 512。
         _server = subprocess.Popen(
             [SERVER, "-m", model, "--port", str(port), "-t", "4",
-             "-c", "512", "--no-webui"],
+             "-c", "512", "--no-webui", "--fit", "off"],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env,
             stdin=subprocess.DEVNULL)
     except Exception:  # noqa: BLE001

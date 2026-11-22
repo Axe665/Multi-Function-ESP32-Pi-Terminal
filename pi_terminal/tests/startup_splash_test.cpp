@@ -69,30 +69,9 @@ private slots:
         QVERIFY(content->y() + content->height() <= size.height());
         QVERIFY(content->x() >= 0);
         QVERIFY(content->x() + content->width() <= size.width());
-        if (size.height() >= 440) {
-            std::function<QQuickItem *(QQuickItem *, const QString &)> findVisual;
-            findVisual = [&findVisual](QQuickItem *item, const QString &name) -> QQuickItem * {
-                if (item->objectName() == name) return item;
-                for (auto *child : item->childItems())
-                    if (auto *found = findVisual(child, name)) return found;
-                return nullptr;
-            };
-            for (int index = 0; index < 4; ++index) {
-                auto *slot = findVisual(splash, QString("startupStepIconSlot%1").arg(index));
-                auto *text = findVisual(splash, QString("startupStepText%1").arg(index));
-                auto *icon = findVisual(splash, QString("startupStepIcon%1").arg(index));
-                QVERIFY(slot && text && icon);
-                QCOMPARE(slot->width(), 24.0);
-                QCOMPARE(slot->height(), 24.0);
-                QVERIFY2(qAbs(slot->y() + slot->height()/2 - text->y() - text->height()/2) < 0.5,
-                         qPrintable(QStringLiteral("slot y=%1 h=%2 text y=%3 h=%4 text='%5'")
-                                        .arg(slot->y()).arg(slot->height())
-                                        .arg(text->y()).arg(text->height())
-                                        .arg(text->property("text").toString())));
-                QCOMPARE(icon->property("name").toString(), index < 3 ? QString("check_circle") : QString("pending"));
-                QVERIFY(icon->property("source").toUrl().path().contains(index < 3 ? "check_circle" : "pending"));
-            }
-        }
+        // 新启动页不显示阶段文字与步骤行（logo + 转圈），
+        // 里程碑只体现在 completedSteps / progress 上，这里不再断言 step 视觉项。
+
         QVERIFY(splash->property("statusText").toString().contains(
             language == "en" ? "blur caches" : "模糊缓存"));
         QCOMPARE(finished.count(), 0);

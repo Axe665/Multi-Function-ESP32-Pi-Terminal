@@ -2,25 +2,49 @@
   "format": 1,
   "files": {
     "module_devkit.py": {
-      "sha256": "7459697613e3b61b635aad009fcdd4f3754e77fbc4537118925c18c736118803"
+      "sha256": "ae6f64ecb70157702d8aa1056ba2663b1d1c9ecd646b4b3fc5c809b20b62c87d"
     },
     "README.md": {
-      "sha256": "3da4bf8605f006a64171e4c84c24bcc2dc83e2e944dc95e3cc5c742eb7357013"
+      "sha256": "e39403c62a38e649bf69ea802a8ce66c2d03a545af037f57609ceca2d0d653ee"
     },
     "docs/AI-CODING-GUIDE.md": {
-      "sha256": "20565f61d615d88ebcdd3bfff7607fd4d98b23cf8186ffed23533a289fe07302"
+      "sha256": "a2da51fca72bd59bbf703afc33c5b8506132ca33d0bfd0f12b89ccefcc834cea"
     },
     "sdk/include/pi_module_api.h": {
       "sha256": "ccf767dcc14bb5a0a8c95261401a30c7f620258c043fcf8ea14026a734a4f437"
     },
+    "sdk/include/pi_module_sdk.h": {
+      "sha256": "2ce929962645ed171b8e0417fda4fde067bc1a9c32f52f762f3fe1c0b25a9f05"
+    },
+    "template/CMakeLists.txt": {
+      "sha256": "881e9936cb57a3df10e542e825fb6bdce763ea97f2a15b31758e9af7a639ae3a"
+    },
+    "template/module.cpp": {
+      "sha256": "0335c63b5551475752c8f619f0ee19e37a2fc8bad1628afeed8f8ed124abce66"
+    },
+    "template/module_manifest.h.in": {
+      "sha256": "53b5d67d8f941783938de2667cf9ba37c0bed2fb34fe80d571b178af2d449dc5"
+    },
+    "template/qml/ModulePage.qml": {
+      "sha256": "31e4088c0cbc97dc366d714c8eab8d13a2757b3e9e3a9e10c95925133c830c29"
+    },
+    "template/tests/module_test.cpp": {
+      "sha256": "d485d43184604513adbebe9cc80a4d743943ad8db62a988796185e6d11a75a74"
+    },
+    "toolchain/module-aarch64.cmake": {
+      "sha256": "95aa1026f2a8c8bc5ca783d62343e18eeb6f5f8a5adcc5c5ef7048433452dd1a"
+    },
     "template/manifest.json": {
-      "sha256": "db3025ff105193c723428319606978567d7d6fb48c291d5bd276a40ef5e8b75c"
+      "sha256": "366572ed1c854c085a87c526c2844b73bf547038c3465a5e71819cd333957680"
     },
     "tools/package_tool.py": {
       "sha256": "9fcda28599a974d704515937fb04cfd465ee757aae0e0e0c5130e225057a99c3"
     },
     "examples/smart-planter/manifest.json": {
       "sha256": "55dd45a5e3adce79ddbf3b3a777604dc1fe4c6dfe5d1f05fd32342c684373edd"
+    },
+    "examples/smart-planter/qml/ModulePage.qml": {
+      "sha256": "4bdaed6696ab028a07c8c03c59483c1c27f8246d475c11bbbe1cd0953830982c"
     }
   }
 }

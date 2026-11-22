@@ -4,8 +4,16 @@ import QtQuick.Controls.Material
 
 // 血压读数模块页面（模块自带 QML，由宿主独立引擎加载）。
 //
-// 可用注入项：sessionModel / moduleData / hostTheme。
-// moduleData 是宿主注入的**当前用户**数据接口；本页不持有数据库、密钥或 SQL。
+// 可用注入项（宿主 ModulePageHost 每次加载新建 context 注入，直接用名字）：
+//   appData      本模块数据接口（v3 名称；moduleData 是兼容别名，保留一个版本周期）
+//                append / query / series / records / validateRecord / moduleId / ready
+//   appAdvice    建议通道（setModuleId + request，异步回 adviceReady / adviceFailed）
+//   appNetwork   异步 HTTP(S)：request -> finished(id, response)
+//   appFiles     受控文件：request(op, args)，写权限需先 requestWriteAccess()
+//   sessionModel 当前会话 / userContext 当前用户 / hostTheme 主题令牌
+// 完整说明见 docs/AI-CODING-GUIDE.md 的「宿主能提供什么」。
+//
+// appData 是宿主注入的**当前用户**数据接口；本页不持有数据库、密钥或 SQL。
 Rectangle {
     id: page
     property bool english: false

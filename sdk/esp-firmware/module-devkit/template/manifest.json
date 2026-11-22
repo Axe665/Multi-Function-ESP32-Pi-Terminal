@@ -20,7 +20,7 @@
   "unload_contract": "synchronous-stop-v1",
   "capabilities": [],
   "permissions": ["transport.ble"],
-  "actions": [],
+  "actions": ["ping"],
   "data_schema": {
     "version": 1,
     "records": {
@@ -30,6 +30,17 @@
         "retention_days": 365,
         "fields": {
           "at": {"type": "int", "unit": "ms"}
+        }
+      },
+      "sample.demo": {
+        "kind": "sample",
+        "label": "demo sample",
+        "retention_days": 365,
+        "fields": {
+          "value_a": {"type": "double"},
+          "value_b": {"type": "double"},
+          "value_c": {"type": "double"},
+          "online": {"type": "bool"}
         }
       }
     },

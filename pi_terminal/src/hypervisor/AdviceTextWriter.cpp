@@ -337,6 +337,11 @@ QJsonObject AdviceTextWriter::inputToJson(const Input &input)
         {QStringLiteral("candidates"), candidates},
         {QStringLiteral("locale"), input.locale},
         {QStringLiteral("max_chars"), kMaxChars},
+        // 2026-11-21：判断与措辞分离 —— 规则/ONNX 已定好的方向与风险等级显式注入。
+        // 这两个字段为空时（老调用方/老模型）不下发，保持与原 prompt 完全一致，
+        // 不影响 270M 模型的既有行为。
+        {QStringLiteral("trend"), input.trend},
+        {QStringLiteral("risk"), input.risk},
     };
 }
 

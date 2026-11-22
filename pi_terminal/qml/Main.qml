@@ -255,10 +255,13 @@ ApplicationWindow {
             CarText {
                 objectName: "edgePairStatus"
                 width: parent.width; wrapMode: Text.Wrap
-                visible: edgePairDialog.message.length > 0
+                // 成功/失败时 message 会被调用方清空，旧条件 message.length > 0
+                // 导致「配对成功」这行根本不显示，对话框只剩一个「知道了」按钮。
+                visible: edgePairDialog.message.length > 0 || edgePairDialog.done
                 color: edgePairDialog.failed ? Theme.danger : Theme.foreground
                 text: edgePairDialog.state === "success"
-                      ? I18n.t("配对成功，边端点已登记")
+                      ? I18n.t("配对成功：%1。要断开请到「设置 → 智能建议助手 → 网络与接入」。")
+                            .arg(edgePairing.edgeAddress)
                       : (edgePairDialog.state === "waiting" ? I18n.t("已提交，等待边确认…") : edgePairDialog.message)
             }
             // 配对码输入（只在等待输入时显示）
@@ -942,11 +945,51 @@ ApplicationWindow {
     property string settingsQuery:""
     // 导出确认（内联行）：空 = 未确认；advice/l0 = 待确认的导出类型。
     property string pendingExport:""
+    // 导出建议报告：按「只走 U 盘」的方式做，不再写本机导出目录。
+    property bool adviceUsbExportExpanded:false
+    property string adviceUsbExportResult:""
+    property bool adviceUsbExportOk:false
     // 设置主页的二级页索引：-1 = 主页；0..9 = 分类页。
     property int settingsSection:-1
     // 审计/预览用：先存起来，等设置页组件创建完再落进 settingsSection
     // （组件自己的 Component.onCompleted 会把 settingsSection 复位成 -1）。
     property int pendingSettingsSection:-1
+    // 建议设置页开关。页内层级（分类列表 / 详情）由页面自己的 pickedSection 管，
+    // 这里不再另存一份（原来的 adviceSettingsPick / adviceSettingsSection 从未被读取，已删）。
+    property bool adviceSettingsOpen:false
+    // 电源显示：桥板 MAX17043 遥测优先，未接电量计时回落到 sysfs。
+    // 底栏、设备快捷设置面板、关于本机共用这一份，避免两处对不上。
+    readonly property var powerDisplayStatus: {
+        const base=systemTools.deviceStatus
+        if(typeof powerStatus!=="undefined"&&powerStatus&&powerStatus.known&&powerStatus.percent>=0)
+            return Object.assign({},base,{powerMode:powerStatus.source,batteryPresent:true,
+                batteryPercent:powerStatus.percent,
+                batteryState:powerStatus.charge==="charging"?"Charging"
+                            :powerStatus.charge==="full"?"Full":"Discharging"})
+        return base
+    }
+    // 电源状态文案：batteryState 保持英文 token（StatusDock 的图标判定依赖
+    // "Charging"/"Full"），中文只在展示层做映射，否则面板里会出现
+    // 「75%，Discharging」这种半截英文（Pi 上实测）。
+    readonly property string powerStateLabel: {
+        const state = String(powerDisplayStatus.batteryState || "").toLowerCase()
+        if(state.indexOf("charg") === 0) return I18n.t("充电中")
+        if(state === "full") return I18n.t("已充满")
+        if(state.indexOf("discharg") === 0) return I18n.t("放电中")
+        return ""
+    }
+    readonly property string powerDisplayLabel: {
+        if(!powerDisplayStatus.batteryPresent) return I18n.t("未检测到电池")
+        const pct = powerDisplayStatus.batteryPercent
+        const state = powerStateLabel
+        return state ? pct + "%，" + state : pct + "%"
+    }
+    // 助手面板的打开动画：slide = 从左侧滑入；zoom = 左下角等比放大。
+    // 设置页里一改就写这里，面板直接绑定，不再等"下次打开重读设置"。
+    property string advicePanelAnimation: (typeof systemTools !== "undefined" && systemTools)
+                                          ? (systemTools.settingsRead("advice/panelAnimation", "zoom")
+                                             || "zoom")
+                                          : "zoom"
     // 设置主页分类卡片。match 只用于搜索过滤；adminOnly / hideForGuest
     // 沿用原分组的可见规则（开发者选项只给管理员，关于本机不给访客）。
     readonly property var settingsCards:[
@@ -958,6 +1001,7 @@ ApplicationWindow {
         {icon:"volume_up",color:"#10b7a8",title:I18n.t("语音音色"),subtitle:I18n.t("播报音色、输出设备与媒体降音"),match:/语音|音色|播报|voice|tts|speech/i},
         {icon:"schedule",color:"#4c9dff",title:I18n.t("时间与报时"),subtitle:I18n.t("世界时钟校时与整点语音报时"),match:/时间|校时|报时|time|chime|alarm/i},
         {icon:"wifi",color:"#35a9ff",title:I18n.t("网络连接管理"),subtitle:I18n.t("WiFi、热点、联网总闸与各功能联网"),match:/网络|联网|热点|internet|network|权限|permission|wi.?fi|lan/i},
+        {icon:"auto_awesome",color:"#5ec9a0",title:I18n.t("智能建议与模型"),subtitle:I18n.t("建议链路、端侧模型与来源说明"),match:/建议|模型|推理|链路|advice|model|ai|inference/i,action:"adviceSettings"},
         {icon:"code",color:"#85deff",title:I18n.t("开发者选项"),subtitle:I18n.t("运行时状态、日志、安全与沙箱"),match:/开发者|调试|沙箱|运行时|developer|debug|sandbox|runtime/i,adminOnly:true,action:"developer"},
         {icon:"info",color:"#4c9dff",title:I18n.t("关于本机"),subtitle:I18n.t("设备信息、版本与软件更新"),match:/关于|本机|版本|硬件|about|device|version|hardware|update/i,hideForGuest:true,action:"about"}
     ]
@@ -1007,6 +1051,34 @@ ApplicationWindow {
         // 普通提示只进通知中心，避免把终端变成话痨。开关在「声音与语音」。
         if(important && speechAllowed && systemTools.speechNotifyEnabled && message)
             Speech.say((title?title+"，" : "")+message)
+    }
+    // 建议报告导出到 U 盘：内容与 C++ exportAdvice() 同一 schema，
+    // 只是落点改成用户选的盘（systemTools.writeRemovableText 走 removableStorage）。
+    function adviceExportJson() {
+        const rows=(typeof hypervisorClient!=="undefined"&&hypervisorClient)?(hypervisorClient.advice||[]):[]
+        const items=[]
+        for(let i=0;i<rows.length;++i){
+            const r=rows[i]
+            items.push({text:r.text||"",risk:r.risk||"",confidence:r.confidence||0,metric:r.metric||""})
+        }
+        return JSON.stringify({schema:"orpi.hypervisor.advice-export.v1",
+                               exported_at:Date.now(),
+                               module_id:(typeof hypervisorClient!=="undefined"&&hypervisorClient)
+                                         ?(hypervisorClient.lastModuleId||0):0,
+                               items:items},null,2)
+    }
+    function adviceExportStamp() {
+        const d=new Date()
+        const p2=n=>(n<10?"0":"")+n
+        return d.getFullYear()+p2(d.getMonth()+1)+p2(d.getDate())+"-"+p2(d.getHours())+p2(d.getMinutes())
+    }
+    function exportAdviceToUsb(deviceId) {
+        if(typeof systemTools==="undefined"||!systemTools)return
+        const name="advice-"+adviceExportStamp()+".json"
+        adviceUsbExportOk=systemTools.writeRemovableText("@usb/"+String(deviceId)+"/"+name,
+                                                         adviceExportJson())
+        adviceUsbExportResult=adviceUsbExportOk?I18n.t("已导出到 U 盘：%1").arg(name)
+                                               :I18n.t("保存失败，请检查 U 盘是否可写")
     }
     property string activeSession: ""
     property string pendingWriteInstance: ""
@@ -1308,8 +1380,7 @@ ApplicationWindow {
                  12:{entryId:"time",title:I18n.t("时间"),iconName:"schedule",accentColor:"#8f7bff",route:12,instance:"",ready:true},
                  13:{entryId:"voice",title:I18n.t("语音音色"),iconName:"volume_up",accentColor:"#10b7a8",route:13,instance:"",ready:true},
                  14:{entryId:"weather",title:I18n.t("天气"),iconName:"wb_cloudy",accentColor:"#35a9ff",route:14,instance:"",ready:true},
-                 15:{entryId:"users",title:I18n.t("用户与权限"),iconName:"person_add",accentColor:"#8f7bff",route:15,instance:"",ready:true},
-                 16:{entryId:"advice",title:I18n.t("智能建议助手"),iconName:"lightbulb",accentColor:"#5ec9a0",route:16,instance:"",ready:true}})[page]
+                 15:{entryId:"users",title:I18n.t("用户与权限"),iconName:"person_add",accentColor:"#8f7bff",route:15,instance:"",ready:true}})[page]
         // 临时会话的权限边界：设置、连接管理、用户与权限仍然出现在主界面，
         // 但灰显、点开只弹"无权限"。灰显只是第一层，真正的拒绝在
         // SessionManager/securityService 里（隐藏入口从来不是安全边界）。
@@ -1360,6 +1431,11 @@ ApplicationWindow {
         win.connectionSettingsOpen=false
         win.developerPanelOpen=false
         win.testModeOpen=false
+        // 建议设置页也是"应用级"浮层。旧实现漏了它：切应用/最小化/关闭之后它还留在
+        // adviceSettingsOpen=true，页面就压在新打开的应用上面，用户只能一步步退回设置。
+        win.adviceSettingsOpen=false
+        // 层级一并收回分类列表，否则下次打开会停在上次那一页。
+        if (adviceSettingsPage) adviceSettingsPage.pickedSection=-1
         // P1-4：权限/认证/证书弹窗也是"应用级"浮层，切应用、最小化、关闭时必须收起。
         // 旧实现完全不碰它们：浏览器里弹出的授权框会盖到下一个应用上，
         // 且 pending* 一直被占着，回到浏览器时新请求排队排不进去。
@@ -2197,7 +2273,7 @@ ApplicationWindow {
     function connectionStateLabel(state) { return connectionManager.stateLabel(state) }
     function stateText(state) { return I18n.t(connectionManager.stateLabel(state)) }
     // 应用卡片的默认顺序（内置应用）；编辑模式确认后会以 layout/apps 覆盖。
-    readonly property var appDefaultRoutes: [2,3,1,4,6,7,8,9,10,12,15,14,11,16]
+    readonly property var appDefaultRoutes: [2,3,1,4,6,7,8,9,10,12,15,14,11]
     readonly property var appDefaultOrder: {
         const ids = []
         for (let route of appDefaultRoutes) ids.push(builtin(route).entryId)
@@ -2792,15 +2868,6 @@ ApplicationWindow {
             return true
         }
         if(name==="test-mode") { win.testModeOpen=true; return true }
-        if(name==="advice-history") { if(advicePage) advicePage.openHistory(); return true }
-        // advice-settings 或 advice-settings:<分类序号>（分类序号同 AdviceSettings.cards）
-        if(String(name).indexOf("advice-settings")===0) {
-            if(!advicePage) return false
-            advicePage.openSettings()
-            const parts=String(name).split(":")
-            if(parts.length>1) advicePage.settingsSection=Number(parts[1])
-            return true
-        }
         return false
     }
     function auditNetworkPanel(show) {
@@ -3037,17 +3104,11 @@ ApplicationWindow {
 
     footer:StatusDock {
         id:statusDock
+        adviceUnread:(typeof hypervisorClient!=="undefined"&&hypervisorClient)?hypervisorClient.adviceUnreadCount:0
+        onAdviceWidgetsRequested:adviceWidgetPanel.opened=!adviceWidgetPanel.opened
         // 网页全屏时底部状态栏同样让位，否则网页内容区被它压掉一截。
         visible:!win.repairBackdropOnly && !win.videoFullscreen && !win.webFullscreen
-        status:{
-            const base=systemTools.deviceStatus
-            // 桥板 MAX17043 遥测优先；未接电量计时保持 sysfs/unknown 语义。
-            if(powerStatus && powerStatus.known && powerStatus.percent>=0)
-                return Object.assign({},base,{powerMode:powerStatus.source,batteryPresent:true,
-                    batteryPercent:powerStatus.percent,
-                    batteryState:powerStatus.charge==="charging"?"Charging":powerStatus.charge==="full"?"Full":"Discharging"})
-            return base
-        }
+        status:win.powerDisplayStatus
         recentModel:openTasks;unread:unreadNotifications;clock:clockText;appOpen:phase!=="home";activeEntryId:appEntryId
         alarmActive:alarmEngine.hasEnabledAlarms
         onAppDrawerRequested:appDrawer.open()
@@ -3114,8 +3175,19 @@ ApplicationWindow {
         function onUiScaleChanged(){Qt.callLater(win.updateKeyboardShift)}
     }
     Item {
-        id:homePane;objectName:"homePane";anchors.fill:parent;anchors.margins:win.edge;visible:phase!=="open"&&!repairBackdropOnly;enabled:phase==="home" && !sessionManager.locked
+        id:homePane;objectName:"homePane"
+        visible:phase!=="open"&&!repairBackdropOnly
+        enabled:phase==="home" && !sessionManager.locked
         opacity:phase==="home"?1:1-openProgress*0.3
+        // 面板展开时主页让出左半：**宽度收到右半、应用按 compact 模式重排成 2×3**，
+        // 不做整体缩放（缩放会把内容压到左上角、字号一起变小）。
+        // 用显式 x/width 而不是 transform：需要 AppLauncher 感知真实可用宽度。
+        x:adviceWidgetPanel.opened?adviceWidgetPanel.width:win.edge
+        y:win.edge
+        width:win.width-x-win.edge
+        height:parent.height-win.edge*2
+        Behavior on x { NumberAnimation { duration:190; easing.type:Easing.OutCubic } }
+        Behavior on width { NumberAnimation { duration:190; easing.type:Easing.OutCubic } }
             RowLayout {id:homeHeader;anchors.left:parent.left;anchors.right:parent.right;anchors.top:parent.top;height:Theme.hit;spacing:Theme.gap
                 CarText {text:I18n.t("应用");heading:true;Layout.fillWidth:true}
                 // 副标题与编辑控件共用一块位置：编辑时副标题让位给 取消/恢复默认/完成。
@@ -3139,20 +3211,51 @@ ApplicationWindow {
                     visible:launcher.editMode;onClicked:launcher.resetOrder()}
                 IconButton {objectName:"appLayoutDone";iconName:"check";label:I18n.t("完成")
                     visible:launcher.editMode;filled:true;onClicked:launcher.finishEdit()}
-                IconButton {objectName:"homeAdviceEntry";iconName:"auto_awesome";label:I18n.t("建议");onClicked:launch(builtin(16))}
                 IconButton {iconName:"tune";label:I18n.t("设备快捷设置");onClicked:showDevicePanel(false)}
                 IconButton {iconName:"minimize";label:I18n.t("返回桌面");onClicked:desktopShell.showDesktop()}
             }
-            AppLauncher {id:launcher;backgroundSource:desktopBackground;backgroundBlurTexture:windowBlurCache.activeTexture;anchors.left:parent.left;anchors.right:parent.right;anchors.bottom:parent.bottom;anchors.top:homeHeader.bottom;anchors.topMargin:Theme.gap;model:homeCards;revision:homeRevision;defaultOrder:win.appDefaultOrder
+            AppLauncher {id:launcher;compact:adviceWidgetPanel.opened;backgroundSource:desktopBackground;backgroundBlurTexture:windowBlurCache.activeTexture;anchors.left:parent.left;anchors.right:parent.right;anchors.bottom:parent.bottom;anchors.top:homeHeader.bottom;anchors.topMargin:Theme.gap;model:homeCards;revision:homeRevision;defaultOrder:win.appDefaultOrder
                 onActivated:function(entry,x,y){launch(entry,x,y)}
                 onRestrictedActivated:function(entry){restrictedNotice.show(entry.title)}}
     }
+
+    // ---- 建议助手面板：从左下角展开，主页缩小右移避让（见 homePane.transform）----
+    AdviceWidgetsPanel {
+        id:adviceWidgetPanel
+        objectName:"adviceWidgetsPanelHost"
+        uiScale:win.uiScale
+        animationStyle:win.advicePanelAnimation
+        // 上下都顶满：面板盖住标题栏和底栏，拿到整屏高度放卡片。
+        // 代价是入口按钮被盖住，关闭靠面板自己的 × 。
+        topInset:0
+        bottomInset:0
+        z:24
+        onCloseRequested:opened=false
+        // 面板底部两个入口都进「智能建议与模型」设置页，而不是只停在设置首页。
+        // 先切到设置应用当背景，再滑入建议设置页；用 callLater 等切换完成，
+        // 否则滑入动画会被页面切换覆盖。
+        onSettingsRequested:{
+            adviceWidgetPanel.opened=false
+            go(4)
+            Qt.callLater(function(){ win.adviceSettingsOpen=true })
+        }
+    }
+
     Item {
         id:appShell;objectName:"animatedAppSurface"
         // 网页全屏（webFullscreen）按和本地视频全屏一样的方式铺满窗口；
         // 两者状态独立，见 webFullscreen 的声明处。
-        x:videoFullscreen || webFullscreen || appMaximized || narrow?0:win.width*0.08; y:videoFullscreen || webFullscreen || appMaximized || narrow?0:win.contentItem.height*0.06
-        width:videoFullscreen || webFullscreen || appMaximized || narrow?win.width:win.width*0.84; height:videoFullscreen || webFullscreen || appMaximized || narrow?win.contentItem.height:win.contentItem.height*0.84
+        // 建议面板展开时，应用让出左半（真全屏除外）：收起宽度让内部页面自己重排，
+        // 不做整体缩放，否则字号会跟着减半。最大化状态下同样让位——否则会被面板盖住。
+        readonly property bool adviceDodge:adviceWidgetPanel.opened && !videoFullscreen && !webFullscreen
+        x:videoFullscreen || webFullscreen?0
+          :adviceDodge?adviceWidgetPanel.width
+          :appMaximized || narrow?0:win.width*0.08
+        y:videoFullscreen || webFullscreen || appMaximized || narrow?0:win.contentItem.height*0.06
+        width:videoFullscreen || webFullscreen?win.width
+              :adviceDodge?(win.width-adviceWidgetPanel.width)
+              :appMaximized || narrow?win.width:win.width*0.84
+        height:videoFullscreen || webFullscreen || appMaximized || narrow?win.contentItem.height:win.contentItem.height*0.84
         visible:section!==0 && !appMinimized;enabled:phase==="open";opacity:openProgress
         // 二级页从 pages 右缘滑入时仍属于 appShell；不裁切会让页面的右半截
         // 在应用窗口外再画一份，随缩放看起来像"上一个菜单闪了一下"。
@@ -3983,9 +4086,12 @@ ApplicationWindow {
                 parent: browserFlick
                 visible: win.webFullscreen
                 z: 101
-                anchors.top: browserFlick.top
-                anchors.right: browserFlick.right
-                anchors.margins: 8 * uiScale
+                // 这里不能写 anchors：parent 是显式改写的（不是声明处的父级），
+                // QML 处理属性赋值顺序时 anchors 可能先于 parent 生效，Pi 上实测
+                // 每次启动都刷 "Cannot anchor to an item that isn't a parent or sibling"。
+                // 用 x/y 直接算，与 parent 的赋值顺序无关。
+                x: browserFlick.width - width - 8 * uiScale
+                y: 8 * uiScale
                 iconName:"close_fullscreen"
                 label:I18n.t("退出网页全屏")
                 filled:true
@@ -4194,6 +4300,7 @@ ApplicationWindow {
                                     onClicked:{
                                         // 开发者选项 / 关于本机：直接打开它们自己的右滑页，
                                         // 不再先进一个只有「打开…」按钮的中间页。
+                                        if (settingsCard.modelData.action==="adviceSettings") { win.adviceSettingsOpen=true; return }
                                         if (settingsCard.modelData.action==="developer") { win.developerPanelOpen=true; return }
                                         if (settingsCard.modelData.action==="about") { win.aboutDeviceOpen=true; return }
                                         win.settingsSection=settingsCard.index
@@ -4410,8 +4517,38 @@ ApplicationWindow {
                                 Layout.fillWidth:true;wrapMode:Text.Wrap
                             }
                             CarButton {
-                                objectName:"exportAdviceReport";text:I18n.t("导出建议报告")
-                                onClicked:win.pendingExport="advice"
+                                objectName:"exportAdviceReport"
+                                text:win.adviceUsbExportExpanded?I18n.t("收起 U 盘列表"):I18n.t("导出建议报告")
+                                onClicked:{
+                                    win.adviceUsbExportExpanded=!win.adviceUsbExportExpanded
+                                    win.adviceUsbExportResult=""
+                                }
+                            }
+                            CarText {
+                                visible:win.adviceUsbExportExpanded
+                                        &&(typeof systemTools==="undefined"||!systemTools
+                                           ||systemTools.removableDevices.length===0)
+                                text:I18n.t("没有检测到 U 盘，请插入后再试")
+                                subdued:true;Layout.fillWidth:true;wrapMode:Text.Wrap
+                            }
+                            UsbDevicePicker {
+                                Layout.fillWidth:true
+                                visible:win.adviceUsbExportExpanded
+                                        &&(typeof systemTools!=="undefined"&&systemTools)
+                                        &&systemTools.removableDevices.length>0
+                                devices:(typeof systemTools!=="undefined"&&systemTools)
+                                        ?systemTools.removableDevices:[]
+                                storage:(typeof systemTools!=="undefined"&&systemTools)?systemTools:null
+                                writableOnly:true
+                                caption:I18n.t("导出到")
+                                onPicked:function(id){win.exportAdviceToUsb(id)}
+                            }
+                            CarText {
+                                visible:win.adviceUsbExportResult!==""
+                                text:win.adviceUsbExportResult
+                                color:win.adviceUsbExportOk?Theme.accent:Theme.danger
+                                fontPixelSize:Theme.fontCaption
+                                Layout.fillWidth:true;wrapMode:Text.Wrap
                             }
                             CarButton {
                                 objectName:"deleteMyAnalytics";text:I18n.t("删除我的分析数据")
@@ -4467,86 +4604,7 @@ ApplicationWindow {
                         }
 
                         // ---- 7 网络连接管理：联网总闸 + 各功能入口 + 热点开关 ----
-                        SettingsGroup {
-                            Layout.fillWidth:true
-                            visible:win.settingsSection===7
-                            headerVisible:false
-                            iconName:"radar";accentColor:"#35a9ff";title:I18n.t("发现边");subtitle:I18n.t("局域网 mDNS 发现（CA 指纹校验）")
-                            CarButton {objectName:"discoverEdge";text:I18n.t("扫描局域网");onClicked:edgeDiscovery.start()}
-                            CarText {
-                                visible:edgeDiscovery.edges.length===0
-                                text:edgeDiscovery.scanning?I18n.t("扫描中…"):I18n.t("未发现可信边。mDNS 只做发现，连接仍走 mTLS。")
-                                subdued:true;Layout.fillWidth:true;wrapMode:Text.Wrap
-                            }
-                            // 方案 §4.7：可疑广播拒绝数（原来只在建议设置里显示，属于设备级状态）。
-                            CarText {
-                                objectName:"edgeRejectedCount"
-                                visible:edgeDiscovery.rejected>0
-                                text:I18n.t("已拒绝可疑边广播：%1").arg(edgeDiscovery.rejected)
-                                color:Theme.warning;Layout.fillWidth:true;wrapMode:Text.Wrap
-                            }
-                            CarText {
-                                visible:edgeDiscovery.lastError.length>0
-                                text:I18n.t("mDNS 不可用：%1。可在 /etc/orange-pi-terminal/edge.json 配置静态地址。").arg(edgeDiscovery.lastError)
-                                subdued:true;Layout.fillWidth:true;wrapMode:Text.Wrap
-                            }
-                            Repeater {
-                                model:edgeDiscovery.edges
-                                delegate: Column {
-                                    required property var modelData
-                                    Layout.fillWidth:true
-                                    spacing:2
-                                    CarText {
-                                        width:parent.width
-                                        text:modelData.name+" · "+modelData.address+":"+modelData.port
-                                        subdued:true;maximumLineCount:1;elide:Text.ElideMiddle
-                                        MouseArea {
-                                            anchors.fill: parent
-                                            onClicked: edgePairDialog.openFor(modelData.name, modelData.address+":"+modelData.port)
-                                        }
-                                    }
-                                    // 方案 §4.7：mDNS 只做发现与信任根校验；出端 endpoint 仍由部署配置。
-                                    CarText {
-                                        width:parent.width
-                                        text:I18n.t("建议端点：")+"https://"+modelData.address+":"+(modelData.api_port||443)+"/v1/model/trend"
-                                        subdued:true;maximumLineCount:1;elide:Text.ElideMiddle
-                                    }
-                                    CarButton {
-                                        objectName:"pairWithEdge"
-                                        text:I18n.t("配对此边")
-                                        onClicked: edgePairDialog.openFor(modelData.name, modelData.address+":"+modelData.port)
-                                    }
-                                }
-                            }
-                            CarText {
-                                visible:edgeDiscovery.edges.length>0
-                                text:I18n.t("端侧不自动改写 endpoint；用 ORANGE_PI_L1OUT_ENDPOINT 配置部署，证书仍走 mTLS。")
-                                subdued:true;Layout.fillWidth:true;wrapMode:Text.Wrap
-                            }
-                            // 方案 §0.1-10/§0.2-4：配对码（6 位、10 min、5 次锁定、一次性）。
-                            // 审计 P2「配对 UI 有两套重复实现」：这里原来还有一套内嵌的
-                            // pairingCodeField/pairingSubmit/pairingCancel，直接调
-                            // edgePairing.submit()，可它没有先 begin(endpoint)，submit()
-                            // 只会返回 NOT_STARTED，错误文案也只走 notify 横幅，与
-                            // edgePairDialog（显示 attempts_left、锁定、等待确认、指纹）
-                            // 完全不一致。现在配对交互只保留 edgePairDialog 一处：本列表
-                            // 只负责用「配对此边」/点边名打开它，下面两行是纯只读状态。
-                            CarText {
-                                objectName:"deviceFingerprint"
-                                visible:edgePairing.deviceFingerprint.length>0
-                                text:I18n.t("本机设备公钥指纹：%1").arg(edgePairing.deviceFingerprint)
-                                subdued:true;Layout.fillWidth:true;wrapMode:Text.Wrap
-                            }
-                            CarText {
-                                objectName:"pairingStatus"
-                                visible:edgePairing.paired
-                                text:I18n.t("已配对：%1").arg(edgePairing.edgeAddress)
-                                color:"#57c7a3"
-                                Layout.fillWidth:true;wrapMode:Text.Wrap
-                            }
-                        }
-
-                        // 方案 §5.7：WiFi 配网放在「网络连接管理」里（原来只在
+                                                // 方案 §5.7：WiFi 配网放在「网络连接管理」里（原来只在
                         // 智能建议助手的设置里，搜「WiFi」进到这里反而连不上网）。
                         WifiSettings {
                             Layout.fillWidth:true
@@ -4562,6 +4620,11 @@ ApplicationWindow {
                             headerVisible:false
                             onManageRequested:{win.aboutDeviceOpen=false;win.networkPermissionsOpen=true}
                         }
+                        // ---- 8 智能建议与模型：原「建议助手」页里的设置搬到这 ----
+                        // 内容交给 Loader 延迟创建：SettingsGroup 的 body 是 Column，
+                        // 即使 visible:false 也会按 240 宽的测量宽度参与布局，里面两个
+                        // ColumnLayout 会在 1024×600 上触发 "Layout polish loop"。
+                        // 只在真正打开这一分类时才构建。
                         SettingsGroup {
                             Layout.fillWidth:true
                             visible:win.settingsSection===7
@@ -4660,27 +4723,44 @@ ApplicationWindow {
             }
         }
         Flickable {
-            id:calculatorFlick;objectName:"calculatorPage";clip:true;contentWidth:width;contentHeight:height;interactive:false
+            id:calculatorFlick;objectName:"calculatorPage";clip:true;contentWidth:width
             boundsBehavior:Flickable.StopAtBounds;flickableDirection:Flickable.VerticalFlick
-
-            // 平板断点：>=760 走双栏（左：表达式/结果/历史，右：键盘），窄屏回单栏。
+            // 避让（建议助手展开）时应用窗口只有约 458～464 宽：双栏塞不下，单栏又
+            // 装不进一屏，按键会被裁掉。这里拿自身宽度做硬断点：>=760*uiScale 完全走
+            // 原来的双栏排布（一行不改），窄于它才走「显示 → 键盘 → 历史」可滚动单栏。
             readonly property bool calcTwoPane: width >= 760 * uiScale
+            // 阈值故意不乘 uiScale：目标屏避让宽实测 458（1024×600，uiScale 0.75）与
+            // 463.6（1024×538，uiScale 0.6725），乘上去反而算成 420 判成"够宽"。
+            // 与 calcTwoPane 互斥，避免"双栏却按单栏滚"的混合状态。
+            readonly property bool calcNarrow: !calcTwoPane && width < 640
+            contentHeight: calcNarrow ? calcGrid.implicitHeight : height
+            interactive: calcNarrow && contentHeight > height + 1
+            // 窄宽时键盘区的确定高度：44dp 是手指还能稳定点到的下限（与按键的
+            // Layout.minimumHeight 同一个数字）。给死高度是为了让 GridLayout 的
+            // implicitHeight 可信，否则外层 Flickable 算不出该滚多少。
+            readonly property real calcKeyMinHeight: 44 * uiScale
+            readonly property real calcScienceKeyHeight: Math.max(Theme.hit, 48 * uiScale)
+            readonly property real calcKeypadHeight: 5 * calcKeyMinHeight + 4 * (Theme.gap / 4)
+                + (win.calcScientific ? 2 * calcScienceKeyHeight + Theme.gap / 4 + Theme.gap / 2 : 0)
 
             GridLayout {
-                anchors.fill: parent
+                id:calcGrid
+                anchors.left:parent.left
+                anchors.right:parent.right
+                anchors.top:parent.top
+                // 双栏：铺满可视区（与原实现一致）；窄宽：按内容高度排，超出交给外层滚。
+                height: calculatorFlick.calcNarrow ? implicitHeight : calculatorFlick.height
                 columns: calculatorFlick.calcTwoPane ? 2 : 1
                 columnSpacing: Theme.gap
                 rowSpacing: Theme.gap
 
-                // ---------------- 左栏：表达式 / 结果 / 历史 ----------------
+                // ---------------- 显示区：模式切换 + 表达式 / 结果 ----------------
                 ColumnLayout {
                     Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    // 显示区在右：双栏时第二列；单栏时回到第一行。
+                    // 双栏时在第二列第一行；窄宽时排在最上面。
                     Layout.row: 0
                     Layout.column: calculatorFlick.calcTwoPane ? 1 : 0
                     spacing: Theme.gap
-
                     // 模式切换放在显示栏顶部：它属于「看/改模式」而不是键盘的一部分，
                     // 放在键盘列会直接吃掉两行按键的高度。
                     RowLayout {
@@ -4738,102 +4818,20 @@ ApplicationWindow {
                             }
                         }
                     }
-
-                    Rectangle {
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        Layout.preferredHeight: calculatorFlick.calcTwoPane ? -1 : 150 * uiScale
-                        color: Theme.surface
-                        radius: Theme.shapeLarge
-                        ColumnLayout {
-                            anchors.fill: parent
-                            anchors.margins: Theme.gap * 0.75
-                            spacing: Theme.gap / 4
-                            RowLayout {
-                                Layout.fillWidth: true
-                                CarText { Layout.fillWidth: true; text: I18n.t("历史"); subdued: true; fontPixelSize: Theme.fontCaption }
-                                CarButton {
-                                    objectName: "calcHistoryClear"
-                                    text: I18n.t("清空")
-                                    fontPixelSize: Theme.fontLabel
-                                    enabled: calcHistory.length > 0
-                                    onClicked: win.clearCalcHistory()
-                                }
-                            }
-                            Flickable {
-                                Layout.fillWidth: true
-                                Layout.fillHeight: true
-                                contentWidth: width
-                                contentHeight: historyColumn.implicitHeight
-                                clip: true
-                                boundsBehavior: Flickable.StopAtBounds
-                                ColumnLayout {
-                                    id: historyColumn
-                                    width: parent.width
-                                    spacing: Theme.gap / 4
-                                    CarText {
-                                        Layout.fillWidth: true
-                                        visible: calcHistory.length === 0
-                                        text: I18n.t("暂无记录")
-                                        subdued: true
-                                        fontPixelSize: Theme.fontCaption
-                                    }
-                                    Repeater {
-                                        model: calcHistory
-                                        delegate: ColumnLayout {
-                                            id: historyRow
-                                            required property var modelData
-                                            required property int index
-                                            Layout.fillWidth: true
-                                            spacing: 0
-                                            CarText {
-                                                Layout.fillWidth: true
-                                                text: modelData.expr
-                                                subdued: true
-                                                fontPixelSize: Theme.fontCaption
-                                                elide: Text.ElideLeft
-                                                maximumLineCount: 1
-                                            }
-                                            RowLayout {
-                                                Layout.fillWidth: true
-                                                spacing: Theme.gap / 2
-                                                CarText {
-                                                    Layout.fillWidth: true
-                                                    text: modelData.result
-                                                    fontPixelSize: Theme.fontStrong
-                                                    elide: Text.ElideLeft
-                                                    maximumLineCount: 1
-                                                }
-                                                IconButton {
-                                                    objectName: "calcHistoryDelete" + historyRow.index
-                                                    iconName: "close"
-                                                    label: I18n.t("删除这条记录")
-                                                    onClicked: win.removeCalcHistoryAt(historyRow.index)
-                                                }
-                                            }
-                                            Rectangle {
-                                                Layout.fillWidth: true
-                                                Layout.preferredHeight: 1
-                                                color: Theme.outlineVariant
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
                 }
 
-                // ---------------- 右栏：科学排 + 基础键盘 ----------------
+                // ---------------- 键盘区：科学排 + 基础键盘 ----------------
                 ColumnLayout {
                     // 计算区在左：固定宽度，剩下的给显示区。
                     Layout.fillWidth: !calculatorFlick.calcTwoPane
-                    Layout.fillHeight: true
+                    // 双栏时跨两行撑满；窄宽时按固定内容高度给，不跟显示区抢高度。
+                    Layout.fillHeight: calculatorFlick.calcTwoPane
                     Layout.row: calculatorFlick.calcTwoPane ? 0 : 1
                     Layout.column: 0
+                    Layout.rowSpan: calculatorFlick.calcTwoPane ? 2 : 1
                     Layout.preferredWidth: calculatorFlick.calcTwoPane ? calculatorFlick.width * 0.55 : -1
+                    Layout.preferredHeight: calculatorFlick.calcTwoPane ? -1 : calculatorFlick.calcKeypadHeight
                     spacing: Theme.gap / 2
-
                     // 科学函数：4×2 大键，只在科学模式出现（常规模式下整块收起，
                     // 数字键盘因此能长高）。
                     GridLayout {
@@ -4919,6 +4917,96 @@ ApplicationWindow {
                         }
                     }
                 }
+
+                // ---------------- 历史：双栏时在显示区下方，窄宽时接在键盘下面 ----------------
+                Rectangle {
+                    objectName: "calcHistoryBlock"
+                    Layout.fillWidth: true
+                    // 这三个定位属性缺一不可：不写的话 GridLayout 会按声明顺序自动流式
+                    // 摆放，历史块会和键盘列抢格子，尺寸一变就被挤没（"有概率不显示"）。
+                    Layout.column: calculatorFlick.calcTwoPane ? 1 : 0
+                    Layout.row: calculatorFlick.calcTwoPane ? 1 : 2
+                    Layout.fillHeight: calculatorFlick.calcTwoPane
+                    Layout.preferredHeight: calculatorFlick.calcTwoPane ? -1 : 150 * uiScale
+                    color: Theme.surface
+                    radius: Theme.shapeLarge
+                    ColumnLayout {
+                        anchors.fill: parent
+                        anchors.margins: Theme.gap * 0.75
+                        spacing: Theme.gap / 4
+                        RowLayout {
+                            Layout.fillWidth: true
+                            CarText { Layout.fillWidth: true; text: I18n.t("历史"); subdued: true; fontPixelSize: Theme.fontCaption }
+                            CarButton {
+                                objectName: "calcHistoryClear"
+                                text: I18n.t("清空")
+                                fontPixelSize: Theme.fontLabel
+                                enabled: calcHistory.length > 0
+                                onClicked: win.clearCalcHistory()
+                            }
+                        }
+                        Flickable {
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            contentWidth: width
+                            contentHeight: historyColumn.implicitHeight
+                            clip: true
+                            boundsBehavior: Flickable.StopAtBounds
+                            ColumnLayout {
+                                id: historyColumn
+                                width: parent.width
+                                spacing: Theme.gap / 4
+                                CarText {
+                                    Layout.fillWidth: true
+                                    visible: calcHistory.length === 0
+                                    text: I18n.t("暂无记录")
+                                    subdued: true
+                                    fontPixelSize: Theme.fontCaption
+                                }
+                                Repeater {
+                                    model: calcHistory
+                                    delegate: ColumnLayout {
+                                        id: historyRow
+                                        required property var modelData
+                                        required property int index
+                                        Layout.fillWidth: true
+                                        spacing: 0
+                                        CarText {
+                                            Layout.fillWidth: true
+                                            text: modelData.expr
+                                            subdued: true
+                                            fontPixelSize: Theme.fontCaption
+                                            elide: Text.ElideLeft
+                                            maximumLineCount: 1
+                                        }
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            spacing: Theme.gap / 2
+                                            CarText {
+                                                Layout.fillWidth: true
+                                                text: modelData.result
+                                                fontPixelSize: Theme.fontStrong
+                                                elide: Text.ElideLeft
+                                                maximumLineCount: 1
+                                            }
+                                            IconButton {
+                                                objectName: "calcHistoryDelete" + historyRow.index
+                                                iconName: "close"
+                                                label: I18n.t("删除这条记录")
+                                                onClicked: win.removeCalcHistoryAt(historyRow.index)
+                                            }
+                                        }
+                                        Rectangle {
+                                            Layout.fillWidth: true
+                                            Layout.preferredHeight: 1
+                                            color: Theme.outlineVariant
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
         Flickable {
@@ -4990,11 +5078,16 @@ ApplicationWindow {
             }
         }
         Flickable {
-            id:notesFlick;objectName:"notesPage";clip:true;contentWidth:width;contentHeight:height;interactive:false
+            id:notesFlick;objectName:"notesPage";clip:true;contentWidth:width
+            // 建议助手展开时便笺只剩右半屏（约 458 宽），工具栏虽然收进了「更多」，
+            // 整页高度仍可能不够。宽度窄到需要时整页可上下滑；全宽下 contentHeight
+            // 恒等于 height、interactive 恒 false，排布与原来一致。
+            contentHeight:Math.max(height,notesColumn.implicitHeight)
+            interactive:contentHeight>height+1
             boundsBehavior:Flickable.StopAtBounds;flickableDirection:Flickable.VerticalFlick
             ColumnLayout {id:notesColumn;width:notesFlick.width;height:notesFlick.height;spacing:4
                 CarText {text:I18n.t("保存位置：")+systemTools.filesRoot+"/"+noteFile;subdued:true;Layout.fillWidth:true;elide:Text.ElideMiddle}
-                EditorToolbar {Layout.fillWidth:true;editor:noteEditor;formatter:documentFormatter;rich:true;allowRichSave:true;onSaveRequested:saveNote();onSaveRichRequested:noteSaveAsDialog.open()}
+                EditorToolbar {objectName:"noteEditorToolbar";Layout.fillWidth:true;editor:noteEditor;formatter:documentFormatter;rich:true;allowRichSave:true;onSaveRequested:saveNote();onSaveRichRequested:noteSaveAsDialog.open()}
                 ScrollView {id:notesScroll;Layout.fillWidth:true;Layout.fillHeight:true;Layout.minimumHeight:80;clip:true
                     TextArea {id:noteEditor;text:documentFormatter.richText(noteText,false);textFormat:TextEdit.RichText;selectByMouse:true;persistentSelection:true;wrapMode:Text.Wrap;font.pointSize:Theme.body;color:"#1f1f1f";selectionColor:Theme.accent;selectedTextColor:Theme.accentInk;padding:16;topPadding:16;bottomPadding:16;topInset:0;bottomInset:0
                         background:Rectangle {color:"#fffdf8";radius:Theme.shapeSmall}
@@ -5107,12 +5200,31 @@ ApplicationWindow {
         UserSecurityView {id:userSecurityView;objectName:"userSecurityView";active:win.section===15 && win.phase!=="home";uiScale:win.uiScale
             onKeyboardRequested:if(!screenKeyboard.visible)screenKeyboard.show()
             onKeyboardDismissed:screenKeyboard.hide()}
-        // 智能建议助手：与天气/时间同级的整页应用（route 16）。
-        // 一级看建议、二级改设置；入口统一走 launch(builtin(16))。
-        AdvicePage {id:advicePage;objectName:"adviceToolsPage";active:win.section===16 && win.phase!=="home";uiScale:win.uiScale
-            onKeyboardRequested:if(!screenKeyboard.visible)screenKeyboard.show()
-            onNotifyRequested:function(title,message,important){win.notify(title,message,important,I18n.t("建议"),"auto_awesome")}}
             }
+            // 智能建议与模型设置页：从设置主页的分类卡滑入，或从建议助手面板底部入口进来。
+            AdviceSettingsPage {
+                id:adviceSettingsPage
+                objectName:"adviceSettingsPage"
+                // 与 pages 用同一套 anchors：只复制「占哪块区域」的关系，不复制 pages 的
+                // 宽高数值，免得页面尺寸被别的布局中间态带着漂。真正的点击 bug 是页面根
+                // id 与 QQuickItem 内置的 layer 属性撞名，已在页面文件头写明。
+                anchors.left:parent.left
+                anchors.right:parent.right
+                anchors.top:win.videoFullscreen||win.webFullscreen?parent.top:windowTitleBar.bottom
+                anchors.bottom:parent.bottom
+                anchors.topMargin:win.videoFullscreen||win.webFullscreen?0:Theme.gap
+                // 之前没传 uiScale，页面一直按 1 排版（内联 Component 里还会读到
+                // undefined 触发 "Unable to assign [undefined] to double"）。
+                uiScale:win.uiScale
+                open:win.adviceSettingsOpen
+                onPanelAnimationPicked:function(style){ win.advicePanelAnimation=style }
+                onCloseRequested:win.adviceSettingsOpen=false
+                onKeyboardRequested:if(!screenKeyboard.visible)screenKeyboard.show()
+                onNotifyRequested:function(title,message,important){
+                    win.notify(title,message,important,I18n.t("建议"),"auto_awesome")
+                }
+            }
+
             // 「关于本机」二级页：覆盖内容区（不盖窗口标题栏），从右侧滑入。
             // 用显式矩形而不是 anchors.fill，否则 x 会被 anchors 锁死，滑入动画无法生效。
             AboutDevicePage {
@@ -5331,7 +5443,7 @@ ApplicationWindow {
                 GridLayout {
                     id:quickStatusGrid;Layout.fillWidth:true;columns:2;columnSpacing:Theme.gap/2;rowSpacing:Theme.gap/2
                     Repeater {model:[
-                        {icon:"power",title:I18n.t("电源"),value:systemTools.deviceStatus.batteryPresent?systemTools.deviceStatus.batteryPercent+"%，"+(systemTools.deviceStatus.batteryState||I18n.t("电池")):I18n.t("未检测到电池")},
+                        {icon:"power",title:I18n.t("电源"),value:win.powerDisplayLabel},
                         {icon:"extension",title:I18n.t("模块"),value:connectionManager.cards.length+I18n.t(" 个会话")},
                         {icon:"lan",title:I18n.t("控制桥"),value:!connectionManager.bridgeMonitoring?I18n.t("未配置"):connectionManager.bridgeConnected?I18n.t("USB已连接"):I18n.t("USB未连接")},
                         {icon:"memory",title:I18n.t("内存"),value:systemTools.deviceStatus.memoryLabel||I18n.t("读取中")},

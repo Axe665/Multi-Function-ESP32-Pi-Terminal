@@ -22,17 +22,52 @@ ColumnLayout {
         if (pos >= 0) { editor.select(pos, pos + query.text.length); feedback = "" }
         else feedback = I18n.t("未找到")
     }
+    // 窄宽（建议助手展开后应用只剩右半屏，约 458～464 宽）时，第一行 8 个控件放不下，
+    // 右边的「另存 HTML / 查找」会被 appShell 裁到可视区外，看着像"点了没反应"。
+    // 这里收进「更多」菜单；>=520 逻辑像素时排布与原来逐像素一致。
+    //
+    // 判定必须用**父级可用宽度**，不能用 root.width：RowLayout 的最小宽度会把
+    // root.width 撑到 611（实测），于是"因为宽，所以不收"，越收不下越不收。
+    readonly property real availableWidth: root.parent && root.parent.width > 0 ? root.parent.width : root.width
+    // 阈值故意不乘 Theme.scaleFactor：目标屏 1024 下避让宽只有 458～464，而
+    // scaleFactor 会随屏幕变小而变小，乘上去反而判成"宽屏"。
+    readonly property bool compactToolbar: root.width > 0 && availableWidth < 520
+    Menu {
+        id: moreMenu
+        MenuItem {
+            text: I18n.t("剪切")
+            enabled: root.editor.selectedText.length > 0
+            onTriggered: root.editor.cut()
+        }
+        MenuItem {
+            text: I18n.t("复制")
+            enabled: root.editor.selectedText.length > 0
+            onTriggered: root.editor.copy()
+        }
+        MenuItem {
+            text: I18n.t("粘贴")
+            enabled: root.editor.canPaste
+            onTriggered: root.editor.paste()
+        }
+        MenuSeparator { visible: root.allowRichSave }
+        MenuItem {
+            text: I18n.t("另存 HTML")
+            visible: root.allowRichSave
+            onTriggered: root.saveRichRequested()
+        }
+    }
     RowLayout {
         Layout.fillWidth: true; spacing: 4
         IconButton {iconName:"save";label:I18n.t("保存文件");onClicked:root.saveRequested()}
         IconButton {iconName:"undo";label:I18n.t("撤销");enabled:root.editor.canUndo;onClicked:root.editor.undo()}
         IconButton {iconName:"redo";label:I18n.t("重做");enabled:root.editor.canRedo;onClicked:root.editor.redo()}
-        Button {text:I18n.t("剪切");implicitHeight:48;enabled:root.editor.selectedText.length>0;onClicked:root.editor.cut()}
-        Button {text:I18n.t("复制");implicitHeight:48;enabled:root.editor.selectedText.length>0;onClicked:root.editor.copy()}
-        Button {text:I18n.t("粘贴");implicitHeight:48;enabled:root.editor.canPaste;onClicked:root.editor.paste()}
+        Button {visible:!root.compactToolbar;text:I18n.t("剪切");implicitHeight:48;enabled:root.editor.selectedText.length>0;onClicked:root.editor.cut()}
+        Button {visible:!root.compactToolbar;text:I18n.t("复制");implicitHeight:48;enabled:root.editor.selectedText.length>0;onClicked:root.editor.copy()}
+        Button {visible:!root.compactToolbar;text:I18n.t("粘贴");implicitHeight:48;enabled:root.editor.canPaste;onClicked:root.editor.paste()}
         Item {Layout.fillWidth:true}
-        Button {visible:root.allowRichSave;text:I18n.t("另存 HTML");implicitHeight:48;onClicked:root.saveRichRequested()}
+        Button {visible:!root.compactToolbar&&root.allowRichSave;text:I18n.t("另存 HTML");implicitHeight:48;onClicked:root.saveRichRequested()}
         IconButton {iconName:"search";label:I18n.t("查找与替换");onClicked:root.searching=!root.searching}
+        IconButton {visible:root.compactToolbar;iconName:"more_vert";label:I18n.t("更多编辑操作");onClicked:moreMenu.open()}
     }
     Flickable {
         Layout.fillWidth:true;Layout.preferredHeight:52;clip:true

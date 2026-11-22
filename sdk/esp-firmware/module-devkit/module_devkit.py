@@ -7,6 +7,7 @@ module into a running terminal.
 """
 import argparse
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -17,6 +18,24 @@ from pathlib import Path
 KIT = Path(__file__).resolve().parent
 ROOT = KIT.parent
 TEMPLATE = KIT / "template"
+DEFAULT_AARCH64_TOOLCHAIN = KIT / "toolchain" / "module-aarch64.cmake"
+
+
+def sdk_artifacts_root():
+    """定位 dist/sdk 三件套（qt653-arm64 / host-qt / pi-sysroot）。
+
+    devkit 有三种落点，不能只看 KIT.parent：
+      <仓库根>/module-devkit                    主 devkit
+      <仓库根>/sdk/esp-firmware/module-devkit   随 SDK 快照分发的副本
+      <任意目录>/module-devkit                  独立 SDK
+    三件套也可能被使用者放在 devkit 旁边（<devkit>/dist/sdk）。与 toolchain 的
+    探测顺序保持一致，两处都改才对得上。
+    """
+    for base in (KIT, KIT.parent, KIT.parent.parent, KIT.parent.parent.parent):
+        candidate = base / "dist" / "sdk"
+        if (candidate / "qt653-arm64").exists() or (candidate / "pi-sysroot").exists():
+            return candidate
+    return KIT.parent / "dist" / "sdk"
 REQUIRED = ("id", "name", "version", "module_id", "package_id", "package_version",
             "host_arch", "library", "qml_page", "abi_version", "min_host_api",
             "qt_major", "unload_contract",
@@ -1165,6 +1184,133 @@ def stage_project(project, build, destination, arch):
     load_manifest(destination)
     print(f"unsigned package ready: {destination}")
 
+def _check_no_host_rpath(library, arch):
+    """拒绝把开发机路径写进 RUNPATH 的产物。
+
+    交叉编译时 CMake 默认会把链接到的 Qt 绝对路径写进 RUNPATH。模块最终跑在目标机上，
+    那条路径不存在，加载会失败；而失败现场（宿主日志里的 dlopen 报错）离构建很远，
+    很难联想到是构建产物的问题。所以在这里直接拦住。
+    """
+    if not Path(library).is_file():
+        return
+    library = Path(library)
+    try:
+        out = subprocess.run(["readelf", "-d", str(library)], capture_output=True, text=True)
+    except OSError:
+        return  # 没有 readelf 就跳过，不作为失败条件
+    if out.returncode != 0:
+        return
+    for line in out.stdout.splitlines():
+        if ("RPATH" not in line and "RUNPATH" not in line):
+            continue
+        entry = line.split("[", 1)[-1].rstrip("]").strip()
+        for part in entry.split(":"):
+            # $ORIGIN 之类的相对展开是安全的；绝对路径一定来自构建机。
+            # 模块在目标机上由宿主进程加载，宿主自己的 RUNPATH/LD_LIBRARY_PATH
+            # 决定 Qt 从哪来，模块不需要也不该带 RUNPATH。
+            if part.startswith("/"):
+                raise SystemExit(
+                    f"{library.name} 的 RPATH/RUNPATH 含绝对路径：{part}\n"
+                    "模块在目标机上按这条路径找不到 Qt。用 devkit 自带的 "
+                    "<devkit>/toolchain/module-aarch64.cmake（它会关闭 RPATH），"
+                    "或在你的 CMakeLists 里设置 INSTALL_RPATH \"\" / SKIP_BUILD_RPATH ON。")
+
+
+def doctor():
+    """检查开发机是否具备构建、签名、交叉编译模块的条件。"""
+    failed = False
+    for name, command in (("python3", ["python3", "--version"]),
+                          ("cmake", ["cmake", "--version"]),
+                          ("c++", ["c++", "--version"]),
+                          ("zstd", ["zstd", "--version"])):
+        try:
+            subprocess.run(command, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, check=True)
+        except (OSError, subprocess.CalledProcessError):
+            print(f"MISSING {name}")
+            failed = True
+        else:
+            print(f"OK      {name}")
+    try:
+        import cryptography  # noqa: F401
+    except ImportError:
+        print("MISSING python package cryptography")
+        failed = True
+    else:
+        print("OK      python package cryptography")
+
+    try:
+        subprocess.run(["idf.py", "--version"], stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, check=True)
+    except (OSError, subprocess.CalledProcessError):
+        print("INFO    idf.py (required only for firmware builds)")
+    else:
+        print("OK      idf.py")
+
+    # ---- 交叉编译 aarch64 模块所需的条件 ----
+    print("-- aarch64 交叉编译（Qt 6.5.3）--")
+    cross_ok = True
+    compiler = None
+    for candidate in ("aarch64-linux-gnu-g++-12", "aarch64-linux-gnu-g++"):
+        found = shutil.which(candidate)
+        if found:
+            compiler = found
+            break
+    if compiler:
+        print(f"OK      {Path(compiler).name}")
+    else:
+        print("MISSING aarch64-linux-gnu-g++（apt install g++-aarch64-linux-gnu）")
+        cross_ok = False
+
+    if DEFAULT_AARCH64_TOOLCHAIN.is_file():
+        print(f"OK      devkit toolchain ({DEFAULT_AARCH64_TOOLCHAIN.relative_to(KIT)})")
+    else:
+        print(f"MISSING {DEFAULT_AARCH64_TOOLCHAIN}（devkit 自带文件缺失）")
+        cross_ok = False
+
+    # 三件套：环境变量优先，其次 dist/sdk（落点可能是仓库根，也可能是 SDK 副本）
+    artifacts = sdk_artifacts_root()
+    env = os.environ
+    qt = env.get("ORPI_QT_PREFIX") or ""
+    if not qt:
+        for candidate in (artifacts / "qt653-arm64",
+                          artifacts / "orpi-qt653-aarch64-dev"):
+            if candidate.exists():
+                qt = str(candidate)
+                break
+    if qt and Path(qt).exists():
+        version = ""
+        qconfig = Path(qt) / "mkspecs" / "qconfig.pri"
+        if qconfig.is_file():
+            for line in qconfig.read_text(encoding="utf-8", errors="replace").splitlines():
+                if line.strip().startswith("QT_VERSION"):
+                    version = line.split("=", 1)[-1].strip()
+                    break
+        if version and version.split(".")[:2] < ["6", "5"]:
+            print(f"FAIL    aarch64 Qt 是 {version}，低于项目基线 6.5.x")
+            cross_ok = False
+        else:
+            print(f"OK      aarch64 Qt {version or '(unknown)'} ({qt})")
+    else:
+        print("MISSING aarch64 Qt 6.5.3 开发树"
+              "（把三件套放到 <devkit>/dist/sdk，或设置 ORPI_QT_PREFIX）")
+        cross_ok = False
+
+    sysroot = env.get("ORPI_SYSROOT") or ""
+    if not sysroot and (artifacts / "pi-sysroot").exists():
+        sysroot = str(artifacts / "pi-sysroot")
+    if sysroot and Path(sysroot).is_dir():
+        print(f"OK      aarch64 sysroot ({sysroot})")
+    else:
+        print("MISSING aarch64 sysroot"
+              "（<devkit>/dist/sdk/pi-sysroot，或设置 ORPI_SYSROOT）")
+        cross_ok = False
+
+    if not cross_ok:
+        print("INFO    交叉编译条件不全：只能构建 native 模块（--arch x86_64）")
+    return failed
+
+
 def release_project(project, output, key, arch, toolchain=None, firmware_mode=None, sdkconfig=None):
     project, output = Path(project).resolve(), Path(output).resolve()
     manifest = load_manifest(project, require_binary=False)
@@ -1175,12 +1321,21 @@ def release_project(project, output, key, arch, toolchain=None, firmware_mode=No
     if arch not in manifest["host_arch"] and not (arch == "aarch64" and "arm64" in manifest["host_arch"]):
         raise SystemExit(f"manifest host_arch does not allow {arch}")
     if arch == "aarch64" and not toolchain:
-        raise SystemExit("ARM64 release requires --toolchain; refusing to package a native host library")
+        # 默认用 devkit 自带的交叉工具链：它会自动探测 dist/sdk 三件套并校验 Qt >= 6.5。
+        # 不默认化的话，作者很容易在板端用系统 Qt 编出「能跑但 ABI 不对」的模块。
+        toolchain = DEFAULT_AARCH64_TOOLCHAIN
+        if not Path(toolchain).is_file():
+            raise SystemExit(
+                f"ARM64 release requires a cross toolchain, and {toolchain} is missing.\n"
+                "把 SDK 三件套（Qt 6.5.3 aarch64 / 宿主 Qt / sysroot）放到 <devkit>/dist/sdk，\n"
+                "或设置 ORPI_QT_PREFIX 与 ORPI_SYSROOT，再或者显式传 --toolchain <file>。\n"
+                "Refusing to package a native host library as a Pi artifact.")
     build = output / "host-build"
     command = ["cmake", "-S", str(project), "-B", str(build), "-DMODULE_SDK_DIR=" + str(KIT / "sdk")]
     if toolchain: command.append("-DCMAKE_TOOLCHAIN_FILE=" + str(Path(toolchain).resolve()))
     subprocess.run(command, check=True)
     subprocess.run(["cmake", "--build", str(build), "--parallel"], check=True)
+    _check_no_host_rpath(build / manifest["library"], arch)
     package_folder = output / "package"
     stage_project(project, build, package_folder, arch)
     signed = output / "signed-package"
@@ -1244,20 +1399,7 @@ def main():
         stage_project(args.project, args.build, args.output, args.arch)
         return
     if args.command == "doctor":
-        checks = [("python3", ["python3", "--version"]), ("cmake", ["cmake", "--version"]),
-                  ("c++", ["c++", "--version"]), ("zstd", ["zstd", "--version"])]
-        failed = False
-        for name, command in checks:
-            try: subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
-            except (OSError, subprocess.CalledProcessError): print(f"MISSING {name}"); failed = True
-            else: print(f"OK      {name}")
-        try: import cryptography  # noqa: F401
-        except ImportError: print("MISSING python package cryptography"); failed = True
-        else: print("OK      python package cryptography")
-        try: subprocess.run(["idf.py", "--version"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
-        except (OSError, subprocess.CalledProcessError): print("INFO    idf.py (required only for firmware builds)")
-        else: print("OK      idf.py")
-        raise SystemExit(1 if failed else 0)
+        raise SystemExit(1 if doctor() else 0)
     if args.command == "release":
         release_project(args.project, args.output, args.key, args.arch, args.toolchain,
                         args.firmware_mode, args.sdkconfig)

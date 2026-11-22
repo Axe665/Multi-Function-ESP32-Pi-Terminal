@@ -669,7 +669,7 @@ list(APPEND UI_QML_FILES qml/AboutDevicePage.qml qml/AboutInfoRow.qml qml/Credit
 list(APPEND UI_QML_FILES qml/NetworkPermissionsPage.qml)
 # 设置 → 网络连接管理 → WiFi 配网（§5.7）。
 list(APPEND UI_QML_FILES qml/WifiSettings.qml)
-list(APPEND UI_QML_FILES qml/AdvicePage.qml qml/AdviceSettings.qml qml/AdviceSettingsDetail.qml)
+list(APPEND UI_QML_FILES qml/AdviceWidgetsPanel.qml qml/AdviceSettingsPage.qml qml/AdviceSettingsDetail.qml)
 list(APPEND UI_QML_FILES qml/DeveloperPanel.qml)
 list(APPEND UI_QML_FILES qml/TestModePanel.qml)
 list(APPEND UI_QML_FILES qml/MusicModeButton.qml)
@@ -755,8 +755,13 @@ qt_add_resources(terminal_ui icons PREFIX /icons BASE qml/icons FILES qml/icons/
 qt_add_resources(terminal_ui google_sans PREFIX /fonts FILES assets/fonts/GoogleSans.ttf assets/fonts/OFL.txt assets/fonts/TRADEMARKS.md)
 qt_add_resources(terminal_system pinyin_dictionary PREFIX /pinyin BASE assets/pinyin FILES assets/pinyin/pinyin_simp.dict.yaml assets/pinyin/phrases.tsv assets/pinyin/LICENSE assets/pinyin/AUTHORS assets/pinyin/PYPINYIN-LICENSE assets/pinyin/SOURCES.md)
 qt_add_resources(terminal_system pinyin_frequency PREFIX /pinyin BASE assets/pinyin FILES assets/pinyin/jieba-dict.txt assets/pinyin/JIEBA-LICENSE)
-set_source_files_properties(assets/orange_pi_terminal.svg PROPERTIES QT_RESOURCE_ALIAS orange_pi_terminal.svg)
-qt_add_resources(terminal_ui app_icon PREFIX /icons FILES assets/orange_pi_terminal.svg)
+# 应用图标（2026-11-22 换成正式 logo）：SVG 给窗口/托盘用，256 PNG 给启动期
+# QSplashScreen 用（QML 引擎起来之前只有它可用，SVG 还要依赖 svg 插件，PNG 更稳）。
+set_source_files_properties(assets/icons/pi-terminal-icon.svg PROPERTIES QT_RESOURCE_ALIAS pi-terminal-icon.svg)
+set_source_files_properties(assets/icons/png/pi-terminal-icon-256.png PROPERTIES QT_RESOURCE_ALIAS pi-terminal-icon-256.png)
+qt_add_resources(terminal_ui app_icon PREFIX /icons
+    FILES assets/icons/pi-terminal-icon.svg
+          assets/icons/png/pi-terminal-icon-256.png)
 # Pastel O1 助手品牌资源（带屏机 UI 的助手头像/空状态插图）。
 # 三张图，按尺寸分工：
 # - pastel-icon：应用图标（launcher / 任务栏 / 窗口标题栏）——线宽按 51~75px 显示尺寸
@@ -1475,6 +1480,20 @@ install(FILES assets/arkpets/NOTICE.md assets/arkpets/ARK-MODELS-NOTICE.md
 install(FILES config/product.example.json DESTINATION share/orange-pi-terminal RENAME product.example.json)
 install(FILES config/product.ble.example.json config/product.ble-hotspot-package.example.json config/product.lan.example.json DESTINATION share/orange-pi-terminal/examples)
 install(FILES config/environment.example DESTINATION share/orange-pi-terminal)
+# 应用图标：装到 hicolor 主题目录，桌面环境据此在应用列表/任务栏显示。
+# 尺寸取自 assets/icons/png/（16~512），另外装一份 scalable SVG。
+foreach(_orpi_icon_size 16 24 32 48 64 96 128 256 512)
+    install(FILES assets/icons/png/pi-terminal-icon-${_orpi_icon_size}.png
+        DESTINATION share/icons/hicolor/${_orpi_icon_size}x${_orpi_icon_size}/apps
+        RENAME orange-pi-terminal.png
+        COMPONENT TerminalRuntime)
+endforeach()
+install(FILES assets/icons/pi-terminal-icon.svg
+    DESTINATION share/icons/hicolor/scalable/apps
+    RENAME orange-pi-terminal.svg
+    COMPONENT TerminalRuntime)
+install(FILES assets/icons/README.txt assets/icons/pi-terminal-icon-1024.png
+    DESTINATION share/orange-pi-terminal/icons COMPONENT TerminalRuntime)
 install(FILES qml/icons/LICENSE qml/icons/NOTICE DESTINATION share/orange-pi-terminal/licenses/material-icons)
 install(FILES ../third_party/Viper-Browser/LICENSE ../third_party/Viper-Browser/README.md
     DESTINATION share/orange-pi-terminal/licenses/viper-browser COMPONENT TerminalRuntime)

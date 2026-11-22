@@ -12,6 +12,7 @@ Rectangle {
     property bool appOpen:false
     property string activeEntryId:""
     property bool alarmActive:false
+    property int adviceUnread:0
     readonly property var host:ApplicationWindow.window
     readonly property Item backdrop:host && host.blurBackdropItem !== undefined?host.blurBackdropItem:null
     function powerIconFor(value) {
@@ -32,6 +33,7 @@ Rectangle {
     signal keyboardRequested()
     signal alarmsRequested()
     signal recentRequested(var entry)
+    signal adviceWidgetsRequested()
     color:"transparent";implicitHeight:Theme.hit+Theme.gap*2
     ShaderEffectSource {
         id:dockSample;parent:dock.backdrop?dock.backdrop.parent:dock;z:-99;width:1;height:1;sourceItem:dock.backdrop;live:true
@@ -41,9 +43,30 @@ Rectangle {
     Rectangle {anchors.fill:parent;color:Theme.surface;opacity:0.68;border.color:Theme.outlineVariant;border.width:1}
     RowLayout {
         z:1;anchors.fill:parent;anchors.margins:Theme.gap;spacing:Theme.gap
+        // 建议助手入口：放在整个底栏最左（产品要求）。
+        // 360dp 级极端窄屏放不下——底栏已有 5 个常驻控件，再加一个会把设备状态
+        // 挤出窗口（审计实测越界 3px）；目标屏 1024 下正常显示。
+        IconButton {
+            objectName:"adviceWidgetsButton";iconName:"lightbulb"
+            visible:dock.width>=400*Theme.scaleFactor
+            label:I18n.t("建议助手")
+            onClicked:dock.adviceWidgetsRequested()
+            Rectangle {
+                objectName:"adviceWidgetsDockBadge"
+                visible:dock.adviceUnread>0
+                anchors.right:parent.right;anchors.top:parent.top
+                width:Math.max(18*Theme.scaleFactor,dockBadgeText.implicitWidth+6*Theme.scaleFactor)
+                height:width;radius:width/2;color:Theme.danger
+                CarText {
+                    id:dockBadgeText;anchors.centerIn:parent
+                    color:Theme.dangerContainer;fontPixelSize:Theme.fontCaption
+                    text:dock.adviceUnread>99?"99+":dock.adviceUnread.toString()
+                }
+            }
+        }
         IconButton {objectName:"homeButton";iconName:"apps";label:I18n.t("打开应用抽屉");onClicked:dock.appDrawerRequested()}
         Flickable {
-            objectName:"taskbarTasks";Layout.fillWidth:true;Layout.minimumWidth:Theme.hit;Layout.preferredHeight:Theme.hit
+            objectName:"taskbarTasks";Layout.fillWidth:true;Layout.minimumWidth:24*Theme.scaleFactor;Layout.preferredHeight:Theme.hit
             contentWidth:taskIcons.implicitWidth;contentHeight:height;clip:true;boundsBehavior:Flickable.StopAtBounds;flickableDirection:Flickable.HorizontalFlick
         Row {
             id:taskIcons;height:parent.height;spacing:Theme.gap/2
@@ -76,12 +99,12 @@ Rectangle {
                 MaterialIcon {Layout.preferredWidth:24*Theme.scaleFactor;Layout.preferredHeight:24*Theme.scaleFactor
                     visible:dock.width>=420*Theme.scaleFactor
                     name:dock.status.wifiConnected?"wifi":dock.status.networkOnline?"lan":"wifi_off"}
-                MaterialIcon {visible:dock.width>=600*Theme.scaleFactor;Layout.preferredWidth:24*Theme.scaleFactor;Layout.preferredHeight:24*Theme.scaleFactor
+                MaterialIcon {visible:dock.width>=700*Theme.scaleFactor;Layout.preferredWidth:24*Theme.scaleFactor;Layout.preferredHeight:24*Theme.scaleFactor
                     name:dock.status.bluetoothOn?"bluetooth":"bluetooth_disabled"}
                 MaterialIcon {visible:dock.width<420*Theme.scaleFactor;name:"settings";Layout.preferredWidth:32*Theme.scaleFactor;Layout.preferredHeight:32*Theme.scaleFactor}
                 MaterialIcon {objectName:"statusPowerIcon";Layout.preferredWidth:24*Theme.scaleFactor;Layout.preferredHeight:24*Theme.scaleFactor;name:dock.powerIcon;Accessible.name:dock.powerLabel}
-                CarText {objectName:"statusPowerText";text:dock.powerLabel;maximumLineCount:1;visible:dock.width>=480}
-                CarText {visible:dock.width>=480;text:dock.clock}
+                CarText {objectName:"statusPowerText";text:dock.powerLabel;maximumLineCount:1;visible:dock.width>=760*Theme.scaleFactor}
+                CarText {visible:dock.width>=760*Theme.scaleFactor;text:dock.clock}
             }
         }
     }

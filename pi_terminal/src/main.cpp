@@ -158,93 +158,79 @@ QStringList mergeChromiumFlags(const QStringList &fromEnvironment,
     return merged;
 }
 
-// 启动期原生 splash：Linux 控制台风格的滚动日志。
-// 只显示真实信息（内核/架构/Qt/平台/配置），加一行真实耗时的“仍在初始化”，
-// 不伪造阶段进度；QML 窗口一可见就被 main() 里替换/关闭。
-class BootConsole : public QSplashScreen
+// 启动期原生 splash：logo + 下方旋转弧（Win11 开机那种观感）。
+// 这是 QML 引擎起来之前唯一能显示的窗口，所以用 QSplashScreen + QPainter 画，
+// 不依赖 QML/Controls；logo 走 qrc 里的 256 PNG（SVG 还要 svg 插件，PNG 更稳）。
+// 刻意不显示阶段文字：进度本来就不可知，只让转圈表示"在忙"。
+class BootSplash : public QSplashScreen
 {
 public:
-    explicit BootConsole(const QSize &size) : size_(size)
+    explicit BootSplash(const QSize &size) : size_(size)
     {
-        lines_ << QStringLiteral("Linux %1 %2").arg(QSysInfo::kernelVersion(),
-                                                    QSysInfo::currentCpuArchitecture())
-               << QStringLiteral("qt %1 · platform %2 · display %3")
-                      .arg(QString::fromLatin1(qVersion()),
-                           QGuiApplication::platformName(),
-                           QString::fromLocal8Bit(qgetenv("DISPLAY")))
-               << QStringLiteral("init: 加载产品配置与控制桥 profile")
-               << QStringLiteral("init: 启动 QML 引擎与 WebEngine（首次加载较慢）");
-        clock_.start();          // 必须先 start：QElapsedTimer 未启动时 elapsed() 是未定义值
+        logo_ = QPixmap(QStringLiteral(":/icons/pi-terminal-icon-256.png"));
         setPixmap(render());
-        ticker_.setInterval(120);
-        QObject::connect(&ticker_, &QTimer::timeout, this, [this] { setPixmap(render()); });
+        ticker_.setInterval(33);
+        QObject::connect(&ticker_, &QTimer::timeout, this, [this] {
+            angle_ = (angle_ + 12) % 360;
+            setPixmap(render());
+        });
         ticker_.start();
     }
 
-    void note(const QString &text) { lines_ << text; setPixmap(render()); }
+    // 兼容旧调用点：main() 仍会 note() 一行真实信息，这里保留接口但不再上屏，
+    // 否则又会变成"控制台日志"，与新的开机观感冲突。
+    void note(const QString &text) { Q_UNUSED(text) }
 
 private:
-    QString stamp() const
-    {
-        const qint64 ms = clock_.elapsed();
-        return QStringLiteral("[%1.%2]")
-            .arg(ms / 1000, 5, 10, QLatin1Char(' '))
-            .arg(ms % 1000, 3, 10, QLatin1Char('0'));
-    }
-
     QPixmap render() const
     {
         QPixmap pm(size_);
-        pm.fill(QColor(5, 8, 11));
+        pm.fill(QColor(8, 18, 31));
         QPainter p(&pm);
-        p.setRenderHint(QPainter::TextAntialiasing);
-        QFont base = QFontDatabase::systemFont(QFontDatabase::FixedFont);
-        base.setPixelSize(15);
-        p.setFont(base);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setRenderHint(QPainter::SmoothPixmapTransform);
 
-        const int margin = 28;
-        const int lineHeight = 22;
-        const int maxLines = qMax(6, (size_.height() - 2 * margin - lineHeight) / lineHeight);
-        int y = margin + base.pixelSize();
-        const QColor dim(95, 113, 131);
-        const QColor ink(207, 218, 230);
+        // logo：取屏幕短边 26%，夹在 96~200 之间。
+        const int shortSide = qMin(size_.width(), size_.height());
+        const int logo = qBound(96, int(shortSide * 0.26), 200);
+        const int ringRadius = qBound(18, logo / 7, 34);
+        // logo 与转圈的间距：原来只有 logo/6（约 16~33dp），挤在一起。
+        // 改成短边 10%，并且让「logo + 间距 + 环」整体在屏幕垂直居中，
+        // 上下留白对称（两个元素的中心落在屏幕中线上）。
+        const int gapBetween = qMax(28, int(shortSide * 0.10));
+        const int total = logo + gapBetween + ringRadius * 2;
+        const int logoX = (size_.width() - logo) / 2;
+        const int logoY = qMax(8, (size_.height() - total) / 2);
+        if (!logo_.isNull())
+            p.drawPixmap(QRect(logoX, logoY, logo, logo), logo_);
 
-        // 头部：伪 tty 横幅
-        p.setPen(dim);
-        p.drawText(margin, y, QStringLiteral("orpi-terminal boot console · tty1"));
-        y += lineHeight;
+        // 转圈：淡色底环 + 90° 高亮弧，顺时针匀速。
+        const int thickness = qMax(3, ringRadius / 4);
+        const int cx = size_.width() / 2;
+        const int cy = logoY + logo + gapBetween + ringRadius;
+        const QRectF box(cx - ringRadius, cy - ringRadius, ringRadius * 2, ringRadius * 2);
 
-        QStringList visible = lines_;
-        while (visible.size() > maxLines - 2) visible.removeFirst();
-        // 时间戳列固定宽度，按实际字体度量，避免和正文重叠
-        const int stampWidth = p.fontMetrics().horizontalAdvance(QStringLiteral("[99999.999]"));
-        const int textX = margin + stampWidth + 14;
-        for (const QString &line : visible) {
-            p.setPen(dim);
-            p.drawText(margin, y, stamp());
-            p.setPen(line.startsWith(QLatin1String("init:")) ? QColor(210, 153, 34) : ink);
-            p.drawText(textX, y, line);
-            y += lineHeight;
-        }
+        QPen track(QColor(133, 222, 255, 46));
+        track.setWidthF(thickness);
+        track.setCapStyle(Qt::RoundCap);
+        p.setPen(track);
+        p.drawArc(box, 0, 360 * 16);
 
-        // 实时行 + 闪烁光标
-        p.setPen(dim);
-        p.drawText(margin, y, stamp());
-        p.setPen(QColor(110, 231, 135));
-        p.drawText(textX, y, QStringLiteral("启动中，请稍候 …"));
-        if ((clock_.elapsed() / 500) % 2 == 0) {
-            const int w = p.fontMetrics().horizontalAdvance(QStringLiteral("启动中，请稍候 …"));
-            p.fillRect(QRect(textX + w + 6, y - base.pixelSize(), 9, base.pixelSize()),
-                       QColor(110, 231, 135));
-        }
+        QPen arc(QColor(133, 222, 255));
+        arc.setWidthF(thickness);
+        arc.setCapStyle(Qt::RoundCap);
+        p.setPen(arc);
+        // drawArc 单位是 1/16 度、逆时针为正；取负角让弧顺时针跑。
+        p.drawArc(box, -angle_ * 16, -90 * 16);
+
         p.end();
         return pm;
     }
 
     QSize size_;
-    QStringList lines_;
-    QElapsedTimer clock_;
+    QPixmap logo_;
     QTimer ticker_;
+    int angle_ = 0;
 };
 
 
@@ -468,7 +454,7 @@ int main(int argc, char **argv) {
             qInfo().noquote() << "UI_FONT_FAMILY:" << families.first();
         }
     } else qWarning() << "Google Sans resource unavailable; using system fallback font";
-    application.setWindowIcon(QIcon(QStringLiteral(":/icons/orange_pi_terminal.svg")));
+    application.setWindowIcon(QIcon(QStringLiteral(":/icons/pi-terminal-icon.svg")));
     application.setOrganizationName("ModularTerminal");
     application.setApplicationName("OrangePiTerminal");
 
@@ -489,7 +475,7 @@ int main(int argc, char **argv) {
     QSize splashSize(1024, 600);
     if (QScreen *screen = QGuiApplication::primaryScreen())
         splashSize = screen->geometry().size();
-    BootConsole splash(splashSize);
+    BootSplash splash(splashSize);
     splash.show();
     application.processEvents();
 

@@ -34,7 +34,10 @@ static QSslKey loadAnyPrivateKey(const QByteArray &pem)
     if (key.isNull()) key = QSslKey(pem, QSsl::Ec, QSsl::Pem, QSsl::PrivateKey);
     return key;
 }
-constexpr int kTimeoutMs = 10000;
+// 方案 §4.3-3 给的口径是云端 p95 ≤30 s/份；这里取 35 s 留一次重试余量。
+// 旧值 10 s 与文档冲突：云端是 CPU 推理，冷启动实测 13.6 s，10 s 必然 abort，
+// 表现为「点了提建议但云端文案永远回不来」，日志里只有一次 net abort。
+constexpr int kTimeoutMs = 35000;
 
 // 方案 §0.2-13「建议文本按不可信数据处理…字段白名单」+ §4.3 本地文案 40 字上限。
 // 边/云返回的是不可信自由文本，必须限长：本地 kMaxChars=40 是「模型只写一句
@@ -108,10 +111,18 @@ QJsonObject L1OutClient::buildPayload(const QJsonArray &metrics, const QString &
             {QStringLiteral("z"), metric.value(QStringLiteral("z")).toDouble()},
         });
     }
+    // contracts/model/request.v1.json 要求 request_id 是 dashed UUID。
+    // 宿主为了把响应配回 generation，传进来的是序号（如 "42"），不能直接当契约
+    // 字段发出去 —— 边按 schema 校验会直接 422（实测），请求到不了云，
+    // 界面只能停在本地规则建议上，看起来像「云端没生效」。
+    QString payloadRequestId = requestId;
+    const bool looksUuid = requestId.size() == 36
+                           && requestId.count(QLatin1Char('-')) == 4;
+    if (requestId.isEmpty() || !looksUuid)
+        payloadRequestId = QUuid::createUuid().toString(QUuid::WithoutBraces);
     return QJsonObject{
         {QStringLiteral("schema"), QStringLiteral("orpi.model.request.v1")},
-        {QStringLiteral("request_id"),
-         requestId.isEmpty() ? QUuid::createUuid().toString(QUuid::WithoutBraces) : requestId},
+        {QStringLiteral("request_id"), payloadRequestId},
         {QStringLiteral("task"), QStringLiteral("trend_advice")},
         {QStringLiteral("data_class"), QStringLiteral("L1-out")},
         {QStringLiteral("metrics"), sanitized},
