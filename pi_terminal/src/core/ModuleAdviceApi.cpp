@@ -7,6 +7,14 @@
 ModuleAdviceApi::ModuleAdviceApi(HypervisorClient *client, QObject *parent)
     : QObject(parent), client_(client)
 {
+    // 30 s 兜底：daemon 侧本地文案模型在 Pi 上要 15–45 s，给到 45 s，
+    // 再多就是真出问题了——页面必须离开「生成中…」。
+    requestTimeout_.setSingleShot(true);
+    requestTimeout_.setInterval(45000);
+    connect(&requestTimeout_, &QTimer::timeout, this, [this] {
+        if (!pending_) return;
+        finishPending(pendingRequestId_, QStringLiteral("TIMEOUT"));
+    });
     if (client_) {
         connect(client_, &HypervisorClient::adviceCompleted, this,
                 &ModuleAdviceApi::onAdviceCompleted);
@@ -69,6 +77,10 @@ void ModuleAdviceApi::request(const QVariantMap &options)
     }
 
     pending_ = true;
+    requestTimeout_.start();
+    qInfo().noquote() << "advice page: request module=" << moduleId_
+                      << "record=" << pendingRecord_ << "window="
+                      << options.value(QStringLiteral("windowMs")).toInt();
     setState(QStringLiteral("refreshing"));
     // 复用宿主既有的“拉 7 天记录 → record → advise”链路；授权与用户绑定都在宿主侧。
     // record 必须带进请求（方案 §4.5）：否则只能靠「库里第一条记录」猜。
@@ -112,7 +124,20 @@ QVariantMap ModuleAdviceApi::advicePayload(const QVariantList &items, const QStr
 void ModuleAdviceApi::onAdviceCompleted(int moduleId, const QVariantList &items,
                                         const QString &source, const QString &errorCode)
 {
-    if (!pending_ || moduleId != moduleId_) return;
+    // 本对象已经按模块绑定了 moduleId，回调里的 moduleId 只是辅助校验：
+    // daemon 在部分路径（本地规则建议）不回填 module_id，回 0。旧实现要求
+    // 严格相等，结果「日志里 items=1、页面上永远生成中…」。只有明确给了
+    // 别的模块号才丢弃。
+    qInfo().noquote() << "advice page: completion module=" << moduleId
+                      << "bound=" << moduleId_ << "pending=" << pending_
+                      << "items=" << items.size() << "error=" << errorCode;
+    if (!pending_) return;
+    requestTimeout_.stop();
+    if (moduleId > 0 && moduleId != moduleId_) {
+        qWarning().noquote() << "advice: completion for module" << moduleId
+                             << "ignored by page bound to" << moduleId_;
+        return;
+    }
     pending_ = false;
     const QString requestId = pendingRequestId_;
     pendingRequestId_.clear();
@@ -128,16 +153,52 @@ void ModuleAdviceApi::onAdviceCompleted(int moduleId, const QVariantList &items,
         return;
     }
 
+    // 按 record 过滤只是为了在「一个模块有多条记录」时把别的记录的建议摘掉。
+    // 但 metric 的命名权在 daemon 侧：可能是 `<record>.<field>`，也可能就是
+    // 字段名，或者整条 record 名。只认 `<record>.` 前缀会让页面永远收到 0 条
+    // （daemon 明明产出了建议，日志里 items=1，页面却显示「暂无建议」）。
+    // 所以：先按 `<record>` / `<record>.` 收窄；收窄后为空就退回全集——
+    // 上游已经按 module_id 过滤过，不会串到别的模块。
     QVariantList filtered;
-    const QString prefix = pendingRecord_.isEmpty() ? QString() : pendingRecord_ + QLatin1Char('.');
-    for (const QVariant &value : items) {
-        const QVariantMap row = value.toMap();
-        if (prefix.isEmpty() || row.value(QStringLiteral("metric")).toString().startsWith(prefix))
-            filtered.append(row);
+    const QString record = pendingRecord_;
+    if (!record.isEmpty()) {
+        for (const QVariant &value : items) {
+            const QVariantMap row = value.toMap();
+            const QString metric = row.value(QStringLiteral("metric")).toString();
+            if (metric == record || metric.startsWith(record + QLatin1Char('.')))
+                filtered.append(row);
+        }
+        if (filtered.isEmpty()) {
+            QStringList seen;
+            for (const QVariant &value : items) {
+                const QString metric = value.toMap().value(QStringLiteral("metric")).toString();
+                if (!metric.isEmpty() && !seen.contains(metric)) seen.append(metric);
+            }
+            qInfo().noquote() << "advice: record filter '" << record
+                              << "' matched nothing; keeping all" << items.size()
+                              << "item(s), metrics=" << seen.join(QLatin1Char(','));
+            filtered = items;
+        }
+    } else {
+        filtered = items;
     }
     pendingRecord_.clear();
     setState(QStringLiteral("ready"));
     emit adviceReady(requestId, advicePayload(filtered, source));
+}
+
+void ModuleAdviceApi::finishPending(const QString &requestId, const QString &errorCode)
+{
+    requestTimeout_.stop();
+    pending_ = false;
+    pendingRequestId_.clear();
+    pendingRecord_.clear();
+    if (!errorCode.isEmpty()) {
+        setState(QStringLiteral("error"), errorCode);
+        emit adviceFailed(requestId, errorCode);
+        return;
+    }
+    setState(QStringLiteral("ready"));
 }
 
 void ModuleAdviceApi::setState(const QString &status, const QString &error)

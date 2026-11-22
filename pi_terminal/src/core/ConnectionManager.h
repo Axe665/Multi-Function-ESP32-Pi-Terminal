@@ -110,6 +110,22 @@ public:
     // SecurityService::noteRequestedCapabilities。
     std::function<void(int moduleId, const QStringList &capabilities)> requestedCapabilitiesSink;
 
+    // 设备直连模块（DeviceDirectPolicy::declared）的装配入口。
+    //
+    // 这类模块的业务面是它自己监听的 HTTPS 服务，不走 PBR 业务数据通道，
+    // 也没有插件包与 manifest。宿主在这里一次性问清楚三件事：卡片标题、
+    // 页面位置、会话模型（页面里读 sessionModel 得到实时状态）。返回空页面
+    // 表示「宿主还没准备好这个模块的页面」，会话仍然 ready（数据通道可以
+    // 先跑起来），只是打不开界面。
+    struct DirectModuleParts {
+        QString title;    // 卡片标题，空则用「模块 N」
+        QString icon;     // 卡片图标名
+        QString pageUrl;  // 本地文件 URL（与标准模块页同一加载方式）
+        QObject *model = nullptr;  // 宿主持有的会话模型，生命期覆盖本次会话
+    };
+    std::function<DirectModuleParts(const QString &instance, int moduleId,
+                                    const QJsonObject &moduleConfig)> directModuleProvider;
+
     // 模块页热更新：包版本变化后重新加载模块与页面，不重启终端。
     // 返回 true 表示已按新版本重建（旧 worker 先停、旧页面先卸）。
     bool refreshModule(const QString &instance);
@@ -169,6 +185,10 @@ private:
         qint64 lastSeen = 0, lostAt = 0, retryAt = 0;
         int progress = 0;
         bool contact = true, ready = false, loaded = false, stopping = false, bleConnected = false, lanConnected = false;
+        // 设备直连模块：没有 manifest，卡片标题/图标由宿主装配时给出，
+        // pageUrl 由 pages_ 登记（走与标准模块页相同的本地文件加载路径）。
+        bool direct = false;
+        QString title, icon, pageUrl;
         // 模块页数据接口：每实例一个，生命周期随会话。
         QObject *moduleDataApi = nullptr;
         bool hotspotPending = false, hotspotLease = false, packageNeedsHotspot = false;

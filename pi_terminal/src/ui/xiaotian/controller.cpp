@@ -13,8 +13,17 @@ IRController::IRController(bool demo,QObject *parent):QObject(parent),m_demo(dem
     connect(&m_worker,&QProcess::readyReadStandardOutput,this,&IRController::readReplies);
     connect(&m_worker,&QProcess::errorOccurred,this,[this](QProcess::ProcessError){
         m_online=false;m_busy=false;m_message=QStringLiteral("接收程序启动或通信失败，请检查 Python 与配对文件");emit changed();});
-    connect(&m_worker,qOverload<int,QProcess::ExitStatus>(&QProcess::finished),this,[this](int,QProcess::ExitStatus){
-        m_online=false;m_busy=false;m_message=QStringLiteral("接收程序已退出，设备状态未知");emit changed();});
+    connect(&m_worker,qOverload<int,QProcess::ExitStatus>(&QProcess::finished),this,[this](int code,QProcess::ExitStatus){
+        m_online=false;m_busy=false;
+        m_message=QStringLiteral("接收程序已退出（退出码 %1），设备状态未知").arg(code);emit changed();});
+    // worker 的 stderr 以前没人读：脚本一崩（缺依赖、配对文件损坏、TLS 失败）
+    // 只有一个 "已退出"，排查全靠猜。现在转成日志，页面也拿到简短原因。
+    connect(&m_worker,&QProcess::readyReadStandardError,this,[this]{
+        const QByteArray err=m_worker.readAllStandardError();
+        if(err.isEmpty())return;
+        const QString text=QString::fromUtf8(err).trimmed();
+        qWarning().noquote()<<"device worker stderr:"<<text;
+        m_message=QStringLiteral("接收程序报错：")+text.right(160);emit changed();});
     if(demo) {
         m_online=true;
         m_data={{"device_id","demo"},{"version","2.1.0"},{"enabled",true},{"state","clear"},
@@ -56,6 +65,11 @@ void IRController::setAuthenticatedUser(const QString &user) {
     QVariantMap command{{"op",user.isEmpty()?"logout":"login"}};
     if(!user.isEmpty())command["user_key"]=user;
     m_worker.write(QJsonDocument::fromVariant(command).toJson(QJsonDocument::Compact)+'\n');emit changed();
+}
+void IRController::setHostBattery(int percent) {
+    const int normalised=(percent>=0&&percent<=100)?percent:-1;
+    if(normalised==m_hostBattery)return;
+    m_hostBattery=normalised;emit changed();
 }
 void IRController::useDeviceLayout(const QString &id) {
     m_device=id;

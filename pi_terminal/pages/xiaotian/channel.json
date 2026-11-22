@@ -1,0 +1,48 @@
+{
+  "schema": "device-page-v1",
+  "adapter": "xiaotian_https_v2",
+  "title": "红外护栏",
+  "icon": "sensors",
+  "page": "ModulePage.qml",
+  "channel": {
+    "program": "python3",
+    "script": "worker.py",
+    "device_file": "xiaotian-device.json",
+    "record_dir": ".local/share/xiaotian/records"
+  },
+  "data_schema": {
+    "id": "xiaotian.pogo",
+    "data_schema": {
+      "version": 1,
+      "records": {
+        "sample.ir_fence": {
+          "kind": "sample",
+          "label": "红外护栏采样",
+          "retention_days": 365,
+          "fields": {
+            "enabled": {
+              "type": "bool"
+            },
+            "mode": {
+              "type": "string"
+            },
+            "changes": {
+              "type": "int"
+            },
+            "device_state": {
+              "type": "string"
+            },
+            "wired": {
+              "type": "bool"
+            },
+            "battery_percent": {
+              "type": "int",
+              "unit": "%"
+            }
+          }
+        }
+      },
+      "kv_keys": []
+    }
+  }
+}

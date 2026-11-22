@@ -1,5 +1,7 @@
 #pragma once
 
+#include <QTimer>
+
 #include <QObject>
 #include <QVariantList>
 #include <QVariantMap>
@@ -57,6 +59,7 @@ signals:
 private:
     void onAdviceCompleted(int moduleId, const QVariantList &items, const QString &source,
                            const QString &errorCode);
+    void finishPending(const QString &requestId, const QString &errorCode);
     void setState(const QString &status, const QString &error = {});
 
     HypervisorClient *client_ = nullptr;
@@ -69,4 +72,7 @@ private:
     QString pendingRequestId_;
     QString pendingRecord_;
     QVariantList history_;
+    // 请求超时兜底：老实现里「生成中…」没有出口，上游一旦不回调（daemon 忙、
+    // 建议为空、事件被过滤）页面就永久停在加载态。
+    QTimer requestTimeout_;
 };

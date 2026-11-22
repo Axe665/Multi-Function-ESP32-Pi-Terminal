@@ -26,7 +26,9 @@ public:
 // 转移表都由它生成，避免「调用方状态集」与「状态机状态集」再次分叉。
 const QHash<QString, QStringList> &stateEdges() {
     static const QHash<QString, QStringList> edges{
-        {"attached", {"connecting", "error", "disconnecting"}},
+        // attached → ready：设备直连模块（自带业务服务端）不经传输协商，
+        // 也没有插件包要下载/加载，attach 完成后直接可用。
+        {"attached", {"connecting", "ready", "error", "disconnecting"}},
         {"connecting", {"downloading_package", "awaiting_trust", "ready",
                         "contact_detached", "data_lost", "error", "disconnecting"}},
         {"downloading_package", {"verifying_package", "installing_package", "awaiting_trust",

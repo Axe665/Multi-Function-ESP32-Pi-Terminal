@@ -1774,6 +1774,10 @@ ApplicationWindow {
         closeAuxiliaryPanels(true)
         if(!entry.instance) clearForegroundModulePage()
         if(entry.instance) {
+            // 所有模块页走同一扇门：卡片给页面 URL（插件包里的，或设备页目录里
+            // 的本地文件），PageProvider 给会话模型（插件模型，或宿主拉起的设备
+            // 通道）。宿主不再为某个模块在界面层留分支——新模块只要按
+            // business_adapter 自描述，并且 pages/<目录>/ 有页面，就能打开。
             let session=null
             for(let card of connectionManager.cards)if(card.instance===entry.instance)session=card
             if(!session || !session.ready){showDevicePanel(false);return false}

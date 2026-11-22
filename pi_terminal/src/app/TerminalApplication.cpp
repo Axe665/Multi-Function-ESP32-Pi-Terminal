@@ -31,6 +31,7 @@
 #include <QtConcurrent>
 
 #include "core/DataSchema.h"
+#include "core/DeviceDirectPolicy.h"
 #include "core/ModuleAdviceApi.h"
 #include "core/PrivacySettings.h"
 #include "security/AuditLog.h"
@@ -208,6 +209,91 @@ public:
 
 // 策略文件：谁允许出网。只写"通道 → 布尔"，代理负责执行。
 // 先写文件再拉进程——代理读不到文件时会全拒（fail-closed）。
+// 设备页目录（share/orange-pi-terminal/pages/<目录>/）的发现。
+//
+// 约定（见 docs/DEVICE_PAGES.md）：一个目录就是一个可插拔的「设备页」，
+// 里面有 page（QML）、channel.json（adapter 名称 + 通道参数 + 命令映射），
+// 以及可选的设备侧 worker。宿主启动时扫一遍，之后模块只要在 attach 时
+// 自报 business_adapter 就能被装配上——加模块不需要改宿主。
+QString TerminalApplication::devicePageRoot() const
+{
+    return QCoreApplication::applicationDirPath()
+        + QStringLiteral("/../share/orange-pi-terminal/pages");
+}
+
+void TerminalApplication::scanDevicePages()
+{
+    devicePages_.clear();
+    const QDir root(devicePageRoot());
+    if (!root.exists()) {
+        qInfo().noquote() << "device pages: 目录不存在，设备直连模块将没有界面:" << root.path();
+        return;
+    }
+    const auto entries = root.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+    for (const QString &name : entries) {
+        const QString dir = root.filePath(name);
+        QFile spec(dir + QStringLiteral("/channel.json"));
+        if (!spec.open(QIODevice::ReadOnly)) continue;
+        const QJsonObject json = QJsonDocument::fromJson(spec.readAll()).object();
+        spec.close();
+        if (json.value(QStringLiteral("schema")).toString() != QLatin1String("device-page-v1"))
+            continue;
+        DevicePage page;
+        page.adapter = json.value(QStringLiteral("adapter")).toString();
+        if (page.adapter.isEmpty()) continue;
+        page.directory = dir;
+        page.title = json.value(QStringLiteral("title")).toString(name);
+        page.icon = json.value(QStringLiteral("icon")).toString(QStringLiteral("extension"));
+        page.page = json.value(QStringLiteral("page")).toString(QStringLiteral("ModulePage.qml"));
+        const QJsonObject channel = json.value(QStringLiteral("channel")).toObject();
+        page.program = channel.value(QStringLiteral("program")).toString(QStringLiteral("python3"));
+        page.script = channel.value(QStringLiteral("script")).toString();
+        page.deviceFileName = channel.value(QStringLiteral("device_file")).toString();
+        page.recordDir = channel.value(QStringLiteral("record_dir")).toString();
+        page.schema = json.value(QStringLiteral("data_schema")).toObject();
+        if (!QFile::exists(dir + QLatin1Char('/') + page.page)) {
+            qWarning().noquote() << "device page: 目录里没有页面文件，跳过:" << dir << page.page;
+            continue;
+        }
+        devicePages_.append(page);
+        qInfo().noquote() << "device page:" << page.adapter << "->" << dir;
+    }
+}
+
+// 按 instance 拿（或建）一个设备通道。通道是宿主持有的 QObject，生命周期
+// 覆盖整个进程：模块掉线后 worker 自己会重连，不必跟着会话销毁重建。
+QObject *TerminalApplication::deviceChannelFor(const QString &instance, const DevicePage &page)
+{
+    if (auto *existing = deviceChannels_.value(instance)) return existing;
+    auto *channel = new IRController(false, &modulePageHost_);
+    deviceChannels_.insert(instance, channel);
+    if (page.script.isEmpty()) return channel;
+    const QString worker = page.directory + QLatin1Char('/') + page.script;
+    if (!QFile::exists(worker)) {
+        qWarning().noquote() << "device channel: worker 不存在:" << worker;
+        return channel;
+    }
+    QStringList args{QStringLiteral("--device")};
+    if (page.deviceFileName.isEmpty()) {
+        qWarning().noquote() << "device channel: channel.json 没声明 device_file:" << page.adapter;
+        return channel;
+    }
+    // 配对文件在用户配置目录里（provision 后由宿主写入），不在安装目录。
+    const QString device = QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation)
+        + QLatin1Char('/') + page.deviceFileName;
+    if (!QFile::exists(device)) {
+        qInfo().noquote() << "device channel: 还没有配对文件，模块保持离线:" << device;
+        return channel;
+    }
+    args << device;
+    if (!page.recordDir.isEmpty())
+        args << QStringLiteral("--record-dir")
+             << QDir::homePath() + QLatin1Char('/') + page.recordDir;
+    channel->start(page.program, worker, args);
+    qInfo().noquote() << "device channel started:" << instance << page.program << worker;
+    return channel;
+}
+
 void TerminalApplication::writeNetPolicy()
 {
     if (proxyPolicyPath_.isEmpty()) {
@@ -631,23 +717,32 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
         }
     });
 
-    // 啸天红外模块的接收器：数据面是模块自建 HTTPS 8443，而标准模块插件跑在
-    // PrivateNetwork=yes 的 worker 沙箱里没有网络，所以由宿主进程拉起 Python
-    // worker 去拉数据，再经 QProcess 回灌给 QML。设备配对文件（token + 证书
-    // 指纹）由 provision RPC 生成，缺失时模块保持离线，不影响其它功能。
-    QTimer::singleShot(0, &session_, [this] {
-        const QString base = QCoreApplication::applicationDirPath()
-            + QStringLiteral("/../share/orange-pi-terminal/xiaotian");
-        const QString worker = QFileInfo(base + QStringLiteral("/worker.py")).absoluteFilePath();
-        const QString device = QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation)
-            + QStringLiteral("/xiaotian-device.json");
-        if (QFile::exists(worker) && QFile::exists(device)) {
-            xiaotianController_.start(QStringLiteral("python3"), worker,
-                                      {QStringLiteral("--device"), device});
-        } else {
-            qInfo() << "xiaotian: worker 或配对文件缺失，模块保持离线:" << worker << device;
+    // 设备直连模块（自带 HTTPS 业务服务端）的页面发现与通道装配。
+    //
+    // 标准模块插件跑在 PrivateNetwork=yes 的 worker 沙箱里没有网络，所以这类
+    // 模块的数据由宿主进程拉起来自的 worker 去取，再经 QProcess 回灌给 QML。
+    // 这里**不认具体模块**：页面目录 pages/<dir>/ 里的 channel.json 声明
+    // 自己对应哪个 adapter、用哪个 worker、有哪些命令；宿主只负责配对与转接。
+    scanDevicePages();
+    connection_.directModuleProvider = [this](const QString &instance, int moduleId,
+                                              const QJsonObject &moduleConfig) {
+        ConnectionManager::DirectModuleParts parts;
+        const QString adapter = DeviceDirectPolicy::adapter(moduleConfig);
+        for (const auto &page : devicePages_) {
+            if (page.adapter != adapter) continue;
+            parts.title = page.title;
+            parts.icon = page.icon;
+            parts.pageUrl = QUrl::fromLocalFile(page.directory + QLatin1Char('/') + page.page)
+                                .toString();
+            parts.model = deviceChannelFor(instance, page);
+            if (!page.schema.isEmpty()) directSchemas_.insert(instance, page.schema);
+            return parts;
         }
-    });
+        // 没有页面目录也能接进来：数据通道可用，只是没有界面。
+        qInfo().noquote() << "device-direct: 没有匹配的页面目录，adapter=" << adapter
+                          << "instance=" << instance << "moduleId=" << moduleId;
+        return parts;
+    };
 
     // 音乐服务与浏览器控制器自己不知道设置从哪来，宿主把门控指针交给它们。
     // 浏览器这一路由 Viper 的 RequestInterceptor 兜底：关闭后**所有**请求都被取消，
@@ -673,15 +768,21 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
             next.percent = Power::calibratePercent(percent);
         }
         powerStatus_.update(next);
+        // 设备通道的页面要显示整机电量（模块自己不报电量）。所有通道共用同一份
+        // 桥板读数，避免每个模块各拉一条电池查询。
+        const bool hasBattery = next.hasPercent && next.percent >= 0;
+        for (IRController *channel : deviceChannels_)
+            channel->setHostBattery(hasBattery ? next.percent : -1);
     });
     engine_.rootContext()->setContextProperty("systemTools", &systemTools_);
     engine_.rootContext()->setContextProperty("timeSyncClient", &timeSyncClient_);
     engine_.rootContext()->setContextProperty("developerProbe", &developerProbe_);
     engine_.rootContext()->setContextProperty("testRunner", &testRunner_);
     engine_.rootContext()->setContextProperty("machineInfo", &machineInfo_);
-    // 啸天红外模块（module_id 81）：页面通过它读状态、发启停/记录指令。
-    // 数据面由宿主拉起的 worker.py 走 HTTPS 8443，不经过模块 worker 沙箱。
-    engine_.rootContext()->setContextProperty("xiaotianModule", &xiaotianController_);
+    // 设备直连模块的页面与会话模型不经过 contextProperty 暴露：它们按 instance
+    // 登记进 PageProvider，QML 用与标准模块页完全相同的一条路径打开
+    // （card.page + pageProvider.model(instance)），宿主因此不必为某个模块
+    // 在界面层留分支。
     engine_.rootContext()->setContextProperty("musicService", &musicService_);
     engine_.rootContext()->setContextProperty("viperBrowser", &browserController_);
     engine_.rootContext()->setContextProperty("desktopShell", &desktopShell_);
@@ -936,6 +1037,8 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
     modulePageHost_.setDataApiFactory([this](const QString &instance) -> QObject * {
         if (!connection_.moduleDataApiFactory) return nullptr;
         // moduleId 从 module card 反查：QML 的 entry 不保证带 moduleId（v16 修复曾因此失效）。
+        // 设备直连模块同样在 cards() 里（attach 时就建了会话），所以这条反查
+        // 对两类模块都成立，宿主不必按模块名前缀另开一条路。
         int moduleId = 0;
         for (const QVariant &value : connection_.cards()) {
             const QVariantMap card = value.toMap();
@@ -955,7 +1058,15 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
         delete moduleDataApi_;
         // TerminalApplication 不是 QObject，父对象挂在 modulePageHost_ 上。
         moduleDataApi_ = new ModuleDataApi(moduleId, instance, &modulePageHost_);
-        const DataSchema schema = connection_.dataSchema(instance);
+        DataSchema schema = connection_.dataSchema(instance);
+        // 设备直连模块没有插件包，ConnectionManager 里也没有它的 profile，
+        // dataSchema() 返回 Missing。用页面目录声明的 data_schema 兜底，
+        // 否则 appData 会以 schemaReady=false 拒绝一切写入，appAdvice 也绑不到
+        // 模块上（建议链路整条断掉）。
+        if (!schema.isValid()) {
+            const QJsonObject declared = directSchemas_.value(instance);
+            if (!declared.isEmpty()) schema = DataSchema::parseManifest(declared);
+        }
         moduleDataApi_->setDataSchema(schema);
         // 方案 §4.2：写库成功后实时转发 record，L2 聚合才有持续输入。
         moduleDataApi_->setRecordSink([this](const QVariantMap &row) {

@@ -45,6 +45,9 @@ class ModuleAdviceApi;
 #include "ui/ViperBrowserController.h"
 #include "ui/xiaotian/controller.h"
 
+#include <QHash>
+#include <QJsonObject>
+
 class QCommandLineParser;
 
 // 设备绑定的 QML 桥（_feat-device-binding/设计.md §4.4、§5）。
@@ -188,7 +191,24 @@ private:
     // 啸天红外模块（module_id 81）：不走标准模块包 —— 它的数据面是模块自建的
     // HTTPS 8443，而标准插件跑在 PrivateNetwork=yes 的 worker 沙箱里没有网络。
     // 这里用宿主进程拉起的 Python worker 访问模块，再经 QProcess 把状态喂给 QML。
-    IRController xiaotianController_{false};
+    // 设备直连模块的会话通道，按 instance 各一个。通道实现（HTTPS + 证书
+    // 指纹 + token）与具体模块无关，模块只在 pages/<目录>/channel.json 里
+    // 声明自己的 worker 与命令映射。
+    QHash<QString, IRController *> deviceChannels_;
+    // pages/<目录>/ 的发现结果：adapter → 目录描述（页面、worker、标题）。
+    struct DevicePage {
+        QString adapter, directory, title, icon, page, program, script,
+                deviceFileName, recordDir;
+        // 模块没有 manifest，data_schema 只能由页面目录声明；appData 的写入
+        // 校验与 appAdvice 的绑定都依赖它。
+        QJsonObject schema;
+    };
+    QList<DevicePage> devicePages_;
+    // instance → 该实例的 data_schema（装配时从 DevicePage 抄一份）。
+    QHash<QString, QJsonObject> directSchemas_;
+    void scanDevicePages();
+    QObject *deviceChannelFor(const QString &instance, const DevicePage &page);
+    QString devicePageRoot() const;
 
     QQmlApplicationEngine engine_;
 

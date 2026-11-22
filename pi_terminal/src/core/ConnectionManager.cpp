@@ -3,6 +3,7 @@
 #include "core/NetworkGate.h"
 #include "security/UserDatabase.h"
 #include "LaneGate.h"
+#include "DeviceDirectPolicy.h"
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <QFile>
@@ -140,6 +141,10 @@ ConnectionManager::ConnectionManager(QObject *parent) : QObject(parent), modules
     connect(&tick_, &QTimer::timeout, this, [this] {
         for (auto s : sessions_) {
             if (s->stopping) continue;
+            // 设备直连会话的数据面在模块自己的 HTTPS 服务上，PBR 只承载控制面。
+            // 这里没有 lastSeen 可看，判超时会把稳定可用的模块打成「正在重连」，
+            // 还会连带关掉已打开的页面。在线状态由设备通道自己维护。
+            if (s->direct) continue;
             if (s->ready) {
                 if (s->closePending && now() >= s->closeDeadline) {
                     if (s->awaitingPeerClose) { stop(s, "等待模块关闭确认超时，已安全关闭本地会话"); continue; }
@@ -220,12 +225,20 @@ QVariantMap ConnectionManager::slotStats() const {
 QVariantList ConnectionManager::cards() const {
     QVariantList list;
     for (auto s : sessions_) {
+        // 设备直连模块没有 manifest，标题/图标/页面都在装配时由宿主给出。
+        const bool direct = s->direct;
         list.append(QVariantMap{{"instance", s->instance}, {"moduleId", s->id}, {"state", s->state},
             {"deviceUid", s->deviceUid},
             {"message", s->message}, {"progress", s->progress}, {"contact", s->contact},
-            {"ready", s->ready && s->loaded && !s->stopping}, {"page", modules_.page(s->instance)},
-            {"title", modules_.manifest(s->instance).value("name").toString(QString("模块 %1").arg(s->id))},
-            {"icon", modules_.manifest(s->instance).value("icon").toString()},
+            {"ready", s->ready && s->loaded && !s->stopping},
+            {"page", direct ? s->pageUrl : modules_.page(s->instance)},
+            {"direct", direct},
+            {"title", direct && !s->title.isEmpty()
+                 ? s->title
+                 : modules_.manifest(s->instance).value("name").toString(QString("模块 %1").arg(s->id))},
+            {"icon", direct && !s->icon.isEmpty()
+                 ? s->icon
+                 : modules_.manifest(s->instance).value("icon").toString()},
             {"packageId", modules_.manifest(s->instance).value("id").toString()},
             {"networkApi", modules_.manifest(s->instance).value("network_api").toString()},
             {"fileApi", modules_.manifest(s->instance).value("file_api").toString(QStringLiteral("none"))},
@@ -345,6 +358,20 @@ void ConnectionManager::attach(const QJsonObject &e) {
     if (sessions_.contains(instance)) {
         auto s = sessions_[instance];
         if (s->id != int(numericId) || s->stopping) return;
+        // 设备直连模块靠每帧 attach 报活，重复上报必须幂等：下面那段是按
+        // transport_mode 判断「模块传输配置变了要重建」，而直连会话的
+        // transport_mode 是宿主填的 device_https，与模块自报的 fixed_hotspot_lan
+        // 天然不同，会每帧都判成「配置已更新」→ 拆会话 → 页面被关。
+        if (s->direct) {
+            s->contact = true;
+            s->lastSeen = now();
+            // 触点曾拔开的话，重新吸附时把卡片从「触点已断开」拉回可用：
+            // 无线数据会话本来就没断，直连模块的页面不受触点影响。
+            if (s->state == QLatin1String("contact_detached"))
+                state(s, "ready", "模块已就绪（设备直连）");
+            emit cardsChanged();
+            return;
+        }
         QJsonObject updatedProfile = s->profile;
         if (TransportPolicy::applyModuleConfig(&updatedProfile, e.value("module_config").toObject()) &&
             (updatedProfile.value("transport_mode") != s->profile.value("transport_mode") ||
@@ -398,6 +425,33 @@ void ConnectionManager::attach(const QJsonObject &e) {
         } else if (value == "closed" && session->releasing) finishRelease(session);
     });
     state(s, "attached", "检测到模块，Host 已完成唤醒确认");
+    // 设备直连（DeviceDirectPolicy）：模块自带业务服务端，数据面不属于 PBR。
+    // 这类模块没有 profile、没有插件包、没有 manifest，因此不走下面的
+    // 「认证信息 → 传输策略 → 建连接」流程，直接进入 ready。
+    // 判定只看 module_config 的取值（business_adapter + https_port），不认
+    // module_id —— 新模块只要这样自描述就能接进来，宿主代码不用改。
+    if (DeviceDirectPolicy::declared(moduleConfig)) {
+        s->direct = true;
+        s->profile["transport_mode"] = QStringLiteral("device_https");
+        s->profile["business_adapter"] = DeviceDirectPolicy::adapter(moduleConfig);
+        s->loaded = true;
+        s->ready = true;
+        if (directModuleProvider) {
+            const auto parts = directModuleProvider(instance, s->id, moduleConfig);
+            s->title = parts.title;
+            s->icon = parts.icon;
+            s->pageUrl = parts.pageUrl;
+            if (!parts.pageUrl.isEmpty()) pages_.registerPage(instance, parts.pageUrl);
+            pages_.registerExternalModel(instance, parts.model);
+        }
+        if (s->pageUrl.isEmpty())
+            qInfo().noquote() << "device-direct module has no page (data lane only):" << instance;
+        state(s, "ready", "模块已就绪（设备直连）");
+        qInfo().noquote() << "Device-direct module ready:" << instance << "id=" << s->id
+                          << "adapter=" << s->profile.value("business_adapter").toString();
+        emit cardsChanged();
+        return;
+    }
     if (!moduleConfigValid) {
         state(s, "error", moduleConfig.isEmpty() ? "缺少模块提供的传输配置文件" : "模块传输配置文件无效或版本不支持");
         return;

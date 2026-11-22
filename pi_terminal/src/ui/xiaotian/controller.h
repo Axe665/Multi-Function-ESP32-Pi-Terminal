@@ -14,6 +14,10 @@ class IRController : public QObject {
     Q_PROPERTY(bool authenticated READ authenticated NOTIFY changed)
     Q_PROPERTY(bool demo READ demo CONSTANT)
     Q_PROPERTY(QString message READ message NOTIFY changed)
+    // 整机电量走桥板的 MAX17043（模块自己不报电量）。由宿主在 batteryReported
+    // 里写进来，页面用它填「电量」卡并标明来源，避免和模块自报字段混淆。
+    Q_PROPERTY(int hostBatteryPercent READ hostBatteryPercent NOTIFY changed)
+    Q_PROPERTY(bool hostBatteryValid READ hostBatteryValid NOTIFY changed)
 public:
     explicit IRController(bool demo, QObject *parent=nullptr);
     ~IRController() override;
@@ -24,6 +28,10 @@ public:
     bool authenticated() const { return m_authenticated; }
     bool demo() const { return m_demo; }
     QString message() const { return m_message; }
+    int hostBatteryPercent() const { return m_hostBattery; }
+    bool hostBatteryValid() const { return m_hostBattery >= 0; }
+    // 宿主推送整机电量；负数表示未知（桥板没读到）。
+    void setHostBattery(int percent);
     void start(const QString &python, const QString &worker, const QStringList &args);
     Q_INVOKABLE void setEnabled(bool enabled);
     Q_INVOKABLE void setRecording(bool enabled);
@@ -45,5 +53,6 @@ private:
     QByteArray m_buffer;
     QVariantMap m_data, m_placement;
     bool m_demo=false, m_online=false, m_busy=false, m_authenticated=false;
+    int m_hostBattery=-1;
     QString m_message, m_device;
 };
