@@ -126,3 +126,65 @@ pages/xiaotian/
   （探头恒定 blocked，没有状态跳变），规则不触发。链路本身已验证可用。
 - 手工 rsync 部署会漏 `deploy_pi.sh` 里的 `/var/lib/orange-pi-terminal/users`
   与 `/var/lib/orange-pi-terminal/exports`，务必用官方脚本或补齐目录。
+
+---
+
+## 七、后续重构（同日，A/B/C 三个阶段）
+
+上面第二节描述的是**第一版**（宿主内置页面 + Python worker + `pages/` 目录）。
+当天下午按「和花盆/SDK 的底层连接逻辑差得太多」的意见重做了三件事：
+
+### A. 去掉 Python，改进程内 TLS
+
+`HttpDeviceClient`（`pi_terminal/src/net/`）：QSslSocket + VerifyNone 握手 + 在
+**请求体写出之前**比对 SHA-256(DER) 指纹，与 `HotspotLanTransport` 同一套信任
+模型，应用层换成 HTTP JSON-RPC。`worker.py` / `node_client.py` 删除，Pi 上不再
+需要 python3 运行时。实测 `device channel started (in-process TLS) … pin= 2aeb8ac1…`，
+worker 进程计数 0。
+
+### B. 页面与数据改成标准插件包
+
+- `pi_terminal/modules/xiaotian/`：`manifest.json` + 插件 `.so`（`pi_module_*`
+  ABI v3）+ `qml/`，install 到 `modules/xiaotian-81/`；
+- `ConnectionManager` 在直连会话里按 `module_id` 找到预装包，走标准
+  `ModuleManager` 加载（manifest 校验 → worker 沙箱 → 页面注入）；
+- 插件用宿主 `network_request` 拉数据（worker 沙箱无网络），`emit_event("status")`
+  上行 → `pages_.update` → `sessionModel.data`；
+- `AppNetworkBroker` 新增设备白名单（精确 host:port + 指纹钉扎，命中后直连
+  不走本地代理）；
+- `ModulePageHost` 注入 `moduleAction`（manifest.actions 的唯一下行通道）；
+- 删掉 `pages/`、`IRController` 的页面装配分支与 `Main.qml` 的特判。
+
+### C. SDK 补设备直连数据面组件
+
+SDK 原有的 `module_data_service` 是裸 TCP（LAN 无 TLS、BLE 无 0xB1 挑战应答），
+在强制 TLS + 指纹钉扎的 Pi 上过不了 `session_ready`。新增
+`sdk/esp-firmware/esp/shared/module_device_https/`：
+
+- 自签 ECDSA P-256 证书 + 32 字节 token，首次启动生成并持久化到 NVS；
+- HTTPS `POST /v1/rpc` + Bearer token；内置 `status`/`provision`/`set_wifi`，
+  业务状态与命令交给模块回调；
+- 暴露 `fingerprint()` / `token()` 供 Pi 配对；CN 取 `module_instance`；
+- 用 ESP-IDF 5.5.4 / esp32s3 编译验证通过，同步进 SDK（`sync_module_devkit`
+  的 mappings 加一对，`--check` 通过），配 `docs/DEVICE-DIRECT.md`。
+
+### 踩到并修掉的坑（都是「静默失败」型）
+
+| 症状 | 根因 |
+| --- | --- |
+| 卡片「连接失败」，日志 `ATTACH_REJECTED` | 常驻 worker 在宿主重启后带着上次的 handle，`attach` 直接返回「already attached」；改成先 detach+destroy 再建 |
+| 插件每个请求都 `application network access denied` | 网络授权只在 `launch()` 里同步；设备直连模块的轮询在页面打开前就跑，改成卡片一出现就同步 |
+| 插件 `destination is not public` | broker 的 appId 是 **session（instance）**，白名单却按 packageId 登记 |
+| 插件 `Proxy denied connection` | 白名单目标还要过本地代理，代理按公网策略拒私网；改为白名单目标直连 |
+| 插件 `SSL handshake failed: host name did not match` | QNAM 默认校验主机名；直连请求要 VerifyNone 再自己比对指纹 |
+| 插件 `Socket notifiers cannot be enabled or disabled from another thread` | 插件在自建线程里调同步 IPC；改为宿主 `action("sync")` 驱动 |
+| `manifest incompatible` | `host_arch` 写成 `aarch64`，而 `QSysInfo` 在 Linux ARM64 上返回 `arm64` |
+| 页面只剩标题、下半截空白 | ① 宿主 `moduleLoader` 高度用 `childrenRect`（容器←页面循环依赖，塌到 ~280）；② 页面在 Flickable 里用 `ColumnLayout`（高度算成 0） |
+| `Cannot assign to non-existent property "visible"` | `ShapePath` 不是 Item，没有 `visible`；可见性要放在外层 `Shape` |
+
+### UI
+
+页面重做为「光束主视觉 + 4 张带强调条的指标卡 + 操作行 + 历史/建议双栏」。
+主视觉用 `QtQuick.Shapes` 画一束红外光：未启用是暗虚线、监测中是亮实线加
+流动光点、遮挡时光束断开变红并画出挡板；动画绑在 `visible` 上，不可见即停。
+颜色全部从 `hostTheme` 派生，不引入主题外色值。
