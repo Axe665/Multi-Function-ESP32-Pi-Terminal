@@ -472,7 +472,8 @@ void DeviceBindingUi::refresh() {
 void DeviceBindingUi::approveBindingRequest(const QString &requestId) {
     if (!manager_ || guest_ || requestId.isEmpty()) return;
     QString error;
-    if (!manager_->approve(requestId, &error)) {
+    // owner 校验在判定层：这里必须把当前登录身份传下去，不能只靠 UI 不显示按钮。
+    if (!manager_->approve(requestId, userId_, &error)) {
         lastActionError_ = error.isEmpty() ? QStringLiteral("APPROVE_FAILED") : error;
         emit lastActionErrorChanged();
         return;
@@ -485,7 +486,7 @@ void DeviceBindingUi::approveBindingRequest(const QString &requestId) {
 void DeviceBindingUi::rejectBindingRequest(const QString &requestId) {
     if (!manager_ || guest_ || requestId.isEmpty()) return;
     QString error;
-    if (!manager_->reject(requestId, &error)) {
+    if (!manager_->reject(requestId, userId_, &error)) {
         lastActionError_ = error.isEmpty() ? QStringLiteral("REJECT_FAILED") : error;
         emit lastActionErrorChanged();
         return;
@@ -994,18 +995,19 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
     // §0.8.5：业务数据必须挂在当前登录用户上。会话变化时同步给连接管理器，
     // 否则 lane 门控拿不到用户，所有业务数据都会被拒。
     QObject::connect(&session_, &security::SessionManager::changed, &connection_, [this] {
-        connection_.setActiveUserId(session_.activeUserId());
-        // 设备绑定（§4/§6）：会话身份变化时同步三处：
-        //   - ConnectionManager 的访客标志决定 attach 时是否 GuestBlocked；
-        //   - manager 的用户库只在「已登录且非访客」时注入，访客/未登录拿 nullptr，
-        //     从根上禁止读任何人的绑定数据；
-        //   - QML 门面刷新审批列表（访客直接清空）。
+        // 顺序有讲究：setActiveUserId() 会对已 attach 的会话重算归属并补落首次
+        // 绑定，而补落要用当前用户的库。必须先注入库、再切身份 —— 反过来的话
+        // bindFirst() 永远拿到 NOT_READY，首次绑定会被静默丢弃，设备表始终为空。
         const bool guest = session_.isGuest();
         const bool readable = session_.loggedIn() && !guest;
         connection_.setGuestSession(guest);
+        // 设备绑定（§4/§6）：manager 的用户库只在「已登录且非访客」时注入，
+        // 访客/未登录拿 nullptr，从根上禁止读任何人的绑定数据。
         deviceBinding_.setUserDatabase(readable ? session_.database() : nullptr);
+        // QML 门面刷新审批列表（访客直接清空）。
         deviceBindingUi_.setUser(readable ? session_.activeUserId() : QString(), guest);
         if (!readable) deviceBindingUi_.clearPresence();
+        connection_.setActiveUserId(session_.activeUserId());
         updateModuleDiscovery();
     });
     // 报告 §6.1：模块观测写进当前用户的加密库，模块侧不再写明文 JSON。
@@ -1143,6 +1145,13 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
     QObject::connect(&session_, &security::SessionManager::userDeleted,
                      &securityService_, [this](const QString &userId) {
         securityService_.forgetUser(userId);
+        // 删号必须同时释放设备归属。注册表若不清理，设备会永久挂在一个不存在
+        // 的用户上：其他人的绑定请求永远无人审批，也接不掉 —— 只能靠手工删库。
+        const int released = deviceBinding_.releaseOwnedDevices(userId);
+        if (released > 0) {
+            qInfo().noquote() << "device binding: released" << released
+                              << "device(s) owned by deleted user";
+        }
     });
     // 最后一名管理员被删掉后把首次开机向导重新拉起来，用户不用重启就能重建管理员。
     // 判定必须是「没有管理员」而不是「没有用户」：删掉管理员但还留着普通用户时，
@@ -1168,6 +1177,10 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
                      &deviceBindingUi_, [this](security::UserDatabase *database) {
         const bool readable = session_.loggedIn() && !session_.isGuest();
         deviceBinding_.setUserDatabase(readable ? database : nullptr);
+        // 登录时 begin() 的 changed 比 openDatabase() 早，那一刻库还是空的，
+        // 首次绑定只能推迟到这里补写 —— 这是「模块先插、用户后登录」的唯一
+        // 落库时机。
+        connection_.retryDeviceBindingWrites();
         deviceBindingUi_.refresh();
         updateModuleDiscovery();
     });
@@ -1234,28 +1247,25 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
 // 停止，避免常驻扫描耗电。扫描结果只用于 UI 提示（「已发现已绑定设备」）与
 // data_lost 时的重试尝试，绝不代替 attach 判定。
 void TerminalApplication::updateModuleDiscovery() {
-    const bool shouldRun = session_.loggedIn() && !session_.isGuest()
-                           && !session_.locked() && deviceBinding_.userDatabase() != nullptr;
-    if (!shouldRun) {
-        discoveryUids_.clear();
-        moduleDiscovery_.stop();
-        return;
-    }
-    QSet<QString> wanted;
+    // 设备绑定的「登录后自动连接」不再依赖 mDNS/BLE 扫描。
+    //
+    // 主形态是模块插在桥板上：模块的 mDNS 广播要等 LAN 数据面就绪才发，纯触点
+    // 供电时根本不广播；BLE 广播名又不带 uid（module_data_ble_gatt 只设 name）。
+    // 也就是说扫描对主要形态命中率是 0，却要每 10 秒起一次 BLE 扫描，白耗电。
+    // 真正让已绑定设备连上的是桥板每 3 秒重播的 attach —— 那条链路一直在工作。
+    //
+    // 所以这里改成「登录后按设备表主动重连一次」：对每个 auto_connect 的已绑定
+    // 设备，会话已存在但掉线就重连；没有会话的等桥板 attach（控制面仍是唯一
+    // 可信的插入信号，module_uid 只从 attach 事件取）。
+    if (moduleDiscovery_.running()) moduleDiscovery_.stop();
+    discoveryUids_.clear();
+    const bool shouldRun = session_.loggedIn() && !session_.isGuest() && !session_.locked()
+                           && deviceBinding_.userDatabase() != nullptr;
+    if (!shouldRun) return;
     const QVector<security::UserDatabase::BoundDevice> devices =
         deviceBinding_.userDatabase()->boundDevices();
     for (const auto &device : devices) {
         if (device.autoConnect && !device.deviceUid.isEmpty())
-            wanted.insert(device.deviceUid);
+            connection_.reconnectBoundDevice(device.deviceUid);
     }
-    if (wanted.isEmpty()) {
-        discoveryUids_.clear();
-        moduleDiscovery_.stop();
-        return;
-    }
-    // 集合没变且已在跑时不重启：changed 会在锁屏/解锁/业务状态变化时触发，
-    // 每次都重扫会无谓耗电。
-    if (moduleDiscovery_.running() && wanted == discoveryUids_) return;
-    discoveryUids_ = wanted;
-    moduleDiscovery_.start(wanted);
 }

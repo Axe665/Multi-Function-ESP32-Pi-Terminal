@@ -12,6 +12,20 @@ QtObject {
         return result
     }
     readonly property var words: ({
+        // 设备绑定（DeviceBindingDialogs.qml）：缺这些键时英文模式会回落中文。
+        "设备绑定提醒":"Device binding",
+        "设备绑定请求":"Device binding request",
+        "发送绑定请求":"Send binding request",
+        "仅本次使用":"Use this session only",
+        "访客模式无法保存设备绑定":"Guest mode cannot save device bindings",
+        "以下用户请求绑定你名下（首位绑定）的设备。允许后，对方下次插入该设备时可自动连接。":"The following users request access to devices you bound first. If you allow it, they can connect automatically the next time they plug the device in.",
+        "此模块已被管理员绑定。发送绑定请求后，需管理员下次登录时审批；审批前仍可仅本次使用。":"This module is already bound by an administrator. After you send a request, an administrator must approve it at their next sign-in; until then you can still use it for this session.",
+        "此模块已被 ":"This module is already bound by ",
+        " 绑定。发送绑定请求后，需对方下次登录时审批；审批前仍可仅本次使用。":". After you send a request, the owner must approve it at their next sign-in; until then you can still use it for this session.",
+        "登录后可自动连接。本次仍可使用该模块，但绑定记录不会保存。":"Sign in to connect it automatically. You can still use this module for now, but the binding will not be saved.",
+        " 请求绑定 ":" requests binding for ",
+        "其他用户":"another user",
+        "操作失败：":"Failed: ",
         // 删号确认仍在用「冷静期」（语义正确，只有恢复码那处改成了「请确认已保存」）。
         "冷静期":"Cool-down",
         "请确认已保存":"Please confirm you have saved it",

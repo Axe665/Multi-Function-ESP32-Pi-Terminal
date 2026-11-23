@@ -243,6 +243,10 @@ public:
     struct BoundDevice {
         QString deviceUid;
         int moduleId = 0;
+        // 最近一次见到该设备时的会话实例名（attach 的 module_instance）。
+        // 绑定表主键是指纹、会话键是实例名，没有这层映射就无法只凭绑定记录
+        // 找到/重建对应会话 —— 自动重连依赖它。
+        QString moduleInstance;
         QString label;              // 用户可改显示名；空则用模块名
         QString firstBoundBy;       // 本用户库内即本用户；保留以支持导出
         qint64 boundAtMs = 0;

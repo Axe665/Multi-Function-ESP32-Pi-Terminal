@@ -37,7 +37,7 @@ QString defaultRoot() {
 }
 
 // schema 版本随库文件走，便于将来迁移时不猜兼容。
-constexpr int kSchemaVersion = 3;
+constexpr int kSchemaVersion = 4;
 
 const char *kSchema = R"SQL(
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -149,6 +149,7 @@ CREATE INDEX IF NOT EXISTS audit_by_time ON audit(at_ms);
 CREATE TABLE IF NOT EXISTS bound_devices(
     device_uid     TEXT PRIMARY KEY,
     module_id      INTEGER NOT NULL,
+    module_instance TEXT NOT NULL DEFAULT '',
     label          TEXT NOT NULL DEFAULT '',
     first_bound_by TEXT NOT NULL,
     bound_at_ms    INTEGER NOT NULL,
@@ -323,6 +324,22 @@ bool UserDatabase::openForSession(const QString &userId, const QByteArray &dbKey
             store_->exec(QStringLiteral("ALTER TABLE module_records ADD COLUMN source TEXT NOT NULL DEFAULT 'unknown'"));
         if (!hasRetention)
             store_->exec(QStringLiteral("ALTER TABLE module_records ADD COLUMN retention_days INTEGER NOT NULL DEFAULT 365"));
+    }
+    // v4：bound_devices 增加 module_instance。绑定表按指纹做主键、会话按实例名
+    // 做键，缺这一列时登录后无法只凭绑定记录找回会话，自动重连就无从谈起。
+    {
+        bool hasModuleInstance = false;
+        void *columns = nullptr;
+        if (store_->prepare(QStringLiteral("PRAGMA table_info(bound_devices)"), &columns)) {
+            while (store_->step(columns)) {
+                if (store_->columnText(columns, 1) == QLatin1String("module_instance"))
+                    hasModuleInstance = true;
+            }
+            store_->finalize(columns);
+        }
+        if (!hasModuleInstance)
+            store_->exec(QStringLiteral(
+                "ALTER TABLE bound_devices ADD COLUMN module_instance TEXT NOT NULL DEFAULT ''"));
     }
     // 锁定的 SQLCipher 大版本（§0.1：DB 不跨大版本互换）；schema 版本已在上面读写过。
     const QString cipher = store_->cipherVersion();
@@ -1237,30 +1254,34 @@ bool UserDatabase::upsertBoundDevice(const BoundDevice &device)
     // bound_at_ms，随后 UPDATE 只刷新可变列（last_seen 取较大值）。
     void *stmt = nullptr;
     if (!store_->prepare(QStringLiteral(
-            "INSERT OR IGNORE INTO bound_devices(device_uid, module_id, label,"
+            "INSERT OR IGNORE INTO bound_devices(device_uid, module_id, module_instance, label,"
             " first_bound_by, bound_at_ms, last_seen_ms, auto_connect)"
-            " VALUES(?,?,?,?,?,?,?)"), &stmt))
+            " VALUES(?,?,?,?,?,?,?,?)"), &stmt))
         return false;
     store_->bindText(stmt, 1, device.deviceUid);
     store_->bindInt(stmt, 2, device.moduleId);
-    store_->bindText(stmt, 3, device.label);
-    store_->bindText(stmt, 4, device.firstBoundBy);
-    store_->bindInt(stmt, 5, boundAt);
-    store_->bindInt(stmt, 6, seenAt);
-    store_->bindInt(stmt, 7, device.autoConnect ? 1 : 0);
-    const bool inserted = !store_->step(stmt) && store_->lastSqliteCode() == 101;
+    store_->bindText(stmt, 3, device.moduleInstance);
+    store_->bindText(stmt, 4, device.label);
+    store_->bindText(stmt, 5, device.firstBoundBy);
+    store_->bindInt(stmt, 6, boundAt);
+    store_->bindInt(stmt, 7, seenAt);
+    store_->bindInt(stmt, 8, device.autoConnect ? 1 : 0);
+    // 只判断语句是否跑完，不能拿「插入成功」决定返回：OR IGNORE 命中冲突时
+    // 不插入但也返回 SQLITE_DONE，把它当失败会让 upsert 退化成纯插入。
+    const bool inserted = !store_->step(stmt);
     store_->finalize(stmt);
     if (!inserted) return false;
 
     if (!store_->prepare(QStringLiteral(
-            "UPDATE bound_devices SET module_id=?, label=?, last_seen_ms=MAX(last_seen_ms, ?),"
-            " auto_connect=? WHERE device_uid=?"), &stmt))
+            "UPDATE bound_devices SET module_id=?, module_instance=?, label=?,"
+            " last_seen_ms=MAX(last_seen_ms, ?), auto_connect=? WHERE device_uid=?"), &stmt))
         return false;
     store_->bindInt(stmt, 1, device.moduleId);
-    store_->bindText(stmt, 2, device.label);
-    store_->bindInt(stmt, 3, seenAt);
-    store_->bindInt(stmt, 4, device.autoConnect ? 1 : 0);
-    store_->bindText(stmt, 5, device.deviceUid);
+    store_->bindText(stmt, 2, device.moduleInstance);
+    store_->bindText(stmt, 3, device.label);
+    store_->bindInt(stmt, 4, seenAt);
+    store_->bindInt(stmt, 5, device.autoConnect ? 1 : 0);
+    store_->bindText(stmt, 6, device.deviceUid);
     const bool updated = !store_->step(stmt) && store_->lastSqliteCode() == 101;
     store_->finalize(stmt);
     return updated;
@@ -1272,7 +1293,7 @@ QVector<UserDatabase::BoundDevice> UserDatabase::boundDevices() const
     if (!isOpen()) return out;
     void *stmt = nullptr;
     if (!store_->prepare(QStringLiteral(
-            "SELECT device_uid, module_id, label, first_bound_by, bound_at_ms,"
+            "SELECT device_uid, module_id, module_instance, label, first_bound_by, bound_at_ms,"
             " last_seen_ms, auto_connect FROM bound_devices"
             " ORDER BY last_seen_ms DESC, bound_at_ms DESC"), &stmt))
         return out;
@@ -1280,11 +1301,12 @@ QVector<UserDatabase::BoundDevice> UserDatabase::boundDevices() const
         BoundDevice device;
         device.deviceUid = store_->columnText(stmt, 0);
         device.moduleId = int(store_->columnInt(stmt, 1));
-        device.label = store_->columnText(stmt, 2);
-        device.firstBoundBy = store_->columnText(stmt, 3);
-        device.boundAtMs = store_->columnInt(stmt, 4);
-        device.lastSeenMs = store_->columnInt(stmt, 5);
-        device.autoConnect = store_->columnInt(stmt, 6) != 0;
+        device.moduleInstance = store_->columnText(stmt, 2);
+        device.label = store_->columnText(stmt, 3);
+        device.firstBoundBy = store_->columnText(stmt, 4);
+        device.boundAtMs = store_->columnInt(stmt, 5);
+        device.lastSeenMs = store_->columnInt(stmt, 6);
+        device.autoConnect = store_->columnInt(stmt, 7) != 0;
         out.append(device);
     }
     store_->finalize(stmt);
@@ -1296,7 +1318,7 @@ bool UserDatabase::boundDevice(const QString &deviceUid, BoundDevice *out) const
     if (!isOpen() || deviceUid.isEmpty()) return false;
     void *stmt = nullptr;
     if (!store_->prepare(QStringLiteral(
-            "SELECT device_uid, module_id, label, first_bound_by, bound_at_ms,"
+            "SELECT device_uid, module_id, module_instance, label, first_bound_by, bound_at_ms,"
             " last_seen_ms, auto_connect FROM bound_devices WHERE device_uid=?"), &stmt))
         return false;
     store_->bindText(stmt, 1, deviceUid);
@@ -1306,11 +1328,12 @@ bool UserDatabase::boundDevice(const QString &deviceUid, BoundDevice *out) const
         if (out) {
             out->deviceUid = store_->columnText(stmt, 0);
             out->moduleId = int(store_->columnInt(stmt, 1));
-            out->label = store_->columnText(stmt, 2);
-            out->firstBoundBy = store_->columnText(stmt, 3);
-            out->boundAtMs = store_->columnInt(stmt, 4);
-            out->lastSeenMs = store_->columnInt(stmt, 5);
-            out->autoConnect = store_->columnInt(stmt, 6) != 0;
+            out->moduleInstance = store_->columnText(stmt, 2);
+            out->label = store_->columnText(stmt, 3);
+            out->firstBoundBy = store_->columnText(stmt, 4);
+            out->boundAtMs = store_->columnInt(stmt, 5);
+            out->lastSeenMs = store_->columnInt(stmt, 6);
+            out->autoConnect = store_->columnInt(stmt, 7) != 0;
         }
     }
     store_->finalize(stmt);

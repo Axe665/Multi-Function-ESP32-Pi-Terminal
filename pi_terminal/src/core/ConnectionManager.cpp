@@ -395,12 +395,22 @@ void ConnectionManager::attach(const QJsonObject &e) {
             stop(s, "模块传输配置已更新，正在按新配置重建会话");
             return;
         }
-        // 重复 attach 是幂等的：已绑定设备顺手刷新 last_seen（不重复判定/弹窗）。
-        if (!s->deviceUid.isEmpty() && deviceBinding_ && deviceBinding_->userDatabase())
+        // 重复 attach 是幂等的：已绑定设备顺手刷新 last_seen，并记住最新的
+        // module_instance（会话重插后可能换实例名，绑定表要跟着更新，否则
+        // 「登录后按绑定记录找回会话」会指向一个不存在的实例）。
+        if (!s->deviceUid.isEmpty() && deviceBinding_ && deviceBinding_->userDatabase()) {
             deviceBinding_->userDatabase()->touchBoundDevice(s->deviceUid, now());
+            if (s->binding.verdict == security::DeviceBinding::Verdict::AlreadyBoundBySelf)
+                deviceBinding_->bindLocal(s->deviceUid, s->id, activeUserId_, nullptr, instance);
+        }
         if (s->contact) return; // Periodic live-state announcements are idempotent.
         s->contact = true;
         if (s->loaded && s->ready) state(s, "ready", "模块触点已恢复");
+        // 只有触点真的拔插过才重新提示归属。桥板每 3 s 重播 attach，如果每次
+        // 都发冲突信号，用户选完「仅本次使用」三秒后弹窗又回来。
+        if (s->binding.verdict == security::DeviceBinding::Verdict::BoundByOther)
+            emit deviceBindingConflict(s->deviceUid, s->binding.ownerDisplayName,
+                                       s->binding.ownerIsAdmin, s->id);
         emit cardsChanged(); return;
     }
     if (sessions_.size() >= 8) { status_ = "模块数量已达上限"; emit cardsChanged(); return; }
@@ -676,11 +686,18 @@ void ConnectionManager::setActiveUserId(const QString &userId) {
     // 切用户/退出：所有已建立的 lane 认证立即作废，业务数据不得继续流入。
     for (auto it = sessions_.begin(); it != sessions_.end(); ++it) {
         if (!it.value()) continue;
-        // 登录（空 → 非空）时补落「登录前已 attach 并已信任」的首次绑定：
-        // attach 时 userId 为空，evaluate 只能给 FirstBind，等登录后再写两处。
-        if (!userId.isEmpty() && it.value()->binding.verdict == security::DeviceBinding::Verdict::FirstBind
-            && it.value()->loaded)
-            completeFirstBind(it.value());
+        // 登录/切用户后必须重算 verdict：attach 时用的是「当时的身份」，而
+        // 「谁登录」恰恰会改变归属结论。只补 FirstBind 不够 —— 访客插着的
+        // 模块在正式用户登录后仍是 GuestBlocked，A 用户的设备切给 B 也永远
+        // 不提示冲突，都要靠拔插才能纠正。
+        // 登出与访客不重判：那只会把会话改成 SessionRequired/GuestBlocked，
+        // 既无收益又会重复弹「访客无法绑定」。
+        if (deviceBinding_ && !it.value()->deviceUid.isEmpty() && !userId.isEmpty()
+            && !guestSession_) {
+            applyBindingVerdict(it.value(), it.value()->deviceUid);
+            // 登录（空 → 非空）时补落「登录前已 attach 并已信任」的首次绑定。
+            if (it.value()->loaded) completeFirstBind(it.value());
+        }
         if (!it.value()->laneGate) continue;
         it.value()->laneGate->invalidateAll(
             userId.isEmpty() ? QStringLiteral("logged out")
@@ -709,13 +726,28 @@ void ConnectionManager::setGuestSession(bool guest) {
 }
 
 void ConnectionManager::requestModuleBinding(const QString &deviceUid, int moduleId) {
-    if (!deviceBinding_ || activeUserId_.isEmpty() || guestSession_) return;
+    // 三种「发不出去」的情况都必须让用户看见：旧实现在这里静默 return，
+    // QML 点完按钮就关窗，用户以为请求已发出，其实什么都没发生。
+    if (!deviceBinding_) {
+        emit announcement(QStringLiteral("无法发送绑定请求：设备绑定未初始化"));
+        return;
+    }
+    if (guestSession_) {
+        emit announcement(QStringLiteral("访客模式无法保存设备绑定"));
+        return;
+    }
+    if (activeUserId_.isEmpty()) {
+        emit announcement(QStringLiteral("请先登录后再发送绑定请求"));
+        return;
+    }
     QString error;
     if (!deviceBinding_->requestAccess(deviceUid, moduleId, activeUserId_, QString(), &error)) {
         qWarning().noquote() << "device binding: request access failed:"
                              << deviceUid << error;
+        emit announcement(QStringLiteral("无法发送绑定请求：%1").arg(error));
         return;
     }
+    emit announcement(QStringLiteral("已向设备所有者发送绑定请求，等待对方登录后确认"));
     qInfo().noquote() << "device binding: access requested:" << deviceUid
                       << "module" << moduleId;
 }
@@ -738,12 +770,16 @@ void ConnectionManager::applyBindingVerdict(const QSharedPointer<Session> &s,
     case security::DeviceBinding::Verdict::FirstBind:
         // §4.2：等信任确认（loadVerified 前调用 completeFirstBind）。
         break;
+    case security::DeviceBinding::Verdict::SessionRequired:
+        // 设备已归属，但此刻没有人登录 —— 不能提示「已被他人绑定」：
+        // 那时既不能发请求也没人审批。登录后由 setActiveUserId 重判。
+        break;
     case security::DeviceBinding::Verdict::AlreadyBoundBySelf:
         // §4.3：自己已绑不弹窗，直接继续；顺手刷新 last_seen 并懒落库
         // （换设备/重装后本用户库可能缺记录）。
         if (deviceBinding_->userDatabase()) {
             deviceBinding_->userDatabase()->touchBoundDevice(deviceUid, now());
-            deviceBinding_->bindLocal(deviceUid, s->id, activeUserId_, nullptr);
+            deviceBinding_->bindLocal(deviceUid, s->id, activeUserId_, nullptr, s->instance);
         }
         break;
     case security::DeviceBinding::Verdict::BoundByOther:
@@ -758,15 +794,53 @@ void ConnectionManager::completeFirstBind(const QSharedPointer<Session> &s) {
     if (!deviceBinding_ || !s || s->bindingHandled || s->deviceUid.isEmpty()) return;
     if (s->binding.verdict != security::DeviceBinding::Verdict::FirstBind) return;
     if (activeUserId_.isEmpty() || guestSession_) return;
-    s->bindingHandled = true;
+    // 登录时序：setActiveUserId() 先于 setUserDatabase() 到达，此时用户库还是
+    // nullptr。这不是「已处理」，必须原样退出等下一次 —— 否则 bindingHandled
+    // 被提前置位，首次绑定会被永久丢弃，设备表永远是空的，后续「登录后自动
+    // 恢复已绑定设备」整条链路就静默空转。
+    if (!deviceBinding_->userDatabase()) return;
     QString error;
-    if (!deviceBinding_->bindFirst(s->deviceUid, s->id, activeUserId_, QString(), false, &error)) {
-        // 绑定是附加动作（§4.2）：失败只告警，不阻塞连接。
+    if (!deviceBinding_->bindFirst(s->deviceUid, s->id, activeUserId_, QString(), false, &error,
+                                   s->instance)) {
+        // 绑定是附加动作（§4.2）：失败只告警，不阻塞连接；但保持
+        // bindingHandled=false，让下一次 attach/登录还能重试。
         qWarning().noquote() << "device binding: first bind failed:"
                              << s->deviceUid << error;
         return;
     }
+    s->bindingHandled = true;
     qInfo().noquote() << "device binding: bound" << s->deviceUid << "to" << activeUserId_;
+    // 首次绑定是「设备归属变了」这种用户应当知道的事，但不去抢弹窗：信任/权限
+    // 弹窗已经把连接流程打断过一次，这里只补一条不阻断的公告。
+    const QString moduleName = s->verifiedManifest.value(QStringLiteral("name")).toString();
+    emit announcement(moduleName.isEmpty()
+                          ? QStringLiteral("模块已绑定到当前用户")
+                          : QStringLiteral("模块「%1」已绑定到当前用户").arg(moduleName));
+}
+
+// 登录时序决定的补写入口：begin() 里就发了 changed()，那一刻数据库还没打开，
+// 于是 bindFirst/bindLocal 全部返回 NOT_READY。等 openDatabase() 之后
+// databaseChanged 到达时再补一次，否则「模块先插、用户后登录」这条最常见路径
+// 永远写不进设备表。
+void ConnectionManager::retryDeviceBindingWrites() {
+    if (!deviceBinding_ || !deviceBinding_->userDatabase()) return;
+    if (activeUserId_.isEmpty() || guestSession_) return;
+    for (auto it = sessions_.begin(); it != sessions_.end(); ++it) {
+        const auto &s = it.value();
+        if (!s || s->deviceUid.isEmpty()) continue;
+        switch (s->binding.verdict) {
+        case security::DeviceBinding::Verdict::FirstBind:
+            if (s->loaded) completeFirstBind(s);
+            break;
+        case security::DeviceBinding::Verdict::AlreadyBoundBySelf:
+            // 首绑者本人换设备/重装，或申请者已被批准但当时没落库。
+            deviceBinding_->userDatabase()->touchBoundDevice(s->deviceUid, now());
+            deviceBinding_->bindLocal(s->deviceUid, s->id, activeUserId_, nullptr, s->instance);
+            break;
+        default:
+            break;
+        }
+    }
 }
 
 void ConnectionManager::requestHotspot(const QSharedPointer<Session> &s, bool forPackage) {

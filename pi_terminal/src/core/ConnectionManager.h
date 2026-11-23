@@ -92,6 +92,11 @@ public:
     // 访客会话标志：由宿主在登录/访客切换时设置，只用于绑定判定（§6：访客
     // 不读不写绑定数据）。
     void setGuestSession(bool guest);
+    // 用户库刚注入后调用：把「因为库还没打开而没写下去」的绑定动作补一次。
+    // 登录时序是 begin() 先发 changed（此时 session_.database() 还是 nullptr），
+    // openDatabase() 之后才拿到库；只靠 setActiveUserId() 补落会永远落空，
+    // 因为它的 activeUserId_ 早已经是同一个值、直接 return 了。
+    void retryDeviceBindingWrites();
     // UI 在「此模块已被他人绑定」弹窗里选「发送绑定请求」时调用（§4.3）。
     Q_INVOKABLE void requestModuleBinding(const QString &deviceUid, int moduleId);
 
