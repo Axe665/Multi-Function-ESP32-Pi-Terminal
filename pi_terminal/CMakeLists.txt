@@ -485,10 +485,13 @@ qt_add_library(terminal_ui SHARED
     src/ui/PetSpriteItem.cpp src/ui/PetSpriteItem.h
     src/ui/PetLibrary.cpp src/ui/PetLibrary.h
     src/ui/GstVideoItem.cpp src/ui/GstVideoItem.h
-    src/ui/xiaotian/controller.cpp src/ui/xiaotian/controller.h)
+    src/ui/xiaotian/controller.cpp src/ui/xiaotian/controller.h
+    # 设备自有 HTTPS 服务的客户端：QSslSocket + 证书指纹钉扎，与
+    # HotspotLanTransport 同一套信任模型（应用层换成 HTTP JSON-RPC）。
+    src/net/HttpDeviceClient.cpp src/net/HttpDeviceClient.h)
 target_compile_definitions(terminal_ui PRIVATE ARKPETS_CONVERTER_SOURCE="${CMAKE_CURRENT_SOURCE_DIR}/tools/arkpets")
 target_include_directories(terminal_ui PUBLIC src)
-target_link_libraries(terminal_ui PUBLIC Qt6::Quick Qt6::Qml PRIVATE terminal_vlc Qt6::QuickControls2 Qt6::OpenGL)
+target_link_libraries(terminal_ui PUBLIC Qt6::Quick Qt6::Qml PRIVATE terminal_vlc Qt6::QuickControls2 Qt6::OpenGL Qt6::Network)
 
 # ── 中文语音引擎：vendored flite + 音节单元拼接 ──
 # 默认直接构建 third_party/flite（免安装、无外部依赖）；

@@ -1,10 +1,22 @@
 #pragma once
+#include <QByteArray>
+#include <QHostAddress>
 #include <QObject>
-#include <QVariantMap>
-#include <QProcess>
-#include <QTimer>
 #include <QSettings>
+#include <QString>
+#include <QTimer>
+#include <QVariantMap>
 
+class HttpDeviceClient;
+
+// 「模块自有 HTTPS 服务」的会话通道（当前用于红外护栏 module_id 81）。
+//
+// 传输层是 HttpDeviceClient：进程内 QSslSocket + 证书指纹钉扎，和
+// HotspotLanTransport 用同一套信任模型，只是应用层换成 HTTP JSON-RPC。
+// 早期版本这里是 QProcess 拉一个 Python worker，换成进程内实现后：
+//   · Pi 上不再需要 python3 运行时；（脚本随后被删掉）
+//   · 不再有 stdin/stdout 的行协议，也没有子进程崩溃后「已退出」的哑状态；
+//   · 轮询与命令走同一条连接路径，错误分类统一（PIN_MISMATCH / TIMEOUT …）。
 class IRController : public QObject {
     Q_OBJECT
     Q_PROPERTY(QVariantMap data READ data NOTIFY changed)
@@ -30,9 +42,13 @@ public:
     QString message() const { return m_message; }
     int hostBatteryPercent() const { return m_hostBattery; }
     bool hostBatteryValid() const { return m_hostBattery >= 0; }
-    // 宿主推送整机电量；负数表示未知（桥板没读到）。
     void setHostBattery(int percent);
-    void start(const QString &python, const QString &worker, const QStringList &args);
+
+    // 用配对文件里的四要素起通道：host、port、证书指纹（hex 或原始 32 字节）、token。
+    // 指纹不是 64 hex 时直接拒绝启动——空指纹等于不校验，必须失败关闭。
+    void start(const QString &host, quint16 port, const QString &pinHex, const QString &token);
+    bool running() const { return m_running; }
+
     Q_INVOKABLE void setEnabled(bool enabled);
     Q_INVOKABLE void setRecording(bool enabled);
     // Trusted host integration only: invoke on terminal authentication changes.
@@ -44,15 +60,21 @@ signals:
     void changed();
     void placementChanged();
 private:
+    void pollStatus();
     void send(const QVariantMap &command);
-    void readReplies();
+    void handleReply(const QByteArray &body, const QString &error);
     void useDeviceLayout(const QString &id);
-    QProcess m_worker;
-    QTimer m_stale;
+    void setMessage(const QString &text);
+
+    HttpDeviceClient *m_client = nullptr;
+    QTimer m_poll;      // 1 s 轮询 status
+    QTimer m_stale;     // 4.5 s 没数据 -> offline
     QSettings m_settings;
-    QByteArray m_buffer;
     QVariantMap m_data, m_placement;
-    bool m_demo=false, m_online=false, m_busy=false, m_authenticated=false;
-    int m_hostBattery=-1;
-    QString m_message, m_device;
+    QString m_host, m_token, m_message, m_device;
+    QByteArray m_pin;
+    quint16 m_port = 0;
+    bool m_demo = false, m_online = false, m_busy = false, m_authenticated = false;
+    bool m_running = false;
+    int m_hostBattery = -1;
 };

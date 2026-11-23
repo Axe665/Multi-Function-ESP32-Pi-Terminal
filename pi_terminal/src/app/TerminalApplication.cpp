@@ -261,19 +261,17 @@ void TerminalApplication::scanDevicePages()
 }
 
 // 按 instance 拿（或建）一个设备通道。通道是宿主持有的 QObject，生命周期
-// 覆盖整个进程：模块掉线后 worker 自己会重连，不必跟着会话销毁重建。
+// 覆盖整个进程：设备掉线后通道自己按秒重试，不必跟着会话销毁重建。
+//
+// A 阶段改造：原来这里 QProcess 拉起 Python worker，现在直接用进程内的
+// HttpDeviceClient（QSslSocket + 证书指纹钉扎）。配对文件只提供四要素：
+// host / port / pin_sha256 / token。
 QObject *TerminalApplication::deviceChannelFor(const QString &instance, const DevicePage &page)
 {
     if (auto *existing = deviceChannels_.value(instance)) return existing;
     auto *channel = new IRController(false, &modulePageHost_);
     deviceChannels_.insert(instance, channel);
-    if (page.script.isEmpty()) return channel;
-    const QString worker = page.directory + QLatin1Char('/') + page.script;
-    if (!QFile::exists(worker)) {
-        qWarning().noquote() << "device channel: worker 不存在:" << worker;
-        return channel;
-    }
-    QStringList args{QStringLiteral("--device")};
+
     if (page.deviceFileName.isEmpty()) {
         qWarning().noquote() << "device channel: channel.json 没声明 device_file:" << page.adapter;
         return channel;
@@ -281,16 +279,24 @@ QObject *TerminalApplication::deviceChannelFor(const QString &instance, const De
     // 配对文件在用户配置目录里（provision 后由宿主写入），不在安装目录。
     const QString device = QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation)
         + QLatin1Char('/') + page.deviceFileName;
-    if (!QFile::exists(device)) {
+    QFile pairing(device);
+    if (!pairing.open(QIODevice::ReadOnly)) {
         qInfo().noquote() << "device channel: 还没有配对文件，模块保持离线:" << device;
         return channel;
     }
-    args << device;
-    if (!page.recordDir.isEmpty())
-        args << QStringLiteral("--record-dir")
-             << QDir::homePath() + QLatin1Char('/') + page.recordDir;
-    channel->start(page.program, worker, args);
-    qInfo().noquote() << "device channel started:" << instance << page.program << worker;
+    const QJsonObject json = QJsonDocument::fromJson(pairing.readAll()).object();
+    pairing.close();
+    const QString host = json.value(QStringLiteral("host")).toString();
+    const quint16 port = quint16(json.value(QStringLiteral("port")).toInt(8443));
+    const QString pin = json.value(QStringLiteral("pin_sha256")).toString();
+    const QString token = json.value(QStringLiteral("token")).toString();
+    if (host.isEmpty() || pin.isEmpty() || token.isEmpty()) {
+        qWarning().noquote() << "device channel: 配对文件不完整（host/pin_sha256/token）:" << device;
+        return channel;
+    }
+    channel->start(host, port, pin, token);
+    qInfo().noquote() << "device channel started (in-process TLS):" << instance << host
+                      << port << "pin=" << pin.left(8) + QStringLiteral("...");
     return channel;
 }
 
