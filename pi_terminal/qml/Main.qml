@@ -4685,13 +4685,19 @@ ApplicationWindow {
                         required property string modelData
                         // 模块声明的动作走 GUI 白名单入口（§8.4）：
                         // 未知动作仍显示原名，但参数范围由模块侧再校验。
+                        // 动作名 → 图标/文案。表里没有的会退回 "extension" 立方体
+                        // 加英文原名（能点，但观感很差），所以新增动作时记得补。
                         iconName:({frame:"photo_camera",reset:"refresh",increment:"add",
                                    decrement:"remove",arm:"check",disarm:"link_off",
-                                   mute:"volume_off",unmute:"volume_up"})[modelData] || "extension"
+                                   mute:"volume_off",unmute:"volume_up",
+                                   enable:"play_arrow",disable:"stop",
+                                   sync:"sync"})[modelData] || "extension"
                         label:({frame:I18n.t("采集单帧"),reset:I18n.t("复位"),
                                 increment:I18n.t("加一"),decrement:I18n.t("减一"),
                                 arm:I18n.t("布防"),disarm:I18n.t("撤防"),
-                                mute:I18n.t("静音"),unmute:I18n.t("取消静音")})[modelData] || modelData
+                                mute:I18n.t("静音"),unmute:I18n.t("取消静音"),
+                                enable:I18n.t("启用监测"),disable:I18n.t("停用监测"),
+                                sync:I18n.t("立即同步")})[modelData] || modelData
                         visible:modelData!=="open";onClicked:connectionManager.action(activeSession,modelData)
                     }}
                 }
