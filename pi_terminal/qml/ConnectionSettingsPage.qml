@@ -238,11 +238,21 @@ RightSlidePage {
                                 visible: page.section === 2
                                 onKeyboardRequested: page.keyboardRequested()
                             }
-                            DeviceBindingsView {
+                            // 用 Loader 而不是 visible 切换：这个页面里全是自适应高度的
+                            // 内容，隐藏时 Qt 仍会跑一次 implicitHeight 计算，此时宽度还没
+                            // 由布局给出，文字会退化成一行一个字、高度剧烈抖动，日志报
+                            // "Layout polish loop"。按需创建就没有这个窗口期。
+                            Loader {
+                                objectName: "deviceBindingsLoader"
                                 Layout.fillWidth: true
-                                showTitle: false
-                                visible: page.section === 3
-                                onKeyboardRequested: page.keyboardRequested()
+                                Layout.preferredHeight: active && item ? item.implicitHeight : 0
+                                active: page.section === 3
+                                sourceComponent: Component {
+                                    DeviceBindingsView {
+                                        showTitle: false
+                                        onKeyboardRequested: page.keyboardRequested()
+                                    }
+                                }
                             }
                         }
                     }
