@@ -243,6 +243,20 @@ Item {
     // 全屏 MouseArea 吃掉输入，数字键盘从此点不动——用户看到的就是「卡死」。
     // 自动锁定后再解锁时，上一次残留的 unlockingUi 会让遮罩在**没输密码**时
     // 就弹出来，也是同一个原因。
+    // 硬收尾：锁定状态由 true 变 false 就说明会话已经回来了，遮罩没有理由再挂着。
+    // 这条不依赖 loginFinished/unlockFinished 有没有送达，是最后一道保险。
+    Connections {
+        target: sessionManager
+        function onLockStateChanged() {
+            if (sessionManager.locked) return
+            if (!gate.unlockingUi && !gate.verifying) return
+            gate.unlockingUi = false
+            gate.verifying = false
+            gate.pendingPin = ""
+            gate.pendingUser = ""
+        }
+    }
+
     Connections {
         target: sessionManager
         function onLoginFinished(error) {
@@ -274,18 +288,24 @@ Item {
     // 不会打断真正还在跑的 KDF。
     Timer {
         id: unlockWatchdog
-        interval: 20000
+        // KdfClient 自己的超时是 15 s，开库再有几秒；25 s 还挂着就一定是状态没回来。
+        // 这里**不再**看 sessionManager.unlocking：那个标志一旦漏清就永远为真，
+        // 用它做条件等于把兜底也锁死（实测：日志显示解锁已成功、遮罩却一直挂着）。
+        interval: 25000
         repeat: false
         onTriggered: {
             if (!gate.unlockingUi) return
-            if (sessionManager.unlocking) return   // 后台还在算，交给它自己收尾
-            console.warn("sessionGate: unlocking overlay stuck, forcing reset")
+            console.warn("sessionGate: unlocking overlay stuck for 25s, forcing reset; "
+                         + "sessionManager.unlocking=" + sessionManager.unlocking
+                         + " locked=" + sessionManager.locked)
             gate.unlockingUi = false
             gate.verifying = false
             gate.pendingPin = ""
             gate.pendingUser = ""
-            gate.cardNotice = qsTr("解锁超时，请重试")
-            gate.cardNoticeIsError = true
+            if (sessionManager.locked) {
+                gate.cardNotice = I18n.t("解锁超时，请重试")
+                gate.cardNoticeIsError = true
+            }
         }
     }
     // unlockingUi 一置位就开始计时；被正常收尾清掉时定时器自然不必再跑。

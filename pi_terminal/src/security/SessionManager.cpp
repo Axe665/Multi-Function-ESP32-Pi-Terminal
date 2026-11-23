@@ -782,6 +782,9 @@ void SessionManager::completeUnlock(const AuthService::Result &result) {
         return;
     }
     if (result.dbKey != dbKey_) {
+        // 只打印长度与是否为空：密钥本身不能进日志。
+        qWarning("session: unlock rejected, db key mismatch (session=%d verified=%d)",
+                 int(dbKey_.size()), int(result.dbKey.size()));
         loginFallbackPin_.clear();
         setMessage(QStringLiteral("STORAGE_UNAVAILABLE"));
         authStage_.clear();
@@ -796,6 +799,7 @@ void SessionManager::completeUnlock(const AuthService::Result &result) {
     emit authStageChanged();
     if (!openDatabase())
         qWarning() << "user database could not be opened after unlock";
+    qInfo("session: unlock ok, clearing locked state");
     locked_ = false;
     setMessage(QString());
     authStage_.clear();
