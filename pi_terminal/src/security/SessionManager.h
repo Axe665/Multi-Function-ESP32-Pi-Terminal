@@ -287,6 +287,9 @@ private:
     // 异步回调是否仍属于当前会话/当前尝试；不一致时记录并拒绝。
     bool authCallbackIsCurrent(quint64 attempt, quint64 generation,
                                const QString &expectedUserId) const;
+    // 异步回调被代次拦下、且没有更新的尝试接替时，收掉这次尝试的 UI 状态。
+    // 不做这件事，「正在解锁」遮罩会永久留在屏幕上并吃掉所有输入。
+    void releaseOrphanedAuth(quint64 attempt, bool login);
     // 会话被外部切换/登出时收掉上一次认证的 UI 进度状态（unlocking_/authStage_）。
     // 不能放进 clear()：begin()/login() 内部也会调 clear()，那里的中间态由
     // 登录流程自己收尾，提前发信号会让 QML 的遮罩闪一下。

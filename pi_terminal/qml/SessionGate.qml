@@ -236,11 +236,20 @@ Item {
         }
     }
 
-    // 异步认证收尾：无论成功失败都要放下忙碌标记，否则键盘会一直禁用。
+    // 异步认证收尾：无论成功失败都要放下**两个**忙碌标记。
+    //
+    // 这里曾经只清 verifying、漏了 unlockingUi，后果是遮罩（unlockOverlay 的
+    // visible 依赖它）永远不消失：解锁成功也停在「正在解锁」，而遮罩自带一个
+    // 全屏 MouseArea 吃掉输入，数字键盘从此点不动——用户看到的就是「卡死」。
+    // 自动锁定后再解锁时，上一次残留的 unlockingUi 会让遮罩在**没输密码**时
+    // 就弹出来，也是同一个原因。
     Connections {
         target: sessionManager
         function onLoginFinished(error) {
             gate.verifying = false
+            gate.unlockingUi = false
+            gate.pendingPin = ""
+            gate.pendingUser = ""
             if (error !== "") return
             gate.idleElapsed = 0
             gate.preSelectedUserId = ""
@@ -248,11 +257,41 @@ Item {
         }
         function onUnlockFinished(error) {
             gate.verifying = false
+            gate.unlockingUi = false
+            gate.pendingPin = ""
+            gate.pendingUser = ""
             if (error !== "") return
             gate.idleElapsed = 0
             gate.cardNotice = ""
             gate.cardNoticeIsError = false
         }
+    }
+
+    // 遮罩兜底：KDF 子进程崩溃、回调被代次拦下、或某条失败分支漏发信号时，
+    // 上面两个函数都不会被调用。没有这个定时器，界面就永久停在「正在解锁」，
+    // 而遮罩会吃掉所有输入——用户只能重启。KdfClient 自己的超时是 15 s，
+    // 这里给到 20 s，只在「SessionManager 已经不忙了」时强制收尾，
+    // 不会打断真正还在跑的 KDF。
+    Timer {
+        id: unlockWatchdog
+        interval: 20000
+        repeat: false
+        onTriggered: {
+            if (!gate.unlockingUi) return
+            if (sessionManager.unlocking) return   // 后台还在算，交给它自己收尾
+            console.warn("sessionGate: unlocking overlay stuck, forcing reset")
+            gate.unlockingUi = false
+            gate.verifying = false
+            gate.pendingPin = ""
+            gate.pendingUser = ""
+            gate.cardNotice = qsTr("解锁超时，请重试")
+            gate.cardNoticeIsError = true
+        }
+    }
+    // unlockingUi 一置位就开始计时；被正常收尾清掉时定时器自然不必再跑。
+    onUnlockingUiChanged: {
+        if (unlockingUi) unlockWatchdog.restart()
+        else unlockWatchdog.stop()
     }
 
     // 登录页的关机 / 关于 / 更多：放在窗口根级而不是 LoginPage 里面。
@@ -449,7 +488,15 @@ Item {
                                                        : sessionManager.message.length > 0
             busy: gate.verifying
             onPinSubmitted: function(pin) {
-                if (sessionManager.unlocking || gate.unlockingUi) return
+                // 上一次尝试还在跑（或遮罩没来得及收）时不要静默吞掉这次提交：
+                // 用户会以为键盘坏了。给出可读提示，20 s 后兜底定时器会放行。
+                if (sessionManager.unlocking || gate.unlockingUi) {
+                    gate.cardNotice = I18n.t("上一次解锁还在进行，请稍候")
+                    gate.cardNoticeIsError = true
+                    return
+                }
+                gate.cardNotice = ""
+                gate.cardNoticeIsError = false
                 gate.verifying = true
                 gate.unlockingUi = true
                 gate.pendingUser = ""

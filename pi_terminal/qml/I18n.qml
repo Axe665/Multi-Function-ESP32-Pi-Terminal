@@ -615,6 +615,8 @@ QtObject {
         "确认密码":"Confirm PIN",
         "正在解锁":"Unlocking",
         "正在验证密码":"Verifying your PIN",
+        "解锁超时，请重试":"Unlock timed out, please try again",
+        "上一次解锁还在进行，请稍候":"The previous unlock is still running, please wait",
         "正在打开数据":"Opening your data",
         "首次打开或数据较多时会慢一些，请勿关闭终端。":"The first unlock, or a large database, can take a while. Do not power off the terminal.",
         "正在验证":"Verifying",

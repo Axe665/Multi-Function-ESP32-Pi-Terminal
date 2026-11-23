@@ -574,7 +574,10 @@ bool SessionManager::loginWithWorker(const QString &userId, const QString &pin) 
         [this, userId, attempt, generation, sessionAtStart](bool ok, const QByteArray &kek) {
             qInfo("session: kdf callback ok=%d kek=%d", int(ok), int(kek.size()));
             // 迟到回调：不得挂到新用户（§5.10）。只记录代次，不打印 userId。
-            if (!authCallbackIsCurrent(attempt, generation, sessionAtStart)) return;
+            if (!authCallbackIsCurrent(attempt, generation, sessionAtStart)) {
+                releaseOrphanedAuth(attempt, /*login=*/true);
+                return;
+            }
             if (!ok) {
                 // 子进程不可用：退回同步登录（界面会卡一下，但功能与安全强度不变）。
                 qWarning() << "kdf-worker unavailable, falling back to synchronous login";
@@ -643,7 +646,10 @@ bool SessionManager::unlockWithWorker(const QString &pin) {
         pin, params.salt, params.iterations,
         [this, userId, attempt, generation](bool ok, const QByteArray &kek) {
             // 已登出/已换用户：旧的解锁结果不得再改动会话（§5.10）。
-            if (!authCallbackIsCurrent(attempt, generation, userId)) return;
+            if (!authCallbackIsCurrent(attempt, generation, userId)) {
+                releaseOrphanedAuth(attempt, /*login=*/false);
+                return;
+            }
             if (!ok) {
                 authStage_.clear();
                 unlocking_ = false;
@@ -672,6 +678,26 @@ bool SessionManager::unlockWithWorker(const QString &pin) {
     }
     loginFallbackPin_ = pin;
     return true;
+}
+
+void SessionManager::releaseOrphanedAuth(quint64 attempt, bool login)
+{
+    // 回调被代次拦下时，如果没有**更新的一次尝试**接替（attempt 仍等于当前
+    // 代次），这次尝试的 UI 状态就没人收了：unlocking_ 永远为 true，
+    // 遮罩的 visible 跟着永远为 true，而遮罩自带全屏 MouseArea 吃掉输入——
+    // 表现就是「正在解锁」永久卡死、键盘点不动。
+    // 有更新的尝试时不要动，那是它的状态。
+    if (attempt != authAttempt_) return;
+    if (!unlocking_) return;
+    qWarning("session: released orphaned auth attempt %llu (no successor)",
+             static_cast<unsigned long long>(attempt));
+    authStage_.clear();
+    unlocking_ = false;
+    loginFallbackPin_.clear();
+    emit authStageChanged();
+    emit unlockingChanged();
+    if (login) emit loginFinished(QStringLiteral("STALE"));
+    else emit unlockFinished(QStringLiteral("STALE"));
 }
 
 bool SessionManager::authCallbackIsCurrent(quint64 attempt, quint64 generation,
@@ -1126,9 +1152,11 @@ void SessionManager::resetAuthProgress() {
 bool SessionManager::staleUnlockingReset() {
     // 兜底：任何一个失败分支漏清 unlocking_，界面就永远停在「正在解锁」——
     // unlockWithWorker() 直接返回 false，而 QML 不消费这个返回值。
-    // KdfClient 自己的超时是 15 s，正常情况下 unlocking_ 不会长时间为真；
-    // 超过 45 s 就认为上一次尝试已经死了，强制复位后继续。
-    constexpr qint64 kStaleMs = 45000;
+    // KdfClient 自己的超时是 15 s，正常情况下 unlocking_ 不会长时间为真。
+    // 这里给 20 s：与 SessionGate 的遮罩兜底（unlockWatchdog）对齐——那边到点
+    // 会告诉用户「解锁超时，请重试」，如果这边还卡着 45 s，用户重试会被
+    // 「已有解锁在进行」直接挡回去，看起来仍然像卡死。
+    constexpr qint64 kStaleMs = 20000;
     if (asyncAuthClock_.isValid() && asyncAuthClock_.elapsed() < kStaleMs) return false;
     qWarning() << "session: stale unlocking state reset after"
                << (asyncAuthClock_.isValid() ? asyncAuthClock_.elapsed() : -1) << "ms";
