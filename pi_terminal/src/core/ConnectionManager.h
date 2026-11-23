@@ -125,6 +125,11 @@ public:
     };
     std::function<DirectModuleParts(const QString &instance, int moduleId,
                                     const QJsonObject &moduleConfig)> directModuleProvider;
+    // 预装插件包：设备直连模块（无包下载流程）从模块根目录里按 module_id 找
+    // 一个现成的包直接加载，走标准 ModuleManager（manifest 校验 + worker 隔离
+    // + 页面注入），而不是由宿主手写页面装配。
+    // 返回空表示没有预装包，调用方退回到 directModuleProvider 的兜底路径。
+    QString findPreinstalledPackage(int moduleId) const;
 
     // 模块页热更新：包版本变化后重新加载模块与页面，不重启终端。
     // 返回 true 表示已按新版本重建（旧 worker 先停、旧页面先卸）。

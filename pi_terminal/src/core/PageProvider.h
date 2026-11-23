@@ -1,4 +1,5 @@
 #pragma once
+#include <QDateTime>
 #include <QObject>
 #include <QVariantMap>
 #include <QHash>
@@ -8,14 +9,24 @@
 class SessionModel : public QObject {
     Q_OBJECT
     Q_PROPERTY(QVariantMap data READ data NOTIFY changed)
+    // 最近一次上行的时间戳（毫秒）。模块页判断「在线」必须靠新鲜度，不能只看
+    // 有没有数据——拔线之后 data 还在，页面会一直显示最后那个值。
+    Q_PROPERTY(qint64 lastUpdateMs READ lastUpdateMs NOTIFY changed)
 public:
     explicit SessionModel(QObject *parent = nullptr) : QObject(parent) {}
     QVariantMap data() const { return data_; }
-    void update(const QVariantMap &data) { data_ = data; emit changed(); }
+    qint64 lastUpdateMs() const { return lastUpdateMs_; }
+    void update(const QVariantMap &data)
+    {
+        data_ = data;
+        lastUpdateMs_ = QDateTime::currentMSecsSinceEpoch();
+        emit changed();
+    }
 signals:
     void changed();
 private:
     QVariantMap data_;
+    qint64 lastUpdateMs_ = 0;
 };
 class PageProvider : public QObject {
     Q_OBJECT

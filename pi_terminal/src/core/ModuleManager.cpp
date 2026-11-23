@@ -214,6 +214,19 @@ bool ModuleManager::load(const QString &session, int id, const QString &director
             }, this);
     }
     const QString packageId = m.value(QStringLiteral("id")).toString();
+    // 设备直连模块：把它的数据面地址登记进网络白名单。地址来自宿主持有的
+    // 配对文件（transport 的 device_host/device_port），插件自己无法写入，
+    // 因此既不是「放开私网」也不是「模块自报地址」。
+    {
+        const QString deviceHost = transport.value(QStringLiteral("device_host")).toString();
+        const int devicePort = transport.value(QStringLiteral("device_port")).toInt(0);
+        // 白名单按 **session（instance）** 登记：broker 的 appId 就是它
+        // （见下面的 requestSync(session, …)），用 packageId 登记会永远命中不了。
+        if (appNetworkBroker_ && !deviceHost.isEmpty() && devicePort > 0
+            && devicePort <= 65535)
+            appNetworkBroker_->allowDeviceHost(session, deviceHost, quint16(devicePort),
+                                               transport.value(QStringLiteral("pin_sha256")).toString());
+    }
     i->worker->setAppRequestHandler([this, session, packageId](const QJsonObject &body) {
         QJsonObject result;
         auto fail = [&result](const QString &message) {

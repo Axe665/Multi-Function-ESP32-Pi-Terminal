@@ -3,8 +3,10 @@
 #include <QUrl>
 
 #include <functional>
+#include <QStringList>
 #include <QVariantMap>
 
+class ModulePageActions;
 class QQmlEngine;
 class QQmlComponent;
 class QQmlContext;
@@ -57,12 +59,22 @@ public:
     void setDataApiFactory(DataApiFactory factory) { dataApiFactory_ = std::move(factory); }
     // 模块页的 user-side 建议入口（方案 §4.5）；nullptr 时不注入。
     void setModuleAdviceApi(QObject *api);
+    // 模块声明在 manifest.actions 里的动作，由页面触发（moduleAction(...)）。
+    // 这是「页面 → 插件」的唯一上行通道：模块页拿不到 connectionManager，
+    // 也不该拿到——它只需要知道动作名字，由宿主转给插件。
+    using ActionSink = std::function<void(const QString &instance, const QString &action)>;
+    void setActionSink(ActionSink sink) { actionSink_ = std::move(sink); }
+
     // 网络 broker 的权限来源与当前模块实例；必须在 load() 前设置。
     void setNetworkGate(NetworkGate *gate);
     // 方案 §4.4：模块 manifest 的 data_schema.attachments；每次加载页面时生效。
     void setAttachments(bool attachments) { attachments_ = attachments; }
     Q_INVOKABLE void setNetworkInstance(const QString &instance);
     Q_INVOKABLE void setPackageId(const QString &packageId);
+    // manifest.actions：页面里 moduleAction.available() 用它渲染按钮。
+    // 必须 Q_INVOKABLE：Main.qml 在 launch() 里调它；普通成员函数从 QML 调会
+    // 抛 "Property ... is not a function"，整个 launch() 直接中断，页面永远打不开。
+    Q_INVOKABLE void setActions(const QStringList &actions) { actions_ = actions; }
     // 用户在宿主文件选择器中选好目录后调用；token 只留在宿主/FileApi。
     Q_INVOKABLE void grantFileWrite(const QString &path);
     Q_INVOKABLE void unload();
@@ -100,6 +112,9 @@ private:
     // 每次打开模块页泄漏一个（含 6+ 个 context property）。
     QQmlContext *context_ = nullptr;
     QObject *page_ = nullptr;
+    ActionSink actionSink_;
+    ModulePageActions *pageActions_ = nullptr;
+    QStringList actions_;
     QQuickItem *container_ = nullptr;
     // 已经接过"宽度跟随容器 / 高度跟随 implicitHeight"的页面项。
     // setContainer 会被 pageChanged 反复调用，靠它避免重复连接。

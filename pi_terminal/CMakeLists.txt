@@ -256,6 +256,9 @@ target_compile_definitions(terminal_hypervisor PRIVATE
 target_compile_options(terminal_hypervisor PRIVATE -Wall -Wextra -Wpedantic)
 
 # 方案 §11.1：无头核心（不创建 QML 引擎），用于 10 用户轮换验收。
+# 模块插件工程（manifest + 插件 .so + qml/），与 module-devkit 的模块工程同构。
+add_subdirectory(modules/xiaotian)
+
 qt_add_executable(orange_pi_terminal_headless src/app/HeadlessMain.cpp)
 target_compile_definitions(orange_pi_terminal_headless PRIVATE ORANGE_PI_VERSION="${PROJECT_VERSION}")
 # 方案 §5.10：--user-rotate 是测试构建专用参数，生产构建里必须被拒绝。
@@ -667,16 +670,9 @@ set_target_properties(orange_pi_terminal_headless PROPERTIES
     BUILD_RPATH_USE_ORIGIN TRUE INSTALL_RPATH "$ORIGIN/${TERMINAL_LIBRARY_FROM_BIN}")
 set(UI_QML_FILES qml/Main.qml qml/Theme.qml qml/I18n.qml qml/GlassSurface.qml qml/CarText.qml qml/CarButton.qml qml/CarField.qml qml/MaterialIcon.qml qml/IconButton.qml qml/AppIcon.qml qml/PaintToolButton.qml qml/AppLauncher.qml qml/ApplicationDrawer.qml qml/StatusDock.qml qml/SettingsGroup.qml qml/FloatingKeyboard.qml qml/MusicPlayer.qml qml/VideoPlayer.qml)
 list(APPEND UI_QML_FILES qml/RightSlidePage.qml)
-# 设备页目录（pages/<模块>/）**不进 qrc**：两个原因。
-#   1. qt_add_qml_module 会把 QML_FILES 的目录前缀剥平（qml/x/Page.qml →
-#      qrc:/qt/qml/OrangePiTerminal/Page.qml），页面里的 `import "components"`
-#      就找不到组件目录了；
-#   2. 一个模块一个目录的形态才能做到「加模块只放文件，宿主不改」——页面、
-#      通道声明（channel.json）、设备侧 worker 全在同一目录里，安装即生效。
-# 宿主给标准模块页本来就是本地文件 URL（ModuleManager::page() 用 fromLocalFile），
-# 这里保持同一加载方式。附带好处：改页面不用重编 so。
-install(DIRECTORY pages/ DESTINATION "${CMAKE_INSTALL_DATADIR}/orange-pi-terminal/pages"
-    COMPONENT TerminalRuntime)
+# 模块页面随插件包一起安装（见 modules/<模块>/CMakeLists.txt 的 package 目录），
+# 不再有独立的 pages/ 目录：页面由 ModuleManager 按 manifest 的 qml_page 加载，
+# 与花盆等插件模块走同一条路径。
 list(APPEND UI_QML_FILES qml/ReadOnlyTextView.qml)
 list(APPEND UI_QML_FILES qml/ConnectionSettingsPage.qml qml/SecurityStatusSection.qml)
 list(APPEND UI_QML_FILES qml/AboutDevicePage.qml qml/AboutInfoRow.qml qml/CreditsPage.qml)
@@ -1486,7 +1482,7 @@ install(DIRECTORY music_api/node_modules/ DESTINATION libexec/orange-pi-terminal
 install(FILES tools/package_tool.py DESTINATION libexec/orange-pi-terminal)
 # 啸天红外模块的接收器脚本：宿主用 QProcess 拉起，走 HTTPS 8443 拉数据
 # （标准模块插件的 worker 沙箱 PrivateNetwork=yes，没有网络，所以不能走插件）。
-# 设备页目录里除了 QML 还有设备侧 worker（Python），随 pages/ 一起装。
+# 设备直连模块的配对文件格式见 docs/DEVICE_PAGES.md；不再安装设备侧脚本。
 install(PROGRAMS tools/module_install_helper.py DESTINATION libexec/orange-pi-terminal)
 install(FILES tools/arkpets/character_worker.py tools/arkpets/pack_sprites.py
     tools/arkpets/ExportSprites.java tools/arkpets/runtime-lock.json

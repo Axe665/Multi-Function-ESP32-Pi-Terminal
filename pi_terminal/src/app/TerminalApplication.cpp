@@ -1040,6 +1040,14 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
     // 作用域是 moduleId + instance + 当前登录用户。
     // 注意：factory 必须交给 ModulePageHost，由 load() 在注入 context 前调用；
     // 只赋值给 ConnectionManager 而无人调用，是 v16 发现的生产装配断链。
+    // 模块页的「动作」出口（manifest.actions）：页面调 moduleAction.trigger("enable")，
+    // 宿主转到 ConnectionManager::action → 插件 pi_module_action。模块页本身
+    // 拿不到 connectionManager，这是它唯一的写入口。
+    modulePageHost_.setActionSink([this](const QString &instance, const QString &action) {
+        qInfo().noquote() << "module page action:" << instance << action;
+        connection_.action(instance, action);
+    });
+
     modulePageHost_.setDataApiFactory([this](const QString &instance) -> QObject * {
         if (!connection_.moduleDataApiFactory) return nullptr;
         // moduleId 从 module card 反查：QML 的 entry 不保证带 moduleId（v16 修复曾因此失效）。

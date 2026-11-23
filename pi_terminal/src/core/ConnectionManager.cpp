@@ -137,6 +137,18 @@ ConnectionManager::ConnectionManager(QObject *parent) : QObject(parent), modules
         if (sent && seq) *seq = quint16(bridgeSequence);
         return sent;
     };
+    // 设备直连模块的数据轮询：插件的 network_request 是同步 IPC，只能由宿主在
+    // 自己的线程里驱动，所以节奏放在这里（插件不自己起线程/定时器）。
+    QTimer *directPoll = new QTimer(this);
+    directPoll->setInterval(1000);
+    connect(directPoll, &QTimer::timeout, this, [this] {
+        for (auto s : sessions_) {
+            if (!s->direct || !s->loaded || s->stopping) continue;
+            if (!s->packagePath.isEmpty()) modules_.action(s->instance, QStringLiteral("sync"));
+        }
+    });
+    directPoll->start();
+
     tick_.setInterval(1000);
     connect(&tick_, &QTimer::timeout, this, [this] {
         for (auto s : sessions_) {
@@ -436,6 +448,48 @@ void ConnectionManager::attach(const QJsonObject &e) {
     if (s->direct) {
         s->profile["transport_mode"] = QStringLiteral("device_https");
         s->profile["business_adapter"] = DeviceDirectPolicy::adapter(moduleConfig);
+        // 优先走**标准插件路径**：模块根目录里若有这个 module_id 的预装包，
+        // 就按 ModuleManager 加载（manifest 校验、worker 隔离、页面注入都与
+        // 插件模块一致），数据由插件经 network_request 拉、emit_event 上行。
+        // 没有预装包时退回宿主内置页面（directModuleProvider），保证旧形态可用。
+        const QString packageDir = findPreinstalledPackage(s->id);
+        if (!packageDir.isEmpty()) {
+            // 设备四要素放进 profile：插件在 on_attach 的 transport_json 里读它们。
+            // 来源是配对文件，宿主持有，插件不落盘。
+            QFile pairing(QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation)
+                          + QStringLiteral("/xiaotian-device.json"));
+            if (pairing.open(QIODevice::ReadOnly)) {
+                const QJsonObject device = QJsonDocument::fromJson(pairing.readAll()).object();
+                pairing.close();
+                s->profile["device_host"] = device.value(QStringLiteral("host")).toString();
+                s->profile["device_port"] = device.value(QStringLiteral("port")).toInt(8443);
+                s->profile["pin_sha256"] = device.value(QStringLiteral("pin_sha256")).toString();
+                s->profile["token"] = device.value(QStringLiteral("token")).toString();
+            }
+            // 设备直连模块的「在线」不靠 transport：模块就在网段里，数据由插件
+            // 经 network_request 拉。ready 必须在加载前就置上，否则 loadVerified
+            // 会把「没有数据连接」当成 data_lost（那会让卡片一直显示正在重连）。
+            s->ready = true;
+            s->packagePath = packageDir;
+            s->verifiedManifest =
+                QJsonDocument::fromJson([&packageDir] {
+                    QFile f(packageDir + QStringLiteral("/manifest.json"));
+                    return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+                }()).object();
+            QFile key(config_.value("public_key").toString());
+            key.open(QIODevice::ReadOnly);
+            s->trustKey = QString::fromLatin1(QCryptographicHash::hash(
+                key.readAll() + QJsonDocument(s->verifiedManifest).toJson(QJsonDocument::Compact),
+                QCryptographicHash::Sha256).toHex());
+            qInfo().noquote() << "device-direct transport keys:" << s->profile.keys()
+                              << "host=" << s->profile.value("device_host").toString()
+                              << "port=" << s->profile.value("device_port").toInt();
+            loadVerified(s);
+            qInfo().noquote() << "device-direct module loaded via preinstalled package:"
+                              << instance << packageDir;
+            emit cardsChanged();
+            return;
+        }
         s->loaded = true;
         s->ready = true;
         if (directModuleProvider) {
@@ -1059,8 +1113,16 @@ void ConnectionManager::loadVerified(const QSharedPointer<Session> &s) {
     if (pending) return;
     pages_.registerPage(s->instance, modules_.page(s->instance));
     s->loaded = true; s->progress = 100;
-    if (s->ready) { modules_.connected(s->instance, s->activeTransport ? s->activeTransport : (s->lanConnected ? 2 : 1)); state(s, "ready", "模块已连接"); }
-    else state(s, "data_lost", "数据连接中断，功能已缓存");
+    // 设备直连模块没有 PBR 业务数据通道：ready 由「插件是否加载成功」决定，
+    // 不能用 s->ready（那个标志本该由 transport 置位）。
+    if (s->direct) {
+        state(s, "ready", "模块已就绪（设备直连）");
+    } else if (s->ready) {
+        modules_.connected(s->instance, s->activeTransport ? s->activeTransport : (s->lanConnected ? 2 : 1));
+        state(s, "ready", "模块已连接");
+    } else {
+        state(s, "data_lost", "数据连接中断，功能已缓存");
+    }
 }
 
 void ConnectionManager::finishModuleLoad(const QString &instance, bool ok,
@@ -1088,7 +1150,10 @@ void ConnectionManager::finishModuleLoad(const QString &instance, bool ok,
         qInfo().noquote() << "module refreshed:" << instance << version;
         emit moduleRefreshed(instance, version);
     }
-    if (s->ready) {
+    if (s->direct) {
+        // 设备直连：没有 transport 可连，插件加载完就算就绪。
+        state(s, s->contact ? "ready" : "contact_detached", "模块已就绪（设备直连）");
+    } else if (s->ready) {
         modules_.connected(instance, s->activeTransport ? s->activeTransport
                                                         : (s->lanConnected ? 2 : 1));
         state(s, s->contact ? "ready" : "contact_detached", "模块已连接");
@@ -1263,6 +1328,29 @@ QString ConnectionManager::moduleRoot() const
         root = QStringLiteral("/usr/lib/orange-pi-terminal/modules");
     }
     return root;
+}
+
+QString ConnectionManager::findPreinstalledPackage(int moduleId) const
+{
+    if (moduleId <= 0) return {};
+    // 只认「模块根目录 + 一层子目录」里的 manifest.json；不递归、不跟随软链，
+    // 避免一个错误的目录结构把任意路径变成模块目录。
+    const QDir root(moduleRoot());
+    if (!root.exists()) return {};
+    const auto entries = root.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+    for (const QString &name : entries) {
+        const QString dir = root.filePath(name);
+        QFile manifest(dir + QStringLiteral("/manifest.json"));
+        if (!manifest.open(QIODevice::ReadOnly)) continue;
+        const QJsonObject m = QJsonDocument::fromJson(manifest.readAll()).object();
+        manifest.close();
+        if (int(m.value(QStringLiteral("module_id")).toDouble(-1)) != moduleId) continue;
+        if (!QFile::exists(dir + QLatin1Char('/') + m.value(QStringLiteral("library")).toString()))
+            continue;
+        qInfo().noquote() << "preinstalled module package:" << moduleId << "->" << dir;
+        return dir;
+    }
+    return {};
 }
 
 QString ConnectionManager::moduleStagingRoot() const

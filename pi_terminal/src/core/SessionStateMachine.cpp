@@ -50,7 +50,14 @@ QHash<QString, QStringList> stateEdges(bool deviceDirect) {
         {"error", {"connecting", "downloading_package", "disconnecting"}},
         {"disconnecting", {"unloading"}}, {"unloading", {"closed"}}, {"closed", {}}
     };
-    if (deviceDirect) edges[QStringLiteral("attached")].append(QStringLiteral("ready"));
+    if (deviceDirect) {
+        // 设备直连模块有两种收尾：没有插件包时直接 ready（宿主内置页面），
+        // 有预装/下载的插件包时要经过标准加载链（loading_plugin → ready）。
+        // 它不是「插件模块跳过验证」，因为包本身仍要过 manifest 校验。
+        edges[QStringLiteral("attached")].append(QStringLiteral("ready"));
+        edges[QStringLiteral("attached")].append(QStringLiteral("loading_plugin"));
+        edges[QStringLiteral("attached")].append(QStringLiteral("awaiting_trust"));
+    }
     return edges;
 }
 }  // namespace

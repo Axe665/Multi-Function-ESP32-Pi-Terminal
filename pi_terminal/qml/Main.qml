@@ -1767,6 +1767,7 @@ ApplicationWindow {
             restoreApp();return true
         }
         if(phase!=="home") {
+            console.warn("launch: phase is", phase, "for", entry.entryId)
             if(appEntryId===entry.entryId){appMinimized=false;phase="open";updateTaskState();return true}
             pendingLaunch={entry:entry,x:x,y:y};switchTask(entry);return true
         }
@@ -1780,9 +1781,15 @@ ApplicationWindow {
             // business_adapter 自描述，并且 pages/<目录>/ 有页面，就能打开。
             let session=null
             for(let card of connectionManager.cards)if(card.instance===entry.instance)session=card
-            if(!session || !session.ready){showDevicePanel(false);return false}
+            if(!session || !session.ready){
+                console.warn("launch: module not ready", entry.instance,
+                             session ? ("ready=" + session.ready + " state=" + session.state) : "no-card")
+                showDevicePanel(false);return false
+            }
             activeSession=entry.instance;activeActions=session.actions;moduleMessage=session.message
             // §0.7：模块页在独立引擎里加载，只注入 sessionModel 与只读 userContext。
+            // manifest.actions 决定页面能触发哪些动作（页面里 moduleAction.available()）。
+            modulePageHost.setActions(session.actions || [])
             applyModulePermissions()
             modulePageHost.setNetworkInstance(entry.instance)
             modulePageHost.setPackageId(connectionManager.modulePackageId(entry.instance))
@@ -2314,6 +2321,10 @@ ApplicationWindow {
         }
         for(let i=recentApps.count-1;i>=0;--i)if(recentApps.get(i).instance && !entries.some(function(e){return e.entryId===recentApps.get(i).entryId}))recentApps.remove(i)
         homeRevision++
+        // 卡片的网络/文件授权必须**在卡片出现时**就同步，不能等用户点开页面：
+        // 设备直连模块的插件在本机线程里按秒轮询设备，等打开页面才授权的话，
+        // 从模块接入到用户点开这段时间内所有请求都会被 broker 拒掉。
+        applyModulePermissions()
     }
     function showNextTrust() {
         if (!trustDialog.visible && trustQueue.length) { trustItem=trustQueue.shift(); trustDialog.open() }

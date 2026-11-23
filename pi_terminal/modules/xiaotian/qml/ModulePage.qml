@@ -24,8 +24,16 @@ Rectangle {
                        : ({foreground: "#ffffff", accent: "#85deff", scale: 1})
     readonly property var latest: (typeof sessionModel !== "undefined" && sessionModel)
                                   ? sessionModel.data : ({})
-    readonly property bool online: (typeof sessionModel !== "undefined" && sessionModel)
-                                   ? sessionModel.online : false
+    // 在线 = 最近 5 秒内有上行。标准 SessionModel 只有 data 与 lastUpdateMs，
+    // 没有 online 属性（旧的内置通道才有），所以这里按新鲜度自己判。
+    property int clockTick: 0
+    readonly property bool online: {
+        const tick = page.clockTick   // 依赖它，让下面的 Date.now() 每秒重算
+        if (typeof sessionModel === "undefined" || !sessionModel) return false
+        const last = Number(sessionModel.lastUpdateMs || 0)
+        return last > 0 && (Date.now() - last) < 5000
+    }
+    Timer { interval: 1000; repeat: true; running: true; onTriggered: page.clockTick++ }
     readonly property string message: (typeof sessionModel !== "undefined" && sessionModel)
                                       ? sessionModel.message : ""
     readonly property bool loggedIn: (typeof userContext !== "undefined" && userContext)
@@ -47,11 +55,8 @@ Rectangle {
     readonly property string deviceId: latest.device_id !== undefined ? String(latest.device_id) : ""
     readonly property string version: latest.version !== undefined ? String(latest.version) : ""
     readonly property int uptimeMs: Number(latest.uptime_ms || 0)
-    // 模块不报电量：这一格显示整机电量（桥板 MAX17043），由宿主推给通道。
-    readonly property int battery: (typeof sessionModel !== "undefined" && sessionModel
-                                    && sessionModel.hostBatteryPercent !== undefined)
-                                   ? Number(sessionModel.hostBatteryPercent) : -1
-    readonly property bool batteryValid: battery >= 0 && battery <= 100
+    // 模块不报电量；整机电量属于宿主（桥板 MAX17043），页面不再展示它，
+    // 避免把两个来源混在同一张卡里。
 
     readonly property string probeText: deviceState === "clear" ? "无遮挡"
                                        : deviceState === "blocked" ? "被遮挡"
@@ -91,7 +96,7 @@ Rectangle {
             changes: page.changes,
             device_state: page.deviceState,
             wired: page.wired,
-            battery_percent: page.batteryValid ? page.battery : 0
+            battery_percent: 0
         })
         storeMessage = (result && result.ok === false) ? ("写入失败：" + (result.error || "")) : "已记录一帧"
         reloadHistory()
@@ -101,6 +106,20 @@ Rectangle {
         function onChanged() { if (page.recording) page.recordSnapshot() }
     }
 
+
+    // ---- 动作（manifest.actions）----
+    function hasAction(name) {
+        if (typeof moduleAction === "undefined" || !moduleAction) return false
+        const list = moduleAction.available() || []
+        return list.indexOf(name) >= 0
+    }
+    function trigger(name) {
+        if (typeof moduleAction === "undefined" || !moduleAction) {
+            page.storeMessage = "宿主未提供动作通道"
+            return
+        }
+        moduleAction.trigger(name)
+    }
 
     // ---- 建议（appAdvice）----
     property var adviceItems: []
@@ -216,10 +235,10 @@ Rectangle {
             MetricTile {
                 theme: page.theme
                 Layout.fillWidth: true
-                label: "整机电量"
-                value: page.batteryValid ? String(page.battery) : "--"
-                unit: "%"
-                note: page.batteryValid ? "桥板电量计" : "未读取"
+                label: "触点帧"
+                value: page.rxFrames > 0 ? String(page.rxFrames) : "--"
+                unit: ""
+                note: "模块经触点上报的帧数"
             }
         }
 
@@ -259,26 +278,19 @@ Rectangle {
             Layout.fillWidth: true
             spacing: 10 * (theme.scale || 1)
 
+            // 动作走宿主注入的 moduleAction（manifest.actions 声明什么就能触发什么）。
+            // 模块页拿不到 connectionManager，这是唯一的写入口。
             Button {
                 text: page.enabled ? "停用监测" : "启用监测"
-                enabled: page.online && typeof sessionModel !== "undefined" && sessionModel
-                onClicked: sessionModel.setEnabled(!page.enabled)
+                enabled: page.online && page.hasAction(page.enabled ? "disable" : "enable")
+                onClicked: page.trigger(page.enabled ? "disable" : "enable")
             }
             // 「记录一帧」= 立即把当前状态写一条历史；连续记录交给设备侧的
             // 个人会话（worker 的 record_start/record_stop，仅登录用户可用）。
             Button {
                 text: page.recording ? "停止连续记录" : "记录一帧"
                 enabled: page.online && page.loggedIn
-                onClicked: {
-                    if (page.recording) {
-                        if (typeof sessionModel !== "undefined" && sessionModel)
-                            sessionModel.setRecording(false)
-                    } else {
-                        page.recordSnapshot()
-                        if (typeof sessionModel !== "undefined" && sessionModel)
-                            sessionModel.setRecording(true)
-                    }
-                }
+                onClicked: page.recordSnapshot()
             }
             Button {
                 text: "刷新历史"

@@ -14,6 +14,27 @@
 #include <QQuickItem>
 #include <QDebug>
 
+// 模块页唯一的「上行」出口：页面调 moduleAction.trigger("enable")，宿主转给插件。
+// 页面看不到 connectionManager，也不能自己拼动作名之外的东西。
+// 定义在文件级作用域（不在匿名 namespace 里）：moc 生成的代码按名字引用它，
+// 放进匿名 namespace 会和头文件里的前向声明撞成「两个不同类型」。
+class ModulePageActions : public QObject {
+    Q_OBJECT
+public:
+    ModulePageActions(QString instance, ModulePageHost::ActionSink sink, QObject *parent = nullptr)
+        : QObject(parent), instance_(std::move(instance)), sink_(std::move(sink)) {}
+    Q_INVOKABLE void trigger(const QString &action)
+    {
+        if (sink_ && !instance_.isEmpty() && !action.isEmpty()) sink_(instance_, action);
+    }
+    Q_INVOKABLE QStringList available() const { return actions_; }
+    void setAvailable(const QStringList &actions) { actions_ = actions; }
+private:
+    QString instance_;
+    ModulePageHost::ActionSink sink_;
+    QStringList actions_;
+};
+
 namespace {
 
 // 只读用户上下文对象：QML 可读，不可写。
@@ -169,6 +190,13 @@ bool ModulePageHost::load(const QUrl &source, QObject *sessionModel, const QVari
     // 每个模块的 data_schema.attachments 可能不同：每次加载都更新。
     fileApi_->setAttachments(attachments_);
     context->setContextProperty(QStringLiteral("appFiles"), fileApi_);
+    // manifest.actions 的动作入口。名字固定为 moduleAction：页面直接
+    // moduleAction.trigger("enable")；没声明 actions 时对象仍存在，但
+    // available() 为空，宿主侧也不会收到任何东西。
+    if (!pageActions_) pageActions_ = new ModulePageActions(networkInstance_, actionSink_, this);
+    pageActions_->setAvailable(actions_);
+    context->setContextProperty(QStringLiteral("moduleAction"), pageActions_);
+
     if (moduleAdviceApi_) {
         // 作用域绑定：只给本模块 + 当前登录用户（方案 §4.5）。
         if (moduleDataApi_)

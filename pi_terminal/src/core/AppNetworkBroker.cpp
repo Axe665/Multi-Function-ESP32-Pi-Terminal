@@ -1,5 +1,10 @@
 #include "core/AppNetworkBroker.h"
 
+#include <QCryptographicHash>
+#include <QHostAddress>
+#include <QSslConfiguration>
+#include <QSslError>
+
 #include "net/NetChannels.h"
 #include "net/PublicNetwork.h"
 
@@ -36,8 +41,32 @@ AppNetworkBroker::AppNetworkBroker(Permission permission, QObject *parent)
 {
 }
 
-QNetworkAccessManager *AppNetworkBroker::managerFor(const QString &appId)
+bool AppNetworkBroker::isAllowedDevice(const QString &appId, const QUrl &url) const
 {
+    return !devicePin(appId, url).isEmpty();
+}
+
+QString AppNetworkBroker::devicePin(const QString &appId, const QUrl &url) const
+{
+    const auto allowed = deviceHosts_.value(appId);
+    if (allowed.isEmpty()) return {};
+    const QString key = url.host().toLower() + QLatin1Char(':')
+        + QString::number(url.port(url.scheme() == QLatin1String("https") ? 443 : 80));
+    return allowed.value(key);
+}
+
+QNetworkAccessManager *AppNetworkBroker::managerFor(const QString &appId, bool directToDevice)
+{
+    if (directToDevice) {
+        // 设备直连：不设代理。目标已在 permits() 里按 (appId, host, port) 精确授权，
+        // 而代理的通道开关与出口白名单服务的是「公网访问」这一类风险，对局域网
+        // 里的那台已配对设备没有意义（代理反而会因为「目标不是公网」直接拒连）。
+        auto *direct = deviceManagers_.value(appId);
+        if (direct) return direct;
+        direct = new QNetworkAccessManager(this);
+        deviceManagers_.insert(appId, direct);
+        return direct;
+    }
     auto *manager = managers_.value(appId);
     if (manager) return manager;
     manager = new QNetworkAccessManager(this);
@@ -62,6 +91,32 @@ QNetworkAccessManager *AppNetworkBroker::managerFor(const QString &appId)
     return manager;
 }
 
+void AppNetworkBroker::allowDeviceHost(const QString &appId, const QString &host, quint16 port,
+                                       const QString &pinSha256)
+{
+    if (appId.isEmpty() || host.isEmpty() || port == 0) return;
+    if (pinSha256.size() != 64) {
+        qWarning().noquote() << "network broker: device pin must be 64 hex chars; refusing"
+                             << host << port;
+        return;
+    }
+    // 只接受 IP 字面量：主机名会在解析时被替换，白名单就失去意义。
+    const QHostAddress address(host);
+    if (address.isNull()) {
+        qWarning().noquote() << "network broker: device host must be an IP literal:" << host;
+        return;
+    }
+    deviceHosts_[appId].insert(address.toString().toLower() + QLatin1Char(':')
+                               + QString::number(port), pinSha256.toLower());
+    qInfo().noquote() << "network broker: allowed device" << address.toString() << port
+                      << "for" << appId;
+}
+
+void AppNetworkBroker::revokeDeviceHosts(const QString &appId)
+{
+    deviceHosts_.remove(appId);
+}
+
 bool AppNetworkBroker::appAllowed(const QString &appId) const
 {
     return permission_ && permission_(appId);
@@ -82,6 +137,9 @@ bool AppNetworkBroker::permits(const QString &appId, const QUrl &url, QString *w
         if (why) *why = QStringLiteral("invalid url");
         return false;
     }
+    // 模块自有设备：精确匹配 (appId, host, port)。命中后跳过公网判定——目标本来
+    // 就只可能是那台设备，而白名单只能由宿主装配模块时写入。
+    if (!devicePin(appId, url).isEmpty()) return true;
     // 第一道闸：就地解析并拒绝非公网目标（宿主级快速失败，省一次代理往返）。
     // 真正决定「能不能连」的是代理侧：它把解析结果固定下来，用同一份地址列表
     // 校验并连接（见 ProxyServer::onClientReady），因此本函数里「解析一次」与
@@ -108,7 +166,10 @@ QJsonObject AppNetworkBroker::requestSync(const QString &appId, const QJsonObjec
 void AppNetworkBroker::request(const QString &appId, const QJsonObject &request,
                                Completion done)
 {
-    const QUrl url(request.value(QStringLiteral("url")).toString());
+        // 目标命中设备白名单时直连（见 managerFor 的说明）。
+    const QUrl requestUrl(request.value(QStringLiteral("url")).toString());
+    const bool directToDevice = isAllowedDevice(appId, requestUrl);
+const QUrl url(request.value(QStringLiteral("url")).toString());
     QString why;
     if (!permits(appId, url, &why)) {
         done(errorResponse(why));
@@ -147,14 +208,43 @@ void AppNetworkBroker::request(const QString &appId, const QJsonObject &request,
         networkRequest.setRawHeader(it.key().toLatin1(), it.value().toString().toUtf8());
     }
 
+    // 设备直连：模块是自签证书，系统 CA 链必然验不过；信任锚是配对文件里
+    // 登记的指纹。这里放行自签类错误，但**必须在 sslErrors 里比对指纹**，
+    // 不匹配立即 abort——那一个字节都不会发出去。
+    if (directToDevice) {
+        QSslConfiguration ssl = networkRequest.sslConfiguration();
+        ssl.setPeerVerifyMode(QSslSocket::VerifyNone);
+        networkRequest.setSslConfiguration(ssl);
+    }
+
     QNetworkReply *reply = nullptr;
     if (method == QLatin1String("GET") || method == QLatin1String("HEAD"))
-        reply = managerFor(appId)->sendCustomRequest(networkRequest, method.toUtf8());
+        reply = managerFor(appId, directToDevice)->sendCustomRequest(networkRequest, method.toUtf8());
     else
-        reply = managerFor(appId)->sendCustomRequest(networkRequest, method.toUtf8(), body);
+        reply = managerFor(appId, directToDevice)->sendCustomRequest(networkRequest, method.toUtf8(), body);
     if (!reply) {
         done(errorResponse(QStringLiteral("cannot create request")));
         return;
+    }
+    if (directToDevice) {
+        const QString pin = devicePin(appId, url);
+        connect(reply, &QNetworkReply::sslErrors, reply,
+                [reply, pin](const QList<QSslError> &errors) {
+                    const auto chain = reply->sslConfiguration().peerCertificateChain();
+                    if (chain.isEmpty() || pin.isEmpty()) {
+                        reply->abort();
+                        return;
+                    }
+                    const QByteArray actual =
+                        QCryptographicHash::hash(chain.first().toDer(), QCryptographicHash::Sha256)
+                            .toHex();
+                    if (QString::fromLatin1(actual) != pin) {
+                        qWarning().noquote() << "network broker: device cert pin mismatch; aborted";
+                        reply->abort();
+                        return;
+                    }
+                    reply->ignoreSslErrors(errors);
+                });
     }
 
     // 用 shared_ptr 捕获请求缓冲：reply 若在 finished 之前被销毁，

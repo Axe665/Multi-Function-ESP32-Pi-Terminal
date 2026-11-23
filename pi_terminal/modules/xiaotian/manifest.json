@@ -1,0 +1,70 @@
+{
+  "module_id": 81,
+  "id": "xiaotian.ir_fence",
+  "name": "红外护栏",
+  "package_id": "xiaotian.ir_fence",
+  "package_version": "2.1.0",
+  "version": "2.1.0",
+  "abi_version": 1,
+  "platform_api": 2,
+  "min_host_api": 3,
+  "host_arch": [
+    "aarch64",
+    "arm64"
+  ],
+  "qt_major": 6,
+  "unload_contract": "synchronous-stop-v1",
+  "control_protocol": "pbr1",
+  "data_protocol": "https-json-rpc",
+  "max_payload": 4096,
+  "capabilities": [
+    "network.broker",
+    "device.tls_pin"
+  ],
+  "permissions": [
+    "network.broker"
+  ],
+  "network_api": "broker",
+  "file_api": "none",
+  "library": "libxiaotian_module.so",
+  "qml_page": "qml/ModulePage.qml",
+  "qml_schema_version": 1,
+  "icon": "sensors",
+  "actions": [
+    "enable",
+    "disable",
+    "sync"
+  ],
+  "data_schema": {
+    "version": 1,
+    "records": {
+      "sample.ir_fence": {
+        "kind": "sample",
+        "label": "红外护栏采样",
+        "retention_days": 365,
+        "fields": {
+          "enabled": {
+            "type": "bool"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "changes": {
+            "type": "int"
+          },
+          "device_state": {
+            "type": "string"
+          },
+          "wired": {
+            "type": "bool"
+          },
+          "battery_percent": {
+            "type": "int",
+            "unit": "%"
+          }
+        }
+      }
+    },
+    "kv_keys": []
+  }
+}
