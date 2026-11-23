@@ -78,7 +78,9 @@ public:
     // 保证访客读不到任何人的绑定请求。
     void setUser(const QString &userId, bool guest);
     // 用户库打开/关闭后刷新（设备显示名从当前用户库取）。
-    void refresh();
+    // QML 在「我的设备」页里手动刷新用；不加 Q_INVOKABLE 时 QML 会报
+    // "Property 'refresh' ... is not a function"（第一次调用就抛出，整段脚本中断）。
+    Q_INVOKABLE void refresh();
 
     QVariantList pendingBindingRequests() const { return pending_; }
     QVariantList boundDevicePresence() const { return presence_; }

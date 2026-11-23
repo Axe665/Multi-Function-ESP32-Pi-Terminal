@@ -244,52 +244,66 @@ Item {
     }
 
     // ---- 解绑二次确认 ----
-    Popup {
+    //
+    // 用 Dialog + Flickable 包 ColumnLayout，和 Main.qml 的 powerConfirm 同一套写法。
+    // 直接把高度写成 contentItem.implicitHeight 会让 Popup 的 height 与内容互相
+    // 依赖（Qt 报 "Binding loop detected for property height"），包一层 Flickable
+    // 就断开这条链：Flickable 高度由外层给定，内容高度只用于滚动。
+    Dialog {
         id: unbindConfirm
         objectName: "deviceUnbindConfirm"
         parent: Overlay.overlay
         anchors.centerIn: Overlay.overlay
         modal: true
-        dim: true
         closePolicy: Popup.NoAutoClose
         padding: Theme.gap
         width: Math.min(560 * Theme.scaleFactor, (parent ? parent.width : 800) - Theme.gap * 4)
+        height: Math.min(unbindColumn.implicitHeight + topPadding + bottomPadding,
+                         (parent ? parent.height : 600) - Theme.gap * 4)
         background: Rectangle {
             radius: Theme.shapeLarge
             color: Theme.surface
             border.color: Theme.danger
             border.width: 2
         }
-        contentItem: ColumnLayout {
-            spacing: Theme.gap / 2
-            CarText {
-                objectName: "deviceUnbindConfirmTitle"
-                Layout.fillWidth: true
-                heading: true
-                text: I18n.t("解除绑定？")
-            }
-            CarText {
-                Layout.fillWidth: true
-                wrapMode: Text.Wrap
-                text: I18n.t("解除后该模块不再自动连接到你的账户；如果你在它上面有待审批的申请，那些申请会一并作废。")
-            }
-            RowLayout {
-                Layout.fillWidth: true
+        contentItem: Flickable {
+            clip: true
+            contentWidth: width
+            contentHeight: unbindColumn.implicitHeight
+            boundsBehavior: Flickable.StopAtBounds
+            ColumnLayout {
+                id: unbindColumn
+                width: parent.width
                 spacing: Theme.gap / 2
-                Item { Layout.fillWidth: true }
-                CarButton {
-                    objectName: "deviceUnbindCancel"
-                    text: I18n.t("取消")
-                    onClicked: unbindConfirm.close()
+                CarText {
+                    objectName: "deviceUnbindConfirmTitle"
+                    Layout.fillWidth: true
+                    heading: true
+                    text: I18n.t("解除绑定？")
                 }
-                CarButton {
-                    objectName: "deviceUnbindConfirmButton"
-                    text: I18n.t("解除绑定")
-                    accent: true
-                    onClicked: {
-                        const uid = root.pendingUnbind
-                        unbindConfirm.close()
-                        if (uid) deviceBindingUi.unbindDevice(uid)
+                CarText {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    text: I18n.t("解除后该模块不再自动连接到你的账户；如果你在它上面有待审批的申请，那些申请会一并作废。")
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: Theme.gap / 2
+                    Item { Layout.fillWidth: true }
+                    CarButton {
+                        objectName: "deviceUnbindCancel"
+                        text: I18n.t("取消")
+                        onClicked: unbindConfirm.close()
+                    }
+                    CarButton {
+                        objectName: "deviceUnbindConfirmButton"
+                        text: I18n.t("解除绑定")
+                        accent: true
+                        onClicked: {
+                            const uid = root.pendingUnbind
+                            unbindConfirm.close()
+                            if (uid) deviceBindingUi.unbindDevice(uid)
+                        }
                     }
                 }
             }

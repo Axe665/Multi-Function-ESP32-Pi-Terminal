@@ -63,3 +63,17 @@
 - **根因**：目标机缺 GStreamer 运行期插件。
 - **修法**：`third_party/gst/<arch>/plugins/`（已预置 arm64 255 个 / amd64 264 个），
   运行时设 `GST_PLUGIN_PATH`/`LD_LIBRARY_PATH`。
+
+## 12. 关窗后进程 SIGSEGV（QtWebEngine + Mesa/AMD）
+
+- **现象**：正常关闭窗口后进程以 SIGSEGV 退出（`dumped core`），功能期间无异常、数据不丢。
+- **根因**：崩溃线程是 `Chrome_InProcGp`（QtWebEngine 的 in-process GPU 线程），栈全在
+  `libQt6WebEngineCore.so.6` → `libgallium` → `libGLX_mesa` 里，主线程也在 WebEngine 的
+  teardown 路径。是 Chromium GPU 线程与 radeonsi 退出顺序的问题，与业务代码无关：
+  `--demo` 与不带 `--demo` 的两次崩溃栈一致（`coredumpctl info <pid>` 可对拍）。
+- **修法**：启动时给 WebEngine 关掉 GPU 进程——
+  `QTWEBENGINE_CHROMIUM_FLAGS="--disable-gpu"`。只影响浏览器内页渲染（退回软件合成），
+  不影响 Qt Quick 自己的 GL 渲染，也不影响模块/绑定功能。
+- **验证**：加参数后同样的关闭动作退出码为 0（`completed, exit code 0`），无新 core dump。
+- **备注**：开发机上 `QT_QPA_PLATFORM` 会自动从 wayland 切到 xcb（XWayland），
+  这条与崩溃无关，日志里那句「改用 xcb」是预期行为。
