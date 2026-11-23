@@ -63,7 +63,15 @@ public:
 
     bool attach(const QJsonObject &transport) {
         if (!create_) { qWarning() << "worker attach: create_ missing"; return false; }
-        if (handle_) { qWarning() << "worker attach: already attached"; return false; }
+        // worker 是常驻单元（orange-pi-worker@<instance>），宿主重启后它会带着
+        // 上一次的 handle 继续活着。这里如果直接「already attached」返回 false，
+        // 宿主侧看到的就是 ATTACH_REJECTED，卡片变成「连接失败」。
+        // 正确做法：把上一轮的实例收干净再建新的（detach 的语义也在这里兑现）。
+        if (handle_) {
+            if (onDetach_) onDetach_(handle_);
+            if (destroy_) destroy_(handle_);
+            handle_ = nullptr;
+        }
         // services 必须是成员：模块在 create 时保存这个指针，
         // 用栈上局部变量会在 attach 返回后变悬空（实测 SIGSEGV）。
         services_.api_version = PI_MODULE_API_VERSION;

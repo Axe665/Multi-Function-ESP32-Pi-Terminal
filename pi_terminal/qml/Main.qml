@@ -4706,7 +4706,13 @@ ApplicationWindow {
                 Item {
                     id:moduleLoader;objectName:"moduleFunctionLoader"
                     Layout.fillWidth:true
-                    Layout.preferredHeight:Math.max(childrenRect.height, modulePageError.implicitHeight + Theme.gap * 2)
+                    // 高度只用页面自己声明的自然高度：原来用 childrenRect.height 是
+                    // 循环依赖（容器高度 ← 页面 childrenRect ← 容器 setHeight 给的高度），
+                    // 实测会塌到 ~280，页面下半截（历史/建议）直接看不见。
+                    // 页面没声明时给 400 兜底，外层 Flickable 负责滚动。
+                    Layout.preferredHeight: modulePageHost.pageHeight > 0
+                                            ? modulePageHost.pageHeight
+                                            : Math.max(400, modulePageError.implicitHeight + Theme.gap * 2)
                     Component.onCompleted:modulePageHost.setContainer(moduleLoader)
                     Connections {
                         target:modulePageHost

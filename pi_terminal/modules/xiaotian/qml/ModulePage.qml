@@ -149,249 +149,312 @@ Rectangle {
 
     color: "transparent"
 
-    // 宿主给模块页的是**固定高度**的容器，页面必须自己收进这个高度里。
-    // 用 ColumnLayout 铺满容器（Layout 会按剩余空间分配），再给建议区
-    // fillHeight + minimumHeight：高度够就撑开，不够就压到最小值。
-    // 单独用 fillHeight 会被压成 0——按钮就点不到了。
-    ColumnLayout {
+
+    // 宿主给模块页的容器高度是「页面自己声明的自然高度」，而窗口里能分给页面的
+    // 实际高度更小（标题栏 + 弹窗标题 + 动作栏 + 底栏要占掉约 320）。所以内容比
+    // 视口高是**常态**，必须自己滚动。Flickable 里只能放 Column（不是 ColumnLayout，
+    // 那会把整列高度算成 0），每个子项给显式 height。
+    Flickable {
+        id: scroller
         anchors.fill: parent
-        anchors.margins: 16 * (theme.scale || 1)
-        spacing: 8 * (theme.scale || 1)
+        contentWidth: width
+        contentHeight: body.height
+        boundsBehavior: Flickable.StopAtBounds
+        flickableDirection: Flickable.VerticalFlick
+        // 内容比弹窗可视区高是常态（标题栏 + 动作栏 + 底栏吃掉约 300px），
+        // 给一条竖向滚动条，用户才知道下面还有历史与建议。
+        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
-        // ── 标题行 ──────────────────────────────────────────────────
-        Item {
-            Layout.fillWidth: true
-            Layout.preferredHeight: 32 * (theme.scale || 1)
-            Text {
-                anchors.left: parent.left
-                anchors.verticalCenter: parent.verticalCenter
-                width: parent.width - 150 * (theme.scale || 1)
-                text: "啸天红外护栏"
-                color: theme.foreground || "#ffffff"
-                font.pixelSize: 22 * (theme.scale || 1)
-                font.bold: true
-                elide: Text.ElideRight
-            }
-            StateBadge {
-                anchors.right: parent.right
-                anchors.verticalCenter: parent.verticalCenter
-                theme: page.theme
-                kind: page.badgeKind
-                text: page.badgeText
-            }
-        }
+        Column {
+            id: body
+            width: scroller.width
+            spacing: 8 * (theme.scale || 1)
 
-        // ── 副标题：连接状态 + 设备信息 ─────────────────────────────
-        Text {
-            Layout.fillWidth: true
-            text: {
-                const parts = []
-                parts.push(page.message !== "" ? page.message
-                                               : (page.online ? "实时连接" : "等待设备数据"))
-                if (page.version !== "") parts.push("固件 " + page.version)
-                if (page.rxFrames > 0) parts.push("触点帧 " + page.rxFrames)
-                if (page.uptimeMs > 0)
-                    parts.push("已运行 " + (Math.floor(page.uptimeMs / 60000)) + " 分钟")
-                return parts.join(" · ")
-            }
-            color: Qt.rgba((theme.foreground || "#ffffff").r,
-                           (theme.foreground || "#ffffff").g,
-                           (theme.foreground || "#ffffff").b, 0.62)
-            font.pixelSize: 12 * (theme.scale || 1)
-            elide: Text.ElideRight
-        }
-
-        // ── 指标卡（4 张）──────────────────────────────────────────
-        GridLayout {
-            Layout.fillWidth: true
-            Layout.preferredHeight: 84 * (theme.scale || 1)
-            columns: 4
-            columnSpacing: 10 * (theme.scale || 1)
-
-            MetricTile {
-                theme: page.theme
-                Layout.fillWidth: true
-                label: "工作模式"
-                value: page.modeText
-                unit: ""
-                note: page.wired ? "触点已吸附" : "触点已拔开"
-            }
-            MetricTile {
-                theme: page.theme
-                Layout.fillWidth: true
-                label: "触发次数"
-                value: String(page.changes)
-                unit: "次"
-                note: "本次启动以来"
-            }
-            MetricTile {
-                theme: page.theme
-                Layout.fillWidth: true
-                label: "红外探头"
-                value: page.probeText
-                unit: ""
-                note: page.gpio >= 0 ? ("GPIO " + page.gpio) : "未上报引脚"
-            }
-            MetricTile {
-                theme: page.theme
-                Layout.fillWidth: true
-                label: "触点帧"
-                value: page.rxFrames > 0 ? String(page.rxFrames) : "--"
-                unit: ""
-                note: "模块经触点上报的帧数"
-            }
-        }
-
-        // ── 趋势 ────────────────────────────────────────────────────
-        Rectangle {
-            Layout.fillWidth: true
-            Layout.preferredHeight: 96 * (theme.scale || 1)
-            radius: 16 * (theme.scale || 1)
-            color: Qt.rgba((theme.foreground || "#ffffff").r,
-                           (theme.foreground || "#ffffff").g,
-                           (theme.foreground || "#ffffff").b, 0.05)
-            border.width: 1
-            border.color: Qt.rgba((theme.foreground || "#ffffff").r,
-                                  (theme.foreground || "#ffffff").g,
-                                  (theme.foreground || "#ffffff").b, 0.08)
-            TrendChart {
-                anchors.fill: parent
-                anchors.margins: 8 * (theme.scale || 1)
-                theme: page.theme
-                unit: "次"
-                emptyText: page.history.length === 0 ? "还没有记录，点「记录一帧」开始" : ""
-                points: {
-                    const rows = []
-                    for (let i = 0; i < page.history.length; ++i) {
-                        const row = page.history[i]
-                        const t = Number(row.recorded_at || row.recordedAt || 0)
-                        const v = Number(row.fields ? row.fields.changes : row.changes)
-                        if (t > 0 && isFinite(v)) rows.push({t: t, v: v})
-                    }
-                    return rows
+            // ── 标题行 ──────────────────────────────────────────────
+            Item {
+                width: body.width
+                height: 30 * (theme.scale || 1)
+                Text {
+                    anchors.left: parent.left
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: parent.width - 150 * (theme.scale || 1)
+                    text: "啸天红外护栏"
+                    color: theme.foreground || "#ffffff"
+                    font.pixelSize: 21 * (theme.scale || 1)
+                    font.bold: true
+                    elide: Text.ElideRight
+                }
+                StateBadge {
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    theme: page.theme
+                    kind: page.badgeKind
+                    text: page.badgeText
                 }
             }
-        }
 
-        // ── 操作 ────────────────────────────────────────────────────
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: 10 * (theme.scale || 1)
-
-            // 动作走宿主注入的 moduleAction（manifest.actions 声明什么就能触发什么）。
-            // 模块页拿不到 connectionManager，这是唯一的写入口。
-            Button {
-                text: page.enabled ? "停用监测" : "启用监测"
-                enabled: page.online && page.hasAction(page.enabled ? "disable" : "enable")
-                onClicked: page.trigger(page.enabled ? "disable" : "enable")
-            }
-            // 「记录一帧」= 立即把当前状态写一条历史；连续记录交给设备侧的
-            // 个人会话（worker 的 record_start/record_stop，仅登录用户可用）。
-            Button {
-                text: page.recording ? "停止连续记录" : "记录一帧"
-                enabled: page.online && page.loggedIn
-                onClicked: page.recordSnapshot()
-            }
-            Button {
-                text: "刷新历史"
-                onClicked: page.reloadHistory()
-            }
-            Item { Layout.fillWidth: true }
+            // ── 副标题：连接状态 + 设备信息 ─────────────────────────
             Text {
-                text: page.storeMessage
+                width: body.width
+                height: 16 * (theme.scale || 1)
+                text: {
+                    const parts = []
+                    parts.push(page.message !== "" ? page.message
+                                                   : (page.online ? "实时连接" : "等待设备数据"))
+                    if (page.version !== "") parts.push("固件 " + page.version)
+                    if (page.rxFrames > 0) parts.push("触点帧 " + page.rxFrames)
+                    if (page.uptimeMs > 0)
+                        parts.push("已运行 " + (Math.floor(page.uptimeMs / 60000)) + " 分钟")
+                    return parts.join(" · ")
+                }
                 color: Qt.rgba((theme.foreground || "#ffffff").r,
                                (theme.foreground || "#ffffff").g,
-                               (theme.foreground || "#ffffff").b, 0.6)
-                font.pixelSize: 11 * (theme.scale || 1)
+                               (theme.foreground || "#ffffff").b, 0.60)
+                font.pixelSize: 11.5 * (theme.scale || 1)
+                elide: Text.ElideRight
+                verticalAlignment: Text.AlignVCenter
             }
-        }
 
-        // ── 建议 ────────────────────────────────────────────────────
-        Rectangle {
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            Layout.minimumHeight: 104 * (theme.scale || 1)
-            radius: 16 * (theme.scale || 1)
-            color: Qt.rgba((theme.foreground || "#ffffff").r,
-                           (theme.foreground || "#ffffff").g,
-                           (theme.foreground || "#ffffff").b, 0.05)
-            border.width: 1
-            border.color: Qt.rgba((theme.foreground || "#ffffff").r,
-                                  (theme.foreground || "#ffffff").g,
-                                  (theme.foreground || "#ffffff").b, 0.08)
+            // ── 主视觉：一束红外光 ──────────────────────────────────
+            Rectangle {
+                width: body.width
+                height: 84 * (theme.scale || 1)
+                radius: 16 * (theme.scale || 1)
+                color: Qt.rgba((theme.foreground || "#ffffff").r,
+                               (theme.foreground || "#ffffff").g,
+                               (theme.foreground || "#ffffff").b, 0.045)
+                border.width: 1
+                border.color: Qt.rgba((theme.foreground || "#ffffff").r,
+                                      (theme.foreground || "#ffffff").g,
+                                      (theme.foreground || "#ffffff").b, 0.08)
+                BeamScene {
+                    anchors.fill: parent
+                    anchors.margins: 10 * (theme.scale || 1)
+                    u: theme.scale || 1
+                    accent: theme.accent || "#85deff"
+                    foreground: theme.foreground || "#ffffff"
+                    active: page.enabled
+                    blocked: page.enabled && page.deviceState === "blocked"
+                }
+            }
 
-            ColumnLayout {
-                anchors.fill: parent
-                anchors.margins: 12 * (theme.scale || 1)
+            // ── 指标卡（4 张）──────────────────────────────────────
+            Row {
+                id: metrics
+                width: body.width
+                height: 78 * (theme.scale || 1)
                 spacing: 8 * (theme.scale || 1)
+                readonly property real tileWidth: (width - 3 * spacing) / 4
 
-                RowLayout {
-                    Layout.fillWidth: true
-                    Text {
-                        text: "本模块建议"
-                        color: theme.foreground || "#ffffff"
-                        font.pixelSize: 14 * (theme.scale || 1)
-                        font.bold: true
-                        Layout.fillWidth: true
-                    }
-                    Text {
-                        text: page.adviceStatus
-                        color: Qt.rgba(1, 0.55, 0.45, 0.9)
-                        font.pixelSize: 11 * (theme.scale || 1)
+                MetricTile {
+                    width: metrics.tileWidth
+                    height: metrics.height
+                    theme: page.theme
+                    label: "工作模式"
+                    value: page.modeText
+                    tone: page.enabled ? "normal" : "idle"
+                    note: page.wired ? "触点已吸附" : "触点已拔开"
+                }
+                MetricTile {
+                    width: metrics.tileWidth
+                    height: metrics.height
+                    theme: page.theme
+                    label: "触发次数"
+                    value: String(page.changes)
+                    unit: "次"
+                    tone: page.changes > 0 ? "normal" : "idle"
+                    note: "本次启动以来"
+                }
+                MetricTile {
+                    width: metrics.tileWidth
+                    height: metrics.height
+                    theme: page.theme
+                    label: "红外探头"
+                    value: page.probeText
+                    tone: page.deviceState === "blocked" ? "alert"
+                        : page.deviceState === "clear" ? "normal" : "idle"
+                    note: page.gpio >= 0 ? ("GPIO " + page.gpio) : "未上报引脚"
+                }
+                MetricTile {
+                    width: metrics.tileWidth
+                    height: metrics.height
+                    theme: page.theme
+                    label: "触点帧"
+                    value: page.rxFrames > 0 ? String(page.rxFrames) : "--"
+                    tone: page.rxFrames > 0 ? "normal" : "idle"
+                    note: "触点累计上报"
+                }
+            }
+
+            // ── 操作 ────────────────────────────────────────────────
+            Item {
+                width: body.width
+                height: 40 * (theme.scale || 1)
+                Row {
+                    anchors.left: parent.left
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 8 * (theme.scale || 1)
+                    // 动作走宿主注入的 moduleAction（manifest.actions 声明什么就能触发什么）。
+                    Button {
+                        text: page.enabled ? "停用监测" : "启用监测"
+                        enabled: page.online && page.hasAction(page.enabled ? "disable" : "enable")
+                        onClicked: page.trigger(page.enabled ? "disable" : "enable")
                     }
                     Button {
-                        text: page.adviceBusy ? "生成中…" : "生成建议"
-                        enabled: !page.adviceBusy && page.loggedIn
-                        onClicked: page.requestAdvice()
+                        text: "记录一帧"
+                        enabled: page.online && page.loggedIn
+                        onClicked: page.recordSnapshot()
+                    }
+                    Button {
+                        text: "刷新历史"
+                        onClicked: page.reloadHistory()
                     }
                 }
+                Text {
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: page.storeMessage
+                    color: Qt.rgba((theme.foreground || "#ffffff").r,
+                                   (theme.foreground || "#ffffff").g,
+                                   (theme.foreground || "#ffffff").b, 0.6)
+                    font.pixelSize: 11 * (theme.scale || 1)
+                }
+            }
 
-                ListView {
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    clip: true
-                    spacing: 6 * (theme.scale || 1)
-                    model: page.adviceItems
-                    delegate: Rectangle {
-                        required property var modelData
-                        width: ListView.view.width
-                        implicitHeight: content.implicitHeight + 16 * (theme.scale || 1)
-                        radius: 12 * (theme.scale || 1)
-                        color: Qt.rgba((theme.foreground || "#ffffff").r,
-                                       (theme.foreground || "#ffffff").g,
-                                       (theme.foreground || "#ffffff").b, 0.04)
-                        Column {
-                            id: content
-                            x: 10 * (theme.scale || 1)
-                            width: parent.width - 20 * (theme.scale || 1)
-                            anchors.verticalCenter: parent.verticalCenter
-                            spacing: 4 * (theme.scale || 1)
-                            Text {
-                                width: parent.width
-                                text: modelData.text || ""
-                                color: theme.foreground || "#ffffff"
-                                font.pixelSize: 13 * (theme.scale || 1)
-                                wrapMode: Text.WordWrap
-                            }
-                            Text {
-                                text: (modelData.risk ? modelData.risk : "normal")
-                                      + (modelData.confidence !== undefined
-                                         ? " · 把握 " + Math.round(Number(modelData.confidence) * 100) + "%" : "")
-                                color: Qt.rgba((theme.foreground || "#ffffff").r,
-                                               (theme.foreground || "#ffffff").g,
-                                               (theme.foreground || "#ffffff").b, 0.55)
-                                font.pixelSize: 11 * (theme.scale || 1)
+            // ── 历史 + 建议（左右两栏）───────────────────────────────
+            Row {
+                id: panels
+                width: body.width
+                height: 118 * (theme.scale || 1)
+                spacing: 8 * (theme.scale || 1)
+                readonly property real leftWidth: (width - spacing) * 0.6
+
+                Rectangle {
+                    width: panels.leftWidth
+                    height: panels.height
+                    radius: 16 * (theme.scale || 1)
+                    color: Qt.rgba((theme.foreground || "#ffffff").r,
+                                   (theme.foreground || "#ffffff").g,
+                                   (theme.foreground || "#ffffff").b, 0.045)
+                    border.width: 1
+                    border.color: Qt.rgba((theme.foreground || "#ffffff").r,
+                                          (theme.foreground || "#ffffff").g,
+                                          (theme.foreground || "#ffffff").b, 0.08)
+                    Column {
+                        anchors.fill: parent
+                        anchors.margins: 10 * (theme.scale || 1)
+                        spacing: 5 * (theme.scale || 1)
+                        Text {
+                            text: "触发历史"
+                            color: theme.foreground || "#ffffff"
+                            font.pixelSize: 13 * (theme.scale || 1)
+                            font.bold: true
+                        }
+                        TrendChart {
+                            width: parent.width
+                            height: parent.height - 23 * (theme.scale || 1)
+                            theme: page.theme
+                            unit: "次"
+                            emptyText: page.history.length === 0 ? "还没有记录，点「记录一帧」开始" : ""
+                            points: {
+                                const rows = []
+                                for (let i = 0; i < page.history.length; ++i) {
+                                    const row = page.history[i]
+                                    const t = Number(row.recorded_at || row.recordedAt || 0)
+                                    const v = Number(row.fields ? row.fields.changes : row.changes)
+                                    if (t > 0 && isFinite(v)) rows.push({t: t, v: v})
+                                }
+                                return rows
                             }
                         }
                     }
-                    Text {
-                        anchors.centerIn: parent
-                        visible: page.adviceItems.length === 0
-                        text: page.loggedIn ? "还没有建议，点「生成建议」" : "登录后可生成建议"
-                        color: Qt.rgba((theme.foreground || "#ffffff").r,
-                                       (theme.foreground || "#ffffff").g,
-                                       (theme.foreground || "#ffffff").b, 0.5)
-                        font.pixelSize: 12 * (theme.scale || 1)
+                }
+
+                Rectangle {
+                    width: panels.width - panels.leftWidth - panels.spacing
+                    height: panels.height
+                    radius: 16 * (theme.scale || 1)
+                    color: Qt.rgba((theme.foreground || "#ffffff").r,
+                                   (theme.foreground || "#ffffff").g,
+                                   (theme.foreground || "#ffffff").b, 0.045)
+                    border.width: 1
+                    border.color: Qt.rgba((theme.foreground || "#ffffff").r,
+                                          (theme.foreground || "#ffffff").g,
+                                          (theme.foreground || "#ffffff").b, 0.08)
+                    Item {
+                        id: adviceBox
+                        anchors.fill: parent
+                        anchors.margins: 10 * (theme.scale || 1)
+
+                        Text {
+                            id: adviceTitle
+                            text: "本模块建议"
+                            color: theme.foreground || "#ffffff"
+                            font.pixelSize: 13 * (theme.scale || 1)
+                            font.bold: true
+                        }
+                        Button {
+                            anchors.right: parent.right
+                            anchors.top: parent.top
+                            height: 28 * (theme.scale || 1)
+                            text: page.adviceBusy ? "生成中…" : "生成建议"
+                            enabled: !page.adviceBusy && page.loggedIn
+                            onClicked: page.requestAdvice()
+                        }
+                        Text {
+                            anchors.right: parent.right
+                            anchors.top: parent.top
+                            anchors.rightMargin: 96 * (theme.scale || 1)
+                            anchors.topMargin: 6 * (theme.scale || 1)
+                            text: page.adviceStatus
+                            color: Qt.rgba(1, 0.55, 0.45, 0.9)
+                            font.pixelSize: 10.5 * (theme.scale || 1)
+                        }
+                        ListView {
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.top: adviceTitle.bottom
+                            anchors.bottom: parent.bottom
+                            anchors.topMargin: 5 * (theme.scale || 1)
+                            clip: true
+                            spacing: 5 * (theme.scale || 1)
+                            model: page.adviceItems
+                            delegate: Rectangle {
+                                required property var modelData
+                                width: ListView.view.width
+                                implicitHeight: content.implicitHeight + 12 * (theme.scale || 1)
+                                radius: 10 * (theme.scale || 1)
+                                color: Qt.rgba((theme.foreground || "#ffffff").r,
+                                               (theme.foreground || "#ffffff").g,
+                                               (theme.foreground || "#ffffff").b, 0.04)
+                                Column {
+                                    id: content
+                                    x: 8 * (theme.scale || 1)
+                                    width: parent.width - 16 * (theme.scale || 1)
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    spacing: 2 * (theme.scale || 1)
+                                    Text {
+                                        width: parent.width
+                                        text: modelData.text || ""
+                                        color: theme.foreground || "#ffffff"
+                                        font.pixelSize: 11.5 * (theme.scale || 1)
+                                        wrapMode: Text.WordWrap
+                                    }
+                                }
+                            }
+                            Text {
+                                anchors.centerIn: parent
+                                visible: page.adviceItems.length === 0
+                                width: parent.width - 8
+                                horizontalAlignment: Text.AlignHCenter
+                                wrapMode: Text.WordWrap
+                                text: page.loggedIn ? "还没有建议，点「生成建议」" : "登录后可生成建议"
+                                color: Qt.rgba((theme.foreground || "#ffffff").r,
+                                               (theme.foreground || "#ffffff").g,
+                                               (theme.foreground || "#ffffff").b, 0.5)
+                                font.pixelSize: 11 * (theme.scale || 1)
+                            }
+                        }
                     }
                 }
             }

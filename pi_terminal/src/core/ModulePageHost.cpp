@@ -236,9 +236,11 @@ bool ModulePageHost::load(const QUrl &source, QObject *sessionModel, const QVari
         return false;
     }
     page_ = component_->create(context);
+    pageHeight_ = 0;
     if (page_) {
         // 独立引擎创建的根对象必须显式挂进宿主容器，否则不可见。
         if (auto *item = qobject_cast<QQuickItem *>(page_)) {
+            pageHeight_ = qRound(item->implicitHeight());
             if (container_) {
                 item->setParentItem(container_);
                 item->setWidth(container_->width());

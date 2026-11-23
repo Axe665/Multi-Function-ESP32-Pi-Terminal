@@ -34,6 +34,9 @@ class ModulePageHost : public QObject {
     Q_PROPERTY(bool hasPage READ hasPage NOTIFY pageChanged)
     // 页面加载失败的原因（已本地化前的原始错误串）；成功时为空。
     Q_PROPERTY(QString lastError READ lastError NOTIFY pageChanged)
+    // 页面自己声明的自然高度（implicitHeight）；0 表示页面没声明。
+    // 宿主容器据此给下限，避免 ColumnLayout 把页面压扁、下半截直接看不见。
+    Q_PROPERTY(int pageHeight READ pageHeight NOTIFY pageChanged)
 
 public:
     explicit ModulePageHost(QObject *parent = nullptr);
@@ -95,6 +98,7 @@ public:
     QObject *page() const { return page_; }
     bool hasPage() const { return page_ != nullptr; }
     QString lastError() const { return lastError_; }
+    int pageHeight() const { return pageHeight_; }
 
     // 测试用：确认独立引擎里看不到宿主对象。
     Q_INVOKABLE bool hasHostObject(const QString &name) const;
@@ -112,6 +116,7 @@ private:
     // 每次打开模块页泄漏一个（含 6+ 个 context property）。
     QQmlContext *context_ = nullptr;
     QObject *page_ = nullptr;
+    int pageHeight_ = 0;
     ActionSink actionSink_;
     ModulePageActions *pageActions_ = nullptr;
     QStringList actions_;
