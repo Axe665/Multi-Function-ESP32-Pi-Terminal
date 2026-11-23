@@ -45,6 +45,7 @@
 - [AI coding 引导](docs/AI-CODING-GUIDE.md)
 - [物理 Pi 验收清单](docs/PHYSICAL-PI-TEST.md)
 - [SDK 与正式 ESP 源码的维护关系](docs/MAINTENANCE.md)
+- [设备直连模块（自带 HTTPS 数据面）](docs/DEVICE-DIRECT.md)
 - [智能盆栽完整示例](examples/smart-planter/README.md)
 - [智能盆栽已测/未测范围](examples/smart-planter/VALIDATION.md)
 - [简体中文LCD布局与颜色传输](examples/smart-planter/firmware/components/ui_env/LCD-DESIGN.md)

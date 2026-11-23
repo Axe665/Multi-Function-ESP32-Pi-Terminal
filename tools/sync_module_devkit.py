@@ -23,7 +23,7 @@ def mappings():
     for name in ("linkit_sdk", "board_pins", "diagnostics"):
         pairs.append((ESP_ROOT / "S3_Pi_Module/components" / name,
                       KIT / "sdk/esp32/components" / name))
-    for name in ("module_data_service", "module_control_service"):
+    for name in ("module_data_service", "module_control_service", "module_device_https"):
         pairs.append((ESP_ROOT / "shared" / name, KIT / "sdk/esp32/components" / name))
     for name in ("lcd_st7789", "ui_env", "power_guard"):
         pairs.append((ESP_ROOT / "S3_Pi_Module/components" / name,

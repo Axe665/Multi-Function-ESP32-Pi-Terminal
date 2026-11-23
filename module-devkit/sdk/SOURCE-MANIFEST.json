@@ -221,6 +221,22 @@
       "source": "sdk/esp-firmware/esp/shared/module_control_service/module_control_service.c",
       "sha256": "ab1ac1ced568c2d30a430e72263a9217adf72830eba94d4fb34d75f50f0f8b55"
     },
+    "sdk/esp32/components/module_device_https/CMakeLists.txt": {
+      "source": "sdk/esp-firmware/esp/shared/module_device_https/CMakeLists.txt",
+      "sha256": "0ff496efc5b6dbc182abd0230efb97d10c9cdd444e188ee6cbfe27ea6d556844"
+    },
+    "sdk/esp32/components/module_device_https/README.md": {
+      "source": "sdk/esp-firmware/esp/shared/module_device_https/README.md",
+      "sha256": "4017607b67d6d435f65986167d44d3b90271df7f12042085ce1d5dc327d39d65"
+    },
+    "sdk/esp32/components/module_device_https/include/module_device_https.h": {
+      "source": "sdk/esp-firmware/esp/shared/module_device_https/include/module_device_https.h",
+      "sha256": "0547310c8bbb2d8c2860e4779915d6ad16669e0076eaab87fb8c476a19e4a03b"
+    },
+    "sdk/esp32/components/module_device_https/module_device_https.c": {
+      "source": "sdk/esp-firmware/esp/shared/module_device_https/module_device_https.c",
+      "sha256": "14e04d2e318226a91cd3bad12ca75b7b6e7121b902cf878a95041faa916db01e"
+    },
     "examples/smart-planter/firmware/components/lcd_st7789/CMakeLists.txt": {
       "source": "sdk/esp-firmware/esp/S3_Pi_Module/components/lcd_st7789/CMakeLists.txt",
       "sha256": "9106a33b98a3544d9c14918f82746eaaf90c31ddda2080296ad9553cf70e9cf9"
