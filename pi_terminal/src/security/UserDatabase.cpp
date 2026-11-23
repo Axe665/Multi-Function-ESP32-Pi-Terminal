@@ -1369,6 +1369,36 @@ bool UserDatabase::touchBoundDevice(const QString &deviceUid, qint64 seenMs)
     return ok && changed > 0;
 }
 
+bool UserDatabase::setBoundDeviceAutoConnect(const QString &deviceUid, bool enabled)
+{
+    if (!isOpen() || externalWritesBlocked_ || deviceUid.isEmpty()) return false;
+    void *stmt = nullptr;
+    if (!store_->prepare(QStringLiteral(
+            "UPDATE bound_devices SET auto_connect=? WHERE device_uid=?"), &stmt))
+        return false;
+    store_->bindInt(stmt, 1, enabled ? 1 : 0);
+    store_->bindText(stmt, 2, deviceUid);
+    const bool ok = !store_->step(stmt);
+    const int changed = store_->changes();
+    store_->finalize(stmt);
+    return ok && changed > 0;
+}
+
+bool UserDatabase::setBoundDeviceLabel(const QString &deviceUid, const QString &label)
+{
+    if (!isOpen() || externalWritesBlocked_ || deviceUid.isEmpty()) return false;
+    void *stmt = nullptr;
+    if (!store_->prepare(QStringLiteral(
+            "UPDATE bound_devices SET label=? WHERE device_uid=?"), &stmt))
+        return false;
+    store_->bindText(stmt, 1, label);
+    store_->bindText(stmt, 2, deviceUid);
+    const bool ok = !store_->step(stmt);
+    const int changed = store_->changes();
+    store_->finalize(stmt);
+    return ok && changed > 0;
+}
+
 int UserDatabase::pruneModuleRecords(qint64 nowMs, int userRetentionDays, int moduleId,
                                      const QString &instance) const
 {

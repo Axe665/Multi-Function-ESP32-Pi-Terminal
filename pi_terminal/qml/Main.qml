@@ -1815,11 +1815,15 @@ ApplicationWindow {
     // 设备绑定（§4.5）：扫描到的已绑定设备只做提示，不替代 attach 判定。
     // 最多显示前两台，避免一行拼出超长文本；空列表返回空串由 visible 隐藏。
     function boundDevicePresenceText() {
-        const list=deviceBindingUi.boundDevicePresence
+        // 登录后不再做 mDNS/BLE 扫描（模块插在桥板上时它根本不广播），所以这条
+        // 不再是"已发现"，而是如实汇报"本账户绑了几台"。点它进"我的设备"。
+        const list=deviceBindingUi.boundDevices
         if(!list || list.length===0)return ""
-        let text=I18n.t("已发现已绑定设备：")+list[0].label
-        if(list.length>1)text+=I18n.t(" 等 ")+list.length+I18n.t(" 台")
-        return text
+        let recent=0
+        for(let i=0;i<list.length;++i)if(list[i].recent)++recent
+        return I18n.t("已绑定 ")+list.length+I18n.t(" 台设备")
+               + (recent>0 ? "，"+I18n.t("%1 台在位").arg(recent) : "")
+               + I18n.t(" · 我的设备")
     }
     // P1-1(a)：广告过滤注入需要"按标签序号取回 WebEngineView"。
     // 原实现在 Window 根作用域的 Connections 里直接引用 browserRepeater，
@@ -3337,13 +3341,22 @@ ApplicationWindow {
                 // 不参与 attach 判定。单行 + 省略号，1024×600 不额外占高。
                 CarText {
                     objectName:"boundDevicePresence"
-                    visible:deviceBindingUi.boundDevicePresence.length>0
+                    visible:deviceBindingUi.boundDevices.length>0
                     Layout.fillWidth:true
                     maximumLineCount:1
                     elide:Text.ElideRight
                     fontPixelSize:Theme.fontCaption
                     subdued:true
                     text:win.boundDevicePresenceText()
+                    // 点这一行进「连接设置 → 我的设备」：这里只是摘要，管理在那边。
+                    MouseArea {
+                        anchors.fill:parent
+                        cursorShape:Qt.PointingHandCursor
+                        onClicked:{
+                            connectionSettingsPage.section=3
+                            win.connectionSettingsOpen=true
+                        }
+                    }
                 }
                 RowLayout { Layout.fillWidth:true; spacing:Theme.gap
                     CarText {text:I18n.t("这里只管理连接。模块功能请从主页图标打开。");Layout.fillWidth:true;subdued:true}
@@ -5693,6 +5706,17 @@ ApplicationWindow {
                 CarText {text:I18n.t("确认模块权限");heading:true;Layout.fillWidth:true}
                 CarText {text:trustItem.title;heading:true;Layout.fillWidth:true}
                 CarText {text:I18n.t("签名已验证。声明权限：")+trustItem.permissions.join("、");Layout.fillWidth:true}
+                CarText {
+                    // 首次绑定的告知放在这个弹窗里，而不是再叠一个"确认绑定"弹窗：
+                    // 信任确认本身就是需求说的"确认连接"，连弹两次会让人以为出错了。
+                    readonly property string bindingHint:
+                        trustItem && typeof connectionManager.bindingHint === "function"
+                            ? connectionManager.bindingHint(trustItem.instance) : ""
+                    visible: bindingHint.length > 0
+                    text: bindingHint
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                }
                 CarText {text:I18n.t("插件在本程序内运行，请只允许可信发布者的功能。");subdued:true;Layout.fillWidth:true}
                 CarText {text:I18n.t("信任签名不授予网络或文件权限；如需使用，请在“设置 → 联网权限”经管理员 PIN 单独开启。");subdued:true;Layout.fillWidth:true}
                 Flow {Layout.fillWidth:true;spacing:Theme.gap

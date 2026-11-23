@@ -113,6 +113,11 @@ public:
     bool approve(const QString &requestId, const QString &callerUserId, QString *error = nullptr);
     bool reject(const QString &requestId, const QString &callerUserId, QString *error = nullptr);
 
+    // 用户主动解绑：删本用户库记录 + 把自己从 device_owners 移除。
+    // 首位绑定者解绑后设备若再无 kind=first 的 owner，就连同请求一起删除，
+    // 让别人可以重新首绑 —— 否则设备会留在一个「已放弃」的归属下。
+    bool unbind(const QString &deviceUid, const QString &userId, QString *error = nullptr);
+
     // 用户被删除时释放他名下的归属：删掉 device_owners 里的行；失去首位绑定者
     // 的设备整条删除（连同其请求），让设备重新可被首绑，而不是永久归幽灵用户。
     // 返回被释放归属的设备数。

@@ -738,7 +738,7 @@ list(APPEND UI_QML_FILES qml/UserSecurityPage.qml)
 list(APPEND UI_QML_FILES qml/UserSecurityView.qml)
 # 用户与权限主页：五张分类卡片（子目录文件按 basename 平铺到模块根）。
 list(APPEND UI_QML_FILES qml/user/UserSecurityHome.qml)
-list(APPEND UI_QML_FILES qml/ModuleAuthPanel.qml)
+list(APPEND UI_QML_FILES qml/ModuleAuthPanel.qml qml/DeviceBindingsView.qml)
 list(APPEND UI_QML_FILES qml/Speech.qml)
 set_source_files_properties(qml/TimeMath.js PROPERTIES QT_RESOURCE_ALIAS TimeMath.js)
 set_source_files_properties(qml/WeatherMath.js PROPERTIES QT_RESOURCE_ALIAS WeatherMath.js)

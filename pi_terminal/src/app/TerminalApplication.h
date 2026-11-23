@@ -65,6 +65,10 @@ class DeviceBindingUi final : public QObject {
     Q_PROPERTY(QVariantList boundDevicePresence READ boundDevicePresence
                    NOTIFY boundDevicePresenceChanged)
     Q_PROPERTY(QString lastActionError READ lastActionError NOTIFY lastActionErrorChanged)
+    // 「我的设备」页：当前用户库里的绑定记录（指纹/型号/实例/显示名/自动连接）。
+    Q_PROPERTY(QVariantList boundDevices READ boundDevices NOTIFY boundDevicesChanged)
+    // 操作结果（成功或失败）一句话，供页面内状态行显示；比 lastActionError 覆盖面广。
+    Q_PROPERTY(QString lastActionMessage READ lastActionMessage NOTIFY lastActionMessageChanged)
 public:
     explicit DeviceBindingUi(QObject *parent = nullptr);
 
@@ -78,29 +82,44 @@ public:
 
     QVariantList pendingBindingRequests() const { return pending_; }
     QVariantList boundDevicePresence() const { return presence_; }
+    QVariantList boundDevices() const { return boundDevices_; }
     QString lastActionError() const { return lastActionError_; }
+    QString lastActionMessage() const { return lastActionMessage_; }
 
     Q_INVOKABLE void approveBindingRequest(const QString &requestId);
     Q_INVOKABLE void rejectBindingRequest(const QString &requestId);
     // ModuleDiscovery::found 的转发入口；同一 deviceUid 只保留最新一条。
     Q_INVOKABLE void noteDeviceFound(const QString &deviceUid, int moduleId,
                                      const QString &address, const QString &transport);
+    // 「我的设备」页的三个动作。解除绑定会同时释放全局归属，所以失败必须能看见。
+    Q_INVOKABLE void unbindDevice(const QString &deviceUid);
+    Q_INVOKABLE void setDeviceAutoConnect(const QString &deviceUid, bool enabled);
+    Q_INVOKABLE void renameDevice(const QString &deviceUid, const QString &label);
+    // 只在 --demo + ORANGE_PI_DESKTOP_DEBUG=1 下可用：往当前用户库写一条演示绑定，
+    // 让没有桥板硬件时也能把「我的设备」列表、自动连接开关、解绑确认走一遍。
+    // 生产路径下直接返回，不留可用后门。
+    Q_INVOKABLE void insertDemoDevice();
     void clearPresence();
 
 signals:
     void pendingBindingRequestsChanged();
     void boundDevicePresenceChanged();
     void lastActionErrorChanged();
+    void boundDevicesChanged();
+    void lastActionMessageChanged();
 
 private:
     QString deviceLabel(const QString &deviceUid, int moduleId) const;
+    void setMessage(const QString &message);
 
     security::DeviceBindingManager *manager_ = nullptr;
     QString userId_;
     bool guest_ = true;
     QVariantList pending_;
     QVariantList presence_;
+    QVariantList boundDevices_;
     QString lastActionError_;
+    QString lastActionMessage_;
 };
 
 class TerminalApplication final {

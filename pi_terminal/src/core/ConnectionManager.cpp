@@ -752,6 +752,15 @@ void ConnectionManager::requestModuleBinding(const QString &deviceUid, int modul
                       << "module" << moduleId;
 }
 
+QString ConnectionManager::bindingHint(const QString &instance) const
+{
+    const auto s = sessions_.value(instance);
+    if (!s || s->deviceUid.isEmpty()) return {};
+    if (s->binding.verdict != security::DeviceBinding::Verdict::FirstBind) return {};
+    if (activeUserId_.isEmpty() || guestSession_) return {};
+    return QStringLiteral("确认后，该模块会绑定到当前用户账户；可在「连接设置 → 我的设备」里随时解绑。");
+}
+
 void ConnectionManager::applyBindingVerdict(const QSharedPointer<Session> &s,
                                             const QString &deviceUid) {
     if (!deviceBinding_ || !s) return;

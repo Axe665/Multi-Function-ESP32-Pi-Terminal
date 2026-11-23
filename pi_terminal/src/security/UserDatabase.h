@@ -260,6 +260,10 @@ public:
     bool boundDevice(const QString &deviceUid, BoundDevice *out) const;
     bool removeBoundDevice(const QString &deviceUid);
     bool touchBoundDevice(const QString &deviceUid, qint64 seenMs);
+    // 只切自动连接开关，不动 last_seen/bound_at（「我的设备」页的开关）。
+    bool setBoundDeviceAutoConnect(const QString &deviceUid, bool enabled);
+    // 用户改名后的显示名回写（label 为空时 UI 用模块名，非空时用 label）。
+    bool setBoundDeviceLabel(const QString &deviceUid, const QString &label);
 
     // ---- 模块历史的可信存储（替代模块自己写明文 JSON，报告 §6.1）----
     // 模块只发原始观测；聚合与持久化都在宿主侧完成，模块拿不到 DB。

@@ -18,7 +18,8 @@ RightSlidePage {
     readonly property var cards: [
         { icon: "verified_user", color: "#4fd4a4", title: I18n.t("安全状态"), desc: I18n.t("信任库、本机身份、UID 索引与槽位") },
         { icon: "extension", color: "#85deff", title: I18n.t("模块认证"), desc: I18n.t("已连接模块的能力与授权状态") },
-        { icon: "verified_user", color: "#8f7bff", title: I18n.t("设备配对与授权"), desc: I18n.t("桥板信任、卡片与操作记录") }
+        { icon: "verified_user", color: "#8f7bff", title: I18n.t("设备配对与授权"), desc: I18n.t("桥板信任、卡片与操作记录") },
+        { icon: "extension", color: "#ffcf6b", title: I18n.t("我的设备"), desc: I18n.t("已绑定模块、自动连接与解除绑定") }
     ]
 
     z: 20
@@ -235,6 +236,12 @@ RightSlidePage {
                                 Layout.fillWidth: true
                                 showTitle: false
                                 visible: page.section === 2
+                                onKeyboardRequested: page.keyboardRequested()
+                            }
+                            DeviceBindingsView {
+                                Layout.fillWidth: true
+                                showTitle: false
+                                visible: page.section === 3
                                 onKeyboardRequested: page.keyboardRequested()
                             }
                         }

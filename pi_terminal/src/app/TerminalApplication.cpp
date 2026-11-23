@@ -444,6 +444,8 @@ void DeviceBindingUi::setManager(security::DeviceBindingManager *manager) {
 }
 
 void DeviceBindingUi::setUser(const QString &userId, bool guest) {
+    // 切用户/登出时不把上一句操作结果带到下一个账户的界面上。
+    if (userId_ != userId || guest_ != guest) setMessage(QString());
     guest_ = guest;
     userId_ = userId;
     refresh();
@@ -467,6 +469,93 @@ void DeviceBindingUi::refresh() {
     }
     pending_ = next;
     emit pendingBindingRequestsChanged();
+
+    // 「我的设备」页的数据源。只读当前用户库，访客/未登录一律空。
+    QVariantList devices;
+    if (manager_ && !guest_ && !userId_.isEmpty() && manager_->userDatabase()) {
+        const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
+        for (const auto &row : manager_->userDatabase()->boundDevices()) {
+            const QString label = row.label.trimmed();
+            devices.append(QVariantMap{
+                {QStringLiteral("deviceUid"), row.deviceUid},
+                {QStringLiteral("moduleId"), row.moduleId},
+                {QStringLiteral("moduleInstance"), row.moduleInstance},
+                {QStringLiteral("label"), label},
+                {QStringLiteral("displayName"),
+                 label.isEmpty() ? deviceLabel(row.deviceUid, row.moduleId) : label},
+                {QStringLiteral("boundAtMs"), row.boundAtMs},
+                {QStringLiteral("lastSeenMs"), row.lastSeenMs},
+                {QStringLiteral("autoConnect"), row.autoConnect},
+                // 5 分钟内见过就算「最近在位」：桥板每 3 s 重播 attach，掉线能很快
+                // 反映到 last_seen 上，不值得为此再加一条实时通道。
+                {QStringLiteral("recent"),
+                 row.lastSeenMs > 0 && nowMs - row.lastSeenMs < 5 * 60 * 1000},
+            });
+        }
+    }
+    boundDevices_ = devices;
+    emit boundDevicesChanged();
+}
+
+void DeviceBindingUi::setMessage(const QString &message)
+{
+    if (lastActionMessage_ == message) return;
+    lastActionMessage_ = message;
+    emit lastActionMessageChanged();
+}
+
+void DeviceBindingUi::unbindDevice(const QString &deviceUid)
+{
+    if (!manager_ || guest_ || userId_.isEmpty() || deviceUid.isEmpty()) {
+        setMessage(QStringLiteral("请先登录后再管理设备"));
+        return;
+    }
+    QString error;
+    if (!manager_->unbind(deviceUid, userId_, &error)) {
+        lastActionError_ = error.isEmpty() ? QStringLiteral("UNBIND_FAILED") : error;
+        emit lastActionErrorChanged();
+        setMessage(QStringLiteral("解除绑定失败：%1").arg(lastActionError_));
+        return;
+    }
+    lastActionError_.clear();
+    emit lastActionErrorChanged();
+    setMessage(QStringLiteral("已解除绑定，该设备可以被重新绑定"));
+    refresh();
+}
+
+void DeviceBindingUi::setDeviceAutoConnect(const QString &deviceUid, bool enabled)
+{
+    if (!manager_ || guest_ || userId_.isEmpty() || !manager_->userDatabase()
+        || deviceUid.isEmpty()) {
+        setMessage(QStringLiteral("请先登录后再管理设备"));
+        return;
+    }
+    if (!manager_->userDatabase()->setBoundDeviceAutoConnect(deviceUid, enabled)) {
+        setMessage(QStringLiteral("修改自动连接失败"));
+        return;
+    }
+    setMessage(enabled ? QStringLiteral("已开启自动连接")
+                       : QStringLiteral("已关闭自动连接，插入后需手动连接"));
+    refresh();
+}
+
+void DeviceBindingUi::renameDevice(const QString &deviceUid, const QString &label)
+{
+    if (!manager_ || guest_ || userId_.isEmpty() || !manager_->userDatabase()
+        || deviceUid.isEmpty()) {
+        setMessage(QStringLiteral("请先登录后再管理设备"));
+        return;
+    }
+    if (label.size() > 40) {
+        setMessage(QStringLiteral("名称最多 40 个字符"));
+        return;
+    }
+    if (!manager_->userDatabase()->setBoundDeviceLabel(deviceUid, label.trimmed())) {
+        setMessage(QStringLiteral("改名失败"));
+        return;
+    }
+    setMessage(QStringLiteral("已更新设备名称"));
+    refresh();
 }
 
 void DeviceBindingUi::approveBindingRequest(const QString &requestId) {
@@ -493,6 +582,30 @@ void DeviceBindingUi::rejectBindingRequest(const QString &requestId) {
     }
     lastActionError_.clear();
     emit lastActionErrorChanged();
+    refresh();
+}
+
+void DeviceBindingUi::insertDemoDevice()
+{
+    if (qEnvironmentVariableIntValue("ORANGE_PI_DESKTOP_DEBUG") != 1) return;
+    if (!manager_ || guest_ || userId_.isEmpty() || !manager_->userDatabase()) {
+        setMessage(QStringLiteral("请先登录后再插入演示设备"));
+        return;
+    }
+    // 固定指纹 + 固定实例名：重复点就是同一条记录（bindFirst 幂等），
+    // 不会把列表刷成两条。
+    const QString demoUid = QStringLiteral("0123456789abcdef0123456789abcdef");
+    QString error;
+    if (!manager_->bindFirst(demoUid, 80, userId_, QStringLiteral("演示红外护栏"), false, &error,
+                             QStringLiteral("demo-01"))) {
+        lastActionError_ = error;
+        emit lastActionErrorChanged();
+        setMessage(QStringLiteral("插入演示设备失败：%1").arg(error));
+        return;
+    }
+    lastActionError_.clear();
+    emit lastActionErrorChanged();
+    setMessage(QStringLiteral("已插入演示设备（仅 --demo 模式）"));
     refresh();
 }
 

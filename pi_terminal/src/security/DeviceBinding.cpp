@@ -967,6 +967,62 @@ bool DeviceBindingManager::reject(const QString &requestId, const QString &calle
     return decided;
 }
 
+bool DeviceBindingManager::unbind(const QString &deviceUid, const QString &userId, QString *error)
+{
+    if (error) error->clear();
+    if (!DeviceBinding::validDeviceUid(deviceUid) || userId.isEmpty()) {
+        if (error) *error = QStringLiteral("INVALID_ARGUMENT");
+        return false;
+    }
+    if (!database_ || !database_->isOpen()) {
+        if (error) *error = QStringLiteral("NOT_READY");
+        return false;
+    }
+    if (!database_->openUserId().isEmpty() && database_->openUserId() != userId) {
+        if (error) *error = QStringLiteral("USER_MISMATCH");
+        return false;
+    }
+    // 先释放全局归属（含「是否已无首位绑定者」的判定），再删本用户库记录。
+    // 顺序反过来的话，全局写失败会留下一个「本地已删、全局仍归属」的残局。
+    const bool ok = mutateRegistry(
+        registryPath_,
+        [&](QJsonObject &devices, QJsonArray &requests, QJsonObject &owners, QString *why) {
+            QJsonObject list = owners.value(deviceUid).toObject();
+            if (!list.contains(userId)) {
+                // 本来就不归我：允许继续删本用户库（幂等），但不动全局表。
+                if (why) why->clear();
+                return true;
+            }
+            list.remove(userId);
+            bool hasFirst = false;
+            for (auto owner = list.begin(); owner != list.end(); ++owner) {
+                if (owner.value().toString() == QLatin1String(kKindFirst)) {
+                    hasFirst = true;
+                    break;
+                }
+            }
+            if (list.isEmpty() || !hasFirst) {
+                owners.remove(deviceUid);
+                devices.remove(deviceUid);
+                QJsonArray kept;
+                for (const QJsonValue &value : requests) {
+                    const QJsonObject object = value.toObject();
+                    if (object.value(QStringLiteral("device_uid")).toString() != deviceUid)
+                        kept.append(value);
+                }
+                requests = kept;
+            } else {
+                owners.insert(deviceUid, list);
+            }
+            return true;
+        },
+        error);
+    if (!ok) return false;
+    database_->removeBoundDevice(deviceUid);
+    emit pendingChanged();
+    return true;
+}
+
 int DeviceBindingManager::releaseOwnedDevices(const QString &deletedUserId)
 {
     if (deletedUserId.isEmpty()) return 0;

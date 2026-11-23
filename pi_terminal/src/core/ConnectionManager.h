@@ -99,6 +99,10 @@ public:
     void retryDeviceBindingWrites();
     // UI 在「此模块已被他人绑定」弹窗里选「发送绑定请求」时调用（§4.3）。
     Q_INVOKABLE void requestModuleBinding(const QString &deviceUid, int moduleId);
+    // 信任弹窗里的一句话：这次确认会不会把设备绑到当前账户。非首绑返回空，
+    // 让 UI 直接不显示那一行。绑定确认不另开弹窗 —— 信任确认本身就是需求里
+    // 说的「确认连接」，再叠一个弹窗会让首插模块连弹两次。
+    Q_INVOKABLE QString bindingHint(const QString &instance) const;
 
     // 报告 §10.3：桥板失联时位置未知，禁止新的刷卡/绑卡/物理插入确认。
     // 已授权任务不因此中断（用户仍可 PIN 解锁查看/停止/撤权）。
