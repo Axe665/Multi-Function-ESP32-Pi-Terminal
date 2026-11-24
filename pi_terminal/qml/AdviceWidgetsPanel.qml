@@ -57,9 +57,8 @@ Item {
     }
     Component.onCompleted: {
         refreshIgnoredRules()
-        // 演示模式（--demo）启动就把面板展开，省得人工再点一次；
-        // 正式运行不受影响（opened 仍由底栏按钮控制）。
-        if (demoActive) opened = true
+        // 默认折叠，演示模式也不自动展开：这个面板占掉左半屏并让主界面缩小避让，
+        // 一启动就顶上来会让人以为程序卡住了。要看得自己点底栏的「建议助手」。
     }
 
     x: slideMode && !opened ? -width - 8 * uiScale : 0

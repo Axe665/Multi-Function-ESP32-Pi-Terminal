@@ -404,6 +404,8 @@ ApplicationWindow {
         modulePageHost.unload()
         activeSession = ""
         activeActions = []
+        // 助手面板占左半屏，换人后不该继续保持展开状态。
+        adviceWidgetPanel.opened = false
         // 便签/绘图/计算器历史/天气城市都按用户存，换人必须重读。
         reloadUserScopedData()
     }
