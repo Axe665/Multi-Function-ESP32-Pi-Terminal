@@ -304,9 +304,11 @@ void TerminalApplication::writeNetPolicy()
 {
     if (proxyPolicyPath_.isEmpty()) {
         // 代理跑在独立 systemd 单元里（独立 UID），读不到本用户 0700 的
-        // XDG_RUNTIME_DIR。所以策略放公共运行目录：目录由单元的
-        // RuntimeDirectory=orpi-net-proxy 创建（0777），文件默认 0644，
-        // 宿主可写、代理可读。目录不在时（开发环境没装单元）退回本用户运行目录。
+        // XDG_RUNTIME_DIR。所以策略放公共运行目录：目录由单元的 ExecStartPre
+        // 以 root 建、属主是终端用户（UID 1000）0755，文件 0644 —— 宿主可写、
+        // 代理可读。注意不能用单元的 RuntimeDirectory=：DynamicUser 下 systemd
+        // 会在 ExecStartPre 之后把属主改回动态用户，宿主就写不进去了。
+        // 目录不在时（开发环境没装单元）退回本用户运行目录。
         const QString shared = QStringLiteral("/run/orpi-net-proxy");
         if (QFileInfo(shared).isDir())
             proxyPolicyPath_ = shared + QStringLiteral("/policy.json");

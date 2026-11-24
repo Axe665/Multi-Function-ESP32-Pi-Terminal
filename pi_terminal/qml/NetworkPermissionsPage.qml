@@ -465,7 +465,7 @@ RightSlidePage {
                     fontPixelSize: Theme.fontCaption
                     color: networkPolicy.helperInstalled ? Theme.outline : Theme.warning
                     text: networkPolicy.helperInstalled
-                          ? I18n.t("策略写入：已安装 helper，保存时需验证管理员 PIN 并通过系统认证。")
+                          ? I18n.t("策略写入：已安装 helper，保存时只需验证管理员 PIN（系统认证已在安装时完成）。")
                           : I18n.t("策略写入：未安装 net-policy-helper，保存会失败。请先安装后再试。")
                 }
             }

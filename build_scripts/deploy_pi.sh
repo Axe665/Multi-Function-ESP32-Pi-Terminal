@@ -222,8 +222,10 @@ install -Dm644 "$ROOT/pi_terminal/packaging/orpi-wifi-failover.service" "$UNITS/
 install -Dm644 "$ROOT/pi_terminal/packaging/orpi-wifi-failover.timer" "$UNITS/orpi-wifi-failover.timer"
 # 代理启动时策略文件不存在 → reloadPolicy() 提前 return，之后宿主写 policy 不热载。
 # drop-in 负责先落一份合法空策略（注意 printf 不能用 %s，见文件内注释）。
-install -Dm644 "$ROOT/pi_terminal/packaging/orange-pi-net-proxy.service.d/10-policy-bootstrap.conf" \
-    "$UNITS/orange-pi-net-proxy.service.d/10-policy-bootstrap.conf"
+# 旧版用一个 drop-in 引导策略文件，但它在 DynamicUser 下无权 chown，会把
+# policy.json 的属主改成代理用户，宿主反而写不进去。现在由主单元的
+# ExecStartPre（+ 前缀，root）统一处理，升级时清掉旧 drop-in。
+rm -f "$UNITS/orange-pi-net-proxy.service.d/10-policy-bootstrap.conf"
 # 内核出站兜底：按 cgroup 只放行回环与局域网。脚本放 /usr/local/sbin，
 # 单元绑 app.slice（不是具体 unit，否则 unit 重启后规则静默失效）。
 install -Dm755 "$ROOT/pi_terminal/packaging/net-egress.sh" /usr/local/sbin/orpi-net-egress.sh

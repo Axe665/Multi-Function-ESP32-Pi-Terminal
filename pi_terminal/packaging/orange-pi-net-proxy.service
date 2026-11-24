@@ -9,24 +9,28 @@ After=network.target
 DynamicUser=yes
 
 # 策略文件目录：主程序（普通用户）要写得进，代理（DynamicUser）要读得到。
+#
+# 这里**不用** RuntimeDirectory=orpi-net-proxy。踩过的坑：DynamicUser=yes 时
+# systemd 在 ExecStartPre 之后会把 RuntimeDirectory 的属主再改回动态用户，
+# 于是下面 ExecStartPre 里的 chown 会被静默覆盖 —— 目录最终是
+# orange-pi-net-proxy:orange-pi-net-proxy 0755，宿主（终端用户）既不能建临时
+# 文件也不能 rename，QSaveFile 直接 open 失败，运行期策略永远写不出去。
+# 表现出来就是「改了联网权限还是不通」，日志只有一行
+# "net-proxy: policy cannot write /run/orpi-net-proxy/policy.json"。
+# 改由带 + 前缀（root、绕过沙箱）的 ExecStartPre 自己 install -d，systemd 就
+# 不再插手；/run 是 tmpfs，每次启动重建，不需要 RuntimeDirectory 的清理。
+#
 # 审计缺陷 5：原来是 0777 公共目录，任何本机用户都能改写 policy.json，
-# 绕开 root 策略与 gate。现改为 0755 —— 目录与文件只有终端用户可写，
-# 其他本机用户只能读。
-# 为什么不把文件做成 root:root 0644：宿主是同用户的普通进程，root 拥有的
-# 文件它写不了；改走 pkexec helper 会在每次运行期策略回写时弹管理员认证
-# （helper 目前也只写 /etc 策略），属于行为变更，不在本次最小修复范围。
-# 属主=终端用户意味着「同一登录用户的恶意进程」仍能改写，这与
-# docs/networking.md 声明的威胁模型一致（只防应用遗漏与绕过，不防同 UID 进程）。
+# 绕开 root 策略与 gate。现为 0755 且属主是终端用户 —— 只有终端用户可写，
+# 其他本机用户只能读。属主=终端用户意味着「同一登录用户的恶意进程」仍能改写，
+# 这与 docs/networking.md 的威胁模型一致（防应用遗漏与绕过，不防同 UID 进程）。
+#
 # UID 1000 与 orpi-egress.service 的 user-1000 绑定的是同一个终端用户；
 # 目标机若用别的用户，部署时同步改这里。
-RuntimeDirectory=orpi-net-proxy
-RuntimeDirectoryMode=0755
-
-# systemd 先按 RuntimeDirectory 建目录（属主 DynamicUser），这里再用 root
-# 把目录和策略文件收给终端用户：
-# - 目录 0755 属主终端用户：宿主可用 QSaveFile 原子替换策略文件；
-# - 文件显式 0644：宿主可写、代理可读、其他用户只读。
-ExecStartPre=+/bin/sh -c 'install -d -o 1000 -g 1000 -m 0755 /run/orpi-net-proxy; [ -e /run/orpi-net-proxy/policy.json ] || install -o 1000 -g 1000 -m 0644 /dev/null /run/orpi-net-proxy/policy.json; chown 1000:1000 /run/orpi-net-proxy/policy.json; chmod 0644 /run/orpi-net-proxy/policy.json'
+#
+# 文件内容必须一开始就是合法 JSON：空文件会让代理 reloadPolicy() 解析失败并
+# fail-closed 到全拒（六条通道全关）。[ -s ] 判断「不存在或为空」，两种情况都重写。
+ExecStartPre=+/bin/sh -c 'install -d -o 1000 -g 1000 -m 0755 /run/orpi-net-proxy; [ -s /run/orpi-net-proxy/policy.json ] || printf "{\42channels\42:{},\42version\42:4}" > /run/orpi-net-proxy/policy.json; chown 1000:1000 /run/orpi-net-proxy/policy.json; chmod 0644 /run/orpi-net-proxy/policy.json'
 
 # 与 cmake --install 的 BINDIR 一致；默认前缀 /usr 时就是 /usr/bin。
 # 装到别的前缀时改这一行。主进程用 applicationDirPath()/network_proxy 查找它。
