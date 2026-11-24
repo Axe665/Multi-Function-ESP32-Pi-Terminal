@@ -5158,7 +5158,7 @@ ApplicationWindow {
                     PaintToolButton {iconName:"redo";accessibleLabel:I18n.t("重做");enabled:paintRedo.length>0;uiScale:win.uiScale;onClicked:paintRedoStroke()}
                     PaintToolButton {iconName:"clear";accessibleLabel:I18n.t("清空画布");uiScale:win.uiScale;onClicked:paintClear()}
                     PaintToolButton {iconName:"save";accessibleLabel:I18n.t("保存 PNG");uiScale:win.uiScale;onClicked:{const result=systemTools.saveCameraFrame(paintCanvas.toDataURL("image/png"),systemTools.cameraPhotoPath());paintStatus.text=result===""?I18n.t("已保存到图片目录"):result}}
-                    PaintToolButton {iconName:"tag";accessibleLabel:I18n.t("导出到 U 盘");uiScale:win.uiScale;onClicked:win.openUsbExport("paint")}
+                    PaintToolButton {iconName:"storage";accessibleLabel:I18n.t("导出到 U 盘");uiScale:win.uiScale;onClicked:win.openUsbExport("paint")}
                 }
                 Item {id:paintToolsContainer;width:paintColumn.width;implicitHeight:paintTools.implicitHeight
                 Flow {id:paintTools;width:parent.width;spacing:Theme.gap/2
@@ -5227,24 +5227,8 @@ ApplicationWindow {
             boundsBehavior:Flickable.StopAtBounds;flickableDirection:Flickable.VerticalFlick
             ColumnLayout {id:notesColumn;width:notesFlick.width;height:notesFlick.height;spacing:4
                 CarText {text:I18n.t("保存位置：")+systemTools.userFilePath("note.txt");subdued:true;Layout.fillWidth:true;elide:Text.ElideMiddle}
-                EditorToolbar {objectName:"noteEditorToolbar";Layout.fillWidth:true;editor:noteEditor;formatter:documentFormatter;rich:true;allowRichSave:true;onSaveRequested:saveNote();onSaveRichRequested:noteSaveAsDialog.open()}
-                // 便笺默认存当前用户的数据目录；想带走就用这里导出到 U 盘。
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: Theme.gap / 2
-                    CarText {
-                        Layout.fillWidth: true
-                        text: I18n.t("导出为纯文本，U 盘拿到别的机器也能直接打开。")
-                        subdued: true
-                        fontPixelSize: Theme.fontCaption
-                        elide: Text.ElideRight
-                    }
-                    CarButton {
-                        objectName: "noteExportUsb"
-                        text: I18n.t("导出到 U 盘")
-                        onClicked: win.openUsbExport("note")
-                    }
-                }
+                EditorToolbar {objectName:"noteEditorToolbar";Layout.fillWidth:true;editor:noteEditor;formatter:documentFormatter;rich:true;allowRichSave:true;onSaveRequested:saveNote();onSaveRichRequested:noteSaveAsDialog.open();allowUsbExport:true;onUsbExportRequested:win.openUsbExport("note")}
+
                 ScrollView {id:notesScroll;Layout.fillWidth:true;Layout.fillHeight:true;Layout.minimumHeight:80;clip:true
                     TextArea {id:noteEditor;text:documentFormatter.richText(noteText,false);textFormat:TextEdit.RichText;selectByMouse:true;persistentSelection:true;wrapMode:Text.Wrap;font.pointSize:Theme.body;color:"#1f1f1f";selectionColor:Theme.accent;selectedTextColor:Theme.accentInk;padding:16;topPadding:16;bottomPadding:16;topInset:0;bottomInset:0
                         background:Rectangle {color:"#fffdf8";radius:Theme.shapeSmall}

@@ -12,6 +12,10 @@ ColumnLayout {
     property bool allowRichSave: false
     signal saveRequested()
     signal saveRichRequested()
+    // 导出到可移动存储（便签用）。带 allowUsbExport 而不是复用 allowRichSave：
+    // 「能另存 HTML」和「能带走一份」是两件事，将来别的编辑器只想要其中一边。
+    signal usbExportRequested()
+    property bool allowUsbExport: false
     spacing: 4
     function apply(action, value) {
         formatter.format(editor.textDocument, editor.selectionStart, editor.selectionEnd, action, value || 0)
@@ -55,6 +59,11 @@ ColumnLayout {
             visible: root.allowRichSave
             onTriggered: root.saveRichRequested()
         }
+        MenuItem {
+            text: I18n.t("导出到 U 盘")
+            visible: root.allowUsbExport
+            onTriggered: root.usbExportRequested()
+        }
     }
     RowLayout {
         Layout.fillWidth: true; spacing: 4
@@ -65,6 +74,8 @@ ColumnLayout {
         Button {visible:!root.compactToolbar;text:I18n.t("复制");implicitHeight:48;enabled:root.editor.selectedText.length>0;onClicked:root.editor.copy()}
         Button {visible:!root.compactToolbar;text:I18n.t("粘贴");implicitHeight:48;enabled:root.editor.canPaste;onClicked:root.editor.paste()}
         Item {Layout.fillWidth:true}
+        IconButton {visible:!root.compactToolbar&&root.allowUsbExport;iconName:"storage"
+            label:I18n.t("导出到 U 盘");onClicked:root.usbExportRequested()}
         Button {visible:!root.compactToolbar&&root.allowRichSave;text:I18n.t("另存 HTML");implicitHeight:48;onClicked:root.saveRichRequested()}
         IconButton {iconName:"search";label:I18n.t("查找与替换");onClicked:root.searching=!root.searching}
         IconButton {visible:root.compactToolbar;iconName:"more_vert";label:I18n.t("更多编辑操作");onClicked:moreMenu.open()}
