@@ -1081,6 +1081,46 @@ ApplicationWindow {
         const p2=n=>(n<10?"0":"")+n
         return d.getFullYear()+p2(d.getMonth()+1)+p2(d.getDate())+"-"+p2(d.getHours())+p2(d.getMinutes())
     }
+    // ---- 便签/绘图导出到 U 盘 ----
+    //
+    // 落点走 systemTools.writeRemovableText（与「导出建议报告」同一套：
+    // "@usb/<设备 id>/<文件名>"，由 removableStorage 解析挂载点、确认可写），
+    // 不在这里自己拼 /media/... 路径。
+    property string usbExportKind: ""
+    property string usbExportResult: ""
+    property bool usbExportOk: false
+
+    function openUsbExport(kind) {
+        if (typeof systemTools === "undefined" || !systemTools) return
+        usbExportKind = kind
+        usbExportResult = ""
+        usbExportPopup.open()
+    }
+
+    function doUsbExport(kind, deviceId) {
+        if (typeof systemTools === "undefined" || !systemTools) return false
+        let name = ""
+        let payload = ""
+        if (kind === "note") {
+            // 导出成纯文本：U 盘多半要拿到别的机器上看，不带 HTML 更省事。
+            name = "note-" + adviceExportStamp() + ".txt"
+            payload = documentFormatter.serialize(noteEditor.textDocument, false)
+        } else if (kind === "paint") {
+            // 绘图存成同一份 JSON，和本机用户目录里的 paint.json 完全一致，
+            // 拿回来可以直接替换。
+            name = "paint-" + adviceExportStamp() + ".json"
+            payload = JSON.stringify(paintStrokes)
+        } else {
+            return false
+        }
+        usbExportOk = systemTools.writeRemovableText("@usb/" + String(deviceId) + "/" + name,
+                                                     payload)
+        usbExportResult = usbExportOk ? I18n.t("已导出到 U 盘：%1").arg(name)
+                                      : I18n.t("保存失败，请检查 U 盘是否可写")
+        if (usbExportOk) announce(I18n.t("已导出到 U 盘：%1").arg(name))
+        return usbExportOk
+    }
+
     function exportAdviceToUsb(deviceId) {
         if(typeof systemTools==="undefined"||!systemTools)return
         const name="advice-"+adviceExportStamp()+".json"
@@ -5118,6 +5158,7 @@ ApplicationWindow {
                     PaintToolButton {iconName:"redo";accessibleLabel:I18n.t("重做");enabled:paintRedo.length>0;uiScale:win.uiScale;onClicked:paintRedoStroke()}
                     PaintToolButton {iconName:"clear";accessibleLabel:I18n.t("清空画布");uiScale:win.uiScale;onClicked:paintClear()}
                     PaintToolButton {iconName:"save";accessibleLabel:I18n.t("保存 PNG");uiScale:win.uiScale;onClicked:{const result=systemTools.saveCameraFrame(paintCanvas.toDataURL("image/png"),systemTools.cameraPhotoPath());paintStatus.text=result===""?I18n.t("已保存到图片目录"):result}}
+                    PaintToolButton {iconName:"tag";accessibleLabel:I18n.t("导出到 U 盘");uiScale:win.uiScale;onClicked:win.openUsbExport("paint")}
                 }
                 Item {id:paintToolsContainer;width:paintColumn.width;implicitHeight:paintTools.implicitHeight
                 Flow {id:paintTools;width:parent.width;spacing:Theme.gap/2
@@ -5187,6 +5228,23 @@ ApplicationWindow {
             ColumnLayout {id:notesColumn;width:notesFlick.width;height:notesFlick.height;spacing:4
                 CarText {text:I18n.t("保存位置：")+systemTools.userFilePath("note.txt");subdued:true;Layout.fillWidth:true;elide:Text.ElideMiddle}
                 EditorToolbar {objectName:"noteEditorToolbar";Layout.fillWidth:true;editor:noteEditor;formatter:documentFormatter;rich:true;allowRichSave:true;onSaveRequested:saveNote();onSaveRichRequested:noteSaveAsDialog.open()}
+                // 便笺默认存当前用户的数据目录；想带走就用这里导出到 U 盘。
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: Theme.gap / 2
+                    CarText {
+                        Layout.fillWidth: true
+                        text: I18n.t("导出为纯文本，U 盘拿到别的机器也能直接打开。")
+                        subdued: true
+                        fontPixelSize: Theme.fontCaption
+                        elide: Text.ElideRight
+                    }
+                    CarButton {
+                        objectName: "noteExportUsb"
+                        text: I18n.t("导出到 U 盘")
+                        onClicked: win.openUsbExport("note")
+                    }
+                }
                 ScrollView {id:notesScroll;Layout.fillWidth:true;Layout.fillHeight:true;Layout.minimumHeight:80;clip:true
                     TextArea {id:noteEditor;text:documentFormatter.richText(noteText,false);textFormat:TextEdit.RichText;selectByMouse:true;persistentSelection:true;wrapMode:Text.Wrap;font.pointSize:Theme.body;color:"#1f1f1f";selectionColor:Theme.accent;selectedTextColor:Theme.accentInk;padding:16;topPadding:16;bottomPadding:16;topInset:0;bottomInset:0
                         background:Rectangle {color:"#fffdf8";radius:Theme.shapeSmall}
@@ -5836,6 +5894,74 @@ ApplicationWindow {
         }
         }
     }
+    // 便笺 / 绘图共用的「导出到 U 盘」。用 Popup 而不是内联展开：
+    // 便签工具栏和绘图工具条都是定高容器，塞一块列表会把画布挤变形。
+    Popup {
+        id: usbExportPopup
+        objectName: "usbExportPopup"
+        parent: Overlay.overlay
+        anchors.centerIn: Overlay.overlay
+        modal: true
+        dim: true
+        closePolicy: Popup.NoAutoClose
+        padding: Theme.gap
+        width: Math.min(560 * uiScale, (parent ? parent.width : 800) - Theme.gap * 4)
+        height: Math.min(exportColumn.implicitHeight + topPadding + bottomPadding,
+                         (parent ? parent.height : 600) - Theme.gap * 4)
+        background: GlassSurface {color:Theme.surface;radius:Theme.shapeLarge;borderColor:Theme.outline}
+        contentItem: Flickable {
+            clip: true
+            contentWidth: width
+            contentHeight: exportColumn.implicitHeight
+            boundsBehavior: Flickable.StopAtBounds
+            ColumnLayout {
+                id: exportColumn
+                width: parent.width
+                spacing: Theme.gap / 2
+                CarText {
+                    heading: true
+                    Layout.fillWidth: true
+                    text: win.usbExportKind === "paint" ? I18n.t("把绘图导出到 U 盘")
+                                                        : I18n.t("把便笺导出到 U 盘")
+                }
+                CarText {
+                    visible: (typeof systemTools === "undefined" || !systemTools
+                              || systemTools.removableDevices.length === 0)
+                    text: I18n.t("没有检测到 U 盘，请插入后再试")
+                    subdued: true
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                }
+                UsbDevicePicker {
+                    Layout.fillWidth: true
+                    visible: (typeof systemTools !== "undefined" && systemTools)
+                             && systemTools.removableDevices.length > 0
+                    devices: (typeof systemTools !== "undefined" && systemTools)
+                             ? systemTools.removableDevices : []
+                    storage: (typeof systemTools !== "undefined" && systemTools) ? systemTools : null
+                    writableOnly: true
+                    caption: I18n.t("导出到")
+                    onPicked: function(id) { win.doUsbExport(win.usbExportKind, id) }
+                }
+                CarText {
+                    visible: win.usbExportResult !== ""
+                    text: win.usbExportResult
+                    color: win.usbExportOk ? Theme.accent : Theme.danger
+                    fontPixelSize: Theme.fontCaption
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                }
+                CarButton {
+                    objectName: "usbExportClose"
+                    text: I18n.t("关闭")
+                    Layout.alignment: Qt.AlignRight
+                    onClicked: usbExportPopup.close()
+                }
+            }
+        }
+        onClosed: win.usbExportResult = ""
+    }
+
     Dialog {
         id:browserHistoryDialog;objectName:"browserHistoryDialog"
         modal:true;parent:Overlay.overlay
