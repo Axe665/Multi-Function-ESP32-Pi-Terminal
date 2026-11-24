@@ -404,6 +404,15 @@ ApplicationWindow {
         modulePageHost.unload()
         activeSession = ""
         activeActions = []
+        // 便签/绘图/计算器历史/天气城市都按用户存，换人必须重读。
+        reloadUserScopedData()
+    }
+
+    // 「清除我的数据」：库内数据由 C++ 清，文件级数据由宿主删目录后发这个信号，
+    // 界面这边只需要把内存状态换成清空后的值。
+    Connections {
+        target: securityService
+        function onOwnDataPurged() { win.reloadUserScopedData() }
     }
 
     Connections {
@@ -1254,6 +1263,8 @@ ApplicationWindow {
     property bool paintRectangle: false
     property var paintStrokes: []
     property var paintRedo: []
+    // 一笔结束（或 undo/clear）才落盘，不是每帧写。
+    onPaintStrokesChanged: savePaint()
     readonly property real paintCanvasWidth:paintCanvas.width
     readonly property real paintCanvasHeight:paintCanvas.height
     readonly property real paintToolbarHeight:paintColumn.height-paintCanvas.parent.height
@@ -1580,15 +1591,63 @@ ApplicationWindow {
         if(row.directory)wallpaperFolder=relative
         else if(systemTools.setFileWallpaper(relative))wallpaperPicker.close()
     }
+    // ---- 用户作用域数据（便签/绘图/计算器历史/天气城市）----
+    //
+    // 这四项都按当前登录用户存：便签与绘图在 <AppData>/users/<id>/files/，
+    // 计算器与天气走 SystemTools 的用户级 QSettings。换人或清除数据后必须
+    // 重新读，否则界面上还是上一个人的内容 —— 之前就是漏了这一步。
     function loadNote() {
-        const text=systemTools.read(noteFile)
-        noteText=text==="无法读取"||text===I18n.t("无法读取")?"":text
+        if (typeof systemTools === "undefined" || !systemTools) { noteText = ""; return }
+        noteText = systemTools.userFileRead("note.txt")
+    }
+
+    function readCalcHistory() {
+        if (typeof systemTools === "undefined" || !systemTools) return []
+        const raw = systemTools.settingsRead("calc/history", "")
+        if (raw.length === 0) return []
+        try {
+            const parsed = JSON.parse(raw)
+            return Array.isArray(parsed) ? parsed : []
+        } catch (e) { return [] }
+    }
+
+    function loadPaint() {
+        if (typeof systemTools === "undefined" || !systemTools) return
+        paintRedo = []
+        const raw = systemTools.userFileRead("paint.json")
+        if (raw.length === 0) { paintStrokes = []; return }
+        try {
+            const parsed = JSON.parse(raw)
+            paintStrokes = Array.isArray(parsed) ? parsed : []
+        } catch (e) { paintStrokes = [] }
+        if (paintCanvas) paintCanvas.redraw()
+    }
+
+    function savePaint() {
+        if (typeof systemTools === "undefined" || !systemTools) return
+        systemTools.userFileWrite("paint.json", JSON.stringify(paintStrokes))
+    }
+
+    function reloadUserScopedData() {
+        loadNote()
+        loadPaint()
+        calcHistory = readCalcHistory()
+        if (weatherEngine) weatherEngine.load()
     }
     function saveNote(path) {
-        const target=path||noteFile
-        const rich=/\.html?$/i.test(target)
-        if(systemTools.write(target,documentFormatter.serialize(noteEditor.textDocument,rich))) {noteFile=target;notesStatus.text=I18n.t("便笺已保存");announce(I18n.t("便笺已保存"));return true}
-        else notesStatus.text=I18n.t("保存失败：请检查写入权限、文件路径及 64 KiB 文本大小限制。")
+        if (typeof systemTools === "undefined" || !systemTools) return false
+        // 没给路径 = 存到当前用户的便签文件；给了路径 = 另存为（导出到 home）。
+        const exported = path && path.length > 0
+        const rich = /\.html?$/i.test(exported ? path : "note.txt")
+        const payload = documentFormatter.serialize(noteEditor.textDocument, rich)
+        const ok = exported ? systemTools.write(path, payload)
+                            : systemTools.userFileWrite("note.txt", payload)
+        if (ok) {
+            notesStatus.text = I18n.t("便笺已保存")
+            announce(I18n.t("便笺已保存"))
+            return true
+        }
+        notesStatus.text = I18n.t("保存失败：请检查写入权限、文件路径及 64 KiB 文本大小限制。")
         return false
     }
     function paintUndo() {
@@ -5126,7 +5185,7 @@ ApplicationWindow {
             interactive:contentHeight>height+1
             boundsBehavior:Flickable.StopAtBounds;flickableDirection:Flickable.VerticalFlick
             ColumnLayout {id:notesColumn;width:notesFlick.width;height:notesFlick.height;spacing:4
-                CarText {text:I18n.t("保存位置：")+systemTools.filesRoot+"/"+noteFile;subdued:true;Layout.fillWidth:true;elide:Text.ElideMiddle}
+                CarText {text:I18n.t("保存位置：")+systemTools.userFilePath("note.txt");subdued:true;Layout.fillWidth:true;elide:Text.ElideMiddle}
                 EditorToolbar {objectName:"noteEditorToolbar";Layout.fillWidth:true;editor:noteEditor;formatter:documentFormatter;rich:true;allowRichSave:true;onSaveRequested:saveNote();onSaveRichRequested:noteSaveAsDialog.open()}
                 ScrollView {id:notesScroll;Layout.fillWidth:true;Layout.fillHeight:true;Layout.minimumHeight:80;clip:true
                     TextArea {id:noteEditor;text:documentFormatter.richText(noteText,false);textFormat:TextEdit.RichText;selectByMouse:true;persistentSelection:true;wrapMode:Text.Wrap;font.pointSize:Theme.body;color:"#1f1f1f";selectionColor:Theme.accent;selectedTextColor:Theme.accentInk;padding:16;topPadding:16;bottomPadding:16;topInset:0;bottomInset:0

@@ -730,5 +730,7 @@ bool SecurityService::purgeOwnData() {
           QString::fromLatin1(security::AuditResult::Ok));
     setMessage(QString());
     emit changed();
+    // 文件级数据（便签/绘图/页面设置/音乐登录态）不在库里，由宿主接这个信号删。
+    emit ownDataPurged();
     return true;
 }

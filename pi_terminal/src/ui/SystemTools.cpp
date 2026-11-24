@@ -190,14 +190,128 @@ bool pageSettingKeyAllowed(const QString &key) {
 }
 QString SystemTools::settingsRead(const QString &key, const QString &fallback) const {
     if (!pageSettingKeyAllowed(key)) return fallback;
-    return settings_.value(key, fallback).toString();
+    // 未登录/访客：页面状态一律不持久化，读到的是默认值。
+    if (!userSettings_) return fallback;
+    return userSettings_->value(key, fallback).toString();
 }
 bool SystemTools::settingsWrite(const QString &key, const QString &value) {
     if (!pageSettingKeyAllowed(key)) { qWarning("page settings: rejected key %s", qPrintable(key.left(96))); return false; }
     if (value.toUtf8().size() > kPageSettingMaxBytes) { qWarning("page settings: value too large for %s", qPrintable(key)); return false; }
-    settings_.setValue(key, value);
-    settings_.sync();
+    if (!userSettings_) return false;
+    userSettings_->setValue(key, value);
+    userSettings_->sync();
     return true;
+}
+
+// ---- 用户数据作用域 ----
+//
+// 为什么要有这一层：便签、绘图、计算器历史、天气城市、音乐登录态原本都写在
+// 设备级位置（home 下的固定文件或共享的 QSettings），于是切用户不换、清数据
+// 不删。这里给它们一个统一的根：<AppLocalData>/users/<userId>/，页面设置另用
+// <AppConfig>/users/<userId>/settings.ini。
+//
+// userId 是不透明串，仍然做一次字符集校验 —— 它会拼进路径。
+namespace {
+bool validUserIdSegment(const QString &userId) {
+    if (userId.isEmpty() || userId.size() > 64) return false;
+    for (const QChar c : userId) {
+        if (!(c.isLetterOrNumber() && c.unicode() < 128) && c != QLatin1Char('-')
+            && c != QLatin1Char('_'))
+            return false;
+    }
+    return true;
+}
+// 用户文件只允许单层文件名：挡掉 "../"、绝对路径和子目录。
+bool validUserFileName(const QString &name) {
+    if (name.isEmpty() || name.size() > 96) return false;
+    if (name.contains(QLatin1Char('/')) || name.contains(QLatin1Char('\\'))) return false;
+    if (name == QLatin1String(".") || name == QLatin1String("..")) return false;
+    for (const QChar c : name) {
+        if (!(c.isLetterOrNumber() && c.unicode() < 128) && c != QLatin1Char('-')
+            && c != QLatin1Char('_') && c != QLatin1Char('.'))
+            return false;
+    }
+    return true;
+}
+QString userConfigDir(const QString &userId) {
+    return QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation)
+        + QStringLiteral("/users/") + userId;
+}
+}  // namespace
+
+void SystemTools::setActiveUserId(const QString &userId) {
+    if (activeUserId_ == userId) return;
+    activeUserId_.clear();
+    userSettings_.reset();
+    if (validUserIdSegment(userId)) {
+        const QString dir = userConfigDir(userId);
+        QDir().mkpath(dir);
+        const QString path = dir + QStringLiteral("/settings.ini");
+        userSettings_.reset(new QSettings(path, QSettings::IniFormat));
+        QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner);
+        activeUserId_ = userId;
+    }
+    emit changed();
+}
+
+QString SystemTools::userDataRoot() const {
+    if (!validUserIdSegment(activeUserId_)) return {};
+    return QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)
+        + QStringLiteral("/users/") + activeUserId_;
+}
+
+QString SystemTools::userFilePath(const QString &name) const {
+    if (!validUserFileName(name)) return {};
+    const QString root = userDataRoot();
+    if (root.isEmpty()) return {};
+    return root + QStringLiteral("/files/") + name;
+}
+
+QString SystemTools::userFileRead(const QString &name) const {
+    const QString path = userFilePath(name);
+    if (path.isEmpty()) return {};
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) return {};
+    return QString::fromUtf8(file.readAll());
+}
+
+bool SystemTools::userFileWrite(const QString &name, const QString &text) {
+    const QString path = userFilePath(name);
+    if (path.isEmpty()) return false;
+    if (!QDir().mkpath(QFileInfo(path).absolutePath())) return false;
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly)) return false;
+    file.setPermissions(QFile::ReadOwner | QFile::WriteOwner);
+    file.write(text.toUtf8());
+    return file.commit();
+}
+
+bool SystemTools::userFileExists(const QString &name) const {
+    const QString path = userFilePath(name);
+    return !path.isEmpty() && QFileInfo::exists(path);
+}
+
+void SystemTools::reloadUserScope()
+{
+    userSettings_.reset();
+    if (!validUserIdSegment(activeUserId_)) return;
+    const QString dir = userConfigDir(activeUserId_);
+    QDir().mkpath(dir);
+    const QString path = dir + QStringLiteral("/settings.ini");
+    userSettings_.reset(new QSettings(path, QSettings::IniFormat));
+    QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner);
+    emit changed();
+}
+
+bool SystemTools::removeUserDataRoot(const QString &userId) const {
+    if (!validUserIdSegment(userId)) return false;
+    bool ok = true;
+    const QString localRoot = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)
+        + QStringLiteral("/users/") + userId;
+    if (QFileInfo::exists(localRoot)) ok = QDir(localRoot).removeRecursively() && ok;
+    const QString configRoot = userConfigDir(userId);
+    if (QFileInfo::exists(configRoot)) ok = QDir(configRoot).removeRecursively() && ok;
+    return ok;
 }
 void SystemTools::setUiLanguage(const QString &language) {
     const auto normalized = language == QStringLiteral("en") ? QStringLiteral("en") : QStringLiteral("zh");

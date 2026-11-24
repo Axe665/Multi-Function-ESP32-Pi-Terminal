@@ -25,8 +25,15 @@ constexpr qint64 kMaxSeekCacheBytes = 512LL * 1024 * 1024;
 QString idText(const QJsonValue &value) {
     return value.isString() ? value.toString() : QString::number(static_cast<qint64>(value.toDouble()));
 }
-QString credentialPath() {
-    return QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation) + "/music-session";
+// 登录态只按用户分目录；userId 会拼进路径，仍然做一次字符集校验。
+bool validCredentialUserId(const QString &userId) {
+    if (userId.isEmpty() || userId.size() > 64) return false;
+    for (const QChar c : userId) {
+        if (!(c.isLetterOrNumber() && c.unicode() < 128) && c != QLatin1Char('-')
+            && c != QLatin1Char('_'))
+            return false;
+    }
+    return true;
 }
 }
 
@@ -43,10 +50,27 @@ struct MusicService::SeekCacheJob {
     quint64 generation = 0;
 };
 
-MusicService::MusicService(QObject *parent) : QObject(parent) {
+QString MusicService::credentialPath() const
+{
+    if (!validCredentialUserId(activeUserId_)) return {};
+    return QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation)
+        + QStringLiteral("/users/") + activeUserId_ + QStringLiteral("/music-session");
+}
+
+MusicService::MusicService(QObject *parent) : QObject(parent) {}
+
+void MusicService::setActiveUserId(const QString &userId)
+{
+    if (activeUserId_ == userId) return;
+    activeUserId_ = validCredentialUserId(userId) ? userId : QString();
+    // 切用户：先把上一位的登录态丢掉，再按新用户读凭据 —— 否则界面会显示
+    // 上一个人的账号，并且拿他的 cookie 去发请求。
+    cookie_.clear();
+    account_.clear();
     QFile file(credentialPath());
     if (file.open(QIODevice::ReadOnly)) cookie_ = QString::fromUtf8(file.readAll());
     if (!cookie_.isEmpty()) account_ = QStringLiteral("已保存登录");
+    emit changed();
 }
 
 MusicService::~MusicService() {

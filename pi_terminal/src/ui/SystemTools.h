@@ -6,6 +6,7 @@
 #include <QTimer>
 #include <functional>
 #include <QSettings>
+#include <QScopedPointer>
 #include <QBluetoothLocalDevice>
 #include <QNetworkAccessManager>
 #include <QVariantMap>
@@ -113,6 +114,30 @@ public:
     // 以免页面脚本改写 trusted/* 等宿主信任记录；写入有大小上限。
     Q_INVOKABLE QString settingsRead(const QString &key, const QString &fallback = QString()) const;
     Q_INVOKABLE bool settingsWrite(const QString &key, const QString &value);
+
+    // ---- 用户数据作用域 ----
+    //
+    // 页面级状态（时间/天气/布局/关于/计算器/音乐/助手偏好）与便签、绘图这类
+    // 用户文件，都必须挂在当前登录用户下：切用户要换成另一个人的，删号/清除
+    // 数据要一起删掉。宿主偏好（uiLanguage、energySaving、trusted/* 等）不在
+    // 这个作用域里，它们属于设备而不是某个账户。
+    //
+    // 未登录（或访客）时 activeUserId 为空：页面设置读写退化为「不持久化」，
+    // 用户文件读写返回失败，避免把某个人的数据写到设备级位置。
+    void setActiveUserId(const QString &userId);
+    QString activeUserId() const { return activeUserId_; }
+    // <AppLocalData>/users/<userId>；未登录返回空串。
+    Q_INVOKABLE QString userDataRoot() const;
+    // 用户文件的绝对路径（便签页显示「保存位置」用）。
+    Q_INVOKABLE QString userFilePath(const QString &name) const;
+    Q_INVOKABLE QString userFileRead(const QString &name) const;
+    Q_INVOKABLE bool userFileWrite(const QString &name, const QString &text);
+    Q_INVOKABLE bool userFileExists(const QString &name) const;
+    // 整目录删除（清除用户数据 / 删号）。返回是否成功（目录不存在也算成功）。
+    bool removeUserDataRoot(const QString &userId) const;
+    // 重建用户级 QSettings（清除数据或外部改动后调用）。QSettings 会把值缓存在
+    // 内存里，删了 ini 文件它照样返回旧值，必须换一个新实例。
+    Q_INVOKABLE void reloadUserScope();
     explicit SystemTools(QObject *parent = nullptr);
     ~SystemTools() override;
     QStringList logs() const { return logs_; }
@@ -278,6 +303,10 @@ private:
     mutable QHash<QString, bool> voiceReadyCache_;
     QStringList logs_;
     QSettings settings_;
+    // 页面级设置按用户分文件：<AppConfig>/users/<userId>/settings.ini。
+    // 与上面那台 settings_ 分开，宿主偏好绝不能跟着切用户变。
+    QScopedPointer<QSettings> userSettings_;
+    QString activeUserId_;
     QBluetoothLocalDevice bluetooth_;
     QVariantMap deviceStatus_;
     // 输入法选词是高频写入，逐次 sync 会反复打 SD 卡；

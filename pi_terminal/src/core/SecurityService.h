@@ -140,6 +140,9 @@ public:
 
 signals:
     void changed();
+    // 本用户数据已清空（含库内时序数据）。宿主据此删除该用户的文件级数据
+    // （便签/绘图/页面设置），否则「清除数据」对文件类数据无效。
+    void ownDataPurged();
     void backupStateChanged();
     void backupProgressChanged();
     void backupFinished(bool ok, int version, int historyCount, int recordCount, bool restore);

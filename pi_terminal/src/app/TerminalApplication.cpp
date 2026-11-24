@@ -1122,6 +1122,12 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
         // QML 门面刷新审批列表（访客直接清空）。
         deviceBindingUi_.setUser(readable ? session_.activeUserId() : QString(), guest);
         if (!readable) deviceBindingUi_.clearPresence();
+        // 用户数据作用域：便签/绘图/计算器历史/天气城市/音乐登录态都挂在
+        // 当前账户下。访客与未登录一律置空（不持久化、不落盘），
+        // 否则访客的改动会写进设备级位置，下一个人登录就看见了。
+        const QString scopeUser = readable ? session_.activeUserId() : QString();
+        systemTools_.setActiveUserId(scopeUser);
+        musicService_.setActiveUserId(scopeUser);
         connection_.setActiveUserId(session_.activeUserId());
         updateModuleDiscovery();
     });
@@ -1257,6 +1263,17 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
                        << result.value(QStringLiteral("error")).toString();
         }
     });
+    // 「清除我的数据」：库内时序数据由 SecurityService 清，文件级数据（便签、
+    // 绘图、页面设置、音乐登录态）在应用数据目录里，必须由宿主一起删掉，
+    // 否则清完数据便签还在。
+    QObject::connect(&securityService_, &SecurityService::ownDataPurged, &systemTools_,
+                     [this] {
+        const QString userId = session_.activeUserId();
+        if (!userId.isEmpty()) systemTools_.removeUserDataRoot(userId);
+        // QSettings 把值缓存在内存，删了 ini 文件它照样返回旧值。
+        systemTools_.reloadUserScope();
+    });
+
     QObject::connect(&session_, &security::SessionManager::userDeleted,
                      &securityService_, [this](const QString &userId) {
         securityService_.forgetUser(userId);
