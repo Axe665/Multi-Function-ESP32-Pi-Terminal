@@ -48,6 +48,15 @@ gate 不会读写真实配置。
 - 策略是 root:root 0644：完整性由 root 保证，应用只需读；普通用户/访客不能写。
 - 保存链路：QML → `NetworkPolicyController::save()` → 管理员 PIN → `pkexec`
   → `net-policy-helper`（校验 v2 schema）→ 原子写 → 重新加载 → 更新 gate/代理。
+- **`pkexec` 这一步不再要 root 密码**：`packaging/com.orangepi.terminal.network-policy.policy.in`
+  把 action 的 `allow_active` 设成 `yes`（`allow_any`/`allow_inactive` 仍是 `no`），
+  和星火应用商店 `store.spark-app.ssinstall.policy` 用的是同一套办法——安装时把策略文件
+  装进 `/usr/share/polkit-1/actions/`，之后 `pkexec` 只对
+  `/usr/libexec/orange-pi-terminal/net-policy-helper` 免密。**root 只在安装那一次需要**。
+  免密的能力上限被 helper 钉死：生产编译不接受 `--policy`（任意路径只存在于测试构建），
+  入参 ≤64 KiB、必须是 JSON 对象、过 `NetworkPolicy::parse` 结构校验，只能写
+  `/etc/orange-pi-terminal/network-policy.json` 这一个固定路径，不执行任何命令。
+  管理员 PIN 重验仍然是保存的前置条件，免密只是去掉了系统级的二次认证。
 - v1 策略可读：启用状态保留，旧 `hosts` 字段丢弃；新写入一律 v2。
 - 旧六个 QSettings 键只作为升级前的历史数据，不再参与判定。
 

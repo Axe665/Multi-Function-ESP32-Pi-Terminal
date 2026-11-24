@@ -63,8 +63,22 @@ for svc in orange-pi-net-proxy orange-pi-file-daemon; do
 done
 
 echo "== 5. polkit 策略 =="
-if has test -f /usr/share/polkit-1/actions/com.orangepi.terminal.network-policy.policy; then
+POLICY_FILE=/usr/share/polkit-1/actions/com.orangepi.terminal.network-policy.policy
+if has test -f "$POLICY_FILE"; then
     ok "network-policy.policy 已安装"
+    # 免密是设计目标（安装那次要 root，之后改联网权限不再要密码）。
+    # 单独断言，否则有人把 allow_active 改回 auth_admin 时验收仍然全绿。
+    if has grep -q "<allow_active>yes</allow_active>" "$POLICY_FILE"; then
+        ok "改联网权限免密（allow_active=yes）"
+    else
+        bad "策略仍是 auth_admin：改联网权限会再要一次 root 密码"
+    fi
+    if has grep -q "<allow_any>no</allow_any>" "$POLICY_FILE" \
+        && has grep -q "<allow_inactive>no</allow_inactive>" "$POLICY_FILE"; then
+        ok "远程/非活动会话仍被拒绝"
+    else
+        bad "allow_any/allow_inactive 不再是 no：免密范围被放大了"
+    fi
 else
     bad "polkit 策略缺失（helper 无法授权改规则）"
 fi

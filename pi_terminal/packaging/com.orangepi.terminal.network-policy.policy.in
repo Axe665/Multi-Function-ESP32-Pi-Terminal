@@ -7,10 +7,27 @@
   <action id="com.orangepi.terminal.network-policy">
     <description>Modify built-in application network policy</description>
     <message>Authentication is required to change which built-in applications may access the network.</message>
+    <!--
+      免密边界与星火应用商店一致（store.spark-app.ssinstall.policy 那套）：
+      安装时把本 action 装进 /usr/share/polkit-1/actions/，之后 pkexec 只对
+      exec.path 指定的 helper 免密，也就是「只在安装时要一次 root」。
+
+      收紧的三条仍然都在：
+        - allow_any=no      远程/任意会话一律拒绝；
+        - allow_inactive=no 锁屏或非活动会话一律拒绝；
+        - allow_active=yes  只有本地活动会话免密，这是「人就在设备前面」。
+
+      为什么敢开：helper 的能力被钉死在「把一段结构合法的联网策略 JSON 写进
+      /etc/orange-pi-terminal/network-policy.json」——生产编译不接受任意路径
+      （路径参数只在测试构建里编进来），入参还有 64 KiB 上限、
+      JSON 对象校验和 NetworkPolicy::parse 的结构校验。它不能执行任意命令，
+      也不能写别的文件。剩下的风险只是「本机活动用户能改哪些内置应用能联网」，
+      在单用户触屏终端上和原来的管理员 PIN 重验是同一量级的门槛。
+    -->
     <defaults>
       <allow_any>no</allow_any>
       <allow_inactive>no</allow_inactive>
-      <allow_active>auth_admin</allow_active>
+      <allow_active>yes</allow_active>
     </defaults>
     <annotate key="org.freedesktop.policykit.exec.path">@NET_POLICY_HELPER_INSTALL_PATH@</annotate>
   </action>
