@@ -19,11 +19,32 @@ bool isPublicIPv4(quint32 ip)
              || (ip & 0xffffff00U) == 0xc0000000U
              || (ip & 0xffffff00U) == 0xc0000200U
              || (ip & 0xffff0000U) == 0xc0a80000U
-             || (ip & 0xfffe0000U) == 0xc6120000U
+             // 198.18.0.0/15（RFC 2544）不在这里排除：它是 fake-IP 代理的
+             // 占位段，由 isProxyFakeIp() 单独判定，见下面的说明。
              || (ip & 0xffffff00U) == 0xc6336400U
              || (ip & 0xffffff00U) == 0xcb007100U
              || (ip & 0xf0000000U) == 0xe0000000U
              || (ip & 0xf0000000U) == 0xf0000000U);
+}
+
+// 198.18.0.0/15：RFC 2544 基准测试保留段，公网上没有任何真实服务使用它。
+// 系统 DNS 把某个域名解析到这里，唯一合理的解释是本机装了 fake-IP 模式的
+// 代理（Clash/Mihomo 默认 198.18.0.1/16，sing-box 也常用这台段），由它接管
+// 后续连接。域名本身仍是公网域名，中转由那个代理完成。
+//
+// 如果按「非公网」一刀拒绝，结果就是：桌面上一开代理，天气/校时/音乐/浏览器
+// 全部 403，用户被迫关掉代理才能用（docs/known-issues.md 第 5 条）。
+// 所以默认放行，并提供 ORANGE_PI_STRICT_PUBLIC_NETWORK=1 恢复严格判定，
+// 给出借/审计这类不接受代理占位地址的场景用。
+bool isProxyFakeIp(quint32 ip)
+{
+    return (ip & 0xfffe0000U) == 0xc6120000U;
+}
+
+// 默认宽松（避让本机代理）；设成 1 则把 fake-IP 段当非公网拒绝。
+bool strictPublicNetwork()
+{
+    return qEnvironmentVariableIntValue("ORANGE_PI_STRICT_PUBLIC_NETWORK") == 1;
 }
 
 bool isPrivateIPv4(quint32 ip)
@@ -119,11 +140,18 @@ bool isPublicAddress(const QHostAddress &address)
         || address.isSiteLocal() || address.isUniqueLocalUnicast()
         || address.isMulticast() || address.isBroadcast())
         return false;
-    if (address.protocol() == QAbstractSocket::IPv4Protocol)
-        return isPublicIPv4(address.toIPv4Address());
+    if (address.protocol() == QAbstractSocket::IPv4Protocol) {
+        const quint32 ip = address.toIPv4Address();
+        if (isProxyFakeIp(ip)) return !strictPublicNetwork();
+        return isPublicIPv4(ip);
+    }
     if (address.protocol() == QAbstractSocket::IPv6Protocol) {
         const Q_IPV6ADDR v6 = address.toIPv6Address();
-        if (isIPv4Mapped(v6)) return isPublicIPv4(mappedIPv4(v6));
+        if (isIPv4Mapped(v6)) {
+            const quint32 mapped = mappedIPv4(v6);
+            if (isProxyFakeIp(mapped)) return !strictPublicNetwork();
+            return isPublicIPv4(mapped);
+        }
         if (hasEmbeddedIPv4(v6) || isReservedIPv6(v6)) return false;
     }
     return true;

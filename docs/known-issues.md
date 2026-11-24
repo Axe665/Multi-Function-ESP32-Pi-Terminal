@@ -46,9 +46,16 @@
 - **现象**：`deny ... why=target-not-public line=CONNECT api.met.no:443`。
 - **根因**：代理软件 fake-IP 把域名解析到 `198.18.0.0/15`（RFC 2544 保留段），
   出站策略只允许公网 IP，遂拒绝。
-- **修法**：关掉 fake-IP（改 redir-host）后恢复正常；若必须共存，可加
-  `ORANGE_PI_TRUSTED_FAKE_IP=1` 白名单（尚未实现）。
-- **验证**：关闭后 `getent hosts timeapi.io` 返回 `51.75.52.74`，`net-proxy: allow`。
+- **修法（已实现避让）**：不再要求关代理或改 redir-host。`PublicNetwork` 把
+  `198.18.0.0/15` 识别为 fake-IP 占位段（`isProxyFakeIp`）并放行 —— 该段在公网上
+  没有真实服务，系统 DNS 返回它只可能是本地 fake-IP 代理造成的，域名本身仍是公网域名。
+  真正的内网/回环/链路本地仍然拒绝，边界没有整体放开。
+  需要严格判定的场景（出借、审计）设 `ORANGE_PI_STRICT_PUBLIC_NETWORK=1`，会把这一段
+  重新当作非公网。原计划的 `ORANGE_PI_TRUSTED_FAKE_IP=1` 语义相反（"信任"需显式开启），
+  这里改成正向的"严格"开关：默认可用，收紧要显式声明。
+- **验证**：`public_network_test` 覆盖默认放行、mapped 地址、严格模式与内网仍拒；
+  开着 Clash（`getent hosts www.baidu.com` → `198.18.0.19`）时 qml/timesync 通道
+  不再 `deny ... target-not-public`。
 
 ## 6. 测试超时误判（Pi 3B）
 
