@@ -437,13 +437,16 @@ ApplicationWindow {
             // 访客看不到设置/连接管理/用户与权限。卡片表必须跟着重建，
             // 否则登录后仍是启动时那份（登出状态的）列表。
             syncCards()
-            // 最近使用是内存 ListModel（不落盘），但它跨会话存活：
-            // 访客打开过什么会留给下一个登录的人看。登出即清。
-            if (!sessionManager.loggedIn) recentApps.clear()
-            // 登录态翻转（登出 → 换人登录）时再清一次：只靠
-            // sessionInvalidated 不够，进程异常退出后重登会带着上一次的窗口状态。
-            if (sessionManager.loggedIn !== win._lastLoggedIn) {
-                win._lastLoggedIn = sessionManager.loggedIn
+            // 最近使用是内存 ListModel（不落盘），但它跨会话存活：访客打开过
+            // 什么会留给下一个登录的人看。换人即清。
+            // 判断用「身份键」而不是 loggedIn：A → B、正式用户 → 访客这两种切换
+            // loggedIn 一直是 true，只比布尔值等于什么都没做。
+            const userKey = sessionManager.loggedIn
+                ? (sessionManager.guestSession ? "guest:" : "user:") + sessionManager.activeUserId
+                : ""
+            if (userKey !== win._lastUserKey) {
+                win._lastUserKey = userKey
+                recentApps.clear()
                 win.resetUserScopedUiState()
             }
         }
@@ -886,8 +889,11 @@ ApplicationWindow {
     Material.theme: Material.Dark; Material.accent: Theme.accent; Material.foreground: Theme.foreground
     Binding { target: Theme; property: "scaleFactor"; value: win.uiScale }
     property int section: 0
-    // 上一次观察到的登录态，用于在「换人登录」时重置界面（见 onChanged）。
-    property bool _lastLoggedIn: false
+    // 上一次观察到的「用户身份」（user:<id> / guest:<id> / 空）。用它而不是
+    // loggedIn 布尔值判断换人：正式用户 → 访客、A → B 这两种切换 loggedIn
+    // 始终是 true，只比布尔值会漏掉，上一位的便签/绘图/最近使用就留在屏幕上
+    // 被下一位（包括访客）看到。
+    property string _lastUserKey: ""
     // 浏览器懒加载：第一次打开浏览器才创建 WebEngineView（渲染进程）。
     // 主页/天气/媒体等页面不再在启动时就拉起 WebEngine。
     property bool browserLoaded: false
