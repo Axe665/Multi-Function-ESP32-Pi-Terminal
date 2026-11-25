@@ -756,11 +756,123 @@ int runGuiAudit(QQuickWindow *window, const QString &outputDirectory) {
     check(network.value("section").toInt()==3,"Files app did not open after network permissions page");
     check(!network.value("visible").toBool(),
           "Previous app's network menu remained visible over the next app");
+    // 文件页触摸滚动回归。这条路径此前完全没被覆盖（590 行只断言了视口高度），
+    // 而它是「列表划不动」唯一的自动化证据来源：delegate 上的 TapHandler 一旦
+    // 把 grabPermissions 改回默认值，外层 ScrollView 的 Flickable 就再也拿不到
+    // 拖动，这里会立刻挂掉。造 60 个条目让内容真的溢出，合成触摸从下往上拖，
+    // 只认 contentY 的真实位移；合成触摸在 xvfb 下偶发整段丢失（与 900 行浏览器
+    // 那条同样处理），所以允许重试 3 轮，判据始终是 >30px，不拿别的字段兜底。
+    {
+        // SystemTools::filesRoot() 是 home，safePath() 拒绝绝对路径与 ".."，
+        // 所以只能用一个 home 下的相对目录名；跑完删掉，不留痕迹。
+        const QString auditDirName=QStringLiteral(".orpi-ui-audit-scroll");
+        const QString auditDirPath=QDir::home().filePath(auditDirName);
+        QDir().mkpath(auditDirPath);
+        for(int i=0;i<60;++i) {
+            QFile entry(QDir(auditDirPath).filePath(QStringLiteral("audit-file-%1.txt").arg(i,2,10,QLatin1Char('0'))));
+            if(entry.open(QIODevice::WriteOnly)) entry.write("ui audit\n");
+        }
+        // 直接设状态再刷，不用 navigateFiles：QML 函数经 invokeMethod 调用时
+        // 参数类型对不上会静默不执行（返回 false 被忽略），上一版就是这么拿到
+        // 一个「空目录」、把「没内容可滚」误当成「划不动」的。
+        window->setProperty("filesRecent",false);
+        window->setProperty("folder",auditDirName);
+        window->setProperty("fileSelection",QString());
+        QMetaObject::invokeMethod(window,"refreshFiles");
+        QTest::qWait(400);
+        const int auditedRows=window->property("fileRows").toList().size();
+        check(auditedRows>=60,
+              QStringLiteral("File page did not list the audit directory (%1 of 60 entries)").arg(auditedRows));
+        // 必须打到内部的 Flickable（QML 侧在 fileScroll 的 onCompleted 里挂了
+        // objectName="fileFlick"）：ScrollView 本身没有 contentY，读它永远是 0。
+        if(auto *fileFlick=findItem(window,"fileFlick")) {
+            qInfo().noquote()<<"FILE_FLICK_STATE"
+                <<"enabled="<<fileFlick->property("enabled")
+                <<"interactive="<<fileFlick->property("interactive")
+                <<"contentH="<<fileFlick->property("contentHeight")
+                <<"height="<<fileFlick->property("height")
+                <<"contentY="<<fileFlick->property("contentY")
+                <<"visible="<<fileFlick->property("visible");
+            double scrolledBy=0;
+            for(int round=0;round<3 && scrolledBy<=30;++round) {
+                fileFlick->setProperty("contentY",0.0);
+                QTest::qWait(80);
+                const double before=fileFlick->property("contentY").toDouble();
+                const QPoint start=fileFlick->mapToScene(
+                    QPointF(fileFlick->width()*0.5,fileFlick->height()*0.85)).toPoint();
+                const QPoint end=fileFlick->mapToScene(
+                    QPointF(fileFlick->width()*0.5,fileFlick->height()*0.15)).toPoint();
+                swipe(window,device,start,end);
+                scrolledBy=fileFlick->property("contentY").toDouble()-before;
+            }
+            check(scrolledBy>30,
+                  QStringLiteral("File page touch vertical scroll failed (moved %1 px)").arg(scrolledBy));
+            // 鼠标拖动是另一条路径：Flickable 对鼠标的"一拖即夺走"走
+            // childMouseEventFilter，只对 MouseArea 生效；delegate 换成
+            // PointerHandler 后触摸仍能滚（合成事件路径不同），鼠标却会死，
+            // 所以这条必须单独断言。用户报的"点击正常、滑动死"就是它。
+            double mouseScrolledBy=0;
+            for(int round=0;round<3 && mouseScrolledBy<=30;++round) {
+                fileFlick->setProperty("contentY",0.0);
+                QTest::qWait(80);
+                const double before=fileFlick->property("contentY").toDouble();
+                const QPoint start=fileFlick->mapToScene(
+                    QPointF(fileFlick->width()*0.5,fileFlick->height()*0.85)).toPoint();
+                const QPoint end=fileFlick->mapToScene(
+                    QPointF(fileFlick->width()*0.5,fileFlick->height()*0.15)).toPoint();
+                // QTest::mouseMove() 发出的是 button=NoButton 的移动，Flickable
+                // 不会当成拖动（它要求 move 事件里带着按下的键），所以必须自己
+                // 构造带 buttons 的 MouseMove，否则这条断言永远测不到真东西。
+                QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,start);
+                for(int step=1;step<=14;++step) {
+                    const QPoint point=start+(end-start)*step/14;
+                    const QPointF local(point);
+                    QMouseEvent moveEvent(QEvent::MouseMove,local,local,
+                                          QPointF(window->mapToGlobal(point)),
+                                          Qt::NoButton,Qt::LeftButton,Qt::NoModifier);
+                    QCoreApplication::sendEvent(window,&moveEvent);
+                    QTest::qWait(20);
+                }
+                QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,end);
+                QTest::qWait(400);
+                mouseScrolledBy=fileFlick->property("contentY").toDouble()-before;
+            }
+            check(mouseScrolledBy>30,
+                  QStringLiteral("File page mouse drag scroll failed (moved %1 px)").arg(mouseScrolledBy));
+            capture("files-touch-scroll");
+        } else {
+            // 失败时把内部结构打出来：取错对象是这条断言最容易踩的坑
+            //（ScrollView 的 contentY 并不存在），没有类型名就只能瞎猜。
+            QString contentItemType;
+            if(auto *scrollView=findItem(window,"fileScroll"))
+                if(auto *contentItem=scrollView->property("contentItem").value<QObject*>())
+                    contentItemType=QString::fromLatin1(contentItem->metaObject()->className());
+            check(false,QStringLiteral("File page scroll view not found (contentItem=%1)")
+                      .arg(contentItemType.isEmpty()?QStringLiteral("none"):contentItemType));
+        }
+        QDir(auditDirPath).removeRecursively();
+    }
     QMetaObject::invokeMethod(window,"auditPage",Q_ARG(QVariant,QVariant(2)));
     for(int wait=0;wait<80&&!findItem(window,"browserWebView");++wait)QTest::qWait(100);
     QTest::qWait(300);
     auto *browser=findItem(window,"browserPage");
     check(browser!=nullptr,"Browser page not found");
+    // 「扩大网页视口」的决策依据：把上方每一层实际占高量出来。没有这组数字，
+    // 任何"砍掉工具栏能多出多少"的说法都是猜的。
+    {
+        const auto dumpRect=[&](const char *tag,QQuickItem *item) {
+            if(!item) { qInfo().noquote()<<"BROWSER_LAYOUT"<<tag<<"missing"; return; }
+            const QPointF inPage=browser?item->mapToItem(browser,QPointF(0,0)):QPointF();
+            qInfo().noquote()<<"BROWSER_LAYOUT"<<tag
+                <<"y="<<inPage.y()<<"h="<<item->height()
+                <<"visible="<<item->isVisible();
+        };
+        qInfo().noquote()<<"BROWSER_LAYOUT window="<<window->width()<<"x"<<window->height();
+        dumpRect("titleBar",findItem(window,"windowTitleBar"));
+        dumpRect("browserPage",browser);
+        dumpRect("addressField",findItem(window,"browserAddressField"));
+        dumpRect("webView",findItem(window,"browserWebView"));
+    }
     if(browser) {
         for(const auto *icon: {"download", "print", "sync", "visibility_off"}) {
             const auto source=tools->monochromeIcon(icon,true).toString();
