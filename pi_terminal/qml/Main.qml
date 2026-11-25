@@ -56,11 +56,14 @@ ApplicationWindow {
     // 只在焦点确实在网页内部时才收缩（焦点在地址栏时不需要）；收缩量用键盘
     // 高度和 browserFlick 高度算，不依赖焦点坐标——否则「视口缩小 → 焦点底部
     // 上移 → 收缩量变小」会形成绑定反馈环。
-    readonly property bool browserKeyboardAvoid: screenKeyboard.visible && section===2
-        && !!activeFocusItem && activeFocusItem.objectName==="browserWebView"
-    readonly property real browserViewportInset: browserKeyboardAvoid
-        ? Math.min(screenKeyboard.height + Theme.gap, Math.max(0, browserFlick.height * 0.55))
-        : 0
+    // 网页软键盘**不再参与任何布局避让**：不再收缩 WebEngineView 视口、也不再
+    // 往页面里注入滚动。原因来自实测日志：一旦视口高度或页面滚动量在 focus
+    // 之后发生变化，输入框的 getBoundingClientRect().top 会从正数变成负数，
+    // Chromium 随即判它不可见并发 focusout，键盘立刻被收起——表现为"闪一下就
+    // 没了"。键盘只是覆盖层：网页保持原尺寸、原滚动位置，输入框被遮住多少就
+    // 遮住多少，至少焦点和键盘是稳的。
+    readonly property bool browserKeyboardAvoid: false
+    readonly property real browserViewportInset: 0
     // 供 Popup 自己避让用：它们在 overlay 上，不在 pages 里，吃不到上面的位移。
     readonly property var virtualKeyboard: screenKeyboard
 
@@ -86,6 +89,7 @@ ApplicationWindow {
     // 上一个文本控件，切标签/最小化后按键还会往已隐藏的页面里送
     // （SystemTools 的 FocusIn 才更新目标，切走时不会自动清）。
     function dismissScreenKeyboard() {
+        console.log("KB_DISMISS called")
         if (screenKeyboard) screenKeyboard.hide()
         // 键盘收了就不再是「正在往网页里打字」的状态，否则下一次在 QML 输入框
         // 里打字会被误投给网页。
@@ -1349,6 +1353,112 @@ ApplicationWindow {
     // 当前焦点是否在网页（含 iframe）里的可编辑元素上。软键盘的输入投递
     // 据此分派：网页里走 DOM 注入，QML 控件走 QInputMethodEvent。
     property bool browserKeyboardActive: false
+    // 网页里找到的 <video> 候选（交给「用本地播放器打开」的列表弹窗）。
+    property var browserVideoCandidates: []
+    // 网页内悬浮提示：页面加载完成后自动探测一次，告诉用户这页的视频能不能
+    // 交给本地播放器。它不是 browserStatus/browserNotice 那种占布局的行
+    //（那两个在 browserColumn 里，一显示就把网页视口压小），而是浮在
+    // browserFlick 上的独立层。
+    property string browserVideoTipKind: ""        // "" | ready | blocked
+    property int browserVideoTipCount: 0
+    property string browserVideoTipUrl: ""         // 当前提示对应的页面地址
+    property string browserVideoTipDismissedUrl: "" // 用户按 X 关掉的那个地址
+    // 自维护的页面历史。Chromium 的 history.length 在百度这类 SPA 上恒为 1
+    // （跳转走 location.replace / replaceState，不留记录），Qt 的 canGoBack 也
+    // 读不到可信值——两条原生路径都没有可用信息。这里按 URL 自己记一份，
+    // 后退/前进直接导航回去，代价是只恢复地址、不恢复表单状态和滚动位置。
+    property var browserUrlStack: []
+    property int browserUrlIndex: -1
+    property bool browserUrlNavigating: false
+    // 正在等待跳转落地的目标地址。索引只在 onUrlChanged 确认到达之后才移动，
+    // 否则导航没生效（同址、被重定向、被 https 升级改写）时索引已经走掉，
+    // 表现为"后退要点好几下才动一下"。
+    property string browserUrlPendingTarget: ""
+    // 后退时用于识别"回弹"：SPA（库库 ai 就是 hash 路由）打开 #/ 时路由会
+    // 立刻跳回上次的任务页，落点等于原地址，索引被拉回去，表现就是点了没反应。
+    property string browserUrlOrigin: ""
+    property int browserUrlDirection: -1
+    property int browserUrlSkipCount: 0
+    // 导航引起的一连串 urlChanged（含站点自动重定向）不进历史栈：
+    // 否则 B 站那种"退回去又被改写成带跟踪参数的地址"会把索引往前推，
+    // 下次再退又回到同一处，表现为在站内来回循环、且需要点很多次。
+    property double browserUrlIgnoreUntil: 0
+    Timer { id:browserUrlNavTimeout; interval:3000
+            onTriggered:{ if(win.browserUrlNavigating){ win.browserUrlNavigating=false; win.browserUrlPendingTarget="" } } }
+    function browserHistoryReset() { browserUrlStack=[]; browserUrlIndex=-1 }
+    // 判重键：协议+主机+路径+query，**忽略 hash**。
+    // SPA（库库 ai 之类）靠 hash 切路由，每次切换都会触发 urlChanged。若按完整
+    // URL 记历史，栈里会堆满 "#/"、"#/workbench/new-task" 这种同页条目，后退
+    // 在这些条目间来回弹，永远退不到真正的上一个网站。
+    function browserHistoryKey(url) {
+        let text=String(url||"")
+        const i=text.indexOf("#")
+        if(i>=0) text=text.substring(0,i)      // hash 路由不算换页
+        text=text.replace(/^http:/i,"https:")  // 协议差异不算换页
+        if(text.endsWith("/")) text=text.slice(0,-1)  // 末尾斜杠不算换页
+        return text.toLowerCase()
+    }
+    // 站点主机名。用于"同站只留最新一条"的合并策略。
+    // 中转/跳转页不算一次访问。百度搜索结果的 /link?url= 就是典型：
+    // 它先被记成一条历史，再把用户送去目标站，后退时又把自己弹回目标站，
+    // 于是"退一步"看起来毫无进展，必须连点才出得去。
+    function browserHistoryIsTransit(url) {
+        const u=String(url||"").toLowerCase()
+        return /\/link\?url=/.test(u) || /\/redirect\?/.test(u)
+            || /\/url\?(q|url|target)=/.test(u)
+    }
+    function browserHistoryRecord(url) {
+        if(!url || url==="about:blank" || String(url).indexOf("about:")===0) return
+        if(browserHistoryIsTransit(url)) return
+        if(browserUrlNavigating) return
+        const key=browserHistoryKey(url)
+        if(browserUrlIndex>=0 && browserHistoryKey(browserUrlStack[browserUrlIndex])===key) {
+            // 同一个逻辑页面，只是 hash 变了：更新那条记录，不新增。
+            browserUrlStack[browserUrlIndex]=url
+            return
+        }
+        // 落点等于栈里上一条/下一条（后退或前进造成的）：只移动索引。
+        if(browserUrlIndex>0 && browserHistoryKey(browserUrlStack[browserUrlIndex-1])===key) { browserUrlIndex--; return }
+        if(browserUrlIndex+1<browserUrlStack.length
+           && browserHistoryKey(browserUrlStack[browserUrlIndex+1])===key) { browserUrlIndex++; return }
+        // 在中间位置又导航了：截断"前进"那一段，和浏览器行为一致。
+        if(browserUrlIndex<browserUrlStack.length-1)
+            browserUrlStack=browserUrlStack.slice(0,browserUrlIndex+1)
+        browserUrlStack.push(url)
+        browserUrlIndex=browserUrlStack.length-1
+    }
+    function browserHistoryGo(delta, auto) {
+        if(!auto) browserUrlSkipCount=0
+        const cur=activeBrowser?activeBrowser.url.toString():""
+        // 以"当前地址"为锚点定位，而不是信 browserUrlIndex：栈里可能因为
+        // 重定向/去重和索引不同步。
+        let idx=browserUrlStack.lastIndexOf(cur)
+        if(idx<0) idx=browserUrlIndex
+        let next=idx+delta
+        const curKey=browserHistoryKey(cur)
+        // 跳过与当前同一逻辑页面的条目（hash 路由产生的那种）。
+        while(next>=0 && next<browserUrlStack.length
+              && browserHistoryKey(browserUrlStack[next])===curKey) next+=delta
+        console.log("HIST_GO delta=",delta,"cur=",cur,"idx=",idx,"next=",next,
+                    "len=",browserUrlStack.length,"stack=",JSON.stringify(browserUrlStack))
+        if(next<0 || next>=browserUrlStack.length) return false
+        const url=browserUrlStack[next]
+        if(!url || !activeBrowser) return false
+        browserUrlPendingTarget=url
+        browserUrlOrigin=cur
+        browserUrlDirection=delta
+        browserUrlNavigating=true
+        // 导航本身 + 之后一小段内的重定向都只用于判定落点，不写入历史。
+        win.browserUrlIgnoreUntil=Date.now()+1800
+        browserUrlNavTimeout.restart()
+        activeBrowser.url=url
+        return true
+    }
+    // 网页输入框失焦后不立刻收键盘：点键盘按键本身就会把 WebEngineView 的
+    // Qt 焦点顶掉，Chromium 随即发 DOM focusout。以前一收到 blur 就 dismiss，
+    // 表现就是"键盘弹出来，点第一个键就没了"。这里等一小会儿，只要期间还有
+    // 按键交互就撤销收起（__orpiInsertText 用 lastInput 兜底，失焦也能插字）。
+    Timer { id:keyboardBlurTimer; interval:300; onTriggered:win.dismissScreenKeyboard() }
     // 浏览器视图在 Loader 里懒创建；未打开过浏览器时这里为 null。
     // StackLayout 没有可靠的 currentItem 暴露，改为按 Repeater 的 index
     // 找到当前标签的 WebEngineView；否则 activeBrowser 会一直停在第一页。
@@ -1974,23 +2084,41 @@ ApplicationWindow {
             "  height:r?Math.round(r.height):0,vh:window.innerHeight,inset:window.__orpiKb.inset};",
             " try{console.log('__ORPI_KB__'+JSON.stringify(m))}catch(e){}",
             "}",
-            "function avoid(el){",
-            " var inset=window.__orpiKb.inset||0;if(inset<=0)return;",
-            " var viewport=window.innerHeight-inset;",
-            " try{el.scrollIntoView({block:'center',inline:'nearest'})}catch(e){el.scrollIntoView();}",
-            " var r=el.getBoundingClientRect();",
-            " if(r.bottom>viewport-8)window.scrollBy(0,r.bottom-(viewport-8));",
+            // 只有"用户刚用手势点过"的聚焦才弹键盘。
+            // 之前无条件 report('focus')，于是：页面刷新后浏览器自动恢复焦点、
+            // 站点脚本主动 input.focus()、滚动/重排导致的重新聚焦，全都会把键盘
+            // 顶出来，表现为"一刷新或一拨动网页就反复弹"。
+            "var lastGestureAt=0;",
+            "function markGesture(){lastGestureAt=Date.now()}",
+            // 从点击目标往上找可编辑元素（输入框里的 span、label 包着的 input
+            // 都算），命中就当场上报，不等 focusin。
+            "function editableAncestor(el){",
+            " for(var n=el;n&&n.nodeType===1&&n!==document.body;n=n.parentElement){",
+            "  if(editable(n))return n;",
+            " }",
+            " return null;",
             "}",
+            "document.addEventListener('pointerdown',function(e){",
+            " markGesture();",
+            // 关键：判"点的是不是输入框"在 pointerdown 这一刻就能做，比等
+            // focusin 快一个事件循环，也不怕站点在 focus 前先跑一段 JS
+            //（之前 1200ms 窗口就是这么被错过的，表现为点了有时不弹/慢半拍）。
+            " var hit=editableAncestor(e.target);",
+            " if(hit){window.__orpiKb.lastInput=hit;report('focus',hit);}",
+            "},true);",
+            "document.addEventListener('touchstart',markGesture,true);",
+            "document.addEventListener('mousedown',markGesture,true);",
             "document.addEventListener('focusin',function(e){",
-            " if(!editable(e.target))return;window.__orpiKb.lastInput=e.target;report('focus',e.target);",
-            " setTimeout(function(){avoid(e.target)},80);",
+            " if(!editable(e.target))return;",
+            // lastInput 照记：失焦后插字要靠它兜底，跟弹不弹键盘是两件事。
+            " window.__orpiKb.lastInput=e.target;",
+            " if(Date.now()-lastGestureAt<1200)report('focus',e.target);",
             "},true);",
             "document.addEventListener('focusout',function(e){",
             " if(!editable(e.target))return;report('blur',e.target);",
             "},true);",
             "window.__orpiSetKeyboardInset=function(px){",
             " window.__orpiKb.inset=px||0;var el=document.activeElement;",
-            " if(editable(el)){avoid(el);report('inset',el)}",
             "};",
             // 字符投递：QInputMethodEvent 到不了 Chromium 渲染进程，只能自己写
             // 进 DOM，并补发 input 事件让页面框架（React/Vue 之类）感知到值变了。
@@ -2032,6 +2160,10 @@ ApplicationWindow {
         let data={}
         try{data=JSON.parse(raw)}catch(e){return}
         if(!data || !data.kind)return
+        // 临时诊断：确认"键盘弹出后瞬间消失"到底是页面真的发了 blur，
+        // 还是我们自己在 focus 处理里又把它收了。
+        console.log("KB_MSG",data.kind,"visible=",screenKeyboard.visible,
+                    "top=",data.top,"bottom=",data.bottom,"vh=",data.vh)
         if(data.kind==="focus"){
             // 先清掉旧目标（可能还指着地址栏）：不清的话 pickKeyboardTarget()
             // 会继续把按键投给地址栏，网页里打了字却没反应。
@@ -2041,16 +2173,107 @@ ApplicationWindow {
             if(!screenKeyboard.visible)screenKeyboard.show()
             win.pushBrowserKeyboardInset()
         }else if(data.kind==="blur"){
-            // 焦点离开输入框（点页面空白、跳到链接）：收键盘，别再把按键
-            // 送进已经失焦的输入框。
-            win.browserKeyboardActive=false
-            win.dismissScreenKeyboard()
+            // 焦点离开输入框。但"点键盘按键"同样会让输入框失焦，两者必须区分：
+            // 立即收起的话，键盘刚弹出来点第一个键就被自己关掉了。
+            // 延迟 keyboardBlurTimer，期间任何一次按键都会 stop 它。
+            // browserKeyboardActive 也先保持 true——插入文本走 DOM 的
+            // lastInput 兜底，不依赖当前 activeElement。
+            keyboardBlurTimer.restart()
         }
+    }
+    // 网页视频交接：WebEngine 这套构建没有编译 H.264/AAC
+    // （QT_FEATURE_webengine_proprietary_codecs = -1），网页里解不出来的视频
+    // 一律交给本地 VLC 播放器。
+    function browserVideoCandidatesScript() {
+        return [
+            "(function(){",
+            "var out=[];",
+            "var list=document.querySelectorAll('video');",
+            "for(var i=0;i<list.length;i++){",
+            " var v=list[i];",
+            " var src=v.currentSrc||v.src||'';",
+            " if(!src){var s=v.querySelector('source');if(s)src=s.src||s.getAttribute('src')||''}",
+            " if(!src)continue;",
+            " var r=v.getBoundingClientRect();",
+            " out.push({src:src,title:document.title||'',",
+            "  w:Math.round(r.width),h:Math.round(r.height),",
+            "  playing:!v.paused&&!v.ended,",
+            "  duration:isFinite(v.duration)?Math.round(v.duration):0});",
+            "}",
+            "return JSON.stringify(out);",
+            "})()"
+        ].join("")
+    }
+    // 页面加载完成后探测一次。只读 video.currentSrc，很轻；有可交接的视频才弹。
+    function browserVideoProbe() {
+        const view=win.activeBrowser
+        if(!view)return
+        const currentUrl=view.url.toString()
+        if(!currentUrl || currentUrl==="about:blank")return
+        if(currentUrl===win.browserVideoTipDismissedUrl) { win.browserVideoTipKind=""; return }
+        win.browserVideoTipUrl=currentUrl
+        view.runJavaScript(win.browserVideoCandidatesScript(),function(result) {
+            // 回调可能晚于导航：地址已经变了就丢弃这次结果。
+            if(win.browserVideoTipUrl!==view.url.toString())return
+            let list=[]
+            try{list=JSON.parse(result||"[]")}catch(e){list=[]}
+            if(!list || list.length===0) { win.browserVideoTipKind=""; return }
+            const playable=list.filter(function(v){ return !/^blob:/i.test(String(v.src||"")) })
+            win.browserVideoTipCount=playable.length>0?playable.length:list.length
+            win.browserVideoTipKind=playable.length>0?"ready":"blocked"
+        })
+    }
+    function dismissBrowserVideoTip() {
+        win.browserVideoTipDismissedUrl=win.browserVideoTipUrl
+        win.browserVideoTipKind=""
+    }
+    function openBrowserVideo() {
+        const view=win.activeBrowser
+        if(!view)return
+        view.runJavaScript(win.browserVideoCandidatesScript(),function(result) {
+            let list=[]
+            try{list=JSON.parse(result||"[]")}catch(e){list=[]}
+            if(!list || list.length===0) {
+                win.announce(I18n.t("当前网页没有可移交的视频"))
+                return
+            }
+            // 正在播的排最前，其次按可见面积，方便列表里第一项就是用户在看的那个。
+            list.sort(function(a,b){
+                if(!!a.playing!==!!b.playing)return a.playing?-1:1
+                return (b.w*b.h)-(a.w*a.h)
+            })
+            win.browserVideoCandidates=list
+            if(list.length===1)win.playBrowserVideo(list[0])
+            else browserVideoPicker.open()
+        })
+    }
+    function playBrowserVideo(item) {
+        const url=item&&item.src?String(item.src):""
+        if(!url)return
+        // blob: 是 MSE 的分片流，真实地址在产品里根本拿不到（也拼不回来），
+        // 与其硬碰不如明确告诉用户这个站点不行。
+        if(/^blob:/i.test(url)) {
+            browserVideoPicker.close()
+            win.announce(I18n.t("该站点的视频是流式分片（blob:），无法交给本地播放器"))
+            return
+        }
+        const referer=win.activeBrowser?win.activeBrowser.url.toString():""
+        browserVideoPicker.close()
+        // 浏览器页已经是打开状态（phase==="open"），切 section 即可跳进视频页。
+        videoPage.playUrl(url,item&&item.title?item.title:"",referer)
+        win.section=10
+    }
+    // 直接导航到媒体文件（不是 <video> 元素）时自动转：浏览器解不了 H.264，
+    // 留在浏览器里只有白屏或下载。
+    function isMediaNavigation(url) {
+        return /\.(mp4|m3u8|m3u|webm|mkv|flv|mov)(\?|#|$)/i.test(String(url||""))
     }
     // 软键盘的字符投递入口（FloatingKeyboard 通过 hostWindow 调它）。
     // 网页里必须走 DOM 注入：QInputMethodEvent 发给 WebEngine 内部的
     // RenderWidget 会被丢掉（实测键盘弹出、input.value 一直为空）。
     function keyboardInput(kind, text) {
+        // 有按键就说明用户还在输入，撤销"失焦即收起"的倒计时。
+        keyboardBlurTimer.stop()
         const view=win.activeBrowser
         if(!win.browserKeyboardActive || !view) {
             if(kind==="commit") systemTools.keyboardCommit(text)
@@ -2067,14 +2290,9 @@ ApplicationWindow {
     }
     // 键盘高度变了才推送，避免 updateKeyboardShift 的高频调用把 runJavaScript
     // 刷爆（它挂在键盘 y/height 变化上）。
-    function pushBrowserKeyboardInset() {
-        const view=win.activeBrowser
-        if(!view)return
-        const inset=screenKeyboard.visible?Math.round(screenKeyboard.height):0
-        if(inset===win.browserKeyboardInsetPushed)return
-        win.browserKeyboardInsetPushed=inset
-        view.runJavaScript("window.__orpiSetKeyboardInset&&window.__orpiSetKeyboardInset("+inset+")")
-    }
+    // 已停用：网页不再接收键盘避让量。保留函数壳是因为 updateKeyboardShift 与
+    // 页面加载流程里还有调用点，删函数会让它们抛 ReferenceError。
+    function pushBrowserKeyboardInset() {}
     // P1-1(b)：C++ 的 getStylesheet() 返回的是 "<style>…</style>" 形式的 HTML 片段
     // （FilterContainer::getCombinedFilterStylesheet 里就是这样拼的），把它直接丢给
     // runJavaScript() 必然是 SyntaxError —— 这是广告过滤失效的第二个根因。
@@ -2484,8 +2702,14 @@ ApplicationWindow {
     function navigateBrowser(text) {
         let address=viperBrowser.resolveAddress(text)
         if (address === "") return
-        // 内置浏览器保留 HTTP 可用性，但每次地址栏/历史导航先明确警告。
-        if (address.toLowerCase().startsWith("http://")) {
+        // resolveAddress 对不带协议的输入补的是 http://。而百度系站点对明文
+        // HTTP 一律返回 403（正文是"您未获授权，无法查看此网页"）——贴吧打不开
+        // 就是这么来的，跟网络策略无关。所以：用户没写协议时默认升级成 HTTPS；
+        // 只有明确输入 http:// 才保留明文并弹警告。
+        const askedHttp=/^\s*http:\/\//i.test(text)
+        if (!askedHttp && address.toLowerCase().startsWith("http://"))
+            address="https://"+address.substring(7)
+        if (askedHttp) {
             win.browserHttpPending=address
             browserHttpConfirm.open()
             return
@@ -2573,11 +2797,15 @@ ApplicationWindow {
     function auditBrowserTouchSnapshot() {
         const view=activeBrowser && activeBrowser.index===browserTabs.currentIndex ? activeBrowser : null
         const touchHandler=view?findControl(view,"browserTouchScrollFallback"):null
+        // dragGrab 是给排查用的：这个 fallback handler 必须报 0
+        //（= PointerHandler.TakeOverForbidden）。非 0 说明它又能从 Chromium 的
+        // 渲染 item 手里抢触摸抓取了，拖动/捏合/长按会一起坏掉。
         return JSON.stringify({drag:browserTouchDragDistance,
             scroll:view?view.scrollPosition.toString():"no-view",
             scrollY:view?view.scrollPosition.y:-1,
             url:view?view.url.toString():"no-view",
             size:view?view.contentsSize.toString():"no-view",
+            dragGrab:touchHandler?touchHandler.grabPermissions:-1,
             dragActive:touchHandler?touchHandler.active:false})
     }
     function auditOpenBrowserTools() { browserTools.open(); return true }
@@ -3403,7 +3631,11 @@ ApplicationWindow {
         Item {
              anchors.fill:parent;anchors.margins:videoFullscreen || webFullscreen?0:Math.max(win.edge,Theme.shapeExtraLarge+Theme.gap/2)
              // 网页全屏时连标题栏一起让位：只在 <video> 内容上留出整块视口。
-             RowLayout {id:windowTitleBar;objectName:"windowTitleBar";visible:!videoFullscreen && !webFullscreen;anchors.left:parent.left;anchors.right:parent.right;anchors.top:parent.top;height:Theme.hit;spacing:Theme.gap
+             RowLayout {id:windowTitleBar;objectName:"windowTitleBar"
+                // 浏览器页整条不渲染：省下的 Theme.hit 全部给网页视口。
+                // 关闭/最小化/最大化已挪进浏览器地址栏行（见 browserPage 内）。
+                visible:!videoFullscreen && !webFullscreen && win.section!==2
+                anchors.left:parent.left;anchors.right:parent.right;anchors.top:parent.top;height:Theme.hit;spacing:Theme.gap
                  AppIcon {visible:!narrow;iconName:appIcon;accentColor:({connections:"#ad8cff",browser:"#4fd4a4",files:"#ffbd54",settings:"#4c9dff",calculator:"#ff9d37",paint:"#ff6584",notes:"#36c8db",music:"#d889e8",video:"#65c9bd"})[appEntryId] || "#85deff";Layout.preferredWidth:36*uiScale;Layout.preferredHeight:36*uiScale}
                 CarText {text:appTitle;heading:true;Layout.fillWidth:true;maximumLineCount:1;elide:Text.ElideRight}
                 IconButton {visible:!narrow;iconName:"minimize";label:I18n.t("最小化应用窗口");onClicked:minimizeApp()}
@@ -3411,7 +3643,7 @@ ApplicationWindow {
                 IconButton {objectName:"closeAppButton";iconName:"close";label:I18n.t("关闭当前应用");onClicked:{announce(I18n.t("关闭当前应用"));closeApp()}}
             }
             StackLayout {
-        id:pages;anchors.left:parent.left;anchors.right:parent.right;anchors.top:videoFullscreen || webFullscreen?parent.top:windowTitleBar.bottom;anchors.bottom:parent.bottom;anchors.topMargin:videoFullscreen || webFullscreen?0:Theme.gap;currentIndex:Math.max(0,win.section-1)
+        id:pages;anchors.left:parent.left;anchors.right:parent.right;anchors.top:videoFullscreen || webFullscreen || win.section===2?parent.top:windowTitleBar.bottom;anchors.bottom:parent.bottom;anchors.topMargin:videoFullscreen || webFullscreen || win.section===2?0:Theme.gap;currentIndex:Math.max(0,win.section-1)
         // 键盘避让（参考宠物菜单：按键盘 y 收可用高度）。
         // 1) 可视区底部收到键盘上沿，页面在剩下的空间里滚动，下半屏不会被键盘永久盖住；
         // 2) 聚焦输入框若仍被遮，再用 translate 整体上移补足。
@@ -3531,17 +3763,54 @@ ApplicationWindow {
             Layout.fillWidth:true;Layout.fillHeight:true
             interactive:false
             ColumnLayout {
-                id:browserColumn; anchors.fill:parent; spacing:Theme.gap
+                id:browserColumn; anchors.fill:parent; spacing:4*uiScale
                 // P2-14：键盘弹出时只从底部收走视口高度，Layout.fillHeight 的
                 // WebEngine 那一行随之缩小；上面 Toolbar 各行位置不变，不再整页
                 // 被顶起。（原来整页 translate 会把工具栏顶出屏幕。）
                 anchors.bottomMargin: win.browserViewportInset
                 RowLayout {Layout.fillWidth:true;spacing:Theme.gap/2
-                    IconButton {visible:!narrow;iconName:"arrow_back";label:I18n.t("后退");enabled:!!(activeBrowser && activeBrowser.canGoBack);onClicked:if(activeBrowser)activeBrowser.goBack()}
-                    IconButton {visible:!narrow;iconName:"arrow_forward";label:I18n.t("前进");enabled:!!(activeBrowser && activeBrowser.canGoForward);onClicked:if(activeBrowser)activeBrowser.goForward()}
+                    // 浏览器页没有窗口标题栏了，关闭应用的入口放在这一行最左端。
+                    // 用 close 图标而不是箭头：旁边紧挨着就是「后退」，两个箭头
+                    // 并排会分不清哪个是回桌面、哪个是回上一页。
+                    IconButton {objectName:"browserCloseApp";iconName:"close";label:I18n.t("关闭应用，返回桌面");onClicked:{announce(I18n.t("关闭当前应用"));closeApp()}}
+                    // 不再用 canGoBack 决定 enabled：页面加载中它会是 false，按钮
+                    // 提前灰掉，用户点了没反应也看不出为什么（"有时无法返回"）。
+                    // 现在永远可点，点下去再判断，并给出明确状态。
+                    IconButton {visible:!narrow;iconName:"arrow_back";label:I18n.t("后退");enabled:!!activeBrowser
+                        onClicked:{
+                            if(!activeBrowser)return
+                            // Qt 的 canGoBack / WebEngineHistory 在 QML 侧都读不到
+                            // 可信值（实测恒为 false / undefined）。直接问页面自己的
+                            // history.length，这是 Chromium 内部的真实条数。
+                            if(win.browserHistoryGo(-1))return
+                            activeBrowser.runJavaScript("history.length",function(n){
+                                if(n>1){activeBrowser.runJavaScript("history.back()");return}
+                                if(activeBrowser.canGoBack){activeBrowser.goBack();return}
+                                win.notify(I18n.t("浏览器"),I18n.t("没有可返回的页面"),false,I18n.t("浏览器"),"arrow_back",false)
+                            })
+                        }}
+                    IconButton {visible:!narrow;iconName:"arrow_forward";label:I18n.t("前进");enabled:!!activeBrowser
+                        onClicked:{
+                            if(!activeBrowser)return
+                            if(win.browserHistoryGo(1))return
+                            activeBrowser.runJavaScript("history.length",function(n){
+                                if(n>1){activeBrowser.runJavaScript("history.forward()");return}
+                                if(activeBrowser.canGoForward){activeBrowser.goForward();return}
+                                win.notify(I18n.t("浏览器"),I18n.t("没有可前进的页面"),false,I18n.t("浏览器"),"arrow_forward",false)
+                            })
+                        }}
                     IconButton {iconName:activeBrowser && activeBrowser.loading?"close":"refresh";label:activeBrowser && activeBrowser.loading?I18n.t("停止加载"):I18n.t("刷新");enabled:!!activeBrowser;onClicked:{if(activeBrowser.loading)activeBrowser.stop();else activeBrowser.reload()}}
                     IconButton {objectName:"browserWheelToggle";iconName:"gamepad";label:I18n.t("网页方向轮盘");Accessible.name:I18n.t(win.browserWheelEnabled?"关闭网页方向轮盘":"打开网页方向轮盘");filled:win.browserWheelEnabled;enabled:!!win.activeBrowser;onClicked:win.browserWheelEnabled=!win.browserWheelEnabled}
-                    CarField {id:location;objectName:"browserAddressField";Layout.fillWidth:true;Layout.minimumWidth:Math.max(48,Theme.hit*0.75);Layout.minimumHeight:Theme.hit;Layout.preferredHeight:Theme.hit;implicitWidth:0
+                    // 本地播放器快捷键：位置按需求放在摇杆右侧、地址框左侧。
+                    // 网页里解不了 H.264（这套 QtWebEngine 没编译专有编解码器），
+                    // 所以这个入口是"把当前网页的视频交给 VLC 播"的常驻入口，
+                    // 和工具菜单里那一项调用同一个函数。
+                    IconButton {objectName:"browserPlayLocally";iconName:"play_arrow";label:I18n.t("用本地播放器播放当前视频");enabled:!!win.activeBrowser;onClicked:win.openBrowserVideo()}
+                    CarField {id:location;objectName:"browserAddressField";Layout.fillWidth:true
+                        // 地址框不再一路拉满：右边还要塞新建标签等按钮，太宽会把它们挤到
+                        // 行尾。上限按视口宽度给，窄屏时自动让位（fillWidth 仍生效）。
+                        Layout.maximumWidth:Math.max(320*uiScale,Math.min(600*uiScale,browserColumn.width*0.50))
+                        Layout.minimumWidth:Math.max(48,Theme.hit*0.75);Layout.minimumHeight:Theme.hit;Layout.preferredHeight:Theme.hit;implicitWidth:0
                         // 不再把 text 绑到 activeBrowser.url：那样 onUrlChanged /
                         // 切换标签都会直接覆盖用户正在输入的地址。地址栏统一由
                         // syncBrowserLocation() 刷新，输入框聚焦期间不覆盖；
@@ -3553,7 +3822,44 @@ ApplicationWindow {
                         // （触摸屏没有物理键盘，等于完全无法输入地址）。
                         onKeyboardRequested:screenKeyboard.show()}
                     IconButton {visible:!win.compactBrowserToolbar;iconName:"arrow_forward";label:I18n.t("前往");onClicked:navigateBrowser(location.text)}
-                        IconButton {iconName:"tune";label:I18n.t("浏览器工具");onClicked:browserTools.open()
+                    IconButton {objectName:"browserNewTab";iconName:"add";label:I18n.t("新建标签页");enabled:tabs.count<8;onClicked:win.addBrowserTab()}
+                    IconButton {
+                        objectName:"browserTabsButton"
+                        iconName:"view_list"
+                        label:I18n.t("标签页")+" ("+(browserTabs.currentIndex+1)+"/"+tabs.count+")"
+                        onClicked:browserTabsMenu.open()
+                        Menu {
+                            id:browserTabsMenu
+                            objectName:"browserTabsMenu"
+                            width:Math.min(360,Math.max(280,win.width-24))
+                            padding:8
+                            Repeater {
+                                model:tabs
+                                MenuItem {
+                                    required property int index
+                                    required property var model
+                                    text:model.pageTitle || (I18n.t("网页 ")+(index+1))
+                                    checkable:true;checked:browserTabs.currentIndex===index
+                                    onTriggered:browserTabs.currentIndex=index
+                                }
+                            }
+                            MenuSeparator {}
+                            MenuItem {text:I18n.t("新建标签页");onTriggered:win.addBrowserTab()}
+                            MenuItem {text:I18n.t("关闭当前标签页");enabled:tabs.count>1;onTriggered:win.closeBrowserTab()}
+                        }
+                    }
+                    CarText {
+                        objectName:"browserTabCounter"
+                        text:(browserTabs.currentIndex+1)+"/"+tabs.count
+                        subdued:true
+                        verticalAlignment:Text.AlignVCenter
+                        Layout.preferredWidth:Math.max(30,36*uiScale)
+                    }
+                    // 窗口按钮：标题栏在浏览器页已隐藏，最小化/最大化必须有常驻入口
+                    // （收进菜单会让「最小化」变成两步，用户明确不接受）。
+                    IconButton {objectName:"browserMinimize";visible:!narrow;iconName:"minimize";label:I18n.t("最小化应用窗口");onClicked:minimizeApp()}
+                    IconButton {objectName:"browserMaximize";visible:!narrow;iconName:appMaximized?"close_fullscreen":"fullscreen";label:appMaximized?I18n.t("恢复应用窗口"):I18n.t("最大化应用窗口");onClicked:toggleMaximize()}
+                    IconButton {iconName:"tune";label:I18n.t("浏览器工具");onClicked:browserTools.open()
                         Menu {
                             id:browserTools;objectName:"browserToolsMenu"
                              width:Math.min(320,Math.max(296,win.width-24))
@@ -3668,6 +3974,12 @@ ApplicationWindow {
                         delegate:MenuItem {implicitHeight:48;icon.width:24;icon.height:24}
                         MenuItem {objectName:"browserHistoryAction";text:I18n.t("浏览历史");icon.source:systemTools.monochromeIcon("history",true);onTriggered:browserHistoryDialog.open()}
                         MenuItem {objectName:"browserDownloadsAction";text:I18n.t("下载管理");icon.source:systemTools.monochromeIcon("download",true);onTriggered:browserDownloadsDialog.open()}
+                        MenuItem {objectName:"browserPlayVideoLocally"
+                            text:I18n.t("用本地播放器打开视频")
+                            icon.source:systemTools.monochromeIcon("play_arrow",true)
+                            icon.width:24;icon.height:24
+                            enabled:!!win.activeBrowser
+                            onTriggered:{browserTools.close();win.openBrowserVideo()}}
                         MenuItem {objectName:"browserPrintPdfAction";text:I18n.t("保存为 PDF");icon.source:systemTools.monochromeIcon("print",true);enabled:!!activeBrowser;onTriggered:{browserPdfPath.text=viperBrowser.downloadDirectory()+"/webpage-"+Date.now()+".pdf";browserPdfDialog.open()}}
                         MenuItem {objectName:"browserPrivateMode";text:I18n.t("新建无痕标签");icon.source:systemTools.monochromeIcon("visibility_off",true);onTriggered:{
                             // 不在这里静默禁用：满额时给出明确提示，而不是点了没反应。
@@ -3716,18 +4028,6 @@ ApplicationWindow {
                     objectName:"browserStatusBar"
                     visible:browserStatus.length>0 && browserStatus!==I18n.t("正在加载")
                     text:browserStatus;color:Theme.warning;subdued:true;Layout.fillWidth:true;maximumLineCount:1;elide:Text.ElideRight
-                }
-                Flow { Layout.fillWidth:true; spacing:Theme.gap
-                    Repeater { model:tabs; CarButton {
-                        required property int index;required property var model;text:model.pageTitle || (I18n.t("网页 ")+(index+1));width:Math.max(48,Math.min(160*uiScale,Math.max(92*uiScale,(browserColumn.width-Theme.gap*(tabs.count+1)-Theme.hit*2)/Math.max(1,tabs.count))));height:Theme.hit;checked:browserTabs.currentIndex===index
-                        onClicked:browserTabs.currentIndex=index
-                    } }
-                    IconButton {iconName:"add";label:I18n.t("新标签页");onClicked:win.addBrowserTab()
-                        contentItem:Image {source:"qrc:/icons/browser-new-tab.svg";sourceSize.width:48;sourceSize.height:48;anchors.centerIn:parent;fillMode:Image.PreserveAspectFit}
-                    }
-                    // 关闭按钮统一走 closeBrowserTab()：原实现就地 currentIndex=0
-                    // 再 remove，关非首个标签会跳回第 1 页。
-                    IconButton {iconName:"close";label:I18n.t("关闭当前标签页");enabled:tabs.count>1;onClicked:win.closeBrowserTab()}
                 }
                 // 标签上限等瞬时提示放在标签栏下面：不进通知中心（那里是持久
                 // 历史），也不覆盖网页内容。
@@ -3893,6 +4193,10 @@ ApplicationWindow {
                                 // "ReferenceError: load is not defined"。这里靠给 url
                                 // 赋值触发首次加载；delegate 上已无 url:address 绑定，
                                 // 所以命令式赋值安全，不会形成回环。
+                                // 诊断：如果每次页面跳转都出现这一行，说明 delegate
+                                // 被重建了——重建即清空该标签的历史栈，canGoBack 从此
+                                // 恒为 false。
+                                console.log("WEBVIEW_CREATED index=",index,"address=",address)
                                 if(address && address.length>0 && address!=="about:blank")url=address
                                 if(index===browserTabs.currentIndex)win.syncBrowserLocation()
                             }
@@ -3908,33 +4212,81 @@ ApplicationWindow {
                             // 走到 onFullScreenRequested。默认 false 时请求会被
                             // Chromium 直接拒掉，视频永远只能内嵌播放。
                             settings.fullScreenSupportEnabled:true
-                            // P1-4：触摸滚动交给 Chromium 原生手势（启动参数已有
-                            // --touch-events=enabled，原生滚动带惯性、且正确作用在
-                            // div{overflow:auto}/iframe 上）。这里原来用
-                            // runJavaScript("window.scrollBy(...)") 再注入一次，
-                            // 与原生滚动叠加：速度翻倍、还只滚顶层 window。
+                            // P1-4：触摸滚动 / 捏合缩放 / 长按选择全部交给 Chromium
+                            // 原生手势（启动参数已有 --touch-events=enabled 与
+                            // --enable-pinch）。Chromium 自己带惯性、能作用在
+                            // div{overflow:auto}/iframe 上；QML 侧再注入
+                            // window.scrollBy(...) 只会和它叠加（速度翻倍、只滚顶层
+                            // window），那条注入已经删掉。
                             //
-                            // 现在 DragHandler 降级为纯统计/阈值判定，不再注入任何
-                            // 滚动；dragThreshold 提到 20dp（默认约 10dp 太小，
-                            // 点链接时手指一抖就被判成拖动）。grabPermissions 也
-                            // 收回默认值：之前 CanTakeOverFromAnything 会把触摸流
-                            // 从 Chromium 手里抢走，正好和原生手势打架。
+                            // 下面这个 DragHandler 现在只做审计统计：把触摸位移累加到
+                            // win.browserTouchDragDistance，供
+                            // auditBrowserTouchSnapshot() 读取，绝不注入滚动。
+                            //
+                            // grabPermissions 必须显式钉成 TakeOverForbidden：Qt 6.5.3
+                            // 的默认值是 CanTakeOverFromItems |
+                            // CanTakeOverFromHandlersOfDifferentType |
+                            // ApprovesTakeOverByAnything，其中 CanTakeOverFromItems 允许
+                            // handler 从 item（也就是 Chromium 的渲染 item）手里**抢走**
+                            // 独占触摸抓取。抢走的那一刻 Qt 会给渲染 item 发 ungrab /
+                            // TouchCancel，Chromium 的触摸流被截断——表现就是拖动不滚
+                            // 动、捏合不缩放、长按不选中。（Qt 6.5.3 的
+                            // RenderWidgetHostViewQtDelegateItem 自己设了
+                            // keepTouchGrab(true)，item 侧本来也会拒绝一次接管；
+                            // TakeOverForbidden 把「触摸被合成成鼠标」等旁路也堵死。）
+                            //
+                            // 副作用：handler 不再能进入 active，browserTouchDragDistance
+                            // 通常恒为 0。这是预期行为——字段保留，GuiAudit 只把它打印出
+                            // 来排查，不参与通过判定。
                             DragHandler {
                                 id:browserTouchScroll;objectName:"browserTouchScrollFallback"
-                                target:null;acceptedDevices:PointerDevice.TouchScreen
-                                dragThreshold:20*win.uiScale
+                                target:null
+                                // 触摸和鼠标都要能拖：只写 TouchScreen 时桌面鼠标
+                                // 完全拖不动网页，而设备上也可能没有触摸屏。
+                                acceptedDevices:PointerDevice.TouchScreen|PointerDevice.Mouse
+                                // 20dp 是给手指发抖留的余量；鼠标没有抖动，用 8dp
+                                // 才不会"拖了半屏还没开始滚"。
+                                dragThreshold:8*win.uiScale
+                                // 必须能接管：Chromium 的渲染 item 自己设了
+                                // keepTouchGrab，不接管就收不到后续 move。上游主线
+                                // 就是这套（并由本 handler 自己 scrollBy 兜底），
+                                // 这里恢复它而不是退化成"纯统计"。
+                                grabPermissions:PointerHandler.CanTakeOverFromAnything
+                                                |PointerHandler.ApprovesTakeOverByAnything
                                 property real previousTranslationY:0
                                 onActiveChanged:previousTranslationY=translation.y
                                 onTranslationChanged:function() {
                                     if(!active)return
                                     const delta=translation.y-previousTranslationY
                                     previousTranslationY=translation.y
-                                    // 只累加给审计看；生产逻辑不再据此滚动页面。
                                     win.browserTouchDragDistance+=delta
+                                    // 与原生触摸滚动并存会翻倍，所以只在鼠标路径上
+                                    // 自己驱动；触摸仍优先交给 Chromium 原生手势。
+                                    if(Math.abs(delta)>0.1
+                                       && (point.device.type===PointerDevice.Mouse
+                                           || point.device.type===PointerDevice.TouchPad))
+                                        browserWebViewItem.runJavaScript("window.scrollBy(0,"+(-delta)+")")
                                 }
                             }
                             onTitleChanged:if(index>=0 && index<tabs.count)tabs.setProperty(index,"pageTitle",title)
                             onNavigationRequested:function(request) {
+                                // 明文 HTTP 一律升级到 HTTPS（HSTS 行为）。百度系站点
+                                // 对 http:// 直接返回 403「您未获授权」，从搜索结果点进
+                                // 贴吧这类链接时走的正是这条路，地址栏那条改不到它。
+                                // 排除本机/内网与显式 http 端口，避免把本地服务搞坏。
+                                const target0=request.url.toString()
+                                if(target0.indexOf("http://")===0
+                                   && !/^http:\/\/(localhost|127\.|0\.0\.0\.0|192\.168\.|10\.|172\.(1[6-9]|2[0-9]|3[01])\.)/i.test(target0)) {
+                                    request.action=WebEngineNavigationRequest.IgnoreRequest
+                                    browserWebViewItem.url="https://"+target0.substring(7)
+                                    return
+                                }
+                                if(win.isMediaNavigation(request.url.toString())) {
+                                    request.action=WebEngineNavigationRequest.IgnoreRequest
+                                    win.playBrowserVideo({src:request.url.toString(),
+                                                          title:request.url.toString().split("/").pop()})
+                                    return
+                                }
                                 // 导航交给 WebEngine 自己完成（request.accept()）。
                                 // 以前这里把目标地址回写进 model，与 url:address 绑定
                                 // 形成回环：每次点击链接都会再触发一次 load()。
@@ -3942,7 +4294,12 @@ ApplicationWindow {
                                     win.syncBrowserLocation(request.url.toString())
                                     browserStatus=I18n.t("正在加载")
                                 }
-                                request.accept()
+                                // 不再显式 accept()：Qt 6 里 action 默认就是
+                                // AcceptRequest，显式接受会让每次跳转都多插一次
+                                // 确认，怀疑它让连续导航没能进同一个历史栈
+                                //（canGoBack 恒 false 的直接嫌疑）。
+                                // 需要拒绝的分支（媒体直链）在上面显式设
+                                // IgnoreRequest，不受影响。
                             }
                             onNewWindowRequested:function(request) {
                                 const target=request.requestedUrl.toString()
@@ -3950,28 +4307,16 @@ ApplicationWindow {
                                 // blocked by the network gate after this signal
                                 // opens its tab; record the activation itself.
                                 if(target.indexOf("touch-link.example")>=0)browserTouchLinkPassed=true
-                                if (tabs.count>=8) {
-                                    // 满额时不能再 openIn 到当前视图：那会把用户正在看
-                                    // 的页面直接覆盖掉，属于静默丢失内容。不调用
-                                    // openIn 即拒绝这次新窗口请求，并明确提示。
-                                    win.showBrowserNotice(I18n.t("标签已达上限（8 个），请先关闭一个标签"))
-                                    return
-                                }
-                                // address 留空：首次加载完全交给 openIn，避免 delegate
-                                // 创建时先按 address 加载一次再被 openIn 覆盖（双加载）。
-                                tabs.append({address:"",privateMode:privateMode,error:"",errorCode:""})
-                                browserTabs.currentIndex=tabs.count-1
-                                const newView=browserRepeater.itemAt(tabs.count-1)
-                                if(newView)request.openIn(newView)
-                                else {
-                                    // Repeater 的 delegate 创建是异步的，这一帧可能还
-                                    // 拿不到视图：退回"地址占位"模式，让
-                                    // Component.onCompleted 按 address 加载，至少不丢
-                                    // 这次跳转（不能延迟调用 openIn，request 在信号返回
-                                    // 后即失效）。
-                                    tabs.setProperty(tabs.count-1,"address",target || viperBrowser.newTabUrl())
-                                    browserStatus=I18n.t("正在加载")
-                                }
+                                // 默认在**当前标签内**打开，而不是新建标签并切过去。
+                                //
+                                // 原来每次 target=_blank 都 append 一个新标签并把
+                                // currentIndex 切到它：百度新闻页点一条正文 + 几个推荐
+                                // 就会叠到 8 个标签、8 个 WebEngineView，而每个新标签的
+                                // 历史都只有"首次 openIn 加载"这一条，用户随后点「后退」
+                                // 永远退不回去（那是在一个没有上一页的标签里退）。
+                                // 在当前标签内导航，历史天然连续，后退/前进才符合直觉。
+                                // 需要真正的多标签时，用地址栏右侧的 + 手动新建。
+                                request.openIn(browserWebViewItem)
                             }
                             onAuthenticationDialogRequested:function(request) {
                                 // P1-5：HTTP 认证没有失败上限。密码输错后 WebEngine 会
@@ -4029,7 +4374,40 @@ ApplicationWindow {
                                 // 如果删掉回写，回收重建后会退回标签的初始地址，
                                 // 会话文件里也会存下过期的 URL。
                                 const current=url.toString()
-                                if(index>=0 && index<tabs.count && tabs.get(index).address!==current)
+                                // 自己记一份历史：站点的 replace/SPA 跳转不会进
+                                // Chromium 的历史栈，后退只能靠这份记录。
+                                console.log("HIST_URL current=",current,
+                                            "navigating=",win.browserUrlNavigating,
+                                            "pending=",win.browserUrlPendingTarget,
+                                            "index=",win.browserUrlIndex)
+                                if(win.browserUrlNavigating){
+                                    if(current===win.browserUrlPendingTarget){
+                                        // 到达目标：索引落到这条上。
+                                        win.browserUrlNavigating=false
+                                        win.browserUrlPendingTarget=""
+                                        win.browserUrlNavTimeout.stop()
+                                        win.browserUrlIndex=win.browserUrlStack.lastIndexOf(current)
+                                    }else{
+                                        // 没落在目标上：要么被站点重定向，要么回到原处
+                                        // （SPA 默认路由）。两种情况都视为"这条无效"，
+                                        // 继续同方向再退一步，最多连跳 5 次。
+                                        win.browserUrlNavigating=false
+                                        win.browserUrlPendingTarget=""
+                                        win.browserUrlNavTimeout.stop()
+                                        const at=win.browserUrlStack.lastIndexOf(current)
+                                        if(at>=0) win.browserUrlIndex=at
+                                        if(win.browserUrlSkipCount<5){
+                                            win.browserUrlSkipCount++
+                                            win.browserHistoryGo(win.browserUrlDirection,true)
+                                        }
+                                    }
+                                }else if(Date.now()<win.browserUrlIgnoreUntil){
+                                    // 导航余波（站点自动改写地址）：只吞掉，不进栈。
+                                    // 不然 B 站这类站点会在栈里堆出一串变体地址。
+                                }else{
+                                    win.browserHistoryRecord(current)
+                                }
+                                if(index>=0 && tabs.count && tabs.get(index).address!==current)
                                     tabs.setProperty(index,"address",current)
                                 if(index===browserTabs.currentIndex)win.syncBrowserLocation(current)
                             }
@@ -4041,8 +4419,20 @@ ApplicationWindow {
                             onLoadingChanged:function(request) {
                                 // P1-8：失败态按标签持久化到 tabs 的 error/errorCode，
                                 // 不再只写进全局 browserStatus（切标签就被清空）。
-                                if (request.status===WebEngineView.LoadFailedStatus) win.setBrowserTabError(index,request.errorString)
-                                else if (request.status===WebEngineView.LoadStartedStatus || request.status===WebEngineView.LoadSucceededStatus) win.clearBrowserTabError(index)
+                                if (request.status===WebEngineView.LoadFailedStatus) {
+                                    // 诊断：错误页只说"无法打开"，真正的原因在 errorString 里
+                                    //（ERR_NAME_NOT_RESOLVED / ERR_PROXY_CONNECTION_FAILED /
+                                    //  ERR_TUNNEL_CONNECTION_FAILED 处理方式完全不同）。
+                                    console.log("BROWSER_LOAD_FAILED",request.errorString,
+                                                "url=",url.toString(),"code=",request.errorCode)
+                                    win.setBrowserTabError(index,request.errorString)
+                                }
+                                else if (request.status===WebEngineView.LoadStartedStatus || request.status===WebEngineView.LoadSucceededStatus) {
+                                    win.clearBrowserTabError(index)
+                                    // 只探测当前标签：后台标签弹提示没有意义。
+                                    if (index===browserTabs.currentIndex)
+                                        Qt.callLater(function(){ win.browserVideoProbe() })
+                                }
                                 if (request.status===WebEngineView.LoadStartedStatus) {
                                     // P1-5：一次新的导航开始 = 认证重试重新计数。
                                     // 401 重发不会触发 LoadStarted，所以"输错 3 次就停"
@@ -4214,6 +4604,69 @@ ApplicationWindow {
                 translate: function(text) { return I18n.t(text) }
                 z: 100
             }
+            // 网页内悬浮提示：这一页的视频能不能交给本地播放器。
+            // 不占布局（不是 browserStatus/browserNotice 那种行），直接浮在
+            // 网页视口左下角；browserFlick 有 clip，不会溢到工具栏上。
+            Rectangle {
+                id:browserVideoTip
+                objectName:"browserVideoTip"
+                parent:browserFlick
+                z:102
+                visible:win.browserVideoTipKind!==""
+                x:12*uiScale
+                y:Math.max(0,browserFlick.height-height-12*uiScale)
+                width:Math.min(400*uiScale,Math.max(200*uiScale,browserFlick.width-24*uiScale))
+                // 固定高度：让 height 反过来依赖 RowLayout.implicitHeight 会在
+                // 窄屏下和文本换行互相激发成 polish loop。
+                height:72*uiScale
+                radius:10*uiScale
+                color:"#d21b2029"
+                border.width:1
+                border.color:win.browserVideoTipKind==="ready"?"#5ec9a0":"#e0a05c"
+                RowLayout {
+                    anchors.fill:parent
+                    anchors.margins:8*uiScale
+                    spacing:8*uiScale
+                    MaterialIcon {
+                        name:win.browserVideoTipKind==="ready"?"play_arrow":"link_off"
+                        Layout.preferredWidth:24*uiScale
+                        Layout.preferredHeight:24*uiScale
+                    }
+                    ColumnLayout {
+                        Layout.fillWidth:true
+                        spacing:2*uiScale
+                        CarText {
+                            Layout.fillWidth:true
+                            maximumLineCount:1
+                            elide:Text.ElideRight
+                            text:win.browserVideoTipKind==="ready"
+                                 ? (I18n.t("本页有")+" "+win.browserVideoTipCount+" "+I18n.t("个视频可用本地播放器打开"))
+                                 : I18n.t("本页视频是流式分片，无法交给本地播放器")
+                        }
+                        CarText {
+                            Layout.fillWidth:true
+                            maximumLineCount:1
+                            elide:Text.ElideRight
+                            subdued:true
+                            fontPixelSize:12*uiScale
+                            text:win.browserVideoTipKind==="ready"
+                                 ? I18n.t("本地播放器支持 HLS 与直链，网页内核缺少 H.264 解码")
+                                 : I18n.t("blob: 地址在网页内部生成，拿不到可播放的真实直链")
+                        }
+                    }
+                    CarButton {
+                        visible:win.browserVideoTipKind==="ready"
+                        text:I18n.t("打开")
+                        onClicked:{win.browserVideoTipKind="";win.openBrowserVideo()}
+                    }
+                    IconButton {
+                        objectName:"browserVideoTipClose"
+                        iconName:"close"
+                        label:I18n.t("关闭提示")
+                        onClicked:win.dismissBrowserVideoTip()
+                    }
+                }
+            }
             // P2-12：网页全屏时给一个固定的退出入口。网页自带的退出按钮往往
             // 在角落、又小，1024×600 触摸屏上几乎点不到；这里用 48dp 热区兜底。
             IconButton {
@@ -4301,14 +4754,93 @@ ApplicationWindow {
                      CarField { id:fileSearch;objectName:"fileSearchField";visible:fileSearchVisible;Layout.fillWidth:true; Layout.minimumHeight:Theme.hit; placeholderText:I18n.t("搜索文件"); text:fileFilter; onTextChanged:if(fileFilter!==text)fileFilter=text }
                     CarText { visible:filteredFileRows.length===0; text:fileFilter?I18n.t("没有匹配的文件"):filesRecent?I18n.t("暂无最近使用的文件"):I18n.t("当前文件夹为空"); subdued:true; Layout.fillWidth:true }
                     ScrollView {id:fileScroll;objectName:"fileScroll";Layout.fillWidth:true;Layout.fillHeight:true;Layout.minimumWidth:0;Layout.minimumHeight:48;implicitWidth:0;contentWidth:availableWidth;contentHeight:fileContent.height;clip:true
+                        // ScrollView 自身不暴露 flickableDirection / boundsBehavior
+                        // （QQuickScrollView 只有 Pane 的 contentWidth / contentHeight /
+                        // contentItem），这两个开关只能落到它内部的 Flickable 上。
+                        // 不设的话默认 AutoFlickIfNeeded + DragAndOvershootBounds：
+                        // 内容宽度一算歪，竖向手势会被判成横向拖，到边界还会回弹。
+                        // 用 Qt.callLater 等内部 Flickable 把内容项 reparent 完之后再取，
+                        // 避免在 onCompleted 里拿到还没挂好的父项。
+                        Component.onCompleted: Qt.callLater(function() {
+                            // 取法必须先认 contentItem：Qt 6 的 QQuickScrollView 把内部
+                            // Flickable 直接当成自己的 contentItem，而 fileContent 只是被
+                            // reparent 到 flickable 的内容项里——所以
+                            // fileContent.parent 拿到的**不是** Flickable，typeof 判断会
+                            // 直接失败，下面这些设置一个都落不下去（上一版就是这样
+                            // 静默失效的）。父链兜底只为兼容不同 Qt 版本的内部结构调整。
+                            let flick=fileScroll.contentItem
+                            for(let probe=fileContent.parent; probe && (!flick || typeof flick.flickableDirection==="undefined"); probe=probe.parent)
+                                flick=probe
+                            if (flick && typeof flick.flickableDirection!=="undefined") {
+                                flick.boundsBehavior=Flickable.StopAtBounds
+                                flick.flickableDirection=Flickable.VerticalFlick
+                                // ScrollView 自己**没有** contentY（那是 Flickable 的），
+                                // UI 审计必须拿到真正滚动的这个对象，否则只能读到无效
+                                // 属性、把"其实滚了"误判成"一像素没动"。
+                                flick.objectName="fileFlick"
+                            }
+                        })
+                        // Qt 6.5.3 的 Flickable 只认滚轮与触摸：鼠标按住拖动时
+                        // contentY 一像素都不动（用最小 Flickable 实测确认，与业务
+                        // 代码无关）。桌面/无触摸屏调试时整页划不动就是这个原因，
+                        // 所以这里显式补一个只处理鼠标的拖动驱动。
+                        // acceptedDevices 限定 Mouse：触摸仍交给 Flickable 原生手势，
+                        // 两条路径互不干扰。
+                        DragHandler {
+                            id:fileMouseDrag
+                            objectName:"fileMouseDrag"
+                            target:null
+                            acceptedDevices:PointerDevice.Mouse
+                            // 默认 10px 阈值意味着"先拖一段什么都不动，过了阈值才
+                            // 突然开始滚"，手感就是触发困难。鼠标没有手指抖动，2px 足够。
+                            dragThreshold:2
+                            // 只需从 delegate 的 MouseArea（item）手里接管；**不要**
+                            // CanTakeOverFromAnything：那会连右下角 ScrollBar 自己的
+                            // DragHandler 一起抢走，滚动条就拖不动了。
+                            grabPermissions:PointerHandler.CanTakeOverFromItems
+                                            |PointerHandler.ApprovesTakeOverByAnything
+                            property real startY:0
+                            property real maxY:0
+                            onActiveChanged:{
+                                if(!active)return
+                                const flick=fileScroll.contentItem
+                                if(!flick)return
+                                // active 之前已经积累了一段 translation（阈值内的
+                                // 位移）。把 startY 反推回"按下那一刻"的 contentY，
+                                // 这段位移才不会丢——否则第一次移动会跳一下。
+                                startY=flick.contentY+translation.y
+                                maxY=Math.max(0,flick.contentHeight-flick.height)
+                            }
+                            onTranslationChanged:{
+                                if(!active)return
+                                const flick=fileScroll.contentItem
+                                if(!flick)return
+                                flick.contentY=Math.max(0,Math.min(maxY,startY-translation.y))
+                            }
+                        }
                         ScrollBar.vertical: ScrollBar {
                             id:fileVerticalScrollBar;parent:fileScroll
                             anchors.top:fileScroll.top;anchors.bottom:fileScroll.bottom;anchors.right:fileScroll.right
                             policy:ScrollBar.AsNeeded
+                            // 必须保持可拖动（默认 true）。曾经为了"别抢列表手势"
+                            // 关掉，代价是整条滚动条变成死的——滚动条只有几像素宽，
+                            // 压在列表右缘误触的概率远小于"拖不动"的确定损失。
                         }
                         ScrollBar.horizontal: ScrollBar {policy:ScrollBar.AlwaysOff}
                     Column {id:fileContent;width:fileScroll.availableWidth
-                        property real measuredContentHeight:fileGridView?fileGrid.implicitHeight:fileList.implicitHeight
+                        // contentHeight 绑定链：fileScroll.contentHeight = fileContent.height
+                        // = measuredContentHeight = 当前可见视图的 implicitHeight。
+                        // Qt 6 里 GridLayout / ColumnLayout 放在非 Layout 父级（这里是
+                        // Column）下，布局还没跑完 polish 时 implicitHeight 会停在 0；
+                        // 那一刻 contentHeight 也是 0，内容既被裁掉、又"不需要滚动"，
+                        // 是文件页划不动的另一半原因。这里按「可见视图 implicitHeight
+                        // → childrenRect → 可视高度」三级兜底，保证滚动范围不为 0。
+                        property real measuredContentHeight: {
+                            const active=fileGridView?fileGrid:fileList
+                            if (active.implicitHeight>0) return active.implicitHeight
+                            if (childrenRect.height>0) return childrenRect.height
+                            return fileScroll.availableHeight
+                        }
                         height:measuredContentHeight
                     GridLayout { id:fileGrid;visible:fileGridView; width:fileScroll.availableWidth; columnSpacing:Theme.gap; rowSpacing:Theme.gap; columns:Math.max(1,Math.floor((width+Theme.gap)/(128*uiScale)))
                         Repeater { model:filteredFileRows
@@ -4318,29 +4850,55 @@ ApplicationWindow {
                                     Text { width:parent.width; text:modelData.name; color:Theme.foreground; font.pointSize:Theme.body; horizontalAlignment:Text.AlignHCenter; wrapMode:Text.Wrap;elide:Text.ElideMiddle; maximumLineCount:2 }
                                 }
                                 Rectangle { anchors.fill:parent; z:-1; radius:Theme.shapeSmall; color:fileSelection===(modelData.relative||modelData.name)?Theme.raised:"transparent" }
+                                // 选中态不能只靠背景色：z:-1 的那层会被缩略图和文件名压住，
+                                // 网格里几乎看不出"已经选中"。这里再叠一层透明描边，画在最上面，
+                                // 第一下点完就能一眼看到边框（双击打开的可发现性）。
+                                Rectangle { anchors.fill:parent; radius:Theme.shapeSmall; color:"transparent"
+                                    visible:fileSelection===(modelData.relative||modelData.name)
+                                    border.color:Theme.accent; border.width:2
+                                }
                                 activeFocusOnTab:true
                                 Keys.onReturnPressed:openFileRow(modelData)
                                 Accessible.role:Accessible.Button;Accessible.name:modelData.name;Accessible.onPressAction:openFileRow(modelData)
-                                TapHandler {gesturePolicy:TapHandler.DragThreshold;acceptedDevices:PointerDevice.Mouse|PointerDevice.TouchScreen;onTapped:win.activateFileEntry(modelData)}
+                                // 必须是 MouseArea，不能是 TapHandler：外层 ScrollView 的
+                                // Flickable 只对 MouseArea 做 childMouseEventFilter 的
+                                //「一拖动就把 press 夺走」，PointerHandler 在按下那一刻
+                                // 独占抓取之后，鼠标 move 根本到不了 Flickable——这就是
+                                // 「点击正常、鼠标滑动死」的直接原因。仅放开
+                                // grabPermissions 不够：那只表示"允许被抢"，Flickable
+                                // 的夺走机制压根不看 handler。
+                                MouseArea {
+                                    anchors.fill:parent
+                                    onClicked:win.activateFileEntry(modelData)
+                                }
                             }
                         }
                     }
                     ColumnLayout { id:fileList;visible:!fileGridView; width:fileScroll.availableWidth
                         Repeater { model:filteredFileRows
                             Rectangle { required property var modelData; color:fileSelection===(modelData.relative||modelData.name)?Theme.raised:"transparent"; Layout.fillWidth:true; Layout.preferredHeight:Theme.hit
+                                // 列表项的选中态同样要一眼可见：补一圈 accent 描边。
+                                border.color:Theme.accent; border.width:fileSelection===(modelData.relative||modelData.name)?2:0
                                 RowLayout { anchors.fill:parent; anchors.margins:Theme.gap/2; spacing:Theme.gap
                                     FileThumbnail { entry:modelData; relative:modelData.relative || ((folder?folder+"/":"")+modelData.name); fallback:fileIcon(modelData); Layout.preferredWidth:40*uiScale; Layout.preferredHeight:40*uiScale }
                                     Text { text:modelData.name; color:Theme.foreground; font.pointSize:Theme.body; Layout.fillWidth:true; elide:Text.ElideMiddle }
                                     Text { visible:filesFlick.width>600*uiScale;text:modelData.directory?I18n.t("文件夹"):(modelData.bytes+" B"); color:Theme.secondary; font.pointSize:Theme.body; }
                                 }
                                 activeFocusOnTab:true;Keys.onReturnPressed:openFileRow(modelData)
-                                TapHandler {gesturePolicy:TapHandler.DragThreshold;acceptedDevices:PointerDevice.Mouse|PointerDevice.TouchScreen;onTapped:win.activateFileEntry(modelData)}
+                                // 同上：MouseArea 才让 Flickable 能在拖动时夺走 press。
+                                MouseArea {
+                                    anchors.fill:parent
+                                    onClicked:win.activateFileEntry(modelData)
+                                }
                             }
                         }
                     }
                     }
                     }
-                    CarText {visible:!filesFlick.compact;text:filteredFileRows.length+I18n.t(" 项")+(fileSelection?I18n.t("，已选择 ")+fileSelection:"");subdued:true;Layout.fillWidth:true;elide:Text.ElideMiddle;maximumLineCount:1}
+                    // 双击打开是产品定下的交互，但状态行只说"已选择"，用户会以为点不动。
+                    // 有选中项时补一句"再点一次打开"。elide 是 ElideMiddle（保留首尾），
+                    // 所以长路径也不会把这句提示吃掉。
+                    CarText {visible:!filesFlick.compact;text:filteredFileRows.length+I18n.t(" 项")+(fileSelection?I18n.t("，已选择 ")+fileSelection+I18n.t("，再点一次打开"):"");subdued:true;Layout.fillWidth:true;elide:Text.ElideMiddle;maximumLineCount:1}
                 }
             }
         }
@@ -5989,6 +6547,32 @@ ApplicationWindow {
                         }
                         IconButton {iconName:"arrow_forward";label:I18n.t("打开历史记录");onClicked:{navigateBrowser(modelData.url);browserHistoryDialog.close()}}
                     }
+                }
+            }
+        }
+    }
+    Dialog {
+        id:browserVideoPicker
+        objectName:"browserVideoPicker"
+        title:I18n.t("用本地播放器打开")
+        modal:true
+        width:Math.min(560,win.width-48)
+        // Popup 不支持 anchors；用 x/y 居中（parent 是 Overlay，尺寸同窗口）。
+        parent:Overlay.overlay
+        x:Math.round((parent.width-width)/2)
+        y:Math.round((parent.height-height)/2)
+        contentItem:ColumnLayout {
+            spacing:Theme.gap/2
+            CarText {Layout.fillWidth:true;text:I18n.t("这个网页里有多个视频，选一个交给本地播放器：");subdued:true;wrapMode:Text.WordWrap}
+            Repeater {
+                model:win.browserVideoCandidates
+                delegate:CarButton {
+                    required property int index
+                    required property var modelData
+                    Layout.fillWidth:true
+                    text:(modelData.title?modelData.title+" · ":"")+(modelData.w+"×"+modelData.h)
+                          +(modelData.playing?" · "+I18n.t("正在播放"):"")
+                    onClicked:win.playBrowserVideo(modelData)
                 }
             }
         }

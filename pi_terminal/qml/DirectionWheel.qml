@@ -6,23 +6,17 @@ Item {
     id: root
     implicitWidth: 184
     implicitHeight: 184
-    // 由宿主（BrowserWheel/Main.qml）传入的界面缩放：阈值按 dp 算，
-    // 放大 UI 后手指的实际有效位移也要跟着放宽。
+    // 宿主（BrowserWheel/Main.qml）会传这个值。上游本体没有它，这里只做
+    // 接口兼容、不参与任何逻辑——回退时保留声明，避免 "Cannot assign to
+    // non-existent property" 而不得不改宿主。
     property real uiScale: 1
-    // 按下先待命：位移超过约 12dp 才真正开始滚动。原实现 onPressed 立即
-    // held=true，轻点轮盘（只想给它焦点）也会把网页滚走。
-    property real startThreshold: 12 * uiScale
     property real deadZone: 0.16
     property real offsetX: 0
     property real offsetY: 0
     property real strength: 0
-    // 轴分量改为连续值（-1..1），不再只取 ±1/0：斜向拖动按方向余弦同时
-    // 给两轴，原来取整会让斜向拖在两轴之间来回跳（P3-15）。
-    property real axisX: 0
-    property real axisY: 0
+    property int axisX: 0
+    property int axisY: 0
     property bool held: false
-    // DragHandler 是否从圆内按下（轮盘是圆的，方形角落不该响应）。
-    property bool insidePress: false
     property string language: "zh"
     property var translate: function(text) { return Strings.t(text, root.language) }
     readonly property real travel: Math.min(width, height) * 0.30
@@ -35,7 +29,7 @@ Item {
 
     function reset() {
         held = false; strength = 0; axisX = 0; axisY = 0
-        offsetX = 0; offsetY = 0; insidePress = false; stopped()
+        offsetX = 0; offsetY = 0; stopped()
     }
     function sample(x, y) {
         const dx = (x - width / 2) / Math.max(1, travel)
@@ -44,9 +38,11 @@ Item {
         const limit = Math.max(1, distance)
         offsetX = dx / limit; offsetY = dy / limit
         strength = Math.max(0, (Math.min(1, distance) - deadZone) / (1 - deadZone))
-        // 连续轴：offset 已经是单位向量，直接作为两轴分量。总速度
-        // = hypot(axisX,axisY) * strength = strength，斜向不会比正向快。
-        axisX = offsetX; axisY = offsetY
+        axisX = 0; axisY = 0
+        if (strength > 0) {
+            if (Math.abs(dx) >= Math.abs(dy)) axisX = dx > 0 ? 1 : -1
+            else axisY = dy > 0 ? 1 : -1
+        }
     }
     onVisibleChanged: if (!visible) reset()
     onEnabledChanged: if (!enabled) reset()
@@ -99,33 +95,14 @@ Item {
         y: (root.height-height)/2 + root.offsetY*root.travel
         color: root.held ? "#8bc3ff" : "#c2d8ed"; border.color: "white"; border.width: 3
     }
-    // 触摸输入：原来用 MouseArea，只处理主指针（鼠标/单指），触摸屏上多指、
-    // 手写笔会被它吞掉（P3-16）。改用 PointerHandler：
-    //  - TapHandler 只负责给轮盘焦点（轻点不滚）；
-    //  - DragHandler 的 dragThreshold = startThreshold 负责「按下先待命」。
-    TapHandler {
-        objectName: "directionWheelTap"
-        acceptedDevices: PointerDevice.TouchScreen | PointerDevice.Stylus | PointerDevice.Mouse
-        onTapped: root.forceActiveFocus()
-    }
-    DragHandler {
-        objectName: "directionWheelDrag"
-        target: null
-        acceptedDevices: PointerDevice.TouchScreen | PointerDevice.Stylus | PointerDevice.Mouse
-        dragThreshold: root.startThreshold
-        onActiveChanged: {
-            if (active) {
-                const point = centroid.position
-                root.insidePress = Math.hypot(point.x - root.width / 2, point.y - root.height / 2) <= root.width / 2
-                if (!root.insidePress) return
-                root.forceActiveFocus()
-                root.held = true
-                root.sample(point.x, point.y)
-            } else if (root.held || root.insidePress) {
-                root.reset()
-            }
+    MouseArea {
+        anchors.fill: parent; preventStealing: true
+        onPressed: function(mouse) {
+            if (Math.hypot(mouse.x-width/2, mouse.y-height/2) > width/2) { mouse.accepted = false; return }
+            root.forceActiveFocus(); root.held = true; root.sample(mouse.x, mouse.y)
         }
-        onTranslationChanged: if (active && root.held && root.insidePress)
-                                  root.sample(centroid.position.x, centroid.position.y)
+        onPositionChanged: function(mouse) { if (pressed) root.sample(mouse.x, mouse.y) }
+        onReleased: root.reset()
+        onCanceled: root.reset()
     }
 }

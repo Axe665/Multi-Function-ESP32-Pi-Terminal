@@ -21,6 +21,11 @@ Item {
     property string errorText: ""
     // 脚本回报本帧实际移动量是否已为 0（到边界）：到边后停注入，避免空转。
     property bool atEdge: false
+    // 到边那一刻的轴向。到边后暂停注入，但**不作废手势**：方向一变就恢复。
+    // 原来回调里直接 wheel.reset()，会把 held 清掉，手指还按在屏幕上却再也
+    // 拖不动（「卡死一个方向」就是从这儿来的）。
+    property real edgeAxisX: 0
+    property real edgeAxisY: 0
     property bool pending: false
     property bool faulted: false
     property int requestToken: 0
@@ -39,7 +44,7 @@ Item {
 
     // Keep one request in flight across tab/document changes; late callbacks
     // must not resume scrolling in a different page.
-    function stop() { wheel.reset() }
+    function stop() { wheel.reset(); atEdge = false }
     function invalidateDocument() {
         documentToken++
         trackingInstalled = false
@@ -120,6 +125,12 @@ Item {
         const dt = Math.min(50, Math.max(0, now-lastTick))/1000
         lastTick = now
         if (pending || !trackingInstalled || !enabled || !visible || !wheel.moving) return
+        // pending 是单帧在途保护：上一帧的 runJavaScript 回调还没回来就绝不再发
+        // 一帧，所以 IPC 不会积压（积压会让页面「一步一顿」地抽搐）。
+        // 到边后暂停注入，但只有方向没变时才暂停——否则手指还按着、方向又没
+        // 变，就永远卡在这条 early return 上。
+        if (atEdge && Math.abs(wheel.axisX-edgeAxisX) < 0.02
+                   && Math.abs(wheel.axisY-edgeAxisY) < 0.02) return
         // targetView 是会被导航链路置 null 的引用（切走浏览器 3 秒后回收视图树），
         // enabled 的更新是异步的，不能只靠它兜底。
         const view = targetView
@@ -137,12 +148,18 @@ Item {
                 root.finishRequest(request, document, false)
                 // ContextScroll.moveScript 回报本帧真实滚动量 {x,y}：页面
                 // 贴边时注入本身仍会“成功”，只有读返回值才知道没动。
-                // moved≈0 说明到边界了，暂停 timer（wheel.reset 让 moving 变
-                // false），否则会持续空转注入（P2-8）。
+                // moved≈0 说明到边界了：记下当前方向，tick() 据此暂停注入
+                // （避免持续空转，P2-8），但不再 reset 手势。
                 const movedX = result && typeof result.x === "number" ? result.x : dx
                 const movedY = result && typeof result.y === "number" ? result.y : dy
                 root.atEdge = Math.hypot(movedX, movedY) < 0.5
-                if (root.atEdge) root.wheel.reset()
+                // 记录到边时的方向，供 tick() 判断「方向变了没有」。
+                // 注意这里**不能**再调 wheel.reset()：那会把 held 清掉，手势
+                // 直接作废，用户往反方向拖也毫无反应（卡死一个方向）。
+                if (root.atEdge) {
+                    root.edgeAxisX = wheel.axisX
+                    root.edgeAxisY = wheel.axisY
+                }
             })
             scrollIssued(dx, dy)
         } catch (error) {

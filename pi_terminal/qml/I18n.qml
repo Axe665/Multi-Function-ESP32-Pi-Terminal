@@ -1311,5 +1311,16 @@ QtObject {
         "逐项开关在「媒体联网」「系统联网」分类里；这里只管保存与第三方模块。":"Per-app switches live under Media network and System network; this page only saves and manages modules.",
         "音乐":"Music",
         "建议 / 模型 API":"Advice / model API",
+        // 文件页：双击才打开是产品定下的交互，第一下只选中；状态行用这句告诉
+        // 用户"再点一下"（Main.qml 文件页底部状态行）。只在有 fileSelection 时出现。
+        "，再点一次打开":", tap again to open",
+        // 网页内视频交接悬浮提示（Main.qml 的 browserVideoTip）。
+        "本页有":"This page has",
+        "个视频可用本地播放器打开":"video(s) you can open in the local player",
+        "本页视频是流式分片，无法交给本地播放器":"This page streams video in fragments, so it cannot be handed to the local player",
+        "本地播放器支持 HLS 与直链，网页内核缺少 H.264 解码":"The local player handles HLS and direct links; the web engine has no H.264 decoder",
+        "blob: 地址在网页内部生成，拿不到可播放的真实直链":"The blob: URL is generated inside the page; no real direct link is available",
+        "关闭提示":"Dismiss this hint",
+        "打开":"Open",
     })
 }

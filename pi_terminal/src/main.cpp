@@ -334,9 +334,20 @@ int main(int argc, char **argv) {
                              << "，触摸终端强制使用 --touch-events=enabled";
     chromiumFlags.append(QStringLiteral("--touch-events=enabled"));
 
-    // 捏合缩放：页面侧已把 touchAction 设成 "pan-x pan-y pinch-zoom"，但
-    // Chromium 只在该开关打开时才把双指手势识别成 pinch（否则当滚动处理），
-    // 不加这个参数触摸缩放仍然无效。
+    // 捏合缩放：只有打开这个开关，Chromium 才把双指手势识别成 pinch-zoom，
+    // 否则双指仍是滚动。别指望页面侧：touch-action 的默认值 auto 本来就允许
+    // pan + pinch，Main.qml 往 html/body 上写的 "pan-x pan-y pinch-zoom" 只是
+    // 兜底（touch-action 不继承，只对命中的那个元素及其祖先链生效），拿掉它
+    // 也不影响捏合；真正决定捏合能否发生的是下面这两行。
+    //
+    // 不要顺手加 --enable-touch-drag-drop：那是给"触摸拖动 HTML5 draggable
+    // 元素"用的，和滚动/捏合无关，打开后长按照片会先起一个拖拽影子，
+    // 反而干扰文字选择与上下文菜单。
+    //
+    // --disable-pinch 必须先删掉：terminal.env 是外部可改文件，从桌面机器抄来
+    // 的调参行里带一条 --disable-pinch，就会让触屏机的双指缩放静默失效，
+    // 和上面 --touch-events 的处理同理。这里是触摸终端，钉死成 enabled。
+    eraseChromiumFlag(&chromiumFlags, QStringLiteral("--disable-pinch"));
     appendChromiumFlagIfMissing(&chromiumFlags, QStringLiteral("--enable-pinch"));
 
     // 浏览器是独立网络栈（Chromium），只能在进程启动前用参数把它指向本地代理。
