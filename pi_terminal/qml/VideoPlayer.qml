@@ -68,6 +68,18 @@ Item {
         mediaPlayer.source = systemTools.fileUrl(relative)
         switchPage(1, function() { mediaPlayer.play() })
     }
+    // 播一个网络地址（网页面板把视频交过来时会用）。VLC 后端本身就吃
+    // http(s)/HLS，差别只在于直链普遍要 Referer/UA，否则一律 403。
+    function playUrl(url, title, referer) {
+        if (!url) return false
+        selectedFile = title || url
+        selectedRelative = ""
+        playbackError = ""
+        mediaPlayer.httpReferer = referer || ""
+        mediaPlayer.source = url
+        switchPage(1, function() { mediaPlayer.play() })
+        return true
+    }
     function showLibrary() {
         if (fullscreen) setFullscreen(false)
         switchPage(0, function() {
