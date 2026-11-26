@@ -889,26 +889,25 @@ Item {
             // 这一栏同时承担标题与返回：进分类详情时标题换成分类名、返回键变成
             // 「返回分类」（先退一层），停在列表时才是「返回」（关设置层）。
             // 详情页原先自带一行标题+返回，会和外层这颗同屏，已删掉。
+            // 返回键固定在最左，与其它二级页同一侧。
             RowLayout {
                 Layout.fillWidth: true
                 spacing: Theme.gap / 2
+                IconButton {
+                    objectName: "weatherSettingsBack"
+                    iconName: "arrow_back"
+                    label: weatherSettingsPanel.detailOpen ? I18n.t("返回分类") : I18n.t("返回")
+                    onClicked: {
+                        if (weatherSettingsPanel.detailOpen) weatherSettingsPanel.closeDetail()
+                        else root.closeSettings()
+                    }
+                }
                 CarText {
                     Layout.fillWidth: true
                     heading: true
                     elide: Text.ElideRight
                     text: weatherSettingsPanel.detailTitle.length > 0
                           ? weatherSettingsPanel.detailTitle : I18n.t("天气设置")
-                }
-                IconButton {
-                    objectName: "weatherSettingsBack"
-                    iconName: "arrow_back"
-                    label: weatherSettingsPanel.detailOpen ? I18n.t("返回分类") : I18n.t("返回")
-                    // 往左收一格：右侧不再贴着面板边框（那里看起来像被描边盖住）。
-                    Layout.rightMargin: Theme.gap
-                    onClicked: {
-                        if (weatherSettingsPanel.detailOpen) weatherSettingsPanel.closeDetail()
-                        else root.closeSettings()
-                    }
                 }
             }
 

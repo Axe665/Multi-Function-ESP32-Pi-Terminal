@@ -55,13 +55,7 @@ RightSlidePage {
             // 标题与返回键都由这一栏承担，详情页内不再有第二个返回键：
             // 进分类时本栏标题换成分类名、返回键变成「返回分类」（先退一层），
             // 首页时才是「返回」（关整页）。同 CreditsPage 的单按钮两级语义。
-            CarText {
-                Layout.fillWidth: true
-                heading: true
-                elide: Text.ElideRight
-                text: page.section >= 0 && page.section < page.cards.length
-                      ? page.cards[page.section].title : I18n.t("连接设置")
-            }
+            // 返回键固定在最左，与关于本机、致谢、用户与权限等页面同一侧。
             IconButton {
                 id: backButton
                 objectName: "connectionSettingsBack"
@@ -71,6 +65,13 @@ RightSlidePage {
                     if (page.section >= 0) page.section = -1
                     else page.closeRequested()
                 }
+            }
+            CarText {
+                Layout.fillWidth: true
+                heading: true
+                elide: Text.ElideRight
+                text: page.section >= 0 && page.section < page.cards.length
+                      ? page.cards[page.section].title : I18n.t("连接设置")
             }
         }
 

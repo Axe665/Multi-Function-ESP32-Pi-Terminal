@@ -135,17 +135,18 @@ Item {
                     RowLayout {
                         Layout.fillWidth: true
                         spacing: Theme.gap / 2
-                        CarText {
-                            Layout.fillWidth: true
-                            heading: true
-                            elide: Text.ElideRight
-                            text: I18n.t("智能建议与模型")
-                        }
+                        // 返回键固定在最左，与关于本机、致谢、用户与权限等页面同一侧。
                         IconButton {
                             objectName: "adviceSettingsBack"
                             iconName: "arrow_back"
                             label: I18n.t("返回设置")
                             onClicked: pageRoot.closeRequested()
+                        }
+                        CarText {
+                            Layout.fillWidth: true
+                            heading: true
+                            elide: Text.ElideRight
+                            text: I18n.t("智能建议与模型")
                         }
                     }
 

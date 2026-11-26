@@ -221,13 +221,14 @@ RightSlidePage {
             RowLayout {
                 Layout.fillWidth: true
                 spacing: Theme.gap / 2
+                // 返回键固定在最左，与其它二级页同一侧。
+                IconButton { objectName: "developerBack"; iconName: "arrow_back"; label: "Back"; onClicked: page.closeRequested() }
                 CarText { Layout.fillWidth: true; heading: true; text: "Developer options" }
                 IconButton { objectName: "developerRefresh"; iconName: "refresh"; label: "Refresh"; onClicked: page.reload() }
                 IconButton { objectName: "developerCopy"; iconName: "description"; label: "Copy all"
                     onClicked: { if (developerProbe.copyText(page.allText())) page.statusText = "Copied to clipboard" } }
                 IconButton { objectName: "developerExport"; iconName: "save"; label: "Export"
                     onClicked: page.statusText = developerProbe.exportText(page.allText()) }
-                IconButton { objectName: "developerBack"; iconName: "arrow_back"; label: "Back"; onClicked: page.closeRequested() }
             }
 
             CarText { Layout.fillWidth: true; visible: page.statusText.length > 0; text: page.statusText; subdued: true; elide: Text.ElideMiddle }
