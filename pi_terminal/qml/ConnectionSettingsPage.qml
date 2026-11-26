@@ -110,7 +110,7 @@ RightSlidePage {
                                 required property var modelData
                                 required property int index
                                 Layout.fillWidth: true
-                                Layout.preferredHeight: 112 * Theme.scaleFactor
+                                Layout.preferredHeight: 132 * Theme.scaleFactor
                                 radius: Theme.shapeLarge
                                 color: cardMouse.containsMouse ? Theme.surfaceContainerHigh : Theme.surfaceContainer
                                 border.width: 1
@@ -121,14 +121,14 @@ RightSlidePage {
                                     anchors.margins: Theme.gap
                                     spacing: Theme.gap
                                     Rectangle {
-                                        Layout.preferredWidth: 44 * Theme.scaleFactor
+                                        Layout.preferredWidth: 48 * Theme.scaleFactor
                                         Layout.preferredHeight: width
                                         radius: width / 2
                                         color: Qt.darker(settingCard.modelData.color, 2.1)
                                         border.color: Qt.lighter(settingCard.modelData.color, 1.15)
                                         MaterialIcon {
                                             anchors.centerIn: parent
-                                            width: 24 * Theme.scaleFactor
+                                            width: 25 * Theme.scaleFactor
                                             height: width
                                             name: settingCard.modelData.icon
                                             light: true

@@ -386,7 +386,7 @@ RightSlidePage {
                             required property int index
                             objectName: "networkCategoryCard_" + (categoryCard.index + 1)
                             Layout.fillWidth: true
-                            Layout.preferredHeight: 84 * Theme.scaleFactor
+                            Layout.preferredHeight: 132 * Theme.scaleFactor
                             radius: Theme.shapeLarge
                             color: cardMouse.containsMouse ? Theme.surfaceContainerHigh : Theme.surface
                             border.width: 1
@@ -398,14 +398,14 @@ RightSlidePage {
                                 spacing: Theme.gap
 
                                 Rectangle {
-                                    Layout.preferredWidth: 44 * Theme.scaleFactor
+                                    Layout.preferredWidth: 48 * Theme.scaleFactor
                                     Layout.preferredHeight: Layout.preferredWidth
                                     radius: width / 2
                                     color: Qt.darker(categoryCard.modelData.color, 2.1)
                                     border.color: Qt.lighter(categoryCard.modelData.color, 1.15)
                                     MaterialIcon {
                                         anchors.centerIn: parent
-                                        width: 23 * Theme.scaleFactor
+                                        width: 25 * Theme.scaleFactor
                                         height: width
                                         name: categoryCard.modelData.icon
                                         light: true
@@ -425,6 +425,9 @@ RightSlidePage {
                                         Layout.fillWidth: true
                                         fontPixelSize: Theme.fontCaption
                                         color: Theme.outline
+                                        // 单行省略：这张卡在隐藏页里会被钳到 240 宽，
+                                        // 两行换行会让 SettingsGroup 的计算高度跨过
+                                        // 收敛阈值，1024×600 的 UI 审计会报 polish loop。
                                         elide: Text.ElideRight
                                         maximumLineCount: 1
                                         text: categoryCard.modelData.subtitle
