@@ -1014,22 +1014,27 @@ ApplicationWindow {
     // 设置主页分类卡片。match 只用于搜索过滤；adminOnly / hideForGuest
     // 沿用原分组的可见规则（开发者选项只给管理员，关于本机不给访客）。
     readonly property var settingsCards:[
+        // 按使用频率排：网络与显示最常进，安全/隐私/开发者靠后。
+        // 14 类里 4 类是直接开独立页（用户与权限 / 建议 / 开发者 / 关于），
+        // 其余 10 类进内嵌分类页，下标要与 settingsDetail 的 settingsSection 一一对应。
+        {icon:"wifi",color:"#35a9ff",title:I18n.t("网络与连接"),subtitle:I18n.t("WiFi、热点、联网总闸与各功能联网"),match:/网络|联网|热点|internet|network|权限|permission|wi.?fi|lan/i},
         {icon:"image",color:"#ff9d37",title:I18n.t("显示与个性化"),subtitle:I18n.t("壁纸、应用卡片与屏幕文字"),match:/显示|壁纸|比例|界面|外观|opacity/i},
+        {icon:"volume_up",color:"#10b7a8",title:I18n.t("声音与语音"),subtitle:I18n.t("播报音色、输出设备与媒体降音"),match:/语音|音色|播报|声音|音量|voice|tts|speech/i},
+        {icon:"schedule",color:"#4c9dff",title:I18n.t("时间与报时"),subtitle:I18n.t("世界时钟校时与整点语音报时"),match:/时间|校时|报时|time|chime|alarm/i},
+        // 天气：从天气页右上角的齿轮整页收编进来（五个分组平铺，见 settingsDetail）。
+        {icon:"wb_sunny",color:"#ffb74d",title:I18n.t("天气"),subtitle:I18n.t("数据源、接口 Key 与刷新单位"),match:/天气|weather|数据源|openweather|met.?norway|刷新|单位|key/i},
+        // 浏览器：从浏览器工具菜单的「设置与扩展」Dialog 收编进来。
+        {icon:"public",color:"#4fd4a4",title:I18n.t("浏览器"),subtitle:I18n.t("主页、搜索引擎、广告过滤与 Cookie"),match:/浏览器|browser|主页|搜索|广告|过滤|cookie|下载/i},
+        {icon:"language",color:"#27b7c5",title:I18n.t("语言 / Language"),subtitle:I18n.t("切换终端界面显示语言"),match:/语言|language|中文|english|英文/i},
+        // 用户与权限本来就是独立应用；这里是它的第二个发现入口，
+        // 点进去直接切换到那个应用，不复制一份表单。
+        {icon:"person_add",color:"#8f7bff",title:I18n.t("用户与权限"),subtitle:I18n.t("账户、安全与数据"),match:/用户|权限|账户|账号|安全|user|account|permission/i,action:"userSecurity",hideForGuest:true},
+        {icon:"auto_awesome",color:"#5ec9a0",title:I18n.t("智能建议与模型"),subtitle:I18n.t("建议链路、端侧模型与来源说明"),match:/建议|模型|推理|链路|advice|model|ai|inference/i,action:"adviceSettings"},
         {icon:"accessibility_new",color:"#ffb74d",title:I18n.t("无障碍"),subtitle:I18n.t("大字号模式"),match:/适老|大字|无障碍|accessibility|large/i},
         {icon:"verified_user",color:"#85deff",title:I18n.t("锁屏与安全"),subtitle:I18n.t("无操作后自动锁定当前账户"),match:/锁屏|安全|自动锁|超时|lock|timeout|security/i},
         {icon:"shield",color:"#4fd4a4",title:I18n.t("隐私与数据"),subtitle:I18n.t("记录保留期限"),match:/隐私|保留|清理|记录|privacy|retention|cleanup/i},
-        {icon:"language",color:"#27b7c5",title:I18n.t("语言 / Language"),subtitle:I18n.t("切换终端界面显示语言"),match:/语言|language|中文|english|英文/i},
-        {icon:"volume_up",color:"#10b7a8",title:I18n.t("语音音色"),subtitle:I18n.t("播报音色、输出设备与媒体降音"),match:/语音|音色|播报|voice|tts|speech/i},
-        {icon:"schedule",color:"#4c9dff",title:I18n.t("时间与报时"),subtitle:I18n.t("世界时钟校时与整点语音报时"),match:/时间|校时|报时|time|chime|alarm/i},
-        {icon:"wifi",color:"#35a9ff",title:I18n.t("网络连接管理"),subtitle:I18n.t("WiFi、热点、联网总闸与各功能联网"),match:/网络|联网|热点|internet|network|权限|permission|wi.?fi|lan/i},
-        {icon:"auto_awesome",color:"#5ec9a0",title:I18n.t("智能建议与模型"),subtitle:I18n.t("建议链路、端侧模型与来源说明"),match:/建议|模型|推理|链路|advice|model|ai|inference/i,action:"adviceSettings"},
         {icon:"code",color:"#85deff",title:I18n.t("开发者选项"),subtitle:I18n.t("运行时状态、日志、安全与沙箱"),match:/开发者|调试|沙箱|运行时|developer|debug|sandbox|runtime/i,adminOnly:true,action:"developer"},
-        {icon:"info",color:"#4c9dff",title:I18n.t("关于本机"),subtitle:I18n.t("设备信息、版本与软件更新"),match:/关于|本机|版本|硬件|about|device|version|hardware|update/i,hideForGuest:true,action:"about"},
-        // 天气：从天气页右上角的齿轮整页收编进来（五个分组平铺，见 settingsDetail）。
-        // match 里带上「数据源/Key/刷新/单位」，搜索设置时能从这几个词进来。
-        {icon:"wb_sunny",color:"#ffb74d",title:I18n.t("天气"),subtitle:I18n.t("数据源、接口 Key 与刷新单位"),match:/天气|weather|数据源|openweather|met.?norway|刷新|单位|key/i},
-        // 浏览器：从浏览器工具菜单的「设置与扩展」Dialog 收编进来。
-        {icon:"public",color:"#4fd4a4",title:I18n.t("浏览器"),subtitle:I18n.t("主页、搜索引擎、广告过滤与 Cookie"),match:/浏览器|browser|主页|搜索|广告|过滤|cookie|下载/i}
+        {icon:"info",color:"#4c9dff",title:I18n.t("关于本机"),subtitle:I18n.t("设备信息、版本与软件更新"),match:/关于|本机|版本|硬件|about|device|version|hardware|update/i,hideForGuest:true,action:"about"}
     ]
     property var keyboardAuditInput:null
     property var windowAnimationAuditSnapshot:({})
@@ -4999,6 +5004,10 @@ ApplicationWindow {
                                     onClicked:{
                                         // 开发者选项 / 关于本机：直接打开它们自己的右滑页，
                                         // 不再先进一个只有「打开…」按钮的中间页。
+                                        if (settingsCard.modelData.action==="userSecurity") {
+                                            win.launch({entryId:"users",title:I18n.t("用户与权限"),iconName:"person_add",accentColor:"#8f7bff",route:15,instance:"",ready:true})
+                                            return
+                                        }
                                         if (settingsCard.modelData.action==="adviceSettings") { win.adviceSettingsOpen=true; return }
                                         if (settingsCard.modelData.action==="developer") { win.developerPanelOpen=true; return }
                                         if (settingsCard.modelData.action==="about") { win.aboutDeviceOpen=true; return }
@@ -5041,8 +5050,8 @@ ApplicationWindow {
                         MouseArea {
                             anchors.fill:parent
                             onClicked:{
-                                if (win.settingsSection===0) personalizationGroup.registerTitleTap()
-                                else if (win.settingsSection===5) settingsVoicePage.registerTitleTap()
+                                if (win.settingsSection===1) personalizationGroup.registerTitleTap()
+                                else if (win.settingsSection===2) settingsVoicePage.registerTitleTap()
                             }
                         }
                     }
@@ -5056,7 +5065,7 @@ ApplicationWindow {
                     anchors.top:settingsDetailHeader.bottom;anchors.bottom:parent.bottom
                     anchors.margins:Theme.margin
                     anchors.topMargin:Theme.gap/2
-                    visible:win.settingsSection!==5
+                    visible:win.settingsSection!==2
                     contentWidth:width
                     contentHeight:settingsDetailColumn.implicitHeight
                     clip:true
@@ -5073,7 +5082,7 @@ ApplicationWindow {
                         SettingsGroup {
                             id:personalizationGroup;objectName:"personalizationGroup"
                             Layout.fillWidth:true
-                            visible:win.settingsSection===0
+                            visible:win.settingsSection===1
                             headerVisible:false
                             titleTapEnabled:true
                             onTitleTapped:{
@@ -5100,7 +5109,7 @@ ApplicationWindow {
                         // ---- 1 无障碍 ----
                         SettingsGroup {
                             Layout.fillWidth:true
-                            visible:win.settingsSection===1
+                            visible:win.settingsSection===9
                             headerVisible:false
                             iconName:"accessibility_new";accentColor:"#ffb74d";title:I18n.t("无障碍");subtitle:I18n.t("大字号模式")
                             Switch {id:largeTextSwitch;objectName:"largeTextSwitch";Layout.fillWidth:true;text:I18n.t("大字号");font.pointSize:Theme.body;implicitHeight:Theme.hit
@@ -5113,14 +5122,14 @@ ApplicationWindow {
                         // ---- 2 锁屏与安全 ----
                         LockSettings {
                             Layout.fillWidth:true
-                            visible:win.settingsSection===2
+                            visible:win.settingsSection===10
                             headerVisible:false
                         }
 
                         // ---- 3 隐私与数据 ----
                         SettingsGroup {
                             Layout.fillWidth:true
-                            visible:win.settingsSection===3
+                            visible:win.settingsSection===11
                             headerVisible:false
                             iconName:"shield";accentColor:"#4fd4a4";title:I18n.t("隐私与数据");subtitle:I18n.t("记录保留期限")
                             Rectangle {
@@ -5282,7 +5291,7 @@ ApplicationWindow {
 
                         SettingsGroup {
                             Layout.fillWidth:true
-                            visible:win.settingsSection===4
+                            visible:win.settingsSection===6
                             headerVisible:false
                             iconName:"language";accentColor:"#27b7c5";title:I18n.t("语言 / Language");subtitle:I18n.t("切换终端界面显示语言")
                             Flow {Layout.fillWidth:true;spacing:Theme.gap/2
@@ -5294,7 +5303,7 @@ ApplicationWindow {
                         // ---- 6 时间与报时 ----
                         TimeSyncSettings {
                             Layout.fillWidth:true
-                            visible:win.settingsSection===6
+                            visible:win.settingsSection===3
                             headerVisible:false
                             timeSync:win.timeSyncBackend;alarmEngine:win.alarmBackend
                             clockFace:win.clockFace;timeFormat:win.timeFormat
@@ -5307,7 +5316,7 @@ ApplicationWindow {
                         // 智能建议助手的设置里，搜「WiFi」进到这里反而连不上网）。
                         WifiSettings {
                             Layout.fillWidth:true
-                            visible:win.settingsSection===7
+                            visible:win.settingsSection===0
                             headerVisible:false
                             onKeyboardRequested:screenKeyboard.show()
                             onNotifyRequested:function(title,message,important){notify(title,message,important,I18n.t("网络"),"wifi")}
@@ -5315,7 +5324,7 @@ ApplicationWindow {
 
                         NetworkPermissions {
                             Layout.fillWidth:true
-                            visible:win.settingsSection===7
+                            visible:win.settingsSection===0
                             headerVisible:false
                             onManageRequested:{win.aboutDeviceOpen=false;win.networkPermissionsOpen=true}
                         }
@@ -5326,7 +5335,7 @@ ApplicationWindow {
                         // 只在真正打开这一分类时才构建。
                         SettingsGroup {
                             Layout.fillWidth:true
-                            visible:win.settingsSection===7
+                            visible:win.settingsSection===0
                             headerVisible:false
                             iconName:"wifi";accentColor:"#35a9ff";title:I18n.t("热点");subtitle:I18n.t("本机热点开关与状态")
                             // 供电、接口地址等原始信息已移到开发者面板的 INTERFACES / POWER / HOTSPOT。
@@ -5345,7 +5354,7 @@ ApplicationWindow {
                         Loader {
                             Layout.fillWidth:true
                             Layout.preferredHeight:active ? settingsDetailFlick.height : 0
-                            active:win.settingsSection===11
+                            active:win.settingsSection===4
                             visible:active
                             sourceComponent:Component {
                                 WeatherSettings {
@@ -5360,7 +5369,7 @@ ApplicationWindow {
                         Loader {
                             Layout.fillWidth:true
                             Layout.preferredHeight:active ? settingsDetailFlick.height : 0
-                            active:win.settingsSection===12
+                            active:win.settingsSection===5
                             visible:active
                             sourceComponent:browserSettingsComponent
                         }
@@ -5375,8 +5384,8 @@ ApplicationWindow {
                     anchors.top:settingsDetailHeader.bottom;anchors.bottom:parent.bottom
                     anchors.margins:Theme.margin
                     anchors.topMargin:Theme.gap/2
-                    visible:win.settingsSection===5
-                    active:win.settingsSection===5
+                    visible:win.settingsSection===2
+                    active:win.settingsSection===2
                     hostWindow:win
                     uiScale:win.uiScale
                 }
