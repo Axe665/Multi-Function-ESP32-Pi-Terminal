@@ -88,12 +88,16 @@ Item {
     readonly property string detailTitle:
         (section >= 0 && section < cards.length) ? cards[section].title : ""
 
+    // 收编到主设置后的形态：没有卡片主页、没有滑入二级页，五个分组直接平铺
+    // 成表单。功能页（WeatherTools）不再有设置入口，这个组件只被设置应用使用。
+    property bool flatMode: false
+
     function closeDetail() { section = -1 }
 
     // ------------------------------------------------------------ 主页
     Flickable {
         anchors.fill: parent
-        visible: settings.section < 0
+        visible: !settings.flatMode && settings.section < 0
         contentWidth: width
         contentHeight: homeColumn.implicitHeight
         clip: true
@@ -215,7 +219,8 @@ Item {
         width: settings.width
         height: settings.height
         z: 20
-        open: settings.section >= 0
+        open: settings.flatMode || settings.section >= 0
+        slideDuration: settings.flatMode ? 0 : 240
         onCloseRequested: settings.section = -1
 
         // 二级页背景：内缩一格并用面板同色，右边缘不再压在面板边框上。
@@ -254,7 +259,7 @@ Item {
 
                     ColumnLayout {
                         Layout.fillWidth: true
-                        visible: settings.section === 0
+                        visible: settings.flatMode || settings.section === 0
                         spacing: Theme.gap
     // ------------------------------------------------------------ 数据源
 
@@ -338,7 +343,7 @@ Item {
                     }
                     ColumnLayout {
                         Layout.fillWidth: true
-                        visible: settings.section === 1
+                        visible: settings.flatMode || settings.section === 1
                         spacing: Theme.gap
     // ------------------------------------------------------------ OpenWeather
 
@@ -400,7 +405,7 @@ Item {
                     }
                     ColumnLayout {
                         Layout.fillWidth: true
-                        visible: settings.section === 2
+                        visible: settings.flatMode || settings.section === 2
                         spacing: Theme.gap
     // ------------------------------------------------------------ 自定义 API
 
@@ -524,7 +529,7 @@ Item {
                     }
                     ColumnLayout {
                         Layout.fillWidth: true
-                        visible: settings.section === 3
+                        visible: settings.flatMode || settings.section === 3
                         spacing: Theme.gap
     // ------------------------------------------------------------ MET Norway
 
@@ -565,7 +570,7 @@ Item {
                     }
                     ColumnLayout {
                         Layout.fillWidth: true
-                        visible: settings.section === 4
+                        visible: settings.flatMode || settings.section === 4
                         spacing: Theme.gap
     // ------------------------------------------------------------ 刷新与单位
 

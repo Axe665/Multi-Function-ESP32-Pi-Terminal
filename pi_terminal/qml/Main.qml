@@ -1024,7 +1024,10 @@ ApplicationWindow {
         {icon:"wifi",color:"#35a9ff",title:I18n.t("网络连接管理"),subtitle:I18n.t("WiFi、热点、联网总闸与各功能联网"),match:/网络|联网|热点|internet|network|权限|permission|wi.?fi|lan/i},
         {icon:"auto_awesome",color:"#5ec9a0",title:I18n.t("智能建议与模型"),subtitle:I18n.t("建议链路、端侧模型与来源说明"),match:/建议|模型|推理|链路|advice|model|ai|inference/i,action:"adviceSettings"},
         {icon:"code",color:"#85deff",title:I18n.t("开发者选项"),subtitle:I18n.t("运行时状态、日志、安全与沙箱"),match:/开发者|调试|沙箱|运行时|developer|debug|sandbox|runtime/i,adminOnly:true,action:"developer"},
-        {icon:"info",color:"#4c9dff",title:I18n.t("关于本机"),subtitle:I18n.t("设备信息、版本与软件更新"),match:/关于|本机|版本|硬件|about|device|version|hardware|update/i,hideForGuest:true,action:"about"}
+        {icon:"info",color:"#4c9dff",title:I18n.t("关于本机"),subtitle:I18n.t("设备信息、版本与软件更新"),match:/关于|本机|版本|硬件|about|device|version|hardware|update/i,hideForGuest:true,action:"about"},
+        // 天气：从天气页右上角的齿轮整页收编进来（五个分组平铺，见 settingsDetail）。
+        // match 里带上「数据源/Key/刷新/单位」，搜索设置时能从这几个词进来。
+        {icon:"wb_sunny",color:"#ffb74d",title:I18n.t("天气"),subtitle:I18n.t("数据源、接口 Key 与刷新单位"),match:/天气|weather|数据源|openweather|met.?norway|刷新|单位|key/i}
     ]
     property var keyboardAuditInput:null
     property var windowAnimationAuditSnapshot:({})
@@ -1790,7 +1793,7 @@ ApplicationWindow {
         loadNote()
         loadPaint()
         calcHistory = readCalcHistory()
-        if (weatherEngine) weatherEngine.load()
+        if (weatherEngineBackend) weatherEngineBackend.load()
     }
     function saveNote(path) {
         if (typeof systemTools === "undefined" || !systemTools) return false
@@ -3454,7 +3457,7 @@ ApplicationWindow {
     // 校时状态活在页面之外：设置页分区与时间页看到的是同一份城市/线路状态。
     TimeSync {id:timeSync;objectName:"timeSync"}
     // 天气状态同样活在页面之外：切换页面不会丢数据，设置页与天气页共用一份地点/缓存。
-    WeatherEngine {id:weatherEngine;objectName:"weatherEngine";active:win.section===14 && win.phase!=="home"}
+    WeatherEngine {id:weatherEngineBackend;objectName:"weatherEngine";active:win.section===14 && win.phase!=="home"}
 
     footer:StatusDock {
         id:statusDock
@@ -5332,6 +5335,25 @@ ApplicationWindow {
                             }
                             CarText {text:I18n.t("热点，")+(!systemTools.deviceStatus.hotspotKnown?I18n.t("状态未知"):systemTools.deviceStatus.hotspotActive?I18n.t("已开启"):I18n.t("已关闭"));subdued:true;Layout.fillWidth:true}
                         }
+
+                        // ---- 天气（收编自天气页的齿轮设置）：五个分组平铺成表单 ----
+                        // 收编后天气页不再有自己的设置入口，这里成为唯一修改处。
+                        // 用 Loader 延迟创建：不可见时也会被 ColumnLayout 按 1px 宽测量，
+                        // WeatherSettings 内部的 ColumnLayout 两轮算不出稳定高度，
+                        // 1024×600 的 UI 审计会直接报 polish loop。只在打开这一类时构建。
+                        Loader {
+                            Layout.fillWidth:true
+                            Layout.preferredHeight:active ? settingsDetailFlick.height : 0
+                            active:win.settingsSection===11
+                            visible:active
+                            sourceComponent:Component {
+                                WeatherSettings {
+                                    flatMode:true
+                                    weatherEngine:weatherEngineBackend
+                                    onKeyboardRequested:screenKeyboard.show()
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -5903,7 +5925,7 @@ ApplicationWindow {
                 }
             }
         }
-        WeatherTools {id:weatherPage;objectName:"weatherToolsPage";active:win.section===14 && win.phase!=="home";uiScale:win.uiScale;weatherEngine:weatherEngine
+        WeatherTools {id:weatherPage;objectName:"weatherToolsPage";active:win.section===14 && win.phase!=="home";uiScale:win.uiScale;weatherEngine:weatherEngineBackend
             onKeyboardRequested:if(!screenKeyboard.visible)screenKeyboard.show()
             onAnnounceRequested:function(text){win.announce(text)}}
         UserSecurityView {id:userSecurityView;objectName:"userSecurityView";active:win.section===15 && win.phase!=="home";uiScale:win.uiScale
