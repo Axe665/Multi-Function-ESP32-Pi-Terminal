@@ -6,7 +6,7 @@ import QtQuick.Layouts
 //
 // 2026-11-01 重做：与「用户与权限」同一套导航——主页是分类卡片，点卡片
 // 从右侧滑入二级页；页内只保留最上面一个主标题，分组标题不再重复。
-// 三个内容组件（SecurityStatusSection / ModuleAuthPanel / AdminPairingPage）原样复用。
+// 两个内容组件（ModuleAuthPanel / AdminPairingPage）原样复用；安全状态已归「用户与权限」。
 RightSlidePage {
     id: page
     objectName: "connectionSettingsPage"
@@ -16,7 +16,9 @@ RightSlidePage {
     property int section: -1
 
     readonly property var cards: [
-        { icon: "verified_user", color: "#4fd4a4", title: I18n.t("安全状态"), desc: I18n.t("信任库、本机身份、UID 索引与槽位") },
+        // 「安全状态」已从本页移除：同一个 SecurityStatusSection 也嵌在
+        // 「用户与权限 → 高级」里，两处各有一份「刷新安全状态」按钮。身份与
+        // 安全统一由「用户与权限」管，这里只留连接/模块/设备三件事。
         { icon: "extension", color: "#85deff", title: I18n.t("模块认证"), desc: I18n.t("已连接模块的能力与授权状态") },
         { icon: "verified_user", color: "#8f7bff", title: I18n.t("设备配对与授权"), desc: I18n.t("桥板信任、卡片与操作记录") },
         { icon: "extension", color: "#ffcf6b", title: I18n.t("我的设备"), desc: I18n.t("已绑定模块、自动连接与解除绑定") }
@@ -218,19 +220,15 @@ RightSlidePage {
                             width: parent.width
                             spacing: Theme.gap
 
-                            SecurityStatusSection {
-                                Layout.fillWidth: true
-                                visible: page.section === 0
-                            }
                             ModuleAuthPanel {
                                 Layout.fillWidth: true
                                 showTitle: false
-                                visible: page.section === 1
+                                visible: page.section === 0
                             }
                             AdminPairingPage {
                                 Layout.fillWidth: true
                                 showTitle: false
-                                visible: page.section === 2
+                                visible: page.section === 1
                                 onKeyboardRequested: page.keyboardRequested()
                             }
                             // 用 Loader 而不是 visible 切换：这个页面里全是自适应高度的
@@ -241,7 +239,7 @@ RightSlidePage {
                                 objectName: "deviceBindingsLoader"
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: active && item ? item.implicitHeight : 0
-                                active: page.section === 3
+                                active: page.section === 2
                                 sourceComponent: Component {
                                     DeviceBindingsView {
                                         showTitle: false

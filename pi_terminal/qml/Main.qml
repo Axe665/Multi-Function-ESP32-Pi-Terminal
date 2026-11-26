@@ -3692,7 +3692,9 @@ ApplicationWindow {
                         anchors.fill:parent
                         cursorShape:Qt.PointingHandCursor
                         onClicked:{
-                            connectionSettingsPage.section=3
+                            // 「安全状态」已从连接设置移除，分类索引整体前移一位：
+                            // 我的设备从 3 变成 2。
+                            connectionSettingsPage.section=2
                             win.connectionSettingsOpen=true
                         }
                     }
