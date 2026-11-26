@@ -81,6 +81,15 @@ Item {
         { icon: "refresh", color: "#10b7a8", title: I18n.t("刷新与单位"), desc: I18n.t("自动刷新间隔与公制/英制") }
     ]
 
+    // 详情层状态与分类名：外层的设置层标题栏靠这两个属性把「返回」做成一个
+    // 按钮——有详情时退回分类列表，没有时关整个设置层。详情页内不再放第二个
+    // 返回键（它会和外层那个同屏，见 WeatherTools 的标题栏）。
+    readonly property bool detailOpen: section >= 0
+    readonly property string detailTitle:
+        (section >= 0 && section < cards.length) ? cards[section].title : ""
+
+    function closeDetail() { section = -1 }
+
     // ------------------------------------------------------------ 主页
     Flickable {
         anchors.fill: parent
@@ -219,31 +228,13 @@ Item {
 
         ColumnLayout {
             anchors.fill: parent
-            // 返回键往左靠：左边距只留半格，右边仍留一格。
+            // 返回键与分类名都交给外层的设置层标题栏，这里直接从内容开始；
+            // 左右上下的留白保持不变，只少了一行标题。
             anchors.leftMargin: Theme.gap / 2
             anchors.rightMargin: Theme.gap
             anchors.topMargin: Theme.gap / 2
             anchors.bottomMargin: Theme.gap
             spacing: Theme.gap
-
-            RowLayout {
-                Layout.fillWidth: true
-                // 返回键与标题之间留一格，避免图标与文字贴在一起。
-                spacing: Theme.gap
-                IconButton {
-                    objectName: "weatherSettingsDetailBack"
-                    iconName: "arrow_back"
-                    label: I18n.t("返回")
-                    onClicked: settings.section = -1
-                }
-                CarText {
-                    Layout.fillWidth: true
-                    heading: true
-                    elide: Text.ElideRight
-                    text: settings.section >= 0 && settings.section < settings.cards.length
-                          ? settings.cards[settings.section].title : ""
-                }
-            }
 
             Flickable {
                 Layout.fillWidth: true

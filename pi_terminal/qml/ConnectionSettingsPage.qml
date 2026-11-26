@@ -52,17 +52,25 @@ RightSlidePage {
             width: Math.max(1, parent.width - Theme.gap * 2)
             height: Math.max(48 * Theme.scaleFactor, Theme.hit)
             spacing: Theme.gap / 2
+            // 标题与返回键都由这一栏承担，详情页内不再有第二个返回键：
+            // 进分类时本栏标题换成分类名、返回键变成「返回分类」（先退一层），
+            // 首页时才是「返回」（关整页）。同 CreditsPage 的单按钮两级语义。
             CarText {
                 Layout.fillWidth: true
                 heading: true
-                text: I18n.t("连接设置")
+                elide: Text.ElideRight
+                text: page.section >= 0 && page.section < page.cards.length
+                      ? page.cards[page.section].title : I18n.t("连接设置")
             }
             IconButton {
                 id: backButton
                 objectName: "connectionSettingsBack"
                 iconName: "arrow_back"
-                label: I18n.t("返回")
-                onClicked: page.closeRequested()
+                label: page.section >= 0 ? I18n.t("返回分类") : I18n.t("返回")
+                onClicked: {
+                    if (page.section >= 0) page.section = -1
+                    else page.closeRequested()
+                }
             }
         }
 
@@ -191,23 +199,9 @@ RightSlidePage {
                     anchors.bottomMargin: Theme.gap
                     spacing: Theme.gap
 
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: Theme.gap
-                        IconButton {
-                            objectName: "connectionSettingsDetailBack"
-                            iconName: "arrow_back"
-                            label: I18n.t("返回")
-                            onClicked: page.section = -1
-                        }
-                        CarText {
-                            Layout.fillWidth: true
-                            heading: true
-                            elide: Text.ElideRight
-                            text: page.section >= 0 && page.section < page.cards.length
-                                  ? page.cards[page.section].title : ""
-                        }
-                    }
+                    // 详情页原来自带一行「返回 + 分类名」，与外层标题栏的返回键
+                    // 同屏（后者只盖内容区，盖不到标题行）。现在分类名和返回
+                    // 都交给外层标题栏，这里直接从内容开始。
 
                     Flickable {
                         Layout.fillWidth: true

@@ -765,14 +765,10 @@ Item {
                     }
                     Rectangle { width: sidebarContents.width; height: 1; color: "#29353b" }
                     MusicText { visible: !root.compact; text: root.mode === "offline" ? I18n.t("文件夹") : I18n.t("我的歌单"); subdued: true; width: sidebarContents.width }
-                    Button {
-                        width: sidebarContents.width
-                        visible: root.mode === "offline" && root.folder !== ""
-                        implicitHeight: Theme.hit * 0.8
-                        text: "‹  " + I18n.t("上一级")
-                        onClicked: root.parentFolder()
-                        background: Rectangle { radius: Theme.shapeMedium; color: parent.down ? Theme.pressed : "transparent" }
-                    }
+                    // 这里原本还有一条「‹ 上一级」侧栏按钮，和主区顶栏的返回键
+                    // 做的是同一件事（都是 root.parentFolder()），在 1024×600 下
+                    // 两条同时可见，看着像重复的返回键。目录向上只保留顶栏那一个：
+                    // 它还要兼任在线歌单的「返回歌单」，侧栏这条没有独立职责。
                     CarButton { visible: root.mode === "online"; text: I18n.t("我创建的歌单"); buttonColor: down ? "#383838" : hovered ? "#282828" : "#181818"; textColor: enabled ? "#ffffff" : "#b3b3b3"; width: sidebarContents.width; enabled: !!musicService.account && !musicService.busy; onClicked: root.showMyPlaylists("created") }
                     CarButton { visible: root.mode === "online"; text: I18n.t("我收藏的歌单"); buttonColor: down ? "#383838" : hovered ? "#282828" : "#181818"; textColor: enabled ? "#ffffff" : "#b3b3b3"; width: sidebarContents.width; enabled: !!musicService.account && !musicService.busy; onClicked: root.showMyPlaylists("collected") }
                 }

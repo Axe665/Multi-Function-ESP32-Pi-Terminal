@@ -886,27 +886,35 @@ Item {
             height: Math.max(1, parent.height - Theme.gap * 2)
             spacing: Theme.gap
 
-            // 标题在左、返回在右上角。
+            // 这一栏同时承担标题与返回：进分类详情时标题换成分类名、返回键变成
+            // 「返回分类」（先退一层），停在列表时才是「返回」（关设置层）。
+            // 详情页原先自带一行标题+返回，会和外层这颗同屏，已删掉。
             RowLayout {
                 Layout.fillWidth: true
                 spacing: Theme.gap / 2
                 CarText {
                     Layout.fillWidth: true
                     heading: true
-                    text: I18n.t("天气设置")
+                    elide: Text.ElideRight
+                    text: weatherSettingsPanel.detailTitle.length > 0
+                          ? weatherSettingsPanel.detailTitle : I18n.t("天气设置")
                 }
                 IconButton {
                     objectName: "weatherSettingsBack"
                     iconName: "arrow_back"
-                    label: I18n.t("返回")
+                    label: weatherSettingsPanel.detailOpen ? I18n.t("返回分类") : I18n.t("返回")
                     // 往左收一格：右侧不再贴着面板边框（那里看起来像被描边盖住）。
                     Layout.rightMargin: Theme.gap
-                    onClicked: root.closeSettings()
+                    onClicked: {
+                        if (weatherSettingsPanel.detailOpen) weatherSettingsPanel.closeDetail()
+                        else root.closeSettings()
+                    }
                 }
             }
 
             // 天气设置自己就是「主页卡片 + 滑入二级页」，这里只给它整块空间。
             WeatherSettings {
+                id: weatherSettingsPanel
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 weatherEngine: root.weatherEngine
