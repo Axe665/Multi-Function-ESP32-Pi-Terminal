@@ -1027,7 +1027,9 @@ ApplicationWindow {
         {icon:"info",color:"#4c9dff",title:I18n.t("关于本机"),subtitle:I18n.t("设备信息、版本与软件更新"),match:/关于|本机|版本|硬件|about|device|version|hardware|update/i,hideForGuest:true,action:"about"},
         // 天气：从天气页右上角的齿轮整页收编进来（五个分组平铺，见 settingsDetail）。
         // match 里带上「数据源/Key/刷新/单位」，搜索设置时能从这几个词进来。
-        {icon:"wb_sunny",color:"#ffb74d",title:I18n.t("天气"),subtitle:I18n.t("数据源、接口 Key 与刷新单位"),match:/天气|weather|数据源|openweather|met.?norway|刷新|单位|key/i}
+        {icon:"wb_sunny",color:"#ffb74d",title:I18n.t("天气"),subtitle:I18n.t("数据源、接口 Key 与刷新单位"),match:/天气|weather|数据源|openweather|met.?norway|刷新|单位|key/i},
+        // 浏览器：从浏览器工具菜单的「设置与扩展」Dialog 收编进来。
+        {icon:"public",color:"#4fd4a4",title:I18n.t("浏览器"),subtitle:I18n.t("主页、搜索引擎、广告过滤与 Cookie"),match:/浏览器|browser|主页|搜索|广告|过滤|cookie|下载/i}
     ]
     property var keyboardAuditInput:null
     property var windowAnimationAuditSnapshot:({})
@@ -3992,7 +3994,6 @@ ApplicationWindow {
                             tabs.append({address:viperBrowser.newTabUrl(),privateMode:true});browserTabs.currentIndex=tabs.count-1
                         }}
                         MenuItem {objectName:"browserUpdateFilters";text:I18n.t("更新广告过滤规则");icon.source:systemTools.monochromeIcon("sync",true);onTriggered:viperBrowser.updateSubscriptions()}
-                        MenuItem {objectName:"browserAdvancedSettings";text:I18n.t("浏览器设置与扩展");icon.source:systemTools.monochromeIcon("settings",true);onTriggered:browserConfigDialog.open()}
                         // 「允许弹出窗口」开关已移除：delegate 的
                         // settings.javascriptCanOpenWindows 必须恒为 true，
                         // 否则 Chromium 根本不会发 newWindowRequested，
@@ -5353,6 +5354,15 @@ ApplicationWindow {
                                     onKeyboardRequested:screenKeyboard.show()
                                 }
                             }
+                        }
+
+                        // ---- 浏览器（收编自浏览器工具菜单的「设置与扩展」Dialog）----
+                        Loader {
+                            Layout.fillWidth:true
+                            Layout.preferredHeight:active ? settingsDetailFlick.height : 0
+                            active:win.settingsSection===12
+                            visible:active
+                            sourceComponent:browserSettingsComponent
                         }
                     }
                 }
@@ -6735,84 +6745,87 @@ ApplicationWindow {
             }
         }
     }
-    Dialog {
-        id:browserConfigDialog;objectName:"browserConfigDialog";modal:true;parent:Overlay.overlay
-        x:(win.width-width)/2;y:(win.height-height)/2
-        width:Math.min(760*uiScale,win.width-Theme.gap*2);height:Math.min(560*uiScale,win.height-Theme.gap*2)
-        padding:Theme.gap
-        background:GlassSurface {color:Theme.surface;radius:Theme.shapeExtraLarge;borderColor:Theme.outline}
-        contentItem:ColumnLayout {
-            spacing:Theme.gap/2
-            RowLayout {
-                Layout.fillWidth:true
-                CarText {text:I18n.t("浏览器设置与扩展");heading:true;Layout.fillWidth:true}
-                IconButton {iconName:"close";label:I18n.t("关闭");onClicked:browserConfigDialog.close()}
-            }
-            TabBar {
-                id:browserConfigTabs;Layout.fillWidth:true
-                TabButton {text:I18n.t("偏好设置")}
-                TabButton {text:I18n.t("广告过滤")}
-                TabButton {text:I18n.t("Cookie")}
-            }
-            StackLayout {currentIndex:browserConfigTabs.currentIndex;Layout.fillWidth:true;Layout.fillHeight:true
-                Flickable {clip:true;contentWidth:width;contentHeight:browserPreferenceColumn.implicitHeight;boundsBehavior:Flickable.StopAtBounds
-                    ColumnLayout {id:browserPreferenceColumn;width:parent.width;spacing:Theme.gap
-                        CarField {id:browserHomePage;Layout.fillWidth:true;placeholderText:I18n.t("主页网址");text:viperBrowser.preferences.homePage
-                            onAccepted:{viperBrowser.setPreference("homePage",text);focus=false}}
-                        // 「恢复上次会话」原来只被代码读取、没有任何界面入口，
-                        // 用户根本打不开；这里补一个启动行为下拉。
-                        RowLayout {Layout.fillWidth:true;spacing:Theme.gap
-                            CarText {text:I18n.t("启动时");Layout.fillWidth:true}
-                            ComboBox {
-                                id:browserStartupMode
-                                Layout.preferredWidth:Math.min(260*uiScale,win.width*0.45)
-                                Layout.minimumHeight:Theme.hit;Layout.preferredHeight:Theme.hit
-                                model:[I18n.t("打开主页"),I18n.t("打开空白页"),I18n.t("打开新标签页"),I18n.t("恢复上次会话")]
-                                currentIndex:Math.max(0,Math.min(3,Number(viperBrowser.preferences.startupMode)||0))
-                                Accessible.name:I18n.t("启动时打开")
-                                onActivated:viperBrowser.setPreference("startupMode",currentIndex)
-                            }
-                        }
-                        // 这里原来还有 {key:"popups",label:"允许弹出窗口"}。该项已移除：
-                        // delegate 的 settings.javascriptCanOpenWindows 恒为 true，
-                        // 否则 Chromium 不发 newWindowRequested，target=_blank 会被
-                        // 静默拒绝；而 NewViewRequest 无法区分 window.open 与
-                        // target=_blank，所以这个开关拨动后不会有任何可见差异。
-                        // 真正的行为见下面的说明行。
-                        Repeater {model:[
-                            {key:"javascript",label:"JavaScript"},
-                            {key:"images",label:"自动加载图片"},{key:"cookies",label:"启用 Cookie"},
-                            {key:"thirdPartyCookies",label:"允许第三方 Cookie"},{key:"sessionCookies",label:"关闭时清除 Cookie"},
-                            {key:"doNotTrack",label:"发送 Do Not Track"},{key:"adBlock",label:"启用广告过滤"},
-                            {key:"backgroundTabs",label:"后台打开新标签"}
-                        ]
-                            CheckBox {required property var modelData;Layout.fillWidth:true;Layout.minimumHeight:Theme.hit
-                                text:I18n.t(modelData.label);checked:!!viperBrowser.preferences[modelData.key]
-                                onToggled:viperBrowser.setPreference(modelData.key,checked)
-                            }
-                        }
-                        CarText {text:I18n.t("新窗口链接（target=_blank）始终在新标签页打开，不会弹出独立窗口。");subdued:true;Layout.fillWidth:true;wrapMode:Text.Wrap}
-                        CarText {text:I18n.t("搜索引擎");heading:true;Layout.fillWidth:true}
-                        RowLayout {Layout.fillWidth:true
-                            CarField {id:searchEngineName;Layout.fillWidth:true;placeholderText:I18n.t("名称")}
-                            CarField {id:searchEngineTemplate;Layout.fillWidth:true;placeholderText:"https://…?q=%s"}
-                            CarButton {text:I18n.t("添加");enabled:searchEngineName.text.length>0&&searchEngineTemplate.text.indexOf("%s")>=0
-                                onClicked:if(viperBrowser.addSearchEngine(searchEngineName.text,searchEngineTemplate.text)){searchEngineName.text="";searchEngineTemplate.text=""}}
-                        }
-                        ListView {Layout.fillWidth:true;Layout.preferredHeight:Math.min(140*uiScale,contentHeight);clip:true;spacing:Theme.gap/4;model:viperBrowser.searchEngines
-                            delegate:RowLayout {required property var modelData;Layout.fillWidth:true
-                                CheckBox {checked:modelData.default;text:modelData.name;Layout.fillWidth:true;onToggled:if(checked)viperBrowser.setDefaultSearchEngine(modelData.name)}
-                                CarText {text:modelData.query;subdued:true;Layout.fillWidth:true;maximumLineCount:1;elide:Text.ElideMiddle}
-                                IconButton {iconName:"delete";label:I18n.t("删除搜索引擎");enabled:viperBrowser.searchEngines.length>1;onClicked:viperBrowser.removeSearchEngine(modelData.name)}
-                            }
-                        }
-                        Flow {Layout.fillWidth:true;spacing:Theme.gap
-                            CarButton {text:I18n.t("清除浏览缓存");onClicked:viperBrowser.clearCache()}
-                            CarButton {text:I18n.t("保存设置");onClicked:viperBrowser.setPreference("homePage",browserHomePage.text)}
+    // 浏览器设置：原来是一个 Dialog（浏览器工具菜单 →「浏览器设置与扩展」，
+    // 三个页签 14 项）。已收编进设置应用，这里保留一个可被 Loader 加载的组件，
+    // 由「设置 → 浏览器」按需创建；弹窗与工具菜单入口都已删除。
+    Component {
+        id:browserSettingsComponent
+        Flickable {
+            objectName:"browserSettingsPage"
+            clip:true
+            contentWidth:width
+            contentHeight:browserSettingsColumn.implicitHeight
+            boundsBehavior:Flickable.StopAtBounds
+            flickableDirection:Flickable.VerticalFlick
+            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+            ColumnLayout {
+                id:browserSettingsColumn
+                width:parent.width
+                spacing:Theme.gap
+
+                SettingsGroup {
+                    Layout.fillWidth:true
+                    iconName:"language";accentColor:"#35a9ff"
+                    title:I18n.t("浏览器偏好");subtitle:I18n.t("主页、启动方式与站点权限")
+                    CarField {id:browserHomePage;Layout.fillWidth:true;placeholderText:I18n.t("主页网址");text:viperBrowser.preferences.homePage
+                        onAccepted:{viperBrowser.setPreference("homePage",text);focus=false}}
+                    // 「恢复上次会话」原来只被代码读取、没有任何界面入口，
+                    // 用户根本打不开；这里补一个启动行为下拉。
+                    RowLayout {Layout.fillWidth:true;spacing:Theme.gap
+                        CarText {text:I18n.t("启动时");Layout.fillWidth:true}
+                        ComboBox {
+                            id:browserStartupMode
+                            Layout.preferredWidth:Math.min(260*uiScale,win.width*0.45)
+                            Layout.minimumHeight:Theme.hit;Layout.preferredHeight:Theme.hit
+                            model:[I18n.t("打开主页"),I18n.t("打开空白页"),I18n.t("打开新标签页"),I18n.t("恢复上次会话")]
+                            currentIndex:Math.max(0,Math.min(3,Number(viperBrowser.preferences.startupMode)||0))
+                            Accessible.name:I18n.t("启动时打开")
+                            onActivated:viperBrowser.setPreference("startupMode",currentIndex)
                         }
                     }
+                    // 这里原来还有 {key:"popups",label:"允许弹出窗口"}。该项已移除：
+                    // delegate 的 settings.javascriptCanOpenWindows 恒为 true，
+                    // 否则 Chromium 不发 newWindowRequested，target=_blank 会被
+                    // 静默拒绝；而 NewViewRequest 无法区分 window.open 与
+                    // target=_blank，所以这个开关拨动后不会有任何可见差异。
+                    Repeater {model:[
+                        {key:"javascript",label:"JavaScript"},
+                        {key:"images",label:"自动加载图片"},{key:"cookies",label:"启用 Cookie"},
+                        {key:"thirdPartyCookies",label:"允许第三方 Cookie"},{key:"sessionCookies",label:"关闭时清除 Cookie"},
+                        {key:"doNotTrack",label:"发送 Do Not Track"},{key:"adBlock",label:"启用广告过滤"},
+                        {key:"backgroundTabs",label:"后台打开新标签"}
+                    ]
+                        CheckBox {required property var modelData;Layout.fillWidth:true;Layout.minimumHeight:Theme.hit
+                            text:I18n.t(modelData.label);checked:!!viperBrowser.preferences[modelData.key]
+                            onToggled:viperBrowser.setPreference(modelData.key,checked)
+                        }
+                    }
+                    CarText {text:I18n.t("新窗口链接（target=_blank）始终在新标签页打开，不会弹出独立窗口。");subdued:true;Layout.fillWidth:true;wrapMode:Text.Wrap}
+                    CarText {text:I18n.t("搜索引擎");heading:true;Layout.fillWidth:true}
+                    RowLayout {Layout.fillWidth:true
+                        CarField {id:searchEngineName;Layout.fillWidth:true;placeholderText:I18n.t("名称")}
+                        CarField {id:searchEngineTemplate;Layout.fillWidth:true;placeholderText:"https://…?q=%s"}
+                        CarButton {text:I18n.t("添加");enabled:searchEngineName.text.length>0&&searchEngineTemplate.text.indexOf("%s")>=0
+                            onClicked:if(viperBrowser.addSearchEngine(searchEngineName.text,searchEngineTemplate.text)){searchEngineName.text="";searchEngineTemplate.text=""}}
+                    }
+                    ListView {Layout.fillWidth:true;Layout.preferredHeight:Math.min(140*uiScale,contentHeight);clip:true;spacing:Theme.gap/4;model:viperBrowser.searchEngines
+                        delegate:RowLayout {required property var modelData;Layout.fillWidth:true
+                            CheckBox {checked:modelData.default;text:modelData.name;Layout.fillWidth:true;onToggled:if(checked)viperBrowser.setDefaultSearchEngine(modelData.name)}
+                            CarText {text:modelData.query;subdued:true;Layout.fillWidth:true;maximumLineCount:1;elide:Text.ElideMiddle}
+                            IconButton {iconName:"delete";label:I18n.t("删除搜索引擎");enabled:viperBrowser.searchEngines.length>1;onClicked:viperBrowser.removeSearchEngine(modelData.name)}
+                        }
+                    }
+                    Flow {Layout.fillWidth:true;spacing:Theme.gap
+                        CarButton {text:I18n.t("清除浏览缓存");onClicked:viperBrowser.clearCache()}
+                        CarButton {text:I18n.t("保存设置");onClicked:viperBrowser.setPreference("homePage",browserHomePage.text)}
+                    }
                 }
-                ColumnLayout {spacing:Theme.gap
+
+                SettingsGroup {
+                    Layout.fillWidth:true
+                    iconName:"link_off";accentColor:"#ffb74d"
+                    title:I18n.t("广告过滤");subtitle:I18n.t("订阅规则与手动更新")
                     RowLayout {Layout.fillWidth:true
                         CarField {id:filterSubscriptionUrl;Layout.fillWidth:true;placeholderText:"https://…"}
                         CarButton {text:I18n.t("添加订阅");enabled:filterSubscriptionUrl.text.length>0
@@ -6822,7 +6835,7 @@ ApplicationWindow {
                         CarButton {text:I18n.t("更新全部规则");onClicked:viperBrowser.updateSubscriptions()}
                         CarText {text:viperBrowser.subscriptions.length+I18n.t(" 项");subdued:true}
                     }
-                    ListView {Layout.fillWidth:true;Layout.fillHeight:true;clip:true;spacing:Theme.gap/2;model:viperBrowser.subscriptions
+                    ListView {Layout.fillWidth:true;Layout.preferredHeight:Math.min(220*uiScale,contentHeight);clip:true;spacing:Theme.gap/2;model:viperBrowser.subscriptions
                         delegate:Rectangle {required property var modelData;required property int index;Layout.fillWidth:true;width:ListView.view.width;height:64*uiScale
                             radius:Theme.shapeSmall;color:Theme.surfaceContainer
                             RowLayout {anchors.fill:parent;anchors.margins:Theme.gap/2
@@ -6836,7 +6849,11 @@ ApplicationWindow {
                         }
                     }
                 }
-                ColumnLayout {spacing:Theme.gap
+
+                SettingsGroup {
+                    Layout.fillWidth:true
+                    iconName:"lock";accentColor:"#8f7bff"
+                    title:I18n.t("Cookie");subtitle:I18n.t("手动添加、查看与清除")
                     RowLayout {Layout.fillWidth:true
                         CarField {id:cookieRaw;Layout.fillWidth:true;placeholderText:I18n.t("Cookie 原始值")}
                         CarField {id:cookieOrigin;Layout.fillWidth:true;placeholderText:"https://example.com"}
@@ -6847,7 +6864,7 @@ ApplicationWindow {
                         CarText {text:viperBrowser.cookies.length+I18n.t(" 项");subdued:true;Layout.fillWidth:true}
                         CarButton {text:I18n.t("清除全部");onClicked:viperBrowser.clearCookies()}
                     }
-                    ListView {Layout.fillWidth:true;Layout.fillHeight:true;clip:true;spacing:Theme.gap/2;model:viperBrowser.cookies
+                    ListView {Layout.fillWidth:true;Layout.preferredHeight:Math.min(220*uiScale,contentHeight);clip:true;spacing:Theme.gap/2;model:viperBrowser.cookies
                         delegate:Rectangle {required property var modelData;required property int index;Layout.fillWidth:true;width:ListView.view.width;height:64*uiScale
                             radius:Theme.shapeSmall;color:Theme.surfaceContainer
                             RowLayout {anchors.fill:parent;anchors.margins:Theme.gap/2
@@ -6863,6 +6880,7 @@ ApplicationWindow {
             }
         }
     }
+
     Dialog {
         id:browserAuthDialog;objectName:"browserAuthDialog";modal:true;parent:Overlay.overlay;closePolicy:Popup.NoAutoClose
         property string url:"";property string realm:""
