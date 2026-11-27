@@ -972,6 +972,9 @@ ApplicationWindow {
     property bool adviceUsbExportOk:false
     // 设置主页的二级页索引：-1 = 主页；0..9 = 分类页。
     property int settingsSection:-1
+    // 合并分类内的子卡下标：显示与个性化 4 张、安全与隐私 3 张。
+    property int settingsDisplaySub:0
+    property int settingsSecuritySub:0
     // 审计/预览用：先存起来，等设置页组件创建完再落进 settingsSection
     // （组件自己的 Component.onCompleted 会把 settingsSection 复位成 -1）。
     property int pendingSettingsSection:-1
@@ -5067,61 +5070,231 @@ ApplicationWindow {
                         width:settingsDetailFlick.width
                         spacing:Theme.gap
 
-                        // ---- 0 显示与个性化（主标题连点 5 次 → 桌宠菜单）----
-                        SettingsGroup {
-                            id:personalizationGroup;objectName:"personalizationGroup"
+                        // ---- 显示与个性化：4 张子卡 → 滑入详情 ----
+                        Item {
                             Layout.fillWidth:true
+                            Layout.preferredHeight:win.settingsSection===1 ? settingsDetailFlick.height : 0
                             visible:win.settingsSection===1
-                            headerVisible:false
-                            titleTapEnabled:true
-                            onTitleTapped:{
-                                const point=personalizationGroup.mapToItem(Overlay.overlay,0,0)
-                                petEasterEggMenu.x=Math.max(12,Math.min(win.width-petEasterEggMenu.width-12,point.x))
-                                petEasterEggMenu.y=Math.max(12,Math.min(win.contentItem.height-petEasterEggMenu.implicitHeight-12,point.y))
-                                petEasterEggMenu.open()
+
+                            // 桌宠彩蛋：隐藏的标题组，保留「连点 5 次」的计数入口。
+                            SettingsGroup {
+                                id:personalizationGroup
+                                visible:false
+                                titleTapEnabled:true
+                                onTitleTapped:{
+                                    const point=personalizationGroup.mapToItem(Overlay.overlay,0,0)
+                                    petEasterEggMenu.x=Math.max(12,Math.min(win.width-petEasterEggMenu.width-12,point.x))
+                                    petEasterEggMenu.y=Math.max(12,Math.min(win.contentItem.height-petEasterEggMenu.implicitHeight-12,point.y))
+                                    petEasterEggMenu.open()
+                                }
                             }
-                            iconName:"image";accentColor:"#ff9d37";title:systemTools.uiLanguage==="en"?"Display & personalization":I18n.t("显示与个性化");subtitle:systemTools.uiLanguage==="en"?"Wallpaper, cards and text":I18n.t("壁纸、应用卡片与屏幕文字")
-                            CarText {text:I18n.t("壁纸，")+(systemTools.wallpaper.toString() || I18n.t("默认背景"));subdued:true;Layout.fillWidth:true;maximumLineCount:1;elide:Text.ElideMiddle}
-                            Flow {Layout.fillWidth:true;spacing:Theme.gap/2
-                                CarButton {objectName:"wallpaperChoose";text:I18n.t("选择图片");onClicked:wallpaperPicker.open()}
-                                CarButton {text:I18n.t("恢复默认");enabled:systemTools.wallpaper.toString()!=="";onClicked:systemTools.setWallpaper("")}
-                                CarButton {text:I18n.t("界面不透明度");onClicked:opacityDialog.open()}
+
+                            GridLayout {
+                                anchors.fill:parent;columns:2
+                                rowSpacing:Theme.gap;columnSpacing:Theme.gap
+                                Repeater {
+                                    model:[
+                                        {icon:"image",color:"#ff9d37",title:I18n.t("壁纸与不透明度"),desc:I18n.t("背景图与整页透明度")},
+                                        {icon:"format_size",color:"#4c9dff",title:I18n.t("字体与缩放"),desc:I18n.t("界面比例与大字号")},
+                                        {icon:"language",color:"#27b7c5",title:I18n.t("语言"),desc:I18n.t("简体中文 / English")},
+                                        {icon:"volume_up",color:"#10b7a8",title:I18n.t("声音与语音"),desc:I18n.t("播报、输出设备与音色")}
+                                    ]
+                                    delegate: Rectangle {
+                                        required property var modelData
+                                        required property int index
+                                        Layout.fillWidth:true
+                                        Layout.preferredHeight:132*Theme.scaleFactor
+                                        radius:Theme.shapeLarge
+                                        color:subMouse.containsMouse?Theme.surfaceContainerHigh:Theme.surfaceContainer
+                                        border.width:1
+                                        border.color:subMouse.containsMouse?Theme.accent:Theme.outlineVariant
+                                        RowLayout {
+                                            anchors.fill:parent;anchors.margins:Theme.gap;spacing:Theme.gap
+                                            Rectangle {
+                                                Layout.preferredWidth:48*Theme.scaleFactor;Layout.preferredHeight:width
+                                                radius:width/2
+                                                color:Qt.darker(modelData.color,2.1)
+                                                border.color:Qt.lighter(modelData.color,1.15)
+                                                MaterialIcon {anchors.centerIn:parent;width:25*Theme.scaleFactor;height:width;name:modelData.icon;light:true}
+                                            }
+                                            ColumnLayout {
+                                                Layout.fillWidth:true;spacing:4
+                                                CarText {Layout.fillWidth:true;text:modelData.title;fontPixelSize:Theme.fontStrong;color:Theme.foreground;elide:Text.ElideRight}
+                                                CarText {Layout.fillWidth:true;text:modelData.desc;fontPixelSize:Theme.fontCaption;color:Theme.outline;wrapMode:Text.WordWrap;maximumLineCount:2;elide:Text.ElideRight}
+                                            }
+                                            MaterialIcon {Layout.preferredWidth:Theme.icon;Layout.preferredHeight:Theme.icon;name:"chevron_right";light:true}
+                                        }
+                                        MouseArea {
+                                            id:subMouse
+                                            anchors.fill:parent;hoverEnabled:true
+                                            onClicked:{win.settingsDisplaySub=index;displayPanel.open=true}
+                                        }
+                                    }
+                                }
                             }
-                            CarText {text:I18n.t("界面比例，")+Math.round(textScale*100)+"%";subdued:true;Layout.fillWidth:true}
-                            Flow {Layout.fillWidth:true;spacing:Theme.gap/2
-                                CarButton {text:I18n.t("标准");checked:textScale===1;onClicked:{textScale=1;systemTools.setInterfaceScale(1)}}
-                                CarButton {text:I18n.t("大字");checked:textScale===1.25;onClicked:{textScale=1.25;systemTools.setInterfaceScale(1.25)}}
-                                CarButton {text:I18n.t("更大");checked:textScale===1.5;onClicked:{textScale=1.5;systemTools.setInterfaceScale(1.5)}}
+
+                            RightSlidePage {
+                                id:displayPanel
+                                anchors.fill:parent;z:20;open:false
+                                onCloseRequested:open=false
+                                Rectangle {anchors.fill:parent;color:Theme.background}
+                                Flickable {
+                                    anchors.fill:parent;clip:true
+                                    contentWidth:width
+                                    contentHeight:displayPanelColumn.implicitHeight+Theme.margin*2
+                                    boundsBehavior:Flickable.StopAtBounds
+                                    flickableDirection:Flickable.VerticalFlick
+                                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                                    ColumnLayout {
+                                        id:displayPanelColumn
+                                        x:Theme.margin;y:Theme.margin
+                                        width:Math.max(1,parent.width-Theme.margin*2)
+                                        spacing:Theme.gap
+
+                                        SettingsGroup {
+                                            Layout.fillWidth:true
+                                            visible:win.settingsDisplaySub===0
+                                            headerVisible:false
+                                            iconName:"image";accentColor:"#ff9d37";title:I18n.t("壁纸与不透明度")
+                                            CarText {text:I18n.t("壁纸，")+(systemTools.wallpaper.toString() || I18n.t("默认背景"));subdued:true;Layout.fillWidth:true;maximumLineCount:1;elide:Text.ElideMiddle}
+                                            Flow {Layout.fillWidth:true;spacing:Theme.gap/2
+                                                CarButton {objectName:"wallpaperChoose";text:I18n.t("选择图片");onClicked:wallpaperPicker.open()}
+                                                CarButton {text:I18n.t("恢复默认");enabled:systemTools.wallpaper.toString()!=="";onClicked:systemTools.setWallpaper("")}
+                                                CarButton {text:I18n.t("界面不透明度");onClicked:opacityDialog.open()}
+                                            }
+                                        }
+
+                                        SettingsGroup {
+                                            Layout.fillWidth:true
+                                            visible:win.settingsDisplaySub===1
+                                            headerVisible:false
+                                            iconName:"format_size";accentColor:"#4c9dff";title:I18n.t("字体与缩放")
+                                            CarText {text:I18n.t("界面比例，")+Math.round(textScale*100)+"%";subdued:true;Layout.fillWidth:true}
+                                            Flow {Layout.fillWidth:true;spacing:Theme.gap/2
+                                                CarButton {text:I18n.t("标准");checked:textScale===1;onClicked:{textScale=1;systemTools.setInterfaceScale(1)}}
+                                                CarButton {text:I18n.t("大字");checked:textScale===1.25;onClicked:{textScale=1.25;systemTools.setInterfaceScale(1.25)}}
+                                                CarButton {text:I18n.t("更大");checked:textScale===1.5;onClicked:{textScale=1.5;systemTools.setInterfaceScale(1.5)}}
+                                            }
+                                            Switch {id:largeTextSwitch;objectName:"largeTextSwitch";Layout.fillWidth:true;text:I18n.t("大字号");font.pointSize:Theme.body;implicitHeight:Theme.hit
+                                                Binding {target:largeTextSwitch;property:"checked";value:systemTools.largeText}
+                                                onClicked:systemTools.setLargeText(!systemTools.largeText)
+                                            }
+                                            CarText {text:I18n.t("在界面缩放之上再放大一档字号；按钮热区不会小于 48 像素。");subdued:true;Layout.fillWidth:true;wrapMode:Text.Wrap}
+                                        }
+
+                                        SettingsGroup {
+                                            Layout.fillWidth:true
+                                            visible:win.settingsDisplaySub===2
+                                            headerVisible:false
+                                            iconName:"language";accentColor:"#27b7c5";title:I18n.t("语言 / Language")
+                                            Flow {Layout.fillWidth:true;spacing:Theme.gap/2
+                                                CarButton {text:I18n.t("简体中文");checked:systemTools.uiLanguage==="zh";onClicked:systemTools.setUiLanguage("zh")}
+                                                CarButton {objectName:"englishChoose";text:"English";checked:systemTools.uiLanguage==="en";onClicked:systemTools.setUiLanguage("en")}
+                                            }
+                                        }
+
+                                        Item {
+                                            Layout.fillWidth:true
+                                            Layout.preferredHeight:win.settingsDisplaySub===3 ? 520*Theme.scaleFactor : 0
+                                            visible:win.settingsDisplaySub===3
+                                            VoiceSettings {
+                                                id:settingsVoicePage
+                                                objectName:"settingsVoicePage"
+                                                anchors.fill:parent
+                                                active:win.settingsDisplaySub===3
+                                                hostWindow:win
+                                                uiScale:win.uiScale
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
 
-                        // ---- 无障碍（并入「显示与个性化」）----
-                        SettingsGroup {
+                        // ---- 安全与隐私：3 张子卡 → 滑入详情 ----
+                        Item {
                             Layout.fillWidth:true
-                            visible:win.settingsSection===1
-                            headerVisible:false
-                            iconName:"accessibility_new";accentColor:"#ffb74d";title:I18n.t("无障碍");subtitle:I18n.t("大字号模式")
-                            Switch {id:largeTextSwitch;objectName:"largeTextSwitch";Layout.fillWidth:true;text:I18n.t("大字号");font.pointSize:Theme.body;implicitHeight:Theme.hit
-                                Binding {target:largeTextSwitch;property:"checked";value:systemTools.largeText}
-                                onClicked:systemTools.setLargeText(!systemTools.largeText)
-                            }
-                            CarText {text:I18n.t("在界面缩放之上再放大一档字号；按钮热区不会小于 48 像素。");subdued:true;Layout.fillWidth:true;wrapMode:Text.Wrap}
-                        }
+                            Layout.preferredHeight:win.settingsSection===7 ? settingsDetailFlick.height : 0
+                            visible:win.settingsSection===7
 
-                        // ---- 2 锁屏与安全 ----
-                        LockSettings {
+                            GridLayout {
+                                anchors.fill:parent;columns:2
+                                rowSpacing:Theme.gap;columnSpacing:Theme.gap
+                                Repeater {
+                                    model:[
+                                        {icon:"lock",color:"#ffb74d",title:I18n.t("自动锁屏"),desc:I18n.t("无操作后自动锁定当前账户")},
+                                        {icon:"shield",color:"#4fd4a4",title:I18n.t("数据与保留"),desc:I18n.t("保留期限、个性化与群体分析")},
+                                        {icon:"verified_user",color:"#8f7bff",title:I18n.t("出端与证书"),desc:I18n.t("边证书、导出与删除")}
+                                    ]
+                                    delegate: Rectangle {
+                                        required property var modelData
+                                        required property int index
+                                        Layout.fillWidth:true
+                                        Layout.preferredHeight:132*Theme.scaleFactor
+                                        radius:Theme.shapeLarge
+                                        color:subMouse.containsMouse?Theme.surfaceContainerHigh:Theme.surfaceContainer
+                                        border.width:1
+                                        border.color:subMouse.containsMouse?Theme.accent:Theme.outlineVariant
+                                        RowLayout {
+                                            anchors.fill:parent;anchors.margins:Theme.gap;spacing:Theme.gap
+                                            Rectangle {
+                                                Layout.preferredWidth:48*Theme.scaleFactor;Layout.preferredHeight:width
+                                                radius:width/2
+                                                color:Qt.darker(modelData.color,2.1)
+                                                border.color:Qt.lighter(modelData.color,1.15)
+                                                MaterialIcon {anchors.centerIn:parent;width:25*Theme.scaleFactor;height:width;name:modelData.icon;light:true}
+                                            }
+                                            ColumnLayout {
+                                                Layout.fillWidth:true;spacing:4
+                                                CarText {Layout.fillWidth:true;text:modelData.title;fontPixelSize:Theme.fontStrong;color:Theme.foreground;elide:Text.ElideRight}
+                                                CarText {Layout.fillWidth:true;text:modelData.desc;fontPixelSize:Theme.fontCaption;color:Theme.outline;wrapMode:Text.WordWrap;maximumLineCount:2;elide:Text.ElideRight}
+                                            }
+                                            MaterialIcon {Layout.preferredWidth:Theme.icon;Layout.preferredHeight:Theme.icon;name:"chevron_right";light:true}
+                                        }
+                                        MouseArea {
+                                            id:subMouse
+                                            anchors.fill:parent;hoverEnabled:true
+                                            onClicked:{win.settingsSecuritySub=index;securityPanel.open=true}
+                                        }
+                                    }
+                                }
+                            }
+
+                            RightSlidePage {
+                                id:securityPanel
+                                anchors.fill:parent;z:20;open:false
+                                onCloseRequested:open=false
+                                Rectangle {anchors.fill:parent;color:Theme.background}
+                                Flickable {
+                                    anchors.fill:parent;clip:true
+                                    contentWidth:width
+                                    contentHeight:securityPanelColumn.implicitHeight+Theme.margin*2
+                                    boundsBehavior:Flickable.StopAtBounds
+                                    flickableDirection:Flickable.VerticalFlick
+                                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                                    ColumnLayout {
+                                        id:securityPanelColumn
+                                        x:Theme.margin;y:Theme.margin
+                                        width:Math.max(1,parent.width-Theme.margin*2)
+                                        spacing:Theme.gap
+
+                                        Item {
+                                            Layout.fillWidth:true
+                                            Layout.preferredHeight:win.settingsSecuritySub===0 ? 240*Theme.scaleFactor : 0
+                                            visible:win.settingsSecuritySub===0
+LockSettings {
                             Layout.fillWidth:true
                             visible:win.settingsSection===7
                             headerVisible:false
                         }
+                                        }
 
-                        // ---- 3 隐私与数据 ----
-                        SettingsGroup {
-                            Layout.fillWidth:true
-                            visible:win.settingsSection===7
-                            headerVisible:false
-                            iconName:"shield";accentColor:"#4fd4a4";title:I18n.t("隐私与数据");subtitle:I18n.t("记录保留期限")
-                            Rectangle {
+                                        SettingsGroup {
+                                            Layout.fillWidth:true
+                                            visible:win.settingsSecuritySub===1
+                                            headerVisible:false
+                                            iconName:"shield";accentColor:"#4fd4a4";title:I18n.t("数据与保留");subtitle:I18n.t("记录保留期限与出端开关")
+Rectangle {
                                 objectName:"settingsDemoBanner";visible:demoMode.active
                                 Layout.fillWidth:true;implicitHeight:Theme.hit*0.7;radius:Theme.shapeSmall
                                 color:"#ff9d37";opacity:0.18
@@ -5169,7 +5342,14 @@ ApplicationWindow {
                                     notify(I18n.t("已恢复默认"),I18n.t("个性化开、群体分析关、L1-out 开"),false,I18n.t("隐私"),"shield")
                                 }
                             }
-                            // 方案 §0.2-12：边证书到期前 30 天告警。
+                                        }
+
+                                        SettingsGroup {
+                                            Layout.fillWidth:true
+                                            visible:win.settingsSecuritySub===2
+                                            headerVisible:false
+                                            iconName:"verified_user";accentColor:"#8f7bff";title:I18n.t("出端与证书");subtitle:I18n.t("边证书、导出与删除")
+// 方案 §0.2-12：边证书到期前 30 天告警。
                             CarText {
                                 objectName:"l1outCertificate"
                                 visible:hypervisorClient.l1outCertificate.configured
@@ -5274,33 +5454,9 @@ ApplicationWindow {
                                 }}
                                 CarButton {objectName:"exportConfirmCancel";text:I18n.t("取消");onClicked:win.pendingExport=""}
                             }
-                        }
-
-                        // ---- 语言（并入「显示与个性化」）----
-                        SettingsGroup {
-                            Layout.fillWidth:true
-                            visible:win.settingsSection===1
-                            headerVisible:false
-                            iconName:"language";accentColor:"#27b7c5";title:I18n.t("语言 / Language");subtitle:I18n.t("切换终端界面显示语言")
-                            Flow {Layout.fillWidth:true;spacing:Theme.gap/2
-                                CarButton {text:I18n.t("简体中文");checked:systemTools.uiLanguage==="zh";onClicked:systemTools.setUiLanguage("zh")}
-                                CarButton {objectName:"englishChoose";text:"English";checked:systemTools.uiLanguage==="en";onClicked:systemTools.setUiLanguage("en")}
-                            }
-                        }
-
-                        // ---- 声音（并入「显示与个性化」，自带滚动的独立块）----
-                        Item {
-                            objectName:"settingsVoiceSlot"
-                            Layout.fillWidth:true
-                            Layout.preferredHeight:win.settingsSection===1 ? 520*Theme.scaleFactor : 0
-                            visible:win.settingsSection===1
-                            VoiceSettings {
-                                id:settingsVoicePage
-                                objectName:"settingsVoicePage"
-                                anchors.fill:parent
-                                active:win.settingsSection===1
-                                hostWindow:win
-                                uiScale:win.uiScale
+                                        }
+                                    }
+                                }
                             }
                         }
 
