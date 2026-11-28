@@ -120,9 +120,7 @@ ApplicationWindow {
         })
     }
     function closeAdviceModule() {
-        // 先切回「建议」页，再收起覆盖层：反过来会被覆盖层收起时的
-        // 重新布局把 SwipeView 复位回原来的页。
-        adviceWidgetPanel.currentPage = 0
+        // 返回停在「模块」页（用户要的落点），只做收紧。
         adviceModulePanel.opened = false
         // 等宽度收完再释放内容：立刻停 Loader 会看到面板还在、内容先没了。
         adviceShrinkTimer.restart()
