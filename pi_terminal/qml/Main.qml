@@ -3231,6 +3231,8 @@ ApplicationWindow {
         // 只发信号，不重新 auditPage(4)：那会把设置页卸载重建，刚打开的子页随之复位。
         if(name==="settings-display-sub") { win.pendingSettingsSub="display"; return true }
         if(name==="settings-security-sub") { win.pendingSettingsSub="security"; return true }
+        // 通用：settings-sub-<network|time|browser|weather>-<下标>。
+        if(name.indexOf("settings-sub-")===0) { win.pendingSettingsSub=name.substring(13); return true }
         return false
     }
     function auditNetworkPanel(show) {
@@ -4927,24 +4929,59 @@ ApplicationWindow {
             asynchronous:true
             sourceComponent:Component {
         Item {
+            id:settingsPageRoot
             // 主页与二级页在同一层：分类页盖在主页上，设置页关闭时整层一起卸载。
+            // 搜索下钻：一级卡片没命中时再看该分类的二级卡片文案，
+            // 命中就把整个分类列出来（不做跨分类跳转，避免搜索态和导航态打架）。
+            function matchesSubCards(index, q) {
+                if (!q) return false
+                let list = []
+                if (index === 0) list = networkSub.cards
+                else if (index === 2) list = timeSub.cards
+                else if (index === 4) list = browserSub.cards
+                for (let i = 0; i < list.length; ++i) {
+                    if (String(list[i].title).indexOf(q) >= 0) return true
+                    if (String(list[i].desc).indexOf(q) >= 0) return true
+                }
+                return false
+            }
+            // 审计/截图：pendingSettingsSub = "分类" 或 "分类-子页下标"。
+            function applyPendingSub() {
+                const req = win.pendingSettingsSub
+                if (!req) return
+                win.pendingSettingsSub = ""
+                const seg = req.split("-")
+                const cat = seg[0]
+                const idx = seg.length > 1 ? Number(seg[1]) : -1
+                if (cat === "display") { win.settingsSection = 1; if (idx >= 0) win.settingsDisplaySub = idx; displayPanel.open = true }
+                else if (cat === "security") { win.settingsSection = 7; if (idx >= 0) win.settingsSecuritySub = idx; securityPanel.open = true }
+                else if (cat === "network") {
+                    win.settingsSection = 0
+                    if (idx >= 0) { networkSub.current = idx
+                        settingsDetail.openCategoryPage(idx===0?networkWifiPage:idx===1?networkPermissionPage:networkHotspotPage, networkSub.cards[idx].title) }
+                }
+                else if (cat === "time") {
+                    win.settingsSection = 2
+                    if (idx >= 0) { timeSub.current = idx
+                        settingsDetail.openCategoryPage(idx===0?timeAppearancePage:idx===1?timeSyncPage:timeChimePage, timeSub.cards[idx].title) }
+                }
+                else if (cat === "browser") {
+                    win.settingsSection = 4
+                    if (idx >= 0) { browserSub.current = idx
+                        settingsDetail.openCategoryPage(idx===0?browserPrefsPage:idx===1?browserAdblockPage:browserCookiePage, browserSub.cards[idx].title) }
+                }
+                else if (cat === "weather") { win.settingsSection = 3 }
+            }
             Component.onCompleted: {
                 // 预览/审计可以直接落到某个分类，其余情况停在分类列表。
                 win.settingsSection = win.pendingSettingsSection
                 win.pendingSettingsSection = -1
-                if (win.pendingSettingsSub==="display") { win.settingsSection=1; displayPanel.open=true }
-                if (win.pendingSettingsSub==="security") { win.settingsSection=7; securityPanel.open=true }
-                win.pendingSettingsSub=""
+                applyPendingSub()
             }
             // 页面已经建好之后才收到子页请求（--preview-panel 就是这种情况）：照样落地。
             Connections {
                 target:win
-                function onPendingSettingsSubChanged() {
-                    if (win.pendingSettingsSub==="display") {
-                        win.settingsSection=1; displayPanel.open=true; win.pendingSettingsSub=""
-                    }
-                    else if (win.pendingSettingsSub==="security") { win.settingsSection=7; securityPanel.open=true; win.pendingSettingsSub="" }
-                }
+                function onPendingSettingsSubChanged() { settingsPageLoader.item.applyPendingSub() }
             }
 
             Flickable {
@@ -4985,7 +5022,8 @@ ApplicationWindow {
                                 required property int index
                                 Layout.fillWidth:true
                                 Layout.preferredHeight:132*Theme.scaleFactor
-                                visible:(!settingsQuery || modelData.match.test(settingsQuery))
+                                visible:(!settingsQuery || modelData.match.test(settingsQuery)
+                                         || settingsPageRoot.matchesSubCards(index, settingsQuery))
                                         && (!modelData.adminOnly || sessionManager.isAdmin)
                                         && (!modelData.hideForGuest || !sessionManager.guestSession)
                                 radius:Theme.shapeLarge
@@ -5047,12 +5085,29 @@ ApplicationWindow {
                 function closeLayer() {
                     if (displayPanel.open) { displayPanel.open=false; return }
                     if (securityPanel.open) { securityPanel.open=false; return }
+                    if (categoryPanel.open) { closeCategory(); return }
                     win.settingsSection=-1
+                }
+                // 关掉分类子页并把卡片列表复位。
+                function closeCategory() {
+                    categoryPanel.open=false
+                    networkSub.backToCards()
+                    timeSub.backToCards()
+                    browserSub.backToCards()
+                }
+                function openCategoryPage(component, title) {
+                    categoryPanel.pageComponent=component
+                    categoryPanel.pageTitle=title
+                    categoryPanel.open=true
                 }
                 // 换分类或关设置时，子页一律复位；否则下次进来仍停在上次的子页。
                 function resetLayers() {
                     displayPanel.open=false
                     securityPanel.open=false
+                    categoryPanel.open=false
+                    networkSub.backToCards()
+                    timeSub.backToCards()
+                    browserSub.backToCards()
                 }
                 Connections {
                     target:win
@@ -5066,6 +5121,188 @@ ApplicationWindow {
                 }
 
                 Rectangle {anchors.fill:parent;color:Theme.background}
+
+                // 分类子页：声明在设置详情页层级、用 id 交给 SettingsSubPage。
+                // 不能写进 pages 数组字面量——QML 运行时会报 multiple values to a singular property。
+                Component {
+                    id:networkWifiPage
+                    WifiSettings {
+                        headerVisible:false
+                        onKeyboardRequested:screenKeyboard.show()
+                        onNotifyRequested:function(title,message,important){notify(title,message,important,I18n.t("网络"),"wifi")}
+                    }
+                }
+                Component {
+                    id:networkPermissionPage
+                    NetworkPermissions {
+                        headerVisible:false
+                        onManageRequested:{win.aboutDeviceOpen=false;win.networkPermissionsOpen=true}
+                    }
+                }
+                Component {
+                    id:networkHotspotPage
+                    HotspotSettings {}
+                }
+
+                // 时间三段共用同一组件，按 onlySection 只展开一段。
+                Component {
+                    id:timeAppearancePage
+                    TimeSyncSettings {
+                        headerVisible:false
+                        onlySection:"appearance"
+                        timeSync:win.timeSyncBackend;alarmEngine:win.alarmBackend
+                        clockFace:win.clockFace;timeFormat:win.timeFormat
+                        onClockFaceRequested:function(mode){win.clockFace=mode}
+                        onTimeFormatRequested:function(mode){win.timeFormat=mode}
+                    }
+                }
+                Component {
+                    id:timeSyncPage
+                    TimeSyncSettings {
+                        headerVisible:false
+                        onlySection:"sync"
+                        timeSync:win.timeSyncBackend;alarmEngine:win.alarmBackend
+                        clockFace:win.clockFace;timeFormat:win.timeFormat
+                        onClockFaceRequested:function(mode){win.clockFace=mode}
+                        onTimeFormatRequested:function(mode){win.timeFormat=mode}
+                    }
+                }
+                Component {
+                    id:timeChimePage
+                    TimeSyncSettings {
+                        headerVisible:false
+                        onlySection:"chime"
+                        timeSync:win.timeSyncBackend;alarmEngine:win.alarmBackend
+                        clockFace:win.clockFace;timeFormat:win.timeFormat
+                        onClockFaceRequested:function(mode){win.clockFace=mode}
+                        onTimeFormatRequested:function(mode){win.timeFormat=mode}
+                    }
+                }
+
+                // 浏览器三段从原来的单一组件拆出来。
+                Component {
+                    id:browserPrefsPage
+                    SettingsGroup {
+                        Layout.fillWidth:true
+                        iconName:"language";accentColor:"#35a9ff"
+                    headerVisible:false
+                        title:I18n.t("浏览器偏好");subtitle:I18n.t("主页、启动方式与站点权限")
+                        CarField {id:browserHomePage;Layout.fillWidth:true;placeholderText:I18n.t("主页网址");text:viperBrowser.preferences.homePage
+                            onAccepted:{viperBrowser.setPreference("homePage",text);focus=false}}
+                        // 「恢复上次会话」原来只被代码读取、没有任何界面入口，
+                        // 用户根本打不开；这里补一个启动行为下拉。
+                        RowLayout {Layout.fillWidth:true;spacing:Theme.gap
+                            CarText {text:I18n.t("启动时");Layout.fillWidth:true}
+                            ComboBox {
+                                id:browserStartupMode
+                                Layout.preferredWidth:Math.min(260*uiScale,win.width*0.45)
+                                Layout.minimumHeight:Theme.hit;Layout.preferredHeight:Theme.hit
+                                model:[I18n.t("打开主页"),I18n.t("打开空白页"),I18n.t("打开新标签页"),I18n.t("恢复上次会话")]
+                                currentIndex:Math.max(0,Math.min(3,Number(viperBrowser.preferences.startupMode)||0))
+                                Accessible.name:I18n.t("启动时打开")
+                                onActivated:viperBrowser.setPreference("startupMode",currentIndex)
+                            }
+                        }
+                        // 这里原来还有 {key:"popups",label:"允许弹出窗口"}。该项已移除：
+                        // delegate 的 settings.javascriptCanOpenWindows 恒为 true，
+                        // 否则 Chromium 不发 newWindowRequested，target=_blank 会被
+                        // 静默拒绝；而 NewViewRequest 无法区分 window.open 与
+                        // target=_blank，所以这个开关拨动后不会有任何可见差异。
+                        Repeater {model:[
+                            {key:"javascript",label:"JavaScript"},
+                            {key:"images",label:"自动加载图片"},{key:"cookies",label:"启用 Cookie"},
+                            {key:"thirdPartyCookies",label:"允许第三方 Cookie"},{key:"sessionCookies",label:"关闭时清除 Cookie"},
+                            {key:"doNotTrack",label:"发送 Do Not Track"},{key:"adBlock",label:"启用广告过滤"},
+                            {key:"backgroundTabs",label:"后台打开新标签"}
+                        ]
+                            CheckBox {required property var modelData;Layout.fillWidth:true;Layout.minimumHeight:Theme.hit
+                                text:I18n.t(modelData.label);checked:!!viperBrowser.preferences[modelData.key]
+                                onToggled:viperBrowser.setPreference(modelData.key,checked)
+                            }
+                        }
+                        CarText {text:I18n.t("新窗口链接（target=_blank）始终在新标签页打开，不会弹出独立窗口。");subdued:true;Layout.fillWidth:true;wrapMode:Text.Wrap}
+                        CarText {text:I18n.t("搜索引擎");heading:true;Layout.fillWidth:true}
+                        RowLayout {Layout.fillWidth:true
+                            CarField {id:searchEngineName;Layout.fillWidth:true;placeholderText:I18n.t("名称")}
+                            CarField {id:searchEngineTemplate;Layout.fillWidth:true;placeholderText:"https://…?q=%s"}
+                            CarButton {text:I18n.t("添加");enabled:searchEngineName.text.length>0&&searchEngineTemplate.text.indexOf("%s")>=0
+                                onClicked:if(viperBrowser.addSearchEngine(searchEngineName.text,searchEngineTemplate.text)){searchEngineName.text="";searchEngineTemplate.text=""}}
+                        }
+                        ListView {Layout.fillWidth:true;Layout.preferredHeight:Math.min(140*uiScale,contentHeight);clip:true;spacing:Theme.gap/4;model:viperBrowser.searchEngines
+                            delegate:RowLayout {required property var modelData;Layout.fillWidth:true
+                                CheckBox {checked:modelData.default;text:modelData.name;Layout.fillWidth:true;onToggled:if(checked)viperBrowser.setDefaultSearchEngine(modelData.name)}
+                                CarText {text:modelData.query;subdued:true;Layout.fillWidth:true;maximumLineCount:1;elide:Text.ElideMiddle}
+                                IconButton {iconName:"delete";label:I18n.t("删除搜索引擎");enabled:viperBrowser.searchEngines.length>1;onClicked:viperBrowser.removeSearchEngine(modelData.name)}
+                            }
+                        }
+                        Flow {Layout.fillWidth:true;spacing:Theme.gap
+                            CarButton {text:I18n.t("清除浏览缓存");onClicked:viperBrowser.clearCache()}
+                            CarButton {text:I18n.t("保存设置");onClicked:viperBrowser.setPreference("homePage",browserHomePage.text)}
+                        }
+                    }
+                }
+                Component {
+                    id:browserAdblockPage
+                    SettingsGroup {
+                        Layout.fillWidth:true
+                        iconName:"link_off";accentColor:"#ffb74d"
+                    headerVisible:false
+                        title:I18n.t("广告过滤");subtitle:I18n.t("订阅规则与手动更新")
+                        RowLayout {Layout.fillWidth:true
+                            CarField {id:filterSubscriptionUrl;Layout.fillWidth:true;placeholderText:"https://…"}
+                            CarButton {text:I18n.t("添加订阅");enabled:filterSubscriptionUrl.text.length>0
+                                onClicked:{viperBrowser.installSubscription(filterSubscriptionUrl.text);filterSubscriptionUrl.text=""}}
+                        }
+                        Flow {Layout.fillWidth:true;spacing:Theme.gap
+                            CarButton {text:I18n.t("更新全部规则");onClicked:viperBrowser.updateSubscriptions()}
+                            CarText {text:viperBrowser.subscriptions.length+I18n.t(" 项");subdued:true}
+                        }
+                        ListView {Layout.fillWidth:true;Layout.preferredHeight:Math.min(220*uiScale,contentHeight);clip:true;spacing:Theme.gap/2;model:viperBrowser.subscriptions
+                            delegate:Rectangle {required property var modelData;required property int index;Layout.fillWidth:true;width:ListView.view.width;height:64*uiScale
+                                radius:Theme.shapeSmall;color:Theme.surfaceContainer
+                                RowLayout {anchors.fill:parent;anchors.margins:Theme.gap/2
+                                    CheckBox {checked:modelData.enabled;onToggled:viperBrowser.toggleSubscription(index)}
+                                    ColumnLayout {Layout.fillWidth:true;spacing:0
+                                        CarText {text:modelData.name;Layout.fillWidth:true;maximumLineCount:1;elide:Text.ElideRight}
+                                        CarText {text:modelData.url;subdued:true;Layout.fillWidth:true;maximumLineCount:1;elide:Text.ElideMiddle}
+                                    }
+                                    IconButton {iconName:"delete";label:I18n.t("删除订阅");onClicked:viperBrowser.removeSubscription(index)}
+                                }
+                            }
+                        }
+                    }
+                }
+                Component {
+                    id:browserCookiePage
+                    SettingsGroup {
+                        Layout.fillWidth:true
+                        iconName:"lock";accentColor:"#8f7bff"
+                    headerVisible:false
+                        title:I18n.t("Cookie");subtitle:I18n.t("手动添加、查看与清除")
+                        RowLayout {Layout.fillWidth:true
+                            CarField {id:cookieRaw;Layout.fillWidth:true;placeholderText:I18n.t("Cookie 原始值")}
+                            CarField {id:cookieOrigin;Layout.fillWidth:true;placeholderText:"https://example.com"}
+                            CarButton {text:I18n.t("添加");enabled:cookieRaw.text.length>0&&cookieOrigin.text.length>0
+                                onClicked:if(viperBrowser.setCookie(cookieRaw.text,cookieOrigin.text)){cookieRaw.text=""}}
+                        }
+                        RowLayout {Layout.fillWidth:true
+                            CarText {text:viperBrowser.cookies.length+I18n.t(" 项");subdued:true;Layout.fillWidth:true}
+                            CarButton {text:I18n.t("清除全部");onClicked:viperBrowser.clearCookies()}
+                        }
+                        ListView {Layout.fillWidth:true;Layout.preferredHeight:Math.min(220*uiScale,contentHeight);clip:true;spacing:Theme.gap/2;model:viperBrowser.cookies
+                            delegate:Rectangle {required property var modelData;required property int index;Layout.fillWidth:true;width:ListView.view.width;height:64*uiScale
+                                radius:Theme.shapeSmall;color:Theme.surfaceContainer
+                                RowLayout {anchors.fill:parent;anchors.margins:Theme.gap/2
+                                    ColumnLayout {Layout.fillWidth:true;spacing:0
+                                        CarText {text:modelData.name+"，"+modelData.domain;Layout.fillWidth:true;maximumLineCount:1;elide:Text.ElideRight}
+                                        CarText {text:modelData.path+(modelData.secure?"，Secure":"")+(modelData.httpOnly?"，HttpOnly":"");subdued:true;Layout.fillWidth:true;maximumLineCount:1}
+                                    }
+                                    IconButton {iconName:"delete";label:I18n.t("删除 Cookie");onClicked:viperBrowser.deleteCookie(index)}
+                                }
+                            }
+                        }
+                    }
+                }
 
                 // 页内唯一的主标题。两个彩蛋的触发点都移到这里：仍是连点 5 次，
                 // 计数与回调转给原来的分组实例，彩蛋本身的逻辑和代码没有改。
@@ -5228,57 +5465,44 @@ ApplicationWindow {
 
                         }
 
-                        // ---- 6 时间与报时 ----
-                        TimeSyncSettings {
+                        // ---- 时间与报时：表盘与格式 / 校时 / 报时与闹钟 三张子卡 ----
+                        SettingsSubPage {
+                            id:timeSub
                             Layout.fillWidth:true
+                            Layout.preferredHeight:win.settingsSection===2 ? settingsDetailFlick.height : 0
                             visible:win.settingsSection===2
-                            headerVisible:false
-                            timeSync:win.timeSyncBackend;alarmEngine:win.alarmBackend
-                            clockFace:win.clockFace;timeFormat:win.timeFormat
-                            onClockFaceRequested:function(mode){win.clockFace=mode}
-                            onTimeFormatRequested:function(mode){win.timeFormat=mode}
+                            cards:[
+                                {icon:"palette",color:"#8f7bff",title:I18n.t("表盘配色"),desc:I18n.t("指针盘面与日夜自动切换")},
+                                {icon:"schedule",color:"#4c9dff",title:I18n.t("自动校时"),desc:I18n.t("线路校时与当前时间")},
+                                {icon:"notifications_active",color:"#ffb74d",title:I18n.t("报时与闹钟"),desc:I18n.t("整点语音报时与闹钟")}
+                            ]
+                            onPageRequested:function(i){settingsDetail.openCategoryPage(i===0?timeAppearancePage:i===1?timeSyncPage:timeChimePage,timeSub.cards[i].title)}
                         }
 
-                        // ---- 7 网络连接管理：联网总闸 + 各功能入口 + 热点开关 ----
-                                                // 方案 §5.7：WiFi 配网放在「网络连接管理」里（原来只在
-                        // 智能建议助手的设置里，搜「WiFi」进到这里反而连不上网）。
-                        WifiSettings {
+
+                        // ---- 网络与连接：WiFi / 联网权限 / 热点 三张子卡 ----
+                        SettingsSubPage {
+                            id:networkSub
                             Layout.fillWidth:true
+                            Layout.preferredHeight:win.settingsSection===0 ? settingsDetailFlick.height : 0
                             visible:win.settingsSection===0
-                            headerVisible:false
-                            onKeyboardRequested:screenKeyboard.show()
-                            onNotifyRequested:function(title,message,important){notify(title,message,important,I18n.t("网络"),"wifi")}
+                            cards:[
+                                {icon:"wifi",color:"#35a9ff",title:I18n.t("WiFi 连接"),desc:I18n.t("扫描并连接无线网络")},
+                                {icon:"lan",color:"#4fd4a4",title:I18n.t("联网权限"),desc:I18n.t("总开关与各功能联网")},
+                                {icon:"wifi_tethering",color:"#ff9d37",title:I18n.t("热点"),desc:I18n.t("本机热点开关与状态")}
+                            ]
+                            onPageRequested:function(i){settingsDetail.openCategoryPage(i===0?networkWifiPage:i===1?networkPermissionPage:networkHotspotPage,networkSub.cards[i].title)}
                         }
 
-                        NetworkPermissions {
-                            Layout.fillWidth:true
-                            visible:win.settingsSection===0
-                            headerVisible:false
-                            onManageRequested:{win.aboutDeviceOpen=false;win.networkPermissionsOpen=true}
-                        }
-                        // ---- 8 智能建议与模型：原「建议助手」页里的设置搬到这 ----
-                        // 内容交给 Loader 延迟创建：SettingsGroup 的 body 是 Column，
-                        // 即使 visible:false 也会按 240 宽的测量宽度参与布局，里面两个
-                        // ColumnLayout 会在 1024×600 上触发 "Layout polish loop"。
-                        // 只在真正打开这一分类时才构建。
-                        SettingsGroup {
-                            Layout.fillWidth:true
-                            visible:win.settingsSection===0
-                            headerVisible:false
-                            iconName:"wifi";accentColor:"#35a9ff";title:I18n.t("热点");subtitle:I18n.t("本机热点开关与状态")
-                            // 供电、接口地址等原始信息已移到开发者面板的 INTERFACES / POWER / HOTSPOT。
-                            Flow {Layout.fillWidth:true;spacing:Theme.gap/2
-                                CarButton {text:systemTools.hotspotBusy?I18n.t("处理中"):I18n.t("开启热点");enabled:!systemTools.hotspotBusy && (!systemTools.deviceStatus.hotspotKnown || !systemTools.deviceStatus.hotspotActive);onClicked:systemTools.hotspot(true)}
-                                CarButton {text:I18n.t("关闭热点");enabled:!systemTools.hotspotBusy && (!systemTools.deviceStatus.hotspotKnown || systemTools.deviceStatus.hotspotActive);onClicked:systemTools.hotspot(false)}
-                            }
-                            CarText {text:I18n.t("热点，")+(!systemTools.deviceStatus.hotspotKnown?I18n.t("状态未知"):systemTools.deviceStatus.hotspotActive?I18n.t("已开启"):I18n.t("已关闭"));subdued:true;Layout.fillWidth:true}
-                        }
 
                         // ---- 天气（收编自天气页的齿轮设置）：五个分组平铺成表单 ----
                         // 收编后天气页不再有自己的设置入口，这里成为唯一修改处。
                         // 用 Loader 延迟创建：不可见时也会被 ColumnLayout 按 1px 宽测量，
                         // WeatherSettings 内部的 ColumnLayout 两轮算不出稳定高度，
                         // 1024×600 的 UI 审计会直接报 polish loop。只在打开这一类时构建。
+                        // ---- 天气：五个分组平铺成表单 ----
+                        // 组件自带的卡片/详情层与本轮的统一子页壳会互相嵌套（两层滚动、
+                        // 两个页头），要统一得先重构 WeatherSettings 的分层，本轮保持平铺。
                         Loader {
                             Layout.fillWidth:true
                             Layout.preferredHeight:active ? settingsDetailFlick.height : 0
@@ -5293,13 +5517,18 @@ ApplicationWindow {
                             }
                         }
 
-                        // ---- 浏览器（收编自浏览器工具菜单的「设置与扩展」Dialog）----
-                        Loader {
+                        // ---- 浏览器：偏好 / 广告过滤 / Cookie 三张子卡 ----
+                        SettingsSubPage {
+                            id:browserSub
                             Layout.fillWidth:true
-                            Layout.preferredHeight:active ? settingsDetailFlick.height : 0
-                            active:win.settingsSection===4
-                            visible:active
-                            sourceComponent:browserSettingsComponent
+                            Layout.preferredHeight:win.settingsSection===4 ? settingsDetailFlick.height : 0
+                            visible:win.settingsSection===4
+                            cards:[
+                                {icon:"public",color:"#4fd4a4",title:I18n.t("浏览器偏好"),desc:I18n.t("主页、启动方式与站点权限")},
+                                {icon:"block",color:"#ffb74d",title:I18n.t("广告过滤"),desc:I18n.t("订阅规则与手动更新")},
+                                {icon:"cookie",color:"#4c9dff",title:I18n.t("Cookie"),desc:I18n.t("手动添加、查看与清除")}
+                            ]
+                            onPageRequested:function(i){settingsDetail.openCategoryPage(i===0?browserPrefsPage:i===1?browserAdblockPage:browserCookiePage,browserSub.cards[i].title)}
                         }
                     }
                 }
@@ -5630,6 +5859,55 @@ ApplicationWindow {
                                     }
                                 }
                             }
+
+
+                // 分类子页共用的壳：整屏覆盖设置详情页，页头只有一份。
+                // 网络 / 时间 / 浏览器 / 天气的子页内容由各自的 Component 提供，
+                // 不能把 RightSlidePage 塞进卡片列表里——那样会和父页返回键同屏。
+                RightSlidePage {
+                    id:categoryPanel
+                    objectName:"settingsCategorySub"
+                    width:settingsDetail.width;height:settingsDetail.height
+                    z:30;open:false
+                    property Component pageComponent:null
+                    property string pageTitle:""
+                    onCloseRequested:settingsDetail.closeCategory()
+
+                    Rectangle {anchors.fill:parent;color:Theme.background}
+                    MouseArea {anchors.fill:parent}
+                    RowLayout {
+                        id:categoryPanelHeader
+                        x:Theme.margin;y:Theme.margin
+                        width:Math.max(240,categoryPanel.width-Theme.margin*2)
+                        spacing:Theme.gap/2
+                        IconButton {objectName:"settingsCategorySubBack";iconName:"arrow_back";label:I18n.t("返回");onClicked:settingsDetail.closeCategory()}
+                        CarText {Layout.fillWidth:true;heading:true;elide:Text.ElideRight;text:categoryPanel.pageTitle}
+                    }
+                    Flickable {
+                        id:categoryPanelFlick
+                        anchors.left:parent.left;anchors.right:parent.right
+                        anchors.top:categoryPanelHeader.bottom;anchors.bottom:parent.bottom
+                        anchors.margins:Theme.margin;anchors.topMargin:Theme.gap/2
+                        clip:true
+                        contentWidth:width
+                        contentHeight:categoryPanelColumn.implicitHeight+Theme.gap
+                        boundsBehavior:Flickable.StopAtBounds
+                        flickableDirection:Flickable.VerticalFlick
+                        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                        ColumnLayout {
+                            id:categoryPanelColumn
+                            y:Theme.gap/2
+                            width:categoryPanelFlick.width
+                            spacing:Theme.gap
+                            Loader {
+                                id:categoryPanelBody
+                                Layout.fillWidth:true
+                                active:categoryPanel.open||categoryPanel.shown
+                                sourceComponent:categoryPanel.pageComponent
+                            }
+                        }
+                    }
+                }
 
 
             }
@@ -6997,142 +7275,6 @@ ApplicationWindow {
             }
         }
     }
-    // 浏览器设置：原来是一个 Dialog（浏览器工具菜单 →「浏览器设置与扩展」，
-    // 三个页签 14 项）。已收编进设置应用，这里保留一个可被 Loader 加载的组件，
-    // 由「设置 → 浏览器」按需创建；弹窗与工具菜单入口都已删除。
-    Component {
-        id:browserSettingsComponent
-        Flickable {
-            objectName:"browserSettingsPage"
-            clip:true
-            contentWidth:width
-            contentHeight:browserSettingsColumn.implicitHeight
-            boundsBehavior:Flickable.StopAtBounds
-            flickableDirection:Flickable.VerticalFlick
-            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
-
-            ColumnLayout {
-                id:browserSettingsColumn
-                width:parent.width
-                spacing:Theme.gap
-
-                SettingsGroup {
-                    Layout.fillWidth:true
-                    iconName:"language";accentColor:"#35a9ff"
-                    title:I18n.t("浏览器偏好");subtitle:I18n.t("主页、启动方式与站点权限")
-                    CarField {id:browserHomePage;Layout.fillWidth:true;placeholderText:I18n.t("主页网址");text:viperBrowser.preferences.homePage
-                        onAccepted:{viperBrowser.setPreference("homePage",text);focus=false}}
-                    // 「恢复上次会话」原来只被代码读取、没有任何界面入口，
-                    // 用户根本打不开；这里补一个启动行为下拉。
-                    RowLayout {Layout.fillWidth:true;spacing:Theme.gap
-                        CarText {text:I18n.t("启动时");Layout.fillWidth:true}
-                        ComboBox {
-                            id:browserStartupMode
-                            Layout.preferredWidth:Math.min(260*uiScale,win.width*0.45)
-                            Layout.minimumHeight:Theme.hit;Layout.preferredHeight:Theme.hit
-                            model:[I18n.t("打开主页"),I18n.t("打开空白页"),I18n.t("打开新标签页"),I18n.t("恢复上次会话")]
-                            currentIndex:Math.max(0,Math.min(3,Number(viperBrowser.preferences.startupMode)||0))
-                            Accessible.name:I18n.t("启动时打开")
-                            onActivated:viperBrowser.setPreference("startupMode",currentIndex)
-                        }
-                    }
-                    // 这里原来还有 {key:"popups",label:"允许弹出窗口"}。该项已移除：
-                    // delegate 的 settings.javascriptCanOpenWindows 恒为 true，
-                    // 否则 Chromium 不发 newWindowRequested，target=_blank 会被
-                    // 静默拒绝；而 NewViewRequest 无法区分 window.open 与
-                    // target=_blank，所以这个开关拨动后不会有任何可见差异。
-                    Repeater {model:[
-                        {key:"javascript",label:"JavaScript"},
-                        {key:"images",label:"自动加载图片"},{key:"cookies",label:"启用 Cookie"},
-                        {key:"thirdPartyCookies",label:"允许第三方 Cookie"},{key:"sessionCookies",label:"关闭时清除 Cookie"},
-                        {key:"doNotTrack",label:"发送 Do Not Track"},{key:"adBlock",label:"启用广告过滤"},
-                        {key:"backgroundTabs",label:"后台打开新标签"}
-                    ]
-                        CheckBox {required property var modelData;Layout.fillWidth:true;Layout.minimumHeight:Theme.hit
-                            text:I18n.t(modelData.label);checked:!!viperBrowser.preferences[modelData.key]
-                            onToggled:viperBrowser.setPreference(modelData.key,checked)
-                        }
-                    }
-                    CarText {text:I18n.t("新窗口链接（target=_blank）始终在新标签页打开，不会弹出独立窗口。");subdued:true;Layout.fillWidth:true;wrapMode:Text.Wrap}
-                    CarText {text:I18n.t("搜索引擎");heading:true;Layout.fillWidth:true}
-                    RowLayout {Layout.fillWidth:true
-                        CarField {id:searchEngineName;Layout.fillWidth:true;placeholderText:I18n.t("名称")}
-                        CarField {id:searchEngineTemplate;Layout.fillWidth:true;placeholderText:"https://…?q=%s"}
-                        CarButton {text:I18n.t("添加");enabled:searchEngineName.text.length>0&&searchEngineTemplate.text.indexOf("%s")>=0
-                            onClicked:if(viperBrowser.addSearchEngine(searchEngineName.text,searchEngineTemplate.text)){searchEngineName.text="";searchEngineTemplate.text=""}}
-                    }
-                    ListView {Layout.fillWidth:true;Layout.preferredHeight:Math.min(140*uiScale,contentHeight);clip:true;spacing:Theme.gap/4;model:viperBrowser.searchEngines
-                        delegate:RowLayout {required property var modelData;Layout.fillWidth:true
-                            CheckBox {checked:modelData.default;text:modelData.name;Layout.fillWidth:true;onToggled:if(checked)viperBrowser.setDefaultSearchEngine(modelData.name)}
-                            CarText {text:modelData.query;subdued:true;Layout.fillWidth:true;maximumLineCount:1;elide:Text.ElideMiddle}
-                            IconButton {iconName:"delete";label:I18n.t("删除搜索引擎");enabled:viperBrowser.searchEngines.length>1;onClicked:viperBrowser.removeSearchEngine(modelData.name)}
-                        }
-                    }
-                    Flow {Layout.fillWidth:true;spacing:Theme.gap
-                        CarButton {text:I18n.t("清除浏览缓存");onClicked:viperBrowser.clearCache()}
-                        CarButton {text:I18n.t("保存设置");onClicked:viperBrowser.setPreference("homePage",browserHomePage.text)}
-                    }
-                }
-
-                SettingsGroup {
-                    Layout.fillWidth:true
-                    iconName:"link_off";accentColor:"#ffb74d"
-                    title:I18n.t("广告过滤");subtitle:I18n.t("订阅规则与手动更新")
-                    RowLayout {Layout.fillWidth:true
-                        CarField {id:filterSubscriptionUrl;Layout.fillWidth:true;placeholderText:"https://…"}
-                        CarButton {text:I18n.t("添加订阅");enabled:filterSubscriptionUrl.text.length>0
-                            onClicked:{viperBrowser.installSubscription(filterSubscriptionUrl.text);filterSubscriptionUrl.text=""}}
-                    }
-                    Flow {Layout.fillWidth:true;spacing:Theme.gap
-                        CarButton {text:I18n.t("更新全部规则");onClicked:viperBrowser.updateSubscriptions()}
-                        CarText {text:viperBrowser.subscriptions.length+I18n.t(" 项");subdued:true}
-                    }
-                    ListView {Layout.fillWidth:true;Layout.preferredHeight:Math.min(220*uiScale,contentHeight);clip:true;spacing:Theme.gap/2;model:viperBrowser.subscriptions
-                        delegate:Rectangle {required property var modelData;required property int index;Layout.fillWidth:true;width:ListView.view.width;height:64*uiScale
-                            radius:Theme.shapeSmall;color:Theme.surfaceContainer
-                            RowLayout {anchors.fill:parent;anchors.margins:Theme.gap/2
-                                CheckBox {checked:modelData.enabled;onToggled:viperBrowser.toggleSubscription(index)}
-                                ColumnLayout {Layout.fillWidth:true;spacing:0
-                                    CarText {text:modelData.name;Layout.fillWidth:true;maximumLineCount:1;elide:Text.ElideRight}
-                                    CarText {text:modelData.url;subdued:true;Layout.fillWidth:true;maximumLineCount:1;elide:Text.ElideMiddle}
-                                }
-                                IconButton {iconName:"delete";label:I18n.t("删除订阅");onClicked:viperBrowser.removeSubscription(index)}
-                            }
-                        }
-                    }
-                }
-
-                SettingsGroup {
-                    Layout.fillWidth:true
-                    iconName:"lock";accentColor:"#8f7bff"
-                    title:I18n.t("Cookie");subtitle:I18n.t("手动添加、查看与清除")
-                    RowLayout {Layout.fillWidth:true
-                        CarField {id:cookieRaw;Layout.fillWidth:true;placeholderText:I18n.t("Cookie 原始值")}
-                        CarField {id:cookieOrigin;Layout.fillWidth:true;placeholderText:"https://example.com"}
-                        CarButton {text:I18n.t("添加");enabled:cookieRaw.text.length>0&&cookieOrigin.text.length>0
-                            onClicked:if(viperBrowser.setCookie(cookieRaw.text,cookieOrigin.text)){cookieRaw.text=""}}
-                    }
-                    RowLayout {Layout.fillWidth:true
-                        CarText {text:viperBrowser.cookies.length+I18n.t(" 项");subdued:true;Layout.fillWidth:true}
-                        CarButton {text:I18n.t("清除全部");onClicked:viperBrowser.clearCookies()}
-                    }
-                    ListView {Layout.fillWidth:true;Layout.preferredHeight:Math.min(220*uiScale,contentHeight);clip:true;spacing:Theme.gap/2;model:viperBrowser.cookies
-                        delegate:Rectangle {required property var modelData;required property int index;Layout.fillWidth:true;width:ListView.view.width;height:64*uiScale
-                            radius:Theme.shapeSmall;color:Theme.surfaceContainer
-                            RowLayout {anchors.fill:parent;anchors.margins:Theme.gap/2
-                                ColumnLayout {Layout.fillWidth:true;spacing:0
-                                    CarText {text:modelData.name+"，"+modelData.domain;Layout.fillWidth:true;maximumLineCount:1;elide:Text.ElideRight}
-                                    CarText {text:modelData.path+(modelData.secure?"，Secure":"")+(modelData.httpOnly?"，HttpOnly":"");subdued:true;Layout.fillWidth:true;maximumLineCount:1}
-                                }
-                                IconButton {iconName:"delete";label:I18n.t("删除 Cookie");onClicked:viperBrowser.deleteCookie(index)}
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
     Dialog {
         id:browserAuthDialog;objectName:"browserAuthDialog";modal:true;parent:Overlay.overlay;closePolicy:Popup.NoAutoClose
         property string url:"";property string realm:""

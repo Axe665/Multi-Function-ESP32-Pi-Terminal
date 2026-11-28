@@ -54,8 +54,16 @@ SettingsGroup {
     accentColor: "#8f7bff"
     title: I18n.t("时间与报时")
     subtitle: I18n.t("世界时钟校时与整点语音报时")
+    // 空串 = 原来的整页（三段都显示）；"appearance"/"sync"/"chime" = 只显示一段。
+    property string onlySection: ""
 
     // ------------------------------------------------------------ 表盘配色
+    // 子页形态：只显示这一段（设置分类改成卡片后，一页只放一段）。
+    ColumnLayout {
+        Layout.fillWidth: true
+        visible: settings.onlySection === "" || settings.onlySection === "appearance"
+        spacing: Theme.gap / 2
+
 
     RowLayout {
         Layout.fillWidth: true
@@ -91,8 +99,15 @@ SettingsGroup {
         subdued: true
         text: I18n.t("自动模式：06:00–17:59 用浅色盘面，其余时间用深色盘面；城市钟按各自城市的时间判断。")
     }
+    }
 
     // ------------------------------------------------------------ 日期与时间（自动校时）
+    // 子页形态：只显示这一段（设置分类改成卡片后，一页只放一段）。
+    ColumnLayout {
+        Layout.fillWidth: true
+        visible: settings.onlySection === "" || settings.onlySection === "sync"
+        spacing: Theme.gap / 2
+
 
     // 仿系统「日期和时间」设置：开关 + 只读值，用户不需要点「校时」。
     RowLayout {
@@ -260,8 +275,15 @@ SettingsGroup {
             onClicked: if (settings.timeSync) settings.timeSync.syncTime()
         }
     }
+    }
 
     // ------------------------------------------------------------ 整点报时
+    // 子页形态：只显示这一段（设置分类改成卡片后，一页只放一段）。
+    ColumnLayout {
+        Layout.fillWidth: true
+        visible: settings.onlySection === "" || settings.onlySection === "chime"
+        spacing: Theme.gap / 2
+
 
     Switch {
         id: chimeSwitch
@@ -429,5 +451,6 @@ SettingsGroup {
             label: I18n.t("增加") + " " + stepper.caption
             onClicked: stepper.adjusted(1)
         }
+    }
     }
 }
