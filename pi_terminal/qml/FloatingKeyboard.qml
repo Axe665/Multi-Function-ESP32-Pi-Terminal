@@ -129,7 +129,7 @@ Popup {
                 }
                 IconButton {
                     objectName:"keyboardAvoid"
-                    iconName:keyboard.avoidEnabled?"vertical_align_top":"vertical_align_bottom"
+                    iconName:keyboard.avoidEnabled?"keyboard_arrow_down":"keyboard_arrow_up"
                     label:keyboard.avoidEnabled?I18n.t("关闭键盘避让"):I18n.t("开启键盘避让")
                     glyphSize:20;padding:0;Layout.preferredWidth:48;Layout.preferredHeight:48
                     onClicked:keyboard.avoidToggled()

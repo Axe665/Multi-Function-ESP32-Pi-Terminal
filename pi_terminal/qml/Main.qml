@@ -78,6 +78,8 @@ ApplicationWindow {
     // 数字密码键盘：纯数字密码框（CarField.kind === "pin"）用它，与文字键盘互斥。
     NumberPad {
         id: numberPad
+        parent: win.contentItem
+        z: 50000
         avoidEnabled: win.keyboardAvoidEnabled
         onSubmitted: function(v) {
             if (targetField) targetField.text = v
@@ -85,10 +87,16 @@ ApplicationWindow {
         }
         onAvoidToggled: win.keyboardAvoidEnabled = !win.keyboardAvoidEnabled
     }
+    // 调试入口：不依赖真实输入框，单独把数字键盘拉起来验证组件本身。
+    function debugOpenNumberPad() { openNumberPad(null) }
+    function debugNumberPadState() {
+        return JSON.stringify({visible:numberPad.visible, w:numberPad.width, h:numberPad.height,
+                               x:numberPad.x, y:numberPad.y, parent:numberPad.parent!==null})
+    }
     // 打开数字密码键盘：先收起文字键盘，两者永远不同屏。
     function openNumberPad(item) {
         if (screenKeyboard && screenKeyboard.visible) screenKeyboard.hide()
-        win.openNumberPad(item)
+        numberPad.openFor(item)
     }
 
     // 收起虚拟键盘。切标签 / 最小化 / 关闭应用时必须调：SystemTools 的
@@ -3568,7 +3576,7 @@ ApplicationWindow {
             if (item && item.digitOnly === true) {
                 if (screenKeyboard.visible) screenKeyboard.hide()
                 win.openNumberPad(item)
-            } else if (numberPad.opened) {
+            } else if (numberPad.visible) {
                 numberPad.closePad()
             }
             Qt.callLater(win.updateKeyboardShift)

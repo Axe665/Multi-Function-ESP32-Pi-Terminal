@@ -328,6 +328,14 @@ void schedule(const QCommandLineParser &options, QObject *root, QQuickWindow *wi
             delay += 600;
         }
     }
+    if(options.isSet("debug-open-pin")) {
+        QTimer::singleShot(4000, root, [root] {
+            const bool ok=QMetaObject::invokeMethod(root,"debugOpenNumberPad");
+            QVariant vis;
+            QMetaObject::invokeMethod(root,"debugNumberPadState",Q_RETURN_ARG(QVariant,vis));
+            qInfo()<<"DEBUG_OPEN_PIN ok="<<ok<<" state="<<vis.toString();
+        });
+    }
     if(options.isSet("preview-page")) {
         const int page=options.value("preview-page").toInt();
         // 设置页的分类：-1 = 停在分类列表（默认）。

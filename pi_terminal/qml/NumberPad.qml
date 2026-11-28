@@ -7,7 +7,7 @@ import QtQuick.Layouts
 // 用 Popup 而不是普通 Item：Popup 在 overlay 上有自己的层级与事件路由，
 // 不会被后打开的浮动键盘盖住（上一版是 Item，结果点关闭没反应、点避让
 // 也被盖住）。closePolicy 设 NoAutoClose，点空白不收起。
-Popup {
+Item {
     id: pad
 
     property string value: ""
@@ -20,20 +20,18 @@ Popup {
     signal closed()
     signal avoidToggled()
 
-    parent: Overlay.overlay
-    modal: false
-    dim: false
-    focus: false
-    closePolicy: Popup.NoAutoClose
-    padding: 0
-    width: implicitWidth
-    height: implicitHeight
+    visible: false
+    width:implicitWidth
+    height:implicitHeight
 
     readonly property real keySize: 64 * Theme.scaleFactor
     readonly property real keyGap: Theme.gap / 2
 
+    // 只用常量算尺寸：上一版 implicitHeight 依赖 contentItem 里的 bar.height，
+    // Popup 的 contentItem 又依赖 Popup 尺寸，互相等成 0，键盘就"看不见"。
+    readonly property real barHeight: 56 * Theme.scaleFactor
     implicitWidth: keySize * 3 + keyGap * 2 + Theme.gap * 2
-    implicitHeight: bar.height + keySize * 4 + keyGap * 3 + Theme.gap * 2
+    implicitHeight: barHeight + keySize * 4 + keyGap * 3 + Theme.gap * 2
 
     // 打开时贴底居中，并让调用方知道该把键盘上沿算进避让。
     function openFor(item) {
@@ -42,15 +40,15 @@ Popup {
                 ? item.placeholderText : I18n.t("输入密码")
         value = ""
         positionBottom()
-        open()
+        pad.visible = true
     }
     function positionBottom() {
-        const host = parent
+        const host = pad.parent
         if (!host) return
-        x = Math.max(8, (host.width - width) / 2)
-        y = Math.max(8, host.height - height - 16)
+        pad.x = Math.max(8, (host.width - pad.width) / 2)
+        pad.y = Math.max(8, host.height - pad.height - 16)
     }
-    function closePad() { close(); targetField = null }
+    function closePad() { visible = false; targetField = null; pad.closed() }
     function append(digit) {
         if (value.length >= maxLength) return
         value += digit
@@ -65,25 +63,24 @@ Popup {
 
     property Item targetField: null
 
-    onOpened: positionBottom()
-    onClosed: {
-        targetField = null
-        pad.closed()
-    }
 
-    background: Rectangle {
+    Rectangle {
+        anchors.fill: parent
         radius: Theme.shapeLarge
         color: Theme.surfaceContainerHigh
         border.width: 1
         border.color: Theme.outlineVariant
     }
 
-    contentItem: ColumnLayout {
+    ColumnLayout {
+        anchors.fill: parent
+        anchors.margins: Theme.gap
         spacing: pad.keyGap
 
         RowLayout {
             id: bar
             Layout.fillWidth: true
+            Layout.preferredHeight: pad.barHeight
             spacing: pad.keyGap
             CarText {
                 Layout.fillWidth: true
@@ -94,7 +91,7 @@ Popup {
             }
             IconButton {
                 objectName: "numberPadAvoid"
-                iconName: pad.avoidEnabled ? "vertical_align_top" : "vertical_align_bottom"
+                iconName: pad.avoidEnabled ? "keyboard_arrow_down" : "keyboard_arrow_up"
                 label: pad.avoidEnabled ? I18n.t("关闭键盘避让") : I18n.t("开启键盘避让")
                 onClicked: pad.avoidToggled()
             }
@@ -122,7 +119,7 @@ Popup {
                     color: digitMouse.containsMouse ? Theme.surfaceContainer : Theme.surface
                     border.width: 1
                     border.color: Theme.outlineVariant
-                    CarText { anchors.centerIn: parent; text: modelData; fontPixelSize: Theme.fontTitle }
+                    CarText { anchors.centerIn: parent; text: modelData; fontPixelSize: Theme.fontDisplay }
                     MouseArea {
                         id: digitMouse
                         anchors.fill: parent
@@ -145,7 +142,7 @@ Popup {
                 Layout.preferredHeight: pad.keySize
                 radius: width / 2
                 color: Theme.surfaceContainer
-                CarText { anchors.centerIn: parent; text: "0"; fontPixelSize: Theme.fontTitle }
+                CarText { anchors.centerIn: parent; text: "0"; fontPixelSize: Theme.fontDisplay }
                 MouseArea { anchors.fill: parent; onClicked: pad.append("0") }
             }
             Rectangle {
