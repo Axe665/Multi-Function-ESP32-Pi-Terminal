@@ -7,7 +7,7 @@ import QtQuick.Layouts
 // 用 Popup 而不是普通 Item：Popup 在 overlay 上有自己的层级与事件路由，
 // 不会被后打开的浮动键盘盖住（上一版是 Item，结果点关闭没反应、点避让
 // 也被盖住）。closePolicy 设 NoAutoClose，点空白不收起。
-Item {
+Popup {
     id: pad
 
     property string value: ""
@@ -20,7 +20,10 @@ Item {
     signal closed()
     signal avoidToggled()
 
-    visible: false
+    parent:Overlay.overlay
+    modal:false;dim:false;focus:false
+    closePolicy:Popup.NoAutoClose
+    padding:0;margins:8
     width:implicitWidth
     height:implicitHeight
 
@@ -40,15 +43,15 @@ Item {
                 ? item.placeholderText : I18n.t("输入密码")
         value = ""
         positionBottom()
-        pad.visible = true
+        open()
     }
     function positionBottom() {
         const host = pad.parent
         if (!host) return
         pad.x = Math.max(8, (host.width - pad.width) / 2)
-        pad.y = Math.max(8, host.height - pad.height - 16)
+        pad.y = Math.max(8, host.height - pad.height - 46)
     }
-    function closePad() { visible = false; targetField = null; pad.closed() }
+    function closePad() { close(); targetField = null; pad.closed() }
     function append(digit) {
         if (value.length >= maxLength) return
         value += digit
@@ -91,7 +94,7 @@ Item {
             }
             IconButton {
                 objectName: "numberPadAvoid"
-                iconName: pad.avoidEnabled ? "keyboard_arrow_down" : "keyboard_arrow_up"
+                iconName: pad.avoidEnabled ? "fullscreen" : "close_fullscreen"
                 label: pad.avoidEnabled ? I18n.t("关闭键盘避让") : I18n.t("开启键盘避让")
                 onClicked: pad.avoidToggled()
             }

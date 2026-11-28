@@ -36,7 +36,15 @@ Popup {
         y = Math.max(8, host.height - height - 76)
         clampPosition()
     }
-    function show(){open()}
+    // pin 框直接走数字键盘：先 open 再判断的话，用户会看到全键盘闪一下。
+    function show(){
+        const target = hostWindow ? hostWindow.activeFocusItem : null
+        if (target && target.digitOnly === true) {
+            if (hostWindow.openNumberPad) hostWindow.openNumberPad(target)
+            return
+        }
+        open()
+    }
     function hide(){close()}
     function clampPosition(){if(parent){x=Math.max(8,Math.min(x,parent.width-width-8));y=Math.max(8,Math.min(y,parent.height-height-8))}}
     Connections {target:keyboard.parent;function onWidthChanged(){keyboard.clampPosition()}function onHeightChanged(){keyboard.clampPosition()}}
@@ -129,7 +137,7 @@ Popup {
                 }
                 IconButton {
                     objectName:"keyboardAvoid"
-                    iconName:keyboard.avoidEnabled?"keyboard_arrow_down":"keyboard_arrow_up"
+                    iconName:keyboard.avoidEnabled?"fullscreen":"close_fullscreen"
                     label:keyboard.avoidEnabled?I18n.t("关闭键盘避让"):I18n.t("开启键盘避让")
                     glyphSize:20;padding:0;Layout.preferredWidth:48;Layout.preferredHeight:48
                     onClicked:keyboard.avoidToggled()
