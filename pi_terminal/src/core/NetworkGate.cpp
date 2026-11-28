@@ -30,6 +30,13 @@ void NetworkGate::setEnabled(bool enabled) {
     emit settingChanged();
 }
 
+void NetworkGate::setPetAllowed(bool allowed) {
+    if (petAllowed_ == allowed) return;
+    petAllowed_ = allowed;
+    emit changed();
+    emit settingChanged();
+}
+
 void NetworkGate::setBrowserAllowed(bool allowed) {
     if (browserAllowed_ == allowed) return;
     browserAllowed_ = allowed;
@@ -105,6 +112,7 @@ bool NetworkGate::featureEnabled(const QString &feature) const {
     if (key == QLatin1String("timesync")) return timeSyncAllowed_;
     if (key == QLatin1String("updates")) return updatesAllowed_;
     if (key == QLatin1String("advice")) return adviceAllowed_;
+    if (key == QLatin1String("pet")) return petAllowed_;
     return false;
 }
 
@@ -253,6 +261,7 @@ QVariantMap NetworkGate::snapshot() const {
     out.insert(QStringLiteral("timesync"), timeSyncAllowed_);
     out.insert(QStringLiteral("updates"), updatesAllowed_);
     out.insert(QStringLiteral("advice"), adviceAllowed_);
+    out.insert(QStringLiteral("pet"), petAllowed_);
     return out;
 }
 
@@ -267,6 +276,8 @@ void NetworkGate::restore(const QVariantMap &values) {
         setTvAllowed(values.value(QStringLiteral("tv")).toBool());
     if (values.contains(QStringLiteral("weather")))
         setWeatherAllowed(values.value(QStringLiteral("weather")).toBool());
+    if (values.contains(QStringLiteral("pet")))
+        setPetAllowed(values.value(QStringLiteral("pet")).toBool());
     if (values.contains(QStringLiteral("timesync")))
         setTimeSyncAllowed(values.value(QStringLiteral("timesync")).toBool());
     if (values.contains(QStringLiteral("updates")))

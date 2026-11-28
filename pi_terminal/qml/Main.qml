@@ -6732,6 +6732,7 @@ ApplicationWindow {
                         width:networkPermissionsPageLoader.width
                         height:networkPermissionsPageLoader.height
                         open:win.networkPermissionsOpen
+                        petEnabled:win.petEasterEggEnabled
                         onCloseRequested:win.networkPermissionsOpen=false
                     }
                 }

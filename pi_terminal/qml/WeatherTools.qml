@@ -193,7 +193,8 @@ Item {
                     objectName: "weatherPreviousPlace"
                     iconName: "chevron_left"
                     label: I18n.t("上一个地点")
-                    enabled: engine !== null && engine.places.length > 1
+                    // 只有默认地点时整颗按钮消失，不留一个点不动的箭头。
+                    visible: engine !== null && engine.places.length > 1
                     onClicked: if (engine) engine.shiftPlace(-1)
                 }
                 ColumnLayout {
@@ -227,7 +228,7 @@ Item {
                     objectName: "weatherNextPlace"
                     iconName: "chevron_right"
                     label: I18n.t("下一个地点")
-                    enabled: engine !== null && engine.places.length > 1
+                    visible: engine !== null && engine.places.length > 1
                     onClicked: if (engine) engine.shiftPlace(1)
                 }
                 Item { Layout.fillWidth: true }

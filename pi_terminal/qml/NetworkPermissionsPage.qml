@@ -41,16 +41,24 @@ RightSlidePage {
     readonly property real detailDuration: page.slideDuration
 
     // 一级卡片：图标/配色沿用设置应用卡片已有的那组 accentColor。
-    readonly property var categories: [
-        { icon: "wifi", color: "#35a9ff",
-          title: I18n.t("连接状态"), subtitle: I18n.t("可达性、接口与在途请求") },
-        { icon: "volume_up", color: "#5ec9a0",
-          title: I18n.t("媒体联网"), subtitle: I18n.t("音乐、电视、天气") },
-        { icon: "schedule", color: "#8f7bff",
-          title: I18n.t("系统联网"), subtitle: I18n.t("校时、更新、模型建议与浏览器") },
-        { icon: "public", color: "#4c9dff",
-          title: I18n.t("策略与应用"), subtitle: I18n.t("联网策略、保存与第三方模块") }
-    ]
+    // 桌宠这一项只在彩蛋开启后出现：没开彩蛋的人不该看到"桌宠"三个字。
+    property bool petEnabled: false
+    readonly property var categories: {
+        const list = [
+            { icon: "wifi", color: "#35a9ff",
+              title: I18n.t("连接状态"), subtitle: I18n.t("可达性、接口与在途请求") },
+            { icon: "volume_up", color: "#5ec9a0",
+              title: I18n.t("媒体联网"), subtitle: I18n.t("音乐、电视、天气") },
+            { icon: "schedule", color: "#8f7bff",
+              title: I18n.t("系统联网"), subtitle: I18n.t("校时、更新、模型建议与浏览器") },
+            { icon: "public", color: "#4c9dff",
+              title: I18n.t("策略与应用"), subtitle: I18n.t("联网策略、保存与第三方模块") }
+        ]
+        if (page.petEnabled)
+            list.push({ icon: "pets", color: "#ff9d37",
+                        title: I18n.t("桌宠"), subtitle: I18n.t("模型与资源下载") })
+        return list
+    }
 
     // 媒体/系统联网的 app id 与 networkPolicy.apps 一致（time 不是 timesync）。
     readonly property var mediaAppIds: ["music", "tv", "weather"]
@@ -776,6 +784,45 @@ RightSlidePage {
                     // ------------------------------------------------ 3 系统联网
                     SettingsGroup {
                         objectName: "networkCategorySystem"
+                        visible: page.section === 5
+                        width: detailContent.width
+                        iconName: "pets"
+                        accentColor: "#ff9d37"
+                        title: I18n.t("桌宠")
+                        subtitle: I18n.t("下载宠物模型与资源")
+
+                        Column {
+                            width: parent.width
+                            spacing: Theme.gap / 2
+
+                            RowLayout {
+                                width: parent.width
+                                spacing: Theme.gap / 2
+                                Column {
+                                    Layout.fillWidth: true
+                                    spacing: 2
+                                    CarText { text: I18n.t("允许桌宠联网"); width: parent.width }
+                                    CarText {
+                                        width: parent.width
+                                        text: I18n.t("关闭后桌宠只使用本地已有的模型与素材，不再下载新资源。")
+                                        subdued: true
+                                        fontPixelSize: Theme.fontCaption
+                                        wrapMode: Text.Wrap
+                                    }
+                                }
+                                Switch {
+                                    objectName: "petNetworkSwitch"
+                                    checked: typeof networkGate !== "undefined" && networkGate
+                                             ? networkGate.petAllowed : false
+                                    onToggled: if (typeof networkGate !== "undefined" && networkGate)
+                                                   networkGate.setPetAllowedFromUi(checked)
+                                }
+                            }
+                        }
+
+                    }
+
+                    SettingsGroup {
                         visible: page.section === 3
                         width: detailContent.width
                         iconName: "schedule"

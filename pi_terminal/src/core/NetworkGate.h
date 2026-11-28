@@ -39,6 +39,8 @@ class NetworkGate : public QObject
     Q_PROPERTY(bool updatesAllowed READ updatesAllowed NOTIFY changed)
     // 方案 §4.7：advice（34007，模型/建议通道）也要在联网权限页单独授权。
     Q_PROPERTY(bool adviceAllowed READ adviceAllowed NOTIFY changed)
+    // 桌宠下载模型与资源：只在意开启彩蛋后才可改，默认拒绝。
+    Q_PROPERTY(bool petAllowed READ petAllowed NOTIFY changed)
 
     // 当前进行中的外网请求数（关闭时据此判断是否已静默）。
     Q_PROPERTY(int inFlight READ inFlight NOTIFY changed)
@@ -73,6 +75,7 @@ public:
     bool timeSyncAllowed() const { return timeSyncAllowed_; }
     bool updatesAllowed() const { return updatesAllowed_; }
     bool adviceAllowed() const { return adviceAllowed_; }
+    bool petAllowed() const { return petAllowed_; }
 
     int inFlight() const { return inFlight_; }
 
@@ -83,6 +86,7 @@ public:
     // 分功能开关：只有在总开关打开时才有效；关掉总开关不会改写它们，
     // 于是重新打开总开关时各自的状态原样恢复。
     void setBrowserAllowed(bool allowed);
+    void setPetAllowed(bool allowed);
     void setMusicAllowed(bool allowed);
     void setTvAllowed(bool allowed);
     void setWeatherAllowed(bool allowed);
@@ -91,6 +95,7 @@ public:
     void setAdviceAllowed(bool allowed);
     // QML 入口：管理员在联网权限页切换 advice 通道。
     Q_INVOKABLE void setAdviceAllowedFromUi(bool allowed);
+    Q_INVOKABLE void setPetAllowedFromUi(bool allowed) { setPetAllowed(allowed); }
 
     // QML 用统一入口：feature 取 "browser"/"music"/"tv"/"weather"/"timesync"/"updates"。
     Q_INVOKABLE bool setFeatureEnabledFromUi(const QString &feature, bool enabled);
@@ -153,6 +158,7 @@ private:
     // 默认拒绝：root 策略（NetworkPolicyController）加载后才逐项打开。
     // 策略缺失/损坏时保持 false，代理只拿到禁用通道。
     bool browserAllowed_ = false;
+    bool petAllowed_ = false;
     bool musicAllowed_ = false;
     bool tvAllowed_ = false;
     bool weatherAllowed_ = false;
