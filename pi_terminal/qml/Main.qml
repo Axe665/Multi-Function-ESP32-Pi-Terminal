@@ -135,6 +135,12 @@ ApplicationWindow {
         }
     }
     function debugOpenNumberPad() { openNumberPad(null) }
+    // 调试：拉起 USB 插入弹窗，用来核对风格是否和其它弹窗一致。
+    function debugOpenUsbDialog() {
+        usbInsertDialog.deviceName = "Kingston DataTraveler 3.0"
+        usbInsertDialog.deviceId = "fixture1"
+        usbInsertDialog.open()
+    }
     function debugNumberPadState() {
         return JSON.stringify({visible:numberPad.opened, w:numberPad.width, h:numberPad.height,
                                x:numberPad.x, y:numberPad.y, parent:numberPad.parent!==null})
@@ -7671,17 +7677,34 @@ ApplicationWindow {
         property string deviceName:""
         property string deviceId:""
         property string devicePhysical:""
-        title:I18n.t("检测到 USB 存储设备")
-        width:Math.min(460,win.width-32);height:Math.min(usbInsertContents.implicitHeight+implicitHeaderHeight+topPadding+bottomPadding,win.height-32);x:(win.width-width)/2;y:(win.height-height)/2
-        background:Rectangle {color:Theme.surface;radius:Theme.shapeLarge;border.color:Theme.outline}
-        contentItem:Flickable {clip:true;contentWidth:width;contentHeight:usbInsertContents.implicitHeight;boundsBehavior:Flickable.StopAtBounds
-        Column {id:usbInsertContents;width:parent.width;spacing:5
-            CarText {text:usbInsertDialog.deviceName;width:parent.width;maximumLineCount:2;elide:Text.ElideRight}
-            RowLayout {anchors.right:parent.right
-                Button {text:I18n.t("稍后");implicitHeight:48;onClicked:usbInsertDialog.close()}
-                Button {text:I18n.t("打开设备");implicitHeight:48;onClicked:{usbInsertDialog.close();systemTools.openRemovableDevice(usbInsertDialog.deviceId)}}
+        // 不设 title：Material 的默认标题栏会画一条和正文不同色的顶栏，
+        // 和项目里其它弹窗（GlassSurface + contentItem 自带标题）对不上。
+        width:Math.min(460,win.width-32)
+        x:(win.width-width)/2
+        y:(win.height-height)/2
+        padding:Theme.gap*1.5
+        background:GlassSurface {color:Theme.surface;radius:Theme.shapeExtraLarge;borderColor:Theme.outline}
+        contentItem:ColumnLayout {
+            spacing:Theme.gap
+            CarText {text:I18n.t("检测到 USB 存储设备");heading:true;Layout.fillWidth:true}
+            CarText {
+                Layout.fillWidth:true
+                text:usbInsertDialog.deviceName
+                subdued:true
+                wrapMode:Text.Wrap
+                maximumLineCount:2
+                elide:Text.ElideRight
             }
-        }
+            RowLayout {
+                Layout.fillWidth:true
+                spacing:Theme.gap/2
+                Item {Layout.fillWidth:true}
+                CarButton {text:I18n.t("稍后");onClicked:usbInsertDialog.close()}
+                CarButton {
+                    text:I18n.t("打开设备");accent:true
+                    onClicked:{usbInsertDialog.close();systemTools.openRemovableDevice(usbInsertDialog.deviceId)}
+                }
+            }
         }
     }
     // 方案 §8.5：演示模式全局可见，避免用户在其他页面把 mock 数据当成真实数据。

@@ -33,6 +33,7 @@ void configure(QCommandLineParser &parser) {
                        // xdotool 的 XTest 事件在 XWayland 下进不了 QQuickWindow。
                        {"debug-click", "Debug: simulate one mouse click at logical x,y", "pos"},
                        {"debug-open-pin", "Debug: open the number password pad"},
+                       {"debug-usb", "Debug: open the USB insert dialog"},
                        // 开发者选项「测试模式」的发现清单（与面板同一套逻辑），用于核对同步。
                        {"list-tests", "Print the developer test-mode test list and exit"},
                        {"open-module", "Open this ready module session in the foreground", "instance"},

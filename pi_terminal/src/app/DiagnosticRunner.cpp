@@ -328,6 +328,12 @@ void schedule(const QCommandLineParser &options, QObject *root, QQuickWindow *wi
             delay += 600;
         }
     }
+    if(options.isSet("debug-usb")) {
+        QTimer::singleShot(4000, root, [root] {
+            QMetaObject::invokeMethod(root,"debugOpenUsbDialog");
+            qInfo()<<"DEBUG_USB";
+        });
+    }
     if(options.isSet("debug-open-pin")) {
         QTimer::singleShot(4000, root, [root] {
             const bool ok=QMetaObject::invokeMethod(root,"debugOpenNumberPad");
