@@ -10,6 +10,7 @@ ColumnLayout {
     property bool searching: false
     property string feedback: ""
     property bool allowRichSave: false
+    signal keyboardRequested()
     signal saveRequested()
     signal saveRichRequested()
     // 导出到可移动存储（便签用）。带 allowUsbExport 而不是复用 allowRichSave：
@@ -98,12 +99,14 @@ ColumnLayout {
     RowLayout {
         visible:root.searching;Layout.fillWidth:true
         TextField {id:query;Layout.fillWidth:true;placeholderText:I18n.t("查找");Accessible.name:placeholderText;onAccepted:root.findNext()
+            TapHandler { onTapped: root.keyboardRequested() }
             placeholderTextColor:"transparent"
             Text { anchors.left:parent.left; anchors.leftMargin:parent.leftPadding; anchors.right:parent.right; anchors.rightMargin:parent.rightPadding
                    anchors.verticalCenter:parent.verticalCenter; text:parent.length===0?parent.placeholderText:""
                    color:Theme.outline; font:parent.font; elide:Text.ElideRight; z:1 }
         }
         TextField {id:replacement;Layout.fillWidth:true;placeholderText:I18n.t("替换为");Accessible.name:placeholderText
+            TapHandler { onTapped: root.keyboardRequested() }
             placeholderTextColor:"transparent"
             Text { anchors.left:parent.left; anchors.leftMargin:parent.leftPadding; anchors.right:parent.right; anchors.rightMargin:parent.rightPadding
                    anchors.verticalCenter:parent.verticalCenter; text:parent.length===0?parent.placeholderText:""

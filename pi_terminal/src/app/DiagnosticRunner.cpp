@@ -8,6 +8,7 @@
 #include <QCursor>
 #include <QMetaObject>
 #include <QObject>
+#include <QMouseEvent>
 #include <QQuickWindow>
 #include <QTimer>
 #include <QVariant>
@@ -305,6 +306,28 @@ void schedule(const QCommandLineParser &options, QObject *root, QQuickWindow *wi
         });
     }
 #endif
+    // 调试用：模拟一次鼠标点击（逻辑坐标，x,y）。xdotool 的 XTest 事件在
+    // XWayland 下进不了这个 QQuickWindow，只能自己往窗口里塞事件来验证交互。
+    if(options.isSet("debug-click") && window) {
+        // 支持点击序列："x,y;x,y;…"，每个间隔 600ms。
+        int delay = 3500;
+        const auto steps = options.value("debug-click").split(";");
+        for(const QString &step : steps) {
+            const auto parts = step.split(",");
+            if(parts.size()!=2) continue;
+            const QPointF pos(parts[0].toDouble(), parts[1].toDouble());
+            QTimer::singleShot(delay, root, [window,pos] {
+                QMouseEvent press(QEvent::MouseButtonPress,pos,window->mapToGlobal(pos.toPoint()),
+                                  Qt::LeftButton,Qt::LeftButton,Qt::NoModifier);
+                QCoreApplication::sendEvent(window,&press);
+                QMouseEvent release(QEvent::MouseButtonRelease,pos,window->mapToGlobal(pos.toPoint()),
+                                    Qt::LeftButton,Qt::NoButton,Qt::NoModifier);
+                QCoreApplication::sendEvent(window,&release);
+                qInfo()<<"DEBUG_CLICK"<<pos;
+            });
+            delay += 600;
+        }
+    }
     if(options.isSet("preview-page")) {
         const int page=options.value("preview-page").toInt();
         // 设置页的分类：-1 = 停在分类列表（默认）。

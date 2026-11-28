@@ -6,6 +6,7 @@ import QtMultimedia
 
 Item {
     id: root
+    signal keyboardRequested()
     objectName: "musicPlayerPage"
     Material.theme:Material.Dark
     Material.accent:"#1ed760"
@@ -679,7 +680,7 @@ Item {
         title: I18n.t("配置 API"); standardButtons: Dialog.Save | Dialog.Cancel
         onOpened: apiEndpointField.text = musicService.endpoint
         onAccepted: musicService.setEndpoint(apiEndpointField.text)
-        contentItem: TextField { id: apiEndpointField; selectByMouse: true }
+        contentItem: TextField { id: apiEndpointField; selectByMouse: true;onActiveFocusChanged:if(activeFocus)root.keyboardRequested() }
     }
     Dialog {
         id: loginDialog; anchors.centerIn: parent; modal: true
@@ -801,6 +802,7 @@ Item {
                                 MusicText { text: root.mode === "offline" ? root.folderLabel() : (root.currentPlaylistName || I18n.t("网易云音乐")); hero: !root.compact; heading: root.compact; Layout.fillWidth: true; maximumLineCount: 1; elide: Text.ElideRight }
                             }
                             TextField {
+                                TapHandler { onTapped: root.keyboardRequested() }
                                 visible: root.mode === "offline"
                                 Layout.preferredWidth: Math.min((root.compact ? 150 : 300) * root.uiScale, root.width * 0.25)
                                 Layout.preferredHeight: root.compact ? 48 * root.uiScale : implicitHeight
@@ -814,6 +816,7 @@ Item {
                                        text:parent.length===0?parent.placeholderText:""; color:"#b3b3b3"; font:parent.font; elide:Text.ElideRight; z:1 }
                             }
                             TextField {
+                                TapHandler { onTapped: root.keyboardRequested() }
                                 visible: root.mode === "online" && root.currentPlaylistId === ""
                                  enabled: !musicService.busy
                                 Layout.preferredWidth: Math.min((root.compact ? 180 : 220) * root.uiScale, root.width * 0.25)

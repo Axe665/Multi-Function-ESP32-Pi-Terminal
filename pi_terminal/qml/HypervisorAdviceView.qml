@@ -5,6 +5,7 @@ import QtQuick.Layouts
 // 不接触数据库/用户 ID；刷新时由客户端从当前用户库取最近记录。
 Item {
     id: view
+    signal keyboardRequested()
     implicitHeight: column.implicitHeight
 
     readonly property bool available: typeof hypervisorClient !== "undefined" && hypervisorClient

@@ -56,6 +56,7 @@ SettingsGroup {
     subtitle: I18n.t("世界时钟校时与整点语音报时")
     // 空串 = 原来的整页（三段都显示）；"appearance"/"sync"/"chime" = 只显示一段。
     property string onlySection: ""
+    signal keyboardRequested()
 
     // ------------------------------------------------------------ 表盘配色
     // 子页形态：只显示这一段（设置分类改成卡片后，一页只放一段）。

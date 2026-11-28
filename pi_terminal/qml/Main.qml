@@ -402,7 +402,6 @@ ApplicationWindow {
         height:parent?parent.height:win.contentItem.height
         open:win.developerPanelOpen
         onCloseRequested:win.developerPanelOpen=false
-        onKeyboardRequested:screenKeyboard.show()
     }
     TestModePanel {
         id:testModePanel
@@ -3520,7 +3519,6 @@ ApplicationWindow {
         onAppDrawerRequested:appDrawer.open()
         onStatusRequested:showDevicePanel(false)
         onNotificationsRequested:showDevicePanel(true)
-        onKeyboardRequested:screenKeyboard.show()
         onAlarmsRequested:win.openAlarms()
         onRecentRequested:function(entry){switchTask(entry)}
     }
@@ -3555,7 +3553,6 @@ ApplicationWindow {
         id:petManager;parent:Overlay.overlay
         availableBottom:win.contentItem.height
         virtualKeyboard:screenKeyboard
-        onKeyboardRequested:screenKeyboard.show()
     }
     Menu {
         id:petEasterEggMenu;parent:Overlay.overlay
@@ -3831,7 +3828,6 @@ ApplicationWindow {
             width:parent.width;height:parent.height
             open:win.connectionSettingsOpen
             onCloseRequested:win.connectionSettingsOpen=false
-            onKeyboardRequested:screenKeyboard.show()
         }
         }
         // BROWSER: short or portrait screens use a scrollable toolbar over a sizeable viewport.
@@ -5069,7 +5065,6 @@ ApplicationWindow {
                             placeholderText:systemTools.uiLanguage==="en"?"Search settings":I18n.t("搜索设置")
                             text:settingsQuery;onTextChanged:settingsQuery=text
                             // 点击输入框才弹键盘（CarField 的 TapHandler），关掉不会再自己弹回来。
-                            onKeyboardRequested:screenKeyboard.show()
                             Component.onCompleted:win.keyboardAuditInput=settingsSearch
                             background:Rectangle {radius:Theme.shapeFull;color:Theme.surface;border.color:settingsSearch.activeFocus?Theme.accent:Theme.outline}
                             MaterialIcon {anchors.left:parent.left;anchors.leftMargin:Theme.gap;anchors.verticalCenter:parent.verticalCenter;width:Theme.icon;height:width;name:"search";light:true}
@@ -5198,7 +5193,6 @@ ApplicationWindow {
                     id:networkWifiPage
                     WifiSettings {
                         headerVisible:false
-                        onKeyboardRequested:screenKeyboard.show()
                         onNotifyRequested:function(title,message,important){notify(title,message,important,I18n.t("网络"),"wifi")}
                     }
                 }
@@ -6461,7 +6455,7 @@ ApplicationWindow {
             boundsBehavior:Flickable.StopAtBounds;flickableDirection:Flickable.VerticalFlick
             ColumnLayout {id:notesColumn;width:notesFlick.width;height:notesFlick.height;spacing:4
                 CarText {text:I18n.t("保存位置：")+systemTools.userFilePath("note.txt");subdued:true;Layout.fillWidth:true;elide:Text.ElideMiddle}
-                EditorToolbar {objectName:"noteEditorToolbar";Layout.fillWidth:true;editor:noteEditor;formatter:documentFormatter;rich:true;allowRichSave:true;onSaveRequested:saveNote();onSaveRichRequested:noteSaveAsDialog.open();allowUsbExport:true;onUsbExportRequested:win.openUsbExport("note")}
+                EditorToolbar {objectName:"noteEditorToolbar";Layout.fillWidth:true;editor:noteEditor;formatter:documentFormatter;rich:true;allowRichSave:true;onSaveRequested:saveNote();onSaveRichRequested:noteSaveAsDialog.open();allowUsbExport:true;onUsbExportRequested:win.openUsbExport("note");onKeyboardRequested:screenKeyboard.show()}
 
                 ScrollView {id:notesScroll;Layout.fillWidth:true;Layout.fillHeight:true;Layout.minimumHeight:80;clip:true
                     TextArea {id:noteEditor;text:documentFormatter.richText(noteText,false);textFormat:TextEdit.RichText;selectByMouse:true;persistentSelection:true;wrapMode:Text.Wrap;font.pointSize:Theme.body;color:"#1f1f1f";selectionColor:Theme.accent;selectedTextColor:Theme.accentInk;padding:16;topPadding:16;bottomPadding:16;topInset:0;bottomInset:0
@@ -6476,6 +6470,7 @@ ApplicationWindow {
             }
         }
         MusicPlayer {id:musicPage;objectName:"musicPlayerPage";active:win.section===9 && win.phase!=="home";uiScale:win.uiScale
+            onKeyboardRequested:screenKeyboard.show()
             onMediaPlayingChanged:if(mediaPlaying){devicePanel.preferVideo=false;videoPage.pauseMedia();tvPage.pauseMedia()}}
         VideoPlayer {id:videoPage;objectName:"videoPlayerPage";active:win.section===10 && win.phase!=="home";uiScale:win.uiScale;hostWindow:win;onFullscreenChanged:win.videoFullscreen=fullscreen
             onMediaPlayingChanged:if(mediaPlaying){devicePanel.preferVideo=true;musicPage.pauseMedia();tvPage.pauseMedia()}}
@@ -6611,7 +6606,6 @@ ApplicationWindow {
                 y:pages.y
                 open:win.aboutDeviceOpen
                 onCloseRequested:win.aboutDeviceOpen=false
-                onKeyboardRequested:screenKeyboard.show()
                 onKeyboardDismissRequested:screenKeyboard.hide()
             }
             // 「各功能联网权限」二级页：与关于本机同一层、同一套滑入动画。
@@ -7501,7 +7495,7 @@ ApplicationWindow {
                     IconButton {iconName:"clear";label:I18n.t("删除文件");enabled:!!fileSelection;onClicked:{fileDialog.close();requestFileOperation("delete")}}
                     IconButton {iconName:"close";label:I18n.t("关闭编辑器");onClicked:fileDialog.close()}
                 }
-                EditorToolbar {Layout.fillWidth:true;editor:viewer;formatter:documentFormatter;rich:/\.html?$/i.test(filePath);enabled:fileEditable;onSaveRequested:saveFileButton.clicked()}
+                EditorToolbar {Layout.fillWidth:true;editor:viewer;formatter:documentFormatter;rich:/\.html?$/i.test(filePath);enabled:fileEditable;onSaveRequested:saveFileButton.clicked();onKeyboardRequested:screenKeyboard.show()}
                 ScrollView {Layout.fillWidth:true;Layout.fillHeight:true;Layout.minimumHeight:80;clip:true
                     ScrollBar.vertical:ScrollBar {
                         implicitWidth:48*uiScale;leftPadding:20*uiScale;rightPadding:20*uiScale;minimumSize:0.2
