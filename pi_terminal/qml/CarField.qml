@@ -35,7 +35,12 @@ TextField {
         // Handler 挂在 contentItem 上，边界是文字区；margin 扩到 padding 外沿，
         // 点输入框任意位置（含左右留白）都能唤起键盘。
         margin: field.padding
-        onTapped: field.keyboardRequested()
+        onTapped: {
+            // 先把焦点落到自己身上：Main 靠 activeFocusItem 判断该弹数字键盘
+            // 还是全键盘，焦点晚一步就会先弹一次全键盘再收起来（闪一下）。
+            field.forceActiveFocus()
+            field.keyboardRequested()
+        }
     }
 
     // 与输入文字同基线、同字号；只做提示，不接收鼠标。
