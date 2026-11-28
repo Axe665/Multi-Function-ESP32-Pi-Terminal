@@ -7081,11 +7081,12 @@ ApplicationWindow {
     }
     Dialog {
         id:wallpaperPicker;objectName:"wallpaperPicker";parent:Overlay.overlay;modal:true
-        title:I18n.t("选择桌面壁纸");width:Math.min(700*uiScale,win.width-32);height:Math.min(560*uiScale,win.height-32)
+        width:Math.min(700*uiScale,win.width-32);height:Math.min(560*uiScale,win.height-32)
         x:(win.width-width)/2;y:(win.height-height)/2
         onOpened:wallpaperFolder=""
         background:GlassSurface {color:Theme.surface;radius:Theme.shapeLarge}
         contentItem:ColumnLayout {
+            CarText {text:I18n.t("选择桌面壁纸");heading:true;Layout.fillWidth:true}
             CarText {text:systemTools.filesRoot+(wallpaperFolder?"/"+wallpaperFolder:"");Layout.fillWidth:true;maximumLineCount:1;elide:Text.ElideMiddle;subdued:true}
             Flow {Layout.fillWidth:true;spacing:Theme.gap/2
                 CarButton {text:I18n.t("主目录");onClicked:wallpaperFolder=""}
@@ -7288,7 +7289,6 @@ ApplicationWindow {
         width:Math.min(760*uiScale,win.width-Theme.gap*2)
         height:Math.min(520*uiScale,win.height-Theme.gap*2)
         x:(win.width-width)/2;y:(win.height-height)/2
-        title:I18n.t("浏览历史")
         onOpened:browserHistory=viperBrowser.recentHistory()
         background:GlassSurface {color:Theme.surface;radius:Theme.shapeExtraLarge;borderColor:Theme.outline}
         contentItem:ColumnLayout {
@@ -7324,7 +7324,6 @@ ApplicationWindow {
     Dialog {
         id:browserVideoPicker
         objectName:"browserVideoPicker"
-        title:I18n.t("用本地播放器打开")
         modal:true
         width:Math.min(560,win.width-48)
         // Popup 不支持 anchors；用 x/y 居中（parent 是 Overlay，尺寸同窗口）。
