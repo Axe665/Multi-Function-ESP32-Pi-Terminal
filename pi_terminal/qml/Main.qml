@@ -89,6 +89,7 @@ ApplicationWindow {
     // 调试入口：不依赖真实输入框，单独把数字键盘拉起来验证组件本身。
     // 助手页点开模块：把模块页容器借过来，铺满整屏。
     function openAdviceModule(instance) {
+        adviceShrinkTimer.stop()
         if (instance === "demo-preview") {
             adviceModulePanel.instance = instance
             adviceModulePanel.moduleTitle = I18n.t("演示模块")
@@ -119,13 +120,21 @@ ApplicationWindow {
         })
     }
     function closeAdviceModule() {
+        // 先切回「建议」页，再收起覆盖层：反过来会被覆盖层收起时的
+        // 重新布局把 SwipeView 复位回原来的页。
+        adviceWidgetPanel.currentPage = 0
         adviceModulePanel.opened = false
-        adviceDemoLoader.active = false
-        // 容器还给功能页：pageChanged 会重新挂回 moduleLoader。
-        Qt.callLater(function() {
+        // 等宽度收完再释放内容：立刻停 Loader 会看到面板还在、内容先没了。
+        adviceShrinkTimer.restart()
+    }
+    Timer {
+        id:adviceShrinkTimer
+        interval:300;repeat:false
+        onTriggered: {
+            adviceDemoLoader.active = false
             if (typeof moduleLoader !== "undefined" && moduleLoader)
                 modulePageHost.setContainer(moduleLoader)
-        })
+        }
     }
     function debugOpenNumberPad() { openNumberPad(null) }
     function debugNumberPadState() {

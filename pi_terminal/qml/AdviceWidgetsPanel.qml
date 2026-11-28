@@ -27,6 +27,14 @@ Item {
     property real bottomInset: 0
     // 当前页：0 建议 / 1 历史 / 2 模块管理。
     property int pageIndex: 0
+    // 直接暴露 SwipeView 的当前页，宿主切页不必经过方法调用。
+    property alias currentPage: pager.currentIndex
+    // 供宿主切页（模块页返回时要回到「建议」）。
+    function showPage(index) {
+        if (index < 0 || index > 2) return
+        panel.pageIndex = index
+        pager.currentIndex = index
+    }
     // 夜间建议的二级页：折叠成一行入口，点开从右侧滑入盖住内容区（胶囊仍可见）。
     property bool nightOpen: false
 
