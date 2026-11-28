@@ -93,7 +93,7 @@ ApplicationWindow {
             adviceModulePanel.instance = instance
             adviceModulePanel.moduleTitle = I18n.t("演示模块")
             adviceDemoLoader.active = true
-            adviceModulePanel.open = true
+            adviceModulePanel.opened = true
             return
         }
         adviceDemoLoader.active = false
@@ -105,7 +105,7 @@ ApplicationWindow {
         if (!card || !card.ready) return
         adviceModulePanel.instance = instance
         adviceModulePanel.moduleTitle = card.title || instance
-        adviceModulePanel.open = true
+        adviceModulePanel.opened = true
         Qt.callLater(function() {
             modulePageHost.setActions(card.actions || [])
             modulePageHost.setNetworkInstance(instance)
@@ -119,7 +119,7 @@ ApplicationWindow {
         })
     }
     function closeAdviceModule() {
-        adviceModulePanel.open = false
+        adviceModulePanel.opened = false
         adviceDemoLoader.active = false
         // 容器还给功能页：pageChanged 会重新挂回 moduleLoader。
         Qt.callLater(function() {
@@ -3669,57 +3669,70 @@ ApplicationWindow {
     }
 
     // ---- 建议助手面板：从左下角展开，主页缩小右移避让（见 homePane.transform）----
-    // 助手页「模块」卡片点开后：整屏右滑覆盖，显示该模块的 QML 页面。
-    // 必须挂在 contentItem 层级：助手面板本身只占左半 512，放进面板里只能滑出半屏。
-    RightSlidePage {
+    // 助手页「模块」卡片点开后：从左侧向右展开铺满整屏，显示该模块的 QML 页面。
+    // 用宽度动画而不是 RightSlidePage 的横向平移：用户要的是"从左往右长出来"，
+    // 内容宽度固定为整屏，外层 clip 只露已经展开的部分。
+    Item {
         id:adviceModulePanel
         objectName:"adviceModulePanel"
-        width:win.contentItem.width
-        height:win.contentItem.height
+        anchors.left:win.contentItem.left
+        anchors.top:win.contentItem.top
+        anchors.bottom:win.contentItem.bottom
+        width:opened ? win.contentItem.width : 0
+        clip:true
+        visible:width > 1
         z:40000
-        open:false
+        property bool opened:false
         property string instance:""
         property string moduleTitle:""
-        onCloseRequested:win.closeAdviceModule()
 
-        Rectangle {anchors.fill:parent;color:Theme.background}
-        RowLayout {
-            id:adviceModuleHeader
-            x:Theme.margin;y:Theme.margin
-            width:Math.max(240,adviceModulePanel.width-Theme.margin*2)
-            spacing:Theme.gap/2
-            IconButton {objectName:"adviceModuleBack";iconName:"arrow_back";label:I18n.t("返回");onClicked:win.closeAdviceModule()}
-            CarText {Layout.fillWidth:true;heading:true;elide:Text.ElideRight;text:adviceModulePanel.moduleTitle}
+        Behavior on width {
+            NumberAnimation { duration:240; easing.type:Easing.OutCubic }
         }
-        Flickable {
-            id:adviceModuleFlick
-            anchors.left:parent.left;anchors.right:parent.right
-            anchors.top:adviceModuleHeader.bottom;anchors.bottom:parent.bottom
-            anchors.margins:Theme.margin;anchors.topMargin:Theme.gap/2
-            clip:true
-            contentWidth:width
-            contentHeight:adviceDemoLoader.active && adviceDemoLoader.item
-                           ? adviceDemoLoader.item.height + Theme.gap
-                           : adviceModuleHost.height + Theme.gap
-            boundsBehavior:Flickable.StopAtBounds
-            flickableDirection:Flickable.VerticalFlick
-            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
-            Item {
-                id:adviceModuleHost
-                width:adviceModuleFlick.width
-                height:modulePageHost.pageHeight > 0 ? modulePageHost.pageHeight
-                      : Math.max(400, adviceModuleFlick.height)
-                // 演示模块用下面的 Loader，不占用真实模块容器。
-                visible:!adviceDemoLoader.active
+
+        // 内容按整屏宽排版，不跟着外层宽度压缩。
+        Item {
+            width:win.contentItem.width
+            height:adviceModulePanel.height
+
+            Rectangle {anchors.fill:parent;color:Theme.background}
+            RowLayout {
+                id:adviceModuleHeader
+                x:Theme.margin;y:Theme.margin
+                width:Math.max(240,parent.width-Theme.margin*2)
+                spacing:Theme.gap/2
+                IconButton {objectName:"adviceModuleBack";iconName:"arrow_back";label:I18n.t("返回");onClicked:win.closeAdviceModule()}
+                CarText {Layout.fillWidth:true;heading:true;elide:Text.ElideRight;text:adviceModulePanel.moduleTitle}
             }
-            Loader {
-                id:adviceDemoLoader
-                width:adviceModuleFlick.width
-                active:false
-                sourceComponent:Component {
-                    DemoModulePage { width:adviceDemoLoader.width }
+            Flickable {
+                id:adviceModuleFlick
+                anchors.left:parent.left;anchors.right:parent.right
+                anchors.top:adviceModuleHeader.bottom;anchors.bottom:parent.bottom
+                anchors.margins:Theme.margin;anchors.topMargin:Theme.gap/2
+                clip:true
+                contentWidth:width
+                contentHeight:adviceDemoLoader.active && adviceDemoLoader.item
+                               ? adviceDemoLoader.item.height + Theme.gap
+                               : adviceModuleHost.height + Theme.gap
+                boundsBehavior:Flickable.StopAtBounds
+                flickableDirection:Flickable.VerticalFlick
+                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                Item {
+                    id:adviceModuleHost
+                    width:adviceModuleFlick.width
+                    height:modulePageHost.pageHeight > 0 ? modulePageHost.pageHeight
+                          : Math.max(400, adviceModuleFlick.height)
+                    visible:!adviceDemoLoader.active
                 }
-                onLoaded: if (item) adviceModuleFlick.contentHeight = item.height + Theme.gap
+                Loader {
+                    id:adviceDemoLoader
+                    width:adviceModuleFlick.width
+                    active:false
+                    sourceComponent:Component {
+                        DemoModulePage { width:adviceDemoLoader.width }
+                    }
+                    onLoaded: if (item) adviceModuleFlick.contentHeight = item.height + Theme.gap
+                }
             }
         }
     }
