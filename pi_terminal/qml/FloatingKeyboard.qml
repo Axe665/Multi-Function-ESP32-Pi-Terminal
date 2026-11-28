@@ -116,7 +116,7 @@ Popup {
                 CarText {visible:keyboard.pinyin!==""&&keyboard.currentCandidates.length===0;text:I18n.t("无候选");subdued:true}
                 CarText {visible:keyboard.pinyin==="";text:I18n.t("输入拼音后选择候选");fontPixelSize:16;subdued:true;Layout.fillWidth:true;maximumLineCount:1;elide:Text.ElideRight}
                 IconButton {
-                    enabled:keyboard.candidatePage>0;Layout.minimumWidth:0;Layout.maximumWidth:48;Layout.preferredWidth:48;Layout.preferredHeight:48;padding:12;topInset:0;bottomInset:0
+                    visible:keyboard.candidatePage>0;Layout.minimumWidth:0;Layout.maximumWidth:48;Layout.preferredWidth:48;Layout.preferredHeight:48;padding:12;topInset:0;bottomInset:0
                     iconName:"chevron_left";glyphSize:20;label:I18n.t("上一页候选")
                     onClicked:keyboard.candidatePage=Math.max(0,keyboard.candidatePage-1)
                 }
@@ -131,7 +131,7 @@ Popup {
                     }
                 }
                 IconButton {
-                    enabled:(keyboard.candidatePage+1)*4<keyboard.currentCandidates.length;Layout.minimumWidth:0;Layout.maximumWidth:48;Layout.preferredWidth:48;Layout.preferredHeight:48;padding:12;topInset:0;bottomInset:0
+                    visible:(keyboard.candidatePage+1)*4<keyboard.currentCandidates.length;Layout.minimumWidth:0;Layout.maximumWidth:48;Layout.preferredWidth:48;Layout.preferredHeight:48;padding:12;topInset:0;bottomInset:0
                     iconName:"chevron_right";glyphSize:20;label:I18n.t("下一页候选")
                     onClicked:keyboard.candidatePage++
                 }
