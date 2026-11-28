@@ -208,7 +208,7 @@ RightSlidePage {
                     }
                     CarText {
                         Layout.fillWidth: true
-                        text: I18n.t("本机使用的开源组件与本机开发人员。各组件按自己的许可证分发。")
+                        text: I18n.t("本机使用的开源组件与本机开发人员，排名不分先后。各组件按自己的许可证分发。")
                         fontPixelSize: Theme.fontCaption
                         color: Theme.outline
                         wrapMode: Text.Wrap
