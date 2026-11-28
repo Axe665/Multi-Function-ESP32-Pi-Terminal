@@ -2,20 +2,20 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// 「开发者与感谢」二级页（2026-11-15 重写）。
+// 「开源与致谢」二级页。
 //
-// 一级分两块：「向个人，团体与组织」与「向开源」。向开源不再一长条竖排，而是先给分类网格，
-// 点进某一类才看条目——40+ 条平铺会让页面长得没法看。
+// 形态参考 AOSP 的「法律信息」与 GNOME 的 Credits：一页纵向滚到底，
+// 分组标题 + 行，不堆圆角卡片。许可证只标 SPDX 标识，按授权族上色——
+// 扫一眼能看出这台设备用了哪几类授权（GPL 族蓝、Apache 橙、MIT 绿、BSD 紫）。
 //
-// 收录原则：
-// - 只写来源与授权能确认的。来源不明的资源（例如 qml/assets/pastel/ 四个文件、
-//   browser-new-tab.svg）一律不写，宁可缺一条也不编一条。
-// - 许可证一栏写的是该项目自己的授权方式；仓库里缺许可证文本属于分发问题，
-//   记在 docs/THIRD-PARTY-CREDITS.md，不在这里用「未确认」占位。
-// - 人名/组织名属于「向个人，团体与组织」，开源项目属于「向开源」，两者不混。
+// 收录原则不变：来源与授权可确认的才写；仓库缺许可证文本属于分发问题，
+// 记在 docs/THIRD-PARTY-CREDITS.md，这里不用「未确认」占位。
 RightSlidePage {
     id: root
     objectName: "creditsPage"
+
+    // 兼容宿主：AboutDevicePage 用它把彩蛋入口一并收回。
+    signal cancelRequested()
 
     // ---- 向个人，团体与组织：开发者 / 致谢者 / 素材与内容创作者 ----
     property var peopleGroups: [
@@ -123,34 +123,20 @@ RightSlidePage {
         }
     ]
 
-    // 0 =「向个人，团体与组织」，1 =「向开源」。-1 表示还没进任何分类（显示网格）。
-    property int tab: 0
-    property int openGroup: -1
-    readonly property color groupColor: tab === 0 ? "#4c9dff" : "#ad8cff"
-    readonly property var activeGroup: (tab === 1 && openGroup >= 0 && openGroup < openSourceGroups.length)
-                                       ? openSourceGroups[openGroup] : null
-
-    signal cancelRequested()
-
-    onOpenChanged: {
-        if (open) {
-            tab = 0
-            openGroup = -1
-            Qt.callLater(function() { pageFlick.contentY = 0 })
-        }
+    // SPDX 标识 → 颜色。同一授权族用同一个色，跨分组也能横向比较。
+    function licenseColor(id) {
+        const k = String(id || "").toLowerCase()
+        if (k.indexOf("lgpl") >= 0 || k.indexOf("gpl") >= 0) return "#4c9dff"
+        if (k.indexOf("apache") >= 0) return "#ff9d37"
+        if (k.indexOf("mit") >= 0) return "#4fd4a4"
+        if (k.indexOf("bsd") >= 0) return "#8f7bff"
+        if (k.indexOf("isc") >= 0 || k.indexOf("zlib") >= 0) return "#27b7c5"
+        return Theme.outline
+    }
+    function versionText() {
+        return Qt.application.version !== "" ? Qt.application.version : "—"
     }
 
-    Shortcut {
-        sequence: "Escape"
-        enabled: root.open
-        onActivated: {
-            // 先退出二级分类，再关页面：和系统返回键的层级一致。
-            if (root.tab === 1 && root.openGroup >= 0) root.openGroup = -1
-            else root.closeRequested()
-        }
-    }
-
-    // 外层直角底防漏色，内层圆角面板画边框（与「关于本机」同一套外壳）。
     Rectangle {
         anchors.fill: parent
         radius: Theme.shapeLarge
@@ -158,449 +144,260 @@ RightSlidePage {
         antialiasing: true
     }
 
-    Rectangle {
+    Flickable {
         anchors.fill: parent
         anchors.margins: Theme.gap
-        radius: Theme.shapeLarge
-        color: Theme.surface
-        border.color: Theme.outlineVariant
-        border.width: 1
         clip: true
+        contentWidth: width
+        contentHeight: column.implicitHeight
+        boundsBehavior: Flickable.StopAtBounds
+        flickableDirection: Flickable.VerticalFlick
+        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
-        Column {
-            id: header
-            x: Theme.gap
-            y: Theme.gap
-            width: Math.max(1, parent.width - Theme.gap * 2)
+        ColumnLayout {
+            id: column
+            width: parent.width
             spacing: Theme.gap
 
-            Row {
-                width: header.width
-                height: Math.max(Theme.hit, backButton.height)
-
+            // ---- 返回 ----
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: Theme.gap / 2
                 IconButton {
-                    id: backButton
                     objectName: "creditsBack"
                     iconName: "arrow_back"
-                    label: (root.tab === 1 && root.openGroup >= 0) ? I18n.t("返回分类") : I18n.t("返回")
-                    onClicked: {
-                        if (root.tab === 1 && root.openGroup >= 0) root.openGroup = -1
-                        else root.closeRequested()
-                    }
+                    label: I18n.t("返回")
+                    onClicked: root.closeRequested()
                 }
-                CarText {
-                    width: Math.max(1, header.width - backButton.width - cancelButton.width)
-                    height: parent.height
-                    leftPadding: Theme.gap / 2
-                    verticalAlignment: Text.AlignVCenter
-                    heading: true
-                    text: root.activeGroup ? root.activeGroup.name : I18n.t("开发者与感谢")
-                    elide: Text.ElideRight
-                }
-                CarButton {
-                    id: cancelButton
-                    objectName: "creditsCancel"
-                    text: I18n.t("取消")
-                    onClicked: root.cancelRequested()
-                }
+                CarText { Layout.fillWidth: true; heading: true; text: I18n.t("开源与致谢"); elide: Text.ElideRight }
             }
 
-            // M3 分段控件：胶囊底槽 + 两个等宽分段。
-            Rectangle {
-                id: segmented
-                width: header.width
-                height: 56 * Theme.scaleFactor
-                radius: height / 2
-                color: Theme.surfaceContainer
-                border.width: 1
-                border.color: Theme.outlineVariant
-
-                Row {
-                    anchors.fill: parent
-                    anchors.margins: 5 * Theme.scaleFactor
-                    spacing: 5 * Theme.scaleFactor
-
-                    Repeater {
-                        model: [I18n.t("向个人，团体与组织"), I18n.t("向开源")]
-                        delegate: Rectangle {
-                            id: segment
-                            required property string modelData
-                            required property int index
-                            width: (segmented.width - 15 * Theme.scaleFactor) / 2
-                            height: parent.height
-                            radius: height / 2
-                            color: root.tab === index ? root.groupColor : "transparent"
-                            Behavior on color {
-                                ColorAnimation { duration: 160; easing.type: Easing.OutCubic }
-                            }
-                            CarText {
-                                anchors.centerIn: parent
-                                text: segment.modelData
-                                fontPixelSize: Theme.fontLabel
-                                color: root.tab === index ? Theme.textOn(root.groupColor) : Theme.outline
-                            }
-                            MouseArea {
-                                anchors.fill: parent
-                                onClicked: {
-                                    if (root.tab === segment.index) return
-                                    root.tab = segment.index
-                                    root.openGroup = -1
-                                    pageFlick.contentY = 0
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        Flickable {
-            id: pageFlick
-            objectName: "creditsFlick"
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.top: header.bottom
-            anchors.bottom: parent.bottom
-            anchors.margins: Theme.gap
-            anchors.topMargin: Theme.gap / 2
-            clip: true
-            contentWidth: width
-            contentHeight: Math.max(pageFlick.height, content.implicitHeight)
-            boundsBehavior: Flickable.StopAtBounds
-            flickableDirection: Flickable.VerticalFlick
-            ScrollBar.vertical: ScrollBar {
-                objectName: "creditsScrollBar"
-                policy: ScrollBar.AsNeeded
-                visible: pageFlick.contentHeight > pageFlick.height + 1
-                implicitWidth: 12 * Theme.scaleFactor
-                contentItem: Rectangle {
-                    implicitWidth: 4 * Theme.scaleFactor
-                    radius: Theme.shapeFull
-                    color: Theme.outline
-                }
-            }
-
-            Behavior on contentY { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
-
-            Column {
-                id: content
-                width: pageFlick.width
+            // ---- 应用信息 ----
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.topMargin: Theme.gap / 2
                 spacing: Theme.gap
-
-                CarText {
-                    width: content.width
-                    subdued: true
-                    fontPixelSize: Theme.fontCaption
-                    wrapMode: Text.Wrap
-                    text: root.tab === 0
-                          ? I18n.t("感谢参与开发、测试与素材创作的人，排名不分先后。")
-                          : (root.activeGroup
-                             ? I18n.t("共 COUNT 项，排名不分先后").replace("COUNT", String(root.activeGroup.items.length))
-                             : I18n.t("按类别查看本项目所使用的第三方项目与数据来源，排名不分先后。"))
-                }
-
-                // ---------- 向个人，团体与组织：每类一张卡片 ----------
-                Column {
-                    id: peopleLayer
-                    width: content.width
-                    spacing: Theme.gap
-                    // 一级切换用淡入，不用横向滑动：横向留给二级分类，两级都用同一种
-                    // 方向会让人分不清自己退的是哪一层。
-                    opacity: root.tab === 0 ? 1 : 0
-                    visible: opacity > 0.01
-                    Behavior on opacity { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
-
-                    Repeater {
-                        model: root.peopleGroups
-                        delegate: Rectangle {
-                            id: peopleCard
-                            required property var modelData
-                            required property int index
-                            width: content.width
-                            height: peopleInner.implicitHeight + Theme.gap * 2
-                            radius: Theme.shapeLarge
-                            color: Theme.surfaceContainer
-                            border.width: 1
-                            border.color: Theme.outlineVariant
-
-                            Column {
-                                id: peopleInner
-                                x: Theme.gap
-                                y: Theme.gap
-                                width: Math.max(1, peopleCard.width - Theme.gap * 2)
-                                spacing: 0
-
-                                Row {
-                                    width: parent.width
-                                    height: 44 * Theme.scaleFactor
-                                    spacing: Theme.gap / 2
-                                    // Row 会接管子项的 x，只能用 y 做垂直居中，
-                                    // 在 Row 里写 anchors 会触发 QML 警告并抢布局。
-                                    MaterialIcon {
-                                        name: peopleCard.modelData.icon
-                                        width: 22 * Theme.scaleFactor
-                                        height: width
-                                        y: (parent.height - height) / 2
-                                        opacity: 0.85
-                                    }
-                                    CarText {
-                                        height: parent.height
-                                        verticalAlignment: Text.AlignVCenter
-                                        text: peopleCard.modelData.name
-                                        fontPixelSize: Theme.fontStrong
-                                        color: peopleCard.modelData.color
-                                    }
-                                }
-
-                                Repeater {
-                                    model: peopleCard.modelData.rows
-                                    delegate: Item {
-                                        id: personRow
-                                        required property var modelData
-                                        required property int index
-                                        width: peopleInner.width
-                                        height: 64 * Theme.scaleFactor
-
-                                        Rectangle {
-                                            id: badge
-                                            width: 40 * Theme.scaleFactor
-                                            height: width
-                                            anchors.left: parent.left
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            radius: width / 2
-                                            color: Qt.darker(peopleCard.modelData.color, 2.6)
-                                            border.width: 1
-                                            border.color: peopleCard.modelData.color
-                                            CarText {
-                                                anchors.centerIn: parent
-                                                text: personRow.modelData.badge
-                                                fontPixelSize: Theme.fontCaption
-                                                color: peopleCard.modelData.color
-                                            }
-                                        }
-                                        CarText {
-                                            anchors.left: badge.right
-                                            anchors.leftMargin: Theme.gap
-                                            anchors.right: personTag.left
-                                            anchors.rightMargin: Theme.gap
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            text: personRow.modelData.name
-                                            fontPixelSize: Theme.fontStrong
-                                            color: Theme.foreground
-                                            elide: Text.ElideRight
-                                        }
-                                        CarText {
-                                            id: personTag
-                                            anchors.right: parent.right
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            text: personRow.modelData.tag
-                                            fontPixelSize: Theme.fontCaption
-                                            color: Theme.outline
-                                        }
-                                        Rectangle {
-                                            visible: personRow.index < peopleCard.modelData.rows.length - 1
-                                            anchors.left: badge.right
-                                            anchors.leftMargin: Theme.gap
-                                            anchors.right: parent.right
-                                            anchors.bottom: parent.bottom
-                                            height: 1
-                                            color: Theme.outlineVariant
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // ---------- 向开源：网格 ↔ 分类列表（横向滑入滑出） ----------
-                // 与设置里的二级页同一套手感：进入 240ms OutCubic 从右侧推入，
-                // 返回时往右侧退。用两层叠放 + x 动画，而不是瞬间换内容。
-                Item {
-                    id: openSourceArea
-                    width: content.width
-                    opacity: root.tab === 1 ? 1 : 0
-                    visible: opacity > 0.01
-                    Behavior on opacity { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
-                    // 高度跟随当前那一层。取两层最大值会在滑出后底部留一大片空白，
-                    // 直接影响 Flickable 的 contentHeight。
-                    height: root.openGroup < 0 ? gridLayer.implicitHeight : listLayer.implicitHeight
-                    clip: true
-
-                    Column {
-                        id: gridLayer
-                        width: parent.width
-                        x: root.openGroup < 0 ? 0 : -width
-                        // 完全滑出后不再参与命中测试，避免点穿到看不见的网格。
-                        visible: x > -width + 1
-                        Behavior on x { NumberAnimation { duration: 240; easing.type: Easing.OutCubic } }
-
-                Grid {
-                    id: groupGrid
-                    width: parent.width
-                    spacing: Theme.gap
-                    // 宽屏两列、窄屏一列；不写死列数，避免 360 宽下挤成一条。
-                    columns: Math.max(1, Math.floor((width + spacing) / (280 * Theme.scaleFactor + spacing)))
-                    readonly property real cellWidth: Math.max(1, (width - spacing * (columns - 1)) / columns)
-
-                    Repeater {
-                        model: root.openSourceGroups
-                        delegate: Rectangle {
-                            id: groupTile
-                            required property var modelData
-                            required property int index
-                            width: groupGrid.cellWidth
-                            height: 104 * Theme.scaleFactor
-                            radius: Theme.shapeMedium
-                            color: Theme.surfaceContainer
-                            border.width: 1
-                            border.color: Theme.outlineVariant
-
-                            Row {
-                                anchors.fill: parent
-                                anchors.margins: Theme.gap
-                                spacing: Theme.gap / 2
-
-                                Rectangle {
-                                    width: 44 * Theme.scaleFactor
-                                    height: width
-                                    radius: Theme.shapeSmall
-                                    y: (parent.height - height) / 2
-                                    color: Qt.darker(groupTile.modelData.color, 2.8)
-                                    MaterialIcon {
-                                        anchors.centerIn: parent
-                                        name: groupTile.modelData.icon
-                                        width: 22 * Theme.scaleFactor
-                                        height: width
-                                    }
-                                }
-
-                                Column {
-                                    width: Math.max(1, parent.width - 44 * Theme.scaleFactor - Theme.gap)
-                                    y: (parent.height - height) / 2
-                                    spacing: 2
-                                    CarText {
-                                        width: parent.width
-                                        text: groupTile.modelData.name
-                                        fontPixelSize: Theme.fontStrong
-                                        color: Theme.foreground
-                                        elide: Text.ElideRight
-                                    }
-                                    CarText {
-                                        width: parent.width
-                                        text: I18n.t("COUNT 项").replace("COUNT", String(groupTile.modelData.items.length))
-                                        fontPixelSize: Theme.fontCaption
-                                        color: Theme.outline
-                                    }
-                                }
-                            }
-
-                            MouseArea {
-                                anchors.fill: parent
-                                onClicked: {
-                                    root.openGroup = groupTile.index
-                                    pageFlick.contentY = 0
-                                }
-                            }
-                        }
-                    }
-                }
-
-                    }
-
-                    Column {
-                        id: listLayer
-                        width: parent.width
-                        x: root.openGroup >= 0 ? 0 : width
-                        visible: x < width - 1
-                        Behavior on x { NumberAnimation { duration: 240; easing.type: Easing.OutCubic } }
-
-                // ---------- 向开源：某个分类下的条目 ----------
                 Rectangle {
-                    width: content.width
-                    height: itemColumn.implicitHeight + Theme.gap * 2
-                    radius: Theme.shapeLarge
-                    color: Theme.surfaceContainer
+                    Layout.preferredWidth: 64 * Theme.scaleFactor
+                    Layout.preferredHeight: width
+                    radius: Theme.shapeMedium
+                    color: Qt.darker(Theme.accent, 2.4)
                     border.width: 1
-                    border.color: Theme.outlineVariant
+                    border.color: Qt.lighter(Theme.accent, 1.2)
+                    MaterialIcon {
+                        anchors.centerIn: parent
+                        width: 32 * Theme.scaleFactor; height: width
+                        name: "settings"; light: true
+                    }
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 2
+                    CarText {
+                        Layout.fillWidth: true
+                        text: "Multi-Function ESP32 Pi Terminal"
+                        fontPixelSize: Theme.fontStrong
+                        elide: Text.ElideRight
+                    }
+                    CarText {
+                        Layout.fillWidth: true
+                        text: I18n.t("版本") + " " + root.versionText()
+                        fontPixelSize: Theme.fontCaption
+                        color: Theme.outline
+                    }
+                    CarText {
+                        Layout.fillWidth: true
+                        text: I18n.t("本机使用的开源组件与本机开发人员。各组件按自己的许可证分发。")
+                        fontPixelSize: Theme.fontCaption
+                        color: Theme.outline
+                        wrapMode: Text.Wrap
+                    }
+                }
+            }
 
-                    Column {
-                        id: itemColumn
-                        x: Theme.gap
-                        y: Theme.gap
-                        width: Math.max(1, parent.width - Theme.gap * 2)
-                        spacing: 0
+            Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.outlineVariant }
 
-                        Repeater {
-                            model: root.activeGroup ? root.activeGroup.items : []
-                            delegate: Item {
-                                id: creditRow
-                                required property var modelData
-                                required property int index
-                                width: itemColumn.width
-                                height: 78 * Theme.scaleFactor
+            // ---- 本机开发 ----
+            Repeater {
+                model: root.peopleGroups
+                delegate: ColumnLayout {
+                    id: peopleGroup
+                    required property var modelData
+                    Layout.fillWidth: true
+                    spacing: 0
 
-                                Column {
-                                    anchors.left: parent.left
-                                    anchors.right: licenseBadge.left
-                                    anchors.rightMargin: Theme.gap
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    spacing: 2
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Layout.topMargin: Theme.gap / 2
+                        Layout.bottomMargin: 4
+                        spacing: Theme.gap / 2
+                        MaterialIcon {
+                            Layout.preferredWidth: 16 * Theme.scaleFactor
+                            Layout.preferredHeight: 16 * Theme.scaleFactor
+                            name: peopleGroup.modelData.icon; light: true
+                        }
+                        CarText {
+                            Layout.fillWidth: true
+                            text: peopleGroup.modelData.name
+                            fontPixelSize: Theme.fontLabel
+                            color: Theme.outline
+                        }
+                        CarText {
+                            text: peopleGroup.modelData.rows.length + I18n.t(" 人")
+                            fontPixelSize: Theme.fontCaption
+                            color: Theme.outline
+                        }
+                    }
 
-                                    CarText {
-                                        width: parent.width
-                                        text: creditRow.modelData.name
-                                        fontPixelSize: Theme.fontStrong
-                                        color: Theme.foreground
-                                        elide: Text.ElideRight
-                                    }
-                                    CarText {
-                                        width: parent.width
-                                        // 版本与用途同一行：Row 里两个 elide 文本在窄屏下
-                                        // 互相挤压，直接拼成一句更稳。
-                                        text: (creditRow.modelData.version !== "—"
-                                               ? creditRow.modelData.version + " · " : "")
-                                              + creditRow.modelData.note
-                                        fontPixelSize: Theme.fontCaption
-                                        color: Theme.outline
-                                        elide: Text.ElideRight
-                                    }
-                                }
+                    Repeater {
+                        model: peopleGroup.modelData.rows
+                        delegate: Item {
+                            required property var modelData
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 52 * Theme.scaleFactor
 
+                            RowLayout {
+                                anchors.fill: parent
+                                spacing: Theme.gap
                                 Rectangle {
-                                    id: licenseBadge
-                                    anchors.right: parent.right
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    width: licenseText.implicitWidth + Theme.gap
-                                    height: 26 * Theme.scaleFactor
-                                    radius: height / 2
-                                    color: Qt.rgba(root.groupColor.r, root.groupColor.g, root.groupColor.b, 0.14)
-                                    border.width: 1
-                                    border.color: Qt.rgba(root.groupColor.r, root.groupColor.g, root.groupColor.b, 0.5)
+                                    Layout.preferredWidth: 36 * Theme.scaleFactor
+                                    Layout.preferredHeight: width
+                                    radius: width / 2
+                                    color: Qt.darker(peopleGroup.modelData.color, 2.4)
+                                    border.color: Qt.lighter(peopleGroup.modelData.color, 1.2)
                                     CarText {
-                                        id: licenseText
                                         anchors.centerIn: parent
-                                        text: creditRow.modelData.license
-                                        fontPixelSize: Theme.fontCaption
-                                        color: root.groupColor
+                                        text: modelData.badge
+                                        fontPixelSize: Theme.fontLabel
                                     }
                                 }
-
-                                Rectangle {
-                                    visible: creditRow.index < (root.activeGroup ? root.activeGroup.items.length - 1 : 0)
-                                    anchors.left: parent.left
-                                    anchors.right: parent.right
-                                    anchors.bottom: parent.bottom
-                                    height: 1
-                                    color: Theme.outlineVariant
+                                CarText {
+                                    Layout.fillWidth: true
+                                    text: modelData.name
+                                    fontPixelSize: Theme.fontLabel
+                                    elide: Text.ElideRight
                                 }
+                                CarText {
+                                    text: modelData.tag
+                                    fontPixelSize: Theme.fontCaption
+                                    color: Theme.outline
+                                }
+                            }
+                            Rectangle {
+                                anchors.bottom: parent.bottom
+                                width: parent.width
+                                height: 1
+                                color: Theme.outlineVariant
                             }
                         }
                     }
                 }
             }
+
+            Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.outlineVariant }
+
+            // ---- 开源软件 ----
+            CarText {
+                Layout.fillWidth: true
+                Layout.topMargin: Theme.gap / 2
+                text: I18n.t("开源软件")
+                fontPixelSize: Theme.fontLabel
+                color: Theme.outline
+            }
+            CarText {
+                Layout.fillWidth: true
+                text: I18n.t("SPDX 标识对应各自的许可证；LGPL 族蓝色、Apache 橙色、MIT 绿色、BSD 紫色。")
+                fontPixelSize: Theme.fontCaption
+                color: Theme.outline
+                wrapMode: Text.Wrap
+            }
+
+            Repeater {
+                model: root.openSourceGroups
+                delegate: ColumnLayout {
+                    id: osGroup
+                    required property var modelData
+                    Layout.fillWidth: true
+                    spacing: 0
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Layout.topMargin: Theme.gap
+                        Layout.bottomMargin: 4
+                        spacing: Theme.gap / 2
+                        MaterialIcon {
+                            Layout.preferredWidth: 16 * Theme.scaleFactor
+                            Layout.preferredHeight: 16 * Theme.scaleFactor
+                            name: osGroup.modelData.icon; light: true
+                        }
+                        CarText {
+                            Layout.fillWidth: true
+                            text: osGroup.modelData.name
+                            fontPixelSize: Theme.fontLabel
+                        }
+                        CarText {
+                            text: osGroup.modelData.items.length + I18n.t(" 项")
+                            fontPixelSize: Theme.fontCaption
+                            color: Theme.outline
+                        }
+                    }
+
+                    Repeater {
+                        model: osGroup.modelData.items
+                        delegate: Item {
+                            required property var modelData
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 44 * Theme.scaleFactor
+
+                            RowLayout {
+                                anchors.fill: parent
+                                spacing: Theme.gap / 2
+                                CarText {
+                                    Layout.fillWidth: true
+                                    text: modelData.name
+                                    fontPixelSize: Theme.fontLabel
+                                    elide: Text.ElideRight
+                                }
+                                CarText {
+                                    Layout.preferredWidth: 88 * Theme.scaleFactor
+                                    horizontalAlignment: Text.AlignRight
+                                    text: modelData.version
+                                    fontPixelSize: Theme.fontCaption
+                                    color: Theme.outline
+                                    elide: Text.ElideRight
+                                }
+                                Rectangle {
+                                    Layout.preferredWidth: 96 * Theme.scaleFactor
+                                    Layout.preferredHeight: 22 * Theme.scaleFactor
+                                    radius: 4
+                                    color: Qt.darker(root.licenseColor(modelData.license), 1.6)
+                                    CarText {
+                                        anchors.centerIn: parent
+                                        text: modelData.license
+                                        fontPixelSize: 11 * Theme.scaleFactor
+                                    }
+                                }
+                            }
+                            Rectangle {
+                                anchors.bottom: parent.bottom
+                                width: parent.width
+                                height: 1
+                                color: Theme.outlineVariant
+                            }
+                        }
                     }
                 }
+            }
+
+            CarText {
+                Layout.fillWidth: true
+                Layout.topMargin: Theme.gap
+                Layout.bottomMargin: Theme.gap
+                text: I18n.t("完整许可证文本见仓库 docs/THIRD-PARTY-CREDITS.md。")
+                fontPixelSize: Theme.fontCaption
+                color: Theme.outline
+                wrapMode: Text.Wrap
+            }
         }
     }
 }
