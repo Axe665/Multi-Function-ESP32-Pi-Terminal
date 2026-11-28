@@ -41,6 +41,11 @@ Item {
                       ? connectionManager.cards : []
         for (let i = 0; i < cards.length; ++i)
             if (cards[i] && cards[i].ready) out.push(cards[i])
+        // 没有真模块时给一张演示卡片：用来确认"点开→整屏→返回"这条链路，
+        // 它不经过 modulePageHost，只替换覆盖层里的内容。
+        if (out.length === 0)
+            out.push({instance: "demo-preview", title: I18n.t("演示模块"),
+                       icon: "extension", accentColor: "#85deff", demo: true})
         return out
     }
 

@@ -89,6 +89,14 @@ ApplicationWindow {
     // 调试入口：不依赖真实输入框，单独把数字键盘拉起来验证组件本身。
     // 助手页点开模块：把模块页容器借过来，铺满整屏。
     function openAdviceModule(instance) {
+        if (instance === "demo-preview") {
+            adviceModulePanel.instance = instance
+            adviceModulePanel.moduleTitle = I18n.t("演示模块")
+            adviceDemoLoader.active = true
+            adviceModulePanel.open = true
+            return
+        }
+        adviceDemoLoader.active = false
         let card = null
         const cards = (typeof connectionManager !== "undefined" && connectionManager)
                       ? connectionManager.cards : []
@@ -112,6 +120,7 @@ ApplicationWindow {
     }
     function closeAdviceModule() {
         adviceModulePanel.open = false
+        adviceDemoLoader.active = false
         // 容器还给功能页：pageChanged 会重新挂回 moduleLoader。
         Qt.callLater(function() {
             if (typeof moduleLoader !== "undefined" && moduleLoader)
@@ -3689,7 +3698,9 @@ ApplicationWindow {
             anchors.margins:Theme.margin;anchors.topMargin:Theme.gap/2
             clip:true
             contentWidth:width
-            contentHeight:adviceModuleHost.height+Theme.gap
+            contentHeight:adviceDemoLoader.active && adviceDemoLoader.item
+                           ? adviceDemoLoader.item.height + Theme.gap
+                           : adviceModuleHost.height + Theme.gap
             boundsBehavior:Flickable.StopAtBounds
             flickableDirection:Flickable.VerticalFlick
             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
@@ -3698,6 +3709,17 @@ ApplicationWindow {
                 width:adviceModuleFlick.width
                 height:modulePageHost.pageHeight > 0 ? modulePageHost.pageHeight
                       : Math.max(400, adviceModuleFlick.height)
+                // 演示模块用下面的 Loader，不占用真实模块容器。
+                visible:!adviceDemoLoader.active
+            }
+            Loader {
+                id:adviceDemoLoader
+                width:adviceModuleFlick.width
+                active:false
+                sourceComponent:Component {
+                    DemoModulePage { width:adviceDemoLoader.width }
+                }
+                onLoaded: if (item) adviceModuleFlick.contentHeight = item.height + Theme.gap
             }
         }
     }
