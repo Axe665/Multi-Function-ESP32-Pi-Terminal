@@ -4029,8 +4029,6 @@ ApplicationWindow {
                     }
                     // 窗口按钮：标题栏在浏览器页已隐藏，最小化/最大化必须有常驻入口
                     // （收进菜单会让「最小化」变成两步，用户明确不接受）。
-                    IconButton {objectName:"browserMinimize";visible:!narrow;iconName:"minimize";label:I18n.t("最小化应用窗口");onClicked:minimizeApp()}
-                    IconButton {objectName:"browserMaximize";visible:!narrow;iconName:appMaximized?"close_fullscreen":"fullscreen";label:appMaximized?I18n.t("恢复应用窗口"):I18n.t("最大化应用窗口");onClicked:toggleMaximize()}
                     IconButton {iconName:"tune";label:I18n.t("浏览器工具");onClicked:browserTools.open()
                         Menu {
                             id:browserTools;objectName:"browserToolsMenu"
@@ -4139,6 +4137,8 @@ ApplicationWindow {
                             }
                         }
                     }
+                    IconButton {objectName:"browserMinimize";visible:!narrow;iconName:"minimize";label:I18n.t("最小化应用窗口");onClicked:minimizeApp()}
+                    IconButton {objectName:"browserMaximize";visible:!narrow;iconName:appMaximized?"close_fullscreen":"fullscreen";label:appMaximized?I18n.t("恢复应用窗口"):I18n.t("最大化应用窗口");onClicked:toggleMaximize()}
                     Menu {
                         id:browserMoreMenu;objectName:"browserMoreMenu";parent:Overlay.overlay
                         width:Math.min(320,win.width-24);padding:8;margins:8
