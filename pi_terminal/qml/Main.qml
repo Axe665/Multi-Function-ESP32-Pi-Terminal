@@ -4970,7 +4970,11 @@ ApplicationWindow {
                     if (idx >= 0) { browserSub.current = idx
                         settingsDetail.openCategoryPage(idx===0?browserPrefsPage:idx===1?browserAdblockPage:browserCookiePage, browserSub.cards[idx].title) }
                 }
-                else if (cat === "weather") { win.settingsSection = 3 }
+                else if (cat === "weather") {
+                    win.settingsSection = 3
+                    if (idx >= 0) { weatherSub.current = idx
+                        settingsDetail.openCategoryPage([weatherSourcePage,weatherOpenWeatherPage,weatherCustomPage,weatherMetPage,weatherRefreshPage][idx], weatherSub.cards[idx].title) }
+                }
             }
             Component.onCompleted: {
                 // 预览/审计可以直接落到某个分类，其余情况停在分类列表。
@@ -5094,6 +5098,7 @@ ApplicationWindow {
                     networkSub.backToCards()
                     timeSub.backToCards()
                     browserSub.backToCards()
+                    weatherSub.backToCards()
                 }
                 function openCategoryPage(component, title) {
                     categoryPanel.pageComponent=component
@@ -5108,6 +5113,7 @@ ApplicationWindow {
                     networkSub.backToCards()
                     timeSub.backToCards()
                     browserSub.backToCards()
+                    weatherSub.backToCards()
                 }
                 Connections {
                     target:win
@@ -5180,6 +5186,38 @@ ApplicationWindow {
                 }
 
                 // 浏览器三段从原来的单一组件拆出来。
+                // 天气五段：同一个组件按 onlySection 只渲染一组。
+                Component {
+                    id:weatherSourcePage
+                    WeatherSettings { onlySection:0
+                        weatherEngine:weatherEngineBackend
+                        onKeyboardRequested:screenKeyboard.show() }
+                }
+                Component {
+                    id:weatherOpenWeatherPage
+                    WeatherSettings { onlySection:1
+                        weatherEngine:weatherEngineBackend
+                        onKeyboardRequested:screenKeyboard.show() }
+                }
+                Component {
+                    id:weatherCustomPage
+                    WeatherSettings { onlySection:2
+                        weatherEngine:weatherEngineBackend
+                        onKeyboardRequested:screenKeyboard.show() }
+                }
+                Component {
+                    id:weatherMetPage
+                    WeatherSettings { onlySection:3
+                        weatherEngine:weatherEngineBackend
+                        onKeyboardRequested:screenKeyboard.show() }
+                }
+                Component {
+                    id:weatherRefreshPage
+                    WeatherSettings { onlySection:4
+                        weatherEngine:weatherEngineBackend
+                        onKeyboardRequested:screenKeyboard.show() }
+                }
+
                 Component {
                     id:browserPrefsPage
                     SettingsGroup {
@@ -5500,20 +5538,22 @@ ApplicationWindow {
                         // 用 Loader 延迟创建：不可见时也会被 ColumnLayout 按 1px 宽测量，
                         // WeatherSettings 内部的 ColumnLayout 两轮算不出稳定高度，
                         // 1024×600 的 UI 审计会直接报 polish loop。只在打开这一类时构建。
-                        // ---- 天气：五个分组平铺成表单 ----
-                        // 组件自带的卡片/详情层与本轮的统一子页壳会互相嵌套（两层滚动、
-                        // 两个页头），要统一得先重构 WeatherSettings 的分层，本轮保持平铺。
-                        Loader {
+                        // ---- 天气：五张子卡（数据源 / OpenWeather / 自定义 API / MET Norway / 刷新与单位）----
+                        SettingsSubPage {
+                            id:weatherSub
                             Layout.fillWidth:true
-                            Layout.preferredHeight:active ? settingsDetailFlick.height : 0
-                            active:win.settingsSection===3
-                            visible:active
-                            sourceComponent:Component {
-                                WeatherSettings {
-                                    flatMode:true
-                                    weatherEngine:weatherEngineBackend
-                                    onKeyboardRequested:screenKeyboard.show()
-                                }
+                            Layout.preferredHeight:win.settingsSection===3 ? settingsDetailFlick.height : 0
+                            visible:win.settingsSection===3
+                            cards:[
+                                {icon:"public",color:"#35a9ff",title:I18n.t("数据源"),desc:I18n.t("顺序、启用与连通性测试")},
+                                {icon:"lock",color:"#ffb74d",title:I18n.t("OpenWeather"),desc:I18n.t("API Key 与接口版本")},
+                                {icon:"code",color:"#4c9dff",title:I18n.t("自定义 API"),desc:I18n.t("URL、Key 与字段映射")},
+                                {icon:"language",color:"#4fd4a4",title:I18n.t("MET Norway"),desc:I18n.t("请求头里的联系邮箱")},
+                                {icon:"refresh",color:"#10b7a8",title:I18n.t("刷新与单位"),desc:I18n.t("自动刷新间隔与公制/英制")}
+                            ]
+                            onPageRequested:function(i){
+                                const pages=[weatherSourcePage,weatherOpenWeatherPage,weatherCustomPage,weatherMetPage,weatherRefreshPage]
+                                settingsDetail.openCategoryPage(pages[i],weatherSub.cards[i].title)
                             }
                         }
 

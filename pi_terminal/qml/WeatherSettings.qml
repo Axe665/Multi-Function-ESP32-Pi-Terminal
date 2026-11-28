@@ -15,7 +15,8 @@ import "WeatherMath.js" as WeatherMath
 
 // 天气设置：分类卡片 + 滑入二级页（与「用户与权限」同一套导航）。
 // 页内只保留最上面的主标题，分组内容不再带标题。
-Item {
+SettingsGroup {
+    headerVisible: false
     id: settings
     objectName: "weatherSettingsPanel"
 
@@ -98,173 +99,12 @@ Item {
 
     function closeDetail() { section = -1 }
 
-    // ------------------------------------------------------------ 主页
-    Flickable {
-        anchors.fill: parent
-        visible: !settings.embedded && !settings.flatMode && settings.section < 0
-        contentWidth: width
-        contentHeight: homeColumn.implicitHeight
-        clip: true
-        boundsBehavior: Flickable.StopAtBounds
-        flickableDirection: Flickable.VerticalFlick
-
-        ColumnLayout {
-            id: homeColumn
-            // 左右各留一格：卡片不能贴面板右边，否则右侧看起来被边框盖住。
-            x: Theme.gap
-            // 右侧再多留一格：卡片右边缘原来离面板比左边近，整体看着偏右。
-            width: Math.max(1, parent.width - Theme.gap * 3)
-            spacing: Theme.gap
-
-            GridLayout {
-                Layout.fillWidth: true
-                columns: 2
-                rowSpacing: Theme.gap
-                columnSpacing: Theme.gap
-
-                Repeater {
-                    model: settings.cards
-                    delegate: Rectangle {
-                        id: settingCard
-                        required property var modelData
-                        required property int index
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: 132 * Theme.scaleFactor
-                        radius: Theme.shapeLarge
-                        color: cardMouse.containsMouse ? Theme.surfaceContainerHigh : Theme.surfaceContainer
-                        border.width: 1
-                        border.color: cardMouse.containsMouse ? Theme.accent : Theme.outlineVariant
-
-                        RowLayout {
-                            anchors.fill: parent
-                            anchors.margins: Theme.gap
-                            spacing: Theme.gap
-                            Rectangle {
-                                Layout.preferredWidth: 48 * Theme.scaleFactor
-                                Layout.preferredHeight: width
-                                radius: width / 2
-                                color: Qt.darker(settingCard.modelData.color, 2.1)
-                                border.color: Qt.lighter(settingCard.modelData.color, 1.15)
-                                MaterialIcon {
-                                    anchors.centerIn: parent
-                                    width: 25 * Theme.scaleFactor
-                                    height: width
-                                    name: settingCard.modelData.icon
-                                    light: true
-                                }
-                            }
-                            ColumnLayout {
-                                Layout.fillWidth: true
-                                spacing: 2
-                                CarText {
-                                    Layout.fillWidth: true
-                                    text: settingCard.modelData.title
-                                    fontPixelSize: Theme.fontStrong
-                                    color: Theme.foreground
-                                    elide: Text.ElideRight
-                                    maximumLineCount: 1
-                                }
-                                CarText {
-                                    Layout.fillWidth: true
-                                    text: settingCard.modelData.desc
-                                    fontPixelSize: Theme.fontCaption
-                                    color: Theme.outline
-                                    wrapMode: Text.WordWrap
-                                    maximumLineCount: 2
-                                    elide: Text.ElideRight
-                                }
-                            }
-                            MaterialIcon {
-                                Layout.preferredWidth: Theme.icon
-                                Layout.preferredHeight: Theme.icon
-                                name: "chevron_right"
-                                light: true
-                            }
-                        }
-                        MouseArea {
-                            id: cardMouse
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            onClicked: settings.section = settingCard.index
-                        }
-                    }
-                }
-            }
-
-            // 数据来源与许可：原来挂在天气页底部，现在统一收进设置里。
-            ColumnLayout {
-                Layout.fillWidth: true
-                Layout.topMargin: Theme.gap / 2
-                Layout.bottomMargin: Theme.gap
-                spacing: 2
-                CarText {
-                    Layout.fillWidth: true
-                    text: I18n.t("数据来源与许可")
-                    fontPixelSize: Theme.fontCaption
-                    color: Theme.outline
-                }
-                CarText {
-                    objectName: "weatherSettingsAttribution"
-                    Layout.fillWidth: true
-                    subdued: true
-                    fontPixelSize: Theme.fontCaption
-                    wrapMode: Text.Wrap
-                    visible: text !== ""
-                    text: settings.engine ? settings.engine.attribution : ""
-                }
-            }
-        }
-    }
-
-    // ------------------------------------------------------------ 分类二级页
-    RightSlidePage {
-        id: detail
-        objectName: "weatherSettingsDetail"
-        width: settings.width
-        height: settings.height
-        z: 20
-        open: !settings.embedded && (settings.flatMode || settings.section >= 0)
-        slideDuration: settings.flatMode ? 0 : 240
-        onCloseRequested: settings.section = -1
-
-        // 二级页背景：内缩一格并用面板同色，右边缘不再压在面板边框上。
-        Rectangle {
-            anchors.fill: parent
-            anchors.margins: Theme.gap / 2
-            radius: Theme.shapeMedium
-            color: Theme.surface
-        }
-
-        ColumnLayout {
-            anchors.fill: parent
-            // 返回键与分类名都交给外层的设置层标题栏，这里直接从内容开始；
-            // 左右上下的留白保持不变，只少了一行标题。
-            anchors.leftMargin: Theme.gap / 2
-            anchors.rightMargin: Theme.gap
-            anchors.topMargin: Theme.gap / 2
-            anchors.bottomMargin: Theme.gap
-            spacing: Theme.gap
-
-            Flickable {
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                contentWidth: width
-                contentHeight: detailColumn.implicitHeight
-                clip: true
-                boundsBehavior: Flickable.StopAtBounds
-                flickableDirection: Flickable.VerticalFlick
-
-                ColumnLayout {
-                    id: detailColumn
-                    // 与主页同一套左右留白。
-                    x: Theme.gap
-                    width: Math.max(1, parent.width - Theme.gap * 3)
-                    spacing: Theme.gap
-
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        visible: settings.embedded ? settings.onlySection === 0 : (settings.flatMode || settings.section === 0)
-                        spacing: Theme.gap
+    // 设置分类里每张卡只渲染一组：onlySection = 0..4，-1 时全显示。
+    // 原来的卡片主页和滑入详情层已删除，导航交给 Main 的 SettingsSubPage。
+    ColumnLayout {
+        Layout.fillWidth: true
+        visible: settings.onlySection < 0 || settings.onlySection === 0
+        spacing: Theme.gap
     // ------------------------------------------------------------ 数据源
 
 
@@ -279,76 +119,76 @@ Item {
             spacing: Theme.gap / 2
 
             RowLayout {
-                Layout.fillWidth: true
-                spacing: Theme.gap / 2
-                CarText {
-                    Layout.fillWidth: true
-                    maximumLineCount: 1
-                    elide: Text.ElideRight
-                    // 数据源名是这一行的主语：和卡片标题同一档，不要被按钮压小。
-                    fontPixelSize: Theme.fontStrong
-                    color: Theme.foreground
-                    text: WeatherMath.sourceLabel(modelData.id)
-                }
-                CarText {
-                    fontPixelSize: Theme.fontCaption
-                    color: (modelData.id === "openweather" && settings.engine.openWeatherKey === "")
-                           || (modelData.id === "custom" && settings.engine.customUrl === "")
-                           ? Theme.warning : Theme.secondary
-                    maximumLineCount: 1
-                    elide: Text.ElideRight
-                    Layout.maximumWidth: 190 * Theme.scaleFactor
-                    text: settings.sourceStatus(modelData.id)
-                }
-                Switch {
-                    objectName: "weatherSourceSwitch_" + modelData.id
-                    checked: modelData.enabled
-                    implicitHeight: Theme.hit
-                    onToggled: if (settings.engine) settings.engine.setSourceEnabled(modelData.id, checked)
-                }
+Layout.fillWidth: true
+spacing: Theme.gap / 2
+CarText {
+    Layout.fillWidth: true
+    maximumLineCount: 1
+    elide: Text.ElideRight
+    // 数据源名是这一行的主语：和卡片标题同一档，不要被按钮压小。
+    fontPixelSize: Theme.fontStrong
+    color: Theme.foreground
+    text: WeatherMath.sourceLabel(modelData.id)
+}
+CarText {
+    fontPixelSize: Theme.fontCaption
+    color: (modelData.id === "openweather" && settings.engine.openWeatherKey === "")
+           || (modelData.id === "custom" && settings.engine.customUrl === "")
+           ? Theme.warning : Theme.secondary
+    maximumLineCount: 1
+    elide: Text.ElideRight
+    Layout.maximumWidth: 190 * Theme.scaleFactor
+    text: settings.sourceStatus(modelData.id)
+}
+Switch {
+    objectName: "weatherSourceSwitch_" + modelData.id
+    checked: modelData.enabled
+    implicitHeight: Theme.hit
+    onToggled: if (settings.engine) settings.engine.setSourceEnabled(modelData.id, checked)
+}
             }
 
             RowLayout {
-                Layout.fillWidth: true
-                spacing: Theme.gap / 2
-                Item { Layout.fillWidth: true }
-                CarButton {
-                    fontPixelSize: Theme.fontLabel
-                    text: I18n.t("上移")
-                    enabled: settings.engine !== null && index > 0
-                    onClicked: if (settings.engine) settings.engine.moveSource(modelData.id, -1)
-                }
-                CarButton {
-                    fontPixelSize: Theme.fontLabel
-                    text: I18n.t("下移")
-                    enabled: settings.engine !== null && index < settings.engine.sources.length - 1
-                    onClicked: if (settings.engine) settings.engine.moveSource(modelData.id, 1)
-                }
-                CarButton {
-                    fontPixelSize: Theme.fontLabel
-                    objectName: "weatherProbe_" + modelData.id
-                    text: settings.engine && settings.engine.probing
-                          && settings.engine.probeSourceId === modelData.id ? I18n.t("测试中…") : I18n.t("测试")
-                    enabled: settings.engine !== null && !settings.engine.probing
-                    onClicked: if (settings.engine) settings.engine.probe(modelData.id)
-                }
+Layout.fillWidth: true
+spacing: Theme.gap / 2
+Item { Layout.fillWidth: true }
+CarButton {
+    fontPixelSize: Theme.fontLabel
+    text: I18n.t("上移")
+    enabled: settings.engine !== null && index > 0
+    onClicked: if (settings.engine) settings.engine.moveSource(modelData.id, -1)
+}
+CarButton {
+    fontPixelSize: Theme.fontLabel
+    text: I18n.t("下移")
+    enabled: settings.engine !== null && index < settings.engine.sources.length - 1
+    onClicked: if (settings.engine) settings.engine.moveSource(modelData.id, 1)
+}
+CarButton {
+    fontPixelSize: Theme.fontLabel
+    objectName: "weatherProbe_" + modelData.id
+    text: settings.engine && settings.engine.probing
+          && settings.engine.probeSourceId === modelData.id ? I18n.t("测试中…") : I18n.t("测试")
+    enabled: settings.engine !== null && !settings.engine.probing
+    onClicked: if (settings.engine) settings.engine.probe(modelData.id)
+}
             }
 
             Rectangle {
-                Layout.fillWidth: true
-                Layout.preferredHeight: 1
-                Layout.topMargin: Theme.gap / 2
-                visible: index < settings.engine.sources.length - 1
-                color: Theme.outlineVariant
+Layout.fillWidth: true
+Layout.preferredHeight: 1
+Layout.topMargin: Theme.gap / 2
+visible: index < settings.engine.sources.length - 1
+color: Theme.outlineVariant
             }
         }
     }
 
-                    }
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        visible: settings.embedded ? settings.onlySection === 1 : (settings.flatMode || settings.section === 1)
-                        spacing: Theme.gap
+    }
+    ColumnLayout {
+        Layout.fillWidth: true
+        visible: settings.onlySection < 0 || settings.onlySection === 1
+        spacing: Theme.gap
     // ------------------------------------------------------------ OpenWeather
 
     RowLayout {
@@ -358,28 +198,28 @@ Item {
             id: openWeatherKeyField
             Layout.fillWidth: true
             placeholderText: settings.engine && settings.engine.openWeatherKey !== ""
-                             ? I18n.t("已保存 Key（重新输入可覆盖）") : I18n.t("粘贴 OpenWeather API Key")
+             ? I18n.t("已保存 Key（重新输入可覆盖）") : I18n.t("粘贴 OpenWeather API Key")
             echoMode: TextInput.Password
             // 只在「点输入框」时请求键盘：跟随焦点变化会在键盘关闭、焦点回弹时
             // 再次触发，表现为键盘关了又开、关不掉（TimeTools 踩过同一个坑）。
             MouseArea {
-                anchors.fill: parent
-                onClicked: { openWeatherKeyField.forceActiveFocus(); settings.keyboardRequested() }
+anchors.fill: parent
+onClicked: { openWeatherKeyField.forceActiveFocus(); settings.keyboardRequested() }
             }
             onAccepted: {
-                if (!settings.engine) return
-                settings.engine.setOpenWeatherKey(text)
-                settings.keyNotice = I18n.t("已保存")
-                text = ""
+if (!settings.engine) return
+settings.engine.setOpenWeatherKey(text)
+settings.keyNotice = I18n.t("已保存")
+text = ""
             }
         }
         CarButton {
             text: I18n.t("保存")
             onClicked: {
-                if (!settings.engine) return
-                settings.engine.setOpenWeatherKey(openWeatherKeyField.text)
-                openWeatherKeyField.text = ""
-                settings.keyNotice = I18n.t("已保存")
+if (!settings.engine) return
+settings.engine.setOpenWeatherKey(openWeatherKeyField.text)
+openWeatherKeyField.text = ""
+settings.keyNotice = I18n.t("已保存")
             }
         }
     }
@@ -406,11 +246,11 @@ Item {
         }
     }
 
-                    }
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        visible: settings.embedded ? settings.onlySection === 2 : (settings.flatMode || settings.section === 2)
-                        spacing: Theme.gap
+    }
+    ColumnLayout {
+        Layout.fillWidth: true
+        visible: settings.onlySection < 0 || settings.onlySection === 2
+        spacing: Theme.gap
     // ------------------------------------------------------------ 自定义 API
 
     CarField { plainHint: true
@@ -436,26 +276,26 @@ Item {
             objectName: "weatherCustomKey"
             Layout.fillWidth: true
             placeholderText: settings.engine && settings.engine.customKey !== ""
-                             ? I18n.t("已保存 Key（重新输入可覆盖）") : I18n.t("粘贴自定义 API Key（可选）")
+             ? I18n.t("已保存 Key（重新输入可覆盖）") : I18n.t("粘贴自定义 API Key（可选）")
             echoMode: TextInput.Password
             MouseArea {
-                anchors.fill: parent
-                onClicked: { customKeyField.forceActiveFocus(); settings.keyboardRequested() }
+anchors.fill: parent
+onClicked: { customKeyField.forceActiveFocus(); settings.keyboardRequested() }
             }
             onAccepted: {
-                if (!settings.engine) return
-                settings.engine.setCustomKey(text)
-                settings.customKeyNotice = I18n.t("已保存")
-                text = ""
+if (!settings.engine) return
+settings.engine.setCustomKey(text)
+settings.customKeyNotice = I18n.t("已保存")
+text = ""
             }
         }
         CarButton {
             text: I18n.t("保存")
             onClicked: {
-                if (!settings.engine) return
-                settings.engine.setCustomKey(customKeyField.text)
-                customKeyField.text = ""
-                settings.customKeyNotice = I18n.t("已保存")
+if (!settings.engine) return
+settings.engine.setCustomKey(customKeyField.text)
+customKeyField.text = ""
+settings.customKeyNotice = I18n.t("已保存")
             }
         }
     }
@@ -477,13 +317,13 @@ Item {
         CarButton {
             text: I18n.t("测试")
             enabled: settings.engine !== null && !settings.engine.probing
-                    && settings.engine.customUrl !== ""
+    && settings.engine.customUrl !== ""
             onClicked: if (settings.engine) settings.engine.probe("custom")
         }
         CarText {
             Layout.fillWidth: true
             visible: settings.engine && settings.engine.probeSourceId === "custom"
-                     && settings.engine.probeMessage !== ""
+     && settings.engine.probeMessage !== ""
             fontPixelSize: Theme.fontCaption
             color: settings.engine && settings.engine.probeOk ? Theme.secondary : Theme.warning
             text: settings.engine ? settings.engine.probeMessage : ""
@@ -500,41 +340,41 @@ Item {
         Repeater {
             model: settings.mappingFields
             delegate: RowLayout {
-                required property var modelData
-                Layout.fillWidth: true
-                spacing: Theme.gap / 2
-                CarText {
-                    Layout.preferredWidth: 110 * Theme.scaleFactor
-                    fontPixelSize: Theme.fontCaption
-                    maximumLineCount: 1
-                    elide: Text.ElideRight
-                    text: modelData.label
-                }
-                CarField { plainHint: true
-                    id: mappingField
-                    Layout.fillWidth: true
-                    font.pointSize: Theme.body
-                    implicitHeight: Math.max(40, Theme.hit - 8)
-                    placeholderText: modelData.hint
-                    Component.onCompleted: text = settings.engine && settings.engine.customMapping[modelData.key]
-                                             ? settings.engine.customMapping[modelData.key] : ""
-                    // 只在「点输入框」时请求键盘：跟随焦点变化会在键盘关闭、焦点回弹时
-                    // 再次触发，表现为键盘关了又开、关不掉（TimeTools 踩过同一个坑）。
-                    MouseArea {
-                        anchors.fill: parent
-                        onClicked: { mappingField.forceActiveFocus(); settings.keyboardRequested() }
-                    }
-                    onEditingFinished: if (settings.engine) settings.engine.setCustomMappingField(modelData.key, text)
-                }
+required property var modelData
+Layout.fillWidth: true
+spacing: Theme.gap / 2
+CarText {
+    Layout.preferredWidth: 110 * Theme.scaleFactor
+    fontPixelSize: Theme.fontCaption
+    maximumLineCount: 1
+    elide: Text.ElideRight
+    text: modelData.label
+}
+CarField { plainHint: true
+    id: mappingField
+    Layout.fillWidth: true
+    font.pointSize: Theme.body
+    implicitHeight: Math.max(40, Theme.hit - 8)
+    placeholderText: modelData.hint
+    Component.onCompleted: text = settings.engine && settings.engine.customMapping[modelData.key]
+                             ? settings.engine.customMapping[modelData.key] : ""
+    // 只在「点输入框」时请求键盘：跟随焦点变化会在键盘关闭、焦点回弹时
+    // 再次触发，表现为键盘关了又开、关不掉（TimeTools 踩过同一个坑）。
+    MouseArea {
+        anchors.fill: parent
+        onClicked: { mappingField.forceActiveFocus(); settings.keyboardRequested() }
+    }
+    onEditingFinished: if (settings.engine) settings.engine.setCustomMappingField(modelData.key, text)
+}
             }
         }
     }
 
-                    }
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        visible: settings.embedded ? settings.onlySection === 3 : (settings.flatMode || settings.section === 3)
-                        spacing: Theme.gap
+    }
+    ColumnLayout {
+        Layout.fillWidth: true
+        visible: settings.onlySection < 0 || settings.onlySection === 3
+        spacing: Theme.gap
     // ------------------------------------------------------------ MET Norway
 
     RowLayout {
@@ -548,16 +388,16 @@ Item {
             // 只在「点输入框」时请求键盘：跟随焦点变化会在键盘关闭、焦点回弹时
             // 再次触发，表现为键盘关了又开、关不掉（TimeTools 踩过同一个坑）。
             MouseArea {
-                anchors.fill: parent
-                onClicked: { contactField.forceActiveFocus(); settings.keyboardRequested() }
+anchors.fill: parent
+onClicked: { contactField.forceActiveFocus(); settings.keyboardRequested() }
             }
         }
         CarButton {
             text: I18n.t("保存")
             onClicked: {
-                if (!settings.engine) return
-                settings.engine.setMetNoContact(contactField.text)
-                settings.contactNotice = I18n.t("已保存")
+if (!settings.engine) return
+settings.engine.setMetNoContact(contactField.text)
+settings.contactNotice = I18n.t("已保存")
             }
         }
     }
@@ -571,11 +411,11 @@ Item {
               : I18n.t("MET Norway 要求请求头能识别应用并提供联系方式；留空时使用应用默认标识。")
     }
 
-                    }
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        visible: settings.embedded ? settings.onlySection === 4 : (settings.flatMode || settings.section === 4)
-                        spacing: Theme.gap
+    }
+    ColumnLayout {
+        Layout.fillWidth: true
+        visible: settings.onlySection < 0 || settings.onlySection === 4
+        spacing: Theme.gap
     // ------------------------------------------------------------ 刷新与单位
 
     RowLayout {
@@ -585,10 +425,10 @@ Item {
         Repeater {
             model: [5, 15, 30, 60]
             delegate: CarButton {
-                required property int modelData
-                text: modelData + " " + I18n.t("分钟")
-                checked: settings.engine && settings.engine.refreshMinutes === modelData
-                onClicked: if (settings.engine) settings.engine.setRefreshMinutes(modelData)
+required property int modelData
+text: modelData + " " + I18n.t("分钟")
+checked: settings.engine && settings.engine.refreshMinutes === modelData
+onClicked: if (settings.engine) settings.engine.setRefreshMinutes(modelData)
             }
         }
     }
@@ -615,10 +455,5 @@ Item {
         text: I18n.t("风速随单位切换 km/h ↔ mph；数据来源：Open-Meteo（CC BY 4.0）、MET Norway（CC BY 4.0 / NLOD）、OpenWeather（CC BY-SA 4.0）。")
     }
 
-                    }
-
-                }
-            }
-        }
     }
 }
