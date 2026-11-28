@@ -42,6 +42,8 @@ Popup {
         title = (item && item.placeholderText !== undefined && item.placeholderText !== "")
                 ? item.placeholderText : I18n.t("输入密码")
         value = ""
+        // 从空开始：PIN 类输入不该继承上一次留在框里的内容。
+        if (item) item.text = ""
         positionBottom()
         open()
     }
@@ -52,13 +54,23 @@ Popup {
         pad.y = Math.max(8, host.height - pad.height - 46)
     }
     function closePad() { close(); targetField = null; pad.closed() }
+    // 逐键写回目标输入框：用户能看到掩码实时变长，
+    // 确认键只负责把键盘收起来，不再等一次性回填。
+    function syncField() {
+        if (targetField) targetField.text = value
+    }
     function append(digit) {
         if (value.length >= maxLength) return
         value += digit
+        syncField()
     }
-    function backspace() { if (value.length > 0) value = value.slice(0, -1) }
+    function backspace() {
+        if (value.length > 0) value = value.slice(0, -1)
+        syncField()
+    }
     function confirm() {
         if (!ready) return
+        syncField()
         const v = value
         value = ""
         submitted(v)

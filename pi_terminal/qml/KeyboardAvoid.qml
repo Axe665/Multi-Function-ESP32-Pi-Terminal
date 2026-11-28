@@ -28,9 +28,15 @@ Item {
     property var scrolledFlickable: null
     property real scrolledFromY: 0
 
+    // 输入框底边在「没有被平移过」时的窗口坐标。只测一次并缓存：
+    // 每次重算都重新 mapToItem 的话，已经应用的平移会被算进新位置，
+    // 于是每触发一次就多推一段，表现成页面猛跳/抽动。
+    property real baseBottom: -1
+
     function report(item, caretRect) {
         target = item
         caret = caretRect ? caretRect : Qt.rect(0, 0, 0, 0)
+        baseBottom = -1
         recompute()
     }
 
@@ -63,33 +69,31 @@ Item {
         if (!target || !pageEnabled || keyboardTop >= 1e9) {
             restoreScroll()
             shift = 0
+            baseBottom = -1
             return
         }
         const t = target
         const hasCaret = caret.height > 0
-        // 注意：shift 作用在内容层上，mapToItem 得到的是已经移过的位置，
-        // 先加回来才是原始位置，否则每算一次就多推一段。
-        const rawTop = t.mapToItem(null, 0, hasCaret ? caret.y : 0).y + shift
-        const rawBottom = rawTop + (hasCaret ? caret.height : t.height)
-        const overlap = rawBottom + margin - keyboardTop
+        if (baseBottom < 0) {
+            const bottomLocal = (hasCaret ? caret.y : 0) + (hasCaret ? caret.height : t.height)
+            // 加上当前 shift 才是「未平移」位置：平移作用在内容层上。
+            baseBottom = t.mapToItem(null, 0, bottomLocal).y + shift
+        }
+        const overlap = baseBottom + margin - keyboardTop
         if (overlap <= 0) {
-            restoreScroll()
-            shift = 0
+            // 已经在键盘上方：只需要把可能的旧平移撤掉，不要滚动。
+            if (shift !== 0) shift = 0
             return
         }
 
         const f = flickableOf(t)
         if (f) {
-            if (scrolledFlickable && scrolledFlickable !== f) restoreScroll()
-            if (!scrolledFlickable) {
-                scrolledFlickable = f
-                scrolledFromY = f.contentY
-            }
+            // 有可滚容器就只滚，不再叠加平移，避免两个机制互相追。
             const maxY = Math.max(0, f.contentHeight - f.height)
-            const before = f.contentY
-            f.contentY = Math.min(maxY, before + overlap)
-            const scrolled = f.contentY - before
-            shift = Math.max(0, overlap - scrolled)
+            const want = Math.min(maxY, f.contentY + overlap)
+            if (!scrolledFlickable) { scrolledFlickable = f; scrolledFromY = f.contentY }
+            f.contentY = want
+            shift = 0
             return
         }
         restoreScroll()
