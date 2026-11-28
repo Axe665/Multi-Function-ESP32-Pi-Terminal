@@ -118,6 +118,13 @@ SettingsGroup {
 
     Popup {
         id: wifiConnectPopup
+        background: Rectangle {
+            radius: Theme.shapeLarge
+            color: Theme.surface
+            border.width: 1
+            border.color: Theme.outline
+        }
+        Overlay.modal: Rectangle { color: Qt.rgba(Theme.background.r, Theme.background.g, Theme.background.b, 0.55) }
         objectName: "networkWifiConnectPopup"
         property string targetSsid: ""
         modal: true
@@ -151,6 +158,13 @@ SettingsGroup {
 
     Popup {
         id: wifiScanPopup
+        background: Rectangle {
+            radius: Theme.shapeLarge
+            color: Theme.surface
+            border.width: 1
+            border.color: Theme.outline
+        }
+        Overlay.modal: Rectangle { color: Qt.rgba(Theme.background.r, Theme.background.g, Theme.background.b, 0.55) }
         objectName: "networkWifiScanPopup"
         modal: true
         anchors.centerIn: Overlay.overlay

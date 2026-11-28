@@ -627,7 +627,6 @@ ApplicationWindow {
         target: modulePageHost
         function onFileWriteAccessRequested(instance, packageId) {
             win.pendingWriteInstance = instance
-            writeScopeDialog.title = I18n.t("选择模块可写位置") + " · " + packageId
             writeScopeDialog.open()
         }
     }
@@ -7114,9 +7113,10 @@ ApplicationWindow {
         id:opacityDialog;objectName:"opacityDialog";parent:Overlay.overlay;modal:true;opacity:1
         x:(win.width-width)/2;y:(win.height-height)/2
         width:Math.min(640*uiScale,win.width-Theme.gap*2);height:Math.min(560*uiScale,win.height-Theme.gap*2)
-        padding:Theme.shapeExtraLarge;title:I18n.t("界面不透明度")
+        padding:Theme.shapeExtraLarge
         background:GlassSurface {color:Theme.surface;radius:Theme.shapeLarge}
         contentItem:Flickable {clip:true;contentWidth:width;contentHeight:opacityContents.implicitHeight
+            CarText {text:I18n.t("界面不透明度");heading:true;Layout.fillWidth:true}
             ColumnLayout {id:opacityContents;width:parent.width;spacing:Theme.gap
                 CarText {text:I18n.t("主页卡片：")+Math.round(systemTools.launcherOpacity*100)+"%";Layout.fillWidth:true}
                 Slider {objectName:"launcherOpacitySlider";Layout.fillWidth:true;implicitHeight:Theme.hit;from:0;to:1;stepSize:0.01;value:systemTools.launcherOpacity;Accessible.name:I18n.t("主页卡片不透明度");onMoved:systemTools.setLauncherOpacity(value)}
@@ -7567,12 +7567,13 @@ ApplicationWindow {
         onClosed:if(win.pendingBrowserCertificate)win.rejectBrowserCertificate()
     }
     Dialog {
-        id:fileOperationDialog;modal:true;title:({newFile:I18n.t("新建文件"),newFolder:I18n.t("新建文件夹"),rename:I18n.t("重命名"),delete:I18n.t("确认删除")})[fileOperation] || I18n.t("文件操作")
+        id:fileOperationDialog;modal:true
         width:Math.min(600*uiScale,win.width-Theme.gap*2);height:Math.min(400*uiScale,win.height-Theme.gap*2);x:(win.width-width)/2;y:(win.height-height)/2
         padding:Theme.shapeExtraLarge
         background:GlassSurface {color:Theme.surface;radius:Theme.shapeExtraLarge;borderColor:Theme.outline}
         contentItem:Flickable {clip:true;contentWidth:width;contentHeight:operationContents.implicitHeight
         ColumnLayout {id:operationContents;width:parent.width;spacing:Theme.gap
+            CarText {text:({newFile:I18n.t("新建文件"),newFolder:I18n.t("新建文件夹"),rename:I18n.t("重命名"),delete:I18n.t("确认删除")})[fileOperation] || I18n.t("文件操作");heading:true;Layout.fillWidth:true}
             CarText {visible:fileOperation==="delete";text:I18n.t("删除 ")+fileSelection+"？";Layout.fillWidth:true;wrapMode:Text.Wrap}
             CarField {id:operationName;visible:fileOperation!=="delete";Layout.fillWidth:true;placeholderText:I18n.t("名称");onAccepted:completeFileOperation();onKeyboardRequested:screenKeyboard.show() }
             CarText {visible:!!fileOperationError;text:fileOperationError;Layout.fillWidth:true;wrapMode:Text.Wrap;color:Theme.warning}
@@ -7624,13 +7625,14 @@ ApplicationWindow {
         }
     }
     Dialog {
-        id:noteSaveAsDialog;parent:Overlay.overlay;modal:true;title:I18n.t("另存 HTML")
+        id:noteSaveAsDialog;parent:Overlay.overlay;modal:true
         width:Math.min(560,win.width-32);height:Math.min(noteSaveContents.implicitHeight+implicitHeaderHeight+topPadding+bottomPadding,win.height-32);x:(win.width-width)/2;y:(win.height-height)/2
         property bool overwriteConfirmed:false
         onOpened:{overwriteConfirmed=false;noteSaveError.text=""}
-        background:Rectangle {color:Theme.surface;radius:Theme.shapeLarge}
+        background:Rectangle {color:Theme.surface;radius:Theme.shapeLarge;border.width:1;border.color:Theme.outline}
         contentItem:Flickable {clip:true;contentWidth:width;contentHeight:noteSaveContents.implicitHeight;boundsBehavior:Flickable.StopAtBounds
         Column {id:noteSaveContents;width:parent.width;spacing:5
+            CarText {text:I18n.t("另存 HTML");heading:true}
             TextField {id:noteSaveName;text:"pi-terminal-note.html";width:parent.width;implicitHeight:48;Accessible.name:I18n.t("文件名称");onTextChanged:noteSaveAsDialog.overwriteConfirmed=false}
             CarText {text:I18n.t("纯文本不保留格式，请另存 HTML");width:parent.width;wrapMode:Text.Wrap}
             CarText {id:noteSaveError;visible:text!=="";width:parent.width;wrapMode:Text.Wrap}
