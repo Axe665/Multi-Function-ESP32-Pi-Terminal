@@ -978,6 +978,8 @@ ApplicationWindow {
     // 审计/预览用：先存起来，等设置页组件创建完再落进 settingsSection
     // （组件自己的 Component.onCompleted 会把 settingsSection 复位成 -1）。
     property int pendingSettingsSection:-1
+    // 审计/截图用：设置页加载完成后直接落到三级子页（"display" / "security"）。
+    property string pendingSettingsSub:""
     // 建议设置页开关。页内层级（分类列表 / 详情）由页面自己的 pickedSection 管，
     // 这里不再另存一份（原来的 adviceSettingsPick / adviceSettingsSection 从未被读取，已删）。
     property bool adviceSettingsOpen:false
@@ -3225,6 +3227,10 @@ ApplicationWindow {
             return true
         }
         if(name==="test-mode") { win.testModeOpen=true; return true }
+        // 设置里的三级子页：回归「分类 → 子卡 → 子页」的滑入与返回顺序。
+        // 只发信号，不重新 auditPage(4)：那会把设置页卸载重建，刚打开的子页随之复位。
+        if(name==="settings-display-sub") { win.pendingSettingsSub="display"; return true }
+        if(name==="settings-security-sub") { win.pendingSettingsSub="security"; return true }
         return false
     }
     function auditNetworkPanel(show) {
@@ -4926,6 +4932,19 @@ ApplicationWindow {
                 // 预览/审计可以直接落到某个分类，其余情况停在分类列表。
                 win.settingsSection = win.pendingSettingsSection
                 win.pendingSettingsSection = -1
+                if (win.pendingSettingsSub==="display") { win.settingsSection=1; displayPanel.open=true }
+                if (win.pendingSettingsSub==="security") { win.settingsSection=7; securityPanel.open=true }
+                win.pendingSettingsSub=""
+            }
+            // 页面已经建好之后才收到子页请求（--preview-panel 就是这种情况）：照样落地。
+            Connections {
+                target:win
+                function onPendingSettingsSubChanged() {
+                    if (win.pendingSettingsSub==="display") {
+                        win.settingsSection=1; displayPanel.open=true; win.pendingSettingsSub=""
+                    }
+                    else if (win.pendingSettingsSub==="security") { win.settingsSection=7; securityPanel.open=true; win.pendingSettingsSub="" }
+                }
             }
 
             Flickable {
@@ -5021,7 +5040,30 @@ ApplicationWindow {
                 height:parent?parent.height:0
                 z:40
                 open:win.settingsSection>=0
-                onCloseRequested:win.settingsSection=-1
+                onCloseRequested:closeLayer()
+
+                // 三级页面（分类 → 子分类卡片 → 子页）的返回顺序：
+                // 先退当前子页，再退分类页，最后才关设置。
+                function closeLayer() {
+                    if (displayPanel.open) { displayPanel.open=false; return }
+                    if (securityPanel.open) { securityPanel.open=false; return }
+                    win.settingsSection=-1
+                }
+                // 换分类或关设置时，子页一律复位；否则下次进来仍停在上次的子页。
+                function resetLayers() {
+                    displayPanel.open=false
+                    securityPanel.open=false
+                }
+                Connections {
+                    target:win
+                    function onSettingsSectionChanged() {
+                        settingsDetail.resetLayers()
+                        if (win.settingsSection<0) {
+                            win.settingsDisplaySub=0
+                            win.settingsSecuritySub=0
+                        }
+                    }
+                }
 
                 Rectangle {anchors.fill:parent;color:Theme.background}
 
@@ -5032,7 +5074,7 @@ ApplicationWindow {
                     x:Theme.margin;y:Theme.margin
                     width:Math.max(240,settingsDetail.width-Theme.margin*2)
                     spacing:Theme.gap/2
-                    IconButton {objectName:"settingsDetailBack";iconName:"arrow_back";label:I18n.t("返回");onClicked:win.settingsSection=-1}
+                    IconButton {objectName:"settingsDetailBack";iconName:"arrow_back";label:I18n.t("返回");onClicked:settingsDetail.closeLayer()}
                     CarText {
                         id:settingsDetailTitle
                         Layout.fillWidth:true
@@ -5133,82 +5175,6 @@ ApplicationWindow {
                                 }
                             }
 
-                            RightSlidePage {
-                                id:displayPanel
-                                anchors.fill:parent;z:20;open:false
-                                onCloseRequested:open=false
-                                Rectangle {anchors.fill:parent;color:Theme.background}
-                                Flickable {
-                                    anchors.fill:parent;clip:true
-                                    contentWidth:width
-                                    contentHeight:displayPanelColumn.implicitHeight+Theme.margin*2
-                                    boundsBehavior:Flickable.StopAtBounds
-                                    flickableDirection:Flickable.VerticalFlick
-                                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
-                                    ColumnLayout {
-                                        id:displayPanelColumn
-                                        x:Theme.margin;y:Theme.margin
-                                        width:Math.max(1,parent.width-Theme.margin*2)
-                                        spacing:Theme.gap
-
-                                        SettingsGroup {
-                                            Layout.fillWidth:true
-                                            visible:win.settingsDisplaySub===0
-                                            headerVisible:false
-                                            iconName:"image";accentColor:"#ff9d37";title:I18n.t("壁纸与不透明度")
-                                            CarText {text:I18n.t("壁纸，")+(systemTools.wallpaper.toString() || I18n.t("默认背景"));subdued:true;Layout.fillWidth:true;maximumLineCount:1;elide:Text.ElideMiddle}
-                                            Flow {Layout.fillWidth:true;spacing:Theme.gap/2
-                                                CarButton {objectName:"wallpaperChoose";text:I18n.t("选择图片");onClicked:wallpaperPicker.open()}
-                                                CarButton {text:I18n.t("恢复默认");enabled:systemTools.wallpaper.toString()!=="";onClicked:systemTools.setWallpaper("")}
-                                                CarButton {text:I18n.t("界面不透明度");onClicked:opacityDialog.open()}
-                                            }
-                                        }
-
-                                        SettingsGroup {
-                                            Layout.fillWidth:true
-                                            visible:win.settingsDisplaySub===1
-                                            headerVisible:false
-                                            iconName:"format_size";accentColor:"#4c9dff";title:I18n.t("字体与缩放")
-                                            CarText {text:I18n.t("界面比例，")+Math.round(textScale*100)+"%";subdued:true;Layout.fillWidth:true}
-                                            Flow {Layout.fillWidth:true;spacing:Theme.gap/2
-                                                CarButton {text:I18n.t("标准");checked:textScale===1;onClicked:{textScale=1;systemTools.setInterfaceScale(1)}}
-                                                CarButton {text:I18n.t("大字");checked:textScale===1.25;onClicked:{textScale=1.25;systemTools.setInterfaceScale(1.25)}}
-                                                CarButton {text:I18n.t("更大");checked:textScale===1.5;onClicked:{textScale=1.5;systemTools.setInterfaceScale(1.5)}}
-                                            }
-                                            Switch {id:largeTextSwitch;objectName:"largeTextSwitch";Layout.fillWidth:true;text:I18n.t("大字号");font.pointSize:Theme.body;implicitHeight:Theme.hit
-                                                Binding {target:largeTextSwitch;property:"checked";value:systemTools.largeText}
-                                                onClicked:systemTools.setLargeText(!systemTools.largeText)
-                                            }
-                                            CarText {text:I18n.t("在界面缩放之上再放大一档字号；按钮热区不会小于 48 像素。");subdued:true;Layout.fillWidth:true;wrapMode:Text.Wrap}
-                                        }
-
-                                        SettingsGroup {
-                                            Layout.fillWidth:true
-                                            visible:win.settingsDisplaySub===2
-                                            headerVisible:false
-                                            iconName:"language";accentColor:"#27b7c5";title:I18n.t("语言 / Language")
-                                            Flow {Layout.fillWidth:true;spacing:Theme.gap/2
-                                                CarButton {text:I18n.t("简体中文");checked:systemTools.uiLanguage==="zh";onClicked:systemTools.setUiLanguage("zh")}
-                                                CarButton {objectName:"englishChoose";text:"English";checked:systemTools.uiLanguage==="en";onClicked:systemTools.setUiLanguage("en")}
-                                            }
-                                        }
-
-                                        Item {
-                                            Layout.fillWidth:true
-                                            Layout.preferredHeight:win.settingsDisplaySub===3 ? 520*Theme.scaleFactor : 0
-                                            visible:win.settingsDisplaySub===3
-                                            VoiceSettings {
-                                                id:settingsVoicePage
-                                                objectName:"settingsVoicePage"
-                                                anchors.fill:parent
-                                                active:win.settingsDisplaySub===3
-                                                hostWindow:win
-                                                uiScale:win.uiScale
-                                            }
-                                        }
-                                    }
-                                }
-                            }
                         }
 
                         // ---- 安全与隐私：3 张子卡 → 滑入详情 ----
@@ -5260,204 +5226,6 @@ ApplicationWindow {
                                 }
                             }
 
-                            RightSlidePage {
-                                id:securityPanel
-                                anchors.fill:parent;z:20;open:false
-                                onCloseRequested:open=false
-                                Rectangle {anchors.fill:parent;color:Theme.background}
-                                Flickable {
-                                    anchors.fill:parent;clip:true
-                                    contentWidth:width
-                                    contentHeight:securityPanelColumn.implicitHeight+Theme.margin*2
-                                    boundsBehavior:Flickable.StopAtBounds
-                                    flickableDirection:Flickable.VerticalFlick
-                                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
-                                    ColumnLayout {
-                                        id:securityPanelColumn
-                                        x:Theme.margin;y:Theme.margin
-                                        width:Math.max(1,parent.width-Theme.margin*2)
-                                        spacing:Theme.gap
-
-                                        Item {
-                                            Layout.fillWidth:true
-                                            Layout.preferredHeight:win.settingsSecuritySub===0 ? 240*Theme.scaleFactor : 0
-                                            visible:win.settingsSecuritySub===0
-LockSettings {
-                            Layout.fillWidth:true
-                            visible:win.settingsSection===7
-                            headerVisible:false
-                        }
-                                        }
-
-                                        SettingsGroup {
-                                            Layout.fillWidth:true
-                                            visible:win.settingsSecuritySub===1
-                                            headerVisible:false
-                                            iconName:"shield";accentColor:"#4fd4a4";title:I18n.t("数据与保留");subtitle:I18n.t("记录保留期限与出端开关")
-Rectangle {
-                                objectName:"settingsDemoBanner";visible:demoMode.active
-                                Layout.fillWidth:true;implicitHeight:Theme.hit*0.7;radius:Theme.shapeSmall
-                                color:"#ff9d37";opacity:0.18
-                                CarText {anchors.centerIn:parent;text:I18n.t("演示模式：数据由 mock 生成，不混入真实用户数据");font.pointSize:Theme.body*0.75}
-                            }
-                            Flow {Layout.fillWidth:true;spacing:Theme.gap/2
-                                Repeater {
-                                    model:[{d:30,t:I18n.t("30 天")},{d:90,t:I18n.t("90 天")},{d:180,t:I18n.t("180 天")},{d:365,t:I18n.t("365 天")},{d:0,t:I18n.t("永久")}]
-                                    CarButton {
-                                        required property var modelData
-                                        text:modelData.t
-                                        checked:systemTools.retentionDays===modelData.d
-                                        onClicked:systemTools.setRetentionDays(modelData.d)
-                                    }
-                                }
-                            }
-                            CarText {text:I18n.t("超过保留期限的健康记录与模块数据会在下次登录时清理；模块可声明更短保留期。本机删除不影响已拔出的 USB 备份。");subdued:true;Layout.fillWidth:true;wrapMode:Text.Wrap}
-                            // 方案 §8.3：个性化默认开、群体分析默认关、L1-out 默认开。
-                            Switch {
-                                id:personalizationSwitch;objectName:"personalizationSwitch"
-                                Layout.fillWidth:true;text:I18n.t("个性化分析（本地建议）");font.pointSize:Theme.body;implicitHeight:Theme.hit
-                                Binding {target:personalizationSwitch;property:"checked";value:privacySettings.personalizationEnabled}
-                                onClicked:privacySettings.personalizationEnabled=!privacySettings.personalizationEnabled
-                            }
-                            Switch {
-                                id:groupAnalyticsSwitch;objectName:"groupAnalyticsSwitch"
-                                Layout.fillWidth:true;text:I18n.t("群体匿名分析（k≥5）");font.pointSize:Theme.body;implicitHeight:Theme.hit
-                                Binding {target:groupAnalyticsSwitch;property:"checked";value:privacySettings.groupAnalyticsEnabled}
-                                onClicked:privacySettings.groupAnalyticsEnabled=!privacySettings.groupAnalyticsEnabled
-                            }
-                            Switch {
-                                id:l1OutSwitch;objectName:"l1OutSwitch"
-                                Layout.fillWidth:true;text:I18n.t("脱敏趋势出端（L1-out）");font.pointSize:Theme.body;implicitHeight:Theme.hit
-                                Binding {target:l1OutSwitch;property:"checked";value:privacySettings.l1OutEnabled}
-                                onClicked:privacySettings.l1OutEnabled=!privacySettings.l1OutEnabled
-                            }
-                            CarText {text:I18n.t("关闭个性化后只做本地建议；关闭 L1-out 后不出端任何趋势。群体分析默认关闭，仅演示环境显式开启并记审计。");subdued:true;Layout.fillWidth:true;wrapMode:Text.Wrap}
-                            // 方案 §8.3 的默认口径：个性化开 / 群体关 / L1-out 开。
-                            // 三个开关逐个改很麻烦，且原来没有回默认值的入口。
-                            CarButton {
-                                objectName:"privacyResetDefaults"
-                                text:I18n.t("恢复默认（个性化开、群体分析关、L1-out 开）")
-                                onClicked:{
-                                    privacySettings.resetToDefaults()
-                                    notify(I18n.t("已恢复默认"),I18n.t("个性化开、群体分析关、L1-out 开"),false,I18n.t("隐私"),"shield")
-                                }
-                            }
-                                        }
-
-                                        SettingsGroup {
-                                            Layout.fillWidth:true
-                                            visible:win.settingsSecuritySub===2
-                                            headerVisible:false
-                                            iconName:"verified_user";accentColor:"#8f7bff";title:I18n.t("出端与证书");subtitle:I18n.t("边证书、导出与删除")
-// 方案 §0.2-12：边证书到期前 30 天告警。
-                            CarText {
-                                objectName:"l1outCertificate"
-                                visible:hypervisorClient.l1outCertificate.configured
-                                text:{
-                                    const cert=hypervisorClient.l1outCertificate
-                                    if(cert.days_left<0) return I18n.t("边证书到期时间未知")
-                                    if(cert.warning) return I18n.t("边证书剩余 %1 天，请尽快续期").arg(cert.days_left)
-                                    return I18n.t("边证书剩余 %1 天").arg(cert.days_left)
-                                }
-                                color:hypervisorClient.l1outCertificate.warning ? "#ffdaa0" : "#6e9abb"
-                                subdued:!hypervisorClient.l1outCertificate.warning
-                                Layout.fillWidth:true;wrapMode:Text.Wrap
-                            }
-                            CarButton {
-                                objectName:"renewL1outCertificate"
-                                visible:hypervisorClient.l1outCertificate.configured
-                                text:I18n.t("请求续期")
-                                onClicked:{
-                                    const r=hypervisorClient.renewL1OutCertificate()
-                                    if(r.ok) notify(I18n.t("续期已提交"),I18n.t("等待边侧签发新证书"),false,I18n.t("证书"),"shield")
-                                    else notify(I18n.t("续期不可用"),I18n.t("边侧续期接口尚未配置（%1）").arg(String(r.error||"")),true,I18n.t("证书"),"shield")
-                                }
-                            }
-                            CarText {
-                                objectName:"l1outRenewalStatus"
-                                visible:hypervisorClient.l1outStatus.renewal==="ok"
-                                        || hypervisorClient.l1outStatus.renewal==="failed"
-                                text:hypervisorClient.l1outStatus.renewal==="ok"
-                                     ? I18n.t("新证书已保存：%1（重启后生效）").arg(hypervisorClient.l1outStatus.renewal_path||"")
-                                     : I18n.t("续期失败：%1").arg(hypervisorClient.l1outStatus.renewal_error||"")
-                                color:hypervisorClient.l1outStatus.renewal==="ok" ? "#57c7a3" : "#ffdaa0"
-                                Layout.fillWidth:true;wrapMode:Text.Wrap
-                            }
-                            // 方案 §11.1：证书吊销/握手失败端侧靠失败回退，连续失败要可见。
-                            CarText {
-                                objectName:"l1outFailure"
-                                visible:hypervisorClient.l1outStatus.failures>0
-                                text:I18n.t("脱敏趋势出端连续失败 %1 次：%2。若证书刚被吊销或更换，请重新配对或更新证书。")
-                                         .arg(hypervisorClient.l1outStatus.failures)
-                                         .arg(hypervisorClient.l1outStatus.last_error||"")
-                                color:"#ffdaa0"
-                                Layout.fillWidth:true;wrapMode:Text.Wrap
-                            }
-                            CarButton {
-                                objectName:"exportAdviceReport"
-                                text:win.adviceUsbExportExpanded?I18n.t("收起 U 盘列表"):I18n.t("导出建议报告")
-                                onClicked:{
-                                    win.adviceUsbExportExpanded=!win.adviceUsbExportExpanded
-                                    win.adviceUsbExportResult=""
-                                }
-                            }
-                            CarText {
-                                visible:win.adviceUsbExportExpanded
-                                        &&(typeof systemTools==="undefined"||!systemTools
-                                           ||systemTools.removableDevices.length===0)
-                                text:I18n.t("没有检测到 U 盘，请插入后再试")
-                                subdued:true;Layout.fillWidth:true;wrapMode:Text.Wrap
-                            }
-                            UsbDevicePicker {
-                                Layout.fillWidth:true
-                                visible:win.adviceUsbExportExpanded
-                                        &&(typeof systemTools!=="undefined"&&systemTools)
-                                        &&systemTools.removableDevices.length>0
-                                devices:(typeof systemTools!=="undefined"&&systemTools)
-                                        ?systemTools.removableDevices:[]
-                                storage:(typeof systemTools!=="undefined"&&systemTools)?systemTools:null
-                                writableOnly:true
-                                caption:I18n.t("导出到")
-                                onPicked:function(id){win.exportAdviceToUsb(id)}
-                            }
-                            CarText {
-                                visible:win.adviceUsbExportResult!==""
-                                text:win.adviceUsbExportResult
-                                color:win.adviceUsbExportOk?Theme.accent:Theme.danger
-                                fontPixelSize:Theme.fontCaption
-                                Layout.fillWidth:true;wrapMode:Text.Wrap
-                            }
-                            CarButton {
-                                objectName:"deleteMyAnalytics";text:I18n.t("删除我的分析数据")
-                                onClicked:{
-                                    const result=hypervisorClient.deleteMyAnalytics()
-                                    if(result.ok) notify(I18n.t("已删除"),I18n.t("已按你的假名删除聚合贡献，其他用户不受影响"),false,I18n.t("HyperVisor"),"shield")
-                                    else notify(I18n.t("删除失败"),result.error||I18n.t("不可用"),true,I18n.t("HyperVisor"),"shield")
-                                }
-                            }
-                            CarButton {
-                                objectName:"exportOwnData";text:I18n.t("导出我的数据（JSON）")
-                                onClicked:win.pendingExport="l0"
-                            }
-                            CarText {
-                                objectName:"exportConfirmHint";visible:win.pendingExport!==""
-                                text:I18n.t("将导出到本机导出目录，是否继续？");subdued:true;Layout.fillWidth:true;wrapMode:Text.Wrap
-                            }
-                            Flow {
-                                objectName:"exportConfirmRow";visible:win.pendingExport!==""
-                                Layout.fillWidth:true;spacing:Theme.gap/2
-                                CarButton {objectName:"exportConfirmOk";text:I18n.t("确认");onClicked:{
-                                    const result=win.pendingExport==="l0"?hypervisorClient.exportL0():hypervisorClient.exportAdvice()
-                                    win.pendingExport=""
-                                    if(result.ok) notify(I18n.t("已导出"),result.truncated?I18n.t("仅导出前 5000 条：%1").arg(result.path):result.path,false,I18n.t("HyperVisor"),"shield")
-                                    else notify(I18n.t("导出失败"),result.error||I18n.t("不可用"),true,I18n.t("HyperVisor"),"shield")
-                                }}
-                                CarButton {objectName:"exportConfirmCancel";text:I18n.t("取消");onClicked:win.pendingExport=""}
-                            }
-                                        }
-                                    }
-                                }
-                            }
                         }
 
                         // ---- 6 时间与报时 ----
@@ -5535,6 +5303,333 @@ Rectangle {
                         }
                     }
                 }
+
+
+                            RightSlidePage {
+                                id:displayPanel
+                                objectName:"settingsDisplaySub"
+                                width:settingsDetail.width;height:settingsDetail.height
+                                z:20;open:false
+                                onCloseRequested:open=false
+                                Rectangle {anchors.fill:parent;color:Theme.background}
+                                // 整层拦截点击：子页盖住分类页页头后，点页头空白不能穿透到下面的返回键。
+                                MouseArea {anchors.fill:parent}
+                                RowLayout {
+                                    id:displayPanelHeader
+                                    x:Theme.margin;y:Theme.margin
+                                    width:Math.max(240,displayPanel.width-Theme.margin*2)
+                                    spacing:Theme.gap/2
+                                    IconButton {objectName:"settingsDisplaySubBack";iconName:"arrow_back";label:I18n.t("返回");onClicked:displayPanel.open=false}
+                                    CarText {
+                                        Layout.fillWidth:true;heading:true;elide:Text.ElideRight
+                                        text:win.settingsDisplaySub===0?I18n.t("壁纸与不透明度"):win.settingsDisplaySub===1?I18n.t("字体与缩放"):win.settingsDisplaySub===2?I18n.t("语言与声音"):I18n.t("声音与语音")
+                                    }
+                                }
+                                Loader {
+                                    id:displayBodyLoader
+                                    anchors.left:parent.left;anchors.right:parent.right
+                                    anchors.top:displayPanelHeader.bottom;anchors.bottom:parent.bottom
+                                    anchors.margins:Theme.margin;anchors.topMargin:Theme.gap/2
+                                    // 按需创建：常驻会让两类子页的所有分组在启动时就参与布局，
+                                    // 既拖慢启动，也会在 240 宽测量时触发 polish loop。
+                                    active:displayPanel.open || displayPanel.shown
+                                    sourceComponent:Component {
+                                        Flickable {
+                                            anchors.fill:parent
+                                            clip:true
+                                        contentWidth:width
+                                        contentHeight:displayPanelColumn.implicitHeight
+                                        boundsBehavior:Flickable.StopAtBounds
+                                        flickableDirection:Flickable.VerticalFlick
+                                        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                                        ColumnLayout {
+                                            id:displayPanelColumn
+                                            width:parent.width
+                                            spacing:Theme.gap
+
+                                            SettingsGroup {
+                                                Layout.fillWidth:true
+                                                visible:displayPanel.open && win.settingsDisplaySub===0
+                                                headerVisible:false
+                                                iconName:"image";accentColor:"#ff9d37";title:I18n.t("壁纸与不透明度")
+                                                CarText {text:I18n.t("壁纸，")+(systemTools.wallpaper.toString() || I18n.t("默认背景"));subdued:true;Layout.fillWidth:true;maximumLineCount:1;elide:Text.ElideMiddle}
+                                                Flow {Layout.fillWidth:true;spacing:Theme.gap/2
+                                                    CarButton {objectName:"wallpaperChoose";text:I18n.t("选择图片");onClicked:wallpaperPicker.open()}
+                                                    CarButton {text:I18n.t("恢复默认");enabled:systemTools.wallpaper.toString()!=="";onClicked:systemTools.setWallpaper("")}
+                                                    CarButton {text:I18n.t("界面不透明度");onClicked:opacityDialog.open()}
+                                                }
+                                            }
+
+                                            SettingsGroup {
+                                                Layout.fillWidth:true
+                                                visible:displayPanel.open && win.settingsDisplaySub===1
+                                                headerVisible:false
+                                                iconName:"format_size";accentColor:"#4c9dff";title:I18n.t("字体与缩放")
+                                                CarText {text:I18n.t("界面比例，")+Math.round(textScale*100)+"%";subdued:true;Layout.fillWidth:true}
+                                                Flow {Layout.fillWidth:true;spacing:Theme.gap/2
+                                                    CarButton {text:I18n.t("标准");checked:textScale===1;onClicked:{textScale=1;systemTools.setInterfaceScale(1)}}
+                                                    CarButton {text:I18n.t("大字");checked:textScale===1.25;onClicked:{textScale=1.25;systemTools.setInterfaceScale(1.25)}}
+                                                    CarButton {text:I18n.t("更大");checked:textScale===1.5;onClicked:{textScale=1.5;systemTools.setInterfaceScale(1.5)}}
+                                                }
+                                                Switch {id:largeTextSwitch;objectName:"largeTextSwitch";Layout.fillWidth:true;text:I18n.t("大字号");font.pointSize:Theme.body;implicitHeight:Theme.hit
+                                                    Binding {target:largeTextSwitch;property:"checked";value:systemTools.largeText}
+                                                    onClicked:systemTools.setLargeText(!systemTools.largeText)
+                                                }
+                                                CarText {text:I18n.t("在界面缩放之上再放大一档字号；按钮热区不会小于 48 像素。");subdued:true;Layout.fillWidth:true;wrapMode:Text.Wrap}
+                                            }
+
+                                            SettingsGroup {
+                                                Layout.fillWidth:true
+                                                visible:displayPanel.open && win.settingsDisplaySub===2
+                                                headerVisible:false
+                                                iconName:"language";accentColor:"#27b7c5";title:I18n.t("语言 / Language")
+                                                Flow {Layout.fillWidth:true;spacing:Theme.gap/2
+                                                    CarButton {text:I18n.t("简体中文");checked:systemTools.uiLanguage==="zh";onClicked:systemTools.setUiLanguage("zh")}
+                                                    CarButton {objectName:"englishChoose";text:"English";checked:systemTools.uiLanguage==="en";onClicked:systemTools.setUiLanguage("en")}
+                                                }
+                                            }
+
+                                            Item {
+                                                Layout.fillWidth:true
+                                                Layout.preferredHeight:(displayPanel.open && win.settingsDisplaySub===3) ? 520*Theme.scaleFactor : 0
+                                                visible:displayPanel.open && win.settingsDisplaySub===3
+                                                VoiceSettings {
+                                                    id:settingsVoicePage
+                                                    objectName:"settingsVoicePage"
+                                                    anchors.fill:parent
+                                                    active:win.settingsDisplaySub===3
+                                                    hostWindow:win
+                                                    uiScale:win.uiScale
+                                                }
+                                            }
+                                        }
+                                        }
+                                    }
+                                }
+                            }
+
+
+                            RightSlidePage {
+                                id:securityPanel
+                                objectName:"settingsSecuritySub"
+                                width:settingsDetail.width;height:settingsDetail.height
+                                z:20;open:false
+                                onCloseRequested:open=false
+                                Rectangle {anchors.fill:parent;color:Theme.background}
+                                // 整层拦截点击：子页盖住分类页页头后，点页头空白不能穿透到下面的返回键。
+                                MouseArea {anchors.fill:parent}
+                                RowLayout {
+                                    id:securityPanelHeader
+                                    x:Theme.margin;y:Theme.margin
+                                    width:Math.max(240,securityPanel.width-Theme.margin*2)
+                                    spacing:Theme.gap/2
+                                    IconButton {objectName:"settingsSecuritySubBack";iconName:"arrow_back";label:I18n.t("返回");onClicked:securityPanel.open=false}
+                                    CarText {
+                                        Layout.fillWidth:true;heading:true;elide:Text.ElideRight
+                                        text:win.settingsSecuritySub===0?I18n.t("自动锁屏"):win.settingsSecuritySub===1?I18n.t("数据与保留"):I18n.t("出端与证书")
+                                    }
+                                }
+                                Loader {
+                                    id:securityBodyLoader
+                                    anchors.left:parent.left;anchors.right:parent.right
+                                    anchors.top:securityPanelHeader.bottom;anchors.bottom:parent.bottom
+                                    anchors.margins:Theme.margin;anchors.topMargin:Theme.gap/2
+                                    // 按需创建：常驻会让两类子页的所有分组在启动时就参与布局，
+                                    // 既拖慢启动，也会在 240 宽测量时触发 polish loop。
+                                    active:securityPanel.open || securityPanel.shown
+                                    sourceComponent:Component {
+                                        Flickable {
+                                            anchors.fill:parent
+                                            clip:true
+                                        contentWidth:width
+                                        contentHeight:securityPanelColumn.implicitHeight
+                                        boundsBehavior:Flickable.StopAtBounds
+                                        flickableDirection:Flickable.VerticalFlick
+                                        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                                        ColumnLayout {
+                                            id:securityPanelColumn
+                                            width:parent.width
+                                            spacing:Theme.gap
+
+                                            // 直接作为 ColumnLayout 子项：包一层固定高度的 Item 会让
+                                            // LockSettings 拿不到高度，分组内容不显示。
+                                            LockSettings {
+                                                Layout.fillWidth:true
+                                                visible:securityPanel.open && win.settingsSecuritySub===0
+                                                headerVisible:false
+                                            }
+
+                                            SettingsGroup {
+                                                Layout.fillWidth:true
+                                                visible:securityPanel.open && win.settingsSecuritySub===1
+                                                headerVisible:false
+                                                iconName:"shield";accentColor:"#4fd4a4";title:I18n.t("数据与保留");subtitle:I18n.t("记录保留期限与出端开关")
+    Rectangle {
+                                    objectName:"settingsDemoBanner";visible:demoMode.active
+                                    Layout.fillWidth:true;implicitHeight:Theme.hit*0.7;radius:Theme.shapeSmall
+                                    color:"#ff9d37";opacity:0.18
+                                    CarText {anchors.centerIn:parent;text:I18n.t("演示模式：数据由 mock 生成，不混入真实用户数据");font.pointSize:Theme.body*0.75}
+                                }
+                                Flow {Layout.fillWidth:true;spacing:Theme.gap/2
+                                    Repeater {
+                                        model:[{d:30,t:I18n.t("30 天")},{d:90,t:I18n.t("90 天")},{d:180,t:I18n.t("180 天")},{d:365,t:I18n.t("365 天")},{d:0,t:I18n.t("永久")}]
+                                        CarButton {
+                                            required property var modelData
+                                            text:modelData.t
+                                            checked:systemTools.retentionDays===modelData.d
+                                            onClicked:systemTools.setRetentionDays(modelData.d)
+                                        }
+                                    }
+                                }
+                                CarText {text:I18n.t("超过保留期限的健康记录与模块数据会在下次登录时清理；模块可声明更短保留期。本机删除不影响已拔出的 USB 备份。");subdued:true;Layout.fillWidth:true;wrapMode:Text.Wrap}
+                                // 方案 §8.3：个性化默认开、群体分析默认关、L1-out 默认开。
+                                Switch {
+                                    id:personalizationSwitch;objectName:"personalizationSwitch"
+                                    Layout.fillWidth:true;text:I18n.t("个性化分析（本地建议）");font.pointSize:Theme.body;implicitHeight:Theme.hit
+                                    Binding {target:personalizationSwitch;property:"checked";value:privacySettings.personalizationEnabled}
+                                    onClicked:privacySettings.personalizationEnabled=!privacySettings.personalizationEnabled
+                                }
+                                Switch {
+                                    id:groupAnalyticsSwitch;objectName:"groupAnalyticsSwitch"
+                                    Layout.fillWidth:true;text:I18n.t("群体匿名分析（k≥5）");font.pointSize:Theme.body;implicitHeight:Theme.hit
+                                    Binding {target:groupAnalyticsSwitch;property:"checked";value:privacySettings.groupAnalyticsEnabled}
+                                    onClicked:privacySettings.groupAnalyticsEnabled=!privacySettings.groupAnalyticsEnabled
+                                }
+                                Switch {
+                                    id:l1OutSwitch;objectName:"l1OutSwitch"
+                                    Layout.fillWidth:true;text:I18n.t("脱敏趋势出端（L1-out）");font.pointSize:Theme.body;implicitHeight:Theme.hit
+                                    Binding {target:l1OutSwitch;property:"checked";value:privacySettings.l1OutEnabled}
+                                    onClicked:privacySettings.l1OutEnabled=!privacySettings.l1OutEnabled
+                                }
+                                CarText {text:I18n.t("关闭个性化后只做本地建议；关闭 L1-out 后不出端任何趋势。群体分析默认关闭，仅演示环境显式开启并记审计。");subdued:true;Layout.fillWidth:true;wrapMode:Text.Wrap}
+                                // 方案 §8.3 的默认口径：个性化开 / 群体关 / L1-out 开。
+                                // 三个开关逐个改很麻烦，且原来没有回默认值的入口。
+                                CarButton {
+                                    objectName:"privacyResetDefaults"
+                                    text:I18n.t("恢复默认（个性化开、群体分析关、L1-out 开）")
+                                    onClicked:{
+                                        privacySettings.resetToDefaults()
+                                        notify(I18n.t("已恢复默认"),I18n.t("个性化开、群体分析关、L1-out 开"),false,I18n.t("隐私"),"shield")
+                                    }
+                                }
+                                            }
+
+                                            SettingsGroup {
+                                                Layout.fillWidth:true
+                                                visible:securityPanel.open && win.settingsSecuritySub===2
+                                                headerVisible:false
+                                                iconName:"verified_user";accentColor:"#8f7bff";title:I18n.t("出端与证书");subtitle:I18n.t("边证书、导出与删除")
+    // 方案 §0.2-12：边证书到期前 30 天告警。
+                                CarText {
+                                    objectName:"l1outCertificate"
+                                    visible:hypervisorClient.l1outCertificate.configured
+                                    text:{
+                                        const cert=hypervisorClient.l1outCertificate
+                                        if(cert.days_left<0) return I18n.t("边证书到期时间未知")
+                                        if(cert.warning) return I18n.t("边证书剩余 %1 天，请尽快续期").arg(cert.days_left)
+                                        return I18n.t("边证书剩余 %1 天").arg(cert.days_left)
+                                    }
+                                    color:hypervisorClient.l1outCertificate.warning ? "#ffdaa0" : "#6e9abb"
+                                    subdued:!hypervisorClient.l1outCertificate.warning
+                                    Layout.fillWidth:true;wrapMode:Text.Wrap
+                                }
+                                CarButton {
+                                    objectName:"renewL1outCertificate"
+                                    visible:hypervisorClient.l1outCertificate.configured
+                                    text:I18n.t("请求续期")
+                                    onClicked:{
+                                        const r=hypervisorClient.renewL1OutCertificate()
+                                        if(r.ok) notify(I18n.t("续期已提交"),I18n.t("等待边侧签发新证书"),false,I18n.t("证书"),"shield")
+                                        else notify(I18n.t("续期不可用"),I18n.t("边侧续期接口尚未配置（%1）").arg(String(r.error||"")),true,I18n.t("证书"),"shield")
+                                    }
+                                }
+                                CarText {
+                                    objectName:"l1outRenewalStatus"
+                                    visible:hypervisorClient.l1outStatus.renewal==="ok"
+                                            || hypervisorClient.l1outStatus.renewal==="failed"
+                                    text:hypervisorClient.l1outStatus.renewal==="ok"
+                                         ? I18n.t("新证书已保存：%1（重启后生效）").arg(hypervisorClient.l1outStatus.renewal_path||"")
+                                         : I18n.t("续期失败：%1").arg(hypervisorClient.l1outStatus.renewal_error||"")
+                                    color:hypervisorClient.l1outStatus.renewal==="ok" ? "#57c7a3" : "#ffdaa0"
+                                    Layout.fillWidth:true;wrapMode:Text.Wrap
+                                }
+                                // 方案 §11.1：证书吊销/握手失败端侧靠失败回退，连续失败要可见。
+                                CarText {
+                                    objectName:"l1outFailure"
+                                    visible:hypervisorClient.l1outStatus.failures>0
+                                    text:I18n.t("脱敏趋势出端连续失败 %1 次：%2。若证书刚被吊销或更换，请重新配对或更新证书。")
+                                             .arg(hypervisorClient.l1outStatus.failures)
+                                             .arg(hypervisorClient.l1outStatus.last_error||"")
+                                    color:"#ffdaa0"
+                                    Layout.fillWidth:true;wrapMode:Text.Wrap
+                                }
+                                CarButton {
+                                    objectName:"exportAdviceReport"
+                                    text:win.adviceUsbExportExpanded?I18n.t("收起 U 盘列表"):I18n.t("导出建议报告")
+                                    onClicked:{
+                                        win.adviceUsbExportExpanded=!win.adviceUsbExportExpanded
+                                        win.adviceUsbExportResult=""
+                                    }
+                                }
+                                CarText {
+                                    visible:win.adviceUsbExportExpanded
+                                            &&(typeof systemTools==="undefined"||!systemTools
+                                               ||systemTools.removableDevices.length===0)
+                                    text:I18n.t("没有检测到 U 盘，请插入后再试")
+                                    subdued:true;Layout.fillWidth:true;wrapMode:Text.Wrap
+                                }
+                                UsbDevicePicker {
+                                    Layout.fillWidth:true
+                                    visible:win.adviceUsbExportExpanded
+                                            &&(typeof systemTools!=="undefined"&&systemTools)
+                                            &&systemTools.removableDevices.length>0
+                                    devices:(typeof systemTools!=="undefined"&&systemTools)
+                                            ?systemTools.removableDevices:[]
+                                    storage:(typeof systemTools!=="undefined"&&systemTools)?systemTools:null
+                                    writableOnly:true
+                                    caption:I18n.t("导出到")
+                                    onPicked:function(id){win.exportAdviceToUsb(id)}
+                                }
+                                CarText {
+                                    visible:win.adviceUsbExportResult!==""
+                                    text:win.adviceUsbExportResult
+                                    color:win.adviceUsbExportOk?Theme.accent:Theme.danger
+                                    fontPixelSize:Theme.fontCaption
+                                    Layout.fillWidth:true;wrapMode:Text.Wrap
+                                }
+                                CarButton {
+                                    objectName:"deleteMyAnalytics";text:I18n.t("删除我的分析数据")
+                                    onClicked:{
+                                        const result=hypervisorClient.deleteMyAnalytics()
+                                        if(result.ok) notify(I18n.t("已删除"),I18n.t("已按你的假名删除聚合贡献，其他用户不受影响"),false,I18n.t("HyperVisor"),"shield")
+                                        else notify(I18n.t("删除失败"),result.error||I18n.t("不可用"),true,I18n.t("HyperVisor"),"shield")
+                                    }
+                                }
+                                CarButton {
+                                    objectName:"exportOwnData";text:I18n.t("导出我的数据（JSON）")
+                                    onClicked:win.pendingExport="l0"
+                                }
+                                CarText {
+                                    objectName:"exportConfirmHint";visible:win.pendingExport!==""
+                                    text:I18n.t("将导出到本机导出目录，是否继续？");subdued:true;Layout.fillWidth:true;wrapMode:Text.Wrap
+                                }
+                                Flow {
+                                    objectName:"exportConfirmRow";visible:win.pendingExport!==""
+                                    Layout.fillWidth:true;spacing:Theme.gap/2
+                                    CarButton {objectName:"exportConfirmOk";text:I18n.t("确认");onClicked:{
+                                        const result=win.pendingExport==="l0"?hypervisorClient.exportL0():hypervisorClient.exportAdvice()
+                                        win.pendingExport=""
+                                        if(result.ok) notify(I18n.t("已导出"),result.truncated?I18n.t("仅导出前 5000 条：%1").arg(result.path):result.path,false,I18n.t("HyperVisor"),"shield")
+                                        else notify(I18n.t("导出失败"),result.error||I18n.t("不可用"),true,I18n.t("HyperVisor"),"shield")
+                                    }}
+                                    CarButton {objectName:"exportConfirmCancel";text:I18n.t("取消");onClicked:win.pendingExport=""}
+                                }
+                                            }
+                                        }
+                                        }
+                                    }
+                                }
+                            }
 
 
             }
