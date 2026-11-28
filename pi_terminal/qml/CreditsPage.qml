@@ -33,7 +33,8 @@ RightSlidePage {
             rows: [
                 { name: "李大琳", badge: "李", tag: I18n.t("指导") },
                 { name: "梁艳春", badge: "梁", tag: I18n.t("指导") },
-                { name: "朱天元", badge: "朱", tag: I18n.t("指导") }
+                { name: "朱天元", badge: "朱", tag: I18n.t("指导") },
+                { name: "林艺旻", badge: "林", tag: I18n.t("指导") }
             ]
         },
         {
