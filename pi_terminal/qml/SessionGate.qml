@@ -775,6 +775,7 @@ Item {
             }
             CarField {
                 id: newPinField
+                kind: "pin"
                 width: parent.width
                 placeholderText: I18n.t("新 PIN（至少 6 位）")
                 plainHint: true
@@ -785,6 +786,7 @@ Item {
             }
             CarField {
                 id: confirmPinField
+                kind: "pin"
                 width: parent.width
                 placeholderText: I18n.t("再次输入新 PIN")
                 plainHint: true

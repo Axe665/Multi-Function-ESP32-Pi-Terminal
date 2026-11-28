@@ -14,6 +14,9 @@ Popup {
     property bool symbolMode: false
     property var currentCandidates: []
     property bool dictionaryLoaded: false
+    // 键盘顶部的避让开关状态由宿主维护，这里只显示与上报。
+    property bool avoidEnabled: true
+    signal avoidToggled()
     property int candidatePage: 0
     parent:Overlay.overlay
     modal:false;dim:false;focus:false
@@ -123,6 +126,13 @@ Popup {
                     enabled:(keyboard.candidatePage+1)*4<keyboard.currentCandidates.length;Layout.minimumWidth:0;Layout.maximumWidth:48;Layout.preferredWidth:48;Layout.preferredHeight:48;padding:12;topInset:0;bottomInset:0
                     iconName:"chevron_right";glyphSize:20;label:I18n.t("下一页候选")
                     onClicked:keyboard.candidatePage++
+                }
+                IconButton {
+                    objectName:"keyboardAvoid"
+                    iconName:keyboard.avoidEnabled?"vertical_align_top":"vertical_align_bottom"
+                    label:keyboard.avoidEnabled?I18n.t("关闭键盘避让"):I18n.t("开启键盘避让")
+                    glyphSize:20;padding:0;Layout.preferredWidth:48;Layout.preferredHeight:48
+                    onClicked:keyboard.avoidToggled()
                 }
                 IconButton {objectName:"keyboardClose";iconName:"close";label:I18n.t("关闭屏幕键盘");glyphSize:20;padding:0;Layout.preferredWidth:48;Layout.preferredHeight:48;onClicked:keyboard.hide()}
             }

@@ -6,6 +6,12 @@ TextField {
     property bool auditControl: true
     // 兼容旧调用点：属性保留，但提示行为已统一（见下）。
     property bool plainHint: false
+    // 输入框类别，决定弹哪套键盘：
+    // "text" 普通文字（全键盘）、"password" 含字母的密码（全键盘 + 掩码）、
+    // "pin" 纯数字密码（九宫格数字键盘）、"quick" 功能页里的临时输入。
+    property string kind: "text"
+    readonly property bool digitOnly: kind === "pin"
+    readonly property bool masked: kind === "password" || kind === "pin"
     font.pointSize: Theme.body
     color: Theme.textOn(Theme.background)
     // 一律关掉 Material 的上浮标签：聚焦时提示文字不许“跑到上面”，

@@ -320,6 +320,7 @@ Item {
             }
             CarField { plainHint: true
                 id: bindPinField
+                kind: "pin"
                 objectName: "bindPinField"
                 Layout.fillWidth: true
                 echoMode: TextInput.Password

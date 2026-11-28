@@ -152,6 +152,7 @@ Item {
             }
             CarField {
                 id: adminPin
+                kind: "pin"
                 objectName: "lockCreateUserAdminPin"
                 Layout.fillWidth: true
                 echoMode: TextInput.Password
@@ -226,6 +227,7 @@ Item {
             }
             CarField {
                 id: newPin
+                kind: "pin"
                 objectName: "lockCreateUserPin"
                 Layout.fillWidth: true
                 echoMode: TextInput.Password

@@ -1029,6 +1029,7 @@ RightSlidePage {
             }
             CarField {
                 id: adminPinField
+                kind: "pin"
                 Layout.fillWidth: true
                 placeholderText: I18n.t("管理员 PIN")
                 echoMode: TextInput.Password

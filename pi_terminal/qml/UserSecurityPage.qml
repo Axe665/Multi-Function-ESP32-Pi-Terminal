@@ -385,6 +385,7 @@ Item {
                 CarField { plainHint: true
                     onKeyboardRequested: page.keyboardRequested()
                     id: newUserPin
+                    kind: "pin"
                     objectName: "newUserPin"
                     Layout.fillWidth: true
                     echoMode: TextInput.Password
@@ -425,6 +426,7 @@ Item {
         CarField { plainHint: true
             onKeyboardRequested: page.keyboardRequested()
             id: oldPin
+            kind: "pin"
             Layout.fillWidth: true
             visible: sessionManager.loggedIn
             echoMode: TextInput.Password
@@ -433,6 +435,7 @@ Item {
         CarField { plainHint: true
             onKeyboardRequested: page.keyboardRequested()
             id: newPin
+            kind: "pin"
             Layout.fillWidth: true
             visible: sessionManager.loggedIn
             echoMode: TextInput.Password
@@ -804,6 +807,7 @@ Item {
                 CarField { plainHint: true
                     onKeyboardRequested: page.keyboardRequested()
                     id: purgePin
+                    kind: "pin"
                     objectName: "purgePin"
                     Layout.fillWidth: true
                     visible: sessionManager.isAdmin
@@ -1634,6 +1638,7 @@ Item {
             }
             CarField {
                 id: resetNewPin
+                kind: "pin"
                 Layout.fillWidth: true
                 echoMode: TextInput.Password
                 placeholderText: I18n.t("新 PIN（至少 6 位数字）")
@@ -1641,6 +1646,7 @@ Item {
             }
             CarField {
                 id: resetNewPin2
+                kind: "pin"
                 Layout.fillWidth: true
                 echoMode: TextInput.Password
                 placeholderText: I18n.t("再输一次新 PIN")
@@ -2281,6 +2287,7 @@ Item {
             CarField {
                 onKeyboardRequested: page.keyboardRequested()
                 id: selfDeletePin
+                kind: "pin"
                 objectName: "deleteOwnPin"
                 Layout.fillWidth: true
                 echoMode: TextInput.Password
@@ -2526,6 +2533,7 @@ Item {
             CarField {
                 onKeyboardRequested: page.keyboardRequested()
                 id: adminPin
+                kind: "pin"
                 objectName: "deleteUserAdminPin"
                 Layout.fillWidth: true
                 echoMode: TextInput.Password

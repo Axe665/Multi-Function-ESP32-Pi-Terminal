@@ -67,18 +67,59 @@ ApplicationWindow {
     // 供 Popup 自己避让用：它们在 overlay 上，不在 pages 里，吃不到上面的位移。
     readonly property var virtualKeyboard: screenKeyboard
 
+    // ---- 键盘避让重写版 ----
+    // 规则：滚动优先（最近的可滚 Flickable 滚到光标），滚不动再把剩余量平移。
+    // 按真实位置判断——输入框本来就在键盘上方时不动，不再靠 section 号排除。
+    property bool keyboardAvoidEnabled: true
+    KeyboardAvoid {
+        id: keyboardAvoid
+        pageEnabled: win.keyboardAvoidEnabled
+    }
+    // 数字密码键盘：纯数字密码框（CarField.kind === "pin"）用它，与文字键盘互斥。
+    NumberPad {
+        id: numberPad
+        visible: false
+        z: 36000
+        parent: Overlay.overlay
+        x: parent ? (parent.width - width) / 2 : 0
+        y: parent ? parent.height - height - 16 : 0
+        avoidEnabled: win.keyboardAvoidEnabled
+        property Item targetField: null
+        function openFor(item) {
+            targetField = item
+            title = (item && item.placeholderText !== undefined && item.placeholderText !== "")
+                    ? item.placeholderText : I18n.t("输入密码")
+            value = ""
+            visible = true
+        }
+        function closePad() { visible = false; targetField = null }
+        onSubmitted: function(v) {
+            if (targetField) targetField.text = v
+            closePad()
+        }
+        onClosed: closePad()
+        onAvoidToggled: win.keyboardAvoidEnabled = !win.keyboardAvoidEnabled
+    }
+
     function updateKeyboardShift() {
-        if (!screenKeyboard || !screenKeyboard.visible) { keyboardShift = 0; win.pushBrowserKeyboardInset(); return }
+        // 键盘上沿：两套键盘谁可见用谁；都不在时给一个大数表示"不需要避让"。
+        let top = 1e9
+        if (screenKeyboard && screenKeyboard.visible && win.section !== 2)
+            top = screenKeyboard.y
+        if (numberPad && numberPad.visible)
+            top = Math.min(top, numberPad.y)
+        keyboardAvoid.keyboardTop = top
+
+        if (top >= 1e9) { keyboardAvoid.clear(); keyboardShift = 0; win.pushBrowserKeyboardInset(); return }
         const focusItem = win.activeFocusItem
-        if (!focusItem) { keyboardShift = 0; win.pushBrowserKeyboardInset(); return }
-        // 用「未偏移」的位置算，否则位移会自己把自己越推越远。
-        const rawBottom = focusItem.mapToItem(win.contentItem, 0, focusItem.height).y + keyboardShift
-        const keyboardTop = screenKeyboard.y
-        const overlap = rawBottom + 12 * uiScale - keyboardTop
-        keyboardShift = Math.min(Math.max(0, overlap), screenKeyboard.height + 24 * uiScale)
-        // 网页里的输入框看不到 QML 的 keyboardShift，必须把键盘高度告诉页面，
-        // 由页面自己把输入框滚出遮挡区（见 browserKeyboardScript 的 avoid()）。
-        win.pushBrowserKeyboardInset()
+        if (!focusItem) { keyboardAvoid.shift = 0; keyboardShift = 0; win.pushBrowserKeyboardInset(); return }
+        // 多行文本用光标矩形，单行用整个控件的高度。
+        // 密码框不弹拼音候选：避免把中文候选词打进密码。
+        if (screenKeyboard) screenKeyboard.chineseMode = !(focusItem.masked === true)
+        const caret = focusItem.cursorRectangle !== undefined
+                      ? focusItem.cursorRectangle : Qt.rect(0, 0, 0, 0)
+        keyboardAvoid.report(focusItem, caret)
+        keyboardShift = keyboardAvoid.shift
     }
     // 收起虚拟键盘。切标签 / 最小化 / 关闭应用时必须调：SystemTools 的
     // keyboardTarget_ 只在 FocusIn 时更新，焦点对象被隐藏后它仍指向旧的
@@ -3530,14 +3571,37 @@ ApplicationWindow {
         z:36000
         uiScale:win.uiScale
         hostWindow:win
-        onVisibleChanged:Qt.callLater(win.updateKeyboardShift)
+        avoidEnabled: win.keyboardAvoidEnabled
+        onAvoidToggled: win.keyboardAvoidEnabled = !win.keyboardAvoidEnabled
+        // 纯数字密码框不弹全键盘：焦点停在 pin 框上时改用九宫格。
+        onVisibleChanged: {
+            if (visible) {
+                const item = win.activeFocusItem
+                if (item && item.digitOnly === true) {
+                    hide()
+                    numberPad.openFor(item)
+                    return
+                }
+            }
+            Qt.callLater(win.updateKeyboardShift)
+        }
         onYChanged:Qt.callLater(win.updateKeyboardShift)
         onHeightChanged:Qt.callLater(win.updateKeyboardShift)
     }
     Connections {
         target:win
-        function onActiveFocusItemChanged(){Qt.callLater(win.updateKeyboardShift)}
+        function onActiveFocusItemChanged(){
+            const item = win.activeFocusItem
+            if (item && item.digitOnly === true) {
+                if (screenKeyboard.visible) screenKeyboard.hide()
+                numberPad.openFor(item)
+            } else if (numberPad.visible) {
+                numberPad.closePad()
+            }
+            Qt.callLater(win.updateKeyboardShift)
+        }
         function onUiScaleChanged(){Qt.callLater(win.updateKeyboardShift)}
+        function onKeyboardAvoidEnabledChanged(){Qt.callLater(win.updateKeyboardShift)}
     }
     Item {
         id:homePane;objectName:"homePane"
@@ -4763,7 +4827,7 @@ ApplicationWindow {
                         }
                     }
                     CarText {Layout.fillWidth:true;text:filesRecent?I18n.t("最近使用"):systemTools.fileDisplayPath(folder);elide:Text.ElideMiddle;maximumLineCount:1;subdued:true}
-                     CarField { id:fileSearch;objectName:"fileSearchField";visible:fileSearchVisible;Layout.fillWidth:true; Layout.minimumHeight:Theme.hit; placeholderText:I18n.t("搜索文件"); text:fileFilter; onTextChanged:if(fileFilter!==text)fileFilter=text }
+                     CarField { id:fileSearch;objectName:"fileSearchField";visible:fileSearchVisible;Layout.fillWidth:true; Layout.minimumHeight:Theme.hit; placeholderText:I18n.t("搜索文件"); text:fileFilter; onTextChanged:if(fileFilter!==text)fileFilter=text ;onKeyboardRequested:screenKeyboard.show() }
                     CarText { visible:filteredFileRows.length===0; text:fileFilter?I18n.t("没有匹配的文件"):filesRecent?I18n.t("暂无最近使用的文件"):I18n.t("当前文件夹为空"); subdued:true; Layout.fillWidth:true }
                     ScrollView {id:fileScroll;objectName:"fileScroll";Layout.fillWidth:true;Layout.fillHeight:true;Layout.minimumWidth:0;Layout.minimumHeight:48;implicitWidth:0;contentWidth:availableWidth;contentHeight:fileContent.height;clip:true
                         // ScrollView 自身不暴露 flickableDirection / boundsBehavior
@@ -5261,8 +5325,8 @@ ApplicationWindow {
                         CarText {text:I18n.t("新窗口链接（target=_blank）始终在新标签页打开，不会弹出独立窗口。");subdued:true;Layout.fillWidth:true;wrapMode:Text.Wrap}
                         CarText {text:I18n.t("搜索引擎");heading:true;Layout.fillWidth:true}
                         RowLayout {Layout.fillWidth:true
-                            CarField {id:searchEngineName;Layout.fillWidth:true;placeholderText:I18n.t("名称")}
-                            CarField {id:searchEngineTemplate;Layout.fillWidth:true;placeholderText:"https://…?q=%s"}
+                            CarField {id:searchEngineName;Layout.fillWidth:true;placeholderText:I18n.t("名称");onKeyboardRequested:screenKeyboard.show() }
+                            CarField {id:searchEngineTemplate;Layout.fillWidth:true;placeholderText:"https://…?q=%s";onKeyboardRequested:screenKeyboard.show() }
                             CarButton {text:I18n.t("添加");enabled:searchEngineName.text.length>0&&searchEngineTemplate.text.indexOf("%s")>=0
                                 onClicked:if(viperBrowser.addSearchEngine(searchEngineName.text,searchEngineTemplate.text)){searchEngineName.text="";searchEngineTemplate.text=""}}
                         }
@@ -5287,7 +5351,7 @@ ApplicationWindow {
                     headerVisible:false
                         title:I18n.t("广告过滤");subtitle:I18n.t("订阅规则与手动更新")
                         RowLayout {Layout.fillWidth:true
-                            CarField {id:filterSubscriptionUrl;Layout.fillWidth:true;placeholderText:"https://…"}
+                            CarField {id:filterSubscriptionUrl;Layout.fillWidth:true;placeholderText:"https://…";onKeyboardRequested:screenKeyboard.show() }
                             CarButton {text:I18n.t("添加订阅");enabled:filterSubscriptionUrl.text.length>0
                                 onClicked:{viperBrowser.installSubscription(filterSubscriptionUrl.text);filterSubscriptionUrl.text=""}}
                         }
@@ -5318,8 +5382,8 @@ ApplicationWindow {
                     headerVisible:false
                         title:I18n.t("Cookie");subtitle:I18n.t("手动添加、查看与清除")
                         RowLayout {Layout.fillWidth:true
-                            CarField {id:cookieRaw;Layout.fillWidth:true;placeholderText:I18n.t("Cookie 原始值")}
-                            CarField {id:cookieOrigin;Layout.fillWidth:true;placeholderText:"https://example.com"}
+                            CarField {id:cookieRaw;Layout.fillWidth:true;placeholderText:I18n.t("Cookie 原始值");onKeyboardRequested:screenKeyboard.show() }
+                            CarField {id:cookieOrigin;Layout.fillWidth:true;placeholderText:"https://example.com";onKeyboardRequested:screenKeyboard.show() }
                             CarButton {text:I18n.t("添加");enabled:cookieRaw.text.length>0&&cookieOrigin.text.length>0
                                 onClicked:if(viperBrowser.setCookie(cookieRaw.text,cookieOrigin.text)){cookieRaw.text=""}}
                         }
@@ -6401,6 +6465,7 @@ ApplicationWindow {
 
                 ScrollView {id:notesScroll;Layout.fillWidth:true;Layout.fillHeight:true;Layout.minimumHeight:80;clip:true
                     TextArea {id:noteEditor;text:documentFormatter.richText(noteText,false);textFormat:TextEdit.RichText;selectByMouse:true;persistentSelection:true;wrapMode:Text.Wrap;font.pointSize:Theme.body;color:"#1f1f1f";selectionColor:Theme.accent;selectedTextColor:Theme.accentInk;padding:16;topPadding:16;bottomPadding:16;topInset:0;bottomInset:0
+                    TapHandler { onTapped: screenKeyboard.show() }
                         background:Rectangle {color:"#fffdf8";radius:Theme.shapeSmall}
                     }
                 }
@@ -7218,7 +7283,7 @@ ApplicationWindow {
         background:GlassSurface {color:Theme.surface;radius:Theme.shapeExtraLarge;borderColor:Theme.outline}
         contentItem:ColumnLayout {spacing:Theme.gap
             CarText {text:I18n.t("将当前网页保存为 PDF");heading:true;Layout.fillWidth:true}
-            CarField {id:browserPdfPath;Layout.fillWidth:true;placeholderText:I18n.t("PDF 文件路径")}
+            CarField {id:browserPdfPath;Layout.fillWidth:true;placeholderText:I18n.t("PDF 文件路径");onKeyboardRequested:screenKeyboard.show() }
             Flow {Layout.fillWidth:true;spacing:Theme.gap
                 CarButton {text:I18n.t("取消");onClicked:browserPdfDialog.close()}
                 CarButton {text:I18n.t("保存");accent:true;enabled:browserPdfPath.text.endsWith(".pdf")
@@ -7280,7 +7345,7 @@ ApplicationWindow {
                     CarText {text:browserBookmarks.length+I18n.t(" 项");subdued:true}
                     IconButton {iconName:"close";label:I18n.t("关闭书签");onClicked:bookmarkDialog.close()}
                 }
-                CarField {id:bookmarkSearch;width:bookmarkColumn.width;placeholderText:I18n.t("搜索网址");text:bookmarkFilter;onTextChanged:bookmarkFilter=text}
+                CarField {id:bookmarkSearch;width:bookmarkColumn.width;placeholderText:I18n.t("搜索网址");text:bookmarkFilter;onTextChanged:bookmarkFilter=text;onKeyboardRequested:screenKeyboard.show() }
                 CarText {visible:browserBookmarks.length===0;text:I18n.t("暂无书签。在浏览器中点收藏即可添加。");subdued:true;width:bookmarkColumn.width}
                 CarText {visible:browserBookmarks.length>0 && bookmarkList.count===0;text:I18n.t("没有匹配的书签");subdued:true;width:bookmarkColumn.width}
                 ListView {
@@ -7409,7 +7474,7 @@ ApplicationWindow {
         contentItem:Flickable {clip:true;contentWidth:width;contentHeight:operationContents.implicitHeight
         ColumnLayout {id:operationContents;width:parent.width;spacing:Theme.gap
             CarText {visible:fileOperation==="delete";text:I18n.t("删除 ")+fileSelection+"？";Layout.fillWidth:true;wrapMode:Text.Wrap}
-            CarField {id:operationName;visible:fileOperation!=="delete";Layout.fillWidth:true;placeholderText:I18n.t("名称");onAccepted:completeFileOperation()}
+            CarField {id:operationName;visible:fileOperation!=="delete";Layout.fillWidth:true;placeholderText:I18n.t("名称");onAccepted:completeFileOperation();onKeyboardRequested:screenKeyboard.show() }
             CarText {visible:!!fileOperationError;text:fileOperationError;Layout.fillWidth:true;wrapMode:Text.Wrap;color:Theme.warning}
             Flow {Layout.fillWidth:true;spacing:Theme.gap
                 IconButton {iconName:"close";label:I18n.t("取消");onClicked:fileOperationDialog.close()}
@@ -7428,7 +7493,7 @@ ApplicationWindow {
             ColumnLayout {
                 id:editorColumn;anchors.fill:parent;spacing:4
                 CarText {text:I18n.t("文件编辑");heading:true;Layout.fillWidth:true}
-                CarField {id:editedName;text:filePath;readOnly:true;Layout.fillWidth:true;placeholderText:I18n.t("文件名称")}
+                CarField {id:editedName;text:filePath;readOnly:true;Layout.fillWidth:true;placeholderText:I18n.t("文件名称");onKeyboardRequested:screenKeyboard.show() }
                 CarText {visible:fileDialog.saveError!=="";text:fileDialog.saveError;Layout.fillWidth:true;wrapMode:Text.Wrap}
                 Flow {Layout.fillWidth:true;spacing:Theme.gap
                     IconButton {id:saveFileButton;iconName:"save";label:I18n.t("保存文件");filled:true;enabled:fileEditable;onClicked:{if(systemTools.write(filePath,documentFormatter.serialize(viewer.textDocument,/\.html?$/i.test(filePath)))){refreshFiles();fileDialog.close()}else fileDialog.saveError=I18n.t("保存失败：请检查写入权限、文件路径及 64 KiB 文本大小限制。")}}
@@ -7442,6 +7507,7 @@ ApplicationWindow {
                         implicitWidth:48*uiScale;leftPadding:20*uiScale;rightPadding:20*uiScale;minimumSize:0.2
                         contentItem:Rectangle {implicitWidth:8*uiScale;color:Theme.accent;radius:Theme.shapeSmall}
                     }
+                    TapHandler { onTapped: screenKeyboard.show() }
                     TextArea {id:viewer;readOnly:!fileEditable;wrapMode:Text.Wrap;textFormat:/\.html?$/i.test(filePath)?TextEdit.RichText:TextEdit.PlainText;selectByMouse:true;persistentSelection:true;font.pointSize:Theme.body;color:textFormat===TextEdit.RichText?"#1f1f1f":Theme.foreground
                         padding:Theme.gap;topPadding:16;bottomPadding:16;topInset:0;bottomInset:0;selectionColor:Theme.accent;selectedTextColor:Theme.accentInk
                         background:Rectangle {color:viewer.textFormat===TextEdit.RichText?"#fffdf8":Theme.background}}
