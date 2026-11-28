@@ -3945,7 +3945,6 @@ ApplicationWindow {
                     // 浏览器页没有窗口标题栏了，关闭应用的入口放在这一行最左端。
                     // 用 close 图标而不是箭头：旁边紧挨着就是「后退」，两个箭头
                     // 并排会分不清哪个是回桌面、哪个是回上一页。
-                    IconButton {objectName:"browserCloseApp";iconName:"close";label:I18n.t("关闭应用，返回桌面");onClicked:{announce(I18n.t("关闭当前应用"));closeApp()}}
                     // 不再用 canGoBack 决定 enabled：页面加载中它会是 false，按钮
                     // 提前灰掉，用户点了没反应也看不出为什么（"有时无法返回"）。
                     // 现在永远可点，点下去再判断，并给出明确状态。
@@ -4173,6 +4172,7 @@ ApplicationWindow {
                     // 跨域 iframe / 只读文档里会失效，也绕过了站点自己的编辑逻辑。
                     // 图标集里没有 copy/cut/paste，这里只放文字，靠 48dp 高度保证
                     // 触摸热区（设备没有鼠标，别用小号菜单项）。
+                    IconButton {objectName:"browserCloseApp";iconName:"close";label:I18n.t("关闭应用，返回桌面");onClicked:{announce(I18n.t("关闭当前应用"));closeApp()}}
                     Menu {
                         id:browserContextMenu;objectName:"browserContextMenu";parent:Overlay.overlay
                         width:Math.min(280,win.width-24);padding:8;margins:8
