@@ -87,6 +87,37 @@ ApplicationWindow {
         onAvoidToggled: win.keyboardAvoidEnabled = !win.keyboardAvoidEnabled
     }
     // 调试入口：不依赖真实输入框，单独把数字键盘拉起来验证组件本身。
+    // 助手页点开模块：把模块页容器借过来，铺满整屏。
+    function openAdviceModule(instance) {
+        let card = null
+        const cards = (typeof connectionManager !== "undefined" && connectionManager)
+                      ? connectionManager.cards : []
+        for (let i = 0; i < cards.length; ++i)
+            if (cards[i].instance === instance) card = cards[i]
+        if (!card || !card.ready) return
+        adviceModulePanel.instance = instance
+        adviceModulePanel.moduleTitle = card.title || instance
+        adviceModulePanel.open = true
+        Qt.callLater(function() {
+            modulePageHost.setActions(card.actions || [])
+            modulePageHost.setNetworkInstance(instance)
+            modulePageHost.setPackageId(connectionManager.modulePackageId(instance))
+            modulePageHost.setContainer(adviceModuleHost)
+            modulePageHost.load(Qt.url(connectionManager.pageProvider.page(instance)),
+                                connectionManager.pageProvider.model(instance),
+                                {background:Theme.background, surface:Theme.surface,
+                                 foreground:Theme.foreground, accent:Theme.accent,
+                                 scale:win.uiScale})
+        })
+    }
+    function closeAdviceModule() {
+        adviceModulePanel.open = false
+        // 容器还给功能页：pageChanged 会重新挂回 moduleLoader。
+        Qt.callLater(function() {
+            if (typeof moduleLoader !== "undefined" && moduleLoader)
+                modulePageHost.setContainer(moduleLoader)
+        })
+    }
     function debugOpenNumberPad() { openNumberPad(null) }
     function debugNumberPadState() {
         return JSON.stringify({visible:numberPad.opened, w:numberPad.width, h:numberPad.height,
@@ -3629,6 +3660,48 @@ ApplicationWindow {
     }
 
     // ---- 建议助手面板：从左下角展开，主页缩小右移避让（见 homePane.transform）----
+    // 助手页「模块」卡片点开后：整屏右滑覆盖，显示该模块的 QML 页面。
+    // 必须挂在 contentItem 层级：助手面板本身只占左半 512，放进面板里只能滑出半屏。
+    RightSlidePage {
+        id:adviceModulePanel
+        objectName:"adviceModulePanel"
+        width:win.contentItem.width
+        height:win.contentItem.height
+        z:40000
+        open:false
+        property string instance:""
+        property string moduleTitle:""
+        onCloseRequested:win.closeAdviceModule()
+
+        Rectangle {anchors.fill:parent;color:Theme.background}
+        RowLayout {
+            id:adviceModuleHeader
+            x:Theme.margin;y:Theme.margin
+            width:Math.max(240,adviceModulePanel.width-Theme.margin*2)
+            spacing:Theme.gap/2
+            IconButton {objectName:"adviceModuleBack";iconName:"arrow_back";label:I18n.t("返回");onClicked:win.closeAdviceModule()}
+            CarText {Layout.fillWidth:true;heading:true;elide:Text.ElideRight;text:adviceModulePanel.moduleTitle}
+        }
+        Flickable {
+            id:adviceModuleFlick
+            anchors.left:parent.left;anchors.right:parent.right
+            anchors.top:adviceModuleHeader.bottom;anchors.bottom:parent.bottom
+            anchors.margins:Theme.margin;anchors.topMargin:Theme.gap/2
+            clip:true
+            contentWidth:width
+            contentHeight:adviceModuleHost.height+Theme.gap
+            boundsBehavior:Flickable.StopAtBounds
+            flickableDirection:Flickable.VerticalFlick
+            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+            Item {
+                id:adviceModuleHost
+                width:adviceModuleFlick.width
+                height:modulePageHost.pageHeight > 0 ? modulePageHost.pageHeight
+                      : Math.max(400, adviceModuleFlick.height)
+            }
+        }
+    }
+
     AdviceWidgetsPanel {
         id:adviceWidgetPanel
         objectName:"adviceWidgetsPanelHost"
@@ -3640,6 +3713,8 @@ ApplicationWindow {
         bottomInset:0
         z:24
         onCloseRequested:opened=false
+        // 模块页里的卡片被点开：整屏覆盖显示模块页面。
+        onModulePageRequested:function(instance){win.openAdviceModule(instance)}
         // 面板底部两个入口都进「智能建议与模型」设置页，而不是只停在设置首页。
         // 先切到设置应用当背景，再滑入建议设置页；用 callLater 等切换完成，
         // 否则滑入动画会被页面切换覆盖。

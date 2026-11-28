@@ -32,6 +32,17 @@ Item {
 
     signal closeRequested()
     signal settingsRequested()
+    // 点开某个已连接模块：由 Main 接管，在助手之上整屏显示它的 QML 页面。
+    signal modulePageRequested(string instance)
+    // 已连接的模块列表（connectionManager.cards 里 ready 的那些）。
+    readonly property var readyModules: {
+        const out = []
+        const cards = (typeof connectionManager !== "undefined" && connectionManager)
+                      ? connectionManager.cards : []
+        for (let i = 0; i < cards.length; ++i)
+            if (cards[i] && cards[i].ready) out.push(cards[i])
+        return out
+    }
 
     // 面板固定占屏幕左半边：主页让出等宽、内容按剩余宽度重排（不整体缩放，
     // 以免字号跟着变小）。半宽是产品要求，别再按内容多少回调窄。
@@ -1079,6 +1090,60 @@ Item {
                             id: mgmtCards
                             width: mgmtScroll.width
                             spacing: Theme.gap
+
+                            // ---- 已连接模块：点开就在助手界面整屏显示它的页面 ----
+                            CarText {
+                                Layout.fillWidth: true
+                                visible: panel.readyModules.length > 0
+                                text: I18n.t("已连接的模块")
+                                fontPixelSize: Theme.fontLabel
+                                subdued: true
+                            }
+                            GridLayout {
+                                Layout.fillWidth: true
+                                columns: 2
+                                rowSpacing: Theme.gap; columnSpacing: Theme.gap
+                                visible: panel.readyModules.length > 0
+                                Repeater {
+                                    model: panel.readyModules
+                                    delegate: Rectangle {
+                                        required property var modelData
+                                        Layout.fillWidth: true
+                                        Layout.preferredHeight: 132 * Theme.scaleFactor
+                                        radius: Theme.shapeLarge
+                                        color: modMouse.containsMouse ? Theme.surfaceContainerHigh : Theme.surfaceContainer
+                                        border.width: 1
+                                        border.color: modMouse.containsMouse ? Theme.accent : Theme.outlineVariant
+                                        RowLayout {
+                                            anchors.fill: parent; anchors.margins: Theme.gap; spacing: Theme.gap
+                                            Rectangle {
+                                                Layout.preferredWidth: 48 * Theme.scaleFactor
+                                                Layout.preferredHeight: width
+                                                radius: width / 2
+                                                color: Qt.darker(modelData.accentColor || Theme.accent, 2.1)
+                                                border.color: Qt.lighter(modelData.accentColor || Theme.accent, 1.15)
+                                                MaterialIcon { anchors.centerIn: parent; width: 25 * Theme.scaleFactor; height: width
+                                                               name: modelData.iconName || "extension"; light: true }
+                                            }
+                                            ColumnLayout {
+                                                Layout.fillWidth: true; spacing: 4
+                                                CarText { Layout.fillWidth: true; text: modelData.title || modelData.instance
+                                                         fontPixelSize: Theme.fontStrong; elide: Text.ElideRight }
+                                                CarText { Layout.fillWidth: true; text: I18n.t("已连接，点开查看模块页面")
+                                                         fontPixelSize: Theme.fontCaption; color: Theme.outline; elide: Text.ElideRight }
+                                            }
+                                            MaterialIcon { Layout.preferredWidth: Theme.icon; Layout.preferredHeight: Theme.icon
+                                                           name: "chevron_right"; light: true }
+                                        }
+                                        MouseArea {
+                                            id: modMouse
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            onClicked: panel.modulePageRequested(modelData.instance)
+                                        }
+                                    }
+                                }
+                            }
 
                             CarText {
                                 Layout.fillWidth: true
