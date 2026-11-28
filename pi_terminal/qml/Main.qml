@@ -78,49 +78,19 @@ ApplicationWindow {
     // 数字密码键盘：纯数字密码框（CarField.kind === "pin"）用它，与文字键盘互斥。
     NumberPad {
         id: numberPad
-        visible: false
-        z: 36000
-        parent: Overlay.overlay
-        x: parent ? (parent.width - width) / 2 : 0
-        y: parent ? parent.height - height - 16 : 0
         avoidEnabled: win.keyboardAvoidEnabled
-        property Item targetField: null
-        function openFor(item) {
-            targetField = item
-            title = (item && item.placeholderText !== undefined && item.placeholderText !== "")
-                    ? item.placeholderText : I18n.t("输入密码")
-            value = ""
-            visible = true
-        }
-        function closePad() { visible = false; targetField = null }
         onSubmitted: function(v) {
             if (targetField) targetField.text = v
             closePad()
         }
-        onClosed: closePad()
         onAvoidToggled: win.keyboardAvoidEnabled = !win.keyboardAvoidEnabled
     }
-
-    function updateKeyboardShift() {
-        // 键盘上沿：两套键盘谁可见用谁；都不在时给一个大数表示"不需要避让"。
-        let top = 1e9
-        if (screenKeyboard && screenKeyboard.visible && win.section !== 2)
-            top = screenKeyboard.y
-        if (numberPad && numberPad.visible)
-            top = Math.min(top, numberPad.y)
-        keyboardAvoid.keyboardTop = top
-
-        if (top >= 1e9) { keyboardAvoid.clear(); keyboardShift = 0; win.pushBrowserKeyboardInset(); return }
-        const focusItem = win.activeFocusItem
-        if (!focusItem) { keyboardAvoid.shift = 0; keyboardShift = 0; win.pushBrowserKeyboardInset(); return }
-        // 多行文本用光标矩形，单行用整个控件的高度。
-        // 密码框不弹拼音候选：避免把中文候选词打进密码。
-        if (screenKeyboard) screenKeyboard.chineseMode = !(focusItem.masked === true)
-        const caret = focusItem.cursorRectangle !== undefined
-                      ? focusItem.cursorRectangle : Qt.rect(0, 0, 0, 0)
-        keyboardAvoid.report(focusItem, caret)
-        keyboardShift = keyboardAvoid.shift
+    // 打开数字密码键盘：先收起文字键盘，两者永远不同屏。
+    function openNumberPad(item) {
+        if (screenKeyboard && screenKeyboard.visible) screenKeyboard.hide()
+        win.openNumberPad(item)
     }
+
     // 收起虚拟键盘。切标签 / 最小化 / 关闭应用时必须调：SystemTools 的
     // keyboardTarget_ 只在 FocusIn 时更新，焦点对象被隐藏后它仍指向旧的
     // RenderWidget/输入框，键盘继续把按键送进已经不可见的页面。
@@ -3576,7 +3546,7 @@ ApplicationWindow {
                 const item = win.activeFocusItem
                 if (item && item.digitOnly === true) {
                     hide()
-                    numberPad.openFor(item)
+                    win.openNumberPad(item)
                     return
                 }
             }
@@ -3586,13 +3556,19 @@ ApplicationWindow {
         onHeightChanged:Qt.callLater(win.updateKeyboardShift)
     }
     Connections {
+        target: numberPad
+        function onOpenedChanged() { Qt.callLater(win.updateKeyboardShift) }
+        function onYChanged() { Qt.callLater(win.updateKeyboardShift) }
+        function onHeightChanged() { Qt.callLater(win.updateKeyboardShift) }
+    }
+    Connections {
         target:win
         function onActiveFocusItemChanged(){
             const item = win.activeFocusItem
             if (item && item.digitOnly === true) {
                 if (screenKeyboard.visible) screenKeyboard.hide()
-                numberPad.openFor(item)
-            } else if (numberPad.visible) {
+                win.openNumberPad(item)
+            } else if (numberPad.opened) {
                 numberPad.closePad()
             }
             Qt.callLater(win.updateKeyboardShift)
