@@ -88,9 +88,13 @@ SettingsGroup {
         id: wifiPassword
         objectName: "networkWifiPassword"
         Layout.fillWidth: false
-        Layout.maximumWidth: parent ? parent.width : implicitWidth
-        Layout.preferredWidth: Math.max(wifiPasswordMetrics.width, contentWidth)
-                                + leftPadding + rightPadding
+        // 上限就是原来那一整行；parent 还没量出宽度时退回内容宽，
+        // 不能给 0，否则输入框宽度为 0、点都点不到。
+        Layout.preferredWidth: {
+            const want = Math.max(wifiPasswordMetrics.width, contentWidth) + leftPadding + rightPadding
+            const cap = parent ? parent.width : 0
+            return cap > 0 ? Math.min(want, cap) : want
+        }
         placeholderText: I18n.t("WiFi 密码（选中网络后填）")
         echoMode: TextInput.Password
         onKeyboardRequested: root.keyboardRequested()

@@ -35,6 +35,8 @@ Item {
     // -1 = 不分区的整体视图。UserSecurityView 总会传 0..5；单独实例化本页
     // （配对 UI 测试、设计预览）时没有分区概念，五组同时显示。
     property int section: -1
+    // 由 UserSecurityView 透传：嵌在设置里时隐藏自己的返回键。
+    property bool embedded: false
     readonly property bool showAllSections: page.section < 0
     signal closeRequested()
     // 账户真正删掉之后发一次：宿主据此拉起等待层（至少 4 秒）再切下一个界面。

@@ -369,6 +369,22 @@ void schedule(const QCommandLineParser &options, QObject *root, QQuickWindow *wi
             qInfo()<<"DEBUG_OPEN_PIN ok="<<ok<<" state="<<vis.toString();
         });
     }
+    // 通用截图：不走 --preview-page / --debug-page 的启动路径（比如空库进向导）
+    // 也能在启动层卸载后抓一张，用来核对 OOBE 这类一次性界面。
+    if(options.isSet("screenshot") && window
+       && !options.isSet("preview-page") && !options.isSet("debug-page")) {
+        const QString shotPath = options.value("screenshot");
+        auto *shotTimer = new QTimer(window);
+        shotTimer->setInterval(250);
+        QObject::connect(shotTimer, &QTimer::timeout, window, [window, shotPath, shotTimer] {
+            if (!window->property("startupComplete").toBool()) return;
+            shotTimer->stop();
+            shotTimer->deleteLater();
+            window->grabWindow().save(shotPath);
+            qInfo().noquote() << "PLAIN_SCREENSHOT" << shotPath;
+        });
+        shotTimer->start();
+    }
     if(options.isSet("preview-page")) {
         const int page=options.value("preview-page").toInt();
         // 设置页的分类：-1 = 停在分类列表（默认）。

@@ -209,13 +209,6 @@ ApplicationWindow {
         z:45000
         visible:win.deletingAccount
     }
-    Connections {
-        target:userSecurityView
-        function onAccountDeleted(lastAdmin) {
-            win.deletingAccount=true
-            accountDeleteWaitTimer.restart()
-        }
-    }
     // 访客点灰显入口时的"无权限"说明。z 必须高于 SessionGate(20000)，
     // 因为 Popup 渲染在窗口 overlay 上，z 不跟随父元素。
     //
@@ -1626,8 +1619,7 @@ ApplicationWindow {
                  11:{entryId:"tv",title:I18n.t("网络电视"),iconName:"tv",accentColor:"#ff7a59",route:11,instance:"",ready:true},
                  12:{entryId:"time",title:I18n.t("时间"),iconName:"schedule",accentColor:"#8f7bff",route:12,instance:"",ready:true},
                  13:{entryId:"voice",title:I18n.t("语音音色"),iconName:"volume_up",accentColor:"#10b7a8",route:13,instance:"",ready:true},
-                 14:{entryId:"weather",title:I18n.t("天气"),iconName:"wb_cloudy",accentColor:"#35a9ff",route:14,instance:"",ready:true},
-                 15:{entryId:"users",title:I18n.t("用户与权限"),iconName:"person_add",accentColor:"#8f7bff",route:15,instance:"",ready:true}})[page]
+                 14:{entryId:"weather",title:I18n.t("天气"),iconName:"wb_cloudy",accentColor:"#35a9ff",route:14,instance:"",ready:true}})[page]
         // 临时会话的权限边界：设置、连接管理、用户与权限仍然出现在主界面，
         // 但灰显、点开只弹"无权限"。灰显只是第一层，真正的拒绝在
         // SessionManager/securityService 里（隐藏入口从来不是安全边界）。
@@ -2691,7 +2683,7 @@ ApplicationWindow {
     function connectionStateLabel(state) { return connectionManager.stateLabel(state) }
     function stateText(state) { return I18n.t(connectionManager.stateLabel(state)) }
     // 应用卡片的默认顺序（内置应用）；编辑模式确认后会以 layout/apps 覆盖。
-    readonly property var appDefaultRoutes: [2,3,1,4,6,7,8,9,10,12,15,14,11]
+    readonly property var appDefaultRoutes: [2,3,1,4,6,7,8,9,10,12,14,11]
     readonly property var appDefaultOrder: {
         const ids = []
         for (let route of appDefaultRoutes) ids.push(builtin(route).entryId)
@@ -5214,10 +5206,6 @@ ApplicationWindow {
                                     onClicked:{
                                         // 开发者选项 / 关于本机：直接打开它们自己的右滑页，
                                         // 不再先进一个只有「打开…」按钮的中间页。
-                                        if (settingsCard.modelData.action==="userSecurity") {
-                                            win.launch({entryId:"users",title:I18n.t("用户与权限"),iconName:"person_add",accentColor:"#8f7bff",route:15,instance:"",ready:true})
-                                            return
-                                        }
                                         if (settingsCard.modelData.action==="adviceSettings") { win.adviceSettingsOpen=true; return }
                                         if (settingsCard.modelData.action==="developer") { win.developerPanelOpen=true; return }
                                         if (settingsCard.modelData.action==="about") { win.aboutDeviceOpen=true; return }
@@ -5243,6 +5231,8 @@ ApplicationWindow {
                 // 三级页面（分类 → 子分类卡片 → 子页）的返回顺序：
                 // 先退当前子页，再退分类页，最后才关设置。
                 function closeLayer() {
+                    // 用户与权限嵌在这里，它自己的二级页要先退，再退设置子页。
+                    if (win.settingsSection===5 && userSecurityView.goBack()) return
                     if (displayPanel.open) { displayPanel.open=false; return }
                     if (securityPanel.open) { securityPanel.open=false; return }
                     if (categoryPanel.open) { closeCategory(); return }
@@ -5290,6 +5280,8 @@ ApplicationWindow {
                     id:networkWifiPage
                     WifiSettings {
                         headerVisible:false
+                        // 密码框点一下要弹键盘；这个信号以前没人接，点了没反应。
+                        onKeyboardRequested: screenKeyboard.show()
                         onNotifyRequested:function(title,message,important){notify(title,message,important,I18n.t("网络"),"wifi")}
                     }
                 }
@@ -5504,7 +5496,10 @@ ApplicationWindow {
                     x:Theme.margin;y:Theme.margin
                     width:Math.max(240,settingsDetail.width-Theme.margin*2)
                     spacing:Theme.gap/2
-                    IconButton {objectName:"settingsDetailBack";iconName:"arrow_back";label:I18n.t("返回");onClicked:settingsDetail.closeLayer()}
+                    IconButton {objectName:"settingsDetailBack";iconName:"arrow_back";label:I18n.t("返回")
+                        // 用户与权限进了自己的二级页：返回交给它，宿主这条让位。
+                        visible: !(win.settingsSection===5 && userSecurityView.section>=0)
+                        onClicked:settingsDetail.closeLayer()}
                     CarText {
                         id:settingsDetailTitle
                         Layout.fillWidth:true
@@ -5674,6 +5669,29 @@ ApplicationWindow {
 
 
                         // ---- 网络与连接：WiFi / 联网权限 / 热点 三张子卡 ----
+                        // ---- 用户与权限（原主页应用，整块搬进设置；视图本身原封不动）----
+                        Item {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: win.settingsSection===5 ? settingsDetailFlick.height : 0
+                            visible: win.settingsSection===5
+
+                            UserSecurityView {
+                                id: userSecurityView
+                                objectName: "userSecurityView"
+                                anchors.fill: parent
+                                active: win.settingsSection===5
+                                embedded: true
+                                uiScale: win.uiScale
+                                onKeyboardRequested: if(!screenKeyboard.visible) screenKeyboard.show()
+                                onKeyboardDismissed: screenKeyboard.hide()
+                                // 删掉账户后拉起等待层：信号就地接，Main 根作用域够不到这个 id。
+                                onAccountDeleted: function(lastAdmin) {
+                                    win.deletingAccount = true
+                                    accountDeleteWaitTimer.restart()
+                                }
+                            }
+                        }
+
                         SettingsSubPage {
                             id:networkSub
                             Layout.fillWidth:true
@@ -6674,9 +6692,6 @@ ApplicationWindow {
         WeatherTools {id:weatherPage;objectName:"weatherToolsPage";active:win.section===14 && win.phase!=="home";uiScale:win.uiScale;weatherEngine:weatherEngineBackend
             onKeyboardRequested:if(!screenKeyboard.visible)screenKeyboard.show()
             onAnnounceRequested:function(text){win.announce(text)}}
-        UserSecurityView {id:userSecurityView;objectName:"userSecurityView";active:win.section===15 && win.phase!=="home";uiScale:win.uiScale
-            onKeyboardRequested:if(!screenKeyboard.visible)screenKeyboard.show()
-            onKeyboardDismissed:screenKeyboard.hide()}
             }
             // 智能建议与模型设置页：从设置主页的分类卡滑入，或从建议助手面板底部入口进来。
             AdviceSettingsPage {

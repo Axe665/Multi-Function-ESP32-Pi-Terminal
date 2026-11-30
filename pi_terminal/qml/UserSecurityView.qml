@@ -12,6 +12,14 @@ Item {
     objectName: "userSecurityView"
 
     property bool active: false
+    // 嵌入设置详情页时为 true：二级页不再自带返回键，返回交给宿主的逐层逻辑，
+    // 避免左侧同时出现两个返回箭头。
+    property bool embedded: false
+    // 宿主逐层返回时调用：还在二级页就退回去，返回 true。
+    function goBack() {
+        if (section >= 0) { detail.open = false; return true }
+        return false
+    }
     property real uiScale: 1
     // -1 = 主页；0..5 = 二级页分区。
     property int section: -1
@@ -80,6 +88,7 @@ Item {
 
             UserSecurityPage {
                 id: pageContent
+                embedded: view.embedded
                 x: Theme.margin
                 y: Theme.margin
                 width: Math.max(240, detail.width - Theme.margin * 2)
