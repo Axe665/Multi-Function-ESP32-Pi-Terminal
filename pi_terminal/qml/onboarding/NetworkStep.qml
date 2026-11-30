@@ -32,11 +32,12 @@ Item {
     property bool noticeIsError: false
 
     // 三格信号强度（Win11 那种「几格」的表达；nmcli 给的是 0-100）
-    function signalBars(signal) {
-        if (signal >= 70) return "▮▮▮▮"
-        if (signal >= 45) return "▮▮▮"
-        if (signal >= 20) return "▮▮"
-        return "▮"
+    // 与设置页 WiFi 列表同一套四档（≥75 / 50–74 / 25–49 / <25）。
+    function signalIcon(signal) {
+        if (signal >= 75) return "signal_wifi_4_bar"
+        if (signal >= 50) return "network_wifi_3_bar"
+        if (signal >= 25) return "network_wifi_2_bar"
+        return "network_wifi_1_bar"
     }
 
     function pickNetwork(ssid, security, connected) {
@@ -196,10 +197,11 @@ Item {
                         anchors.rightMargin: Theme.gap
                         spacing: Theme.gap * 0.6
 
-                        Text {
-                            text: step.signalBars(Number(modelData.signal || 0))
-                            color: modelData.connected ? Theme.accent : Theme.secondary
-                            font.pointSize: Theme.body * 0.8
+                        MaterialIcon {
+                            Layout.preferredWidth: 18 * Theme.scaleFactor
+                            Layout.preferredHeight: 18 * Theme.scaleFactor
+                            name: step.signalIcon(Number(modelData.signal || 0))
+                            light: true
                         }
                         Text {
                             Layout.fillWidth: true
@@ -208,12 +210,12 @@ Item {
                             font.pointSize: Theme.body
                             elide: Text.ElideRight
                         }
-                        Text {
+                        MaterialIcon {
                             visible: !!modelData.security && modelData.security !== "--"
-                            text: I18n.t("加密")
-                            color: Theme.secondary
-                            opacity: 0.66
-                            font.pointSize: Theme.body * 0.78
+                            Layout.preferredWidth: 16 * Theme.scaleFactor
+                            Layout.preferredHeight: 16 * Theme.scaleFactor
+                            name: "lock"
+                            light: true
                         }
                         Text {
                             visible: !!modelData.connected
