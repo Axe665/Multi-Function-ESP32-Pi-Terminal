@@ -344,10 +344,10 @@ Item {
         // ---- 添加用户：默认收起，点按钮展开（Android 的「添加用户」）。----
         CarButton {
             objectName: "addUserButton"
-            Layout.fillWidth: true
-            Layout.preferredHeight: Theme.hit
             visible: sessionManager.isAdmin
             text: page.addUserOpen ? I18n.t("取消添加") : I18n.t("添加用户")
+            iconName: page.addUserOpen ? "close" : "person_add"
+            compact: true
             accent: !page.addUserOpen
             onClicked: {
                 page.addUserOpen = !page.addUserOpen
@@ -399,9 +399,9 @@ Item {
                 }
                 CarButton {
                     objectName: "createUserButton"
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: Theme.hit
                     text: I18n.t("创建")
+                    iconName: "person_add"
+                    compact: true
                     accent: true
                     onClicked: page.createUser()
                 }
@@ -443,21 +443,20 @@ Item {
         }
         CarButton {
             objectName: "changePinButton"
-            Layout.fillWidth: true
-            Layout.preferredHeight: Theme.hit
             visible: sessionManager.loggedIn
             text: I18n.t("保存新 PIN")
+            iconName: "lock"
+            compact: true
             onClicked: page.changePin()
         }
         // 忘记旧 PIN 时的自救路径：恢复码验证通过后重设 PIN，不需要旧 PIN。
         // 恢复码不轮换——它封装的是同一个 DB key，用户手里那份继续有效。
         CarButton {
             objectName: "resetPinWithCodeButton"
-            Layout.fillWidth: true
-            Layout.preferredHeight: Theme.hit
             visible: sessionManager.loggedIn
-            text: I18n.t("忘记 PIN？用恢复码重置")
-            buttonColor: "transparent"
+            text: I18n.t("用恢复码重置 PIN")
+            iconName: "refresh"
+            compact: true
             onClicked: {
                 page.resetPinError = ""
                 resetCode.text = ""
@@ -607,11 +606,11 @@ Item {
                 }
                 CarButton {
                     objectName: "exportDatabaseButton"
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: Theme.hit
                     visible: sessionManager.loggedIn
                     enabled: page.exportUsbId !== "" && !page.backupBusy
                     text: I18n.t("导出数据库")
+                    iconName: "download"
+                    compact: true
                     accent: true
                     onClicked: page.exportDatabase()
                 }
@@ -678,11 +677,11 @@ Item {
                 }
                 CarButton {
                     objectName: "createBackupButton"
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: Theme.hit
                     visible: sessionManager.loggedIn
                     enabled: page.backupUsbId !== "" && !page.backupBusy
                     text: I18n.t("备份当前用户")
+                    iconName: "save"
+                    compact: true
                     onClicked: page.createBackup()
                 }
 
@@ -764,11 +763,11 @@ Item {
                 }
                 CarButton {
                     objectName: "restoreBackupButton"
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: Theme.hit
                     visible: sessionManager.loggedIn
                     enabled: page.restoreFileLocation !== "" && !page.backupBusy
                     text: I18n.t("从备份恢复")
+                    iconName: "history"
+                    compact: true
                     onClicked: page.requestRestore()
                 }
             }
@@ -816,11 +815,12 @@ Item {
                 }
                 CarButton {
                     objectName: "purgeDataButton"
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: Theme.hit
                     visible: sessionManager.isAdmin
                     enabled: !page.backupBusy
                     text: I18n.t("清空本用户数据")
+                    iconName: "delete"
+                    compact: true
+                    danger: true
                     onClicked: page.requestPurge()
                 }
             }
@@ -895,10 +895,10 @@ Item {
             }
             CarButton {
                 objectName: "addReadingButton"
-                Layout.fillWidth: true
-                Layout.preferredHeight: Theme.hit
                 visible: sessionManager.loggedIn
                 text: I18n.t("保存读数")
+                iconName: "save"
+                compact: true
                 accent: true
                 onClicked: page.addReading()
             }
@@ -942,10 +942,10 @@ Item {
             }
             CarButton {
                 objectName: "refreshReadingsButton"
-                Layout.fillWidth: true
-                Layout.preferredHeight: Theme.hit
                 visible: sessionManager.loggedIn
                 text: I18n.t("刷新读数")
+                iconName: "refresh"
+                compact: true
                 onClicked: page.refreshReadings()
             }
 
@@ -1010,12 +1010,13 @@ Item {
                 }
                 CarButton {
                     objectName: "deleteOwnAccountButton"
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: Theme.hit
                     visible: sessionManager.loggedIn
                     enabled: page.canDeleteOwnAccount
                     opacity: enabled ? 1.0 : 0.55
                     text: I18n.t("删除我的账户")
+                    iconName: "delete"
+                    compact: true
+                    danger: true
                     buttonColor: enabled ? Theme.dangerContainer : Theme.disabledSurface
                     onClicked: selfDeleteDialog.open()
                 }
@@ -1663,13 +1664,16 @@ Item {
             RowLayout {
                 Layout.fillWidth: true
                 Item { Layout.fillWidth: true }
-                CarButton { text: I18n.t("取消"); onClicked: resetPinDialog.close() }
+                CarButton { text: I18n.t("取消"); compact: true; onClicked: resetPinDialog.close() }
                 CarButton {
                     objectName: "confirmResetPin"
                     text: I18n.t("重置 PIN")
+                    iconName: "refresh"
+                    compact: true
                     accent: true
                     onClicked: page.submitRecoveryReset()
                 }
+                Item { Layout.fillWidth: true }
             }
         }
     }
@@ -1801,10 +1805,11 @@ Item {
             RowLayout {
                 Layout.fillWidth: true
                 spacing: Theme.gap / 2
+                Item { Layout.fillWidth: true }
                 CarButton {
                     objectName: "restoreFinalCancel"
-                    Layout.fillWidth: true
                     text: I18n.t("取消")
+                    compact: true
                     onClicked: {
                         page.pendingRestorePassword = ""
                         restoreFinalConfirm.close()
@@ -1812,11 +1817,13 @@ Item {
                 }
                 CarButton {
                     objectName: "restoreFinalConfirm"
-                    Layout.fillWidth: true
                     text: I18n.t("确认恢复")
-                    buttonColor: Theme.dangerContainer
+                    iconName: "check"
+                    compact: true
+                    danger: true
                     onClicked: page.confirmRestore()
                 }
+                Item { Layout.fillWidth: true }
             }
         }
     }
@@ -1983,19 +1990,22 @@ Item {
                     RowLayout {
                         Layout.fillWidth: true
                         spacing: Theme.gap / 2
+                        Item { Layout.fillWidth: true }
                         CarButton {
                             objectName: "deleteConfirmCancel"
-                            Layout.fillWidth: true
                             text: I18n.t("取消")
+                            compact: true
                             onClicked: deleteConfirm.close()
                         }
                         CarButton {
                             objectName: "deleteConfirmAccept"
-                            Layout.fillWidth: true
                             text: I18n.t("永久删除")
-                            buttonColor: Theme.dangerContainer
+                            iconName: "delete_forever"
+                            compact: true
+                            danger: true
                             onClicked: page.executeDelete()
                         }
+                        Item { Layout.fillWidth: true }
                     }
                 }
             }
@@ -2037,19 +2047,22 @@ Item {
             RowLayout {
                 Layout.fillWidth: true
                 spacing: Theme.gap / 2
+                Item { Layout.fillWidth: true }
                 CarButton {
                     objectName: "purgeCancel"
-                    Layout.fillWidth: true
                     text: I18n.t("取消")
+                    compact: true
                     onClicked: purgeConfirm.close()
                 }
                 CarButton {
                     objectName: "purgeConfirm"
-                    Layout.fillWidth: true
                     text: I18n.t("确认清空")
+                    iconName: "check"
+                    compact: true
                     accent: true
                     onClicked: page.confirmPurge()
                 }
+                Item { Layout.fillWidth: true }
             }
                 }
             }

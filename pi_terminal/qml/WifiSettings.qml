@@ -52,8 +52,9 @@ SettingsGroup {
         Layout.fillWidth: true
         spacing: Theme.gap / 2
         CarButton {
+            iconName: "wifi"
+            compact: true
             objectName: "networkWifiScan"
-            Layout.fillWidth: true
             text: systemTools.wifiScanning ? I18n.t("扫描中…") : I18n.t("扫描 WiFi")
             // 连接中不允许再扫描：两条 nmcli 同步调用会互相阻塞/串结果。
             enabled: !systemTools.wifiScanning && !systemTools.wifiConnecting

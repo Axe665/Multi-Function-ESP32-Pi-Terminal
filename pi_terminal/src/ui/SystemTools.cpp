@@ -755,6 +755,23 @@ QUrl SystemTools::monochromeIcon(const QString &name, bool white) const {
     const QUrl source(QString("data:image/svg+xml;base64,")+QString::fromLatin1(svg.toUtf8().toBase64()));
     cache.insert(key,source);return source;
 }
+QUrl SystemTools::tintedIcon(const QString &name, const QColor &color) const {
+    if(!color.isValid())return monochromeIcon(name,true);
+    static QHash<QString,QUrl> cache;
+    static const QRegularExpression valid("^[a-z0-9_]+$");
+    const auto icon=valid.match(name).hasMatch()?name:QString("extension");
+    const auto key=icon+"/"+color.name(QColor::HexRgb);
+    if(cache.contains(key))return cache.value(key);
+    QFile file(":/icons/material/light/"+icon+".svg");
+    if(!file.exists())file.setFileName(":/icons/material/dark/"+icon+".svg");
+    if(!file.exists())file.setFileName(":/icons/material/light/extension.svg");
+    if(!file.open(QIODevice::ReadOnly))return {};
+    QString svg=QString::fromUtf8(file.readAll());
+    static const QRegularExpression paint("(fill|stroke)=\"#[0-9a-fA-F]{3,8}\"");
+    svg.replace(paint,QString("\\1=\"%1\"").arg(color.name(QColor::HexRgb)));
+    const QUrl source(QString("data:image/svg+xml;base64,")+QString::fromLatin1(svg.toUtf8().toBase64()));
+    cache.insert(key,source);return source;
+}
 QUrl SystemTools::wallpaper() const {
     const auto path=settings_.value("wallpaper").toString();
     return !path.isEmpty() && QFileInfo(path).isFile() && QFileInfo(path).isReadable() ? QUrl::fromLocalFile(path) : QUrl{};

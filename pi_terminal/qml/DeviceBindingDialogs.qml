@@ -206,11 +206,15 @@ Item {
                 spacing: Theme.gap / 2
                 Item { Layout.fillWidth: true }
                 CarButton {
+                    iconName: "hourglass_empty"
+                    compact: true
                     objectName: "deviceBindingUseOnce"
                     text: I18n.t("仅本次使用")
                     onClicked: conflictPopup.close()
                 }
                 CarButton {
+                    iconName: "send"
+                    compact: true
                     objectName: "deviceBindingRequestAccess"
                     text: I18n.t("发送绑定请求")
                     accent: true

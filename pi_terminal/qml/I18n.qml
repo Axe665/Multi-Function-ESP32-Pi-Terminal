@@ -378,7 +378,7 @@ QtObject {
         "当前文件夹为空":"Folder is empty", "文件夹":"Folder", " 项":" items", "，已选择 ":" - Selected ",
         "搜索设置":"Search settings", "清除搜索":"Clear search", "显示与个性化":"Display & personalization",
         "壁纸、应用卡片与屏幕文字":"Wallpaper, cards and text", "壁纸，":"Wallpaper - ", "默认背景":"Default background",
-        "选择图片":"Choose image", "恢复默认":"Reset", "界面不透明度":"Window background opacity",
+        "插入演示设备":"Insert demo device", "选择图片":"Choose image", "恢复默认":"Reset", "界面不透明度":"Window background opacity",
         "界面比例，":"UI scale - ", "标准":"Normal", "大字":"Large", "更大":"Extra large",
         "晓晓":"Xiaoxiao", "云扬":"Yunyang", "云希":"Yunxi",
         "香澄":"Kasumi", "多惠":"Tae", "里美":"Rimi", "沙绫":"Saaya", "有咲":"Arisa", "彩":"Aya",

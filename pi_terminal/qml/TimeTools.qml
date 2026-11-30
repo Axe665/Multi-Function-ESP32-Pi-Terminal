@@ -857,8 +857,9 @@ Item {
                         width: parent ? parent.width : implicitWidth
                         spacing: Theme.gap / 2
                         CarButton {
+                            iconName: "pause"
+                            compact: true
                             objectName: "timerToggle"
-                            Layout.fillWidth: true
                             accent: !root.timerRunning
                             text: root.timerRunning ? I18n.t("暂停")
                                 : root.timerRemainingMs > 0 && root.timerRemainingMs < root.timerTotalMs ? I18n.t("继续") : I18n.t("开始")
@@ -955,8 +956,9 @@ Item {
                     Layout.fillWidth: true
                     spacing: Theme.gap / 2
                     CarButton {
+                        iconName: "pause"
+                        compact: true
                         objectName: "stopwatchToggle"
-                        Layout.fillWidth: true
                         accent: !root.stopwatchRunning
                         text: root.stopwatchRunning ? I18n.t("暂停") : (root.stopwatchElapsedMs > 0 ? I18n.t("继续") : I18n.t("开始"))
                         onClicked: root.toggleStopwatch()
@@ -1298,6 +1300,8 @@ Item {
                                 onClicked: root.cancelAlarmEdit()
                             }
                             CarButton {
+                                iconName: "alarm"
+                                compact: true
                                 objectName: "alarmAddButton"
                                 accent: true
                                 text: root.editingAlarm ? I18n.t("保存修改") : I18n.t("添加闹钟")
@@ -1542,6 +1546,8 @@ Item {
                             text: I18n.t("支持 mp3 / wav / m4a / ogg；只列出这些格式，且受文件管理沙箱限制。")
                         }
                         CarButton {
+                            iconName: "notifications"
+                            compact: true
                             objectName: "ringtoneUseDefault"
                             text: I18n.t("使用默认铃声")
                             onClicked: {

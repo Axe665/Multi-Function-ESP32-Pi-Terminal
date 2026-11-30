@@ -32,6 +32,8 @@ void configure(QCommandLineParser &parser) {
                        // 调试：往窗口里注入一次鼠标点击（逻辑坐标 x,y）。
                        // xdotool 的 XTest 事件在 XWayland 下进不了 QQuickWindow。
                        {"debug-click", "Debug: simulate one mouse click at logical x,y", "pos"},
+                       // 延时切页：--preview-page 在 700ms 就切，冷启动时根对象可能还没就绪。
+                       {"debug-page", "Debug: switch to page N after startup settles", "n"},
                        {"debug-open-pin", "Debug: open the number password pad"},
                        {"debug-usb", "Debug: open the USB insert dialog"},
                        // 开发者选项「测试模式」的发现清单（与面板同一套逻辑），用于核对同步。

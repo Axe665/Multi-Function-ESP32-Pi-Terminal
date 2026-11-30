@@ -607,6 +607,8 @@ ColumnLayout {
             // 只能删配置目录重来。这里清掉本地配对状态与证书/私钥，
             // 边侧的设备记录留待管理员在边处理。
             CarButton {
+                iconName: "link_off"
+                compact: true
                 objectName: "edgeUnpairButton"
                 visible: edgePairing.paired
                 text: I18n.t("断开当前边")
@@ -640,6 +642,8 @@ ColumnLayout {
                 Layout.fillWidth: true
                 spacing: Theme.gap / 2
                 CarButton {
+                    iconName: "search"
+                    compact: true
                     objectName: "edgeDiscoverButton"
                     text: edgeDiscovery.scanning ? I18n.t("扫描中…") : I18n.t("扫描局域网")
                     enabled: !edgeDiscovery.scanning
@@ -715,6 +719,8 @@ ColumnLayout {
                 spacing: Theme.gap / 2
                 visible: root.pairAddress.length > 0
                 CarButton {
+                    iconName: "send"
+                    compact: true
                     objectName: "edgePairSubmitInline"
                     text: I18n.t("提交配对码")
                     accent: true

@@ -722,6 +722,8 @@ Item {
                                 onAccepted: if (root.engine) root.engine.search(root.searchText)
                             }
                             CarButton {
+                                iconName: "search"
+                                compact: true
                                 text: root.engine && root.engine.searching ? I18n.t("搜索中…") : I18n.t("搜索")
                                 enabled: root.engine !== null && !root.engine.searching && root.searchText.trim() !== ""
                                 onClicked: if (root.engine) root.engine.search(root.searchText)

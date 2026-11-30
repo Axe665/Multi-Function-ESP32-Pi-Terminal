@@ -218,6 +218,8 @@ public:
     QUrl wallpaper() const;
     Q_INVOKABLE QColor wallpaperColor(double x, double y, double width, double height) const;
     Q_INVOKABLE QUrl monochromeIcon(const QString &name, bool white) const;
+    // 任意单色着色：危险操作要把图标染成 Theme.danger，二值化的 monochromeIcon 做不到。
+    Q_INVOKABLE QUrl tintedIcon(const QString &name, const QColor &color) const;
     Q_INVOKABLE bool setWallpaper(const QUrl &url);
     Q_INVOKABLE bool setFileWallpaper(const QString &relative);
     Q_INVOKABLE void captureKeyboardTarget();

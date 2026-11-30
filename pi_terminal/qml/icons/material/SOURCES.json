@@ -119,6 +119,10 @@
     "sha256": "3d123c4af97beff4ce2ff047abee8aba4cf03816743c40b07d843d6a84aad601",
     "source": "https://raw.githubusercontent.com/google/material-design-icons/master/src/file/cloud/materialiconsround/24px.svg"
   },
+  "cloud_sync": {
+    "sha256": "c7ec2eb6c7b370fb224220433524fe14df3419ecfc4da741f5847c659a250d65",
+    "source": "https://raw.githubusercontent.com/google/material-design-icons/master/src/file/cloud_sync/materialiconsround/24px.svg"
+  },
   "crop_square": {
     "sha256": "810c7b35d0269c05778fb877438ff1a2731487e557edc3366514518de9f96ce6",
     "source": "https://raw.githubusercontent.com/google/material-design-icons/master/src/image/crop_square/materialiconsround/24px.svg"
@@ -130,6 +134,10 @@
   "delete": {
     "sha256": "2a678d7381d9ea99b67168a68465226e25303b3daa605c39ed609df331d878b2",
     "source": "https://raw.githubusercontent.com/google/material-design-icons/master/src/action/delete/materialiconsround/24px.svg"
+  },
+  "delete_forever": {
+    "sha256": "fd77605745ba62e3b91480676ff4716086a189144fff8d860627b5d82f9f478a",
+    "source": "https://raw.githubusercontent.com/google/material-design-icons/master/src/action/delete_forever/materialiconsround/24px.svg"
   },
   "download": {
     "sha256": "2a5b7e9769f5c9dbad819c838337c18cf82574df9a1872bac2c19af2f1875936",
@@ -243,6 +251,10 @@
     "sha256": "8db8dc0e0c12af59f6683195fcadf8c71978234191bf73ed5fc2a9647da06d07",
     "source": "https://raw.githubusercontent.com/google/material-design-icons/master/src/content/remove/materialiconsround/24px.svg"
   },
+  "restart_alt": {
+    "sha256": "c57138588d289a05cb8e1629b4ccb77a4bf843858552852dcc151517219c6796",
+    "source": "https://raw.githubusercontent.com/google/material-design-icons/master/src/device/restart_alt/materialiconsround/24px.svg"
+  },
   "save": {
     "sha256": "95499d1d1af7439cfe4aac424f0c1f227f6ed2349b30a99a0271488d33610f4b",
     "source": "https://raw.githubusercontent.com/google/material-design-icons/master/src/content/save/materialiconsround/24px.svg"
@@ -250,6 +262,10 @@
   "schedule": {
     "sha256": "2e80aa02c4bdd45b90fe052812bc17c75e26640c0c525400b50b7b68661afb90",
     "source": "https://raw.githubusercontent.com/google/material-design-icons/master/src/action/schedule/materialiconsround/24px.svg"
+  },
+  "send": {
+    "sha256": "fb91e1d33e4edc2a30f72067a7ca2ca1a9ec88c50105ac9e06fcd44f9df06c2c",
+    "source": "https://raw.githubusercontent.com/google/material-design-icons/master/src/content/send/materialiconsround/24px.svg"
   },
   "settings": {
     "sha256": "eb96a784975ee5908f123ee3cefc9707f7f1b150c764fda77aaa6a2e144034ce",

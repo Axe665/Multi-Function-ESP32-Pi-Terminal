@@ -363,6 +363,8 @@ ApplicationWindow {
                     onClicked: edgePairDialog.close()
                 }
                 CarButton {
+                    iconName: "send"
+                    compact: true
                     id: submitBtn
                     objectName: "edgePairSubmit"
                     text: I18n.t("提交配对码")
@@ -653,12 +655,14 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 spacing: Theme.gap / 2
                 CarButton {
-                    Layout.fillWidth: true
+                    iconName: "description"
+                    compact: true
                     text: I18n.t("选择单个文件")
                     onClicked: { writeScopeDialog.close(); moduleWriteFileDialog.open() }
                 }
                 CarButton {
-                    Layout.fillWidth: true
+                    iconName: "folder"
+                    compact: true
                     text: I18n.t("选择目录")
                     onClicked: { writeScopeDialog.close(); moduleWriteFolderDialog.open() }
                 }
@@ -3609,16 +3613,7 @@ ApplicationWindow {
                     return
                 }
             }
-            Qt.callLater(win.updateKeyboardShift)
         }
-        onYChanged:Qt.callLater(win.updateKeyboardShift)
-        onHeightChanged:Qt.callLater(win.updateKeyboardShift)
-    }
-    Connections {
-        target: numberPad
-        function onOpenedChanged() { Qt.callLater(win.updateKeyboardShift) }
-        function onYChanged() { Qt.callLater(win.updateKeyboardShift) }
-        function onHeightChanged() { Qt.callLater(win.updateKeyboardShift) }
     }
     Connections {
         target:win
@@ -3630,10 +3625,7 @@ ApplicationWindow {
             } else if (numberPad.opened) {
                 numberPad.closePad()
             }
-            Qt.callLater(win.updateKeyboardShift)
         }
-        function onUiScaleChanged(){Qt.callLater(win.updateKeyboardShift)}
-        function onKeyboardAvoidEnabledChanged(){Qt.callLater(win.updateKeyboardShift)}
     }
     Item {
         id:homePane;objectName:"homePane"
@@ -5437,7 +5429,7 @@ ApplicationWindow {
                             }
                         }
                         Flow {Layout.fillWidth:true;spacing:Theme.gap
-                            CarButton {text:I18n.t("清除浏览缓存");onClicked:viperBrowser.clearCache()}
+                            CarButton {text:I18n.t("清除浏览缓存");onClicked:viperBrowser.clearCache(); iconName: "clear"; compact: true }
                             CarButton {text:I18n.t("保存设置");onClicked:viperBrowser.setPreference("homePage",browserHomePage.text)}
                         }
                     }
@@ -5455,7 +5447,7 @@ ApplicationWindow {
                                 onClicked:{viperBrowser.installSubscription(filterSubscriptionUrl.text);filterSubscriptionUrl.text=""}}
                         }
                         Flow {Layout.fillWidth:true;spacing:Theme.gap
-                            CarButton {text:I18n.t("更新全部规则");onClicked:viperBrowser.updateSubscriptions()}
+                            CarButton {text:I18n.t("更新全部规则");onClicked:viperBrowser.updateSubscriptions(); iconName: "cloud_sync"; compact: true }
                             CarText {text:viperBrowser.subscriptions.length+I18n.t(" 项");subdued:true}
                         }
                         ListView {Layout.fillWidth:true;Layout.preferredHeight:Math.min(220*uiScale,contentHeight);clip:true;spacing:Theme.gap/2;model:viperBrowser.subscriptions
@@ -5788,7 +5780,7 @@ ApplicationWindow {
                                                 Flow {Layout.fillWidth:true;spacing:Theme.gap/2
                                                     CarButton {objectName:"wallpaperChoose";text:I18n.t("选择图片");onClicked:wallpaperPicker.open()}
                                                     CarButton {text:I18n.t("恢复默认");enabled:systemTools.wallpaper.toString()!=="";onClicked:systemTools.setWallpaper("")}
-                                                    CarButton {text:I18n.t("界面不透明度");onClicked:opacityDialog.open()}
+                                                    CarButton {text:I18n.t("界面不透明度");onClicked:opacityDialog.open(); iconName: "tune"; compact: true }
                                                 }
                                             }
 
@@ -5817,7 +5809,7 @@ ApplicationWindow {
                                                 iconName:"language";accentColor:"#27b7c5";title:I18n.t("语言 / Language")
                                                 Flow {Layout.fillWidth:true;spacing:Theme.gap/2
                                                     CarButton {text:I18n.t("简体中文");checked:systemTools.uiLanguage==="zh";onClicked:systemTools.setUiLanguage("zh")}
-                                                    CarButton {objectName:"englishChoose";text:"English";checked:systemTools.uiLanguage==="en";onClicked:systemTools.setUiLanguage("en")}
+                                                    CarButton {objectName:"englishChoose";text:"English";checked:systemTools.uiLanguage==="en";onClicked:systemTools.setUiLanguage("en"); iconName: "language"; compact: true }
                                                 }
                                             }
 
@@ -5937,8 +5929,10 @@ ApplicationWindow {
                                 // 方案 §8.3 的默认口径：个性化开 / 群体关 / L1-out 开。
                                 // 三个开关逐个改很麻烦，且原来没有回默认值的入口。
                                 CarButton {
+                                    iconName: "refresh"
+                                    compact: true
                                     objectName:"privacyResetDefaults"
-                                    text:I18n.t("恢复默认（个性化开、群体分析关、L1-out 开）")
+                                    text:I18n.t("恢复默认")
                                     onClicked:{
                                         privacySettings.resetToDefaults()
                                         notify(I18n.t("已恢复默认"),I18n.t("个性化开、群体分析关、L1-out 开"),false,I18n.t("隐私"),"shield")
@@ -5996,6 +5990,8 @@ ApplicationWindow {
                                     Layout.fillWidth:true;wrapMode:Text.Wrap
                                 }
                                 CarButton {
+                                    iconName: "download"
+                                    compact: true
                                     objectName:"exportAdviceReport"
                                     text:win.adviceUsbExportExpanded?I18n.t("收起 U 盘列表"):I18n.t("导出建议报告")
                                     onClicked:{
@@ -6030,6 +6026,9 @@ ApplicationWindow {
                                     Layout.fillWidth:true;wrapMode:Text.Wrap
                                 }
                                 CarButton {
+                                    iconName: "delete"
+                                    compact: true
+                                    danger: true
                                     objectName:"deleteMyAnalytics";text:I18n.t("删除我的分析数据")
                                     onClicked:{
                                         const result=hypervisorClient.deleteMyAnalytics()
@@ -6038,6 +6037,8 @@ ApplicationWindow {
                                     }
                                 }
                                 CarButton {
+                                    iconName: "download"
+                                    compact: true
                                     objectName:"exportOwnData";text:I18n.t("导出我的数据（JSON）")
                                     onClicked:win.pendingExport="l0"
                                 }
@@ -7123,7 +7124,7 @@ ApplicationWindow {
                 CarText {text:I18n.t("模块界面：")+Math.round(systemTools.moduleOpacity*100)+"%";Layout.fillWidth:true}
                 Slider {objectName:"moduleOpacitySlider";Layout.fillWidth:true;implicitHeight:Theme.hit;from:0;to:1;stepSize:0.01;value:systemTools.moduleOpacity;Accessible.name:I18n.t("模块界面不透明度");onMoved:systemTools.setModuleOpacity(value)}
                 Flow {Layout.fillWidth:true;spacing:Theme.gap
-                    CarButton {text:I18n.t("恢复 65%");onClicked:{systemTools.setLauncherOpacity(0.65);systemTools.setModuleOpacity(0.65)}}
+                    CarButton {text:I18n.t("恢复 65%");onClicked:{systemTools.setLauncherOpacity(0.65);systemTools.setModuleOpacity(0.65)} iconName: "refresh"; compact: true }
                     CarButton {text:I18n.t("完成");onClicked:opacityDialog.close()}
                 }
             }
@@ -7175,6 +7176,8 @@ ApplicationWindow {
             id:systemActionsColumn;width:parent.width;spacing:Theme.gap
             CarText {text:I18n.t("系统控制");heading:true;Layout.fillWidth:true}
             CarButton {
+                iconName: "restart_alt"
+                compact: true
                 id:rebootPiButton;text:I18n.t("重启树莓派");Layout.fillWidth:true;enabled:!systemTools.powerActionBusy
                 contentItem:RowLayout {spacing:Theme.gap
                     MaterialIcon {name:"refresh";Layout.preferredWidth:Theme.icon;Layout.preferredHeight:Theme.icon;light:Theme.textOn(rebootPiButton.buttonColor)==="#ffffff"}
@@ -7183,6 +7186,8 @@ ApplicationWindow {
                 onClicked:{pendingPowerAction="reboot";systemActionsDialog.close();powerConfirm.open()}
             }
             CarButton {
+                iconName: "power"
+                compact: true
                 id:powerOffPiButton;text:I18n.t("关闭树莓派");Layout.fillWidth:true;enabled:!systemTools.powerActionBusy
                 contentItem:RowLayout {spacing:Theme.gap
                     MaterialIcon {name:"power";Layout.preferredWidth:Theme.icon;Layout.preferredHeight:Theme.icon;light:Theme.textOn(powerOffPiButton.buttonColor)==="#ffffff"}
@@ -7558,8 +7563,12 @@ ApplicationWindow {
             Flow {Layout.fillWidth:true;spacing:Theme.gap
                 // 默认动作是"返回"，继续访问必须是次级样式，避免误触。
                 CarButton {objectName:"browserCertificateCancel";text:I18n.t("返回安全页面");accent:true
+                    iconName: "arrow_back"
+                    compact: true
                     onClicked:win.rejectBrowserCertificate()}
                 CarButton {objectName:"browserCertificateAccept";text:I18n.t("仍然继续（不安全）")
+                    iconName: "arrow_forward"
+                    compact: true
                     onClicked:win.acceptBrowserCertificate()}
             }
         }

@@ -316,10 +316,15 @@ void schedule(const QCommandLineParser &options, QObject *root, QQuickWindow *wi
             const auto parts = step.split(",");
             if(parts.size()!=2) continue;
             const QPointF pos(parts[0].toDouble(), parts[1].toDouble());
-            QTimer::singleShot(delay, root, [window,pos] {
+            // 绑在 window 上而不是 root：登录成功会重建根对象，
+            // 绑 root 的后续点击会被一起取消，只能点到登录页为止。
+            QTimer::singleShot(delay, window, [window,pos] {
                 QMouseEvent press(QEvent::MouseButtonPress,pos,window->mapToGlobal(pos.toPoint()),
                                   Qt::LeftButton,Qt::LeftButton,Qt::NoModifier);
                 QCoreApplication::sendEvent(window,&press);
+                // press/release 必须同帧连发：中间让出事件循环会让 QQuickAbstractButton
+                // 的 pressed 状态过期，clicked 不再触发（登录 PIN 就点不动了）。
+                // TapHandler 收不到合成事件是另一回事，用 --debug-page 直达页面绕开。
                 QMouseEvent release(QEvent::MouseButtonRelease,pos,window->mapToGlobal(pos.toPoint()),
                                     Qt::LeftButton,Qt::NoButton,Qt::NoModifier);
                 QCoreApplication::sendEvent(window,&release);
@@ -327,6 +332,28 @@ void schedule(const QCommandLineParser &options, QObject *root, QQuickWindow *wi
             });
             delay += 600;
         }
+    }
+    if(options.isSet("debug-page")) {
+        // 冷启动 + 登录完成大约要 9–10 秒，留足余量再切页，免得点到锁屏上。
+        const int page=options.value("debug-page").toInt();
+        const int settingsSection=options.isSet("preview-settings")
+            ? options.value("preview-settings").toInt() : -1;
+        const QString shot=options.value("screenshot");
+        QTimer::singleShot(12000, window, [window,page,settingsSection,shot] {
+            const bool ok=settingsSection>=0
+                ? QMetaObject::invokeMethod(window,"auditPageWithSettings",
+                                            Q_ARG(QVariant,QVariant(page)),
+                                            Q_ARG(QVariant,QVariant(settingsSection)))
+                : QMetaObject::invokeMethod(window,"auditPage",Q_ARG(QVariant,QVariant(page)));
+            qInfo()<<"DEBUG_PAGE"<<page<<"section="<<settingsSection<<"ok="<<ok;
+            // 外部截图工具在 XWayland 下抓不到合成内容，直接让窗口自己抓。
+            if(!shot.isEmpty()) {
+                QTimer::singleShot(6000, window, [window,shot] {
+                    window->grabWindow().save(shot);
+                    qInfo().noquote()<<"DEBUG_SCREENSHOT"<<shot;
+                });
+            }
+        });
     }
     if(options.isSet("debug-usb")) {
         QTimer::singleShot(4000, root, [root] {

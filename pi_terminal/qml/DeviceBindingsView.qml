@@ -136,9 +136,11 @@ Item {
                         }
                         // 没有桥板硬件时的自测入口：--demo 才出现，生产不可见。
                         CarButton {
+                            iconName: "add"
+                            compact: true
                             objectName: "deviceBindingsInsertDemo"
                             visible: typeof desktopDebug !== "undefined" && desktopDebug
-                            text: I18n.t("插入演示设备（--demo）")
+                            text: I18n.t("插入演示设备")
                             onClicked: deviceBindingUi.insertDemoDevice()
                         }
                     }

@@ -192,8 +192,9 @@ Item {
                     text: I18n.t("测试音色由本地零样本模型逐音节生成，声调与音质不如正式音色；关闭测试模式会自动切回晓晓。")
                 }
                 CarButton {
+                    iconName: "close"
+                    compact: true
                     objectName: "voiceDisableTestMode"
-                    Layout.fillWidth: true
                     text: I18n.t("关闭测试模式")
                     onClicked: disableTestMode.open()
                 }

@@ -263,6 +263,8 @@ SettingsGroup {
             text: settings.statusText
         }
         CarButton {
+            iconName: "refresh"
+            compact: true
             objectName: "timeSyncReset"
             visible: settings.timeSync ? settings.timeSync.syncedOnce : false
             text: I18n.t("恢复内置时区")

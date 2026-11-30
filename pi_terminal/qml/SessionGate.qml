@@ -802,6 +802,8 @@ Item {
                 fontPixelSize: Theme.fontLabel; wrapMode: Text.Wrap
             }
             CarButton {
+                iconName: "lock"
+                compact: true
                 width: parent.width
                 text: I18n.t("保存新 PIN")
                 accent: true

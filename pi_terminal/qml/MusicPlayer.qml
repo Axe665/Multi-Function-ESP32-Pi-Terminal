@@ -770,13 +770,12 @@ Item {
                     // 做的是同一件事（都是 root.parentFolder()），在 1024×600 下
                     // 两条同时可见，看着像重复的返回键。目录向上只保留顶栏那一个：
                     // 它还要兼任在线歌单的「返回歌单」，侧栏这条没有独立职责。
-                    CarButton { visible: root.mode === "online"; text: I18n.t("我创建的歌单"); buttonColor: down ? "#383838" : hovered ? "#282828" : "#181818"; textColor: enabled ? "#ffffff" : "#b3b3b3"; width: sidebarContents.width; enabled: !!musicService.account && !musicService.busy; onClicked: root.showMyPlaylists("created") }
-                    CarButton { visible: root.mode === "online"; text: I18n.t("我收藏的歌单"); buttonColor: down ? "#383838" : hovered ? "#282828" : "#181818"; textColor: enabled ? "#ffffff" : "#b3b3b3"; width: sidebarContents.width; enabled: !!musicService.account && !musicService.busy; onClicked: root.showMyPlaylists("collected") }
+                    CarButton { visible: root.mode === "online"; text: I18n.t("我创建的歌单"); buttonColor: down ? "#383838" : hovered ? "#282828" : "#181818"; textColor: enabled ? "#ffffff" : "#b3b3b3"; width: sidebarContents.width; enabled: !!musicService.account && !musicService.busy; onClicked: root.showMyPlaylists("created"); iconName: "view_list"; compact: true }
+                    CarButton { visible: root.mode === "online"; text: I18n.t("我收藏的歌单"); buttonColor: down ? "#383838" : hovered ? "#282828" : "#181818"; textColor: enabled ? "#ffffff" : "#b3b3b3"; width: sidebarContents.width; enabled: !!musicService.account && !musicService.busy; onClicked: root.showMyPlaylists("collected"); iconName: "bookmark"; compact: true }
                 }
             }
 
             Rectangle {
-                Layout.fillWidth: true
                 Layout.fillHeight: true
                 radius: Theme.shapeLarge
                 color: "#121212"
@@ -909,8 +908,23 @@ Item {
                             RowLayout {
                                 Layout.fillWidth: true
                                  visible: !musicService.account
-                                 CarButton { text: I18n.t("配置 API"); buttonColor: down ? "#383838" : "#242424"; textColor: "#ffffff"; Layout.fillWidth: true; onClicked: apiEndpointDialog.open() }
-                                 CarButton { text: I18n.t("扫码登录"); buttonColor: down ? "#16b84d" : "#1ed760"; textColor: "#07120b"; enabled: !musicService.busy; Layout.fillWidth: true; onClicked: { musicService.login(); loginDialog.open() } }
+                                CarButton {
+                                    text: I18n.t("配置 API")
+                                    buttonColor: down ? "#383838" : "#242424"
+                                    textColor: "#ffffff"
+                                    iconName: "settings"
+                                    compact: true
+                                    onClicked: apiEndpointDialog.open()
+                                }
+                                CarButton {
+                                    text: I18n.t("扫码登录")
+                                    buttonColor: down ? "#16b84d" : "#1ed760"
+                                    textColor: "#07120b"
+                                    enabled: !musicService.busy
+                                    iconName: "photo_camera"
+                                    compact: true
+                                    onClicked: { musicService.login(); loginDialog.open() }
+                                }
                             }
                              BusyIndicator { running: musicService.busy; visible: running; Layout.alignment: Qt.AlignHCenter; Layout.preferredWidth: 36 * root.uiScale; Layout.preferredHeight: 36 * root.uiScale }
                              MusicText { text: root.statusText || musicService.error; visible: text !== ""; color: Theme.warning; wrapMode: Text.Wrap; Layout.fillWidth: true }

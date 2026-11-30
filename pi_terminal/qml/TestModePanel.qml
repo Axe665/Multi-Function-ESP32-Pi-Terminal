@@ -237,6 +237,8 @@ RightSlidePage {
                                     anchors.verticalCenter: parent.verticalCenter
                                     spacing: Theme.gap / 2
                                     CarButton {
+                                        iconName: "play_arrow"
+                                        compact: true
                                         text: "Run all"
                                         visible: modelData.type === "group"
                                         onClicked: page.requestGroup(modelData.group)
@@ -314,7 +316,7 @@ RightSlidePage {
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
                 spacing: Theme.gap / 2
-                CarButton { text: "Cancel"; onClicked: confirmDialog.close() }
+                CarButton { text: "Cancel"; onClicked: confirmDialog.close(); iconName: "close"; compact: true }
                 CarButton { text: "Run"; accent: true; onClicked: page.confirmRun() }
             }
         }

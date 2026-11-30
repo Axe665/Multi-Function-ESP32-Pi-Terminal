@@ -32,7 +32,6 @@ SettingsGroup {
     // 绑死成只读、点击只走 onClicked，显示与状态才不会错位。
     CarButton {
         objectName: "networkMasterSwitch"
-        Layout.fillWidth: true
         enabled: sessionManager.isAdmin
         text: networkGate.enabled
               ? I18n.t("联网总闸：已开启")
@@ -58,7 +57,8 @@ SettingsGroup {
 
     CarButton {
         objectName: "openNetworkPermissions"
-        Layout.fillWidth: true
+        iconName: "lan"
+        compact: true
         visible: sessionManager.isAdmin
         text: I18n.t("管理各功能联网")
         onClicked: root.manageRequested()

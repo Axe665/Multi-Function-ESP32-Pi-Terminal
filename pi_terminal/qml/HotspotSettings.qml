@@ -17,6 +17,8 @@ SettingsGroup {
         Layout.fillWidth: true
         spacing: Theme.gap / 2
         CarButton {
+            iconName: "wifi"
+            compact: true
             text: systemTools.hotspotBusy ? I18n.t("处理中") : I18n.t("开启热点")
             enabled: !systemTools.hotspotBusy
                      && (!systemTools.deviceStatus.hotspotKnown || !systemTools.deviceStatus.hotspotActive)

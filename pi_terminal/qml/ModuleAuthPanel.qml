@@ -144,6 +144,8 @@ Item {
                     elide: Text.ElideRight
                 }
                 CarButton {
+                    iconName: "undo"
+                    compact: true
                     visible: kind === "cap"
                     text: granted ? I18n.t("撤销授权") : I18n.t("授予")
                     enabled: sessionManager.isAdmin

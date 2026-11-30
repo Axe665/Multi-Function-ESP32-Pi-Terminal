@@ -165,6 +165,8 @@ CarButton {
     onClicked: if (settings.engine) settings.engine.moveSource(modelData.id, 1)
 }
 CarButton {
+    iconName: "cloud_sync"
+    compact: true
     fontPixelSize: Theme.fontLabel
     objectName: "weatherProbe_" + modelData.id
     text: settings.engine && settings.engine.probing

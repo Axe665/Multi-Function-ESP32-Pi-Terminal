@@ -95,10 +95,10 @@ Item {
         }
         CarButton {
             objectName: "refreshSecurityStatusButton"
-            Layout.fillWidth: true
-            Layout.preferredHeight: Theme.hit
             visible: section.hasSecurityStatus
             text: I18n.t("刷新安全状态")
+            iconName: "refresh"
+            compact: true
             onClicked: section.refreshSecurityStatus()
         }
     }

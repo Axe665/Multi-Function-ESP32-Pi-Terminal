@@ -62,6 +62,8 @@ Item {
                     onClicked: finishDialog.finishTask(modelData.taskId)
                 }
                 CarButton {
+                    iconName: "close"
+                    compact: true
                     objectName: "cancelTaskButton"
                     text: I18n.t("取消（标记未完成）")
                     onClicked: finishDialog.cancelTask(modelData.taskId)
@@ -70,8 +72,8 @@ Item {
         }
 
         CarButton {
-            Layout.fillWidth: true
-            Layout.preferredHeight: Theme.hit
+            iconName: "check_circle"
+            compact: true
             text: I18n.t("全部完成")
             onClicked: finishDialog.stopAll()
         }

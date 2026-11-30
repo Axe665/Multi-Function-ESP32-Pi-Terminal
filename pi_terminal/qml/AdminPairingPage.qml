@@ -125,6 +125,8 @@ Item {
             spacing: Theme.gap / 2
             visible: sessionManager.isAdmin
             CarButton {
+                iconName: "download"
+                compact: true
                 objectName: "pairBridgeAuto"
                 text: I18n.t("从桥板获取")
                 enabled: false
@@ -228,8 +230,8 @@ Item {
             }
         }
         CarButton {
-            Layout.fillWidth: true
-            Layout.preferredHeight: Theme.hit
+            iconName: "link_off"
+            compact: true
             text: I18n.t("全部挂失")
             visible: sessionManager.isAdmin && cardModel.count > 0
             onClicked: {
@@ -240,9 +242,9 @@ Item {
 
         // ---- 绑定卡片（D 写：重验 PIN + 30 秒单次窗口，M3 表单语义）----
         CarButton {
+            iconName: "add"
+            compact: true
             objectName: "bindCardButton"
-            Layout.fillWidth: true
-            Layout.preferredHeight: Theme.hit
             text: I18n.t("绑定卡片")
             visible: sessionManager.isAdmin
             enabled: sessionManager.isAdmin && securityService.cardBindingRemainingMs() <= 0

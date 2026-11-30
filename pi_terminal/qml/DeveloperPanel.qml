@@ -293,6 +293,8 @@ RightSlidePage {
 
                             CarText { text: "TEST MODE"; heading: true; Layout.fillWidth: true }
                             CarButton { objectName: "developerOpenTestMode"; text: "Open test mode"
+                                iconName: "developer_board"
+                                compact: true
                                 onClicked: win.testModeOpen = true }
 
                             // 方案 §4.1 report.now：手动触发一次 5 min 批次上报。
@@ -301,6 +303,8 @@ RightSlidePage {
                             RowLayout {
                                 Layout.fillWidth: true
                                 CarButton {
+                                    iconName: "notifications"
+                                    compact: true
                                     objectName: "developerReportNow"; text: "Report now"
                                     onClicked: {
                                         const r = hypervisorClient.reportNow()
@@ -310,6 +314,8 @@ RightSlidePage {
                                     }
                                 }
                                 CarButton {
+                                    iconName: "refresh"
+                                    compact: true
                                     objectName: "developerRefreshHealth"; text: "Refresh health"
                                     onClicked: {
                                         const r = hypervisorClient.refreshHealth()

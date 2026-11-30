@@ -323,6 +323,8 @@ RightSlidePage {
                     elide: Text.ElideRight
                 }
                 CarButton {
+                    iconName: "save"
+                    compact: true
                     id: saveButton
                     objectName: "networkPolicySave"
                     text: page.saving ? I18n.t("保存中…") : I18n.t("保存策略")
@@ -538,6 +540,8 @@ RightSlidePage {
                         elide: Text.ElideRight
                     }
                     CarButton {
+                        iconName: "save"
+                        compact: true
                         id: detailSave
                         objectName: "networkPolicySaveDetail"
                         text: page.saving ? I18n.t("保存中…") : I18n.t("保存策略")
@@ -909,6 +913,8 @@ RightSlidePage {
                                 spacing: Theme.gap / 2
                                 Item { Layout.fillWidth: true }
                                 CarButton {
+                                    iconName: "save"
+                                    compact: true
                                     objectName: "networkPolicySaveInline"
                                     text: page.saving ? I18n.t("保存中…") : I18n.t("保存策略")
                                     accent: true
@@ -1105,6 +1111,8 @@ RightSlidePage {
                     onClicked: adminPinDialog.close()
                 }
                 CarButton {
+                    iconName: "save"
+                    compact: true
                     objectName: "networkPolicyPinConfirm"
                     text: page.saving ? I18n.t("保存中…") : I18n.t("确认保存")
                     accent: true

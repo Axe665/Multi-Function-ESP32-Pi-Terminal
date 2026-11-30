@@ -256,8 +256,9 @@ Item {
                     onClicked: root.close()
                 }
                 CarButton {
+                    iconName: "person_add"
+                    compact: true
                     objectName: "lockCreateUserSubmit"
-                    Layout.fillWidth: true
                     text: I18n.t("创建")
                     accent: true
                     onClicked: root.submitCreate()
