@@ -5153,6 +5153,7 @@ ApplicationWindow {
                         CarField {id:settingsSearch;plainHint:true;Layout.fillWidth:true;leftPadding:52*uiScale
                             placeholderText:systemTools.uiLanguage==="en"?"Search settings":I18n.t("搜索设置")
                             text:settingsQuery;onTextChanged:settingsQuery=text
+                            onKeyboardRequested:screenKeyboard.show()
                             // 点击输入框才弹键盘（CarField 的 TapHandler），关掉不会再自己弹回来。
                             Component.onCompleted:win.keyboardAuditInput=settingsSearch
                             background:Rectangle {radius:Theme.shapeFull;color:Theme.surface;border.color:settingsSearch.activeFocus?Theme.accent:Theme.outline}
@@ -5373,6 +5374,7 @@ ApplicationWindow {
                     headerVisible:false
                         title:I18n.t("浏览器偏好");subtitle:I18n.t("主页、启动方式与站点权限")
                         CarField {id:browserHomePage;Layout.fillWidth:true;placeholderText:I18n.t("主页网址");text:viperBrowser.preferences.homePage
+                            onKeyboardRequested:screenKeyboard.show()
                             onAccepted:{viperBrowser.setPreference("homePage",text);focus=false}}
                         // 「恢复上次会话」原来只被代码读取、没有任何界面入口，
                         // 用户根本打不开；这里补一个启动行为下拉。
