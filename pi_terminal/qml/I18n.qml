@@ -13,6 +13,13 @@ QtObject {
     }
     readonly property var words: ({
         // 设备绑定（DeviceBindingDialogs.qml）：缺这些键时英文模式会回落中文。
+        // 设置「显示与个性化」分类卡片：英文模式下这几条原来整片回落成中文。
+        "语言":"Language",
+        "壁纸与不透明度":"Wallpaper & opacity",
+        "字体与缩放":"Fonts & scaling",
+        "背景图与整页透明度":"Background image & page opacity",
+        "播报、输出设备与音色":"Playback, output device and voice",
+        "界面比例与":"UI scale & ",
         "我的设备":"My devices",
         "已绑定模块、自动连接与解除绑定":"Bound modules, auto-connect and unbinding",
         "绑定后，该模块插上时会自动连接到你的账户；其他用户需要使用时可向首位绑定者申请。":"Once bound, the module connects to your account automatically when plugged in. Other users can request access from whoever bound it first.",

@@ -1109,6 +1109,8 @@ RightSlidePage {
                     objectName: "networkPolicyPinCancel"
                     text: I18n.t("取消")
                     onClicked: adminPinDialog.close()
+                    compact: true
+                    iconName: "close"
                 }
                 CarButton {
                     iconName: "save"

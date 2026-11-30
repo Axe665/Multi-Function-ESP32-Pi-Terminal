@@ -754,6 +754,8 @@ ColumnLayout {
                         root.pairCode = ""
                         root.pairStatus = ""
                     }
+                    compact: true
+                    iconName: "close"
                 }
             }
             CarText {

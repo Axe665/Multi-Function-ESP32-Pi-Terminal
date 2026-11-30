@@ -20,10 +20,13 @@ Button {
     property string iconName: ""
     property color buttonColor: !enabled ? Theme.disabledSurface
         : down ? Theme.pressed
+        // checked 必须排在 compact 之前：分段/语言这类靠选中态做反馈的按钮，
+        // 一旦被 compact 的淡底盖住，点了也看不出选没选中。
+        : checked ? Theme.accent
         // compact 留一层淡底：触屏没有 hover，全透明看不出这里能点。
         // 用 surfaceContainerHigh 而不是 surfaceContainer，才比禁用态亮。
         : compact ? Theme.surfaceContainerHigh
-        : accent || checked ? Theme.accent : Theme.raised
+        : accent ? Theme.accent : Theme.raised
     property color textColor: danger ? Theme.danger : Theme.textOn(buttonColor)
     property color iconTint: danger ? Theme.danger : "transparent"
     property real fontPixelSize: -1

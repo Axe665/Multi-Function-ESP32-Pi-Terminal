@@ -157,12 +157,16 @@ CarButton {
     text: I18n.t("上移")
     enabled: settings.engine !== null && index > 0
     onClicked: if (settings.engine) settings.engine.moveSource(modelData.id, -1)
+    compact: true
+    iconName: "arrow_upward"
 }
 CarButton {
     fontPixelSize: Theme.fontLabel
     text: I18n.t("下移")
     enabled: settings.engine !== null && index < settings.engine.sources.length - 1
     onClicked: if (settings.engine) settings.engine.moveSource(modelData.id, 1)
+    compact: true
+    iconName: "arrow_downward"
 }
 CarButton {
     iconName: "cloud_sync"

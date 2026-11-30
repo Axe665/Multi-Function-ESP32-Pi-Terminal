@@ -5778,8 +5778,8 @@ ApplicationWindow {
                                                 iconName:"image";accentColor:"#ff9d37";title:I18n.t("壁纸与不透明度")
                                                 CarText {text:I18n.t("壁纸，")+(systemTools.wallpaper.toString() || I18n.t("默认背景"));subdued:true;Layout.fillWidth:true;maximumLineCount:1;elide:Text.ElideMiddle}
                                                 Flow {Layout.fillWidth:true;spacing:Theme.gap/2
-                                                    CarButton {objectName:"wallpaperChoose";text:I18n.t("选择图片");onClicked:wallpaperPicker.open()}
-                                                    CarButton {text:I18n.t("恢复默认");enabled:systemTools.wallpaper.toString()!=="";onClicked:systemTools.setWallpaper("")}
+                                                    CarButton {objectName:"wallpaperChoose";text:I18n.t("选择图片");onClicked:wallpaperPicker.open(); iconName: "image"; compact: true }
+                                                    CarButton {text:I18n.t("恢复默认");enabled:systemTools.wallpaper.toString()!=="";onClicked:systemTools.setWallpaper(""); iconName: "refresh"; compact: true }
                                                     CarButton {text:I18n.t("界面不透明度");onClicked:opacityDialog.open(); iconName: "tune"; compact: true }
                                                 }
                                             }
@@ -5808,7 +5808,7 @@ ApplicationWindow {
                                                 headerVisible:false
                                                 iconName:"language";accentColor:"#27b7c5";title:I18n.t("语言 / Language")
                                                 Flow {Layout.fillWidth:true;spacing:Theme.gap/2
-                                                    CarButton {text:I18n.t("简体中文");checked:systemTools.uiLanguage==="zh";onClicked:systemTools.setUiLanguage("zh")}
+                                                    CarButton {objectName:"chineseChoose";text:I18n.t("简体中文");checked:systemTools.uiLanguage==="zh";onClicked:systemTools.setUiLanguage("zh"); iconName: "language"; compact: true }
                                                     CarButton {objectName:"englishChoose";text:"English";checked:systemTools.uiLanguage==="en";onClicked:systemTools.setUiLanguage("en"); iconName: "language"; compact: true }
                                                 }
                                             }

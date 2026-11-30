@@ -123,6 +123,8 @@ Item {
                     CarButton {
                         objectName: "audioOutputEntry"
                         text: I18n.t("选择")
+                        iconName: "volume_up"
+                        compact: true
                         onClicked: { if (root.hostWindow) root.hostWindow.openAudioOutputPopup() }
                     }
                 }
@@ -245,12 +247,16 @@ Item {
                 CarButton {
                     objectName: "voiceDisableTestModeCancel"
                     text: I18n.t("取消")
+                    iconName: "close"
+                    compact: true
                     onClicked: disableTestMode.close()
                 }
                 CarButton {
                     objectName: "voiceDisableTestModeConfirmButton"
                     text: I18n.t("确认关闭")
                     accent: true
+                    iconName: "check"
+                    compact: true
                     onClicked: {
                         systemTools.setVoiceTestMode(false)
                         disableTestMode.close()
@@ -292,12 +298,16 @@ Item {
         CarButton {
             objectName: "voicePreview-" + voiceRow.rowData ? voiceRow.rowData.id : ""
             text: I18n.t("试听")
+            iconName: "play_arrow"
+            compact: true
             onClicked: systemTools.previewVoice(voiceRow.rowData ? voiceRow.rowData.id : "")
         }
         CarButton {
             objectName: "voiceSelect-" + voiceRow.rowData ? voiceRow.rowData.id : ""
             text: voiceRow.rowData && systemTools.voiceId === voiceRow.rowData.id ? I18n.t("使用中") : I18n.t("使用")
             checked: voiceRow.rowData !== null && systemTools.voiceId === voiceRow.rowData.id
+            iconName: "check"
+            compact: true
             onClicked: systemTools.setVoice(voiceRow.rowData ? voiceRow.rowData.id : "")
         }
     }

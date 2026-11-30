@@ -254,6 +254,8 @@ RightSlidePage {
                                             page.statusText = "Running: " + modelData.label
                                             testRunner.run(modelData.id)
                                         }
+                                        compact: true
+                                        iconName: "play_arrow"
                                     }
                                 }
                             }
@@ -317,7 +319,7 @@ RightSlidePage {
                 anchors.bottom: parent.bottom
                 spacing: Theme.gap / 2
                 CarButton { text: "Cancel"; onClicked: confirmDialog.close(); iconName: "close"; compact: true }
-                CarButton { text: "Run"; accent: true; onClicked: page.confirmRun() }
+                CarButton { text: "Run"; accent: true; onClicked: page.confirmRun(); iconName: "play_arrow"; compact: true }
             }
         }
     }

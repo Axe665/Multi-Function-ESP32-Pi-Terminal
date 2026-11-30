@@ -173,6 +173,8 @@ Item {
                     Layout.fillWidth: true
                     text: I18n.t("取消")
                     onClicked: root.close()
+                    compact: true
+                    iconName: "close"
                 }
                 CarButton {
                     objectName: "lockCreateUserContinue"
@@ -254,6 +256,8 @@ Item {
                     Layout.fillWidth: true
                     text: I18n.t("取消")
                     onClicked: root.close()
+                    compact: true
+                    iconName: "close"
                 }
                 CarButton {
                     iconName: "person_add"

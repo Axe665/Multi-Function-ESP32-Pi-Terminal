@@ -29,6 +29,8 @@ SettingsGroup {
             enabled: !systemTools.hotspotBusy
                      && (!systemTools.deviceStatus.hotspotKnown || systemTools.deviceStatus.hotspotActive)
             onClicked: systemTools.hotspot(false)
+            compact: true
+            iconName: "wifi_off"
         }
     }
     CarText {

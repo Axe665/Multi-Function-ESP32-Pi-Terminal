@@ -869,6 +869,8 @@ Item {
                             objectName: "timerReset"
                             text: I18n.t("重置")
                             onClicked: root.resetCountdown()
+                            compact: true
+                            iconName: "refresh"
                         }
                     }
                 }
@@ -967,11 +969,15 @@ Item {
                         text: I18n.t("计次")
                         enabled: root.stopwatchRunning
                         onClicked: root.addLap()
+                        compact: true
+                        iconName: "history"
                     }
                     CarButton {
                         text: I18n.t("重置")
                         enabled: root.stopwatchElapsedMs > 0
                         onClicked: root.resetStopwatch()
+                        compact: true
+                        iconName: "refresh"
                     }
                 }
             }
@@ -1298,6 +1304,8 @@ Item {
                                 visible: root.editingAlarm
                                 text: I18n.t("取消")
                                 onClicked: root.cancelAlarmEdit()
+                                compact: true
+                                iconName: "close"
                             }
                             CarButton {
                                 iconName: "alarm"

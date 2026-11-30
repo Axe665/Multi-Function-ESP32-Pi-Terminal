@@ -27,6 +27,14 @@
     "sha256": "7a1e043518c090ca955c282d46416d69e2988c38bcc780a714174dfc4f258a51",
     "source": "https://raw.githubusercontent.com/google/material-design-icons/master/src/navigation/arrow_back/materialiconsround/24px.svg"
   },
+  "arrow_downward": {
+    "sha256": "d081a5981b11c83a8f630343c9502337a0b0b2d95f4c1a52f8d9b2f4923339b3",
+    "source": "https://raw.githubusercontent.com/google/material-design-icons/master/src/navigation/arrow_downward/materialiconsround/24px.svg"
+  },
+  "arrow_upward": {
+    "sha256": "7799c69071ae3cfb87808395d37bc2f49686cddff4bb51c19429ffc4f6d1a231",
+    "source": "https://raw.githubusercontent.com/google/material-design-icons/master/src/navigation/arrow_upward/materialiconsround/24px.svg"
+  },
   "av_timer": {
     "sha256": "fa96ad2ce34403c6d1d5de39d7f47a377e1512d036472491c6efaa9b7cbd02ca",
     "source": "https://raw.githubusercontent.com/google/material-design-icons/master/src/av/av_timer/materialiconsround/24px.svg"

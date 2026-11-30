@@ -1713,6 +1713,8 @@ Item {
                         page.pendingSaveKind = ""
                         saveConfirm.close()
                     }
+                    compact: true
+                    iconName: "close"
                 }
                 CarButton {
                     objectName: "saveConfirmButton"
@@ -1765,6 +1767,8 @@ Item {
                     Layout.fillWidth: true
                     text: I18n.t("取消")
                     onClicked: { page.pendingRestorePassword = ""; restoreConfirm.close() }
+                    compact: true
+                    iconName: "close"
                 }
                 CarButton {
                     objectName: "restoreConfirm"
@@ -1810,6 +1814,7 @@ Item {
                     objectName: "restoreFinalCancel"
                     text: I18n.t("取消")
                     compact: true
+                    iconName: "close"
                     onClicked: {
                         page.pendingRestorePassword = ""
                         restoreFinalConfirm.close()
@@ -1875,6 +1880,8 @@ Item {
                 text: I18n.t("取消")
                 enabled: page.hasSecurityService && securityService.backupBusy
                 onClicked: securityService.cancelBackup()
+                compact: true
+                iconName: "close"
             }
         }
     }
@@ -1995,6 +2002,7 @@ Item {
                             objectName: "deleteConfirmCancel"
                             text: I18n.t("取消")
                             compact: true
+                            iconName: "close"
                             onClicked: deleteConfirm.close()
                         }
                         CarButton {
@@ -2052,6 +2060,7 @@ Item {
                     objectName: "purgeCancel"
                     text: I18n.t("取消")
                     compact: true
+                    iconName: "close"
                     onClicked: purgeConfirm.close()
                 }
                 CarButton {
@@ -2217,6 +2226,8 @@ Item {
                 CarButton {
                     text: I18n.t("取消")
                     onClicked: avatarPicker.close()
+                    compact: true
+                    iconName: "close"
                 }
             }
         }
@@ -2329,6 +2340,8 @@ Item {
                 CarButton {
                     text: I18n.t("取消")
                     onClicked: selfDeleteDialog.close()
+                    compact: true
+                    iconName: "close"
                 }
                 CarButton {
                     id: selfDeleteConfirm
@@ -2583,6 +2596,8 @@ Item {
                 CarButton {
                     text: I18n.t("取消")
                     onClicked: adminDeleteDialog.close()
+                    compact: true
+                    iconName: "close"
                 }
                 CarButton {
                     id: adminDeleteConfirm
@@ -2661,6 +2676,8 @@ Item {
                     text: I18n.t("保存")
                     enabled: renameField.text.trim().length >= 2
                     onClicked: page.submitRename()
+                    compact: true
+                    iconName: "close"
                 }
             }
         }

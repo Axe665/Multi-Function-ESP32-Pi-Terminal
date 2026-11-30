@@ -276,6 +276,8 @@ SettingsGroup {
             enabled: systemTools.musicNetworkOnline
             text: I18n.t("立即校时")
             onClicked: if (settings.timeSync) settings.timeSync.syncTime()
+            compact: true
+            iconName: "schedule"
         }
     }
     }
