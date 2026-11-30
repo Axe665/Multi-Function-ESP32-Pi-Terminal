@@ -297,6 +297,10 @@ RightSlidePage {
                                 compact: true
                                 onClicked: win.testModeOpen = true }
 
+                            // 健康建议：从「用户与权限」整块搬过来，规则建议属于运行时可观测性。
+                            CarText { text: "HEALTH ADVICE"; heading: true; Layout.fillWidth: true }
+                            HypervisorAdviceView { Layout.fillWidth: true }
+
                             // 方案 §4.1 report.now：手动触发一次 5 min 批次上报。
                             // 原来只有 IPC 和客户端方法，界面上没有任何入口。
                             CarText { text: "HYPERVISOR"; heading: true; Layout.fillWidth: true }

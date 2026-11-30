@@ -49,7 +49,6 @@ Item {
         case 2: return I18n.t("其他用户")
         case 3: return I18n.t("数据")
         case 4: return I18n.t("高级")
-        case 5: return I18n.t("健康建议")
         default: return I18n.t("用户与权限")
         }
     }
@@ -952,14 +951,6 @@ Item {
             }
 
 
-        }
-
-        ColumnLayout {
-            Layout.fillWidth: true
-            visible: page.showAllSections || page.section === 5
-            spacing: Theme.gap
-
-            HypervisorAdviceView { Layout.fillWidth: true }
         }
 
         ColumnLayout {

@@ -37,8 +37,7 @@ Item {
                     { icon: "lock", color: "#ffb74d", title: I18n.t("安全"), desc: I18n.t("PIN、恢复码与重置") },
                     { icon: "person_add", color: "#85deff", title: I18n.t("其他用户"), desc: I18n.t("添加、禁用与删除") },
                     { icon: "folder", color: "#ff9d37", title: I18n.t("数据"), desc: I18n.t("导出、备份、恢复与清空") },
-                    { icon: "tune", color: "#8f7bff", title: I18n.t("高级"), desc: I18n.t("安全状态与删除账户") },
-                    { icon: "monitor_heart", color: "#5ec9a0", title: I18n.t("健康建议"), desc: I18n.t("HyperVisor 规则建议") }
+                    { icon: "tune", color: "#8f7bff", title: I18n.t("高级"), desc: I18n.t("安全状态与删除账户") }
                 ]
                 delegate: Rectangle {
                     id: card

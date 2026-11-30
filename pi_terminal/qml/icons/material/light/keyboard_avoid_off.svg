@@ -1,0 +1,2 @@
+<!-- 自绘：键盘避让开关（官方 Material Icons 无此语义）；24dp 单色，fill 由 monochromeIcon 重着色。 -->
+<svg fill="#f4f8ff" xmlns="http://www.w3.org/2000/svg" height="24" viewBox="0 0 24 24" width="24"><rect x="2" y="16" width="20" height="5" rx="1.5"/><path d="M12 2.6 5.9 8.7h3.6V14h5V8.7h3.6z"/><path d="M4.4 21.2 21.2 4.4" stroke="#f4f8ff" stroke-width="2" stroke-linecap="round"/><path d="M3 19 19 3" stroke="#08121f" stroke-width="3" stroke-linecap="round"/></svg>
