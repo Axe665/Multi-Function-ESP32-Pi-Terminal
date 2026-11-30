@@ -112,16 +112,21 @@ SettingsGroup {
                 CarButton {
                     objectName: "networkOffCancel"
                     text: I18n.t("取消")
+                    iconName: "close"
+                    compact: true
                     onClicked: confirmOff.close()
                 }
                 CarButton {
                     objectName: "networkOffConfirmAccept"
                     text: I18n.t("确认关闭")
+                    iconName: "wifi_off"
+                    compact: true
                     onClicked: {
                         networkGate.setEnabledFromUi(false)
                         confirmOff.close()
                     }
                 }
+                Item { Layout.fillWidth: true }
             }
                 }
             }

@@ -18,6 +18,8 @@ Button {
     property bool danger: false
     // 留空时保持纯文字（居中，或 compact 下只有文字）。
     property string iconName: ""
+    // 行尾第二图标（WiFi 列表的信号 + 加密锁这种双图标场景）。
+    property string trailingIconName: ""
     property color buttonColor: !enabled ? Theme.disabledSurface
         : down ? Theme.pressed
         // checked 必须排在 compact 之前：分段/语言这类靠选中态做反馈的按钮，
@@ -34,7 +36,7 @@ Button {
         ? Math.max(12, fontPixelSize) * 72 / (Screen.logicalPixelDensity * 25.4) : Theme.body
     // 有图标时左侧让出「图标 + 图文间距」，文字自己左对齐；没图标就正常居中。
     leftPadding: Theme.gap + (iconName !== "" ? Theme.icon + Theme.gap : 0)
-    rightPadding: Theme.gap
+    rightPadding: Theme.gap + (trailingIconName !== "" ? Theme.icon + Theme.gap : 0)
     // 上下不留 padding：内容项直接占满按钮高度，文字靠 verticalAlignment 居中。
     // 留 padding 的话，像计算器模式键那样被 Layout.preferredHeight 压到 40 的按钮，
     // 内容区只剩 6dp，文字必然上下溢出、看着往下掉。
@@ -62,6 +64,16 @@ Button {
             anchors.verticalCenter: parent.verticalCenter
             width: Theme.icon; height: width
             name: control.iconName
+            tint: control.iconTint
+            light: control.textColor.r > 0.5
+        }
+        MaterialIcon {
+            visible: control.trailingIconName !== ""
+            anchors.right: parent.right
+            anchors.rightMargin: Theme.gap
+            anchors.verticalCenter: parent.verticalCenter
+            width: Theme.icon; height: width
+            name: control.trailingIconName
             tint: control.iconTint
             light: control.textColor.r > 0.5
         }

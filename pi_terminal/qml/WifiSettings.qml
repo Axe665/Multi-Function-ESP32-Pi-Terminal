@@ -25,6 +25,18 @@ SettingsGroup {
 
     property var wifiList: []
 
+    // 信号分四档：nmcli 给的 signal 是 0–100。
+    function signalIcon(value) {
+        if (value >= 75) return "signal_wifi_4_bar"
+        if (value >= 50) return "network_wifi_3_bar"
+        if (value >= 25) return "network_wifi_2_bar"
+        return "network_wifi_1_bar"
+    }
+    // nmcli 的 SECURITY 对开放网络给 "--"（或空）。
+    function isSecure(security) {
+        return security !== "" && security !== "--"
+    }
+
     // 当前链路：WiFi 优先，掉线后 30 s 内切有线（orpi-wifi-failover.timer）。
     CarText {
         Layout.fillWidth: true
@@ -65,30 +77,43 @@ SettingsGroup {
         }
     }
 
+    // 宽度跟着提示文字/已输入内容伸缩，上限就是原来那一整行：
+    // 空框不再占满整行，输长密码时会一路长到原来那么宽。
+    TextMetrics {
+        id: wifiPasswordMetrics
+        font: wifiPassword.font
+        text: wifiPassword.placeholderText
+    }
     CarField {
         id: wifiPassword
         objectName: "networkWifiPassword"
-        Layout.fillWidth: true
+        Layout.fillWidth: false
+        Layout.maximumWidth: parent ? parent.width : implicitWidth
+        Layout.preferredWidth: Math.max(wifiPasswordMetrics.width, contentWidth)
+                                + leftPadding + rightPadding
         placeholderText: I18n.t("WiFi 密码（选中网络后填）")
         echoMode: TextInput.Password
         onKeyboardRequested: root.keyboardRequested()
     }
 
     Repeater {
-        model: root.wifiList
+        // 用结构化的 wifiNetworks：每项带 ssid / signal / security / connected。
+        model: systemTools.wifiNetworks
         delegate: CarButton {
             required property var modelData
             Layout.fillWidth: true
             // 连接中：目标行显示「正在连接…」，全部网络行禁用（避免重复点产生多条 nmcli）。
-            text: (systemTools.wifiConnecting && wifiConnectPopup.targetSsid === modelData)
+            text: (systemTools.wifiConnecting && wifiConnectPopup.targetSsid === modelData.ssid)
                   ? I18n.t("正在连接…")
-                  : modelData
+                  : modelData.ssid
+            iconName: root.signalIcon(modelData.signal)
+            trailingIconName: root.isSecure(modelData.security) ? "lock" : ""
             enabled: !systemTools.wifiConnecting && !systemTools.wifiScanning
             onClicked: {
                 if (systemTools.wifiConnecting) return
-                wifiConnectPopup.targetSsid = modelData
+                wifiConnectPopup.targetSsid = modelData.ssid
                 wifiConnectPopup.open()
-                systemTools.connectWifi(modelData, wifiPassword.text)
+                systemTools.connectWifi(modelData.ssid, wifiPassword.text)
             }
         }
     }
@@ -98,7 +123,7 @@ SettingsGroup {
         wrapMode: Text.Wrap
         fontPixelSize: Theme.fontCaption
         subdued: true
-        visible: root.wifiList.length === 0
+        visible: systemTools.wifiNetworks.length === 0
         text: I18n.t("点「扫描 WiFi」列出网络。连接后系统保持 WiFi 优先，掉线 30 秒内切有线。")
     }
 

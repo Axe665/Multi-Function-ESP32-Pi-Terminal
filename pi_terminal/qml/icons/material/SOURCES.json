@@ -211,6 +211,18 @@
     "sha256": "a7ea30a533f717f1e472fab3c3547ede0ec3c27d0a1f5f36af201db59dbfe432",
     "source": "https://raw.githubusercontent.com/google/material-design-icons/master/src/navigation/more_vert/materialiconsround/24px.svg"
   },
+  "network_wifi_1_bar": {
+    "sha256": "842daca7ac8c97734223280645691c681e619222d212948b18cbf1ee05b91767",
+    "source": "https://raw.githubusercontent.com/google/material-design-icons/master/src/device/network_wifi_1_bar/materialiconsround/24px.svg"
+  },
+  "network_wifi_2_bar": {
+    "sha256": "5fd5539f583ddfc396601d5718f7e44c4deb91ae289744f2dd0db6b57221e5ca",
+    "source": "https://raw.githubusercontent.com/google/material-design-icons/master/src/device/network_wifi_2_bar/materialiconsround/24px.svg"
+  },
+  "network_wifi_3_bar": {
+    "sha256": "b6a0ff25a66de9859cc8260eb429af80cf60ffd2ef8c41596a8670a48fccd401",
+    "source": "https://raw.githubusercontent.com/google/material-design-icons/master/src/device/network_wifi_3_bar/materialiconsround/24px.svg"
+  },
   "nights_stay": {
     "sha256": "9d9ea64dc53f517e92e4af18e4519085fe99b99d5744864df0b8a315095b80a1",
     "source": "https://raw.githubusercontent.com/google/material-design-icons/master/src/social/nights_stay/materialiconsround/24px.svg"
@@ -282,6 +294,10 @@
   "shield": {
     "sha256": "143020498a0db8f29e199a9dc84f747151f917033b021faf9d554e42b2966fa5",
     "source": "self-designed (D), 24dp grid, shield geometry derived from verified_user.svg (no check mark)"
+  },
+  "signal_wifi_4_bar": {
+    "sha256": "47219fc539eadb9391571e128a26bc5dd480ecf3e3dd26c5624d3fda8eb08f8e",
+    "source": "https://raw.githubusercontent.com/google/material-design-icons/master/src/device/signal_wifi_4_bar/materialiconsround/24px.svg"
   },
   "stop": {
     "sha256": "049fcd9815d1ed9aa68fb1d5e45d10ea7837ae9f11354c628ad8472334680797",
