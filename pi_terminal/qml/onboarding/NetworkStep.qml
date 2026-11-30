@@ -83,7 +83,10 @@ Item {
         }
     }
 
+    // 内容总高交给 Loader 决定滚动范围。
+    implicitHeight: contentColumn.implicitHeight
     Column {
+        id: contentColumn
         width: parent.width
         spacing: Theme.gap
 
@@ -282,7 +285,15 @@ Item {
                     placeholderText: I18n.t("Wi-Fi 密码")
                     text: step.pendingPassword
                     onTextChanged: step.pendingPassword = text
-                    onActiveFocusChanged: if (activeFocus) wizard.showKeyboard(false, false)
+                    onActiveFocusChanged: {
+                        if (activeFocus) {
+                            wizard.showKeyboard(false, false)
+                            // 等这一帧布局完成再测位置，否则密码区刚展开、坐标还是旧值。
+                            Qt.callLater(function() { wizard.avoidKeyboard(passwordField) })
+                        } else {
+                            wizard.clearKeyboardAvoid()
+                        }
+                    }
                     onAccepted: step.submitPassword()
                 }
                 RowLayout {

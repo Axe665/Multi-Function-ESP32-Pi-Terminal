@@ -26,6 +26,7 @@ Item {
     function goTo(index) {
         if (index < 0 || index >= stepFiles.length) return
         hideKeyboard()
+        clearKeyboardAvoid()
         step = index
     }
     function showKeyboard(chinese, upper) {
@@ -34,6 +35,12 @@ Item {
         onboardKeyboard.show()
     }
     function hideKeyboard() { onboardKeyboard.hide() }
+    // 输入框获得焦点后调用：把控件交给避让引擎，它自己找可滚容器。
+    function avoidKeyboard(item) {
+        if (!item) return
+        stepAvoid.report(item, Qt.rect(0, 0, item.width, item.height))
+    }
+    function clearKeyboardAvoid() { stepAvoid.clear() }
 
     // 底：纯色背景 + 吞掉点击，保证向导期间桌面收不到任何输入。
     Rectangle {
@@ -58,16 +65,37 @@ Item {
         total: wizard.stepFiles.length
     }
 
-    Loader {
-        id: stepLoader
+    // 内容区可滚动：NetworkStep 这类步骤的内容本来就超过可视高度，
+    // 原来没有 clip，溢出的部分会直接画到外面压住底部按钮。
+    Flickable {
+        id: stepScroll
         anchors.horizontalCenter: parent.horizontalCenter
         y: 88
         width: wizard.contentWidth
         height: Math.max(320, wizard.height - 88 - Theme.hit - Theme.margin * 2)
-        source: wizard.stepFiles[wizard.step]
-        onLoaded: {
-            if (item) item.wizard = wizard
+        clip: true
+        contentWidth: width
+        contentHeight: stepLoader.height
+        boundsBehavior: Flickable.StopAtBounds
+        flickableDirection: Flickable.VerticalFlick
+
+        Loader {
+            id: stepLoader
+            width: stepScroll.width
+            // 步骤内容多高就多高，最少撑满可视区。
+            height: Math.max(stepScroll.height, item && item.implicitHeight ? item.implicitHeight : 0)
+            source: wizard.stepFiles[wizard.step]
+            onLoaded: {
+                if (item) item.wizard = wizard
+            }
         }
+    }
+
+    // 键盘避让：向导用自己的 FloatingKeyboard，这里把它的上沿喂给引擎。
+    KeyboardAvoid {
+        id: stepAvoid
+        anchors.fill: parent
+        keyboardTop: onboardKeyboard.visible ? onboardKeyboard.y : 1e9
     }
 
     RowLayout {
