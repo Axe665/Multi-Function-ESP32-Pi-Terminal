@@ -53,7 +53,16 @@ Popup {
         pad.x = Math.max(8, (host.width - pad.width) / 2)
         pad.y = Math.max(8, host.height - pad.height - 46)
     }
-    function closePad() { close(); targetField = null; pad.closed() }
+    function closePad() {
+        // 先把焦点从 PIN 框上摘掉再关：宿主的 onActiveFocusItemChanged 一看到
+        // activeFocusItem 还是 digitOnly 就会立刻再 open 一次，表现成
+        //「点取消闪一下又弹回来、关不掉」。
+        const field = targetField
+        close()
+        targetField = null
+        if (field && field.activeFocus) field.focus = false
+        pad.closed()
+    }
     // 逐键写回目标输入框：用户能看到掩码实时变长，
     // 确认键只负责把键盘收起来，不再等一次性回填。
     function syncField() {
