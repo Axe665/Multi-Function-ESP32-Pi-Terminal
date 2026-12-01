@@ -1028,8 +1028,11 @@ int runGuiAudit(QQuickWindow *window, const QString &outputDirectory) {
         QVariant browserTabCount;
         QMetaObject::invokeMethod(window,"auditBrowserTabCount",Q_RETURN_ARG(QVariant,browserTabCount));
         if(touchLinkVerified) {
-            touchCheck(browserTabCount.toInt()>=4,
-                  QString("Viper-profile target=_blank touch link did not open a new browser tab (tabs=%1)")
+            // 产品当前行为是「在当前标签内打开」（Main.qml 的 onNewWindowRequested
+            // 调 request.openIn(browserWebViewItem)）：每次 target=_blank 都新建标签
+            // 会让历史栈断裂，用户按「后退」永远退不回去。所以这里断言标签数不变。
+            touchCheck(browserTabCount.toInt()==3,
+                  QString("Viper-profile target=_blank touch link opened a new tab instead of reusing the current one (tabs=%1)")
                       .arg(browserTabCount.toInt()));
         } else {
             // offscreen / Xvfb 后端下 Chromium 不消费 Qt 合成的触摸事件，tap 进不了

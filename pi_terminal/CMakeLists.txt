@@ -1081,6 +1081,12 @@ if(BUILD_TESTING)
     set_tests_properties(hypervisor_soak PROPERTIES LABELS "performance;soak" TIMEOUT 180)
 
     # 方案 §4.3 文案生成：输入契约、子进程协议、四条校验、模板回退。
+    # FetchBudget（有限超时/上限重试/流量上限）一直有产品代码在用，但从未注册到
+    # CTest，等于零覆盖。补上。
+    add_executable(fetch_budget_test tests/fetch_budget_test.cpp)
+    target_link_libraries(fetch_budget_test PRIVATE terminal_core Qt6::Test)
+    add_test(NAME fetch_budget COMMAND fetch_budget_test)
+    set_tests_properties(fetch_budget PROPERTIES LABELS unit TIMEOUT 120)
     add_executable(advice_text_writer_test tests/advice_text_writer_test.cpp)
     target_link_libraries(advice_text_writer_test PRIVATE terminal_hypervisor Qt6::Test)
     add_test(NAME advice_text_writer COMMAND advice_text_writer_test)
@@ -1408,7 +1414,7 @@ if(BUILD_TESTING)
             # 与 -j4 下的重负载用例并行时会因 CPU 抢占出现时序抖动（图标异步加载、
             # 模糊缓存发布）。与 signed_package_integration 一样串行执行。
             set_tests_properties(ui_responsive_touch ui_highdpi_touch PROPERTIES
-                TIMEOUT 120 RUN_SERIAL TRUE)
+                TIMEOUT 300 RUN_SERIAL TRUE)  # 脚本内层超时 240s，外层必须更大，否则先被 CTest 杀掉
             # 历史上的 Qt 6.4.x 在 --ui-audit 多尺寸 resize 后会崩在
             # QQuickLayout::effectiveSizePolicy_helper（Qt 6.5 修复），旧构建因此
             # 返回 77 跳过。项目已整体迁移到 Qt 6.5.3，保留 SKIP_RETURN_CODE 只是

@@ -27,7 +27,9 @@ def main() -> int:
     if len(parts) >= 2 and (int(parts[0]), int(parts[1])) < (6, 5):
         print(f"FAIL: ui_audit 需要 Qt >= 6.5，当前 {qt_version}（6.4.x 已禁用）",
               file=sys.stderr)
-        return 2
+        # CMake 里 ui_*_touch 的 SKIP_RETURN_CODE 是 77：低于 6.5 应记为
+        # 「跳过」而不是「失败」，否则旧环境会被误判成真实回归。
+        return 77
     with tempfile.TemporaryDirectory(prefix="orpi-ui-audit-") as raw:
         state = Path(raw)
         env = os.environ.copy()

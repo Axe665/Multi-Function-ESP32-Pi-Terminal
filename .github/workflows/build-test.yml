@@ -17,6 +17,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      # check_contracts.py --check 会 import jsonschema 校验 payload；缺了它
+      # 直接 SystemExit(2)，static job 从第一次运行起就是红的。
+      - name: 安装 schema 校验依赖
+        run: python3 -m pip install jsonschema
       - name: 校验 contracts 与 vendor 校验和
         run: python3 tools/contracts/check_contracts.py --check
       - name: 示例模块 schema 与代码一致
