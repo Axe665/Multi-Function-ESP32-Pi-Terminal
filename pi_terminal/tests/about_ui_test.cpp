@@ -131,6 +131,21 @@ private slots:
         const qreal before = ball->y();
         QTest::qWait(150);
         QVERIFY2(ball->y() != before, "ball did not move after launch");
+
+        // 关卡推进：清一关应该进下一关，打完最后一关应该把 finished 置真并
+        // 显示通关层。原来 isCleared() 读一个不存在的 alive 字段，永远判不清关。
+        auto *win = findItemByObjectName(game, QStringLiteral("creditsBreakoutWin"));
+        QVERIFY2(win, "win layer missing");
+        QVERIFY2(!win->property("active").toBool(), "win layer must be inactive before finishing");
+        const int totalGroups = page->property("openSourceGroups").toList().size();
+        QVERIFY2(totalGroups > 0, "no credit groups");
+        for (int i = 0; i < totalGroups; ++i) {
+            QVERIFY(QMetaObject::invokeMethod(game, "nextLevel"));
+            QTest::qWait(30);
+        }
+        QVERIFY2(game->property("finished").toBool(), "last level must set finished");
+        // Loader active 为真时会真的创建通关层
+        QTRY_VERIFY_WITH_TIMEOUT(win->property("active").toBool(), 2000);
     }
 
     void initTestCase()

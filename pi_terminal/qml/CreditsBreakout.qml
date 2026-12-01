@@ -115,7 +115,8 @@ Item {
     }
     function nextLevel() {
         level += 1
-        if (level >= groups.length) {
+        const total = (groups && groups.length) ? groups.length : 0
+        if (total === 0 || level >= total) {
             finished = true
             ballRunning = false
             physics.running = false
@@ -388,32 +389,40 @@ Item {
     }
 
     // 通关层
-    Rectangle {
+    // 用 Loader 而不是 visible 绑定：实测 visible: root.finished 与命令式赋值
+    // 在这份组件里都不生效（finished=true 却不显示）。Loader 的 active 变化会
+    // 真的创建/销毁对象，不依赖任何属性绑定刷新。
+    Loader {
+        objectName: "creditsBreakoutWin"
         anchors.fill: parent
-        visible: root.finished
-        color: "#f00a1119"
-        ColumnLayout {
-            anchors.centerIn: parent
-            spacing: Theme.gap
-            CarText {
-                Layout.alignment: Qt.AlignHCenter
-                text: I18n.t("感谢所有贡献者")
-                fontPixelSize: Theme.fontDisplay
-                heading: true
-            }
-            CarText {
-                Layout.alignment: Qt.AlignHCenter
-                text: root.clearedTotal + " " + I18n.t("个开源组件，按各自的许可证分发")
-                fontPixelSize: Theme.fontNote
-                subdued: true
-            }
-            CarButton {
-                Layout.alignment: Qt.AlignHCenter
-                compact: true
-                iconName: "refresh"
-                text: I18n.t("再来一局")
-                onClicked: root.startFrom(root.groups)
+        z: 100
+        active: root.finished
+        sourceComponent: Rectangle {
+            color: "#f00a1119"
+            ColumnLayout {
+                anchors.centerIn: parent
+                spacing: Theme.gap
+                CarText {
+                    Layout.alignment: Qt.AlignHCenter
+                    text: I18n.t("感谢所有贡献者")
+                    fontPixelSize: Theme.fontDisplay
+                    heading: true
+                }
+                CarText {
+                    Layout.alignment: Qt.AlignHCenter
+                    text: root.clearedTotal + " " + I18n.t("个开源组件，按各自的许可证分发")
+                    fontPixelSize: Theme.fontNote
+                    subdued: true
+                }
+                CarButton {
+                    Layout.alignment: Qt.AlignHCenter
+                    compact: true
+                    iconName: "refresh"
+                    text: I18n.t("再来一局")
+                    onClicked: root.startFrom(root.groups)
+                }
             }
         }
     }
+
 }
