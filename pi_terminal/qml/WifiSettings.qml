@@ -41,7 +41,7 @@ SettingsGroup {
     CarText {
         Layout.fillWidth: true
         wrapMode: Text.Wrap
-        fontPixelSize: Theme.fontCaption
+        fontPixelSize: Theme.fontNote
         subdued: true
         text: systemTools.deviceStatus.wifiConnected
               ? I18n.t("WiFi 已连接；掉线后 30 秒内自动切有线。")
@@ -54,7 +54,7 @@ SettingsGroup {
         objectName: "networkWifiConnectingHint"
         Layout.fillWidth: true
         wrapMode: Text.Wrap
-        fontPixelSize: Theme.fontCaption
+        fontPixelSize: Theme.fontNote
         subdued: true
         visible: systemTools.wifiConnecting
         text: I18n.t("正在连接 WiFi…（认证中，最长 30 秒；期间不能重复发起）")
@@ -125,7 +125,7 @@ SettingsGroup {
     CarText {
         Layout.fillWidth: true
         wrapMode: Text.Wrap
-        fontPixelSize: Theme.fontCaption
+        fontPixelSize: Theme.fontNote
         subdued: true
         visible: systemTools.wifiNetworks.length === 0
         text: I18n.t("点「扫描 WiFi」列出网络。连接后系统保持 WiFi 优先，掉线 30 秒内切有线。")
@@ -179,7 +179,7 @@ SettingsGroup {
             CarText {
                 Layout.fillWidth: true
                 horizontalAlignment: Text.AlignHCenter
-                fontPixelSize: Theme.fontCaption
+                fontPixelSize: Theme.fontNote
                 subdued: true
                 text: I18n.t("认证中，最长 30 秒")
             }
@@ -218,7 +218,7 @@ SettingsGroup {
             CarText {
                 Layout.fillWidth: true
                 horizontalAlignment: Text.AlignHCenter
-                fontPixelSize: Theme.fontCaption
+                fontPixelSize: Theme.fontNote
                 subdued: true
                 text: I18n.t("通常几秒内完成，最长 12 秒")
             }

@@ -288,7 +288,7 @@ RightSlidePage {
                                     elide: Text.ElideRight
                                     visible: !page.editing
                                 }
-                                CarText {
+                                CarText { fontPixelSize: Theme.fontNote;
                                     width: nameBlock.width
                                     text: I18n.t("型号") + " · " + page.modelName
                                     subdued: true
@@ -498,7 +498,7 @@ RightSlidePage {
                     accentColor: "#ad8cff"
                     title: I18n.t("运行记录")
                     subtitle: I18n.t("最近系统操作")
-                    CarText {
+                    CarText { fontPixelSize: Theme.fontNote;
                         Layout.fillWidth: true
                         visible: systemTools.logs.length === 0
                         text: I18n.t("暂无记录")

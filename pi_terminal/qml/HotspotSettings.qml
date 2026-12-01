@@ -33,7 +33,7 @@ SettingsGroup {
             iconName: "wifi_off"
         }
     }
-    CarText {
+    CarText { fontPixelSize: Theme.fontNote;
         Layout.fillWidth: true
         subdued: true
         text: I18n.t("热点，")

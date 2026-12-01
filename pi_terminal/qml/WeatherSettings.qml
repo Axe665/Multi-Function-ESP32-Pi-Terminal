@@ -233,7 +233,7 @@ settings.keyNotice = I18n.t("已保存")
         Layout.fillWidth: true
         visible: settings.keyNotice !== ""
         subdued: true
-        fontPixelSize: Theme.fontCaption
+        fontPixelSize: Theme.fontNote
         text: I18n.t("Key 以明文保存在本机设置中，请勿在公共设备上填写。")
     }
     RowLayout {
@@ -309,7 +309,7 @@ settings.customKeyNotice = I18n.t("已保存")
         Layout.fillWidth: true
         visible: settings.customKeyNotice !== ""
         subdued: true
-        fontPixelSize: Theme.fontCaption
+        fontPixelSize: Theme.fontNote
         text: I18n.t("Key 以明文保存在本机设置中，请勿在公共设备上填写。")
     }
     RowLayout {
@@ -411,7 +411,7 @@ settings.contactNotice = I18n.t("已保存")
         Layout.fillWidth: true
         wrapMode: Text.Wrap
         subdued: true
-        fontPixelSize: Theme.fontCaption
+        fontPixelSize: Theme.fontNote
         text: settings.contactNotice !== ""
               ? I18n.t("已保存")
               : I18n.t("MET Norway 要求请求头能识别应用并提供联系方式；留空时使用应用默认标识。")
@@ -456,7 +456,7 @@ onClicked: if (settings.engine) settings.engine.setRefreshMinutes(modelData)
     CarText {
         Layout.fillWidth: true
         subdued: true
-        fontPixelSize: Theme.fontCaption
+        fontPixelSize: Theme.fontNote
         wrapMode: Text.Wrap
         text: I18n.t("风速随单位切换 km/h ↔ mph；数据来源：Open-Meteo（CC BY 4.0）、MET Norway（CC BY 4.0 / NLOD）、OpenWeather（CC BY-SA 4.0）。")
     }

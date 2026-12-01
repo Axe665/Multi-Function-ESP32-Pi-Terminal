@@ -94,7 +94,7 @@ SettingsGroup {
             onClicked: settings.clockFaceRequested("auto")
         }
     }
-    CarText {
+    CarText { fontPixelSize: Theme.fontNote;
         Layout.fillWidth: true
         wrapMode: Text.Wrap
         subdued: true
@@ -140,7 +140,7 @@ SettingsGroup {
             onClicked: if (settings.timeSync) settings.timeSync.setAutoSync(!settings.timeSync.autoSync)
         }
         // 方案 §0.1-21：系统 NTP 是基线，应用校时只做无 NTP/离线的兜底。
-        CarText {
+        CarText { fontPixelSize: Theme.fontNote;
             objectName: "timeSyncNote"
             text: I18n.t("系统时间由部署的 NTP（systemd-timesyncd / chrony）保证；此处自动校时用于无 NTP 或离线环境兜底。")
             subdued: true
@@ -159,7 +159,7 @@ SettingsGroup {
             elide: Text.ElideRight
             text: I18n.t("日期和时间")
         }
-        CarText {
+        CarText { fontPixelSize: Theme.fontNote;
             objectName: "timeNowValue"
             maximumLineCount: 1
             elide: Text.ElideRight
@@ -201,7 +201,7 @@ SettingsGroup {
     }
     CarField { plainHint: true
         objectName: "timeSyncHostField"
-        Layout.fillWidth: true
+        autoWidth: true
         visible: settings.timeSync ? settings.timeSync.apiMode === "custom" : false
         text: settings.timeSync ? settings.timeSync.customHost : ""
         placeholderText: "https://time.example.com"
@@ -218,7 +218,7 @@ SettingsGroup {
             elide: Text.ElideRight
             text: I18n.t("时区")
         }
-        CarText {
+        CarText { fontPixelSize: Theme.fontNote;
             objectName: "timeZoneValue"
             maximumLineCount: 1
             elide: Text.ElideRight
@@ -255,7 +255,7 @@ SettingsGroup {
     RowLayout {
         Layout.fillWidth: true
         spacing: Theme.gap / 2
-        CarText {
+        CarText { fontPixelSize: Theme.fontNote;
             objectName: "timeSyncStatus"
             Layout.fillWidth: true
             wrapMode: Text.Wrap
@@ -311,7 +311,7 @@ SettingsGroup {
     // 与智能建议的联动需要在设置里讲清楚，否则用户会以为夜间建议丢了。
     // 字号与下面的说明行保持一致（默认 Theme.body）；之前用 fontCaption
     // 比其他说明小一档，读起来像脚注而不是设置项的解释。
-    CarText {
+    CarText { fontPixelSize: Theme.fontNote;
         Layout.fillWidth: true
         wrapMode: Text.Wrap
         subdued: true
@@ -344,7 +344,7 @@ SettingsGroup {
             }
         }
     }
-    CarText {
+    CarText { fontPixelSize: Theme.fontNote;
         Layout.fillWidth: true
         wrapMode: Text.Wrap
         subdued: true

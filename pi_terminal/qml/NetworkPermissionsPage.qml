@@ -712,7 +712,7 @@ RightSlidePage {
                             CarText {
                                 width: parent.width
                                 wrapMode: Text.Wrap
-                                fontPixelSize: Theme.fontCaption
+                                fontPixelSize: Theme.fontNote
                                 subdued: true
                                 text: I18n.t("只读状态；总闸在设置主页「联网权限」里，各功能开关修改后点保存生效。")
                             }
@@ -810,7 +810,7 @@ RightSlidePage {
                                         width: parent.width
                                         text: I18n.t("关闭后桌宠只使用本地已有的模型与素材，不再下载新资源。")
                                         subdued: true
-                                        fontPixelSize: Theme.fontCaption
+                                        fontPixelSize: Theme.fontNote
                                         wrapMode: Text.Wrap
                                     }
                                 }
@@ -903,7 +903,7 @@ RightSlidePage {
                             CarText {
                                 width: parent.width
                                 wrapMode: Text.Wrap
-                                fontPixelSize: Theme.fontCaption
+                                fontPixelSize: Theme.fontNote
                                 subdued: true
                                 text: I18n.t("开启后允许访问公网、局域网与链路本地地址（模块链路、边/云模型都走这条）；其余目标一律拒绝。")
                             }
@@ -931,7 +931,7 @@ RightSlidePage {
                             CarText {
                                 width: parent.width
                                 wrapMode: Text.Wrap
-                                fontPixelSize: Theme.fontCaption
+                                fontPixelSize: Theme.fontNote
                                 subdued: true
                                 text: I18n.t("逐项开关在「媒体联网」「系统联网」分类里；这里只管保存与第三方模块。")
                             }
@@ -939,7 +939,7 @@ RightSlidePage {
                             CarText {
                                 width: parent.width
                                 wrapMode: Text.Wrap
-                                fontPixelSize: Theme.fontCaption
+                                fontPixelSize: Theme.fontNote
                                 subdued: true
                                 text: I18n.t("修改联网策略需要当前管理员 PIN；失败按登录限速与锁定计数处理。")
                             }
@@ -962,7 +962,7 @@ RightSlidePage {
                             CarText {
                                 width: parent.width
                                 wrapMode: Text.Wrap
-                                fontPixelSize: Theme.fontCaption
+                                fontPixelSize: Theme.fontNote
                                 subdued: true
                                 text: I18n.t("与内置应用一起经管理员 PIN 保存。模块仍只能访问公网；文件访问为家目录只读、本包数据可写。")
                             }
@@ -995,7 +995,7 @@ RightSlidePage {
                                             CarText {
                                                 width: parent.width
                                                 text: moduleRow.modelData.packageId
-                                                fontPixelSize: Theme.fontCaption
+                                                fontPixelSize: Theme.fontNote
                                                 subdued: true
                                                 elide: Text.ElideMiddle
                                             }
@@ -1016,7 +1016,7 @@ RightSlidePage {
                                         CarText {
                                             Layout.fillWidth: true
                                             text: I18n.t("文件访问（家目录只读）")
-                                            fontPixelSize: Theme.fontCaption
+                                            fontPixelSize: Theme.fontNote
                                             subdued: true
                                             wrapMode: Text.Wrap
                                         }
@@ -1076,7 +1076,7 @@ RightSlidePage {
             CarText {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
-                fontPixelSize: Theme.fontCaption
+                fontPixelSize: Theme.fontNote
                 subdued: true
                 text: I18n.t("保存后立即生效；连续失败会按登录策略锁定。")
             }

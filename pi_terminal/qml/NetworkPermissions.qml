@@ -44,7 +44,7 @@ SettingsGroup {
         }
     }
 
-    CarText {
+    CarText { fontPixelSize: Theme.fontNote;
         Layout.fillWidth: true
         wrapMode: Text.Wrap
         subdued: true

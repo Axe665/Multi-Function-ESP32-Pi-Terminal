@@ -72,7 +72,7 @@ Rectangle {
                         onDoubleClicked: root.registerTitleTap()
                     }
                 }
-                CarText { visible: root.subtitle !== ""; text: root.subtitle; subdued: true; width: parent.width; wrapMode: Text.Wrap }
+                CarText { fontPixelSize: Theme.fontNote; visible: root.subtitle !== ""; text: root.subtitle; subdued: true; width: parent.width; wrapMode: Text.Wrap }
             }
         }
         // 隐式宽度必须跟实际宽度一致：隐藏页初始化时 root.width 可能是 0，

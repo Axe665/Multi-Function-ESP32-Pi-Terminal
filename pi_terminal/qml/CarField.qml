@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Layouts
 
 TextField {
     id: field
@@ -20,6 +21,32 @@ TextField {
     selectionColor: Theme.accent; selectedTextColor: Theme.textOn(selectionColor)
     padding: Theme.gap
     implicitHeight: Math.max(Theme.hit, contentHeight + padding * 2)
+
+    // ── 三段式动态宽度（可选，默认关）────────────────────────────────
+    // 静息：统一 320dp，设置页看起来是一列等宽的框；
+    // 聚焦：展开到内容所需宽度，最少一个静息长度；
+    // 输入：随内容继续变长，封顶父容器宽度的 80%。
+    // 只给独占一行的输入框用：同一行还有按钮时，展开会把按钮挤走。
+    property bool autoWidth: false
+    readonly property real autoWidthRest: 320 * Theme.scaleFactor
+    readonly property real autoWidthMaxRatio: 0.8
+    // 关掉 fillWidth 后 ColumnLayout 默认居中，动态宽度要左对齐才和标题成一条线。
+    Layout.alignment: Qt.AlignLeft
+
+    TextMetrics {
+        id: autoWidthMeasure
+        font: field.font
+        text: field.text.length > 0 ? field.text : field.placeholderText
+    }
+
+    implicitWidth: {
+        // TextField 没有 implicitContentWidth；用 TextMetrics 量到的内容/占位宽度
+        if (!autoWidth) return autoWidthMeasure.width + leftPadding + rightPadding
+        if (!activeFocus) return autoWidthRest
+        const need = autoWidthMeasure.width + leftPadding + rightPadding
+        const limit = parent ? parent.width * autoWidthMaxRatio : autoWidthRest * 2
+        return Math.min(Math.max(need, autoWidthRest), limit)
+    }
     background: Rectangle {
         color: Theme.background; radius: Theme.shapeMedium
         border.color: field.activeFocus ? Theme.accent : Theme.outline

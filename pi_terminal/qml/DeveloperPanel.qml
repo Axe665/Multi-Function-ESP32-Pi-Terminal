@@ -231,7 +231,7 @@ RightSlidePage {
                     onClicked: page.statusText = developerProbe.exportText(page.allText()) }
             }
 
-            CarText { Layout.fillWidth: true; visible: page.statusText.length > 0; text: page.statusText; subdued: true; elide: Text.ElideMiddle }
+            CarText { fontPixelSize: Theme.fontNote; Layout.fillWidth: true; visible: page.statusText.length > 0; text: page.statusText; subdued: true; elide: Text.ElideMiddle }
 
             Flickable {
                 id: flick
@@ -274,14 +274,14 @@ RightSlidePage {
                             }
 
                             CarText { text: "MANUAL BRIDGE ENROLLMENT"; heading: true; Layout.fillWidth: true }
-                            CarText { Layout.fillWidth: true; subdued: true; wrapMode: Text.Wrap
+                            CarText { fontPixelSize: Theme.fontNote; Layout.fillWidth: true; subdued: true; wrapMode: Text.Wrap
                                 text: "Bridge ID and 65-byte uncompressed public key (130 hex chars)."
                             }
-                            CarField { id: devBridgeId; plainHint: true; Layout.fillWidth: true
+                            CarField { id: devBridgeId; plainHint: true; autoWidth: true
                                 placeholderText: "Bridge ID"; text: page.bridgeId
                                 onKeyboardRequested: page.keyboardRequested()
                                 onTextChanged: page.bridgeId = text }
-                            CarField { id: devBridgeKey; plainHint: true; Layout.fillWidth: true
+                            CarField { id: devBridgeKey; plainHint: true; autoWidth: true
                                 placeholderText: "Public key (130 hex chars)"; text: page.bridgeKey
                                 onKeyboardRequested: page.keyboardRequested()
                                 onTextChanged: page.bridgeKey = text }
@@ -343,7 +343,7 @@ RightSlidePage {
                             CarText {
                                 Layout.fillWidth: true
                                 wrapMode: Text.Wrap
-                                fontPixelSize: Theme.fontCaption
+                                fontPixelSize: Theme.fontNote
                                 subdued: true
                                 text: I18n.t("边持续拒收时计数会增长；重试按 2/4/8/16/32/60 分钟退避。")
                             }

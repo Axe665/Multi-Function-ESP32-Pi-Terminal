@@ -5684,7 +5684,7 @@ ApplicationWindow {
                                 onToggled:viperBrowser.setPreference(modelData.key,checked)
                             }
                         }
-                        CarText {text:I18n.t("新窗口链接（target=_blank）始终在新标签页打开，不会弹出独立窗口。");subdued:true;Layout.fillWidth:true;wrapMode:Text.Wrap}
+                        CarText { fontPixelSize: Theme.fontNote;text:I18n.t("新窗口链接（target=_blank）始终在新标签页打开，不会弹出独立窗口。");subdued:true;Layout.fillWidth:true;wrapMode:Text.Wrap}
                         CarText {text:I18n.t("搜索引擎");heading:true;Layout.fillWidth:true}
                         RowLayout {Layout.fillWidth:true
                             CarField {id:searchEngineName;Layout.fillWidth:true;placeholderText:I18n.t("名称");onKeyboardRequested:screenKeyboard.show() }
@@ -5695,7 +5695,7 @@ ApplicationWindow {
                         ListView {Layout.fillWidth:true;Layout.preferredHeight:Math.min(140*uiScale,contentHeight);clip:true;spacing:Theme.gap/4;model:viperBrowser.searchEngines
                             delegate:RowLayout {required property var modelData;Layout.fillWidth:true
                                 CheckBox {checked:modelData.default;text:modelData.name;Layout.fillWidth:true;onToggled:if(checked)viperBrowser.setDefaultSearchEngine(modelData.name)}
-                                CarText {text:modelData.query;subdued:true;Layout.fillWidth:true;maximumLineCount:1;elide:Text.ElideMiddle}
+                                CarText { fontPixelSize: Theme.fontNote;text:modelData.query;subdued:true;Layout.fillWidth:true;maximumLineCount:1;elide:Text.ElideMiddle}
                                 IconButton {iconName:"delete";label:I18n.t("删除搜索引擎");enabled:viperBrowser.searchEngines.length>1;onClicked:viperBrowser.removeSearchEngine(modelData.name)}
                             }
                         }
@@ -5719,7 +5719,7 @@ ApplicationWindow {
                         }
                         Flow {Layout.fillWidth:true;spacing:Theme.gap
                             CarButton {text:I18n.t("更新全部规则");onClicked:viperBrowser.updateSubscriptions(); iconName: "cloud_sync"; compact: true }
-                            CarText {text:viperBrowser.subscriptions.length+I18n.t(" 项");subdued:true}
+                            CarText { fontPixelSize: Theme.fontNote;text:viperBrowser.subscriptions.length+I18n.t(" 项");subdued:true}
                         }
                         ListView {Layout.fillWidth:true;Layout.preferredHeight:Math.min(220*uiScale,contentHeight);clip:true;spacing:Theme.gap/2;model:viperBrowser.subscriptions
                             delegate:Rectangle {required property var modelData;required property int index;Layout.fillWidth:true;width:ListView.view.width;height:64*uiScale
@@ -5728,7 +5728,7 @@ ApplicationWindow {
                                     CheckBox {checked:modelData.enabled;onToggled:viperBrowser.toggleSubscription(index)}
                                     ColumnLayout {Layout.fillWidth:true;spacing:0
                                         CarText {text:modelData.name;Layout.fillWidth:true;maximumLineCount:1;elide:Text.ElideRight}
-                                        CarText {text:modelData.url;subdued:true;Layout.fillWidth:true;maximumLineCount:1;elide:Text.ElideMiddle}
+                                        CarText { fontPixelSize: Theme.fontNote;text:modelData.url;subdued:true;Layout.fillWidth:true;maximumLineCount:1;elide:Text.ElideMiddle}
                                     }
                                     IconButton {iconName:"delete";label:I18n.t("删除订阅");onClicked:viperBrowser.removeSubscription(index)}
                                 }
@@ -5750,7 +5750,7 @@ ApplicationWindow {
                                 onClicked:if(viperBrowser.setCookie(cookieRaw.text,cookieOrigin.text)){cookieRaw.text=""}}
                         }
                         RowLayout {Layout.fillWidth:true
-                            CarText {text:viperBrowser.cookies.length+I18n.t(" 项");subdued:true;Layout.fillWidth:true}
+                            CarText { fontPixelSize: Theme.fontNote;text:viperBrowser.cookies.length+I18n.t(" 项");subdued:true;Layout.fillWidth:true}
                             CarButton {text:I18n.t("清除全部");onClicked:viperBrowser.clearCookies()}
                         }
                         ListView {Layout.fillWidth:true;Layout.preferredHeight:Math.min(220*uiScale,contentHeight);clip:true;spacing:Theme.gap/2;model:viperBrowser.cookies
@@ -5759,7 +5759,7 @@ ApplicationWindow {
                                 RowLayout {anchors.fill:parent;anchors.margins:Theme.gap/2
                                     ColumnLayout {Layout.fillWidth:true;spacing:0
                                         CarText {text:modelData.name+"，"+modelData.domain;Layout.fillWidth:true;maximumLineCount:1;elide:Text.ElideRight}
-                                        CarText {text:modelData.path+(modelData.secure?"，Secure":"")+(modelData.httpOnly?"，HttpOnly":"");subdued:true;Layout.fillWidth:true;maximumLineCount:1}
+                                        CarText { fontPixelSize: Theme.fontNote;text:modelData.path+(modelData.secure?"，Secure":"")+(modelData.httpOnly?"，HttpOnly":"");subdued:true;Layout.fillWidth:true;maximumLineCount:1}
                                     }
                                     IconButton {iconName:"delete";label:I18n.t("删除 Cookie");onClicked:viperBrowser.deleteCookie(index)}
                                 }
@@ -6073,7 +6073,7 @@ ApplicationWindow {
                                                 visible:displayPanel.open && win.settingsDisplaySub===0
                                                 headerVisible:false
                                                 iconName:"image";accentColor:"#ff9d37";title:I18n.t("壁纸与不透明度")
-                                                CarText {text:I18n.t("壁纸，")+(systemTools.wallpaper.toString() || I18n.t("默认背景"));subdued:true;Layout.fillWidth:true;maximumLineCount:1;elide:Text.ElideMiddle}
+                                                CarText { fontPixelSize: Theme.fontNote;text:I18n.t("壁纸，")+(systemTools.wallpaper.toString() || I18n.t("默认背景"));subdued:true;Layout.fillWidth:true;maximumLineCount:1;elide:Text.ElideMiddle}
                                                 Flow {Layout.fillWidth:true;spacing:Theme.gap/2
                                                     CarButton {objectName:"wallpaperChoose";text:I18n.t("选择图片");onClicked:wallpaperPicker.open(); iconName: "image"; compact: true }
                                                     CarButton {text:I18n.t("恢复默认");enabled:systemTools.wallpaper.toString()!=="";onClicked:systemTools.setWallpaper(""); iconName: "refresh"; compact: true }
@@ -6086,7 +6086,7 @@ ApplicationWindow {
                                                 visible:displayPanel.open && win.settingsDisplaySub===1
                                                 headerVisible:false
                                                 iconName:"format_size";accentColor:"#4c9dff";title:I18n.t("字体与缩放")
-                                                CarText {text:I18n.t("界面比例，")+Math.round(textScale*100)+"%";subdued:true;Layout.fillWidth:true}
+                                                CarText { fontPixelSize: Theme.fontNote;text:I18n.t("界面比例，")+Math.round(textScale*100)+"%";subdued:true;Layout.fillWidth:true}
                                                 Flow {Layout.fillWidth:true;spacing:Theme.gap/2
                                                     CarButton {text:I18n.t("标准");checked:textScale===1;onClicked:{textScale=1;systemTools.setInterfaceScale(1)}}
                                                     CarButton {text:I18n.t("大字");checked:textScale===1.25;onClicked:{textScale=1.25;systemTools.setInterfaceScale(1.25)}}
@@ -6096,7 +6096,7 @@ ApplicationWindow {
                                                     Binding {target:largeTextSwitch;property:"checked";value:systemTools.largeText}
                                                     onClicked:systemTools.setLargeText(!systemTools.largeText)
                                                 }
-                                                CarText {text:I18n.t("在界面缩放之上再放大一档字号；按钮热区不会小于 48 像素。");subdued:true;Layout.fillWidth:true;wrapMode:Text.Wrap}
+                                                CarText { fontPixelSize: Theme.fontNote;text:I18n.t("在界面缩放之上再放大一档字号；按钮热区不会小于 48 像素。");subdued:true;Layout.fillWidth:true;wrapMode:Text.Wrap}
                                             }
 
                                             SettingsGroup {
@@ -6202,7 +6202,7 @@ ApplicationWindow {
                                         }
                                     }
                                 }
-                                CarText {text:I18n.t("超过保留期限的健康记录与模块数据会在下次登录时清理；模块可声明更短保留期。本机删除不影响已拔出的 USB 备份。");subdued:true;Layout.fillWidth:true;wrapMode:Text.Wrap}
+                                CarText { fontPixelSize: Theme.fontNote;text:I18n.t("超过保留期限的健康记录与模块数据会在下次登录时清理；模块可声明更短保留期。本机删除不影响已拔出的 USB 备份。");subdued:true;Layout.fillWidth:true;wrapMode:Text.Wrap}
                                 // 方案 §8.3：个性化默认开、群体分析默认关、L1-out 默认开。
                                 Switch {
                                     id:personalizationSwitch;objectName:"personalizationSwitch"
@@ -6222,7 +6222,7 @@ ApplicationWindow {
                                     Binding {target:l1OutSwitch;property:"checked";value:privacySettings.l1OutEnabled}
                                     onClicked:privacySettings.l1OutEnabled=!privacySettings.l1OutEnabled
                                 }
-                                CarText {text:I18n.t("关闭个性化后只做本地建议；关闭 L1-out 后不出端任何趋势。群体分析默认关闭，仅演示环境显式开启并记审计。");subdued:true;Layout.fillWidth:true;wrapMode:Text.Wrap}
+                                CarText { fontPixelSize: Theme.fontNote;text:I18n.t("关闭个性化后只做本地建议；关闭 L1-out 后不出端任何趋势。群体分析默认关闭，仅演示环境显式开启并记审计。");subdued:true;Layout.fillWidth:true;wrapMode:Text.Wrap}
                                 // 方案 §8.3 的默认口径：个性化开 / 群体关 / L1-out 开。
                                 // 三个开关逐个改很麻烦，且原来没有回默认值的入口。
                                 CarButton {
@@ -6296,7 +6296,7 @@ ApplicationWindow {
                                         win.adviceUsbExportResult=""
                                     }
                                 }
-                                CarText {
+                                CarText { fontPixelSize: Theme.fontNote;
                                     visible:win.adviceUsbExportExpanded
                                             &&(typeof systemTools==="undefined"||!systemTools
                                                ||systemTools.removableDevices.length===0)
@@ -6339,7 +6339,7 @@ ApplicationWindow {
                                     objectName:"exportOwnData";text:I18n.t("导出我的数据（JSON）")
                                     onClicked:win.pendingExport="l0"
                                 }
-                                CarText {
+                                CarText { fontPixelSize: Theme.fontNote;
                                     objectName:"exportConfirmHint";visible:win.pendingExport!==""
                                     text:I18n.t("将导出到本机导出目录，是否继续？");subdued:true;Layout.fillWidth:true;wrapMode:Text.Wrap
                                 }

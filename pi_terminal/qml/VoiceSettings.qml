@@ -61,7 +61,7 @@ Item {
                 wrapMode: Text.Wrap
                 text: I18n.t("当前音色：") + root.currentName
             }
-            CarText {
+            CarText { fontPixelSize: Theme.fontNote;
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
                 subdued: true
@@ -114,7 +114,7 @@ Item {
                         CarText { Layout.fillWidth: true; text: I18n.t("播报输出设备"); maximumLineCount: 1; elide: Text.ElideRight }
                         CarText {
                             Layout.fillWidth: true; maximumLineCount: 1; elide: Text.ElideRight
-                            subdued: true; fontPixelSize: Theme.fontCaption
+                            subdued: true; fontPixelSize: Theme.fontNote
                             text: systemTools.audioOutputDevice === ""
                                   ? I18n.t("跟随系统") + (systemTools.audioOutputName !== "" ? "（" + systemTools.audioOutputName + "）" : "")
                                   : systemTools.audioOutputName
@@ -138,7 +138,7 @@ Item {
                     Binding { target: duckSpeechSwitch; property: "checked"; value: systemTools.duckMediaForSpeech }
                     onClicked: systemTools.setDuckMediaForSpeech(!systemTools.duckMediaForSpeech)
                 }
-                CarText {
+                CarText { fontPixelSize: Theme.fontNote;
                     Layout.fillWidth: true; wrapMode: Text.Wrap; subdued: true
                     text: I18n.t("播报期间将音乐和视频降至原音量的 20%，结束后恢复；不改变播放或静音状态。")
                 }
@@ -187,7 +187,7 @@ Item {
                     model: root.testVoices
                     delegate: VoiceRow { rowData: modelData }
                 }
-                CarText {
+                CarText { fontPixelSize: Theme.fontNote;
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
                     subdued: true
@@ -291,7 +291,7 @@ Item {
                 maximumLineCount: 1
                 elide: Text.ElideRight
                 subdued: true
-                fontPixelSize: Theme.fontCaption
+                fontPixelSize: Theme.fontNote
                 text: (voiceRow.rowData ? voiceRow.rowData.family : "") === "microsoft" ? I18n.t("微软语音") : I18n.t("测试音色")
             }
         }

@@ -333,7 +333,7 @@ Item {
                     }
                 }
 
-                CarText {
+                CarText { fontPixelSize: Theme.fontNote;
                     width: userRows.width
                     visible: page.users.length === 0
                     text: I18n.t("还没有用户")
@@ -380,7 +380,7 @@ Item {
                     onKeyboardRequested: page.keyboardRequested()
                     id: newUserName
                     objectName: "newUserName"
-                    Layout.fillWidth: true
+                    autoWidth: true
                     placeholderText: I18n.t("显示名")
                 }
                 CarField { plainHint: true
@@ -428,7 +428,7 @@ Item {
             onKeyboardRequested: page.keyboardRequested()
             id: oldPin
             kind: "pin"
-            Layout.fillWidth: true
+            autoWidth: true
             visible: sessionManager.loggedIn
             echoMode: TextInput.Password
             placeholderText: I18n.t("当前 PIN")
@@ -582,7 +582,7 @@ Item {
                     Layout.fillWidth: true
                     text: I18n.t("导出一份加密副本，包含本用户的全部数据。")
                     subdued: true
-                    fontPixelSize: Theme.fontCaption
+                    fontPixelSize: Theme.fontNote
                     wrapMode: Text.Wrap
                 }
                 UsbDevicePicker {
@@ -600,7 +600,7 @@ Item {
                     onKeyboardRequested: page.keyboardRequested()
                     id: exportPassword
                     objectName: "exportPassword"
-                    Layout.fillWidth: true
+                    autoWidth: true
                     visible: sessionManager.loggedIn
                     echoMode: TextInput.Password
                     placeholderText: I18n.t("导出密码（至少 8 位）")
@@ -644,14 +644,14 @@ Item {
                     Layout.fillWidth: true
                     text: I18n.t("备份是加密文件；恢复会用备份里的数据覆盖当前账户。")
                     subdued: true
-                    fontPixelSize: Theme.fontCaption
+                    fontPixelSize: Theme.fontNote
                     wrapMode: Text.Wrap
                 }
                 CarText {
                     Layout.fillWidth: true
                     text: I18n.t("v3 备份包含模块记录；v1 旧备份只恢复历史，v2 会替换模块记录。")
                     subdued: true
-                    fontPixelSize: Theme.fontCaption
+                    fontPixelSize: Theme.fontNote
                     wrapMode: Text.Wrap
                 }
 
@@ -671,7 +671,7 @@ Item {
                     onKeyboardRequested: page.keyboardRequested()
                     id: backupPassword
                     objectName: "backupPassword"
-                    Layout.fillWidth: true
+                    autoWidth: true
                     visible: sessionManager.loggedIn
                     echoMode: TextInput.Password
                     placeholderText: I18n.t("备份密码（至少 8 位）")
@@ -717,7 +717,7 @@ Item {
                     visible: page.restoreUsbId !== "" && page.restoreFiles.length === 0
                     text: I18n.t("这个 U 盘上没有备份文件")
                     subdued: true
-                    fontPixelSize: Theme.fontCaption
+                    fontPixelSize: Theme.fontNote
                     wrapMode: Text.Wrap
                 }
                 Column {
@@ -757,7 +757,7 @@ Item {
                     onKeyboardRequested: page.keyboardRequested()
                     id: restorePassword
                     objectName: "restorePassword"
-                    Layout.fillWidth: true
+                    autoWidth: true
                     visible: sessionManager.loggedIn
                     echoMode: TextInput.Password
                     placeholderText: I18n.t("备份密码")
@@ -1568,7 +1568,7 @@ Item {
                     Layout.fillWidth: true
                     text: I18n.t("确认前请先抄写或导出")
                     subdued: true
-                    fontPixelSize: Theme.fontCaption
+                    fontPixelSize: Theme.fontNote
                     wrapMode: Text.Wrap
                 }
                 CarButton {
@@ -1863,7 +1863,7 @@ Item {
                       ? page.backupStageText(securityService.backupStage)
                       : I18n.t("正在处理")
                 subdued: true
-                fontPixelSize: Theme.fontCaption
+                fontPixelSize: Theme.fontNote
                 wrapMode: Text.Wrap
             }
             CarButton {
@@ -2563,7 +2563,7 @@ Item {
                 onKeyboardRequested: page.keyboardRequested()
                 id: adminConfirmName
                 objectName: "deleteUserConfirmName"
-                Layout.fillWidth: true
+                autoWidth: true
                 placeholderText: I18n.t("输入目标显示名以确认")
                 plainHint: true
                 onAccepted: if (adminDeleteConfirm.enabled) page.confirmAdminDelete()
@@ -2646,13 +2646,13 @@ Item {
                 Layout.fillWidth: true
                 text: I18n.t("这个名字会显示在登录页、桌面与用户列表里。")
                 subdued: true
-                fontPixelSize: Theme.fontCaption
+                fontPixelSize: Theme.fontNote
                 wrapMode: Text.Wrap
             }
             CarField {
                 id: renameField
                 objectName: "renameField"
-                Layout.fillWidth: true
+                autoWidth: true
                 maximumLength: 24
                 placeholderText: I18n.t("显示名（2–24 个字符）")
                 onKeyboardRequested: page.keyboardRequested()
