@@ -73,6 +73,7 @@ Item {
         const cols = 4   // 与 delegate 的 brickGrid.brickW 计算保持一致
         for (let i = 0; i < count; ++i) {
             bricks.append({
+                alive: true,
                 name: items[i].name,
                 detail: (items[i].version ? items[i].version + " · " : "") + (items[i].license || ""),
                 note: items[i].note || "",
@@ -112,7 +113,9 @@ Item {
     // bricks.get(i).alive 判断，undefined !== false 恒为真，所以永远不清关：
     // 砖块打光了既不进下一关也不弹通关层。
     function isCleared() {
-        return bricks.count === 0
+        for (let i = 0; i < bricks.count; ++i)
+            if (bricks.get(i).alive) return false
+        return true
     }
     function nextLevel() {
         level += 1
@@ -159,11 +162,12 @@ Item {
         // 砖块
         for (let i = 0; i < bricks.count; ++i) {
             const b = bricks.get(i)
+            if (!b || !b.alive) continue
             const item = brickRepeater.itemAt(i)
             if (!item) continue
             const bx = item.x, by = item.y, bw = item.width, bh = item.height
             if (nx + r > bx && nx - r < bx + bw && ny + r > by && ny - r < by + bh) {
-                bricks.remove(i)
+                bricks.setProperty(i, "alive", false)
                 clearedTotal += 1
                 lastTitle = b.name
                 lastNote = (b.detail ? b.detail + "　" : "") + (b.note || "")
@@ -233,6 +237,8 @@ Item {
                     required property string detail
                     required property int col
                     required property int row
+                    required property bool alive
+                    visible: alive
                     x: col * (width + brickGrid.brickGap)
                     y: row * (height + brickGrid.brickGap)
                     width: brickGrid.brickW
