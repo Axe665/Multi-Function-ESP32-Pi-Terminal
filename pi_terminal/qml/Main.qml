@@ -6375,7 +6375,6 @@ ApplicationWindow {
                     onCloseRequested:settingsDetail.closeCategory()
 
                     Rectangle {anchors.fill:parent;color:Theme.background}
-                    MouseArea {anchors.fill:parent}
                     RowLayout {
                         id:categoryPanelHeader
                         x:Theme.margin;y:Theme.margin

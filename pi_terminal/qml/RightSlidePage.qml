@@ -34,7 +34,9 @@ Item {
     MouseArea {
         anchors.fill: parent
         z: -1
-        enabled: root.open
+        // open 在关闭瞬间就是 false，但页面还要滑出 240ms；这期间不拦的话，
+        // 点到正在滑走的区域会直接打到下层页面。shown 直到动画结束才清零。
+        enabled: root.open || root.shown
     }
 
     // 关闭时保留最终一帧直到滑出动画结束。定时器比在 visible 绑定里读
