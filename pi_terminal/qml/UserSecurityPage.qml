@@ -809,7 +809,7 @@ Item {
                     id: purgePin
                     kind: "pin"
                     objectName: "purgePin"
-                    Layout.fillWidth: true
+                    autoWidth: true
                     visible: sessionManager.isAdmin
                     echoMode: TextInput.Password
                     placeholderText: I18n.t("当前 PIN")
