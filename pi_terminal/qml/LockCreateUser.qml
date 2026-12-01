@@ -233,7 +233,7 @@ Item {
                 objectName: "lockCreateUserPin"
                 Layout.fillWidth: true
                 echoMode: TextInput.Password
-                placeholderText: I18n.t("初始 PIN（至少 6 位数字）")
+                placeholderText: I18n.t("初始 PIN")
                 onKeyboardRequested: root.keyboardRequested()
             }
             RowLayout {

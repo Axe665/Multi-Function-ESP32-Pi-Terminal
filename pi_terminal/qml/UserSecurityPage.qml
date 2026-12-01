@@ -390,7 +390,7 @@ Item {
                     objectName: "newUserPin"
                     Layout.fillWidth: true
                     echoMode: TextInput.Password
-                    placeholderText: I18n.t("初始 PIN（至少 6 位数字）")
+                    placeholderText: I18n.t("初始 PIN")
                 }
                 RowLayout {
                     Layout.fillWidth: true
@@ -440,7 +440,7 @@ Item {
             Layout.fillWidth: true
             visible: sessionManager.loggedIn
             echoMode: TextInput.Password
-            placeholderText: I18n.t("新 PIN（至少 6 位数字）")
+            placeholderText: I18n.t("新 PIN")
         }
         CarButton {
             objectName: "changePinButton"
@@ -603,7 +603,7 @@ Item {
                     autoWidth: true
                     visible: sessionManager.loggedIn
                     echoMode: TextInput.Password
-                    placeholderText: I18n.t("导出密码（至少 8 位）")
+                    placeholderText: I18n.t("导出密码")
                 }
                 CarButton {
                     objectName: "exportDatabaseButton"
@@ -674,7 +674,7 @@ Item {
                     autoWidth: true
                     visible: sessionManager.loggedIn
                     echoMode: TextInput.Password
-                    placeholderText: I18n.t("备份密码（至少 8 位）")
+                    placeholderText: I18n.t("备份密码")
                 }
                 CarButton {
                     objectName: "createBackupButton"
@@ -812,7 +812,7 @@ Item {
                     Layout.fillWidth: true
                     visible: sessionManager.isAdmin
                     echoMode: TextInput.Password
-                    placeholderText: I18n.t("输入当前 PIN 以确认")
+                    placeholderText: I18n.t("当前 PIN")
                 }
                 CarButton {
                     objectName: "purgeDataButton"
@@ -860,7 +860,7 @@ Item {
                 Layout.fillWidth: true
                 visible: sessionManager.loggedIn
                 inputMethodHints: Qt.ImhFormattedNumbersOnly
-                placeholderText: I18n.t("数值（0–400）")
+                placeholderText: I18n.t("数值")
             }
             RowLayout {
                 Layout.fillWidth: true
@@ -891,7 +891,7 @@ Item {
                 objectName: "readingDevice"
                 Layout.fillWidth: true
                 visible: sessionManager.loggedIn
-                placeholderText: I18n.t("设备型号（可选）")
+                placeholderText: I18n.t("设备型号")
                 text: I18n.t("手动录入")
             }
             CarButton {
@@ -1622,7 +1622,7 @@ Item {
                 id: resetCode
                 Layout.fillWidth: true
                 maximumLength: 29
-                placeholderText: I18n.t("恢复码（24 个字符）")
+                placeholderText: I18n.t("恢复码")
                 font.family: "monospace"
                 onTextChanged: {
                     const filtered = text.toUpperCase()
@@ -1635,7 +1635,7 @@ Item {
                 kind: "pin"
                 Layout.fillWidth: true
                 echoMode: TextInput.Password
-                placeholderText: I18n.t("新 PIN（至少 6 位数字）")
+                placeholderText: I18n.t("新 PIN")
                 onKeyboardRequested: page.keyboardRequested()
             }
             CarField {
@@ -2308,7 +2308,7 @@ Item {
                 objectName: "deleteOwnPin"
                 Layout.fillWidth: true
                 echoMode: TextInput.Password
-                placeholderText: I18n.t("输入当前 PIN")
+                placeholderText: I18n.t("当前 PIN")
                 plainHint: true
                 onAccepted: if (selfDeleteConfirm.enabled) page.confirmOwnDelete()
             }
@@ -2556,7 +2556,7 @@ Item {
                 objectName: "deleteUserAdminPin"
                 Layout.fillWidth: true
                 echoMode: TextInput.Password
-                placeholderText: I18n.t("你的管理员 PIN")
+                placeholderText: I18n.t("管理员 PIN")
                 plainHint: true
             }
             CarField {
@@ -2564,7 +2564,7 @@ Item {
                 id: adminConfirmName
                 objectName: "deleteUserConfirmName"
                 autoWidth: true
-                placeholderText: I18n.t("输入目标显示名以确认")
+                placeholderText: I18n.t("目标显示名")
                 plainHint: true
                 onAccepted: if (adminDeleteConfirm.enabled) page.confirmAdminDelete()
             }
@@ -2654,7 +2654,7 @@ Item {
                 objectName: "renameField"
                 autoWidth: true
                 maximumLength: 24
-                placeholderText: I18n.t("显示名（2–24 个字符）")
+                placeholderText: I18n.t("显示名")
                 onKeyboardRequested: page.keyboardRequested()
                 onAccepted: page.submitRename()
             }

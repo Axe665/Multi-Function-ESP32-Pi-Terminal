@@ -282,7 +282,7 @@ RightSlidePage {
                                 onKeyboardRequested: page.keyboardRequested()
                                 onTextChanged: page.bridgeId = text }
                             CarField { id: devBridgeKey; plainHint: true; autoWidth: true
-                                placeholderText: "Public key (130 hex chars)"; text: page.bridgeKey
+                                placeholderText: "Public key"; text: page.bridgeKey
                                 onKeyboardRequested: page.keyboardRequested()
                                 onTextChanged: page.bridgeKey = text }
                             RowLayout {

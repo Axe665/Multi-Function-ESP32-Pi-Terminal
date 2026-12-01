@@ -95,9 +95,16 @@ SettingsGroup {
             const cap = parent ? parent.width : 0
             return cap > 0 ? Math.min(want, cap) : want
         }
-        placeholderText: I18n.t("WiFi 密码（选中网络后填）")
+        placeholderText: I18n.t("WiFi 密码")
         echoMode: TextInput.Password
         onKeyboardRequested: root.keyboardRequested()
+    }
+    CarText {
+        fontPixelSize: Theme.fontNote
+        text: I18n.t("先在下方列表里选中网络")
+        subdued: true
+        Layout.fillWidth: true
+        wrapMode: Text.Wrap
     }
 
     Repeater {

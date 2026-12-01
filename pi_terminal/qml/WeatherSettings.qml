@@ -262,7 +262,7 @@ settings.keyNotice = I18n.t("已保存")
     CarField { plainHint: true
         id: customUrlField
         Layout.fillWidth: true
-        placeholderText: "https://example.com/weather?lat={lat}&lon={lon}&key={key}"
+        placeholderText: I18n.t("天气接口地址")
         text: settings.engine ? settings.engine.customUrl : ""
         // 只在「点输入框」时请求键盘：跟随焦点变化会在键盘关闭、焦点回弹时
         // 再次触发，表现为键盘关了又开、关不掉（TimeTools 踩过同一个坑）。
@@ -389,7 +389,7 @@ CarField { plainHint: true
         CarField { plainHint: true
             id: contactField
             Layout.fillWidth: true
-            placeholderText: I18n.t("联系邮箱（写进 User-Agent）")
+            placeholderText: I18n.t("联系邮箱")
             text: settings.engine ? settings.engine.metNoContact : ""
             // 只在「点输入框」时请求键盘：跟随焦点变化会在键盘关闭、焦点回弹时
             // 再次触发，表现为键盘关了又开、关不掉（TimeTools 踩过同一个坑）。
