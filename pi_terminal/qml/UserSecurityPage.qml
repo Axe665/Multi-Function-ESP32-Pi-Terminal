@@ -288,21 +288,21 @@ Item {
                                             id: roleLabel
                                             anchors.centerIn: parent
                                             text: userRow.modelData.admin ? I18n.t("管理员") : I18n.t("普通用户")
-                                            fontPixelSize: Theme.fontCaption
+                                            fontPixelSize: Theme.fontNote
                                             color: Theme.foreground
                                         }
                                     }
                                     CarText {
                                         visible: userRow.modelData.userId === sessionManager.activeUserId
                                         text: I18n.t("（你）")
-                                        fontPixelSize: Theme.fontCaption
+                                        fontPixelSize: Theme.fontNote
                                         color: Theme.outline
                                     }
                                 }
                                 CarText {
                                     Layout.fillWidth: true
                                     text: userRow.modelData.disabled ? I18n.t("已停用") : I18n.t("可以登录这台终端")
-                                    fontPixelSize: Theme.fontCaption
+                                    fontPixelSize: Theme.fontNote
                                     color: Theme.outline
                                     elide: Text.ElideRight
                                     maximumLineCount: 1
@@ -437,7 +437,7 @@ Item {
             onKeyboardRequested: page.keyboardRequested()
             id: newPin
             kind: "pin"
-            Layout.fillWidth: true
+            autoWidth: true
             visible: sessionManager.loggedIn
             echoMode: TextInput.Password
             placeholderText: I18n.t("新 PIN")
@@ -503,7 +503,7 @@ Item {
                         }
                     }
                 }
-                CarText { Layout.fillWidth: true; text: sessionManager.isAdmin ? I18n.t("管理员") : I18n.t("普通用户"); fontPixelSize: Theme.fontCaption; color: Theme.outline }
+                CarText { Layout.fillWidth: true; text: sessionManager.isAdmin ? I18n.t("管理员") : I18n.t("普通用户"); fontPixelSize: Theme.fontNote; color: Theme.outline }
             }
         }
 
@@ -801,7 +801,7 @@ Item {
                     visible: sessionManager.isAdmin
                     text: I18n.t("删除全部历史、读数与模块记录，账户和密钥保留。不可撤销。")
                     color: Theme.warning
-                    fontPixelSize: Theme.fontCaption
+                    fontPixelSize: Theme.fontNote
                     wrapMode: Text.Wrap
                 }
                 CarField { plainHint: true
@@ -850,7 +850,7 @@ Item {
                 visible: sessionManager.loggedIn
                 text: I18n.t("手工录入记为 user.entry，与设备读数分开；数值范围 0–400。")
                 color: Theme.outline
-                fontPixelSize: Theme.fontCaption
+                fontPixelSize: Theme.fontNote
                 wrapMode: Text.WordWrap
             }
             CarField { plainHint: true
@@ -922,7 +922,7 @@ Item {
                         Layout.preferredWidth: 150 * Theme.scaleFactor
                         text: Qt.formatDateTime(new Date(modelData.receivedAtMs), "MM-dd HH:mm")
                         color: Theme.outline
-                        fontPixelSize: Theme.fontCaption
+                        fontPixelSize: Theme.fontNote
                     }
                     CarText {
                         Layout.fillWidth: true
@@ -936,7 +936,7 @@ Item {
                         Layout.preferredWidth: 120 * Theme.scaleFactor
                         text: modelData.source === "user.entry" ? I18n.t("手动录入") : I18n.t("设备")
                         color: Theme.outline
-                        fontPixelSize: Theme.fontCaption
+                        fontPixelSize: Theme.fontNote
                         horizontalAlignment: Text.AlignRight
                     }
                 }
@@ -990,7 +990,7 @@ Item {
                     visible: sessionManager.loggedIn
                     text: I18n.t("账户删除后无法恢复。")
                     color: Theme.outline
-                    fontPixelSize: Theme.fontCaption
+                    fontPixelSize: Theme.fontNote
                     wrapMode: Text.Wrap
                 }
                 CarText {
@@ -1558,7 +1558,7 @@ Item {
                 Layout.fillWidth: true
                 text: I18n.t("没有恢复码，忘记 PIN 时数据无法恢复。请离线抄录，并核对第 2、5 组。")
                 color: Theme.outline
-                fontPixelSize: Theme.fontCaption
+                fontPixelSize: Theme.fontNote
                 wrapMode: Text.WordWrap
             }
             RowLayout {
@@ -1651,7 +1651,7 @@ Item {
                 visible: page.resetPinError.length > 0
                 text: page.resetPinError
                 color: Theme.danger
-                fontPixelSize: Theme.fontCaption
+                fontPixelSize: Theme.fontNote
                 wrapMode: Text.WordWrap
             }
             RowLayout {
@@ -2119,7 +2119,7 @@ Item {
                 Layout.fillWidth: true
                 text: systemTools.filesRoot + (page.avatarFolder ? "/" + page.avatarFolder : "")
                 color: Theme.outline
-                fontPixelSize: Theme.fontCaption
+                fontPixelSize: Theme.fontNote
                 elide: Text.ElideMiddle
                 maximumLineCount: 1
             }
@@ -2181,7 +2181,7 @@ Item {
                             width: parent.width
                             text: avatarCell.modelData.name
                             color: Theme.foreground
-                            fontPixelSize: Theme.fontCaption
+                            fontPixelSize: Theme.fontNote
                             horizontalAlignment: Text.AlignHCenter
                             elide: Text.ElideMiddle
                             maximumLineCount: 1
@@ -2213,7 +2213,7 @@ Item {
                     Layout.fillWidth: true
                     text: page.message
                     color: Theme.warning
-                    fontPixelSize: Theme.fontCaption
+                    fontPixelSize: Theme.fontNote
                     elide: Text.ElideRight
                 }
                 CarButton {
@@ -2283,7 +2283,7 @@ Item {
                 Layout.fillWidth: true
                 text: I18n.t("已导出的备份和 USB 备份不会被删除。")
                 color: Theme.warning
-                fontPixelSize: Theme.fontCaption
+                fontPixelSize: Theme.fontNote
                 wrapMode: Text.WordWrap
             }
             CarText {
@@ -2298,7 +2298,7 @@ Item {
                 visible: page.lastAdmin
                 text: I18n.t("这是终端上的最后一名管理员。删除完成后会直接进入首次开机向导，请在那里创建新的管理员。")
                 color: Theme.warning
-                fontPixelSize: Theme.fontCaption
+                fontPixelSize: Theme.fontNote
                 wrapMode: Text.WordWrap
             }
             CarField {
@@ -2328,7 +2328,7 @@ Item {
                           ? I18n.t("冷静期") + " " + selfDeleteDialog.cooldown + " " + I18n.t("秒")
                           : I18n.t("确认后立即删除")
                     color: selfDeleteDialog.cooldown > 0 ? Theme.warning : Theme.danger
-                    fontPixelSize: Theme.fontCaption
+                    fontPixelSize: Theme.fontNote
                 }
                 CarButton {
                     text: I18n.t("取消")
@@ -2411,7 +2411,7 @@ Item {
                 Layout.fillWidth: true
                 text: I18n.t("选择要删除的账户；不能删除自己。")
                 color: Theme.outline
-                fontPixelSize: Theme.fontCaption
+                fontPixelSize: Theme.fontNote
                 wrapMode: Text.WordWrap
             }
 
@@ -2546,7 +2546,7 @@ Item {
                 Layout.fillWidth: true
                 text: I18n.t("已导出的备份和 USB 备份不会被删除。")
                 color: Theme.warning
-                fontPixelSize: Theme.fontCaption
+                fontPixelSize: Theme.fontNote
                 wrapMode: Text.WordWrap
             }
             CarField {
@@ -2584,7 +2584,7 @@ Item {
                           ? I18n.t("冷静期") + " " + adminDeleteDialog.cooldown + " " + I18n.t("秒")
                           : I18n.t("确认后立即删除")
                     color: adminDeleteDialog.cooldown > 0 ? Theme.warning : Theme.danger
-                    fontPixelSize: Theme.fontCaption
+                    fontPixelSize: Theme.fontNote
                 }
                 CarButton {
                     text: I18n.t("取消")
