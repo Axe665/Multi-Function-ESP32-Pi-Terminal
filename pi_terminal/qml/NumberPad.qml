@@ -115,7 +115,7 @@ Popup {
             }
             IconButton {
                 objectName: "numberPadAvoid"
-                iconName: pad.avoidEnabled ? "fullscreen" : "close_fullscreen"
+                iconName: pad.avoidEnabled ? "keyboard_avoid_on" : "keyboard_avoid_off"
                 label: pad.avoidEnabled ? I18n.t("关闭键盘避让") : I18n.t("开启键盘避让")
                 onClicked: pad.avoidToggled()
             }

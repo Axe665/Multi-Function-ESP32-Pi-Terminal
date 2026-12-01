@@ -1098,6 +1098,9 @@ ApplicationWindow {
         {icon:"info",color:"#4c9dff",title:I18n.t("关于本机"),subtitle:I18n.t("设备信息、版本与软件更新"),match:/关于|本机|版本|硬件|about|device|version|hardware|update/i,hideForGuest:true,action:"about"}
     ]
     property var keyboardAuditInput:null
+    // 数字盘刚关掉的冷却期：关闭会让焦点弹回 PIN 框，宿主的
+    // onActiveFocusItemChanged 会立刻再弹一次，表现成关不掉。
+    property bool numberPadJustClosed:false
     property var windowAnimationAuditSnapshot:({})
     property int windowAnimationAuditStage:0
     property int windowAnimationAuditTicks:0
@@ -3607,9 +3610,22 @@ ApplicationWindow {
             }
         }
     }
+    Timer {
+        id: numberPadCooldown
+        interval: 500
+        onTriggered: win.numberPadJustClosed = false
+    }
+    Connections {
+        target: numberPad
+        function onClosed() {
+            win.numberPadJustClosed = true
+            numberPadCooldown.restart()
+        }
+    }
     Connections {
         target:win
         function onActiveFocusItemChanged(){
+            if (win.numberPadJustClosed) return
             const item = win.activeFocusItem
             if (item && item.digitOnly === true) {
                 if (screenKeyboard.visible) screenKeyboard.hide()
