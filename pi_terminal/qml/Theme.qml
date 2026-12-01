@@ -22,7 +22,9 @@ QtObject {
     readonly property real fontCaption: 12 * scaleFactor
     readonly property real fontLabel: 14 * scaleFactor
     // 建议页/设置页的说明文字：原来 12 与标题差距过大，单独提一档。
-    readonly property real fontNote: 17 * scaleFactor
+    // 行说明/副标题：17px 在 1024×600（0.75 缩放）下只剩 12.75px，实测偏小，
+    // 提到 21px（渲染约 15.75px），与正文 18pt≈24px 拉开但不再费眼。
+    readonly property real fontNote: 21 * scaleFactor
     readonly property real fontStrong: 22 * scaleFactor
     readonly property real fontDisplay: 24 * scaleFactor
     // 轮盘数字：比正文数字再大一档，手指滚动时看得清。
