@@ -129,6 +129,13 @@ Item {
         return true
     }
     function nextLevel() {
+        // 换关先清干净上一关的残留：物理停掉、自动发球取消、顶部那条
+        // 「上一块打掉的是什么」也要清掉，否则新关卡一进来还挂着旧组件名。
+        physics.running = false
+        autoLaunch.stop()
+        ballRunning = false
+        lastTitle = ""
+        lastNote = ""
         level += 1
         const total = (groups && groups.length) ? groups.length : 0
         console.log("BREAKOUT next level=", level, "total=", total, "finished=", finished)
@@ -140,6 +147,7 @@ Item {
             return
         }
         rebuildBricks()
+        autoLaunch.restart()   // 新关卡自动发球，省一次点击
     }
     function step() {
         if (!ballRunning) return
