@@ -22,6 +22,14 @@ Item {
     property string lastNote: ""
     property string lastTitle: ""
     property bool finished: false
+    // 单关打完先停下弹窗，等用户点「下一关」再推进（原来是打光立刻自动进关，
+    // 用户来不及看这关打了什么）。
+    property bool levelCleared: false
+    readonly property string nextGroupName: {
+        if (!groups || !groups.length) return ""
+        const n = level + 1
+        return n < groups.length ? (groups[n].name || "") : ""
+    }
     property bool ballRunning: false
     // 触摸：挡板直接跟手指的绝对 x；摇杆：按住左右键持续移动。
     // 球的每帧速度。这两个属性必须声明：写成裸标识符时 QML 会当成全局变量，
@@ -128,6 +136,10 @@ Item {
             if (bricks.get(i).alive) return false
         return true
     }
+    function advanceLevel() {
+        levelCleared = false
+        nextLevel()
+    }
     function nextLevel() {
         // 换关先清干净上一关的残留：物理停掉、自动发球取消、顶部那条
         // 「上一块打掉的是什么」也要清掉，否则新关卡一进来还挂着旧组件名。
@@ -196,7 +208,13 @@ Item {
                 // 不要 rebuildIndex()：重排 col/row 会让后面的砖块重新编号，
                 // 位置被重算，看起来就是「砖块在动」。删掉的就留空位。
                 console.log("BREAKOUT hit left=", bricks.count, "level=", level)
-                if (isCleared()) nextLevel()
+                if (isCleared()) {
+                    ballRunning = false
+                    physics.running = false
+                    autoLaunch.stop()
+                    if (level + 1 >= (groups && groups.length ? groups.length : 0)) nextLevel()
+                    else levelCleared = true
+                }
                 break
             }
         }
@@ -444,6 +462,42 @@ Item {
     }
 
     // 通关层
+    // 单关通关弹窗：显示这一关是哪一组、下一关叫什么，点按钮才推进。
+    Loader {
+        objectName: "creditsBreakoutLevelWin"
+        anchors.fill: parent
+        z: 90
+        active: root.levelCleared
+        sourceComponent: Rectangle {
+            color: "#f00a1119"
+            ColumnLayout {
+                anchors.centerIn: parent
+                spacing: Theme.gap
+                CarText {
+                    Layout.alignment: Qt.AlignHCenter
+                    text: (root.level + 1) + " " + I18n.t("关已通关")
+                    fontPixelSize: Theme.fontDisplay
+                    heading: true
+                }
+                CarText {
+                    Layout.alignment: Qt.AlignHCenter
+                    visible: root.nextGroupName !== ""
+                    text: I18n.t("下一关：") + root.nextGroupName
+                    fontPixelSize: Theme.fontNote
+                    subdued: true
+                }
+                CarButton {
+                    objectName: "creditsBreakoutNextLevel"
+                    Layout.alignment: Qt.AlignHCenter
+                    compact: true
+                    iconName: "arrow_forward"
+                    text: I18n.t("下一关")
+                    onClicked: root.advanceLevel()
+                }
+            }
+        }
+    }
+
     // 用 Loader 而不是 visible 绑定：实测 visible: root.finished 与命令式赋值
     // 在这份组件里都不生效（finished=true 却不显示）。Loader 的 active 变化会
     // 真的创建/销毁对象，不依赖任何属性绑定刷新。
@@ -469,12 +523,23 @@ Item {
                     fontPixelSize: Theme.fontNote
                     subdued: true
                 }
-                CarButton {
+                RowLayout {
                     Layout.alignment: Qt.AlignHCenter
-                    compact: true
-                    iconName: "refresh"
-                    text: I18n.t("再来一局")
-                    onClicked: root.startFrom(root.groups)
+                    spacing: Theme.gap / 2
+                    CarButton {
+                        objectName: "creditsBreakoutOpenCredits"
+                        compact: true
+                        iconName: "info"
+                        text: I18n.t("查看完整致谢")
+                        onClicked: root.opened = false
+                    }
+                    CarButton {
+                        Layout.alignment: Qt.AlignHCenter
+                        compact: true
+                        iconName: "refresh"
+                        text: I18n.t("再来一局")
+                        onClicked: root.startFrom(root.groups)
+                    }
                 }
             }
         }
