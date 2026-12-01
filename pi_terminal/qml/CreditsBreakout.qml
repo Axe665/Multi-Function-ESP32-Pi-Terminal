@@ -24,14 +24,29 @@ Item {
     property bool finished: false
     property bool ballRunning: false
     // 触摸：挡板直接跟手指的绝对 x；摇杆：按住左右键持续移动。
+    // 球的每帧速度。这两个属性必须声明：写成裸标识符时 QML 会当成全局变量，
+    // 赋值报 "Invalid write to global property"，读取抛 ReferenceError，
+    // 物理循环每帧中断一次 —— 表现就是「球永远不动、发不了球」。
+    property real ballVX: 0
+    property real ballVY: 0
     property string controlMode: "touch"
     property bool leftHeld: false
     property bool rightHeld: false
 
     readonly property var currentItems: {
-        if (!groups || level < 0 || level >= groups.length) return []
-        const g = groups[level]
-        return g && g.items ? g.items : []
+        // groups 从宿主传进来时可能是 QJSValue 而不是原生数组：直接读 .length
+        // 会抛异常，异常一旦发生在 rebuildBricks 里就会把它后面的 resetBall()
+        // 一起中断，表现为「砖块 0 块、球停在 (0,0)、点了不发球」。
+        try {
+            if (!groups || level < 0) return []
+            const n = groups.length
+            if (!n || level >= n) return []
+            const g = groups[level]
+            if (!g || !g.items) return []
+            return g.items
+        } catch (e) {
+            return []
+        }
     }
     readonly property int brickCount: bricks.count
 
@@ -45,15 +60,17 @@ Item {
         lastNote = ""
         lastTitle = ""
         opened = true
-        // 打开的这一帧 board 还是 0 尺寸：直接摆砖会把球放在 (0,0)，
-        // 之后每帧都判定出界、反复重置，看起来就是「游戏压根没法开始」。
-        Qt.callLater(root.rebuildBricks)
+        // 同步摆砖。异步的两种写法（Qt.callLater / 0ms Timer）实测都没触发，
+        // 结果是砖块 0 块、球停在 (0,0)，用户看到的就是「进去了但发不了球」。
+        // 布局没完成时 resetBall 会自行跳过，由 onHeightChanged 补一次。
+        rebuildBricks()
     }
     function rebuildBricks() {
         bricks.clear()
         const items = currentItems
-        const cols = Math.max(2, Math.min(4, Math.ceil(Math.sqrt(items.length))))
-        for (let i = 0; i < items.length; ++i) {
+        const count = items ? items.length : 0
+        const cols = Math.max(2, Math.min(4, Math.ceil(Math.sqrt(Math.max(1, count)))))
+        for (let i = 0; i < count; ++i) {
             bricks.append({
                 name: items[i].name,
                 detail: (items[i].version ? items[i].version + " · " : "") + (items[i].license || ""),
@@ -66,6 +83,8 @@ Item {
         resetBall()
     }
     function resetBall() {
+        // board 还没布局出来时不要摆球，否则球会被放在 (0,0) 并立刻判出界。
+        if (board.height <= 0 || board.width <= 0) return
         ballRunning = false
         ball.x = board.width / 2
         ball.y = board.height - 80
@@ -83,6 +102,10 @@ Item {
         if (ballRunning) return
         ballRunning = true
         physics.running = true
+    }
+    function pauseBall() {
+        ballRunning = false
+        physics.running = false
     }
     function isCleared() {
         for (let i = 0; i < bricks.count; ++i)
@@ -163,6 +186,7 @@ Item {
     Rectangle { anchors.fill: parent; color: "#0a1119" }
     Rectangle {
         id: board
+        objectName: "creditsBreakoutBoard"
         onWidthChanged: if (root.opened && width > 0 && !root.ballRunning) root.resetBall()
         onHeightChanged: if (root.opened && height > 0 && !root.ballRunning) root.resetBall()
         anchors.top: header.bottom
@@ -184,7 +208,11 @@ Item {
                 id: brickRepeater
                 model: bricks
                 delegate: Rectangle {
-                    required property var modelData
+                    // ListModel 提供的是 name/detail 这些角色，没有 modelData；
+                    // 原来按 modelData 取值，delegate 直接创建失败，砖块不渲染，
+                    // itemAt() 也就返回空，碰撞检测整个失效。
+                    required property string name
+                    required property string detail
                     width: (board.width - Theme.gap * 2 - Theme.gap / 2 * 3) / 4
                     height: 56 * Theme.scaleFactor
                     radius: Theme.shapeMedium
@@ -196,13 +224,13 @@ Item {
                         spacing: 1
                         CarText {
                             anchors.horizontalCenter: parent.horizontalCenter
-                            text: modelData.name
+                            text: name
                             fontPixelSize: Theme.fontNote
                             heading: true
                         }
                         CarText {
                             anchors.horizontalCenter: parent.horizontalCenter
-                            text: modelData.detail
+                            text: detail
                             fontPixelSize: Theme.fontCaption
                             subdued: true
                         }
@@ -221,6 +249,7 @@ Item {
         }
         Rectangle {
             id: ball
+            objectName: "creditsBreakoutBall"
             width: root.ballSize; height: root.ballSize
             radius: width / 2
             color: "#ffffff"
@@ -296,6 +325,13 @@ Item {
                     subdued: true
                 }
                 CarButton {
+                    objectName: "creditsBreakoutLaunch"
+                    compact: true
+                    iconName: root.ballRunning ? "pause" : "play_arrow"
+                    text: root.ballRunning ? I18n.t("暂停") : I18n.t("发球")
+                    onClicked: root.ballRunning ? root.pauseBall() : root.launch()
+                }
+                CarButton {
                     compact: true
                     iconName: "gamepad"
                     text: root.controlMode === "touch" ? I18n.t("触摸") : I18n.t("摇杆")
@@ -322,6 +358,16 @@ Item {
                 maximumLineCount: 2
                 elide: Text.ElideRight
             }
+        }
+    }
+
+    Timer {
+        id: bootTimer
+        interval: 16; repeat: false
+        onTriggered: {
+            if (!root.opened) return
+            if (board.width <= 0) { bootTimer.restart(); return }
+            root.rebuildBricks()
         }
     }
 

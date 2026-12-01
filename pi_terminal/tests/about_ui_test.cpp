@@ -91,6 +91,48 @@ void collectTexts(QQuickItem *root, QStringList *out)
 class AboutUiTest : public QObject {
     Q_OBJECT
 private slots:
+    // 依赖打砖块：至少验证「打开后 board 有尺寸、发球后球真的在动」。
+    // 这三步任一为假，用户看到的就是「进去了但发不了球」。
+    void creditsBreakoutRuns() {
+        StubSystemTools tools;
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty(QStringLiteral("systemTools"), &tools);
+        QQuickWindow window;
+        QQmlComponent component(&engine, QUrl("qrc:/qt/qml/OrangePiTerminal/CreditsPage.qml"));
+        QScopedPointer<QObject> object(component.createWithInitialProperties({{"width", 1024}, {"height", 900}}));
+        QVERIFY2(object, qPrintable(component.errorString()));
+        auto *page = qobject_cast<QQuickItem *>(object.data());
+        QVERIFY(page);
+        page->setParentItem(window.contentItem());
+        window.show();
+        QTest::qWait(200);
+
+        auto *game = findItemByObjectName(page, QStringLiteral("creditsBreakout"));
+        QVERIFY2(game, "breakout easter egg missing");
+        QVariant groups = page->property("openSourceGroups");
+        QVERIFY(QMetaObject::invokeMethod(game, "startFrom", Q_ARG(QVariant, groups)));
+        QTRY_VERIFY_WITH_TIMEOUT(game->property("opened").toBool(), 2000);
+
+        auto *board = findItemByObjectName(game, QStringLiteral("creditsBreakoutBoard"));
+        QVERIFY2(board, "board missing");
+        QTRY_VERIFY_WITH_TIMEOUT(board->width() > 0 && board->height() > 0, 2000);
+
+        auto *ball = findItemByObjectName(game, QStringLiteral("creditsBreakoutBall"));
+        QVERIFY2(ball, "ball missing");
+        qDebug() << "board" << board->width() << board->height()
+                 << "ball" << ball->x() << ball->y()
+                 << "opened" << game->property("opened").toBool()
+                 << "bricks" << game->property("brickCount").toInt()
+                 << "root" << page->width() << page->height();
+        QVERIFY2(ball->y() > 0, "ball must start inside the board, not at y=0");
+
+        QVERIFY(QMetaObject::invokeMethod(game, "launch"));
+        QTRY_VERIFY_WITH_TIMEOUT(game->property("ballRunning").toBool(), 1000);
+        const qreal before = ball->y();
+        QTest::qWait(150);
+        QVERIFY2(ball->y() != before, "ball did not move after launch");
+    }
+
     void initTestCase()
     {
         QQuickStyle::setStyle(QStringLiteral("Material"));
