@@ -39,6 +39,17 @@ Item {
     property string currentSrc: ""
     property string currentLabel: ""
     property int currentIndex: -1
+    // 有可恢复的播放会话：收起播放层时暂停而不是销毁，进度和列表都留着，
+    // 网页左下角会给一个「继续观看 / 结束播放」的条子。false 才表示真的结束。
+    property bool sessionActive: false
+    // 播放结束回调的防抖：VLC 在 Ended 期间会反复发 statusChanged。
+    property bool endedHandled: false
+    readonly property bool hasNext: {
+        if (!candidates) return false
+        for (let i = currentIndex + 1; i < candidates.length; ++i)
+            if (!candidates[i].blocked) return true
+        return false
+    }
 
     signal closeRequested()
     signal refreshRequested()
@@ -99,6 +110,7 @@ Item {
         mediaPlayer.httpReferer = referer ? String(referer) : ""
         mediaPlayer.source = currentSrc
         mediaPlayer.play()
+        sessionActive = true
         return true
     }
     function playAt(index) {
@@ -109,12 +121,56 @@ Item {
         return playItem(item, pageUrl)
     }
     function stopPlayback() {
+        sessionActive = false
         mediaPlayer.stop()
         currentSrc = ""
         currentLabel = ""
         currentIndex = -1
         playbackError = ""
         playing = false
+    }
+    // 彻底结束：停播并清掉当前项。与 requestClose 的区别就是「还能不能回来」。
+    function endSession() {
+        stopPlayback()
+        drawerOpen = false
+    }
+    // 播完自动接列表里的下一个；最后一个播完就停在最后一帧，不循环。
+    function checkPlaybackEnded() {
+        if (endedHandled || currentSrc === "") return
+        if (mediaPlayer.playing || mediaPlayer.loading) return
+        if (mediaPlayer.duration <= 0) return
+        if (mediaPlayer.position < mediaPlayer.duration - 400) return
+        endedHandled = true
+        playNext()
+        Qt.callLater(function() { endedHandled = false })
+    }
+    function playNext() {
+        if (!candidates) return false
+        for (let i = currentIndex + 1; i < candidates.length; ++i) {
+            if (!candidates[i].blocked) return playAt(i)
+        }
+        return false
+    }
+    // VLC 的 errorString 是面向开发的英文（"VLC could not decode or read this
+    // media."、403、超时……），直接上屏用户看不懂也不知道下一步做什么。
+    function describeError(raw) {
+        const text = String(raw || "")
+        if (/403|forbidden|unauthor/i.test(text)) return I18n.t("服务器拒绝了这个视频地址，站点可能启用了防盗链")
+        if (/404|not found|no such/i.test(text)) return I18n.t("视频地址已失效")
+        if (/timeout|timed out|refused|unreachable/i.test(text)) return I18n.t("连接视频地址失败或超时")
+        if (/unsupported|codec|format|decode/i.test(text)) return I18n.t("本地播放器不支持这个视频格式")
+        return text !== "" ? text : I18n.t("无法播放这个视频")
+    }
+    function retryPlayback() {
+        if (currentSrc === "") return
+        playbackError = ""
+        const source = currentSrc
+        const referer = pageUrl
+        mediaPlayer.stop()
+        mediaPlayer.httpReferer = referer
+        mediaPlayer.source = source
+        mediaPlayer.play()
+        sessionActive = true
     }
     function requestClose() {
         if (fullscreen) { setFullscreen(false); return }
@@ -177,11 +233,16 @@ Item {
         if (opened) {
             playbackError = ""
             fullscreenControlsVisible = true
+            // 从「继续观看」回来：会话还在就直接续播，不重新拉流。
+            if (sessionActive && mediaPlayer.source.toString() !== "") mediaPlayer.play()
             return
         }
         drawerOpen = false
         if (fullscreen) setFullscreen(false)
-        stopPlayback()
+        // 收起 = 暂停。销毁解码器会让进度和缓冲全丢，用户再点「继续观看」
+        // 就得从头拉一遍网络流。
+        if (sessionActive) mediaPlayer.pause()
+        else stopPlayback()
     }
     onCurrentIndexChanged: {
         if (outputFormatCombo) outputFormatCombo.currentIndex = outputFormatIndex(outputHeight)
@@ -222,8 +283,11 @@ Item {
             muted: root.muted
             volume: root.volume * root.announcementGain
             outputHeight: root.outputHeight
-            onStatusChanged: root.playing = playing
-            onErrorChanged: root.playbackError = errorString
+            onStatusChanged: {
+                root.playing = playing
+                root.checkPlaybackEnded()
+            }
+            onErrorChanged: root.playbackError = root.describeError(errorString)
         }
         MouseArea {
             anchors.fill: parent
@@ -244,14 +308,46 @@ Item {
             BusyIndicator { running: visible; Layout.alignment: Qt.AlignHCenter }
             CarText { text: I18n.t("正在载入视频"); subdued: true; Layout.alignment: Qt.AlignHCenter }
         }
-        CarText {
+        // 播放失败：中文说明 + 两个出口。不给重试入口的话，用户只能关层重进，
+        // 重新探测一遍候选。
+        ColumnLayout {
+            objectName: "browserVideoErrorPane"
             anchors.centerIn: parent
             visible: root.playbackError !== ""
-            text: root.playbackError
-            color: Theme.warning
-            wrapMode: Text.Wrap
+            spacing: Theme.gap / 2
             width: parent.width * 0.8
-            horizontalAlignment: Text.AlignHCenter
+            MaterialIcon {
+                name: "link_off"
+                Layout.alignment: Qt.AlignHCenter
+                Layout.preferredWidth: 40 * root.uiScale
+                Layout.preferredHeight: 40 * root.uiScale
+            }
+            CarText {
+                Layout.fillWidth: true
+                text: root.playbackError
+                color: Theme.warning
+                wrapMode: Text.Wrap
+                horizontalAlignment: Text.AlignHCenter
+            }
+            RowLayout {
+                Layout.alignment: Qt.AlignHCenter
+                spacing: Theme.gap / 2
+                CarButton {
+                    compact: true
+                    objectName: "browserVideoRetry"
+                    iconName: "refresh"
+                    text: I18n.t("重试")
+                    onClicked: root.retryPlayback()
+                }
+                CarButton {
+                    compact: true
+                    objectName: "browserVideoNextCandidate"
+                    iconName: "skip_next"
+                    text: I18n.t("下一个")
+                    enabled: root.hasNext
+                    onClicked: root.playNext()
+                }
+            }
         }
         // 播放层开着但还没选中任何视频（候选全不可播的极端情况）。
         ColumnLayout {
@@ -298,7 +394,7 @@ Item {
             IconButton {
                 objectName: "browserVideoBack"
                 iconName: "arrow_back"
-                label: I18n.t("返回网页")
+                label: I18n.t("回到网页")
                 implicitWidth: root.compact ? 48 * root.uiScale : Theme.hit
                 implicitHeight: root.compact ? 48 * root.uiScale : Theme.hit
                 onClicked: root.requestClose()

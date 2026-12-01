@@ -977,7 +977,7 @@ ApplicationWindow {
     property string browserLastErrorCode: ""
     onSectionChanged: {
         // 播放层只活在 section 2 里；切走就关，否则回来时它盖着一个已重建的页面。
-        if(section!==2 && browserVideoOpened) closeBrowserVideo()
+        if(section!==2 && (browserVideoOpened || browserVideoSession)) endBrowserVideoSession()
         if(section===2){browserSessionDirty=true;browserLoaded=true;browserReclaimTimer.stop()}
         else if(browserLoaded) browserReclaimTimer.restart()
     }
@@ -1441,6 +1441,11 @@ ApplicationWindow {
     property string browserVideoPageUrl: ""
     // 本次列表是不是从 <a href="*.mp4"> 兜底扫出来的。退出时不按 DOM 索引定位。
     property bool browserVideoFromLinks: false
+    // 有没有「收起但没结束」的播放会话。为真时网页左下角出现「继续观看 /
+    // 结束播放」的条子；这是收起与彻底关闭在 UI 上的唯一区别。
+    // 由播放层自己 push 过来（onSessionActiveChanged），不在文件顶部反向读
+    // id —— 那会在首次求值时拿不到对象。
+    property bool browserVideoSession: false
     // 网页内悬浮提示：页面加载完成后自动探测一次，告诉用户这页的视频能不能
     // 交给本地播放器。它不是 browserStatus/browserNotice 那种占布局的行
     //（那两个在 browserColumn 里，一显示就把网页视口压小），而是浮在
@@ -2459,17 +2464,24 @@ ApplicationWindow {
             browserVideoLayer.playItem(entry,referer)
         })
     }
-    // 关层。这里有三件必须一起做的事：停播（VLC 不再空转）、复位
-    // videoFullscreen（漏掉会把整个应用卡在全屏布局里）、把刚才那个视频滚回
-    // 视口中央（不回滚动位置的话用户还得自己翻回原来那一屏）。
-    function closeBrowserVideo() {
+    // 收起：回到网页，但会话还活着（进度、候选列表都留着），左下角会出现
+    // 「继续观看 / 结束播放」。这里**不能**清候选，否则「继续观看」无从谈起。
+    // videoFullscreen 仍然要复位，否则整个应用卡在全屏布局里。
+    function collapseBrowserVideo() {
         if(!win.browserVideoOpened)return
+        win.browserVideoOpened=false
+        win.videoFullscreen=false
+        if(browserVideoLayer)browserVideoLayer.drawerOpen=false
+    }
+    // 结束：真的退出。停播、清候选、把原视频滚回视口中央（不回滚动位置的话
+    // 用户还得自己翻回原来那一屏）。
+    function endBrowserVideoSession() {
         const layer=browserVideoLayer
         const index=layer?layer.currentIndex:-1
         const tag=(index>=0&&index<win.browserVideoCandidates.length)?win.browserVideoCandidates[index].tag:-1
         win.browserVideoOpened=false
         win.videoFullscreen=false
-        if(layer)layer.drawerOpen=false
+        if(layer)layer.endSession()
         if(tag>=0&&!win.browserVideoFromLinks&&win.activeBrowser) {
             win.activeBrowser.runJavaScript(
                 "(function(){var l=document.querySelectorAll('video');var e=l["+tag+"];"+
@@ -2481,6 +2493,11 @@ ApplicationWindow {
         win.browserVideoPageHost=""
         win.browserVideoPageUrl=""
         win.browserVideoFromLinks=false
+    }
+    // 左下角条子上的「继续观看」：只是把层重新展开，播放层自己会续播。
+    function resumeBrowserVideo() {
+        if(!win.browserVideoSession)return
+        win.browserVideoOpened=true
     }
     // 播放层里的「刷新列表」：视频常常是点击后才插进 DOM 的，进层那一刻不一定
     // 全部就绪。刷新只换列表，不打断正在播的那一路。
@@ -2731,7 +2748,7 @@ ApplicationWindow {
     function closeApp() {
         if(phase==="home" || phase==="closing")return
         closeAuxiliaryPanels(true)
-        if(browserVideoOpened)closeBrowserVideo()
+        if(browserVideoOpened || browserVideoSession)endBrowserVideoSession()
         // 关应用先收键盘：否则焦点对象随页面隐藏，键盘还挂着并继续往里打字。
         dismissScreenKeyboard()
         // 关闭 = 彻底停止：电视立即停播并释放解码器，不靠 active 变化兜底。
@@ -2742,7 +2759,7 @@ ApplicationWindow {
     function minimizeApp() {
         if(phase!=="open") return
         closeAuxiliaryPanels(true)
-        if(browserVideoOpened)closeBrowserVideo()
+        if(browserVideoOpened || browserVideoSession)endBrowserVideoSession()
         // 最小化同关闭：键盘跟着页面一起收，避免它盖在桌面上继续往旧页面打字。
         dismissScreenKeyboard()
         // 电视最小化按“后台播放”处理：保留管线，音频继续。
@@ -4960,9 +4977,70 @@ ApplicationWindow {
                 pageTitle:win.browserVideoPageTitle
                 pageHost:win.browserVideoPageHost
                 candidates:win.browserVideoCandidates
-                onCloseRequested:win.closeBrowserVideo()
+                onCloseRequested:win.collapseBrowserVideo()
+                onSessionActiveChanged:win.browserVideoSession=sessionActive
                 onRefreshRequested:win.refreshBrowserVideoCandidates()
                 onFullscreenChanged:win.videoFullscreen=fullscreen
+            }
+            // 收起播放层后，网页左下角的「继续观看」条子。它是「收起」与
+            // 「结束」在界面上的唯一区分点：条子在 = 会话还活着，可以原进度
+            // 续播；条子没了 = 已经彻底结束，候选列表也清掉了。
+            Rectangle {
+                id:browserVideoResumeBar
+                objectName:"browserVideoResumeBar"
+                parent:browserFlick
+                z:105
+                visible:win.browserVideoSession && !win.browserVideoOpened
+                x:12*uiScale
+                y:Math.max(0,browserFlick.height-height-12*uiScale)
+                width:Math.min(440*uiScale,Math.max(240*uiScale,browserFlick.width-24*uiScale))
+                height:72*uiScale
+                radius:10*uiScale
+                color:"#d21b2029"
+                border.width:1
+                border.color:Theme.accent
+                RowLayout {
+                    anchors.fill:parent
+                    anchors.margins:8*uiScale
+                    spacing:8*uiScale
+                    MaterialIcon {
+                        name:"pause"
+                        Layout.preferredWidth:24*uiScale
+                        Layout.preferredHeight:24*uiScale
+                    }
+                    ColumnLayout {
+                        Layout.fillWidth:true
+                        spacing:2*uiScale
+                        CarText {
+                            Layout.fillWidth:true
+                            maximumLineCount:1
+                            elide:Text.ElideRight
+                            text:I18n.t("已暂停")+" · "+(browserVideoLayer&&browserVideoLayer.currentLabel!==""?browserVideoLayer.currentLabel:I18n.t("视频"))
+                        }
+                        CarText {
+                            Layout.fillWidth:true
+                            maximumLineCount:1
+                            elide:Text.ElideRight
+                            subdued:true
+                            fontPixelSize:12*uiScale
+                            text:I18n.t("收起不会丢进度，可以随时回来继续")
+                        }
+                    }
+                    CarButton {
+                        objectName:"browserVideoResume"
+                        compact:true
+                        iconName:"play_arrow"
+                        text:I18n.t("继续观看")
+                        onClicked:win.resumeBrowserVideo()
+                    }
+                    IconButton {
+                        objectName:"browserVideoEndSession"
+                        iconName:"close"
+                        label:I18n.t("结束播放")
+                        Accessible.name:I18n.t("结束播放")
+                        onClicked:win.endBrowserVideoSession()
+                    }
+                }
             }
             // 网页内悬浮提示：这一页的视频能不能交给本地播放器。
             // 不占布局（不是 browserStatus/browserNotice 那种行），直接浮在
@@ -4972,7 +5050,7 @@ ApplicationWindow {
                 objectName:"browserVideoTip"
                 parent:browserFlick
                 z:102
-                visible:win.browserVideoTipKind!==""
+                visible:win.browserVideoTipKind!=="" && !win.browserVideoSession
                 x:12*uiScale
                 y:Math.max(0,browserFlick.height-height-12*uiScale)
                 width:Math.min(400*uiScale,Math.max(200*uiScale,browserFlick.width-24*uiScale))

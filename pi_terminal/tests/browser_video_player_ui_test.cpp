@@ -216,6 +216,58 @@ private slots:
         QVERIFY(image.save(artifacts + QString("/browser-video-%1x%2.png").arg(size.width()).arg(size.height())));
     }
 
+    // 收起 ≠ 结束：收起后会话还在（可以续播），结束才清掉。
+    void sessionLifecycle() {
+        const QSize size(1024, 600);
+        BrowserVideoTools tools;
+        QQuickWindow window;
+        QQmlEngine engine;
+        QScopedPointer<QObject> object(createPage(window, engine, tools, size));
+        QVERIFY(object);
+        auto *page = qobject_cast<QQuickItem *>(object.data());
+        QVERIFY(page);
+
+        page->setProperty("sessionActive", true);
+        page->setProperty("opened", true);
+        QTRY_VERIFY_WITH_TIMEOUT(page->isVisible(), 2000);
+
+        // 收起：层不可见，但会话仍然活着。
+        page->setProperty("opened", false);
+        QTRY_VERIFY_WITH_TIMEOUT(!page->isVisible(), 2000);
+        QVERIFY(page->property("sessionActive").toBool());
+
+        // 继续观看：重新展开，会话不变。
+        page->setProperty("opened", true);
+        QTRY_VERIFY_WITH_TIMEOUT(page->isVisible(), 2000);
+        QVERIFY(page->property("sessionActive").toBool());
+
+        // 结束：会话清零，播放源也清空。
+        QVERIFY(QMetaObject::invokeMethod(page, "endSession"));
+        QVERIFY(!page->property("sessionActive").toBool());
+        QCOMPARE(page->property("currentSrc").toString(), QString());
+    }
+
+    // 播放失败面板：中文说明 + 重试/下一个两个出口。
+    void errorPane() {
+        const QSize size(1024, 600);
+        BrowserVideoTools tools;
+        QQuickWindow window;
+        QQmlEngine engine;
+        QScopedPointer<QObject> object(createPage(window, engine, tools, size));
+        QVERIFY(object);
+        auto *page = qobject_cast<QQuickItem *>(object.data());
+        QVERIFY(page);
+        page->setProperty("opened", true);
+
+        auto *pane = page->findChild<QQuickItem *>(QStringLiteral("browserVideoErrorPane"));
+        QVERIFY(pane);
+        QVERIFY(!pane->isVisible());
+        page->setProperty("playbackError", QStringLiteral("测试错误"));
+        QTRY_VERIFY_WITH_TIMEOUT(pane->isVisible(), 2000);
+        QVERIFY(page->findChild<QQuickItem *>(QStringLiteral("browserVideoRetry")));
+        QVERIFY(page->findChild<QQuickItem *>(QStringLiteral("browserVideoNextCandidate")));
+    }
+
     void blockedCandidatesAreInert() {
         const QSize size(1024, 600);
         BrowserVideoTools tools;

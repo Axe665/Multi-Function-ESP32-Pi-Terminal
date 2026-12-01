@@ -1339,7 +1339,6 @@ QtObject {
         "视频列表":"Video list",
         "关闭视频列表":"Close video list",
         "打开视频列表":"Open video list",
-        "返回网页":"Back to page",
         "网页视频":"Page video",
         "个视频":"video(s)",
         "刷新列表":"Refresh list",
@@ -1348,5 +1347,16 @@ QtObject {
         "流式分片，无法移交":"Fragmented stream, cannot hand off",
         "尚未选择可播放的视频":"No playable video selected",
         "当前没有打开的网页":"No page is open",
+        // 播放层的「收起 / 结束」两态与播放失败面板。
+        "回到网页":"Back to page",
+        "继续观看":"Resume watching",
+        "结束播放":"End playback",
+        "收起不会丢进度，可以随时回来继续":"Collapsing keeps your position; come back any time.",
+        "服务器拒绝了这个视频地址，站点可能启用了防盗链":"The site refused this video URL, likely because of hotlink protection.",
+        "视频地址已失效":"The video URL is no longer valid.",
+        "连接视频地址失败或超时":"Could not reach the video URL, or the request timed out.",
+        "本地播放器不支持这个视频格式":"The local player cannot decode this video format.",
+        "无法播放这个视频":"Cannot play this video.",
+        "下一个":"Next",
     })
 }
