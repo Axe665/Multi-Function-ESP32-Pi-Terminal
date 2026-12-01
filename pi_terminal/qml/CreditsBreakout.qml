@@ -69,7 +69,7 @@ Item {
         bricks.clear()
         const items = currentItems
         const count = items ? items.length : 0
-        const cols = Math.max(2, Math.min(4, Math.ceil(Math.sqrt(Math.max(1, count)))))
+        const cols = 4   // 与 delegate 的 brickGrid.brickW 计算保持一致
         for (let i = 0; i < count; ++i) {
             bricks.append({
                 name: items[i].name,
@@ -107,10 +107,11 @@ Item {
         ballRunning = false
         physics.running = false
     }
+    // 砖块数据里根本没有 alive 字段（删除用的是 bricks.remove），原来拿
+    // bricks.get(i).alive 判断，undefined !== false 恒为真，所以永远不清关：
+    // 砖块打光了既不进下一关也不弹通关层。
     function isCleared() {
-        for (let i = 0; i < bricks.count; ++i)
-            if (bricks.get(i).alive !== false) return false
-        return true
+        return bricks.count === 0
     }
     function nextLevel() {
         level += 1
@@ -158,7 +159,8 @@ Item {
                 // 从哪一侧进的就往哪一侧弹
                 if (ball.y + r <= by || ball.y - r >= by + bh) ballVY = -ballVY
                 else ballVX = -ballVX
-                rebuildIndex()
+                // 不要 rebuildIndex()：重排 col/row 会让后面的砖块重新编号，
+                // 位置被重算，看起来就是「砖块在动」。删掉的就留空位。
                 if (isCleared()) nextLevel()
                 break
             }
@@ -196,14 +198,18 @@ Item {
         color: "#0d1720"
         clip: true
 
-        Grid {
+        // 不用 Grid：Grid 是自动排列的，bricks.remove() 之后后面的砖块会前移
+        // 补位，看起来像砖块在动。这里按 col/row 绝对定位，删一块就原地消失。
+        Item {
             id: brickGrid
             anchors.top: parent.top
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.margins: Theme.gap
-            columns: 4
-            spacing: Theme.gap / 2
+            height: 3 * (brickH + brickGap)
+            readonly property real brickGap: Theme.gap / 2
+            readonly property real brickW: (width - brickGap * 3) / 4
+            readonly property real brickH: 56 * Theme.scaleFactor
             Repeater {
                 id: brickRepeater
                 model: bricks
@@ -213,8 +219,12 @@ Item {
                     // itemAt() 也就返回空，碰撞检测整个失效。
                     required property string name
                     required property string detail
-                    width: (board.width - Theme.gap * 2 - Theme.gap / 2 * 3) / 4
-                    height: 56 * Theme.scaleFactor
+                    required property int col
+                    required property int row
+                    x: col * (width + brickGrid.brickGap)
+                    y: row * (height + brickGrid.brickGap)
+                    width: brickGrid.brickW
+                    height: brickGrid.brickH
                     radius: Theme.shapeMedium
                     color: Theme.surfaceContainerHigh
                     border.color: Theme.outlineVariant
