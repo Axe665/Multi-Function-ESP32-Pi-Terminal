@@ -53,6 +53,7 @@ Item {
     signal closed()
 
     function startFrom(list) {
+        console.log("BREAKOUT start groups=", list ? list.length : "nil")
         groups = list
         level = 0
         clearedTotal = 0
@@ -116,10 +117,12 @@ Item {
     function nextLevel() {
         level += 1
         const total = (groups && groups.length) ? groups.length : 0
+        console.log("BREAKOUT next level=", level, "total=", total, "finished=", finished)
         if (total === 0 || level >= total) {
             finished = true
             ballRunning = false
             physics.running = false
+            autoLaunch.stop()
             return
         }
         rebuildBricks()
@@ -133,7 +136,14 @@ Item {
         if (nx + r >= board.width) { nx = board.width - r; ballVX = -Math.abs(ballVX) }
         if (ny - r <= 0) { ny = r; ballVY = Math.abs(ballVY) }
         // 掉出底部：复位重来，不扣命（彩蛋不惩罚）
-        if (ny - r > board.height) { resetBall(); physics.running = false; return }
+        if (ny - r > board.height) {
+            resetBall()
+            physics.running = false
+            // 自动重发：原来停在起点等用户再点一下，但没有任何提示，
+            // 表现就是「打到一半球不见了、界面什么也没有」。
+            if (root.opened && !root.finished) autoLaunch.restart()
+            return
+        }
 
         // 挡板
         const py = board.height - paddle.height - 8
@@ -162,6 +172,7 @@ Item {
                 else ballVX = -ballVX
                 // 不要 rebuildIndex()：重排 col/row 会让后面的砖块重新编号，
                 // 位置被重算，看起来就是「砖块在动」。删掉的就留空位。
+                console.log("BREAKOUT hit left=", bricks.count, "level=", level)
                 if (isCleared()) nextLevel()
                 break
             }
@@ -329,6 +340,12 @@ Item {
                     elide: Text.ElideRight
                 }
                 CarText {
+                    objectName: "creditsBreakoutLeft"
+                    text: root.brickCount + " " + I18n.t("块")
+                    fontPixelSize: Theme.fontCaption
+                    subdued: true
+                }
+                CarText {
                     text: (root.groups && root.groups.length > 0
                            ? (root.level < root.groups.length ? (root.level + 1) + "/" + root.groups.length : root.groups.length + "/" + root.groups.length)
                            : "0/0")
@@ -380,6 +397,12 @@ Item {
             if (board.width <= 0) { bootTimer.restart(); return }
             root.rebuildBricks()
         }
+    }
+
+    Timer {
+        id: autoLaunch
+        interval: 650; repeat: false
+        onTriggered: if (root.opened && !root.finished) root.launch()
     }
 
     Timer {
