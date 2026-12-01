@@ -247,6 +247,10 @@
     "sha256": "0d301d26b3fb2a480b8031d681e6854d4160cf5ba5b0505fe0ff32b24eb32abb",
     "source": "https://raw.githubusercontent.com/google/material-design-icons/master/src/av/play_arrow/materialiconsround/24px.svg"
   },
+  "playlist_play": {
+    "sha256": "19cbe40c7bf5b5faf3c76a33891e1bcacbb574a5edc84123cd31781252610334",
+    "source": "https://raw.githubusercontent.com/google/material-design-icons/master/src/av/playlist_play/materialiconsround/24px.svg"
+  },
   "power": {
     "sha256": "8bd42c2bca5d2640224758bc89c5ceed7cf549b947f978745122e3b878b6589a",
     "source": "https://raw.githubusercontent.com/google/material-design-icons/master/src/notification/power/materialiconsround/24px.svg"
@@ -338,6 +342,10 @@
   "verified_user": {
     "sha256": "",
     "source": "self-designed (D), 24dp grid, no upstream asset"
+  },
+  "videocam_off": {
+    "sha256": "cb51f6221da9070bb749476c3e6d647b475749fa39dfb731cfd81c4d074c4f5f",
+    "source": "https://raw.githubusercontent.com/google/material-design-icons/master/src/av/videocam_off/materialiconsround/24px.svg"
   },
   "visibility_off": {
     "sha256": "aec7fc6f9ef40d263631c518bb35322fd1b62dd4e0f1b841f79abc28a3d4e650",

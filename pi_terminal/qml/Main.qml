@@ -976,6 +976,8 @@ ApplicationWindow {
     property string browserLastError: ""
     property string browserLastErrorCode: ""
     onSectionChanged: {
+        // 播放层只活在 section 2 里；切走就关，否则回来时它盖着一个已重建的页面。
+        if(section!==2 && browserVideoOpened) closeBrowserVideo()
         if(section===2){browserSessionDirty=true;browserLoaded=true;browserReclaimTimer.stop()}
         else if(browserLoaded) browserReclaimTimer.restart()
     }
@@ -1427,8 +1429,18 @@ ApplicationWindow {
     // 当前焦点是否在网页（含 iframe）里的可编辑元素上。软键盘的输入投递
     // 据此分派：网页里走 DOM 注入，QML 控件走 QInputMethodEvent。
     property bool browserKeyboardActive: false
-    // 网页里找到的 <video> 候选（交给「用本地播放器打开」的列表弹窗）。
+    // 网页里找到的视频候选。播放层（BrowserVideoPlayer.qml）用它渲染列表，
+    // 每项带缩略图、真实分辨率、时长和「不可移交」标记。
     property var browserVideoCandidates: []
+    // 浏览器内嵌视频播放层。它是 browserFlick 上的覆盖层，**不切 section**：
+    // 离开 section 2 会触发 browserReclaimTimer 把整棵 WebEngineView 销毁，
+    // 回到浏览器时网页要按标签地址重新加载，滚动位置和表单全丢。
+    property bool browserVideoOpened: false
+    property string browserVideoPageTitle: ""
+    property string browserVideoPageHost: ""
+    property string browserVideoPageUrl: ""
+    // 本次列表是不是从 <a href="*.mp4"> 兜底扫出来的。退出时不按 DOM 索引定位。
+    property bool browserVideoFromLinks: false
     // 网页内悬浮提示：页面加载完成后自动探测一次，告诉用户这页的视频能不能
     // 交给本地播放器。它不是 browserStatus/browserNotice 那种占布局的行
     //（那两个在 browserColumn 里，一显示就把网页视口压小），而是浮在
@@ -2254,13 +2266,22 @@ ApplicationWindow {
             keyboardBlurTimer.restart()
         }
     }
-    // 网页视频交接：WebEngine 这套构建没有编译 H.264/AAC
-    // （QT_FEATURE_webengine_proprietary_codecs = -1），网页里解不出来的视频
-    // 一律交给本地 VLC 播放器。
+    // 网页视频交接：WebEngine 这套构建没有编译专有编解码器
+    // （QT_FEATURE_webengine_proprietary_codecs = OFF，aarch64 那套还关了
+    // webengine_webrtc），网页里的 <video> 基本只是一张静止 poster 或黑框。
+    // 播放交给 VLC 内核的 BrowserVideoPlayer.qml，但**不切 section**：离开
+    // section 2 会触发 browserReclaimTimer 销毁整棵 WebEngineView。
     function browserVideoCandidatesScript() {
         return [
             "(function(){",
             "var out=[];",
+            "var vw=window.innerWidth||document.documentElement.clientWidth||0;",
+            "var vh=window.innerHeight||document.documentElement.clientHeight||0;",
+            "function area(r){",
+            " var w=Math.max(0,Math.min(r.right,vw)-Math.max(r.left,0));",
+            " var h=Math.max(0,Math.min(r.bottom,vh)-Math.max(r.top,0));",
+            " return (w>0&&h>0)?Math.round(w*h):0;",
+            "}",
             "var list=document.querySelectorAll('video');",
             "for(var i=0;i<list.length;i++){",
             " var v=list[i];",
@@ -2268,16 +2289,90 @@ ApplicationWindow {
             " if(!src){var s=v.querySelector('source');if(s)src=s.src||s.getAttribute('src')||''}",
             " if(!src)continue;",
             " var r=v.getBoundingClientRect();",
-            " out.push({src:src,title:document.title||'',",
+            " var thumb='';",
+            " try{",
+            // 解不出画面时 videoWidth 恒为 0，canvas 画出来是空图，直接跳过；
+            // 跨域视频还会污染 canvas，toDataURL 抛 SecurityError，一并吞掉。
+            "  if(v.videoWidth>0&&v.videoHeight>0){",
+            "   var c=document.createElement('canvas');",
+            "   var sw=160,sh=Math.max(1,Math.round(sw*v.videoHeight/v.videoWidth));",
+            "   c.width=sw;c.height=sh;",
+            "   c.getContext('2d').drawImage(v,0,0,sw,sh);",
+            "   thumb=c.toDataURL('image/jpeg',0.6);",
+            "  }",
+            " }catch(e){thumb=''}",
+            " out.push({src:src,label:'',",
             "  w:Math.round(r.width),h:Math.round(r.height),",
-            "  playing:!v.paused&&!v.ended,",
-            "  duration:isFinite(v.duration)?Math.round(v.duration):0});",
+            "  vw:v.videoWidth||0,vh:v.videoHeight||0,",
+            "  duration:isFinite(v.duration)?Math.round(v.duration):0,",
+            "  overlap:area(r),post:Math.round(r.top+(window.pageYOffset||0)),",
+            "  tag:i,thumb:thumb});",
             "}",
             "return JSON.stringify(out);",
             "})()"
         ].join("")
     }
-    // 页面加载完成后探测一次。只读 video.currentSrc，很轻；有可交接的视频才弹。
+    // 页面里连一个 <video> 都没有时的兜底：扫直链 <a href="*.mp4">。平时不扫，
+    // 否则下载站那几十条广告链接会把列表淹掉。
+    function browserVideoLinksScript() {
+        return [
+            "(function(){",
+            "var out=[];",
+            "var re=/\\.(mp4|m3u8|m3u|webm|mkv|flv|mov)(\\?|#|$)/i;",
+            "var list=document.querySelectorAll('a[href]');",
+            "for(var i=0;i<list.length;i++){",
+            " var a=list[i];var href=a.href||'';",
+            " if(!re.test(href))continue;",
+            " var r=a.getBoundingClientRect();",
+            " out.push({src:href,label:(a.textContent||'').trim().slice(0,80),",
+            "  w:Math.round(r.width),h:Math.round(r.height),vw:0,vh:0,duration:0,",
+            "  overlap:0,post:Math.round(r.top+(window.pageYOffset||0)),tag:i,thumb:''});",
+            "}",
+            "return JSON.stringify(out);",
+            "})()"
+        ].join("")
+    }
+    // 把探测结果规整成播放层要的结构。blob:（MSE 分片）在网页内部生成，真实
+    // 地址拿不到也拼不回来，直接标 blocked，而不是让用户点下去才弹提示。
+    function parseBrowserVideoCandidates(raw) {
+        let list=[]
+        try{list=JSON.parse(raw||"[]")}catch(e){list=[]}
+        if(!Array.isArray(list))return []
+        const out=[]
+        for(let i=0;i<list.length;i++){
+            const v=list[i]
+            if(!v||!v.src)continue
+            const src=String(v.src)
+            const blocked=/^blob:/i.test(src)
+            out.push({
+                src:src,
+                label:"",
+                w:Number(v.w)||0, h:Number(v.h)||0,
+                vw:Number(v.vw)||0, vh:Number(v.vh)||0,
+                duration:Number(v.duration)||0,
+                overlap:Number(v.overlap)||0,
+                post:Number(v.post)||0,
+                tag:Number(v.tag)||0,
+                thumb:v.thumb?String(v.thumb):"",
+                blocked:blocked,
+                blockReason:blocked?I18n.t("流式分片，无法移交"):""
+            })
+        }
+        return out
+    }
+    // 排序：可播的在前，其次按「与当前视口的重叠面积」降序 —— 用户正在看哪
+    // 一块最大就排第一；面积一样时按文档位置从上到下。原来是「正在播优先」，
+    // 但这套构建里 playing 恒为 false（根本解不了），那条排序已经失效。
+    function sortBrowserVideoCandidates(list) {
+        list.sort(function(a,b){
+            if(a.blocked!==b.blocked)return a.blocked?1:-1
+            if(a.overlap!==b.overlap)return b.overlap-a.overlap
+            return a.post-b.post
+        })
+        for(let i=0;i<list.length;i++)list[i].label=I18n.t("视频")+" "+(i+1)
+        return list
+    }
+    // 页面加载完成后探测一次，只驱动左下角提示条。只读 video.currentSrc，很轻。
     function browserVideoProbe() {
         const view=win.activeBrowser
         if(!view)return
@@ -2300,41 +2395,108 @@ ApplicationWindow {
         win.browserVideoTipDismissedUrl=win.browserVideoTipUrl
         win.browserVideoTipKind=""
     }
+    // 探测当前标签页的视频并开播放层。0 个不进层，只给一句提示 —— 不让用户
+    // 对着一个空播放器发呆。多个候选时进层播第一个并同时展开列表。
     function openBrowserVideo() {
         const view=win.activeBrowser
-        if(!view)return
+        if(!view){win.announce(I18n.t("当前没有打开的网页"));return}
         view.runJavaScript(win.browserVideoCandidatesScript(),function(result) {
-            let list=[]
-            try{list=JSON.parse(result||"[]")}catch(e){list=[]}
-            if(!list || list.length===0) {
-                win.announce(I18n.t("当前网页没有可移交的视频"))
-                return
-            }
-            // 正在播的排最前，其次按可见面积，方便列表里第一项就是用户在看的那个。
-            list.sort(function(a,b){
-                if(!!a.playing!==!!b.playing)return a.playing?-1:1
-                return (b.w*b.h)-(a.w*a.h)
+            const list=win.sortBrowserVideoCandidates(win.parseBrowserVideoCandidates(result))
+            if(list.length>0){win.browserVideoFromLinks=false;win.startBrowserVideo(list);return}
+            view.runJavaScript(win.browserVideoLinksScript(),function(result2) {
+                const links=win.sortBrowserVideoCandidates(win.parseBrowserVideoCandidates(result2))
+                if(links.length===0){win.announce(I18n.t("当前网页没有可移交的视频"));return}
+                win.browserVideoFromLinks=true
+                win.startBrowserVideo(links)
             })
-            win.browserVideoCandidates=list
-            if(list.length===1)win.playBrowserVideo(list[0])
-            else browserVideoPicker.open()
         })
     }
+    function startBrowserVideo(list) {
+        if(!list||list.length===0)return
+        const view=win.activeBrowser
+        if(!view)return
+        win.browserVideoPageTitle=view.title||""
+        win.browserVideoPageHost=view.url.host||""
+        win.browserVideoPageUrl=view.url.toString()
+        win.browserVideoCandidates=list
+        // 网页自己处于全屏时先退掉：webFullscreen 与 videoFullscreen 是两套
+        // 状态，叠在一起会让布局和退出逻辑互相覆盖。
+        if(win.webFullscreen)
+            view.runJavaScript("if(document.fullscreenElement)document.exitFullscreen()",function(){})
+        win.dismissScreenKeyboard()
+        win.browserVideoOpened=true
+        const first=list.find(function(v){return !v.blocked})
+        Qt.callLater(function() {
+            if(!win.browserVideoOpened||!first)return
+            browserVideoLayer.playItem(first,win.browserVideoPageUrl)
+            if(list.length>1)browserVideoLayer.drawerOpen=true
+        })
+    }
+    // 直链导航被拦截后走这里：把那个地址当成唯一候选直接开层。
     function playBrowserVideo(item) {
         const url=item&&item.src?String(item.src):""
         if(!url)return
-        // blob: 是 MSE 的分片流，真实地址在产品里根本拿不到（也拼不回来），
-        // 与其硬碰不如明确告诉用户这个站点不行。
-        if(/^blob:/i.test(url)) {
-            browserVideoPicker.close()
-            win.announce(I18n.t("该站点的视频是流式分片（blob:），无法交给本地播放器"))
-            return
+        const view=win.activeBrowser
+        const referer=view?view.url.toString():""
+        const entry={
+            src:url,
+            label:I18n.t("视频")+" 1",
+            w:0,h:0,vw:0,vh:0,
+            duration:0,overlap:0,post:0,
+            tag:(item&&item.tag!==undefined)?Number(item.tag):-1,
+            thumb:"",
+            blocked:false,
+            blockReason:""
         }
-        const referer=win.activeBrowser?win.activeBrowser.url.toString():""
-        browserVideoPicker.close()
-        // 浏览器页已经是打开状态（phase==="open"），切 section 即可跳进视频页。
-        videoPage.playUrl(url,item&&item.title?item.title:"",referer)
-        win.section=10
+        win.browserVideoFromLinks=true
+        win.browserVideoPageTitle=view?(view.title||""):""
+        win.browserVideoPageHost=view?(view.url.host||""):""
+        win.browserVideoPageUrl=referer
+        win.browserVideoCandidates=[entry]
+        win.browserVideoOpened=true
+        Qt.callLater(function() {
+            if(!win.browserVideoOpened)return
+            browserVideoLayer.playItem(entry,referer)
+        })
+    }
+    // 关层。这里有三件必须一起做的事：停播（VLC 不再空转）、复位
+    // videoFullscreen（漏掉会把整个应用卡在全屏布局里）、把刚才那个视频滚回
+    // 视口中央（不回滚动位置的话用户还得自己翻回原来那一屏）。
+    function closeBrowserVideo() {
+        if(!win.browserVideoOpened)return
+        const layer=browserVideoLayer
+        const index=layer?layer.currentIndex:-1
+        const tag=(index>=0&&index<win.browserVideoCandidates.length)?win.browserVideoCandidates[index].tag:-1
+        win.browserVideoOpened=false
+        win.videoFullscreen=false
+        if(layer)layer.drawerOpen=false
+        if(tag>=0&&!win.browserVideoFromLinks&&win.activeBrowser) {
+            win.activeBrowser.runJavaScript(
+                "(function(){var l=document.querySelectorAll('video');var e=l["+tag+"];"+
+                "if(e)e.scrollIntoView({block:'center',behavior:'smooth'});return true})()",
+                function(){})
+        }
+        win.browserVideoCandidates=[]
+        win.browserVideoPageTitle=""
+        win.browserVideoPageHost=""
+        win.browserVideoPageUrl=""
+        win.browserVideoFromLinks=false
+    }
+    // 播放层里的「刷新列表」：视频常常是点击后才插进 DOM 的，进层那一刻不一定
+    // 全部就绪。刷新只换列表，不打断正在播的那一路。
+    function refreshBrowserVideoCandidates() {
+        const view=win.activeBrowser
+        if(!view)return
+        view.runJavaScript(win.browserVideoCandidatesScript(),function(result) {
+            let list=win.sortBrowserVideoCandidates(win.parseBrowserVideoCandidates(result))
+            if(list.length===0) {
+                view.runJavaScript(win.browserVideoLinksScript(),function(result2) {
+                    win.browserVideoCandidates=win.sortBrowserVideoCandidates(win.parseBrowserVideoCandidates(result2))
+                })
+                return
+            }
+            win.browserVideoCandidates=list
+        })
     }
     // 直接导航到媒体文件（不是 <video> 元素）时自动转：浏览器解不了 H.264，
     // 留在浏览器里只有白屏或下载。
@@ -2569,6 +2731,7 @@ ApplicationWindow {
     function closeApp() {
         if(phase==="home" || phase==="closing")return
         closeAuxiliaryPanels(true)
+        if(browserVideoOpened)closeBrowserVideo()
         // 关应用先收键盘：否则焦点对象随页面隐藏，键盘还挂着并继续往里打字。
         dismissScreenKeyboard()
         // 关闭 = 彻底停止：电视立即停播并释放解码器，不靠 active 变化兜底。
@@ -2579,6 +2742,7 @@ ApplicationWindow {
     function minimizeApp() {
         if(phase!=="open") return
         closeAuxiliaryPanels(true)
+        if(browserVideoOpened)closeBrowserVideo()
         // 最小化同关闭：键盘跟着页面一起收，避免它盖在桌面上继续往旧页面打字。
         dismissScreenKeyboard()
         // 电视最小化按“后台播放”处理：保留管线，音频继续。
@@ -2678,7 +2842,7 @@ ApplicationWindow {
     NumberAnimation {id:zoomAnimation;target:win;property:"openProgress";onFinished:win.finishTransition()}
     NumberAnimation {id:minimizeAnimation;target:win;property:"openProgress";duration:300;easing.type:Easing.InCubic;onFinished:win.finishMinimizeAnimation()}
     NumberAnimation {id:restoreAnimation;target:win;property:"openProgress";duration:360;easing.type:Easing.OutCubic;onFinished:win.finishRestoreAnimation()}
-    Shortcut {sequence:"Escape";enabled:phase==="open" && !videoFullscreen && !developerPanelOpen && !testModeOpen && !aboutDeviceOpen && !networkPermissionsOpen && !trustDialog.opened && !fileDialog.opened && !fileOperationDialog.opened && !bookmarkDialog.opened && !devicePanel.opened;onActivated:closeApp()}
+    Shortcut {sequence:"Escape";enabled:phase==="open" && !videoFullscreen && !browserVideoOpened && !developerPanelOpen && !testModeOpen && !aboutDeviceOpen && !networkPermissionsOpen && !trustDialog.opened && !fileDialog.opened && !fileOperationDialog.opened && !bookmarkDialog.opened && !devicePanel.opened;onActivated:closeApp()}
     // 连接状态文案统一由 C++ 提供（ConnectionManager::stateLabel，返回中文原文），
     // 这里只负责包一层 I18n.t 做英文模式；状态机是唯一真值源。
     // 审计脚本（tests/GuiAudit.cpp）仍按这个名字取状态文案；
@@ -3982,7 +4146,7 @@ ApplicationWindow {
                     // 网页里解不了 H.264（这套 QtWebEngine 没编译专有编解码器），
                     // 所以这个入口是"把当前网页的视频交给 VLC 播"的常驻入口，
                     // 和工具菜单里那一项调用同一个函数。
-                    IconButton {objectName:"browserPlayLocally";iconName:"play_arrow";label:I18n.t("用本地播放器播放当前视频");enabled:!!win.activeBrowser;onClicked:win.openBrowserVideo()}
+                    IconButton {objectName:"browserPlayLocally";iconName:"play_arrow";label:I18n.t("在浏览器内播放当前视频");enabled:!!win.activeBrowser;onClicked:win.openBrowserVideo()}
                     CarField {id:location;objectName:"browserAddressField";Layout.fillWidth:true
                         // 地址框不再一路拉满：右边还要塞新建标签等按钮，太宽会把它们挤到
                         // 行尾。上限按视口宽度给，窄屏时自动让位（fillWidth 仍生效）。
@@ -4152,7 +4316,7 @@ ApplicationWindow {
                         MenuItem {objectName:"browserHistoryAction";text:I18n.t("浏览历史");icon.source:systemTools.monochromeIcon("history",true);onTriggered:browserHistoryDialog.open()}
                         MenuItem {objectName:"browserDownloadsAction";text:I18n.t("下载管理");icon.source:systemTools.monochromeIcon("download",true);onTriggered:browserDownloadsDialog.open()}
                         MenuItem {objectName:"browserPlayVideoLocally"
-                            text:I18n.t("用本地播放器打开视频")
+                            text:I18n.t("在浏览器内播放当前视频")
                             icon.source:systemTools.monochromeIcon("play_arrow",true)
                             icon.width:24;icon.height:24
                             enabled:!!win.activeBrowser
@@ -4781,6 +4945,25 @@ ApplicationWindow {
                 translate: function(text) { return I18n.t(text) }
                 z: 100
             }
+            // 浏览器内嵌视频播放层：盖住整块 section 2（含地址栏和标签栏），
+            // 但 section 恒为 2，WebEngineView 不会被 browserReclaimTimer 回收。
+            // 覆盖整块是刻意的 —— 播放期间屏幕上只留它自己的一个返回键。
+            BrowserVideoPlayer {
+                id:browserVideoLayer
+                objectName:"browserVideoPlayerLayer"
+                anchors.fill:parent
+                z:110
+                opened:win.browserVideoOpened
+                uiScale:win.uiScale
+                hostWindow:win
+                pageUrl:win.browserVideoPageUrl
+                pageTitle:win.browserVideoPageTitle
+                pageHost:win.browserVideoPageHost
+                candidates:win.browserVideoCandidates
+                onCloseRequested:win.closeBrowserVideo()
+                onRefreshRequested:win.refreshBrowserVideoCandidates()
+                onFullscreenChanged:win.videoFullscreen=fullscreen
+            }
             // 网页内悬浮提示：这一页的视频能不能交给本地播放器。
             // 不占布局（不是 browserStatus/browserNotice 那种行），直接浮在
             // 网页视口左下角；browserFlick 有 clip，不会溢到工具栏上。
@@ -4817,7 +5000,7 @@ ApplicationWindow {
                             maximumLineCount:1
                             elide:Text.ElideRight
                             text:win.browserVideoTipKind==="ready"
-                                 ? (I18n.t("本页有")+" "+win.browserVideoTipCount+" "+I18n.t("个视频可用本地播放器打开"))
+                                 ? (I18n.t("本页有")+" "+win.browserVideoTipCount+" "+I18n.t("个视频可在浏览器内播放"))
                                  : I18n.t("本页视频是流式分片，无法交给本地播放器")
                         }
                         CarText {
@@ -4827,7 +5010,7 @@ ApplicationWindow {
                             subdued:true
                             fontPixelSize:12*uiScale
                             text:win.browserVideoTipKind==="ready"
-                                 ? I18n.t("本地播放器支持 HLS 与直链，网页内核缺少 H.264 解码")
+                                 ? I18n.t("HLS 与直链可播，网页内核缺少视频解码能力")
                                  : I18n.t("blob: 地址在网页内部生成，拿不到可播放的真实直链")
                         }
                     }
@@ -7355,31 +7538,6 @@ ApplicationWindow {
                         }
                         IconButton {iconName:"arrow_forward";label:I18n.t("打开历史记录");onClicked:{navigateBrowser(modelData.url);browserHistoryDialog.close()}}
                     }
-                }
-            }
-        }
-    }
-    Dialog {
-        id:browserVideoPicker
-        objectName:"browserVideoPicker"
-        modal:true
-        width:Math.min(560,win.width-48)
-        // Popup 不支持 anchors；用 x/y 居中（parent 是 Overlay，尺寸同窗口）。
-        parent:Overlay.overlay
-        x:Math.round((parent.width-width)/2)
-        y:Math.round((parent.height-height)/2)
-        contentItem:ColumnLayout {
-            spacing:Theme.gap/2
-            CarText {Layout.fillWidth:true;text:I18n.t("这个网页里有多个视频，选一个交给本地播放器：");subdued:true;wrapMode:Text.WordWrap}
-            Repeater {
-                model:win.browserVideoCandidates
-                delegate:CarButton {
-                    required property int index
-                    required property var modelData
-                    Layout.fillWidth:true
-                    text:(modelData.title?modelData.title+" · ":"")+(modelData.w+"×"+modelData.h)
-                          +(modelData.playing?" · "+I18n.t("正在播放"):"")
-                    onClicked:win.playBrowserVideo(modelData)
                 }
             }
         }

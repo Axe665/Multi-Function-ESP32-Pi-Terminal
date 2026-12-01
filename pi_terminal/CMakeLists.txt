@@ -670,6 +670,9 @@ set_target_properties(orange_pi_terminal_headless PROPERTIES
     BUILD_RPATH_USE_ORIGIN TRUE INSTALL_RPATH "$ORIGIN/${TERMINAL_LIBRARY_FROM_BIN}")
 set(UI_QML_FILES qml/Main.qml qml/Theme.qml qml/I18n.qml qml/GlassSurface.qml qml/CarText.qml qml/CarButton.qml qml/CarField.qml qml/MaterialIcon.qml qml/IconButton.qml qml/AppIcon.qml qml/PaintToolButton.qml qml/AppLauncher.qml qml/ApplicationDrawer.qml qml/StatusDock.qml qml/SettingsGroup.qml qml/FloatingKeyboard.qml qml/MusicPlayer.qml qml/VideoPlayer.qml)
 list(APPEND UI_QML_FILES qml/RightSlidePage.qml)
+# 浏览器内嵌视频播放层：克隆自 VideoPlayer 的播放态，去掉文件库，
+# 挂在 browserFlick 上做覆盖层（不切 section，WebEngineView 不被回收）。
+list(APPEND UI_QML_FILES qml/BrowserVideoPlayer.qml)
 # 模块页面随插件包一起安装（见 modules/<模块>/CMakeLists.txt 的 package 目录），
 # 不再有独立的 pages/ 目录：页面由 ModuleManager 按 manifest 的 qml_page 加载，
 # 与花盆等插件模块走同一条路径。
@@ -1336,6 +1339,11 @@ if(BUILD_TESTING)
     add_test(NAME app_layout_edit COMMAND app_launcher_edit_test)
     set_tests_properties(app_layout_edit PROPERTIES LABELS "interface"
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software" TIMEOUT 60)
+    add_executable(browser_video_player_ui_test tests/browser_video_player_ui_test.cpp)
+    target_link_libraries(browser_video_player_ui_test PRIVATE terminal_ui Qt6::Test Qt6::QuickControls2)
+    add_test(NAME browser_video_player_interface COMMAND browser_video_player_ui_test)
+    set_tests_properties(browser_video_player_interface PROPERTIES LABELS "interface"
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software" TIMEOUT 30)
     add_executable(video_player_ui_test tests/video_player_ui_test.cpp)
     target_link_libraries(video_player_ui_test PRIVATE terminal_ui Qt6::Test Qt6::QuickControls2)
     add_test(NAME media_video_player_interface COMMAND video_player_ui_test)

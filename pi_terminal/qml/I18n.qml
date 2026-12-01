@@ -1329,5 +1329,24 @@ QtObject {
         "blob: 地址在网页内部生成，拿不到可播放的真实直链":"The blob: URL is generated inside the page; no real direct link is available",
         "关闭提示":"Dismiss this hint",
         "打开":"Open",
+        // 浏览器内嵌视频播放层（BrowserVideoPlayer.qml 与 Main.qml 的 browserVideo*）。
+        // 播放层的列表来自「当前网页的 <video>」，不碰文件目录；文案要与
+        // 「交给本地播放器」区分开，否则用户会以为又跳到视频应用里去了。
+        "在浏览器内播放当前视频":"Play the current video in the browser",
+        "个视频可在浏览器内播放":"video(s) playable in the browser",
+        "HLS 与直链可播，网页内核缺少视频解码能力":"HLS and direct links play; the web engine has no video decoder",
+        "视频":"Video",
+        "视频列表":"Video list",
+        "关闭视频列表":"Close video list",
+        "打开视频列表":"Open video list",
+        "返回网页":"Back to page",
+        "网页视频":"Page video",
+        "个视频":"video(s)",
+        "刷新列表":"Refresh list",
+        "本页暂无视频":"No videos on this page",
+        "重新探测":"Scan again",
+        "流式分片，无法移交":"Fragmented stream, cannot hand off",
+        "尚未选择可播放的视频":"No playable video selected",
+        "当前没有打开的网页":"No page is open",
     })
 }
