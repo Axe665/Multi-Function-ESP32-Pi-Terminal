@@ -241,15 +241,21 @@ private slots:
         // 原来按 creditsScrollBar 找它是一条永远失败的失效断言，改成纯截图留证。
         window.grabWindow().save(QStringLiteral("/tmp/credits-thanks.png"));
 
-        // 返回箭头只关页面，彩蛋入口保留。
+        // 页面现在默认是游戏，致谢列表是从游戏点「查看致谢」进来的二级：
+        // 列表的返回箭头回到游戏，关页由游戏的「退出」负责。
+        auto *game = findItemByObjectName(page, QStringLiteral("creditsBreakout"));
+        QVERIFY2(game, "breakout layer missing");
+        QVERIFY2(game->property("opened").toBool(), "credits page must open into the game");
+        // 先去「查看致谢」（游戏层 z:60 盖着整页，不收起就点不到列表的返回键）
+        game->setProperty("opened", false);
+        QTest::qWait(200);
         auto *back = findItemByObjectName(page, QStringLiteral("creditsBack"));
         QVERIFY2(back, "credits back button missing");
         const QPoint backAt = back->mapToScene(QPointF(back->width() / 2, back->height() / 2)).toPoint();
         QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, backAt);
         QTest::qWait(400);
-        QCOMPARE(page->property("creditsOpen").toBool(), false);
-        QCOMPARE(page->property("creditsRevealed").toBool(), true);
-        QVERIFY2(entry->isVisible(), "back must keep the easter egg entry");
+        QVERIFY2(game->property("opened").toBool(), "back from list must return to the game");
+        QCOMPARE(page->property("creditsOpen").toBool(), true);
 
         // 这一页没有独立的「取消」按钮，只有返回箭头；cancelRequested 信号
         // 在 CreditsPage.qml 里声明了但从未 emit。原来按 creditsCancel 找控件的

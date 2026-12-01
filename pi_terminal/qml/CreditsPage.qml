@@ -29,15 +29,6 @@ RightSlidePage {
             ]
         },
         {
-            key: "thanks", name: I18n.t("指导老师"), icon: "person_add", color: "#ad8cff",
-            rows: [
-                { name: "李大琳", badge: "李", tag: I18n.t("指导") },
-                { name: "梁艳春", badge: "梁", tag: I18n.t("指导") },
-                { name: "朱天元", badge: "朱", tag: I18n.t("指导") },
-                { name: "林艺旻", badge: "林", tag: I18n.t("指导") }
-            ]
-        },
-        {
             key: "material", name: I18n.t("素材与内容创作者"), icon: "image", color: "#ff9d37",
             rows: [
                 { name: I18n.t("上海鹰角网络科技有限公司"), badge: "方", tag: I18n.t("桌宠角色") },
@@ -168,7 +159,9 @@ RightSlidePage {
                     objectName: "creditsBack"
                     iconName: "arrow_back"
                     label: I18n.t("返回")
-                    onClicked: root.closeRequested()
+                    // 现在这一页默认是游戏，列表是从游戏里点「查看致谢」进来的：
+                    // 返回就是回游戏，关页由游戏的「退出」负责。
+                    onClicked: breakout.opened = true
                 }
                 CarText { Layout.fillWidth: true; heading: true; text: I18n.t("开源与致谢"); elide: Text.ElideRight }
             }
@@ -399,18 +392,6 @@ RightSlidePage {
                 color: Theme.outline
                 wrapMode: Text.Wrap
             }
-
-            // 彩蛋入口：列表照旧可读，想玩的人往下多滚一格就到。
-            CarButton {
-                objectName: "creditsBreakoutEntry"
-                Layout.alignment: Qt.AlignHCenter
-                Layout.topMargin: Theme.gap
-                Layout.bottomMargin: Theme.gap
-                compact: true
-                iconName: "play_arrow"
-                text: I18n.t("玩一局：依赖打砖块")
-                onClicked: breakout.startFrom(root.openSourceGroups)
-            }
         }
     }
 
@@ -421,6 +402,13 @@ RightSlidePage {
         anchors.fill: parent
         z: 60
         groups: root.openSourceGroups
-        onClosed: root.forceActiveFocus()
+        // 游戏里的「退出」= 关整个致谢页，回到关于本机。
+        onClosed: { root.forceActiveFocus(); root.open = false; root.closeRequested() }
+    }
+
+    // 页面一打开就进游戏；致谢列表退居二线，从游戏的「查看致谢」进。
+    onOpenChanged: {
+        if (open) Qt.callLater(function() { breakout.startFrom(root.openSourceGroups) })
+        else breakout.opened = false
     }
 }

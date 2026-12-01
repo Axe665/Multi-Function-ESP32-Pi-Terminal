@@ -52,6 +52,17 @@ Item {
 
     signal closed()
 
+    // 看致谢时把物理停掉，但不动球的位置——回来接着打。
+    // 注意不能停掉正在飞的球再置 ballRunning=false，否则回来就发不了球了。
+    onOpenedChanged: {
+        if (opened) {
+            if (ballRunning) physics.running = true
+        } else {
+            physics.running = false
+            autoLaunch.stop()
+        }
+    }
+
     function startFrom(list) {
         console.log("BREAKOUT start groups=", list ? list.length : "nil")
         groups = list
@@ -337,6 +348,13 @@ Item {
             spacing: 2
             RowLayout {
                 Layout.fillWidth: true
+                CarButton {
+                    objectName: "creditsBreakoutShowCredits"
+                    compact: true
+                    iconName: "info"
+                    text: I18n.t("查看致谢")
+                    onClicked: root.opened = false
+                }
                 CarText {
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
