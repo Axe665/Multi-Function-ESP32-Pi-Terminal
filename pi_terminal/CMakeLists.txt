@@ -679,6 +679,8 @@ list(APPEND UI_QML_FILES qml/BrowserVideoPlayer.qml)
 list(APPEND UI_QML_FILES qml/ReadOnlyTextView.qml)
 list(APPEND UI_QML_FILES qml/ConnectionSettingsPage.qml qml/SecurityStatusSection.qml)
 list(APPEND UI_QML_FILES qml/AboutDevicePage.qml qml/AboutInfoRow.qml qml/CreditsPage.qml)
+# 致谢页最下面的彩蛋：砖块就是致谢清单里的开源组件。
+list(APPEND UI_QML_FILES qml/CreditsBreakout.qml)
 list(APPEND UI_QML_FILES qml/NetworkPermissionsPage.qml)
 # 设置 → 网络连接管理 → WiFi 配网（§5.7）。
 list(APPEND UI_QML_FILES qml/SettingsSubPage.qml qml/HotspotSettings.qml qml/NumberPad.qml qml/KeyboardAvoid.qml qml/DemoModulePage.qml)

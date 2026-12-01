@@ -399,6 +399,28 @@ RightSlidePage {
                 color: Theme.outline
                 wrapMode: Text.Wrap
             }
+
+            // 彩蛋入口：列表照旧可读，想玩的人往下多滚一格就到。
+            CarButton {
+                objectName: "creditsBreakoutEntry"
+                Layout.alignment: Qt.AlignHCenter
+                Layout.topMargin: Theme.gap
+                Layout.bottomMargin: Theme.gap
+                compact: true
+                iconName: "play_arrow"
+                text: I18n.t("玩一局：依赖打砖块")
+                onClicked: breakout.startFrom(root.openSourceGroups)
+            }
         }
+    }
+
+    // 依赖打砖块：砖块就是上面这份 openSourceGroups，数据同源，
+    // 改致谢不会让游戏里留下已删组件。
+    CreditsBreakout {
+        id: breakout
+        anchors.fill: parent
+        z: 60
+        groups: root.openSourceGroups
+        onClosed: root.forceActiveFocus()
     }
 }

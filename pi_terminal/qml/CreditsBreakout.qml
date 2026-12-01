@@ -1,0 +1,311 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+// 「依赖打砖块」——致谢页最下面的彩蛋。
+//
+// 砖块就是致谢清单里的开源组件，每关一组；打掉一块，顶部浮现它的版本、
+// 许可证和用途。打完最后一关显示「感谢所有贡献者」。
+//
+// 数据直接来自 CreditsPage 的 groups（同一份数组），不另写砖块表 ——
+// 否则以后改致谢，游戏里会留着已经删掉的组件。
+//
+// 玩法是经典打砖块（公版玩法，没有引入任何第三方 QML 包）：拖挡板接球，
+// 球碰砖块即消。纯 QML + Timer 物理，不引入 C++。
+Item {
+    id: root
+    objectName: "creditsBreakout"
+    property bool opened: false
+    property var groups: []
+    property int level: 0
+    property int clearedTotal: 0
+    property string lastNote: ""
+    property string lastTitle: ""
+    property bool finished: false
+    property bool ballRunning: false
+
+    readonly property var currentItems: {
+        if (!groups || level < 0 || level >= groups.length) return []
+        const g = groups[level]
+        return g && g.items ? g.items : []
+    }
+    readonly property int brickCount: bricks.count
+
+    signal closed()
+
+    function startFrom(list) {
+        groups = list
+        level = 0
+        clearedTotal = 0
+        finished = false
+        lastNote = ""
+        lastTitle = ""
+        opened = true
+        rebuildBricks()
+    }
+    function rebuildBricks() {
+        bricks.clear()
+        const items = currentItems
+        const cols = Math.max(2, Math.min(4, Math.ceil(Math.sqrt(items.length))))
+        for (let i = 0; i < items.length; ++i) {
+            bricks.append({
+                name: items[i].name,
+                detail: (items[i].version ? items[i].version + " · " : "") + (items[i].license || ""),
+                note: items[i].note || "",
+                col: i % cols,
+                row: Math.floor(i / cols)
+            })
+        }
+        paddle.x = board.width / 2 - paddle.width / 2
+        resetBall()
+    }
+    function resetBall() {
+        ballRunning = false
+        ball.x = board.width / 2
+        ball.y = board.height - 80
+        ballVX = (Math.random() < 0.5 ? -1 : 1) * 4
+        ballVY = -5
+    }
+    function launch() {
+        if (ballRunning) return
+        ballRunning = true
+        physics.running = true
+    }
+    function isCleared() {
+        for (let i = 0; i < bricks.count; ++i)
+            if (bricks.get(i).alive !== false) return false
+        return true
+    }
+    function nextLevel() {
+        level += 1
+        if (level >= groups.length) {
+            finished = true
+            ballRunning = false
+            physics.running = false
+            return
+        }
+        rebuildBricks()
+    }
+    function step() {
+        if (!ballRunning) return
+        const r = ballSize / 2
+        let nx = ball.x + ballVX
+        let ny = ball.y + ballVY
+        if (nx - r <= 0) { nx = r; ballVX = Math.abs(ballVX) }
+        if (nx + r >= board.width) { nx = board.width - r; ballVX = -Math.abs(ballVX) }
+        if (ny - r <= 0) { ny = r; ballVY = Math.abs(ballVY) }
+        // 掉出底部：复位重来，不扣命（彩蛋不惩罚）
+        if (ny - r > board.height) { resetBall(); physics.running = false; return }
+
+        // 挡板
+        const py = board.height - paddle.height - 8
+        if (ballVY > 0 && ny + r >= py && ball.y + r <= py + paddle.height / 2
+                && nx >= paddle.x - r && nx <= paddle.x + paddle.width + r) {
+            ny = py - r
+            ballVY = -Math.abs(ballVY)
+            // 打在挡板两侧时横向带一点偏移，避免球路死板
+            const hit = (nx - (paddle.x + paddle.width / 2)) / (paddle.width / 2)
+            ballVX = Math.max(-7, Math.min(7, ballVX + hit * 2))
+        }
+
+        // 砖块
+        for (let i = 0; i < bricks.count; ++i) {
+            const b = bricks.get(i)
+            const item = brickRepeater.itemAt(i)
+            if (!item) continue
+            const bx = item.x, by = item.y, bw = item.width, bh = item.height
+            if (nx + r > bx && nx - r < bx + bw && ny + r > by && ny - r < by + bh) {
+                bricks.remove(i)
+                clearedTotal += 1
+                lastTitle = b.name
+                lastNote = (b.detail ? b.detail + "　" : "") + (b.note || "")
+                // 从哪一侧进的就往哪一侧弹
+                if (ball.y + r <= by || ball.y - r >= by + bh) ballVY = -ballVY
+                else ballVX = -ballVX
+                rebuildIndex()
+                if (isCleared()) nextLevel()
+                break
+            }
+        }
+        ball.x = nx
+        ball.y = ny
+    }
+
+    visible: opened
+    opacity: opened ? 1 : 0
+    Behavior on opacity { NumberAnimation { duration: 180 } }
+
+    readonly property real ballSize: 14 * Theme.scaleFactor
+
+    // 砖块列表：每次删一项后重排 col/row，Repeater 重新生成
+    ListModel { id: bricks }
+    function rebuildIndex() {
+        const cols = Math.max(2, Math.min(4, Math.ceil(Math.sqrt(bricks.count + 1))))
+        for (let i = 0; i < bricks.count; ++i) {
+            bricks.setProperty(i, "col", i % cols)
+            bricks.setProperty(i, "row", Math.floor(i / cols))
+        }
+    }
+
+    Rectangle { anchors.fill: parent; color: "#0a1119" }
+    Rectangle {
+        id: board
+        anchors.top: header.bottom
+        anchors.bottom: parent.bottom
+        anchors.left: parent.left
+        anchors.right: parent.right
+        color: "#0d1720"
+        clip: true
+
+        Grid {
+            id: brickGrid
+            anchors.top: parent.top
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.margins: Theme.gap
+            columns: 4
+            spacing: Theme.gap / 2
+            Repeater {
+                id: brickRepeater
+                model: bricks
+                delegate: Rectangle {
+                    required property var modelData
+                    width: (board.width - Theme.gap * 2 - Theme.gap / 2 * 3) / 4
+                    height: 56 * Theme.scaleFactor
+                    radius: Theme.shapeMedium
+                    color: Theme.surfaceContainerHigh
+                    border.color: Theme.outlineVariant
+                    border.width: 1
+                    Column {
+                        anchors.centerIn: parent
+                        spacing: 1
+                        CarText {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            text: modelData.name
+                            fontPixelSize: Theme.fontNote
+                            heading: true
+                        }
+                        CarText {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            text: modelData.detail
+                            fontPixelSize: Theme.fontCaption
+                            subdued: true
+                        }
+                    }
+                }
+            }
+        }
+
+        Rectangle {
+            id: paddle
+            y: board.height - height - 8
+            width: 140 * Theme.scaleFactor
+            height: 14 * Theme.scaleFactor
+            radius: height / 2
+            color: Theme.accent
+            DragHandler {
+                target: null
+                xAxis.enabled: true
+                onActiveChanged: if (!active) paddle.x = paddle.x
+                onTranslationChanged: function() {
+                    paddle.x = Math.max(0, Math.min(board.width - paddle.width,
+                                                    paddle.x + translation.x * 0.25))
+                }
+            }
+        }
+        Rectangle {
+            id: ball
+            width: root.ballSize; height: root.ballSize
+            radius: width / 2
+            color: "#ffffff"
+        }
+        MouseArea {
+            anchors.fill: parent
+            onClicked: root.launch()
+        }
+    }
+
+    // 顶部：标题 / 进度 / 打掉的那块的说明
+    Item {
+        id: header
+        anchors.top: parent.top
+        anchors.left: parent.left
+        anchors.right: parent.right
+        height: 108 * Theme.scaleFactor
+        ColumnLayout {
+            anchors.fill: parent
+            anchors.margins: Theme.gap
+            spacing: 2
+            RowLayout {
+                Layout.fillWidth: true
+                CarText {
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    text: I18n.t("依赖打砖块")
+                    fontPixelSize: Theme.fontNote
+                    heading: true
+                    elide: Text.ElideRight
+                }
+                CarText {
+                    text: (root.groups && root.groups.length > 0
+                           ? (root.level < root.groups.length ? (root.level + 1) + "/" + root.groups.length : root.groups.length + "/" + root.groups.length)
+                           : "0/0")
+                    fontPixelSize: Theme.fontCaption
+                    subdued: true
+                }
+                CarButton {
+                    compact: true
+                    iconName: "close"
+                    text: I18n.t("退出")
+                    onClicked: { root.opened = false; root.closed() }
+                }
+            }
+            CarText {
+                Layout.fillWidth: true
+                text: root.lastTitle !== ""
+                      ? root.lastTitle + (root.lastNote !== "" ? "　" + root.lastNote : "")
+                      : I18n.t("拖动挡板接球，打掉一块看它的来历")
+                fontPixelSize: Theme.fontNote
+                subdued: true
+                maximumLineCount: 2
+                elide: Text.ElideRight
+            }
+        }
+    }
+
+    Timer {
+        id: physics
+        interval: 16; repeat: true; running: false
+        onTriggered: root.step()
+    }
+
+    // 通关层
+    Rectangle {
+        anchors.fill: parent
+        visible: root.finished
+        color: "#f00a1119"
+        ColumnLayout {
+            anchors.centerIn: parent
+            spacing: Theme.gap
+            CarText {
+                Layout.alignment: Qt.AlignHCenter
+                text: I18n.t("感谢所有贡献者")
+                fontPixelSize: Theme.fontDisplay
+                heading: true
+            }
+            CarText {
+                Layout.alignment: Qt.AlignHCenter
+                text: root.clearedTotal + " " + I18n.t("个开源组件，按各自的许可证分发")
+                fontPixelSize: Theme.fontNote
+                subdued: true
+            }
+            CarButton {
+                Layout.alignment: Qt.AlignHCenter
+                compact: true
+                iconName: "refresh"
+                text: I18n.t("再来一局")
+                onClicked: root.startFrom(root.groups)
+            }
+        }
+    }
+}
