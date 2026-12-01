@@ -142,7 +142,7 @@ SettingsGroup {
         // 方案 §0.1-21：系统 NTP 是基线，应用校时只做无 NTP/离线的兜底。
         CarText { fontPixelSize: Theme.fontNote;
             objectName: "timeSyncNote"
-            text: I18n.t("系统时间由部署的 NTP（systemd-timesyncd / chrony）保证；此处自动校时用于无 NTP 或离线环境兜底。")
+            text: I18n.t("系统时间由 NTP 保证，离线时才用这里。")
             subdued: true
             Layout.fillWidth: true
             wrapMode: Text.Wrap

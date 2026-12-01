@@ -1347,6 +1347,7 @@ QtObject {
         "流式分片，无法移交":"Fragmented stream, cannot hand off",
         "尚未选择可播放的视频":"No playable video selected",
         "当前没有打开的网页":"No page is open",
+        "系统时间由 NTP 保证，离线时才用这里。":"The system clock is kept by NTP; this is only used offline.",
         // 播放层的「收起 / 结束」两态与播放失败面板。
         "回到网页":"Back to page",
         "继续观看":"Resume watching",
