@@ -70,7 +70,10 @@ Item {
     Behavior on announcementGain { NumberAnimation { duration: 120 } }
 
     readonly property bool compact: width < 1200 || height < 700
-    readonly property real drawerWidth: Math.min(400 * uiScale, width * 0.42)
+    // 组件初始化第一帧 root.width 还是 0，直接按比例算会得到 0 宽，抽屉里的
+    // ColumnLayout 拿到 -12（margins 的两倍）的可用尺寸，Qt 会报
+    // "Layout polish loop detected ... geometry=-12x-12"。给个兜底尺寸。
+    readonly property real drawerWidth: width > 0 ? Math.min(400 * uiScale, width * 0.42) : 400
     // 候选数量的唯一入口。property var 在组件构造的头一帧可能还是 undefined，
     // 直接写 candidates.length 会让绑定在那一帧算出 false 并从此不再重新求值
     // （候选列表没有变化时没有任何信号把它拉回来）——空态就是这么丢的。
@@ -439,7 +442,10 @@ Item {
                 iconName: "playlist_play"
                 label: root.drawerOpen ? I18n.t("关闭视频列表") : I18n.t("视频列表")
                 Accessible.name: label
-                filled: root.drawerOpen
+                // 常亮白底 + 深色图标：这个按钮是列表的唯一常驻入口，深色顶栏上
+                // 只留一个细白图标根本看不见。抽屉开没开由抽屉自己表示。
+                filled: true
+                accentColor: "#ffffff"
                 enabled: root.candidateCount > 0
                 implicitWidth: root.compact ? 48 * root.uiScale : Theme.hit
                 implicitHeight: root.compact ? 48 * root.uiScale : Theme.hit
@@ -545,7 +551,7 @@ Item {
         // 从顶栏下沿开始：顶栏的标题、计数、开关必须始终可见，否则抽屉一打开
         // 就把自己的关闭入口盖住了。
         y: topBar.height
-        height: Math.max(0, videoArea.height)
+        height: videoArea.height > 0 ? videoArea.height : 120
         x: root.width - (root.drawerOpen ? root.drawerWidth : 0)
         z: 20
         visible: x < root.width
@@ -618,11 +624,16 @@ Item {
                             CarText { text: modelData.label; fontPixelSize: 16 * root.uiScale; heading: true; Layout.fillWidth: true }
                             CarText { text: modelData.detail; fontPixelSize: 12 * root.uiScale; subdued: true; maximumLineCount: 1; elide: Text.ElideRight; Layout.fillWidth: true }
                         }
-                        MaterialIcon {
-                            visible: modelData.height === root.outputHeight
-                            name: "check"
+                        Item {
+                            // MaterialIcon 的 sourceSize 由 width 推、implicitWidth
+                            // 又由 sourceSize 推；直接放进 Layout 并给
+                            // Layout.preferredWidth 会成环（日志刷屏
+                            // "Binding loop detected for property sourceSize.height"）。
+                            // 包一层固定尺寸的 Item，图标走 anchors.fill 就断了。
                             Layout.preferredWidth: 20
                             Layout.preferredHeight: 20
+                            visible: modelData.height === root.outputHeight
+                            MaterialIcon { anchors.fill: parent; name: "check" }
                         }
                     }
                 }

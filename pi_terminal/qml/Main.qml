@@ -4215,7 +4215,7 @@ ApplicationWindow {
                     }
                     // 窗口按钮：标题栏在浏览器页已隐藏，最小化/最大化必须有常驻入口
                     // （收进菜单会让「最小化」变成两步，用户明确不接受）。
-                    IconButton {iconName:"tune";label:I18n.t("浏览器工具");onClicked:browserTools.open()
+                    IconButton {iconName:"settings";label:I18n.t("浏览器工具");onClicked:browserTools.open()
                         Menu {
                             id:browserTools;objectName:"browserToolsMenu"
                              width:Math.min(320,Math.max(296,win.width-24))
