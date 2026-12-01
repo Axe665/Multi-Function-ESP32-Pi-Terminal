@@ -315,6 +315,8 @@ Item {
         // 重新探测一遍候选。
         ColumnLayout {
             objectName: "browserVideoErrorPane"
+            // 同空态：必须高于视频区的 MouseArea，否则「重试 / 下一个」点不动。
+            z: 2
             anchors.centerIn: parent
             visible: root.playbackError !== ""
             spacing: Theme.gap / 2
@@ -355,6 +357,9 @@ Item {
         // 播放层开着但还没选中任何视频（候选全不可播的极端情况）。
         ColumnLayout {
             // 抽屉打开时只在左侧剩余区域居中，否则提示文字会被抽屉切掉一半。
+            // z 必须高于视频区的 MouseArea(z:1)：那层是全屏的点击捕获，
+            // 否则「打开视频列表」按钮收不到点击，点了像没反应。
+            z: 2
             anchors.verticalCenter: parent.verticalCenter
             x: 0
             width: root.drawerOpen ? Math.max(0, parent.width - root.drawerWidth) : parent.width
@@ -368,6 +373,7 @@ Item {
             }
             CarText { text: I18n.t("尚未选择可播放的视频"); subdued: true; Layout.alignment: Qt.AlignHCenter }
             CarButton {
+                objectName: "browserVideoEmptyOpenList"
                 compact: true
                 iconName: "playlist_play"
                 text: I18n.t("打开视频列表")

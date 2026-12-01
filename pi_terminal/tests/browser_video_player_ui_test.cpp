@@ -268,6 +268,32 @@ private slots:
         QVERIFY(page->findChild<QQuickItem *>(QStringLiteral("browserVideoNextCandidate")));
     }
 
+    // 空态里的「打开视频列表」按钮必须真的能点开抽屉。
+    // 回归背景：视频区有一层全屏 MouseArea(z:1) 做点击唤出控件，空态容器
+    // 原来 z 是默认 0，按钮点击被那层吃掉，表现为「点了没反应」。
+    void emptyStateButtonOpensDrawer() {
+        const QSize size(1024, 600);
+        BrowserVideoTools tools;
+        QQuickWindow window;
+        QQmlEngine engine;
+        QScopedPointer<QObject> object(createPage(window, engine, tools, size));
+        QVERIFY(object);
+        auto *page = qobject_cast<QQuickItem *>(object.data());
+        QVERIFY(page);
+        page->setProperty("opened", true);
+        QTRY_VERIFY_WITH_TIMEOUT(page->isVisible(), 2000);
+
+        auto *button = page->findChild<QObject *>(QStringLiteral("browserVideoEmptyOpenList"));
+        QVERIFY(button);
+        auto *drawer = page->findChild<QQuickItem *>(QStringLiteral("browserVideoDrawer"));
+        QVERIFY(drawer);
+        QCOMPARE(drawer->x(), page->width());          // 抽屉初始在右边界外
+
+        QVERIFY(QMetaObject::invokeMethod(button, "clicked"));   // 等价于用户点击
+        QVERIFY(page->property("drawerOpen").toBool());
+        QTRY_COMPARE_WITH_TIMEOUT(drawer->x(), page->width() - drawer->width(), 2000);
+    }
+
     void blockedCandidatesAreInert() {
         const QSize size(1024, 600);
         BrowserVideoTools tools;
