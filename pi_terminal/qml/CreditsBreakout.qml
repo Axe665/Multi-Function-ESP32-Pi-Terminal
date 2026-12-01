@@ -23,6 +23,10 @@ Item {
     property string lastTitle: ""
     property bool finished: false
     property bool ballRunning: false
+    // 触摸：挡板直接跟手指的绝对 x；摇杆：按住左右键持续移动。
+    property string controlMode: "touch"
+    property bool leftHeld: false
+    property bool rightHeld: false
 
     readonly property var currentItems: {
         if (!groups || level < 0 || level >= groups.length) return []
@@ -41,7 +45,9 @@ Item {
         lastNote = ""
         lastTitle = ""
         opened = true
-        rebuildBricks()
+        // 打开的这一帧 board 还是 0 尺寸：直接摆砖会把球放在 (0,0)，
+        // 之后每帧都判定出界、反复重置，看起来就是「游戏压根没法开始」。
+        Qt.callLater(root.rebuildBricks)
     }
     function rebuildBricks() {
         bricks.clear()
@@ -65,6 +71,13 @@ Item {
         ball.y = board.height - 80
         ballVX = (Math.random() < 0.5 ? -1 : 1) * 4
         ballVY = -5
+    }
+    // 挡板跟手指的绝对 x，居中在触点下。原来用 DragHandler 的
+    // translation.x 累加，那是「累计位移」不是增量，每帧再乘 0.25 加回去，
+    // 于是越拖越偏；而且那层 handler 被下面的全屏 MouseArea 挡着根本收不到事件。
+    function movePaddleTo(x) {
+        if (!paddle || board.width <= 0) return
+        paddle.x = Math.max(0, Math.min(board.width - paddle.width, x - paddle.width / 2))
     }
     function launch() {
         if (ballRunning) return
@@ -150,6 +163,8 @@ Item {
     Rectangle { anchors.fill: parent; color: "#0a1119" }
     Rectangle {
         id: board
+        onWidthChanged: if (root.opened && width > 0 && !root.ballRunning) root.resetBall()
+        onHeightChanged: if (root.opened && height > 0 && !root.ballRunning) root.resetBall()
         anchors.top: header.bottom
         anchors.bottom: parent.bottom
         anchors.left: parent.left
@@ -203,15 +218,6 @@ Item {
             height: 14 * Theme.scaleFactor
             radius: height / 2
             color: Theme.accent
-            DragHandler {
-                target: null
-                xAxis.enabled: true
-                onActiveChanged: if (!active) paddle.x = paddle.x
-                onTranslationChanged: function() {
-                    paddle.x = Math.max(0, Math.min(board.width - paddle.width,
-                                                    paddle.x + translation.x * 0.25))
-                }
-            }
         }
         Rectangle {
             id: ball
@@ -219,9 +225,45 @@ Item {
             radius: width / 2
             color: "#ffffff"
         }
+        // 触摸模式：按下就吸附到触点，拖动持续跟手。抬起来算一次点击 = 发球。
         MouseArea {
             anchors.fill: parent
+            enabled: root.controlMode === "touch"
+            onPressed: function(mouse) { root.movePaddleTo(mouse.x) }
+            onPositionChanged: function(mouse) { if (pressed) root.movePaddleTo(mouse.x) }
             onClicked: root.launch()
+        }
+    }
+
+    // 摇杆：左下角左右两个键，按住持续移动。
+    Row {
+        anchors.left: board.left
+        anchors.bottom: board.bottom
+        anchors.margins: Theme.gap
+        spacing: Theme.gap / 2
+        z: 10
+        visible: root.controlMode === "stick"
+        CarButton {
+            compact: true
+            iconName: "chevron_left"
+            text: ""
+            enabled: true
+            onPressedChanged: root.leftHeld = pressed
+        }
+        CarButton {
+            compact: true
+            iconName: "chevron_right"
+            text: ""
+            onPressedChanged: root.rightHeld = pressed
+        }
+    }
+    Timer {
+        interval: 16; repeat: true
+        running: root.leftHeld || root.rightHeld
+        onTriggered: {
+            const step = 14 * Theme.scaleFactor
+            if (root.leftHeld) paddle.x = Math.max(0, paddle.x - step)
+            if (root.rightHeld) paddle.x = Math.min(board.width - paddle.width, paddle.x + step)
         }
     }
 
@@ -252,6 +294,16 @@ Item {
                            : "0/0")
                     fontPixelSize: Theme.fontCaption
                     subdued: true
+                }
+                CarButton {
+                    compact: true
+                    iconName: "gamepad"
+                    text: root.controlMode === "touch" ? I18n.t("触摸") : I18n.t("摇杆")
+                    onClicked: {
+                        root.controlMode = root.controlMode === "touch" ? "stick" : "touch"
+                        root.leftHeld = false
+                        root.rightHeld = false
+                    }
                 }
                 CarButton {
                     compact: true
