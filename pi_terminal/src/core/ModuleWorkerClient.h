@@ -91,6 +91,9 @@ private:
 
     void setError(const QString &code, const QString &message = QString());
     void finishStart(bool ok);
+    // start() 的后半段：旧 unit 已确认停掉（或本来就没有旧会话）之后才拉起新 worker。
+    // 抽出来是为了让 systemctl stop 走异步 finished 回调，不在 GUI 线程 waitForFinished。
+    void beginWorkerSession();
     void startDegradedWorker();
     void tryConnect();
     void onSocketConnected();
@@ -115,6 +118,9 @@ private:
     Phase phase_ = Phase::Idle;
     QTimer connectTimeout_;
     QElapsedTimer connectElapsed_;
+    // start()/stop() 的竞态序号：等待旧 unit 停止期间若被 stop()，异步回来时
+    // 不能把新会话又拉起来。start() 递增、stop() 递增，回调里比对。
+    quint64 startToken_ = 0;
     AppRequestHandler appRequestHandler_;
 };
 

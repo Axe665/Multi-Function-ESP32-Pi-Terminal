@@ -94,7 +94,20 @@ public:
     static QString batchIdFor(const QString &deviceId, const QByteArray &payload);
     // 出端前剔除端内字段：根 _subjects 与 aggregates[]._subjects（删除权用）。
     // 边仓 Aggregate 模型 extra=forbid，残留会让整批被拒（§4.6/§8.3）。
+    // 现在是**第二道**防线；主防线是 rebuildContractPayload() 的白名单重建。
     static QJsonObject stripInternalFields(const QJsonObject &batch);
+
+    // 方案 §4.6/§8.2：按 contracts/wire/telemetry.v1.json 的字段声明重建出端载荷
+    // （白名单，fail-closed）。原实现是「黑名单剔除 `_` 前缀字段」：只要将来新增
+    // 一个内部字段（或它出现在别的层级/不带下划线），就会随批次出端。
+    // 规则：
+    //   - 顶层只保留 schema/device_id/edge_id/sent_at/window/aggregates/advice/privacy；
+    //   - aggregate 只保留 metric/module_id/n_subjects/n_samples/mean/slope/z/k；
+    //   - advice 只保留 text/risk/confidence/source；privacy 只保留 k/pseudonym/raw；
+    //   - 必填字段缺失/类型不符的行直接丢弃（不修补、不猜默认值）；
+    //   - 顶层骨架不合契约（schema 不是 orpi.telemetry.v1、window/aggregates/privacy
+    //     缺失或 aggregates 被清空）→ 返回空对象，调用方必须放弃发送。
+    static QJsonObject rebuildContractPayload(const QJsonObject &batch);
 
 signals:
     // 边下发的命令（cmd 主题）；engine 负责执行并把结果写回 status/日志。
