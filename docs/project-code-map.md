@@ -1,6 +1,7 @@
 # 项目代码结构图（QML / 源码总览）
 
 > 自动生成。重新盘点并更新本文：`python3 tools/generate_project_code_map.py`。
+> 生成时间：2026-12-04 03:31（本地时区）。
 > 文件清单包含仓库内维护的代码/构建脚本，排除 `.git`、`node_modules`、`__pycache__`、构建输出及非代码素材/配置。
 > `third_party/` 按子目录汇总；其余目录逐文件列出。
 > **ESP32 固件（`esp/`）不在本仓库**，位于独立仓库 `gggitj/ESP-Modular-Terminal-Service`；本文只在维护者本地并存时才会列出该目录。
@@ -37,7 +38,12 @@ flowchart LR
     Pages --> AppCpp[src/app：Application / Runtime / Options / Diagnostics]
     Pages --> UiCpp[src/ui：TerminalUi / SystemTools / Storage / Volume]
     Pages --> MusicCpp[MusicPlayer → MusicService → Qt Network / MediaPlayer]
-    AppCpp --> CoreCpp[src/core：连接 / 状态机 / 模块 / 包接收]
+    Pages --> Settings[SettingsPage：13 分类 / SettingsSection / SettingsRow / SettingsPopupSelect]
+    AppCpp --> CoreCpp[src/core：连接 / 状态机 / 模块 / 包接收 / EdgePairing]
+    CoreCpp --> HvClient[HypervisorClient → UNIX socket]
+    HvClient --> Hv[src/hypervisor：mt-hypervisor daemon / 规则 / 聚合 / outbox]
+    Hv --> L1Out[L1OutClient → 本机 34007 advice 通道]
+    Pages --> Perf[PerformanceMonitor → PerformanceOverlay HUD]
     CoreCpp --> Wire[src/transport + src/protocol]
     Wire --> Esp[esp：桥接器 / Pi 模块 / 共享组件<br/>（独立 ESP 仓库）]
     MusicCpp --> Node[music_api：第三方 API adapter]
@@ -45,23 +51,30 @@ flowchart LR
 
 ## 所有代码文件
 
-共 **2394 个**代码/构建脚本文件（不含依赖目录 `node_modules`）。下列清单按仓库目录列出，`third_party/` 按子目录汇总：
+共 **3839 个**代码/构建脚本文件（不含依赖目录 `node_modules`）。下列清单按仓库目录列出，`third_party/` 按子目录汇总：
 
-### `build_scripts/`（7 个）
+### `build_scripts/`（13 个）
 
 ```text
 build_scripts/build_all_esp32.sh
+build_scripts/build_deb.sh
 build_scripts/build_esp32.sh
 build_scripts/build_pi_module.sh
 build_scripts/build_pi_module_variant.sh
 build_scripts/build_terminal.sh
+build_scripts/check_deps.sh
+build_scripts/deploy_pi.sh
+build_scripts/package_build.sh
 build_scripts/run_terminal.sh
+build_scripts/test_all.sh
 build_scripts/test_terminal.sh
+build_scripts/verify_install.sh
 ```
 
-### `docs/`（7 个）
+### `docs/`（8 个）
 
 ```text
+docs/architecture/端边云架构图-v2.3.html
 docs/build_technical_word.py
 docs/devdocs/team-work-dependency-diagram.html
 docs/pbr-secure-v1/build_mbedtls_host.sh
@@ -80,14 +93,36 @@ hardware/enclosure/scripts/pack_v32.py
 hardware/enclosure/scripts/rebuild_v32.py
 ```
 
-### `module-devkit/`（469 个）
+### `module-devkit/`（497 个）
 
 ```text
 module-devkit/ai_guide.py
+module-devkit/examples/bed-sensor/CMakeLists.txt
+module-devkit/examples/bed-sensor/firmware/CMakeLists.txt
+module-devkit/examples/bed-sensor/firmware/components/bed_logic/CMakeLists.txt
+module-devkit/examples/bed-sensor/firmware/components/bed_logic/bed_logic.c
+module-devkit/examples/bed-sensor/firmware/components/bed_logic/include/bed_logic.h
+module-devkit/examples/bed-sensor/firmware/components/hx711/CMakeLists.txt
+module-devkit/examples/bed-sensor/firmware/components/hx711/hx711.c
+module-devkit/examples/bed-sensor/firmware/components/hx711/include/hx711.h
+module-devkit/examples/bed-sensor/firmware/main/CMakeLists.txt
+module-devkit/examples/bed-sensor/firmware/main/main.c
+module-devkit/examples/bed-sensor/module.cpp
+module-devkit/examples/bed-sensor/qml/ModulePage.qml
+module-devkit/examples/bed-sensor/qml/components/StateBadge.qml
+module-devkit/examples/bed-sensor/tests/bed_logic_test.c
+module-devkit/examples/bed-sensor/tests/bed_module_test.cpp
 module-devkit/examples/blood-pressure/CMakeLists.txt
 module-devkit/examples/blood-pressure/module.cpp
 module-devkit/examples/blood-pressure/qml/ModulePage.qml
 module-devkit/examples/blood-pressure/tests/pressure_module_test.cpp
+module-devkit/examples/planter-fake/CMakeLists.txt
+module-devkit/examples/planter-fake/History.h
+module-devkit/examples/planter-fake/module.cpp
+module-devkit/examples/planter-fake/qml/MetricTile.qml
+module-devkit/examples/planter-fake/qml/ModulePage.qml
+module-devkit/examples/planter-fake/qml/PlantScene.qml
+module-devkit/examples/planter-fake/qml/TrendChart.qml
 module-devkit/examples/smart-planter/CMakeLists.txt
 module-devkit/examples/smart-planter/History.h
 module-devkit/examples/smart-planter/firmware/CMakeLists.txt
@@ -480,11 +515,6 @@ module-devkit/examples/smart-planter/qml/PlantScene.qml
 module-devkit/examples/smart-planter/qml/TrendChart.qml
 module-devkit/examples/smart-planter/tests/planter_test.cpp
 module-devkit/examples/smart-planter/tests/preview.cpp
-module-devkit/examples/xiaotian-fence/CMakeLists.txt
-module-devkit/examples/xiaotian-fence/module.cpp
-module-devkit/examples/xiaotian-fence/qml/FenceState.qml
-module-devkit/examples/xiaotian-fence/qml/ModulePage.qml
-module-devkit/examples/xiaotian-fence/tests/fence_module_test.cpp
 module-devkit/firmware-build.sh
 module-devkit/mock-device.py
 module-devkit/module_devkit.py
@@ -534,32 +564,56 @@ module-devkit/sdk/esp32/components/module_control_service/module_control_service
 module-devkit/sdk/esp32/components/module_data_service/CMakeLists.txt
 module-devkit/sdk/esp32/components/module_data_service/include/module_data_ble.h
 module-devkit/sdk/esp32/components/module_data_service/include/module_data_ble_gatt.h
+module-devkit/sdk/esp32/components/module_data_service/include/module_data_mdns.h
 module-devkit/sdk/esp32/components/module_data_service/include/module_data_service.h
 module-devkit/sdk/esp32/components/module_data_service/module_data_ble.c
 module-devkit/sdk/esp32/components/module_data_service/module_data_ble_gatt.c
 module-devkit/sdk/esp32/components/module_data_service/module_data_http_package.c
+module-devkit/sdk/esp32/components/module_data_service/module_data_mdns.c
 module-devkit/sdk/esp32/components/module_data_service/module_data_package.c
 module-devkit/sdk/esp32/components/module_data_service/module_data_service.c
 module-devkit/sdk/esp32/components/module_data_service/module_data_wifi.c
+module-devkit/sdk/esp32/components/module_device_https/CMakeLists.txt
+module-devkit/sdk/esp32/components/module_device_https/include/module_device_https.h
+module-devkit/sdk/esp32/components/module_device_https/module_device_https.c
 module-devkit/sdk/esp32/include/module_sdk.h
 module-devkit/sdk/include/pi_module_api.h
 module-devkit/sdk/include/pi_module_sdk.h
+module-devkit/sdk/tests/qml_load_test.cpp
 module-devkit/template/CMakeLists.txt
 module-devkit/template/firmware/CMakeLists.txt
 module-devkit/template/firmware/main/CMakeLists.txt
 module-devkit/template/firmware/main/main.c
 module-devkit/template/module.cpp
 module-devkit/template/qml/ModulePage.qml
+module-devkit/template/qml/components/MetricTile.qml
+module-devkit/template/qml/components/StateBadge.qml
+module-devkit/template/qml/components/TrendChart.qml
+module-devkit/template/tests/module_test.cpp
+module-devkit/toolchain/module-aarch64.cmake
 module-devkit/tools/mock_module.py
 module-devkit/tools/package_tool.py
 ```
 
-### `pi_terminal/`（387 个）
+### `pi_terminal/`（546 个）
 
 ```text
+pi_terminal/.desktop/blood_pressure/plugin/qml/BloodPressurePage.qml
+pi_terminal/.desktop/camera/plugin/qml/ExamplePage.qml
+pi_terminal/.desktop/counter/plugin/qml/ExamplePage.qml
+pi_terminal/.desktop/environment/plugin/qml/ExamplePage.qml
+pi_terminal/.desktop/plugin/qml/DiagnosticsPage.qml
+pi_terminal/.desktop/plugin/qml/ExamplePage.qml
+pi_terminal/.desktop/plugin/qml/MetricCard.qml
+pi_terminal/.desktop/plugin/qml/MetricTile.qml
+pi_terminal/.desktop/plugin/qml/ModulePage.qml
+pi_terminal/.desktop/plugin/qml/PlantScene.qml
+pi_terminal/.desktop/plugin/qml/TrendChart.qml
 pi_terminal/CMakeLists.txt
 pi_terminal/cmake/OrangePiModuleSDKConfig.cmake
 pi_terminal/cmake/WriteBuildInfo.cmake
+pi_terminal/cmake/toolchain-aarch64.cmake
+pi_terminal/modules/blood_pressure/qml/BloodPressurePage.qml
 pi_terminal/modules/example/CMakeLists.txt
 pi_terminal/modules/example/example_module.cpp
 pi_terminal/modules/example/qml/DiagnosticsPage.qml
@@ -569,12 +623,26 @@ pi_terminal/modules/test_devices/CMakeLists.txt
 pi_terminal/modules/test_devices/camera.qml
 pi_terminal/modules/test_devices/counter.qml
 pi_terminal/modules/test_devices/environment.qml
+pi_terminal/modules/xiaotian/CMakeLists.txt
+pi_terminal/modules/xiaotian/qml/ModulePage.qml
+pi_terminal/modules/xiaotian/qml/components/BeamScene.qml
+pi_terminal/modules/xiaotian/qml/components/MetricTile.qml
+pi_terminal/modules/xiaotian/qml/components/StateBadge.qml
+pi_terminal/modules/xiaotian/qml/components/TrendChart.qml
+pi_terminal/modules/xiaotian/src/module.cpp
 pi_terminal/music_api/server.cjs
+pi_terminal/packaging/install-hypervisord-system.sh
 pi_terminal/packaging/net-egress.sh
+pi_terminal/packaging/orange-pi-terminal.sh
+pi_terminal/packaging/orpi-headless-mock-bridge.py
+pi_terminal/packaging/orpi-headless-mock.sh
+pi_terminal/packaging/orpi-wifi-failover.sh
 pi_terminal/qml/AboutDevicePage.qml
 pi_terminal/qml/AboutInfoRow.qml
 pi_terminal/qml/AdminDeleteWait.qml
-pi_terminal/qml/AdminPairingPage.qml
+pi_terminal/qml/AdviceSettingsDetail.qml
+pi_terminal/qml/AdviceSettingsPage.qml
+pi_terminal/qml/AdviceWidgetsPanel.qml
 pi_terminal/qml/AlarmEngine.qml
 pi_terminal/qml/AppIcon.qml
 pi_terminal/qml/AppLauncher.qml
@@ -583,23 +651,34 @@ pi_terminal/qml/Avatar.qml
 pi_terminal/qml/BlurCache.qml
 pi_terminal/qml/BrowserJoystick.qml
 pi_terminal/qml/BrowserScroll.js
+pi_terminal/qml/BrowserSettingsPage.qml
+pi_terminal/qml/BrowserVideoPlayer.qml
 pi_terminal/qml/BrowserWheel.qml
 pi_terminal/qml/CachedBlur.qml
 pi_terminal/qml/CarButton.qml
 pi_terminal/qml/CarField.qml
 pi_terminal/qml/CarText.qml
-pi_terminal/qml/ConnectionSettingsPage.qml
 pi_terminal/qml/ContextScroll.js
+pi_terminal/qml/CreditsBreakout.qml
 pi_terminal/qml/CreditsPage.qml
+pi_terminal/qml/DemoModulePage.qml
 pi_terminal/qml/DesktopPet.qml
 pi_terminal/qml/DeveloperPanel.qml
+pi_terminal/qml/DeveloperSettingsPage.qml
+pi_terminal/qml/DeviceBindingDialogs.qml
+pi_terminal/qml/DeviceModuleSettingsPage.qml
 pi_terminal/qml/DirectionWheel.qml
+pi_terminal/qml/DisplaySettingsPage.qml
+pi_terminal/qml/EdgeCloudSettings.qml
 pi_terminal/qml/EditorToolbar.qml
 pi_terminal/qml/FileThumbnail.qml
 pi_terminal/qml/FloatingKeyboard.qml
 pi_terminal/qml/GlassSurface.qml
+pi_terminal/qml/HotspotSettings.qml
+pi_terminal/qml/HypervisorAdviceView.qml
 pi_terminal/qml/I18n.qml
 pi_terminal/qml/IconButton.qml
+pi_terminal/qml/KeyboardAvoid.qml
 pi_terminal/qml/KeyboardKey.qml
 pi_terminal/qml/LockCreateUser.qml
 pi_terminal/qml/LockScreen.qml
@@ -607,26 +686,38 @@ pi_terminal/qml/LockSettings.qml
 pi_terminal/qml/LoginPage.qml
 pi_terminal/qml/Main.qml
 pi_terminal/qml/MaterialIcon.qml
-pi_terminal/qml/ModuleAuthPanel.qml
 pi_terminal/qml/MusicModeButton.qml
 pi_terminal/qml/MusicPlayer.qml
 pi_terminal/qml/MusicText.qml
 pi_terminal/qml/NetworkPermissions.qml
 pi_terminal/qml/NetworkPermissionsPage.qml
+pi_terminal/qml/NetworkPermissionsSettingsPage.qml
+pi_terminal/qml/NumberPad.qml
 pi_terminal/qml/PaintToolButton.qml
+pi_terminal/qml/PerformanceOverlay.qml
+pi_terminal/qml/PersonalizationSettingsPage.qml
 pi_terminal/qml/PetManager.qml
 pi_terminal/qml/PictureViewer.qml
 pi_terminal/qml/PinPad.qml
 pi_terminal/qml/QuickPanelTile.qml
-pi_terminal/qml/QuickToggle.qml
 pi_terminal/qml/ReadOnlyTextView.qml
 pi_terminal/qml/RecoveryAckConfirm.qml
 pi_terminal/qml/RecoveryExport.qml
 pi_terminal/qml/RightSlidePage.qml
+pi_terminal/qml/SecuritySettingsPage.qml
 pi_terminal/qml/SecurityStatusPage.qml
-pi_terminal/qml/SecurityStatusSection.qml
 pi_terminal/qml/SessionGate.qml
 pi_terminal/qml/SettingsGroup.qml
+pi_terminal/qml/SettingsHint.qml
+pi_terminal/qml/SettingsPage.qml
+pi_terminal/qml/SettingsPane.qml
+pi_terminal/qml/SettingsPopupSelect.qml
+pi_terminal/qml/SettingsPreviewChoice.qml
+pi_terminal/qml/SettingsRow.qml
+pi_terminal/qml/SettingsRowAction.qml
+pi_terminal/qml/SettingsSection.qml
+pi_terminal/qml/SettingsSegmented.qml
+pi_terminal/qml/SettingsSubPage.qml
 pi_terminal/qml/Speech.qml
 pi_terminal/qml/StartupSplash.qml
 pi_terminal/qml/StatusDock.qml
@@ -637,6 +728,7 @@ pi_terminal/qml/TimeMath.js
 pi_terminal/qml/TimePane.qml
 pi_terminal/qml/TimeSync.qml
 pi_terminal/qml/TimeSyncSettings.qml
+pi_terminal/qml/TimeSyncSettingsPage.qml
 pi_terminal/qml/TimeTools.qml
 pi_terminal/qml/TvPlayer.qml
 pi_terminal/qml/UsbDevicePicker.qml
@@ -645,11 +737,13 @@ pi_terminal/qml/UserSecurityPage.qml
 pi_terminal/qml/UserSecurityView.qml
 pi_terminal/qml/VideoPlayer.qml
 pi_terminal/qml/VoiceSettings.qml
+pi_terminal/qml/VoiceSettingsPage.qml
 pi_terminal/qml/WeatherEngine.qml
 pi_terminal/qml/WeatherMath.js
 pi_terminal/qml/WeatherSettings.qml
 pi_terminal/qml/WeatherTools.qml
 pi_terminal/qml/WheelStrings.js
+pi_terminal/qml/WifiSettings.qml
 pi_terminal/qml/onboarding/AdminStep.qml
 pi_terminal/qml/onboarding/DoneStep.qml
 pi_terminal/qml/onboarding/NetworkStep.qml
@@ -658,6 +752,7 @@ pi_terminal/qml/onboarding/ProgressHeader.qml
 pi_terminal/qml/onboarding/RecoveryStep.qml
 pi_terminal/qml/onboarding/WelcomeStep.qml
 pi_terminal/qml/user/UserSecurityHome.qml
+pi_terminal/scripts/advice_backend.py
 pi_terminal/scripts/build.sh
 pi_terminal/scripts/check-audio.sh
 pi_terminal/scripts/configure-hotspot.sh
@@ -668,10 +763,12 @@ pi_terminal/scripts/run-desktop-preview.sh
 pi_terminal/scripts/run-desktop.sh
 pi_terminal/scripts/setup-desktop.py
 pi_terminal/scripts/test.sh
+pi_terminal/scripts/trend_model_backend.py
 pi_terminal/src/app/AdminInitializer.cpp
 pi_terminal/src/app/AdminInitializer.h
 pi_terminal/src/app/DiagnosticRunner.cpp
 pi_terminal/src/app/DiagnosticRunner.h
+pi_terminal/src/app/HeadlessMain.cpp
 pi_terminal/src/app/OnboardingController.cpp
 pi_terminal/src/app/OnboardingController.h
 pi_terminal/src/app/TerminalApplication.cpp
@@ -687,8 +784,17 @@ pi_terminal/src/core/AppNetworkBroker.h
 pi_terminal/src/core/BridgeConnectionMonitor.h
 pi_terminal/src/core/ConnectionManager.cpp
 pi_terminal/src/core/ConnectionManager.h
+pi_terminal/src/core/DataSchema.cpp
+pi_terminal/src/core/DataSchema.h
+pi_terminal/src/core/DemoMode.cpp
+pi_terminal/src/core/DemoMode.h
 pi_terminal/src/core/DeveloperProbe.cpp
 pi_terminal/src/core/DeveloperProbe.h
+pi_terminal/src/core/DeviceDirectPolicy.h
+pi_terminal/src/core/EdgeDiscovery.cpp
+pi_terminal/src/core/EdgeDiscovery.h
+pi_terminal/src/core/EdgePairing.cpp
+pi_terminal/src/core/EdgePairing.h
 pi_terminal/src/core/FetchBudget.cpp
 pi_terminal/src/core/FetchBudget.h
 pi_terminal/src/core/FileApi.cpp
@@ -696,10 +802,17 @@ pi_terminal/src/core/FileApi.h
 pi_terminal/src/core/FileApiBroker.cpp
 pi_terminal/src/core/FileApiBroker.h
 pi_terminal/src/core/HostEventDetector.h
+pi_terminal/src/core/HypervisorClient.cpp
+pi_terminal/src/core/HypervisorClient.h
+pi_terminal/src/core/HypervisorRequestTable.h
+pi_terminal/src/core/L1OutClient.cpp
+pi_terminal/src/core/L1OutClient.h
 pi_terminal/src/core/LaneGate.cpp
 pi_terminal/src/core/LaneGate.h
 pi_terminal/src/core/MachineInfo.cpp
 pi_terminal/src/core/MachineInfo.h
+pi_terminal/src/core/ModuleAdviceApi.cpp
+pi_terminal/src/core/ModuleAdviceApi.h
 pi_terminal/src/core/ModuleCardModel.cpp
 pi_terminal/src/core/ModuleCardModel.h
 pi_terminal/src/core/ModuleDataApi.cpp
@@ -710,8 +823,6 @@ pi_terminal/src/core/ModulePageHost.cpp
 pi_terminal/src/core/ModulePageHost.h
 pi_terminal/src/core/ModuleWorkerClient.cpp
 pi_terminal/src/core/ModuleWorkerClient.h
-pi_terminal/src/core/ModuleWorkerLauncher.cpp
-pi_terminal/src/core/ModuleWorkerLauncher.h
 pi_terminal/src/core/NetworkGate.cpp
 pi_terminal/src/core/NetworkGate.h
 pi_terminal/src/core/PackageReceiver.cpp
@@ -720,6 +831,10 @@ pi_terminal/src/core/PageProvider.cpp
 pi_terminal/src/core/PageProvider.h
 pi_terminal/src/core/PowerStatus.cpp
 pi_terminal/src/core/PowerStatus.h
+pi_terminal/src/core/PrivacySettings.cpp
+pi_terminal/src/core/PrivacySettings.h
+pi_terminal/src/core/RtcClock.cpp
+pi_terminal/src/core/RtcClock.h
 pi_terminal/src/core/SecurityService.cpp
 pi_terminal/src/core/SecurityService.h
 pi_terminal/src/core/SecurityStatus.cpp
@@ -738,9 +853,54 @@ pi_terminal/src/files/FileDaemonServer.cpp
 pi_terminal/src/files/FileDaemonServer.h
 pi_terminal/src/files/FileProtocol.h
 pi_terminal/src/files/file_daemon_main.cpp
+pi_terminal/src/hypervisor/AdviceAsyncWorker.cpp
+pi_terminal/src/hypervisor/AdviceAsyncWorker.h
+pi_terminal/src/hypervisor/AdviceTextWriter.cpp
+pi_terminal/src/hypervisor/AdviceTextWriter.h
+pi_terminal/src/hypervisor/DeviceAdvertiser.cpp
+pi_terminal/src/hypervisor/DeviceAdvertiser.h
+pi_terminal/src/hypervisor/FeatureStore.cpp
+pi_terminal/src/hypervisor/FeatureStore.h
+pi_terminal/src/hypervisor/HypervisorAnalyticsStore.cpp
+pi_terminal/src/hypervisor/HypervisorAnalyticsStore.h
+pi_terminal/src/hypervisor/HypervisorEngine.cpp
+pi_terminal/src/hypervisor/HypervisorEngine.h
+pi_terminal/src/hypervisor/HypervisorIdentity.cpp
+pi_terminal/src/hypervisor/HypervisorIdentity.h
+pi_terminal/src/hypervisor/HypervisorIpc.cpp
+pi_terminal/src/hypervisor/HypervisorIpc.h
+pi_terminal/src/hypervisor/HypervisorOutboxSender.cpp
+pi_terminal/src/hypervisor/HypervisorOutboxSender.h
+pi_terminal/src/hypervisor/HypervisorPaths.cpp
+pi_terminal/src/hypervisor/HypervisorPaths.h
+pi_terminal/src/hypervisor/HypervisorReadStore.cpp
+pi_terminal/src/hypervisor/HypervisorReadStore.h
+pi_terminal/src/hypervisor/HypervisorServer.cpp
+pi_terminal/src/hypervisor/HypervisorServer.h
+pi_terminal/src/hypervisor/HypervisorTextFilter.cpp
+pi_terminal/src/hypervisor/HypervisorTextFilter.h
+pi_terminal/src/hypervisor/HypervisorTypes.h
+pi_terminal/src/hypervisor/MqttClient.cpp
+pi_terminal/src/hypervisor/MqttClient.h
+pi_terminal/src/hypervisor/RuleEngine.cpp
+pi_terminal/src/hypervisor/RuleEngine.h
+pi_terminal/src/hypervisor/ServerSideAggregator.cpp
+pi_terminal/src/hypervisor/ServerSideAggregator.h
+pi_terminal/src/hypervisor/SharedStudentAdvisor.cpp
+pi_terminal/src/hypervisor/SharedStudentAdvisor.h
+pi_terminal/src/hypervisor/SharedStudentModel.cpp
+pi_terminal/src/hypervisor/SharedStudentModel.h
+pi_terminal/src/hypervisor/TlsRevocation.cpp
+pi_terminal/src/hypervisor/TlsRevocation.h
+pi_terminal/src/hypervisor/TrendModelClient.cpp
+pi_terminal/src/hypervisor/TrendModelClient.h
+pi_terminal/src/hypervisor/main.cpp
 pi_terminal/src/main.cpp
-pi_terminal/src/modules/api/IModulePlugin.h
 pi_terminal/src/modules/api/pi_module_api.h
+pi_terminal/src/net/HttpDeviceClient.cpp
+pi_terminal/src/net/HttpDeviceClient.h
+pi_terminal/src/net/ModuleDiscovery.cpp
+pi_terminal/src/net/ModuleDiscovery.h
 pi_terminal/src/net/NetChannels.h
 pi_terminal/src/net/NetPolicy.cpp
 pi_terminal/src/net/NetPolicy.h
@@ -773,9 +933,13 @@ pi_terminal/src/security/AuthService.cpp
 pi_terminal/src/security/AuthService.h
 pi_terminal/src/security/Backup.cpp
 pi_terminal/src/security/Backup.h
+pi_terminal/src/security/BackupJob.cpp
+pi_terminal/src/security/BackupJob.h
 pi_terminal/src/security/CardIndex.h
 pi_terminal/src/security/CardMatcher.cpp
 pi_terminal/src/security/CardMatcher.h
+pi_terminal/src/security/DeviceBinding.cpp
+pi_terminal/src/security/DeviceBinding.h
 pi_terminal/src/security/HostIdentity.cpp
 pi_terminal/src/security/HostIdentity.h
 pi_terminal/src/security/KdfClient.cpp
@@ -816,10 +980,10 @@ pi_terminal/src/ui/DesktopShell.cpp
 pi_terminal/src/ui/DesktopShell.h
 pi_terminal/src/ui/GstVideoItem.cpp
 pi_terminal/src/ui/GstVideoItem.h
-pi_terminal/src/ui/MusicPlayback.cpp
-pi_terminal/src/ui/MusicPlayback.h
 pi_terminal/src/ui/MusicService.cpp
 pi_terminal/src/ui/MusicService.h
+pi_terminal/src/ui/PerformanceMonitor.cpp
+pi_terminal/src/ui/PerformanceMonitor.h
 pi_terminal/src/ui/PetLibrary.cpp
 pi_terminal/src/ui/PetLibrary.h
 pi_terminal/src/ui/PetSpriteItem.cpp
@@ -837,31 +1001,59 @@ pi_terminal/src/ui/TimeSyncClient.cpp
 pi_terminal/src/ui/TimeSyncClient.h
 pi_terminal/src/ui/ViperBrowserController.cpp
 pi_terminal/src/ui/ViperBrowserController.h
+pi_terminal/src/ui/xiaotian/controller.cpp
+pi_terminal/src/ui/xiaotian/controller.h
 pi_terminal/tests/GuiAudit.cpp
 pi_terminal/tests/GuiAudit.h
 pi_terminal/tests/about_ui_test.cpp
+pi_terminal/tests/advice_text_writer_test.cpp
 pi_terminal/tests/app_launcher_edit_test.cpp
 pi_terminal/tests/app_network_broker_test.cpp
 pi_terminal/tests/arkpets_preview.cpp
 pi_terminal/tests/arkpets_preview.qml
 pi_terminal/tests/auth_service_test.cpp
+pi_terminal/tests/backup_job_test.cpp
 pi_terminal/tests/backup_test.cpp
+pi_terminal/tests/bridge_battery_test.cpp
+pi_terminal/tests/browser_video_player_ui_test.cpp
 pi_terminal/tests/business_security_test.cpp
 pi_terminal/tests/card_flow_test.cpp
 pi_terminal/tests/card_matcher_test.cpp
 pi_terminal/tests/character_worker_test.py
+pi_terminal/tests/contracts_test.py
+pi_terminal/tests/data_schema_test.cpp
 pi_terminal/tests/db_webengine_probe.cpp
+pi_terminal/tests/demo_mode_test.cpp
 pi_terminal/tests/desktop_pet_test.cpp
+pi_terminal/tests/device_binding_test.cpp
+pi_terminal/tests/edge_discovery_test.cpp
+pi_terminal/tests/edge_pairing_test.cpp
+pi_terminal/tests/feature_store_slope_test.cpp
 pi_terminal/tests/fetch_budget_test.cpp
 pi_terminal/tests/file_daemon_test.cpp
+pi_terminal/tests/fixtures/backup/make_fixture.py
+pi_terminal/tests/headless_rotation_test.cpp
 pi_terminal/tests/host_identity_test.cpp
+pi_terminal/tests/hypervisor_integration_test.cpp
+pi_terminal/tests/hypervisor_perf_test.cpp
+pi_terminal/tests/hypervisor_quality_test.cpp
+pi_terminal/tests/hypervisor_soak_test.cpp
+pi_terminal/tests/hypervisor_test.cpp
+pi_terminal/tests/l1out_client_test.cpp
 pi_terminal/tests/lane_gate_test.cpp
 pi_terminal/tests/login_qml_test.cpp
+pi_terminal/tests/module_advice_api_test.cpp
 pi_terminal/tests/module_data_api_test.cpp
+pi_terminal/tests/module_discovery_test.cpp
+pi_terminal/tests/module_manifest_test.cpp
 pi_terminal/tests/module_page_host_test.cpp
+pi_terminal/tests/module_records_bench.cpp
+pi_terminal/tests/module_records_test.cpp
 pi_terminal/tests/module_worker_async_test.cpp
 pi_terminal/tests/module_worker_ipc_test.cpp
-pi_terminal/tests/music_playback_test.cpp
+pi_terminal/tests/mqtt_broker_integration_test.cpp
+pi_terminal/tests/mqtt_client_test.cpp
+pi_terminal/tests/mqtt_topics_test.py
 pi_terminal/tests/music_queue_test.cjs
 pi_terminal/tests/music_seek_test.cpp
 pi_terminal/tests/music_service_test.cpp
@@ -876,24 +1068,29 @@ pi_terminal/tests/pairing_ui_test.cpp
 pi_terminal/tests/pbr_aead_test.cpp
 pi_terminal/tests/pbr_handshake_test.cpp
 pi_terminal/tests/pbr_session_test.cpp
+pi_terminal/tests/performance_budget_test.cpp
 pi_terminal/tests/permission_matrix_test.cpp
 pi_terminal/tests/pet_manager_test.cpp
 pi_terminal/tests/plugin_scale_test.cpp
 pi_terminal/tests/pogo_control_test.cpp
 pi_terminal/tests/power_status_test.cpp
+pi_terminal/tests/privacy_settings_test.cpp
 pi_terminal/tests/protocol_test.cpp
 pi_terminal/tests/proxy_integration_test.cpp
+pi_terminal/tests/public_network_test.cpp
 pi_terminal/tests/recovery_code_test.cpp
+pi_terminal/tests/rtc_clock_test.cpp
 pi_terminal/tests/run_integration.py
 pi_terminal/tests/run_media_browser_tests.py
 pi_terminal/tests/run_ui_audit.py
 pi_terminal/tests/runtime_test.cpp
+pi_terminal/tests/schema_tool_test.py
 pi_terminal/tests/screenshot_regression.py
 pi_terminal/tests/security_lock_test.cpp
 pi_terminal/tests/security_status_test.cpp
 pi_terminal/tests/session_gate_test.cpp
-pi_terminal/tests/session_test.cpp
 pi_terminal/tests/shared_runtime_install.py
+pi_terminal/tests/shared_student_model_test.cpp
 pi_terminal/tests/slot_router_test.cpp
 pi_terminal/tests/startup_splash_test.cpp
 pi_terminal/tests/support/uid_index_key_fixed.cpp
@@ -902,6 +1099,8 @@ pi_terminal/tests/text_formatter_test.cpp
 pi_terminal/tests/time_math_test.cjs
 pi_terminal/tests/time_sync_client_test.cpp
 pi_terminal/tests/time_tools_test.cpp
+pi_terminal/tests/tls_revocation_test.cpp
+pi_terminal/tests/trend_model_client_test.cpp
 pi_terminal/tests/trust_store_test.cpp
 pi_terminal/tests/tv_player_ui_test.cpp
 pi_terminal/tests/uid_index_default_key_test.cpp
@@ -911,6 +1110,7 @@ pi_terminal/tests/user_database_test.cpp
 pi_terminal/tests/video_player_ui_test.cpp
 pi_terminal/tests/weather_math_test.cjs
 pi_terminal/tests/weather_tools_test.cpp
+pi_terminal/tests/wifi_failover_test.py
 pi_terminal/tests/worker_isolation_test.cpp
 pi_terminal/tools/arkpets/character_worker.py
 pi_terminal/tools/arkpets/pack_sprites.py
@@ -946,7 +1146,7 @@ pi_terminal/tts/tools/render_units.py
 pi_terminal/tts/tools/synth_edge_voice.py
 ```
 
-### `projects/`（11 个）
+### `projects/`（76 个）
 
 ```text
 projects/native-browser-wheel/CMakeLists.txt
@@ -960,6 +1160,71 @@ projects/native-browser-wheel/tests/main.cpp
 projects/native-browser-wheel/tests/page.html
 projects/native-browser-wheel/tests/tst_web.qml
 projects/native-browser-wheel/tests/tst_wheel.qml
+projects/xiaotian-pogo/firmware/CMakeLists.txt
+projects/xiaotian-pogo/firmware/components/board_pins/CMakeLists.txt
+projects/xiaotian-pogo/firmware/components/board_pins/include/board_pins.h
+projects/xiaotian-pogo/firmware/components/board_pins/include/linkit_pins.h
+projects/xiaotian-pogo/firmware/components/diagnostics/CMakeLists.txt
+projects/xiaotian-pogo/firmware/components/diagnostics/diagnostics.c
+projects/xiaotian-pogo/firmware/components/diagnostics/include/diagnostics.h
+projects/xiaotian-pogo/firmware/components/linkit_sdk/CMakeLists.txt
+projects/xiaotian-pogo/firmware/components/linkit_sdk/include/board_config.h
+projects/xiaotian-pogo/firmware/components/linkit_sdk/include/linkit.h
+projects/xiaotian-pogo/firmware/components/linkit_sdk/include/linkit_common.h
+projects/xiaotian-pogo/firmware/components/linkit_sdk/include/linkit_config.h
+projects/xiaotian-pogo/firmware/components/linkit_sdk/include/linkit_crc16.h
+projects/xiaotian-pogo/firmware/components/linkit_sdk/include/linkit_det.h
+projects/xiaotian-pogo/firmware/components/linkit_sdk/include/linkit_device.h
+projects/xiaotian-pogo/firmware/components/linkit_sdk/include/linkit_err.h
+projects/xiaotian-pogo/firmware/components/linkit_sdk/include/linkit_frame.h
+projects/xiaotian-pogo/firmware/components/linkit_sdk/include/linkit_handshake.h
+projects/xiaotian-pogo/firmware/components/linkit_sdk/include/linkit_host.h
+projects/xiaotian-pogo/firmware/components/linkit_sdk/include/linkit_parser.h
+projects/xiaotian-pogo/firmware/components/linkit_sdk/include/linkit_protocol.h
+projects/xiaotian-pogo/firmware/components/linkit_sdk/include/linkit_transport.h
+projects/xiaotian-pogo/firmware/components/linkit_sdk/include/linkit_types.h
+projects/xiaotian-pogo/firmware/components/linkit_sdk/src/core/linkit_config.c
+projects/xiaotian-pogo/firmware/components/linkit_sdk/src/core/linkit_core.c
+projects/xiaotian-pogo/firmware/components/linkit_sdk/src/core/linkit_core_internal.h
+projects/xiaotian-pogo/firmware/components/linkit_sdk/src/core/linkit_crc16.c
+projects/xiaotian-pogo/firmware/components/linkit_sdk/src/core/linkit_frame.c
+projects/xiaotian-pogo/firmware/components/linkit_sdk/src/core/linkit_handshake.c
+projects/xiaotian-pogo/firmware/components/linkit_sdk/src/core/linkit_parser.c
+projects/xiaotian-pogo/firmware/components/linkit_sdk/src/core/linkit_state.c
+projects/xiaotian-pogo/firmware/components/linkit_sdk/src/hal/linkit_hal_board.c
+projects/xiaotian-pogo/firmware/components/linkit_sdk/src/hal/linkit_hal_gpio.c
+projects/xiaotian-pogo/firmware/components/linkit_sdk/src/hal/linkit_hal_time.c
+projects/xiaotian-pogo/firmware/components/linkit_sdk/src/internal/linkit_hs_internal.h
+projects/xiaotian-pogo/firmware/components/linkit_sdk/src/roles/linkit_role_device.c
+projects/xiaotian-pogo/firmware/components/linkit_sdk/src/roles/linkit_role_host.c
+projects/xiaotian-pogo/firmware/components/linkit_sdk/src/transport/linkit_transport_espnow.c
+projects/xiaotian-pogo/firmware/components/linkit_sdk/src/transport/linkit_transport_i2c.c
+projects/xiaotian-pogo/firmware/components/linkit_sdk/src/transport/linkit_transport_spi.c
+projects/xiaotian-pogo/firmware/components/linkit_sdk/src/transport/linkit_transport_uart.c
+projects/xiaotian-pogo/firmware/main/CMakeLists.txt
+projects/xiaotian-pogo/firmware/main/main.c
+projects/xiaotian-pogo/firmware/main/node_main.c
+projects/xiaotian-pogo/firmware/main/node_state.c
+projects/xiaotian-pogo/firmware/main/node_state.h
+projects/xiaotian-pogo/firmware/main/pogo_service.c
+projects/xiaotian-pogo/firmware/main/pogo_service.h
+projects/xiaotian-pogo/firmware/tests/state_test.c
+projects/xiaotian-pogo/pi/CMakeLists.txt
+projects/xiaotian-pogo/pi/controller.cpp
+projects/xiaotian-pogo/pi/controller.h
+projects/xiaotian-pogo/pi/main.cpp
+projects/xiaotian-pogo/pi/qml/Main.qml
+projects/xiaotian-pogo/pi/qml/ModulePage.qml
+projects/xiaotian-pogo/pi/run-pi.sh
+projects/xiaotian-pogo/pi/worker.py
+projects/xiaotian-pogo/tools/flash_node.py
+projects/xiaotian-pogo/tools/make_bridge_patch.py
+projects/xiaotian-pogo/tools/node_client.py
+projects/xiaotian-pogo/tools/package_baseline.py
+projects/xiaotian-pogo/tools/read_port.py
+projects/xiaotian-pogo/tools/test_client.py
+projects/xiaotian-pogo/tools/test_panel_worker.py
+projects/xiaotian-pogo/tools/verify_device.py
 ```
 
 ### `third_party/`（1496 个，按子目录汇总）
@@ -967,23 +1232,41 @@ projects/native-browser-wheel/tests/tst_wheel.qml
 ```text
 Viper-Browser/          364 个
 YesPlayMusic/           101 个
+deps/                   252 个
 flite/                  166 个
 gst/                    603 个
 sqlite-amalgamation/      2 个
-vendor/                 252 个
 vlc/                      8 个
 ```
 
-### `tools/`（9 个）
+### `tools/`（27 个）
 
 ```text
 tools/apply_tv_probe.py
 tools/build_tv_channels.py
+tools/contracts/check_contracts.py
+tools/demo/seed_demo_data.py
+tools/fetch_artifacts.sh
 tools/fetch_gst_headers.sh
+tools/fetch_gst_plugins.sh
+tools/fetch_models.sh
 tools/generate_project_code_map.py
 tools/generate_readme_art.py
+tools/model/export_shared_student.py
+tools/perf/headless_memory.sh
+tools/perf/hypervisor_stability.sh
+tools/perf/quality_check.py
 tools/pibridge_serial_smoke.py
 tools/probe_tv_sources.py
+tools/sim/issue_records.sh
 tools/sync_module_devkit.py
+tools/sync_sdk_devkit.py
+tools/test_advice_chain.py
+tools/tests/test_modules_index.py
 tools/tests/test_sync_module_devkit.py
+tools/train_advice_model.py
+tools/train_advice_models.py
+tools/train_generic_advice_model.py
+tools/train_shared_student.py
+tools/train_shared_student_large.py
 ```

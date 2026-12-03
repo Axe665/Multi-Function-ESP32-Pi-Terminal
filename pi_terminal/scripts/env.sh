@@ -63,6 +63,19 @@ if ! terminal_version_ge "$QT_VERSION" "6.5.0"; then
 fi
 unset -f terminal_version_ge
 
+# 构建目录解析：优先已配置的 build-x86（本机实际在用），再退回 build / build-qt653。
+# 写死 build/ 会让 run-desktop.sh、test.sh 在只有 build-x86 的机器上找不到二进制。
+terminal_resolve_build_dir() {
+    local src="$1" c
+    for c in build-x86 build build-qt653 build-pi653; do
+        if [[ -f "$src/$c/CMakeCache.txt" ]]; then
+            printf '%s' "$src/$c"
+            return 0
+        fi
+    done
+    printf '%s' "$src/build-x86"
+}
+
 echo "Orange Pi Terminal: using Qt $QT_VERSION ($QT_ROOT)"
 export CMAKE_PREFIX_PATH="$QT_ROOT${CMAKE_PREFIX_PATH:+:$CMAKE_PREFIX_PATH}"
 # 系统 Qt 的库已在 ldconfig 里，只有独立 SDK 需要显式 LD_LIBRARY_PATH。

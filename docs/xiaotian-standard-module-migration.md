@@ -362,7 +362,7 @@ m->host->send_data(m->host->context, m->transport,
 |---|---|
 | 移植来源 | `_esp-old/`（`gggitj/ESP-Modular-Terminal-Service` @ `5be2927`） |
 | 端到端打通记录 | `docs/devdocs/135-module-end-to-end-2026-11-14.md` |
-| 设备直连设计 | `module-devkit/docs/DEVICE-DIRECT.md`、`docs/DEVICE-PAGES.md` |
+| 设备直连设计 | `module-devkit/docs/DEVICE-DIRECT.md`、`docs/DEVICE_PAGES.md` |
 | 宿主侧直连实现 | `pi_terminal/src/core/DeviceDirectPolicy.h`、`ConnectionManager.cpp:453-530` |
 | 花盆参照实现 | `module-devkit/examples/smart-planter/`、`sdk/esp-firmware/esp/S3_Pi_Module/main/main.c` |
 | 验收清单 | `module-devkit/docs/PHYSICAL-PI-TEST.md` |

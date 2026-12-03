@@ -58,8 +58,12 @@ jobs:
         run: cmake -S pi_terminal -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
       - name: 构建
         run: cmake --build build --parallel 4
-      # UI 审计要 Xvfb + 真实显示，三台/72h 要硬件；其余（schema、契约、
-      # hypervisor、隐私、性能预算）必须全绿。
+      # 事实（2026-12-04）：命令只排除 signed_package_integration（需要签名包与安装环境），
+      # 其余注册用例全跑，包括：
+      #   - ui_responsive_touch / ui_highdpi_touch（当前 FAILED，软键盘断言，见 known-issues #9）
+      #   - hypervisor_perf / hypervisor_soak 等长跑用例
+      # 也就是说，CI 目前**没有**把「UI 审计」与「常规单测」分开；任一失败都会让 job 变红。
+      # 不要按注释以为 UI 用例被排除。
       - name: 测试
         run: |
           ctest --test-dir build --output-on-failure \

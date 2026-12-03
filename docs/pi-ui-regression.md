@@ -1,5 +1,7 @@
 # Pi UI 修复与无人值守截图回归
 
+> 2026-12-04 审计后修订：截图场景数与错误数按实际审计产物校正。
+
 ## 当前设计
 
 - `StartupSplash.qml` 为窗口内 Material 深色启动层：圆角容器、线性进度、分阶段说明和短时缩放/淡入淡出。进度对应偏好/主页初始化、壁纸解析（错误时说明默认背景）、首帧、双模糊缓存就绪，不伪造模块连接或音乐 API 加载。首帧后至少展示 1.1 秒，缓存 6 秒仍未完成则明确显示兼容渲染；完成后 Loader 卸载启动层，释放输入。它覆盖 QML 窗口初始化阶段，不是进程动态链接或 Qt 引擎建立前的系统开机画面。
@@ -80,7 +82,12 @@ python3 pi_terminal/tests/screenshot_regression.py \
 
 当前源码保留原有主题字号/自动缩放，基础热区下限为 48px。显式像素字号通过 `CarText/CarButton.fontPixelSize` 转为对应逻辑 DPI 的 point size，避免同时设置两种字体单位。自适应高度的设置、对话框、音量与媒体内容不再让布局同时决定父容器高度并填满父容器；`GlassSurface/StatusDock` 通过宿主 `blurBackdropItem` 获取背景，不递归遍历视觉树。
 
-电脑端 Qt 6.5.3 当前修复版通过普通及 1.5× DPI 的完整审计，各 92 个截图场景（含 1024×600，数量随 cases 增删而变），结构化报告均为零错误；16 项选定截图场景以及桌宠、管理、启动层和 HTTP seek 时钟共 4 项 CTest 通过。审计按实际主题缩放/字体单位检查，分别验证背景 tint 与始终清晰的前景文字；旋转按现有 Y 轴翻卡设计检查。画图注入坐标从 JSON 小数取整，仅完全没有输入事件时才启用 host 采样回退，不重复追加笔划。
+电脑端 Qt 6.5.3 的审计产物（2026-12-04 核查 `pi_terminal/build-x86/ui-audit*/`）：
+普通 DPI **43 张 png**、1.5× DPI **46 张 png**；两份 `layout-report.json` 都是
+**51 个布局用例、1 个 error、0 个 skip、`touch=pass`**，不是零错误。那 1 个 error 是
+`Focusing a page input did not raise the on-screen keyboard`，并且当前
+`ui_responsive_touch` / `ui_highdpi_touch` 在 CTest 里都记为 **FAILED**（修复中，
+见 `docs/known-issues.md`）。原文「92 个截图场景…零错误」与产物不符，已改。审计按实际主题缩放/字体单位检查，分别验证背景 tint 与始终清晰的前景文字；旋转按现有 Y 轴翻卡设计检查。画图注入坐标从 JSON 小数取整，仅完全没有输入事件时才启用 host 采样回退，不重复追加笔划。
 
 这不是全部 CTest 或 Pi 验收：Xvfb 渲染器为 llvmpipe，host 截图不验证 GPU 模糊像素。启动日志仍可见两条无 QML 位置的 Qt 内部 `Detected recursive rearrange` 警告（审计开始前），不能宣称日志完全无警告；外部网页脚本和宿主多媒体/托盘环境警告也须单独区分。此次未部署或重启 Pi，实机及物理触摸仍需另验。
 

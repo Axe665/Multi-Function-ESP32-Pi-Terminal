@@ -1,5 +1,7 @@
 # 部署引导（给下一台电脑的 AI / 运维）
 
+> 2026-12-04 审计后修订：systemd 单元清单与自检项数按 `deploy_pi.sh` 实际安装/断言校正。
+
 > ## 给接手的 AI：这些是硬性要求，不是建议
 >
 > 每一步都必须真的执行完，**不能跳过、不能假装成功、不能用替代方案绕开**。
@@ -80,15 +82,26 @@ cmake --build build --parallel 8
 
 脚本做的事（幂等）：
 
-1. `cmake --install build --prefix /usr` — 主程序、`network_proxy`、`orange-pi-file-daemon`、
-   `terminal_kdf_worker`、`module_worker`、`net-policy-helper`、共享库、声库、music-api；
-2. 装三个 systemd 单元到 `/etc/systemd/system/`：
-   `orange-pi-worker@.service`（模块沙箱）、`orange-pi-net-proxy.service`、`orange-pi-file-daemon.service`；
-3. 装 polkit：网络策略到 `/usr/share/polkit-1/actions/`，worker 单元规则到
+1. `cmake --install "$BUILD" --prefix /usr` — 主程序、`network_proxy`、`orange-pi-file-daemon`、
+   `terminal_kdf_worker`、`module_worker`、`net-policy-helper`、共享库、声库、music-api。
+   不传构建目录时脚本自动探测 `pi_terminal/{build,build-x86,build-pi653}`（`deploy_pi.sh:27-58`）；
+2. 装 systemd 单元到 `/etc/systemd/system/`（`deploy_pi.sh:216-291`）：
+   - 无条件：`orange-pi-worker@.service`（模块沙箱）、`orange-pi-net-proxy.service`、
+     `orange-pi-file-daemon.service`、`orpi-wifi-failover.service` + `orpi-wifi-failover.timer`；
+   - 按条件：`orpi-egress.service`（`ORPI_ENABLE_EGRESS=1`）、
+     `orpi-headless.service`（`ORPI_ENABLE_HEADLESS=1`）。
+   **合计 6 个 `.service` + 1 个 `.timer`**；
+3. HyperVisor 另有 `mt-hypervisor.socket` + `mt-hypervisor.service`，由
+   `pi_terminal/packaging/install-hypervisord-system.sh` 安装并 `enable mt-hypervisor.socket`
+   （需要构建产物 `pi_terminal/build-x86/mt-hypervisor`，或显式传入二进制路径）；
+4. 装 polkit：网络策略到 `/usr/share/polkit-1/actions/`，worker 单元规则到
    `/etc/polkit-1/rules.d/50-orpi-worker.rules`（否则用户级终端起不了系统级 worker）；
-4. 建 `/usr/lib/orange-pi-terminal/modules`（worker 只读挂载点）；
-5. `systemctl enable --now` 启动 net-proxy 与 file-daemon；
-6. 自检 11 项并打印 `[ok]/[缺]`。
+5. 建 `/usr/lib/orange-pi-terminal/modules`（worker 只读挂载点）；
+6. `systemctl enable --now` 启动 net-proxy 与 file-daemon；
+7. 自检 **16 条断言**并打印 `[ok]/[缺]`：13 条必查（主程序、module_worker、
+   net-policy-helper、network_proxy、kdf worker、共享库、声库、polkit 策略、模块目录、
+   net-proxy 运行中、策略 drop-in、file-daemon 运行中、wifi-failover 定时器），
+   3 条按条件（egress 规则、headless 运行中、mock_bridge_multi 入口）。
 
 ## 3.5 必须验收：沙箱与网络策略是否真的生效
 
@@ -220,12 +233,23 @@ onboarding: no users, starting first-run setup
 ## 8. 卸载
 
 ```bash
+# 核心两个 + 模块沙箱
 sudo systemctl disable --now orange-pi-net-proxy orange-pi-file-daemon
 sudo rm -f /etc/systemd/system/orange-pi-{worker@,net-proxy,file-daemon}.service
+
+# 条件单元（按实际装过的删）
+sudo systemctl disable --now orpi-wifi-failover.timer orpi-egress orpi-headless 2>/dev/null
+sudo rm -f /etc/systemd/system/orpi-{wifi-failover.service,wifi-failover.timer,egress.service,headless.service}
+
+# HyperVisor
+sudo systemctl disable --now mt-hypervisor.socket mt-hypervisor.service 2>/dev/null
+sudo rm -f /etc/systemd/system/mt-hypervisor.{socket,service}
+
 sudo rm -f /usr/share/polkit-1/actions/com.orangepi.terminal.network-policy.policy
 sudo rm -rf /usr/lib/orange-pi-terminal /usr/libexec/orange-pi-terminal
 sudo rm -f /usr/bin/{orange_pi_terminal,network_proxy,orange-pi-file-daemon,terminal_kdf_worker}
 sudo rm -rf /usr/share/orange-pi-terminal /usr/lib/orange-pi-terminal
+sudo systemctl daemon-reload
 ```
 
 用户数据在 `~/.local/share/orange-pi-terminal` 与 `~/.config/ModularTerminal`，卸载不清。

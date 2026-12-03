@@ -2,7 +2,12 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-PROJECT="$ROOT/esp/S3_Pi_Module"
+# 同 build_esp32.sh：独立固件仓用 esp/，本仓快照用 sdk/esp-firmware/esp/。
+ESP_ROOT="$ROOT/esp"
+if [[ ! -d "$ESP_ROOT" && -d "$ROOT/sdk/esp-firmware/esp" ]]; then
+  ESP_ROOT="$ROOT/sdk/esp-firmware/esp"
+fi
+PROJECT="$ESP_ROOT/S3_Pi_Module"
 BUILD_DIR="${1:-$HOME/esp32_workspace/builds/S3_Pi_Module}"
 
 if ! command -v idf.py >/dev/null 2>&1; then

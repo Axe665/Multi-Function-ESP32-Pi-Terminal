@@ -3,12 +3,26 @@
 按“第一次上手 → 构建部署 → 运行与安全 → 性能 → 专项实现 → 开发记录”排序。
 历史轮次记录在 [`devdocs/`](devdocs/)，不要按目录顺序当教程读。
 
+## 文档可信度分级（先看这张表再引用）
+
+| 目录/文件 | 级别 | 用法 |
+|---|---|---|
+| [`architecture/`](architecture/README.md) | **权威基线与实现状态** | 方案口径看 v2.3 docx；代码事实看 `architecture/README.md` 的「端侧实现状态」表（带 `file:line`） |
+| [`design/`](design/) | 设计规范 | 改 UI 前读；与实现冲突时以代码为准并在同 PR 修正规范 |
+| 根目录专题文档（`networking.md`、`DEPLOY.md`、`performance.md` 等） | 当前专题 | 按主题引用；带验证日期的数字优先信日期近的 |
+| [`devdocs/`](devdocs/) | **历史开发日志** | 只用于追溯「当时为什么这么改」；描述当时状态，不代表当前实现 |
+| [`archive/`](archive/) | 已归档 | 旧部署快照，仅存档 |
+| 仓库根 `HANDOVER-*.md` | 历史交接 | 仅存档；当前交接看 [`handover.md`](handover.md) |
+
+> 一句话：**当前实现以 `architecture/README.md` + 代码为准；devdocs 里的「已修/未修」都可能已被后续提交推翻。**
+
+
 ## 1. 入门
 
 | 文档 | 内容 |
 |---|---|
 | [../README.md](../README.md) | 项目定位、架构图、最小上手路径 |
-| [architecture/](architecture/README.md) | 端-边-云架构：技术方案、架构图、草案笔记（规划，非现状） |
+| [architecture/](architecture/README.md) | 端-边-云架构：v2.3 方案 + **端侧实现状态表**（带 `file:line`）+ 有意偏差 + 真实缺口 |
 | [project-code-map.md](project-code-map.md) | 代码结构总览（QML / 源码 / 目录职责） |
 | [native-runtime-modules.md](native-runtime-modules.md) | 主程序与 `libterminal_*` 动态库的边界 |
 
@@ -73,7 +87,8 @@
 历史归档在 [`archive/`](archive/)（旧部署快照）。
 
 - [`devdocs/`](devdocs/)：按日期的轮次记录，含任务清单、评审意见、验证结论；
-- 最近一轮：[`devdocs/53-p1-module-records-2026-11-09.md`](devdocs/53-p1-module-records-2026-11-09.md)（P1：module_records、备份 v3/后台任务；**Pi 未实测**）。
+  下面几条是 2026-11-10 前后的索引，**更晚的轮次看 `devdocs/README.md`**；
+- 最新编号：[`devdocs/135-module-end-to-end-2026-11-14.md`](devdocs/135-module-end-to-end-2026-11-14.md)（编号 12–135 共 124 篇）；索引与「高危条目」见 [`devdocs/README.md`](devdocs/README.md)。
 - P2：[`devdocs/54-p2-sdk-schema-2026-11-09.md`](devdocs/54-p2-sdk-schema-2026-11-09.md)（SDK schema C++ 扫描、SDK 快照同步；**Pi 未实测**）。
 - **当前模型方案**：[`devdocs/61-shared-student-offline-2026-11-10.md`](devdocs/61-shared-student-offline-2026-11-10.md)（算法层 + 单一 25–40MB student（当前 33.95MB），50MB 上限；旧 15KB 方案作废）。
 - 算法/模型分层：[`devdocs/60-algorithm-model-layers-2026-11-10.md`](devdocs/60-algorithm-model-layers-2026-11-10.md)（15 KB 模型太小；先做算法层，再 shared encoder + head）。

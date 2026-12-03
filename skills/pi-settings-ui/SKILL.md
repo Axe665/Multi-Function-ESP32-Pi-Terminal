@@ -5,7 +5,9 @@ description: 改动 Multi-Function-ESP32-Pi-Terminal 的设置界面（SettingsP
 
 # Pi Terminal 设置界面设计
 
-**版本 1.0 · 2026-12-04**｜完整规范见 `docs/design/settings-design-system.md`
+> 2026-12-04 审计后修订：见文末变更记录
+
+**版本 1.1 · 2026-12-04**｜完整规范见 `docs/design/settings-design-system.md`
 
 ---
 
@@ -86,8 +88,8 @@ SettingsRow {
 ```qml
 SettingsRowAction {
     iconName: "s_save"
-    label: I18n.t("保存")            // 只进无障碍
-    enabled: text.length > 0         // 禁用自动变灰
+    label: I18n.t("保存")            // 只进无障碍；本组件没有 text 属性
+    enabled: hasUnsavedChange        // 换成实际条件；没有条件就删掉这一行
     glyphRotation: 0                 // 同一个箭头表达展开/收起
     onClicked: {}
 }
@@ -181,8 +183,9 @@ qml/icons/settings/dark/s_xxx.svg
 | 中英混排 | 没补 `I18n.words` | 补词条 |
 | 行首图标不齐 | 自己画图标 | 用 `SettingsRow.iconName` |
 
-**搬 UI ≠ 搬连接**。搬完必须点一遍，或确认 `onXxxRequested` 已接线——
-本项目漏接过两次：壁纸选择入口、表盘配色。
+**搬 UI ≠ 搬连接**。搬完必须点一遍，或确认 `onXxxRequested` 已在宿主实例上接线——
+本项目漏接过四次：壁纸选择入口、表盘配色、**关于本机改名**、**开发者页桥板输入框**。
+后两次都是页面有 `signal`、宿主只实例化没写 `onXxx`，点保存后界面不动、日志也不报错。
 
 ---
 
@@ -197,8 +200,11 @@ ctest -L interface --output-on-failure              # 必须 13/13
 ctest -R "ui_responsive_touch|ui_highdpi_touch" --output-on-failure
 ```
 
-审计基线：**51 个布局用例、1 个已知错误**（软键盘那条），`touch=pass`。
-新增错误一律不接受。运行日志里不允许 `ReferenceError` / `TypeError` / `Cannot assign`。
+2026-12-04 审计时点：`ui_responsive_touch` 与 `ui_highdpi_touch` **都是 FAILED**。
+每个用例输出 `51 layout cases; 1 errors; 0 skipped; touch=pass`，错误原文是
+`UI_AUDIT: Focusing a page input did not raise the on-screen keyboard`
+（断言在 `pi_terminal/tests/GuiAudit.cpp:1077`）。**修复中；修复前不要把它当作绿基线。**
+运行日志里不允许 `ReferenceError` / `TypeError` / `Cannot assign`。
 
 视觉核对：
 
@@ -210,3 +216,12 @@ DISPLAY=:0 XDG_CONFIG_HOME=/tmp/uiprof/config … \
 
 分类下标见 `docs/design/settings-design-system.md` §2.1。
 Xvfb/xdotool 下点击可能送不进窗口，必要时临时改默认分段，抓完立刻回滚。
+
+---
+
+## 变更记录
+
+| 版本 | 日期 | 变更 |
+|---|---|---|
+| 1.0 | 2026-12-04 | 首版：30 秒硬规则、组件速查、加设置项流程、常见错误、验证命令 |
+| 1.1 | 2026-12-04 | 按实现校正：`SettingsRowAction` 没有 `text` 属性（示例改为实际条件）；验证基线改为两个 UI 测试当前 FAILED 的事实；「搬 UI ≠ 搬连接」补「关于本机改名」「开发者页桥板输入框」两个案例 |

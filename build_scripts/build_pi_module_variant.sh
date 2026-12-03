@@ -2,6 +2,11 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# 同 build_esp32.sh：独立固件仓用 esp/，本仓快照用 sdk/esp-firmware/esp/。
+ESP_ROOT="$ROOT/esp"
+if [[ ! -d "$ESP_ROOT" && -d "$ROOT/sdk/esp-firmware/esp" ]]; then
+  ESP_ROOT="$ROOT/sdk/esp-firmware/esp"
+fi
 MODE="${1:-}"
 BUILD_DIR="${2:-}"
 if [[ "$MODE" != "BLE" && "$MODE" != "LAN" ]]; then
@@ -45,6 +50,6 @@ destination.write_text("\n".join(lines) + "\n")
 destination.chmod(0o600)
 PY
 
-exec idf.py -C "$ROOT/esp/S3_Pi_Module" -B "$BUILD_DIR" \
+exec idf.py -C "$ESP_ROOT/S3_Pi_Module" -B "$BUILD_DIR" \
     -DSDKCONFIG="$MODE_SDKCONFIG" \
     -DPI_MODULE_PACKAGE_DIR="$PI_MODULE_PACKAGE_DIR" build

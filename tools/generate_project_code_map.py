@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Generate a complete first-party source inventory and architecture map."""
 
+from datetime import datetime
 from pathlib import Path
 
 
@@ -16,6 +17,10 @@ ROOTS = (
     "projects", "third_party", "tools", "esp",
 )
 SKIP_PARTS = {".git", "node_modules", "__pycache__"}
+# 构建/暂存目录不是源码：build-x86、build-pi653、pi-stage653 里的 .cmake/.qml
+# 是生成物，列进清单只会淹没真正的源码（旧版本曾因此多出 1500 行）。
+SKIP_DIR_EXACT = {"build", "dist"}
+SKIP_DIR_PREFIXES = ("build-", "pi-stage", ".qt")
 # Vendored trees are cited by subtree instead of file by file: a 1000-line dump
 # is not navigation. Everything else is listed in full.
 SUMMARY_ROOTS = {"third_party"}
@@ -25,6 +30,9 @@ def source_files() -> list[str]:
     files = []
     for path in ROOT.rglob("*"):
         if not path.is_file() or any(part in SKIP_PARTS for part in path.parts):
+            continue
+        dirs = path.relative_to(ROOT).parts[:-1]
+        if any(part in SKIP_DIR_EXACT or part.startswith(SKIP_DIR_PREFIXES) for part in dirs):
             continue
         if path.name == "CMakeLists.txt" or path.suffix.lower() in CODE_SUFFIXES:
             files.append(path.relative_to(ROOT).as_posix())
@@ -38,6 +46,7 @@ def main() -> None:
         "# 项目代码结构图（QML / 源码总览）",
         "",
         "> 自动生成。重新盘点并更新本文：`python3 tools/generate_project_code_map.py`。",
+        f"> 生成时间：{datetime.now().strftime('%Y-%m-%d %H:%M')}（本地时区）。",
         "> 文件清单包含仓库内维护的代码/构建脚本，排除 `.git`、`node_modules`、`__pycache__`、构建输出及非代码素材/配置。",
         "> `third_party/` 按子目录汇总；其余目录逐文件列出。",
         "> **ESP32 固件（`esp/`）不在本仓库**，位于独立仓库 `gggitj/ESP-Modular-Terminal-Service`；本文只在维护者本地并存时才会列出该目录。",
@@ -74,7 +83,12 @@ def main() -> None:
         "    Pages --> AppCpp[src/app：Application / Runtime / Options / Diagnostics]",
         "    Pages --> UiCpp[src/ui：TerminalUi / SystemTools / Storage / Volume]",
         "    Pages --> MusicCpp[MusicPlayer → MusicService → Qt Network / MediaPlayer]",
-        "    AppCpp --> CoreCpp[src/core：连接 / 状态机 / 模块 / 包接收]",
+        "    Pages --> Settings[SettingsPage：13 分类 / SettingsSection / SettingsRow / SettingsPopupSelect]",
+        "    AppCpp --> CoreCpp[src/core：连接 / 状态机 / 模块 / 包接收 / EdgePairing]",
+        "    CoreCpp --> HvClient[HypervisorClient → UNIX socket]",
+        "    HvClient --> Hv[src/hypervisor：mt-hypervisor daemon / 规则 / 聚合 / outbox]",
+        "    Hv --> L1Out[L1OutClient → 本机 34007 advice 通道]",
+        "    Pages --> Perf[PerformanceMonitor → PerformanceOverlay HUD]",
         "    CoreCpp --> Wire[src/transport + src/protocol]",
         "    Wire --> Esp[esp：桥接器 / Pi 模块 / 共享组件<br/>（独立 ESP 仓库）]",
         "    MusicCpp --> Node[music_api：第三方 API adapter]",

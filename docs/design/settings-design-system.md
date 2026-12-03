@@ -1,6 +1,8 @@
 # Pi Terminal 设置界面设计系统
 
-**版本 1.1 · 2026-12-04**
+> 2026-12-04 审计后修订：见文末变更记录
+
+**版本 1.2 · 2026-12-04**
 
 本文档取代此前的 `settings-density-spec.md` 与 `settings-ui-spec.md`。两份旧文档已删除，
 其中的数值（15/16px 字阶、24px 行图标、72px 带描述行高）与现在的实现不符。
@@ -54,9 +56,9 @@ SettingsPage                      ← 分类导航（左栏）+ 顶栏分段 + �
 | # | 分类 | key | 图标 | 分段 |
 |---|---|---|---|---|
 | 0 | 网络 | network | `s_wifi` | WiFi / 联网权限 / 热点 / 边与云 |
-| 1 | 显示 | display | `s_display_settings` | 界面比例 |
+| 1 | 显示 | display | `s_display_settings` | 界面比例 / 大字号 |
 | 2 | 个性化 | personal | `s_palette` | 导航 / 壁纸与不透明度 / 语言 / 动画 / **颜色** |
-| 3 | 声音 | sound | `s_volume` | 音量 / 播放 / 音色 |
+| 3 | 声音 | sound | `s_volume` | 音量 / 语音播报 / 音色 |
 | 4 | 时间 | time | `s_schedule` | 校时 / 报时 |
 | 5 | 天气 | weather | `s_cloud` | 数据源 / 接口 |
 | 6 | 浏览器 | browser | `s_language` | 偏好 / 过滤 / Cookie |
@@ -397,8 +399,15 @@ ctest -L interface --output-on-failure          # 必须 13/13
 ctest -R "ui_responsive_touch|ui_highdpi_touch" --output-on-failure
 ```
 
-审计基线：**51 个布局用例、1 个已知错误**（`Focusing a page input did not raise the on-screen
-keyboard`），`touch=pass`。任何新增错误都不接受。
+2026-12-04 审计时点的实测结果（`pi_terminal/build-x86/Testing/Temporary/LastTest.log`）：
+
+- `ui_responsive_touch` 与 `ui_highdpi_touch` **当前都是 FAILED**；
+- 每个用例输出 `51 layout cases; 1 errors; 0 skipped; touch=pass`；
+- 错误原文：`UI_AUDIT: Focusing a page input did not raise the on-screen keyboard`
+  （断言在 `pi_terminal/tests/GuiAudit.cpp:1077`）。
+
+**修复中；修复前不得把这两个用例当作绿基线**，也不接受这条断言之外的新增错误。
+（同一次 `ctest` 里 `runtime_models_state_files` 也失败，与本文件无关，见 `docs/known-issues.md`。）
 
 视觉核对用内置截图（Xvfb 下 xdotool 可能送不进点击，必要时临时改默认分段，抓完立刻回滚）：
 
@@ -438,7 +447,9 @@ M3 的落地差异见 `material-design-3-reference.md`。
 - 破坏性操作靠什么保护？（确认弹层 / 行内确认 / 红色图标）
 
 还有一个反复出现的坑：**「搬 UI」不等于「搬连接」**。搬完必须实际点一遍，
-或者至少确认新位置的 `onXxxRequested` 已经在宿主接上。
+或者至少确认新位置的 `onXxxRequested` 已经在宿主接上。本项目为此踩过四次：
+壁纸入口、表盘配色、**关于本机改名**、**开发者页的桥板输入框**——后两次都是新页面把
+`signal` 暴露出来了，但宿主实例上没写 `onXxx`，点保存后界面不动、日志也不报错。
 
 ---
 
@@ -454,6 +465,8 @@ M3 的落地差异见 `material-design-3-reference.md`。
 | 下拉文字被省略 | 隐式宽度少算内边距 | `implicitWidth` 里带上左右 margin + 箭头宽 |
 | 图标变成拼图 | 新图标没登记 `available` | 补 `MaterialIcon.available` + 双份 svg |
 | 中文文案在英文模式显示中文 | 没补 `I18n.words` | 补词条 |
+| 新页面里发信号后宿主毫无反应、日志无报错 | 宿主实例上没写 `onXxx`（页面有 `signal xxxRequested`，但 `Main.qml`/上级页只实例化没接线） | 在宿主实例上补 `onXxxRequested: …`；搬页/改名后立刻点一遍。真实案例：关于本机改名、开发者页桥板输入框 |
+| 打开某个设置分类就报 `binding loop` | `SettingsPage.qml:360-362` 的 Loader 用 `item.implicitHeight` 绑高度，页面又反向依赖 Loader/父高度（填充型页面最易触发） | 页面根不要绑定 `parent.height`；填充型页面让 `implicitHeight` 为 0，由 Loader 的 `Math.max(content.height, Theme.hit * 4)` 兜底 |
 
 ---
 
@@ -463,3 +476,4 @@ M3 的落地差异见 `material-design-3-reference.md`。
 |---|---|---|
 | 1.0 | 2026-12-04 | 首版：整合两轮设置界面重做（13 分类、组件 API、交互硬规则、迁移史、避坑清单），取代 `settings-density-spec.md` 与 `settings-ui-spec.md` |
 | 1.1 | 2026-12-04 | 新增 §6.6 性能监控浮层：位置四档/两档尺寸、GPU 双平台探测与降频策略、触摸穿透、关闭零定时器 |
+| 1.2 | 2026-12-04 | 按实现校正：显示分段为「界面比例 / 大字号」，声音分段为「音量 / 语音播报 / 音色」；§10 改写为当前两个 UI 测试 FAILED 的事实（不再写「1 个已知错误」）；§11.2/§12 补「宿主没接 `onXxx`」与 Loader 高度 `binding loop` 两条真实踩坑 |

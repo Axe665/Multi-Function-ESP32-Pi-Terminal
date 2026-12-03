@@ -1,6 +1,7 @@
 # 项目总览（给组员做资料用）
 
-> 生成时间：2026-11-27，对应分支 `feat/xiaotian-next` @ `60dad81`。
+> 2026-12-04 审计后修订：设置分类数、ctest/UI 审计用例数与主页连接管理入口按代码校正。
+> 原文生成于 2026-11-27，对应分支 `feat/xiaotian-next` @ `60dad81`（该 HEAD 已过期，仅记录出处）。
 > 本文是"把项目讲清楚"的入口，配合 [`changes-vs-main.md`](changes-vs-main.md) 使用：
 > 前者讲**是什么**，后者讲**比 main 多了什么**。
 
@@ -80,15 +81,31 @@
 | 计算器 / 便签 / 画图 | section 6/8/7 | 计算器历史、便签富文本、画图工具；均可导出 |
 | 天气 | section 14 | 多数据源降级链（Open-Meteo / OpenWeather / 自定义 / MET Norway） |
 | 时间 | section 12 | 世界时钟、校时、整点语音报时 |
-| 设置 | section 4 | 14 类设置（见下） |
+| 设置 | section 4 | 13 类设置（见下） |
 | 用户与权限 | section 15 | 账户、PIN、恢复码、安全状态、数据管理 |
-| 连接管理 | section 1 | 模块连接、连接设置（模块认证/设备配对/我的设备） |
+| ~~连接管理~~ | ~~section 1~~ | **已下线**：并入「设置 → 设备与模块」；`Main.qml:4047` 只剩一个空占位 `Item` |
 | 桌宠 | 彩蛋 | 可换角色、调大小与画质 |
 
-### 设置（14 类，本轮重排）
+### 设置（13 类，与 `pi_terminal/qml/SettingsPage.qml:15-28` 一致）
 
-网络与连接 / 显示与个性化 / 声音与语音 / 时间与报时 / 天气 / 浏览器 / 语言 /
-用户与权限 / 智能建议与模型 / 无障碍 / 锁屏与安全 / 隐私与数据 / 开发者选项 / 关于本机。
+| # | 分类 | key |
+|---|---|---|
+| 0 | 网络 | `network` |
+| 1 | 显示 | `display` |
+| 2 | 个性化 | `personal` |
+| 3 | 声音 | `sound` |
+| 4 | 时间 | `time` |
+| 5 | 天气 | `weather` |
+| 6 | 浏览器 | `browser` |
+| 7 | 用户 | `user` |
+| 8 | 智能建议 | `advice` |
+| 9 | 安全 | `security` |
+| 10 | 开发者 | `developer` |
+| 11 | 设备与模块 | `devices` |
+| 12 | 关于本机 | `about` |
+
+访客只看到 `devices` 一项。旧版「14 类」里的「无障碍 / 隐私与数据」已并入
+「安全」「用户」等分类，不再有独立一级入口。
 
 其中天气与浏览器是 2026-11-26 从功能页收编进来的，功能页不再有设置入口。
 
@@ -156,8 +173,8 @@ cd pi_terminal && cmake --preset aarch64-cross && cmake --build --preset aarch64
 ### 测试
 
 ```bash
-ctest --test-dir build-x86 --output-on-failure   # 106 注册
-ctest --test-dir build-x86 -R ui_responsive_touch   # 61 cases 的 UI 审计
+ctest --test-dir build-x86 --output-on-failure   # 108 注册（2026-12-04 实测 1/108…108/108）
+ctest --test-dir build-x86 -R "ui_responsive_touch|ui_highdpi_touch"   # 每个 51 cases 的 UI 审计
 ```
 
 **注意**：`ctest` 必须带 `--test-dir build-x86`，否则会在源码目录生成 `Testing/` 垃圾。
@@ -201,7 +218,7 @@ ctest --test-dir build-x86 -R ui_responsive_touch   # 61 cases 的 UI 审计
 4. 账号 A→B 直切时模块数据被打成 `error`，要拔插恢复
 5. 预装插件包缺失时「卡片就绪 + 空白页」
 6. 设置主页首帧有 2 条既有 QML 布局告警；UI 门禁抓不到（700 ms 后才挂监听）
-7. `docs/architecture/README.md` 的「端侧还没实现」表已过时，以源码为准
+7. `docs/architecture/README.md` 的「端侧实现状态」表已于 2026-12-04 按代码重写；如再发现冲突，以源码为准
 
 ### 树莓派
 
@@ -215,8 +232,8 @@ ctest --test-dir build-x86 -R ui_responsive_touch   # 61 cases 的 UI 审计
 - **写产品/功能文档**：从本文第四节出发，配合 `docs/DEVICE_PAGES.md` 与真机截图
   （`_learn/shots/`、`docs/figures/`）。
 - **写技术方案**：`docs/architecture/` + `contracts/` + `module-devkit/docs/`。
-  注意架构文档的「还没实现」表已过时。
+  架构文档的状态表已于 2026-12-04 按代码重写，引用前先看表里的 `file:line`。
 - **写操作手册**：`docs/DEPLOY.md` + `build_scripts/`，以 `verify_install.sh` 的输出为准。
-- **写测试报告**：`ctest` 的 106 条 + UI 审计 61 cases，失败项根因见
+- **写测试报告**：`ctest` 的 108 条 + UI 审计每个用例 51 cases（当前两个 UI 用例 FAILED），失败项根因见
   [`changes-vs-main.md`](changes-vs-main.md) 第三节。
 - **做演示材料**：`hardware/` 的 STL、`docs/showcase/` 的 WebGL 预览、真机截图。

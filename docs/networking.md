@@ -1,5 +1,7 @@
 # 联网权限（默认拒绝 + 管理员 root 策略）
 
+> 2026-12-04 审计后修订：见文末变更记录
+
 > 实现：`pi_terminal/src/core/NetworkGate.{h,cpp}`（独立库 `terminal_gate`）、
 > `pi_terminal/src/net/NetPolicy.cpp`（策略 JSON 的唯一构造点）、
 > `pi_terminal/src/net/NetChannels.h`（端口/通道名单一来源）、
@@ -25,7 +27,7 @@ gate 不会读写真实配置。
 | 项 | 行为 |
 | :--- | :--- |
 | 总开关 | 运行期紧急总闸，默认开；它不授予任何应用权限 |
-| 七个应用开关 | 浏览器 / 网络电视 / 天气 / 网络校时 / 音乐 / 更新下载 / 模型建议（34007）；**默认全部拒绝** |
+| 七个应用开关 | 浏览器 / 网络电视 / 天气 / 网络校时 / 音乐 / 更新下载 / 模型建议（34007）；**advice 默认放行，其余六个默认拒绝**（有意偏差，见下） |
 | 应用授权 | 只有管理员能改；保存前重验管理员 PIN（1 次/秒、5 次锁定） |
 | 目的地边界 | 应用开关打开后只允许公网；本机/私网/链路本地/组播一律拒绝 |
 | 本地 Node 例外 | 只有 `music` 通道允许 `http://127.0.0.1:3000` |
@@ -36,6 +38,11 @@ gate 不会读写真实配置。
 
 `allow()` 的字符串入口支持带后缀的老写法（如 `music.api`），按前缀映射到对应功能；
 未知用途按 `Other` 处理——总开关开着就放行，不会被误拦。
+
+`NetworkGate::setAdviceAllowedFromUi()`（`src/core/NetworkGate.cpp:83`）是**运行期本地覆盖**
+入口，不写盘；当前没有 QML 调用点——联网权限页（`qml/NetworkPermissionsPage.qml`）只编辑草稿，
+保存走 `NetworkPolicyController` → polkit → `net-policy-helper` 写 root 策略。
+下一次策略刷新会把本地覆盖打回文件里的值；把它当 QML 开关会静默失效。
 
 ## 持久化与首次启动
 
@@ -103,7 +110,7 @@ GStreamer ────┘
 | `qml` | 34004 | `QQmlEngine::setNetworkAccessManagerFactory()` 提供的 NAM 默认带代理；**只跟 Weather 开关** |
 | `timesync` | 34005 | `TimeSyncClient` 的独立 QNAM；只跟校时开关，关天气不再连坐校时 |
 | `updates` | 34006 | 预留；当前没有更新器 |
-| `advice` | 34007 | 模型/建议 API（方案 §4.7）；默认关闭，关闭时模型层走本地路径 |
+| `advice` | 34007 | 模型/建议 API（方案 §4.7）；**默认放行**——这是对 §4.7「默认关闭」的有意偏差，理由是「边存在即自动上报云推理」（`src/core/NetworkGate.h:181`、`src/net/NetworkPolicy.cpp:85-88`）。用户可在联网权限页把 advice 关掉并保存（写入 root 策略文件），关闭时模型层走本地路径 |
 
 **策略**由宿主写 JSON（生产 `/run/orpi-net-proxy/policy.json`，开发回退到
 `$XDG_RUNTIME_DIR/orange-pi-net-policy.json`），代理由 `QFileSystemWatcher` 热载。
@@ -305,3 +312,14 @@ sudo pi_terminal/packaging/net-egress.sh status|remove
 展开后策略文件会变成 9 字节的 `/bin/bash`，代理解析失败后 `allowed=[]`，七条通道全拒。
 仓库的 `packaging/orange-pi-net-proxy.service.d/10-policy-bootstrap.conf` 已改用
 `printf "\42..."` 的八进制转义。
+
+---
+
+## 变更记录
+
+- **2026-12-04**：修正 advice 通道口径。原文写「七个应用默认全部拒绝」「advice 默认关闭」，
+  与代码不符：`NetworkGate.h:181` 的 `adviceAllowed_ = true`、`NetworkPolicy.cpp:86-87`
+  首次生成策略时 advice 即为 `enabled=true`。改为「advice 默认放行，其余六个默认拒绝」。
+  另按代码核实：`setAdviceAllowedFromUi` 是**运行期本地覆盖、不写盘、当前无 QML 调用点**，
+  不是 QML 保存入口（保存走 `NetworkPolicyController` → polkit → root 策略文件）。
+  其余六通道行为不变。

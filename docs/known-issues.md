@@ -1,6 +1,9 @@
-# 已知问题与修复记录（2026-11-07）
+# 已知问题与修复记录（2026-11-07，2026-12-04 增补）
 
-按“现象 → 根因 → 修法 → 验证”记录本轮踩过的坑。全部有实机日志，不是推测。
+> 2026-12-04 审计后修订：编号 12 改为 8（1–8 连续），并补齐本次审计确认的未修项（9–15）。
+
+按“现象 → 根因 → 修法 → 验证”记录踩过的坑。1–8 条有实机日志；9 条起是 2026-12-04
+审计登记项，**写明「已修/修复中/未修」的当前状态**，不要把「修复中」读成「已修」。
 
 ## 1. 登录后界面冻结数秒
 
@@ -71,7 +74,7 @@
 - **修法**：`third_party/gst/<arch>/plugins/`（已预置 arm64 255 个 / amd64 264 个），
   运行时设 `GST_PLUGIN_PATH`/`LD_LIBRARY_PATH`。
 
-## 12. 关窗后进程 SIGSEGV（QtWebEngine + Mesa/AMD）
+## 8. 关窗后进程 SIGSEGV（QtWebEngine + Mesa/AMD）
 
 - **现象**：正常关闭窗口后进程以 SIGSEGV 退出（`dumped core`），功能期间无异常、数据不丢。
 - **根因**：崩溃线程是 `Chrome_InProcGp`（QtWebEngine 的 in-process GPU 线程），栈全在
@@ -84,3 +87,81 @@
 - **验证**：加参数后同样的关闭动作退出码为 0（`completed, exit code 0`），无新 core dump。
 - **备注**：开发机上 `QT_QPA_PLATFORM` 会自动从 wayland 切到 xcb（XWayland），
   这条与崩溃无关，日志里那句「改用 xcb」是预期行为。
+
+---
+
+## 9. UI 审计软键盘断言失败（**修复中**）
+
+- **现象**：`ctest -R "ui_responsive_touch|ui_highdpi_touch"` 两个用例都 **FAILED**；
+  每个用例输出 `UI_AUDIT_FAIL: 51 layout cases; 1 errors; 0 skipped; touch=pass`。
+- **错误原文**：`UI_AUDIT: Focusing a page input did not raise the on-screen keyboard`
+  （断言在 `pi_terminal/tests/GuiAudit.cpp:1077`）。
+- **影响**：这不是「已知错误但可忽略」。CTest 判 FAILED，CI 会红。
+  断言位置在浏览器页面的输入框用例（`sawBrowserKeyboard`），描述的是「聚焦输入框后
+  没拉起软键盘」；是否为真机同款行为未单独复现，不要替它扩大范围。
+- **状态**：**修复中**（UI 代码，审计时点由其他施工员处理）。修复前不得把这两个用例
+  当绿基线；`docs/design/settings-design-system.md` §10 与 `skills/pi-settings-ui/SKILL.md`
+  已按失败状态改写。
+- **验证**：
+  ```bash
+  cd pi_terminal/build-x86
+  ctest -R "ui_responsive_touch|ui_highdpi_touch" --output-on-failure
+  python3 -c "import json;d=json.load(open('ui-audit/layout-report.json'));print(len(d['cases']),len(d['errors']))"
+  ```
+
+## 10. `runtime_models_state_files` 失败（**未修**）
+
+- **现象**：同一次 `ctest` 的 `LastTestsFailed.log` 里有 `runtime_models_state_files`
+  （第 83 项），与 UI 审计并列。
+- **根因**：未核实。本次审计只读 `build-x86/Testing/Temporary/LastTest.log`，没有复跑
+  该用例，也没有读它的日志段。
+- **状态**：**未修**；不要根据测试名猜结论。
+- **验证**：
+  ```bash
+  cd pi_terminal/build-x86 && ctest -R runtime_models_state_files --output-on-failure
+  ```
+
+## 11. `trend-mlp.onnx` 未交付（**未交付**）
+
+- **现象**：仓库里没有 `trend-mlp.onnx`（`find . -name trend-mlp.onnx` 无结果）；
+  Python `onnxruntime` 未安装（2026-12-04 `python3 -c "import onnxruntime"` 失败）。
+- **代码现状**：`CMakeLists.txt:1596` 以 `OPTIONAL` 安装该文件；`TrendModelClient.h:11-18`
+  说明后端缺产物/运行时会返回 `onnxruntime_missing` 并降级；判断实际由
+  `SharedStudentModel` + 规则承担。
+- **状态**：**未交付**。v2.3 §11.2 的「trend-mlp p95 <50 ms」没有实测对象。
+- **验证**：`ls pi_terminal/models/trend-mlp.onnx`；`python3 -c "import onnxruntime"`。
+
+## 12. 文案模型体积超 v2.3 预算（**未修**）
+
+- **现象**：实物 `advice-270m-pruned-q4_0.gguf` 84,844,992 字节（80.9 MiB，fast）、
+  `advice-270m-q4_0.gguf` 249,578,176 字节（238.0 MiB，full）。
+- **预算**：v2.3 附录 G 写「Q4_0 约 150 MB；词表裁剪后 60–90 MB」。`full` 超约 90 MB。
+- **现状**：代码默认 `fast`（`AdviceTextWriter.h:124`、`HypervisorClient.cpp:56-59`），
+  `full` 仍可切换。体积偏差本身没有消除，只是默认值避开。
+- **状态**：**未修**（要改量化或再裁剪词表，不是文档能解决）。
+- **验证**：`stat -c "%n %s" pi_terminal/models/advice/*.gguf`。
+
+## 13. 真机文案生成延迟超 §11.2（**未修，未复测**）
+
+- **现象**：Pi 3B 上 UI 全速渲染时单次推理 **25–45 s**，停 UI 后 17 s
+  （`docs/devdocs/131-pi-deploy-2026-11-13.md:34,44`）。
+- **预算**：v2.3 §11.2 p95 ≤15 s。
+- **口径警告**：这是单次记录，不是 p95 采样；审计时点（2026-12-04）没有复测。
+  不要写成「p95 15–45 s」——没有 p95 数据。
+- **状态**：**未修，未复测**。
+
+## 14. 迁移数据归属、旧表只读等 P2 项（**修复中**）
+
+- **现象**：2026-12-04 审计把「迁移后的数据归属」与「旧表只读」列为 P2。
+- **状态**：**修复中**，由另一个施工员处理；本文只登记待核，不写「已修」。
+- **验证**：以修复后的提交为准；在此之前，`docs/architecture/README.md` 的缺口一节
+  与本文都保持「修复中」，不承诺结果。
+
+## 15. CI 尚未区分 UI 审计与常规用例（**未修**）
+
+- **现象**：`.github/workflows/build-test.yml:61-66` 的注释说「UI 审计要 Xvfb，其余必须全绿」，
+  但命令只 `-E "signed_package_integration"`，实际仍会跑
+  `ui_responsive_touch` / `ui_highdpi_touch`（当前 FAILED）与 hypervisor 的 perf/soak 长跑用例。
+- **影响**：CI 的「UI 审计失败」与「业务单测失败」混在一个 job 里，定位时要先看日志。
+- **状态**：**未修**；本次只把注释改成与命令一致的事实描述，**没有改 CI 策略**（按任务约束）。
+- **验证**：`sed -n '61,66p' .github/workflows/build-test.yml`。
