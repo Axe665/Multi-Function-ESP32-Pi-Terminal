@@ -413,6 +413,178 @@ private slots:
         QCOMPARE(left.size(), 1);
         QCOMPARE(left.first().toMap().value(QStringLiteral("systolic")).toInt(), 121);
     }
+
+    // 方案 §3.2：retention_days 是"端内原始数据保留期"，必须有调用方真正清理。
+    // 用户显式保留期 >0 时取下限 min(用户, 记录)；用户选"永久保留"时一条不删。
+    void pruneRespectsRetentionDays()
+    {
+        UserDatabase db(dir_.filePath("prune-retention"));
+        QVERIFY(db.openForSession(QStringLiteral("usera"), keyOf('r')));
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        const qint64 day = 24LL * 60 * 60 * 1000;
+        const QJsonObject payload{{QStringLiteral("systolic"), 120},
+                                 {QStringLiteral("diastolic"), 80}};
+        // 用户保留期先设成 365 天（显式设置才会在"登录一次性清理"里生效）。
+        db.setUserRetentionDays(365);
+        // 记录自带 30 天保留期：60 天前的那条必须被清，10 天前的保留。
+        // received_at 用 now，避免写入路径的节流清理提前触发（这里要断言显式清理）。
+        QVERIFY(db.appendModuleRecord(83, QStringLiteral("bp-1"),
+                                      QStringLiteral("measurement.blood_pressure"),
+                                      QStringLiteral("measurement"), 1, 30,
+                                      now - 60 * day, now,
+                                      QStringLiteral("module.append"), payload, true));
+        QVERIFY(db.appendModuleRecord(83, QStringLiteral("bp-1"),
+                                      QStringLiteral("measurement.blood_pressure"),
+                                      QStringLiteral("measurement"), 1, 30,
+                                      now - 10 * day, now,
+                                      QStringLiteral("module.append"), payload, true));
+
+        QCOMPARE(db.pruneModuleRecordsIfDue(true), 1);
+        QCOMPARE(db.queryModuleRecords(83, QStringLiteral("bp-1"),
+                                       QStringLiteral("measurement.blood_pressure"),
+                                       -1, now + 1000, 10)
+                     .size(),
+                 1);
+
+        // 用户选「永久保留」：自动清理必须一条都不删（用户选择优先于模块声明）。
+        db.setUserRetentionDays(0);
+        QVERIFY(db.appendModuleRecord(83, QStringLiteral("bp-1"),
+                                      QStringLiteral("measurement.blood_pressure"),
+                                      QStringLiteral("measurement"), 1, 1,
+                                      now - 400 * day, now,
+                                      QStringLiteral("module.append"), payload, true));
+        QCOMPARE(db.pruneModuleRecordsIfDue(true), 0);
+        QCOMPARE(db.queryModuleRecords(83, QStringLiteral("bp-1"),
+                                       QStringLiteral("measurement.blood_pressure"),
+                                       -1, now + 1000, 10)
+                     .size(),
+                 2);
+    }
+
+    // 方案 §3.4「旧表保留 30 天只读」：触发器必须真的拒绝写入，而不是只写在文档里。
+    void legacyTablesRejectWrites()
+    {
+        const QString root = dir_.filePath("legacy-readonly");
+        const QString user = QStringLiteral("usera");
+        const QString path = root + QLatin1Char('/') + user + QStringLiteral("/data.db");
+        QVERIFY(QDir().mkpath(QFileInfo(path).absolutePath()));
+        {
+            // 先用旧 schema 建库并写一行旧数据（此时触发器还不存在）。
+            // UPDATE/DELETE 触发器是 per-row 的，表里没有行就永远不会触发，
+            // 所以必须先有真实数据，否则用例会假绿。
+            SqlCipherStore store;
+            QVERIFY(store.open(path, keyOf('g')));
+            const QString schema = QString::fromLatin1(legacySampleSql());
+            for (const QString &statement : schema.split(QLatin1Char(';'), Qt::SkipEmptyParts)) {
+                const QString sql = statement.trimmed();
+                if (sql.isEmpty()) continue;
+                QVERIFY2(store.exec(sql), qPrintable(store.lastError()));
+            }
+            QVERIFY(store.exec(QStringLiteral(
+                "INSERT INTO samples(received_at_ms, sample_seq, device_id, temperature_c, source, valid)"
+                " VALUES(1000, 7, 'planter-1', 21.5, 'device.auto', 1)")));
+            store.close();
+        }
+        {
+            UserDatabase db(root);
+            QVERIFY(db.openForSession(user, keyOf('g')));
+            QVERIFY(db.legacyTablesPresent());
+            // appendSample 已转发到 module_records：旧表不再被写。
+            SensorSample sample;
+            sample.receivedAtMs = QDateTime::currentMSecsSinceEpoch();
+            sample.sampleSeq = 1;
+            sample.deviceId = QStringLiteral("sensor-2");
+            sample.hasTemperature = true;
+            sample.temperatureC = 22.5;
+            QVERIFY(db.appendSample(sample));
+        }
+
+        SqlCipherStore store;
+        QVERIFY(store.open(path, keyOf('g')));
+        const auto scalar = [&store](const QString &sql) -> qint64 {
+            void *stmt = nullptr;
+            if (!store.prepare(sql, &stmt)) return -1;
+            qint64 value = -1;
+            if (store.step(stmt)) value = store.columnInt(stmt, 0);
+            store.finalize(stmt);
+            return value;
+        };
+        // 三个事件各有一个触发器（登录时幂等创建）。
+        QCOMPARE(scalar(QStringLiteral(
+                     "SELECT count(*) FROM sqlite_master WHERE type='trigger'"
+                     " AND name LIKE 'legacy_readonly_samples_%'")),
+                 qint64(3));
+        // 旧表内容仍原样保留（只读 ≠ 不可读、≠ 被删）；新写入全部落在通用表。
+        QCOMPARE(scalar(QStringLiteral("SELECT count(*) FROM samples")), qint64(1));
+        QVERIFY(scalar(QStringLiteral("SELECT count(*) FROM module_records"
+                                      " WHERE record='sample.environment'")) >= qint64(2));
+        // 缺失读数不能伪造 0（0 是有效读数）：payload 里根本不该出现该键。
+        {
+            void *stmt = nullptr;
+            QVERIFY(store.prepare(QStringLiteral(
+                "SELECT payload FROM module_records WHERE instance='sensor-2' LIMIT 1"), &stmt));
+            QVERIFY(store.step(stmt));
+            const QString payload = store.columnText(stmt, 0);
+            store.finalize(stmt);
+            QVERIFY2(!payload.contains(QStringLiteral("humidity_rh")), qPrintable(payload));
+            QVERIFY2(payload.contains(QStringLiteral("temperature_c")), qPrintable(payload));
+        }
+
+        QVERIFY(!store.exec(QStringLiteral(
+            "INSERT INTO samples(received_at_ms, sample_seq, device_id) VALUES(2,2,'x')")));
+        QVERIFY2(store.lastError().contains(QStringLiteral("legacy_table_readonly")),
+                 qPrintable(store.lastError()));
+        QVERIFY(!store.exec(QStringLiteral("UPDATE samples SET sample_seq=8")));
+        QVERIFY2(store.lastError().contains(QStringLiteral("legacy_table_readonly")),
+                 qPrintable(store.lastError()));
+        QVERIFY(!store.exec(QStringLiteral("DELETE FROM samples")));
+        QVERIFY2(store.lastError().contains(QStringLiteral("legacy_table_readonly")),
+                 qPrintable(store.lastError()));
+        // 只读 ≠ 不可读：SELECT 仍然可用，行数也没变。
+        QVERIFY(store.exec(QStringLiteral("SELECT count(*) FROM samples")));
+        QCOMPARE(scalar(QStringLiteral("SELECT count(*) FROM samples")), qint64(1));
+    }
+
+    // 方案 §3.4：迁移后的旧数据必须仍能通过 legacy 读接口查出来。
+    // 迁移行没有可还原的模块归属 → module_id=-1 哨兵 + 保留旧 instance(device_id)，
+    // 模块查询（自己的 module_id + 自己的 instance）必须命中内置 legacy record。
+    void migratedRecordsRemainQueryable()
+    {
+        const QString root = dir_.filePath("migrated-queryable");
+        const QString user = QStringLiteral("usermigrate2");
+        const QString path = root + QLatin1Char('/') + user + QStringLiteral("/data.db");
+        QVERIFY(QDir().mkpath(QFileInfo(path).absolutePath()));
+        {
+            SqlCipherStore store;
+            QVERIFY(store.open(path, keyOf('m')));
+            const QString schema = QString::fromLatin1(legacySampleSql());
+            for (const QString &statement : schema.split(QLatin1Char(';'), Qt::SkipEmptyParts)) {
+                const QString sql = statement.trimmed();
+                if (sql.isEmpty()) continue;
+                QVERIFY2(store.exec(sql), qPrintable(store.lastError()));
+            }
+            QVERIFY(store.exec(QStringLiteral(
+                "INSERT INTO samples(received_at_ms, sample_seq, device_id, temperature_c, source, valid)"
+                " VALUES(1000, 7, 'planter-1', 21.5, 'device.auto', 1)")));
+        }
+
+        UserDatabase db(root);
+        QVERIFY(db.openForSession(user, keyOf('m')));
+        // 模块自己的实例名是 bp-1，与旧 device_id('planter-1') 不同 —— 旧实现按
+        // instance 过滤，这里会是空结果（迁移完谁也查不到）。
+        const auto rows = db.queryModuleRecords(83, QStringLiteral("bp-1"),
+                                                QStringLiteral("sample.environment"),
+                                                -1, 10000, 10);
+        QCOMPARE(rows.size(), 1);
+        QCOMPARE(rows.first().moduleId, -1);                       // 无模块归属哨兵
+        QCOMPARE(rows.first().instance, QStringLiteral("planter-1"));  // 旧 device_id 保留
+        QCOMPARE(rows.first().payload.value(QStringLiteral("temperature_c")).toDouble(), 21.5);
+
+        // 白名单之外的自定义 record 不会被当成 legacy 数据读出（§3.3 跨模块）。
+        QVERIFY(db.queryModuleRecords(83, QStringLiteral("bp-1"),
+                                      QStringLiteral("measurement.custom"), -1, 10000, 10)
+                    .isEmpty());
+    }
 };
 
 QTEST_GUILESS_MAIN(ModuleRecordsTest)

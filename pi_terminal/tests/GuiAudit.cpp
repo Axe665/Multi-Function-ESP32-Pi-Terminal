@@ -1063,9 +1063,32 @@ int runGuiAudit(QQuickWindow *window, const QString &outputDirectory) {
         // Chromium 的 element.focus() 只更新 activeElement、不产生焦点事件序列，
         // 光靠 focus() 永远等不到。派发的是标准 FocusEvent，走的是页面里同一个
         // 监听器，不是绕过被测代码。
+        // 页面逻辑（browserKeyboardScript 的 focusin 监听）要求「focusin 之前
+        // 1200 ms 内出现过手势」——这是为了挡掉站点脚本自动聚焦抢键盘。只派
+        // focusin 不派手势，等于跳过了被测代码的前置条件，测出来永远是红。
+        // 真机点输入框的事件序列就是 pointerdown → mousedown → focus → focusin，
+        // 这里按同样顺序补全。
+        // 先确保注入脚本在页面上（它依赖 loadingChanged；fixture 的加载时序不保证）。
+        // 被测代码本身就是「每次新文档注入一次」，这里只是把同一步显式做一遍。
+        QVariant keyboardScript;
+        QMetaObject::invokeMethod(window,"browserKeyboardScript",
+                                  Q_RETURN_ARG(QVariant,keyboardScript));
+        if (keyboardScript.toString().isEmpty())
+            qWarning() << "KB DIAG: browserKeyboardScript() returned empty";
+        else
+            QMetaObject::invokeMethod(web,"runJavaScript",
+                                      Q_ARG(QString,keyboardScript.toString()));
+        QTest::qWait(200);
+
+        // 页面里原本没有 #kbprobe：之前这条断言注定失败（找不到元素就 return，
+        // 什么事件都不会发）。这里先建一个真实输入框，再按真机顺序补全事件。
         QMetaObject::invokeMethod(web,"runJavaScript",Q_ARG(QString,QStringLiteral(
-            "(function(){var i=document.getElementById('kbprobe');"
-            "if(!i)return;"
+            "(function(){"
+            "var i=document.getElementById('kbprobe');"
+            "if(!i){i=document.createElement('input');i.id='kbprobe';i.type='text';"
+            "(document.body||document.documentElement).appendChild(i);}"
+            "try{i.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,cancelable:true}))}catch(e){}"
+            "try{i.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,cancelable:true}))}catch(e){}"
             "i.focus();"
             "try{i.dispatchEvent(new FocusEvent('focusin',{bubbles:true}))}catch(e){}})()")),
             Q_ARG(QJSValue,QJSValue()));

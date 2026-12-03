@@ -164,9 +164,19 @@ public:
     }
     Q_INVOKABLE bool changeOwnPin(const QString &, const QString &) { return true; }
     Q_INVOKABLE bool verifyPin(const QString &) { return true; }
+    // 真实 SessionManager 的清空数据重验已改成异步（KdfClient + pinReauthFinished，
+    // 不再同步冻 1–6 s）。桩必须提供同名入口与信号，否则 UserSecurityPage 里的
+    // `sessionManager.verifyPinAsync(...)` 是一次静默失败，界面永远停在「清空中」。
+    Q_INVOKABLE void verifyPinAsync(const QString &)
+    {
+        // 用排队投递模拟异步：调用点返回后结果才到，和真实链路的事件序一致。
+        QMetaObject::invokeMethod(this, [this] { emit pinReauthFinished(true, QString()); },
+                                  Qt::QueuedConnection);
+    }
 signals:
     void usersChanged();
     void changed();
+    void pinReauthFinished(bool ok, const QString &error);
 };
 
 // 模块认证面板用的桩：connectionManager + 能力接口。
@@ -580,14 +590,20 @@ private slots:
         QCOMPARE(page->property("message").toString(), QStringLiteral("已记录 128 mmHg"));
         QCOMPARE(page->property("readingRows").toList().size(), 1);
 
-        // 清空：空 PIN 先被界面拦住；填 PIN 后确认才调用后端。
+        // 清空：点入口只负责打开确认弹窗（PIN 输入框在弹窗里，弹窗不开时控件
+        // 还不存在——旧实现在入口预校验它，导致点了完全没反应）。
         QVERIFY(QMetaObject::invokeMethod(page, "requestPurge"));
-        QCOMPARE(page->property("message").toString(), I18nLike(QStringLiteral("请输入当前 PIN")));
-        if (auto *pin = findItemByObjectName(page, QStringLiteral("purgePin")))
-            pin->setProperty("text", QStringLiteral("135790"));
-        QVERIFY(QMetaObject::invokeMethod(page, "requestPurge"));
+        // Popup 的 contentItem 打开后才创建，而且挂在 Overlay 下、不在 page 的
+        // childItems 里，所以从窗口根找。
+        QQuickItem *purgePin = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT(
+            (purgePin = findItemByObjectName(window.contentItem(), QStringLiteral("purgePin")))
+                != nullptr,
+            5000);
+        purgePin->setProperty("text", QStringLiteral("135790"));
         QVERIFY(QMetaObject::invokeMethod(page, "confirmPurge"));
-        QCOMPARE(page->property("message").toString(), I18nLike(QStringLiteral("已清空本用户数据")));
+        // 重验是异步的：结果经 pinReauthFinished 回来后 message 才会变。
+        QTRY_COMPARE(page->property("message").toString(), I18nLike(QStringLiteral("已清空本用户数据")));
 
         window.grabWindow().save(QStringLiteral("/tmp/ui-user-data-security.png"));
     }

@@ -194,7 +194,12 @@ private slots:
         const QString url =
             QStringLiteral("http://127.0.0.1:%1").arg(server.serverPort());
 
-        QVERIFY(!pairing.redeemWithEdge(url, QString(), QStringLiteral("123456"), &error));
+        // redeemWithEdge 已改成异步：返回值只表示「请求已发起」，结果走 completed。
+        QSignalSpy redeemSpy(&pairing, &EdgePairing::completed);
+        QVERIFY(pairing.redeemWithEdge(url, QString(), QStringLiteral("123456")));
+        QVERIFY2(redeemSpy.wait(15000), "pairing did not complete");
+        QCOMPARE(redeemSpy.first().at(0).toBool(), false);
+        error = redeemSpy.first().at(1).toString();
         QVERIFY(!error.isEmpty());
         QCOMPARE(pairTempDirs(), before);
         QVERIFY(!QFile::exists(QDir::tempPath() + QStringLiteral("/orpi-edge-pair.key")));
@@ -205,8 +210,11 @@ private slots:
             "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
             "Content-Length: 2\r\nConnection: close\r\n\r\n{}");
         error.clear();
-        QVERIFY(!pairing.redeemWithEdge(url, QString(), QStringLiteral("123456"), &error));
-        QCOMPARE(error, QStringLiteral("边没有返回证书"));
+        QSignalSpy redeemSpy2(&pairing, &EdgePairing::completed);
+        QVERIFY(pairing.redeemWithEdge(url, QString(), QStringLiteral("123456")));
+        QVERIFY2(redeemSpy2.wait(15000), "pairing did not complete");
+        QCOMPARE(redeemSpy2.first().at(0).toBool(), false);
+        QCOMPARE(redeemSpy2.first().at(1).toString(), QStringLiteral("边没有返回证书"));
         QCOMPARE(pairTempDirs(), before);
     }
 };

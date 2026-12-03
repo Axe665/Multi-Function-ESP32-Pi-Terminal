@@ -36,6 +36,20 @@ public:
     };
     QVariantList savedApps;
     QVariantList savedModules;
+    // 真实 controller 的保存已改成异步（saveAsync + saveFinished，避免同步等
+    // pkexec 冻 13 s）。桩必须提供同名入口与信号，否则页面里的请求是一次
+    // 静默失败——这正是那条断言从绿变红的原因。
+    Q_INVOKABLE void saveAsync(const QVariantList &apps, const QVariantList &modules,
+                               const QString &pin)
+    {
+        save(apps, modules, pin);
+        // 排队投递：调用点返回之后结果才到，与真实链路的事件序一致。
+        QMetaObject::invokeMethod(this, [this] { emit saveFinished(true, QString()); },
+                                  Qt::QueuedConnection);
+    }
+signals:
+    void saveFinished(bool ok, const QString &message);
+public:
     int refreshes = 0;
 signals:
     void changed();
@@ -139,8 +153,9 @@ private slots:
                                           Q_ARG(QVariant, QStringLiteral("example.device")),
                                           Q_ARG(QVariant, QStringLiteral("file")),
                                           Q_ARG(QVariant, true)));
+        // commit() 现在是异步（saveAsync + saveFinished），要等 helper 回包。
         QVERIFY(QMetaObject::invokeMethod(page.data(), "commit"));
-        QCOMPARE(policy_.savedModules.size(), 1);
+        QTRY_COMPARE(policy_.savedModules.size(), 1);
         const QVariantMap savedModule = policy_.savedModules.first().toMap();
         QCOMPARE(savedModule.value(QStringLiteral("packageId")).toString(),
                  QStringLiteral("example.device"));

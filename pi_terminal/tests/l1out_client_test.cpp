@@ -4,6 +4,7 @@
 #include <QJsonObject>
 #include <QRegularExpression>
 #include <QSignalSpy>
+#include <QStringList>
 
 #include "core/L1OutClient.h"
 
@@ -138,7 +139,9 @@ private slots:
         QVERIFY(!client.requestCertificateRenewal());
         QCOMPARE(client.lastError(), QStringLiteral("current_certificate_unreadable"));
 
-        // 纯函数：URL/载荷/落盘路径/PEM 校验。
+        // 纯函数：URL/载荷/PEM 校验。
+        // 落盘路径不再有「<certFile>.renewed」这回事：续期成功直接替换原 certFile
+        // （先备份 .bak），renewedCertificatePath() 已随之删除。
         QCOMPARE(L1OutClient::renewalUrl(config.endpoint).toString(),
                  QStringLiteral("https://edge.example:8443/v1/cert/renew"));
         const QJsonObject payload =
@@ -147,8 +150,6 @@ private slots:
                  QStringLiteral("orpi.edge.cert-renew.v1"));
         QCOMPARE(payload.value(QStringLiteral("current_certificate_sha256")).toString(),
                  QStringLiteral("00112233"));
-        QCOMPARE(L1OutClient::renewedCertificatePath(QStringLiteral("/etc/cert.pem")),
-                 QStringLiteral("/etc/cert.pem.renewed"));
         QVERIFY(!L1OutClient::validateCertificatePem(QByteArrayLiteral("not a cert")));
         QVERIFY(!L1OutClient::validateCertificatePem(QByteArray()));
     }
@@ -173,6 +174,71 @@ private slots:
         QVERIFY(client.configured());
         client.setConfig({});
         QVERIFY(!client.configured());
+    }
+
+    // 方案 §4.5/§8.2：L1-out 载荷**只**允许 metric/window_ms/n/mean/slope/z，
+    // 不得出现 subject/userId/min/max/std 等可识别字段或原始分布。
+    // §8.1 硬规则：出端载荷出现 userId/userName/原始值序列即事故。
+    void payloadHasNoIdentifyingFields()
+    {
+        const QJsonArray metrics{QJsonObject{
+            {QStringLiteral("metric"), QStringLiteral("measurement.blood_pressure.systolic")},
+            {QStringLiteral("window_ms"), 300000},
+            {QStringLiteral("n"), 12},
+            {QStringLiteral("mean"), 131.6},
+            {QStringLiteral("slope"), 0.2},
+            {QStringLiteral("z"), 1.4},
+            // 以下即使上游误传，也不允许出端。
+            {QStringLiteral("min"), 90},
+            {QStringLiteral("max"), 190},
+            {QStringLiteral("std"), 9.5},
+            {QStringLiteral("subject"), QStringLiteral("0011223344556677")},
+            {QStringLiteral("userId"), QStringLiteral("demo-01")},
+            {QStringLiteral("user_name"), QStringLiteral("张三")},
+        }};
+        const QJsonObject payload = L1OutClient::buildPayload(metrics, QStringLiteral("zh-CN"));
+        const QJsonArray sanitized = payload.value(QStringLiteral("metrics")).toArray();
+        QCOMPARE(sanitized.size(), 1);
+        const QJsonObject metric = sanitized.first().toObject();
+        QStringList keys = metric.keys();
+        keys.sort();
+        QCOMPARE(keys, (QStringList{QStringLiteral("mean"), QStringLiteral("metric"),
+                                    QStringLiteral("n"), QStringLiteral("slope"),
+                                    QStringLiteral("window_ms"), QStringLiteral("z")}));
+        for (const QString &forbidden :
+             {QStringLiteral("subject"), QStringLiteral("userId"), QStringLiteral("user_name"),
+              QStringLiteral("min"), QStringLiteral("max"), QStringLiteral("std")}) {
+            QVERIFY2(!metric.contains(forbidden), qPrintable(forbidden));
+        }
+        // 顶层也不允许带身份/原始序列字段。
+        for (const QString &forbidden :
+             {QStringLiteral("subject"), QStringLiteral("userId"), QStringLiteral("raw")}) {
+            QVERIFY2(!payload.contains(forbidden), qPrintable(forbidden));
+        }
+        QCOMPARE(payload.value(QStringLiteral("data_class")).toString(),
+                 QStringLiteral("L1-out"));
+    }
+
+    // 方案 §4.5/§8.3：出端闸门 = configured && l1Out && personalization。
+    // 任何一个关闭都必须在发 IPC 之前返回（宿主 HypervisorClient::
+    // maybeRequestL1Out 的判定）。这里断言闸门纯函数与"未放行时本地兜底"：
+    // 真正的"没有发出 IPC"需要 HypervisorClient 的 IPC 夹具（不在本文件范围）。
+    void allowedFalseBlocksRequest()
+    {
+        QVERIFY(!L1OutClient::allowed(false, true, true));   // 未配置边
+        QVERIFY(!L1OutClient::allowed(true, false, true));   // L1-out 关闭
+        QVERIFY(!L1OutClient::allowed(true, true, false));   // 个性化关闭
+        QVERIFY(L1OutClient::allowed(true, true, true));     // 三者全开才放行
+
+        // 闸门为 false 时调用方走本地兜底：未配置的 client 只会同步回
+        // completed(空, error)，不会尝试任何网络请求。
+        L1OutClient client;
+        QVERIFY(!L1OutClient::allowed(client.configured(), true, true));
+        QSignalSpy spy(&client, &L1OutClient::completed);
+        client.request({}, QStringLiteral("zh-CN"));
+        QCOMPARE(spy.count(), 1);
+        QVERIFY(spy.first().at(0).toList().isEmpty());
+        QVERIFY(!spy.first().at(1).toString().isEmpty());
     }
 };
 

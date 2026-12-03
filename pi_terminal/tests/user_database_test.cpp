@@ -45,6 +45,39 @@ SensorSample sampleWith(double temperature, qint64 seq) {
     sample.hasHumidity = false;
     return sample;
 }
+
+// v3 起 appendSample 直接写 module_records，旧三表不再写入；迁移用例必须
+// 自带旧 schema 与旧数据，否则"迁移 → 30 天 DROP"这条链路测不到任何东西。
+const char *legacySchemaSql()
+{
+    return R"sql(
+        CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS samples(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            received_at_ms INTEGER NOT NULL, sample_seq INTEGER NOT NULL,
+            device_id TEXT NOT NULL,
+            temperature_c REAL, humidity_rh REAL, pressure_hpa REAL,
+            light_lux REAL, battery_v REAL, battery_pct INTEGER,
+            source TEXT NOT NULL DEFAULT 'unknown',
+            valid INTEGER NOT NULL DEFAULT 1, invalid_reason TEXT
+        );
+        CREATE TABLE IF NOT EXISTS measurements(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            received_at_ms INTEGER NOT NULL, measured_at_ms INTEGER,
+            source TEXT NOT NULL DEFAULT 'unknown', device_id TEXT NOT NULL,
+            device_model TEXT, unit TEXT,
+            systolic REAL, diastolic REAL, pulse REAL,
+            valid INTEGER NOT NULL DEFAULT 1, invalid_reason TEXT
+        );
+        CREATE TABLE IF NOT EXISTS readings(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            received_at_ms INTEGER NOT NULL, measured_at_ms INTEGER,
+            source TEXT NOT NULL DEFAULT 'unknown', device_id TEXT NOT NULL,
+            device_model TEXT, metric TEXT NOT NULL, value REAL, unit TEXT,
+            valid INTEGER NOT NULL DEFAULT 1, invalid_reason TEXT
+        );
+    )sql";
+}
 }  // namespace
 
 class UserDatabaseTest : public QObject {
@@ -134,25 +167,28 @@ private slots:
     {
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
-        UserDatabase db(dir.path());
-        QVERIFY(db.openForSession(QStringLiteral("legacyuser"), keyOf('a')));
-        QVERIFY(db.appendSample(sampleWith(22.0, 1)));
-        // open 时已对空表跑过迁移并写了标记；删掉标记，让本次迁移把刚写入的
-        // samples 行复制到 module_records，再验证 30 天后旧表被 DROP。
-        const QString path = db.databasePath();
-        QVERIFY(!path.isEmpty());
+        const QString user = QStringLiteral("legacyuser");
+        const QString path = dir.path() + QLatin1Char('/') + user + QStringLiteral("/data.db");
+        QVERIFY(QDir().mkpath(QFileInfo(path).absolutePath()));
         {
-            sqlite3 *raw = nullptr;
-            QVERIFY(sqlite3_open(path.toUtf8().constData(), &raw) == SQLITE_OK);
-            sqlite3_key(raw, keyOf('a').constData(), keyOf('a').size());
-            QVERIFY(sqlite3_exec(raw,
-                                 "DELETE FROM meta WHERE key IN"
-                                 " ('legacy_module_records_migrated','legacy_migrated_at')",
-                                 nullptr, nullptr, nullptr) == SQLITE_OK);
-            sqlite3_close(raw);
+            SqlCipherStore store;
+            QVERIFY(store.open(path, keyOf('a')));
+            const QString schema = QString::fromLatin1(legacySchemaSql());
+            for (const QString &statement : schema.split(QLatin1Char(';'), Qt::SkipEmptyParts)) {
+                const QString sql = statement.trimmed();
+                if (sql.isEmpty()) continue;
+                QVERIFY2(store.exec(sql), qPrintable(store.lastError()));
+            }
+            QVERIFY2(store.exec(QStringLiteral(
+                         "INSERT INTO samples(received_at_ms,sample_seq,device_id,temperature_c)"
+                         " VALUES(1000,1,'planter-1',22.0)")),
+                     qPrintable(store.lastError()));
         }
-        QVERIFY(db.migrateLegacyRecords());
-        QVERIFY(db.moduleRecordCount() > 0);
+        // 旧数据在 open 之前就位：openForSession 会迁移它，并装上只读触发器。
+        UserDatabase db(dir.path());
+        QVERIFY(db.openForSession(user, keyOf('a')));
+        QVERIFY2(db.moduleRecordCount() > 0, "legacy rows must be migrated on open");
+
         const qint64 now = QDateTime::currentMSecsSinceEpoch();
         QCOMPARE(db.pruneLegacyTables(now), 0);   // 未满 30 天
 
@@ -266,16 +302,22 @@ private slots:
         UserDatabase db(root_());
         QVERIFY(db.openForSession(QStringLiteral("userD"), keyOf('d')));
         QVERIFY(db.appendSample(sampleWith(25.0, 1)));
-        // 直接查库确认湿度列是 NULL 而不是 0。
+        // v3 起 appendSample 写 module_records：缺失字段的语义是"payload 里没有
+        // 这个键"（读出来就是 null），不是写成 0。旧三表不再有新行。
         const QString path = db.databasePathFor(QStringLiteral("userD"));
         db.close();
 
         SqlCipherStore store;
         QVERIFY(store.open(path, keyOf('d')));
         void *stmt = nullptr;
-        QVERIFY(store.prepare(QStringLiteral("SELECT humidity_rh FROM samples LIMIT 1"), &stmt));
+        QVERIFY(store.prepare(
+                    QStringLiteral("SELECT payload FROM module_records ORDER BY id DESC LIMIT 1"),
+                    &stmt));
         QVERIFY(store.step(stmt));
-        QVERIFY2(store.columnIsNull(stmt, 0), "missing humidity must be NULL, not 0");
+        const QString payload = store.columnText(stmt, 0);
+        QVERIFY2(!payload.isEmpty(), "module_records payload must not be empty");
+        QVERIFY2(!payload.contains(QStringLiteral("humidity_rh")),
+                 "missing humidity must be absent from payload (null), not 0");
         store.finalize(stmt);
     }
 

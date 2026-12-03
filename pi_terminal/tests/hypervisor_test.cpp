@@ -23,6 +23,13 @@
 #include "hypervisor/RuleEngine.h"
 #include "hypervisor/ServerSideAggregator.h"
 
+// 方案 §4.1 / §4.7：宿主侧的两个回归点（只依赖 Qt Core 的两段代码）。
+//   - HypervisorRequestTable：请求超时后迟到响应必须被丢弃（reportNow 的 UAF 根因）；
+//   - NetworkGate + NetworkPolicy：advice 通道门控与 root 策略文件的往返。
+#include "core/HypervisorRequestTable.h"
+#include "core/NetworkGate.h"
+#include "net/NetworkPolicy.h"
+
 #include <sqlite3.h>
 
 using namespace hypervisor;
@@ -1888,6 +1895,116 @@ private slots:
         empty.userKey = QStringLiteral("k");
         empty.generatedAtMs = kNow;
         QVERIFY(rules.evaluate(empty, 83, kNow).isEmpty());
+    }
+
+    // 方案 §4.1：请求超时后，迟到的响应必须整帧丢弃。
+    // 旧实现（HypervisorClient::reportNow / deleteMyAnalytics）在栈上建
+    // QEventLoop，用 `[&]` 捕获本地变量把回调存进 pending_；5 s 超时后函数返回、
+    // 栈帧销毁，迟到响应仍会执行该回调 → 写已析构的栈内存（UAF）。
+    // 这里直接对这一段逻辑做回归：短超时注入，断言迟到响应不触发任何回调。
+    void lateResponseAfterTimeoutIsIgnored()
+    {
+        HypervisorRequestTable table;
+        bool callbackRan = false;
+        QJsonObject written;
+        const QString timeoutId = QStringLiteral("req-timeout");
+        table.insert(timeoutId, [&](const QJsonObject &response) {
+            callbackRan = true;
+            written = response;
+        }, 30);
+        QCOMPARE(table.size(), 1);
+        // 短超时注入：不必真等 5 s。
+        QTest::qWait(80);
+        // 迟到响应到达：take 必须拒绝（并把该 id 记成「迟到」）。
+        HypervisorRequestTable::Callback stolen;
+        QVERIFY(!table.take(timeoutId, &stolen));
+        QVERIFY2(!callbackRan, "迟到的响应不得执行回调（栈帧早已销毁）");
+        QVERIFY(written.isEmpty());
+        QCOMPARE(table.size(), 0);
+        // onReadyRead 的等价动作：先 consumeLate() 吃掉，迟到帧不会被当成
+        // daemon 的主动推送帧（night advice / advice push）继续处理。
+        QVERIFY(table.consumeLate(timeoutId));
+        QVERIFY(!table.consumeLate(timeoutId));   // 只吃一次
+
+        // 清扫路径：过期请求的回调交给调用方以 TIMEOUT 收尾，随后从表里消失。
+        int swept = 0;
+        table.insert(QStringLiteral("req-sweep"), [&](const QJsonObject &) { ++swept; }, 1);
+        QTest::qWait(10);
+        const QVector<HypervisorRequestTable::Callback> expired = table.takeExpired();
+        QCOMPARE(static_cast<int>(expired.size()), 1);
+        for (const auto &callback : expired)
+            callback(ipc::failure(QString(), QStringLiteral("TIMEOUT"),
+                                  QStringLiteral("request timed out")));
+        QCOMPARE(swept, 1);
+        QCOMPARE(table.size(), 0);
+
+        // 未过期的正常路径不受影响：能取出回调并执行一次。
+        bool fresh = false;
+        table.insert(QStringLiteral("req-fresh"), [&](const QJsonObject &) { fresh = true; }, 1000);
+        HypervisorRequestTable::Callback got;
+        QVERIFY(table.take(QStringLiteral("req-fresh"), &got));
+        QVERIFY(static_cast<bool>(got));
+        got(ipc::success(QStringLiteral("req-fresh"), {}));
+        QVERIFY(fresh);
+        QVERIFY(!table.consumeLate(QStringLiteral("req-fresh")));
+    }
+
+    // 方案 §4.7：advice 通道的门控值来自 root 策略文件
+    // （/etc/orange-pi-terminal/network-policy.json）：NetworkPolicyController
+    // 读盘后 applyToGate() → setFeatureEnabledFromUi() 灌进来，NetworkGate 的
+    // 成员只是运行期快照。本用例钉住三件事：
+    //   1) 默认放行（相对 v2.3「默认关闭」的有意偏差，与 initialPolicy() 一致）；
+    //   2) 文件里关掉 advice → 读盘 → gate 跟随；
+    //   3) setAdviceAllowedFromUi() 是纯本地覆盖，下一次策略刷新会打回文件值。
+    void adviceChannelGateFollowsPolicy()
+    {
+        NetworkGate gate;
+        QVERIFY2(gate.adviceAllowed(), "advice 通道默认放行（产品偏差，见 NetworkGate.h）");
+        QVERIFY(gate.permits(NetworkGate::Purpose::Advice));
+        // 其余通道仍是默认拒绝，偏差只对 advice 生效。
+        QVERIFY(!gate.browserAllowed());
+        QVERIFY(!gate.permits(NetworkGate::Purpose::Browser));
+
+        // 首次运行（策略文件还不存在）：只有 advice 被放行。
+        const NetworkPolicy::Policy initial = NetworkPolicy::initialPolicy();
+        const auto applyPolicy = [&gate](const NetworkPolicy::Policy &policy) {
+            for (const NetworkPolicy::AppPolicy &app : policy.apps)
+                gate.setFeatureEnabledFromUi(NetworkPolicy::purposeForApp(app.id), app.enabled);
+        };
+        applyPolicy(initial);
+        QVERIFY(gate.adviceAllowed());
+
+        // 管理员在联网权限页关掉 advice → root helper 写盘 → 重新读盘 → 灌回 gate。
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath(QStringLiteral("network-policy.json"));
+        NetworkPolicy::Policy denied = initial;
+        for (NetworkPolicy::AppPolicy &app : denied.apps) {
+            if (app.id == QLatin1String("advice")) app.enabled = false;
+        }
+        QString error;
+        QVERIFY2(NetworkPolicy::writeFile(path, NetworkPolicy::toJson(denied), &error),
+                 qPrintable(error));
+        const NetworkPolicy::Policy loaded = NetworkPolicy::loadFile(path, &error);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        applyPolicy(loaded);
+        QVERIFY2(!gate.adviceAllowed(), "策略文件里的 false 必须覆盖默认放行");
+        QVERIFY(!gate.permits(NetworkGate::Purpose::Advice));
+        QVERIFY(!gate.allow(QStringLiteral("advice")));   // 运行期判定同样拒绝
+
+        // setAdviceAllowedFromUi() 不写盘：它只是运行期覆盖，策略刷新会打回。
+        // 这不是「静默失效」——函数里会打 qInfo 说明真相源。
+        gate.setAdviceAllowedFromUi(true);
+        QVERIFY(gate.adviceAllowed());
+        applyPolicy(loaded);
+        QVERIFY2(!gate.adviceAllowed(), "刷新后门控跟随策略文件，而不是上一次本地覆盖");
+
+        // snapshot()/restore() 往返：Host 持久化用的是这一对。
+        NetworkGate restored;
+        const QVariantMap snapshot = gate.snapshot();
+        QVERIFY(snapshot.contains(QStringLiteral("advice")));
+        restored.restore(snapshot);
+        QCOMPARE(restored.adviceAllowed(), gate.adviceAllowed());
     }
 };
 

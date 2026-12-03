@@ -431,6 +431,10 @@ private slots:
     void pageSettingsArePrefixScoped() {
         QStandardPaths::setTestModeEnabled(true);
         SystemTools tools;
+        // 页面设置自 e9e3116 起是「每用户」的：没有活动用户时 settingsWrite
+        // 会 fail-closed 返回 false（未登录不持久化）。测试必须显式给一个用户，
+        // 否则白名单外的断言全是假红——这正是它静默红了 10 天的原因。
+        tools.setActiveUserId(QStringLiteral("page-settings-test"));
         const QString key = "time/test-" + QUuid::createUuid().toString(QUuid::WithoutBraces);
         QVERIFY(tools.settingsWrite(key, "{\"hour\":7}"));
         const QString weatherKey = "weather/test-" + QUuid::createUuid().toString(QUuid::WithoutBraces);
