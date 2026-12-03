@@ -4,67 +4,84 @@ import QtQuick.Layouts
 
 // 设置页「联网权限」分区（§9.3）。
 //
-// 这里只留：总开关 + 一行状态说明 + 一个入口；七个分功能开关、每项说明与三态
-// 状态都移到二级页 NetworkPermissionsPage.qml。二级页的开关绑定 NetworkGate 的
-// Q_PROPERTY（browserAllowed 等），不能用 featureEnabled()——方法调用不建立依赖，
-// changed 之后按钮外观不刷新，表现就是"点了没反应"。
+// 这里只留：总闸 + 各功能联网入口；七个分功能开关、模块授权行与三态状态
+// 都在二级页（NetworkPermissionsPage.qml / NetworkPermissionsSettingsPage.qml）。
+// 二级页的开关绑定 NetworkGate 的 Q_PROPERTY（browserAllowed 等），不能用
+// featureEnabled()——方法调用不建立依赖，changed 之后按钮外观不刷新。
 //
 // 语义：
-// - 总开关关闭 = 所有功能都不再发起外网请求；子开关各自的状态**保留**，
+// - 总开关关闭 = 所有功能都不再发起外网请求；子开关各自的状态保留，
 //   重新打开总开关即原样恢复，不需要用户再逐个打开。
-// - 关总开关前有确认弹窗，说明影响范围（含"正在播放的在线内容会立即停止"）。
+// - 关总开关前有确认弹窗，说明在途影响。
 // - 本地功能不受影响：本地音乐、本地视频、文件与模块的 BLE/LAN 链路照常。
-SettingsGroup {
+Item {
     id: root
     objectName: "networkPermissionsGroup"
 
+    // 兼容旧调用点：分栏后不再有分组头，这个属性保留但不生效。
+    property bool headerVisible: false
+
     signal manageRequested()
 
-    iconName: "wifi"
-    accentColor: "#35a9ff"
-    title: I18n.t("联网权限")
-    subtitle: I18n.t("总开关与各功能联网")
+    // 高度由内容决定，滚动交给设置页外壳。
+    implicitHeight: contentColumn.implicitHeight
 
-    // 总开关。用 Binding 把 Switch 钉在真实状态上：点关闭时先弹确认，
-    // 确认前开关会回弹，避免出现"看着关掉了其实没关"的错觉。
-    // 总开关用 CarButton 而不是 Switch：Switch 会在 released 里先把 checked 翻掉
-    // 再发 clicked，确认弹窗期间界面就会显示"已关闭"而实际还没关；把 checked
-    // 绑死成只读、点击只走 onClicked，显示与状态才不会错位。
-    CarButton {
-        objectName: "networkMasterSwitch"
-        enabled: sessionManager.isAdmin
-        text: networkGate.enabled
-              ? I18n.t("联网总闸：已开启")
-              : I18n.t("联网总闸：已关闭")
-        checked: networkGate.enabled
-        onClicked: {
-            if (!sessionManager.isAdmin) return
-            if (networkGate.enabled) confirmOff.open()
-            else networkGate.setEnabledFromUi(true)
+    Column {
+        id: contentColumn
+        width: root.width
+        spacing: Theme.gap
+
+        SettingsSection {
+            width: contentColumn.width
+            title: I18n.t("联网权限")
+            iconName: "s_lan"
+
+            // 总闸用 CarButton 而不是 Switch：Switch 会在 released 里先把 checked
+            // 翻掉再发 clicked，确认弹窗期间界面就会显示「已关闭」而实际还没关；
+            // 按钮只走 onClicked，显示与状态才不会错位。
+            SettingsRow {
+                title: I18n.t("联网总闸")
+                value: networkGate.enabled ? I18n.t("已开启") : I18n.t("已关闭")
+                valueColor: networkGate.enabled ? Theme.foreground : Theme.warning
+                enabled: sessionManager.isAdmin
+
+                CarButton {
+                    objectName: "networkMasterSwitch"
+                    compact: true
+                    checked: networkGate.enabled
+                    text: networkGate.enabled ? I18n.t("关闭") : I18n.t("打开")
+                    onClicked: {
+                        if (!sessionManager.isAdmin) return
+                        if (networkGate.enabled) confirmOff.open()
+                        else networkGate.setEnabledFromUi(true)
+                    }
+                }
+            }
+
+            SettingsRow {
+                visible: sessionManager.isAdmin
+                showDivider: true
+                title: I18n.t("各功能联网")
+
+                CarButton {
+                    objectName: "openNetworkPermissions"
+                    compact: true
+                    iconName: "s_lan"
+                    text: I18n.t("管理各功能联网")
+                    onClicked: root.manageRequested()
+                }
+            }
+        }
+
+        SettingsHint {
+            width: contentColumn.width
+            visible: !sessionManager.isAdmin
+            iconName: "s_lock"
+            text: I18n.t("仅管理员可改")
         }
     }
 
-    CarText { fontPixelSize: Theme.fontNote;
-        Layout.fillWidth: true
-        wrapMode: Text.Wrap
-        subdued: true
-        text: !sessionManager.isAdmin
-              ? I18n.t("只有管理员可以修改联网权限。当前配置由管理员策略决定。")
-              : (networkGate.enabled
-                 ? I18n.t("所有应用默认拒绝；管理员可逐项开启。开启后只允许公网，本机与局域网始终拒绝。")
-                 : I18n.t("联网总闸已关闭，终端的浏览器、音乐、电视、天气、校时与更新都不会访问外网。"))
-    }
-
-    CarButton {
-        objectName: "openNetworkPermissions"
-        iconName: "lan"
-        compact: true
-        visible: sessionManager.isAdmin
-        text: I18n.t("管理各功能联网")
-        onClicked: root.manageRequested()
-    }
-
-    // 关闭确认：说清影响范围与在途行为，避免"点了才发现在放歌"。
+    // 关闭确认：只交代在途影响，不列功能清单。
     Popup {
         id: confirmOff
         objectName: "networkOffConfirm"
@@ -93,41 +110,44 @@ SettingsGroup {
             active: confirmOff.opened
             sourceComponent: Component {
                 ColumnLayout {
-            spacing: Theme.gap
-            CarText {
-                Layout.fillWidth: true
-                heading: true
-                text: I18n.t("关闭联网权限？")
-            }
-            CarText {
-                Layout.fillWidth: true
-                wrapMode: Text.Wrap
-                text: I18n.t("浏览器、音乐、网络电视、天气、校时、更新与模型建议都不会再发起外网请求，"
-                             + "正在播放的在线内容会立即停止。本地文件播放不受影响。")
-            }
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: Theme.gap / 2
-                Item { Layout.fillWidth: true }
-                CarButton {
-                    objectName: "networkOffCancel"
-                    text: I18n.t("取消")
-                    iconName: "close"
-                    compact: true
-                    onClicked: confirmOff.close()
-                }
-                CarButton {
-                    objectName: "networkOffConfirmAccept"
-                    text: I18n.t("确认关闭")
-                    iconName: "wifi_off"
-                    compact: true
-                    onClicked: {
-                        networkGate.setEnabledFromUi(false)
-                        confirmOff.close()
+                    spacing: Theme.gap
+                    CarText {
+                        Layout.fillWidth: true
+                        heading: true
+                        text: I18n.t("关闭联网权限？")
                     }
-                }
-                Item { Layout.fillWidth: true }
-            }
+                    CarText {
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        text: I18n.t("在线播放会立即停止")
+                    }
+                    CarText {
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        text: I18n.t("本机文件不受影响")
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: Theme.gap / 2
+                        Item { Layout.fillWidth: true }
+                        CarButton {
+                            objectName: "networkOffCancel"
+                            text: I18n.t("取消")
+                            iconName: "s_close"
+                            compact: true
+                            onClicked: confirmOff.close()
+                        }
+                        CarButton {
+                            objectName: "networkOffConfirmAccept"
+                            text: I18n.t("确认关闭")
+                            compact: true
+                            onClicked: {
+                                networkGate.setEnabledFromUi(false)
+                                confirmOff.close()
+                            }
+                        }
+                        Item { Layout.fillWidth: true }
+                    }
                 }
             }
         }

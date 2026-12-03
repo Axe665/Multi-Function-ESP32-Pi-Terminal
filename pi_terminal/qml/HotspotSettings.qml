@@ -1,43 +1,85 @@
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Layouts
 
-// 设置 → 网络与连接 → 热点。原先内联在 Main.qml 的分类页里，
-// 分类改成两列卡片后抽成独立组件，供子页复用。
-SettingsGroup {
+// 热点：状态值在前、开关在后；关闭会断开已连设备，所以先就地展开一次确认。
+Item {
     id: root
-    objectName: "hotspotSettingsGroup"
-    iconName: "wifi"
-    accentColor: "#35a9ff"
-    title: I18n.t("热点")
-    subtitle: I18n.t("本机热点开关与状态")
-    headerVisible: false
+    // 兼容旧调用点：分栏后不再有分组头，这个属性保留但不生效。
+    property bool headerVisible: false
+    property bool confirmingOff: false
+    property string failure: ""
 
-    // 供电、接口地址等原始信息在开发者面板的 INTERFACES / POWER / HOTSPOT。
-    Flow {
-        Layout.fillWidth: true
-        spacing: Theme.gap / 2
-        CarButton {
-            iconName: "wifi"
-            compact: true
-            text: systemTools.hotspotBusy ? I18n.t("处理中") : I18n.t("开启热点")
-            enabled: !systemTools.hotspotBusy
-                     && (!systemTools.deviceStatus.hotspotKnown || !systemTools.deviceStatus.hotspotActive)
-            onClicked: systemTools.hotspot(true)
+    readonly property bool active: systemTools.deviceStatus.hotspotActive
+    readonly property bool known: systemTools.deviceStatus.hotspotKnown
+    readonly property bool busy: systemTools.hotspotBusy
+    // 状态值：切换中 > 未知 > 已开启 / 已关闭。
+    readonly property string statusText: root.busy ? I18n.t("切换中…")
+        : !root.known ? I18n.t("状态未知")
+        : root.active ? I18n.t("已开启") : I18n.t("已关闭")
+
+    // 高度由内容决定，滚动交给设置页外壳。
+    implicitHeight: contentColumn.implicitHeight
+
+    Column {
+        id: contentColumn
+        width: root.width
+        spacing: Theme.gap
+
+        SettingsSection {
+            width: contentColumn.width
+            title: I18n.t("热点")
+
+            SettingsRow {
+                iconName: "s_wifi_tethering"
+                title: I18n.t("共享网络")
+                // 开关本身就是状态，不再在左边写「已开启 / 已关闭」。
+
+                Switch {
+                    id: hotspotSwitch
+                    enabled: !root.busy
+                    Binding {
+                        target: hotspotSwitch
+                        property: "checked"
+                        value: root.active
+                    }
+                    onClicked: {
+                        root.failure = ""
+                        if (root.active) root.confirmingOff = true
+                        else systemTools.hotspot(true)
+                    }
+                }
+            }
+
+            // 关闭确认：就地展开，不弹整屏。
+            SettingsRow {
+                visible: root.confirmingOff
+                showDivider: true
+                iconName: "s_warning"
+                danger: true
+                title: I18n.t("会断开已连接设备")
+
+                SettingsRowAction {
+                    iconName: "s_check"
+                    label: I18n.t("关闭")
+                    onClicked: {
+                        root.confirmingOff = false
+                        systemTools.hotspot(false)
+                    }
+                }
+                SettingsRowAction {
+                    iconName: "s_close"
+                    label: I18n.t("取消")
+                    onClicked: root.confirmingOff = false
+                }
+            }
         }
-        CarButton {
-            text: I18n.t("关闭热点")
-            enabled: !systemTools.hotspotBusy
-                     && (!systemTools.deviceStatus.hotspotKnown || systemTools.deviceStatus.hotspotActive)
-            onClicked: systemTools.hotspot(false)
-            compact: true
-            iconName: "wifi_off"
+
+        SettingsHint {
+            width: contentColumn.width
+            visible: root.failure !== ""
+            warning: true
+            text: root.failure
         }
-    }
-    CarText { fontPixelSize: Theme.fontNote;
-        Layout.fillWidth: true
-        subdued: true
-        text: I18n.t("热点，")
-              + (!systemTools.deviceStatus.hotspotKnown ? I18n.t("状态未知")
-                 : systemTools.deviceStatus.hotspotActive ? I18n.t("已开启") : I18n.t("已关闭"))
     }
 }

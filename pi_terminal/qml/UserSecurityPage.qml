@@ -2,24 +2,98 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// 用户与权限（D 写）。
+// 「用户与权限」设置页（2026-12 重做）。
 //
-// 设计依据：docs/pi-ui-regression.md —— M3 列表语义、主要触控热区 ≥ Theme.hit（48px）、
-// 颜色/圆角/间距一律取 Theme token、文案全走 I18n.t()，图标用本地 Material 资源。
+// 分段：我的账户 / 安全 / 其他用户 / 数据 / 高级（分段按钮由 SettingsPage 顶栏渲染）。
+// 段内只有两层：SettingsSection 分组标题 + 卡内 SettingsRow；
+// 卡里不放说明段、不放大图标，状态值一律走 SettingsRow.value 靠右显示。
 //
-// 边界：
-// - 只在有会话的界面里做展示与输入；身份、PIN、恢复码的判定全在 SessionManager。
+// 「我的账户」「数据」两段按 docs/design/settings-design-system.md 重排：
+// - 页面上只留身份与动作入口；U 盘、密码、备份文件、PIN 都在点击后的弹窗里，
+//   参数不常驻，界面宽度不再被输入框和列表吃掉。
+// - 不可撤销的操作收在段尾的「危险操作」分组，确认仍在弹窗内完成。
+// - 函数体（changePin / prepareSave / requestRestore / requestPurge / confirmPurge…）
+//   一行没动，弹窗只负责收集参数再调用它们；objectName 全部保留。
+//
+// 两种形态，共用同一批段内容：
+// - section >= 0（设置页右栏）：SettingsSegmented 分段切换，section 即初始段。
+// - section < 0（独立实例化：配对 UI 测试、设计预览）：五段同屏平铺。
+//   平铺时控件依然全部创建并可见，测试按 objectName 查找的既有约定不变。
+//
+// 边界（与原实现一致）：
+// - 只在有会话的界面里展示与输入；身份、PIN、恢复码的判定全在 SessionManager。
 // - 恢复码由服务端生成，界面只显示一次，不落盘、不写日志。
-// - 非管理员看到只读列表与明确的"需要管理员权限"，不是空白页。
-// - 备份/恢复/清空与手工读数直接调 SecurityService 的既有接口；本页不碰数据库。
+// - 非管理员看到明确的「需要管理员权限」，不是空白页。
+// - 备份/恢复/清空直接调 SecurityService 的既有接口；本页不碰数据库。
+//
+// 段内容在 Component 作用域里创建，外层函数看不到它们的 id。因此这些
+// 「被函数读写」的输入框在创建时注册到 page.fields，函数按名字取用。
+// 2026-12 起页面上已没有常驻输入框，注册点搬进各自弹窗的 contentItem：
+// 弹窗内容随页面一起创建，未打开时句柄也在，exportDatabase()/requestPurge()
+// 这类由测试直接调用的函数仍能拿到字段。
 Item {
     id: page
+
+    // ---- 对外契约（UserSecurityView / Main / 配对 UI 测试依赖，勿删）----
     property string message: ""
     property string recoveryCode: ""
     // 与 WeatherTools 同一模式：页面只发信号，宿主把作者那个 screenKeyboard 弹出来。
     signal keyboardRequested()
     // 弹窗关闭时把宿主键盘收回去；条目本身仍是作者的 FloatingKeyboard。
     signal keyboardDismissed()
+    signal closeRequested()
+    // 账户真正删掉之后发一次：宿主据此拉起等待层（至少 4 秒）再切下一个界面。
+    signal accountDeleted(bool lastAdmin)
+
+    // 旧入口（UserSecurityView）用它指定分区；新结构里分段即分区，一一对应。
+    property int section: -1
+    property bool embedded: false
+    // 平铺形态（section < 0）：单测与设计预览时五段同屏。
+    readonly property bool showAllSections: page.section < 0
+    // 设置页右栏形态。独立实例化时 section 保持 -1，五段平铺。
+    readonly property bool paged: page.section >= 0
+
+    // 顶栏分段按钮的数据源：SettingsPage 顶栏按这个数组渲染药丸。
+    // 「其他用户」是管理员专属——非管理员按钮保留但置灰，与其它禁用控件一致，
+    // 不在段内写一段「需要管理员权限」的长说明。
+    readonly property var segments: [
+        { key: "account",  title: I18n.t("我的账户"), icon: "s_manage_accounts", disabled: false },
+        { key: "security", title: I18n.t("安全"),     icon: "s_lock", disabled: false },
+        { key: "users",    title: I18n.t("其他用户"), icon: "s_user_plus", disabled: !sessionManager.isAdmin },
+        { key: "data",     title: I18n.t("数据"),     icon: "s_database", disabled: false },
+        // 「高级」没有一眼能读懂的图标，留空比放个齿轮强（规范 §五）。
+        { key: "advanced", title: I18n.t("高级"),     icon: "", disabled: false }
+    ]
+    // SettingsPage.pickSegment() 先写 currentIndex 再调这个信号，两件事都要生效。
+    signal segmentActivated(int index)
+    // 顶栏按钮与段内容的唯一真源：宿主写这里，内容跟着换。
+    property alias currentIndex: segmented.currentIndex
+
+    // 段内输入框的句柄：创建时注册、销毁时注销。见文件头说明。
+    property var fields: ({})
+
+    // 键盘上沿（窗口坐标）。宿主把 screenKeyboard.y 传进来；弹窗据此上移，
+    // 否则聚焦 PIN / 密码框时，弹出的数字键盘会盖住「保存」。
+    property real keyboardTop: 1e9
+    function dialogY(popup) {
+        if (!popup || !popup.parent) return 0
+        const centered = Math.max(0, (popup.parent.height - popup.height) / 2)
+        if (page.keyboardTop >= 1e8) return centered
+        return Math.max(0, Math.min(centered, page.keyboardTop - popup.height - Theme.gap))
+    }
+
+    onSectionChanged: if (page.section >= 0) page.currentIndex = page.segmentForSection(page.section)
+
+    function segmentForSection(value) {
+        switch (value) {
+        case 0: return 0
+        case 1: return 1
+        case 2: return 2
+        case 3: return 3
+        case 4: return 4      // 「高级」：只读调试区
+        default: return 0
+        }
+    }
 
     // 恢复码按 4 字符分组：展示与抄写核对共用同一份拆分。
     readonly property var recoveryGroups: {
@@ -31,27 +105,6 @@ Item {
     }
     // 新建用户后的恢复码必须核对第 2、5 组才能关闭（与首次开机向导一致）。
     property string resetPinError: ""
-    // 二级页分区：0 账户 / 1 安全 / 2 其他用户 / 3 数据 / 4 高级。
-    // -1 = 不分区的整体视图。UserSecurityView 总会传 0..5；单独实例化本页
-    // （配对 UI 测试、设计预览）时没有分区概念，五组同时显示。
-    property int section: -1
-    // 由 UserSecurityView 透传：嵌在设置里时隐藏自己的返回键。
-    property bool embedded: false
-    readonly property bool showAllSections: page.section < 0
-    signal closeRequested()
-    // 账户真正删掉之后发一次：宿主据此拉起等待层（至少 4 秒）再切下一个界面。
-    signal accountDeleted(bool lastAdmin)
-
-    function sectionTitle() {
-        switch (section) {
-        case 0: return I18n.t("我的账户")
-        case 1: return I18n.t("安全")
-        case 2: return I18n.t("其他用户")
-        case 3: return I18n.t("数据")
-        case 4: return I18n.t("高级")
-        default: return I18n.t("用户与权限")
-        }
-    }
 
     // 手工读数：后端 readings 表是血压专用（metric=pressure，值域 0–400）。
     property var readingRows: []
@@ -139,7 +192,7 @@ Item {
     property bool pendingDeleteIsSelf: false
     property string pendingDeleteName: ""
 
-    // 「添加用户」表单默认收起，点按钮再展开。
+    // 「添加用户」表单默认收起，点按钮再展开（测试会直接改这个属性）。
     property bool addUserOpen: false
     readonly property var users: sessionManager.users
     readonly property int adminCount: {
@@ -149,7 +202,6 @@ Item {
     }
     // 最后一名管理员也可以自删（2026-11-01 起）：删除后注册表为空，
     // 宿主把首次开机向导重新拉起来，用户在那里重建管理员。
-    // adminCount 只用于提示"你现在是最后一名管理员"。
     readonly property bool lastAdmin: sessionManager.isAdmin && page.adminCount <= 1
     readonly property bool canDeleteOwnAccount: sessionManager.loggedIn
     readonly property bool hasSecurityService: typeof securityService !== "undefined" && securityService
@@ -162,340 +214,125 @@ Item {
     readonly property string identityFingerprint: hasSecurityStatus ? securityStatus.identityFingerprint : ""
     readonly property string identityState: hasSecurityStatus ? securityStatus.identityState : "unavailable"
     readonly property bool uidKeyReady: hasSecurityStatus ? securityStatus.uidKeyReady : false
-    property var slotRows: []
-    property string slotStatsText: ""
 
-    implicitHeight: column.implicitHeight
+    implicitHeight: body.implicitHeight
 
     ColumnLayout {
-        id: column
+        id: body
         width: parent.width
         spacing: Theme.gap
 
-        // 详情页头部：返回主页 + 当前分区标题。
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: Theme.gap / 2
-            IconButton {
-                objectName: "userSecurityBack"
-                iconName: "arrow_back"
-                label: I18n.t("返回")
-                onClicked: page.closeRequested()
-            }
-            CarText {
-                Layout.fillWidth: true
-                text: page.sectionTitle()
-                fontPixelSize: Theme.title
-                color: Theme.foreground
-            }
-        }
-
-        CarText {
+        // 页面级反馈（导出/备份/清空的结果都落在这里，和原来页头那条同一处）。
+        SettingsHint {
             Layout.fillWidth: true
             visible: page.message.length > 0
+            warning: true
+            iconName: "s_warning"
             text: page.message
-            color: Theme.warning
-            fontPixelSize: Theme.fontLabel
-            wrapMode: Text.WordWrap
         }
 
-        ColumnLayout {
+        // ---- 设置页右栏：分段内容（分段按钮由 SettingsPage 顶栏统一渲染）----
+        SettingsSegmented {
+            id: segmented
+            objectName: "userSecuritySegmented"
             Layout.fillWidth: true
-            visible: page.showAllSections || page.section === 2
+            visible: page.paged
+            // 平铺形态下不建任何段，避免与下面的五个 Loader 各建一份。
+            segments: page.paged ? [
+                { key: "account",  title: I18n.t("我的账户"), icon: "s_manage_accounts", component: accountSegment  },
+                { key: "security", title: I18n.t("安全"),     icon: "s_lock", component: securitySegment },
+                { key: "users",    title: I18n.t("其他用户"), icon: "s_user_plus", component: userSegment     },
+                { key: "data",     title: I18n.t("数据"),     icon: "s_database", component: dataSegment     },
+                { key: "advanced", title: I18n.t("高级"),     icon: "", component: advancedSegment }
+            ] : []
+        }
+
+        // ---- 独立实例化：五段平铺（section < 0）----
+        // 直接挂在 body 下，不再套一层 ColumnLayout：嵌套布局在窄宽下会触发
+        // Layout polish loop（QQuickColumnLayout 反复重排）。
+        Loader {
+            Layout.fillWidth: true
+            Layout.preferredHeight: item ? item.implicitHeight : 0
+            Layout.topMargin: page.paged ? 0 : Theme.gap * 0.75
+            visible: !page.paged
+            active: !page.paged
+            sourceComponent: accountSegment
+        }
+        Loader {
+            Layout.fillWidth: true
+            Layout.preferredHeight: item ? item.implicitHeight : 0
+            Layout.topMargin: page.paged ? 0 : Theme.gap * 0.75
+            visible: !page.paged
+            active: !page.paged
+            sourceComponent: securitySegment
+        }
+        Loader {
+            Layout.fillWidth: true
+            Layout.preferredHeight: item ? item.implicitHeight : 0
+            Layout.topMargin: page.paged ? 0 : Theme.gap * 0.75
+            visible: !page.paged
+            active: !page.paged
+            sourceComponent: userSegment
+        }
+        Loader {
+            Layout.fillWidth: true
+            Layout.preferredHeight: item ? item.implicitHeight : 0
+            Layout.topMargin: page.paged ? 0 : Theme.gap * 0.75
+            visible: !page.paged
+            active: !page.paged
+            sourceComponent: dataSegment
+        }
+        Loader {
+            Layout.fillWidth: true
+            Layout.preferredHeight: item ? item.implicitHeight : 0
+            Layout.topMargin: page.paged ? 0 : Theme.gap * 0.75
+            visible: !page.paged
+            active: !page.paged
+            sourceComponent: advancedSegment
+        }
+    }
+
+    // ══ 段一：我的账户 ═══════════════════════════════════════════
+    // 只留身份本身：头像、名称、角色、改名。参数与危险操作都不常驻。
+    // 「删除账户」收进段尾的「危险操作」；selfDeleteDialog 的 PIN 校验与
+    // 5 秒冷静期原样保留，这里只换入口。
+    Component {
+        id: accountSegment
+        ColumnLayout {
             spacing: Theme.gap
 
-        RowLayout {
-            Layout.fillWidth: true
-            visible: sessionManager.isAdmin
-            spacing: Theme.gap / 2
-            Item { Layout.fillWidth: true }
-            CarButton {
-                objectName: "accountManagerButton"
-                text: I18n.t("账户管理")
-                onClicked: accountManager.open()
-            }
-        }
+            SettingsSection {
+                Layout.fillWidth: true
+                title: I18n.t("我的账户")
 
-        CarText {
-            Layout.fillWidth: true
-            visible: !sessionManager.isAdmin
-            text: I18n.t("需要管理员权限")
-            color: Theme.warning
-            fontPixelSize: Theme.fontLabel
-        }
+                SettingsRow {
+                    title: sessionManager.activeDisplayName
+                    value: sessionManager.isAdmin ? I18n.t("管理员") : I18n.t("普通用户")
 
-        // ---- 用户列表：一行一个账户（头像 + 名字 + 角色 + 删除），
-        // 参考 Windows「其他用户」与 Android 的账户列表。----
-        Rectangle {
-            Layout.fillWidth: true
-            implicitHeight: userRows.implicitHeight + Theme.gap * 2
-            radius: Theme.shapeLarge
-            color: Theme.surface
-            border.width: 1
-            border.color: Theme.outlineVariant
-
-            Column {
-                id: userRows
-                x: Theme.gap
-                y: Theme.gap
-                width: Math.max(240, parent.width - Theme.gap * 2)
-
-                Repeater {
-                    model: page.users
-                    delegate: Item {
-                        id: userRow
-                        required property var modelData
-                        required property int index
-                        width: userRows.width
-                        height: Math.max(72 * Theme.scaleFactor, rowContent.implicitHeight + Theme.gap)
-
-                        RowLayout {
-                            id: rowContent
-                            anchors.left: parent.left
-                            anchors.right: rowDelete.left
-                            anchors.rightMargin: Theme.gap / 2
-                            anchors.verticalCenter: parent.verticalCenter
-                            spacing: Theme.gap
-
-                            Avatar {
-                                Layout.preferredWidth: 44 * Theme.scaleFactor
-                                Layout.preferredHeight: 44 * Theme.scaleFactor
-                                size: 44 * Theme.scaleFactor
-                                displayName: userRow.modelData.displayName
-                            }
-                            ColumnLayout {
-                                Layout.fillWidth: true
-                                spacing: 2
-                                RowLayout {
-                                    Layout.fillWidth: true
-                                    spacing: Theme.gap / 2
-                                    CarText {
-                                        Layout.fillWidth: true
-                                        text: userRow.modelData.displayName
-                                        fontPixelSize: Theme.fontStrong
-                                        color: Theme.foreground
-                                        elide: Text.ElideRight
-                                        maximumLineCount: 1
-                                    }
-                                    Rectangle {
-                                        Layout.preferredHeight: 24 * Theme.scaleFactor
-                                        Layout.preferredWidth: roleLabel.implicitWidth + Theme.gap
-                                        radius: Theme.shapeFull
-                                        color: userRow.modelData.admin ? Theme.primaryContainer : Theme.surfaceContainerHigh
-                                        border.width: 1
-                                        border.color: userRow.modelData.admin ? Theme.accent : Theme.outlineVariant
-                                        CarText {
-                                            id: roleLabel
-                                            anchors.centerIn: parent
-                                            text: userRow.modelData.admin ? I18n.t("管理员") : I18n.t("普通用户")
-                                            fontPixelSize: Theme.fontNote
-                                            color: Theme.foreground
-                                        }
-                                    }
-                                    CarText {
-                                        visible: userRow.modelData.userId === sessionManager.activeUserId
-                                        text: I18n.t("（你）")
-                                        fontPixelSize: Theme.fontNote
-                                        color: Theme.outline
-                                    }
-                                }
-                                CarText {
-                                    Layout.fillWidth: true
-                                    text: userRow.modelData.disabled ? I18n.t("已停用") : I18n.t("可以登录这台终端")
-                                    fontPixelSize: Theme.fontNote
-                                    color: Theme.outline
-                                    elide: Text.ElideRight
-                                    maximumLineCount: 1
+                    // 头像本身就是入口。套一层等高容器：Row 会把子项顶对齐，
+                    // 直接放 Avatar 会在 56 高的行里明显偏上。
+                    Item {
+                        width: 48
+                        height: 48
+                        Avatar {
+                            anchors.centerIn: parent
+                            size: 44
+                            source: sessionManager.ownAvatarSource
+                            displayName: sessionManager.activeDisplayName
+                            MouseArea {
+                                anchors.fill: parent
+                                onClicked: {
+                                    page.avatarFolder = ""
+                                    page.message = ""
+                                    avatarPicker.open()
                                 }
                             }
-                        }
-
-                        IconButton {
-                            id: rowDelete
-                            objectName: "deleteUserRow"
-                            anchors.right: parent.right
-                            anchors.verticalCenter: parent.verticalCenter
-                            visible: sessionManager.isAdmin
-                                     && userRow.modelData.userId !== sessionManager.activeUserId
-                            iconName: "delete"
-                            label: I18n.t("删除账户")
-                            onClicked: page.openAdminDelete(userRow.modelData)
-                        }
-
-                        Rectangle {
-                            visible: userRow.index < page.users.length - 1
-                            anchors.left: parent.left
-                            anchors.right: parent.right
-                            anchors.bottom: parent.bottom
-                            height: 1
-                            color: Theme.outlineVariant
                         }
                     }
-                }
-
-                CarText { fontPixelSize: Theme.fontNote;
-                    width: userRows.width
-                    visible: page.users.length === 0
-                    text: I18n.t("还没有用户")
-                    subdued: true
-                }
-            }
-        }
-
-        // ---- 添加用户：默认收起，点按钮展开（Android 的「添加用户」）。----
-        CarButton {
-            objectName: "addUserButton"
-            visible: sessionManager.isAdmin
-            text: page.addUserOpen ? I18n.t("取消添加") : I18n.t("添加用户")
-            iconName: page.addUserOpen ? "close" : "person_add"
-            compact: true
-            accent: !page.addUserOpen
-            onClicked: {
-                page.addUserOpen = !page.addUserOpen
-                if (!page.addUserOpen) {
-                    newUserName.text = ""
-                    newUserPin.text = ""
-                    newUserAdmin.checked = false
-                }
-            }
-        }
-
-        Rectangle {
-            Layout.fillWidth: true
-            visible: sessionManager.isAdmin && page.addUserOpen
-            implicitHeight: addUserColumn.implicitHeight + Theme.gap * 2
-            radius: Theme.shapeLarge
-            color: Theme.surface
-            border.width: 1
-            border.color: Theme.outlineVariant
-
-            ColumnLayout {
-                id: addUserColumn
-                x: Theme.gap
-                y: Theme.gap
-                width: Math.max(240, parent.width - Theme.gap * 2)
-                spacing: Theme.gap / 2
-
-                CarField { plainHint: true
-                    onKeyboardRequested: page.keyboardRequested()
-                    id: newUserName
-                    objectName: "newUserName"
-                    autoWidth: true
-                    placeholderText: I18n.t("显示名")
-                }
-                CarField { plainHint: true
-                    onKeyboardRequested: page.keyboardRequested()
-                    id: newUserPin
-                    kind: "pin"
-                    objectName: "newUserPin"
-                    Layout.fillWidth: true
-                    echoMode: TextInput.Password
-                    placeholderText: I18n.t("初始 PIN")
-                }
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: Theme.gap / 2
-                    CarText { Layout.fillWidth: true; text: I18n.t("设为管理员"); color: Theme.foreground; fontPixelSize: Theme.body }
-                    Switch { id: newUserAdmin; objectName: "newUserAdmin"; implicitHeight: Theme.hit }
-                }
-                CarButton {
-                    objectName: "createUserButton"
-                    text: I18n.t("创建")
-                    iconName: "person_add"
-                    compact: true
-                    accent: true
-                    onClicked: page.createUser()
-                }
-            }
-        }
-
-        }
-
-        ColumnLayout {
-            Layout.fillWidth: true
-            visible: page.showAllSections || page.section === 1
-            spacing: Theme.gap
-
-        // ---- 改自己的 PIN ----
-        CarText {
-            Layout.fillWidth: true
-            visible: sessionManager.loggedIn
-            text: I18n.t("修改我的 PIN")
-            fontPixelSize: Theme.fontLabel
-            color: Theme.outline
-        }
-        CarField { plainHint: true
-            onKeyboardRequested: page.keyboardRequested()
-            id: oldPin
-            kind: "pin"
-            autoWidth: true
-            visible: sessionManager.loggedIn
-            echoMode: TextInput.Password
-            placeholderText: I18n.t("当前 PIN")
-        }
-        CarField { plainHint: true
-            onKeyboardRequested: page.keyboardRequested()
-            id: newPin
-            kind: "pin"
-            autoWidth: true
-            visible: sessionManager.loggedIn
-            echoMode: TextInput.Password
-            placeholderText: I18n.t("新 PIN")
-        }
-        CarButton {
-            objectName: "changePinButton"
-            visible: sessionManager.loggedIn
-            text: I18n.t("保存新 PIN")
-            iconName: "lock"
-            compact: true
-            onClicked: page.changePin()
-        }
-        // 忘记旧 PIN 时的自救路径：恢复码验证通过后重设 PIN，不需要旧 PIN。
-        // 恢复码不轮换——它封装的是同一个 DB key，用户手里那份继续有效。
-        CarButton {
-            objectName: "resetPinWithCodeButton"
-            visible: sessionManager.loggedIn
-            text: I18n.t("用恢复码重置 PIN")
-            iconName: "refresh"
-            compact: true
-            onClicked: {
-                page.resetPinError = ""
-                resetCode.text = ""
-                resetNewPin.text = ""
-                resetNewPin2.text = ""
-                resetPinDialog.open()
-            }
-        }
-
-        }
-
-        ColumnLayout {
-            Layout.fillWidth: true
-            visible: page.showAllSections || page.section === 0
-            spacing: Theme.gap
-
-        // 当前用户摘要（Windows/GNOME 账户页的首块）
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: Theme.gap
-            Avatar {
-                Layout.preferredWidth: 72 * Theme.scaleFactor
-                Layout.preferredHeight: 72 * Theme.scaleFactor
-                size: 72 * Theme.scaleFactor
-                source: sessionManager.ownAvatarSource
-                displayName: sessionManager.activeDisplayName
-            }
-            ColumnLayout {
-                Layout.fillWidth: true
-                spacing: 2
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: Theme.gap / 2
-                    CarText { Layout.fillWidth: true; text: sessionManager.activeDisplayName; fontPixelSize: Theme.fontStrong; color: Theme.foreground; elide: Text.ElideRight }
                     IconButton {
                         objectName: "renameOwnAccount"
-                        iconName: "build"
-                        label: I18n.t("更改名字")
+                        iconName: "s_pencil"
+                        label: I18n.t("改名")
                         onClicked: {
                             renameField.text = sessionManager.activeDisplayName
                             renameError.text = ""
@@ -503,518 +340,473 @@ Item {
                         }
                     }
                 }
-                CarText { Layout.fillWidth: true; text: sessionManager.isAdmin ? I18n.t("管理员") : I18n.t("普通用户"); fontPixelSize: Theme.fontNote; color: Theme.outline }
-            }
-        }
 
-        // ---- 头像：只能改自己的；图片由服务端裁圆并落到注册表同目录 ----
-        CarText {
-            Layout.fillWidth: true
-            visible: sessionManager.loggedIn
-            text: I18n.t("头像")
-            fontPixelSize: Theme.fontLabel
-            color: Theme.outline
-        }
-        RowLayout {
-            Layout.fillWidth: true
-            visible: sessionManager.loggedIn
-            spacing: Theme.gap
-            Avatar {
-                Layout.preferredWidth: 56 * Theme.scaleFactor
-                Layout.preferredHeight: 56 * Theme.scaleFactor
-                size: 56 * Theme.scaleFactor
-                source: sessionManager.ownAvatarSource
-                displayName: sessionManager.activeDisplayName
+                SettingsRow {
+                    showDivider: true
+                    title: I18n.t("头像")
+                    value: sessionManager.ownAvatarSource !== "" ? I18n.t("已设置") : I18n.t("默认")
+                    // 与上面的「改名」同一枚编辑图标。
+                    IconButton {
+                        objectName: "changeAvatarButton"
+                        iconName: "s_pencil"
+                        label: I18n.t("更换头像")
+                        onClicked: {
+                            page.avatarFolder = ""
+                            page.message = ""
+                            avatarPicker.open()
+                        }
+                    }
+                    IconButton {
+                        objectName: "removeAvatarButton"
+                        iconName: "s_trash"
+                        label: I18n.t("移除头像")
+                        visible: sessionManager.ownAvatarSource !== ""
+                        onClicked: {
+                            if (sessionManager.removeOwnAvatar())
+                                page.message = I18n.t("头像已移除")
+                        }
+                    }
+                }
             }
-            Flow {
+
+            // 段尾的危险操作：删除账户的真实校验全在弹窗里，这里只是一行入口。
+            SettingsSection {
                 Layout.fillWidth: true
-                spacing: Theme.gap / 2
-                CarButton {
-                    objectName: "changeAvatarButton"
-                    text: I18n.t("更换头像")
-                    onClicked: {
-                        page.avatarFolder = ""
-                        page.message = ""
-                        avatarPicker.open()
-                    }
-                }
-                CarButton {
-                    objectName: "removeAvatarButton"
-                    text: I18n.t("移除头像")
-                    visible: sessionManager.ownAvatarSource !== ""
-                    onClicked: {
-                        if (sessionManager.removeOwnAvatar()) page.message = I18n.t("头像已移除")
+                title: I18n.t("危险操作")
+
+                SettingsRow {
+                    danger: true
+                    enabled: page.canDeleteOwnAccount
+                    title: I18n.t("删除我的账户")
+                    description: I18n.t("账户删除后无法恢复")
+                    value: page.lastAdmin ? I18n.t("最后一名管理员") : ""
+                    valueColor: Theme.warning
+                    SettingsRowAction {
+                        objectName: "deleteOwnAccountButton"
+                        iconName: "s_trash"
+                        label: I18n.t("删除")
+                        enabled: page.canDeleteOwnAccount
+                        onClicked: selfDeleteDialog.open()
                     }
                 }
             }
         }
+    }
 
-        }
-
+    // ══ 段二：安全 ═══════════════════════════════════════════════
+    // 改 PIN、用恢复码重置 PIN，以及只读的安全状态（信任库 / 身份 / UID key / 槽位）。
+    Component {
+        id: securitySegment
         ColumnLayout {
-            Layout.fillWidth: true
-            visible: page.showAllSections || page.section === 3
             spacing: Theme.gap
 
-        // ---- 导出：一张卡片一件事（Windows「备份」/ Android「存储」的信息层级）----
-        Rectangle {
-            Layout.fillWidth: true
-            implicitHeight: exportColumn.implicitHeight + Theme.gap * 2
-            radius: Theme.shapeLarge
-            color: Theme.surface
-            border.width: 1
-            border.color: Theme.outlineVariant
+            SettingsSection {
+                Layout.fillWidth: true
+                title: I18n.t("PIN")
 
-            ColumnLayout {
-                id: exportColumn
-                x: Theme.gap
-                y: Theme.gap
-                width: Math.max(240, parent.width - Theme.gap * 2)
-                spacing: Theme.gap / 2
+                SettingsRow {
+                    visible: sessionManager.loggedIn
+                    iconName: "s_lock"
+                    title: I18n.t("修改 PIN")
+                    description: I18n.t("至少 6 位数字")
+                    SettingsRowAction {
+                        objectName: "changePinButton"
+                        iconName: "s_pencil"
+                        label: I18n.t("修改")
+                        onClicked: {
+                            page.message = ""
+                            changePinDialog.open()
+                        }
+                    }
+                }
 
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: Theme.gap / 2
-                    MaterialIcon { Layout.preferredWidth: Theme.icon; Layout.preferredHeight: Theme.icon; name: "download"; light: true }
-                    CarText { Layout.fillWidth: true; text: I18n.t("导出数据库"); fontPixelSize: Theme.fontStrong; color: Theme.foreground }
-                }
-                CarText {
-                    Layout.fillWidth: true
-                    text: I18n.t("导出一份加密副本，包含本用户的全部数据。")
-                    subdued: true
-                    fontPixelSize: Theme.fontNote
-                    wrapMode: Text.Wrap
-                }
-                UsbDevicePicker {
-                    objectName: "exportDevicePicker"
-                    Layout.fillWidth: true
+                // 忘记旧 PIN 时的自救路径：恢复码验证通过后重设 PIN，不需要旧 PIN。
+                // 恢复码不轮换——它封装的是同一个 DB key，用户手里那份继续有效。
+                SettingsRow {
+                    showDivider: true
                     visible: sessionManager.loggedIn
-                    devices: page.usbDevices
-                    storage: (typeof systemTools !== "undefined" && systemTools) ? systemTools : null
-                    selectedId: page.exportUsbId
-                    writableOnly: true
-                    caption: I18n.t("导出到")
-                    onPicked: function(id) { page.exportUsbId = id }
-                }
-                CarField { plainHint: true
-                    onKeyboardRequested: page.keyboardRequested()
-                    id: exportPassword
-                    objectName: "exportPassword"
-                    autoWidth: true
-                    visible: sessionManager.loggedIn
-                    echoMode: TextInput.Password
-                    placeholderText: I18n.t("导出密码")
-                }
-                CarButton {
-                    objectName: "exportDatabaseButton"
-                    visible: sessionManager.loggedIn
-                    enabled: page.exportUsbId !== "" && !page.backupBusy
-                    text: I18n.t("导出数据库")
-                    iconName: "download"
-                    compact: true
-                    accent: true
-                    onClicked: page.exportDatabase()
+                    iconName: "s_refresh"
+                    title: I18n.t("用恢复码重置 PIN")
+                    description: I18n.t("忘记旧 PIN 时使用")
+                    SettingsRowAction {
+                        objectName: "resetPinWithCodeButton"
+                        iconName: "s_refresh"
+                        label: I18n.t("重置")
+                        onClicked: {
+                            page.resetPinError = ""
+                            resetCode.text = ""
+                            resetNewPin.text = ""
+                            resetNewPin2.text = ""
+                            resetPinDialog.open()
+                        }
+                    }
                 }
             }
         }
+    }
 
-        // ---- 备份与恢复：同一张卡片里两条独立流程，中间一条发丝线 ----
-        Rectangle {
-            Layout.fillWidth: true
-            implicitHeight: backupColumn.implicitHeight + Theme.gap * 2
-            radius: Theme.shapeLarge
-            color: Theme.surface
-            border.width: 1
-            border.color: Theme.outlineVariant
+    // ══ 段三：用户 ═══════════════════════════════════════════════
+    // 账户列表、管理员入口与添加用户。非管理员整段置灰（与顶栏按钮的置灰状态一致）。
+    Component {
+        id: userSegment
+        ColumnLayout {
+            spacing: Theme.gap
+            // 非管理员整段不可操作，控件统一置灰，不另写一行说明。
+            enabled: sessionManager.isAdmin
 
-            ColumnLayout {
-                id: backupColumn
-                x: Theme.gap
-                y: Theme.gap
-                width: Math.max(240, parent.width - Theme.gap * 2)
-                spacing: Theme.gap / 2
+            SettingsSection {
+                Layout.fillWidth: true
+                title: I18n.t("账户列表")
 
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: Theme.gap / 2
-                    MaterialIcon { Layout.preferredWidth: Theme.icon; Layout.preferredHeight: Theme.icon; name: "save"; light: true }
-                    CarText { Layout.fillWidth: true; text: I18n.t("备份与恢复"); fontPixelSize: Theme.fontStrong; color: Theme.foreground }
-                }
-                CarText {
-                    Layout.fillWidth: true
-                    text: I18n.t("备份是加密文件；恢复会用备份里的数据覆盖当前账户。")
-                    subdued: true
-                    fontPixelSize: Theme.fontNote
-                    wrapMode: Text.Wrap
-                }
-                CarText {
-                    Layout.fillWidth: true
-                    text: I18n.t("v3 备份包含模块记录；v1 旧备份只恢复历史，v2 会替换模块记录。")
-                    subdued: true
-                    fontPixelSize: Theme.fontNote
-                    wrapMode: Text.Wrap
-                }
-
-                CarText { Layout.fillWidth: true; text: I18n.t("创建备份"); fontPixelSize: Theme.fontLabel; color: Theme.outline }
-                UsbDevicePicker {
-                    objectName: "backupDevicePicker"
-                    Layout.fillWidth: true
-                    visible: sessionManager.loggedIn
-                    devices: page.usbDevices
-                    storage: (typeof systemTools !== "undefined" && systemTools) ? systemTools : null
-                    selectedId: page.backupUsbId
-                    writableOnly: true
-                    caption: I18n.t("备份到")
-                    onPicked: function(id) { page.backupUsbId = id }
-                }
-                CarField { plainHint: true
-                    onKeyboardRequested: page.keyboardRequested()
-                    id: backupPassword
-                    objectName: "backupPassword"
-                    autoWidth: true
-                    visible: sessionManager.loggedIn
-                    echoMode: TextInput.Password
-                    placeholderText: I18n.t("备份密码")
-                }
-                CarButton {
-                    objectName: "createBackupButton"
-                    visible: sessionManager.loggedIn
-                    enabled: page.backupUsbId !== "" && !page.backupBusy
-                    text: I18n.t("备份当前用户")
-                    iconName: "save"
-                    compact: true
-                    onClicked: page.createBackup()
-                }
-
-                Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.outlineVariant }
-
-                CarText { Layout.fillWidth: true; text: I18n.t("从备份恢复"); fontPixelSize: Theme.fontLabel; color: Theme.outline }
-                UsbDevicePicker {
-                    objectName: "restoreDevicePicker"
-                    Layout.fillWidth: true
-                    visible: sessionManager.loggedIn
-                    devices: page.usbDevices
-                    storage: (typeof systemTools !== "undefined" && systemTools) ? systemTools : null
-                    selectedId: page.restoreUsbId
-                    writableOnly: false
-                    caption: I18n.t("从")
-                    onPicked: function(id) {
-                        page.restoreUsbId = id
-                        page.restoreFileLocation = ""
-                        page.restoreFiles = (typeof systemTools !== "undefined" && systemTools)
-                                            ? systemTools.removableBackups(id) : []
+                SettingsRow {
+                    visible: sessionManager.isAdmin
+                    title: I18n.t("账户管理")
+                    SettingsRowAction {
+                        objectName: "accountManagerButton"
+                        iconName: "s_manage_accounts"
+                        label: I18n.t("打开")
+                        onClicked: accountManager.open()
                     }
                 }
-                CarText {
-                    Layout.fillWidth: true
-                    visible: page.restoreUsbId !== ""
-                    text: I18n.t("这个 U 盘上的备份")
-                    fontPixelSize: Theme.fontLabel
-                    color: Theme.outline
+
+                SettingsRow {
+                    visible: !sessionManager.isAdmin
+                    enabled: false
+                    title: I18n.t("账户管理")
+                    value: I18n.t("需要管理员权限")
                 }
-                CarText {
-                    Layout.fillWidth: true
-                    visible: page.restoreUsbId !== "" && page.restoreFiles.length === 0
-                    text: I18n.t("这个 U 盘上没有备份文件")
-                    subdued: true
-                    fontPixelSize: Theme.fontNote
-                    wrapMode: Text.Wrap
-                }
-                Column {
-                    Layout.fillWidth: true
-                    spacing: Theme.gap / 2
-                    Repeater {
-                        model: page.restoreFiles
-                        delegate: Rectangle {
-                            id: backupRow
-                            required property var modelData
-                            readonly property bool picked: page.restoreFileLocation === modelData.location
-                            width: parent.width
-                            height: 56 * Theme.scaleFactor
-                            radius: Theme.shapeMedium
-                            color: picked ? Theme.surfaceContainerHigh : Theme.surfaceContainer
-                            border.width: 1
-                            border.color: picked ? Theme.accent : Theme.outlineVariant
-                            CarText {
-                                anchors.left: parent.left
-                                anchors.right: parent.right
-                                anchors.leftMargin: Theme.gap
-                                anchors.rightMargin: Theme.gap
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: page.backupLabel(modelData.modifiedMs)
-                                fontPixelSize: Theme.fontLabel
-                                elide: Text.ElideRight
-                                maximumLineCount: 1
+
+                Repeater {
+                    model: page.users
+                    delegate: SettingsRow {
+                        required property var modelData
+                        required property int index
+                        showDivider: index > 0
+                        title: modelData.displayName
+                               + (modelData.userId === sessionManager.activeUserId ? I18n.t("（你）") : "")
+                        value: {
+                            const role = modelData.admin ? I18n.t("管理员") : I18n.t("普通用户")
+                            return role + " · " + (modelData.disabled ? I18n.t("已停用") : I18n.t("可以登录"))
+                        }
+                        valueColor: modelData.disabled ? Theme.warning : Theme.foreground
+                        Item {
+                            width: 40
+                            height: 40
+                            Avatar {
+                                anchors.centerIn: parent
+                                size: 36
+                                displayName: modelData.displayName
                             }
-                            MouseArea {
-                                anchors.fill: parent
-                                onClicked: page.restoreFileLocation = backupRow.modelData.location
+                        }
+                        SettingsRowAction {
+                            objectName: "deleteUserRow"
+                            iconName: "s_trash"
+                            label: I18n.t("删除")
+                            visible: sessionManager.isAdmin
+                                     && modelData.userId !== sessionManager.activeUserId
+                            onClicked: page.openAdminDelete(modelData)
+                        }
+                    }
+                }
+
+                SettingsRow {
+                    showDivider: true
+                    visible: page.users.length === 0
+                    title: I18n.t("还没有用户")
+                }
+            }
+
+            SettingsSection {
+                Layout.fillWidth: true
+                title: I18n.t("添加用户")
+
+                SettingsRow {
+                    visible: sessionManager.isAdmin
+                    title: page.addUserOpen ? I18n.t("取消添加") : I18n.t("添加用户")
+                    SettingsRowAction {
+                        objectName: "addUserButton"
+                        iconName: page.addUserOpen ? "s_close" : "s_add"
+                        label: page.addUserOpen ? I18n.t("取消") : I18n.t("添加")
+                        onClicked: {
+                            page.addUserOpen = !page.addUserOpen
+                            if (!page.addUserOpen) {
+                                if (page.fields.newUserName) page.fields.newUserName.text = ""
+                                if (page.fields.newUserPin) page.fields.newUserPin.text = ""
+                                if (page.fields.newUserAdmin) page.fields.newUserAdmin.checked = false
                             }
                         }
                     }
                 }
-                CarField { plainHint: true
-                    onKeyboardRequested: page.keyboardRequested()
-                    id: restorePassword
-                    objectName: "restorePassword"
-                    autoWidth: true
-                    visible: sessionManager.loggedIn
-                    echoMode: TextInput.Password
-                    placeholderText: I18n.t("备份密码")
-                }
-                CarButton {
-                    objectName: "restoreBackupButton"
-                    visible: sessionManager.loggedIn
-                    enabled: page.restoreFileLocation !== "" && !page.backupBusy
-                    text: I18n.t("从备份恢复")
-                    iconName: "history"
-                    compact: true
-                    onClicked: page.requestRestore()
+
+                // 默认收起，点「添加」再展开（Android 的「添加用户」）。
+                Item {
+                    width: parent.width
+                    visible: sessionManager.isAdmin && page.addUserOpen
+                    implicitHeight: addUserForm.implicitHeight + Theme.gap * 2
+
+                    ColumnLayout {
+                        id: addUserForm
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.leftMargin: Theme.gap * 2 + 18 * Theme.scaleFactor
+                        anchors.rightMargin: Theme.gap
+                        y: Theme.gap * 0.5
+                        spacing: Theme.gap * 0.75
+
+                        CarField {
+                            id: newUserName
+                            objectName: "newUserName"
+                            Layout.fillWidth: true
+                            placeholderText: I18n.t("显示名")
+                            onKeyboardRequested: page.keyboardRequested()
+                            Component.onCompleted: page.fields.newUserName = newUserName
+                            Component.onDestruction: if (page.fields.newUserName === newUserName) page.fields.newUserName = null
+                        }
+                        CarField {
+                            id: newUserPin
+                            objectName: "newUserPin"
+                            Layout.fillWidth: true
+                            kind: "pin"
+                            echoMode: TextInput.Password
+                            placeholderText: I18n.t("初始 PIN")
+                            onKeyboardRequested: page.keyboardRequested()
+                            Component.onCompleted: page.fields.newUserPin = newUserPin
+                            Component.onDestruction: if (page.fields.newUserPin === newUserPin) page.fields.newUserPin = null
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: Theme.gap / 2
+                            CarText {
+                                Layout.fillWidth: true
+                                text: I18n.t("设为管理员")
+                                color: Theme.foreground
+                            }
+                            Switch {
+                                id: newUserAdmin
+                                objectName: "newUserAdmin"
+                                implicitHeight: Theme.hit
+                                Component.onCompleted: page.fields.newUserAdmin = newUserAdmin
+                                Component.onDestruction: if (page.fields.newUserAdmin === newUserAdmin) page.fields.newUserAdmin = null
+                            }
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Item { Layout.fillWidth: true }
+                            CarButton {
+                                objectName: "createUserButton"
+                                text: I18n.t("创建")
+                                compact: true
+                                auditControl: false
+                                onClicked: page.createUser()
+                            }
+                        }
+                    }
                 }
             }
         }
+    }
 
-        // ---- 清空本用户数据：危险卡片，红色描边 ----
-        Rectangle {
-            Layout.fillWidth: true
-            implicitHeight: purgeColumn.implicitHeight + Theme.gap * 2
-            radius: Theme.shapeLarge
-            color: Theme.surface
-            border.width: 1
-            border.color: Theme.danger
+    // ══ 段四：数据 ═══════════════════════════════════════════════
+    // 页面上只留三个动作行 + 清空入口；U 盘、密码、备份文件都进点击后的弹窗。
+    // 动作按钮只负责打开参数弹窗，真正的校验仍走 exportDatabase() /
+    // createBackup() / requestRestore() / requestPurge()，函数体没有改动。
+    Component {
+        id: dataSegment
+        ColumnLayout {
+            spacing: Theme.gap
 
+            SettingsSection {
+                Layout.fillWidth: true
+                title: I18n.t("导出与备份")
+
+                SettingsRow {
+                    title: I18n.t("导出数据库")
+                    value: page.usbDevices.length === 0 ? I18n.t("未插 U 盘")
+                         : (page.exportUsbId === "" ? I18n.t("U 盘不可写") : I18n.t("U 盘就绪"))
+                    valueColor: page.exportUsbId === "" ? Theme.warning : Theme.foreground
+                    SettingsRowAction {
+                        objectName: "exportDatabaseButton"
+                        iconName: "s_download"
+                        label: I18n.t("导出")
+                        enabled: sessionManager.loggedIn
+                        onClicked: {
+                            page.message = ""
+                            exportDialog.open()
+                        }
+                    }
+                }
+
+                SettingsRow {
+                    showDivider: true
+                    title: I18n.t("备份当前用户")
+                    value: page.usbDevices.length === 0 ? I18n.t("未插 U 盘")
+                         : (page.backupUsbId === "" ? I18n.t("U 盘不可写") : I18n.t("U 盘就绪"))
+                    valueColor: page.backupUsbId === "" ? Theme.warning : Theme.foreground
+                    SettingsRowAction {
+                        objectName: "createBackupButton"
+                        iconName: "s_save"
+                        label: I18n.t("备份")
+                        enabled: sessionManager.loggedIn
+                        onClicked: {
+                            page.message = ""
+                            backupDialog.open()
+                        }
+                    }
+                }
+
+                SettingsRow {
+                    showDivider: true
+                    title: I18n.t("从备份恢复")
+                    value: page.restoreFiles.length === 0
+                           ? I18n.t("没有备份")
+                           : page.restoreFiles.length + I18n.t(" 个备份")
+                    valueColor: page.restoreFiles.length === 0 ? Theme.warning : Theme.foreground
+                    SettingsRowAction {
+                        objectName: "restoreBackupButton"
+                        iconName: "s_refresh"
+                        label: I18n.t("恢复")
+                        enabled: sessionManager.loggedIn
+                        onClicked: {
+                            page.message = ""
+                            restoreDialog.open()
+                        }
+                    }
+                }
+            }
+
+            SettingsSection {
+                Layout.fillWidth: true
+                title: I18n.t("危险操作")
+
+                SettingsRow {
+                    danger: true
+                    visible: sessionManager.isAdmin
+                    title: I18n.t("清空本用户数据")
+                    description: I18n.t("不可撤销")
+                    SettingsRowAction {
+                        objectName: "purgeDataButton"
+                        iconName: "s_trash"
+                        label: I18n.t("清空")
+                        visible: sessionManager.isAdmin
+                        enabled: !page.backupBusy
+                        onClicked: {
+                            page.message = ""
+                            purgeConfirm.open()
+                        }
+                    }
+                }
+            }
+
+            // ---- 手工读数（暂时不做）----
+            // 血压计界面保留在项目内，当前版本不开放。readings 表、ModuleDataApi 的
+            // 写入/查询接口、I18n 词条都还在，只是入口收起。恢复方法：把下面
+            // visible 改成 sessionManager.loggedIn，并确认 SecurityService 的 readings 接口仍存在。
             ColumnLayout {
-                id: purgeColumn
-                x: Theme.gap
-                y: Theme.gap
-                width: Math.max(240, parent.width - Theme.gap * 2)
-                spacing: Theme.gap / 2
+                Layout.fillWidth: true
+                visible: false      // ← 暂时不做
+                spacing: Theme.gap * 0.75
 
+                CarField {
+                    id: readingValue
+                    objectName: "readingValue"
+                    Layout.fillWidth: true
+                    inputMethodHints: Qt.ImhFormattedNumbersOnly
+                    placeholderText: I18n.t("数值")
+                    onKeyboardRequested: page.keyboardRequested()
+                    Component.onCompleted: page.fields.readingValue = readingValue
+                    Component.onDestruction: if (page.fields.readingValue === readingValue) page.fields.readingValue = null
+                }
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: Theme.gap / 2
-                    MaterialIcon { Layout.preferredWidth: Theme.icon; Layout.preferredHeight: Theme.icon; name: "delete"; light: true }
-                    CarText { Layout.fillWidth: true; text: I18n.t("清空本用户数据"); fontPixelSize: Theme.fontStrong; color: Theme.danger }
-                }
-                CarText {
-                    Layout.fillWidth: true
-                    visible: sessionManager.isAdmin
-                    text: I18n.t("删除全部历史、读数与模块记录，账户和密钥保留。不可撤销。")
-                    color: Theme.warning
-                    fontPixelSize: Theme.fontNote
-                    wrapMode: Text.Wrap
-                }
-                CarField { plainHint: true
-                    onKeyboardRequested: page.keyboardRequested()
-                    id: purgePin
-                    kind: "pin"
-                    objectName: "purgePin"
-                    autoWidth: true
-                    visible: sessionManager.isAdmin
-                    echoMode: TextInput.Password
-                    placeholderText: I18n.t("当前 PIN")
-                }
-                CarButton {
-                    objectName: "purgeDataButton"
-                    visible: sessionManager.isAdmin
-                    enabled: !page.backupBusy
-                    text: I18n.t("清空本用户数据")
-                    iconName: "delete"
-                    compact: true
-                    danger: true
-                    onClicked: page.requestPurge()
-                }
-            }
-        }
-
-        }
-
-        // ---- 手工读数（暂时不做）----
-        // 血压计界面保留在项目内，当前版本不开放。readings 表、ModuleDataApi 的
-        // 写入/查询接口、I18n 词条都还在，只是入口收起。恢复方法：把下面
-        // visible 改成 true，并确认 SecurityService 的 readings 接口仍存在。
-        ColumnLayout {
-            Layout.fillWidth: true
-            visible: false      // ← 暂时不做
-            spacing: Theme.gap
-            // ---- 手工读数 ----
-            CarText {
-                Layout.fillWidth: true
-                visible: sessionManager.loggedIn
-                text: I18n.t("手工录入与最近读数")
-                fontPixelSize: Theme.title
-                color: Theme.foreground
-            }
-            CarText {
-                Layout.fillWidth: true
-                visible: sessionManager.loggedIn
-                text: I18n.t("手工录入记为 user.entry，与设备读数分开；数值范围 0–400。")
-                color: Theme.outline
-                fontPixelSize: Theme.fontNote
-                wrapMode: Text.WordWrap
-            }
-            CarField { plainHint: true
-                onKeyboardRequested: page.keyboardRequested()
-                id: readingValue
-                objectName: "readingValue"
-                Layout.fillWidth: true
-                visible: sessionManager.loggedIn
-                inputMethodHints: Qt.ImhFormattedNumbersOnly
-                placeholderText: I18n.t("数值")
-            }
-            RowLayout {
-                Layout.fillWidth: true
-                visible: sessionManager.loggedIn
-                spacing: Theme.gap / 2
-                CarText {
-                    Layout.fillWidth: true
-                    text: I18n.t("单位")
-                    color: Theme.foreground
-                    fontPixelSize: Theme.body
-                }
-                CarButton {
-                    objectName: "readingUnitMmHg"
-                    text: "mmHg"
-                    checked: page.readingUnit === "mmHg"
-                    onClicked: page.readingUnit = "mmHg"
-                }
-                CarButton {
-                    objectName: "readingUnitKPa"
-                    text: "kPa"
-                    checked: page.readingUnit === "kPa"
-                    onClicked: page.readingUnit = "kPa"
-                }
-            }
-            CarField { plainHint: true
-                onKeyboardRequested: page.keyboardRequested()
-                id: readingDevice
-                objectName: "readingDevice"
-                Layout.fillWidth: true
-                visible: sessionManager.loggedIn
-                placeholderText: I18n.t("设备型号")
-                text: I18n.t("手动录入")
-            }
-            CarButton {
-                objectName: "addReadingButton"
-                visible: sessionManager.loggedIn
-                text: I18n.t("保存读数")
-                iconName: "save"
-                compact: true
-                accent: true
-                onClicked: page.addReading()
-            }
-
-            CarText {
-                Layout.fillWidth: true
-                visible: sessionManager.loggedIn && page.readingRows.length === 0
-                text: I18n.t("还没有读数")
-                color: Theme.outline
-                fontPixelSize: Theme.fontLabel
-            }
-            Repeater {
-                model: page.readingRows
-                delegate: RowLayout {
-                    required property var modelData
-                    Layout.fillWidth: true
-                    Layout.minimumHeight: Theme.hit
-                    spacing: Theme.gap / 2
-                    CarText {
-                        Layout.preferredWidth: 150 * Theme.scaleFactor
-                        text: Qt.formatDateTime(new Date(modelData.receivedAtMs), "MM-dd HH:mm")
-                        color: Theme.outline
-                        fontPixelSize: Theme.fontNote
-                    }
                     CarText {
                         Layout.fillWidth: true
-                        text: (modelData.hasValue ? String(modelData.value) : I18n.t("无值"))
-                              + " " + (modelData.unit || "")
+                        text: I18n.t("单位")
                         color: Theme.foreground
-                        fontPixelSize: Theme.body
-                        elide: Text.ElideRight
                     }
-                    CarText {
-                        Layout.preferredWidth: 120 * Theme.scaleFactor
-                        text: modelData.source === "user.entry" ? I18n.t("手动录入") : I18n.t("设备")
-                        color: Theme.outline
-                        fontPixelSize: Theme.fontNote
-                        horizontalAlignment: Text.AlignRight
+                    CarButton {
+                        objectName: "readingUnitMmHg"
+                        text: "mmHg"
+                        checked: page.readingUnit === "mmHg"
+                        onClicked: page.readingUnit = "mmHg"
+                    }
+                    CarButton {
+                        objectName: "readingUnitKPa"
+                        text: "kPa"
+                        checked: page.readingUnit === "kPa"
+                        onClicked: page.readingUnit = "kPa"
                     }
                 }
-            }
-            CarButton {
-                objectName: "refreshReadingsButton"
-                visible: sessionManager.loggedIn
-                text: I18n.t("刷新读数")
-                iconName: "refresh"
-                compact: true
-                onClicked: page.refreshReadings()
-            }
-
-
-        }
-
-        ColumnLayout {
-            Layout.fillWidth: true
-            visible: page.showAllSections || page.section === 4
-            spacing: Theme.gap
-
-        // 安全状态只读区：信任库/本机身份/UID key/槽位。
-        SecurityStatusSection {
-            Layout.fillWidth: true
-        }
-
-        // ---- 危险操作：删除账户（Windows / Android 的「删除账户」都在最后一张红卡里）----
-        Rectangle {
-            Layout.fillWidth: true
-            implicitHeight: deleteAccountColumn.implicitHeight + Theme.gap * 2
-            radius: Theme.shapeLarge
-            color: Theme.surface
-            border.width: 1
-            border.color: Theme.danger
-
-            ColumnLayout {
-                id: deleteAccountColumn
-                x: Theme.gap
-                y: Theme.gap
-                width: Math.max(240, parent.width - Theme.gap * 2)
-                spacing: Theme.gap / 2
-
+                CarField {
+                    id: readingDevice
+                    objectName: "readingDevice"
+                    Layout.fillWidth: true
+                    placeholderText: I18n.t("设备型号")
+                    text: I18n.t("手动录入")
+                    onKeyboardRequested: page.keyboardRequested()
+                    Component.onCompleted: page.fields.readingDevice = readingDevice
+                    Component.onDestruction: if (page.fields.readingDevice === readingDevice) page.fields.readingDevice = null
+                }
                 RowLayout {
                     Layout.fillWidth: true
-                    spacing: Theme.gap / 2
-                    MaterialIcon { Layout.preferredWidth: Theme.icon; Layout.preferredHeight: Theme.icon; name: "delete"; light: true }
-                    CarText { Layout.fillWidth: true; text: I18n.t("删除账户"); fontPixelSize: Theme.fontStrong; color: Theme.danger }
+                    Item { Layout.fillWidth: true }
+                    CarButton {
+                        objectName: "addReadingButton"
+                        text: I18n.t("保存读数")
+                        iconName: "s_check_circle"
+                        compact: true
+                        onClicked: page.addReading()
+                    }
                 }
+
                 CarText {
                     Layout.fillWidth: true
-                    visible: sessionManager.loggedIn
-                    text: I18n.t("账户删除后无法恢复。")
+                    visible: page.readingRows.length === 0
+                    text: I18n.t("还没有读数")
                     color: Theme.outline
-                    fontPixelSize: Theme.fontNote
-                    wrapMode: Text.Wrap
+                    fontPixelSize: Theme.fontGroup
                 }
-                CarText {
+                Repeater {
+                    model: page.readingRows
+                    delegate: RowLayout {
+                        required property var modelData
+                        Layout.fillWidth: true
+                        Layout.minimumHeight: Theme.hit
+                        spacing: Theme.gap / 2
+                        CarText {
+                            Layout.preferredWidth: 150 * Theme.scaleFactor
+                            text: Qt.formatDateTime(new Date(modelData.receivedAtMs), "MM-dd HH:mm")
+                            color: Theme.outline
+                            fontPixelSize: Theme.fontNote
+                        }
+                        CarText {
+                            Layout.fillWidth: true
+                            text: (modelData.hasValue ? String(modelData.value) : I18n.t("无值"))
+                                  + " " + (modelData.unit || "")
+                            color: Theme.foreground
+                            fontPixelSize: Theme.body
+                            elide: Text.ElideRight
+                        }
+                        CarText {
+                            Layout.preferredWidth: 120 * Theme.scaleFactor
+                            text: modelData.source === "user.entry" ? I18n.t("手动录入") : I18n.t("设备")
+                            color: Theme.outline
+                            fontPixelSize: Theme.fontNote
+                            horizontalAlignment: Text.AlignRight
+                        }
+                    }
+                }
+                RowLayout {
                     Layout.fillWidth: true
-                    visible: sessionManager.loggedIn && page.lastAdmin
-                    text: I18n.t("你是最后一名管理员。删除后这台终端会回到首次开机向导，需要重新创建管理员并保存新的恢复码。")
-                    color: Theme.warning
-                    fontPixelSize: Theme.fontLabel
-                    wrapMode: Text.Wrap
-                }
-                CarButton {
-                    objectName: "deleteOwnAccountButton"
-                    visible: sessionManager.loggedIn
-                    enabled: page.canDeleteOwnAccount
-                    opacity: enabled ? 1.0 : 0.55
-                    text: I18n.t("删除我的账户")
-                    iconName: "delete"
-                    compact: true
-                    danger: true
-                    buttonColor: enabled ? Theme.dangerContainer : Theme.disabledSurface
-                    onClicked: selfDeleteDialog.open()
+                    Item { Layout.fillWidth: true }
+                    SettingsRowAction {
+                        objectName: "refreshReadingsButton"
+                        iconName: "s_refresh"
+                        label: I18n.t("刷新读数")
+                        onClicked: page.refreshReadings()
+                    }
                 }
             }
-        }
         }
     }
 
@@ -1025,10 +817,7 @@ Item {
         }
     }
 
-    Component.onCompleted: {
-        refreshReadings()
-        refreshSecurityStatus()
-    }
+    Component.onCompleted: refreshReadings()
 
     function identityStateText() {
         if (identityState === "ready") return I18n.t("正常")
@@ -1045,25 +834,6 @@ Item {
         readingRows = securityService.readings(10)
     }
 
-    function refreshSecurityStatus() {
-        if (!hasSecurityStatus) {
-            slotRows = []
-            slotStatsText = ""
-            return
-        }
-        securityStatus.refresh()
-        const rows = []
-        for (const slot of securityStatus.slotSnapshot()) {
-            rows.push({
-                slotId: slot.slot,
-                label: slot.bound ? (slot.deviceId + " · " + slot.generation) : I18n.t("未绑定")
-            })
-        }
-        slotRows = rows
-        const stats = securityStatus.slotStats()
-        slotStatsText = I18n.t("接受 ") + stats.accepted + " " + I18n.t("拒绝 ") + stats.rejected
-                        + (stats.lastRejection ? " " + stats.lastRejection : "")
-    }
 
     function deleteErrorText(code) {
         switch (code) {
@@ -1140,18 +910,18 @@ Item {
     }
 
     function createUser() {
-        const name = newUserName.text.trim()
+        const name = page.fields.newUserName.text.trim()
         if (name.length === 0) { message = I18n.t("请填写显示名"); return }
-        const out = sessionManager.createUser(name, newUserPin.text, newUserAdmin.checked)
+        const out = sessionManager.createUser(name, page.fields.newUserPin.text, page.fields.newUserAdmin.checked)
         if (!out || !out.userId) {
             message = sessionManager.message || I18n.t("创建失败")
             return
         }
         message = ""
         recoveryCode = out.recoveryCode || ""
-        newUserName.text = ""
-        newUserPin.text = ""
-        newUserAdmin.checked = false
+        page.fields.newUserName.text = ""
+        page.fields.newUserPin.text = ""
+        page.fields.newUserAdmin.checked = false
         if (recoveryCode.length > 0) recoveryDialog.open()
     }
 
@@ -1173,13 +943,13 @@ Item {
     }
 
     function changePin() {
-        if (!sessionManager.changeOwnPin(oldPin.text, newPin.text)) {
+        if (!sessionManager.changeOwnPin(page.fields.oldPin.text, page.fields.newPin.text)) {
             message = I18n.t("PIN 不正确或新 PIN 不合规")
             return
         }
         message = I18n.t("PIN 已更新")
-        oldPin.text = ""
-        newPin.text = ""
+        page.fields.oldPin.text = ""
+        page.fields.newPin.text = ""
     }
 
     // 已登录时用恢复码重设自己的 PIN。服务端负责验证恢复码、限速与锁定；
@@ -1234,7 +1004,7 @@ Item {
     }
 
     function prepareSave(kind) {
-        const passwordField = kind === "export" ? exportPassword : backupPassword
+        const passwordField = kind === "export" ? page.fields.exportPassword : page.fields.backupPassword
         const usbId = kind === "export" ? page.exportUsbId : page.backupUsbId
         const prefix = kind === "export" ? "terminal-export-" : "terminal-backup-"
         const pw = passwordField.text
@@ -1276,8 +1046,8 @@ Item {
             page.finishOperation(false, 0, 0, 0, false)
             return
         }
-        if (kind === "export") exportPassword.text = ""
-        else backupPassword.text = ""
+        if (kind === "export") page.fields.exportPassword.text = ""
+        else page.fields.backupPassword.text = ""
     }
 
     function startOperation(kind) {
@@ -1391,7 +1161,7 @@ Item {
     }
 
     function requestRestore() {
-        const pw = restorePassword.text
+        const pw = page.fields.restorePassword.text
         if (pw.length < 8) { message = I18n.t("备份密码至少 8 位"); return }
         if (page.restoreFileLocation === "") { message = I18n.t("请先选择备份文件"); return }
         const path = (typeof systemTools !== "undefined" && systemTools)
@@ -1417,7 +1187,7 @@ Item {
         page.startOperation("restore")
         const ok = securityService.startRestore(pendingRestorePath, pendingRestorePassword)
         pendingRestorePassword = ""
-        restorePassword.text = ""
+        page.fields.restorePassword.text = ""
         if (!ok) {
             page.message = page.backupErrorText(securityService.lastBackupError)
             page.finishOperation(false, 0, 0, 0, true)
@@ -1429,12 +1199,12 @@ Item {
     }
 
     function requestPurge() {
-        if (purgePin.text.length === 0) { message = I18n.t("请输入当前 PIN"); return }
+        if (page.fields.purgePin.text.length === 0) { message = I18n.t("请输入当前 PIN"); return }
         purgeConfirm.open()
     }
 
     function confirmPurge() {
-        if (!sessionManager.verifyPin(purgePin.text)) {
+        if (!sessionManager.verifyPin(page.fields.purgePin.text)) {
             message = I18n.t("PIN 不正确")
             purgeConfirm.close()
             return
@@ -1442,25 +1212,25 @@ Item {
         const ok = securityService.purgeOwnData()
         message = ok ? I18n.t("已清空本用户数据")
                      : (securityService.lastMessage || I18n.t("清空失败"))
-        purgePin.text = ""
+        page.fields.purgePin.text = ""
         purgeConfirm.close()
         if (ok) refreshReadings()
     }
 
     function addReading() {
-        const value = Number(readingValue.text)
+        const value = Number(page.fields.readingValue.text)
         if (!isFinite(value) || value <= 0 || value > 400) {
             message = I18n.t("数值需在 0–400 之间")
             return
         }
-        const model = readingDevice.text.trim().length > 0 ? readingDevice.text.trim()
+        const model = page.fields.readingDevice.text.trim().length > 0 ? page.fields.readingDevice.text.trim()
                                                            : I18n.t("手动录入")
         if (!securityService.addManualReading(value, readingUnit, model)) {
             message = securityService.lastMessage || I18n.t("保存失败")
             return
         }
         message = I18n.t("已记录 ") + value + " " + readingUnit
-        readingValue.text = ""
+        page.fields.readingValue.text = ""
         refreshReadings()
     }
 
@@ -1496,6 +1266,46 @@ Item {
         }
         page.message = I18n.t("头像已更新")
         avatarPicker.close()
+    }
+
+    // ══ 段五：高级 ═══════════════════════════════════════════════
+    // 只读调试区：信任库 / 本机身份 / UID 索引密钥 / 槽位。
+    // 状态一律走 SettingsRow.value 靠右显示；异常用警示色、损坏用危险色。
+    Component {
+        id: advancedSegment
+        ColumnLayout {
+            spacing: Theme.gap
+
+            SettingsSection {
+                Layout.fillWidth: true
+                title: I18n.t("本机身份")
+
+                SettingsRow {
+                    title: I18n.t("本机身份")
+                    value: page.identityStateText()
+                    valueColor: !page.hasSecurityStatus || page.identityState === "missing"
+                                ? Theme.warning
+                                : (page.identityState === "corrupt" ? Theme.danger
+                                                                   : Theme.foreground)
+                }
+
+                SettingsRow {
+                    showDivider: true
+                    title: I18n.t("身份指纹")
+                    value: page.identityFingerprint.length > 0 ? page.identityFingerprint
+                                                               : I18n.t("未生成")
+                }
+
+                SettingsRow {
+                    showDivider: true
+                    title: I18n.t("UID 索引密钥")
+                    value: !page.hasSecurityStatus ? I18n.t("不可用")
+                         : (page.uidKeyReady ? I18n.t("就绪") : I18n.t("未就绪"))
+                    valueColor: page.hasSecurityStatus && page.uidKeyReady
+                                ? Theme.foreground : Theme.warning
+                }
+            }
+        }
     }
 
     // 恢复码只显示这一次；必须核对第 2、5 组才能关闭（与首次开机向导一致）。
@@ -1537,7 +1347,7 @@ Item {
             id: recoveryInner
             width: recoveryScroll.width
             spacing: Theme.gap / 2
-            CarText { Layout.fillWidth: true; text: I18n.t("恢复码（只显示一次）"); fontPixelSize: Theme.fontLabel; color: Theme.warning }
+            CarText { Layout.fillWidth: true; text: I18n.t("恢复码（只显示一次）"); fontPixelSize: Theme.fontGroup; color: Theme.warning }
             Grid {
                 columns: 3
                 rowSpacing: Theme.gap / 2
@@ -1571,11 +1381,11 @@ Item {
                     fontPixelSize: Theme.fontNote
                     wrapMode: Text.Wrap
                 }
-                CarButton {
+                IconButton {
                     objectName: "recoveryAck"
-                    text: I18n.t("我已抄写")
-                    accent: true
                     onClicked: recoveryAckConfirm.open()
+                    label: I18n.t("我已抄写")
+                    iconName: "s_check"
                 }
             }
             // 恢复码最容易丢，给一条直接落 U 盘的路径（截图/转述都不如原件）。
@@ -1617,7 +1427,7 @@ Item {
         contentItem: ColumnLayout {
             id: resetPinColumn
             spacing: Theme.gap * 0.6
-            CarText { Layout.fillWidth: true; text: I18n.t("用恢复码重置 PIN"); fontPixelSize: Theme.fontLabel; color: Theme.warning }
+            CarText { Layout.fillWidth: true; text: I18n.t("用恢复码重置 PIN"); fontPixelSize: Theme.fontGroup; color: Theme.warning }
             CarField {
                 id: resetCode
                 Layout.fillWidth: true
@@ -1657,16 +1467,476 @@ Item {
             RowLayout {
                 Layout.fillWidth: true
                 Item { Layout.fillWidth: true }
-                CarButton { text: I18n.t("取消"); compact: true; onClicked: resetPinDialog.close() }
-                CarButton {
+                IconButton {
+                    iconName: "s_close"
+                    label: I18n.t("取消")
+                    onClicked: resetPinDialog.close()
+                }
+                IconButton {
                     objectName: "confirmResetPin"
-                    text: I18n.t("重置 PIN")
-                    iconName: "refresh"
-                    compact: true
-                    accent: true
                     onClicked: page.submitRecoveryReset()
+                    label: I18n.t("重置 PIN")
+                    iconName: "s_check"
                 }
                 Item { Layout.fillWidth: true }
+            }
+        }
+    }
+
+    // 修改 PIN：点行尾「修改」才出现输入框，不再常驻在页面里。
+    Popup {
+        id: changePinDialog
+        objectName: "changePinDialog"
+        parent: Overlay.overlay
+        onClosed: {
+            page.keyboardDismissed()
+            if (oldPin) oldPin.text = ""
+            if (newPin) newPin.text = ""
+        }
+        x: parent ? (parent.width - width) / 2 : 0
+                y: page.dialogY(changePinDialog)
+        modal: true
+        dim: true
+        closePolicy: Popup.CloseOnEscape
+        Overlay.modal: Rectangle { color: Qt.rgba(Theme.background.r, Theme.background.g, Theme.background.b, 0.55) }
+        padding: Theme.gap
+        width: Math.min(520 * Theme.scaleFactor, (parent ? parent.width : 800) - Theme.gap * 4)
+        background: Rectangle { radius: Theme.shapeLarge; color: Theme.surface; border.color: Theme.outline; border.width: 1 }
+
+        contentItem: ColumnLayout {
+            spacing: Theme.gap * 0.6
+            CarText {
+                Layout.fillWidth: true
+                text: I18n.t("修改 PIN")
+                fontPixelSize: Theme.fontGroup
+                font.weight: Font.DemiBold
+            }
+            CarField {
+                id: oldPin
+                objectName: "oldPinField"
+                Layout.fillWidth: true
+                kind: "pin"
+                echoMode: TextInput.Password
+                placeholderText: I18n.t("当前 PIN")
+                onKeyboardRequested: page.keyboardRequested()
+                Component.onCompleted: page.fields.oldPin = oldPin
+                Component.onDestruction: if (page.fields.oldPin === oldPin) page.fields.oldPin = null
+            }
+            CarField {
+                id: newPin
+                objectName: "newPinField"
+                Layout.fillWidth: true
+                kind: "pin"
+                echoMode: TextInput.Password
+                placeholderText: I18n.t("新 PIN")
+                onKeyboardRequested: page.keyboardRequested()
+                Component.onCompleted: page.fields.newPin = newPin
+                Component.onDestruction: if (page.fields.newPin === newPin) page.fields.newPin = null
+            }
+            CarText {
+                Layout.fillWidth: true
+                visible: page.message.length > 0
+                text: page.message
+                color: page.message === I18n.t("PIN 已更新") ? Theme.foreground : Theme.warning
+                fontPixelSize: Theme.fontDesc
+                wrapMode: Text.WordWrap
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: Theme.gap / 2
+                Item { Layout.fillWidth: true }
+                IconButton {
+                    onClicked: changePinDialog.close()
+                    label: I18n.t("取消")
+                    iconName: "s_close"
+                }
+                IconButton {
+                    onClicked: {
+                        page.changePin()
+                        if (page.message === I18n.t("PIN 已更新"))
+                            changePinDialog.close()
+                    }
+                    label: I18n.t("保存")
+                    iconName: "s_check"
+                }
+            }
+        }
+    }
+
+    // ── 数据段的三张参数弹窗 ─────────────────────────────────────
+    // 页面上一律不常驻 U 盘列表与密码框：点动作行才展开，关闭即收回。
+    // 校验仍在 exportDatabase() / createBackup() / requestRestore() 里，
+    // 弹窗只负责收集参数并调用它们。
+    Popup {
+        id: exportDialog
+        objectName: "exportDialog"
+        onClosed: page.keyboardDismissed()
+        parent: Overlay.overlay
+        x: parent ? (parent.width - width) / 2 : 0
+                y: page.dialogY(exportDialog)
+        modal: true
+        dim: true
+        closePolicy: Popup.CloseOnEscape
+        Overlay.modal: Rectangle { color: Qt.rgba(Theme.background.r, Theme.background.g, Theme.background.b, 0.55) }
+        padding: Theme.gap
+        width: Math.min(560 * Theme.scaleFactor, (parent ? parent.width : 800) - Theme.gap * 4)
+        background: Rectangle { radius: Theme.shapeLarge; color: Theme.surface; border.color: Theme.outline; border.width: 1 }
+
+        contentItem: ColumnLayout {
+            spacing: Theme.gap * 0.6
+            CarText {
+                Layout.fillWidth: true
+                text: I18n.t("导出数据库")
+                fontPixelSize: Theme.fontGroup
+                font.weight: Font.DemiBold
+            }
+            // 没插 U 盘：只留一个空盘提示，密码、文件与开始按钮都收起来；
+            // 插上盘后 removableDevices 自动刷新，完整表单随即出现。
+            ColumnLayout {
+                Layout.fillWidth: true
+                Layout.topMargin: Theme.gap
+                Layout.bottomMargin: Theme.gap
+                spacing: Theme.gap / 2
+                visible: page.usbDevices.length === 0
+                MaterialIcon {
+                    Layout.preferredWidth: 40 * Theme.scaleFactor
+                    Layout.preferredHeight: Layout.preferredWidth
+                    Layout.alignment: Qt.AlignHCenter
+                    name: "s_storage"
+                    tint: Theme.onSurfaceVariant
+                }
+                CarText {
+                    Layout.fillWidth: true
+                    text: I18n.t("没有检测到 U 盘")
+                    fontPixelSize: Theme.fontState
+                    color: Theme.foreground
+                    horizontalAlignment: Text.AlignHCenter
+                }
+            }
+            UsbDevicePicker {
+                objectName: "exportDevicePicker"
+                Layout.fillWidth: true
+                visible: page.usbDevices.length > 0
+                devices: page.usbDevices
+                storage: (typeof systemTools !== "undefined" && systemTools) ? systemTools : null
+                selectedId: page.exportUsbId
+                writableOnly: true
+                caption: I18n.t("导出到")
+                onPicked: function(id) { page.exportUsbId = id }
+            }
+            CarField {
+                id: exportPassword
+                objectName: "exportPassword"
+                Layout.fillWidth: true
+                visible: page.usbDevices.length > 0
+                echoMode: TextInput.Password
+                placeholderText: I18n.t("导出密码")
+                onKeyboardRequested: page.keyboardRequested()
+                Component.onCompleted: page.fields.exportPassword = exportPassword
+                Component.onDestruction: if (page.fields.exportPassword === exportPassword) page.fields.exportPassword = null
+            }
+            // 校验失败就地显示，不用回到页面顶部找提示。
+            CarText {
+                Layout.fillWidth: true
+                visible: page.usbDevices.length > 0 && page.message.length > 0
+                text: page.message
+                color: Theme.warning
+                fontPixelSize: Theme.fontDesc
+                wrapMode: Text.WordWrap
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: Theme.gap / 2
+                Item { Layout.fillWidth: true }
+                IconButton {
+                    onClicked: exportDialog.close()
+                    label: page.usbDevices.length > 0 ? I18n.t("取消") : I18n.t("关闭")
+                    iconName: "s_close"
+                }
+                IconButton {
+                    objectName: "exportStartButton"
+                    visible: page.usbDevices.length > 0
+                    enabled: page.exportUsbId !== "" && !page.backupBusy
+                    onClicked: {
+                        page.message = ""
+                        page.exportDatabase()
+                        if (saveConfirm.visible) exportDialog.close()
+                    }
+                    label: I18n.t("开始导出")
+                    iconName: "s_check"
+                }
+            }
+        }
+    }
+
+    Popup {
+        id: backupDialog
+        objectName: "backupDialog"
+        onClosed: page.keyboardDismissed()
+        parent: Overlay.overlay
+        x: parent ? (parent.width - width) / 2 : 0
+                y: page.dialogY(backupDialog)
+        modal: true
+        dim: true
+        closePolicy: Popup.CloseOnEscape
+        Overlay.modal: Rectangle { color: Qt.rgba(Theme.background.r, Theme.background.g, Theme.background.b, 0.55) }
+        padding: Theme.gap
+        width: Math.min(560 * Theme.scaleFactor, (parent ? parent.width : 800) - Theme.gap * 4)
+        background: Rectangle { radius: Theme.shapeLarge; color: Theme.surface; border.color: Theme.outline; border.width: 1 }
+
+        contentItem: ColumnLayout {
+            spacing: Theme.gap * 0.6
+            CarText {
+                Layout.fillWidth: true
+                text: I18n.t("备份当前用户")
+                fontPixelSize: Theme.fontGroup
+                font.weight: Font.DemiBold
+            }
+            // 没插 U 盘：只留一个空盘提示，密码、文件与开始按钮都收起来；
+            // 插上盘后 removableDevices 自动刷新，完整表单随即出现。
+            ColumnLayout {
+                Layout.fillWidth: true
+                Layout.topMargin: Theme.gap
+                Layout.bottomMargin: Theme.gap
+                spacing: Theme.gap / 2
+                visible: page.usbDevices.length === 0
+                MaterialIcon {
+                    Layout.preferredWidth: 40 * Theme.scaleFactor
+                    Layout.preferredHeight: Layout.preferredWidth
+                    Layout.alignment: Qt.AlignHCenter
+                    name: "s_storage"
+                    tint: Theme.onSurfaceVariant
+                }
+                CarText {
+                    Layout.fillWidth: true
+                    text: I18n.t("没有检测到 U 盘")
+                    fontPixelSize: Theme.fontState
+                    color: Theme.foreground
+                    horizontalAlignment: Text.AlignHCenter
+                }
+            }
+            UsbDevicePicker {
+                objectName: "backupDevicePicker"
+                Layout.fillWidth: true
+                visible: page.usbDevices.length > 0
+                devices: page.usbDevices
+                storage: (typeof systemTools !== "undefined" && systemTools) ? systemTools : null
+                selectedId: page.backupUsbId
+                writableOnly: true
+                caption: I18n.t("备份到")
+                onPicked: function(id) { page.backupUsbId = id }
+            }
+            CarField {
+                id: backupPassword
+                objectName: "backupPassword"
+                Layout.fillWidth: true
+                visible: page.usbDevices.length > 0
+                echoMode: TextInput.Password
+                placeholderText: I18n.t("备份密码")
+                onKeyboardRequested: page.keyboardRequested()
+                Component.onCompleted: page.fields.backupPassword = backupPassword
+                Component.onDestruction: if (page.fields.backupPassword === backupPassword) page.fields.backupPassword = null
+            }
+            CarText {
+                Layout.fillWidth: true
+                visible: page.usbDevices.length > 0 && page.message.length > 0
+                text: page.message
+                color: Theme.warning
+                fontPixelSize: Theme.fontDesc
+                wrapMode: Text.WordWrap
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: Theme.gap / 2
+                Item { Layout.fillWidth: true }
+                IconButton {
+                    onClicked: backupDialog.close()
+                    label: page.usbDevices.length > 0 ? I18n.t("取消") : I18n.t("关闭")
+                    iconName: "s_close"
+                }
+                IconButton {
+                    objectName: "backupStartButton"
+                    visible: page.usbDevices.length > 0
+                    enabled: page.backupUsbId !== "" && !page.backupBusy
+                    onClicked: {
+                        page.message = ""
+                        page.createBackup()
+                        if (saveConfirm.visible) backupDialog.close()
+                    }
+                    label: I18n.t("开始备份")
+                    iconName: "s_check"
+                }
+            }
+        }
+    }
+
+    Popup {
+        id: restoreDialog
+        objectName: "restoreDialog"
+        onClosed: page.keyboardDismissed()
+        parent: Overlay.overlay
+        x: parent ? (parent.width - width) / 2 : 0
+                y: page.dialogY(restoreDialog)
+        modal: true
+        dim: true
+        closePolicy: Popup.CloseOnEscape
+        Overlay.modal: Rectangle { color: Qt.rgba(Theme.background.r, Theme.background.g, Theme.background.b, 0.55) }
+        padding: Theme.gap
+        width: Math.min(600 * Theme.scaleFactor, (parent ? parent.width : 800) - Theme.gap * 4)
+        background: Rectangle { radius: Theme.shapeLarge; color: Theme.surface; border.color: Theme.outline; border.width: 1 }
+
+        contentItem: ColumnLayout {
+            spacing: Theme.gap * 0.6
+            CarText {
+                Layout.fillWidth: true
+                text: I18n.t("从备份恢复")
+                fontPixelSize: Theme.fontGroup
+                font.weight: Font.DemiBold
+            }
+            // 没插 U 盘：只留一个空盘提示，密码、文件与开始按钮都收起来；
+            // 插上盘后 removableDevices 自动刷新，完整表单随即出现。
+            ColumnLayout {
+                Layout.fillWidth: true
+                Layout.topMargin: Theme.gap
+                Layout.bottomMargin: Theme.gap
+                spacing: Theme.gap / 2
+                visible: page.usbDevices.length === 0
+                MaterialIcon {
+                    Layout.preferredWidth: 40 * Theme.scaleFactor
+                    Layout.preferredHeight: Layout.preferredWidth
+                    Layout.alignment: Qt.AlignHCenter
+                    name: "s_storage"
+                    tint: Theme.onSurfaceVariant
+                }
+                CarText {
+                    Layout.fillWidth: true
+                    text: I18n.t("没有检测到 U 盘")
+                    fontPixelSize: Theme.fontState
+                    color: Theme.foreground
+                    horizontalAlignment: Text.AlignHCenter
+                }
+            }
+            UsbDevicePicker {
+                objectName: "restoreDevicePicker"
+                Layout.fillWidth: true
+                visible: page.usbDevices.length > 0
+                devices: page.usbDevices
+                storage: (typeof systemTools !== "undefined" && systemTools) ? systemTools : null
+                selectedId: page.restoreUsbId
+                writableOnly: false
+                caption: I18n.t("从")
+                onPicked: function(id) {
+                    page.restoreUsbId = id
+                    page.restoreFileLocation = ""
+                    page.restoreFiles = (typeof systemTools !== "undefined" && systemTools)
+                                        ? systemTools.removableBackups(id) : []
+                }
+            }
+            // 备份文件可能不止一个：列表限高，多了自己滚。
+            Flickable {
+                id: restoreFileScroll
+                Layout.fillWidth: true
+                Layout.preferredHeight: Math.min(restoreFileColumn.implicitHeight,
+                                                168 * Theme.scaleFactor)
+                visible: page.usbDevices.length > 0 && page.restoreUsbId !== ""
+                         && page.restoreFiles.length > 0
+                clip: true
+                contentWidth: width
+                contentHeight: restoreFileColumn.implicitHeight
+                boundsBehavior: Flickable.StopAtBounds
+                flickableDirection: Flickable.VerticalFlick
+
+                Column {
+                    id: restoreFileColumn
+                    width: restoreFileScroll.width
+                    spacing: 2 * Theme.scaleFactor
+
+                    Repeater {
+                        model: page.restoreFiles
+                        delegate: Item {
+                            id: backupRow
+                            required property var modelData
+                            width: restoreFileColumn.width
+                            height: 48 * Theme.scaleFactor
+
+                            Rectangle {
+                                anchors.fill: parent
+                                anchors.margins: 2
+                                radius: Theme.shapeMedium
+                                color: page.restoreFileLocation === backupRow.modelData.location
+                                       ? Theme.surfaceContainerHigh : "transparent"
+                                border.width: 1
+                                border.color: page.restoreFileLocation === backupRow.modelData.location
+                                              ? Theme.accent : Theme.outlineVariant
+                            }
+                            CarText {
+                                anchors.left: parent.left
+                                anchors.leftMargin: Theme.gap
+                                anchors.right: parent.right
+                                anchors.rightMargin: Theme.gap
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: page.backupLabel(backupRow.modelData.modifiedMs)
+                                fontPixelSize: Theme.fontState
+                                elide: Text.ElideRight
+                                maximumLineCount: 1
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                onClicked: page.restoreFileLocation = backupRow.modelData.location
+                            }
+                        }
+                    }
+                }
+            }
+            CarText {
+                Layout.fillWidth: true
+                visible: page.usbDevices.length > 0 && page.restoreUsbId !== ""
+                         && page.restoreFiles.length === 0
+                text: I18n.t("这个 U 盘上没有备份文件")
+                color: Theme.onSurfaceVariant
+                fontPixelSize: Theme.fontDesc
+                wrapMode: Text.Wrap
+            }
+            CarField {
+                id: restorePassword
+                objectName: "restorePassword"
+                Layout.fillWidth: true
+                visible: page.usbDevices.length > 0
+                echoMode: TextInput.Password
+                placeholderText: I18n.t("备份密码")
+                onKeyboardRequested: page.keyboardRequested()
+                Component.onCompleted: page.fields.restorePassword = restorePassword
+                Component.onDestruction: if (page.fields.restorePassword === restorePassword) page.fields.restorePassword = null
+            }
+            CarText {
+                Layout.fillWidth: true
+                visible: page.usbDevices.length > 0 && page.message.length > 0
+                text: page.message
+                color: Theme.warning
+                fontPixelSize: Theme.fontDesc
+                wrapMode: Text.WordWrap
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: Theme.gap / 2
+                Item { Layout.fillWidth: true }
+                IconButton {
+                    onClicked: restoreDialog.close()
+                    label: page.usbDevices.length > 0 ? I18n.t("取消") : I18n.t("关闭")
+                    iconName: "s_close"
+                }
+                IconButton {
+                    objectName: "restoreStartButton"
+                    visible: page.usbDevices.length > 0
+                    enabled: page.restoreFileLocation !== "" && !page.backupBusy
+                    onClicked: {
+                        page.message = ""
+                        page.requestRestore()
+                        if (restoreConfirm.visible) restoreDialog.close()
+                    }
+                    label: I18n.t("开始恢复")
+                    iconName: "s_check"
+                }
             }
         }
     }
@@ -1686,35 +1956,34 @@ Item {
         background: Rectangle { radius: Theme.shapeLarge; color: Theme.surface; border.color: Theme.outline; border.width: 1 }
         contentItem: ColumnLayout {
             spacing: Theme.gap / 2
-            CarText { Layout.fillWidth: true; text: page.saveConfirmTitle(); fontPixelSize: Theme.title; color: Theme.foreground }
+            CarText { Layout.fillWidth: true; text: page.saveConfirmTitle(); fontPixelSize: Theme.fontGroup; font.weight: Font.DemiBold }
             CarText {
                 Layout.fillWidth: true
                 text: page.saveConfirmBody()
                 color: Theme.warning
-                fontPixelSize: Theme.fontLabel
+                fontPixelSize: Theme.fontGroup
                 wrapMode: Text.WordWrap
             }
             RowLayout {
                 Layout.fillWidth: true
                 spacing: Theme.gap / 2
-                CarButton {
+                IconButton {
                     objectName: "saveConfirmCancel"
                     Layout.fillWidth: true
-                    text: I18n.t("取消")
                     onClicked: {
                         page.pendingSavePassword = ""
                         page.pendingSaveKind = ""
                         saveConfirm.close()
                     }
-                    compact: true
-                    iconName: "close"
+                    label: I18n.t("取消")
+                    iconName: "s_close"
                 }
-                CarButton {
+                IconButton {
                     objectName: "saveConfirmButton"
                     Layout.fillWidth: true
-                    text: I18n.t("确认")
-                    accent: true
                     onClicked: page.confirmSave()
+                    label: I18n.t("确认")
+                    iconName: "s_check"
                 }
             }
         }
@@ -1726,13 +1995,7 @@ Item {
         parent: Overlay.overlay
         // 键盘可见时上移，避免弹窗里的输入框被挡。
         x: parent ? (parent.width - width) / 2 : 0
-        y: {
-            const host = parent ? parent.Window.window : null
-            const kb = host ? host.virtualKeyboard : null
-            const centered = parent ? Math.max(0, (parent.height - height) / 2) : 0
-            if (!host || !kb || !kb.visible) return centered
-            return Math.max(0, Math.min(centered, host.height - kb.y - height - Theme.gap))
-        }
+                y: page.dialogY(restoreConfirm)
         modal: true; dim: true
         closePolicy: Popup.NoAutoClose
         Overlay.modal: Rectangle { color: Qt.rgba(Theme.background.r, Theme.background.g, Theme.background.b, 0.55) }
@@ -1744,31 +2007,30 @@ Item {
             sourceComponent: Component {
                 ColumnLayout {
             spacing: Theme.gap / 2
-            CarText { Layout.fillWidth: true; text: I18n.t("确认从备份恢复？"); fontPixelSize: Theme.title; color: Theme.foreground }
+            CarText { Layout.fillWidth: true; text: I18n.t("确认从备份恢复？"); fontPixelSize: Theme.fontGroup; font.weight: Font.DemiBold }
             CarText {
                 Layout.fillWidth: true
                 text: page.restoreVersionText(page.pendingRestoreVersion)
                 color: Theme.warning
-                fontPixelSize: Theme.fontLabel
+                fontPixelSize: Theme.fontGroup
                 wrapMode: Text.WordWrap
             }
             RowLayout {
                 Layout.fillWidth: true
                 spacing: Theme.gap / 2
-                CarButton {
+                IconButton {
                     objectName: "restoreCancel"
                     Layout.fillWidth: true
-                    text: I18n.t("取消")
                     onClicked: { page.pendingRestorePassword = ""; restoreConfirm.close() }
-                    compact: true
-                    iconName: "close"
+                    label: I18n.t("取消")
+                    iconName: "s_close"
                 }
-                CarButton {
+                IconButton {
                     objectName: "restoreConfirm"
                     Layout.fillWidth: true
-                    text: I18n.t("下一步")
-                    accent: true
                     onClicked: page.requestRestoreFinalConfirm()
+                    label: I18n.t("下一步")
+                    iconName: "s_check"
                 }
             }
                 }
@@ -1791,35 +2053,32 @@ Item {
         background: Rectangle { radius: Theme.shapeLarge; color: Theme.surface; border.color: Theme.outline; border.width: 1 }
         contentItem: ColumnLayout {
             spacing: Theme.gap / 2
-            CarText { Layout.fillWidth: true; text: I18n.t("确认覆盖当前账户？"); fontPixelSize: Theme.title; color: Theme.foreground }
+            CarText { Layout.fillWidth: true; text: I18n.t("确认覆盖当前账户？"); fontPixelSize: Theme.fontGroup; font.weight: Font.DemiBold }
             CarText {
                 Layout.fillWidth: true
                 text: page.restoreFinalBody()
                 color: Theme.danger
-                fontPixelSize: Theme.fontLabel
+                fontPixelSize: Theme.fontGroup
                 wrapMode: Text.WordWrap
             }
             RowLayout {
                 Layout.fillWidth: true
                 spacing: Theme.gap / 2
                 Item { Layout.fillWidth: true }
-                CarButton {
+                IconButton {
                     objectName: "restoreFinalCancel"
-                    text: I18n.t("取消")
-                    compact: true
-                    iconName: "close"
                     onClicked: {
                         page.pendingRestorePassword = ""
                         restoreFinalConfirm.close()
                     }
+                    label: I18n.t("取消")
+                    iconName: "s_close"
                 }
-                CarButton {
+                IconButton {
                     objectName: "restoreFinalConfirm"
-                    text: I18n.t("确认恢复")
-                    iconName: "check"
-                    compact: true
-                    danger: true
                     onClicked: page.confirmRestore()
+                    label: I18n.t("确认恢复")
+                    iconName: "s_check"
                 }
                 Item { Layout.fillWidth: true }
             }
@@ -1847,7 +2106,7 @@ Item {
                 text: page.operationKind === "restore"
                       ? I18n.t("正在恢复备份")
                       : (page.operationKind === "export" ? I18n.t("正在导出数据库") : I18n.t("正在备份"))
-                fontPixelSize: Theme.title
+                fontPixelSize: Theme.fontGroup; font.weight: Font.DemiBold
                 color: Theme.foreground
             }
             ProgressBar {
@@ -1866,15 +2125,14 @@ Item {
                 fontPixelSize: Theme.fontNote
                 wrapMode: Text.Wrap
             }
-            CarButton {
+            IconButton {
                 objectName: "backupCancelButton"
                 Layout.fillWidth: true
                 Layout.preferredHeight: Theme.hit
-                text: I18n.t("取消")
                 enabled: page.hasSecurityService && securityService.backupBusy
                 onClicked: securityService.cancelBackup()
-                compact: true
-                iconName: "close"
+                label: I18n.t("取消")
+                iconName: "s_close"
             }
         }
     }
@@ -1902,23 +2160,23 @@ Item {
             CarText {
                 Layout.fillWidth: true
                 text: page.resultTitleText
-                fontPixelSize: Theme.title
+                fontPixelSize: Theme.fontGroup; font.weight: Font.DemiBold
                 color: page.resultIsError ? Theme.danger : Theme.accent
             }
             CarText {
                 Layout.fillWidth: true
                 text: page.resultBodyText
                 color: Theme.foreground
-                fontPixelSize: Theme.fontLabel
+                fontPixelSize: Theme.fontGroup
                 wrapMode: Text.WordWrap
             }
-            CarButton {
+            IconButton {
                 objectName: "operationResultOk"
                 Layout.fillWidth: true
                 Layout.preferredHeight: Theme.hit
-                text: I18n.t("知道了")
-                accent: true
                 onClicked: operationResultDialog.close()
+                label: I18n.t("知道了")
+                iconName: "s_close"
             }
         }
         onClosed: {
@@ -1941,13 +2199,7 @@ Item {
         parent: Overlay.overlay
         // 键盘可见时上移，避免弹窗里的输入框被挡。
         x: parent ? (parent.width - width) / 2 : 0
-        y: {
-            const host = parent ? parent.Window.window : null
-            const kb = host ? host.virtualKeyboard : null
-            const centered = parent ? Math.max(0, (parent.height - height) / 2) : 0
-            if (!host || !kb || !kb.visible) return centered
-            return Math.max(0, Math.min(centered, host.height - kb.y - height - Theme.gap))
-        }
+                y: page.dialogY(deleteConfirm)
         modal: true
         dim: true
         closePolicy: Popup.NoAutoClose
@@ -1970,7 +2222,7 @@ Item {
                     CarText {
                         Layout.fillWidth: true
                         text: I18n.t("确认删除账户？")
-                        fontPixelSize: Theme.title
+                        fontPixelSize: Theme.fontGroup; font.weight: Font.DemiBold
                         color: Theme.foreground
                     }
                     CarText {
@@ -1984,27 +2236,24 @@ Item {
                         Layout.fillWidth: true
                         text: I18n.t("账户及其绑定数据会被永久删除，无法恢复。")
                         color: Theme.warning
-                        fontPixelSize: Theme.fontLabel
+                        fontPixelSize: Theme.fontGroup
                         wrapMode: Text.WordWrap
                     }
                     RowLayout {
                         Layout.fillWidth: true
                         spacing: Theme.gap / 2
                         Item { Layout.fillWidth: true }
-                        CarButton {
+                        IconButton {
                             objectName: "deleteConfirmCancel"
-                            text: I18n.t("取消")
-                            compact: true
-                            iconName: "close"
                             onClicked: deleteConfirm.close()
+                            label: I18n.t("取消")
+                            iconName: "s_close"
                         }
-                        CarButton {
+                        IconButton {
                             objectName: "deleteConfirmAccept"
-                            text: I18n.t("永久删除")
-                            iconName: "delete_forever"
-                            compact: true
-                            danger: true
                             onClicked: page.executeDelete()
+                            label: I18n.t("永久删除")
+                            iconName: "s_trash"
                         }
                         Item { Layout.fillWidth: true }
                     }
@@ -2019,55 +2268,70 @@ Item {
         parent: Overlay.overlay
         // 键盘可见时上移，避免弹窗里的输入框被挡。
         x: parent ? (parent.width - width) / 2 : 0
-        y: {
-            const host = parent ? parent.Window.window : null
-            const kb = host ? host.virtualKeyboard : null
-            const centered = parent ? Math.max(0, (parent.height - height) / 2) : 0
-            if (!host || !kb || !kb.visible) return centered
-            return Math.max(0, Math.min(centered, host.height - kb.y - height - Theme.gap))
-        }
+                y: page.dialogY(purgeConfirm)
         modal: true; dim: true
         closePolicy: Popup.NoAutoClose
         Overlay.modal: Rectangle { color: Qt.rgba(Theme.background.r, Theme.background.g, Theme.background.b, 0.55) }
         padding: Theme.gap
         width: Math.min(460 * Theme.scaleFactor, (parent ? parent.width : 800) - Theme.gap * 4)
         background: Rectangle { radius: Theme.shapeLarge; color: Theme.surface; border.color: Theme.outline; border.width: 1 }
-        contentItem: Loader {
-            active: purgeConfirm.opened
-            sourceComponent: Component {
-                ColumnLayout {
+        contentItem: ColumnLayout {
             spacing: Theme.gap / 2
-            CarText { Layout.fillWidth: true; text: I18n.t("确认清空本用户数据？"); fontPixelSize: Theme.title; color: Theme.foreground }
+            CarText {
+                Layout.fillWidth: true
+                text: I18n.t("确认清空本用户数据？")
+                fontPixelSize: Theme.fontGroup; font.weight: Font.DemiBold
+                color: Theme.foreground
+            }
             CarText {
                 Layout.fillWidth: true
                 text: I18n.t("全部历史、读数与模块记录会被删除，账户和密钥保留，操作不可撤销。")
                 color: Theme.warning
-                fontPixelSize: Theme.fontLabel
+                fontPixelSize: Theme.fontGroup
+                wrapMode: Text.WordWrap
+            }
+            CarField {
+                id: purgePin
+                objectName: "purgePin"
+                Layout.fillWidth: true
+                kind: "pin"
+                echoMode: TextInput.Password
+                placeholderText: I18n.t("当前 PIN")
+                onKeyboardRequested: page.keyboardRequested()
+                Component.onCompleted: page.fields.purgePin = purgePin
+                Component.onDestruction: if (page.fields.purgePin === purgePin) page.fields.purgePin = null
+            }
+            CarText {
+                Layout.fillWidth: true
+                visible: page.message.length > 0
+                text: page.message
+                color: Theme.danger
+                fontPixelSize: Theme.fontGroup
                 wrapMode: Text.WordWrap
             }
             RowLayout {
                 Layout.fillWidth: true
                 spacing: Theme.gap / 2
                 Item { Layout.fillWidth: true }
-                CarButton {
+                IconButton {
                     objectName: "purgeCancel"
-                    text: I18n.t("取消")
-                    compact: true
-                    iconName: "close"
                     onClicked: purgeConfirm.close()
+                    label: I18n.t("取消")
+                    iconName: "s_close"
                 }
-                CarButton {
+                IconButton {
                     objectName: "purgeConfirm"
-                    text: I18n.t("确认清空")
-                    iconName: "check"
-                    compact: true
-                    accent: true
+                    enabled: purgePin.text.length > 0 && !page.backupBusy
                     onClicked: page.confirmPurge()
+                    label: I18n.t("确认清空")
+                    iconName: "s_trash"
                 }
                 Item { Layout.fillWidth: true }
             }
-                }
-            }
+        }
+        onOpened: {
+            purgePin.text = ""
+            page.message = ""
         }
     }
 
@@ -2077,13 +2341,7 @@ Item {
         parent: Overlay.overlay
         // 键盘可见时上移，避免弹窗里的输入框被挡。
         x: parent ? (parent.width - width) / 2 : 0
-        y: {
-            const host = parent ? parent.Window.window : null
-            const kb = host ? host.virtualKeyboard : null
-            const centered = parent ? Math.max(0, (parent.height - height) / 2) : 0
-            if (!host || !kb || !kb.visible) return centered
-            return Math.max(0, Math.min(centered, host.height - kb.y - height - Theme.gap))
-        }
+                y: page.dialogY(avatarPicker)
         modal: true
         dim: true
         closePolicy: Popup.CloseOnEscape
@@ -2105,11 +2363,11 @@ Item {
                 CarText {
                     Layout.fillWidth: true
                     text: I18n.t("选择头像")
-                    fontPixelSize: Theme.title
+                    fontPixelSize: Theme.fontGroup; font.weight: Font.DemiBold
                     color: Theme.foreground
                 }
                 IconButton {
-                    iconName: "close"
+                    iconName: "s_close"
                     label: I18n.t("关闭")
                     onClicked: avatarPicker.close()
                 }
@@ -2127,12 +2385,15 @@ Item {
             RowLayout {
                 Layout.fillWidth: true
                 spacing: Theme.gap / 2
-                CarButton {
-                    text: I18n.t("主目录")
+                // 目录导航：文件夹回主目录、左箭头回上一级，图标已足够表意。
+                IconButton {
+                    iconName: "s_folder"
+                    label: I18n.t("主目录")
                     onClicked: page.avatarFolder = ""
                 }
-                CarButton {
-                    text: I18n.t("上一级")
+                IconButton {
+                    iconName: "s_chevron_left"
+                    label: I18n.t("上一级")
                     enabled: page.avatarFolder !== ""
                     onClicked: {
                         const cut = page.avatarFolder.lastIndexOf("/")
@@ -2203,7 +2464,7 @@ Item {
                 visible: avatarGrid.count === 0
                 text: I18n.t("没有图片")
                 color: Theme.outline
-                fontPixelSize: Theme.fontLabel
+                fontPixelSize: Theme.fontGroup
                 horizontalAlignment: Text.AlignHCenter
             }
 
@@ -2216,11 +2477,10 @@ Item {
                     fontPixelSize: Theme.fontNote
                     elide: Text.ElideRight
                 }
-                CarButton {
-                    text: I18n.t("取消")
+                IconButton {
                     onClicked: avatarPicker.close()
-                    compact: true
-                    iconName: "close"
+                    label: I18n.t("取消")
+                    iconName: "s_close"
                 }
             }
         }
@@ -2232,13 +2492,7 @@ Item {
         parent: Overlay.overlay
         // 键盘可见时上移，避免弹窗里的输入框被挡。
         x: parent ? (parent.width - width) / 2 : 0
-        y: {
-            const host = parent ? parent.Window.window : null
-            const kb = host ? host.virtualKeyboard : null
-            const centered = parent ? Math.max(0, (parent.height - height) / 2) : 0
-            if (!host || !kb || !kb.visible) return centered
-            return Math.max(0, Math.min(centered, host.height - kb.y - height - Theme.gap))
-        }
+                y: page.dialogY(selfDeleteDialog)
         modal: true
         dim: true
         closePolicy: Popup.NoAutoClose
@@ -2259,7 +2513,7 @@ Item {
             CarText {
                 Layout.fillWidth: true
                 text: I18n.t("永久删除我的账户？")
-                fontPixelSize: Theme.title
+                fontPixelSize: Theme.fontGroup; font.weight: Font.DemiBold
                 color: Theme.danger
                 wrapMode: Text.WordWrap
             }
@@ -2267,7 +2521,7 @@ Item {
                 Layout.fillWidth: true
                 text: I18n.t("此操作会永久删除：")
                 color: Theme.foreground
-                fontPixelSize: Theme.fontLabel
+                fontPixelSize: Theme.fontGroup
             }
             CarText {
                 Layout.fillWidth: true
@@ -2276,7 +2530,7 @@ Item {
                       + "• " + I18n.t("已绑定卡片与权限") + "\n"
                       + "• " + I18n.t("恢复码与登录锁定记录")
                 color: Theme.danger
-                fontPixelSize: Theme.fontLabel
+                fontPixelSize: Theme.fontGroup
                 wrapMode: Text.WordWrap
             }
             CarText {
@@ -2290,7 +2544,7 @@ Item {
                 Layout.fillWidth: true
                 text: I18n.t("账户删除后无法恢复。")
                 color: Theme.danger
-                fontPixelSize: Theme.fontLabel
+                fontPixelSize: Theme.fontGroup
                 wrapMode: Text.WordWrap
             }
             CarText {
@@ -2316,7 +2570,7 @@ Item {
                 id: selfDeleteError
                 Layout.fillWidth: true
                 color: Theme.danger
-                fontPixelSize: Theme.fontLabel
+                fontPixelSize: Theme.fontGroup
                 wrapMode: Text.WordWrap
             }
             RowLayout {
@@ -2330,19 +2584,18 @@ Item {
                     color: selfDeleteDialog.cooldown > 0 ? Theme.warning : Theme.danger
                     fontPixelSize: Theme.fontNote
                 }
-                CarButton {
-                    text: I18n.t("取消")
+                IconButton {
                     onClicked: selfDeleteDialog.close()
-                    compact: true
-                    iconName: "close"
+                    label: I18n.t("取消")
+                    iconName: "s_close"
                 }
-                CarButton {
+                IconButton {
                     id: selfDeleteConfirm
                     objectName: "deleteOwnConfirm"
-                    text: I18n.t("永久删除")
                     enabled: selfDeleteDialog.cooldown <= 0 && selfDeletePin.text.length > 0
-                    buttonColor: enabled ? Theme.dangerContainer : Theme.disabledSurface
                     onClicked: page.confirmOwnDelete()
+                    label: I18n.t("永久删除")
+                    iconName: "s_trash"
                 }
             }
         }
@@ -2369,13 +2622,7 @@ Item {
         parent: Overlay.overlay
         // 键盘可见时上移，避免弹窗里的输入框被挡。
         x: parent ? (parent.width - width) / 2 : 0
-        y: {
-            const host = parent ? parent.Window.window : null
-            const kb = host ? host.virtualKeyboard : null
-            const centered = parent ? Math.max(0, (parent.height - height) / 2) : 0
-            if (!host || !kb || !kb.visible) return centered
-            return Math.max(0, Math.min(centered, host.height - kb.y - height - Theme.gap))
-        }
+                y: page.dialogY(accountManager)
         modal: true
         dim: true
         closePolicy: Popup.CloseOnEscape
@@ -2398,11 +2645,11 @@ Item {
                 CarText {
                     Layout.fillWidth: true
                     text: I18n.t("账户管理")
-                    fontPixelSize: Theme.title
+                    fontPixelSize: Theme.fontGroup; font.weight: Font.DemiBold
                     color: Theme.foreground
                 }
                 IconButton {
-                    iconName: "close"
+                    iconName: "s_close"
                     label: I18n.t("关闭")
                     onClicked: accountManager.close()
                 }
@@ -2456,10 +2703,10 @@ Item {
                                     elide: Text.ElideRight
                                     maximumLineCount: 1
                                 }
-                                CarButton {
-                                    text: I18n.t("删除账户")
-                                    buttonColor: Theme.dangerContainer
+                                IconButton {
                                     onClicked: page.openAdminDelete(accountRow.modelData)
+                                    label: I18n.t("删除账户")
+                                    iconName: "s_trash"
                                 }
                             }
                         }
@@ -2474,16 +2721,17 @@ Item {
                 }).length === 0
                 text: I18n.t("没有其他账户")
                 color: Theme.outline
-                fontPixelSize: Theme.fontLabel
+                fontPixelSize: Theme.fontGroup
                 horizontalAlignment: Text.AlignHCenter
             }
 
             RowLayout {
                 Layout.fillWidth: true
                 Item { Layout.fillWidth: true }
-                CarButton {
-                    text: I18n.t("关闭")
+                IconButton {
                     onClicked: accountManager.close()
+                    label: I18n.t("关闭")
+                    iconName: "s_close"
                 }
             }
         }
@@ -2496,13 +2744,7 @@ Item {
         parent: Overlay.overlay
         // 键盘可见时上移，避免弹窗里的输入框被挡。
         x: parent ? (parent.width - width) / 2 : 0
-        y: {
-            const host = parent ? parent.Window.window : null
-            const kb = host ? host.virtualKeyboard : null
-            const centered = parent ? Math.max(0, (parent.height - height) / 2) : 0
-            if (!host || !kb || !kb.visible) return centered
-            return Math.max(0, Math.min(centered, host.height - kb.y - height - Theme.gap))
-        }
+                y: page.dialogY(adminDeleteDialog)
         modal: true
         dim: true
         closePolicy: Popup.NoAutoClose
@@ -2523,7 +2765,7 @@ Item {
             CarText {
                 Layout.fillWidth: true
                 text: I18n.t("管理员删除账户")
-                fontPixelSize: Theme.title
+                fontPixelSize: Theme.fontGroup; font.weight: Font.DemiBold
                 color: Theme.danger
             }
             CarText {
@@ -2539,7 +2781,7 @@ Item {
                       + I18n.t("加密数据库与全部读数") + " / " + I18n.t("头像与个人设置") + " / "
                       + I18n.t("已绑定卡片与权限") + " / " + I18n.t("恢复码与登录锁定记录")
                 color: Theme.foreground
-                fontPixelSize: Theme.fontLabel
+                fontPixelSize: Theme.fontGroup
                 wrapMode: Text.WordWrap
             }
             CarText {
@@ -2572,7 +2814,7 @@ Item {
                 id: adminDeleteError
                 Layout.fillWidth: true
                 color: Theme.danger
-                fontPixelSize: Theme.fontLabel
+                fontPixelSize: Theme.fontGroup
                 wrapMode: Text.WordWrap
             }
             RowLayout {
@@ -2586,20 +2828,19 @@ Item {
                     color: adminDeleteDialog.cooldown > 0 ? Theme.warning : Theme.danger
                     fontPixelSize: Theme.fontNote
                 }
-                CarButton {
-                    text: I18n.t("取消")
+                IconButton {
                     onClicked: adminDeleteDialog.close()
-                    compact: true
-                    iconName: "close"
+                    label: I18n.t("取消")
+                    iconName: "s_close"
                 }
-                CarButton {
+                IconButton {
                     id: adminDeleteConfirm
                     objectName: "adminDeleteConfirm"
-                    text: I18n.t("永久删除")
                     enabled: adminDeleteDialog.cooldown <= 0 && adminPin.text.length > 0
                              && adminConfirmName.text.length > 0
-                    buttonColor: enabled ? Theme.dangerContainer : Theme.disabledSurface
                     onClicked: page.confirmAdminDelete()
+                    label: I18n.t("永久删除")
+                    iconName: "s_trash"
                 }
             }
         }
@@ -2658,19 +2899,22 @@ Item {
                 onKeyboardRequested: page.keyboardRequested()
                 onAccepted: page.submitRename()
             }
-            CarText { id: renameError; Layout.fillWidth: true; color: Theme.danger; fontPixelSize: Theme.fontLabel; wrapMode: Text.Wrap }
+            CarText { id: renameError; Layout.fillWidth: true; color: Theme.danger; fontPixelSize: Theme.fontGroup; wrapMode: Text.Wrap }
             RowLayout {
                 Layout.fillWidth: true
                 spacing: Theme.gap / 2
                 Item { Layout.fillWidth: true }
-                CarButton { text: I18n.t("取消"); onClicked: { page.keyboardDismissed(); renameDialog.close() } }
-                CarButton {
+                IconButton {
+                    iconName: "s_close"
+                    label: I18n.t("取消")
+                    onClicked: { page.keyboardDismissed(); renameDialog.close() }
+                }
+                IconButton {
                     objectName: "renameOwnConfirm"
-                    text: I18n.t("保存")
                     enabled: renameField.text.trim().length >= 2
                     onClicked: page.submitRename()
-                    compact: true
-                    iconName: "close"
+                    label: I18n.t("保存")
+                    iconName: "s_check"
                 }
             }
         }

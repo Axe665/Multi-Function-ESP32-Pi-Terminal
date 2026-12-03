@@ -22,10 +22,12 @@ RightSlidePage {
         {
             key: "developers", name: I18n.t("开发者"), icon: "developer_board", color: "#4c9dff",
             rows: [
-                { name: "范姜赫", badge: "范", tag: I18n.t("开发") },
-                { name: "李思源", badge: "李", tag: I18n.t("开发") },
-                { name: "庄燊镕", badge: "庄", tag: I18n.t("开发") },
-                { name: "丁嘉霖", badge: "丁", tag: I18n.t("开发") }
+                // 2026-12-02：开发者名单改为 GitHub 账号形式（保留 @ 前缀，便于对上仓库）。
+                // badge 取首字符，与原来中文姓氏取姓的做法一致。
+                { name: "@Axe665", badge: "A", tag: I18n.t("开发") },
+                { name: "@SomaRia-Meta", badge: "S", tag: I18n.t("开发") },
+                { name: "@2644573550-code", badge: "2", tag: I18n.t("开发") },
+                { name: "@gggitj", badge: "G", tag: I18n.t("开发") }
             ]
         },
         {
@@ -403,7 +405,9 @@ RightSlidePage {
         z: 60
         groups: root.openSourceGroups
         // 游戏里的「退出」= 关整个致谢页，回到关于本机。
-        onClosed: { root.forceActiveFocus(); root.open = false; root.closeRequested() }
+        // 这里不要写 root.open = false：open 绑定在宿主上，直接赋值会破坏绑定，
+        // 下一次宿主把它置 true 时页面再也不会打开。
+        onClosed: { root.forceActiveFocus(); root.closeRequested() }
     }
 
     // 页面一打开就进游戏；致谢列表退居二线，从游戏的「查看致谢」进。

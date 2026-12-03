@@ -182,6 +182,11 @@ private slots:
         // 240ms 滑入 + 布局余量。
         QTest::qWait(400);
 
+        // 2026-12 起「关于本机」拆成三段（本机 / 设备信息 / 软件与更新）：
+        // 版本号与致谢入口都在第三段，先切过去再跑彩蛋。
+        page->setProperty("currentIndex", 2);
+        QTest::qWait(300);
+
         // 彩蛋：默认不出现入口，连点版本号 5 次才放出来。
         auto *entry = findItemByObjectName(page, QStringLiteral("creditsEntry"));
         QVERIFY2(entry, "credits entry row missing");
@@ -200,77 +205,60 @@ private slots:
         collectTexts(page, &texts);
         const QString joined = texts.join(QStringLiteral(" | "));
         QVERIFY2(joined.contains(QStringLiteral("开发者与感谢")), qPrintable(joined));
-        // 入口在「设备信息」之后，先把滚动区滚到它，截图才看得到。
-        auto *aboutFlick = findItemByObjectName(page, QStringLiteral("aboutDeviceFlick"));
-        QVERIFY(aboutFlick);
-        const qreal entryY = entry->mapToItem(page, QPointF(0, 0)).y();
-        if (entryY > 520) {
-            const qreal target = aboutFlick->property("contentY").toReal() + entryY - 320;
-            aboutFlick->setProperty("contentY", target);
-            QTest::qWait(200);
-        }
+        // 2026-12 起页面嵌在设置页右栏、滚动归宿主，页面内不再有 aboutDeviceFlick。
+        // 截图只作为人工复核用，不再自己滚滚动区。
+        QVERIFY(entry);
         window.grabWindow().save(QStringLiteral("/tmp/about-with-credits.png"));
 
-        // 打开名单页：先按真实鼠标点击入口行（覆盖 MouseArea 接线），
-        // 滑入结束后默认停在开发者分组。
+        // 入口现在向宿主请求「全屏致谢页」（Main 层显示）：嵌在设置右栏里游戏太小。
+        QSignalSpy creditsSpy(page, SIGNAL(creditsRequested()));
         const QPoint clickAt = entry->mapToScene(QPointF(entry->width() / 2, entry->height() / 2)).toPoint();
         QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, clickAt);
+        QTest::qWait(150);
+        QCOMPARE(creditsSpy.count(), 1);
+
+        // 致谢页本身单独加载验证（它是窗口层全屏页，不再挂在关于本机里）。
+        QQmlComponent creditsComp(
+            &engine, QUrl(QStringLiteral("qrc:/qt/qml/OrangePiTerminal/CreditsPage.qml")));
+        QVERIFY2(creditsComp.isReady(), qPrintable(creditsComp.errorString()));
+        QScopedPointer<QObject> creditsObj(creditsComp.createWithInitialProperties(
+            {{QStringLiteral("width"), 1024}, {QStringLiteral("height"), 600}}));
+        QVERIFY2(creditsObj, qPrintable(creditsComp.errorString()));
+        auto *creditsPage = qobject_cast<QQuickItem *>(creditsObj.data());
+        QVERIFY(creditsPage);
+        creditsPage->setParentItem(window.contentItem());
+        creditsPage->setProperty("open", true);
         QTest::qWait(400);
-        QCOMPARE(page->property("creditsOpen").toBool(), true);
-        QTest::qWait(400);
+
         QStringList devTexts;
-        collectTexts(page, &devTexts);
+        collectTexts(creditsPage, &devTexts);
         const QString devJoined = devTexts.join(QStringLiteral(" | "));
-        QVERIFY2(devJoined.contains(QStringLiteral("范姜赫")), qPrintable(devJoined));
-        QVERIFY2(devJoined.contains(QStringLiteral("丁嘉霖")), qPrintable(devJoined));
-        // 注意：两个分段的 QML 节点同时存在于树里（靠 opacity 切换），
-        // 文本收集无法区分显隐，所以「默认不显示开源分类」改由 tab 属性断言。
-        window.grabWindow().save(QStringLiteral("/tmp/credits-developer.png"));
+        QVERIFY2(devJoined.contains(QStringLiteral("@Axe665")), qPrintable(devJoined));
+        QVERIFY2(devJoined.contains(QStringLiteral("@gggitj")), qPrintable(devJoined));
 
         // 切到「感谢」分段。
-        auto *credits = findItemByObjectName(page, QStringLiteral("creditsPageHost"));
-        QVERIFY(credits);
-        credits->setProperty("tab", 1);
+        creditsPage->setProperty("tab", 1);
         QTest::qWait(300);
         QStringList thanksTexts;
-        collectTexts(page, &thanksTexts);
+        collectTexts(creditsPage, &thanksTexts);
         const QString thanksJoined = thanksTexts.join(QStringLiteral(" | "));
         QVERIFY2(thanksJoined.contains(QStringLiteral("平台与框架")), qPrintable(thanksJoined));
         QVERIFY2(thanksJoined.contains(QStringLiteral("工具与参考")), qPrintable(thanksJoined));
-        // CreditsPage 的滚动条是 ScrollBar.vertical 的内联实例，没有 objectName；
-        // 原来按 creditsScrollBar 找它是一条永远失败的失效断言，改成纯截图留证。
         window.grabWindow().save(QStringLiteral("/tmp/credits-thanks.png"));
 
-        // 页面现在默认是游戏，致谢列表是从游戏点「查看致谢」进来的二级：
-        // 列表的返回箭头回到游戏，关页由游戏的「退出」负责。
-        auto *game = findItemByObjectName(page, QStringLiteral("creditsBreakout"));
+        // 页面打开默认进游戏。
+        auto *game = findItemByObjectName(creditsPage, QStringLiteral("creditsBreakout"));
         QVERIFY2(game, "breakout layer missing");
         QVERIFY2(game->property("opened").toBool(), "credits page must open into the game");
-        // 先去「查看致谢」（游戏层 z:60 盖着整页，不收起就点不到列表的返回键）
-        game->setProperty("opened", false);
-        QTest::qWait(200);
-        auto *back = findItemByObjectName(page, QStringLiteral("creditsBack"));
-        QVERIFY2(back, "credits back button missing");
-        const QPoint backAt = back->mapToScene(QPointF(back->width() / 2, back->height() / 2)).toPoint();
-        QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, backAt);
-        QTest::qWait(400);
-        QVERIFY2(game->property("opened").toBool(), "back from list must return to the game");
-        QCOMPARE(page->property("creditsOpen").toBool(), true);
 
-        // 这一页没有独立的「取消」按钮，只有返回箭头；cancelRequested 信号
-        // 在 CreditsPage.qml 里声明了但从未 emit。原来按 creditsCancel 找控件的
-        // 断言是失效的，关闭语义已由上面的返回箭头用例覆盖。
-
-        // 再触发一次，供最后一段验证「关闭关于本机时名单页一并收起」。
-        for (int i = 0; i < 5; ++i) QMetaObject::invokeMethod(page, "registerVersionTap");
-        page->setProperty("creditsOpen", true);
-        QTest::qWait(400);
-
-        // 关闭关于本机：名单页必须一起收起。
-        page->setProperty("open", false);
+        // 回归：游戏里的「退出」只发 closeRequested，不能直接写 open（会破坏宿主绑定）。
+        // 关掉再打开必须还能显示——之前第二次点入口没反应就是这个原因。
+        creditsPage->setProperty("open", false);
         QTest::qWait(350);
-        QVERIFY(!credits->property("shown").toBool());
-        QCOMPARE(page->property("creditsOpen").toBool(), false);
+        QVERIFY(!creditsPage->property("shown").toBool());
+        creditsPage->setProperty("open", true);
+        QTest::qWait(400);
+        QVERIFY2(creditsPage->property("shown").toBool(), "reopening the credits page must work");
     }
 };
 

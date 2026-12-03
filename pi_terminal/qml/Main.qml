@@ -38,14 +38,16 @@ ApplicationWindow {
     property int appBackdropRefreshCount:0
     readonly property Item panelBlurTexture:panelBlurCache.activeTexture
     property bool blurInputReady:false
-    property bool connectionSettingsOpen:false
+    // 致谢页（含依赖打砖块彩蛋）挂在窗口层全屏显示：它是彩蛋页，
+    // 嵌在设置右栏里只有几百像素高，游戏没法玩。
+    property bool creditsFullOpen:false
     property bool developerPanelOpen:false
     property bool testModeOpen:false
     property bool aboutDeviceOpen:false
     property bool networkPermissionsOpen:false
     property bool startupInterfaceReady:false
     property bool startupComplete:false
-    // 删账户的等待层是否正在显示（由 userSecurityView 的 accountDeleted 打开）。
+    // 删账户的等待层是否正在显示（由用户页的 accountDeleted 打开）。
     property bool deletingAccount:false
     // 键盘避让：聚焦输入框被浮动键盘盖住时，内容整体上移刚好的距离。
     // 宠物菜单那套是「缩小容器到键盘上方」，全屏页面不能缩，只能位移。
@@ -74,6 +76,17 @@ ApplicationWindow {
     KeyboardAvoid {
         id: keyboardAvoid
         pageEnabled: win.keyboardAvoidEnabled
+        // 这行是键盘避让此前完全失效的根因：keyboardTop 从没被赋过值，
+        // 一直是 1e9，recompute() 第一句就 return 了。
+        keyboardTop: screenKeyboard.visible ? screenKeyboard.y : 1e9
+    }
+    // 键盘一显示就把当前聚焦的输入框交给避让引擎，不需要每个 show() 调用点自己接。
+    Connections {
+        target: screenKeyboard
+        function onVisibleChanged() {
+            if (screenKeyboard.visible) keyboardAvoid.report(win.activeFocusItem)
+            else keyboardAvoid.report(null)
+        }
     }
     // 数字密码键盘：纯数字密码框（CarField.kind === "pin"）用它，与文字键盘互斥。
     NumberPad {
@@ -767,11 +780,11 @@ ApplicationWindow {
         }
         if(spec.musicScenario) Qt.callLater(function() { findControl(win.contentItem,"musicPlayerPage").auditMusicScenario(spec.musicScenario) })
         if(spec.wallpaperAfterOpen){
-            if(!spec.page)auditPage(1)
+            if(!spec.page)auditPage(2)
             Qt.callLater(function(){systemTools.setWallpaper(spec.wallpaperAfterOpen)})
         }
         if(spec.resetWallpaperAfterOpen){
-            if(!spec.page)auditPage(1)
+            if(!spec.page)auditPage(2)
             Qt.callLater(function(){systemTools.setWallpaper("")})
         }
         if(spec.picker)findControl(win.contentItem,"wallpaperChoose").clicked()
@@ -795,8 +808,12 @@ ApplicationWindow {
         if(spec.editorScenario) {auditPage(8);noteEditor.text=documentFormatter.richText("Material Design\nRaspberry Pi document",false);noteEditor.select(0,8);documentFormatter.format(noteEditor.textDocument,0,8,"bold");noteEditor.select(0,0)}
         if(spec.fileEditor) {filePath="preview.html";fileEditable=true;viewer.text=documentFormatter.richText("Document preview\nRaspberry Pi",false);fileDialog.open()}
         if(spec.energyToggles) {
+            // 开发者页改成按需创建后不一定在树上；拿不到就跳过，不让审计抛异常。
             const sw=findControl(win.contentItem,"energySwitch")
-            for(let i=0;i<spec.energyToggles;++i){sw.clicked();repairEnergyTrace.push(systemTools.energySaving)}
+            for(let i=0;i<spec.energyToggles;++i){
+                if(!sw) break
+                sw.clicked();repairEnergyTrace.push(systemTools.energySaving)
+            }
         }
         if(spec.keyboard){
             if(spec.keyboardInput){noteEditor.text="";noteEditor.forceActiveFocus()}
@@ -854,7 +871,7 @@ ApplicationWindow {
         }
         return JSON.stringify({energy:systemTools.energySaving,language:systemTools.uiLanguage,
             startup:JSON.parse(startupSnapshot()),
-            energySwitch:findControl(win.contentItem,"energySwitch").checked,energyTrace:repairEnergyTrace,
+            energySwitch:(function(){const s=findControl(win.contentItem,"energySwitch");return s?s.checked:systemTools.energySaving})(),energyTrace:repairEnergyTrace,
             wallpaperReady:homeWallpaper.status===Image.Ready,wallpaperUrl:systemTools.wallpaper.toString(),wallpaperBlur:findControl(win.contentItem,"customWallpaperBlur").visible,
             homeBlur:findControl(win.contentItem,"customWallpaperBlur").visible||findControl(win.contentItem,"backgroundGpuBlur").visible,
             appBlur:appShell.visible&&findControl(win.contentItem,"windowBackdropBlur").visible&&findControl(win.contentItem,"moduleBackgroundBlur").visible,
@@ -1040,17 +1057,23 @@ ApplicationWindow {
     property bool adviceUsbExportOk:false
     // 设置主页的二级页索引：-1 = 主页；0..9 = 分类页。
     property int settingsSection:-1
+    // 新设置页（分栏）当前选中的分类下标，与 settingsSection 分工：
+    // 前者是常驻状态，后者只用于「这个分类仍走旧滑入页」的场景。
+    property int settingsCategory:0
+    // 设置页实例：显示分类的「样式」设置需要读写它的布局模式。
+    // id 不是属性，外部组件拿不到，这里显式暴露一份；
+    // 赋值放在 SettingsPage 的 onCompleted 里——构造函数阶段它还不存在。
+    property var settingsShellRef: null
+    // 新显示页「选择图片」复用现有 wallpaperPicker，screenshot 回归里那条断言依赖它。
+    function openWallpaperPicker() { wallpaperPicker.open() }
+    // 全部分类都已迁进分栏，没有「还在旧界面里」的分类了。
+    // 保留函数只为旧调用点不炸；新代码直接写 settingsCategory。
+    function openLegacyCategory(index) { win.settingsCategory = index }
     // 合并分类内的子卡下标：显示与个性化 4 张、安全与隐私 3 张。
     property int settingsDisplaySub:0
     property int settingsSecuritySub:0
-    // 审计/预览用：先存起来，等设置页组件创建完再落进 settingsSection
-    // （组件自己的 Component.onCompleted 会把 settingsSection 复位成 -1）。
-    property int pendingSettingsSection:-1
     // 审计/截图用：设置页加载完成后直接落到三级子页（"display" / "security"）。
     property string pendingSettingsSub:""
-    // 建议设置页开关。页内层级（分类列表 / 详情）由页面自己的 pickedSection 管，
-    // 这里不再另存一份（原来的 adviceSettingsPick / adviceSettingsSection 从未被读取，已删）。
-    property bool adviceSettingsOpen:false
     // 电源显示：桥板 MAX17043 遥测优先，未接电量计时回落到 sysfs。
     // 底栏、设备快捷设置面板、关于本机共用这一份，避免两处对不上。
     readonly property var powerDisplayStatus: {
@@ -1627,8 +1650,7 @@ ApplicationWindow {
     readonly property string defaultBrowserUrl: "about:blank"
     Timer { interval: 1000; running: true; repeat: true; onTriggered: win.clockTick++ }
     function builtin(page) {
-        const entry = ({1:{entryId:"connections",title:I18n.t("连接管理"),iconName:"lan",accentColor:"#ad8cff",route:1,instance:"",ready:true},
-                 2:{entryId:"browser",title:I18n.t("浏览器"),iconName:"language",accentColor:"#4fd4a4",route:2,instance:"",ready:true},
+        const entry = ({2:{entryId:"browser",title:I18n.t("浏览器"),iconName:"language",accentColor:"#4fd4a4",route:2,instance:"",ready:true},
                  3:{entryId:"files",title:I18n.t("文件"),iconName:"folder",accentColor:"#ffbd54",route:3,instance:"",ready:true},
                  4:{entryId:"settings",title:I18n.t("设置"),iconName:"settings",accentColor:"#4c9dff",route:4,instance:"",ready:true},
                  6:{entryId:"calculator",title:I18n.t("计算器"),iconName:"apps",accentColor:"#ff9d37",route:6,instance:"",ready:true},
@@ -1647,7 +1669,7 @@ ApplicationWindow {
         // 只在访客分支才带这个键会让登录后残留 true（实测灰卡不消退）。
         if (!entry) return entry
         const guest = typeof sessionManager !== "undefined" && sessionManager && sessionManager.guestSession
-        const restricted = !!guest && (page === 3 || page === 4 || page === 15)
+        const restricted = !!guest && (page === 3 || page === 15)
         return ({entryId:entry.entryId, title:entry.title, iconName:entry.iconName,
                  accentColor:entry.accentColor, route:entry.route, instance:entry.instance,
                  ready:entry.ready, restricted:restricted})
@@ -1687,14 +1709,9 @@ ApplicationWindow {
     function closeAuxiliaryPanels(immediate) {
         win.aboutDeviceOpen=false
         win.networkPermissionsOpen=false
-        win.connectionSettingsOpen=false
+        win.creditsFullOpen=false
         win.developerPanelOpen=false
         win.testModeOpen=false
-        // 建议设置页也是"应用级"浮层。旧实现漏了它：切应用/最小化/关闭之后它还留在
-        // adviceSettingsOpen=true，页面就压在新打开的应用上面，用户只能一步步退回设置。
-        win.adviceSettingsOpen=false
-        // 层级一并收回分类列表，否则下次打开会停在上次那一页。
-        if (adviceSettingsPage) adviceSettingsPage.pickedSection=-1
         // P1-4：权限/认证/证书弹窗也是"应用级"浮层，切应用、最小化、关闭时必须收起。
         // 旧实现完全不碰它们：浏览器里弹出的授权框会盖到下一个应用上，
         // 且 pending* 一直被占着，回到浏览器时新请求排队排不进去。
@@ -1729,14 +1746,11 @@ ApplicationWindow {
         browserAuthPassword.text=""
         if (!immediate) return
         closePopupsUnder(settingsPageLoader.item)
-        closePopupsUnder(aboutDevicePage)
         closePopupsUnder(networkPermissionsPageLoader.item)
-        closePopupsUnder(connectionSettingsPage)
+        if (creditsFullPage) creditsFullPage.hideImmediately()
         closePopupsUnder(developerPanel)
         closePopupsUnder(testModePanel)
-        if (aboutDevicePage) aboutDevicePage.hideImmediately()
         if (networkPermissionsPageLoader.item) networkPermissionsPageLoader.item.hideImmediately()
-        if (connectionSettingsPage) connectionSettingsPage.hideImmediately()
         if (developerPanel) developerPanel.hideImmediately()
         if (testModePanel) testModePanel.hideImmediately()
     }
@@ -2060,8 +2074,8 @@ ApplicationWindow {
     // 所以这里按 route 再判一次，不能只依赖卡片上的灰显状态。
     function guestRestricted(entry) {
         if (!entry || entry.instance || !sessionManager.guestSession) return false
-        return entry.restricted === true || entry.route === 3
-                || entry.route === 4 || entry.route === 15
+        // 设置对访客放行：里面只保留「设备与模块」，用来断开/重试模块。
+        return entry.restricted === true || entry.route === 3 || entry.route === 15
     }
     function openVoiceSettings() {
         // 语音音色已从主界面移入设置：从这里进入同一个二级页面（route 13）。
@@ -2121,17 +2135,6 @@ ApplicationWindow {
     function go(page) {if(page===0)closeApp();else launch(builtin(page),width/2,contentItem.height/2)}
     // 设备绑定（§4.5）：扫描到的已绑定设备只做提示，不替代 attach 判定。
     // 最多显示前两台，避免一行拼出超长文本；空列表返回空串由 visible 隐藏。
-    function boundDevicePresenceText() {
-        // 登录后不再做 mDNS/BLE 扫描（模块插在桥板上时它根本不广播），所以这条
-        // 不再是"已发现"，而是如实汇报"本账户绑了几台"。点它进"我的设备"。
-        const list=deviceBindingUi.boundDevices
-        if(!list || list.length===0)return ""
-        let recent=0
-        for(let i=0;i<list.length;++i)if(list[i].recent)++recent
-        return I18n.t("已绑定 ")+list.length+I18n.t(" 台设备")
-               + (recent>0 ? "，"+I18n.t("%1 台在位").arg(recent) : "")
-               + I18n.t(" · 我的设备")
-    }
     // P1-1(a)：广告过滤注入需要"按标签序号取回 WebEngineView"。
     // 原实现在 Window 根作用域的 Connections 里直接引用 browserRepeater，
     // 而该 Repeater 声明在 browserViewLoader 的 sourceComponent 内部，
@@ -2867,7 +2870,7 @@ ApplicationWindow {
     function connectionStateLabel(state) { return connectionManager.stateLabel(state) }
     function stateText(state) { return I18n.t(connectionManager.stateLabel(state)) }
     // 应用卡片的默认顺序（内置应用）；编辑模式确认后会以 layout/apps 覆盖。
-    readonly property var appDefaultRoutes: [2,3,1,4,6,7,8,9,10,12,14,11]
+    readonly property var appDefaultRoutes: [2,3,4,6,7,8,9,10,12,14,11]
     readonly property var appDefaultOrder: {
         const ids = []
         for (let route of appDefaultRoutes) ids.push(builtin(route).entryId)
@@ -3461,18 +3464,20 @@ ApplicationWindow {
     // 加参数会让原来的 auditPage(QVariant) 调用全部失效。
     function auditPageWithSettings(page, settingsSection) {
         if(Number(page)===4 && settingsSection!==undefined && Number(settingsSection)>=0)
-            win.pendingSettingsSection=Number(settingsSection)
+            // 分类全部在分栏里，只需要落 settingsCategory。旧滑入页已停用，
+            // 再写 settingsSection 会把那张空壳页拉起来盖住分栏。
+            win.settingsCategory=Number(settingsSection)
         auditPage(page)
     }
     // 截图/审计入口：打开页面内的二级面板（不改业务状态，只用于看布局）。
     // 目前支持 advice-history / advice-settings。
     function auditPanel(name) {
         if(name==="developer") { win.developerPanelOpen=true; return true }
-        // 致谢页平时是「关于本机」连点版本号的彩蛋，截图/审计需要直接打开它。
+        // 致谢页是「关于本机」连点版本号的彩蛋。关于本机已嵌进设置右栏，
+        // 这里只负责把设置页切到该分类，彩蛋本身仍需真手点。
         if(name==="credits") {
-            win.aboutDeviceOpen=true
-            aboutDevicePage.creditsRevealed=true
-            aboutDevicePage.creditsOpen=true
+            win.section=4
+            win.settingsCategory=12
             return true
         }
         if(name==="test-mode") { win.testModeOpen=true; return true }
@@ -3894,8 +3899,9 @@ ApplicationWindow {
                 x:Theme.margin;y:Theme.margin
                 width:Math.max(240,parent.width-Theme.margin*2)
                 spacing:Theme.gap/2
-                IconButton {objectName:"adviceModuleBack";iconName:"arrow_back";label:I18n.t("返回");onClicked:win.closeAdviceModule()}
-                CarText {Layout.fillWidth:true;heading:true;elide:Text.ElideRight;text:adviceModulePanel.moduleTitle}
+                IconButton {objectName:"adviceModuleBack";iconName:"s_chevron_left";label:I18n.t("返回");onClicked:win.closeAdviceModule()}
+                CarText {Layout.fillWidth:true;fontPixelSize:Theme.fontGroup;font.weight:Font.DemiBold
+                         elide:Text.ElideRight;text:adviceModulePanel.moduleTitle}
             }
             Flickable {
                 id:adviceModuleFlick
@@ -3943,14 +3949,31 @@ ApplicationWindow {
         onCloseRequested:opened=false
         // 模块页里的卡片被点开：整屏覆盖显示模块页面。
         onModulePageRequested:function(instance){win.openAdviceModule(instance)}
-        // 面板底部两个入口都进「智能建议与模型」设置页，而不是只停在设置首页。
-        // 先切到设置应用当背景，再滑入建议设置页；用 callLater 等切换完成，
-        // 否则滑入动画会被页面切换覆盖。
+        // 面板顶栏入口进「智能建议」设置页：切到设置应用再把分类落到索引 8。
+        // 智能建议已并入设置分栏，不再有独立的滑入页。
         onSettingsRequested:{
             adviceWidgetPanel.opened=false
             go(4)
-            Qt.callLater(function(){ win.adviceSettingsOpen=true })
+            // 智能建议在左栏第 9 项（索引 8）；6 是浏览器，旧分类时代的残留。
+            Qt.callLater(function(){ win.settingsCategory = 8 })
         }
+    }
+
+    CreditsPage {
+        id:creditsFullPage
+        objectName:"creditsFullPage"
+        anchors.fill:parent
+        z:42000
+        open:win.creditsFullOpen
+        onCloseRequested:win.creditsFullOpen=false
+    }
+
+    // 性能监控浮层：铺满整个内容区，自己按四个角定位。
+    // z 压过锁屏(20000)与键盘(36000)，但它是 enabled:false 的，不接收任何触摸。
+    PerformanceOverlay {
+        id:performanceOverlay
+        objectName:"performanceOverlay"
+        anchors.fill:parent
     }
 
     Item {
@@ -3994,7 +4017,7 @@ ApplicationWindow {
                 // 关闭/最小化/最大化已挪进浏览器地址栏行（见 browserPage 内）。
                 visible:!videoFullscreen && !webFullscreen && win.section!==2
                 anchors.left:parent.left;anchors.right:parent.right;anchors.top:parent.top;height:Theme.hit;spacing:Theme.gap
-                 AppIcon {visible:!narrow;iconName:appIcon;accentColor:({connections:"#ad8cff",browser:"#4fd4a4",files:"#ffbd54",settings:"#4c9dff",calculator:"#ff9d37",paint:"#ff6584",notes:"#36c8db",music:"#d889e8",video:"#65c9bd"})[appEntryId] || "#85deff";Layout.preferredWidth:36*uiScale;Layout.preferredHeight:36*uiScale}
+                 AppIcon {visible:!narrow;iconName:appIcon;accentColor:({browser:"#4fd4a4",files:"#ffbd54",settings:"#4c9dff",calculator:"#ff9d37",paint:"#ff6584",notes:"#36c8db",music:"#d889e8",video:"#65c9bd"})[appEntryId] || "#85deff";Layout.preferredWidth:36*uiScale;Layout.preferredHeight:36*uiScale}
                 CarText {text:appTitle;heading:true;Layout.fillWidth:true;maximumLineCount:1;elide:Text.ElideRight}
                 IconButton {visible:!narrow;iconName:"minimize";label:I18n.t("最小化应用窗口");onClicked:minimizeApp()}
             IconButton {visible:!narrow;iconName:appMaximized?"close_fullscreen":"fullscreen";label:appMaximized?I18n.t("恢复应用窗口"):I18n.t("最大化应用窗口");onClicked:toggleMaximize()}
@@ -4017,104 +4040,10 @@ ApplicationWindow {
                 NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
             }
         }
-        // MODULES: wrap toolbar controls, never compress a single fixed row.
+        // 连接管理已并入「设置 → 设备与模块」，这里只留一个占位项：
+        // StackLayout 的索引按 section 编号固定，删掉这一项会让所有应用页错位。
         Item {
         id:connectionPageRoot
-        Flickable {
-            id:moduleFlick; objectName:"connectionPage"; anchors.fill:parent; clip:true; contentWidth:width
-            contentHeight:connectionPageLoader.item ? connectionPageLoader.item.implicitHeight : 0
-            boundsBehavior:Flickable.StopAtBounds; flickableDirection:Flickable.VerticalFlick
-            // This page is hidden while any other module is open. Building its
-            // wrapped column at a transient 313x149 size made Qt 6.5 abort a
-            // polish loop; keep it unloaded until the connections page is open.
-            Loader {
-                id:connectionPageLoader
-                width:moduleFlick.width
-                active:win.section===1 && win.phase!=="home"
-                sourceComponent:Component {
-            ColumnLayout {
-                id:moduleColumn; width:moduleFlick.width; spacing:Theme.gap
-                // 设备绑定（§4.5）：登录后扫描到的已绑定设备只在这里提示，
-                // 不参与 attach 判定。单行 + 省略号，1024×600 不额外占高。
-                CarText {
-                    objectName:"boundDevicePresence"
-                    visible:deviceBindingUi.boundDevices.length>0
-                    Layout.fillWidth:true
-                    maximumLineCount:1
-                    elide:Text.ElideRight
-                    fontPixelSize:Theme.fontCaption
-                    subdued:true
-                    text:win.boundDevicePresenceText()
-                    // 点这一行进「连接设置 → 我的设备」：这里只是摘要，管理在那边。
-                    MouseArea {
-                        anchors.fill:parent
-                        cursorShape:Qt.PointingHandCursor
-                        onClicked:{
-                            // 「安全状态」已从连接设置移除，分类索引整体前移一位：
-                            // 我的设备从 3 变成 2。
-                            connectionSettingsPage.section=2
-                            win.connectionSettingsOpen=true
-                        }
-                    }
-                }
-                RowLayout { Layout.fillWidth:true; spacing:Theme.gap
-                    CarText {text:I18n.t("这里只管理连接。模块功能请从主页图标打开。");Layout.fillWidth:true;subdued:true}
-                    // 访客只灰显（图标小，不加锁角标），点击弹无权限。
-                    IconButton {objectName:"connectionSettingsGear";iconName:"settings"
-                        opacity:sessionManager.guestSession?0.4:1
-                        label:I18n.t("连接设置")
-                        onClicked: sessionManager.guestSession ? restrictedNotice.show(I18n.t("连接设置"))
-                                                               : win.connectionSettingsOpen=true}
-                }
-                Flow {
-                    visible:desktopDebug; Layout.fillWidth:true; spacing:Theme.gap
-                    IconButton {iconName:"apps";label:I18n.t("插入示例");onClicked:connectionManager.attach({event:"attach",module_id:80,module_instance:"desktop-demo"})}
-                    IconButton {iconName:"close";label:I18n.t("拔出触点");onClicked:connectionManager.attach({event:"detach",module_id:80,module_instance:"desktop-demo"})}
-                    IconButton {iconName:"close";label:I18n.t("结束会话");onClicked:connectionManager.disconnectModule("desktop-demo")}
-                }
-                 CarText { text:I18n.t(connectionManager.status); Layout.fillWidth:true; padding:Theme.gap
-                    background:Rectangle { color:Theme.surface; radius:Theme.shapeMedium } }
-                Repeater {
-                    model:connectionManager.cardModel
-                    Rectangle {
-                        required property var cardData
-                        Layout.fillWidth:true; implicitHeight:sessionContent.implicitHeight+Theme.gap*2
-                        color:Theme.surface; radius:Theme.shapeLarge; border.color:Theme.outline
-                        ColumnLayout {
-                            id:sessionContent; anchors.left:parent.left; anchors.right:parent.right; anchors.top:parent.top
-                            anchors.margins:Theme.gap; spacing:Theme.gap
-                            CarText { text:cardData.title; heading:true; Layout.fillWidth:true }
-                             CarText { text:cardData.state==="contact_detached"?stateText(cardData.state):stateText(cardData.state)+(cardData.contact ? I18n.t("，触点已接入") : I18n.t("，无线会话")); subdued:true; Layout.fillWidth:true }
-                            CarText {
-                                objectName:"moduleConnectionError"
-                                Layout.fillWidth:true
-                                visible:cardData.state==="error" && cardData.message !== ""
-                                text:win.moduleErrorText(cardData.message)
-                                color:Theme.warning
-                                fontPixelSize:Theme.fontCaption
-                                wrapMode:Text.Wrap
-                            }
-                            ProgressBar { value:cardData.progress/100; Layout.fillWidth:true
-                                contentItem:Rectangle { implicitHeight:8*uiScale; color:Theme.raised
-                                    Rectangle { width:parent.width*parent.parent.position; height:parent.height; color:Theme.accent } } }
-                            Flow { Layout.fillWidth:true; spacing:Theme.gap
-                                IconButton {iconName:"extension";label:I18n.t("打开模块");enabled:cardData.ready;onClicked:openModule(cardData.instance)}
-                                IconButton {iconName:"close";label:I18n.t("断开模块");onClicked:{announce(I18n.t("请求断开模块"));connectionManager.disconnectModule(cardData.instance)}}
-                                IconButton {iconName:"refresh";label:I18n.t("重试连接");visible:cardData.state==="error";onClicked:connectionManager.retry(cardData.instance)}
-                            }
-                        }
-                    }
-                }
-            }
-                }
-            }
-        }
-        ConnectionSettingsPage {
-            id:connectionSettingsPage
-            width:parent.width;height:parent.height
-            open:win.connectionSettingsOpen
-            onCloseRequested:win.connectionSettingsOpen=false
-        }
         }
         // BROWSER: short or portrait screens use a scrollable toolbar over a sizeable viewport.
     Flickable {
@@ -5389,12 +5318,23 @@ ApplicationWindow {
                 else if (cat === "time") {
                     win.settingsSection = 2
                     if (idx >= 0) { timeSub.current = idx
-                        settingsDetail.openCategoryPage(idx===0?timeAppearancePage:idx===1?timeSyncPage:timeChimePage, timeSub.cards[idx].title) }
+                        settingsDetail.openCategoryPage(idx===0?timeSyncPage:timeChimePage, timeSub.cards[idx].title) }
                 }
                 else if (cat === "browser") {
-                    win.settingsSection = 4
-                    if (idx >= 0) { browserSub.current = idx
-                        settingsDetail.openCategoryPage(idx===0?browserPrefsPage:idx===1?browserAdblockPage:browserCookiePage, browserSub.cards[idx].title) }
+                    // 浏览器三类已并入新设置页：不拉旧滑入子页，直接切分栏分类再选段。
+                    win.settingsSection = -1
+                    win.settingsCategory = 6
+                    if (idx >= 0) {
+                        let tries = 0
+                        const pick = function() {
+                            if (typeof settingsPageView !== "undefined" && settingsPageView) {
+                                settingsPageView.pickSegment(idx)
+                                return
+                            }
+                            if (++tries < 40) Qt.callLater(pick)
+                        }
+                        Qt.callLater(pick)
+                    }
                 }
                 else if (cat === "weather") {
                     win.settingsSection = 3
@@ -5403,9 +5343,7 @@ ApplicationWindow {
                 }
             }
             Component.onCompleted: {
-                // 预览/审计可以直接落到某个分类，其余情况停在分类列表。
-                win.settingsSection = win.pendingSettingsSection
-                win.pendingSettingsSection = -1
+                // 分栏设置页接管分类，旧滑入页只在显式置 settingsSection 时出现。
                 applyPendingSub()
             }
             // 页面已经建好之后才收到子页请求（--preview-panel 就是这种情况）：照样落地。
@@ -5414,88 +5352,175 @@ ApplicationWindow {
                 function onPendingSettingsSubChanged() { settingsPageLoader.item.applyPendingSub() }
             }
 
-            Flickable {
-                id:settingsFlick;objectName:"settingsPage";clip:true;anchors.fill:parent
-                contentWidth:width;contentHeight:settingsColumn.implicitHeight
-                // 二级页盖在上面时禁用下层：点击空白处不能穿透。
-                enabled:!win.aboutDeviceOpen && !win.networkPermissionsOpen && win.settingsSection<0
-                boundsBehavior:Flickable.StopAtBounds;flickableDirection:Flickable.VerticalFlick
-                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
-
-                ColumnLayout {
-                    id:settingsColumn;width:settingsFlick.width;spacing:Theme.gap
-
-                    RowLayout {
-                        Layout.fillWidth:true;spacing:Theme.gap
-                        CarField {id:settingsSearch;plainHint:true;Layout.fillWidth:true;leftPadding:52*uiScale
-                            placeholderText:systemTools.uiLanguage==="en"?"Search settings":I18n.t("搜索设置")
-                            text:settingsQuery;onTextChanged:settingsQuery=text
-                            onKeyboardRequested:screenKeyboard.show()
-                            // 点击输入框才弹键盘（CarField 的 TapHandler），关掉不会再自己弹回来。
-                            Component.onCompleted:win.keyboardAuditInput=settingsSearch
-                            background:Rectangle {radius:Theme.shapeFull;color:Theme.surface;border.color:settingsSearch.activeFocus?Theme.accent:Theme.outline}
-                            MaterialIcon {anchors.left:parent.left;anchors.leftMargin:Theme.gap;anchors.verticalCenter:parent.verticalCenter;width:Theme.icon;height:width;name:"search";light:true}
-                        }
-                        IconButton {iconName:"close";label:I18n.t("清除搜索");visible:settingsQuery!=="";onClicked:{settingsQuery="";settingsSearch.text=""}}
+            // ---- 新设置页：左栏分类 + 右栏分段内容（2026-12-02 重做）----
+            // 网络/时间/天气/浏览器四类已按新结构直开展示；
+            // 其余六类仍走旧入口，先用一个按钮保住功能，不假装已经改完。
+            Component {
+                id:networkSettingsPage
+                SettingsSegmented { segments:[
+                    {key:"wifi",title:I18n.t("WiFi"),icon:"wifi",component:networkWifiPage},
+                    {key:"permission",title:I18n.t("权限"),icon:"policy",component:networkPermissionPage},
+                    {key:"hotspot",title:I18n.t("热点"),icon:"s_wifi_tethering",component:networkHotspotPage},
+                    {key:"edge",title:I18n.t("边与云/连通性"),icon:"s_link",component:edgeCloudSettingsPage}
+                ] }
+            }
+            Component {
+                id:timeSettingsPage
+                // 表盘配色已移到「个性化 → 颜色」，时间只剩校时 / 报时两段。
+                SettingsSegmented { segments:[
+                    {key:"sync",title:I18n.t("校时"),icon:"sync",component:timeSyncPage},
+                    {key:"chime",title:I18n.t("报时"),icon:"alarm",component:timeChimePage}
+                ] }
+            }
+            Component {
+                id:weatherSettingsPage
+                // 天气已从「五段各占一颗药丸」压成两段：数据源 / 接口。
+                // 分段表在页面自己身上（segments 三件套），这里只传引擎。
+                WeatherSettings {
+                    weatherEngine:weatherEngineBackend
+                    onKeyboardRequested:screenKeyboard.show()
+                }
+            }
+            Component {
+                id:browserSettingsPage
+                // 浏览器三类已重做成独立页（新结构：SettingsSection + SettingsRow）
+                BrowserSettingsPage {
+                    hostWindow: win
+                    onKeyboardRequested: if(!screenKeyboard.visible)screenKeyboard.show()
+                }
+            }
+            Component {
+                id:userSettingsPage
+                UserSecurityPage {
+                    section: 0
+                    embedded: true
+                    // 用户页的输入框（改名、添加用户、导出密码、修改 PIN 弹窗）只发信号，
+                    // 宿主不接就等于点不动——之前一直没接。
+                    onKeyboardRequested: if (!screenKeyboard.visible) screenKeyboard.show()
+                    onKeyboardDismissed: screenKeyboard.hide()
+                    // 弹窗按键盘上沿定位：PIN / 密码框一聚焦，键盘不能盖住「保存」。
+                    // PIN 框不吃 FloatingKeyboard：它会让位给九宫格 NumberPad。
+                    keyboardTop: screenKeyboard.visible ? screenKeyboard.y
+                               : (numberPad.visible ? numberPad.y : 1e9)
+                    // 删掉账户后拉起等待层（至少 4 秒）再切下一个界面。
+                    // 这条接线原先在已废弃的 UserSecurityView 实例上，随它一起搬过来。
+                    onAccountDeleted: function(lastAdmin) {
+                        win.deletingAccount = true
+                        accountDeleteWaitTimer.restart()
                     }
-                    // 分类卡片：两列网格，同「用户与权限」的主页语言；
-                    // 搜索词只过滤卡片，不改变每张卡片的内容。
-                    GridLayout {
-                        Layout.fillWidth:true
-                        columns:2
-                        rowSpacing:Theme.gap;columnSpacing:Theme.gap
-                        Repeater {
-                            model:win.settingsCards
-                            delegate: Rectangle {
-                                id:settingsCard
-                                required property var modelData
-                                required property int index
-                                Layout.fillWidth:true
-                                Layout.preferredHeight:132*Theme.scaleFactor
-                                visible:(!settingsQuery || modelData.match.test(settingsQuery)
-                                         || settingsPageRoot.matchesSubCards(index, settingsQuery))
-                                        && (!modelData.adminOnly || sessionManager.isAdmin)
-                                        && (!modelData.hideForGuest || !sessionManager.guestSession)
-                                radius:Theme.shapeLarge
-                                color:settingsCardMouse.containsMouse ? Theme.surfaceContainerHigh : Theme.surfaceContainer
-                                border.width:1
-                                border.color:settingsCardMouse.containsMouse ? Theme.accent : Theme.outlineVariant
-
-                                RowLayout {
-                                    anchors.fill:parent;anchors.margins:Theme.gap;spacing:Theme.gap
-                                    Rectangle {
-                                        Layout.preferredWidth:48*Theme.scaleFactor;Layout.preferredHeight:width
-                                        radius:width/2
-                                        color:Qt.darker(settingsCard.modelData.color,2.1)
-                                        border.color:Qt.lighter(settingsCard.modelData.color,1.15)
-                                        MaterialIcon {anchors.centerIn:parent;width:25*Theme.scaleFactor;height:width;name:settingsCard.modelData.icon;light:true}
-                                    }
-                                    ColumnLayout {
-                                        Layout.fillWidth:true;spacing:4
-                                        CarText {Layout.fillWidth:true;text:settingsCard.modelData.title;fontPixelSize:Theme.fontStrong;color:Theme.foreground;elide:Text.ElideRight}
-                                        CarText {Layout.fillWidth:true;text:settingsCard.modelData.subtitle;fontPixelSize:Theme.fontCaption;color:Theme.outline;wrapMode:Text.WordWrap;maximumLineCount:2;elide:Text.ElideRight}
-                                    }
-                                    MaterialIcon {Layout.preferredWidth:Theme.icon;Layout.preferredHeight:Theme.icon;name:"chevron_right";light:true}
-                                }
-                                MouseArea {
-                                    id:settingsCardMouse
-                                    anchors.fill:parent
-                                    hoverEnabled:true
-                                    onClicked:{
-                                        // 开发者选项 / 关于本机：直接打开它们自己的右滑页，
-                                        // 不再先进一个只有「打开…」按钮的中间页。
-                                        if (settingsCard.modelData.action==="adviceSettings") { win.adviceSettingsOpen=true; return }
-                                        if (settingsCard.modelData.action==="developer") { win.developerPanelOpen=true; return }
-                                        if (settingsCard.modelData.action==="about") { win.aboutDeviceOpen=true; return }
-                                        win.settingsSection=settingsCard.index
-                                    }
-                                }
-                            }
+                }
+            }
+            Component {
+                id:adviceSettingsPage
+                AdviceSettingsPage {
+                }
+            }
+            Component {
+                id:securitySettingsPage
+                SecuritySettingsPage {
+                    hostWindow: win
+                }
+            }
+            Component {
+                id:displaySettingsPage
+                DisplaySettingsPage {
+                    hostWindow: win
+                }
+            }
+            Component {
+                id:soundSettingsPage
+                VoiceSettingsPage {
+                    active: win.settingsCategory === 3 && win.phase !== "home"
+                    hostWindow: win
+                }
+            }
+            Component {
+                id:personalizationSettingsPage
+                PersonalizationSettingsPage {
+                    hostWindow: win
+                    active: win.settingsCategory === 2 && win.phase !== "home"
+                    onKeyboardRequested: if(!screenKeyboard.visible)screenKeyboard.show()
+                    onKeyboardDismissed: screenKeyboard.hide()
+                    // 「打开动画」从智能建议搬到这里：改完立刻同步到主界面那个属性，
+                    // 助手面板下一刀滑出就是新样式。
+                    onPanelAnimationPicked: function(style) { win.advicePanelAnimation = style }
+                    // 表盘配色搬到这里后仍写回同一个属性，持久化键不变（time/clock-face）。
+                    clockFace: win.clockFace
+                    onClockFaceRequested: function(mode) { win.clockFace = mode }
+                    // 兜底：宿主万一没暴露 openWallpaperPicker，也还能打开同一个选择器。
+                    onWallpaperPickerRequested: wallpaperPicker.open()
+                }
+            }
+            Component {
+                id:aboutSettingsPage
+                AboutDevicePage {
+                    onCreditsRequested: win.creditsFullOpen = true
+                }
+            }
+            Component {
+                id:developerSettingsPage
+                DeveloperSettingsPage {
+                    hostWindow: win
+                }
+            }
+            Component {
+                id:deviceModuleSettingsPage
+                DeviceModuleSettingsPage {
+                    hostWindow: win
+                    // 访客的设置只剩这一页（settingsCategory 可能停在任意值），
+                    // 前台判断要把访客也算进去，否则绑卡倒计时与刷新不跑。
+                    active: (win.settingsCategory === 11 || sessionManager.guestSession)
+                            && win.phase !== "home"
+                    onKeyboardRequested: if (!screenKeyboard.visible) screenKeyboard.show()
+                    onKeyboardDismissed: screenKeyboard.hide()
+                }
+            }
+            Component {
+                id:legacyCategoryPage
+                Item {
+                    implicitHeight: 180 * Theme.scaleFactor
+                    Column {
+                        anchors.centerIn: parent
+                        spacing: Theme.gap
+                        CarText {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            subdued: true
+                            text: I18n.t("这个分类还在旧界面里")
+                        }
+                        CarButton {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            accent: true
+                            iconName: "open_in_new"
+                            text: I18n.t("打开")
+                            onClicked: win.openLegacyCategory(win.settingsCategory)
                         }
                     }
                 }
             }
-
+            SettingsPage {
+                id:settingsPageView
+                objectName:"settingsPageRoot"
+                Component.onCompleted: if (typeof win !== "undefined" && win)
+                                           win.settingsShellRef = settingsPageView
+                anchors.fill:parent
+                // 访客只放行「设备与模块」：分类表与页面表都只剩一项，索引归零。
+                guestOnly: sessionManager.guestSession
+                currentIndex: sessionManager.guestSession ? 0 : win.settingsCategory
+                onCategorySelected: function(index) { win.settingsCategory = index }
+                // 左栏搜索框点一下就要弹键盘；避让由 screenKeyboard 的 visible 变化统一触发。
+                onKeyboardRequested: function(field) {
+                    if (field) field.forceActiveFocus()
+                    screenKeyboard.show()
+                }
+                pageComponents: sessionManager.guestSession
+                                ? [deviceModuleSettingsPage]
+                                : [networkSettingsPage, displaySettingsPage, personalizationSettingsPage,
+                                   soundSettingsPage,
+                                   timeSettingsPage, weatherSettingsPage,
+                                   browserSettingsPage, userSettingsPage, adviceSettingsPage,
+                                   securitySettingsPage,
+                                   developerSettingsPage, deviceModuleSettingsPage, aboutSettingsPage]
+            }
             // 分类二级页：240ms 从右侧滑入（同开发者选项），页内仍是原来的 SettingsGroup。
             RightSlidePage {
                 id:settingsDetail
@@ -5509,8 +5534,6 @@ ApplicationWindow {
                 // 三级页面（分类 → 子分类卡片 → 子页）的返回顺序：
                 // 先退当前子页，再退分类页，最后才关设置。
                 function closeLayer() {
-                    // 用户与权限嵌在这里，它自己的二级页要先退，再退设置子页。
-                    if (win.settingsSection===5 && userSecurityView.goBack()) return
                     if (displayPanel.open) { displayPanel.open=false; return }
                     if (securityPanel.open) { securityPanel.open=false; return }
                     if (categoryPanel.open) { closeCategory(); return }
@@ -5565,37 +5588,43 @@ ApplicationWindow {
                 }
                 Component {
                     id:networkPermissionPage
-                    NetworkPermissions {
+                    // 联网权限已换成按新规范重做的页面：自检入口仍在，
+                    // 但页内是 SettingsSection + SettingsRow，不再是旧的 SettingsGroup 卡片。
+                    NetworkPermissionsSettingsPage {
                         headerVisible:false
+                        petEnabled:win.petEasterEggEnabled
                         onManageRequested:{win.aboutDeviceOpen=false;win.networkPermissionsOpen=true}
+                        onKeyboardRequested:if(!screenKeyboard.visible)screenKeyboard.show()
+                        onKeyboardDismissed:screenKeyboard.hide()
                     }
                 }
                 Component {
                     id:networkHotspotPage
                     HotspotSettings {}
                 }
-
-                // 时间三段共用同一组件，按 onlySection 只展开一段。
                 Component {
-                    id:timeAppearancePage
-                    TimeSyncSettings {
-                        headerVisible:false
-                        onlySection:"appearance"
-                        timeSync:win.timeSyncBackend;alarmEngine:win.alarmBackend
-                        clockFace:win.clockFace;timeFormat:win.timeFormat
-                        onClockFaceRequested:function(mode){win.clockFace=mode}
-                        onTimeFormatRequested:function(mode){win.timeFormat=mode}
+                    id:edgeCloudSettingsPage
+                    // 「边与云/连通性」：配对（云端配对/设备指纹/扫描/配对此边）+ 连通性只读。
+                    // 内容来自原「智能建议 → 网络与接入」与「联网权限 → 连接状态」。
+                    EdgeCloudSettings {
+                        onKeyboardRequested: if(!screenKeyboard.visible)screenKeyboard.show()
+                        onKeyboardDismissed: screenKeyboard.hide()
+                        onNotifyRequested: function(title,message,important){
+                            notify(title,message,important,I18n.t("网络"),"wifi")
+                        }
                     }
                 }
+
+                // 时间两段共用同一组件，按 onlySection 只展开一段。
                 Component {
                     id:timeSyncPage
                     TimeSyncSettings {
                         headerVisible:false
                         onlySection:"sync"
                         timeSync:win.timeSyncBackend;alarmEngine:win.alarmBackend
-                        clockFace:win.clockFace;timeFormat:win.timeFormat
-                        onClockFaceRequested:function(mode){win.clockFace=mode}
+                        timeFormat:win.timeFormat
                         onTimeFormatRequested:function(mode){win.timeFormat=mode}
+                        onKeyboardRequested:if(!screenKeyboard.visible)screenKeyboard.show()
                     }
                 }
                 Component {
@@ -5604,9 +5633,9 @@ ApplicationWindow {
                         headerVisible:false
                         onlySection:"chime"
                         timeSync:win.timeSyncBackend;alarmEngine:win.alarmBackend
-                        clockFace:win.clockFace;timeFormat:win.timeFormat
-                        onClockFaceRequested:function(mode){win.clockFace=mode}
+                        timeFormat:win.timeFormat
                         onTimeFormatRequested:function(mode){win.timeFormat=mode}
+                        onKeyboardRequested:if(!screenKeyboard.visible)screenKeyboard.show()
                     }
                 }
 
@@ -5643,130 +5672,6 @@ ApplicationWindow {
                         onKeyboardRequested:screenKeyboard.show() }
                 }
 
-                Component {
-                    id:browserPrefsPage
-                    SettingsGroup {
-                        Layout.fillWidth:true
-                        iconName:"language";accentColor:"#35a9ff"
-                    headerVisible:false
-                        title:I18n.t("浏览器偏好");subtitle:I18n.t("主页、启动方式与站点权限")
-                        CarField {id:browserHomePage;Layout.fillWidth:true;placeholderText:I18n.t("主页网址");text:viperBrowser.preferences.homePage
-                            onKeyboardRequested:screenKeyboard.show()
-                            onAccepted:{viperBrowser.setPreference("homePage",text);focus=false}}
-                        // 「恢复上次会话」原来只被代码读取、没有任何界面入口，
-                        // 用户根本打不开；这里补一个启动行为下拉。
-                        RowLayout {Layout.fillWidth:true;spacing:Theme.gap
-                            CarText {text:I18n.t("启动时");Layout.fillWidth:true}
-                            ComboBox {
-                                id:browserStartupMode
-                                Layout.preferredWidth:Math.min(260*uiScale,win.width*0.45)
-                                Layout.minimumHeight:Theme.hit;Layout.preferredHeight:Theme.hit
-                                model:[I18n.t("打开主页"),I18n.t("打开空白页"),I18n.t("打开新标签页"),I18n.t("恢复上次会话")]
-                                currentIndex:Math.max(0,Math.min(3,Number(viperBrowser.preferences.startupMode)||0))
-                                Accessible.name:I18n.t("启动时打开")
-                                onActivated:viperBrowser.setPreference("startupMode",currentIndex)
-                            }
-                        }
-                        // 这里原来还有 {key:"popups",label:"允许弹出窗口"}。该项已移除：
-                        // delegate 的 settings.javascriptCanOpenWindows 恒为 true，
-                        // 否则 Chromium 不发 newWindowRequested，target=_blank 会被
-                        // 静默拒绝；而 NewViewRequest 无法区分 window.open 与
-                        // target=_blank，所以这个开关拨动后不会有任何可见差异。
-                        Repeater {model:[
-                            {key:"javascript",label:"JavaScript"},
-                            {key:"images",label:"自动加载图片"},{key:"cookies",label:"启用 Cookie"},
-                            {key:"thirdPartyCookies",label:"允许第三方 Cookie"},{key:"sessionCookies",label:"关闭时清除 Cookie"},
-                            {key:"doNotTrack",label:"发送 Do Not Track"},{key:"adBlock",label:"启用广告过滤"},
-                            {key:"backgroundTabs",label:"后台打开新标签"}
-                        ]
-                            CheckBox {required property var modelData;Layout.fillWidth:true;Layout.minimumHeight:Theme.hit
-                                text:I18n.t(modelData.label);checked:!!viperBrowser.preferences[modelData.key]
-                                onToggled:viperBrowser.setPreference(modelData.key,checked)
-                            }
-                        }
-                        CarText { fontPixelSize: Theme.fontNote;text:I18n.t("新窗口链接（target=_blank）始终在新标签页打开，不会弹出独立窗口。");subdued:true;Layout.fillWidth:true;wrapMode:Text.Wrap}
-                        CarText {text:I18n.t("搜索引擎");heading:true;Layout.fillWidth:true}
-                        RowLayout {Layout.fillWidth:true
-                            CarField {id:searchEngineName;Layout.fillWidth:true;placeholderText:I18n.t("名称");onKeyboardRequested:screenKeyboard.show() }
-                            CarField {id:searchEngineTemplate;Layout.fillWidth:true;placeholderText:"https://…?q=%s";onKeyboardRequested:screenKeyboard.show() }
-                            CarButton {text:I18n.t("添加");enabled:searchEngineName.text.length>0&&searchEngineTemplate.text.indexOf("%s")>=0
-                                onClicked:if(viperBrowser.addSearchEngine(searchEngineName.text,searchEngineTemplate.text)){searchEngineName.text="";searchEngineTemplate.text=""}}
-                        }
-                        ListView {Layout.fillWidth:true;Layout.preferredHeight:Math.min(140*uiScale,contentHeight);clip:true;spacing:Theme.gap/4;model:viperBrowser.searchEngines
-                            delegate:RowLayout {required property var modelData;Layout.fillWidth:true
-                                CheckBox {checked:modelData.default;text:modelData.name;Layout.fillWidth:true;onToggled:if(checked)viperBrowser.setDefaultSearchEngine(modelData.name)}
-                                CarText { fontPixelSize: Theme.fontNote;text:modelData.query;subdued:true;Layout.fillWidth:true;maximumLineCount:1;elide:Text.ElideMiddle}
-                                IconButton {iconName:"delete";label:I18n.t("删除搜索引擎");enabled:viperBrowser.searchEngines.length>1;onClicked:viperBrowser.removeSearchEngine(modelData.name)}
-                            }
-                        }
-                        Flow {Layout.fillWidth:true;spacing:Theme.gap
-                            CarButton {text:I18n.t("清除浏览缓存");onClicked:viperBrowser.clearCache(); iconName: "clear"; compact: true }
-                            CarButton {text:I18n.t("保存设置");onClicked:viperBrowser.setPreference("homePage",browserHomePage.text)}
-                        }
-                    }
-                }
-                Component {
-                    id:browserAdblockPage
-                    SettingsGroup {
-                        Layout.fillWidth:true
-                        iconName:"link_off";accentColor:"#ffb74d"
-                    headerVisible:false
-                        title:I18n.t("广告过滤");subtitle:I18n.t("订阅规则与手动更新")
-                        RowLayout {Layout.fillWidth:true
-                            CarField {id:filterSubscriptionUrl;Layout.fillWidth:true;placeholderText:"https://…";onKeyboardRequested:screenKeyboard.show() }
-                            CarButton {text:I18n.t("添加订阅");enabled:filterSubscriptionUrl.text.length>0
-                                onClicked:{viperBrowser.installSubscription(filterSubscriptionUrl.text);filterSubscriptionUrl.text=""}}
-                        }
-                        Flow {Layout.fillWidth:true;spacing:Theme.gap
-                            CarButton {text:I18n.t("更新全部规则");onClicked:viperBrowser.updateSubscriptions(); iconName: "cloud_sync"; compact: true }
-                            CarText { fontPixelSize: Theme.fontNote;text:viperBrowser.subscriptions.length+I18n.t(" 项");subdued:true}
-                        }
-                        ListView {Layout.fillWidth:true;Layout.preferredHeight:Math.min(220*uiScale,contentHeight);clip:true;spacing:Theme.gap/2;model:viperBrowser.subscriptions
-                            delegate:Rectangle {required property var modelData;required property int index;Layout.fillWidth:true;width:ListView.view.width;height:64*uiScale
-                                radius:Theme.shapeSmall;color:Theme.surfaceContainer
-                                RowLayout {anchors.fill:parent;anchors.margins:Theme.gap/2
-                                    CheckBox {checked:modelData.enabled;onToggled:viperBrowser.toggleSubscription(index)}
-                                    ColumnLayout {Layout.fillWidth:true;spacing:0
-                                        CarText {text:modelData.name;Layout.fillWidth:true;maximumLineCount:1;elide:Text.ElideRight}
-                                        CarText { fontPixelSize: Theme.fontNote;text:modelData.url;subdued:true;Layout.fillWidth:true;maximumLineCount:1;elide:Text.ElideMiddle}
-                                    }
-                                    IconButton {iconName:"delete";label:I18n.t("删除订阅");onClicked:viperBrowser.removeSubscription(index)}
-                                }
-                            }
-                        }
-                    }
-                }
-                Component {
-                    id:browserCookiePage
-                    SettingsGroup {
-                        Layout.fillWidth:true
-                        iconName:"lock";accentColor:"#8f7bff"
-                    headerVisible:false
-                        title:I18n.t("Cookie");subtitle:I18n.t("手动添加、查看与清除")
-                        RowLayout {Layout.fillWidth:true
-                            CarField {id:cookieRaw;Layout.fillWidth:true;placeholderText:I18n.t("Cookie 原始值");onKeyboardRequested:screenKeyboard.show() }
-                            CarField {id:cookieOrigin;Layout.fillWidth:true;placeholderText:"https://example.com";onKeyboardRequested:screenKeyboard.show() }
-                            CarButton {text:I18n.t("添加");enabled:cookieRaw.text.length>0&&cookieOrigin.text.length>0
-                                onClicked:if(viperBrowser.setCookie(cookieRaw.text,cookieOrigin.text)){cookieRaw.text=""}}
-                        }
-                        RowLayout {Layout.fillWidth:true
-                            CarText { fontPixelSize: Theme.fontNote;text:viperBrowser.cookies.length+I18n.t(" 项");subdued:true;Layout.fillWidth:true}
-                            CarButton {text:I18n.t("清除全部");onClicked:viperBrowser.clearCookies()}
-                        }
-                        ListView {Layout.fillWidth:true;Layout.preferredHeight:Math.min(220*uiScale,contentHeight);clip:true;spacing:Theme.gap/2;model:viperBrowser.cookies
-                            delegate:Rectangle {required property var modelData;required property int index;Layout.fillWidth:true;width:ListView.view.width;height:64*uiScale
-                                radius:Theme.shapeSmall;color:Theme.surfaceContainer
-                                RowLayout {anchors.fill:parent;anchors.margins:Theme.gap/2
-                                    ColumnLayout {Layout.fillWidth:true;spacing:0
-                                        CarText {text:modelData.name+"，"+modelData.domain;Layout.fillWidth:true;maximumLineCount:1;elide:Text.ElideRight}
-                                        CarText { fontPixelSize: Theme.fontNote;text:modelData.path+(modelData.secure?"，Secure":"")+(modelData.httpOnly?"，HttpOnly":"");subdued:true;Layout.fillWidth:true;maximumLineCount:1}
-                                    }
-                                    IconButton {iconName:"delete";label:I18n.t("删除 Cookie");onClicked:viperBrowser.deleteCookie(index)}
-                                }
-                            }
-                        }
-                    }
-                }
 
                 // 页内唯一的主标题。两个彩蛋的触发点都移到这里：仍是连点 5 次，
                 // 计数与回调转给原来的分组实例，彩蛋本身的逻辑和代码没有改。
@@ -5776,8 +5681,6 @@ ApplicationWindow {
                     width:Math.max(240,settingsDetail.width-Theme.margin*2)
                     spacing:Theme.gap/2
                     IconButton {objectName:"settingsDetailBack";iconName:"arrow_back";label:I18n.t("返回")
-                        // 用户与权限进了自己的二级页：返回交给它，宿主这条让位。
-                        visible: !(win.settingsSection===5 && userSecurityView.section>=0)
                         onClicked:settingsDetail.closeLayer()}
                     CarText {
                         id:settingsDetailTitle
@@ -5902,9 +5805,9 @@ ApplicationWindow {
                                         Layout.fillWidth:true
                                         Layout.preferredHeight:132*Theme.scaleFactor
                                         radius:Theme.shapeLarge
-                                        color:subMouse.containsMouse?Theme.surfaceContainerHigh:Theme.surfaceContainer
+                                        color:subMouseSecurity.containsMouse?Theme.surfaceContainerHigh:Theme.surfaceContainer
                                         border.width:1
-                                        border.color:subMouse.containsMouse?Theme.accent:Theme.outlineVariant
+                                        border.color:subMouseSecurity.containsMouse?Theme.accent:Theme.outlineVariant
                                         RowLayout {
                                             anchors.fill:parent;anchors.margins:Theme.gap;spacing:Theme.gap
                                             Rectangle {
@@ -5922,7 +5825,7 @@ ApplicationWindow {
                                             MaterialIcon {Layout.preferredWidth:Theme.icon;Layout.preferredHeight:Theme.icon;name:"chevron_right";light:true}
                                         }
                                         MouseArea {
-                                            id:subMouse
+                                            id:subMouseSecurity
                                             anchors.fill:parent;hoverEnabled:true
                                             onClicked:{win.settingsSecuritySub=index;securityPanel.open=true}
                                         }
@@ -5938,38 +5841,16 @@ ApplicationWindow {
                             Layout.fillWidth:true
                             Layout.preferredHeight:win.settingsSection===2 ? settingsDetailFlick.height : 0
                             visible:win.settingsSection===2
+                            // 表盘配色已移到「个性化 → 颜色」，这里只剩校时与报时。
                             cards:[
-                                {icon:"palette",color:"#8f7bff",title:I18n.t("表盘配色"),desc:I18n.t("指针盘面与日夜自动切换")},
                                 {icon:"schedule",color:"#4c9dff",title:I18n.t("自动校时"),desc:I18n.t("线路校时与当前时间")},
                                 {icon:"notifications_active",color:"#ffb74d",title:I18n.t("报时与闹钟"),desc:I18n.t("整点语音报时与闹钟")}
                             ]
-                            onPageRequested:function(i){settingsDetail.openCategoryPage(i===0?timeAppearancePage:i===1?timeSyncPage:timeChimePage,timeSub.cards[i].title)}
+                            onPageRequested:function(i){settingsDetail.openCategoryPage(i===0?timeSyncPage:timeChimePage,timeSub.cards[i].title)}
                         }
 
 
                         // ---- 网络与连接：WiFi / 联网权限 / 热点 三张子卡 ----
-                        // ---- 用户与权限（原主页应用，整块搬进设置；视图本身原封不动）----
-                        Item {
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: win.settingsSection===5 ? settingsDetailFlick.height : 0
-                            visible: win.settingsSection===5
-
-                            UserSecurityView {
-                                id: userSecurityView
-                                objectName: "userSecurityView"
-                                anchors.fill: parent
-                                active: win.settingsSection===5
-                                embedded: true
-                                uiScale: win.uiScale
-                                onKeyboardRequested: if(!screenKeyboard.visible) screenKeyboard.show()
-                                onKeyboardDismissed: screenKeyboard.hide()
-                                // 删掉账户后拉起等待层：信号就地接，Main 根作用域够不到这个 id。
-                                onAccountDeleted: function(lastAdmin) {
-                                    win.deletingAccount = true
-                                    accountDeleteWaitTimer.restart()
-                                }
-                            }
-                        }
 
                         SettingsSubPage {
                             id:networkSub
@@ -6020,7 +5901,7 @@ ApplicationWindow {
                                 {icon:"block",color:"#ffb74d",title:I18n.t("广告过滤"),desc:I18n.t("订阅规则与手动更新")},
                                 {icon:"cookie",color:"#4c9dff",title:I18n.t("Cookie"),desc:I18n.t("手动添加、查看与清除")}
                             ]
-                            onPageRequested:function(i){settingsDetail.openCategoryPage(i===0?browserPrefsPage:i===1?browserAdblockPage:browserCookiePage,browserSub.cards[i].title)}
+                            onPageRequested:function(i){ win.settingsSection=-1; win.settingsCategory=6 }
                         }
                     }
                 }
@@ -6971,42 +6852,6 @@ ApplicationWindow {
             onKeyboardRequested:if(!screenKeyboard.visible)screenKeyboard.show()
             onAnnounceRequested:function(text){win.announce(text)}}
             }
-            // 智能建议与模型设置页：从设置主页的分类卡滑入，或从建议助手面板底部入口进来。
-            AdviceSettingsPage {
-                id:adviceSettingsPage
-                objectName:"adviceSettingsPage"
-                // 与 pages 用同一套 anchors：只复制「占哪块区域」的关系，不复制 pages 的
-                // 宽高数值，免得页面尺寸被别的布局中间态带着漂。真正的点击 bug 是页面根
-                // id 与 QQuickItem 内置的 layer 属性撞名，已在页面文件头写明。
-                anchors.left:parent.left
-                anchors.right:parent.right
-                anchors.top:win.videoFullscreen||win.webFullscreen?parent.top:windowTitleBar.bottom
-                anchors.bottom:parent.bottom
-                anchors.topMargin:win.videoFullscreen||win.webFullscreen?0:Theme.gap
-                // 之前没传 uiScale，页面一直按 1 排版（内联 Component 里还会读到
-                // undefined 触发 "Unable to assign [undefined] to double"）。
-                uiScale:win.uiScale
-                open:win.adviceSettingsOpen
-                onPanelAnimationPicked:function(style){ win.advicePanelAnimation=style }
-                onCloseRequested:win.adviceSettingsOpen=false
-                onKeyboardRequested:if(!screenKeyboard.visible)screenKeyboard.show()
-                onNotifyRequested:function(title,message,important){
-                    win.notify(title,message,important,I18n.t("建议"),"auto_awesome")
-                }
-            }
-
-            // 「关于本机」二级页：覆盖内容区（不盖窗口标题栏），从右侧滑入。
-            // 用显式矩形而不是 anchors.fill，否则 x 会被 anchors 锁死，滑入动画无法生效。
-            AboutDevicePage {
-                id:aboutDevicePage
-                objectName:"aboutDevicePage"
-                width:pages.width
-                height:pages.height
-                y:pages.y
-                open:win.aboutDeviceOpen
-                onCloseRequested:win.aboutDeviceOpen=false
-                onKeyboardDismissRequested:screenKeyboard.hide()
-            }
             // 「各功能联网权限」二级页：与关于本机同一层、同一套滑入动画。
             // 权限页很重（Repeater + SettingsGroup）；只在首次打开时创建，
             // 之后保持实例（created），让打开和返回都有 240ms 滑入/滑出动画。
@@ -7357,7 +7202,7 @@ ApplicationWindow {
             const exported=String(path||"")
             win.notify(I18n.t("智能建议助手"),
                        exported.length>0?I18n.t("已导出到 %1").arg(exported):I18n.t("导出完成"),
-                       false,I18n.t("智能建议助手"),"lightbulb")
+                       false,I18n.t("智能建议助手"),"s_sparkles")
         }
     }
     // mDNS 发现失败：设备面板已有 edgeDiscovery.lastError 常驻条，这里补配对

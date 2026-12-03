@@ -16,8 +16,8 @@
     "source": "https://raw.githubusercontent.com/google/material-design-icons/master/src/device/air/materialiconsround/24px.svg"
   },
   "alarm": {
-    "sha256": "6b177063bb4cdfdebfccb9da8b6ed9df59d87b715c25136e6999cdc5dfc61b78",
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/master/src/action/alarm/materialiconsround/24px.svg"
+    "sha256": "ab5802239631a78cc45855a83ec99c83909c2ed0fb66916da268e1b8c88e33ba",
+    "source": "https://www.npmjs.com/package/@material-design-icons/svg (round/alarm.svg, upstream google/material-design-icons)"
   },
   "apps": {
     "sha256": "c739a8e48aa4afc16cf70363c65392d7584094b5b2de9e6de4e47cd710309325",
@@ -34,6 +34,10 @@
   "arrow_upward": {
     "sha256": "7799c69071ae3cfb87808395d37bc2f49686cddff4bb51c19429ffc4f6d1a231",
     "source": "https://raw.githubusercontent.com/google/material-design-icons/master/src/navigation/arrow_upward/materialiconsround/24px.svg"
+  },
+  "auto_awesome": {
+    "sha256": "aeba0369ee23e8d420c0341470604d28bb2bf86f236adc2aa3d009d384c4b975",
+    "source": "https://www.npmjs.com/package/@material-design-icons/svg (round/auto_awesome.svg, upstream google/material-design-icons)"
   },
   "av_timer": {
     "sha256": "fa96ad2ce34403c6d1d5de39d7f47a377e1512d036472491c6efaa9b7cbd02ca",
@@ -83,6 +87,10 @@
     "sha256": "3ffb646561737432f670081a106b0b02a3dc4f5571b06c5ef774e9299d1385c7",
     "source": "https://raw.githubusercontent.com/google/material-design-icons/master/src/device/battery_unknown/materialiconsround/24px.svg"
   },
+  "block": {
+    "sha256": "6af9d04548b97fe11d5d32bde63f26e1b78c7af6ae7d01480cede32e8057ff2d",
+    "source": "https://www.npmjs.com/package/@material-design-icons/svg (round/block.svg, upstream google/material-design-icons)"
+  },
   "bluetooth": {
     "sha256": "e5b303956d1a0f5a285a96590e548eb963fcf4a38a5679b37e6868fb5636d6f5",
     "source": "https://raw.githubusercontent.com/google/material-design-icons/master/src/device/bluetooth/materialiconsround/24px.svg"
@@ -131,6 +139,10 @@
     "sha256": "c7ec2eb6c7b370fb224220433524fe14df3419ecfc4da741f5847c659a250d65",
     "source": "https://raw.githubusercontent.com/google/material-design-icons/master/src/file/cloud_sync/materialiconsround/24px.svg"
   },
+  "cookie": {
+    "sha256": "a083adf4139cbddc655416fd4e8a0fbff708c585c6009b9cc18c6b6389efd798",
+    "source": "https://www.npmjs.com/package/@material-design-icons/svg (round/cookie.svg, upstream google/material-design-icons)"
+  },
   "crop_square": {
     "sha256": "810c7b35d0269c05778fb877438ff1a2731487e557edc3366514518de9f96ce6",
     "source": "https://raw.githubusercontent.com/google/material-design-icons/master/src/image/crop_square/materialiconsround/24px.svg"
@@ -147,6 +159,18 @@
     "sha256": "fd77605745ba62e3b91480676ff4716086a189144fff8d860627b5d82f9f478a",
     "source": "https://raw.githubusercontent.com/google/material-design-icons/master/src/action/delete_forever/materialiconsround/24px.svg"
   },
+  "devices": {
+    "sha256": "074f6426b8752947745787043c82b65a48b0d3ab4af5d89d093215207bc8d098",
+    "source": "https://raw.githubusercontent.com/google/material-design-icons/master/src/device/devices/materialiconsround/24px.svg"
+  },
+  "display_settings": {
+    "sha256": "3794a24f2209631415c3ccf7f1da150be43ce1c99f3b143be4e0fd7cb9807845",
+    "source": "https://www.npmjs.com/package/@material-design-icons/svg (round/display_settings.svg, upstream google/material-design-icons)"
+  },
+  "dns": {
+    "sha256": "87100c824ae0509c3541874c07237dc526fcefba450436836e95d3ab35a92a65",
+    "source": "https://www.npmjs.com/package/@material-design-icons/svg (round/dns.svg, upstream google/material-design-icons)"
+  },
   "download": {
     "sha256": "2a5b7e9769f5c9dbad819c838337c18cf82574df9a1872bac2c19af2f1875936",
     "source": "https://raw.githubusercontent.com/google/material-design-icons/master/src/file/download/materialiconsround/24px.svg"
@@ -155,9 +179,17 @@
     "sha256": "4150f6a66610ec06a8841b7164379b1fe17161db5944a0a411d0bcfbebec62eb",
     "source": "https://raw.githubusercontent.com/google/material-design-icons/master/src/action/extension/materialiconsround/24px.svg"
   },
+  "fact_check": {
+    "sha256": "10f4b157eec792806bb1aa86f4008f4f478c4291e6e412bda0ef164cfbaf4690",
+    "source": "https://www.npmjs.com/package/@material-design-icons/svg (round/fact_check.svg, upstream google/material-design-icons)"
+  },
   "folder": {
     "sha256": "c5b78ff2b10a4c79e291288dc8bac422904c23fa7dafa76e58f74de2bb22350c",
     "source": "https://raw.githubusercontent.com/google/material-design-icons/master/src/file/folder/materialiconsround/24px.svg"
+  },
+  "format_size": {
+    "sha256": "5a20b0df71af687b50be781460c7f5382b36c763b5c3c86a7f455c06955c88dd",
+    "source": "https://www.npmjs.com/package/@material-design-icons/svg (round/format_size.svg, upstream google/material-design-icons)"
   },
   "gamepad": {
     "sha256": "1fc18a9ecfb649474d3c6977b6747a128770d969c427e2199c22aeff20b32f53",
@@ -199,9 +231,17 @@
     "sha256": "0d93ed895daee21ead4df38c1ef74be161aba5b8a0211ef84da92f629151e150",
     "source": "https://raw.githubusercontent.com/google/material-design-icons/master/src/content/link_off/materialiconsround/24px.svg"
   },
+  "manage_accounts": {
+    "sha256": "19c92daf6a6d6098741ce475d636b79ed6db090dcf863e3509396aa839c3d977",
+    "source": "https://www.npmjs.com/package/@material-design-icons/svg (round/manage_accounts.svg, upstream google/material-design-icons)"
+  },
   "memory": {
     "sha256": "964d4c766c5850c9852477068a8447cee6597f556ae64e67bdc6c7e57ba632f0",
     "source": "https://raw.githubusercontent.com/google/material-design-icons/master/src/hardware/memory/materialiconsround/24px.svg"
+  },
+  "monitor_heart": {
+    "sha256": "a65b575d21dc26d22eb1c9e097c03fe7f5b8ce260e75236ed28b8094a781858c",
+    "source": "https://www.npmjs.com/package/@material-design-icons/svg (round/monitor_heart.svg, upstream google/material-design-icons)"
   },
   "more_horiz": {
     "sha256": "144aa1cb9a16b6bd9d738f6f57850ce88ca6c05d2daf3d0b74ac97c6ccde1c28",
@@ -231,6 +271,14 @@
     "sha256": "bb6532a6f92e2d811f8fad3ee25eaa92a0db7824b2028713fd63365b965deb1c",
     "source": "https://raw.githubusercontent.com/google/material-design-icons/master/src/social/notifications/materialiconsround/24px.svg"
   },
+  "notifications_active": {
+    "sha256": "f2fcd061c2c1f20a050482fbde20d57e81b6639a8f44fad60ed9da0aa3cee8ec",
+    "source": "https://www.npmjs.com/package/@material-design-icons/svg (round/notifications_active.svg, upstream google/material-design-icons)"
+  },
+  "palette": {
+    "sha256": "3bf46abb0f607952c96904ca40e0c1784a23ebf1b4297b91f16745ddb800c46e",
+    "source": "https://www.npmjs.com/package/@material-design-icons/svg (round/palette.svg, upstream google/material-design-icons)"
+  },
   "pending": {
     "sha256": "6ce6705155836342d54ed58b39f2fbc60cdb6549bbad373963dc330cbe313290",
     "source": "https://raw.githubusercontent.com/google/material-design-icons/master/src/action/pending/materialiconsround/24px.svg"
@@ -238,6 +286,10 @@
   "person_add": {
     "sha256": "",
     "source": "self-designed (D), 24dp grid, no upstream asset"
+  },
+  "pets": {
+    "sha256": "20d0172a4d899f1f82f11205b7591d8d8c71e653aeb17948c2a0ac33ce89ab74",
+    "source": "https://www.npmjs.com/package/@material-design-icons/svg (round/pets.svg, upstream google/material-design-icons)"
   },
   "photo_camera": {
     "sha256": "21d04e1d0b401178dea1e902831ba3b608cb47fde6d535cee277370f2662b9fd",
@@ -251,6 +303,10 @@
     "sha256": "19cbe40c7bf5b5faf3c76a33891e1bcacbb574a5edc84123cd31781252610334",
     "source": "https://raw.githubusercontent.com/google/material-design-icons/master/src/av/playlist_play/materialiconsround/24px.svg"
   },
+  "policy": {
+    "sha256": "ccd34616756c9766d06628d9d8cadb86c77a92de105d823988eb6e9fdf33969c",
+    "source": "https://www.npmjs.com/package/@material-design-icons/svg (round/policy.svg, upstream google/material-design-icons)"
+  },
   "power": {
     "sha256": "8bd42c2bca5d2640224758bc89c5ceed7cf549b947f978745122e3b878b6589a",
     "source": "https://raw.githubusercontent.com/google/material-design-icons/master/src/notification/power/materialiconsround/24px.svg"
@@ -258,6 +314,10 @@
   "print": {
     "sha256": "7c56333e114bd46ba26dbf6188130c542bffd9795736e6c5f474f7af7db5809e",
     "source": "https://raw.githubusercontent.com/google/material-design-icons/master/src/action/print/materialiconsround/24px.svg"
+  },
+  "psychology": {
+    "sha256": "645395f115c4d12620249bc677ea218d268062d0f27232eadcdd3bcc6ee1f423",
+    "source": "https://www.npmjs.com/package/@material-design-icons/svg (round/psychology.svg, upstream google/material-design-icons)"
   },
   "public": {
     "sha256": "72c78a53fecb1e5c72d58cd63fa85fd6e2aa7c86a8bd98fed7847dfd5232e351",
@@ -308,8 +368,8 @@
     "source": "https://raw.githubusercontent.com/google/material-design-icons/master/src/av/stop/materialiconsround/24px.svg"
   },
   "storage": {
-    "sha256": "f4aa0c4e7a7f4857637d079c203d6b44c181bca0144b7326c317351be5760251",
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/master/src/device/storage/materialiconsround/24px.svg"
+    "sha256": "fe3ad46f79babe04fb97da1fef0d331e3cf1ccf489ca0bd7f917d502976fdd60",
+    "source": "https://www.npmjs.com/package/@material-design-icons/svg (round/storage.svg, upstream google/material-design-icons)"
   },
   "sync": {
     "sha256": "1c30319b6550e0decf9db180318b1bc5f21659629ea41a26b7665422291eec5a",
@@ -359,6 +419,10 @@
     "sha256": "0f6524fec9a2ddd04de1094082656779754df3e906691d2f9e4346835048d8f7",
     "source": "https://raw.githubusercontent.com/google/material-design-icons/master/src/av/volume_up/materialiconsround/24px.svg"
   },
+  "vpn_key": {
+    "sha256": "fed79b4ed7afd81ed93cc9a6eaa0487556e0d0497b58078cf769b49535f3b9ca",
+    "source": "https://www.npmjs.com/package/@material-design-icons/svg (round/vpn_key.svg, upstream google/material-design-icons)"
+  },
   "water_drop": {
     "sha256": "84b19ec197142d306e4725900ca10f164b5dbe3e6b4e66aee89fbdc48d46dd20",
     "source": "https://raw.githubusercontent.com/google/material-design-icons/master/src/social/water_drop/materialiconsround/24px.svg"
@@ -378,6 +442,10 @@
   "wifi_off": {
     "sha256": "bb56a4cd1001b397a59e27ed6655e348151451f1c62fff6890e4b128389e4600",
     "source": "https://raw.githubusercontent.com/google/material-design-icons/master/src/notification/wifi_off/materialiconsround/24px.svg"
+  },
+  "wifi_tethering": {
+    "sha256": "2410f0ea9faa959809b445c030e3a334c08ba656bab6ea55337fc9b3f5ba2dbb",
+    "source": "https://www.npmjs.com/package/@material-design-icons/svg (round/wifi_tethering.svg, upstream google/material-design-icons)"
   },
   "zoom_in": {
     "sha256": "075b5f6c8e125ed9267a8590cf061ce937717fbeca965f3a2edc13c7cde00e20",

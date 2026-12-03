@@ -428,7 +428,7 @@ target_link_libraries(terminal_music PUBLIC terminal_gate Qt6::Core Qt6::Network
 target_compile_definitions(terminal_music PRIVATE TERMINAL_MUSIC_API_SOURCE="${CMAKE_CURRENT_SOURCE_DIR}/music_api")
 
 add_library(terminal_system SHARED
-    src/ui/SystemTools.cpp src/ui/SystemTools.h
+    src/ui/SystemTools.cpp src/ui/SystemTools.h src/ui/PerformanceMonitor.cpp src/ui/PerformanceMonitor.h
     src/ui/SystemVolume.cpp src/ui/SystemVolume.h
     src/ui/RemovableStorage.cpp src/ui/RemovableStorage.h
     src/ui/DesktopShell.cpp src/ui/DesktopShell.h
@@ -677,7 +677,6 @@ list(APPEND UI_QML_FILES qml/BrowserVideoPlayer.qml)
 # 不再有独立的 pages/ 目录：页面由 ModuleManager 按 manifest 的 qml_page 加载，
 # 与花盆等插件模块走同一条路径。
 list(APPEND UI_QML_FILES qml/ReadOnlyTextView.qml)
-list(APPEND UI_QML_FILES qml/ConnectionSettingsPage.qml qml/SecurityStatusSection.qml)
 list(APPEND UI_QML_FILES qml/AboutDevicePage.qml qml/AboutInfoRow.qml qml/CreditsPage.qml)
 # 致谢页最下面的彩蛋：砖块就是致谢清单里的开源组件。
 list(APPEND UI_QML_FILES qml/CreditsBreakout.qml)
@@ -685,6 +684,16 @@ list(APPEND UI_QML_FILES qml/NetworkPermissionsPage.qml)
 # 设置 → 网络连接管理 → WiFi 配网（§5.7）。
 list(APPEND UI_QML_FILES qml/SettingsSubPage.qml qml/HotspotSettings.qml qml/NumberPad.qml qml/KeyboardAvoid.qml qml/DemoModulePage.qml)
 list(APPEND UI_QML_FILES qml/WifiSettings.qml)
+# 设置页重做（2026-12-02）：分栏外壳 + 行/分组/提示/分段四个基础组件。
+list(APPEND UI_QML_FILES qml/EdgeCloudSettings.qml)
+list(APPEND UI_QML_FILES qml/PersonalizationSettingsPage.qml)
+list(APPEND UI_QML_FILES qml/BrowserSettingsPage.qml)
+list(APPEND UI_QML_FILES qml/PerformanceOverlay.qml)
+list(APPEND UI_QML_FILES qml/SettingsPreviewChoice.qml qml/SettingsPage.qml qml/SettingsPane.qml qml/SettingsSection.qml qml/SettingsRow.qml qml/SettingsRowAction.qml qml/SettingsPopupSelect.qml qml/SettingsHint.qml qml/SettingsSegmented.qml)
+list(APPEND UI_QML_FILES qml/DeveloperSettingsPage.qml)
+list(APPEND UI_QML_FILES qml/DisplaySettingsPage.qml qml/VoiceSettingsPage.qml)
+list(APPEND UI_QML_FILES qml/SecuritySettingsPage.qml)
+list(APPEND UI_QML_FILES qml/TimeSyncSettingsPage.qml)
 list(APPEND UI_QML_FILES qml/AdviceWidgetsPanel.qml qml/AdviceSettingsPage.qml qml/AdviceSettingsDetail.qml)
 list(APPEND UI_QML_FILES qml/DeveloperPanel.qml)
 list(APPEND UI_QML_FILES qml/TestModePanel.qml)
@@ -721,7 +730,10 @@ list(APPEND UI_QML_FILES
     qml/onboarding/RecoveryStep.qml
     qml/onboarding/NetworkStep.qml
     qml/onboarding/DoneStep.qml)
-list(APPEND UI_QML_FILES qml/AdminPairingPage.qml qml/TaskFinishDialog.qml)
+list(APPEND UI_QML_FILES qml/TaskFinishDialog.qml)
+# 设置 →「设备与模块」：模块授权 / 桥板与卡片 / 设备绑定 / 诊断四段。
+# 连接管理页的齿轮与设备图标已下线，内容全部收进这一页。
+list(APPEND UI_QML_FILES qml/DeviceModuleSettingsPage.qml)
 # 设备绑定：冲突/访客/审批三处弹窗（_feat-device-binding/设计.md §4.3/§4.4/§6）。
 list(APPEND UI_QML_FILES qml/DeviceBindingDialogs.qml)
 # 注意：啸天围界与血压读数的页面属于**模块包**（module-devkit/examples/*/qml），
@@ -740,11 +752,10 @@ list(APPEND UI_QML_FILES qml/VoiceSettings.qml)
 list(APPEND UI_QML_FILES qml/WeatherTools.qml)
 list(APPEND UI_QML_FILES qml/WeatherEngine.qml)
 list(APPEND UI_QML_FILES qml/WeatherSettings.qml)
-list(APPEND UI_QML_FILES qml/UserSecurityPage.qml)
+list(APPEND UI_QML_FILES qml/UserSecurityPage.qml qml/NetworkPermissionsSettingsPage.qml)
 list(APPEND UI_QML_FILES qml/UserSecurityView.qml)
 # 用户与权限主页：五张分类卡片（子目录文件按 basename 平铺到模块根）。
 list(APPEND UI_QML_FILES qml/user/UserSecurityHome.qml)
-list(APPEND UI_QML_FILES qml/ModuleAuthPanel.qml qml/DeviceBindingsView.qml)
 list(APPEND UI_QML_FILES qml/Speech.qml)
 set_source_files_properties(qml/TimeMath.js PROPERTIES QT_RESOURCE_ALIAS TimeMath.js)
 set_source_files_properties(qml/WeatherMath.js PROPERTIES QT_RESOURCE_ALIAS WeatherMath.js)
@@ -764,10 +775,13 @@ qt_add_qml_module(terminal_ui URI OrangePiTerminal NO_PLUGIN
     RESOURCE_PREFIX /qt/qml VERSION 1.0 QML_FILES ${UI_QML_FILES}
         qml/BrowserScroll.js qml/ContextScroll.js qml/WheelStrings.js qml/TimeMath.js qml/WeatherMath.js)
 file(GLOB MATERIAL_ICONS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/qml/icons/material/dark/*.svg" "${CMAKE_CURRENT_SOURCE_DIR}/qml/icons/material/light/*.svg")
+# 设置页专用图标（Lucide 线性风格），独立目录 + s_ 前缀，不影响全局 Material 资源。
+file(GLOB SETTINGS_ICONS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/qml/icons/settings/dark/*.svg" "${CMAKE_CURRENT_SOURCE_DIR}/qml/icons/settings/light/*.svg")
 set_source_files_properties(assets/fonts/GoogleSans.ttf PROPERTIES QT_RESOURCE_ALIAS GoogleSans.ttf)
 set_source_files_properties(assets/fonts/OFL.txt PROPERTIES QT_RESOURCE_ALIAS OFL.txt)
 set_source_files_properties(assets/fonts/TRADEMARKS.md PROPERTIES QT_RESOURCE_ALIAS TRADEMARKS.md)
 qt_add_resources(terminal_ui icons PREFIX /icons BASE qml/icons FILES qml/icons/extension.svg qml/icons/eraser.svg qml/icons/module-default.svg qml/icons/browser-new-tab.svg ${MATERIAL_ICONS})
+qt_add_resources(terminal_ui settings_icons PREFIX /icons BASE qml/icons FILES ${SETTINGS_ICONS})
 qt_add_resources(terminal_ui google_sans PREFIX /fonts FILES assets/fonts/GoogleSans.ttf assets/fonts/OFL.txt assets/fonts/TRADEMARKS.md)
 qt_add_resources(terminal_system pinyin_dictionary PREFIX /pinyin BASE assets/pinyin FILES assets/pinyin/pinyin_simp.dict.yaml assets/pinyin/phrases.tsv assets/pinyin/LICENSE assets/pinyin/AUTHORS assets/pinyin/PYPINYIN-LICENSE assets/pinyin/SOURCES.md)
 qt_add_resources(terminal_system pinyin_frequency PREFIX /pinyin BASE assets/pinyin FILES assets/pinyin/jieba-dict.txt assets/pinyin/JIEBA-LICENSE)

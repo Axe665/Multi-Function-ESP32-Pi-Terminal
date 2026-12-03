@@ -1,6 +1,8 @@
 // D 写：设备配对授权页的渲染回归。
 //
-// 背景：AdminPairingPage.qml 的「已配对桥板 / 已绑定卡片」两个 Repeater 用的是
+// 背景：配对界面搬进「设置 → 设备与模块」后，这两条约定仍要守着
+// （历史用例从 AdminPairingPage.qml / ModuleAuthPanel.qml 迁到这里）：
+// 原先 AdminPairingPage.qml 的「已配对桥板 / 已绑定卡片」两个 Repeater 用的是
 // ListModel，但 delegate 声明了 `required property var modelData`。ListModel
 // 只提供具名 role（bridgeId / fingerprint / label），不提供 modelData，于是
 // delegate 初始化失败，整行渲染不出来。运行时表现是：
@@ -12,7 +14,7 @@
 // 修复方向二选一：delegate 改用 `required property string bridgeId` 等具名 role，
 // 或者把模型换成 JS 数组（QVariantList）保留 modelData。
 //
-// 归属：测试由 D 写；AdminPairingPage.qml 属 Z 侧文件，本测试不改它。
+// 2026-12 起配对界面并入「设置 → 设备与模块」，用例改为加载新页面。
 
 #include <QtTest>
 #include <QDateTime>
@@ -41,6 +43,9 @@ public:
     Q_INVOKABLE bool revokeBridge(const QString &) { return true; }
     Q_INVOKABLE bool revokeCard(const QString &) { return true; }
     Q_INVOKABLE int revokeAllCards() { return 0; }
+    Q_INVOKABLE int cardBindingRemainingMs() const { return 0; }
+    Q_INVOKABLE bool openCardBindingWindow() { return true; }
+    Q_INVOKABLE void closeCardBindingWindow() {}
 
     // 数据与读数（UserSecurityPage 新增区块）。
     QVariantList readingList;
@@ -131,6 +136,8 @@ class StubSessionManager : public QObject {
     Q_PROPERTY(bool isAdmin READ isAdmin CONSTANT)
     Q_PROPERTY(bool loggedIn READ loggedIn CONSTANT)
     Q_PROPERTY(QString activeUserId READ activeUserId CONSTANT)
+    Q_PROPERTY(QString activeDisplayName READ activeDisplayName CONSTANT)
+    Q_PROPERTY(QString ownAvatarSource READ ownAvatarSource CONSTANT)
     Q_PROPERTY(QVariantList users READ users CONSTANT)
     Q_PROPERTY(QString message READ message CONSTANT)
 public:
@@ -141,6 +148,8 @@ public:
     bool isAdmin() const { return admin; }
     bool loggedIn() const { return true; }
     QString activeUserId() const { return QStringLiteral("u-1"); }
+    QString activeDisplayName() const { return QStringLiteral("验收员"); }
+    QString ownAvatarSource() const { return {}; }
     QVariantList users() const { return userList; }
     QString message() const { return {}; }
     Q_INVOKABLE QVariantMap createUser(const QString &name, const QString &, bool isAdmin)
@@ -192,6 +201,15 @@ public:
     Q_INVOKABLE QVariantList requestedCapabilities(int) { return requested; }
     Q_INVOKABLE bool grantCapability(const QString &, int, const QString &) { return true; }
     Q_INVOKABLE bool revokeCapability(const QString &, int, const QString &) { return true; }
+    Q_INVOKABLE QVariantList trustedBridges() const { return {}; }
+    Q_INVOKABLE QVariantList boundCards() const { return {}; }
+    Q_INVOKABLE QVariantList recentAudit(int) const { return {}; }
+    Q_INVOKABLE bool revokeBridge(const QString &) { return true; }
+    Q_INVOKABLE bool revokeCard(const QString &) { return true; }
+    Q_INVOKABLE int revokeAllCards() { return 0; }
+    Q_INVOKABLE int cardBindingRemainingMs() const { return 0; }
+    Q_INVOKABLE bool openCardBindingWindow() { return true; }
+    Q_INVOKABLE void closeCardBindingWindow() {}
     QString lastMessage() const { return {}; }
 signals:
     void changed();
@@ -227,7 +245,7 @@ private slots:
         initializeTerminalUi();
     }
 
-    void trustedBridgeRendersWhenStoreHasRecord()
+    void trustedBridgeRendersInDeviceModulePage()
     {
         StubSecurityService service;
         QVariantMap bridge;
@@ -241,7 +259,7 @@ private slots:
         engine.rootContext()->setContextProperty(QStringLiteral("sessionManager"), &session);
 
         QQmlComponent component(&engine,
-                                QUrl(QStringLiteral("qrc:/qt/qml/OrangePiTerminal/AdminPairingPage.qml")));
+                                QUrl(QStringLiteral("qrc:/qt/qml/OrangePiTerminal/DeviceModuleSettingsPage.qml")));
         QVERIFY2(component.isReady(), qPrintable(component.errorString()));
         QScopedPointer<QObject> object(component.createWithInitialProperties(
             {{QStringLiteral("width"), 1024}}));
@@ -255,6 +273,10 @@ private slots:
         page->setWidth(1024);
         window.show();
         QTest::qWait(200);
+
+        // 桥板清单在「配对」段（第 1 段）。
+        page->setProperty("currentIndex", 1);
+        QTest::qWait(300);
 
         QStringList texts;
         collectTexts(page, &texts);
@@ -337,11 +359,12 @@ private slots:
 
         QQuickWindow window;
         // 页面默认不分区（section=-1）时五组一起排，窗口开高一点让字段都在视口内。
-        window.resize(1024, 4000);
+        // resize 必须在 show() 之后再调一次：show 之前设的尺寸会被窗口系统改回屏幕上限。
         page->setParentItem(window.contentItem());
         page->setWidth(1024);
         window.show();
-        QTest::qWait(200);
+        window.resize(1024, 3600);
+        QTest::qWait(250);
 
         QSignalSpy keySpy(page, SIGNAL(keyboardRequested()));
         // 添加用户表单默认收起，先展开再点输入框。
@@ -366,7 +389,7 @@ private slots:
         QCOMPARE(keySpy.count(), 1);
     }
 
-    void moduleAuthPanelShowsEmptyState()
+    void deviceModulePageShowsModulesAndCapabilities()
     {
         StubConnectionManager connection;
         StubCapabilityService caps;
@@ -377,42 +400,39 @@ private slots:
         engine.rootContext()->setContextProperty("securityService", &caps);
         engine.rootContext()->setContextProperty("sessionManager", &session);
         QQmlComponent component(&engine,
-                                QUrl(QStringLiteral("qrc:/qt/qml/OrangePiTerminal/ModuleAuthPanel.qml")));
+                                QUrl(QStringLiteral("qrc:/qt/qml/OrangePiTerminal/DeviceModuleSettingsPage.qml")));
         QVERIFY2(component.isReady(), qPrintable(component.errorString()));
         QScopedPointer<QObject> object(component.createWithInitialProperties({{QStringLiteral("width"), 1024}}));
         QVERIFY2(object, qPrintable(component.errorString()));
-        auto *panel = qobject_cast<QQuickItem *>(object.data());
-        QVERIFY(panel);
+        auto *page = qobject_cast<QQuickItem *>(object.data());
+        QVERIFY(page);
 
         QQuickWindow window;
         window.resize(1024, 500);
-        panel->setParentItem(window.contentItem());
-        panel->setWidth(1024);
+        page->setParentItem(window.contentItem());
+        page->setWidth(1024);
         window.show();
         QTest::qWait(200);
 
         QStringList texts;
-        collectTexts(panel, &texts);
+        collectTexts(page, &texts);
         const QString joined = texts.join(QStringLiteral(" | "));
-        // 无模块时必须常驻一句"无连接 · 未认证"，而不是空白。
-        QVERIFY2(joined.contains(QStringLiteral("未认证")), qPrintable(joined));
-        window.grabWindow().save(QStringLiteral("/tmp/ui-module-auth.png"));
+        // 无模块时必须给出确定的状态，而不是空白（文案随「连接管理并入设置」改了）。
+        QVERIFY2(joined.contains(QStringLiteral("当前无模块连接")), qPrintable(joined));
 
-        // 有模块时列出能力与授予状态。
         connection.cardList.append(QVariantMap{{"title", QStringLiteral("啸天红外围界")},
                                                {"moduleId", 82}, {"state", "ready"}, {"ready", true}});
         caps.requested.append(QVariantMap{{"capability", "sensor.read"}, {"requested", true}, {"granted", false}});
         emit connection.cardsChanged();
         emit caps.changed();
         QTest::qWait(200);
-        QVERIFY2(panel->property("revision").toInt() > 0, "revision should bump on cardsChanged");
-        QVERIFY(panel->property("rowCount").toInt() >= 2);   // 模块行 + 能力行
+
         QStringList withCard;
-        collectTexts(panel, &withCard);
+        collectTexts(page, &withCard);
         const QString cardText = withCard.join(QStringLiteral(" | "));
         QVERIFY2(cardText.contains(QStringLiteral("啸天红外围界")), qPrintable(cardText));
         QVERIFY2(cardText.contains(QStringLiteral("sensor.read")), qPrintable(cardText));
-        window.grabWindow().save(QStringLiteral("/tmp/ui-module-auth-cards.png"));
+        window.grabWindow().save(QStringLiteral("/tmp/ui-device-module.png"));
     }
 
     // D 写：数据导出的界面契约（路径/密码/按钮都在且可见，校验先于后端调用）。
@@ -438,16 +458,31 @@ private slots:
         window.show();
         QTest::qWait(200);
 
-        // 2026-11-01 起地址输入换成 U 盘选择器：用户不再填路径。
-        auto *picker = findItemByObjectName(page, QStringLiteral("exportDevicePicker"));
-        auto *password = findItemByObjectName(page, QStringLiteral("exportPassword"));
-        auto *button = findItemByObjectName(page, QStringLiteral("exportDatabaseButton"));
-        QVERIFY2(picker && password && button, "导出节控件缺失：U 盘选择 / 密码 / 按钮");
-        QVERIFY(picker->isVisible());
-        QVERIFY(password->isVisible());
-        QVERIFY(button->isVisible());
-        // 没有插 U 盘时按钮必须是禁用的，不能让人点了个空路径。
-        QVERIFY(!button->property("enabled").toBool());
+        // 2026-12 起导出参数收进弹窗：入口按钮常驻，U 盘选择 / 密码在弹窗内。
+        auto *entry = findItemByObjectName(page, QStringLiteral("exportDatabaseButton"));
+        QVERIFY2(entry, "导出入口按钮缺失");
+        QVERIFY(entry->isVisible());
+
+        auto *dialog = page->findChild<QObject *>(QStringLiteral("exportDialog"));
+        QVERIFY2(dialog, "导出弹窗缺失");
+        dialog->setProperty("visible", true);
+        QTest::qWait(150);
+
+        // 弹窗内容挂在 Overlay 上，不在页面的 childItems 里，从窗口根节点找。
+        auto *picker = findItemByObjectName(window.contentItem(), QStringLiteral("exportDevicePicker"));
+        auto *password = findItemByObjectName(window.contentItem(), QStringLiteral("exportPassword"));
+        QVERIFY2(picker && password, "导出弹窗控件缺失：U 盘选择 / 密码");
+        // 2026-12 起：没插 U 盘时弹窗只留空盘提示，U 盘选择与密码都收起来。
+        QVERIFY2(!picker->isVisible(), "没插 U 盘时不应显示 U 盘选择器");
+        QVERIFY2(!password->isVisible(), "没插 U 盘时不应显示密码框");
+        QStringList dialogTexts;
+        collectTexts(window.contentItem(), &dialogTexts);
+        QVERIFY2(dialogTexts.join(QStringLiteral(" | ")).contains(I18nLike(QStringLiteral("没有检测到 U 盘"))),
+                 qPrintable(dialogTexts.join(QStringLiteral(" | "))));
+        // 没有插 U 盘时「开始导出」必须是禁用的，不能让人点了个空路径。
+        auto *start = findItemByObjectName(window.contentItem(), QStringLiteral("exportStartButton"));
+        QVERIFY2(start, "导出执行按钮缺失");
+        QVERIFY(!start->property("enabled").toBool());
 
         // 空密码点导出：必须被界面校验挡住，此时不应触碰 securityService。
         QVERIFY(QMetaObject::invokeMethod(page, "exportDatabase"));
@@ -486,13 +521,34 @@ private slots:
         window.show();
         QTest::qWait(250);
 
-        for (const char *name : {"backupDevicePicker", "backupPassword", "createBackupButton",
-                                 "restoreDevicePicker", "restoreBackupButton",
-                                 "purgePin", "purgeDataButton",
-                                 "refreshSecurityStatusButton"}) {
+        // 常驻入口按钮仍然要在页面上。
+        // 「刷新安全状态」已随信任库/槽位搬到「设置 → 设备与模块 → 诊断」，
+        // 用户页的高级段只剩本机身份三行，不再断言那个按钮。
+        for (const char *name : {"createBackupButton", "restoreBackupButton",
+                                 "purgeDataButton"}) {
             auto *item = findItemByObjectName(page, QString::fromLatin1(name));
             QVERIFY2(item, name);
             QVERIFY2(item->isVisible(), name);
+        }
+        // 弹窗里的参数控件：先把弹窗打开，未打开的 Popup 其 contentItem 不挂在任何 item 树上。
+        for (const char *dlg : {"backupDialog", "restoreDialog", "purgeConfirmDialog"}) {
+            auto *d = page->findChild<QObject *>(QString::fromLatin1(dlg));
+            QVERIFY2(d, dlg);
+            d->setProperty("visible", true);
+        }
+        QTest::qWait(200);
+        // Popup 的 contentItem 的 QObject 父级挂在 Popup 自己身上，不是窗口根节点，
+        // 所以按弹窗逐个 findChild。
+        auto findInDialogs = [page](const char *name) -> QObject * {
+            for (const char *dlg : {"backupDialog", "restoreDialog", "purgeConfirmDialog"}) {
+                if (auto *d = page->findChild<QObject *>(QString::fromLatin1(dlg)))
+                    if (auto *o = d->findChild<QObject *>(QString::fromLatin1(name))) return o;
+            }
+            return nullptr;
+        };
+        for (const char *name : {"backupDevicePicker", "backupPassword",
+                                 "restoreDevicePicker", "purgePin"}) {
+            QVERIFY2(findInDialogs(name), name);
         }
 
         // 血压计（手工读数）暂时不做：界面元素必须**还在**（代码保留在项目内），
@@ -509,9 +565,8 @@ private slots:
         const QString joined = texts.join(QStringLiteral(" | "));
         // 2026-11-01 改版：页内不再重复「数据与备份」标题，主标题已经是「数据」。
         QVERIFY2(joined.contains(I18nLike(QStringLiteral("导出数据库"))), qPrintable(joined));
-        // 标题随区块一起收起，不再断言它出现在可见文本里。
-        QVERIFY2(joined.contains(I18nLike(QStringLiteral("安全状态"))), qPrintable(joined));
-        QVERIFY2(joined.contains(QStringLiteral("bridge-01")), qPrintable(joined));
+        // 信任库与槽位已搬到「设置 → 设备与模块 → 诊断」，用户页只留本机身份。
+        QVERIFY2(joined.contains(I18nLike(QStringLiteral("本机身份"))), qPrintable(joined));
         QVERIFY2(joined.contains(QStringLiteral("0123456789abcdef")), qPrintable(joined));
 
         // 空密码备份：界面先拦，不能触碰后端。

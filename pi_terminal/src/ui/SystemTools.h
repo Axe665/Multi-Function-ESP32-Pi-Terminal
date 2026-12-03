@@ -98,6 +98,7 @@ public:
     // 异步连接：同步 nmcli 会阻塞 UI 20 s，用户看不到"连没连上"。
     Q_PROPERTY(bool wifiConnecting READ wifiConnecting NOTIFY wifiConnectingChanged)
     Q_INVOKABLE void connectWifi(const QString &ssid, const QString &password);
+    Q_INVOKABLE void disconnectWifi();
     // 方案 §4.3：本地推理期间暂停非必要后台（媒体/浏览器/天气），完成后恢复。
     Q_PROPERTY(bool backgroundPaused READ backgroundPaused NOTIFY backgroundPausedChanged)
     Q_INVOKABLE void pauseBackground();

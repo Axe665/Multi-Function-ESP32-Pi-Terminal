@@ -47,7 +47,7 @@ Rectangle {
         // 360dp 级极端窄屏放不下——底栏已有 5 个常驻控件，再加一个会把设备状态
         // 挤出窗口（审计实测越界 3px）；目标屏 1024 下正常显示。
         IconButton {
-            objectName:"adviceWidgetsButton";iconName:"lightbulb"
+            objectName:"adviceWidgetsButton";iconName:"s_sparkles"
             visible:dock.width>=400*Theme.scaleFactor
             label:I18n.t("建议助手")
             onClicked:dock.adviceWidgetsRequested()

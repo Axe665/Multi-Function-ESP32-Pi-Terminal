@@ -866,6 +866,7 @@ Item {
                             onClicked: root.timerRunning ? root.pauseCountdown() : root.startCountdown()
                         }
                         CarButton {
+                        Layout.fillWidth: true
                             objectName: "timerReset"
                             text: I18n.t("重置")
                             onClicked: root.resetCountdown()
@@ -957,7 +958,9 @@ Item {
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: Theme.gap / 2
+                    // 20px 字号下按钮按内容宽排会超出卡片，三个均分。
                     CarButton {
+                        Layout.fillWidth: true
                         iconName: "pause"
                         compact: true
                         objectName: "stopwatchToggle"
@@ -966,6 +969,7 @@ Item {
                         onClicked: root.toggleStopwatch()
                     }
                     CarButton {
+                        Layout.fillWidth: true
                         text: I18n.t("计次")
                         enabled: root.stopwatchRunning
                         onClicked: root.addLap()

@@ -25,11 +25,29 @@ Item {
     readonly property bool wifiUp: !!deviceState.wifiConnected
     readonly property bool anyLinkUp: ethernetUp || wifiUp
 
-    // 展开密码输入的网络（空 = 没有展开）
-    property string expandedSsid: ""
+    // 选中的网络（空 = 没选）。2026-12-02 起与设置页统一成两步配网：
+    // 点列表项只是**选中**，真正发起连接必须点 Wi-Fi 标题行右侧的「连接」。
+    // 旧实现是「点加密网络就展开密码区、点开放网络直接连」，两套手感并存，
+    // 而且开放网络没有反悔余地。
+    property string selectedSsid: ""
     property string pendingPassword: ""
     property string notice: ""
     property bool noticeIsError: false
+
+    readonly property var selectedNetwork: {
+        const list = step.networks
+        for (let i = 0; i < list.length; ++i)
+            if (list[i].ssid === selectedSsid) return list[i]
+        return null
+    }
+    readonly property bool selectedSecure: selectedNetwork
+        ? (!!selectedNetwork.security && selectedNetwork.security !== "--") : false
+    // 密码长度由输入框推上来，不要在这里直接读 passwordField.text：
+    // 属性声明位于密码框之前，首次求值时那个 id 还不存在（踩过的坑）。
+    property int passwordLength: 0
+    readonly property bool canConnect: selectedSsid !== ""
+        && !systemTools.wifiConnecting && !systemTools.wifiScanning
+        && (!selectedSecure || passwordLength > 0)
 
     // 三格信号强度（Win11 那种「几格」的表达；nmcli 给的是 0-100）
     // 与设置页 WiFi 列表同一套四档（≥75 / 50–74 / 25–49 / <25）。
@@ -40,29 +58,47 @@ Item {
         return "network_wifi_1_bar"
     }
 
+    function passwordPlaceholder() {
+        if (selectedSsid === "") return I18n.t("Wi-Fi 密码")
+        if (!selectedSecure) return I18n.t("该网络无需密码")
+        return I18n.t("输入 %1 的密码").arg(selectedSsid)
+    }
+
+    // 点列表项 = 只选中。加密网络顺手把焦点放进密码框，这一步会经
+    // onActiveFocusChanged 拉起向导键盘并交给避让引擎；开放网络不聚焦，
+    // 因为密码框是禁用的。
     function pickNetwork(ssid, security, connected) {
         if (systemTools.wifiConnecting) return
         if (connected) return                       // 已连接的不重复操作
         notice = ""
         noticeIsError = false
-        const open = security === "" || security === "--"
-        if (open) {
-            // 开放网络直接连，不弹密码
-            expandedSsid = ""
+        if (ssid !== selectedSsid) {
             pendingPassword = ""
-            notice = I18n.t("正在连接到 %1…").arg(ssid)
-            systemTools.connectWifi(ssid, "")
-            return
+            passwordField.text = ""
         }
-        expandedSsid = ssid
-        pendingPassword = ""
+        selectedSsid = ssid
+        const secure = !!security && security !== "--"
+        if (secure) passwordField.forceActiveFocus()
     }
 
-    function submitPassword() {
-        if (expandedSsid === "" || systemTools.wifiConnecting) return
-        notice = I18n.t("正在连接到 %1…").arg(expandedSsid)
+    // 取消选中：收起密码区、收键盘、清避让状态。向导里键盘是全局浮层，
+    // 不收的话它会浮在下一步内容上。
+    function cancelSelection() {
+        selectedSsid = ""
+        pendingPassword = ""
+        passwordField.text = ""
+        notice = ""
         noticeIsError = false
-        systemTools.connectWifi(expandedSsid, pendingPassword)
+        wizard.hideKeyboard()
+        wizard.clearKeyboardAvoid()
+    }
+
+    // 唯一的连接入口：标题行按钮与密码框回车都走这里。
+    function connectSelected() {
+        if (!canConnect) return
+        notice = I18n.t("正在连接到 %1…").arg(selectedSsid)
+        noticeIsError = false
+        systemTools.connectWifi(selectedSsid, selectedSecure ? pendingPassword : "")
     }
 
     Component.onCompleted: {
@@ -70,16 +106,31 @@ Item {
         systemTools.scanWifi()
     }
 
+
     Connections {
         target: systemTools
         function onWifiConnectFinished(ok, message) {
-            step.expandedSsid = ""
+            // 连接结束后收起选中：密码区随之隐藏，向导键盘必须一起收，
+            // 否则它会浮在下一步的内容上（向导的键盘是全局浮层）。
+            step.selectedSsid = ""
             step.pendingPassword = ""
             step.notice = ok ? I18n.t("已连接到 %1").arg(message) : message
             step.noticeIsError = !ok
+            step.wizard.hideKeyboard()
+            step.wizard.clearKeyboardAvoid()
             // 连上后刷新列表（已连接标记）与接口状态
             systemTools.scanWifi()
             onboarding.probeNetwork()
+        }
+        function onWifiScanFinished(networks) {
+            // 刷新后选中的网络若不在了，清掉选中，避免对着不存在的目标点连接。
+            let found = false
+            for (let i = 0; i < networks.length; ++i)
+                if (networks[i].ssid === step.selectedSsid) { found = true; break }
+            if (!found) {
+                step.selectedSsid = ""
+                step.pendingPassword = ""
+            }
         }
     }
 
@@ -92,7 +143,7 @@ Item {
 
         Text {
             width: parent.width
-            text: I18n.t("让我们连接到网络")
+            text: I18n.t("连接到网络")
             color: Theme.foreground
             font.pointSize: Theme.title
             font.weight: Font.Medium
@@ -145,7 +196,9 @@ Item {
             }
         }
 
-        // ---- Wi-Fi 标题 + 刷新 ----
+        // ---- Wi-Fi 标题 + 刷新 + 连接 ----
+        // 「连接」放在这一行右侧（与设置页「扫描 | 连接」同样的相对位置）：
+        // 选中网络后视线还在列表上，按钮在右上角不需要滚动就能点到。
         RowLayout {
             width: parent.width
             spacing: Theme.gap / 2
@@ -158,11 +211,87 @@ Item {
                 font.weight: Font.Medium
             }
             CarButton {
-                text: systemTools.wifiScanning ? I18n.t("扫描中…")
-                                               : systemTools.wifiConnecting ? I18n.t("连接中…")
-                                                                            : I18n.t("刷新")
+                text: systemTools.wifiScanning ? I18n.t("扫描中…") : I18n.t("刷新")
                 enabled: !systemTools.wifiScanning && !systemTools.wifiConnecting
                 onClicked: systemTools.scanWifi()
+            }
+            CarButton {
+                objectName: "oobeWifiConnect"
+                iconName: "check"
+                accent: true
+                text: systemTools.wifiConnecting ? I18n.t("连接中…") : I18n.t("连接")
+                enabled: step.canConnect
+                onClicked: step.connectSelected()
+            }
+        }
+
+        // ---- 已选网络 + 密码输入（选中后展开）----
+        // 连接按钮在标题行，这里只负责输密码与取消。
+        Rectangle {
+            width: parent.width
+            height: visible ? passwordColumn.implicitHeight + Theme.gap * 1.5 : 0
+            visible: step.selectedSsid !== ""
+            radius: Theme.shapeLarge
+            color: Theme.surface
+            border.width: 1
+            border.color: Theme.accent
+
+            Column {
+                id: passwordColumn
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.margins: Theme.gap
+                spacing: Theme.gap * 0.7
+
+                Text {
+                    width: parent.width
+                    text: step.selectedSecure
+                          ? I18n.t("连接到 %1").arg(step.selectedSsid)
+                          : I18n.t("%1 无需密码，点「连接」即可").arg(step.selectedSsid)
+                    color: Theme.foreground
+                    font.pointSize: Theme.body
+                    elide: Text.ElideRight
+                }
+                CarField {
+                    id: passwordField
+                    width: parent.width
+                    echoMode: TextInput.Password
+                    placeholderText: step.passwordPlaceholder()
+                    // 开放网络没有密码可填：禁用输入框，避免用户对着空框发呆。
+                    enabled: step.selectedSecure
+                    text: step.pendingPassword
+                    onTextChanged: {
+                        step.pendingPassword = text
+                        // 长度推给父级做 canConnect 判定，父级不反向引用本 id。
+                        step.passwordLength = text.length
+                    }
+                    onActiveFocusChanged: {
+                        if (activeFocus) {
+                            wizard.showKeyboard(false, false)
+                            // 立即登记一次 target：键盘 Popup 的 visible 变化会先于
+                            // Qt.callLater 的回调触发引擎重算，那一刻 target 还是 null
+                            // 就只能空算（实测 shift 恒 0、输入框被键盘盖住）。
+                            // 下面那次延迟调用负责在密码区布局完成后重新量位置。
+                            wizard.avoidKeyboard(passwordField)
+                            Qt.callLater(function() { wizard.avoidKeyboard(passwordField) })
+                        } else {
+                            wizard.clearKeyboardAvoid()
+                        }
+                    }
+                    onAccepted: step.connectSelected()
+                }
+                RowLayout {
+                    width: parent.width
+                    spacing: Theme.gap / 2
+
+                    // 「连接」已移到标题行；这里只保留取消，用于反悔收起密码区。
+                    CarButton {
+                        objectName: "oobeWifiCancel"
+                        text: I18n.t("取消")
+                        onClicked: step.cancelSelection()
+                    }
+                }
             }
         }
 
@@ -186,12 +315,17 @@ Item {
                 pressDelay: 0
 
                 delegate: Rectangle {
+                    id: netRow
                     required property var modelData
+                    // 选中态：accent 半透明底 + 行尾勾。双重标记，不单靠颜色。
+                    readonly property bool picked: step.selectedSsid === modelData.ssid
                     width: networkList.width
                     height: 48 * Theme.scaleFactor
-                    color: netMouse.containsMouse ? Theme.surfaceContainerHigh
-                                                  : (modelData.connected ? Theme.surface
-                                                                         : "transparent")
+                    color: netRow.picked
+                           ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.22)
+                           : netMouse.containsMouse ? Theme.surfaceContainerHigh
+                                                    : (modelData.connected ? Theme.surface
+                                                                           : "transparent")
                     border.width: 0
 
                     RowLayout {
@@ -213,8 +347,16 @@ Item {
                             font.pointSize: Theme.body
                             elide: Text.ElideRight
                         }
+                        // 选中时用勾取代锁：锁的信息价值低于「我给谁输密码」。
                         MaterialIcon {
-                            visible: !!modelData.security && modelData.security !== "--"
+                            visible: netRow.picked
+                            Layout.preferredWidth: 16 * Theme.scaleFactor
+                            Layout.preferredHeight: 16 * Theme.scaleFactor
+                            name: "check_circle"
+                            light: true
+                        }
+                        MaterialIcon {
+                            visible: !netRow.picked && !!modelData.security && modelData.security !== "--"
                             Layout.preferredWidth: 16 * Theme.scaleFactor
                             Layout.preferredHeight: 16 * Theme.scaleFactor
                             name: "lock"
@@ -250,71 +392,6 @@ Item {
                 color: Theme.secondary
                 opacity: 0.7
                 font.pointSize: Theme.body * 0.85
-            }
-        }
-
-        // ---- 密码输入（选中加密网络后展开）----
-        Rectangle {
-            width: parent.width
-            height: visible ? passwordColumn.implicitHeight + Theme.gap * 1.5 : 0
-            visible: step.expandedSsid !== ""
-            radius: Theme.shapeLarge
-            color: Theme.surface
-            border.width: 1
-            border.color: Theme.accent
-
-            Column {
-                id: passwordColumn
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.top: parent.top
-                anchors.margins: Theme.gap
-                spacing: Theme.gap * 0.7
-
-                Text {
-                    width: parent.width
-                    text: I18n.t("连接到 %1").arg(step.expandedSsid)
-                    color: Theme.foreground
-                    font.pointSize: Theme.body
-                    elide: Text.ElideRight
-                }
-                CarField {
-                    id: passwordField
-                    width: parent.width
-                    echoMode: TextInput.Password
-                    placeholderText: I18n.t("Wi-Fi 密码")
-                    text: step.pendingPassword
-                    onTextChanged: step.pendingPassword = text
-                    onActiveFocusChanged: {
-                        if (activeFocus) {
-                            wizard.showKeyboard(false, false)
-                            // 等这一帧布局完成再测位置，否则密码区刚展开、坐标还是旧值。
-                            Qt.callLater(function() { wizard.avoidKeyboard(passwordField) })
-                        } else {
-                            wizard.clearKeyboardAvoid()
-                        }
-                    }
-                    onAccepted: step.submitPassword()
-                }
-                RowLayout {
-                    width: parent.width
-                    spacing: Theme.gap / 2
-
-                    CarButton {
-                        text: I18n.t("连接")
-                        enabled: step.pendingPassword.length > 0 && !systemTools.wifiConnecting
-                        onClicked: step.submitPassword()
-                    }
-                    CarButton {
-                        text: I18n.t("取消")
-                        onClicked: {
-                            step.expandedSsid = ""
-                            step.pendingPassword = ""
-                            passwordField.text = ""
-                            wizard.hideKeyboard()
-                        }
-                    }
-                }
             }
         }
 

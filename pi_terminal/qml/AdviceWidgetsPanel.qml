@@ -2,20 +2,20 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// 建议「助手」面板：参照 Windows 助手的卡片墙，从左下角向右上角等比放大进入，
-// 关闭时反向缩回左下角（见下面的 transformOrigin / scale）。
+// 建议「助手」面板。
 //
-// 结构（2026-11-22 改）：面板内三页，左右滑动或点顶部胶囊切换：
-//   0 建议 —— 模块筛选 + 当前建议 + 链路/模型 + 其余建议 + 历史
-//   1 夜间 —— 夜间自动推理的结果（后端 nightAdvice，之前完全没有 UI）
-//   2 模块 —— 模块建议管理：每模块条数/在线状态、展开看该模块全部建议、逐条忽略、
-//              已忽略规则区可撤销
-// 底部固定一张「设置」入口，跨页常驻（原来那两张卡都跳同一处，已合并）。
+// 打开方式不动：zoom 从左上角等比放大 / slide 从左侧滑入，由 Main.qml 的
+// advicePanelAnimation 决定；面板占屏幕左半边，主界面让位逻辑也在 Main。
+// 本文件只负责面板内部的排版与视觉（2026-12 按设置页规范整体重做）：
+//   - 字号统一到设置页字阶：分组 20 DemiBold / 正文 18 / 说明 17，不再有 9px 小字；
+//   - 图标全部换 s_ 新图标（展开箭头用 s_chevron_right 旋转，不再用不存在的
+//     expand_less / expand_more 拼图）；
+//   - 顶部分段与设置页顶栏同款 pill（32 高视觉、48 热区、选中 accent 底）；
+//   - 设置入口只留顶栏一个，删掉原来每页末尾重复的四张卡。
 //
-// 设计约束（改之前先读）：
-//   - 面板**不覆盖**主界面：它出现时 Main.qml 会把 homePane 缩小右移避让，
-//     所以这里的宽度直接决定主页的缩放比例，别随意改大。
-//   - 动画是「左下角原点等比放大 + 淡入」，关闭反向缩回；时长压在 200ms 内。
+// 内容三页（信息架构未变）：建议 / 历史 / 模块；夜间建议是从右侧滑入的二级页。
+// 「建议链路 / 本地模型」两块只读状态已搬进「设置 → 智能建议 → 运行状态」，
+// 面板只留建议本身。
 Item {
     id: panel
     objectName: "adviceWidgetsPanel"
@@ -35,25 +35,31 @@ Item {
         panel.pageIndex = index
         pager.currentIndex = index
     }
-    // 夜间建议的二级页：折叠成一行入口，点开从右侧滑入盖住内容区（胶囊仍可见）。
+    // 夜间建议的二级页：折叠成一行入口，点开从右侧滑入盖住内容区（分段仍可见）。
     property bool nightOpen: false
 
     signal closeRequested()
     signal settingsRequested()
     // 点开某个已连接模块：由 Main 接管，在助手之上整屏显示它的 QML 页面。
     signal modulePageRequested(string instance)
+
     // 已连接的模块列表（connectionManager.cards 里 ready 的那些）。
+    // 演示卡只在 --demo 下补一张，否则没有模块时面板会一直显示一个假的「演示模块」。
     readonly property var readyModules: {
         const out = []
         const cards = (typeof connectionManager !== "undefined" && connectionManager)
                       ? connectionManager.cards : []
-        for (let i = 0; i < cards.length; ++i)
-            if (cards[i] && cards[i].ready) out.push(cards[i])
-        // 没有真模块时给一张演示卡片：用来确认"点开→整屏→返回"这条链路，
-        // 它不经过 modulePageHost，只替换覆盖层里的内容。
-        if (out.length === 0)
-            out.push({instance: "demo-preview", title: I18n.t("演示模块"),
-                       icon: "extension", accentColor: "#85deff", demo: true})
+        for (let i = 0; i < cards.length; ++i) {
+            const card = cards[i]
+            if (!card || !card.ready) continue
+            out.push({ instance: String(card.instance || ""),
+                       title: String(card.title || ""),
+                       moduleId: Number(card.moduleId || 0),
+                       demo: false })
+        }
+        if (out.length === 0 && panel.demoActive)
+            out.push({ instance: "demo-preview", title: I18n.t("演示模块"),
+                       moduleId: 0, demo: true })
         return out
     }
 
@@ -65,25 +71,16 @@ Item {
     height: parent ? parent.height - topInset - bottomInset : 0
     y: topInset
     // 入场 / 退场：从左下角向右上角**等比放大**（老式 Windows 还原窗口的观感），
-    // 关闭时反向缩回左下角。transformOrigin 定在左下角，缩放不改布局尺寸，
-    // 所以面板里的内容仍按 512×538 排版，只是整体被缩放绘制。
-    // 两种入场动画，由「设置 → 智能建议与模型 → 运行状态 → 助手面板打开动画」切换：
-    //   slide = 从左侧滑入（老式开始菜单，190ms OutCubic，不淡入）
-    //   zoom  = 左下角等比放大 + 淡入（老式 Windows 还原窗口）
-    // 面板每次打开时重新读一次设置，所以在设置里改完、关掉面板再打开就生效。
+    // 关闭时反向缩回左下角。transformOrigin 定在左下角，缩放不改布局尺寸。
+    // 两种入场动画，由「设置 → 个性化 → 动画」切换：
+    //   slide = 从左侧滑入（190ms OutCubic，不淡入）
+    //   zoom  = 左下角等比放大 + 淡入（200ms OutQuad）
     property string animationStyle: "zoom"
     readonly property bool slideMode: animationStyle === "slide"
-    // 动画样式由 Main.qml 的 advicePanelAnimation 直接绑定进来（设置页一改就写进去），
-    // 不再在每次打开时读文件——那样改完设置要等下一次打开才生效，感觉有延迟。
-    // 这个函数只改本地值，给审计/调试直接切用。
     function setAnimationStyle(style) {
         animationStyle = style === "slide" ? "slide" : "zoom"
     }
-    Component.onCompleted: {
-        refreshIgnoredRules()
-        // 默认折叠，演示模式也不自动展开：这个面板占掉左半屏并让主界面缩小避让，
-        // 一启动就顶上来会让人以为程序卡住了。要看得自己点底栏的「建议助手」。
-    }
+    Component.onCompleted: refreshIgnoredRules()
 
     x: slideMode && !opened ? -width - 8 * uiScale : 0
     transformOrigin: Item.BottomLeft
@@ -96,8 +93,6 @@ Item {
         enabled: panel.slideMode
         NumberAnimation { duration: 190; easing.type: Easing.OutCubic }
     }
-    // 用 OutQuad 而不是 OutCubic：Cubic 前段太快（60ms 就冲到 0.84），看着像"瞬间
-    // 变大"；Quad 前段慢一些，才看得出"从左下角长出来"的过程。
     Behavior on scale {
         enabled: !panel.slideMode
         NumberAnimation { duration: 200; easing.type: Easing.OutQuad }
@@ -108,8 +103,8 @@ Item {
     }
 
     // ------------------------------------------------------------ 数据
-    // 演示模式（`--demo` / ORANGE_PI_DEMO_MODE=1）：面板直接吃本地假数据，
-    // 方便在没有真实 ESP 设备与模块链路时核对 UI。生产模式永远走 hypervisorClient。
+    // 演示模式（`--demo`）：面板直接吃本地假数据，方便在没有真实 ESP 设备与
+    // 模块链路时核对 UI。生产模式永远走 hypervisorClient。
     readonly property bool demoActive: (typeof demoMode !== "undefined" && demoMode)
                                        ? demoMode.active === true : false
     readonly property var demoAdviceRows: demoActive ? [
@@ -119,29 +114,24 @@ Item {
         { module_id: 81, ruleId: "demo.air.co2", risk: "watch", confidence: 0.74,
           text: "空气质量：CO₂ 浓度 1180 ppm，建议开窗通风。",
           generated_at: Date.now() - 300000, metric: "co2" },
-        { module_id: 82, ruleId: "demo.water.ph", risk: "watch", confidence: 0.69,
-          text: "水质 pH 8.6 偏碱，建议检查过滤芯。",
-          generated_at: Date.now() - 600000, metric: "ph" },
-        { module_id: 80, ruleId: "demo.plant.light", risk: "info", confidence: 0.62,
-          text: "盆栽光照不足 4 小时，可考虑挪到窗边。",
-          generated_at: Date.now() - 900000, metric: "light" },
-        { module_id: 83, ruleId: "demo.bp.sys", risk: "info", confidence: 0.58,
-          text: "血压读数稳定在 122/78，继续保持。",
-          generated_at: Date.now() - 1500000, metric: "systolic" }
+        { module_id: 82, ruleId: "demo.water.ph", risk: "watch", confidence: 0.68,
+          text: "水质 pH 6.2 偏酸，换水后观察两小时。",
+          generated_at: Date.now() - 900000, metric: "ph" },
+        { module_id: 80, ruleId: "demo.plant.light", risk: "normal", confidence: 0.9,
+          text: "光照 420 lux，处于绿萝适宜区间。",
+          generated_at: Date.now() - 1800000, metric: "lux" }
     ] : []
     readonly property var demoHistoryRows: demoActive ? [
-        { text: "昨晚湿度 22%，已提醒过一次。", risk: "watch",
-          generated_at: Date.now() - 86400000, module_id: 80,
-          source: "rule", ruleId: "demo.plant.soil" },
-        { text: "空气 CO₂ 回落到 720 ppm。", risk: "info",
-          generated_at: Date.now() - 7200000, module_id: 81,
-          source: "model", ruleId: "demo.air.co2" }
+        { text: "昨晚室温 26.4℃，比前天高 1.8℃，注意通风。", risk: "watch",
+          generated_at: Date.now() - 8 * 3600000, module_id: 80 },
+        { text: "今日累计浇水 120 ml，土壤湿度回到 42%。", risk: "normal",
+          generated_at: Date.now() - 26 * 3600000, module_id: 80 }
     ] : []
     readonly property var demoNightRows: demoActive ? [
-        { text: "夜间盆土湿度降到 20%，明早记得浇水。", risk: "watch",
-          confidence: 0.71, generated_at: Date.now() - 3600000 },
-        { text: "凌晨 3 点空气 CO₂ 偏高，建议睡前开窗。", risk: "info",
-          confidence: 0.55, generated_at: Date.now() - 10800000 }
+        { text: "夜间 3 点检测到一次短时断连，已自动重连。", risk: "watch",
+          generated_at: Date.now() - 3 * 3600000, confidence: 0.8 },
+        { text: "凌晨室内 CO₂ 偏高（1320 ppm），建议睡前开窗。", risk: "alert",
+          generated_at: Date.now() - 9 * 3600000, confidence: 0.88 }
     ] : []
 
     readonly property var adviceItems: demoActive ? demoAdviceRows
@@ -193,8 +183,6 @@ Item {
         const byId = {}
         const cards = (typeof connectionManager !== "undefined" && connectionManager)
                       ? (connectionManager.cards || []) : []
-        // ConnectionManager 给的是 title / ready，不是 name / connected——
-        // 原来读错字段导致模块名恒空（回退成「模块 N」）、在线状态恒绿。
         for (let i = 0; i < cards.length; ++i) {
             const id = cards[i].moduleId || 0
             if (id > 0)
@@ -314,12 +302,12 @@ Item {
             if (typeof hypervisorClient !== "undefined" && hypervisorClient)
                 hypervisorClient.markAdviceRead()
         } else {
-            // 收起时回到「建议」首页：否则下次打开会停在上次的夜间/模块页，
-            // 而顶部胶囊仍高亮「建议」，看着像错位。
+            // 收起时回到「建议」首页：否则下次打开会停在上次的夜间/模块页。
             nightOpen = false
             expandedModuleId = -1
             pageIndex = 0
             pager.currentIndex = 0
+            selectedModuleId = 0
         }
     }
 
@@ -373,10 +361,9 @@ Item {
     }
 
     // ------------------------------------------------------------ 提建议流程
-    // 恢复旧 AdvicePage 的完整交互：点下去先把失败情况说清楚（没数据 / 正在连 /
-    // 上一次没跑完），成功则等 daemon 受理（adviceGenerationStarted）才显示进度；
-    // 结束后按「出错 / 没有新建议 / 内容和上次一样」给不同文案，并且弹窗至少
-    // 显示 1.5s，避免一闪而过。
+    // 点下去先把失败情况说清楚（没数据 / 正在连 / 上一次没跑完），成功则等
+    // daemon 受理（adviceGenerationStarted）才显示进度；结束后按「出错 / 没有新
+    // 建议 / 内容和上次一样」给不同文案，并且弹窗至少显示 1.5s，避免一闪而过。
     property bool adviceRequestedByUser: false
     property string lastAdviceSignature: ""
     property bool adviceDialogOpen: false
@@ -399,7 +386,6 @@ Item {
         return parts.join("|")
     }
     function showAdviceDialog(mode, text) {
-        // 先记时间再打开：结果是异步回来的，抢在前面会把最小停留算成负数。
         adviceDialogOpenedAt = Date.now()
         adviceDialogMode = mode
         if (text !== undefined) adviceDialogText = text
@@ -414,8 +400,6 @@ Item {
         hypervisorClient.markAdviceRead()
         const result = hypervisorClient.requestLocalAdvice()
         if (!result.ok) {
-            // 正在推理时重复点击：不能把「推理中」弹窗改写成 info——mode 一变
-            // 转圈就消失，用户会以为这次已经出结果了。静默忽略即可。
             if (result.error === "busy" && adviceDialogOpen && adviceDialogMode === "generating")
                 return
             const text = result.error === "no_data"
@@ -429,8 +413,6 @@ Item {
             return
         }
         adviceRequestedByUser = true
-        // 不在这里开弹窗：等 daemon 确认受理，否则 NO_ADVICE 这种即时拒绝
-        // 会让弹窗一闪而过。
     }
     function finishInference(hasAdvice, text) {
         const remaining = adviceDialogMinShowMs - (Date.now() - adviceDialogOpenedAt)
@@ -446,52 +428,126 @@ Item {
     function applyInferenceFinish(hasAdvice, text) {
         if (hasAdvice) {
             if (adviceDialogOpen) { adviceDialogOpen = false; return }
-            // daemon 同步返回时 adviceGenerationStarted 从未发出、弹窗没开过，
-            // 用户会以为按钮坏了，补一句明确反馈。
             showAdviceDialog("info", I18n.t("已获取 %1 条建议").arg(adviceItems.length))
             return
         }
         showAdviceDialog("info", text)
     }
 
-    // 每页末尾都放一张「设置」入口（跟着内容滚，不再固定在底部）。
-    // 三页共用同一个 Component，避免三份重复代码。
-    Component {
-        id: settingsEntry
+    // ------------------------------------------------------------ 通用小件
+    // 分段按钮：与设置页顶栏同款（32 高视觉、48 热区、选中 accent 底 + 深色字）。
+    component PagePill: Rectangle {
+        id: pill
+        property string label: ""
+        property string iconName: ""
+        property bool selected: false
+        implicitWidth: pillRow.width + Theme.gap * 1.5
+        implicitHeight: 32
+        radius: Theme.shapeFull
+        color: pill.selected ? Theme.accent : Theme.surface
+        border.width: 1
+        border.color: pill.selected ? Theme.accent : Theme.outlineVariant
+
+        // Row/Column 会按 Positioner 的规则纵向顶对齐，图标要自己居中，
+        // 所以这里用 Item + 锚点，而不是 Row。
+        Item {
+            id: pillRow
+            anchors.centerIn: parent
+            width: pillIcon.width + 6 + pillLabel.implicitWidth
+            height: Math.max(pillIcon.height, pillLabel.implicitHeight)
+            MaterialIcon {
+                id: pillIcon
+                anchors.left: parent.left
+                anchors.verticalCenter: parent.verticalCenter
+                width: 16
+                height: width
+                name: pill.iconName
+                tint: pill.selected ? Theme.accentInk : Theme.onSurfaceVariant
+            }
+            CarText {
+                id: pillLabel
+                anchors.left: pillIcon.right
+                anchors.leftMargin: 6
+                anchors.verticalCenter: parent.verticalCenter
+                text: pill.label
+                fontPixelSize: Theme.fontGroup
+                color: pill.selected ? Theme.accentInk : Theme.foreground
+            }
+        }
+        Accessible.name: pill.label
+    }
+
+    // 一条建议：左侧风险色条 + 正文 18 + 副行 17。
+    component AdviceLine: Item {
+        id: line
+        // 行号由外层 delegate 显式传入：内联组件的绑定作用域看不到 Repeater
+        // 的上下文属性 index，声明成 required 又会在非 delegate 用法里报错。
+        property int index: 0
+        property string body: ""
+        property string meta: ""
+        property var rowData: null
+        property bool showDivider: false
+        property bool compact: false
+        width: parent ? parent.width : 0
+        implicitHeight: lineColumn.implicitHeight + Theme.gap * 1.2 + (showDivider ? 1 : 0)
+
         Rectangle {
-            objectName: "adviceWidgetSettingsCard"
-            implicitHeight: Theme.hit
-            radius: Theme.shapeLarge
-            color: entryMouse.containsMouse ? Theme.surfaceContainerHigh : Theme.surfaceContainer
-            border.width: 1
-            border.color: Theme.outlineVariant
-            RowLayout {
-                anchors.fill: parent
-                anchors.margins: Theme.gap * 0.75
-                spacing: Theme.gap / 2
-                MaterialIcon {
-                    Layout.preferredWidth: 20 * panel.uiScale
-                    Layout.preferredHeight: Layout.preferredWidth
-                    name: "tune"
-                }
-                CarText {
-                    Layout.fillWidth: true
-                    text: I18n.t("建议与模型设置")
-                    elide: Text.ElideRight
-                }
-                MaterialIcon {
-                    Layout.preferredWidth: 20 * panel.uiScale
-                    Layout.preferredHeight: Layout.preferredWidth
-                    name: "chevron_right"
-                }
+            visible: line.rowData !== null
+            x: Theme.gap
+            y: Theme.gap * 0.6
+            width: 4
+            height: Math.max(14, lineColumn.height - Theme.gap * 0.4)
+            radius: 2
+            color: line.rowData !== null ? panel.riskColor(line.rowData) : "transparent"
+        }
+        Column {
+            id: lineColumn
+            x: Theme.gap * 1.75
+            y: Theme.gap * 0.6
+            width: line.width - Theme.gap * 2.75
+            spacing: 2
+            CarText {
+                width: parent.width
+                text: line.body
+                wrapMode: Text.Wrap
+                elide: Text.ElideRight
+                maximumLineCount: line.compact ? 3 : 6
             }
-            MouseArea {
-                id: entryMouse
-                anchors.fill: parent
-                hoverEnabled: true
-                cursorShape: Qt.PointingHandCursor
-                onClicked: panel.settingsRequested()
+            CarText {
+                width: parent.width
+                visible: line.meta !== ""
+                text: line.meta
+                fontPixelSize: Theme.fontDesc
+                subdued: true
+                elide: Text.ElideRight
+                maximumLineCount: 1
             }
+        }
+        Rectangle {
+            visible: line.showDivider
+            anchors.bottom: parent.bottom
+            x: Theme.gap
+            width: parent.width - Theme.gap * 2
+            height: 1
+            color: Theme.outlineVariant
+            opacity: 0.6
+        }
+    }
+
+    // 空态行：不用 SettingsHint——它放在分组卡的 Column 里不参与高度计算，
+    // 卡片会塌成一条线（设置页踩过同样的坑）。
+    component EmptyLine: Item {
+        id: empty
+        property string text: ""
+        width: parent ? parent.width : 0
+        implicitHeight: 56
+        CarText {
+            x: Theme.gap
+            anchors.verticalCenter: parent.verticalCenter
+            width: empty.width - Theme.gap * 2
+            text: empty.text
+            color: Theme.onSurfaceVariant
+            elide: Text.ElideRight
         }
     }
 
@@ -514,53 +570,37 @@ Item {
                 Layout.fillWidth: true
                 spacing: Theme.gap / 2
 
-                MaterialIcon {
-                    Layout.preferredWidth: 22 * panel.uiScale
-                    Layout.preferredHeight: Layout.preferredWidth
-                    name: "lightbulb"
-                }
                 CarText {
                     text: I18n.t("助手")
-                    heading: true
+                    fontPixelSize: Theme.fontGroup
+                    font.weight: Font.DemiBold
                     Layout.fillWidth: true
                     elide: Text.ElideRight
                 }
-                // 主操作放在顶栏：面板再长也不用滚到底才能提建议。
-                Rectangle {
+                // 主操作固定在顶栏：面板再长也不用滚到底才能提建议。
+                // compact 形态的底色优先级高于 accent，主操作要强调就显式给底色。
+                CarButton {
                     objectName: "adviceWidgetsGenerate"
-                    implicitWidth: generateLabel.implicitWidth + 32 * panel.uiScale
-                    implicitHeight: Math.max(48, 48 * panel.uiScale)
-                    radius: height / 2
-                    color: panel.busy ? Theme.surfaceContainerHigh : Theme.accent
-                    CarText {
-                        id: generateLabel
-                        anchors.centerIn: parent
-                        text: panel.busy ? I18n.t("生成中…") : I18n.t("提建议")
-                        fontPixelSize: Theme.fontCaption
-                        color: panel.busy ? Theme.disabledText : Theme.accentInk
-                    }
-                    MouseArea {
-                        anchors.fill: parent
-                        enabled: !panel.busy
-                        cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-                        // 按下给一点视觉反馈：原来只有 busy 时变色，点了没反应。
-                        onClicked: panel.requestAdvice()
-                    }
+                    compact: true
+                    buttonColor: panel.busy ? Theme.surfaceContainerHigh : Theme.accent
+                    textColor: panel.busy ? Theme.disabledText : Theme.accentInk
+                    text: panel.busy ? I18n.t("生成中…") : I18n.t("提建议")
+                    enabled: !panel.busy
+                    onClicked: panel.requestAdvice()
                 }
                 IconButton {
                     objectName: "adviceWidgetsSettings"
-                    iconName: "settings"
+                    iconName: "s_settings"
                     label: I18n.t("建议与模型设置")
                     onClicked: panel.settingsRequested()
                 }
                 IconButton {
                     objectName: "adviceWidgetsClose"
-                    iconName: "close"
+                    iconName: "s_close"
                     label: I18n.t("关闭助手面板")
                     onClicked: panel.closeRequested()
                 }
-                // pastel 彩蛋：解锁后才出现的小徽章，放在顶栏最右侧。
-                // 默认不显示，也没有任何入口文字提示——就是个隐藏彩蛋。
+                // pastel 彩蛋：解锁后才出现的小徽章，没有任何入口文字提示。
                 Image {
                     objectName: "adviceWidgetPastelBadge"
                     visible: (typeof hypervisorClient !== "undefined" && hypervisorClient)
@@ -570,35 +610,45 @@ Item {
                     Layout.preferredHeight: Layout.preferredWidth
                     fillMode: Image.PreserveAspectFit
                     smooth: true
+                    Layout.alignment: Qt.AlignVCenter
                 }
             }
 
-            // ---------------- 分页胶囊 ----------------
-            RowLayout {
+            // ---------------- 分段（与设置页顶栏同款）----------------
+            Item {
                 Layout.fillWidth: true
-                spacing: Theme.gap / 2
-                Repeater {
-                    model: [I18n.t("建议"), I18n.t("历史"), I18n.t("模块")]
-                    delegate: Rectangle {
-                        required property var modelData
-                        required property int index
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: Math.max(40, 40 * panel.uiScale)
-                        radius: height / 2
-                        color: panel.pageIndex === index
-                               ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.22)
-                               : Theme.surfaceContainer
-                        border.width: 1
-                        border.color: panel.pageIndex === index ? Theme.accent : Theme.outlineVariant
-                        CarText {
-                            anchors.centerIn: parent
-                            text: modelData
-                            fontPixelSize: Theme.fontCaption
-                        }
+                Layout.preferredHeight: Theme.hit
+                Row {
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: Theme.gap / 2
+                    PagePill {
+                        label: I18n.t("建议")
+                        iconName: "s_sparkles"
+                        selected: panel.pageIndex === 0
                         MouseArea {
                             anchors.fill: parent
                             cursorShape: Qt.PointingHandCursor
-                            onClicked: panel.goPage(index)
+                            onClicked: panel.goPage(0)
+                        }
+                    }
+                    PagePill {
+                        label: I18n.t("历史")
+                        iconName: "s_history"
+                        selected: panel.pageIndex === 1
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: panel.goPage(1)
+                        }
+                    }
+                    PagePill {
+                        label: I18n.t("模块")
+                        iconName: "s_extension"
+                        selected: panel.pageIndex === 2
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: panel.goPage(2)
                         }
                     }
                 }
@@ -615,113 +665,80 @@ Item {
                     anchors.fill: parent
                     clip: true
                     onCurrentIndexChanged: panel.pageIndex = currentIndex
-                    // SwipeView 在动态增删页时可能把 currentIndex 挪到最后一页，
-                    // 面板打开时必须明确回到「建议」。
                     Component.onCompleted: {
                         currentIndex = 0
                         panel.pageIndex = 0
                     }
 
-                // ===================== 第 1 页：建议 =====================
-                Item {
-                    Flickable {
-                        id: personalScroll
-                        anchors.fill: parent
-                        clip: true
-                        contentWidth: width
-                        contentHeight: personalCards.implicitHeight
-                        boundsBehavior: Flickable.StopAtBounds
-                        flickableDirection: Flickable.VerticalFlick
-                        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                    // ===================== 第 1 页：建议 =====================
+                    Item {
+                        Flickable {
+                            id: personalScroll
+                            anchors.fill: parent
+                            clip: true
+                            contentWidth: width
+                            contentHeight: personalColumn.implicitHeight
+                            boundsBehavior: Flickable.StopAtBounds
+                            flickableDirection: Flickable.VerticalFlick
+                            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
-                        ColumnLayout {
-                            id: personalCards
-                            width: personalScroll.width
-                            spacing: Theme.gap
+                            ColumnLayout {
+                                id: personalColumn
+                                width: personalScroll.width
+                                spacing: Theme.gap
 
-                            // ---- 当前建议 ----
-                            Rectangle {
-                                objectName: "adviceWidgetCurrent"
-                                Layout.fillWidth: true
-                                Layout.preferredHeight: currentInner.implicitHeight + Theme.gap * 2
-                                radius: Theme.shapeLarge
-                                color: Theme.surfaceContainerHigh
-                                border.width: 1
-                                border.color: Theme.outlineVariant
+                                // ---- 当前建议 ----
+                                SettingsSection {
+                                    Layout.fillWidth: true
+                                    title: I18n.t("当前建议")
 
-                                ColumnLayout {
-                                    id: currentInner
-                                    anchors.fill: parent
-                                    anchors.margins: Theme.gap
-                                    spacing: Theme.gap / 2
+                                    // 工具栏：筛选 + 风险徽标靠左，刷新靠右。
+                                    Item {
+                                        objectName: "adviceWidgetCurrent"
+                                        width: parent.width
+                                        height: Theme.hit
 
-                                    RowLayout {
-                                        Layout.fillWidth: true
-                                        spacing: Theme.gap / 2
-                                        CarText {
-                                            text: I18n.t("当前建议")
-                                            fontPixelSize: Theme.fontLabel
-                                            subdued: true
-                                            Layout.fillWidth: true
-                                        }
+                                        Row {
+                                            anchors.left: parent.left
+                                            anchors.leftMargin: Theme.gap
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            spacing: Theme.gap / 2
 
-                                        // 模块筛选：右上角一颗胶囊，点开选模块。
-                                        // 不再把每个模块平铺成一行 chips——那个「全部 N」
-                                        // 里的数字是建议条数，放在主界面上没人看得懂。
-                                        Rectangle {
-                                            id: moduleFilterButton
-                                            objectName: "adviceWidgetModuleFilter"
-                                            implicitWidth: filterLabel.implicitWidth + 22 * panel.uiScale
-                                            implicitHeight: Math.max(32, 32 * panel.uiScale)
-                                            radius: height / 2
-                                            color: moduleFilterMouse.containsMouse
-                                                   ? Theme.surfaceContainerHigh : Theme.surfaceContainer
-                                            border.width: 1
-                                            border.color: panel.selectedModuleId === 0
-                                                          ? Theme.outlineVariant : Theme.accent
-                                            CarText {
-                                                id: filterLabel
-                                                anchors.centerIn: parent
+                                            CarButton {
+                                                objectName: "adviceWidgetModuleFilter"
+                                                compact: true
                                                 text: panel.selectedModuleId === 0
                                                       ? I18n.t("全部模块")
                                                       : panel.moduleNameFor(panel.selectedModuleId)
-                                                fontPixelSize: Theme.fontCaption
-                                                elide: Text.ElideRight
-                                                width: parent.width - 16 * panel.uiScale
-                                                horizontalAlignment: Text.AlignHCenter
-                                            }
-                                            MouseArea {
-                                                id: moduleFilterMouse
-                                                anchors.fill: parent
-                                                hoverEnabled: true
-                                                cursorShape: Qt.PointingHandCursor
                                                 onClicked: moduleFilterPopup.open()
                                             }
-                                        }
-                                        // 风险徽标：18% 透明底色在深色背景上等于灰的，看不出
-                                        // "需关注"。改成风险色描边 + 风险色文字，底色只做轻微衬底。
-                                        Rectangle {
-                                            visible: panel.filteredAdvice.length > 0
-                                            implicitWidth: riskLabel.implicitWidth + 22 * panel.uiScale
-                                            implicitHeight: 26 * panel.uiScale
-                                            radius: height / 2
-                                            color: Qt.rgba(panel.riskColor(panel.currentItem).r,
-                                                           panel.riskColor(panel.currentItem).g,
-                                                           panel.riskColor(panel.currentItem).b, 0.16)
-                                            border.width: 1
-                                            border.color: panel.riskColor(panel.currentItem)
-                                            CarText {
-                                                id: riskLabel
-                                                anchors.centerIn: parent
-                                                text: panel.filteredAdvice.length > 0
-                                                      ? panel.riskText(panel.currentItem) : ""
-                                                fontPixelSize: Theme.fontCaption
-                                                color: panel.riskColor(panel.currentItem)
+                                            Rectangle {
+                                                visible: panel.filteredAdvice.length > 0
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                implicitWidth: riskLabel.implicitWidth + Theme.gap * 1.5
+                                                implicitHeight: 26
+                                                radius: Theme.shapeFull
+                                                color: Qt.rgba(panel.riskColor(panel.currentItem).r,
+                                                               panel.riskColor(panel.currentItem).g,
+                                                               panel.riskColor(panel.currentItem).b, 0.16)
+                                                border.width: 1
+                                                border.color: panel.riskColor(panel.currentItem)
+                                                CarText {
+                                                    id: riskLabel
+                                                    anchors.centerIn: parent
+                                                    text: panel.filteredAdvice.length > 0
+                                                          ? panel.riskText(panel.currentItem) : ""
+                                                    fontPixelSize: Theme.fontDesc
+                                                    color: panel.riskColor(panel.currentItem)
+                                                }
                                             }
                                         }
                                         IconButton {
                                             objectName: "adviceWidgetRefresh"
-                                            iconName: "refresh"
+                                            anchors.right: parent.right
+                                            anchors.rightMargin: Theme.gap / 2
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            iconName: "s_refresh"
                                             label: panel.busy ? I18n.t("正在生成")
                                                               : I18n.t("重新生成建议")
                                             enabled: typeof hypervisorClient !== "undefined"
@@ -730,675 +747,374 @@ Item {
                                         }
                                     }
 
-                                    CarText {
-                                        Layout.fillWidth: true
-                                        text: panel.busy ? I18n.t("正在生成建议…")
-                                            : panel.filteredAdvice.length > 0
-                                              ? (panel.currentItem ? panel.currentItem.text : "")
-                                              : panel.selectedModuleId > 0
-                                                ? I18n.t("这个模块还没有建议，可切回「全部」看看。")
-                                                : I18n.t("还没有建议。点右上角刷新，或等设备上报足够数据。")
-                                        wrapMode: Text.Wrap
-                                        fontPixelSize: Theme.fontNote
-                                        maximumLineCount: 6
-                                        elide: Text.ElideRight
-                                    }
-
-                                    CarText {
-                                        Layout.fillWidth: true
-                                        text: panel.sourceLabel()
-                                              + (typeof hypervisorClient !== "undefined" && hypervisorClient
-                                                 && hypervisorClient.cloudFallbackNotice
-                                                 ? " · " + hypervisorClient.cloudFallbackNotice : "")
-                                        subdued: true
-                                        fontPixelSize: Theme.fontCaption
-                                        elide: Text.ElideRight
-                                        maximumLineCount: 2
-                                        wrapMode: Text.Wrap
-                                    }
-                                }
-                            }
-
-                            // ---- 链路 + 模型 ----
-                            RowLayout {
-                                Layout.fillWidth: true
-                                spacing: Theme.gap
-
-                                Rectangle {
-                                    Layout.fillWidth: true
-                                    Layout.preferredHeight: linkInner.implicitHeight + Theme.gap * 1.5
-                                    radius: Theme.shapeLarge
-                                    color: Theme.surfaceContainer
-                                    border.width: 1
-                                    border.color: Theme.outlineVariant
-
-                                    ColumnLayout {
-                                        id: linkInner
-                                        anchors.fill: parent
-                                        anchors.margins: Theme.gap * 0.75
-                                        spacing: 4 * panel.uiScale
+                                    // 正文：建议本身，18px 换行。
+                                    Item {
+                                        width: parent.width
+                                        implicitHeight: currentBody.implicitHeight + Theme.gap
 
                                         CarText {
-                                            text: I18n.t("建议链路")
-                                            fontPixelSize: Theme.fontLabel
-                                            subdued: true
-                                            Layout.fillWidth: true
-                                        }
-                                        Repeater {
-                                            model: [
-                                                { name: I18n.t("云端模型"),
-                                                  ok: typeof hypervisorClient !== "undefined"
-                                                      && hypervisorClient
-                                                      && hypervisorClient.cloudAdviceAvailable === true },
-                                                { name: I18n.t("边缘节点"),
-                                                  ok: typeof hypervisorClient !== "undefined"
-                                                      && hypervisorClient
-                                                      && hypervisorClient.l1outConfigured === true },
-                                                { name: I18n.t("端侧规则"), ok: true }
-                                            ]
-                                            delegate: RowLayout {
-                                                required property var modelData
-                                                Layout.fillWidth: true
-                                                spacing: 6 * panel.uiScale
-                                                Rectangle {
-                                                    Layout.preferredWidth: 8 * panel.uiScale
-                                                    Layout.preferredHeight: Layout.preferredWidth
-                                                    radius: width / 2
-                                                    color: modelData.ok ? Theme.accent : Theme.outline
-                                                }
-                                                CarText {
-                                                    Layout.fillWidth: true
-                                                    text: modelData.name
-                                                    fontPixelSize: Theme.fontCaption
-                                                    elide: Text.ElideRight
-                                                }
-                                                CarText {
-                                                    text: modelData.ok ? I18n.t("可用")
-                                                                       : I18n.t("不可用")
-                                                    fontPixelSize: Theme.fontCaption
-                                                    subdued: !modelData.ok
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-
-                                Rectangle {
-                                    Layout.fillWidth: true
-                                    Layout.preferredHeight: linkInner.implicitHeight + Theme.gap * 1.5
-                                    radius: Theme.shapeLarge
-                                    color: Theme.surfaceContainer
-                                    border.width: 1
-                                    border.color: Theme.outlineVariant
-
-                                    ColumnLayout {
-                                        anchors.fill: parent
-                                        anchors.margins: Theme.gap * 0.75
-                                        spacing: 4 * panel.uiScale
-
-                                        CarText {
-                                            text: I18n.t("本地模型")
-                                            fontPixelSize: Theme.fontLabel
-                                            subdued: true
-                                            Layout.fillWidth: true
-                                        }
-                                        CarText {
-                                            Layout.fillWidth: true
-                                            fontPixelSize: Theme.fontNote
-                                            text: panel.busy ? I18n.t("推理中") : I18n.t("空闲")
-                                            color: panel.busy ? Theme.accent : Theme.foreground
-                                        }
-                                        CarText {
-                                            Layout.fillWidth: true
-                                            text: (typeof hypervisorClient !== "undefined" && hypervisorClient
-                                                   && hypervisorClient.adviceModelVariant)
-                                                  ? hypervisorClient.adviceModelVariant
-                                                  : I18n.t("未选择模型")
-                                            fontPixelSize: Theme.fontCaption
-                                            subdued: true
+                                            id: currentBody
+                                            x: Theme.gap
+                                            y: Theme.gap * 0.5
+                                            width: parent.width - Theme.gap * 2
+                                            text: panel.busy ? I18n.t("正在生成建议…")
+                                                : panel.filteredAdvice.length > 0
+                                                  ? (panel.currentItem ? panel.currentItem.text : "")
+                                                  : panel.selectedModuleId > 0
+                                                    ? I18n.t("这个模块还没有建议")
+                                                    : I18n.t("还没有建议")
+                                            wrapMode: Text.Wrap
+                                            maximumLineCount: 6
                                             elide: Text.ElideRight
                                         }
+                                    }
+
+                                    // 来源与降级说明。
+                                    Item {
+                                        width: parent.width
+                                        visible: panel.filteredAdvice.length > 0
+                                        implicitHeight: currentSource.implicitHeight + Theme.gap * 0.75
+
                                         CarText {
-                                            Layout.fillWidth: true
-                                            visible: typeof hypervisorClient !== "undefined"
-                                                     && hypervisorClient
-                                                     && hypervisorClient.adviceTextDegradedReason !== ""
-                                            text: (typeof hypervisorClient !== "undefined" && hypervisorClient)
-                                                  ? hypervisorClient.adviceTextDegradedReason : ""
-                                            fontPixelSize: Theme.fontCaption
-                                            color: Theme.warning
-                                            wrapMode: Text.Wrap
+                                            id: currentSource
+                                            x: Theme.gap
+                                            width: parent.width - Theme.gap * 2
+                                            text: panel.sourceLabel()
+                                                  + (typeof hypervisorClient !== "undefined" && hypervisorClient
+                                                     && hypervisorClient.cloudFallbackNotice
+                                                     ? " · " + hypervisorClient.cloudFallbackNotice : "")
+                                            fontPixelSize: Theme.fontDesc
+                                            subdued: true
+                                            elide: Text.ElideRight
                                             maximumLineCount: 2
+                                            wrapMode: Text.Wrap
                                         }
                                     }
                                 }
-                            }
 
-                            // ---- 其余建议（不再截断 5 条）----
-                            Rectangle {
-                                Layout.fillWidth: true
-                                visible: panel.filteredAdvice.length > 1
-                                Layout.preferredHeight: moreInner.implicitHeight + Theme.gap * 1.5
-                                radius: Theme.shapeLarge
-                                color: Theme.surfaceContainer
-                                border.width: 1
-                                border.color: Theme.outlineVariant
+                                // ---- 其余建议 ----
+                                SettingsSection {
+                                    Layout.fillWidth: true
+                                    visible: panel.filteredAdvice.length > 1
+                                    title: I18n.t("其余建议")
 
-                                ColumnLayout {
-                                    id: moreInner
-                                    anchors.fill: parent
-                                    anchors.margins: Theme.gap * 0.75
-                                    spacing: 8 * panel.uiScale
-                                    CarText {
-                                        text: I18n.t("其余建议")
-                                        fontPixelSize: Theme.fontLabel
-                                        subdued: true
-                                        Layout.fillWidth: true
-                                    }
                                     Repeater {
                                         model: panel.filteredAdvice.length > 1
                                                ? panel.filteredAdvice.slice(1) : []
-                                        delegate: RowLayout {
+                                        delegate: Item {
+                                            id: moreItem
+                                            required property int index
                                             required property var modelData
-                                            Layout.fillWidth: true
-                                            spacing: Theme.gap / 2
-                                            Rectangle {
-                                                Layout.preferredWidth: 3 * panel.uiScale
-                                                Layout.preferredHeight: 28 * panel.uiScale
-                                                radius: width / 2
-                                                color: panel.riskColor(modelData)
-                                            }
-                                            CarText {
-                                                Layout.fillWidth: true
-                                                text: modelData.text || ""
-                                                fontPixelSize: Theme.fontCaption
-                                                wrapMode: Text.Wrap
-                                                maximumLineCount: 3
-                                                elide: Text.ElideRight
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                                            width: parent ? parent.width : 0
+                                            implicitHeight: moreLine.implicitHeight
 
-                            // ---- 夜间建议：一行入口，点开滑入二级页（不占常驻高度）----
-                            Rectangle {
-                                objectName: "adviceWidgetNightEntry"
-                                Layout.fillWidth: true
-                                Layout.preferredHeight: Theme.hit
-                                radius: Theme.shapeLarge
-                                color: nightMouse.containsMouse ? Theme.surfaceContainerHigh
-                                                               : Theme.surfaceContainer
-                                border.width: 1
-                                border.color: Theme.outlineVariant
-
-                                RowLayout {
-                                    anchors.fill: parent
-                                    anchors.margins: Theme.gap * 0.75
-                                    spacing: Theme.gap / 2
-                                    MaterialIcon {
-                                        Layout.preferredWidth: 20 * panel.uiScale
-                                        Layout.preferredHeight: Layout.preferredWidth
-                                        name: "nights_stay"
-                                    }
-                                    CarText {
-                                        Layout.fillWidth: true
-                                        text: I18n.t("夜间建议") + " · "
-                                              + (panel.nightRows.length > 0
-                                                 ? I18n.t("%1 条").arg(panel.nightRows.length)
-                                                 : I18n.t("暂无"))
-                                        elide: Text.ElideRight
-                                    }
-                                    MaterialIcon {
-                                        Layout.preferredWidth: 20 * panel.uiScale
-                                        Layout.preferredHeight: Layout.preferredWidth
-                                        name: "chevron_right"
-                                    }
-                                }
-                                MouseArea {
-                                    id: nightMouse
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: panel.nightOpen = true
-                                }
-                            }
-
-                            Loader {
-                                Layout.fillWidth: true
-                                sourceComponent: settingsEntry
-                            }
-                        }
-                    }
-                }
-
-                // ===================== 第 2 页：历史 =====================
-                Item {
-                    Flickable {
-                        id: historyScroll
-                        anchors.fill: parent
-                        clip: true
-                        contentWidth: width
-                        contentHeight: historyCards.implicitHeight
-                        boundsBehavior: Flickable.StopAtBounds
-                        flickableDirection: Flickable.VerticalFlick
-                        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
-
-                        ColumnLayout {
-                            id: historyCards
-                            width: historyScroll.width
-                            spacing: Theme.gap
-
-                            RowLayout {
-                                Layout.fillWidth: true
-                                CarText {
-                                    Layout.fillWidth: true
-                                    text: I18n.t("历史建议")
-                                    fontPixelSize: Theme.fontLabel
-                                    subdued: true
-                                }
-                                CarText {
-                                    text: panel.historyRows.length + I18n.t(" 条")
-                                    fontPixelSize: Theme.fontCaption
-                                    subdued: true
-                                }
-                                IconButton {
-                                    objectName: "adviceWidgetHistoryRefresh"
-                                    iconName: "refresh"
-                                    label: I18n.t("读取历史建议")
-                                    enabled: panel.connected
-                                    onClicked: panel.loadHistory(true)
-                                }
-                            }
-                            CarText {
-                                Layout.fillWidth: true
-                                visible: panel.historyLoading
-                                text: I18n.t("正在读取历史…")
-                                fontPixelSize: Theme.fontCaption
-                                subdued: true
-                            }
-                            CarText {
-                                Layout.fillWidth: true
-                                visible: !panel.historyLoading && panel.historyError !== ""
-                                text: I18n.t("历史读取失败：%1").arg(panel.historyError)
-                                color: Theme.danger
-                                fontPixelSize: Theme.fontCaption
-                                wrapMode: Text.Wrap
-                            }
-                            CarText {
-                                Layout.fillWidth: true
-                                visible: !panel.historyLoading && panel.historyError === ""
-                                         && panel.historyRows.length === 0
-                                text: panel.connected ? I18n.t("还没有历史建议。")
-                                                      : I18n.t("连接后可以读取历史建议。")
-                                fontPixelSize: Theme.fontCaption
-                                subdued: true
-                                wrapMode: Text.Wrap
-                            }
-                            Repeater {
-                                model: panel.historyRows
-                                delegate: Rectangle {
-                                    required property var modelData
-                                    Layout.fillWidth: true
-                                    Layout.preferredHeight: historyRowInner.implicitHeight + Theme.gap * 1.2
-                                    radius: Theme.shapeLarge
-                                    color: Theme.surfaceContainer
-                                    border.width: 1
-                                    border.color: Theme.outlineVariant
-                                    ColumnLayout {
-                                        id: historyRowInner
-                                        anchors.fill: parent
-                                        anchors.margins: Theme.gap * 0.75
-                                        spacing: 2 * panel.uiScale
-                                        CarText {
-                                            Layout.fillWidth: true
-                                            text: modelData.text || ""
-                                            fontPixelSize: Theme.fontNote
-                                            wrapMode: Text.Wrap
-                                        }
-                                        RowLayout {
-                                            Layout.fillWidth: true
-                                            spacing: Theme.gap / 2
-                                            Rectangle {
-                                                Layout.preferredWidth: 8 * panel.uiScale
-                                                Layout.preferredHeight: Layout.preferredWidth
-                                                radius: width / 2
-                                                color: panel.riskColor(modelData)
-                                            }
-                                            CarText {
-                                                Layout.fillWidth: true
-                                                text: panel.reformatTime(modelData.generated_at)
-                                                      + (modelData.moduleId
-                                                         ? " · " + I18n.t("模块 %1").arg(modelData.moduleId)
+                                            AdviceLine {
+                                                id: moreLine
+                                                width: parent.width
+                                                index: moreItem.index
+                                                showDivider: moreItem.index < panel.filteredAdvice.length - 2
+                                                rowData: moreItem.modelData
+                                                body: moreItem.modelData.text || ""
+                                                meta: panel.riskText(moreItem.modelData)
+                                                      + (moreItem.modelData.confidence
+                                                         ? " · " + I18n.t("把握 %1%")
+                                                           .arg(Math.round(moreItem.modelData.confidence * 100))
                                                          : "")
-                                                fontPixelSize: Theme.fontCaption
-                                                color: Theme.outline
-                                                elide: Text.ElideRight
                                             }
                                         }
                                     }
                                 }
-                            }
-                            Loader {
-                                Layout.fillWidth: true
-                                sourceComponent: settingsEntry
+
+                                // ---- 夜间建议入口 ----
+                                SettingsSection {
+                                    Layout.fillWidth: true
+                                    title: ""
+
+                                    // 整行可点：SettingsRow 的附加子项都会进右侧控件槽，
+                                    // 想在整行上接点击只能在外面包一层，热区放在下层，
+                                    // 右侧箭头仍然自己可点。
+                                    Item {
+                                        width: parent.width
+                                        implicitHeight: nightRow.implicitHeight
+
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: panel.nightOpen = true
+                                        }
+                                        SettingsRow {
+                                            id: nightRow
+                                            objectName: "adviceWidgetNightEntry"
+                                            iconName: "s_moon"
+                                            title: I18n.t("夜间建议")
+                                            value: panel.nightRows.length > 0
+                                                   ? panel.nightRows.length + " " + I18n.t("条")
+                                                   : I18n.t("暂无")
+                                            IconButton {
+                                                iconName: "s_chevron_right"
+                                                label: I18n.t("查看夜间建议")
+                                                onClicked: panel.nightOpen = true
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
-                }
 
-                // ===================== 第 3 页：模块管理 =====================
-                Item {
-                    Flickable {
-                        id: mgmtScroll
-                        anchors.fill: parent
-                        clip: true
-                        contentWidth: width
-                        contentHeight: mgmtCards.implicitHeight
-                        boundsBehavior: Flickable.StopAtBounds
-                        flickableDirection: Flickable.VerticalFlick
-                        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                    // ===================== 第 2 页：历史 =====================
+                    Item {
+                        Flickable {
+                            id: historyScroll
+                            anchors.fill: parent
+                            clip: true
+                            contentWidth: width
+                            contentHeight: historyColumn.implicitHeight
+                            boundsBehavior: Flickable.StopAtBounds
+                            flickableDirection: Flickable.VerticalFlick
+                            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
-                        ColumnLayout {
-                            id: mgmtCards
-                            width: mgmtScroll.width
-                            spacing: Theme.gap
+                            ColumnLayout {
+                                id: historyColumn
+                                width: historyScroll.width
+                                spacing: Theme.gap
 
-                            // ---- 已连接模块：点开就在助手界面整屏显示它的页面 ----
-                            CarText {
-                                Layout.fillWidth: true
-                                visible: panel.readyModules.length > 0
-                                text: I18n.t("已连接的模块")
-                                fontPixelSize: Theme.fontLabel
-                                subdued: true
-                            }
-                            GridLayout {
-                                Layout.fillWidth: true
-                                columns: 2
-                                rowSpacing: Theme.gap; columnSpacing: Theme.gap
-                                visible: panel.readyModules.length > 0
-                                Repeater {
-                                    model: panel.readyModules
-                                    delegate: Rectangle {
-                                        required property var modelData
-                                        Layout.fillWidth: true
-                                        Layout.preferredHeight: 132 * Theme.scaleFactor
-                                        radius: Theme.shapeLarge
-                                        color: modMouse.containsMouse ? Theme.surfaceContainerHigh : Theme.surfaceContainer
-                                        border.width: 1
-                                        border.color: modMouse.containsMouse ? Theme.accent : Theme.outlineVariant
-                                        RowLayout {
-                                            anchors.fill: parent; anchors.margins: Theme.gap; spacing: Theme.gap
-                                            Rectangle {
-                                                Layout.preferredWidth: 48 * Theme.scaleFactor
-                                                Layout.preferredHeight: width
-                                                radius: width / 2
-                                                color: Qt.darker(modelData.accentColor || Theme.accent, 2.1)
-                                                border.color: Qt.lighter(modelData.accentColor || Theme.accent, 1.15)
-                                                MaterialIcon { anchors.centerIn: parent; width: 25 * Theme.scaleFactor; height: width
-                                                               name: modelData.iconName || "extension"; light: true }
-                                            }
-                                            ColumnLayout {
-                                                Layout.fillWidth: true; spacing: 4
-                                                CarText { Layout.fillWidth: true; text: modelData.title || modelData.instance
-                                                         fontPixelSize: Theme.fontStrong; elide: Text.ElideRight }
-                                                CarText { Layout.fillWidth: true; text: I18n.t("已连接，点开查看模块页面")
-                                                         fontPixelSize: Theme.fontCaption; color: Theme.outline; elide: Text.ElideRight }
-                                            }
-                                            MaterialIcon { Layout.preferredWidth: Theme.icon; Layout.preferredHeight: Theme.icon
-                                                           name: "chevron_right"; light: true }
+                                SettingsSection {
+                                    Layout.fillWidth: true
+                                    title: I18n.t("历史建议")
+
+                                    SettingsRow {
+                                        title: I18n.t("历史记录")
+                                        value: panel.connected
+                                               ? panel.historyRows.length + " " + I18n.t("条")
+                                               : I18n.t("未连接")
+                                        valueColor: panel.connected ? Theme.foreground : Theme.warning
+                                        IconButton {
+                                            objectName: "adviceWidgetHistoryRefresh"
+                                            iconName: "s_refresh"
+                                            label: I18n.t("读取历史建议")
+                                            enabled: panel.connected && !panel.historyLoading
+                                            onClicked: panel.loadHistory(true)
                                         }
-                                        MouseArea {
-                                            id: modMouse
-                                            anchors.fill: parent
-                                            hoverEnabled: true
-                                            onClicked: panel.modulePageRequested(modelData.instance)
+                                    }
+
+                                    Repeater {
+                                        model: panel.historyRows
+                                        delegate: Item {
+                                            id: historyItem
+                                            required property int index
+                                            required property var modelData
+                                            width: parent ? parent.width : 0
+                                            implicitHeight: historyLine.implicitHeight
+
+                                            AdviceLine {
+                                                id: historyLine
+                                                width: parent.width
+                                                index: historyItem.index
+                                                showDivider: historyItem.index < panel.historyRows.length - 1
+                                                rowData: historyItem.modelData
+                                                body: historyItem.modelData.text || ""
+                                                meta: panel.reformatTime(historyItem.modelData.generated_at)
+                                                      + (historyItem.modelData.moduleId
+                                                         ? " · " + I18n.t("模块 %1").arg(historyItem.modelData.moduleId)
+                                                         : "")
+                                            }
                                         }
+                                    }
+
+                                    EmptyLine {
+                                        visible: !panel.historyLoading && panel.historyError === ""
+                                                 && panel.historyRows.length === 0
+                                        text: panel.connected ? I18n.t("还没有历史建议")
+                                                              : I18n.t("连接后可读取历史建议")
                                     }
                                 }
-                            }
 
-                            CarText {
-                                Layout.fillWidth: true
-                                text: I18n.t("每个模块产出多少条建议、谁在线；展开可以看该模块的全部建议并逐条忽略。")
-                                fontPixelSize: Theme.fontCaption
-                                subdued: true
-                                wrapMode: Text.Wrap
-                            }
+                                SettingsRow {
+                                    visible: panel.historyLoading
+                                    title: I18n.t("正在读取历史…")
+                                }
 
-                            CarText {
-                                Layout.fillWidth: true
-                                visible: panel.moduleSummaries.length === 0
-                                text: I18n.t("还没有接入模块。")
-                                fontPixelSize: Theme.fontNote
-                                subdued: true
-                            }
-
-                            Repeater {
-                                model: panel.moduleSummaries
-                                delegate: Rectangle {
-                                    id: moduleCard
-                                    required property var modelData
+                                SettingsHint {
                                     Layout.fillWidth: true
-                                    Layout.preferredHeight: moduleRow.implicitHeight + Theme.gap * 1.5
-                                          + (panel.expandedModuleId === modelData.moduleId
-                                             ? moduleBody.implicitHeight + Theme.gap : 0)
-                                    radius: Theme.shapeLarge
-                                    color: Theme.surfaceContainer
-                                    border.width: 1
-                                    border.color: panel.expandedModuleId === modelData.moduleId
-                                                  ? Theme.accent : Theme.outlineVariant
-                                    clip: true
+                                    visible: !panel.historyLoading && panel.historyError !== ""
+                                    warning: true
+                                    iconName: "s_warning"
+                                    text: I18n.t("历史读取失败：%1").arg(panel.historyError)
+                                }
+                            }
+                        }
+                    }
 
-                                    // 整行点击展开：放在 ColumnLayout 层级之下（先声明），
-                                    // 这样「忽略 / 恢复」按钮在上层仍然可点；放进
-                                    // ColumnLayout 里会被布局管理、还会盖住按钮。
-                                    MouseArea {
-                                        anchors.fill: parent
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: panel.expandedModuleId =
-                                                   panel.expandedModuleId === moduleCard.modelData.moduleId
-                                                   ? -1 : moduleCard.modelData.moduleId
-                                    }
+                    // ===================== 第 3 页：模块管理 =====================
+                    Item {
+                        Flickable {
+                            id: mgmtScroll
+                            anchors.fill: parent
+                            clip: true
+                            contentWidth: width
+                            contentHeight: mgmtColumn.implicitHeight
+                            boundsBehavior: Flickable.StopAtBounds
+                            flickableDirection: Flickable.VerticalFlick
+                            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
-                                    ColumnLayout {
-                                        anchors.fill: parent
-                                        anchors.margins: Theme.gap * 0.75
-                                        spacing: Theme.gap / 2
+                            ColumnLayout {
+                                id: mgmtColumn
+                                width: mgmtScroll.width
+                                spacing: Theme.gap
 
-                                        RowLayout {
-                                            id: moduleRow
-                                            Layout.fillWidth: true
-                                            spacing: Theme.gap / 2
-                                            Rectangle {
-                                                Layout.preferredWidth: 8 * panel.uiScale
-                                                Layout.preferredHeight: Layout.preferredWidth
-                                                radius: width / 2
-                                                color: moduleCard.modelData.connected
-                                                       ? Theme.accent : Theme.outline
-                                            }
-                                            CarText {
-                                                Layout.fillWidth: true
-                                                text: moduleCard.modelData.label
-                                                fontPixelSize: Theme.fontLabel
-                                                elide: Text.ElideRight
-                                            }
-                                            CarText {
-                                                text: moduleCard.modelData.count + I18n.t(" 条")
-                                                fontPixelSize: Theme.fontCaption
-                                                subdued: true
-                                            }
-                                            MaterialIcon {
-                                                Layout.preferredWidth: 18 * panel.uiScale
-                                                Layout.preferredHeight: Layout.preferredWidth
-                                                name: panel.expandedModuleId === moduleCard.modelData.moduleId
-                                                      ? "expand_less" : "expand_more"
+                                // ---- 已连接模块：点开整屏显示模块页面 ----
+                                SettingsSection {
+                                    Layout.fillWidth: true
+                                    title: I18n.t("已连接模块")
+
+                                    Repeater {
+                                        model: panel.readyModules
+                                        delegate: SettingsRow {
+                                            required property var modelData
+                                            iconName: "s_extension"
+                                            title: modelData.title || modelData.instance
+                                            value: I18n.t("已连接")
+                                            IconButton {
+                                                objectName: "adviceModuleOpen_" + modelData.instance
+                                                iconName: "s_chevron_right"
+                                                label: I18n.t("打开模块页面")
+                                                onClicked: panel.modulePageRequested(modelData.instance)
                                             }
                                         }
+                                    }
 
-                                        ColumnLayout {
-                                            id: moduleBody
-                                            Layout.fillWidth: true
-                                            spacing: 6 * panel.uiScale
-                                            visible: panel.expandedModuleId === moduleCard.modelData.moduleId
+                                    EmptyLine {
+                                        visible: panel.readyModules.length === 0
+                                        text: I18n.t("还没有接入模块")
+                                    }
+                                }
 
-                                            CarText {
-                                                Layout.fillWidth: true
-                                                visible: moduleCard.modelData.rows.length === 0
-                                                text: I18n.t("这个模块暂时没有建议。")
-                                                fontPixelSize: Theme.fontCaption
-                                                subdued: true
+                                // ---- 每模块建议：点标题展开 ----
+                                SettingsSection {
+                                    Layout.fillWidth: true
+                                    title: I18n.t("模块建议")
+
+                                    Repeater {
+                                        model: panel.moduleSummaries
+                                        delegate: Column {
+                                            id: moduleGroup
+                                            required property var modelData
+                                            width: parent ? parent.width : 0
+                                            spacing: 0
+
+                                            SettingsRow {
+                                                showDivider: true
+                                                title: moduleGroup.modelData.label
+                                                value: moduleGroup.modelData.count + " " + I18n.t("条")
+                                                       + " · "
+                                                       + (moduleGroup.modelData.connected
+                                                          ? I18n.t("在线") : I18n.t("离线"))
+                                                IconButton {
+                                                    iconName: "s_chevron_right"
+                                                    label: panel.expandedModuleId === moduleGroup.modelData.moduleId
+                                                           ? I18n.t("收起") : I18n.t("展开")
+                                                    rotation: panel.expandedModuleId === moduleGroup.modelData.moduleId
+                                                              ? 90 : 0
+                                                    onClicked: panel.expandedModuleId =
+                                                               panel.expandedModuleId === moduleGroup.modelData.moduleId
+                                                               ? -1 : moduleGroup.modelData.moduleId
+                                                }
                                             }
 
                                             Repeater {
-                                                model: moduleCard.modelData.rows
-                                                delegate: ColumnLayout {
+                                                model: panel.expandedModuleId === moduleGroup.modelData.moduleId
+                                                       ? moduleGroup.modelData.rows : []
+                                                delegate: Item {
+                                                    id: moduleAdviceItem
+                                                    required property int index
                                                     required property var modelData
-                                                    Layout.fillWidth: true
-                                                    spacing: 2 * panel.uiScale
-                                                    CarText {
-                                                        Layout.fillWidth: true
-                                                        text: modelData.text || ""
-                                                        fontPixelSize: Theme.fontCaption
-                                                        wrapMode: Text.Wrap
+                                                    width: moduleGroup.width
+                                                    implicitHeight: Math.max(Theme.hit,
+                                                                             ignoreLine.implicitHeight)
+
+                                                    AdviceLine {
+                                                        id: ignoreLine
+                                                        width: parent.width - Theme.hit
+                                                        index: moduleAdviceItem.index
+                                                        rowData: moduleAdviceItem.modelData
+                                                        body: moduleAdviceItem.modelData.text || ""
+                                                        meta: panel.riskText(moduleAdviceItem.modelData)
+                                                              + (moduleAdviceItem.modelData.confidence
+                                                                 ? " · " + I18n.t("把握 %1%")
+                                                                   .arg(Math.round(moduleAdviceItem.modelData.confidence * 100))
+                                                                 : "")
                                                     }
-                                                    RowLayout {
-                                                        Layout.fillWidth: true
-                                                        spacing: Theme.gap / 2
-                                                        Rectangle {
-                                                            Layout.preferredWidth: 8 * panel.uiScale
-                                                            Layout.preferredHeight: Layout.preferredWidth
-                                                            radius: width / 2
-                                                            color: panel.riskColor(modelData)
-                                                        }
-                                                        // 风险等级用风险色（需关注=红 / 留意=黄 /
-                                                        // 正常=蓝），「把握 N%」才是次要信息的灰。
-                                                        // 原来整段都吃 Theme.outline，连"需关注"也是灰的。
-                                                        CarText {
-                                                            text: panel.riskText(modelData)
-                                                            fontPixelSize: Theme.fontCaption
-                                                            color: panel.riskColor(modelData)
-                                                        }
-                                                        CarText {
-                                                            Layout.fillWidth: true
-                                                            text: modelData.confidence
-                                                                  ? "· " + I18n.t("把握 %1%")
-                                                                    .arg(Math.round(modelData.confidence * 100))
-                                                                  : ""
-                                                            fontPixelSize: Theme.fontCaption
-                                                            color: Theme.outline
-                                                            elide: Text.ElideRight
-                                                        }
-                                                        Rectangle {
-                                                            objectName: "adviceWidgetIgnoreButton"
-                                                            implicitWidth: ignoreLabel.implicitWidth + 22 * panel.uiScale
-                                                            implicitHeight: Math.max(40, 40 * panel.uiScale)
-                                                            radius: height / 2
-                                                            color: Theme.raised
-                                                            border.width: 1
-                                                            border.color: Theme.outlineVariant
-                                                            CarText {
-                                                                id: ignoreLabel
-                                                                anchors.centerIn: parent
-                                                                text: I18n.t("忽略")
-                                                                fontPixelSize: Theme.fontCaption
-                                                            }
-                                                            MouseArea {
-                                                                anchors.fill: parent
-                                                                cursorShape: Qt.PointingHandCursor
-                                                                onClicked: panel.ignoreRow(modelData)
-                                                            }
-                                                        }
+                                                    IconButton {
+                                                        objectName: "adviceWidgetIgnoreButton"
+                                                        anchors.right: parent.right
+                                                        anchors.rightMargin: Theme.gap / 2
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                        iconName: "s_eye_off"
+                                                        label: I18n.t("忽略")
+                                                        onClicked: panel.ignoreRow(modelData)
                                                     }
                                                 }
                                             }
+
+                                            EmptyLine {
+                                                visible: panel.expandedModuleId === moduleGroup.modelData.moduleId
+                                                         && moduleGroup.modelData.rows.length === 0
+                                                text: I18n.t("这个模块没有建议")
+                                            }
                                         }
                                     }
-                                }
-                            }
 
-                            // ---- 已忽略 ----
-                            CarText {
-                                Layout.fillWidth: true
-                                text: I18n.t("已忽略（%1）").arg(panel.ignoredRules.length)
-                                fontPixelSize: Theme.fontLabel
-                                subdued: true
-                            }
-                            CarText {
-                                Layout.fillWidth: true
-                                visible: panel.ignoredRules.length === 0
-                                text: I18n.t("没有忽略任何建议。")
-                                fontPixelSize: Theme.fontCaption
-                                subdued: true
-                            }
-                            Repeater {
-                                model: panel.ignoredRules
-                                delegate: Rectangle {
-                                    required property var modelData
+                                    EmptyLine {
+                                        visible: panel.moduleSummaries.length === 0
+                                        text: I18n.t("还没有模块建议")
+                                    }
+                                }
+
+                                // ---- 已忽略规则：可恢复 ----
+                                SettingsSection {
                                     Layout.fillWidth: true
-                                    Layout.preferredHeight: Theme.hit * 0.8
-                                    radius: Theme.shapeMedium
-                                    color: Theme.surfaceContainer
-                                    border.width: 1
-                                    border.color: Theme.outlineVariant
-                                    RowLayout {
-                                        anchors.fill: parent
-                                        anchors.margins: Theme.gap * 0.5
-                                        spacing: Theme.gap / 2
-                                        CarText {
-                                            Layout.fillWidth: true
-                                            text: I18n.t("模块 %1 · %2")
-                                                  .arg(modelData.moduleId)
-                                                  .arg(modelData.ruleId)
-                                            fontPixelSize: Theme.fontCaption
-                                            elide: Text.ElideRight
-                                        }
-                                        CarText {
-                                            text: modelData.risk
-                                            fontPixelSize: Theme.fontCaption
-                                            color: Theme.outline
-                                        }
-                                        Rectangle {
-                                            implicitWidth: undoLabel.implicitWidth + 22 * panel.uiScale
-                                            implicitHeight: Math.max(40, 40 * panel.uiScale)
-                                            radius: height / 2
-                                            color: Theme.raised
-                                            border.width: 1
-                                            border.color: Theme.outlineVariant
-                                            CarText {
-                                                id: undoLabel
-                                                anchors.centerIn: parent
-                                                text: I18n.t("恢复")
-                                                fontPixelSize: Theme.fontCaption
-                                            }
-                                            MouseArea {
-                                                anchors.fill: parent
-                                                cursorShape: Qt.PointingHandCursor
+                                    title: I18n.t("已忽略（%1）").arg(panel.ignoredRules.length)
+
+                                    Repeater {
+                                        model: panel.ignoredRules
+                                        delegate: SettingsRow {
+                                            required property int index
+                                            required property var modelData
+                                            showDivider: index > 0
+                                            title: panel.moduleNameFor(modelData.moduleId || 0)
+                                                   + " · " + (modelData.ruleId || "")
+                                            value: panel.riskText(modelData)
+                                            valueColor: panel.riskColor(modelData)
+                                            IconButton {
+                                                objectName: "adviceWidgetUnignoreButton"
+                                                iconName: "s_eye"
+                                                label: I18n.t("恢复")
                                                 onClicked: panel.unignoreRule(modelData)
                                             }
                                         }
                                     }
+
+                                    EmptyLine {
+                                        visible: panel.ignoredRules.length === 0
+                                        text: I18n.t("没有忽略任何建议")
+                                    }
                                 }
-                            }
-                            Loader {
-                                Layout.fillWidth: true
-                                sourceComponent: settingsEntry
                             }
                         }
                     }
                 }
-                }
-                // ---------------- 夜间建议二级页：从右侧滑入盖住内容区 ----------------
-                // 建议页里只留一行入口（「夜间建议 · N 条 ›」），点开才滑入这一层；
-                // 顶部胶囊仍露在外面，返回按钮滑回建议页。
+
+                // ---------------- 夜间二级页（从右侧滑入，盖住内容区）----------------
                 Item {
                     id: nightPage
                     objectName: "adviceWidgetNightPage"
                     width: parent.width
                     height: parent.height
                     x: panel.nightOpen ? 0 : width
-                    visible: panel.nightOpen || x < width - 1
+                    visible: x < width
                     z: 10
+
                     Behavior on x {
                         NumberAnimation { duration: 240; easing.type: Easing.OutCubic }
                     }
@@ -1417,112 +1133,80 @@ Item {
                             spacing: Theme.gap / 2
                             IconButton {
                                 objectName: "adviceWidgetNightBack"
-                                iconName: "arrow_back"
+                                iconName: "s_chevron_left"
                                 label: I18n.t("返回建议")
                                 onClicked: panel.nightOpen = false
                             }
                             CarText {
                                 Layout.fillWidth: true
-                                heading: true
-                                elide: Text.ElideRight
                                 text: I18n.t("夜间建议")
+                                fontPixelSize: Theme.fontGroup
+                                font.weight: Font.DemiBold
+                                elide: Text.ElideRight
                             }
                             CarText {
-                                text: panel.nightRows.length + I18n.t(" 条")
-                                fontPixelSize: Theme.fontCaption
-                                subdued: true
+                                text: panel.nightRows.length + " " + I18n.t("条")
+                                fontPixelSize: Theme.fontState
+                                color: Theme.onSurfaceVariant
                             }
                         }
 
                         Flickable {
-                            id: nightPageScroll
                             Layout.fillWidth: true
                             Layout.fillHeight: true
                             clip: true
                             contentWidth: width
-                            contentHeight: nightPageCards.implicitHeight
+                            contentHeight: nightColumn.implicitHeight
                             boundsBehavior: Flickable.StopAtBounds
                             flickableDirection: Flickable.VerticalFlick
                             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
                             ColumnLayout {
-                                id: nightPageCards
-                                width: nightPageScroll.width
+                                id: nightColumn
+                                width: parent.width
                                 spacing: Theme.gap
 
-                                CarText {
+                                SettingsSection {
                                     Layout.fillWidth: true
-                                    text: I18n.t("夜里安静时段自动检查一次；开关在「设置 → 智能建议与模型 → 本地 AI」。")
-                                    fontPixelSize: Theme.fontCaption
-                                    subdued: true
-                                    wrapMode: Text.Wrap
-                                }
-                                CarText {
-                                    Layout.fillWidth: true
-                                    visible: panel.nightRows.length === 0
-                                    text: I18n.t("还没有夜间建议。")
-                                    fontPixelSize: Theme.fontNote
-                                    subdued: true
-                                }
-                                Repeater {
-                                    model: panel.nightRows
-                                    delegate: Rectangle {
-                                        required property var modelData
-                                        Layout.fillWidth: true
-                                        Layout.preferredHeight: nightPageRowInner.implicitHeight + Theme.gap * 1.5
-                                        radius: Theme.shapeLarge
-                                        color: Theme.surfaceContainer
-                                        border.width: 1
-                                        border.color: Theme.outlineVariant
-                                        ColumnLayout {
-                                            id: nightPageRowInner
-                                            anchors.fill: parent
-                                            anchors.margins: Theme.gap * 0.75
-                                            spacing: 4 * panel.uiScale
-                                            CarText {
-                                                Layout.fillWidth: true
-                                                text: modelData.text || ""
-                                                fontPixelSize: Theme.fontNote
-                                                wrapMode: Text.Wrap
-                                            }
-                                            RowLayout {
-                                                Layout.fillWidth: true
-                                                spacing: Theme.gap / 2
-                                                Rectangle {
-                                                    Layout.preferredWidth: 8 * panel.uiScale
-                                                    Layout.preferredHeight: Layout.preferredWidth
-                                                    radius: width / 2
-                                                    color: panel.riskColor(modelData)
-                                                }
-                                                CarText {
-                                                    Layout.fillWidth: true
-                                                    text: panel.riskText(modelData) + " · "
-                                                          + I18n.t("夜里自动生成")
-                                                    fontPixelSize: Theme.fontCaption
-                                                    color: Theme.outline
-                                                    elide: Text.ElideRight
-                                                }
-                                                CarText {
-                                                    text: panel.reformatTime(modelData.generated_at)
-                                                    fontPixelSize: Theme.fontCaption
-                                                    color: Theme.outline
-                                                }
+                                    title: ""
+
+                                    Repeater {
+                                        model: panel.nightRows
+                                        delegate: Item {
+                                            id: nightItem
+                                            required property int index
+                                            required property var modelData
+                                            width: parent ? parent.width : 0
+                                            implicitHeight: nightLine.implicitHeight
+
+                                            AdviceLine {
+                                                id: nightLine
+                                                width: parent.width
+                                                index: nightItem.index
+                                                showDivider: nightItem.index < panel.nightRows.length - 1
+                                                rowData: nightItem.modelData
+                                                body: nightItem.modelData.text || ""
+                                                meta: I18n.t("夜里自动生成")
+                                                      + (nightItem.modelData.generated_at
+                                                         ? " · " + panel.reformatTime(nightItem.modelData.generated_at)
+                                                         : "")
                                             }
                                         }
                                     }
-                                }
-                                Loader {
-                                    Layout.fillWidth: true
-                                    sourceComponent: settingsEntry
+
+                                    EmptyLine {
+                                        visible: panel.nightRows.length === 0
+                                        text: I18n.t("还没有夜间建议")
+                                    }
                                 }
                             }
                         }
                     }
                 }
             }
-
         }
     }
+
     // 推理开始 / 结束：只有用户主动点击才弹进度、暂停后台媒体；
     // 自动云推理（定时 / 早上补报）走同一条 advice.req，用户没操作，不该打扰。
     Connections {
@@ -1537,31 +1221,27 @@ Item {
             if (panel.timeoutKnown) systemTools.resumeBackground()
             if (!panel.adviceRequestedByUser) return
             panel.adviceRequestedByUser = false
-            // 必须先看本次请求的错误码：advice 里可能还留着上一次的建议，拿
-            // 「列表非空」当成「这次有结果」会让 NO_ADVICE 完全静默。
             const code = hypervisorClient.adviceError || ""
             if (code !== "") {
                 const text = code === "NO_ADVICE"
-                    ? I18n.t("当前数据没有需要提醒的异常，稍后有了新变化会再提示")
+                    ? I18n.t("当前数据没有需要提醒的异常")
                     : I18n.t("提建议失败：%1").arg(code)
                 panel.finishInference(false, text)
                 return
             }
             if ((hypervisorClient.advice || []).length === 0) {
-                panel.finishInference(false, I18n.t("本次没有新的建议，可稍后再试"))
+                panel.finishInference(false, I18n.t("本次没有新的建议"))
                 return
             }
             const signature = panel.adviceSignature()
             const unchanged = panel.lastAdviceSignature !== ""
                               && signature === panel.lastAdviceSignature
             panel.lastAdviceSignature = signature
-            // 内容没变也要给一句提示，否则连点第二次看起来什么都没发生。
             panel.finishInference(!unchanged, unchanged
                 ? I18n.t("没有新的建议，当前这几条仍然适用") : "")
         }
-        // 云端还在跑：本地结果先被暂存，这时别急着显示「还没有建议」。
         function onL1outPendingChanged() {
-            if (hypervisorClient.l1outPending) panel.showToast(I18n.t("云端正在生成，请稍候"))
+            if (hypervisorClient.l1outPending) panel.showToast(I18n.t("云端正在生成"))
         }
     }
     Timer {
@@ -1602,34 +1282,35 @@ Item {
                                     name: panel.moduleLabel(entry),
                                     count: panel.adviceCountFor(entry.moduleId) }
                        }))
-                delegate: Rectangle {
+                delegate: Item {
                     required property var modelData
                     Layout.fillWidth: true
-                    implicitHeight: Math.max(40, 40 * panel.uiScale)
-                    radius: Theme.shapeMedium
-                    color: panel.selectedModuleId === modelData.moduleId
-                           ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.18)
-                           : (filterRowMouse.containsMouse ? Theme.surfaceContainer : "transparent")
+                    implicitHeight: 48
+                    Rectangle {
+                        anchors.fill: parent
+                        radius: Theme.shapeMedium
+                        color: panel.selectedModuleId === modelData.moduleId
+                               ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.18)
+                               : "transparent"
+                    }
                     RowLayout {
                         anchors.fill: parent
-                        anchors.margins: Theme.gap * 0.5
+                        anchors.leftMargin: Theme.gap
+                        anchors.rightMargin: Theme.gap
                         spacing: Theme.gap / 2
                         CarText {
                             Layout.fillWidth: true
                             text: modelData.name
-                            fontPixelSize: Theme.fontNote
                             elide: Text.ElideRight
                         }
                         CarText {
-                            text: modelData.count + I18n.t(" 条")
-                            fontPixelSize: Theme.fontCaption
-                            subdued: true
+                            text: modelData.count + " " + I18n.t("条")
+                            fontPixelSize: Theme.fontDesc
+                            color: Theme.onSurfaceVariant
                         }
                     }
                     MouseArea {
-                        id: filterRowMouse
                         anchors.fill: parent
-                        hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
                         onClicked: {
                             panel.selectedModuleId = modelData.moduleId
@@ -1680,7 +1361,7 @@ Item {
                 visible: panel.adviceDialogMode === "generating"
                 text: I18n.t("已暂停媒体/浏览器/天气，%1 秒超时")
                       .arg(panel.timeoutKnown ? Math.round(systemTools.adviceTimeoutMs / 1000) : 15)
-                fontPixelSize: Theme.fontCaption
+                fontPixelSize: Theme.fontDesc
                 subdued: true
                 wrapMode: Text.Wrap
             }
@@ -1713,10 +1394,9 @@ Item {
             anchors.centerIn: parent
             width: parent.width - Theme.gap
             text: panel.toastText
-            fontPixelSize: Theme.fontCaption
+            fontPixelSize: Theme.fontDesc
             horizontalAlignment: Text.AlignHCenter
             elide: Text.ElideRight
         }
     }
-
 }

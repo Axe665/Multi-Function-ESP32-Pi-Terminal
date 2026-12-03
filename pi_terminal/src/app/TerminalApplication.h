@@ -40,6 +40,7 @@ class ModuleAdviceApi;
 #include "security/UserService.h"
 #include "ui/DesktopShell.h"
 #include "ui/MusicService.h"
+#include "ui/PerformanceMonitor.h"
 #include "ui/SystemTools.h"
 #include "ui/TimeSyncClient.h"
 #include "ui/ViperBrowserController.h"
@@ -140,6 +141,8 @@ private:
     // Reverse destruction order: QML pages/engine, shell, connection sessions
     // (which release hotspot leases), then SystemTools and its helper processes.
     SystemTools systemTools_;
+    // 极轻量性能浮层的数据源：关闭时不启动任何定时器。
+    PerformanceMonitor performanceMonitor_;
     DeveloperProbe developerProbe_;
     TestRunner testRunner_;
     MachineInfo machineInfo_;

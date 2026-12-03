@@ -566,7 +566,8 @@ int runGuiAudit(QQuickWindow *window, const QString &outputDirectory) {
             }
         }
         if(wallpaperItem)check(std::abs(wallpaperItem->width()-wallpaperItem->parentItem()->width())<1 && std::abs(wallpaperItem->height()-wallpaperItem->parentItem()->height())<1,name+": wallpaper does not fill the viewport");
-        for(int number=1;number<=4;++number) {
+        // 1 号页是原「连接管理」，已并入设置后只剩空占位；从 2（浏览器）开始。
+        for(int number=2;number<=4;++number) {
             // 切页后 Flow/RowLayout 需要一帧以上重排；窄屏 + 大字下在中间
             // 布局状态上采样会误报 toolbar 溢出（见 waitForLayoutSettled）。
             page(number);QTest::qWait(200);waitForLayoutSettled(window);inspect(name+QString("-page%1").arg(number));

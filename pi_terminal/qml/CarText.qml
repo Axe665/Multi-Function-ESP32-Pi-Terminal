@@ -26,7 +26,12 @@ Label {
     font.weight: heading || hero ? Font.DemiBold : Font.Normal
     color: {
         const window=ApplicationWindow.window
-        return window && typeof window.textBackground==="function" ? Theme.textOn(window.textBackground(label)) : Theme.textOn(Theme.background)
+        const ink = window && typeof window.textBackground==="function"
+                  ? Theme.textOn(window.textBackground(label)) : "#ffffff"
+        if (!subdued) return ink
+        // subdued 之前只声明没接线，40 处「弱化说明」实际渲染成和正文同色。
+        // 深底用 on-surface-variant，浅底用一档深灰，两边对比度都 ≥ 4.5。
+        return ink === "#ffffff" ? Theme.onSurfaceVariant : "#4a5568"
     }
     wrapMode: maximumLineCount === 1 ? Text.NoWrap : Text.Wrap
     Accessible.role: Accessible.StaticText

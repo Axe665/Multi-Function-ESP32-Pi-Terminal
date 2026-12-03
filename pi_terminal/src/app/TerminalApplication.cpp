@@ -897,6 +897,7 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
             channel->setHostBattery(hasBattery ? next.percent : -1);
     });
     engine_.rootContext()->setContextProperty("systemTools", &systemTools_);
+    engine_.rootContext()->setContextProperty("performanceMonitor", &performanceMonitor_);
     engine_.rootContext()->setContextProperty("timeSyncClient", &timeSyncClient_);
     engine_.rootContext()->setContextProperty("developerProbe", &developerProbe_);
     engine_.rootContext()->setContextProperty("testRunner", &testRunner_);

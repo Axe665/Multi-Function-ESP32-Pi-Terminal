@@ -745,9 +745,12 @@ QUrl SystemTools::monochromeIcon(const QString &name, bool white) const {
     const auto icon=valid.match(name).hasMatch()?name:QString("extension");
     const auto key=icon+(white?"/white":"/black");
     if(cache.contains(key))return cache.value(key);
-    QFile file(":/icons/material/light/"+icon+".svg");
-    if(!file.exists())file.setFileName(":/icons/material/dark/"+icon+".svg");
-    if(!file.exists())file.setFileName(":/icons/material/light/extension.svg");
+    // 设置页换成了 Lucide 线性图标，放在独立目录，用 s_ 前缀区分，避免覆盖全局 Material 资源。
+    const bool settingsGlyph=icon.startsWith(QLatin1String("s_"));
+    const QString base=settingsGlyph?QStringLiteral(":/icons/settings/"):QStringLiteral(":/icons/material/");
+    QFile file(base+"light/"+icon+".svg");
+    if(!file.exists())file.setFileName(base+"dark/"+icon+".svg");
+    if(!file.exists())file.setFileName(base+"light/"+(settingsGlyph?QStringLiteral("s_info"):QStringLiteral("extension"))+".svg");
     if(!file.open(QIODevice::ReadOnly))return {};
     QString svg=QString::fromUtf8(file.readAll());
     static const QRegularExpression paint("(fill|stroke)=\"#[0-9a-fA-F]{3,8}\"");
@@ -762,9 +765,12 @@ QUrl SystemTools::tintedIcon(const QString &name, const QColor &color) const {
     const auto icon=valid.match(name).hasMatch()?name:QString("extension");
     const auto key=icon+"/"+color.name(QColor::HexRgb);
     if(cache.contains(key))return cache.value(key);
-    QFile file(":/icons/material/light/"+icon+".svg");
-    if(!file.exists())file.setFileName(":/icons/material/dark/"+icon+".svg");
-    if(!file.exists())file.setFileName(":/icons/material/light/extension.svg");
+    // 设置页换成了 Lucide 线性图标，放在独立目录，用 s_ 前缀区分，避免覆盖全局 Material 资源。
+    const bool settingsGlyph=icon.startsWith(QLatin1String("s_"));
+    const QString base=settingsGlyph?QStringLiteral(":/icons/settings/"):QStringLiteral(":/icons/material/");
+    QFile file(base+"light/"+icon+".svg");
+    if(!file.exists())file.setFileName(base+"dark/"+icon+".svg");
+    if(!file.exists())file.setFileName(base+"light/"+(settingsGlyph?QStringLiteral("s_info"):QStringLiteral("extension"))+".svg");
     if(!file.open(QIODevice::ReadOnly))return {};
     QString svg=QString::fromUtf8(file.readAll());
     static const QRegularExpression paint("(fill|stroke)=\"#[0-9a-fA-F]{3,8}\"");
@@ -1474,6 +1480,44 @@ void SystemTools::connectWifi(const QString &ssid, const QString &password) {
     process->start(QStringLiteral("nmcli"), {QStringLiteral("device"), QStringLiteral("wifi"),
                                             QStringLiteral("connect"), ssid.trimmed(),
                                             QStringLiteral("password"), password});
+}
+
+void SystemTools::disconnectWifi() {
+    if (wifiConnecting_) return;
+    wifiConnecting_ = true;
+    emit wifiConnectingChanged();
+    // nmcli device disconnect 需要接口名，先从 device 列表里找出无线那张网卡。
+    QProcess dev;
+    dev.start(QStringLiteral("nmcli"), {QStringLiteral("-t"), QStringLiteral("-f"),
+                                        QStringLiteral("DEVICE,TYPE"), QStringLiteral("device")});
+    dev.waitForFinished(2000);
+    QString iface;
+    for (const QString &line : QString::fromUtf8(dev.readAllStandardOutput()).split('\n')) {
+        const QStringList parts = line.trimmed().split(QLatin1Char(':'));
+        if (parts.size() >= 2 && parts.at(1) == QLatin1String("wifi")) { iface = parts.at(0); break; }
+    }
+    auto *process = new QProcess(this);
+    connect(process, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
+            [this, process](int code, QProcess::ExitStatus status) {
+        const QString error = QString::fromUtf8(process->readAllStandardError()).trimmed();
+        process->deleteLater();
+        wifiConnecting_ = false;
+        emit wifiConnectingChanged();
+        refreshStatus();
+        emit wifiConnectFinished(status == QProcess::NormalExit && code == 0, error);
+    });
+    if (iface.isEmpty()) {
+        process->deleteLater();
+        wifiConnecting_ = false;
+        emit wifiConnectingChanged();
+        emit wifiConnectFinished(false, QStringLiteral("没有找到无线网卡"));
+        return;
+    }
+    // 10 s 兜底，避免按钮一直转。
+    QTimer::singleShot(10000, process, [process] {
+        if (process->state() != QProcess::NotRunning) process->kill();
+    });
+    process->start(QStringLiteral("nmcli"), {QStringLiteral("device"), QStringLiteral("disconnect"), iface});
 }
 
 int SystemTools::adviceTimeoutMs() const

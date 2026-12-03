@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Window
 import QtQuick.Controls
 import QtQuick.Layouts
 
@@ -13,7 +14,12 @@ TextField {
     property string kind: "text"
     readonly property bool digitOnly: kind === "pin"
     readonly property bool masked: kind === "password" || kind === "pin"
-    font.pointSize: Theme.body
+    // 控件字号：默认跟随正文。font.pixelSize 和 font.pointSize 互斥，
+    // 外部想改字号必须走这个属性，直接写 font.pixelSize 会被这里的绑定覆盖。
+    property real fontPixelSize: -1
+    font.pointSize: fontPixelSize > 0
+        ? Math.max(11, fontPixelSize) * 72 / (Screen.logicalPixelDensity * 25.4)
+        : Theme.body
     color: Theme.textOn(Theme.background)
     // 一律关掉 Material 的上浮标签：聚焦时提示文字不许“跑到上面”，
     // 由下面那个 Text 固定在框内居中显示，输入第一个字符才消失。

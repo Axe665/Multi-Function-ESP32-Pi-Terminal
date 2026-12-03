@@ -35,8 +35,10 @@ Button {
     font.pointSize: fontPixelSize > 0
         ? Math.max(12, fontPixelSize) * 72 / (Screen.logicalPixelDensity * 25.4) : Theme.body
     // 有图标时左侧让出「图标 + 图文间距」，文字自己左对齐；没图标就正常居中。
-    leftPadding: Theme.gap + (iconName !== "" ? Theme.icon + Theme.gap : 0)
-    rightPadding: Theme.gap + (trailingIconName !== "" ? Theme.icon + Theme.gap : 0)
+    // compact 的横向内边距收到 12：视觉块 36 高，配 16 边距会显得空。
+    leftPadding: compact ? (iconName !== "" ? 36 : 12)
+                         : Theme.gap + (iconName !== "" ? Theme.icon + Theme.gap : 0)
+    rightPadding: compact ? 12 : Theme.gap + (trailingIconName !== "" ? Theme.icon + Theme.gap : 0)
     // 上下不留 padding：内容项直接占满按钮高度，文字靠 verticalAlignment 居中。
     // 留 padding 的话，像计算器模式键那样被 Layout.preferredHeight 压到 40 的按钮，
     // 内容区只剩 6dp，文字必然上下溢出、看着往下掉。
@@ -52,7 +54,14 @@ Button {
     focusPolicy: Qt.StrongFocus
     topInset:0;bottomInset:0;leftInset:0;rightInset:0
     Accessible.name: text
+    // compact 的视觉高度收到 36，控件本身仍是 48：审计的触控下限按 item 高度算，
+    // 而用户看到的是这块背景。两者脱钩后按钮不再占满整行、也不会顶到容器边框。
+    readonly property real compactInkHeight: 36
     background: Rectangle {
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.verticalCenter: parent.verticalCenter
+        height: control.compact ? control.compactInkHeight : parent.height
         radius: Theme.shapeFull; color: control.buttonColor
         border.width: control.activeFocus ? 2 : 0
         border.color: control.activeFocus ? Theme.accent : Theme.outline
@@ -60,7 +69,7 @@ Button {
         MaterialIcon {
             visible: control.iconName !== ""
             anchors.left: parent.left
-            anchors.leftMargin: Theme.gap
+            anchors.leftMargin: control.compact ? 12 : Theme.gap
             anchors.verticalCenter: parent.verticalCenter
             width: Theme.icon; height: width
             name: control.iconName
@@ -70,7 +79,7 @@ Button {
         MaterialIcon {
             visible: control.trailingIconName !== ""
             anchors.right: parent.right
-            anchors.rightMargin: Theme.gap
+            anchors.rightMargin: control.compact ? 12 : Theme.gap
             anchors.verticalCenter: parent.verticalCenter
             width: Theme.icon; height: width
             name: control.trailingIconName

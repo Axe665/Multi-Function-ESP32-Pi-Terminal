@@ -2,78 +2,64 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// 智能建议与模型的设置页：从「设置」主页的分类卡打开，或从建议助手面板底部入口进来。
+// 智能建议与模型（2026-12-03 拆段后重做）：一页三段，不再「分类卡 → 滑入详情」。
 //
-// 三级结构：分类列表（4 张卡）→ 点卡进详情 → 各自带返回。
+// 结构：SettingsPage 顶栏按 segments 渲染分段药丸 → 段内 SettingsSection + SettingsRow。
+// 页面自己不画返回键、页内标题、外层底板，分段按钮也归顶栏。
+// 四个分组标题（运行状态 / 本地 AI / 云端 AI / 建议从哪来）全部由
+// SettingsSection.title 表达，不再有图标卡头与副标题。
 //
-// 【这一版修的真 bug】上一版根 Item 写的是 `id: layer`。`layer` 是 QQuickItem 的
-// 内置组属性（QQuickItemLayer），在 `Repeater.delegate`、`Loader.sourceComponent`
-// 这类**内联组件作用域**里，标识符 `layer` 会先解析成那个内置对象，于是
-// `layer.pickedSection = index` 静默写到 QQuickItemLayer 的 JS 扩展属性上——
-// 读回还是 index（所以日志看起来"状态改了"），但页面真属性永远是 -1，详情页
-// 因此永不显示，且没有任何报错。用 C++ setProperty 改同一属性却正常，正是因为
-// 那条路径绕过了 QML 标识符解析。改名成 pageRoot 后问题消失。
-// 由此定一条规矩：根 id 不要叫 layer / parent / anchors / state / opacity /
-// x / y / width / height / visible / enabled / clip / scale 这些内置名字。
+// 2026-12-03：原第 3 段「网络与接入」（WiFi 状态、边配对、扫描局域网）已整段搬到
+// 「网络 → 边与云/连通性」段（EdgeCloudSettings.qml）。配对相关的派生属性与
+// edgePairing / edgeDiscovery 引用随内容一起搬走，本页不再引用这两个上下文属性。
 //
-// 结构上也顺带简化：只有一层「面」（surface）负责整页滑入滑出，可见性由 open 显式
-// 驱动，不再用「x 是否还在屏幕内」反推 visible；列表与详情是同一容器里的两个叠放
-// 层，靠 x + opacity 交叉过渡，enabled 跟着 opacity 走，不存在「谁盖住谁」。
-// 分类列表内置在本文件里（原来的 AdviceSettings.qml 已删除）。
+// 刻意保留的旧接口（删了外部赋值/连接会报 non-existent，现在没有视觉作用）：
+// 1) pickedSection：旧版分类卡字段，新外壳只写 currentIndex；这里只做 <0 归零。
+// 2) open / slidingOut：外部翻 open，页面维持滑出状态位。
+// 3) closeRequested / panelAnimationPicked：留待宿主接入。
+//
+// 图标：规范 §五禁掉 s_circuit_board / s_psychology / s_settings / s_sync 之后，
+// 本页凡是「图标不说明任何事」的行一律不配图标（iconName 留空）；分段药丸也只留文字。
+// 仍然保留的都是能一眼读懂的：s_play（打开动画）、s_volume（播报）、s_bell（夜里）、
+// s_schedule（时段）。
 Item {
     id: pageRoot
     objectName: "adviceSettingsPage"
 
     property bool open: false
     property real uiScale: 1
-    // -1 = 分类列表；>=0 = 该分类详情。
-    property int pickedSection: -1
-    // 详情打开过一次就一直保留内容：否则点「返回分类」的瞬间 Loader 被卸载，
-    // 240ms 滑出过程里只剩一块空底色。
-    property bool detailOpenedOnce: false
-    onPickedSectionChanged: if (pickedSection >= 0) detailOpenedOnce = true
+    // 当前分段（0 运行状态 / 1 本地 AI / 2 网络与接入 / 3 来源说明）。
+    // 名字沿用旧版分类卡字段，实际驱动内容的是 currentIndex。
+    property int pickedSection: 0
+    onPickedSectionChanged: if (pickedSection < 0) pickedSection = 0
+
+    // 顶栏分段按钮的数据源：SettingsPage 顶栏按这个数组渲染药丸。
+    // 药丸只写文字，不再带图标——s_activity / s_psychology / s_info 这几个符号
+    // 用户反馈「完全意义不明」（规范 §五）。
+    // 原第 3 段「网络与接入」已搬到网络分类的「边与云/连通性」段，这里只剩 3 段。
+    readonly property var segments: [
+        { key: "status", title: I18n.t("运行状态"), icon: "s_activity" },
+        { key: "local",  title: I18n.t("本地 AI"),  icon: "s_cpu" },
+        { key: "source", title: I18n.t("来源说明"), icon: "s_link" }
+    ]
+    // SettingsPage.pickSegment() 写这里切段。
+    property alias currentIndex: segmented.currentIndex
+    signal segmentActivated(int index)
+
+    // 嵌在设置页右栏里：高度由内容决定，外层 Flickable 才能滚到底。
+    implicitHeight: segmented.implicitHeight
     // 关闭时保留一小段滑出动画：visible 由这个显式状态控制，不从 x 推导。
     property bool slidingOut: false
 
-    signal keyboardRequested()
-    signal notifyRequested(string title, string message, bool important)
-    // 详情页里切换了助手面板动画，往上冒泡到 Main（它持有实际生效的属性）。
+    // keyboardRequested / notifyRequested 两个信号原来只被配对码输入框与配对结果
+    // 用到，已随内容搬到 EdgeCloudSettings.qml；本页不再保留，免得出现
+    // 「声明了没人发、也没人接」的死接口。
+    // 切换了助手面板动画，往上冒泡到 Main（它持有实际生效的属性）。
     signal panelAnimationPicked(string style)
-    // 外层靠这个信号关闭页面（Main.qml 里接 onCloseRequested）。
+    // 外层关闭入口：当前没有连接方，保留是为了外部赋值/连接不报 non-existent。
     signal closeRequested()
 
     readonly property int slideMs: 240
-
-    readonly property var cards: [
-        {
-            icon: "developer_board",
-            color: "#5ec9a0",
-            title: I18n.t("运行状态"),
-            subtitle: I18n.t("建议链路与端侧模型")
-        },
-        {
-            icon: "memory",
-            color: "#8f7bff",
-            title: I18n.t("本地 AI"),
-            subtitle: I18n.t("等待时间与后台暂停")
-        },
-        {
-            icon: "wifi",
-            color: "#35a9ff",
-            title: I18n.t("网络与接入"),
-            subtitle: I18n.t("WiFi 与配对状态（在设置里修改）")
-        },
-        {
-            icon: "info",
-            color: "#4c9dff",
-            title: I18n.t("来源说明"),
-            subtitle: I18n.t("建议从哪来、忽略规则")
-        }
-    ]
-    readonly property var cardTitles: [I18n.t("运行状态"), I18n.t("本地 AI"), I18n.t("网络与接入"), I18n.t("来源说明")]
-
-    // 详情层的 SettingsGroup 在 0 宽会触发 polish loop；宽度够了再创建。
-    readonly property bool contentReady: open && width >= 240
 
     onOpenChanged: {
         if (open) {
@@ -95,244 +81,586 @@ Item {
         }
     }
 
-    // ------------------------------------------------------ 单层面：整页滑入 / 滑出
-    Rectangle {
-        id: surface
-        objectName: "adviceSettingsSurface"
-        width: pageRoot.width
-        height: pageRoot.height
-        radius: Theme.shapeLarge
-        color: Theme.surface
-        border.color: Theme.outlineVariant
-        border.width: 1
-        // 可见性只由 open / 滑出状态决定，不从 x 反推。
-        visible: pageRoot.open || pageRoot.slidingOut
-        x: pageRoot.open ? 0 : pageRoot.width
-        Behavior on x {
-            NumberAnimation { duration: pageRoot.slideMs; easing.type: Easing.OutCubic }
+    // ------------------------------------------------------------ 运行状态
+    readonly property bool linkReady: typeof hypervisorClient !== "undefined"
+                                      && hypervisorClient.connected
+                                      && hypervisorClient.status === "ready"
+    // 状态配色（规范 §三）：正常用主文字色，失败/断开用 danger，其余未就绪一律 warning。
+    readonly property bool linkError: typeof hypervisorClient !== "undefined"
+                                      && hypervisorClient.connected
+                                      && hypervisorClient.status === "error"
+    readonly property color linkStateColor: pageRoot.linkReady ? Theme.foreground
+                                           : pageRoot.linkError ? Theme.danger
+                                           : Theme.warning
+    readonly property string linkStateText: {
+        if (typeof hypervisorClient === "undefined") return I18n.t("HyperVisor 未配置")
+        const state = hypervisorClient.connected ? hypervisorClient.status : "offline"
+        if (state === "ready") return I18n.t("在线")
+        if (state === "refreshing") return I18n.t("正在刷新建议")
+        if (state === "not_ready") return I18n.t("已连接，等待会话")
+        if (state === "waiting_login") return I18n.t("登录后才能看")
+        if (state === "error") return I18n.t("不可用 · %1").arg(hypervisorClient.lastError)
+        return I18n.t("正在连接")
+    }
+    // 本地文案模型的四种状态：没装 / 装好但还没用过 / 正常工作 / 用不了
+    // （具体原因压到下面那条提示里）。状态进 value，宽度只有行的 38%，所以写短词。
+    readonly property bool modelReady: hypervisorClient.adviceTextReady
+    readonly property color modelStateColor: pageRoot.modelReady ? Theme.foreground : Theme.warning
+    readonly property string modelStateText: {
+        if (hypervisorClient.modelStatus === "missing") return I18n.t("未安装")
+        if (hypervisorClient.adviceTextReady) return I18n.t("正常工作")
+        if (hypervisorClient.adviceTextDegradedReason !== "") return I18n.t("降级运行")
+        return I18n.t("已装好，未使用")
+    }
+    // 助手面板搬到本页的三项链路状态（原来在面板的「建议链路 / 本地模型」卡里）。
+    readonly property bool cloudChannelOn: hypervisorClient.cloudAdviceAvailable
+    readonly property string cloudChannelText: cloudChannelOn ? I18n.t("可用") : I18n.t("不可用")
+    readonly property color cloudChannelColor: cloudChannelOn ? Theme.foreground : Theme.warning
+    readonly property bool edgeChannelOn: hypervisorClient.l1outConfigured
+    readonly property string edgeChannelText: edgeChannelOn ? I18n.t("已配置") : I18n.t("未配置")
+    readonly property color edgeChannelColor: edgeChannelOn ? Theme.foreground : Theme.warning
+    readonly property string inferenceStateText: hypervisorClient.localInference
+                                                  ? I18n.t("推理中") : I18n.t("空闲")
+    readonly property string modelReasonHint: {
+        if (hypervisorClient.adviceTextReady || hypervisorClient.modelStatus === "missing") return ""
+        const reason = hypervisorClient.adviceTextDegradedReason
+        return reason !== "" ? I18n.t("本地 AI 用不了：%1").arg(pageRoot.modelReasonText(reason)) : ""
+    }
+    // 后端拒绝原因是一串内部码（backend_error / low_logprob / too_long…），
+    // 直接显示给用户等于没说。翻成一句人话，认不出来的原样保留，方便排查。
+    function modelReasonText(code) {
+        const table = {
+            "backend_error": I18n.t("模型没启动起来"),
+            "unverified": I18n.t("模型没给出可信度"),
+            "logprob_missing": I18n.t("模型没给出可信度"),
+            "low_logprob": I18n.t("模型把握不大"),
+            "too_long": I18n.t("写得太长"),
+            "forbidden_word": I18n.t("用词不合适"),
+            "number_mismatch": I18n.t("数字和原始数据对不上"),
+            "unit_mismatch": I18n.t("单位对不上"),
+            "timeout": I18n.t("等太久了"),
+            "response timeout": I18n.t("等太久了"),
+            "write timeout": I18n.t("没及时回话"),
+            "cannot start": I18n.t("模型没启动起来"),
+            "empty response": I18n.t("模型没有输出"),
+            "empty": I18n.t("模型没有输出"),
+            "model_missing": I18n.t("没找到模型文件"),
+            "server_unavailable": I18n.t("模型没启动起来"),
+            "crash_limit": I18n.t("模型反复失败，本次跳过")
         }
-        clip: true
+        return table[code] !== undefined ? table[code] : code
+    }
 
-        Item {
-            id: contentHost
-            anchors.fill: parent
-            anchors.margins: Theme.gap
-            clip: true
+    // 助手面板的打开动画：slide = 从左侧滑入（老开始菜单那种），zoom = 左下角等比放大。
+    // 存 systemTools 设置，面板每次打开时读一次；这里改完立刻写回，下次打开生效。
+    property string panelAnimation: (typeof systemTools !== "undefined" && systemTools)
+                                    ? (systemTools.settingsRead("advice/panelAnimation", "zoom")
+                                       || "zoom") : "zoom"
+    function setPanelAnimation(style) {
+        pageRoot.panelAnimation = style
+        if (typeof systemTools !== "undefined" && systemTools)
+            systemTools.settingsWrite("advice/panelAnimation", style)
+        pageRoot.panelAnimationPicked(style)
+    }
 
-            // ---------------------------------------- 二级：分类列表
-            // 列表层固定归位、不参与切换动画：详情层整页从右侧滑入盖住它，
-            // 与设置二级页（RightSlidePage）、关于本机、开发者选项同一套观感。
-            Item {
-                id: listView
-                objectName: "adviceSettingsListView"
-                anchors.fill: parent
-                enabled: pageRoot.pickedSection < 0
+    // 推理超时的当前档位：数值必须带单位进 value（规范 §七.4），不要只写数字。
+    readonly property string timeoutText: Math.round(systemTools.adviceTimeoutMs / 1000) + " 秒"
 
-                ColumnLayout {
-                    anchors.fill: parent
-                    spacing: Theme.gap
+    // ------------------------------------------------------------ 夜间推理
+    // 夜间时段的本地镜像：nightAdviceSettings() 是函数不是属性，直接写进 Binding
+    // 不产生依赖、外部改了也不会重算。缓存成属性后才有依赖关系。
+    property int nightStartMin: 0
+    property int nightEndMin: 0
+    function slotLabel(index) {
+        const total = Math.max(0, Math.min(47, index)) * 30
+        const h = Math.floor(total / 60)
+        const m = total % 60
+        return (h < 10 ? "0" : "") + h + ":" + (m < 10 ? "0" : "") + m
+    }
+    function reloadNight() {
+        if (typeof hypervisorClient === "undefined" || !hypervisorClient) return
+        const s = hypervisorClient.nightAdviceSettings()
+        pageRoot.nightStartMin = s.start_min || 0
+        pageRoot.nightEndMin = s.end_min || 0
+    }
+    Component.onCompleted: pageRoot.reloadNight()
+    Connections {
+        target: (typeof hypervisorClient !== "undefined") ? hypervisorClient : null
+        function onNightAdviceSettingsChanged() { pageRoot.reloadNight() }
+    }
+    readonly property string nightUnavailableHint: {
+        if (hypervisorClient.nightAdviceAvailable) return ""
+        const reason = hypervisorClient.nightAdviceUnavailableReason
+        return reason !== "" ? reason : I18n.t("暂时不可用")
+    }
 
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: Theme.gap / 2
-                        // 返回键固定在最左，与关于本机、致谢、用户与权限等页面同一侧。
-                        IconButton {
-                            objectName: "adviceSettingsBack"
-                            iconName: "arrow_back"
-                            label: I18n.t("返回设置")
-                            onClicked: pageRoot.closeRequested()
+    // ------------------------------------------------------------ 云端同步
+    readonly property bool cloudUsable: hypervisorClient.cloudAdviceAvailable
+                                        && hypervisorClient.cloudAdviceUnavailableReason === ""
+    readonly property string cloudUnavailableHint: {
+        const reason = hypervisorClient.cloudAdviceUnavailableReason
+        if (reason !== "") return reason
+        return hypervisorClient.cloudAdviceAvailable ? "" : I18n.t("边不可用，暂时只能本地推理")
+    }
+    readonly property var cloudIntervalOptions: [1, 5, 15, 30, 60, 120, 240]
+    readonly property var cloudIntervalLabels: pageRoot.cloudIntervalOptions.map(function(minutes) {
+        return minutes < 60 ? I18n.t("%1 分钟").arg(minutes)
+                            : I18n.t("%1 小时").arg(minutes / 60)
+    })
+    function cloudIntervalIndex(minutes) {
+        const at = pageRoot.cloudIntervalOptions.indexOf(minutes)
+        return at >= 0 ? at : 3
+    }
+    readonly property string lastSyncText: {
+        const sec = hypervisorClient.cloudAdviceLastRunAgoSec
+        if (sec < 0) return ""
+        if (sec < 60) return I18n.t("%1 秒前同步过").arg(sec)
+        return I18n.t("%1 分钟前同步过").arg(Math.floor(sec / 60))
+    }
+    // 语音播报建议依赖「声音与语音」的总开关；总开关关着时本项置灰并说明原因。
+    readonly property string speechHint: systemTools.speechEnabled
+                                         ? "" : I18n.t("先开「声音与语音」总开关")
+
+    // 边配对与扫描相关的一整块（pairAddress / pairCode / pairStatus /
+    // confirmingUnpair / nowTick / pairLocked / pairLockedText / scanStateText
+    // 及其函数）已随 UI 搬到 EdgeCloudSettings.qml；本页不再引用
+    // edgePairing / edgeDiscovery。
+
+    // ------------------------------------------------------------ 来源说明
+    readonly property string adviceSourceLabel: {
+        if (hypervisorClient.adviceSource === "api") return I18n.t("云端 AI")
+        if (hypervisorClient.adviceOrigin === "model") return I18n.t("终端本地 AI")
+        return I18n.t("系统判断")
+    }
+
+    // ------------------------------------------------------------ 分段内容
+    // 分段按钮由 SettingsPage 顶栏渲染（页面把 segments 上报给宿主），这里只按
+    // currentIndex 装载当前段。旧版的滑入外壳、返回键、页内标题都已去掉。
+    // 不再套一层 ColumnLayout：嵌套布局在窄宽下会触发 Layout polish loop。
+    SettingsSegmented {
+        id: segmented
+        objectName: "adviceSettingsSegmented"
+        width: pageRoot.width
+        // 3 段：网络与接入整段已搬到「网络 → 边与云/连通性」，currentIndex 合法范围 0–2。
+        segments: [
+            { key: "status", title: I18n.t("运行状态"), icon: "s_activity", component: statusSegment },
+            { key: "local",  title: I18n.t("本地 AI"),  icon: "s_cpu", component: localSegment },
+            { key: "source", title: I18n.t("来源说明"), icon: "s_link", component: sourceSegment }
+        ]
+    }
+
+
+    // ------------------------------------------------------------ 段 1：运行状态
+    Component {
+        id: statusSegment
+
+        ColumnLayout {
+            spacing: Theme.gap
+
+            SettingsSection {
+                Layout.fillWidth: true
+                title: I18n.t("运行状态")
+
+                // 状态一律靠右进 value（规范 §二），不再塞成标题下面的灰小字；
+                // 原来行首的 s_circuit_board / s_psychology 与行尾的对勾纯属装饰，
+                // 一起删掉——状态本身有文字和颜色。
+                SettingsRow {
+                    title: I18n.t("建议链路")
+                    value: pageRoot.linkStateText
+                    valueColor: pageRoot.linkStateColor
+                }
+
+                SettingsRow {
+                    showDivider: true
+                    title: I18n.t("终端本地 AI")
+                    value: pageRoot.modelStateText
+                    valueColor: pageRoot.modelStateColor
+                }
+
+                // 原先在助手面板里的「建议链路」状态块搬到这里：面板只留建议本体，
+                // 链路逐项状态属于设置。三项都是只读。
+                SettingsRow {
+                    showDivider: true
+                    title: I18n.t("云端模型")
+                    value: pageRoot.cloudChannelText
+                    valueColor: pageRoot.cloudChannelColor
+                }
+
+                SettingsRow {
+                    showDivider: true
+                    title: I18n.t("边缘节点")
+                    value: pageRoot.edgeChannelText
+                    valueColor: pageRoot.edgeChannelColor
+                }
+
+                SettingsRow {
+                    showDivider: true
+                    title: I18n.t("端侧规则")
+                    value: I18n.t("可用")
+                }
+
+                SettingsRow {
+                    showDivider: true
+                    title: I18n.t("推理状态")
+                    value: pageRoot.inferenceStateText
+                }
+            }
+
+            // 原来的「设备级状态（证书、磁盘、局域网）在设置里查看」是指路文案，
+            // 新结构里这一整页就是设置，删掉不丢信息。
+            SettingsHint {
+                visible: pageRoot.modelReasonHint !== ""
+                iconName: "s_warning"
+                warning: true
+                text: pageRoot.modelReasonHint
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ 段 2：本地 AI
+    Component {
+        id: localSegment
+
+        ColumnLayout {
+            spacing: Theme.gap
+
+            SettingsSection {
+                Layout.fillWidth: true
+                title: I18n.t("本地 AI")
+
+                // 方案 §11.2 的预算是 p95 ≤ 15 s，档位从 15 s 起，不再提供「放宽到 2 分钟」。
+                // 当前档位进 value，三个档位按钮只表达选中态。
+                SettingsRow {
+                    iconName: "s_timer"
+                    title: I18n.t("推理超时")
+                    value: pageRoot.timeoutText
+                    CarButton {
+                        objectName: "adviceTimeout15"
+                        compact: true
+                        text: I18n.t("15 秒")
+                        checked: systemTools.adviceTimeoutMs === 15000
+                        // adviceTimeoutMs 是 Q_PROPERTY，WRITE 函数不是 Q_INVOKABLE：
+                        // 调 systemTools.setAdviceTimeoutMs(...) 在 QML 里是静默失败
+                        // （旧版一直这么写，所以三个档位从来点不动）。给属性赋值才会
+                        // 走 WRITE setAdviceTimeoutMs，NOTIFY 再回来刷新 checked。
+                        onClicked: systemTools.adviceTimeoutMs = 15000
+                    }
+                    CarButton {
+                        objectName: "adviceTimeout30"
+                        compact: true
+                        text: I18n.t("30 秒")
+                        checked: systemTools.adviceTimeoutMs === 30000
+                        onClicked: systemTools.adviceTimeoutMs = 30000
+                    }
+                    CarButton {
+                        objectName: "adviceTimeout60"
+                        compact: true
+                        text: I18n.t("60 秒")
+                        checked: systemTools.adviceTimeoutMs === 60000
+                        onClicked: systemTools.adviceTimeoutMs = 60000
+                    }
+                }
+
+                // 本地文案模型档位（方案 §4.3）：完整版 239 MB 质量优先，
+                // 裁剪版 81 MB（词表 39,504）生成更快；切换会重启 daemon 的子进程。
+                // 体积从说明里拿掉（>12 字），只留「两种档位换来什么」这一句。
+                SettingsRow {
+                    showDivider: true
+                    iconName: "s_cpu"
+                    title: I18n.t("本地 AI 模型")
+                    CarButton {
+                        objectName: "adviceModelFull"
+                        compact: true
+                        text: I18n.t("完整版")
+                        checked: hypervisorClient.adviceModelVariant === "full"
+                        onClicked: hypervisorClient.adviceModelVariant = "full"
+                    }
+                    CarButton {
+                        objectName: "adviceModelFast"
+                        compact: true
+                        text: I18n.t("裁剪版")
+                        checked: hypervisorClient.adviceModelVariant === "fast"
+                        onClicked: hypervisorClient.adviceModelVariant = "fast"
+                    }
+                }
+
+                // 建议播报：手动「提建议」与夜间自动推理的结果都读出来。
+                // 总开关（「声音与语音」）关着时整行置灰，原因由下面的提示给出。
+                SettingsRow {
+                    showDivider: true
+                    iconName: "s_volume"
+                    title: I18n.t("语音播报建议")
+                    enabled: systemTools.speechEnabled
+                    Switch {
+                        objectName: "adviceSpeechSwitch"
+                        checked: systemTools.speechAdviceEnabled
+                        Binding on checked {
+                            value: systemTools.speechAdviceEnabled
+                            restoreMode: Binding.RestoreNone
+                        }
+                        onToggled: systemTools.setSpeechAdviceEnabled(checked)
+                        implicitHeight: Theme.hit
+                    }
+                }
+
+                // 夜间自动推理：静默时段内 daemon 自己跑，不需要登录会话；
+                // 连不到边时按本地推理处理，结果在登录页也会弹通知。
+                // 云端在用时整行置灰并给出原因（nightUnavailableHint）。
+                SettingsRow {
+                    showDivider: true
+                    iconName: "s_moon"
+                    title: I18n.t("夜里自动检查")
+                    enabled: hypervisorClient.nightAdviceAvailable
+                    Switch {
+                        objectName: "adviceNightAdviceSwitch"
+                        checked: hypervisorClient.nightAdviceEnabled
+                        Binding on checked {
+                            value: hypervisorClient.nightAdviceEnabled
+                            restoreMode: Binding.RestoreNone
+                        }
+                        onToggled: {
+                            const s = hypervisorClient.nightAdviceSettings()
+                            hypervisorClient.setNightAdviceSettings(checked, s.start_min, s.end_min)
+                        }
+                        implicitHeight: Theme.hit
+                    }
+                }
+
+                // 夜间语音播报：默认关。夜里只弹通知不发声，避免吵醒用户。
+                SettingsRow {
+                    showDivider: true
+                    iconName: "s_volume"
+                    title: I18n.t("夜间建议语音播报")
+                    enabled: hypervisorClient.nightAdviceAvailable
+                    Switch {
+                        objectName: "adviceNightSpeechSwitch"
+                        checked: hypervisorClient.nightAdviceSpeech
+                        Binding on checked {
+                            value: hypervisorClient.nightAdviceSpeech
+                            restoreMode: Binding.RestoreNone
+                        }
+                        onToggled: hypervisorClient.nightAdviceSpeech = checked
+                        implicitHeight: Theme.hit
+                    }
+                }
+
+                // 静默时段：半小时粒度（0..47 共 48 档）。原来只有整点，且存 23:30
+                // 会显示成 23:00——显示值与真实分钟不符。
+                SettingsRow {
+                    showDivider: true
+                    iconName: "s_schedule"
+                    title: I18n.t("静默时段")
+                    enabled: hypervisorClient.nightAdviceAvailable
+                    // 两个下拉 + 中间的破折号高度不一致，用固定尺寸的 Item 摆，
+                    // 避免在 SettingsRow 的 Row 里给子项加垂直锚点。
+                    Item {
+                        width: nightStartBox.width + nightEndBox.width
+                               + nightDash.implicitWidth + Theme.gap * 2
+                        height: Theme.hit
+
+                        ComboBox {
+                            id: nightStartBox
+                            objectName: "adviceNightStartBox"
+                            anchors.left: parent.left
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 132 * pageRoot.uiScale
+                            height: Theme.hit
+                            model: 48
+                            displayText: pageRoot.slotLabel(currentIndex)
+                            onActivated: {
+                                const s = hypervisorClient.nightAdviceSettings()
+                                hypervisorClient.setNightAdviceSettings(s.enabled,
+                                                                        currentIndex * 30,
+                                                                        s.end_min)
+                            }
                         }
                         CarText {
-                            Layout.fillWidth: true
-                            heading: true
-                            elide: Text.ElideRight
-                            text: I18n.t("智能建议与模型")
+                            id: nightDash
+                            anchors.left: nightStartBox.right
+                            anchors.leftMargin: Theme.gap / 2
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "—"
+                            fontPixelSize: Theme.fontNote
                         }
-                    }
-
-                    Flickable {
-                        id: cardScroll
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        clip: true
-                        contentWidth: width
-                        contentHeight: cardGrid.implicitHeight
-                        boundsBehavior: Flickable.StopAtBounds
-                        flickableDirection: Flickable.VerticalFlick
-                        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
-
-                        GridLayout {
-                            id: cardGrid
-                            width: cardScroll.width
-                            // 与设置主页同一套断点：一栏两列，窄了退成一列。
-                            columns: cardScroll.width >= 520 * pageRoot.uiScale ? 2 : 1
-                            columnSpacing: Theme.gap
-                            rowSpacing: Theme.gap
-
-                            Repeater {
-                                model: pageRoot.cards
-                                delegate: Rectangle {
-                                    id: card
-                                    required property var modelData
-                                    required property int index
-                                    objectName: "adviceSettingsCard" + index
-                                    Layout.fillWidth: true
-                                    // 与「设置」主页分类卡同一套尺寸/间距/字号：
-                                    // docs/devdocs/30-settings-redesign 的
-                                    // Material Round 图标 + 132dp 卡高。
-                                    Layout.preferredHeight: 132 * Theme.scaleFactor
-                                    radius: Theme.shapeLarge
-                                    color: cardMouse.containsMouse ? Theme.surfaceContainerHigh : Theme.surfaceContainer
-                                    border.width: 1
-                                    border.color: cardMouse.containsMouse ? Theme.accent : Theme.outlineVariant
-
-                                    RowLayout {
-                                        anchors.fill: parent
-                                        anchors.margins: Theme.gap
-                                        spacing: Theme.gap
-
-                                        // 圆形底座 + 压暗底色 + 提亮描边，与设置主页一致。
-                                        Rectangle {
-                                            Layout.preferredWidth: 48 * Theme.scaleFactor
-                                            Layout.preferredHeight: width
-                                            radius: width / 2
-                                            color: Qt.darker(card.modelData.color, 2.1)
-                                            border.color: Qt.lighter(card.modelData.color, 1.15)
-                                            MaterialIcon {
-                                                anchors.centerIn: parent
-                                                width: 25 * Theme.scaleFactor
-                                                height: width
-                                                name: card.modelData.icon
-                                                light: true
-                                            }
-                                        }
-                                        ColumnLayout {
-                                            Layout.fillWidth: true
-                                            spacing: 4
-                                            CarText {
-                                                Layout.fillWidth: true
-                                                text: card.modelData.title
-                                                fontPixelSize: Theme.fontStrong
-                                                color: Theme.foreground
-                                                elide: Text.ElideRight
-                                                maximumLineCount: 1
-                                            }
-                                            CarText {
-                                                Layout.fillWidth: true
-                                                text: card.modelData.subtitle
-                                                fontPixelSize: Theme.fontCaption
-                                                color: Theme.outline
-                                                wrapMode: Text.WordWrap
-                                                maximumLineCount: 2
-                                                elide: Text.ElideRight
-                                            }
-                                        }
-                                        MaterialIcon {
-                                            Layout.preferredWidth: Theme.icon
-                                            Layout.preferredHeight: Theme.icon
-                                            name: "chevron_right"
-                                            light: true
-                                        }
-                                    }
-
-                                    MouseArea {
-                                        id: cardMouse
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        onClicked: {
-                                            console.log("ADVICE_CARD_CLICK index=" + card.index)
-                                            pageRoot.pickedSection = card.index
-                                        }
-                                    }
-                                }
+                        ComboBox {
+                            id: nightEndBox
+                            objectName: "adviceNightEndBox"
+                            anchors.left: nightDash.right
+                            anchors.leftMargin: Theme.gap / 2
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 132 * pageRoot.uiScale
+                            height: Theme.hit
+                            model: 48
+                            displayText: pageRoot.slotLabel(currentIndex)
+                            onActivated: {
+                                const s = hypervisorClient.nightAdviceSettings()
+                                hypervisorClient.setNightAdviceSettings(s.enabled,
+                                                                        s.start_min,
+                                                                        currentIndex * 30)
                             }
+                        }
+                        // 用本地镜像属性驱动下拉框：原来看起来是"绑定"，但 value 里
+                        // 调的是 nightAdviceSettings() 函数，不产生依赖，外部改了
+                        // 时段也不会重算。
+                        Binding {
+                            target: nightStartBox
+                            property: "currentIndex"
+                            value: Math.round(pageRoot.nightStartMin / 30)
+                            restoreMode: Binding.RestoreNone
+                        }
+                        Binding {
+                            target: nightEndBox
+                            property: "currentIndex"
+                            value: Math.round(pageRoot.nightEndMin / 30)
+                            restoreMode: Binding.RestoreNone
                         }
                     }
                 }
             }
 
-            // ---------------------------------------- 三级：分类详情
-            Item {
-                id: detailView
-                objectName: "adviceSettingsDetailView"
-                // 显式尺寸 + x 绑定。不要用 anchors.fill：锚点会把 x 一起锁到 0，
-                // 滑入动画只剩"瞬间出现"（实测动画中途采样 x 恒为 0）。
-                width: parent.width
-                height: parent.height
-                y: 0
-                // 整页从右侧滑入 / 滑出（240ms OutCubic），与设置二级页同一套观感。
-                // 不用 opacity 判定可见性：滑到位就盖住列表，滑出去被外层 clip 裁掉，
-                // 动画每一帧都真的在画。
-                x: pageRoot.pickedSection >= 0 ? 0 : width
-                enabled: pageRoot.pickedSection >= 0
-                Behavior on x {
-                    NumberAnimation { duration: pageRoot.slideMs; easing.type: Easing.OutCubic }
-                }
-                // 不透明底色：滑入过程中不能让下面的列表透出来。
-                Rectangle {
-                    anchors.fill: parent
-                    color: Theme.surface
-                }
+            SettingsHint {
+                visible: pageRoot.speechHint !== ""
+                iconName: "s_info"
+                text: pageRoot.speechHint
+            }
 
-                ColumnLayout {
-                    anchors.fill: parent
-                    spacing: Theme.gap
+            SettingsHint {
+                visible: pageRoot.nightUnavailableHint !== ""
+                iconName: "s_warning"
+                warning: true
+                text: pageRoot.nightUnavailableHint
+            }
 
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: Theme.gap / 2
-                        IconButton {
-                            objectName: "adviceSettingsDetailBack"
-                            iconName: "arrow_back"
-                            label: I18n.t("返回分类")
-                            onClicked: pageRoot.pickedSection = -1
+            // 云推理（经边）：边存在时默认把脱敏趋势自动上报给边做云推理，用户可关。
+            SettingsSection {
+                Layout.fillWidth: true
+                title: I18n.t("云端 AI")
+
+                SettingsRow {
+                    iconName: "s_cloud"
+                    title: I18n.t("自动用云端 AI")
+                    description: I18n.t("只发脱敏趋势")
+                    enabled: pageRoot.cloudUsable
+                    Switch {
+                        objectName: "adviceCloudAutoSwitch"
+                        checked: hypervisorClient.cloudAdviceAuto
+                        Binding on checked {
+                            value: hypervisorClient.cloudAdviceAuto
+                            restoreMode: Binding.RestoreNone
                         }
-                        CarText {
-                            objectName: "adviceSettingsDetailTitle"
-                            Layout.fillWidth: true
-                            heading: true
-                            elide: Text.ElideRight
-                            text: (pageRoot.pickedSection >= 0 && pageRoot.pickedSection < pageRoot.cardTitles.length)
-                                  ? pageRoot.cardTitles[pageRoot.pickedSection] : ""
+                        onToggled: hypervisorClient.cloudAdviceAuto = checked
+                        implicitHeight: Theme.hit
+                    }
+                }
+
+                // 间隔档位：分钟级，最小 1 min。档位之外的当前值落回 30 分钟档显示。
+                // 「上次同步」是状态，按规范 §二进 value；间隔本身由下拉框显示，
+                // 不再塞成标题下面的一行灰字（原来两件事挤在一个 description 里）。
+                SettingsRow {
+                    showDivider: true
+                    title: I18n.t("同步间隔")
+                    value: pageRoot.lastSyncText
+                    enabled: hypervisorClient.cloudAdviceAvailable
+                    ComboBox {
+                        id: cloudIntervalBox
+                        objectName: "adviceCloudIntervalBox"
+                        width: 132 * pageRoot.uiScale
+                        height: Theme.hit
+                        model: pageRoot.cloudIntervalLabels
+                        // 自动同步关掉时这个值没有意义，只禁下拉，行标题保持可读。
+                        enabled: pageRoot.cloudUsable && hypervisorClient.cloudAdviceAuto
+                        onActivated: hypervisorClient.cloudAdviceIntervalMin =
+                                     pageRoot.cloudIntervalOptions[currentIndex]
+                        Binding {
+                            target: cloudIntervalBox
+                            property: "currentIndex"
+                            value: pageRoot.cloudIntervalIndex(hypervisorClient.cloudAdviceIntervalMin)
+                            restoreMode: Binding.RestoreNone
                         }
                     }
+                }
 
-                    Flickable {
-                        id: detailScroll
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        clip: true
-                        contentWidth: width
-                        contentHeight: detailContent.implicitHeight
-                        boundsBehavior: Flickable.StopAtBounds
-                        flickableDirection: Flickable.VerticalFlick
-                        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
-
-                        Item {
-                            id: detailContent
-                            width: detailScroll.width
-                            implicitHeight: detailLoader.item ? detailLoader.item.implicitHeight : 0
-                            Loader {
-                                id: detailLoader
-                                width: parent.width
-                                active: pageRoot.contentReady && pageRoot.detailOpenedOnce
-                                sourceComponent: Component {
-                                    AdviceSettingsDetail {
-                                        width: detailLoader.width
-                                        uiScale: pageRoot.uiScale
-                                        section: Math.max(0, pageRoot.pickedSection)
-                                        onKeyboardRequested: pageRoot.keyboardRequested()
-                                        onNotifyRequested: function(title, message, important) {
-                                            pageRoot.notifyRequested(title, message, important)
-                                        }
-                                        onPanelAnimationPicked: function(style) {
-                                            pageRoot.panelAnimationPicked(style)
-                                        }
-                                    }
-                                }
-                            }
+                // 早上补报：夜间推理没在跑（云在用的状态）时，整晚的趋势没人管；
+                // 早上第一次整点报时后把 24h 窗口一并送去边/云。整点报时总开关在
+                // 「设置 → 声音与语音」。
+                SettingsRow {
+                    showDivider: true
+                    iconName: "s_sunrise"
+                    title: I18n.t("早上第一次报时后补报")
+                    description: I18n.t("夜间未检查时补报")
+                    enabled: pageRoot.cloudUsable
+                    Switch {
+                        objectName: "adviceMorningBatchSwitch"
+                        checked: hypervisorClient.morningCloudBatch
+                        Binding on checked {
+                            value: hypervisorClient.morningCloudBatch
+                            restoreMode: Binding.RestoreNone
                         }
+                        onToggled: hypervisorClient.morningCloudBatch = checked
+                        implicitHeight: Theme.hit
                     }
+                }
+            }
+
+            SettingsHint {
+                visible: pageRoot.cloudUnavailableHint !== ""
+                iconName: "s_warning"
+                warning: true
+                text: pageRoot.cloudUnavailableHint
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ 段 4：来源说明
+    Component {
+        id: sourceSegment
+
+        ColumnLayout {
+            spacing: Theme.gap
+
+            SettingsSection {
+                Layout.fillWidth: true
+                title: I18n.t("建议从哪来")
+
+                // 与建议页的 originLabel 保持同一判定顺序：payload 的 source 才是
+                // 权威来源（api=云端覆盖），origin 只表示本地产出方式。
+                // 来源是状态，进 value；行首原来那个 s_cloud / s_psychology / s_settings
+                // 纯属装饰，删掉。
+                SettingsRow {
+                    title: I18n.t("当前来源")
+                    value: pageRoot.adviceSourceLabel
+                }
+
+                // 来源判定压成三行，不再写整段说明：
+                // 规则常驻 → 有网走边/云 → 断网且用户点「提建议」才在本机推理。
+                SettingsRow {
+                    showDivider: true
+                    title: I18n.t("规则")
+                    value: I18n.t("每次上报自动评估")
+                }
+                SettingsRow {
+                    showDivider: true
+                    title: I18n.t("边 / 云")
+                    value: I18n.t("有网时送脱敏趋势")
+                }
+                SettingsRow {
+                    showDivider: true
+                    title: I18n.t("本机")
+                    value: I18n.t("断网点「提建议」才跑")
+                }
+
+                SettingsRow {
+                    showDivider: true
+                    title: I18n.t("忽略规则")
+                    value: I18n.t("指标变严重时会再出现")
+                }
+
+                // 特征数：本次建议依据的指标条数（HypervisorClient::adviceFeatureCount）。
+                SettingsRow {
+                    visible: hypervisorClient.adviceFeatureCount > 0
+                    showDivider: true
+                    title: I18n.t("参考数据")
+                    value: I18n.t("%1 项指标").arg(hypervisorClient.adviceFeatureCount)
                 }
             }
         }
