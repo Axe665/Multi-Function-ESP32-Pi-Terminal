@@ -61,6 +61,26 @@ public:
     // 但不解封 DB key、不重建会话。只接受未禁用的管理员账号。
     Result verifyAdminReauth(const QString &userId, const QString &pin);
 
+    // ---- 异步重验的两段式入口 ----
+    //
+    // 与登录的 beginVerify/finishVerify 同构：把 PBKDF2（Pi 上 1–6 s）交给
+    // KdfClient 子进程算，主线程只做微秒级的读数与簿记。
+    //
+    // begin* 返回 false 表示不必算 KDF（账号不存在/已锁定/PIN 格式非法/限速），
+    // early 已填好错误码，调用方直接回传即可；返回 true 时 params 里是该账号的
+    // 盐与迭代次数。finish* 必须在 KDF 回调里调用，失败计数/锁定/清计数全部照旧。
+    //
+    // 注意：finish* 会重新查一次注册表（内部持调用方锁），与同步版本语义一致。
+    bool beginAdminReauth(const QString &userId, const QString &pin,
+                          KdfParams *params, Result *early);
+    Result finishAdminReauth(const QString &userId, const QByteArray &kek);
+
+    // verifyPinLocked 的两段式版本：verifyPin / verifyAdminPin / verifyOwnPin
+    // 的异步替代。requireAdmin 的语义与同步版本一致。
+    bool beginPinRecheck(const QString &userId, const QString &pin, bool requireAdmin,
+                         KdfParams *params, Result *early);
+    Result finishPinRecheck(const QString &userId, bool requireAdmin, const QByteArray &kek);
+
     // 只验“当前用户自己的 PIN”，不要求管理员、不消耗尝试次数。
     // 用于本人删号等自助高风险操作。
     bool verifyOwnPin(const QString &userId, const QString &pin);

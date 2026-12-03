@@ -187,45 +187,72 @@ AuthService::Result AuthService::verifyPin(const QString &userId, const QString 
     return {AuthResult::Ok, 0, dbKey, record.userId, record.admin};
 }
 
-AuthService::Result AuthService::verifyAdminReauth(const QString &userId, const QString &pin) {
+bool AuthService::beginAdminReauth(const QString &userId, const QString &pin,
+                                   KdfParams *params, Result *early) {
     const qint64 start = nowMs();
-    if (terminalRateLimited(start))
-        return {AuthResult::RateLimited, PinPolicy::kTerminalMinIntervalMs, {}, {}, false};
-    const auto finish = [this, start]() { lastAttemptMs_ = qMax(start, nowMs()); };
-
+    // 与登录共用终端 1 次/秒窗口：记录的是「这一次尝试结束」的时间。
+    if (terminalRateLimited(start)) {
+        *early = {AuthResult::RateLimited, PinPolicy::kTerminalMinIntervalMs, {}, {}, false};
+        return false;
+    }
     UserRecord record;
     const bool found = users_.lookup(userId, &record);
     if (!found || !record.admin || record.disabled) {
-        finish();
-        return {AuthResult::NotAuthorized, 0, {}, {}, false};
+        lastAttemptMs_ = qMax(start, nowMs());
+        *early = {AuthResult::NotAuthorized, 0, {}, {}, false};
+        return false;
     }
     LockState state = lockFor(userId);
     if (state.lockedUntilMs > start) {
-        finish();
-        return {AuthResult::RateLimited,
-                static_cast<int>(state.lockedUntilMs - start), {}, {}, false};
+        lastAttemptMs_ = qMax(start, nowMs());
+        *early = {AuthResult::RateLimited, static_cast<int>(state.lockedUntilMs - start),
+                  {}, {}, false};
+        return false;
     }
     if (!PinPolicy::validPin(pin)) {
         ++state.failures;
         if (state.failures >= PinPolicy::kMaxAccountFailures)
             state.lockedUntilMs = nowMs() + PinPolicy::kAccountLockMs;
         storeLock(userId, state);
-        finish();
-        return {AuthResult::AuthFailed, 0, {}, {}, false};
+        lastAttemptMs_ = qMax(start, nowMs());
+        *early = {AuthResult::AuthFailed, 0, {}, {}, false};
+        return false;
     }
-    const QByteArray kek = PinPolicy::deriveKek(
-        pin, record.salt, PinPolicy::effectiveIterations(record.iterations));
+    params->salt = record.salt;
+    params->iterations = PinPolicy::effectiveIterations(record.iterations);
+    return true;
+}
+
+AuthService::Result AuthService::finishAdminReauth(const QString &userId, const QByteArray &kek) {
+    UserRecord record;
+    if (!users_.lookup(userId, &record) || !record.admin || record.disabled) {
+        lastAttemptMs_ = nowMs();
+        return {AuthResult::NotAuthorized, 0, {}, {}, false};
+    }
+    LockState state = lockFor(userId);
+    // 不单独检查 kek 长度：空/半截 KEK 会让 verifyMatches 失败并按失败计数，
+    // 与同步版本的语义完全一致（提前 return 反而会少记一次失败）。
     if (!PinPolicy::verifyMatches(record.verifier, kek)) {
         ++state.failures;
         if (state.failures >= PinPolicy::kMaxAccountFailures)
             state.lockedUntilMs = nowMs() + PinPolicy::kAccountLockMs;
         storeLock(userId, state);
-        finish();
+        lastAttemptMs_ = nowMs();
         return {AuthResult::AuthFailed, 0, {}, {}, false};
     }
     storeLock(userId, {});
-    finish();
+    lastAttemptMs_ = nowMs();
     return {AuthResult::Ok, 0, {}, record.userId, true};
+}
+
+AuthService::Result AuthService::verifyAdminReauth(const QString &userId, const QString &pin) {
+    // 同步签名保留给测试与不经过 KdfClient 的调用点；内部与异步路径共用同一套
+    // 两段式实现，避免两条链路的锁定/计数语义漂移。
+    KdfParams params;
+    Result early;
+    if (!beginAdminReauth(userId, pin, &params, &early)) return early;
+    const QByteArray kek = PinPolicy::deriveKek(pin, params.salt, params.iterations);
+    return finishAdminReauth(userId, kek);
 }
 
 // PIN 重验（改密、删号、策略授权）走与登录完全相同的限速与锁定路径。
@@ -233,50 +260,76 @@ AuthService::Result AuthService::verifyAdminReauth(const QString &userId, const 
 // 原实现的这三个入口直接算 PBKDF2 比对：不读 lockState、不累加失败次数、
 // 不过终端级限速。已登录者因此可以每秒一次地无限爆破 6 位 PIN（10^6 空间），
 // 把「5 次失败锁 60 秒」完全绕开，进而改密或删号。
-AuthService::Result AuthService::verifyPinLocked(const QString &userId, const QString &pin,
-                                                 bool requireAdmin) {
+bool AuthService::beginPinRecheck(const QString &userId, const QString &pin, bool requireAdmin,
+                                  KdfParams *params, Result *early) {
     const qint64 start = nowMs();
     // 这里**不占用**终端级 1 次/秒窗口：用户登录后往往紧接着就改密/删号，
     // 占窗口会把正常操作挡在外面。防爆破由两层保证：
     //   1) 账号级失败计数 —— 累加到 kMaxAccountFailures 即锁 kAccountLockMs；
     //   2) 已锁定期间一律拒绝。
     // 因此爆破速率仍被「5 次锁 60 秒」压制，而不是无限试。
-    const auto finish = [this, start]() { lastAttemptMs_ = qMax(start, nowMs()); };
-
     UserRecord record;
     const bool found = users_.lookup(userId, &record);
     if (!found || record.disabled || (requireAdmin && !record.admin)) {
-        finish();
-        return {requireAdmin ? AuthResult::NotAuthorized : AuthResult::AuthFailed,
-                0, {}, {}, false};
+        lastAttemptMs_ = qMax(start, nowMs());
+        *early = {requireAdmin ? AuthResult::NotAuthorized : AuthResult::AuthFailed,
+                  0, {}, {}, false};
+        return false;
     }
     LockState state = lockFor(userId);
     if (state.lockedUntilMs > start) {
-        finish();
-        return {AuthResult::RateLimited, static_cast<int>(state.lockedUntilMs - start),
-                {}, {}, false};
+        lastAttemptMs_ = qMax(start, nowMs());
+        *early = {AuthResult::RateLimited, static_cast<int>(state.lockedUntilMs - start),
+                  {}, {}, false};
+        return false;
     }
-    const auto countFailure = [this, &userId, &state] {
+    if (!PinPolicy::validPin(pin)) {
         ++state.failures;
         if (state.failures >= PinPolicy::kMaxAccountFailures)
             state.lockedUntilMs = nowMs() + PinPolicy::kAccountLockMs;
         storeLock(userId, state);
-    };
-    if (!PinPolicy::validPin(pin)) {
-        countFailure();
-        finish();
-        return {AuthResult::AuthFailed, 0, {}, {}, false};
+        lastAttemptMs_ = qMax(start, nowMs());
+        *early = {AuthResult::AuthFailed, 0, {}, {}, false};
+        return false;
     }
-    const QByteArray kek = PinPolicy::deriveKek(
-        pin, record.salt, PinPolicy::effectiveIterations(record.iterations));
+    params->salt = record.salt;
+    params->iterations = PinPolicy::effectiveIterations(record.iterations);
+    return true;
+}
+
+AuthService::Result AuthService::finishPinRecheck(const QString &userId, bool requireAdmin,
+                                                  const QByteArray &kek) {
+    UserRecord record;
+    if (!users_.lookup(userId, &record) || record.disabled
+        || (requireAdmin && !record.admin)) {
+        lastAttemptMs_ = nowMs();
+        return {requireAdmin ? AuthResult::NotAuthorized : AuthResult::AuthFailed,
+                0, {}, {}, false};
+    }
+    LockState state = lockFor(userId);
     if (!PinPolicy::verifyMatches(record.verifier, kek)) {
-        countFailure();
-        finish();
+        ++state.failures;
+        if (state.failures >= PinPolicy::kMaxAccountFailures)
+            state.lockedUntilMs = nowMs() + PinPolicy::kAccountLockMs;
+        storeLock(userId, state);
+        lastAttemptMs_ = nowMs();
         return {AuthResult::AuthFailed, 0, {}, {}, false};
     }
     storeLock(userId, {});
-    finish();
+    lastAttemptMs_ = nowMs();
+    // 与旧实现一致：Ok 时 Result::dbKey 里放的是 KEK（改密路径据此继续解封装）。
     return {AuthResult::Ok, 0, kek, record.userId, record.admin};
+}
+
+AuthService::Result AuthService::verifyPinLocked(const QString &userId, const QString &pin,
+                                                 bool requireAdmin) {
+    // 同步签名保留给测试与不经过 KdfClient 的调用点；内部与异步路径共用同一套
+    // 两段式实现，避免两条链路的锁定/计数语义漂移。
+    KdfParams params;
+    Result early;
+    if (!beginPinRecheck(userId, pin, requireAdmin, &params, &early)) return early;
+    const QByteArray kek = PinPolicy::deriveKek(pin, params.salt, params.iterations);
+    return finishPinRecheck(userId, requireAdmin, kek);
 }
 
 bool AuthService::verifyAdminPin(const QString &userId, const QString &pin) {

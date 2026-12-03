@@ -12,7 +12,6 @@
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
-#include <QEventLoop>
 #include <QFileInfo>
 #include <QSettings>
 #include <QStandardPaths>
@@ -167,7 +166,10 @@ HypervisorClient::HypervisorClient(QObject *parent) : QObject(parent)
         l1outStatus_.insert(QStringLiteral("renewal_error"), error);
         l1outStatus_.insert(QStringLiteral("renewal_path"), path);
         if (ok && l1out_) {
-            // 续期成功后 L1OutClient 已把 certFile 指向 .renewed，这里刷新到期信息。
+            // 续期成功后 L1OutClient **直接替换** config 里的 certFile（原文件先备份成
+            // <certFile>.bak，见 L1OutClient::requestCertificateRenewal）。旧注释写的
+            // 「certFile 指向 .renewed」与实现不符：那条 .renewed 路径早已废弃。
+            // 这里只需要重读一次到期信息。
             const QDateTime expiry = l1out_->certificateExpiry();
             const int days = L1OutClient::daysUntil(expiry, QDateTime::currentDateTime());
             l1outCert_ = QVariantMap{
@@ -183,6 +185,13 @@ HypervisorClient::HypervisorClient(QObject *parent) : QObject(parent)
     reconnectTimer_->setSingleShot(true);
     reconnectTimer_->setInterval(1000);
     connect(reconnectTimer_, &QTimer::timeout, this, &HypervisorClient::connectSocket);
+    // 方案 §4.1：请求表每秒清扫一次。daemon 静默（不响应）时必须有兜底——
+    // 只靠「响应到达时判过期」还不够：响应永不回来时，表会无界增长，而
+    // 依赖回调复位的状态（busy_、refresh 的逐条推进链）会永久卡死。
+    pendingSweepTimer_ = new QTimer(this);
+    pendingSweepTimer_->setInterval(1000);
+    connect(pendingSweepTimer_, &QTimer::timeout, this, &HypervisorClient::sweepPendingRequests);
+    pendingSweepTimer_->start();
 }
 
 HypervisorClient::~HypervisorClient()
@@ -569,7 +578,7 @@ void HypervisorClient::setL1OutConfig(const L1OutClient::Config &config)
 {
     if (!l1out_) l1out_ = new L1OutClient(this);
     l1out_->setConfig(config);
-    // 方案 §0.2-12：证书到期检查；续期接口待边侧契约，先做告警。
+    // 方案 §0.2-12：证书到期检查 + 自动续期（边侧 POST /v1/cert/renew）。
     const QDateTime expiry = l1out_->certificateExpiry();
     const int days = L1OutClient::daysUntil(expiry, QDateTime::currentDateTime());
     l1outCert_ = QVariantMap{
@@ -585,15 +594,42 @@ void HypervisorClient::setL1OutConfig(const L1OutClient::Config &config)
         {QStringLiteral("renewal"), QStringLiteral("idle")},
     };
     // 方案 §0.2-12：到期前 30 天自动续期（每天最多尝试一次）。
+    // 「每天最多一次」由 QSettings 的 last-renewal-attempt 判定；本函数只在启动时
+    // 被调用一次，所以还要排一个 24 h 的检查，否则常驻不重启的终端永远只有
+    // 开机那天尝试过（开机时距到期 >30 天时甚至一次都不会尝试）。
+    checkCertificateRenewal();
+    scheduleDailyRenewalCheck();
+    emit stateChanged();
+}
+
+void HypervisorClient::checkCertificateRenewal()
+{
+    if (!l1out_ || !l1out_->configured() || stopping_) return;
+    const QDateTime expiry = l1out_->certificateExpiry();
+    const int days = L1OutClient::daysUntil(expiry, QDateTime::currentDateTime());
     QSettings settings;
     const QString lastAttempt = settings.value(QStringLiteral("l1out/last-renewal-attempt"))
                                     .toString();
-    if (l1out_->configured() && L1OutClient::renewalDue(days, lastAttempt, QDate::currentDate())) {
-        settings.setValue(QStringLiteral("l1out/last-renewal-attempt"),
-                          QDate::currentDate().toString(Qt::ISODate));
-        l1out_->requestCertificateRenewal();
+    if (!L1OutClient::renewalDue(days, lastAttempt, QDate::currentDate())) return;
+    settings.setValue(QStringLiteral("l1out/last-renewal-attempt"),
+                      QDate::currentDate().toString(Qt::ISODate));
+    settings.sync();
+    qInfo("l1out: certificate renewal due (days_left=%d), submitting", days);
+    l1out_->requestCertificateRenewal();
+}
+
+void HypervisorClient::scheduleDailyRenewalCheck()
+{
+    if (!renewalTimer_) {
+        renewalTimer_ = new QTimer(this);
+        renewalTimer_->setSingleShot(true);
+        connect(renewalTimer_, &QTimer::timeout, this, [this] {
+            // 先续期、再排下一次：中途换证书/失败都不影响明天的重试。
+            checkCertificateRenewal();
+            scheduleDailyRenewalCheck();
+        });
     }
-    emit stateChanged();
+    renewalTimer_->start(24LL * 60 * 60 * 1000);
 }
 
 void HypervisorClient::sendDbGrant()
@@ -634,27 +670,50 @@ void HypervisorClient::sendDbGrant()
     });
 }
 
-void HypervisorClient::sendRequest(const QString &method, const QJsonObject &params, Callback callback)
+QString HypervisorClient::sendRequest(const QString &method, const QJsonObject &params,
+                                      Callback callback, int timeoutMs)
 {
     if (!socket_ || socket_->state() != QLocalSocket::ConnectedState) {
         qWarning().noquote() << "sendRequest: socket unavailable for" << method;
         if (callback) callback(hypervisor::ipc::failure(QString(), QStringLiteral("INTERNAL"),
                                                        QStringLiteral("socket unavailable")));
-        return;
+        return {};
     }
     const QString id = hypervisor::ipc::newId();
-    pending_.insert(id, std::move(callback));
     QString error;
     // 方案 §4.1：超 64 KiB 自动分片。
     const QVector<QByteArray> frames = hypervisor::ipc::encodeFragments(
         hypervisor::ipc::request(id, method, params), &error);
     if (frames.isEmpty()) {
         qWarning().noquote() << "sendRequest: encode failed for" << method << error;
-        pending_.remove(id);
-        return;
+        // 旧实现这里只是 pending_.remove(id) 就返回：回调永远不会被调用，调用方
+        // 的 loading 状态永远不复位。与 socket 不可用对齐成「立即失败回调」。
+        if (callback) callback(hypervisor::ipc::failure(id, QStringLiteral("INTERNAL"),
+                                                       QStringLiteral("encode failed")));
+        return {};
     }
+    // 先登记再写：write() 可能在返回前排空内核缓冲并触发 readyRead。
+    pending_.insert(id, std::move(callback), timeoutMs);
     for (const QByteArray &frame : frames) socket_->write(frame);
     socket_->flush();
+    return id;
+}
+
+void HypervisorClient::cancelRequest(const QString &id)
+{
+    if (id.isEmpty()) return;
+    pending_.erase(id);
+}
+
+void HypervisorClient::sweepPendingRequests()
+{
+    const QVector<Callback> expired = pending_.takeExpired();
+    for (const Callback &callback : expired) {
+        if (!callback) continue;
+        // TIMEOUT 走与 daemon 错误同一条回调路径：调用方不必区分「没回」与「回了错误」。
+        callback(hypervisor::ipc::failure(QString(), QStringLiteral("TIMEOUT"),
+                                          QStringLiteral("request timed out")));
+    }
 }
 
 void HypervisorClient::onReadyRead()
@@ -677,8 +736,15 @@ void HypervisorClient::onReadyRead()
         const QJsonObject response = assembler_.feed(decoded, &complete, &error);
         if (!complete || response.isEmpty()) continue;
         const QString id = response.value(QStringLiteral("id")).toString();
-        const auto callback = pending_.take(id);
-        if (callback) { callback(response); continue; }
+        // 方案 §4.1：已超时摘掉的请求，其响应必须整帧丢弃。它们不再属于 pending_，
+        // 若继续往下走会掉进「daemon 主动推送帧」分支，被当成 night advice 或
+        // async advice push 处理 —— 比崩溃更隐蔽的错误（串数据）。
+        if (pending_.consumeLate(id)) {
+            qWarning().noquote() << "hypervisor client: dropping late response (request timed out)";
+            continue;
+        }
+        HypervisorRequestTable::Callback callback;
+        if (pending_.take(id, &callback) && callback) { callback(response); continue; }
         // 方案 §4.3：异步建议的主动帧（服务端发起，id 不在 pending_ 里）。
         const QJsonObject pushResult = response.value(QStringLiteral("result")).toObject();
         // 夜间自动推理：daemon 广播（不绑定会话），未登录也要弹通知。
@@ -815,10 +881,13 @@ void HypervisorClient::setStatus(const QString &status, const QString &error)
     if (changed) emit stateChanged();
 }
 
-QVariantMap HypervisorClient::exportAdvice()
+void HypervisorClient::requestExportAdvice()
 {
-    if (!database_ || !database_->isOpen())
-        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("no user database")}};
+    exportTruncated_ = false;
+    if (!database_ || !database_->isOpen()) {
+        emit exportFinished(false, QStringLiteral("no user database"));
+        return;
+    }
     QJsonArray items;
     for (const QVariant &value : advice_) {
         const QVariantMap row = value.toMap();
@@ -833,7 +902,7 @@ QVariantMap HypervisorClient::exportAdvice()
         {QStringLiteral("module_id"), lastModuleId_},
         {QStringLiteral("items"), items},
     };
-    return writeExport(QStringLiteral("advice"), report, QStringLiteral("hypervisor.advice"));
+    writeExportAsync(QStringLiteral("advice"), report, QStringLiteral("hypervisor.advice"), false);
 }
 
 int HypervisorClient::adviceUnreadCount() const
@@ -1268,14 +1337,21 @@ QString HypervisorClient::adviceTextDegradedReason() const
     return adviceText.value(QStringLiteral("last_reject")).toString();
 }
 
-QVariantMap HypervisorClient::reportNow()
+// 方案 §4.1 report.now：信号驱动。
+// 旧实现（同步）在栈上建 QEventLoop，用 `[&]` 捕获 out/loop 存进 pending_；
+// 5 s 超时后 loop 退出、栈帧销毁，而回调仍留在表里 —— 迟到的响应就是一次
+// 写已析构栈内存的 UAF。现在回调只捕获 this，结果直接 emit；请求本身带
+// deadline，超时后响应整帧丢弃（见 HypervisorRequestTable / onReadyRead）。
+void HypervisorClient::requestReportNow()
 {
-    if (!helloDone_ || !connected_)
-        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("not connected")}};
-    QVariantMap out{{QStringLiteral("ok"), false}};
-    QEventLoop loop;
+    if (!helloDone_ || !connected_) {
+        emit reportNowFinished(QVariantMap{{QStringLiteral("ok"), false},
+                                           {QStringLiteral("error"), QStringLiteral("not connected")}});
+        return;
+    }
     sendRequest(QStringLiteral("report.now"), {{QStringLiteral("reason"), QStringLiteral("manual")}},
-                [&](const QJsonObject &response) {
+                [this](const QJsonObject &response) {
+        QVariantMap out{{QStringLiteral("ok"), false}};
         if (response.value(QStringLiteral("ok")).toBool()) {
             const QJsonObject result = response.value(QStringLiteral("result")).toObject();
             // HV 的 report.now 返回 {reason, written, pruned}；旧实现读的是不存在的
@@ -1292,100 +1368,148 @@ QVariantMap HypervisorClient::reportNow()
                    {QStringLiteral("error"), response.value(QStringLiteral("error")).toObject()
                                                  .value(QStringLiteral("code")).toString()}};
         }
-        loop.quit();
+        emit reportNowFinished(out);
     });
-    QTimer::singleShot(5000, &loop, &QEventLoop::quit);
-    loop.exec();
-    return out;
 }
 
-QVariantMap HypervisorClient::deleteMyAnalytics()
+// 方案 §8.3 删除权：信号驱动（理由同 requestReportNow，旧版本是同样的 UAF）。
+void HypervisorClient::requestDeleteMyAnalytics()
 {
-    if (!helloDone_ || !connected_)
-        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("not connected")}};
-    QVariantMap out{{QStringLiteral("ok"), false}};
-    QEventLoop loop;
-    sendRequest(QStringLiteral("privacy.delete"), {}, [&](const QJsonObject &response) {
-        if (response.value(QStringLiteral("ok")).toBool()) {
-            const QJsonObject result = response.value(QStringLiteral("result")).toObject();
-            out = {{QStringLiteral("ok"), true},
-                   {QStringLiteral("removed"), result.value(QStringLiteral("removed")).toInt()}};
+    if (!helloDone_ || !connected_) {
+        emit deleteAnalyticsFinished(QVariantMap{{QStringLiteral("ok"), false},
+                                                 {QStringLiteral("error"), QStringLiteral("not connected")}});
+        return;
+    }
+    sendRequest(QStringLiteral("privacy.delete"), {}, [this](const QJsonObject &response) {
+        const bool ok = response.value(QStringLiteral("ok")).toBool();
+        int removed = 0;
+        QString errorCode;
+        if (ok) {
+            removed = response.value(QStringLiteral("result")).toObject()
+                          .value(QStringLiteral("removed")).toInt();
+            // 方案 §8.3：删除后不能靠 refresh() 把 7 天记录立刻重灌回 HV。
+            // 清 L1-out 节流签名和断连缓存，下一次建议请求重新走全新窗口。
+            lastL1OutMs_ = 0;
+            lastL1OutSignature_.clear();
+            pendingRecords_.clear();
         } else {
-            out = {{QStringLiteral("ok"), false},
-                   {QStringLiteral("error"), response.value(QStringLiteral("error")).toObject()
-                                                 .value(QStringLiteral("code")).toString()}};
+            errorCode = response.value(QStringLiteral("error")).toObject()
+                            .value(QStringLiteral("code")).toString();
         }
-        loop.quit();
+        if (database_ && database_->isOpen()) {
+            if (security::AuditLog *audit = database_->audit()) {
+                audit->record(database_->openUserId(), security::AuditAction::PurgeData,
+                              QStringLiteral("hypervisor.analytics"),
+                              ok ? security::AuditResult::Ok : security::AuditResult::Failed);
+            }
+        }
+        emit deleteAnalyticsFinished(ok ? QVariantMap{{QStringLiteral("ok"), true},
+                                                      {QStringLiteral("removed"), removed}}
+                                        : QVariantMap{{QStringLiteral("ok"), false},
+                                                      {QStringLiteral("error"), errorCode}});
     });
-    QTimer::singleShot(5000, &loop, &QEventLoop::quit);
-    loop.exec();
-    if (out.value(QStringLiteral("ok")).toBool()) {
-        // 方案 §8.3：删除后不能靠 refresh() 把 7 天记录立刻重灌回 HV。
-        // 清 L1-out 节流签名和断连缓存，下一次建议请求重新走全新窗口。
-        lastL1OutMs_ = 0;
-        lastL1OutSignature_.clear();
-        pendingRecords_.clear();
-    }
-    if (database_ && database_->isOpen()) {
-        if (security::AuditLog *audit = database_->audit()) {
-            audit->record(database_->openUserId(), security::AuditAction::PurgeData,
-                          QStringLiteral("hypervisor.analytics"),
-                          out.value(QStringLiteral("ok")).toBool()
-                              ? security::AuditResult::Ok : security::AuditResult::Failed);
-        }
-    }
-    return out;
 }
 
-QVariantMap HypervisorClient::exportL0()
+// 方案 §8.3 可携带：导出当前用户 L0。写文件走异步（writeExportAsync），
+// 结果经 exportFinished 回来。
+void HypervisorClient::requestExportL0()
 {
-    if (!database_ || !database_->isOpen())
-        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("no user database")}};
+    exportTruncated_ = false;
+    if (!database_ || !database_->isOpen()) {
+        emit exportFinished(false, QStringLiteral("no user database"));
+        return;
+    }
+    // 先让 QML 的「导出中…」状态渲染出来，再做 5000 行本地查询：单次取满
+    // 5000 行在 Pi 3B 上要 100-300 ms，放在按钮回调栈里连 loading 都来不及显示。
+    QTimer::singleShot(0, this, [this] { exportL0Now(); });
+}
+
+void HypervisorClient::exportL0Now()
+{
+    if (!database_ || !database_->isOpen()) {
+        emit exportFinished(false, QStringLiteral("no user database"));
+        return;
+    }
+    // 数据收集仍在 GUI 线程：UserDatabase::exportL0() 是本地 SQLite 查询，与
+    // SQLCipher 连接同线程，不能挪到工作线程；它自带 5000 行上限并带 truncated。
+    // 旧实现慢在写文件那一段（FileApiBroker::requestSync 最坏等满 5 s），
+    // 现在只有它在异步侧。
     const QJsonObject payload = database_->exportL0();
-    if (payload.isEmpty())
-        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("empty export")}};
-    QVariantMap result = writeExport(QStringLiteral("l0"), payload, QStringLiteral("hypervisor.l0"));
-    if (result.value(QStringLiteral("ok")).toBool() && payload.value(QStringLiteral("truncated")).toBool())
-        result.insert(QStringLiteral("truncated"), true);
-    return result;
+    if (payload.isEmpty()) {
+        emit exportFinished(false, QStringLiteral("empty export"));
+        return;
+    }
+    exportTruncated_ = payload.value(QStringLiteral("truncated")).toBool();
+    writeExportAsync(QStringLiteral("l0"), payload, QStringLiteral("hypervisor.l0"), true);
 }
 
-QVariantMap HypervisorClient::writeExport(const QString &prefix, const QJsonObject &root,
-                                          const QString &auditTarget)
+bool HypervisorClient::exportTruncated() const
 {
-    if (!fileBroker_) fileBroker_ = new FileApiBroker(this);
+    return exportTruncated_;
+}
+
+void HypervisorClient::auditExportResult(const QString &target, bool ok)
+{
+    if (!database_ || !database_->isOpen()) return;
+    if (security::AuditLog *audit = database_->audit()) {
+        audit->record(database_->openUserId(), security::AuditAction::ExportData, target,
+                      ok ? security::AuditResult::Ok : security::AuditResult::Failed);
+    }
+}
+
+void HypervisorClient::writeExportAsync(const QString &prefix, const QJsonObject &root,
+                                        const QString &auditTarget, bool l0)
+{
+    if (!fileBroker_) {
+        fileBroker_ = new FileApiBroker(this);
+        // 一次连接、按 requestId 分发：导出可以并发，互不覆盖。
+        connect(fileBroker_, &FileApiBroker::writeFinished, this,
+                &HypervisorClient::onExportWriteFinished, Qt::UniqueConnection);
+    }
     const QString appId = QStringLiteral("mt-hypervisor");
     const QString exportsRoot = fileBroker_->appDataRoot(appId);
-    if (exportsRoot.isEmpty())
-        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("export root unavailable")}};
-    const QString token = fileBroker_->grantWrite(appId, exportsRoot, 86400);
-    if (token.isEmpty())
-        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("write grant denied")}};
-    const QByteArray json = QJsonDocument(root).toJson(QJsonDocument::Indented);
-    const QString name = QStringLiteral("%1-%2.json").arg(
-        prefix, QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyyyMMdd-HHmmss")));
-    const QString path = exportsRoot + QLatin1Char('/') + name;
-    const QJsonObject result = fileBroker_->requestSync(QStringLiteral("write"),
-        {{QStringLiteral("appId"), appId},
-         {QStringLiteral("path"), path},
-         {QStringLiteral("appRoot"), exportsRoot},
-         {QStringLiteral("dataBase64"), QString::fromLatin1(json.toBase64())},
-         {QStringLiteral("truncate"), true},
-         {QStringLiteral("writeToken"), token}},
-        5000);
-    const bool ok = result.value(QStringLiteral("ok")).toBool();
-    if (database_ && database_->isOpen()) {
-        if (security::AuditLog *audit = database_->audit()) {
-            audit->record(database_->openUserId(), security::AuditAction::ExportData,
-                          auditTarget,
-                          ok ? security::AuditResult::Ok : security::AuditResult::Failed);
-        }
+    if (exportsRoot.isEmpty()) {
+        auditExportResult(auditTarget, false);
+        emit exportFinished(false, QStringLiteral("export root unavailable"));
+        return;
     }
-    if (!ok)
-        return {{QStringLiteral("ok"), false},
-                {QStringLiteral("error"), result.value(QStringLiteral("error")).toString()}};
-    emit adviceExportCompleted(path);
-    return {{QStringLiteral("ok"), true}, {QStringLiteral("path"), path}};
+    // 方案 §4.4：写授权 24 h；HV 不直接 open() 用户目录，仍走宿主代理。
+    const QString token = fileBroker_->grantWrite(appId, exportsRoot, 86400);
+    if (token.isEmpty()) {
+        auditExportResult(auditTarget, false);
+        emit exportFinished(false, QStringLiteral("write grant denied"));
+        return;
+    }
+    const QByteArray json = QJsonDocument(root).toJson(QJsonDocument::Indented);
+    // 文件名带毫秒：两次导出落在同一秒内时旧实现会互相覆盖。
+    const QString name = QStringLiteral("%1-%2.json").arg(
+        prefix, QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyyyMMdd-HHmmss-zzz")));
+    const QString path = exportsRoot + QLatin1Char('/') + name;
+    const QString requestId = fileBroker_->writeAsync(appId, token, path, exportsRoot, json);
+    if (requestId.isEmpty()) {
+        auditExportResult(auditTarget, false);
+        emit exportFinished(false, QStringLiteral("write request rejected"));
+        return;
+    }
+    // 先登记再等信号：writeAsync 的回归是 queued 的，这里不会漏。
+    exportRequests_.insert(requestId, ExportRequest{path, auditTarget, l0, exportTruncated_});
+}
+
+void HypervisorClient::onExportWriteFinished(const QString &requestId, const QJsonObject &result)
+{
+    auto it = exportRequests_.find(requestId);
+    if (it == exportRequests_.end()) return;
+    const ExportRequest request = it.value();
+    exportRequests_.erase(it);
+    const bool ok = result.value(QStringLiteral("ok")).toBool();
+    // L0 的 truncated 属于本次导出：异步期间可能又点了别的导出，按请求回填。
+    if (request.l0) exportTruncated_ = request.truncated;
+    auditExportResult(request.auditTarget, ok);
+    if (!ok) {
+        emit exportFinished(false, result.value(QStringLiteral("error")).toString());
+        return;
+    }
+    emit exportFinished(true, request.path);
 }
 
 bool HypervisorClient::refresh(int moduleId, int windowMs, const QString &record)

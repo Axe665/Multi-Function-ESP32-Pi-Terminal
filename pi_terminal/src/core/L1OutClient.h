@@ -54,7 +54,8 @@ public:
     static bool throttled(qint64 nowMs, qint64 lastSentMs, const QByteArray &lastSignature,
                           const QByteArray &signature, qint64 minIntervalMs = kMinIntervalMs);
 
-    // 方案 §0.2-12：设备证书到期检查（续期接口待边侧契约）。
+    // 方案 §0.2-12：设备证书到期检查。续期接口见下面 requestCertificateRenewal()，
+    // 边侧契约已定（POST /v1/cert/renew），不再是「待边侧契约」。
     QDateTime certificateExpiry() const;
     // 方案 §11.1：证书吊销/握手失败可观测（端侧靠握手失败回退）。
     int consecutiveFailures() const { return failures_; }
@@ -64,12 +65,13 @@ public:
     //   POST <endpoint>/v1/cert/renew
     //   {"schema":"orpi.edge.cert-renew.v1","current_certificate_sha256":"<hex>"}
     //   → {"certificate_pem":"-----BEGIN CERTIFICATE-----..."}
-    // 成功时把新证书写到 <certFile>.renewed（0600），由部署脚本/重启加载。
+    // 成功时**直接替换** config_.certFile（0600），原文件先备份成 <certFile>.bak；
+    // 旧实现的「写 <certFile>.renewed 等部署脚本加载」已废弃（启动时没人读它，
+    // 重启会回退旧证书），对应的 renewedCertificatePath() 一并删除。
     // 返回 false 表示立即不可用（未配置/已在续期/当前证书不可读）。
     bool requestCertificateRenewal();
     static QJsonObject buildRenewalPayload(const QByteArray &currentCertificateSha256);
     static QUrl renewalUrl(const QUrl &endpoint);
-    static QString renewedCertificatePath(const QString &certFile);
     static bool validateCertificatePem(const QByteArray &pem, QSslCertificate *out = nullptr);
     // 自动续期调度：到期前 30 天内、当天未尝试过。
     static bool renewalDue(int daysLeft, const QString &lastAttemptIsoDate,
@@ -85,7 +87,8 @@ public:
 signals:
     void completed(const QVariantList &items, const QString &error,
                    const QString &requestId);
-    // 续期结果：ok 时 path 指向新证书；失败时 error 为原因码/网络错误。
+    // 续期结果：ok 时 path 是**被替换的那个 certFile**（不是另存的新文件）；
+    // 失败时 error 为原因码/网络错误。
     void renewalCompleted(bool ok, const QString &error, const QString &path);
 
 private:

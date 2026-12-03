@@ -224,11 +224,6 @@ QUrl L1OutClient::renewalUrl(const QUrl &endpoint)
     return url;
 }
 
-QString L1OutClient::renewedCertificatePath(const QString &certFile)
-{
-    return certFile.isEmpty() ? QString() : certFile + QStringLiteral(".renewed");
-}
-
 bool L1OutClient::renewalDue(int daysLeft, const QString &lastAttemptIsoDate,
                              const QDate &today)
 {

@@ -98,8 +98,7 @@ public:
     // 异步连接：同步 nmcli 会阻塞 UI 20 s，用户看不到"连没连上"。
     Q_PROPERTY(bool wifiConnecting READ wifiConnecting NOTIFY wifiConnectingChanged)
     Q_INVOKABLE void connectWifi(const QString &ssid, const QString &password);
-    Q_INVOKABLE void disconnectWifi();
-    // 方案 §4.3：本地推理期间暂停非必要后台（媒体/浏览器/天气），完成后恢复。
+    Q_INVOKABLE void disconnectWifi();    // 方案 §4.3：本地推理期间暂停非必要后台（媒体/浏览器/天气），完成后恢复。
     Q_PROPERTY(bool backgroundPaused READ backgroundPaused NOTIFY backgroundPausedChanged)
     Q_INVOKABLE void pauseBackground();
     Q_INVOKABLE void resumeBackground();
@@ -159,7 +158,10 @@ public:
     Q_INVOKABLE QVariantList files(const QString &relative) const;
     Q_INVOKABLE QUrl fileUrl(const QString &relative) const;
     Q_INVOKABLE QString fileLocation(const QString &name) const;
-    Q_INVOKABLE QVariantMap localMusicMetadata(const QString &relative) const;
+    // 本地音乐元数据：缓存命中立即返回；未命中时返回占位（title=文件名），
+    // 后台 ffprobe/ffmpeg 完成后发 localMusicMetadataChanged(relative)，调用方重读。
+    // 异步是为了不在 GUI 线程里等 ffprobe(2.5s) + ffmpeg(4s)。
+    Q_INVOKABLE QVariantMap localMusicMetadata(const QString &relative);
     Q_INVOKABLE bool createFile(const QString &relative, const QString &text);
     Q_INVOKABLE QVariantList recentFiles() const;
     Q_INVOKABLE void rememberFile(const QString &relative);
@@ -261,6 +263,15 @@ signals:
     void notification(QString message);
     void hotspotLeaseReady(QString owner, bool ready);
     void musicNetworkChanged();
+    // 异步元数据就绪：relative 是 localMusicMetadata() 的入参，调用方据此重读缓存。
+    void localMusicMetadataChanged(const QString &relative);
+    // 状态分组通知：refreshStatus 只在对应组真的变化时才发。deviceStatus 的
+    // Q_PROPERTY 仍挂 changed()（保持 QML 绑定兼容），这几条给新代码做精细刷新。
+    void networkChanged();
+    void powerChanged();
+    void memoryChanged();
+    void storageChanged();
+    void bluetoothChanged();
 private:
     SystemVolume systemVolume_;
     bool speechActive_ = false;
@@ -326,6 +337,8 @@ private:
     bool hotspotOpenedByTerminal_ = false;
     bool hotspotUserPinned_ = false;
     void queryHotspot(std::function<void(bool, bool)> done = {});
+    // disconnectWifi 第二步：先异步拿到无线接口名（iface 为空=没找到），再发 disconnect。
+    void completeDisconnectWifi(const QString &iface);
     void setHotspot(bool enabled, std::function<void(bool, bool)> done = {});
     void processHotspotLeaseRequests();
     void completeHotspotLeaseRequests(bool ready);
@@ -334,5 +347,8 @@ private:
     mutable QUrl sampledWallpaper_;
     mutable QImage wallpaperSample_;
     QString safePath(const QString &relative, bool creating = false) const;
-    mutable QHash<QString, QVariantMap> localMusicMetadataCache_;
+    QHash<QString, QVariantMap> localMusicMetadataCache_;
+    // 正在后台解析的条目：同一文件不重复起 ffprobe/ffmpeg。
+    QSet<QString> localMusicPending_;
+    void finishLocalMusicMetadata(const QString &relative, const QVariantMap &metadata);
 };

@@ -5,11 +5,11 @@
 #include <QFile>
 #include <QRegularExpression>
 #include <QSettings>
+#include <QDebug>
 #include <QTimer>
 #include <QSslCertificate>
 #include <QSslConfiguration>
 #include <QSslKey>
-#include <QEventLoop>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QNetworkAccessManager>
@@ -246,60 +246,107 @@ QVariantMap EdgePairing::confirm(bool accepted)
 }
 
 bool EdgePairing::redeemWithEdge(const QString &baseUrl, const QString &ingestToken,
-                                 const QString &code, QString *error)
+                                 const QString &code)
 {
-    const auto fail = [error](const QString &text) {
-        if (error) *error = text;
+    // 异步流水线：openssl 生成 CSR → 读文件 → POST 边 → 保存证书。
+    // 全程不跑嵌套事件循环，每一步都由 started/finished/HTTP finished 驱动，
+    // GUI 线程在等待期间保持可交互（旧实现最坏同步卡 16 s）。
+    if (redeeming_) return false;
+    if (baseUrl.isEmpty()) {
+        emit completed(false, QStringLiteral("边地址为空"));
         return false;
-    };
+    }
     // 方案 §8.4「Information disclosure：密钥不落盘」：原实现把设备私钥固定写到
     // /tmp/orpi-edge-pair.key（路径可预测、-nodes 无口令、只删成功路径），
     // waitForFinished 失败/文件打不开时直接 return，私钥留在 /tmp；同机其他用户
     // 还能预建同名文件或符号链接劫持写入。现在改为 0700 随机临时目录
     // （QTemporaryDir，文件名随机）+ 随机文件名，私钥只在生成 CSR 的几秒内存在，
-    // 函数任意 return（含所有失败分支）都会由 RAII 删掉整个目录。
-    QTemporaryDir privateDir(QDir::tempPath() + QStringLiteral("/orpi-pair-XXXXXX"));
-    if (!privateDir.isValid()) return fail(QStringLiteral("无法创建临时目录"));
-    const QString keyPath = privateDir.filePath(QStringLiteral("device.key"));
-    const QString csrPath = privateDir.filePath(QStringLiteral("device.csr"));
+    // 任意失败分支都会由 RAII 删掉整个目录。
+    privateDir_ = new QTemporaryDir(QDir::tempPath() + QStringLiteral("/orpi-pair-XXXXXX"));
+    if (!privateDir_->isValid()) {
+        // 此时 redeeming_ 还没置真，不能走 finishRedeem（它只收尾在途流程）：
+        // 直接清掉半成品临时目录并把失败发出去。
+        delete privateDir_;
+        privateDir_ = nullptr;
+        emit completed(false, QStringLiteral("无法创建临时目录"));
+        return false;
+    }
+    keyPath_ = privateDir_->filePath(QStringLiteral("device.key"));
+    csrPath_ = privateDir_->filePath(QStringLiteral("device.csr"));
+    redeemBaseUrl_ = baseUrl;
+    redeemToken_ = ingestToken;
+    redeemCode_ = code;
+    redeeming_ = true;
+    csrTimedOut_ = false;
+    emit redeemingChanged();
+
     // 用系统 openssl 生成标准 CSR：mbedTLS 的 x509write_csr 产出会被
     // 边侧 Python cryptography 判成 "Csr::signature_alg ExtraData"。
-    QProcess openssl;
-    openssl.start(QStringLiteral("openssl"),
-                  {QStringLiteral("req"), QStringLiteral("-new"),
-                   QStringLiteral("-newkey"), QStringLiteral("ec"),
-                   QStringLiteral("-pkeyopt"), QStringLiteral("ec_paramgen_curve:P-256"),
-                   QStringLiteral("-nodes"),
-                   QStringLiteral("-keyout"), keyPath,
-                   QStringLiteral("-out"), csrPath,
-                   QStringLiteral("-subj"), QStringLiteral("/CN=") + QSysInfo::machineHostName()});
-    if (!openssl.waitForFinished(8000)) {
-        // 超时后进程可能还活着、继续往临时目录写；先杀掉再让 RAII 删目录，
-        // 避免删完又出现一个半截私钥文件。
-        openssl.kill();
-        openssl.waitForFinished(2000);
-        return fail(QStringLiteral("生成 CSR 超时"));
+    openssl_ = new QProcess(this);
+    connect(openssl_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+        if (!openssl_ || error != QProcess::FailedToStart) return;
+        finishRedeem(false, QStringLiteral("无法启动 openssl：%1").arg(openssl_->errorString()));
+    });
+    connect(openssl_, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
+            [this](int exitCode, QProcess::ExitStatus) { onCsrFinished(exitCode); });
+    // 8 s 上限，与旧 waitForFinished(8000) 一致：超时 kill 后由 finished 收尾。
+    QTimer::singleShot(8000, this, [this] {
+        if (!openssl_ || openssl_->state() == QProcess::NotRunning) return;
+        csrTimedOut_ = true;
+        openssl_->kill();
+    });
+    openssl_->start(QStringLiteral("openssl"),
+                    {QStringLiteral("req"), QStringLiteral("-new"),
+                     QStringLiteral("-newkey"), QStringLiteral("ec"),
+                     QStringLiteral("-pkeyopt"), QStringLiteral("ec_paramgen_curve:P-256"),
+                     QStringLiteral("-nodes"),
+                     QStringLiteral("-keyout"), keyPath_,
+                     QStringLiteral("-out"), csrPath_,
+                     QStringLiteral("-subj"), QStringLiteral("/CN=") + QSysInfo::machineHostName()});
+    return true;
+}
+
+void EdgePairing::onCsrFinished(int exitCode)
+{
+    if (!redeeming_ || !openssl_) return;
+    const QString stderrText = QString::fromUtf8(openssl_->readAllStandardError()).left(160);
+    // 正在发信号的 QProcess 不能当场 delete：断开连接后交给事件循环销毁。
+    QProcess *process = openssl_;
+    openssl_ = nullptr;
+    process->disconnect(this);
+    process->deleteLater();
+    if (csrTimedOut_) {
+        finishRedeem(false, QStringLiteral("生成 CSR 超时"));
+        return;
     }
-    if (openssl.exitCode() != 0) {
-        return fail(QStringLiteral("生成 CSR 失败：%1")
-                        .arg(QString::fromUtf8(openssl.readAllStandardError()).left(160)));
+    if (exitCode != 0) {
+        finishRedeem(false, QStringLiteral("生成 CSR 失败：%1").arg(stderrText));
+        return;
     }
-    QFile keyFile(keyPath);
-    QFile csrFile(csrPath);
-    if (!keyFile.open(QIODevice::ReadOnly) || !csrFile.open(QIODevice::ReadOnly))
-        return fail(QStringLiteral("读取 CSR/私钥失败"));
+    QFile keyFile(keyPath_);
+    QFile csrFile(csrPath_);
+    if (!keyFile.open(QIODevice::ReadOnly) || !csrFile.open(QIODevice::ReadOnly)) {
+        finishRedeem(false, QStringLiteral("读取 CSR/私钥失败"));
+        return;
+    }
     // openssl 写私钥的权限受 umask 影响，这里显式收紧到 0600（目录本身 0700）。
-    QFile::setPermissions(keyPath, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
-    const QByteArray keyPem = keyFile.readAll();
+    QFile::setPermissions(keyPath_, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
     const QByteArray csrPem = csrFile.readAll();
     keyFile.close();
     csrFile.close();
-    // 不再需要显式删除：privateDir 析构时整体清理（成功与失败路径一致）。
-    if (csrPem.isEmpty() || keyPem.isEmpty()) return fail(QStringLiteral("CSR 为空"));
+    // 不再需要显式删除：privateDir_ 在收尾时整体清理（成功与失败路径一致）。
+    if (csrPem.isEmpty()) {
+        finishRedeem(false, QStringLiteral("CSR 为空"));
+        return;
+    }
+    postRedeemRequest(csrPem);
+}
 
-    // POST /api/v1/pair/redeem
-    QNetworkAccessManager nam;
-    QNetworkRequest request(QUrl(baseUrl + QStringLiteral("/api/v1/pair/redeem")));
+void EdgePairing::postRedeemRequest(const QByteArray &csrPem)
+{
+    if (!redeeming_) return;
+    nam_ = new QNetworkAccessManager(this);
+    QNetworkRequest request(QUrl(redeemBaseUrl_ + QStringLiteral("/api/v1/pair/redeem")));
     request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
     // 边是内网自签 CA（cloud-ca / edge-ca 都不在系统根证书里），必须显式信任，
     // 否则 QNetworkAccessManager 按系统根校验直接失败 —— 配对永远报网络错误。
@@ -319,32 +366,66 @@ bool EdgePairing::redeemWithEdge(const QString &baseUrl, const QString &ingestTo
             }
         }
     }
-    if (!ingestToken.isEmpty())
-        request.setRawHeader("Authorization", "Bearer " + ingestToken.toUtf8());
-    const QJsonObject body{{QStringLiteral("code"), code},
+    if (!redeemToken_.isEmpty())
+        request.setRawHeader("Authorization", "Bearer " + redeemToken_.toUtf8());
+    // 8 s 总预算（连接 + 传输），与旧 QEventLoop 里那个 8 s 定时器等价。
+    // 超时后 reply 以 OperationCanceledError 结束，finished 仍然会到。
+    request.setTransferTimeout(8000);
+    const QJsonObject body{{QStringLiteral("code"), redeemCode_},
                            {QStringLiteral("csr"), QString::fromUtf8(csrPem)}};
-    QNetworkReply *reply = nam.post(
-        request, QJsonDocument(body).toJson(QJsonDocument::Compact));
-    QEventLoop loop;
-    QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
-    QTimer::singleShot(8000, &loop, &QEventLoop::quit);
-    loop.exec();
-    if (!reply->isFinished()) {
-        reply->abort();
-        reply->deleteLater();
-        return fail(QStringLiteral("边响应超时"));
-    }
+    reply_ = nam_->post(request, QJsonDocument(body).toJson(QJsonDocument::Compact));
+    connect(reply_, &QNetworkReply::finished, this, &EdgePairing::onRedeemFinished);
+}
+
+void EdgePairing::onRedeemFinished()
+{
+    QNetworkReply *reply = reply_;
+    if (!reply || !redeeming_) return;
+    reply_ = nullptr;
+    const QNetworkReply::NetworkError networkError = reply->error();
+    const QString networkErrorText = reply->errorString();
     const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     const QByteArray payload = reply->readAll();
     reply->deleteLater();
+
+    if (networkError == QNetworkReply::OperationCanceledError) {
+        finishRedeem(false, QStringLiteral("边响应超时"));
+        return;
+    }
     if (status != 200) {
         const QJsonObject err = QJsonDocument::fromJson(payload).object();
         const QString detail = err.value(QStringLiteral("detail")).toString();
-        return fail(detail.isEmpty() ? QStringLiteral("边返回 %1").arg(status) : detail);
+        if (!detail.isEmpty()) {
+            finishRedeem(false, detail);
+        } else if (status == 0) {
+            // 没拿到 HTTP 状态码：连接被拒/DNS/证书问题，把真实原因带给界面。
+            finishRedeem(false, networkErrorText.isEmpty()
+                                    ? QStringLiteral("连不上边")
+                                    : networkErrorText);
+        } else {
+            finishRedeem(false, QStringLiteral("边返回 %1").arg(status));
+        }
+        return;
     }
     const QJsonObject result = QJsonDocument::fromJson(payload).object();
     const QByteArray certPem = result.value(QStringLiteral("cert_pem")).toString().toUtf8();
-    if (certPem.isEmpty()) return fail(QStringLiteral("边没有返回证书"));
+    if (certPem.isEmpty()) {
+        finishRedeem(false, QStringLiteral("边没有返回证书"));
+        return;
+    }
+
+    // 私钥还留在临时目录里（RAII 即将删除），成功路径在这里读出来落盘。
+    QFile keyFile(keyPath_);
+    if (!keyFile.open(QIODevice::ReadOnly)) {
+        finishRedeem(false, QStringLiteral("无法保存设备私钥"));
+        return;
+    }
+    const QByteArray keyPem = keyFile.readAll();
+    keyFile.close();
+    if (keyPem.isEmpty()) {
+        finishRedeem(false, QStringLiteral("无法保存设备私钥"));
+        return;
+    }
 
     // 保存到用户配置目录（私钥 0600）
     const QString dir = QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation);
@@ -353,15 +434,18 @@ bool EdgePairing::redeemWithEdge(const QString &baseUrl, const QString &ingestTo
     const QString savedCert = dir + QStringLiteral("/edge-device.crt");
     {
         QFile out(savedKey);
-        if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate))
-            return fail(QStringLiteral("无法保存设备私钥"));
+        if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            finishRedeem(false, QStringLiteral("无法保存设备私钥"));
+            return;
+        }
         // 打开后立刻收紧，避免 umask=0644 时私钥在落盘瞬间对同机用户可读。
         QFile::setPermissions(savedKey, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
         const bool written = out.write(keyPem) == keyPem.size();
         out.close();
         if (!written) {
             QFile::remove(savedKey);
-            return fail(QStringLiteral("无法保存设备私钥"));
+            finishRedeem(false, QStringLiteral("无法保存设备私钥"));
+            return;
         }
     }
     {
@@ -369,14 +453,16 @@ bool EdgePairing::redeemWithEdge(const QString &baseUrl, const QString &ingestTo
         if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
             // 证书写失败时不能把刚保存的私钥留成孤儿文件。
             QFile::remove(savedKey);
-            return fail(QStringLiteral("无法保存设备证书"));
+            finishRedeem(false, QStringLiteral("无法保存设备证书"));
+            return;
         }
         const bool written = out.write(certPem) == certPem.size();
         out.close();
         if (!written) {
             QFile::remove(savedKey);
             QFile::remove(savedCert);
-            return fail(QStringLiteral("无法保存设备证书"));
+            finishRedeem(false, QStringLiteral("无法保存设备证书"));
+            return;
         }
     }
     certificateFile_ = savedCert;
@@ -386,7 +472,47 @@ bool EdgePairing::redeemWithEdge(const QString &baseUrl, const QString &ingestTo
     settings.setValue(QStringLiteral("device_id"), result.value(QStringLiteral("device_id")).toString());
     settings.endGroup();
     emit changed();
-    return true;
+    finishRedeem(true, QString());
+}
+
+void EdgePairing::cleanupRedeem()
+{
+    if (reply_) {
+        QNetworkReply *reply = reply_;
+        reply_ = nullptr;
+        reply->disconnect(this);
+        reply->abort();
+        reply->deleteLater();
+    }
+    if (nam_) {
+        QNetworkAccessManager *nam = nam_;
+        nam_ = nullptr;
+        nam->deleteLater();
+    }
+    if (openssl_) {
+        QProcess *process = openssl_;
+        openssl_ = nullptr;
+        process->disconnect(this);
+        if (process->state() != QProcess::NotRunning) process->kill();
+        process->deleteLater();
+    }
+    delete privateDir_;
+    privateDir_ = nullptr;
+    keyPath_.clear();
+    csrPath_.clear();
+    redeemBaseUrl_.clear();
+    redeemToken_.clear();
+    redeemCode_.clear();
+}
+
+void EdgePairing::finishRedeem(bool ok, const QString &error)
+{
+    if (!redeeming_) return;
+    redeeming_ = false;
+    cleanupRedeem();
+    emit redeemingChanged();
+    if (!ok) qWarning().noquote() << "edge pairing: redeem failed:" << error;
+    emit completed(ok, error);
 }
 
 void EdgePairing::unpair()
@@ -394,6 +520,14 @@ void EdgePairing::unpair()
     // 解绑：彻底清掉配对状态与本地签发材料。
     // 不动边侧的设备记录（那是边管理员的范围），但本地必须清干净，
     // 否则 L1OutClient 会继续拿旧证书跑 mTLS，「已断开」只是 UI 上的字。
+    //
+    // 在途的真实兑换要一并中止：否则它完成时会把刚清掉的证书路径/配对状态
+    // 又写回来，界面显示「已断开」但端仍在用旧证书。
+    if (redeeming_) {
+        redeeming_ = false;
+        cleanupRedeem();
+        emit redeemingChanged();
+    }
     const QString certPath = certificateFile_;
     paired_ = false;
     pairedAddress_.clear();
@@ -422,6 +556,13 @@ void EdgePairing::unpair()
 
 void EdgePairing::cancel()
 {
+    // 真实兑换还在跑时一并中止：断开 reply/openssl 连接、清临时目录。
+    // 不发 completed —— 用户主动取消不算一次失败，宿主也不能据此 confirm(false)。
+    if (redeeming_) {
+        redeeming_ = false;
+        cleanupRedeem();
+        emit redeemingChanged();
+    }
     clearPending();
     emit changed();
 }

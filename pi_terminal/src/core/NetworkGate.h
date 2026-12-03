@@ -38,6 +38,8 @@ class NetworkGate : public QObject
     Q_PROPERTY(bool timeSyncAllowed READ timeSyncAllowed NOTIFY changed)
     Q_PROPERTY(bool updatesAllowed READ updatesAllowed NOTIFY changed)
     // 方案 §4.7：advice（34007，模型/建议通道）也要在联网权限页单独授权。
+    // 默认值是**放行**（有意偏差，见下方 adviceAllowed_ 的说明）；界面上的
+    // 真相源是 root 策略文件，不是这个属性。
     Q_PROPERTY(bool adviceAllowed READ adviceAllowed NOTIFY changed)
     // 桌宠下载模型与资源：只在意开启彩蛋后才可改，默认拒绝。
     Q_PROPERTY(bool petAllowed READ petAllowed NOTIFY changed)
@@ -54,7 +56,9 @@ public:
         Weather,
         TimeSync,
         Updates,
-        Advice,        // 方案 §4.7：34007，模型/建议通道，默认关
+        Advice,        // 方案 §4.7：34007，模型/建议通道。
+                       // 文档要求默认关；本实现默认**放行**（有意偏差，理由见
+                       // 下面的 adviceAllowed_ 注释），联网权限页仍可单独关掉。
         Other,         // 兜底：不属于上面任何一类，只要总开关开着就放行
     };
     Q_ENUM(Purpose)
@@ -164,9 +168,16 @@ private:
     bool weatherAllowed_ = false;
     bool timeSyncAllowed_ = false;
     bool updatesAllowed_ = false;
-    // 产品决策（覆盖 v2.3 §4.7 的「advice 通道默认关闭」）：
-    // 云推理要求「边存在即自动上报」，所以 advice 通道默认放行。
-    // 其余六个通道维持默认关闭 —— 这一条只对 advice 生效。
+    // 方案 §4.7 要求 advice 通道「默认关闭」；本实现**默认放行**，这是有意的
+    // 产品偏差：云推理要求「边存在即自动上报」，首次运行没有策略文件时若默认
+    // 拒绝，advice 通道永远拿不到初始值（NetworkPolicy::initialPolicy() 同样
+    // 只放行 advice，两处口径必须一致）。其余六个通道仍默认关闭。
+    //
+    // 谁是真相源：`/etc/orange-pi-terminal/network-policy.json`（root 拥有，
+    // 经 net-policy-helper 写入）。NetworkPolicyController::refresh() 读盘后调
+    // applyToGate() → setFeatureEnabledFromUi() 覆盖这里的运行期值，所以本类
+    // 的成员只是运行期快照，不持久化。setAdviceAllowedFromUi() 是**纯本地覆盖**：
+    // 它不写盘，下一次策略刷新会把它打回文件里的值（详见该函数注释）。
     bool adviceAllowed_ = true;
 
     // 模块实例 → 是否允许公网。缺省拒绝。

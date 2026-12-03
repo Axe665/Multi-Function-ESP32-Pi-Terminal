@@ -12,6 +12,8 @@
 #include <QSettings>
 #include <QStandardPaths>
 #include <QThread>
+#include <QTimer>
+#include <QUuid>
 
 namespace {
 QString runtimeDir()
@@ -27,11 +29,17 @@ FileApiBroker::FileApiBroker(QObject *parent) : QObject(parent)
     socketPath_ = qEnvironmentVariable("ORANGE_PI_FILE_SOCKET");
     if (socketPath_.isEmpty())
         socketPath_ = runtimeDir() + QStringLiteral("/orange-pi-file.sock");
+    // 异步写的超时清扫：daemon 卡死/不回时不能让请求永远挂在 in-flight 里。
+    asyncSweepTimer_ = new QTimer(this);
+    asyncSweepTimer_->setInterval(1000);
+    connect(asyncSweepTimer_, &QTimer::timeout, this, &FileApiBroker::sweepAsyncWrites);
+    asyncSweepTimer_->start();
 }
 
 FileApiBroker::~FileApiBroker()
 {
     if (socket_) socket_->abort();
+    if (asyncSocket_) asyncSocket_->abort();
     if (daemonProcess_ && daemonProcess_->state() != QProcess::NotRunning) {
         daemonProcess_->terminate();
         daemonProcess_->waitForFinished(1000);
@@ -159,11 +167,10 @@ QJsonObject FileApiBroker::sendAndWait(const QJsonObject &request, int timeoutMs
     return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), lastError_}};
 }
 
-QJsonObject FileApiBroker::requestSync(const QString &op, const QJsonObject &input,
-                                      int timeoutMs)
+QJsonObject FileApiBroker::buildRequestBody(const QString &op, QJsonObject params,
+                                            quint64 requestId)
 {
     ensureToken();
-    QJsonObject params = input;
     const QString appId = params.take(QStringLiteral("appId")).toString();
     const QString writeToken = params.take(QStringLiteral("writeToken")).toString();
     const bool writeOp = op == QLatin1String("write") || op == QLatin1String("mkdir")
@@ -181,15 +188,13 @@ QJsonObject FileApiBroker::requestSync(const QString &op, const QJsonObject &inp
         if (grant == writeGrants_.constEnd() || grant->appId != appId
             || grant->expiresAt <= QDateTime::currentSecsSinceEpoch()) {
             lastError_ = QStringLiteral("invalid or expired write grant");
-            return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), lastError_}};
+            return {};
         }
         // 用户确认过的目录既是 readRoot 也是 writeRoot。
         selectedRoot = grant->root;
         if (writeOp) writeRoot = grant->root;
         expiresAt = grant->expiresAt;
     }
-    if (!ensureStarted())
-        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), lastError_}};
 
     QJsonObject capability{
         {QStringLiteral("appId"), appId.isEmpty() ? QStringLiteral("internal") : appId},
@@ -204,11 +209,167 @@ QJsonObject FileApiBroker::requestSync(const QString &op, const QJsonObject &inp
     body.insert(QStringLiteral("capability"), capability);
     body.insert(QStringLiteral("capability_sig"),
                 QString::fromLatin1(FileProtocol::signCapability(token_, capability)));
-    const quint64 id = nextRequestId_++;
-    body.insert(QStringLiteral("request_id"), static_cast<double>(id));
-    QJsonObject request = FileProtocol::request(id, op);
+    body.insert(QStringLiteral("request_id"), static_cast<double>(requestId));
+    QJsonObject request = FileProtocol::request(requestId, op);
     for (auto it = body.begin(); it != body.end(); ++it) request.insert(it.key(), it.value());
+    return request;
+}
+
+QJsonObject FileApiBroker::requestSync(const QString &op, const QJsonObject &input,
+                                       int timeoutMs)
+{
+    const QJsonObject request = buildRequestBody(op, input, nextRequestId_++);
+    if (request.isEmpty())
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), lastError_}};
+    if (!ensureStarted())
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), lastError_}};
     return sendAndWait(request, timeoutMs);
+}
+
+QString FileApiBroker::writeAsync(const QString &appId, const QString &writeToken,
+                                  const QString &path, const QString &appRoot,
+                                  const QByteArray &data, bool truncate, int timeoutMs)
+{
+    if (data.size() > FileProtocol::kMaxChunkBytes) {
+        // daemon 单帧写上限 1 MiB；超了在本地给明确原因，别把几 MB 的帧发过去再等拒绝。
+        lastError_ = QStringLiteral("chunk too large");
+        return {};
+    }
+    const quint64 id = nextRequestId_++;
+    QJsonObject params{{QStringLiteral("appId"), appId},
+                       {QStringLiteral("path"), path},
+                       {QStringLiteral("appRoot"), appRoot},
+                       {QStringLiteral("dataBase64"), QString::fromLatin1(data.toBase64())},
+                       {QStringLiteral("truncate"), truncate}};
+    if (!writeToken.isEmpty()) params.insert(QStringLiteral("writeToken"), writeToken);
+    const QJsonObject request = buildRequestBody(QStringLiteral("write"), params, id);
+    if (request.isEmpty()) return {};   // lastError_ 已设
+    // daemon 通常常驻；已有连接（同步或异步）时不再探活，避免重复的 systemctl
+    // 查询与 waitForConnected 把一次导出拖成几百毫秒。
+    const bool alreadyReady = ready()
+        || (asyncSocket_ && asyncSocket_->state() == QLocalSocket::ConnectedState);
+    if (!alreadyReady && !ensureStarted()) return {};
+
+    AsyncWrite write;
+    write.id = id;
+    write.externalId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    write.frame = FileProtocol::encode(request);
+    write.deadlineMs = QDateTime::currentMSecsSinceEpoch()
+        + (timeoutMs > 0 ? timeoutMs : 30000);
+    asyncQueue_.append(write);
+    // 独立连接：与在途的同步请求不共享读缓冲，避免一边的响应被另一边吞掉。
+    ensureAsyncSocket();
+    flushAsyncQueue();
+    return write.externalId;
+}
+
+QLocalSocket *FileApiBroker::ensureAsyncSocket()
+{
+    if (!asyncSocket_) {
+        asyncSocket_ = new QLocalSocket(this);
+        connect(asyncSocket_, &QLocalSocket::readyRead, this, &FileApiBroker::onAsyncReadyRead);
+        connect(asyncSocket_, &QLocalSocket::connected, this, &FileApiBroker::flushAsyncQueue);
+        connect(asyncSocket_, &QLocalSocket::disconnected, this, [this] {
+            // 连接断了：在途响应不会再来。立即失败，别让调用方等到超时。
+            failPendingAsync(QStringLiteral("file daemon disconnected"));
+        });
+        connect(asyncSocket_, &QLocalSocket::errorOccurred, this,
+                [this](QLocalSocket::LocalSocketError) {
+            if (asyncQueue_.isEmpty()) return;
+            const QString error = asyncSocket_ && !asyncSocket_->errorString().isEmpty()
+                ? asyncSocket_->errorString() : QStringLiteral("file daemon unavailable");
+            failPendingAsync(error);
+        });
+    }
+    if (asyncSocket_->state() == QLocalSocket::UnconnectedState)
+        asyncSocket_->connectToServer(socketPath_);
+    return asyncSocket_;
+}
+
+void FileApiBroker::flushAsyncQueue()
+{
+    if (asyncQueue_.isEmpty()) return;
+    if (!asyncSocket_ || asyncSocket_->state() != QLocalSocket::ConnectedState) return;
+    const QVector<AsyncWrite> queue = asyncQueue_;
+    asyncQueue_.clear();
+    for (const AsyncWrite &write : queue) {
+        asyncInFlight_.insert(write.id, write);
+        asyncSocket_->write(write.frame);
+    }
+    asyncSocket_->flush();
+}
+
+void FileApiBroker::queueWriteFailure(const QString &externalId, const QString &error)
+{
+    QJsonObject result{{QStringLiteral("ok"), false}, {QStringLiteral("error"), error}};
+    // queued 回发：调用方在 writeAsync() 返回后再 connect 也不会漏。
+    QTimer::singleShot(0, this, [this, externalId, result] {
+        emit writeFinished(externalId, result);
+    });
+}
+
+void FileApiBroker::failPendingAsync(const QString &error)
+{
+    const QVector<AsyncWrite> queue = asyncQueue_;
+    asyncQueue_.clear();
+    for (const AsyncWrite &write : queue) queueWriteFailure(write.externalId, error);
+    if (!asyncInFlight_.isEmpty()) {
+        const auto inFlight = asyncInFlight_;
+        asyncInFlight_.clear();
+        for (const AsyncWrite &write : inFlight) queueWriteFailure(write.externalId, error);
+    }
+    asyncBuffer_.clear();
+}
+
+void FileApiBroker::onAsyncReadyRead()
+{
+    if (!asyncSocket_) return;
+    asyncBuffer_ += asyncSocket_->readAll();
+    while (asyncBuffer_.size() >= 4) {
+        const quint32 declared = quint32(quint8(asyncBuffer_[0]))
+            | (quint32(quint8(asyncBuffer_[1])) << 8)
+            | (quint32(quint8(asyncBuffer_[2])) << 16)
+            | (quint32(quint8(asyncBuffer_[3])) << 24);
+        if (declared > quint32(FileProtocol::kMaxFrameBytes)) {
+            asyncBuffer_.clear();
+            failPendingAsync(QStringLiteral("file daemon frame too large"));
+            return;
+        }
+        if (quint32(asyncBuffer_.size()) < declared + 4) break;
+        const QByteArray frame = asyncBuffer_.left(int(declared) + 4);
+        asyncBuffer_.remove(0, int(declared) + 4);
+        QJsonObject result = FileProtocol::decode(frame);
+        if (result.isEmpty()) continue;
+        const quint64 id = static_cast<quint64>(
+            result.value(QStringLiteral("request_id")).toDouble());
+        const auto it = asyncInFlight_.constFind(id);
+        if (it == asyncInFlight_.constEnd()) continue;   // 迟到响应：已超时摘掉
+        const QString externalId = it->externalId;
+        asyncInFlight_.remove(id);
+        // 去掉协议字段，交给上层的只有业务结果（ok/written/error）。
+        result.remove(QStringLiteral("schema"));
+        result.remove(QStringLiteral("request_id"));
+        QTimer::singleShot(0, this, [this, externalId, result] {
+            emit writeFinished(externalId, result);
+        });
+    }
+}
+
+void FileApiBroker::sweepAsyncWrites()
+{
+    if (asyncInFlight_.isEmpty()) return;
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    QVector<quint64> expired;
+    for (auto it = asyncInFlight_.cbegin(); it != asyncInFlight_.cend(); ++it) {
+        if (it->deadlineMs > 0 && it->deadlineMs <= now) expired.append(it.key());
+    }
+    for (quint64 id : expired) {
+        const auto it = asyncInFlight_.constFind(id);
+        if (it == asyncInFlight_.constEnd()) continue;
+        const QString externalId = it->externalId;
+        asyncInFlight_.remove(id);
+        queueWriteFailure(externalId, QStringLiteral("file daemon timeout"));
+    }
 }
 
 QString FileApiBroker::grantKey(const QString &appId) const

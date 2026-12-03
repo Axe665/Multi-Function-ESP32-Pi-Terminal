@@ -3,10 +3,13 @@
 #include "security/UserDatabase.h"
 
 #include <QDateTime>
+#include <QDebug>
 #include <QFile>
+#include <QElapsedTimer>
 #include <QFutureWatcher>
 #include <QJsonDocument>
 #include <QTimer>
+#include <QThread>
 #include <QtConcurrent>
 
 namespace security {
@@ -14,6 +17,19 @@ namespace security {
 namespace {
 constexpr int kPageSize = 256;
 constexpr int kApplyChunk = 128;
+
+// Qt 6.5 的 QFutureWatcher 只有无参 waitForFinished()，没有带超时的重载；
+// 退出路径必须要有上限，否则加密写盘卡在 I/O 上会永久挂住。这里用短轮询实现。
+bool waitFinishedBounded(QFutureWatcherBase *watcher, int ms)
+{
+    if (!watcher)
+        return true;
+    QElapsedTimer timer;
+    timer.start();
+    while (!watcher->isFinished() && timer.elapsed() < ms)
+        QThread::msleep(10);
+    return watcher->isFinished();
+}
 }
 
 BackupJob::BackupJob(QObject *parent)
@@ -81,8 +97,13 @@ BackupJob::BackupJob(QObject *parent)
 BackupJob::~BackupJob()
 {
     cancel();
-    if (sealWatcher_) sealWatcher_->waitForFinished();
-    if (openWatcher_) openWatcher_->waitForFinished();
+    // 析构里不能无限等：旧实现 waitForFinished() 没有上限，加密写盘卡在 I/O 上
+    // 时退出路径会永久挂住（用户看到的是「退不出去」，只能强杀）。
+    // 3 s 是任务本身的合理收尾时间；超时就放弃等待并留日志，让进程能退出。
+    if (!waitFinishedBounded(sealWatcher_, 3000))
+        qWarning("backup: seal task did not finish within 3s during shutdown");
+    if (!waitFinishedBounded(openWatcher_, 3000))
+        qWarning("backup: open/restore task did not finish within 3s during shutdown");
     // 不在析构里碰 database_：SecurityService 可能晚于 SessionManager 销毁，
     // 此时指针已经悬空。数据库关闭本身会回滚未提交事务。
 }

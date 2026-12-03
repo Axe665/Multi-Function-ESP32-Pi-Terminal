@@ -38,6 +38,18 @@ PerformanceMonitor::PerformanceMonitor(QObject *parent)
     restoreSettings();
 }
 
+PerformanceMonitor::~PerformanceMonitor()
+{
+    // 在途的 vcgencmd 直接收掉：QProcess 析构时子进程还在跑会打警告，
+    // 而且关闭浮层后也不该再有任何后台动作。
+    if (gpuProcess_) {
+        gpuProcess_->disconnect(this);
+        if (gpuProcess_->state() != QProcess::NotRunning) gpuProcess_->kill();
+        gpuProcess_->deleteLater();
+        gpuProcess_ = nullptr;
+    }
+}
+
 void PerformanceMonitor::restoreSettings()
 {
     QSettings settings;
@@ -52,8 +64,10 @@ void PerformanceMonitor::restoreSettings()
     if (enabled_) {
         lastTotal_ = -1;
         // 先把第一帧采出来，否则浮层要空白 1~5 秒才出数。
+        // sampleFast 只读 /proc，微秒级；sampleSlow 的 vcgencmd 是异步的，
+        // 但按「启动路径不阻塞」的约定，两个都推到事件循环之后跑。
         sampleFast();
-        sampleSlow();
+        QTimer::singleShot(0, this, &PerformanceMonitor::sampleSlow);
         fastTimer_.start();
         slowTimer_.start();
     }
@@ -91,12 +105,19 @@ void PerformanceMonitor::setEnabled(bool enabled)
         // 先把上一帧清掉：停用期间 /proc/stat 已经走过很多，差值算出来会失真。
         lastTotal_ = -1;
         sampleFast();
-        sampleSlow();
+        // GPU 首次采样推到事件循环之后；关闭路径里若还有在途进程也一并收掉。
+        QTimer::singleShot(0, this, &PerformanceMonitor::sampleSlow);
         fastTimer_.start();
         slowTimer_.start();
     } else {
         fastTimer_.stop();
         slowTimer_.stop();
+        if (gpuProcess_) {
+            gpuProcess_->disconnect(this);
+            if (gpuProcess_->state() != QProcess::NotRunning) gpuProcess_->kill();
+            gpuProcess_->deleteLater();
+            gpuProcess_ = nullptr;
+        }
     }
     emit changed();
 }
@@ -234,19 +255,49 @@ void PerformanceMonitor::sampleSlow()
     switch (gpuSource_) {
     case GpuSource::VcGenCmd: {
         // "frequency(45)=400000000" → 400 MHz。fork 一次约 5–15ms，所以放 5 秒一档。
-        QProcess process;
-        process.start(vcgencmdPath_, {QStringLiteral("measure_clock"), QStringLiteral("core")});
-        if (!process.waitForFinished(800)) {
-            process.kill();
-            gpuText_.clear();
-            break;
+        //
+        // 异步：旧实现每 5 秒在 GUI 线程 waitForFinished(800)，树莓派上挖矿时
+        // 这就是每 5 秒一次可感知的卡顿。现在只发进程，结果经 finished 回来。
+        // 上一拍还没回来就跳过这一拍（不排队、不堆积）。
+        if (!gpuProcess_) {
+            gpuProcess_ = new QProcess(this);
+            connect(gpuProcess_, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
+                    [this](int exitCode, QProcess::ExitStatus status) {
+                if (!gpuProcess_) return;
+                const QString out = QString::fromLatin1(gpuProcess_->readAllStandardOutput());
+                gpuProcess_->deleteLater();
+                gpuProcess_ = nullptr;
+                // 关闭太碍事：浮层已关时不更新，也不再发信号。
+                if (!enabled_) return;
+                if (status != QProcess::NormalExit || exitCode != 0) {
+                    gpuText_.clear();
+                    emit changed();
+                    return;
+                }
+                static const QRegularExpression re(QStringLiteral("=(\\d+)"));
+                const auto match = re.match(out);
+                gpuText_ = match.hasMatch()
+                               ? QStringLiteral("%1 MHz")
+                                     .arg(match.captured(1).toLongLong() / 1000000)
+                               : QString();
+                emit changed();
+            });
+            connect(gpuProcess_, &QProcess::errorOccurred, this,
+                    [this](QProcess::ProcessError error) {
+                if (!gpuProcess_ || error != QProcess::FailedToStart) return;
+                gpuProcess_->deleteLater();
+                gpuProcess_ = nullptr;
+                gpuText_.clear();
+                emit changed();
+            });
+            // 800ms 上限；超时 kill 后 finished 仍会到，由上面的回调收尾。
+            QTimer::singleShot(800, this, [this] {
+                if (!gpuProcess_ || gpuProcess_->state() == QProcess::NotRunning) return;
+                gpuProcess_->kill();
+            });
+            gpuProcess_->start(vcgencmdPath_,
+                               {QStringLiteral("measure_clock"), QStringLiteral("core")});
         }
-        const QString out = QString::fromLatin1(process.readAllStandardOutput());
-        static const QRegularExpression re(QStringLiteral("=(\\d+)"));
-        const auto match = re.match(out);
-        gpuText_ = match.hasMatch()
-                       ? QStringLiteral("%1 MHz").arg(match.captured(1).toLongLong() / 1000000)
-                       : QString();
         break;
     }
     case GpuSource::IntelSysfs: {

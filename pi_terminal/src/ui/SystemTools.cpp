@@ -78,50 +78,120 @@ QString SystemTools::tvChannelData() const {
     return QString::fromUtf8(file.readAll());
 }
 
-QVariantMap SystemTools::localMusicMetadata(const QString &relative) const {
+QVariantMap SystemTools::localMusicMetadata(const QString &relative) {
     if (localMusicMetadataCache_.contains(relative)) return localMusicMetadataCache_.value(relative);
     const auto path = safePath(relative);
     if (path.isEmpty() || !QFileInfo(path).isFile()) return {};
+    // 首次未命中：先返回占位（文件名），真实元数据在后台解析。
+    // 旧实现在 GUI 线程里 waitForFinished(2500) + waitForFinished(4000)：
+    // 列表滚动/点歌时一次最多冻 6.5 s。
+    const QVariantMap placeholder{
+        {QStringLiteral("title"), QFileInfo(path).completeBaseName()}};
+    if (localMusicPending_.contains(relative)) return placeholder;
     const auto ffprobe = QStandardPaths::findExecutable(QStringLiteral("ffprobe"));
-    if (ffprobe.isEmpty()) return QVariantMap{{QStringLiteral("title"), QFileInfo(path).completeBaseName()}};
-    QProcess probe;
-    probe.start(ffprobe, {QStringLiteral("-v"), QStringLiteral("error"), QStringLiteral("-print_format"), QStringLiteral("json"),
-        QStringLiteral("-show_entries"), QStringLiteral("format_tags:format=duration:stream=codec_type,disposition:stream_tags"), path});
-    if (!probe.waitForFinished(2500)) { probe.kill(); return {}; }
-    const auto object = QJsonDocument::fromJson(probe.readAllStandardOutput()).object();
-    const auto format = object.value(QStringLiteral("format")).toObject();
-    const auto tags = format.value(QStringLiteral("tags")).toObject();
-    auto tag = [&tags](const QStringList &keys) {
-        for (const auto &key : keys) if (!tags.value(key).toString().isEmpty()) return tags.value(key).toString();
-        return QString{};
-    };
-    QVariantMap result{
-        {QStringLiteral("title"), tag({QStringLiteral("title"), QStringLiteral("TITLE")})},
-        {QStringLiteral("artist"), tag({QStringLiteral("artist"), QStringLiteral("ARTIST"), QStringLiteral("album_artist"), QStringLiteral("ALBUM_ARTIST")})},
-        {QStringLiteral("album"), tag({QStringLiteral("album"), QStringLiteral("ALBUM")})},
-        {QStringLiteral("genre"), tag({QStringLiteral("genre"), QStringLiteral("GENRE")})},
-        {QStringLiteral("year"), tag({QStringLiteral("date"), QStringLiteral("DATE"), QStringLiteral("year"), QStringLiteral("YEAR")})},
-        {QStringLiteral("duration"), format.value(QStringLiteral("duration")).toString().toDouble() * 1000.0}
-    };
-    if (result.value(QStringLiteral("title")).toString().isEmpty()) result.insert(QStringLiteral("title"), QFileInfo(path).completeBaseName());
-    const auto coverDir = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) + QStringLiteral("/music-covers");
-    const auto key = QCryptographicHash::hash(path.toUtf8(), QCryptographicHash::Sha1).toHex();
-    const auto cover = QDir(coverDir).filePath(QString::fromLatin1(key) + QStringLiteral(".jpg"));
-    if (!QFileInfo::exists(cover)) {
-        const auto ffmpeg = QStandardPaths::findExecutable(QStringLiteral("ffmpeg"));
-        if (!ffmpeg.isEmpty()) {
-            QDir().mkpath(coverDir);
-            QProcess extract;
-            extract.start(ffmpeg, {QStringLiteral("-y"), QStringLiteral("-loglevel"), QStringLiteral("error"), QStringLiteral("-i"), path,
-                QStringLiteral("-map"), QStringLiteral("0:v:0"), QStringLiteral("-frames:v"), QStringLiteral("1"), cover});
-            extract.waitForFinished(4000);
-            if (extract.exitStatus() != QProcess::NormalExit || extract.exitCode() != 0) QFile::remove(cover);
-        }
+    if (ffprobe.isEmpty()) {
+        localMusicMetadataCache_.insert(relative, placeholder);
+        return placeholder;
     }
-    if (QFileInfo(cover).isFile()) result.insert(QStringLiteral("coverUrl"), QUrl::fromLocalFile(cover).toString());
-    localMusicMetadataCache_.insert(relative, result);
-    return result;
+    localMusicPending_.insert(relative);
+
+    auto *probe = new QProcess(this);
+    connect(probe, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
+            [this, probe, relative, path](int code, QProcess::ExitStatus status) {
+        const QByteArray output = probe->readAllStandardOutput();
+        probe->deleteLater();
+        if (status != QProcess::NormalExit || code != 0) {
+            finishLocalMusicMetadata(relative, QVariantMap{
+                {QStringLiteral("title"), QFileInfo(path).completeBaseName()}});
+            return;
+        }
+        const auto object = QJsonDocument::fromJson(output).object();
+        const auto format = object.value(QStringLiteral("format")).toObject();
+        const auto tags = format.value(QStringLiteral("tags")).toObject();
+        auto tag = [&tags](const QStringList &keys) {
+            for (const auto &key : keys)
+                if (!tags.value(key).toString().isEmpty()) return tags.value(key).toString();
+            return QString{};
+        };
+        QVariantMap result{
+            {QStringLiteral("title"), tag({QStringLiteral("title"), QStringLiteral("TITLE")})},
+            {QStringLiteral("artist"), tag({QStringLiteral("artist"), QStringLiteral("ARTIST"), QStringLiteral("album_artist"), QStringLiteral("ALBUM_ARTIST")})},
+            {QStringLiteral("album"), tag({QStringLiteral("album"), QStringLiteral("ALBUM")})},
+            {QStringLiteral("genre"), tag({QStringLiteral("genre"), QStringLiteral("GENRE")})},
+            {QStringLiteral("year"), tag({QStringLiteral("date"), QStringLiteral("DATE"), QStringLiteral("year"), QStringLiteral("YEAR")})},
+            {QStringLiteral("duration"), format.value(QStringLiteral("duration")).toString().toDouble() * 1000.0}
+        };
+        if (result.value(QStringLiteral("title")).toString().isEmpty())
+            result.insert(QStringLiteral("title"), QFileInfo(path).completeBaseName());
+
+        const auto coverDir = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)
+            + QStringLiteral("/music-covers");
+        const auto key = QCryptographicHash::hash(path.toUtf8(), QCryptographicHash::Sha1).toHex();
+        const auto cover = QDir(coverDir).filePath(QString::fromLatin1(key) + QStringLiteral(".jpg"));
+        if (QFileInfo::exists(cover)) {
+            result.insert(QStringLiteral("coverUrl"), QUrl::fromLocalFile(cover).toString());
+            finishLocalMusicMetadata(relative, result);
+            return;
+        }
+        const auto ffmpeg = QStandardPaths::findExecutable(QStringLiteral("ffmpeg"));
+        if (ffmpeg.isEmpty()) {
+            finishLocalMusicMetadata(relative, result);
+            return;
+        }
+        QDir().mkpath(coverDir);
+        auto *extract = new QProcess(this);
+        connect(extract, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
+                [this, extract, cover, relative, result](int extractCode, QProcess::ExitStatus extractStatus) {
+            extract->deleteLater();
+            QVariantMap finalResult = result;
+            if (extractStatus == QProcess::NormalExit && extractCode == 0
+                && QFileInfo(cover).isFile()) {
+                finalResult.insert(QStringLiteral("coverUrl"), QUrl::fromLocalFile(cover).toString());
+            } else {
+                QFile::remove(cover);
+            }
+            finishLocalMusicMetadata(relative, finalResult);
+        });
+        connect(extract, &QProcess::errorOccurred, this,
+                [this, extract, cover, relative, result](QProcess::ProcessError) {
+            extract->deleteLater();
+            QFile::remove(cover);
+            finishLocalMusicMetadata(relative, result);
+        });
+        // 4 s 上限，与旧 waitForFinished(4000) 一致：超时 kill 后 finished 仍会到。
+        QTimer::singleShot(4000, extract, [extract] {
+            if (extract->state() != QProcess::NotRunning) extract->kill();
+        });
+        extract->start(ffmpeg, {QStringLiteral("-y"), QStringLiteral("-loglevel"), QStringLiteral("error"),
+                                QStringLiteral("-i"), path,
+                                QStringLiteral("-map"), QStringLiteral("0:v:0"),
+                                QStringLiteral("-frames:v"), QStringLiteral("1"), cover});
+    });
+    connect(probe, &QProcess::errorOccurred, this,
+            [this, probe, relative, path](QProcess::ProcessError error) {
+        if (error != QProcess::FailedToStart) return;
+        probe->deleteLater();
+        finishLocalMusicMetadata(relative, QVariantMap{
+            {QStringLiteral("title"), QFileInfo(path).completeBaseName()}});
+    });
+    // 2.5 s 上限，与旧 waitForFinished(2500) 一致。
+    QTimer::singleShot(2500, probe, [probe] {
+        if (probe->state() != QProcess::NotRunning) probe->kill();
+    });
+    probe->start(ffprobe, {QStringLiteral("-v"), QStringLiteral("error"), QStringLiteral("-print_format"), QStringLiteral("json"),
+        QStringLiteral("-show_entries"), QStringLiteral("format_tags:format=duration:stream=codec_type,disposition:stream_tags"), path});
+    return placeholder;
 }
+
+void SystemTools::finishLocalMusicMetadata(const QString &relative, const QVariantMap &metadata) {
+    // 同一文件的 finished/errorOccurred 可能都到：只认第一次收尾。
+    if (!localMusicPending_.contains(relative)) return;
+    localMusicPending_.remove(relative);
+    // 空结果也缓存：坏文件不该每次滚动列表都重试一遍。
+    localMusicMetadataCache_.insert(relative, metadata);
+    emit localMusicMetadataChanged(relative);
+}
+
 void SystemTools::probeMusicNetwork() {
     QNetworkRequest request(QUrl(QStringLiteral("https://www.baidu.com/")));
     request.setTransferTimeout(2500);
@@ -1341,7 +1411,8 @@ void SystemTools::refreshStatus() {
     }
     QStorageInfo storage(filesRoot());
     const auto bluetoothState=bluetooth_.isValid()?bluetooth_.hostMode():QBluetoothLocalDevice::HostPoweredOff;
-    deviceStatus_={{"networkOnline",online},{"wifiConnected",wifi},
+    const QVariantMap nextStatus{
+        {"networkOnline",online},{"wifiConnected",wifi},
         {"ethernetConnected",ethernet},{"ethernetInterface",ethernetName},
         {"hotspotActive",hotspotActive_},{"hotspotKnown",hotspotKnown_},
         {"networkLabel",wifi?"Wi-Fi 已连接":online?"网络接口已连接":"网络未连接"},
@@ -1351,7 +1422,33 @@ void SystemTools::refreshStatus() {
         {"externalPower",externalPower},{"externalPowerType",externalPowerType},{"powerMode",powerMode},
         {"memoryLabel",total>0?QString("%1 / %2 GiB").arg((total-available)/1048576.0,0,'f',1).arg(total/1048576.0,0,'f',1):QString("未检测到")},
         {"storageLabel",storage.isValid()?QString("可用 %1 GiB").arg(storage.bytesAvailable()/1073741824.0,0,'f',1):QString("未检测到")}};
-    emit changed();
+
+    // 分组比较：这个函数每 5 秒跑一次。旧实现无论有没有变化都 emit changed()，
+    // QML 里所有挂 changed 的绑定（含整个 deviceStatus map）全量重算，是设置页
+    // 5 秒一次可感知卡顿的来源之一。现在只有真的变了的组才发信号；
+    // changed() 仍然保留（deviceStatus 等 Q_PROPERTY 挂的是它），但也只在
+    // 至少一组变化时才发。
+    const auto groupChanged=[this,&nextStatus](const QStringList &keys) {
+        if (deviceStatus_.isEmpty()) return true;
+        for (const auto &key:keys) if (deviceStatus_.value(key)!=nextStatus.value(key)) return true;
+        return false;
+    };
+    const bool networkDiff=groupChanged({"networkOnline","wifiConnected","ethernetConnected",
+        "ethernetInterface","hotspotActive","hotspotKnown","networkLabel"});
+    const bool powerDiff=groupChanged({"batteryPresent","batteryPercent","batteryState",
+        "externalPower","externalPowerType","powerMode"});
+    const bool memoryDiff=groupChanged({"memoryLabel"});
+    const bool storageDiff=groupChanged({"storageLabel"});
+    const bool bluetoothDiff=groupChanged({"bluetoothAvailable","bluetoothOn"});
+    const bool anyDiff=networkDiff||powerDiff||memoryDiff||storageDiff||bluetoothDiff;
+
+    deviceStatus_=nextStatus;
+    if (networkDiff) emit networkChanged();
+    if (powerDiff) emit powerChanged();
+    if (memoryDiff) emit memoryChanged();
+    if (storageDiff) emit storageChanged();
+    if (bluetoothDiff) emit bluetoothChanged();
+    if (anyDiff) emit changed();
     if (!hotspotBusy_ && !hotspotQueryBusy_) queryHotspot();
 }
 void SystemTools::setBluetoothEnabled(bool enabled) {
@@ -1487,14 +1584,41 @@ void SystemTools::disconnectWifi() {
     wifiConnecting_ = true;
     emit wifiConnectingChanged();
     // nmcli device disconnect 需要接口名，先从 device 列表里找出无线那张网卡。
-    QProcess dev;
-    dev.start(QStringLiteral("nmcli"), {QStringLiteral("-t"), QStringLiteral("-f"),
-                                        QStringLiteral("DEVICE,TYPE"), QStringLiteral("device")});
-    dev.waitForFinished(2000);
-    QString iface;
-    for (const QString &line : QString::fromUtf8(dev.readAllStandardOutput()).split('\n')) {
-        const QStringList parts = line.trimmed().split(QLatin1Char(':'));
-        if (parts.size() >= 2 && parts.at(1) == QLatin1String("wifi")) { iface = parts.at(0); break; }
+    // 这一步也走异步：旧实现 waitForFinished(2000)，点一下「断开」界面直接冻 2 s，
+    // 而且失败时 wifiConnecting_ 会卡在 true（没有 errorOccurred 兜底）。
+    auto *discover = new QProcess(this);
+    connect(discover, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
+            [this, discover](int, QProcess::ExitStatus) {
+        const QString output = QString::fromUtf8(discover->readAllStandardOutput());
+        discover->deleteLater();
+        QString iface;
+        for (const QString &line : output.split('\n')) {
+            const QStringList parts = line.trimmed().split(QLatin1Char(':'));
+            if (parts.size() >= 2 && parts.at(1) == QLatin1String("wifi")) {
+                iface = parts.at(0);
+                break;
+            }
+        }
+        completeDisconnectWifi(iface);
+    });
+    connect(discover, &QProcess::errorOccurred, this, [this, discover](QProcess::ProcessError) {
+        discover->deleteLater();
+        completeDisconnectWifi(QString());
+    });
+    // 与连接路径同一个上限 2 s：探测只读列表，正常是毫秒级。
+    QTimer::singleShot(2000, discover, [discover] {
+        if (discover->state() != QProcess::NotRunning) discover->kill();
+    });
+    discover->start(QStringLiteral("nmcli"), {QStringLiteral("-t"), QStringLiteral("-f"),
+                                              QStringLiteral("DEVICE,TYPE"), QStringLiteral("device")});
+}
+
+void SystemTools::completeDisconnectWifi(const QString &iface) {
+    if (iface.isEmpty()) {
+        wifiConnecting_ = false;
+        emit wifiConnectingChanged();
+        emit wifiConnectFinished(false, QStringLiteral("没有找到无线网卡"));
+        return;
     }
     auto *process = new QProcess(this);
     connect(process, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
@@ -1506,13 +1630,12 @@ void SystemTools::disconnectWifi() {
         refreshStatus();
         emit wifiConnectFinished(status == QProcess::NormalExit && code == 0, error);
     });
-    if (iface.isEmpty()) {
+    connect(process, &QProcess::errorOccurred, this, [this, process](QProcess::ProcessError) {
         process->deleteLater();
         wifiConnecting_ = false;
         emit wifiConnectingChanged();
-        emit wifiConnectFinished(false, QStringLiteral("没有找到无线网卡"));
-        return;
-    }
+        emit wifiConnectFinished(false, QStringLiteral("断开失败"));
+    });
     // 10 s 兜底，避免按钮一直转。
     QTimer::singleShot(10000, process, [process] {
         if (process->state() != QProcess::NotRunning) process->kill();
@@ -1716,10 +1839,13 @@ void SystemTools::queryHotspot(std::function<void(bool,bool)> done) {
         if (!p || p->property("queryFinished").toBool()) return;
         p->setProperty("queryFinished", true);
         const auto names=QString::fromUtf8(p->readAllStandardOutput()).split('\n');
-        hotspotKnown_=ok;hotspotActive_=ok && names.contains("pi-module-ap");
+        const bool nextActive=ok && names.contains("pi-module-ap");
+        const bool hotspotDiff=(hotspotKnown_!=ok)||(hotspotActive_!=nextActive);
+        hotspotKnown_=ok;hotspotActive_=nextActive;
         hotspotQueryBusy_=false;
         deviceStatus_["hotspotActive"]=hotspotActive_;deviceStatus_["hotspotKnown"]=hotspotKnown_;
-        emit changed();p->deleteLater();if(done)done(hotspotKnown_,hotspotActive_);
+        if(hotspotDiff) { emit networkChanged(); emit changed(); }
+        p->deleteLater();if(done)done(hotspotKnown_,hotspotActive_);
     };
     connect(p,qOverload<int,QProcess::ExitStatus>(&QProcess::finished),this,[finish](int code,auto) {finish(code==0);});
     connect(p,&QProcess::errorOccurred,this,[finish](auto error) {if(error==QProcess::FailedToStart)finish(false);});

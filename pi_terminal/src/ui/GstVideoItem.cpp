@@ -504,12 +504,32 @@ GstVideoItem::~GstVideoItem()
     if (renderTick_)
         renderTick_->stop();
     if (worker_ && workerThread_.isRunning()) {
+        // stop() 必须在 worker 自己的线程里跑：teardown() 要 stop 一个属于该线程的
+        // QTimer 并 set_state(NULL)，跨线程执行会触发 QObject 线程亲和性告警。
         QMetaObject::invokeMethod(worker_, "stop", Qt::BlockingQueuedConnection);
         workerThread_.quit();
-        workerThread_.wait(5000);
+        if (!workerThread_.wait(5000)) {
+            // 线程没在 5 s 内退出：此时**不能**从 GUI 线程 delete 一个仍在另一个
+            // 线程里运行的对象（worker 的 QTimer/GStreamer 状态会被跨线程拆掉，
+            // 轻则告警重则 use-after-free）。terminate 后再给一次退出的机会，
+            // 仍然不退就交给事件循环销毁（进程退出时统一回收）。
+            qWarning("gst-player: worker thread did not stop in 5s, terminating");
+            workerThread_.terminate();
+            if (!workerThread_.wait(2000))
+                qWarning("gst-player: worker thread still running after terminate");
+            worker_->deleteLater();
+            worker_ = nullptr;
+            clearFrames();
+            return;
+        }
+        // 线程已确认退出：这时 delete 不会与 worker 线程并发。
+        delete worker_;
+        worker_ = nullptr;
+    } else {
+        // 线程没起来（或已经停）：直接删；worker_ 的析构里 teardown() 会兜底。
+        delete worker_;
+        worker_ = nullptr;
     }
-    delete worker_;
-    worker_ = nullptr;
     clearFrames();
 }
 

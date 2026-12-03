@@ -13,6 +13,7 @@
 
 #include <functional>
 
+#include "core/HypervisorRequestTable.h"
 #include "core/L1OutClient.h"
 
 class FileApiBroker;
@@ -237,14 +238,26 @@ public:
     void flushPendingRecords();
     // 方案 §4.4：导出建议报告。File 仍走宿主代理（FileApiBroker），
     // appRoot 固定 exports，写授权 24 h；HV 不直接 open() 用户目录。
-    Q_INVOKABLE QVariantMap exportAdvice();
+    //
+    // 信号驱动：写文件改走 FileApiBroker::writeAsync，结果经
+    // exportFinished(ok, pathOrError) 回来。旧实现用 FileApiBroker::requestSync
+    // 在 GUI 线程里最多等满 5 s（导出 L0 时 DB 查询还在前面），点击后界面冻死。
+    Q_INVOKABLE void requestExportAdvice();
     // 方案 §8.3 可携带：导出当前用户 L0（测量 + 模块记录）JSON。
-    Q_INVOKABLE QVariantMap exportL0();
+    Q_INVOKABLE void requestExportL0();
     // 方案 §8.3 删除权：按当前会话 subject 删除聚合贡献（不影响其他用户）。
-    Q_INVOKABLE QVariantMap deleteMyAnalytics();
+    // 信号驱动：删除结果经 deleteAnalyticsFinished 回来。旧同步版本用栈上
+    // QEventLoop + `[&]`，超时后回调仍留在 pending_ 里 → 迟到响应写已析构栈帧。
+    Q_INVOKABLE void requestDeleteMyAnalytics();
     // 方案 §4.1 report.now：手动触发一次 5 min 批次上报。
-    Q_INVOKABLE QVariantMap reportNow();
-    // 方案 §0.2-12：证书续期占位（边侧 API 未定）。
+    // 信号驱动：结果经 reportNowFinished 回来；`flushed`/`written`/`pruned`
+    // 与旧同步返回值字段一致，QML 迁过去不用改解析。
+    Q_INVOKABLE void requestReportNow();
+    // 最近一次 requestExportL0 是否触顶（UserDatabase::exportL0 的 5000 行上限）。
+    // exportFinished 只有 (ok, pathOrError)，QML 需要它区分「导出完整」与「只导了前 N 条」。
+    Q_INVOKABLE bool exportTruncated() const;
+    // 方案 §0.2-12：立即提交一次证书续期（结果经 l1outStatus.renewal 回填）。
+    // 自动续期的触发在 setL1OutConfig() + 每日定时器，QML 这个是手动入口。
     Q_INVOKABLE QVariantMap renewL1OutCertificate();
 
 signals:
@@ -279,10 +292,17 @@ signals:
     // source：local（规则/回退）| api（L1-out 边/云模型，方案 §4.5）。
     void adviceCompleted(int moduleId, const QVariantList &items, const QString &source,
                          const QString &errorCode);
-    void adviceExportCompleted(const QString &path);
+    // 方案 §4.1 report.now 的异步结果（字段与旧同步返回值一致：
+    // ok / flushed / written / pruned / error）。失败含超时（error="TIMEOUT"）。
+    void reportNowFinished(const QVariantMap &result);
+    // 方案 §8.3 privacy.delete 的异步结果：ok / removed / error。
+    void deleteAnalyticsFinished(const QVariantMap &result);
+    // 方案 §4.4/§8.3 导出的异步结果：成功 pathOrError 是文件路径，失败是原因。
+    // L0 是否触顶另见 exportTruncated()。
+    void exportFinished(bool ok, const QString &pathOrError);
 
 private:
-    using Callback = std::function<void(const QJsonObject &)>;
+    using Callback = HypervisorRequestTable::Callback;
 
     void syncSession();
     void ensureProcess();
@@ -297,7 +317,16 @@ private:
     // 方案 §0.2/§8.3：把宿主三个隐私开关下发给 daemon。
     // 群体分析默认关；关闭时 daemon 不产生、也不发送 L2 聚合。
     void pushPrivacy();
-    void sendRequest(const QString &method, const QJsonObject &params, Callback callback);
+    // 发一个 IPC 请求并返回请求 id（空串 = 一帧都没发出去：socket 不可用/编码
+    // 失败，此时 callback 已同步拿到失败响应）。
+    // 请求带 deadline：超时后回调以 TIMEOUT 失败，**迟到的响应整帧丢弃**。
+    // 任何调用方都不得再用嵌套事件循环等回调 —— 那正是 reportNow 的 UAF 来源。
+    QString sendRequest(const QString &method, const QJsonObject &params, Callback callback,
+                        int timeoutMs = HypervisorRequestTable::kDefaultTimeoutMs);
+    // 主动放弃一个请求（不再等它的响应）。迟到响应同样按超时处理。
+    void cancelRequest(const QString &id);
+    // 每秒清扫：把已超时请求的回调以 TIMEOUT 收尾，防止请求表无界增长。
+    void sweepPendingRequests();
     void onReadyRead();
     void onSocketConnected();
     void onSocketDisconnected(const QString &error);
@@ -305,8 +334,17 @@ private:
     void refreshNext(int generation, int index, const QVariantList &rows);
     void requestAdvice(int generation);
     void maybeRequestL1Out(int generation);
-    QVariantMap writeExport(const QString &prefix, const QJsonObject &root,
-                            const QString &auditTarget);
+    // 方案 §4.4：把导出内容异步写进 exports 根目录；完成经 FileApiBroker::writeFinished。
+    void writeExportAsync(const QString &prefix, const QJsonObject &root,
+                          const QString &auditTarget, bool l0);
+    // requestExportL0 的下一轮事件循环体：先让 QML 的 loading 渲染，再做 DB 查询。
+    void exportL0Now();
+    void onExportWriteFinished(const QString &requestId, const QJsonObject &result);
+    void auditExportResult(const QString &target, bool ok);
+    // 方案 §0.2-12：证书续期触发点。启动时一次 + 每 24 h 重跑（"每天最多一次"
+    // 靠 QSettings l1out/last-renewal-attempt 判定，不是靠本定时器）。
+    void checkCertificateRenewal();
+    void scheduleDailyRenewalCheck();
 
     security::SessionManager *session_ = nullptr;
     security::UserDatabase *database_ = nullptr;
@@ -343,7 +381,22 @@ private:
     // 方案 §4.1：断线按 1 s / 5 s / 30 s 退避，连接成功后清零。
     int reconnectAttempts_ = 0;
     QByteArray buffer_;
-    QHash<QString, Callback> pending_;
+    // 挂起请求表：带 deadline，超时条目由 sweepPendingRequests() 摘掉并进入
+    // 「迟到」集合；迟到响应在 onReadyRead() 里整帧丢弃，不会执行任何回调。
+    HypervisorRequestTable pending_;
+    // 每秒清扫一次；只在本对象存活期间跑，代价可忽略。
+    QTimer *pendingSweepTimer_ = nullptr;
+    // 方案 §4.4：异步导出请求。requestId（FileApiBroker 的）→ 落盘目标与审计点。
+    struct ExportRequest {
+        QString path;
+        QString auditTarget;
+        bool l0 = false;
+        bool truncated = false;
+    };
+    QHash<QString, ExportRequest> exportRequests_;
+    bool exportTruncated_ = false;
+    // 方案 §0.2-12：每 24 h 重跑一次证书续期检查（单触发，重排自己）。
+    QTimer *renewalTimer_ = nullptr;
     // 方案 §4.3：文案模型异步生成时 daemon 先回 pending，结果用主动帧回推；
     // 这里记住待匹配的 request_id。
     QString pendingAdviceRequestId_;

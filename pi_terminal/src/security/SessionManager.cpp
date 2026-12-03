@@ -1,9 +1,6 @@
 #include "security/SessionManager.h"
 #include "security/PinPolicy.h"
-#include <QCoreApplication>
-#include <QEventLoop>
 #include <QDateTime>
-#include <QThread>
 #include <QElapsedTimer>
 #include <QDebug>
 #include <QFutureWatcher>
@@ -221,6 +218,122 @@ bool SessionManager::verifyPin(const QString &pin) {
     if (!loggedIn() || !authService_) return false;
     // verifyAdminPin 不消耗尝试次数：这是重验，不是登录。
     return authService_->verifyAdminPin(activeUserId_, pin);
+}
+
+bool SessionManager::verifyAdminPinForPolicyAsync(const QString &pin) {
+    return startReauth(pin, ReauthKind::AdminPolicy);
+}
+
+bool SessionManager::verifyPinAsync(const QString &pin) {
+    return startReauth(pin, ReauthKind::OwnPin);
+}
+
+bool SessionManager::startReauth(const QString &pin, ReauthKind kind) {
+    const auto fail = [this, kind](const QString &code) {
+        finishReauth(kind, false, code);
+        return false;
+    };
+    if (!loggedIn() || !authService_ || activeUserId_.isEmpty())
+        return fail(QString::fromLatin1(AuthResult::NotAuthorized));
+    if (kind == ReauthKind::AdminPolicy && !admin_)
+        return fail(QString::fromLatin1(AuthResult::NotAuthorized));
+    // 重验是点按触发的短动作，并发没有意义；这里挡住重复点击，
+    // 也避免 KdfClient 的单槽被两个请求抢（derive 忙时会返回 false 触发回退）。
+    // 注意：不能走 finishReauth —— 那会把**正在进行**的那次重验状态清掉，
+    // 真正结果回来时就会被当成迟到回调丢弃，界面停在「验证中」。
+    if (reauthBusy_) {
+        if (kind == ReauthKind::AdminPolicy) emit adminReauthFinished(false, QStringLiteral("BUSY"));
+        else emit pinReauthFinished(false, QStringLiteral("BUSY"));
+        return false;
+    }
+
+    const QString userId = activeUserId_;
+    AuthService::KdfParams params;
+    AuthService::Result early;
+    bool needKdf = false;
+    {
+        QMutexLocker locker(&authMutex_);
+        needKdf = kind == ReauthKind::AdminPolicy
+                      ? authService_->beginAdminReauth(userId, pin, &params, &early)
+                      : authService_->beginPinRecheck(userId, pin, /*requireAdmin=*/true,
+                                                      &params, &early);
+    }
+    if (!needKdf) return fail(early.code);
+
+    reauthBusy_ = true;
+    reauthKind_ = kind;
+    reauthUserId_ = userId;
+
+    const bool sent = kdfClient_ && kdfClient_->derive(
+        pin, params.salt, params.iterations,
+        [this, userId, kind, pin](bool ok, const QByteArray &kek) {
+            // 迟到结果：会话已换人，或这次重验已被别的路径收尾。丢掉结果，
+            // 但必须回一次信号，否则 QML 的忙碌态会一直等下去。
+            if (!reauthBusy_ || reauthKind_ != kind || reauthUserId_ != userId) {
+                qWarning("session: dropped stale reauth callback");
+                // 这次请求的消费者可能还在等：回一个明确失败，避免界面停在「验证中」。
+                if (kind == ReauthKind::AdminPolicy)
+                    emit adminReauthFinished(false, QStringLiteral("STALE"));
+                else
+                    emit pinReauthFinished(false, QStringLiteral("STALE"));
+                return;
+            }
+            // 子进程不可用就退回同步算一次：界面会卡一下，但功能与安全强度不变。
+            if (!ok) {
+                qWarning() << "kdf-worker unavailable, falling back to synchronous reauth";
+                reauthBusy_ = false;
+                reauthKind_ = ReauthKind::None;
+                reauthUserId_.clear();
+                AuthService::Result result;
+                {
+                    QMutexLocker locker(&authMutex_);
+                    if (kind == ReauthKind::AdminPolicy) {
+                        result = authService_->verifyAdminReauth(userId, pin);
+                    } else if (authService_->verifyAdminPin(userId, pin)) {
+                        result = {AuthResult::Ok, 0, {}, userId, admin_};
+                    } else {
+                        result = {AuthResult::AuthFailed, 0, {}, {}, false};
+                    }
+                }
+                finishReauth(kind, result.code == QLatin1String(AuthResult::Ok), result.code);
+                return;
+            }
+            AuthService::Result result;
+            {
+                QMutexLocker locker(&authMutex_);
+                result = kind == ReauthKind::AdminPolicy
+                             ? authService_->finishAdminReauth(userId, kek)
+                             : authService_->finishPinRecheck(userId, /*requireAdmin=*/true, kek);
+            }
+            finishReauth(kind, result.code == QLatin1String(AuthResult::Ok), result.code);
+        });
+
+    if (!sent) {
+        // KdfClient 不可用/正忙：同步回退。结果仍只发一次信号。
+        qWarning() << "kdf-worker unavailable, reauth falls back to the main thread";
+        AuthService::Result result;
+        {
+            QMutexLocker locker(&authMutex_);
+            if (kind == ReauthKind::AdminPolicy) {
+                result = authService_->verifyAdminReauth(userId, pin);
+            } else if (authService_->verifyAdminPin(userId, pin)) {
+                result = {AuthResult::Ok, 0, {}, userId, admin_};
+            } else {
+                result = {AuthResult::AuthFailed, 0, {}, {}, false};
+            }
+        }
+        finishReauth(kind, result.code == QLatin1String(AuthResult::Ok), result.code);
+        return false;
+    }
+    return true;
+}
+
+void SessionManager::finishReauth(ReauthKind kind, bool ok, const QString &code) {
+    reauthBusy_ = false;
+    reauthKind_ = ReauthKind::None;
+    reauthUserId_.clear();
+    if (kind == ReauthKind::AdminPolicy) emit adminReauthFinished(ok, code);
+    else if (kind == ReauthKind::OwnPin) emit pinReauthFinished(ok, code);
 }
 
 bool SessionManager::verifyAdminPinFor(const QString &userId, const QString &pin) {
@@ -914,22 +1027,17 @@ QString SessionManager::login(const QString &userId, const QString &pin) {
         return QStringLiteral("BUSY");
     }
 
-    // SQLCipher 的 sqlite3_initialize 不能跨线程（实测在工作线程触发会与
-    // 主线程自锁，主线程永久卡在 openDatabase）。所以这条链路保持同步，
-    // 只靠"先把进度条那一帧画出来"来遮盖耗时。
+    // 这条是**同步兜底**链路（QML 正常走 loginWithWorker：KDF 在子进程、开库在主线程
+    // 但进度由 authStageChanged 驱动）。旧实现靠 processEvents 挤一帧来显示遮罩，
+    // 那会在 QML 绑定重算期间重入事件循环，且框住 6 s 的主线程冻结照样存在。
+    // 这里只发信号、不挤事件循环：进度条由 QML 绑定在回到事件循环后自然刷新。
+    //
+    // 开库（openDatabase）仍在主线程：SQLCipher 的 sqlite3_initialize 不能跨线程
+    //（实测在工作线程触发会与主线程自锁，主线程永久卡在 openDatabase）。
     unlocking_ = true;
     authStage_ = QStringLiteral("verifying");
     emit unlockingChanged();
     emit authStageChanged();
-    QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
-
-    // 测试口子：ORANGE_PI_LOGIN_DELAY_MS 让「正在解锁」多停一会儿。
-    // KDF 一开跑主线程就冻结、遮罩不再刷新，本机上 150ms 一闪而过；
-    // 设这个变量就能看清遮罩到底有没有先于计算出现。不设则完全不生效。
-    {
-        static const int holdMs = qEnvironmentVariableIntValue("ORANGE_PI_LOGIN_DELAY_MS");
-        if (holdMs > 0) QThread::msleep(static_cast<unsigned long>(holdMs));
-    }
 
     AuthService::Result result;
     {
@@ -953,7 +1061,6 @@ QString SessionManager::login(const QString &userId, const QString &pin) {
     // 进度条走到「打开数据」这一档，再让它画出来，然后才做会阻塞的开库。
     authStage_ = QStringLiteral("opening");
     emit authStageChanged();
-    QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
     // 登录即打开当前用户的加密库：绑定卡片、备份/恢复、审计都依赖它。
     // 打不开不阻断登录（库损坏时仍可看到界面和错误），但必须留下日志，
     // 此时 SecurityService 会继续按 NOT_AUTHORIZED 拒绝写操作。
@@ -994,7 +1101,6 @@ QString SessionManager::loginWithRecoveryCode(const QString &userId,
     authStage_ = QStringLiteral("verifying");
     emit unlockingChanged();
     emit authStageChanged();
-    QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
 
     AuthService::Result result;
     {
@@ -1021,7 +1127,6 @@ QString SessionManager::loginWithRecoveryCode(const QString &userId,
     emit changed();
     authStage_ = QStringLiteral("opening");
     emit authStageChanged();
-    QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
     if (!openDatabase()) {
         clear();
         authStage_.clear();
@@ -1100,7 +1205,6 @@ QString SessionManager::unlockWithPin(const QString &pin) {
     authStage_ = QStringLiteral("verifying");
     emit unlockingChanged();
     emit authStageChanged();
-    QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
 
     AuthService::Result result;
     {
@@ -1130,7 +1234,6 @@ QString SessionManager::unlockWithPin(const QString &pin) {
     }
     authStage_ = QStringLiteral("opening");
     emit authStageChanged();
-    QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
     if (!openDatabase())
         qWarning() << "user database could not be opened after unlock";
     authStage_.clear();

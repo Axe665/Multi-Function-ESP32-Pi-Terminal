@@ -4,6 +4,8 @@
 #include <QString>
 #include <QTimer>
 
+class QProcess;
+
 // 极轻量性能采样器：只读 /proc 与 /sys，树莓派上额外 fork 一次 vcgencmd 取 GPU 频率。
 //
 // 设计约束（验收线）：常驻内存 < 500KB，平均 CPU < 0.5%。
@@ -30,6 +32,7 @@ class PerformanceMonitor : public QObject
 
 public:
     explicit PerformanceMonitor(QObject *parent = nullptr);
+    ~PerformanceMonitor() override;
 
     bool enabled() const { return enabled_; }
     void setEnabled(bool enabled);
@@ -77,6 +80,9 @@ private:
     QString gpuPath_;          // Intel / AMD 的 sysfs 文件
     QString vcgencmdPath_;     // 树莓派上的可执行文件路径
     QString platformLabel_ = QStringLiteral("Linux");
+    // vcgencmd 的异步句柄：每次 tick 最多一个在途进程，上一拍没回来就跳过。
+    // 旧实现在 GUI 线程 waitForFinished(800)，每 5 秒最多冻 0.8 秒。
+    QProcess *gpuProcess_ = nullptr;
 
     // /proc/stat 上一帧，用来算差值。
     qint64 lastTotal_ = -1;

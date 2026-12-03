@@ -20,6 +20,10 @@
 namespace {
 constexpr int kMaxBodyBytes = 16 * 1024 * 1024;
 constexpr int kTimeoutMs = 30000;
+// requestSync 的本地硬预算：同步封装跑在 GUI 线程上，不能跟着 30 s 的
+// 单请求超时一起冻住界面。可被 request.timeoutMs 覆盖（见 requestSync）。
+constexpr int kSyncBudgetMs = 3000;
+constexpr int kMaxSyncBudgetMs = 30000;
 constexpr int kMaxRedirects = 5;
 const QSet<QByteArray> kForbiddenHeaders{
     QByteArrayLiteral("host"), QByteArrayLiteral("proxy-authorization"),
@@ -154,13 +158,46 @@ bool AppNetworkBroker::permits(const QString &appId, const QUrl &url, QString *w
 QJsonObject AppNetworkBroker::requestSync(const QString &appId, const QJsonObject &request)
 {
     QEventLoop loop;
-    QJsonObject result;
-    this->request(appId, request, [&](const QJsonObject &response) {
-        result = response;
+    // result/done 用 shared_ptr：超时返回后 HTTP 响应仍可能迟到，
+    // 旧实现把两个栈变量按引用捕获，迟到回调会写已销毁的栈内存。
+    auto result = QSharedPointer<QJsonObject>::create();
+    auto done = QSharedPointer<bool>::create(false);
+    // 单独标「预算耗尽」：正常响应本身可以是空对象 {}，不能用 result.isEmpty()
+    // 当超时判据（旧实现就有这个歧义）。
+    auto timedOut = QSharedPointer<bool>::create(false);
+    // 总预算：调用点（ModuleManager / HypervisorClient）在 GUI 线程上同步等，
+    // 一个挂住的目标会让界面整段冻住（旧实现最坏 30 s）。这里加本地硬上限，
+    // 超时就放弃等待并返回空错误，绝不无限挂起；单请求的 timeoutMs 仍然生效。
+    // 3000 ms 是「可感知但不刺眼」的上限，可由 request.timeoutMs 调小/调大。
+    const int budgetMs = qBound(500, request.value(QStringLiteral("timeoutMs"))
+                                       .toInt(kSyncBudgetMs), kMaxSyncBudgetMs);
+    QTimer budget;
+    budget.setSingleShot(true);
+    QObject::connect(&budget, &QTimer::timeout, &loop, [&loop, done, timedOut] {
+        if (*done) return;
+        *timedOut = true;
+        *done = true;
         loop.quit();
     });
-    if (result.isEmpty()) loop.exec();
-    return result;
+    budget.start(budgetMs);
+
+    this->request(appId, request, [result, done, &loop](const QJsonObject &response) {
+        // 已超时/已收尾：迟到响应直接丢弃，不能再碰已销毁的 loop。
+        if (*done) return;
+        *result = response;
+        *done = true;
+        loop.quit();
+    });
+    // 回调可能同步执行（权限拒绝/参数非法）：那时不必进事件循环。
+    if (!*done) loop.exec();
+    budget.stop();
+    if (*timedOut) {
+        // 预算耗尽：给调用方一个和普通失败同构的响应。
+        qWarning().noquote() << "network broker: sync request timed out after"
+                             << budgetMs << "ms";
+        return errorResponse(QStringLiteral("request timed out"));
+    }
+    return *result;
 }
 
 void AppNetworkBroker::request(const QString &appId, const QJsonObject &request,

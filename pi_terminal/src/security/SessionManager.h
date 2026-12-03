@@ -121,6 +121,14 @@ public:
     Q_INVOKABLE bool verifyAdminPinFor(const QString &userId, const QString &pin);
     // 改网络策略前重验管理员 PIN：返回 {ok, code, retryAfterMs}。
     Q_INVOKABLE QVariantMap verifyAdminPinForPolicy(const QString &pin);
+    // 异步版本：PBKDF2 交给 KdfClient 子进程，主线程只等回调。
+    // 结果经 adminReauthFinished 恰好回传一次（无论走异步还是同步回退）。
+    // 返回值 true = 已走异步（结果稍后到）；false = 已同步算完并已发信号，
+    // 调用方统一等信号即可，不需要分支。
+    Q_INVOKABLE bool verifyAdminPinForPolicyAsync(const QString &pin);
+    // 异步本人 PIN 重验（清空本人数据等高风险动作）：语义与 verifyPin() 相同。
+    // 结果经 pinReauthFinished 恰好回传一次。
+    Q_INVOKABLE bool verifyPinAsync(const QString &pin);
 
     // 保存当前用户自己的自动锁屏时长；只影响该账户。
     // 允许 0（永不）/1/2/5/10/15/30 分钟；其它值拒绝。
@@ -234,6 +242,10 @@ signals:
     void authStageChanged();
     void loginFinished(const QString &error);
     void unlockFinished(const QString &error);
+    // 异步重验结果：ok=false 时 error 是错误码（AUTH_FAILED / RATE_LIMITED /
+    // NOT_AUTHORIZED / BUSY / STALE），空串表示通过。两个信号各自只发一次。
+    void adminReauthFinished(bool ok, const QString &error);
+    void pinReauthFinished(bool ok, const QString &error);
     // 当前用户的自动锁屏时长被修改：SessionGate 重置空闲计时。
     void lockTimeoutChanged();
 
@@ -303,6 +315,14 @@ private:
     void completeLogin(const QString &userId, const AuthService::Result &result);
     void completeUnlock(const AuthService::Result &result);
     KdfClient *kdfClient_ = nullptr;
+    // ---- 异步重验（策略保存前的管理员 PIN / 本人 PIN）----
+    // 与登录/解锁分开的"单飞"状态：重验不能占用登录的代次，也不能并发两次。
+    enum class ReauthKind { None, AdminPolicy, OwnPin };
+    bool startReauth(const QString &pin, ReauthKind kind);
+    void finishReauth(ReauthKind kind, bool ok, const QString &code);
+    bool reauthBusy_ = false;
+    ReauthKind reauthKind_ = ReauthKind::None;
+    QString reauthUserId_;
     // 失败回退时需要重算一次，用完立刻清掉（不在内存里长期留存 PIN）。
     QString loginFallbackPin_;
     // AuthService 有内部状态、会写账户锁定文件：所有入口串行调用它。

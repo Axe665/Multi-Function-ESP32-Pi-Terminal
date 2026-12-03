@@ -822,21 +822,21 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
 
     // KDF 子进程：PBKDF2 600k 在 Pi 上约 6 s，放主线程会让整个界面卡住。
     // 子进程只做派生，PIN 走管道、不落盘；不可用时 SessionManager 自动退回同步路径。
-    // 缺陷（P2）：KdfClient::start() 内部仍是同步 waitForStarted(3000)（KdfClient.cpp
-    // 不属本次改动域），这段等待原来直接叠在 initialize() 里，与上面代理的
-    // waitForStarted 串行、最坏让窗口晚出现 6 s。这里把拉起动作挪到事件循环
-    // 之后：窗口先出来，失败只是回退同步登录，不影响启动主流程。
+    // 启动路径不再有任何同步等待：KdfClient::start() 只发起（旧实现的
+    // waitForStarted(3000) 已删，见 src/security/KdfClient.cpp），就绪由 started
+    // 信号决定。拉起动作仍排到事件循环之后，窗口先出来。
     // 注意：TerminalApplication 不是 QObject，不能作 singleShot 的 context
     // （编译期会报 no type named 'Object'）。用 session_ 作 context：它是 QObject，
     // 且生命周期覆盖整个应用。
     QTimer::singleShot(0, &session_, [this] {
         const QString worker = QCoreApplication::applicationDirPath()
             + QStringLiteral("/terminal_kdf_worker");
-        if (kdfClient_.start(worker)) {
-            session_.setKdfClient(&kdfClient_);
-        } else {
-            qWarning() << "kdf-worker: unavailable, login will block on the main thread";
-        }
+        // 总是交给 SessionManager：KdfClient 自己会判断是否就绪
+        // （未 started 时 derive() 返回 false → 回退同步路径）。
+        kdfClient_.start(worker);
+        session_.setKdfClient(&kdfClient_);
+        qInfo("kdf-worker: start requested (%s); ready is signalled asynchronously",
+              qPrintable(worker));
     });
 
     // 设备直连模块（自带 HTTPS 业务服务端）的页面发现与通道装配。
@@ -970,7 +970,9 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
     engine_.rootContext()->setContextProperty("rtcClock", &rtcClock_);
     // 边侧配对 API：codeSubmitted 之后由宿主生成 CSR 并 POST 边的 /pair/redeem，
     // 拿到证书后 confirm()。演示环境（ORANGE_PI_PAIRING_DEMO=1）直接确认。
-    QObject::connect(&edgePairing_, &EdgePairing::codeSubmitted,
+    // 真实兑换是异步的：redeemWithEdge 立即返回，结果经 completed 回传，
+    // 等待期间 GUI 线程保持可交互（旧实现同步卡 16 s）。
+    QObject::connect(&edgePairing_, &EdgePairing::codeSubmitted, &session_,
                      [this](const QString &address, const QString &code) {
         // 演示短路只在演示模式里生效：§5.9 信任由「CA 指纹 + 配对码 + mTLS」完成，
         // 单独一个环境变量就能跳过校验的话，任何本机进程都能完成配对。
@@ -998,8 +1000,11 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
         // 配对码不进日志：journald 可读，泄漏后 10 min 窗口内可重放。
         qInfo().noquote() << "edge pairing: redeem start" << baseUrl
                           << "code_len" << code.size();
-        QString error;
-        const bool ok = edgePairing_.redeemWithEdge(baseUrl, token, code, &error);
+        if (!edgePairing_.redeemWithEdge(baseUrl, token, code))
+            qWarning() << "edge pairing: redeem already in progress";
+    });
+    QObject::connect(&edgePairing_, &EdgePairing::completed, &session_,
+                     [this](bool ok, const QString &error) {
         qInfo().noquote() << "edge pairing: redeem result" << ok << (ok ? QString() : error);
         edgePairing_.confirm(ok);
         if (!ok) qWarning().noquote() << "edge pairing failed:" << error;
@@ -1129,6 +1134,11 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
         const QString scopeUser = readable ? session_.activeUserId() : QString();
         systemTools_.setActiveUserId(scopeUser);
         musicService_.setActiveUserId(scopeUser);
+        // 隐私三开关也是每用户状态：不跟着切会导致「一人关掉 L1-out，另一人仍是关的」。
+        privacySettings_.setActiveUserId(scopeUser);
+        // 演示同意记录要落 audit 表；离开用户库时必须置空，否则裸指针悬空。
+        demoMode_.setAuditLog(readable && session_.database() ? session_.database()->audit()
+                                                             : nullptr);
         connection_.setActiveUserId(session_.activeUserId());
         updateModuleDiscovery();
     });
@@ -1256,13 +1266,22 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
     // 方案 §8.3：账号删除前后要给 daemon 一次机会删掉该 subject 的聚合数据。
     // 这个信号在 removeRecord 之前发出，此时会话仍然有效，privacy.delete 才能
     // 通过 hello 身份校验。
-    QObject::connect(&session_, &security::SessionManager::accountDeletionRequested,
-                     &hypervisorClient_, [this](const QString &) {
-        const QVariantMap result = hypervisorClient_.deleteMyAnalytics();
+    //
+    // privacy.delete 已改成信号驱动（旧同步版本用栈上 QEventLoop + `[&]`，
+    // 超时后回调写已析构栈帧）。删除失败只记日志、不阻塞账号删除：daemon 不可
+    // 用是 §4.8 明确允许的降级路径，账号本身必须还能删掉。
+    // TerminalApplication 不是 QObject（final 且无基类），不能拿 this 当 connect 的
+    // context；这里用 sender 自己当 context，生命周期与成员一致。
+    QObject::connect(&hypervisorClient_, &HypervisorClient::deleteAnalyticsFinished,
+                     &hypervisorClient_, [](const QVariantMap &result) {
         if (!result.value(QStringLiteral("ok")).toBool()) {
             qWarning() << "account deletion: hypervisor analytics purge failed"
                        << result.value(QStringLiteral("error")).toString();
         }
+    });
+    QObject::connect(&session_, &security::SessionManager::accountDeletionRequested,
+                     &hypervisorClient_, [this](const QString &) {
+        hypervisorClient_.requestDeleteMyAnalytics();
     });
     // 「清除我的数据」：库内时序数据由 SecurityService 清，文件级数据（便签、
     // 绘图、页面设置、音乐登录态）在应用数据目录里，必须由宿主一起删掉，

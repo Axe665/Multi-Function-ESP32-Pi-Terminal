@@ -7,6 +7,8 @@
 #include <QLocalSocket>
 #include <QProcess>
 #include <QProcessEnvironment>
+
+#include <memory>
 #include <QTimer>
 
 namespace security {
@@ -37,16 +39,13 @@ bool ModuleWorkerClient::start(const QString &session, const QString &libraryPat
     // 清理上一会话。stop() 本身不阻塞（systemctl stop 走 detached），
     // 但重建会话时必须确认旧 unit 真的停了：否则紧接着的 systemctl start
     // 对已 active 的 unit 是 no-op，会连到仍持有模块句柄的旧 worker，
-    // load 必然 ATTACH_REJECTED。这次同步等待只在"已有旧会话"时发生
-    // （首次加载 unitName_ 为空，跳过），上限 2 s。
+    // load 必然 ATTACH_REJECTED。这次等待只在"已有旧会话"时发生
+    // （首次加载 unitName_ 为空，跳过），旧实现是同步 waitForFinished(2000)
+    // 冻住 GUI；现在走 finished 信号，后续流程挪进 beginWorkerSession()。
     const QString previousUnit = unitName_;
     stop();
-    if (!previousUnit.isEmpty()) {
-        QProcess stopper;
-        stopper.start(QStringLiteral("systemctl"),
-                      {QStringLiteral("stop"), previousUnit});
-        stopper.waitForFinished(2000);
-    }
+    // stop() 会递增 startToken_；本方法随后接管这次启动，重新取一个号。
+    const quint64 token = ++startToken_;
 
     session_ = session;
     libraryPath_ = libraryPath;
@@ -60,6 +59,42 @@ bool ModuleWorkerClient::start(const QString &session, const QString &libraryPat
     connectElapsed_.start();
     connectTimeout_.start();
 
+    if (!previousUnit.isEmpty()) {
+        auto *stopper = new QProcess(this);
+        auto proceeded = std::make_shared<bool>(false);
+        const auto proceed = [this, proceeded, token] {
+            if (*proceeded) return;
+            *proceeded = true;
+            // 等待期间被 stop()（切模块/退出）：这次启动已经作废，不要再拉 worker。
+            if (token != startToken_) return;
+            beginWorkerSession();
+        };
+        // finished 与 errorOccurred 都可能来（FailedToStart 时不发 finished），
+        // 用共享标志保证后半段只跑一次。
+        connect(stopper, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
+                [stopper, proceed](int, QProcess::ExitStatus) {
+            stopper->deleteLater();
+            proceed();
+        });
+        connect(stopper, &QProcess::errorOccurred, this,
+                [stopper, proceed](QProcess::ProcessError) {
+            stopper->deleteLater();
+            proceed();
+        });
+        // 2 s 上限，与旧 waitForFinished(2000) 一致；超时 kill 后 finished 仍会到。
+        QTimer::singleShot(2000, stopper, [stopper] {
+            if (stopper->state() != QProcess::NotRunning) stopper->kill();
+        });
+        stopper->start(QStringLiteral("systemctl"),
+                       {QStringLiteral("stop"), previousUnit});
+        return true;
+    }
+    beginWorkerSession();
+    return true;
+}
+
+void ModuleWorkerClient::beginWorkerSession()
+{
     process_ = new QProcess(this);
     process_->setProcessChannelMode(QProcess::SeparateChannels);
     connect(process_, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
@@ -82,7 +117,6 @@ bool ModuleWorkerClient::start(const QString &session, const QString &libraryPat
         process_->start(QStringLiteral("systemctl"),
                         {QStringLiteral("cat"), unitName_});
     }
-    return true;
 }
 
 void ModuleWorkerClient::startDegradedWorker()
@@ -342,6 +376,8 @@ void ModuleWorkerClient::stop()
     phase_ = Phase::Idle;
     session_.clear();
     connectElapsed_.invalidate();
+    // 让「等待 systemctl stop」的异步回调作废（见 start() 的 token）。
+    ++startToken_;
 }
 
 bool ModuleWorkerClient::isRunning() const
