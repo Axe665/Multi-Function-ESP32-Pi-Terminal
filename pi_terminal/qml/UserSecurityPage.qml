@@ -194,6 +194,8 @@ Item {
 
     // 「添加用户」表单默认收起，点按钮再展开（测试会直接改这个属性）。
     property bool addUserOpen: false
+    // 清空数据前的 PIN 重验是异步的：PBKDF2 交给 KdfClient 子进程，界面不再冻结。
+    property bool purgeBusy: false
     readonly property var users: sessionManager.users
     readonly property int adminCount: {
         let count = 0
@@ -817,6 +819,12 @@ Item {
         }
     }
 
+    // 异步 PIN 重验的结果：只有本页发起过（purgeBusy）才消费，避免串到别的流程。
+    Connections {
+        target: sessionManager
+        function onPinReauthFinished(ok, error) { page.onPurgeReauth(ok, error) }
+    }
+
     Component.onCompleted: refreshReadings()
 
     function identityStateText() {
@@ -1199,22 +1207,40 @@ Item {
     }
 
     function requestPurge() {
-        if (page.fields.purgePin.text.length === 0) { message = I18n.t("请输入当前 PIN"); return }
+        // PIN 输入框在确认弹窗里，弹窗没打开时它还不存在（fields.purgePin 为 null）。
+        // 旧实现在这里预校验 text，等于「点清空数据永远没反应」（null.text 抛错）。
+        // 空 PIN 的拦截交给 confirmPurge()：那时控件一定已经创建。
+        page.message = ""
         purgeConfirm.open()
     }
 
     function confirmPurge() {
-        if (!sessionManager.verifyPin(page.fields.purgePin.text)) {
-            message = I18n.t("PIN 不正确")
-            purgeConfirm.close()
+        if (page.purgeBusy) return
+        if (page.fields.purgePin.text.length === 0) { message = I18n.t("请输入当前 PIN"); return }
+        // 关闭弹窗、置忙，然后交给后台算 PBKDF2。旧实现这里同步阻塞 1–6 s，
+        // 弹窗关不掉、界面也没有任何变化。结果经 pinReauthFinished 回来。
+        page.purgeBusy = true
+        page.message = ""
+        purgeConfirm.close()
+        sessionManager.verifyPinAsync(page.fields.purgePin.text)
+    }
+
+    function onPurgeReauth(ok, error) {
+        if (!page.purgeBusy) return
+        page.purgeBusy = false
+        if (!ok) {
+            page.message = String(error) === "RATE_LIMITED"
+                         ? I18n.t("尝试次数过多，请稍后再试")
+                         : I18n.t("PIN 不正确")
+            page.fields.purgePin.text = ""
+            purgeConfirm.open()
             return
         }
-        const ok = securityService.purgeOwnData()
-        message = ok ? I18n.t("已清空本用户数据")
-                     : (securityService.lastMessage || I18n.t("清空失败"))
+        const cleared = securityService.purgeOwnData()
+        page.message = cleared ? I18n.t("已清空本用户数据")
+                               : (securityService.lastMessage || I18n.t("清空失败"))
         page.fields.purgePin.text = ""
-        purgeConfirm.close()
-        if (ok) refreshReadings()
+        if (cleared) refreshReadings()
     }
 
     function addReading() {
@@ -1236,6 +1262,7 @@ Item {
 
     // ---- 头像选择：复用文件管理器的同一份目录数据，不改文件管理器本身 ----
     function avatarEntries() {
+        if (typeof systemTools === "undefined" || !systemTools) return []
         const rows = systemTools.files(page.avatarFolder).filter(function(entry) {
             return entry.directory || /\.(png|jpe?g|webp|bmp)$/i.test(entry.name)
         })
@@ -2321,9 +2348,9 @@ Item {
                 }
                 IconButton {
                     objectName: "purgeConfirm"
-                    enabled: purgePin.text.length > 0 && !page.backupBusy
+                    enabled: purgePin.text.length > 0 && !page.backupBusy && !page.purgeBusy
                     onClicked: page.confirmPurge()
-                    label: I18n.t("确认清空")
+                    label: page.purgeBusy ? I18n.t("验证中…") : I18n.t("确认清空")
                     iconName: "s_trash"
                 }
                 Item { Layout.fillWidth: true }
@@ -2375,7 +2402,9 @@ Item {
 
             CarText {
                 Layout.fillWidth: true
-                text: systemTools.filesRoot + (page.avatarFolder ? "/" + page.avatarFolder : "")
+                text: (typeof systemTools !== "undefined" && systemTools)
+                      ? systemTools.filesRoot + (page.avatarFolder ? "/" + page.avatarFolder : "")
+                      : ""
                 color: Theme.outline
                 fontPixelSize: Theme.fontNote
                 elide: Text.ElideMiddle

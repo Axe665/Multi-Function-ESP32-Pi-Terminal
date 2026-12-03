@@ -69,6 +69,9 @@ ColumnLayout {
     property int ackRejected: 0
     property bool ackKnown: false
     property string statusText: ""
+    // report.now 已改成信号驱动（旧同步返回值已删）：请求发出后置忙，
+    // 结果经 reportNowFinished(result) 回来再恢复。
+    property bool reportNowBusy: false
     property string bridgeId: ""
     property string bridgeKey: ""
     property string pairMessage: ""
@@ -82,6 +85,27 @@ ColumnLayout {
 
     function dump(value) {
         try { return JSON.stringify(value, null, 2) } catch (e) { return String(value) }
+    }
+
+    // 静态 key → 文本属性。delegate 的 text 绑定读 root.xxxText，QML 的绑定
+    // 追踪会记录这些属性依赖：reload() 改文本时只重新求值文本，不动模型。
+    function blockText(key) {
+        switch (key) {
+        case "runtime": return root.runtimeText
+        case "session": return root.sessionText
+        case "connection": return root.connectionText
+        case "sandbox": return root.sandboxText
+        case "network": return root.networkText
+        case "interfaces": return root.interfacesText
+        case "power": return root.powerText
+        case "hotspot": return root.hotspotText
+        case "cache": return root.cacheText
+        case "policy": return root.policyText
+        case "health": return root.healthText
+        case "logs": return root.logsText
+        case "security": return root.securityText
+        default: return ""
+        }
     }
 
     // health 回包里的出端 ACK 计数：refreshHealth() 是异步的，结果经
@@ -236,6 +260,17 @@ ColumnLayout {
         if (ok) { bridgeId = ""; bridgeKey = ""; securityStatus.refresh(); reload() }
     }
 
+    // HypervisorClient 的异步结果入口（旧同步 reportNow() 已删）。
+    Connections {
+        target: typeof hypervisorClient !== "undefined" ? hypervisorClient : null
+        function onReportNowFinished(result) {
+            root.reportNowBusy = false
+            root.statusText = (result && result.ok === true)
+                ? ("report.now: queued, flushed=" + String(result.flushed !== undefined ? result.flushed : "?"))
+                : ("report.now failed: " + String((result && result.error) || ""))
+        }
+    }
+
     Component.onCompleted: reload()
 
     // ------------------------------------------------------------ 快照操作
@@ -265,6 +300,11 @@ ColumnLayout {
         SettingsSection {
             id: block
             required property var modelData
+            // 文本按静态 key 绑定到 root 的 xxxText 属性。
+            // 模型里只放静态元数据（title/blockHeight/key），reload() 改文本时
+            // 模型不变 → delegate 不重建；旧实现把可变文本放进 model，
+            // 每次进页/刷新都重建 11 个 delegate（含只读文本视图）。
+            property string text: root.blockText(block.modelData.key)
             Layout.fillWidth: true
 
             SettingsRow {
@@ -277,7 +317,7 @@ ColumnLayout {
                     objectName: "developerTextView"
                     anchors.fill: parent
                     anchors.margins: Theme.gap
-                    text: block.modelData.text
+                    text: block.text
                     // 规范 §一：任何文字不小于 14px；原来 11–12px 的等宽字太小。
                     fontPixelSize: Theme.fontGroup
                 }
@@ -408,12 +448,13 @@ ColumnLayout {
                     SettingsRowAction {
                         objectName: "developerReportNow"
                         iconName: "s_send"
-                        label: "Report"
+                        label: root.reportNowBusy ? "Requesting..." : "Report"
+                        enabled: !root.reportNowBusy
                         onClicked: {
-                            const r = hypervisorClient.reportNow()
-                            root.statusText = r.ok
-                                ? ("report.now: queued, flushed=" + String(r.flushed !== undefined ? r.flushed : "?"))
-                                : ("report.now failed: " + String(r.error || ""))
+                            root.reportNowBusy = true
+                            root.statusText = "report.now: requesting..."
+                            // 结果经 reportNowFinished(result) 回传，不在调用处读返回值。
+                            hypervisorClient.requestReportNow()
                         }
                     }
                 }
@@ -447,18 +488,19 @@ ColumnLayout {
             }
 
             Repeater {
+                // 只放静态元数据：text 不进 model，刷新时模型不重建。
                 model: [
-                    { title: "Runtime state", text: root.runtimeText, blockHeight: 190 },
-                    { title: "Session", text: root.sessionText, blockHeight: 190 },
-                    { title: "Connection", text: root.connectionText, blockHeight: 220 },
-                    { title: "Sandbox & worker", text: root.sandboxText, blockHeight: 220 },
-                    { title: "Network", text: root.networkText, blockHeight: 170 },
-                    { title: "Interfaces", text: root.interfacesText, blockHeight: 220 },
-                    { title: "Power", text: root.powerText, blockHeight: 200 },
-                    { title: "Hotspot", text: root.hotspotText, blockHeight: 170 },
-                    { title: "Storage & cache", text: root.cacheText, blockHeight: 200 },
-                    { title: "Net policy / helper", text: root.policyText, blockHeight: 200 },
-                    { title: "Hypervisor health", text: root.healthText, blockHeight: 320 }
+                    { key: "runtime", title: "Runtime state", blockHeight: 190 },
+                    { key: "session", title: "Session", blockHeight: 190 },
+                    { key: "connection", title: "Connection", blockHeight: 220 },
+                    { key: "sandbox", title: "Sandbox & worker", blockHeight: 220 },
+                    { key: "network", title: "Network", blockHeight: 170 },
+                    { key: "interfaces", title: "Interfaces", blockHeight: 220 },
+                    { key: "power", title: "Power", blockHeight: 200 },
+                    { key: "hotspot", title: "Hotspot", blockHeight: 170 },
+                    { key: "cache", title: "Storage & cache", blockHeight: 200 },
+                    { key: "policy", title: "Net policy / helper", blockHeight: 200 },
+                    { key: "health", title: "Hypervisor health", blockHeight: 320 }
                 ]
                 delegate: dumpBlock
             }
@@ -473,7 +515,7 @@ ColumnLayout {
 
             Repeater {
                 model: [
-                    { title: "System logs", text: root.logsText, blockHeight: 260 }
+                    { key: "logs", title: "System logs", blockHeight: 260 }
                 ]
                 delegate: dumpBlock
             }
@@ -488,7 +530,7 @@ ColumnLayout {
 
             Repeater {
                 model: [
-                    { title: "Security context", text: root.securityText, blockHeight: 240 }
+                    { key: "security", title: "Security context", blockHeight: 240 }
                 ]
                 delegate: dumpBlock
             }

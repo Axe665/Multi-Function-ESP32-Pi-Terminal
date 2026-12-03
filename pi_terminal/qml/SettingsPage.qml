@@ -355,11 +355,35 @@ Item {
         Loader {
             id:pageLoader
             width: content.width
+            // 高度不能直接绑 item.implicitHeight：内容里有按宽度换行的说明文字，
+            // 「换行后的高 → 布局宽 → 再换行」会在 polish 阶段成环，Qt 6.5 直接报
+            // "Binding loop detected for property height"（显示/安全/开发者/设备四页）。
+            // 改成「一次测量 + 值真变才写回」：height 只依赖 measuredHeight，
+            // measuredHeight 由 onLoaded 与 item.implicitHeightChanged 显式赋值。
+            property real measuredHeight: 0
             // 有的页面是「填充型」（根 Item 里用 anchors 铺满，没有 implicitHeight），
             // 这类要给可视区高度，否则 Loader 高度 0、页面一片空白。
-            height: !item ? 0
-                  : item.implicitHeight > 0 ? item.implicitHeight
-                  : Math.max(content.height, Theme.hit * 4)
+            height: measuredHeight > 0 ? measuredHeight
+                                       : Math.max(content.height, Theme.hit * 4)
+            function measureHeight() {
+                const target = pageLoader.item
+                const measured = target ? target.implicitHeight : 0
+                const next = measured > 0 ? measured : 0
+                // 差值小于半像素不写：避免同值反复赋值把绑定重新拉起来。
+                if (Math.abs(measuredHeight - next) >= 0.5)
+                    measuredHeight = next
+            }
+            onLoaded: Qt.callLater(function() { pageLoader.measureHeight() })
+            // 页面卸载（切分类途中 item 短暂为 null）时把测量值清掉，
+            // 否则上一页的高度会撑着一屏空白。
+            onItemChanged: if (!item && measuredHeight !== 0) measuredHeight = 0
+            Connections {
+                target: pageLoader.item
+                function onImplicitHeightChanged() { pageLoader.measureHeight() }
+            }
+            // 外层壳已经是异步装载，内层也要异步：否则每次切分类都同步重建整页，
+            // 切换会卡住一帧以上。
+            asynchronous: true
             sourceComponent: page.pageComponents.length > page.currentIndex
                              ? page.pageComponents[page.currentIndex] : null
         }

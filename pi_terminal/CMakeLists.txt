@@ -693,9 +693,7 @@ list(APPEND UI_QML_FILES qml/SettingsPreviewChoice.qml qml/SettingsPage.qml qml/
 list(APPEND UI_QML_FILES qml/DeveloperSettingsPage.qml)
 list(APPEND UI_QML_FILES qml/DisplaySettingsPage.qml qml/VoiceSettingsPage.qml)
 list(APPEND UI_QML_FILES qml/SecuritySettingsPage.qml)
-list(APPEND UI_QML_FILES qml/TimeSyncSettingsPage.qml)
-list(APPEND UI_QML_FILES qml/AdviceWidgetsPanel.qml qml/AdviceSettingsPage.qml qml/AdviceSettingsDetail.qml)
-list(APPEND UI_QML_FILES qml/DeveloperPanel.qml)
+list(APPEND UI_QML_FILES qml/AdviceWidgetsPanel.qml qml/AdviceSettingsPage.qml)
 list(APPEND UI_QML_FILES qml/TestModePanel.qml)
 list(APPEND UI_QML_FILES qml/MusicModeButton.qml)
 list(APPEND UI_QML_FILES qml/BrowserJoystick.qml)
@@ -747,13 +745,11 @@ list(APPEND UI_QML_FILES qml/TimePane.qml)
 list(APPEND UI_QML_FILES qml/TimeSync.qml)
 list(APPEND UI_QML_FILES qml/TimeSyncSettings.qml)
 list(APPEND UI_QML_FILES qml/LockSettings.qml)
-list(APPEND UI_QML_FILES qml/NetworkPermissions.qml)
 list(APPEND UI_QML_FILES qml/VoiceSettings.qml)
 list(APPEND UI_QML_FILES qml/WeatherTools.qml)
 list(APPEND UI_QML_FILES qml/WeatherEngine.qml)
 list(APPEND UI_QML_FILES qml/WeatherSettings.qml)
 list(APPEND UI_QML_FILES qml/UserSecurityPage.qml qml/NetworkPermissionsSettingsPage.qml)
-list(APPEND UI_QML_FILES qml/UserSecurityView.qml)
 # 用户与权限主页：五张分类卡片（子目录文件按 basename 平铺到模块根）。
 list(APPEND UI_QML_FILES qml/user/UserSecurityHome.qml)
 list(APPEND UI_QML_FILES qml/Speech.qml)
@@ -1051,7 +1047,14 @@ if(BUILD_TESTING)
     add_test(NAME shared_student_model COMMAND shared_student_model_test)
     set_tests_properties(shared_student_model PROPERTIES LABELS unit)
 
-    add_executable(hypervisor_test tests/hypervisor_test.cpp)
+    # 方案 §4.1 / §4.7：宿主侧的两个纯 Qt Core 回归点直接编进本 target，
+    # 不额外拉 terminal_core（那样会把 QtQuick 与整个 core 依赖带进 daemon 测试）：
+    #   - HypervisorRequestTable.h（请求 deadline / 迟到响应丢弃）；
+    #   - NetworkGate + NetworkPolicy（advice 通道门控与 root 策略文件往返）。
+    # 与 net_policy_test 用同一手法（见该 target 的源列表）。
+    add_executable(hypervisor_test tests/hypervisor_test.cpp
+        src/core/NetworkGate.cpp src/core/NetworkGate.h
+        src/net/NetworkPolicy.cpp src/net/NetworkPolicy.h)
     target_link_libraries(hypervisor_test PRIVATE terminal_hypervisor Qt6::Test)
     # §4.2 DB 只读直连：测试直接建一个 SQLCipher 用户库来喂 daemon。
     target_include_directories(hypervisor_test PRIVATE ${SQLCIPHER_INCLUDE_DIR})

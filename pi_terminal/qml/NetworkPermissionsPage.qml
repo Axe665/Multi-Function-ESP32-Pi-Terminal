@@ -230,49 +230,37 @@ RightSlidePage {
         return "apps"
     }
 
-    // 文档 §0.1-9「联网策略由 root helper 写入」+ 审计 P2「保存时同步等 pkexec，
-    // 界面冻结最长 13 s」：
-    // networkPolicy.save() 是同步 Q_INVOKABLE（src/net/NetworkPolicyController.cpp
-    // 里 waitForStarted(5000)+waitForFinished(8000)），QML 单线程，阻塞期间事件循环
-    // 不转。src/ 是别人的域，不能改成信号驱动，所以这里只做 QML 侧能做到的部分：
-    //   1) 点保存后**先**把 saving=true（按钮变「保存中…」且禁用）和提示写进界面，
-    //      再让出一次事件循环去执行阻塞调用——旧实现里这两行和阻塞调用在同一个
-    //      同步块里，界面根本没机会重绘，看起来就是"点了没反应，然后突然好了"；
-    //   2) 保存期间禁止重复提交（pkexec 不能并发跑两次）。
-    // 为什么不按审计建议"用 Timer 轮询 saving"：阻塞的是 GUI 线程，定时器在冻结
-    // 期间根本不会触发，轮询只能看到进入前/返回后的两个值；真正异步要等 C++ 侧
-    // 把 save() 拆成异步，属 src/ 域，不在本次 QML 修复范围内。
-    Timer {
-        id: saveTimer
-        interval: 50          // 一帧多点，保证「保存中…」先画出来
-        repeat: false
-        onTriggered: page.commit()
+    // 文档 §0.1-9「联网策略由 root helper 写入」。
+    // 审计 P2「保存时同步等 pkexec，界面冻结最长 13 s」已修：C++ 侧
+    // NetworkPolicyController 现在提供 saveAsync() + saveFinished(ok, message)，
+    // 同步 save() 已废弃（会返回 ASYNC_ONLY）。这里只负责按钮忙碌态与结果展示。
+    Connections {
+        target: networkPolicy
+        function onSaveFinished(ok, message) {
+            page.saving = false
+            if (ok) {
+                adminPinField.text = ""
+                adminPinDialog.close()
+                page.resetDraft()
+                page.saveStatus = I18n.t("策略已保存并生效")
+            } else {
+                page.saveStatus = String(message || I18n.t("保存失败"))
+                adminPinField.text = ""
+            }
+        }
     }
 
-    // UI 入口：先把状态画出来，再进阻塞调用。
+    // UI 入口：立即返回，结果经 saveFinished 回来。
     function requestSave() {
         if (page.saving) return
         page.saving = true
         page.saveStatus = I18n.t("保存中…")
-        saveTimer.restart()
+        networkPolicy.saveAsync(page.draftApps, page.moduleDraft, adminPinField.text)
     }
 
-    // 真正落盘的同步实现。保持同步语义：网络策略页的 QML 用例在直接调用本函数
-    // 之后立刻断言后端已收到保存请求，不能把阻塞体挪进异步回调。
+    // 兼容旧调用名（QML 用例与页内按钮历史上调 commit()）。
     function commit() {
-        if (!page.saving) page.saving = true
-        const result = networkPolicy.save(page.draftApps, page.moduleDraft, adminPinField.text)
-        page.saving = false
-        if (result.ok) {
-            adminPinField.text = ""
-            adminPinDialog.close()
-            page.resetDraft()
-            page.saveStatus = I18n.t("策略已保存并生效")
-        } else {
-            page.saveStatus = String(result.error || I18n.t("保存失败"))
-            if (String(result.code) === "AUTH_FAILED" || String(result.code) === "RATE_LIMITED")
-                adminPinField.text = ""
-        }
+        requestSave()
     }
 
     // 外层直角底把设置页彻底盖住；圆角交给内层面板画。

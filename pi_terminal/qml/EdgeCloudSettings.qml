@@ -51,11 +51,17 @@ ColumnLayout {
         onTriggered: page.nowTick = Date.now()
     }
     readonly property bool pairLocked: edgePairing.lockedUntilMs > page.nowTick
+    // 真实兑换进行中（C++ 的 redeeming）：提交按钮置忙，取消仍然可用。
+    readonly property bool pairing: edgePairing.redeeming
     readonly property string pairLockedText: I18n.t("配对已锁定，%1 秒后可重试")
                                                     .arg(Math.max(0, Math.ceil((edgePairing.lockedUntilMs - page.nowTick) / 1000)))
 
     function pairErrorText(code) {
-        switch (String(code || "")) {
+        const text = String(code || "")
+        // 真实配对（C++ 异步链路）给的是可直接上屏的中文原因，本地校验给的是错误码。
+        // 中文原因不再套一层「配对失败：」，否则会变成「配对失败：边响应超时」。
+        if (text.length > 0 && /[^\x00-\x7F]/.test(text)) return text
+        switch (text) {
         case "LOCKED": return I18n.t("尝试次数太多，暂时锁定，请稍后再试")
         case "EXPIRED": return I18n.t("配对已过期，请重新发起配对")
         case "INVALID_CODE": return I18n.t("配对码不对，请核对边侧显示的数字")
@@ -78,25 +84,27 @@ ColumnLayout {
         }
     }
     function submitPairCode() {
+        if (page.pairing) return
         if (page.pairCode.length !== 6) return
         const r = edgePairing.submit(page.pairCode)
-        if (r.ok) {
-            // 宿主可能同步完成兑换，所以两种都判一下。
-            const done = edgePairing.paired
-            page.pairFailed = false
-            page.pairStatus = done ? I18n.t("配对成功")
-                                   : I18n.t("已提交，等待边确认…")
-            // 码已经交出去，输入框该收就收；键盘留在这儿只会挡住配对状态。
-            page.keyboardDismissed()
-            if (done)
-                page.notifyRequested(I18n.t("设备配对"),
-                                     I18n.t("已与边配对成功"), false)
-        } else {
+        if (!r.ok) {
             const message = page.pairErrorText(r.error)
             page.pairFailed = true
             page.pairStatus = message
             page.notifyRequested(I18n.t("设备配对"), message, true)
+            return
         }
+        page.pairFailed = false
+        // 码已经交出去，输入框该收就收；键盘留在这儿只会挡住配对状态。
+        page.keyboardDismissed()
+        if (edgePairing.paired) {
+            // 演示环境（宿主同步 confirm）不会发 completed，这里直接收尾。
+            page.pairStatus = I18n.t("配对成功")
+            page.notifyRequested(I18n.t("设备配对"), I18n.t("已与边配对成功"), false)
+            return
+        }
+        // 真实兑换是异步的：按钮按 edgePairing.redeeming 置忙，结果等 completed。
+        page.pairStatus = I18n.t("正在向边提交配对码…")
     }
     function cancelPairing() {
         edgePairing.cancel()
@@ -105,6 +113,23 @@ ColumnLayout {
         page.pairStatus = ""
         page.pairFailed = false
         page.keyboardDismissed()
+    }
+
+    // 真实兑换结束（C++ 的 completed）：成功/失败都在这里落到状态行与通知。
+    Connections {
+        target: edgePairing
+        function onCompleted(ok, error) {
+            if (ok || edgePairing.paired) {
+                page.pairFailed = false
+                page.pairStatus = I18n.t("配对成功")
+                page.notifyRequested(I18n.t("设备配对"), I18n.t("已与边配对成功"), false)
+                return
+            }
+            const message = page.pairErrorText(error)
+            page.pairFailed = true
+            page.pairStatus = message
+            page.notifyRequested(I18n.t("设备配对"), message, true)
+        }
     }
     function confirmUnpair() {
         page.confirmingUnpair = false
@@ -311,9 +336,9 @@ ColumnLayout {
                     objectName: "edgePairSubmitInline"
                     iconName: "s_check_circle"
                     compact: true
-                    text: I18n.t("提交配对码")
+                    text: page.pairing ? I18n.t("正在配对…") : I18n.t("提交配对码")
                     accent: true
-                    enabled: page.pairCode.length === 6
+                    enabled: page.pairCode.length === 6 && !page.pairing
                     onClicked: page.submitPairCode()
                 }
                 SettingsRowAction {

@@ -78,8 +78,18 @@ Item {
             clip: true
             model: pane.categories
             boundsBehavior: Flickable.StopAtBounds
-            // 默认皮肤的滚动条太粗，会压住分类名；触屏靠拖动即可。
-            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AlwaysOff }
+            // 13 个分类在 600 高的屏上只放得下 6 个左右：滚动条必须能自己露出来，
+            // 否则用户看不出下面还有内容（AlwaysOff 时没有任何可滚动提示）。
+            // 皮肤仍然很窄，不会压住分类名。
+            ScrollBar.vertical: ScrollBar {
+                policy: ScrollBar.AsNeeded
+                contentItem: Rectangle {
+                    implicitWidth: 4 * Theme.scaleFactor
+                    radius: width / 2
+                    color: Theme.outline
+                    opacity: 0.7
+                }
+            }
 
             delegate: Item {
                 required property var modelData

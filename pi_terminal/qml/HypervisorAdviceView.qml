@@ -35,12 +35,13 @@ Item {
         }
     }
 
-    ColumnLayout {
+    Column {
         id: column
         width: parent.width
         spacing: Theme.gap / 2
 
         RowLayout {
+            width: parent.width
             Layout.fillWidth: true
             spacing: Theme.gap / 2
             MaterialIcon {
@@ -63,6 +64,7 @@ Item {
         }
 
         CarText {
+            width: parent.width
             Layout.fillWidth: true
             text: "Computed by the local HyperVisor from the last 24 hours. Reference only, not a diagnosis."
             color: Theme.outline
@@ -71,6 +73,7 @@ Item {
         }
 
         RowLayout {
+            width: parent.width
             Layout.fillWidth: true
             spacing: Theme.gap / 2
             CarField {
@@ -93,6 +96,7 @@ Item {
         }
 
         CarText {
+            width: parent.width
             Layout.fillWidth: true
             visible: view.lastError !== ""
             text: view.lastError
@@ -102,6 +106,7 @@ Item {
         }
 
         CarText {
+            width: parent.width
             Layout.fillWidth: true
             visible: view.busy
             text: "Reading records and computing advice…"
@@ -110,10 +115,15 @@ Item {
         }
 
         Repeater {
+            width: parent.width
             model: view.items
             delegate: Rectangle {
                 required property var modelData
-                Layout.fillWidth: true
+                // Repeater 的 delegate 不是 ColumnLayout 的直接子项，Layout.fillWidth
+                // 在这里不生效，宽度会退化成 0：卡片内部按 1px 宽度逐字换行，
+                // 高度爆炸后反推外层，实测报 "Layout polish loop detected"。
+                // 直接给稳定宽度（根 Item 的宽度）。
+                width: view.width
                 implicitHeight: adviceColumn.implicitHeight + Theme.gap * 2
                 radius: Theme.shapeMedium
                 color: Theme.surface
@@ -162,6 +172,7 @@ Item {
         }
 
         CarText {
+            width: parent.width
             Layout.fillWidth: true
             visible: view.available && !view.busy && view.items.length === 0
             text: "No advice yet. Hit Refresh to read the latest records."

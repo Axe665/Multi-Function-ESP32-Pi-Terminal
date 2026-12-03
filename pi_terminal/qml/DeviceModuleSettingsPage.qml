@@ -600,6 +600,9 @@ ColumnLayout {
                     delegate: SettingsRow {
                         id: bridgeRow
                         required property var modelData
+                        // 声明了 required property 之后，Qt 6 不再提供隐式 index，
+                        // 下面的 showDivider 会报 "index is not defined"。
+                        required property int index
                         readonly property string actionKey: "bridge:" + modelData.fingerprint
                         showDivider: index > 0
                         title: modelData.bridgeId

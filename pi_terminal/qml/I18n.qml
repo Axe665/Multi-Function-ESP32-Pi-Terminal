@@ -2,16 +2,38 @@ pragma Singleton
 import QtQuick
 
 QtObject {
-    readonly property bool english: systemTools.uiLanguage === "en"
+    // systemTools 是宿主注入的 context property；单元测试/独立预览里可能没有。
+    // 直接引用会在日志里刷 ReferenceError，这里按「没注入 = 中文」静默回落。
+    readonly property bool english: (typeof systemTools !== "undefined" && systemTools)
+                                   ? systemTools.uiLanguage === "en" : false
+    // 英文模式的「子串替换」需要一张按长度降序的键表。原来每次调 t() 都跑
+    // Object.keys + filter + sort（词表 1400+ 条，一次几十毫秒），设置页一次
+    // 重建就是几百次调用。词表是常量，所以只构建一次、之后复用。
+    // 惰性：中文界面根本走不到这里，空缓存不付任何代价。
+    property var sortedKeysCache: null
+    function sortedKeys() {
+        if(sortedKeysCache===null)
+            sortedKeysCache=Object.keys(words).filter(function(key){return key.length>2})
+                                        .sort(function(a,b){return b.length-a.length})
+        return sortedKeysCache
+    }
     function t(text) {
         if(!english || !text)return text
         if(words[text]!==undefined)return words[text]
         let result=text
-        const keys=Object.keys(words).filter(function(key){return key.length>2}).sort(function(a,b){return b.length-a.length})
+        const keys=sortedKeys()
         for(let key of keys)if(result.indexOf(key)>=0)result=result.split(key).join(words[key])
         return result
     }
     readonly property var words: ({
+        // 2026-12 审计修复新增的异步状态文案（保存/配对/重验/导出）。
+        "完成后立即生效":"Takes effect right away",
+        "正在配对…":"Pairing…",
+        "正在向边提交配对码…":"Submitting the pairing code to the edge…",
+        "验证中…":"Verifying…",
+        "尝试次数过多，请稍后再试":"Too many attempts. Try again later.",
+        "导出中…":"Exporting…",
+        "策略已保存并生效":"Policy saved and applied",
         // 设备绑定（DeviceBindingDialogs.qml）：缺这些键时英文模式会回落中文。
         // 设置「显示与个性化」分类卡片：英文模式下这几条原来整片回落成中文。
         "语言":"Language",
@@ -106,8 +128,6 @@ QtObject {
         "WiFi 密码（选中网络后填）":"Wi-Fi password (fill after picking a network)",
         "点「扫描 WiFi」列出网络。连接后系统保持 WiFi 优先，掉线 30 秒内切有线。":"Tap Scan Wi-Fi to list networks. Wi-Fi stays preferred; wired takes over within 30 seconds after a drop.",
         "当前 WiFi：%1":"Wi-Fi: %1",
-        "WiFi：已连接":"Wi-Fi: connected",
-        "WiFi：未连接":"Wi-Fi: not connected",
         "边：已配对 %1":"Edge: paired %1",
         "边：未配对":"Edge: not paired",
         "边：未配置":"Edge: not configured",
@@ -117,7 +137,6 @@ QtObject {
         "WiFi 配网、局域网发现与配对码都在「设置 → 网络连接管理」。":"Wi-Fi setup, LAN discovery and the pairing code are all in Settings -> Network.",
         "建议链路与端侧模型":"Advice pipeline and on-device model",
         "WiFi 与配对状态（在设置里修改）":"Wi-Fi and pairing status (change in Settings)",
-        "设备级状态（证书、磁盘、局域网）在「设置」里查看。":"Device-level status (certificate, disk, LAN) is in Settings.",
         "恢复默认（个性化开、群体分析关、L1-out 开）":"Restore defaults (personalization on, group analytics off, L1-out on)",
         "已恢复默认":"Defaults restored",
         "个性化开、群体分析关、L1-out 开":"Personalization on, group analytics off, L1-out on",
@@ -495,7 +514,7 @@ QtObject {
         "立即校时":"Sync now",
         "自动校时失败不会打断使用；只有手动点「立即校时」失败时才弹窗说明原因。":"Automatic sync failures never interrupt you; only a manual \"Sync now\" failure shows a dialog.",
         "正在校时":"Syncing",
-        // TimeSyncSettingsPage.qml：进行态文案与分组标题。
+        // 校时页：进行态文案与分组标题。
         "校时中…":"Syncing…",
         "校时":"Time sync",
         "手动校时":"Sync manually",
@@ -748,7 +767,6 @@ QtObject {
         "天气联网":"Weather online",
         "网络校时":"Network time",
         "本地音乐、本地视频、文件与模块的局域网链路不受影响。":"Local music, local video, files and the module LAN link are unaffected.",
-        "关闭联网权限？":"Turn off network access?",
         "浏览器、音乐、网络电视、天气、校时与更新都不会再发起外网请求，正在播放的在线内容会立即停止。本地文件播放不受影响。":"Browser, music, internet TV, weather, time sync and updates will stop reaching the internet, and anything streaming will stop immediately. Local playback is unaffected.",
         "热点状态与供电":"Hotspot status and power",
         "供电":"Power",
@@ -1245,9 +1263,7 @@ QtObject {
         "有线网卡":"Ethernet adapter",
         "未检测到":"Not detected",
         "；":"; ",
-        "管理各功能联网":"Manage app access",
         "各功能联网权限":"Network access by app",
-        "各功能联网":"Network by app",
         "关掉某一项只影响该功能":"Each switch only affects its own feature",
         "打开网页时才会用到":"Used when you open web pages",
         "在线歌曲、封面与歌词":"Online songs, covers and lyrics",

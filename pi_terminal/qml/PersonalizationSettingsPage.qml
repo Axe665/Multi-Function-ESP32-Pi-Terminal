@@ -58,6 +58,25 @@ Item {
         }
         wallpaperPickerRequested()
     }
+
+    // 桌宠彩蛋入口：旧「个性化」卡片（SettingsGroup）的标题连点 5 次随旧设置栈
+    // 一起被删掉，彩蛋菜单因此没有任何 UI 入口。这里在「设置样式」分组标题上
+    // 重建同样的入口：连点 5 次、2 秒内有效，超时重新计数。
+    property int titleTapCount: 0
+    property double titleTapLastMs: 0
+    readonly property int titleTapTarget: 5
+    function registerTitleTap() {
+        const now = Date.now()
+        if (now - titleTapLastMs > 2000)
+            titleTapCount = 0
+        titleTapLastMs = now
+        titleTapCount += 1
+        if (titleTapCount < titleTapTarget)
+            return
+        titleTapCount = 0
+        if (hostWindow && typeof hostWindow.openPetEasterEggMenu === "function")
+            hostWindow.openPetEasterEggMenu()
+    }
     // 助手面板的打开动画：slide = 从左侧滑入，zoom = 左下角等比放大。
     // 存 systemTools 设置，宿主 Main 接这个信号同步它的 advicePanelAnimation。
     signal panelAnimationPicked(string style)
@@ -109,6 +128,9 @@ Item {
             SettingsSection {
                 Layout.fillWidth: true
                 title: I18n.t("设置样式")
+                // 彩蛋入口（桌宠菜单）：连点标题 5 次，见 page.registerTitleTap()。
+                titleClickable: true
+                onTitleClicked: page.registerTitleTap()
 
                 // 布局：决定整个设置页是左右分栏还是全屏列表
                 SettingsRow {

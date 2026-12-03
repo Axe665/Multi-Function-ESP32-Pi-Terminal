@@ -18,10 +18,10 @@ import QtQuick.Layouts
 //   不直接调 gate 的 setter：那会绕过 PIN 重验，而且保存成功后 applyToGate()
 //   又按策略回灌，两条写路径互相打回，表现就是"点了没反应"。
 // - 第三方模块（broker 联网 / 家目录只读）同样进草稿（moduleDraft），随保存一起写。
-// - 保存是同步 Q_INVOKABLE（NetworkPolicyController::save → pkexec helper，
-//   waitForStarted(5000)+waitForFinished(8000)，最坏 13 s），QML 单线程，阻塞期间
-//   事件循环不转。所以这里能做的只有：先把整页忙碌层画出来，再让出事件循环进阻塞
-//   调用（见 saveTimer）；C++ 改成异步不在 QML 范围内。
+// - 保存是异步的：networkPolicy.saveAsync() 立即返回，管理员 PIN 重验走
+//   KdfClient 子进程、写盘走 QProcess::finished，结果经 saveFinished 回传。
+//   本页只负责「置忙 → 等信号 → 显示结果」，不再用定时器抢一帧遮盖，
+//   也不会再出现「点了没反应、13 秒后突然好了」。
 //
 // 反馈收敛：旧实现把保存结果同时画在标题栏、详情页头、PIN 弹窗三处。这里只留
 // 两处——保存分组下的状态行（结果）+ PIN 弹窗里的错误行（重开后追因）。
@@ -231,10 +231,10 @@ Item {
         adminPinDialog.open()
     }
 
-    // UI 入口：先把忙碌态画出来，再进阻塞调用。
-    // 旧实现把 saving=true 和阻塞调用放在同一个同步块里，界面根本没机会重绘，
-    // 看起来就是"点了没反应，13 秒后突然好了"。这里先关弹窗、置忙碌，等弹窗
-    // 退场动画走完（Material exit 220 ms）再让出到 saveTimer 里执行。
+    // UI 入口：确认 PIN 后立即发起异步保存，界面马上回到「保存中」并保持可交互。
+    // 旧实现先在同步块里置忙碌、再靠 320 ms 定时器抢一帧遮盖，本质仍是主线程
+    // 冻结 13 s。现在管理员 PIN 重验走 KdfClient、写盘走 QProcess 异步，
+    // 结果经 networkPolicy.saveFinished 回来。
     function requestSave() {
         if (page.saving) return
         if (adminPinField.text.length < 6) return
@@ -242,38 +242,17 @@ Item {
         page.saveOk = false
         page.confirmingOff = false
         adminPinDialog.close()
-        saveTimer.restart()
+        networkPolicy.saveAsync(page.draftApps, page.moduleDraft, adminPinField.text)
     }
 
-    // 真正落盘的同步实现（保持旧语义：调用返回时后端已经收到保存请求）。
-    function commit() {
-        if (!page.saving) page.saving = true
-        const result = networkPolicy.save(page.draftApps, page.moduleDraft, adminPinField.text)
-        page.saving = false
-        if (result && result.ok) {
-            adminPinField.text = ""
-            page.resetDraft()
-            page.saveOk = true
-            page.saveStatus = I18n.t("策略已保存并生效")
-        } else {
-            const code = result ? String(result.code) : ""
-            page.saveOk = false
-            page.saveStatus = result && result.error
-                ? String(result.error) : I18n.t("保存失败")
-            if (code === "AUTH_FAILED" || code === "RATE_LIMITED")
-                adminPinField.text = ""
-            // 失败后把弹窗拉回来，错误就地显示（同一状态只在这两处出现）。
-            adminPinDialog.open()
-        }
-    }
-
-    // 旧实现用 50 ms 抢一帧；Material 弹窗退场是 220 ms，冻结时会把半透明的
-    // 弹窗留在屏幕上，所以留 320 ms（退场 + 一两帧余量）。
-    Timer {
-        id: saveTimer
-        interval: 320
-        repeat: false
-        onTriggered: page.commit()
+    // C++ reauthMessage() 的文案对本页是契约：只有「重验类」失败需要重开 PIN
+    // 弹窗（helper/写盘/解析失败重输 PIN 也没用，只在页面上显示结果）。
+    function isReauthFailure(message) {
+        const text = String(message || "")
+        return text.indexOf("PIN") >= 0
+            || text.indexOf("尝试次数") >= 0
+            || text.indexOf("会话") >= 0
+            || text.indexOf("正在验证") >= 0
     }
 
     // 页面（段）第一次创建时拉一次策略与模块列表。SettingsSegmented 切段会销毁
@@ -288,6 +267,24 @@ Item {
         target: networkPolicy
         function onChanged() {
             if (!page.dirty) page.resetDraft()
+        }
+        function onSaveFinished(ok, message) {
+            page.saving = false
+            if (ok) {
+                adminPinField.text = ""
+                page.resetDraft()
+                page.saveOk = true
+                page.saveStatus = I18n.t("策略已保存并生效")
+                return
+            }
+            page.saveOk = false
+            const text = String(message || "")
+            page.saveStatus = text !== "" ? text : I18n.t("保存失败")
+            if (page.isReauthFailure(text)) {
+                // 重验失败：清掉明文 PIN，把弹窗拉回来就地显示错误。
+                adminPinField.text = ""
+                adminPinDialog.open()
+            }
         }
     }
 
@@ -575,7 +572,7 @@ Item {
                     wrapMode: Text.Wrap
                     fontPixelSize: Theme.fontGroup
                     subdued: true
-                    text: I18n.t("写入策略，最长 13 秒")
+                    text: I18n.t("完成后立即生效")
                 }
             }
         }
@@ -583,9 +580,9 @@ Item {
 
     // ------------------------------------------------------------------ 窗口级输入闸
     // 忙碌层是本页的一块 Item，盖得住页面内容，但盖不住设置页顶部那条段切换栏
-    // （「WiFi / 权限 / 热点」在 SettingsPage 那层，不在本页）。点保存到真正进阻塞
-    // 调用之间有 320 ms（等 PIN 弹窗退场，Material exit 是 220 ms）；这期间如果
-    // 切走段，本页连同 saveTimer 一起被销毁，保存就静默丢了。所以在窗口层再压一块
+    // （「WiFi / 权限 / 热点」在 SettingsPage 那层，不在本页）。保存是异步的，
+    // 但请求在途时仍要挡住段切换：切走段会销毁本页，saveFinished 就没人收了
+    // （策略照样写盘，界面却看不到结果）。所以在窗口层再压一块
     // 透明的输入闸；没有窗口（单测/预览）时退回到本页，行为不变。
     Item {
         id: inputBlocker

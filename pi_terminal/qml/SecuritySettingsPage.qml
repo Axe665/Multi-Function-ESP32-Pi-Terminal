@@ -43,6 +43,11 @@ ColumnLayout {
     property bool confirmingDelete: false
     property bool confirmingExport: false
 
+    // HypervisorClient 的删除/导出已改成信号驱动（旧同步 API 已删）：
+    // 请求发出后置忙，结果经 deleteAnalyticsFinished / exportFinished 回来再恢复。
+    property bool analyticsBusy: false
+    property bool exportBusy: false
+
     // U 盘导出：展开态与结果显示都由本页持有，导出动作仍走宿主窗口的既有实现。
     property bool usbExpanded: false
     property string usbExportResult: ""
@@ -178,26 +183,53 @@ ColumnLayout {
 
     function deleteMyAnalytics() {
         root.confirmingDelete = false
-        const result = hypervisorClient.deleteMyAnalytics()
-        if (result.ok)
+        if (root.analyticsBusy) return
+        root.analyticsBusy = true
+        // 结果经 deleteAnalyticsFinished(result) 回传（result.ok / removed / error）。
+        hypervisorClient.requestDeleteMyAnalytics()
+    }
+
+    function onDeleteAnalyticsFinished(result) {
+        root.analyticsBusy = false
+        const ok = result && result.ok === true
+        if (ok)
             root.notifyUser(I18n.t("已删除"), I18n.t("已按你的假名删除聚合贡献，其他用户不受影响"),
                             false, I18n.t("HyperVisor"), "s_shield")
         else
-            root.notifyUser(I18n.t("删除失败"), result.error || I18n.t("不可用"),
+            root.notifyUser(I18n.t("删除失败"),
+                            String((result && result.error) || I18n.t("不可用")),
                             true, I18n.t("HyperVisor"), "s_shield")
     }
 
     function exportOwnData() {
         root.confirmingExport = false
-        const result = hypervisorClient.exportL0()
-        if (result.ok)
-            root.notifyUser(I18n.t("已导出"),
-                            result.truncated ? I18n.t("仅导出前 5000 条：%1").arg(result.path)
-                                             : result.path,
-                            false, I18n.t("HyperVisor"), "s_shield")
-        else
-            root.notifyUser(I18n.t("导出失败"), result.error || I18n.t("不可用"),
+        if (root.exportBusy) return
+        root.exportBusy = true
+        // 结果经 exportFinished(ok, pathOrError) 回传；L0 是否触顶另查 exportTruncated()。
+        hypervisorClient.requestExportL0()
+    }
+
+    function onExportFinished(ok, pathOrError) {
+        root.exportBusy = false
+        if (!ok) {
+            root.notifyUser(I18n.t("导出失败"),
+                            String(pathOrError || I18n.t("不可用")),
                             true, I18n.t("HyperVisor"), "s_shield")
+            return
+        }
+        // 触顶标记在信号发出时已经写定（HypervisorClient 保留最近一次结果）。
+        const truncated = hypervisorClient.exportTruncated()
+        root.notifyUser(I18n.t("已导出"),
+                        truncated ? I18n.t("仅导出前 5000 条：%1").arg(String(pathOrError))
+                                  : String(pathOrError),
+                        false, I18n.t("HyperVisor"), "s_shield")
+    }
+
+    // HypervisorClient 的异步结果入口（旧同步返回值已删）。
+    Connections {
+        target: typeof hypervisorClient !== "undefined" ? hypervisorClient : null
+        function onDeleteAnalyticsFinished(result) { root.onDeleteAnalyticsFinished(result) }
+        function onExportFinished(ok, pathOrError) { root.onExportFinished(ok, pathOrError) }
     }
 
     function exportToUsb(deviceId) {
@@ -496,12 +528,14 @@ ColumnLayout {
                         iconName: "s_trash"
                         label: I18n.t("删除")
                         visible: !root.confirmingDelete
+                        enabled: !root.analyticsBusy
                         onClicked: root.confirmingDelete = true
                     }
                     IconButton {
                         iconName: "s_check_circle"
-                        label: I18n.t("确认")
+                        label: root.analyticsBusy ? I18n.t("删除中…") : I18n.t("确认")
                         visible: root.confirmingDelete
+                        enabled: !root.analyticsBusy
                         onClicked: root.deleteMyAnalytics()
                     }
                     IconButton {
@@ -523,13 +557,15 @@ ColumnLayout {
                         iconName: "s_download"
                         label: I18n.t("导出")
                         visible: !root.confirmingExport
+                        enabled: !root.exportBusy
                         onClicked: root.confirmingExport = true
                     }
                     IconButton {
                         objectName: "exportConfirmOk"
                         iconName: "s_check_circle"
-                        label: I18n.t("确认")
+                        label: root.exportBusy ? I18n.t("导出中…") : I18n.t("确认")
                         visible: root.confirmingExport
+                        enabled: !root.exportBusy
                         onClicked: root.exportOwnData()
                     }
                     IconButton {
