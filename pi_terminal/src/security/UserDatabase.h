@@ -78,6 +78,12 @@ public:
     // （UserDatabase::appendModuleRecord / ModuleDataApi::append）。这里保留
     // 可见性仅因为迁移前的旧库、测试与 headless mock 仍在使用；新调用一律
     // 视为缺陷。彻底降为 private 需要同步改 app/HeadlessMain.cpp 与 tests/。
+    //
+    // 方案 §3.4「旧表保留 30 天只读」：旧三表上有 BEFORE INSERT/UPDATE/DELETE
+    // 触发器（RAISE(ABORT,'legacy_table_readonly')），所以这三个入口**不再写
+    // 旧表**，而是转成内置 legacy schema（sample.environment /
+    // measurement.blood_pressure / reading.generic）写进 module_records；
+    // 对应查询（queryRecent/queryMeasurements/queryReadings）两边都读。
     Q_DECL_DEPRECATED_X("旧三表已转只读兼容；新代码请写 module_records（appendModuleRecord）")
     bool appendSample(const SensorSample &sample);
 
@@ -194,12 +200,27 @@ public:
 
     // 实际保留期口径（第 8 条：产品已定，保持现状 —— 用户选择优先于模块声明）：
     //   userRetentionDays > 0  -> 删除 recorded_at 早于 now - min(userRetentionDays, retention_days) 的行
-    //   userRetentionDays <= 0 -> 用户选了「永久保留」，不删任何行
+    //   userRetentionDays <= 0 -> 按记录自带的 retention_days 清理（文档 §3.2 口径）。
+    // 「永久保留」由调用方在 userRetentionDays==0 时跳过（pruneModuleRecordsIfDue
+    // 与 appendModuleRecord 的节流路径都已这样处理），不放在本方法里。
     // 旧注释写成 userRetentionDays==0 ? retention_days : min(...)，与实现相反。
     // 用记录里的 retention_days，未打开模块也能被正确清理。返回删除行数。
     // moduleId>0 时只清理该模块自己的记录（方案 §3.3 跨模块隔离）。
     int pruneModuleRecords(qint64 nowMs, int userRetentionDays, int moduleId = 0,
                            const QString &instance = {}) const;
+
+    // 方案 §3.2 的模块保留期没有「调用方」的兜底实现（P1）：
+    // pruneModuleRecords 只被宿主登录/切用户时调过，模块持续写入时不会清理。
+    // 现在 appendModuleRecord 内部按模块节流触发（每 100 次写或 10 min 一次），
+    // 并在 openForSession（登录成功）时一次性清一遍。forceAll=true 忽略节流。
+    // 返回删除行数。
+    int pruneModuleRecordsIfDue(bool forceAll = false);
+
+    // 用户显式保留期（天）：>0 = 用户设置的上限；0 = 永久保留（不自动清理）；
+    // <0（默认）= 未设置，按每条记录自带的 retention_days 清理（文档 §3.2 口径）。
+    // 宿主在登录/改设置时调用；不调用时按文档默认真空行为执行。
+    void setUserRetentionDays(int days) { userRetentionDays_ = days; }
+    int userRetentionDays() const { return userRetentionDays_; }
 
     // 首次登录迁移旧三表到 module_records；幂等。旧表不删除。
     bool migrateLegacyRecords();
@@ -207,6 +228,17 @@ public:
     bool legacyMigrationFailed() const { return legacyMigrationFailed_; }
     // 方案 §3.4：旧表迁移后保留 30 天只读，到期 DROP（返回删除的表数）。
     int pruneLegacyTables(qint64 nowMs, int retentionDays = 30);
+
+    // 方案 §8.3「可删除」：purgeUserData 原来在 GUI 线程同步跑 7 表 DELETE +
+    // VACUUM（VACUUM 要把整库重写一遍，Pi 上数百 ms，删除期间界面冻住）。
+    // 现在只把 VACUUM 延后：事务里写 meta('vacuum_pending')，真正的 VACUUM 由
+    // 下一次 openForSession（登录）或外部显式调用本方法执行。
+    // 返回 true 表示本次真的执行了 VACUUM（并把标记清掉）。
+    bool vacuumIfPending();
+
+    // 旧三表是否仍存在（迁移兼容期内为 true，30 天后 DROP 变 false）。
+    // 触发器只在表存在时创建，所以外部也能用它判断"旧表只读"是否生效。
+    bool legacyTablesPresent() const;
 
     // 备份/恢复：当前打开用户的全部 module_records。
     QVector<ModuleRecord> allModuleRecords() const;
@@ -321,6 +353,21 @@ public:
 
 private:
     bool checkCipherMajor(const QString &currentMajor);
+    // 方案 §3.4：对 samples/measurements/readings 建 BEFORE INSERT/UPDATE/DELETE
+    // 触发器（RAISE(ABORT,'legacy_table_readonly')）。表不存在（已 DROP）时跳过。
+    // DELETE 例外：宿主自己的「删除我的数据」/保留期清理要能删，
+    // 通过 legacy_maintenance 表的显式授权行放行（一次性、同事务、不落盘）。
+    bool installLegacyReadonlyTriggers();
+    bool legacyTableExists(const QString &table) const;
+    // 打开/关闭 legacy 表的 DELETE 维护窗口。必须在调用方的事务内成对使用，
+    // 这样进程崩溃时授权行随事务回滚，不会留下"旧表可删"的持久后门。
+    bool setLegacyMaintenanceMode(bool enable);
+    // 方案 §3.2：appendModuleRecord 内部的节流清理状态（每模块一份）。
+    struct PruneState {
+        int writes = 0;
+        qint64 lastPruneMs = 0;
+        QString instance;
+    };
 
     QString root_;
     class AuditLog *audit_ = nullptr;
@@ -328,6 +375,9 @@ private:
     SqlCipherStore *store_ = nullptr;
     bool externalWritesBlocked_ = false;
     bool legacyMigrationFailed_ = false;
+    // 方案 §3.2：用户显式保留期（天）。<0 = 未设置（按记录 retention_days）。
+    int userRetentionDays_ = -1;
+    QHash<int, PruneState> pruneState_;
     // 第 3 条：打开被拒的明确原因（如库 schema 比本程序新）。
     // 打开失败时 store_ 已被销毁，只有它能区分「key 错」与「版本不兼容」。
     QString openErrorCode_;

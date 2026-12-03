@@ -16,7 +16,9 @@
 #include <QSslCertificate>
 #include <QSslConfiguration>
 #include <QSslKey>
+#include <QStringList>
 #include <QTimer>
+#include <cmath>
 
 namespace hypervisor {
 
@@ -46,6 +48,94 @@ bool isLoopbackHost(const QString &host)
 qint64 backoffMs(int tries)
 {
     return qMin(3600000LL, 60000LL << qMin(qMax(tries, 1), 6));
+}
+
+// ---- telemetry.v1 白名单（与 contracts/wire/telemetry.v1.json 一一对应）----
+// 出端载荷只允许出现这些键。新增端内字段不需要再来这里"补黑名单"：
+// 白名单没声明过的东西一律不会出端（fail-closed）。
+
+bool isFiniteNumber(const QJsonValue &value)
+{
+    return value.isDouble() && std::isfinite(value.toDouble());
+}
+
+// 契约里 type=integer 的字段：QJsonValue 只有 double，要求"整数值"。
+bool isIntegerValue(const QJsonValue &value)
+{
+    if (!isFiniteNumber(value)) return false;
+    const double number = value.toDouble();
+    return number == std::floor(number);
+}
+
+QStringList aggregateFieldNames()
+{
+    return {QStringLiteral("metric"), QStringLiteral("module_id"),
+            QStringLiteral("n_subjects"), QStringLiteral("n_samples"),
+            QStringLiteral("mean"), QStringLiteral("slope"), QStringLiteral("z"),
+            QStringLiteral("k")};
+}
+
+// 单条 aggregate：白名单重建 + 必填/类型校验。不合法返回空对象（整行丢弃）。
+QJsonObject rebuildAggregate(const QJsonObject &source)
+{
+    if (!source.value(QStringLiteral("metric")).isString()) return {};
+    if (!isIntegerValue(source.value(QStringLiteral("module_id")))) return {};
+    if (!isIntegerValue(source.value(QStringLiteral("n_subjects")))) return {};
+    if (!isIntegerValue(source.value(QStringLiteral("n_samples")))) return {};
+    if (!isFiniteNumber(source.value(QStringLiteral("mean")))) return {};
+    if (!isFiniteNumber(source.value(QStringLiteral("slope")))) return {};
+    if (!isFiniteNumber(source.value(QStringLiteral("z")))) return {};
+    if (!isIntegerValue(source.value(QStringLiteral("k")))) return {};
+    QJsonObject out;
+    for (const QString &name : aggregateFieldNames())
+        out.insert(name, source.value(name));
+    return out;
+}
+
+QJsonObject rebuildAdviceItem(const QJsonObject &source)
+{
+    if (!source.value(QStringLiteral("text")).isString()) return {};
+    const QString risk = source.value(QStringLiteral("risk")).toString();
+    if (risk != QLatin1String("info") && risk != QLatin1String("watch")
+        && risk != QLatin1String("alert"))
+        return {};
+    if (!isFiniteNumber(source.value(QStringLiteral("confidence")))) return {};
+    QJsonObject out{
+        {QStringLiteral("text"), source.value(QStringLiteral("text"))},
+        {QStringLiteral("risk"), risk},
+        {QStringLiteral("confidence"), source.value(QStringLiteral("confidence"))},
+    };
+    // source 是可选字段，但只能是 local/api；端内其它值（或缺失）不入包。
+    const QString adviceSource = source.value(QStringLiteral("source")).toString();
+    if (adviceSource == QLatin1String("local") || adviceSource == QLatin1String("api"))
+        out.insert(QStringLiteral("source"), adviceSource);
+    return out;
+}
+
+QJsonObject rebuildWindow(const QJsonObject &source)
+{
+    if (!isIntegerValue(source.value(QStringLiteral("from")))) return {};
+    if (!isIntegerValue(source.value(QStringLiteral("to")))) return {};
+    if (!isIntegerValue(source.value(QStringLiteral("step_ms")))) return {};
+    return QJsonObject{
+        {QStringLiteral("from"), source.value(QStringLiteral("from"))},
+        {QStringLiteral("to"), source.value(QStringLiteral("to"))},
+        {QStringLiteral("step_ms"), source.value(QStringLiteral("step_ms"))},
+    };
+}
+
+QJsonObject rebuildPrivacy(const QJsonObject &source)
+{
+    // privacy 是出端最小的隐私声明：缺了它宁可不发（不能发"没写隐私元数据"的包）。
+    if (!isIntegerValue(source.value(QStringLiteral("k")))) return {};
+    if (source.value(QStringLiteral("pseudonym")).toString() != QLatin1String("hmac16")) return {};
+    const QJsonValue raw = source.value(QStringLiteral("raw"));
+    if (!raw.isBool() || raw.toBool()) return {};
+    return QJsonObject{
+        {QStringLiteral("k"), source.value(QStringLiteral("k"))},
+        {QStringLiteral("pseudonym"), QStringLiteral("hmac16")},
+        {QStringLiteral("raw"), false},
+    };
 }
 }  // namespace
 
@@ -168,13 +258,17 @@ int OutboxSender::flush(AnalyticsStore &store, qint64 nowMs)
         for (const AnalyticsStore::OutboxRow &row : rows) {
             // 方案 §8.3：payload 里的 _subjects 是端内「删除权」用的内部字段，
             // 出端前必须剔除 —— 边/云的 Aggregate 契约不允许额外字段。
+            // 第 8 条：改成「按 telemetry.v1 白名单重建」（fail-closed），
+            // 只认契约里声明过的字段，端内字段无论叫什么、在哪一层都不会出端。
             const QByteArray stored = row.payload.toUtf8();
             const QJsonObject stored_batch = QJsonDocument::fromJson(stored).object();
-            const QJsonObject batch = stripInternalFields(stored_batch);
+            const QJsonObject rebuilt = rebuildContractPayload(stored_batch);
+            const QJsonObject batch = rebuilt.isEmpty() ? rebuilt
+                                                        : stripInternalFields(rebuilt);
             if (batch.isEmpty()) {
-                // 剔不掉内部字段（或 payload 根本不是对象）：宁可不发，也不能
-                // 把 `_` 开头的端内字段随批次带出端。原实现在这里回退成原始
-                // payload，等于把「剔除失败」直接变成「泄漏出端」。
+                // 重建不出合法批次（或剔不掉内部字段）：宁可不发，也不能
+                // 把端内字段随批次带出端。原实现在这里回退成原始 payload，
+                // 等于把「剔除失败」直接变成「泄漏出端」。
                 qWarning("outbox: refusing to publish batch %lld (unclean payload)",
                          static_cast<long long>(row.id));
                 ++failed_;
@@ -409,10 +503,13 @@ void OutboxSender::send(AnalyticsStore &store, const AnalyticsStore::OutboxRow &
     // 「删除权」用的内部字段，边/云的 Aggregate 契约 additionalProperties=false，
     // 带上它整批会被拒收，同时把假名前缀泄漏出端。原实现只有 MQTT 分支做了
     // stripInternalFields，HTTPS 兜底分支直接发原始 payload。
+    // 第 8 条：两条分支都先按 telemetry.v1 白名单重建，再跑一次剔除做二道防线。
     const QJsonObject storedBatch = QJsonDocument::fromJson(row.payload.toUtf8()).object();
-    const QJsonObject stripped = stripInternalFields(storedBatch);
+    const QJsonObject rebuilt = rebuildContractPayload(storedBatch);
+    const QJsonObject stripped = rebuilt.isEmpty() ? rebuilt : stripInternalFields(rebuilt);
     if (stripped.isEmpty()) {
-        // 同 MQTT 分支：剔除失败即放弃本次发送（fail-closed），不回退原始 payload。
+        // 同 MQTT 分支：重建不出合法批次即放弃本次发送（fail-closed），
+        // 不回退原始 payload。
         qWarning("outbox: refusing to POST batch %lld (unclean payload)",
                  static_cast<long long>(row.id));
         ++failed_;
@@ -515,6 +612,65 @@ bool hasInternalFields(const QJsonValue &value)
 }
 
 }  // namespace
+
+QJsonObject hypervisor::OutboxSender::rebuildContractPayload(const QJsonObject &batch)
+{
+    // 根骨架先过关：schema 不是 telemetry.v1 就不知道边该按哪份契约解析，
+    // 宁可整批不发（fail-closed），而不是"看起来像就发"。
+    if (batch.value(QStringLiteral("schema")).toString() != QLatin1String("orpi.telemetry.v1"))
+        return {};
+    const QJsonValue deviceId = batch.value(QStringLiteral("device_id"));
+    const QJsonValue edgeId = batch.value(QStringLiteral("edge_id"));
+    if (!deviceId.isString() || !edgeId.isString()) return {};
+    if (!isIntegerValue(batch.value(QStringLiteral("sent_at")))) return {};
+
+    const QJsonObject window = rebuildWindow(batch.value(QStringLiteral("window")).toObject());
+    if (window.isEmpty()) return {};
+    const QJsonObject privacy = rebuildPrivacy(batch.value(QStringLiteral("privacy")).toObject());
+    if (privacy.isEmpty()) return {};
+
+    QJsonArray aggregates;
+    const QJsonArray sourceAggregates = batch.value(QStringLiteral("aggregates")).toArray();
+    for (const QJsonValue &value : sourceAggregates) {
+        if (!value.isObject()) continue;
+        const QJsonObject row = rebuildAggregate(value.toObject());
+        if (row.isEmpty()) {
+            qWarning("outbox: dropping aggregate row not matching telemetry.v1");
+            continue;
+        }
+        aggregates.append(row);
+    }
+    if (aggregates.isEmpty()) {
+        qWarning("outbox: no contract-valid aggregates left, refusing batch");
+        return {};
+    }
+
+    QJsonObject out{
+        {QStringLiteral("schema"), QStringLiteral("orpi.telemetry.v1")},
+        {QStringLiteral("device_id"), deviceId},
+        {QStringLiteral("edge_id"), edgeId},
+        {QStringLiteral("sent_at"), batch.value(QStringLiteral("sent_at"))},
+        {QStringLiteral("window"), window},
+        {QStringLiteral("aggregates"), aggregates},
+        {QStringLiteral("privacy"), privacy},
+    };
+    // advice 是可选数组：只保留契约允许的字段，行不合规就丢该行（不影响主数据）。
+    const QJsonArray sourceAdvice = batch.value(QStringLiteral("advice")).toArray();
+    if (!sourceAdvice.isEmpty()) {
+        QJsonArray advice;
+        for (const QJsonValue &value : sourceAdvice) {
+            if (!value.isObject()) continue;
+            const QJsonObject item = rebuildAdviceItem(value.toObject());
+            if (item.isEmpty()) {
+                qWarning("outbox: dropping advice item not matching telemetry.v1");
+                continue;
+            }
+            advice.append(item);
+        }
+        if (!advice.isEmpty()) out.insert(QStringLiteral("advice"), advice);
+    }
+    return out;
+}
 
 QJsonObject hypervisor::OutboxSender::stripInternalFields(const QJsonObject &batch)
 {

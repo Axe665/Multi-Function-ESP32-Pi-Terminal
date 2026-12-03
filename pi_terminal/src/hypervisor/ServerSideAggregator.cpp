@@ -114,7 +114,11 @@ int ServerSideAggregator::flush(const FeatureStore &store, qint64 nowMs, bool fo
         QStringList pending;
         pending.reserve(totalSubjects);
         int samples = 0;
-        double meanSum = 0.0;
+        // 方案 §4.6/§8.2：出端批次里的 mean 是「群体均值」，必须按每个 subject
+        // 的样本数 n 加权（Σ(mean_i·n_i) / Σn_i）；直接对 subject 取算术平均
+        // 会让「1 个样本的用户」和「100 个样本的用户」权重相同，5 人桶里
+        // 一个高频用户就能把均值拖走，与边/云侧的群体口径对不上。
+        double meanWeightedSum = 0.0;
         double slopeSum = 0.0;
         double zSum = 0.0;
         for (auto subject = bucket.subjects.constBegin(); subject != bucket.subjects.constEnd();
@@ -122,7 +126,7 @@ int ServerSideAggregator::flush(const FeatureStore &store, qint64 nowMs, bool fo
             if (bucket.emitted.contains(subject.key())) continue;
             pending.append(subject.key());
             samples += subject.value().n;
-            meanSum += subject.value().mean;
+            meanWeightedSum += subject.value().mean * subject.value().n;
             slopeSum += subject.value().slope;
             zSum += subject.value().z;
         }
@@ -173,8 +177,11 @@ int ServerSideAggregator::flush(const FeatureStore &store, qint64 nowMs, bool fo
             {QStringLiteral("module_id"), bucket.moduleId},
             {QStringLiteral("n_subjects"), nSubjects},
             {QStringLiteral("n_samples"), samples},
-            // 出端前二次脱敏：均值保留 1 位小数（方案 §4.6）。
-            {QStringLiteral("mean"), std::round((meanSum / nSubjects) * 10.0) / 10.0},
+            // 出端前二次脱敏：均值保留 1 位小数（方案 §4.6），且按样本数加权
+            // （方案 §4.6「输入 agg 多 subject 桶」—— 桶内每个 subject 的 n
+            // 可能不同，群体均值必须用加权口径，否则等于把 subject 当等权样本）。
+            {QStringLiteral("mean"),
+             std::round((meanWeightedSum / samples) * 10.0) / 10.0},
             {QStringLiteral("slope"), slopeSum / nSubjects},
             {QStringLiteral("z"), zSum / nSubjects},
             // 方案 §4.6 示例：k 是桶内实际匿名度，不是固定阈值。

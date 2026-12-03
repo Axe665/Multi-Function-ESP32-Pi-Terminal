@@ -4,6 +4,7 @@
 #include <QStringList>
 
 #include <cmath>
+#include <algorithm>
 
 #include "security/SqlCipherStore.h"
 
@@ -37,7 +38,17 @@ QString defaultRoot() {
 }
 
 // schema 版本随库文件走，便于将来迁移时不猜兼容。
-constexpr int kSchemaVersion = 4;
+// v5：新增 legacy_maintenance 表（旧三表只读兼容期的 DELETE 维护授权），
+// 并对 samples/measurements/readings 建只读触发器（方案 §3.4）。
+constexpr int kSchemaVersion = 5;
+
+// 方案 §3.2「retention_days 是端内原始数据保留期」：pruneModuleRecords 必须
+// 有调用方，否则过期数据会一直堆在库里。节流口径：每模块每 100 次写入或
+// 10 分钟清理一次（两次清理之间不会每个 INSERT 都扫一遍表）。
+constexpr int kPruneWriteBatch = 100;
+constexpr qint64 kPruneIntervalMs = 10LL * 60 * 1000;
+// 旧三表只读兼容期的 DROP 标记（迁移时间）与"待 VACUUM"标记。
+constexpr auto kVacuumPendingKey = "vacuum_pending";
 
 const char *kSchema = R"SQL(
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -157,6 +168,11 @@ CREATE TABLE IF NOT EXISTS bound_devices(
     auto_connect   INTEGER NOT NULL DEFAULT 1
 );
 CREATE INDEX IF NOT EXISTS bound_devices_seen ON bound_devices(last_seen_ms);
+-- 方案 §3.4：旧三表 30 天只读兼容期的维护授权表。
+-- 正常运行时旧表上有 BEFORE INSERT/UPDATE 无条件拒绝的触发器；DELETE 也拒绝，
+-- 只在本表存在 scope='delete' 行时放行。宿主自己的「删除我的数据」/保留期清理
+-- 在**自己的事务内**插入该行，提交或回滚后行即消失，不会留下持久后门。
+CREATE TABLE IF NOT EXISTS legacy_maintenance(scope TEXT PRIMARY KEY);
 )SQL";
 
 }  // namespace
@@ -355,6 +371,8 @@ bool UserDatabase::openForSession(const QString &userId, const QByteArray &dbKey
                          .arg(major));
     }
     openUserId_ = userId;
+    // v5：切用户后清空节流状态（写入计数属于上一个打开的库）。
+    pruneState_.clear();
     // P1：首次打开时把旧三表幂等复制到 module_records。失败不阻塞登录，
     // 但会留下 warning；旧表本身仍然可读，不会丢数据。
     if (!migrateLegacyRecords()) {
@@ -366,10 +384,22 @@ bool UserDatabase::openForSession(const QString &userId, const QByteArray &dbKey
                            QStringLiteral("legacy_module_records"),
                            QStringLiteral("failed"));
     }
+    // 方案 §3.4：迁移后旧三表只读。迁移本身只 SELECT 旧表，所以放在迁移之后
+    // 建触发器也不会挡住它；表已被 DROP 时跳过（触发器随表一起没了）。
+    if (!installLegacyReadonlyTriggers())
+        qWarning("legacy tables readonly triggers incomplete for %s", qPrintable(userId));
     // 方案 §3.4：迁移满 30 天后删除旧三表（只读兼容期结束）。
     const int dropped = pruneLegacyTables(QDateTime::currentMSecsSinceEpoch());
     if (dropped > 0)
         qInfo("legacy tables dropped for %s: %d", qPrintable(userId), dropped);
+    // 方案 §3.2：登录成功后一次性清理模块记录（用户显式设置过保留期才执行；
+    // 默认口径"按记录自带 retention_days"由写入路径节流执行，见
+    // pruneModuleRecordsIfDue / appendModuleRecord）。登录后是唯一能确定
+    // "现在没有任何模块在写"的时点，适合做全库清理。
+    const int pruned = pruneModuleRecordsIfDue(true);
+    if (pruned > 0) qInfo("module_records pruned for %s: %d", qPrintable(userId), pruned);
+    // 上一次「删除我的数据」只提交了删除事务，VACUUM 被延后到这里（空闲时）。
+    vacuumIfPending();
     return true;
 }
 
@@ -395,6 +425,8 @@ void UserDatabase::close() {
     store_ = nullptr;
     openUserId_.clear();
     externalWritesBlocked_ = false;
+    // 节流清理状态属于"上一个打开的库"，不能带到下一个用户。
+    pruneState_.clear();
 }
 
 bool UserDatabase::deleteUserData(const QString &userId) {
@@ -418,26 +450,169 @@ QString UserDatabase::errorCode() const {
     return store_ ? store_->errorCode() : QString::fromLatin1(StorageCode::Unavailable);
 }
 
+bool UserDatabase::legacyTableExists(const QString &table) const
+{
+    if (!isOpen() || table.isEmpty()) return false;
+    void *stmt = nullptr;
+    if (!store_->prepare(QStringLiteral(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?"), &stmt))
+        return false;
+    store_->bindText(stmt, 1, table);
+    const bool exists = store_->step(stmt);
+    store_->finalize(stmt);
+    return exists;
+}
+
+bool UserDatabase::legacyTablesPresent() const
+{
+    return legacyTableExists(QStringLiteral("samples"))
+        || legacyTableExists(QStringLiteral("measurements"))
+        || legacyTableExists(QStringLiteral("readings"));
+}
+
+bool UserDatabase::installLegacyReadonlyTriggers()
+{
+    if (!isOpen()) return false;
+    // 方案 §3.4「旧表保留 30 天只读」：兼容期内旧三表只允许 SELECT。
+    //   INSERT/UPDATE —— 无条件拒绝（v3 起不再有"旧表写入"的合法路径）；
+    //   DELETE       —— 也拒绝，但宿主自己的「删除我的数据」/保留期清理要能删，
+    //                   通过 legacy_maintenance 的授权行放行（见 setLegacyMaintenanceMode）。
+    // 每个触发器都用 IF NOT EXISTS：每次登录都会跑，必须幂等。
+    static const struct LegacyTrigger {
+        const char *table;
+        const char *event;
+        const char *guardScope;   // 空 = 无条件拒绝
+    } triggers[] = {
+        {"samples", "INSERT", ""},
+        {"samples", "UPDATE", ""},
+        {"samples", "DELETE", "delete"},
+        {"measurements", "INSERT", ""},
+        {"measurements", "UPDATE", ""},
+        {"measurements", "DELETE", "delete"},
+        {"readings", "INSERT", ""},
+        {"readings", "UPDATE", ""},
+        {"readings", "DELETE", "delete"},
+    };
+    bool ok = true;
+    for (const LegacyTrigger &trigger : triggers) {
+        const QString table = QString::fromLatin1(trigger.table);
+        // 表已被 30 天 DROP 掉时跳过：CREATE TRIGGER 指向不存在的表会直接报错，
+        // 而 openForSession 会把这种失败当成"用户库打不开"，变成登录失败。
+        if (!legacyTableExists(table)) continue;
+        const QString event = QString::fromLatin1(trigger.event);
+        const QString name = QStringLiteral("legacy_readonly_%1_%2")
+                                 .arg(table, event.toLower());
+        QString sql = QStringLiteral("CREATE TRIGGER IF NOT EXISTS %1 BEFORE %2 ON %3 ")
+                          .arg(name, event, table);
+        if (trigger.guardScope && *trigger.guardScope) {
+            sql += QStringLiteral("WHEN NOT EXISTS(SELECT 1 FROM legacy_maintenance"
+                                  " WHERE scope='%1') ")
+                       .arg(QLatin1String(trigger.guardScope));
+        }
+        sql += QStringLiteral("BEGIN SELECT RAISE(ABORT,'legacy_table_readonly'); END;");
+        if (!store_->exec(sql)) {
+            qWarning("legacy readonly trigger failed (%s %s): %s", trigger.table,
+                     trigger.event, qPrintable(store_->lastError()));
+            ok = false;
+        }
+    }
+    return ok;
+}
+
+bool UserDatabase::setLegacyMaintenanceMode(bool enable)
+{
+    if (!isOpen()) return false;
+    if (enable)
+        return store_->exec(QStringLiteral(
+            "INSERT OR REPLACE INTO legacy_maintenance(scope) VALUES('delete')"));
+    return store_->exec(QStringLiteral(
+        "DELETE FROM legacy_maintenance WHERE scope='delete'"));
+}
+
+int UserDatabase::pruneModuleRecordsIfDue(bool forceAll)
+{
+    if (!isOpen() || externalWritesBlocked_) return 0;
+    // 方案 §8.3：用户选「永久保留」时任何自动清理都不许删他的数据。
+    if (userRetentionDays_ == 0) return 0;
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    if (forceAll) {
+        // 登录成功后一次性清理。只在**用户显式设置过保留期**（>0）时执行：
+        // 默认口径（-1）是按每条记录自带的 retention_days，交给写入路径节流执行，
+        // 不能在登录瞬间拿"记录自带 365 天"去扫一遍全库 —— 那会在迁移刚完成的
+        // 同一秒把历史数据删掉（迁移 + 立即桶清理），也会让"永久保留"失效。
+        if (userRetentionDays_ <= 0) return 0;
+        const int removed = pruneModuleRecords(now, userRetentionDays_, 0, {});
+        // 同步节流状态，避免紧接着的第一次写入又触发一次全库清理。
+        for (auto it = pruneState_.begin(); it != pruneState_.end(); ++it) {
+            it.value().writes = 0;
+            it.value().lastPruneMs = now;
+        }
+        return removed;
+    }
+    int removed = 0;
+    for (auto it = pruneState_.begin(); it != pruneState_.end(); ++it) {
+        PruneState &state = it.value();
+        const bool dueWrites = state.writes >= kPruneWriteBatch;
+        const bool dueTime = state.lastPruneMs > 0 && now - state.lastPruneMs >= kPruneIntervalMs;
+        if (!dueWrites && !dueTime) continue;
+        // moduleId>0 且 instance 非空 -> 只清该模块自己的行（§3.3 跨模块隔离）；
+        // moduleId=0（宿主 legacy 入口）没有模块归属，走全库按记录 retention 清理。
+        removed += pruneModuleRecords(now, userRetentionDays_, it.key(), state.instance);
+        state.writes = 0;
+        state.lastPruneMs = now;
+    }
+    return removed;
+}
+
+bool UserDatabase::vacuumIfPending()
+{
+    if (!isOpen()) return false;
+    bool pending = false;
+    {
+        void *stmt = nullptr;
+        if (!store_->prepare(QStringLiteral("SELECT 1 FROM meta WHERE key=? AND value='1'"), &stmt))
+            return false;
+        store_->bindText(stmt, 1, QString::fromLatin1(kVacuumPendingKey));
+        pending = store_->step(stmt);
+        store_->finalize(stmt);
+    }
+    if (!pending) return false;
+    // 方案 §8.3「可删除」：SQLCipher 的 DELETE 只把页标成 free，旧页仍在库里；
+    // 持有库密钥的人（后续接手设备者）可以恢复被删记录，所以清空后要 VACUUM。
+    // 但 VACUUM 会把整库重写一遍，不能放在「删除我的数据」的点击路径上冻住界面：
+    // purgeUserData 只写标记，真正的重写放在这里（下次登录 / 外部显式调用）。
+    if (!store_->exec(QStringLiteral("VACUUM"))) {
+        // 失败就留着标记，下次打开再试；不能报告"已物理删除"。
+        qWarning("user database: deferred VACUUM failed; deleted pages may remain");
+        return false;
+    }
+    void *stmt = nullptr;
+    if (!store_->prepare(QStringLiteral("DELETE FROM meta WHERE key=?"), &stmt)) return true;
+    store_->bindText(stmt, 1, QString::fromLatin1(kVacuumPendingKey));
+    store_->step(stmt);
+    store_->finalize(stmt);
+    return true;
+}
+
 bool UserDatabase::appendSample(const SensorSample &sample) {
     if (storageLow()) return false;
     if (!isOpen() || externalWritesBlocked_) return false;
     // 归属由打开的会话决定，不接受 sample 里自报的 userId（本类没有这个字段）。
-    const QString sql = QStringLiteral(
-        "INSERT INTO samples(received_at_ms, sample_seq, device_id, temperature_c, humidity_rh,"
-        " pressure_hpa, light_lux, battery_v, battery_pct, source, valid, invalid_reason)"
-        " VALUES(?,?,?,?,?,?,?,?,?,?,?,?)");
-    void *stmt = nullptr;
-    if (!store_->prepare(sql, &stmt)) return false;
-    store_->bindInt(stmt, 1, sample.receivedAtMs);
-    store_->bindInt(stmt, 2, sample.sampleSeq);
-    store_->bindText(stmt, 3, sample.deviceId);
-    // 缺失值必须写 null，不能写 0：0 是有效读数。
-    if (sample.hasTemperature) store_->bindDouble(stmt, 4, sample.temperatureC); else store_->bindNull(stmt, 4);
-    if (sample.hasHumidity) store_->bindDouble(stmt, 5, sample.humidityRh); else store_->bindNull(stmt, 5);
-    if (sample.hasPressure) store_->bindDouble(stmt, 6, sample.pressureHpa); else store_->bindNull(stmt, 6);
-    if (sample.hasLight) store_->bindDouble(stmt, 7, sample.lightLux); else store_->bindNull(stmt, 7);
-    if (sample.hasBatteryV) store_->bindDouble(stmt, 8, sample.batteryV); else store_->bindNull(stmt, 8);
-    if (sample.hasBatteryPct) store_->bindInt(stmt, 9, sample.batteryPct); else store_->bindNull(stmt, 9);
+    //
+    // 方案 §3.4：samples 已是只读兼容表（BEFORE INSERT/UPDATE/DELETE 触发器
+    // RAISE(ABORT)），这里转成内置 legacy schema 写 module_records。
+    // instance 记旧 API 的 device_id（迁移行同一口径），module_id=0 表示
+    // 「不属于任何模块」—— 用户手工/宿主采集的数据不该被某个模块认领。
+    QJsonObject payload;
+    // 缺失值必须不写字段，不能写 0：0 是有效读数。
+    if (sample.hasTemperature) payload.insert(QStringLiteral("temperature_c"), sample.temperatureC);
+    if (sample.hasHumidity) payload.insert(QStringLiteral("humidity_rh"), sample.humidityRh);
+    if (sample.hasPressure) payload.insert(QStringLiteral("pressure_hpa"), sample.pressureHpa);
+    if (sample.hasLight) payload.insert(QStringLiteral("light_lux"), sample.lightLux);
+    if (sample.hasBatteryV) payload.insert(QStringLiteral("battery_v"), sample.batteryV);
+    if (sample.hasBatteryPct) payload.insert(QStringLiteral("battery_pct"), sample.batteryPct);
+    if (payload.isEmpty()) return false;
+
     // 来源与有效性：缺失时写 unknown/invalid，不猜成设备自动读数。
     const char *sourceName = "unknown";
     switch (sample.source) {
@@ -446,13 +621,12 @@ bool UserDatabase::appendSample(const SensorSample &sample) {
     case SampleSource::UserEntry: sourceName = "user.entry"; break;
     case SampleSource::Unknown: break;
     }
-    store_->bindText(stmt, 10, QString::fromLatin1(sourceName));
-    store_->bindInt(stmt, 11, sample.valid ? 1 : 0);
-    if (sample.invalidReason.isEmpty()) store_->bindNull(stmt, 12);
-    else store_->bindText(stmt, 12, sample.invalidReason);
-    const bool ok = !store_->step(stmt) && store_->lastSqliteCode() == 101;  // 101 = SQLITE_DONE
-    store_->finalize(stmt);
-    return ok;
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    const qint64 received = sample.receivedAtMs > 0 ? sample.receivedAtMs : now;
+    const QString instance = sample.deviceId.isEmpty() ? QStringLiteral("legacy") : sample.deviceId;
+    return appendModuleRecord(0, instance, QStringLiteral("sample.environment"),
+                              QStringLiteral("sample"), 1, 365, received, received,
+                              QString::fromLatin1(sourceName), payload, sample.valid, nullptr);
 }
 
 bool UserDatabase::setModuleValue(int moduleId, const QString &instance, const QString &key,
@@ -560,25 +734,18 @@ bool UserDatabase::appendDeviceReading(double value, const QString &unit,
         source == QLatin1String("device.manual") ? QStringLiteral("device.manual")
                                                  : QStringLiteral("device.auto");
 
-    void *stmt = nullptr;
-    if (!store_->prepare(QStringLiteral(
-            "INSERT INTO readings(received_at_ms, measured_at_ms, source, device_id, device_model,"
-            " metric, value, unit, valid, invalid_reason) VALUES(?,?,?,?,?,?,?,?,?,?)"), &stmt))
-        return false;
+    // 方案 §3.4：readings 只读兼容，转写 module_records（reading.generic）。
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
-    store_->bindInt(stmt, 1, now);
-    store_->bindInt(stmt, 2, now);
-    store_->bindText(stmt, 3, normalized);
-    store_->bindText(stmt, 4, deviceId.isEmpty() ? QStringLiteral("device") : deviceId);
-    store_->bindText(stmt, 5, deviceModel);
-    store_->bindText(stmt, 6, QStringLiteral("pressure"));
-    store_->bindDouble(stmt, 7, value);
-    store_->bindText(stmt, 8, unit);
-    store_->bindInt(stmt, 9, 1);
-    store_->bindNull(stmt, 10);
-    const bool ok = !store_->step(stmt) && store_->lastSqliteCode() == 101;
-    store_->finalize(stmt);
-    return ok;
+    QJsonObject payload;
+    payload.insert(QStringLiteral("metric"), QStringLiteral("pressure"));
+    payload.insert(QStringLiteral("value"), value);
+    if (!unit.isEmpty()) payload.insert(QStringLiteral("unit"), unit);
+    if (!deviceModel.isEmpty()) payload.insert(QStringLiteral("device_model"), deviceModel);
+    payload.insert(QStringLiteral("measured_at"), static_cast<double>(now));
+    const QString instance = deviceId.isEmpty() ? QStringLiteral("device") : deviceId;
+    return appendModuleRecord(0, instance, QStringLiteral("reading.generic"),
+                              QStringLiteral("reading"), 1, 365, now, now, normalized, payload,
+                              true, nullptr);
 }
 
 bool UserDatabase::appendMeasurement(const Measurement &measurement) {
@@ -588,35 +755,26 @@ bool UserDatabase::appendMeasurement(const Measurement &measurement) {
     if (!measurement.hasSystolic && !measurement.hasDiastolic && !measurement.hasPulse)
         return false;
 
-    void *stmt = nullptr;
-    if (!store_->prepare(QStringLiteral(
-            "INSERT INTO measurements(received_at_ms, measured_at_ms, source, device_id,"
-            " device_model, unit, systolic, diastolic, pulse, valid, invalid_reason)"
-            " VALUES(?,?,?,?,?,?,?,?,?,?,?)"), &stmt))
-        return false;
+    // 方案 §3.4：measurements 已是只读兼容表，转写 module_records。
+    // 缺失指标不写字段（不写 0）：0 会被误读为一次真实测量。
+    QJsonObject payload;
+    if (measurement.hasSystolic) payload.insert(QStringLiteral("systolic"), measurement.systolic);
+    if (measurement.hasDiastolic) payload.insert(QStringLiteral("diastolic"), measurement.diastolic);
+    if (measurement.hasPulse) payload.insert(QStringLiteral("pulse"), measurement.pulse);
+    if (!measurement.unit.isEmpty()) payload.insert(QStringLiteral("unit"), measurement.unit);
+    if (!measurement.deviceModel.isEmpty())
+        payload.insert(QStringLiteral("device_model"), measurement.deviceModel);
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
-    store_->bindInt(stmt, 1, measurement.receivedAtMs > 0 ? measurement.receivedAtMs : now);
-    store_->bindInt(stmt, 2, measurement.measuredAtMs > 0 ? measurement.measuredAtMs : now);
-    store_->bindText(stmt, 3, measurement.source.isEmpty()
-                                 ? QStringLiteral("unknown") : measurement.source);
-    store_->bindText(stmt, 4, measurement.deviceId.isEmpty()
-                                 ? QStringLiteral("device") : measurement.deviceId);
-    store_->bindText(stmt, 5, measurement.deviceModel);
-    store_->bindText(stmt, 6, measurement.unit);
-    // 缺失指标写 NULL，不能写成 0（0 会被误读为有效读数）。
-    if (measurement.hasSystolic) store_->bindDouble(stmt, 7, measurement.systolic);
-    else store_->bindNull(stmt, 7);
-    if (measurement.hasDiastolic) store_->bindDouble(stmt, 8, measurement.diastolic);
-    else store_->bindNull(stmt, 8);
-    if (measurement.hasPulse) store_->bindDouble(stmt, 9, measurement.pulse);
-    else store_->bindNull(stmt, 9);
-    store_->bindInt(stmt, 10, measurement.valid ? 1 : 0);
-    if (measurement.invalidReason.isEmpty()) store_->bindNull(stmt, 11);
-    else store_->bindText(stmt, 11, measurement.invalidReason);
-
-    const bool ok = !store_->step(stmt) && store_->lastSqliteCode() == 101;
-    store_->finalize(stmt);
-    return ok;
+    const qint64 received = measurement.receivedAtMs > 0 ? measurement.receivedAtMs : now;
+    const qint64 recorded = measurement.measuredAtMs > 0 ? measurement.measuredAtMs : received;
+    payload.insert(QStringLiteral("measured_at"), static_cast<double>(recorded));
+    const QString source = measurement.source.isEmpty()
+        ? QStringLiteral("unknown") : measurement.source;
+    const QString instance = measurement.deviceId.isEmpty()
+        ? QStringLiteral("legacy") : measurement.deviceId;
+    return appendModuleRecord(0, instance, QStringLiteral("measurement.blood_pressure"),
+                              QStringLiteral("measurement"), 1, 365, recorded, received, source,
+                              payload, measurement.valid, nullptr);
 }
 
 QVector<UserDatabase::Measurement> UserDatabase::queryMeasurements(int limit) const {
@@ -625,33 +783,81 @@ QVector<UserDatabase::Measurement> UserDatabase::queryMeasurements(int limit) co
     const int bounded = limit > 200 ? 200 : limit;
 
     void *stmt = nullptr;
-    if (!store_->prepare(QStringLiteral(
+    // 旧表 30 天后会被 DROP：prepare 失败只表示"没有旧表"，不能当成"没有数据"
+    // 直接 return，否则 DROP 之后历史全部消失。
+    if (store_->prepare(QStringLiteral(
             "SELECT received_at_ms, measured_at_ms, source, device_id, device_model, unit,"
             " systolic, diastolic, pulse, valid, invalid_reason FROM measurements"
-            " ORDER BY received_at_ms DESC LIMIT ?"), &stmt))
-        return out;
-    store_->bindInt(stmt, 1, bounded);
-    while (store_->step(stmt)) {
+            " ORDER BY received_at_ms DESC LIMIT ?"), &stmt)) {
+        store_->bindInt(stmt, 1, bounded);
+        while (store_->step(stmt)) {
+            Measurement m;
+            m.receivedAtMs = store_->columnInt(stmt, 0);
+            m.measuredAtMs = store_->columnInt(stmt, 1);
+            m.source = store_->columnText(stmt, 2);
+            m.deviceId = store_->columnText(stmt, 3);
+            m.deviceModel = store_->columnText(stmt, 4);
+            m.unit = store_->columnText(stmt, 5);
+            // 每列单独判 NULL：缺失与"等于 0"是两件事。
+            m.hasSystolic = !store_->columnIsNull(stmt, 6);
+            if (m.hasSystolic) m.systolic = store_->columnDouble(stmt, 6);
+            m.hasDiastolic = !store_->columnIsNull(stmt, 7);
+            if (m.hasDiastolic) m.diastolic = store_->columnDouble(stmt, 7);
+            m.hasPulse = !store_->columnIsNull(stmt, 8);
+            if (m.hasPulse) m.pulse = store_->columnDouble(stmt, 8);
+            m.valid = store_->columnInt(stmt, 9) != 0;
+            m.invalidReason = store_->columnText(stmt, 10);
+            out.append(m);
+        }
+        store_->finalize(stmt);
+    }
+    // 方案 §3.4：旧表 30 天后 DROP，而新写入走 module_records（appendMeasurement
+    // 已转发），所以这里必须两边都读，否则 DROP 之后"历史全部消失"。
+    for (const ModuleRecord &row : queryModuleRecords(
+             0, {}, QStringLiteral("measurement.blood_pressure"), -1, 0, bounded)) {
+        const QVariantMap data = row.payload.toVariantMap();
         Measurement m;
-        m.receivedAtMs = store_->columnInt(stmt, 0);
-        m.measuredAtMs = store_->columnInt(stmt, 1);
-        m.source = store_->columnText(stmt, 2);
-        m.deviceId = store_->columnText(stmt, 3);
-        m.deviceModel = store_->columnText(stmt, 4);
-        m.unit = store_->columnText(stmt, 5);
-        // 每列单独判 NULL：缺失与"等于 0"是两件事。
-        m.hasSystolic = !store_->columnIsNull(stmt, 6);
-        if (m.hasSystolic) m.systolic = store_->columnDouble(stmt, 6);
-        m.hasDiastolic = !store_->columnIsNull(stmt, 7);
-        if (m.hasDiastolic) m.diastolic = store_->columnDouble(stmt, 7);
-        m.hasPulse = !store_->columnIsNull(stmt, 8);
-        if (m.hasPulse) m.pulse = store_->columnDouble(stmt, 8);
-        m.valid = store_->columnInt(stmt, 9) != 0;
-        m.invalidReason = store_->columnText(stmt, 10);
+        m.receivedAtMs = row.receivedAt;
+        m.measuredAtMs = data.value(QStringLiteral("measured_at"),
+                                    double(row.recordedAt)).toLongLong();
+        m.source = row.source;
+        m.deviceId = row.instance;
+        m.deviceModel = data.value(QStringLiteral("device_model")).toString();
+        m.unit = data.value(QStringLiteral("unit")).toString();
+        m.hasSystolic = data.contains(QStringLiteral("systolic"));
+        if (m.hasSystolic) m.systolic = data.value(QStringLiteral("systolic")).toDouble();
+        m.hasDiastolic = data.contains(QStringLiteral("diastolic"));
+        if (m.hasDiastolic) m.diastolic = data.value(QStringLiteral("diastolic")).toDouble();
+        m.hasPulse = data.contains(QStringLiteral("pulse"));
+        if (m.hasPulse) m.pulse = data.value(QStringLiteral("pulse")).toDouble();
+        m.valid = row.valid;
         out.append(m);
     }
-    store_->finalize(stmt);
-    return out;
+    // 迁移行与旧表行是同一条数据的两个副本（DROP 之前共存），按
+    // (receivedAt, systolic, diastolic, pulse) 去重，避免 UI/L0 导出双份。
+    std::sort(out.begin(), out.end(), [](const Measurement &a, const Measurement &b) {
+        return a.receivedAtMs > b.receivedAtMs;
+    });
+    QVector<Measurement> deduped;
+    deduped.reserve(out.size());
+    for (const Measurement &measurement : out) {
+        bool duplicate = false;
+        for (const Measurement &kept : deduped) {
+            if (kept.receivedAtMs == measurement.receivedAtMs
+                && kept.hasSystolic == measurement.hasSystolic
+                && kept.hasDiastolic == measurement.hasDiastolic
+                && kept.hasPulse == measurement.hasPulse
+                && qFuzzyCompare(kept.systolic + 1.0, measurement.systolic + 1.0)
+                && qFuzzyCompare(kept.diastolic + 1.0, measurement.diastolic + 1.0)
+                && qFuzzyCompare(kept.pulse + 1.0, measurement.pulse + 1.0)) {
+                duplicate = true;
+                break;
+            }
+        }
+        if (!duplicate) deduped.append(measurement);
+    }
+    if (deduped.size() > bounded) deduped.resize(bounded);
+    return deduped;
 }
 
 QVector<UserDatabase::Reading> UserDatabase::queryReadings(int limit) const {
@@ -683,8 +889,10 @@ QVector<UserDatabase::Reading> UserDatabase::queryReadings(int limit) const {
     }
     store_->finalize(stmt);
     }
-    // 手工录入只写通用记录表（旧表 30 天后 DROP），所以这里必须一起读。
-    for (const ModuleRecord &row : queryModuleRecords(0, QStringLiteral("manual"),
+    // 手工录入与迁移行都只写通用记录表（旧表 30 天后 DROP），所以这里必须一起读。
+    // 不传 instance：legacy 行的 instance 是旧 device_id（迁移）或 "manual"
+    // （手工录入），两者不是同一个命名空间，按 instance 收窄会漏掉迁移数据。
+    for (const ModuleRecord &row : queryModuleRecords(0, {},
                                                        QStringLiteral("reading.generic"),
                                                        -1, 0, bounded)) {
         const QVariantMap data = row.payload.toVariantMap();
@@ -692,7 +900,7 @@ QVector<UserDatabase::Reading> UserDatabase::queryReadings(int limit) const {
         reading.receivedAtMs = row.receivedAt;
         reading.measuredAtMs = row.recordedAt;
         reading.source = row.source;
-        reading.deviceId = QStringLiteral("manual");
+        reading.deviceId = row.instance.isEmpty() ? QStringLiteral("manual") : row.instance;
         reading.deviceModel = data.value(QStringLiteral("device_model")).toString();
         reading.metric = data.value(QStringLiteral("metric")).toString();
         reading.hasValue = data.contains(QStringLiteral("value"));
@@ -749,29 +957,70 @@ QVector<UserDatabase::Record> UserDatabase::queryRecent(int limit) const {
     if (!isOpen() || limit <= 0) return records;
     // 分页上限 100（f-day1 §5）。
     const int bounded = limit > 100 ? 100 : limit;
-    void *stmt = nullptr;
-    if (!store_->prepare(QStringLiteral(
-            "SELECT received_at_ms, sample_seq, device_id, temperature_c, source, valid"
-            " FROM samples ORDER BY received_at_ms DESC LIMIT ?"), &stmt))
-        return records;
-    store_->bindInt(stmt, 1, bounded);
-    while (store_->step(stmt)) {
+    // 方案 §3.4：旧 samples 只读兼容（30 天后 DROP），新写入在 module_records；
+    // 旧表可能已经不存在，所以先探测再查，不能把一个必然失败的 prepare 当空结果。
+    if (legacyTableExists(QStringLiteral("samples"))) {
+        void *stmt = nullptr;
+        if (store_->prepare(QStringLiteral(
+                "SELECT received_at_ms, sample_seq, device_id, temperature_c, source, valid"
+                " FROM samples ORDER BY received_at_ms DESC LIMIT ?"), &stmt)) {
+            store_->bindInt(stmt, 1, bounded);
+            while (store_->step(stmt)) {
+                Record record;
+                record.receivedAtMs = store_->columnInt(stmt, 0);
+                record.sampleSeq = store_->columnInt(stmt, 1);
+                record.deviceId = store_->columnText(stmt, 2);
+                record.hasTemperature = !store_->columnIsNull(stmt, 3);
+                if (record.hasTemperature) record.temperatureC = store_->columnDouble(stmt, 3);
+                // 来源回读：界面据此区分设备读数与手工录入。
+                const QString source = store_->columnText(stmt, 4);
+                if (source == QLatin1String("device.auto")) record.source = SampleSource::DeviceAuto;
+                else if (source == QLatin1String("device.manual")) record.source = SampleSource::DeviceManual;
+                else if (source == QLatin1String("user.entry")) record.source = SampleSource::UserEntry;
+                record.valid = store_->columnInt(stmt, 5) != 0;
+                records.append(record);
+            }
+            store_->finalize(stmt);
+        }
+    }
+    // appendSample 已转发到 module_records；迁移行也是同一张表。
+    for (const ModuleRecord &row : queryModuleRecords(
+             0, {}, QStringLiteral("sample.environment"), -1, 0, bounded)) {
+        const QVariantMap data = row.payload.toVariantMap();
         Record record;
-        record.receivedAtMs = store_->columnInt(stmt, 0);
-        record.sampleSeq = store_->columnInt(stmt, 1);
-        record.deviceId = store_->columnText(stmt, 2);
-        record.hasTemperature = !store_->columnIsNull(stmt, 3);
-        if (record.hasTemperature) record.temperatureC = store_->columnDouble(stmt, 3);
-        // 来源回读：界面据此区分设备读数与手工录入。
-        const QString source = store_->columnText(stmt, 4);
-        if (source == QLatin1String("device.auto")) record.source = SampleSource::DeviceAuto;
-        else if (source == QLatin1String("device.manual")) record.source = SampleSource::DeviceManual;
-        else if (source == QLatin1String("user.entry")) record.source = SampleSource::UserEntry;
-        record.valid = store_->columnInt(stmt, 5) != 0;
+        record.receivedAtMs = row.receivedAt;
+        record.sampleSeq = data.value(QStringLiteral("sample_seq"),
+                                      double(row.recordedAt)).toLongLong();
+        // device_id 不是 data_schema 字段，归属记在 instance 上。
+        record.deviceId = row.instance;
+        record.temperatureC = data.value(QStringLiteral("temperature_c")).toDouble();
+        record.hasTemperature = data.contains(QStringLiteral("temperature_c"));
+        if (row.source == QLatin1String("device.auto")) record.source = SampleSource::DeviceAuto;
+        else if (row.source == QLatin1String("device.manual")) record.source = SampleSource::DeviceManual;
+        else if (row.source == QLatin1String("user.entry")) record.source = SampleSource::UserEntry;
+        record.valid = row.valid;
         records.append(record);
     }
-    store_->finalize(stmt);
-    return records;
+    // 迁移行与旧表行在 DROP 前共存，按 (receivedAt, 温度) 去重。
+    std::sort(records.begin(), records.end(), [](const Record &a, const Record &b) {
+        return a.receivedAtMs > b.receivedAtMs;
+    });
+    QVector<Record> deduped;
+    deduped.reserve(records.size());
+    for (const Record &record : records) {
+        bool duplicate = false;
+        for (const Record &kept : deduped) {
+            if (kept.receivedAtMs == record.receivedAtMs
+                && kept.hasTemperature == record.hasTemperature
+                && qFuzzyCompare(kept.temperatureC + 1.0, record.temperatureC + 1.0)) {
+                duplicate = true;
+                break;
+            }
+        }
+        if (!duplicate) deduped.append(record);
+    }
+    if (deduped.size() > bounded) deduped.resize(bounded);
+    return deduped;
 }
 
 AuditLog *UserDatabase::audit() {
@@ -966,7 +1215,9 @@ bool UserDatabase::appendModuleRecord(int moduleId, const QString &instance,
                                            bool valid, qint64 *idOut)
 {
     if (storageLow()) return false;
-    // module_id=0 保留给"用户手工录入 / 旧表迁移"这类不属于某个模块的记录。
+    // module_id=0 保留给"用户手工录入"这类不属于某个模块的记录；
+    // -1 是"迁移行、无法还原模块归属"的哨兵（见 migrateLegacyRecords）。
+    // 两个哨兵都不能由模块自己传：模块只能写自己的 moduleId>0。
     if (!isOpen() || externalWritesBlocked_ || moduleId < 0 || instance.isEmpty()
         || record.isEmpty() || kind.isEmpty() || payload.isEmpty()) {
         return false;
@@ -994,7 +1245,29 @@ bool UserDatabase::appendModuleRecord(int moduleId, const QString &instance,
     store_->bindInt(stmt, 11, valid ? 1 : 0);
     const bool ok = !store_->step(stmt) && store_->lastSqliteCode() == 101;
     store_->finalize(stmt);
-    if (ok && idOut) *idOut = store_->lastInsertId();
+    if (ok) {
+        if (idOut) *idOut = store_->lastInsertId();
+        // 方案 §3.2（P1）：pruneModuleRecords 原来没有任何调用方 —— 模块持续写入时
+        // 过期记录永远不清。这里按模块节流触发（每 100 次写或 10 min 一次），
+        // 由 UserDatabase 自己保证"有写入就有清理"，不依赖 ModuleDataApi 记得调。
+        if (userRetentionDays_ != 0) {
+            PruneState &state = pruneState_[moduleId];
+            state.instance = instance;
+            if (state.lastPruneMs <= 0) state.lastPruneMs = received;
+            const bool due = state.writes >= kPruneWriteBatch
+                || received - state.lastPruneMs >= kPruneIntervalMs;
+            if (due) {
+                const int removed =
+                    pruneModuleRecords(received, userRetentionDays_, moduleId, instance);
+                state.writes = 0;
+                state.lastPruneMs = received;
+                if (removed > 0)
+                    qInfo("module_records pruned (module=%d): %d rows", moduleId, removed);
+            } else {
+                ++state.writes;
+            }
+        }
+    }
     return ok;
 }
 
@@ -1007,36 +1280,40 @@ QVector<UserDatabase::ModuleRecord> UserDatabase::queryModuleRecords(
     const qint64 upper = toMs > 0 ? toMs : QDateTime::currentMSecsSinceEpoch();
     const int bounded = qBound(1, limit, 5000);
 
+    // instance 是**模块自有行的收窄条件**，不是遗留数据的归属判定：
+    // 迁移行的 instance 记的是旧 device_id（设备号命名空间），与模块会话实例名
+    // 不同源，用 instance 收窄会把迁移数据全部过滤掉（= 迁移完谁也查不到）。
+    // 所以 instance 只加在 module_id=? 这一支上；legacy 行按 module_id<=0 +
+    // record 白名单命中，与 v3 之前旧 API「不按模块分区」的行为一致。
+    QString moduleScope = QStringLiteral("module_id=?");
+    if (!instance.isEmpty()) moduleScope += QStringLiteral(" AND instance=?");
     QString sql = QStringLiteral(
         "SELECT id, module_id, instance, record, kind, schema_version, retention_days,"
         " recorded_at, received_at, source, payload, valid FROM module_records"
-        // 本模块自己的行，加上「迁移行且 instance 与本模块一致」的行。
-        // v16 用的是 "module_id=? OR module_id=0"：迁移行统一写 module_id=0
-        // （旧三表没有模块归属），于是任何模块都能读到全部迁移数据
-        // （违反 §3.3「跨模块访问直接拒绝」）。v17 收紧为按 instance 归属，
-        // A-9 再收紧一层：迁移只会写内置三种 record（见 migrateLegacyRecords），
-        // 限制 record 白名单后，同库内同名 instance 的自定义 record 不会被
-        // 当成「自己的迁移数据」读到。
-        " WHERE (module_id=?"
-        "        OR (module_id=0 AND instance=?"
+        // 本模块自己的行，加上内置的三种 legacy record（迁移行 / 宿主手工录入）。
+        //
+        // 迁移行没有可还原的模块归属：旧三表只有 device_id / device_model，没有
+        // module_id，也没有"device_id → module_id"的映射表（bound_devices 存的是
+        // module_uid 指纹，与旧 device_id 不同源）。所以迁移行统一写
+        // module_id=-1 哨兵（见 migrateLegacyRecords）。模块自有的行
+        // （module_id>0）仍严格按 module_id(+instance) 隔离，跨模块访问照旧被拒
+        // （§3.3）；record 白名单限制复制面，自定义 record 不会被当成 legacy 读出。
+        " WHERE ((") + moduleScope + QStringLiteral(")"
+        "        OR (module_id<=0"
         "            AND record IN ('sample.environment','measurement.blood_pressure','reading.generic')))"
         " AND recorded_at<=?");
     if (fromMs >= 0) sql += QStringLiteral(" AND recorded_at>=?");
     if (!record.isEmpty()) sql += QStringLiteral(" AND record=?");
-    if (!instance.isEmpty()) sql += QStringLiteral(" AND instance=?");
     sql += QStringLiteral(" ORDER BY recorded_at DESC, id DESC LIMIT ?");
 
     void *stmt = nullptr;
     if (!store_->prepare(sql, &stmt)) return out;
     int index = 1;
     store_->bindInt(stmt, index++, moduleId);
-    // 迁移行的归属判定：instance 为空时绑空串，不会匹配任何迁移行（迁移行
-    // 的 instance 记的是旧 device_id，非空）。
-    store_->bindText(stmt, index++, instance.isEmpty() ? QString() : instance);
+    if (!instance.isEmpty()) store_->bindText(stmt, index++, instance);
     store_->bindInt(stmt, index++, upper);
     if (fromMs >= 0) store_->bindInt(stmt, index++, fromMs);
     if (!record.isEmpty()) store_->bindText(stmt, index++, record);
-    if (!instance.isEmpty()) store_->bindText(stmt, index++, instance);
     store_->bindInt(stmt, index, bounded);
 
     while (store_->step(stmt)) {
@@ -1223,21 +1500,43 @@ bool UserDatabase::purgeUserData()
     static const char *tables[] = {"module_history", "module_records", "samples",
                                    "measurements", "readings", "audit", "bound_devices"};
     if (!store_->exec(QStringLiteral("BEGIN IMMEDIATE"))) return false;
+    // 方案 §3.4：旧三表有 BEFORE DELETE 触发器（只读兼容期），宿主自己的删除
+    // 必须显式开维护窗口。授权行与本事务同生共死：提交后触发器恢复拒绝，
+    // 回滚则授权行一起消失，不会留下"旧表永远可删"的后门。
+    if (!setLegacyMaintenanceMode(true)) {
+        store_->exec(QStringLiteral("ROLLBACK"));
+        return false;
+    }
     for (const char *table : tables) {
+        // 30 天后旧表已被 DROP，DELETE 会整事务失败；不存在的表跳过。
+        if (!legacyTableExists(QString::fromLatin1(table))) continue;
         if (!store_->exec(QStringLiteral("DELETE FROM %1").arg(QLatin1String(table)))) {
             store_->exec(QStringLiteral("ROLLBACK"));
             return false;
         }
     }
+    if (!setLegacyMaintenanceMode(false)) {
+        store_->exec(QStringLiteral("ROLLBACK"));
+        return false;
+    }
+    // 方案 §8.3「可删除」：SQLCipher 的 DELETE 只把页标成 free，旧页仍在库里；
+    // 持有库密钥的人（后续接手设备者）可以从中恢复被删记录。清空后必须做一次
+    // VACUUM 把 free page 真正重写 —— 但 VACUUM 会把整库重写一遍（Pi 上数百 ms），
+    // 不能放在「删除我的数据」的点击路径上冻住 GUI。
+    // 因此这里只打标记（与删除同事务，提交成功才有效），真正的 VACUUM 由
+    // vacuumIfPending() 在下次登录/空闲时执行（见 openForSession）。
+    if (!store_->exec(QStringLiteral(
+            "INSERT OR REPLACE INTO meta(key, value) VALUES('%1','1')")
+            .arg(QLatin1String(kVacuumPendingKey)))) {
+        store_->exec(QStringLiteral("ROLLBACK"));
+        return false;
+    }
     if (!store_->exec(QStringLiteral("COMMIT"))) {
         store_->exec(QStringLiteral("ROLLBACK"));
         return false;
     }
-    // 方案 §8.3「可删除」：SQLcipher 的 DELETE 只把页标成 free，旧页仍在库里；
-    // 持有库密钥的人（后续接手设备者）可以从中恢复被删记录。清空后做一次
-    // VACUUM 把 free page 真正重写，才算物理删除。
-    if (!store_->exec(QStringLiteral("VACUUM")))
-        qWarning("user database: VACUUM after purge failed; deleted pages may remain");
+    // 同步删除语义不变：返回 true 时 7 表的 DELETE 已经提交完成，
+    // 只有物理重写（VACUUM）被延后。
     return true;
 }
 
@@ -1537,10 +1836,17 @@ bool UserDatabase::migrateLegacyRecords()
                                const QString &source, const QJsonObject &payload,
                                bool valid) -> bool {
         void *stmt = nullptr;
+        // 方案 §3.4：迁移行的归属。旧三表里**没有** module_id，也没有
+        // device_id→module_id 的可信映射（旧 device_id 是设备号，bound_devices
+        // 存的是 module_uid 指纹，两者不同源），所以无法把历史行还原到某个模块。
+        // 用 -1 作为"迁移行、无模块归属"的显式哨兵（区别于 0 = 宿主手工录入）：
+        //   - instance 保留旧行的真实 device_id（能还原的信息不丢）;
+        //   - 读取侧 queryModuleRecords 的 legacy 分支显式包含 module_id<=0 的
+        //     内置三种 record，保证迁移后旧数据仍能读出来（§3.4「旧表适配」）。
         if (!store_->prepare(QStringLiteral(
                 "INSERT INTO module_records(module_id, instance, record, kind, schema_version,"
                 " retention_days, recorded_at, received_at, source, payload, valid)"
-                " VALUES(0,?,?,?,1,365,?,?,?,?,?)"), &stmt)) {
+                " VALUES(-1,?,?,?,1,365,?,?,?,?,?)"), &stmt)) {
             return false;
         }
         store_->bindText(stmt, 1, instance.isEmpty() ? QStringLiteral("legacy") : instance);
@@ -1556,7 +1862,7 @@ bool UserDatabase::migrateLegacyRecords()
         store_->finalize(stmt);
         return ok;
     };
-    // samples -> sample.environment（module_id 旧表未记录，迁为 0=legacy）
+    // samples -> sample.environment（旧表未记录 module_id，迁为 -1=无模块归属）
     {
         QString where;
         if (buildWhere(plans[0], &where)) {
@@ -1705,6 +2011,12 @@ int UserDatabase::pruneHistory(qint64 nowMs, qint64 retentionMs) {
         return exists;
     };
     if (!store_->exec(QStringLiteral("BEGIN IMMEDIATE"))) return 0;
+    // 方案 §3.4：旧三表只读触发器会拒绝 DELETE；保留期清理属宿主维护动作，
+    // 显式开维护窗口（授权行同事务，回滚/提交后即失效）。
+    if (!setLegacyMaintenanceMode(true)) {
+        store_->exec(QStringLiteral("ROLLBACK"));
+        return 0;
+    }
     int removed = 0;
     for (const auto &table : tables) {
         // 旧表 30 天后会被 DROP；清理时跳过不存在的表，避免整事务回滚。
@@ -1726,6 +2038,31 @@ int UserDatabase::pruneHistory(qint64 nowMs, qint64 retentionMs) {
             return 0;
         }
         removed += changes;
+    }
+    // 方案 §3.4：旧三表的内容现在（迁移后 / 新写入）都存在 module_records 里。
+    // 只清"用户级"行（module_id<=0：迁移行、宿主机手工录入），模块自身行由
+    // pruneModuleRecords 按 min(用户设置, 记录 retention_days) 单独清理 ——
+    // 否则同一条旧数据在旧表被清、在通用表却留着，用户设置形同虚设。
+    {
+        void *stmt = nullptr;
+        if (!store_->prepare(QStringLiteral(
+                "DELETE FROM module_records WHERE recorded_at < ? AND module_id <= 0"), &stmt)) {
+            store_->exec(QStringLiteral("ROLLBACK"));
+            return 0;
+        }
+        store_->bindInt(stmt, 1, cutoff);
+        const bool ok = !store_->step(stmt) && store_->lastSqliteCode() == 101;
+        const int changes = ok ? store_->changes() : 0;
+        store_->finalize(stmt);
+        if (!ok) {
+            store_->exec(QStringLiteral("ROLLBACK"));
+            return 0;
+        }
+        removed += changes;
+    }
+    if (!setLegacyMaintenanceMode(false)) {
+        store_->exec(QStringLiteral("ROLLBACK"));
+        return 0;
     }
     if (!store_->exec(QStringLiteral("COMMIT"))) {
         store_->exec(QStringLiteral("ROLLBACK"));
@@ -1792,9 +2129,10 @@ int UserDatabase::pruneLegacyTables(qint64 nowMs, int retentionDays) {
         const QString name = QString::fromLatin1(legacy.table);
         if (!tableExists(name)) continue;
         const qint64 sourceRows = countRows(QStringLiteral("SELECT count(*) FROM %1").arg(name));
+        // 迁移行用 module_id=-1（无模块归属），宿主手工录入用 0；两者都算"已迁移"。
         const qint64 migratedRows = countRows(
             QStringLiteral("SELECT count(*) FROM module_records"
-                           " WHERE module_id=0 AND record='%1'")
+                           " WHERE module_id<=0 AND record='%1'")
                 .arg(QString::fromLatin1(legacy.record)));
         if (sourceRows < 0 || migratedRows < 0 || migratedRows < sourceRows) {
             // 源表里还有没迁走的行（或核验查询本身失败）：保留该表。
@@ -1808,6 +2146,14 @@ int UserDatabase::pruneLegacyTables(qint64 nowMs, int retentionDays) {
                                security::AuditResult::Failed);
             ++refused;
             continue;
+        }
+        // 方案 §3.4 / 交付自检：先 DROP TRIGGER 再 DROP TABLE。SQLite 的
+        // DROP TABLE 会连带删掉附着触发器，但显式先删有两个好处：
+        //   1) 语义明确（"解除只读"先于"删表"），不依赖实现细节；
+        //   2) 中途 DROP TABLE 失败时不会留下"表已删、触发器还在"的半状态。
+        for (const char *event : {"insert", "update", "delete"}) {
+            store_->exec(QStringLiteral("DROP TRIGGER IF EXISTS legacy_readonly_%1_%2")
+                             .arg(name, QLatin1String(event)));
         }
         if (store_->exec(QStringLiteral("DROP TABLE %1").arg(name))) ++dropped;
         else ++refused;
