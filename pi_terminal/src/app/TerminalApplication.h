@@ -138,6 +138,47 @@ public:
     QQmlApplicationEngine &engine() { return engine_; }
 
 private:
+    // ---- initialize() 的四个阶段 ------------------------------------------------
+    //
+    // 拆分只为可读性：四个函数的**调用顺序就是原实现里语句的顺序**，任何重排都会
+    // 改变副作用次序，所以这里没有「可任意调用的 API」，只有一条固定流水线。
+    // 为什么不能乱（都是原实现里踩过的坑，注释随代码搬到这里）：
+    //
+    //   1) initializeSecurityStack() 必须早于 initializeNetworkStack() 与 UI：
+    //      PBR 握手上下文（setPogoHandshakeContext）和设备绑定 manager 都必须在
+    //      connection_.start() 之前注入 —— 串口一打开就可能立即 attach，晚一步的
+    //      首次 attach 会走「未注入 manager」的旧路径，绑定判定被静默跳过。
+    //      同一阶段里「先注入用户库、再切身份」的次序也不能反：setActiveUserId()
+    //      会对已 attach 的会话重算归属并补落首次绑定，而补落要用当前用户的库；
+    //      反过来的话 bindFirst() 永远拿到 NOT_READY，首次绑定被静默丢弃，设备表
+    //      始终为空。
+    //   2) initializeNetworkStack() 必须早于 UI 与自动登录：settingChanged→
+    //      writeNetPolicy 的连接要先于 startNetworkProxy() 建立；探测到 systemd
+    //      代理已存在时 startNetworkProxy() 提前 return，晚建的连接会让运行期改
+    //      开关再也不重写策略（生产形态的实际 bug）。
+    //   3) initializeUiAndPages() 必须早于 initializeAutomationHooks()：QML 的
+    //      context property、NAM 工厂、以及 session_.changed 的接线都在这一阶段；
+    //      自动登录会触发 SessionManager::changed，接线没建好就登录，首次会话状态
+    //      不会被传播到 connection_ / deviceBinding_ / systemTools_。
+    //   4) initializeAutomationHooks() 最后：它要读 session_.hasUsers()、按测试门禁
+    //      改 connection_ 的 activeUserId，并设置 sessionGateBypassed —— 这些都必须
+    //      在 engine_.load() 之前定稿，否则首帧 QML 看到的是旧状态。
+    //
+    // 返回值：bool 阶段返回 false 表示「已记录错误、initialize() 应中止启动」
+    // （当前实现没有失败点，恒为 true）；void 阶段不需要失败通路。
+    bool initializeSecurityStack(const QCommandLineParser &options);
+    bool initializeNetworkStack(const QCommandLineParser &options);
+    void initializeUiAndPages(const QCommandLineParser &options);
+    void initializeAutomationHooks(const QCommandLineParser &options);
+
+    // initializeUiAndPages() 内部的连续切片，同样按语句顺序调用、不得重排：
+    // 会话服务 → 页面/上下文/审计 → 边与 HyperVisor → 向导与业务数据接线 → 模块宿主。
+    void initializeSessionServices();
+    void initializePagesAndContext();
+    void initializeEdgeAndHypervisor(const QCommandLineParser &options);
+    void initializeOnboardingAndDataWiring(const QCommandLineParser &options);
+    void initializeModuleHostAndAccountWiring();
+
     // Reverse destruction order: QML pages/engine, shell, connection sessions
     // (which release hotspot leases), then SystemTools and its helper processes.
     SystemTools systemTools_;

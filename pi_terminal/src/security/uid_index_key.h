@@ -15,7 +15,15 @@
 //     理由（§0.6）：刷卡的用途是选用户，发生在登录之前，不能放每用户 DB。
 bool uidIndexKey(QByteArray *out32);
 
-// 首次绑卡前调用：缺失时生成 32 字节并落盘。已存在则原样保留。
+// 只读探测：文件存在且长度精确（32 字节）时返回 true，**不把密钥读进内存**。
+// 用途：给 SecurityStatus 一类「只需知道密钥是否可用」的调用方判定 ready，
+// 避免为了检查存在而短暂持有一份密钥。配合 uidIndexKey() 可区分两种故障：
+//   present()==false            → 文件缺失（首次绑卡前会在启动时生成）；
+//   present()==true 且 key() 失败 → 文件损坏/权限不足，须按损坏处理，不得回退明文。
+bool uidIndexKeyPresent();
+
+// 首次绑卡前调用：缺失时生成 32 字节并落盘（GENERATE 即以 0600 创建，无 umask 窗口）。
+// 已存在则原样保留。
 bool ensureUidIndexKey();
 
 // 轮换会让所有旧 UID 索引失效，须重新绑卡；不静默迁移。

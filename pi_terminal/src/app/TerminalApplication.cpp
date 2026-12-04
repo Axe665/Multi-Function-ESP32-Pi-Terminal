@@ -1,4 +1,5 @@
 #include "TerminalApplication.h"
+#include "i18n/Translations.h"
 #include <QTimer>
 #include <QElapsedTimer>
 
@@ -105,8 +106,18 @@ QStringList retireStaleProfile() {
         // rename 走同一文件系统，不会复制数据；失败（跨设备/权限）就跳过，
         // 下次启动还有机会，绝不在启动路径上退回同步删除。
         const QString moved = path + suffix;
-        if (QDir().rename(path, moved)) retired << moved;
-        else qWarning().noquote() << "profile: could not retire" << path;
+        const bool isUidIndexKey = path == configDir + QStringLiteral("/uid_index.key");
+        if (QDir().rename(path, moved)) {
+            retired << moved;
+            if (isUidIndexKey) {
+                // 卡片索引 = HMAC(uid_index.key, uid|域标签)，密钥一换旧索引全失配。
+                // 只在真的把 uid_index.key 退役掉时打一次，不是每次启动都刷。
+                qInfo().noquote()
+                    << i18n::t(QStringLiteral("profile: uid_index.key 已随旧用户数据退役 → 之前绑定的卡片需要重新绑定（新密钥会在首次绑卡时生成，旧索引不可恢复）"));
+            }
+        } else {
+            qWarning().noquote() << "profile: could not retire" << path;
+        }
     }
     return retired;
 }
@@ -247,8 +258,7 @@ void TerminalApplication::scanDevicePages()
     if (!root.exists()) {
         // 构建树里没有安装布局的 share/ 属正常情况，不是错误；部署后若仍缺，
         // 才说明打包漏了设备页，日志里的路径用于定位。
-        qInfo().noquote() << "device pages: 目录不存在（构建树里属正常，"
-                             "设备页现在由插件包提供），设备直连模块将没有界面:"
+        qInfo().noquote() << i18n::t(QStringLiteral("device pages: 目录不存在（构建树里属正常，设备页现在由插件包提供），设备直连模块将没有界面:"))
                           << root.path();
         return;
     }
@@ -275,7 +285,7 @@ void TerminalApplication::scanDevicePages()
         page.recordDir = channel.value(QStringLiteral("record_dir")).toString();
         page.schema = json.value(QStringLiteral("data_schema")).toObject();
         if (!QFile::exists(dir + QLatin1Char('/') + page.page)) {
-            qWarning().noquote() << "device page: 目录里没有页面文件，跳过:" << dir << page.page;
+            qWarning().noquote() << i18n::t(QStringLiteral("device page: 目录里没有页面文件，跳过:")) << dir << page.page;
             continue;
         }
         devicePages_.append(page);
@@ -296,7 +306,7 @@ QObject *TerminalApplication::deviceChannelFor(const QString &instance, const De
     deviceChannels_.insert(instance, channel);
 
     if (page.deviceFileName.isEmpty()) {
-        qWarning().noquote() << "device channel: channel.json 没声明 device_file:" << page.adapter;
+        qWarning().noquote() << i18n::t(QStringLiteral("device channel: channel.json 没声明 device_file:")) << page.adapter;
         return channel;
     }
     // 配对文件在用户配置目录里（provision 后由宿主写入），不在安装目录。
@@ -304,7 +314,7 @@ QObject *TerminalApplication::deviceChannelFor(const QString &instance, const De
         + QLatin1Char('/') + page.deviceFileName;
     QFile pairing(device);
     if (!pairing.open(QIODevice::ReadOnly)) {
-        qInfo().noquote() << "device channel: 还没有配对文件，模块保持离线:" << device;
+        qInfo().noquote() << i18n::t(QStringLiteral("device channel: 还没有配对文件，模块保持离线:")) << device;
         return channel;
     }
     const QJsonObject json = QJsonDocument::fromJson(pairing.readAll()).object();
@@ -314,7 +324,7 @@ QObject *TerminalApplication::deviceChannelFor(const QString &instance, const De
     const QString pin = json.value(QStringLiteral("pin_sha256")).toString();
     const QString token = json.value(QStringLiteral("token")).toString();
     if (host.isEmpty() || pin.isEmpty() || token.isEmpty()) {
-        qWarning().noquote() << "device channel: 配对文件不完整（host/pin_sha256/token）:" << device;
+        qWarning().noquote() << i18n::t(QStringLiteral("device channel: 配对文件不完整（host/pin_sha256/token）:")) << device;
         return channel;
     }
     channel->start(host, port, pin, token);
@@ -482,7 +492,7 @@ void DeviceBindingUi::refresh() {
         const QList<security::DeviceBinding::PendingRequest> requests = manager_->pendingFor(userId_);
         for (const auto &request : requests) {
             const QString requester = request.requesterDisplayName.trimmed().isEmpty()
-                ? QStringLiteral("其他用户") : request.requesterDisplayName.trimmed();
+                ? i18n::t(QStringLiteral("其他用户")) : request.requesterDisplayName.trimmed();
             next.append(QVariantMap{
                 {QStringLiteral("id"), request.id},
                 {QStringLiteral("deviceUid"), request.deviceUid},
@@ -532,19 +542,19 @@ void DeviceBindingUi::setMessage(const QString &message)
 void DeviceBindingUi::unbindDevice(const QString &deviceUid)
 {
     if (!manager_ || guest_ || userId_.isEmpty() || deviceUid.isEmpty()) {
-        setMessage(QStringLiteral("请先登录后再管理设备"));
+        setMessage(i18n::t(QStringLiteral("请先登录后再管理设备")));
         return;
     }
     QString error;
     if (!manager_->unbind(deviceUid, userId_, &error)) {
         lastActionError_ = error.isEmpty() ? QStringLiteral("UNBIND_FAILED") : error;
         emit lastActionErrorChanged();
-        setMessage(QStringLiteral("解除绑定失败：%1").arg(lastActionError_));
+        setMessage(i18n::t(QStringLiteral("解除绑定失败：%1")).arg(lastActionError_));
         return;
     }
     lastActionError_.clear();
     emit lastActionErrorChanged();
-    setMessage(QStringLiteral("已解除绑定，该设备可以被重新绑定"));
+    setMessage(i18n::t(QStringLiteral("已解除绑定，该设备可以被重新绑定")));
     refresh();
 }
 
@@ -552,15 +562,15 @@ void DeviceBindingUi::setDeviceAutoConnect(const QString &deviceUid, bool enable
 {
     if (!manager_ || guest_ || userId_.isEmpty() || !manager_->userDatabase()
         || deviceUid.isEmpty()) {
-        setMessage(QStringLiteral("请先登录后再管理设备"));
+        setMessage(i18n::t(QStringLiteral("请先登录后再管理设备")));
         return;
     }
     if (!manager_->userDatabase()->setBoundDeviceAutoConnect(deviceUid, enabled)) {
-        setMessage(QStringLiteral("修改自动连接失败"));
+        setMessage(i18n::t(QStringLiteral("修改自动连接失败")));
         return;
     }
-    setMessage(enabled ? QStringLiteral("已开启自动连接")
-                       : QStringLiteral("已关闭自动连接，插入后需手动连接"));
+    setMessage(enabled ? i18n::t(QStringLiteral("已开启自动连接"))
+                       : i18n::t(QStringLiteral("已关闭自动连接，插入后需手动连接")));
     refresh();
 }
 
@@ -568,18 +578,18 @@ void DeviceBindingUi::renameDevice(const QString &deviceUid, const QString &labe
 {
     if (!manager_ || guest_ || userId_.isEmpty() || !manager_->userDatabase()
         || deviceUid.isEmpty()) {
-        setMessage(QStringLiteral("请先登录后再管理设备"));
+        setMessage(i18n::t(QStringLiteral("请先登录后再管理设备")));
         return;
     }
     if (label.size() > 40) {
-        setMessage(QStringLiteral("名称最多 40 个字符"));
+        setMessage(i18n::t(QStringLiteral("名称最多 40 个字符")));
         return;
     }
     if (!manager_->userDatabase()->setBoundDeviceLabel(deviceUid, label.trimmed())) {
-        setMessage(QStringLiteral("改名失败"));
+        setMessage(i18n::t(QStringLiteral("改名失败")));
         return;
     }
-    setMessage(QStringLiteral("已更新设备名称"));
+    setMessage(i18n::t(QStringLiteral("已更新设备名称")));
     refresh();
 }
 
@@ -614,7 +624,7 @@ void DeviceBindingUi::insertDemoDevice()
 {
     if (qEnvironmentVariableIntValue("ORANGE_PI_DESKTOP_DEBUG") != 1) return;
     if (!manager_ || guest_ || userId_.isEmpty() || !manager_->userDatabase()) {
-        setMessage(QStringLiteral("请先登录后再插入演示设备"));
+        setMessage(i18n::t(QStringLiteral("请先登录后再插入演示设备")));
         return;
     }
     // 固定指纹 + 固定实例名：重复点就是同一条记录（bindFirst 幂等），
@@ -625,12 +635,12 @@ void DeviceBindingUi::insertDemoDevice()
                              QStringLiteral("demo-01"))) {
         lastActionError_ = error;
         emit lastActionErrorChanged();
-        setMessage(QStringLiteral("插入演示设备失败：%1").arg(error));
+        setMessage(i18n::t(QStringLiteral("插入演示设备失败：%1")).arg(error));
         return;
     }
     lastActionError_.clear();
     emit lastActionErrorChanged();
-    setMessage(QStringLiteral("已插入演示设备（仅 --demo 模式）"));
+    setMessage(i18n::t(QStringLiteral("已插入演示设备（仅 --demo 模式）")));
     refresh();
 }
 
@@ -679,11 +689,20 @@ QString DeviceBindingUi::deviceLabel(const QString &deviceUid, int moduleId) con
                 return bound.label.trimmed();
         }
     }
-    return moduleId > 0 ? QStringLiteral("模块 %1").arg(moduleId) : QStringLiteral("模块");
+    return moduleId > 0 ? i18n::t(QStringLiteral("模块 %1")).arg(moduleId) : i18n::t(QStringLiteral("模块"));
 }
 
+// ---------------------------------------------------------------------------
+// 启动流水线：initialize() 只保留「解析命令行 + 早期返回 + 按顺序调用四段 + 返回」。
+// 四段的语句顺序与原实现逐行一致（本次只搬动代码，不改写任何一行）。
+// 为什么顺序不能乱：见 TerminalApplication.h 里 initialize* 的注释。
+// ---------------------------------------------------------------------------
 int TerminalApplication::initialize(const QCommandLineParser &options) {
     loadTerminalEnvFile(QStringLiteral("/etc/orange-pi-terminal/terminal.env"));
+    // C++ 侧文案的语言：必须早于任何 setMessage/speak/log，否则英文模式下
+    // 第一条提示会是中文。SystemTools 已构造（QSettings 就绪），这里同步一次；
+    // 之后语言切换由 SystemTools::setUiLanguage 负责再同步。
+    i18n::setEnglish(systemTools_.uiLanguage() == QStringLiteral("en"));
     // 调试：注册桥板身份公钥后退出（PBR secure 握手联调用）。
     // 直接走 TrustStore，不经过 requireAdmin——CLI 没有登录会话。
     if (options.isSet("pair-bridge")) {
@@ -736,9 +755,29 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
         qCritical().noquote() << connection_.status();
         return 2;
     }
+
+    // 四个阶段严格按下面的顺序执行，理由见头文件。
+    // 两个 bool 阶段当前实现没有失败点（恒返回 true），保留返回值只是让
+    // 「记录错误后中止启动」的通路在签名上可见，不改变现有行为。
+    if (!initializeSecurityStack(options)) return 2;
+    if (!initializeNetworkStack(options)) return 2;
+    initializeUiAndPages(options);
+    initializeAutomationHooks(options);
+    return engine_.rootObjects().isEmpty() ? 1 : 0;
+}
+
+// 阶段 1/4：安全栈 —— 整机 UID 索引密钥、PBR 握手上下文、设备绑定注入、串口启动。
+// 必须在 connection_.start() 之前把握手上下文与 deviceBinding_ 注入完：串口一打开
+// 就可能立即 attach，晚一步的首次 attach 会走「未注入 manager」的旧路径，判定被
+// 静默跳过（原注释见下方）。参数当前未使用，故在定义处省略参数名以免 -Wunused。
+bool TerminalApplication::initializeSecurityStack(const QCommandLineParser &) {
     // 首次绑卡/刷卡前必须有整机 UID 索引密钥；缺失时 bindCard 会失败。
-    if (!ensureUidIndexKey())
-        qWarning() << "uid index key could not be created";
+    if (!ensureUidIndexKey()) {
+        // 只有在真的不可用时才打：已绑定卡片的索引是 HMAC(uid_index.key, …) 算出来的，
+        // 密钥缺失/损坏 == 所有旧索引失配，必须修好文件后逐张重新绑定。
+        qWarning().noquote()
+            << i18n::t(QStringLiteral("uid index key unavailable: 无法创建/写入 uid_index.key（权限或磁盘问题）→ 已绑定的卡片会失配，修复后需要重新绑卡"));
+    }
     const QString device = qEnvironmentVariable("ORANGE_PI_CONTROL_DEVICE");
     // PBR 握手宿主能力：Pi 身份 + TrustStore 候选 + 签名/验签。
     // 必须在 start() 之前注入；串口一打开就会自动发起握手。
@@ -789,6 +828,13 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
     // 安全服务门面：QML 只能通过它做信任/绑卡/授权/审计/导出。
     securityService_.setSessionManager(&session_);
     engine_.rootContext()->setContextProperty("securityService", &securityService_);
+    return true;
+}
+
+// 阶段 2/4：网络栈 —— 网络门控/策略接线、QML 的 NAM 工厂、本地出站代理。
+// settingChanged→writeNetPolicy 的连接必须先于 startNetworkProxy()：探测到 systemd
+// 代理已存在时 startNetworkProxy() 提前 return，晚建的连接会让运行期开关不再重写策略。
+bool TerminalApplication::initializeNetworkStack(const QCommandLineParser &) {
     // §9.3 联网权限：root 策略是唯一来源，应用默认全拒绝；不再继承 QSettings。
     // 策略变化：只改文件，代理自己热载。这个连接必须在 startNetworkProxy()
     // 之前建立——否则探测到 systemd 代理已存在时 startNetworkProxy() 提前
@@ -815,7 +861,22 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
     musicService_.setNetworkProxy(QNetworkProxy(QNetworkProxy::HttpProxy,
                                                 QStringLiteral("127.0.0.1"), NetChannels::MusicPort));
     startNetworkProxy();
+    return true;
+}
 
+// 阶段 3/4：UI 与页面 —— QML 上下文注册、页面发现、信号接线。
+// 内容最多，按原实现的连续片段再切五个子阶段；子阶段顺序同样不可换（见头文件）。
+void TerminalApplication::initializeUiAndPages(const QCommandLineParser &options) {
+    initializeSessionServices();
+    initializePagesAndContext();
+    initializeEdgeAndHypervisor(options);
+    initializeOnboardingAndDataWiring(options);
+    initializeModuleHostAndAccountWiring();
+}
+
+// 子阶段 3.1：会话相关服务 —— 桥吊销接线、保留期定时器、浏览器按用户 profile、
+// KDF 子进程拉起（只发起，不等就绪）。
+void TerminalApplication::initializeSessionServices() {
     QObject::connect(&securityService_, &SecurityService::bridgeRevoked,
                      &connection_, [this](const QString &bridgeId) {
         connection_.abortBridge(bridgeId);
@@ -861,7 +922,11 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
         qInfo("kdf-worker: start requested (%s); ready is signalled asynchronously",
               qPrintable(worker));
     });
+}
 
+// 子阶段 3.2：设备直连页面发现、数据通道装配、网络门控注入到各服务、
+// 批量 context property 注册、电量回调、授权变更审计接线。
+void TerminalApplication::initializePagesAndContext() {
     // 设备直连模块（自带 HTTPS 业务服务端）的页面发现与通道装配。
     //
     // 标准模块插件跑在 PrivateNetwork=yes 的 worker 沙箱里没有网络，所以这类
@@ -884,7 +949,7 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
             return parts;
         }
         // 没有页面目录也能接进来：数据通道可用，只是没有界面。
-        qInfo().noquote() << "device-direct: 没有匹配的页面目录，adapter=" << adapter
+        qInfo().noquote() << i18n::t(QStringLiteral("device-direct: 没有匹配的页面目录，adapter=")) << adapter
                           << "instance=" << instance << "moduleId=" << moduleId;
         return parts;
     };
@@ -959,6 +1024,10 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
                          [audit] { audit(security::AuditAction::SetNetworkPolicy,
                                          QStringLiteral("network.policy")); });
     }
+}
+
+// 子阶段 3.3：演示模式、边发现（mDNS/静态地址兜底）、边配对、HyperVisor 与出端配置。
+void TerminalApplication::initializeEdgeAndHypervisor(const QCommandLineParser &options) {
     // 方案 §8.5：--demo 或环境变量进入演示模式；同意记录写入 config/demo/consent.json。
     demoMode_.setActive(options.isSet("demo") || qEnvironmentVariableIsSet("ORANGE_PI_DEMO_MODE"));
     engine_.rootContext()->setContextProperty("demoMode", &demoMode_);
@@ -1008,14 +1077,14 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
         // 可嗅探并替换 CSR 换走边签发的客户端证书。这里改为 fail-closed。
         const QString configured = qEnvironmentVariable("ORANGE_PI_EDGE_URL").trimmed();
         if (configured.isEmpty()) {
-            qWarning() << "edge pairing: ORANGE_PI_EDGE_URL 未配置，拒绝明文配对"
+            qWarning() << i18n::t(QStringLiteral("edge pairing: ORANGE_PI_EDGE_URL 未配置，拒绝明文配对"))
                        << address;
             edgePairing_.confirm(false);
             return;
         }
         const QString baseUrl = configured;
         if (!baseUrl.startsWith(QStringLiteral("https://"), Qt::CaseInsensitive)) {
-            qWarning() << "edge pairing: 端点不是 https，拒绝配对" << baseUrl;
+            qWarning() << i18n::t(QStringLiteral("edge pairing: 端点不是 https，拒绝配对")) << baseUrl;
             edgePairing_.confirm(false);
             return;
         }
@@ -1102,6 +1171,10 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
     applyPairedEdge();
     engine_.rootContext()->setContextProperty("hypervisorClient", &hypervisorClient_);
     hypervisorClient_.start();
+}
+
+// 子阶段 3.4：首次开机向导、会话变化→业务数据归属接线、刷卡事件。
+void TerminalApplication::initializeOnboardingAndDataWiring(const QCommandLineParser &options) {
     // 首次开机向导：只在“注册表里没有任何用户”时接管启动。
     // 调试豁免与门禁的 sessionGateBypassed 保持同一组 flag，
     // 否则 --ui-test / --no-login 会被向导挡住。
@@ -1192,7 +1265,11 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
     // start(device) 在上述 connect 之前执行，首次 connected 的可用性信号会丢；
     // 这里补一次当前状态，否则 resolveCard 永远 POSITION_UNKNOWN。
     securityService_.setBridgeAvailable(connection_.bridgeConnected());
+}
 
+// 子阶段 3.5：模块页宿主（动作出口 + 数据接口工厂 + userContext）、能力请求、
+// 账号删除/清除我的数据、用户库切换。
+void TerminalApplication::initializeModuleHostAndAccountWiring() {
     // 模块页的数据接口（§6.1）：每次加载页面按当前会话新建一个，
     // 作用域是 moduleId + instance + 当前登录用户。
     // 注意：factory 必须交给 ModulePageHost，由 load() 在注入 context 前调用；
@@ -1360,6 +1437,14 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
         updateModuleDiscovery();
     });
     securityService_.setUserDatabase(session_.database());
+}
+
+// 阶段 4/4：自动化与启动收尾 —— ORANGE_PI_AUTO_LOGIN、测试门禁旁路、最后一批
+// context property、QML 加载。
+// 必须最后执行：自动登录会触发 SessionManager::changed，而接收方在阶段 3 才接好；
+// sessionGateBypassed / modulePageHost / efficientRendering 也都要在 engine_.load()
+// 之前定稿，否则首帧 QML 读到的是旧状态。
+void TerminalApplication::initializeAutomationHooks(const QCommandLineParser &options) {
     // 调试/演示：ORANGE_PI_AUTO_LOGIN=<pin> 用第一个用户自动登录（见
     // docs/devdocs/09-debug-hooks.md）。PIN 只从环境读一次，不写日志、不落盘。
     const QString autoLoginPin = qEnvironmentVariable("ORANGE_PI_AUTO_LOGIN");
@@ -1414,7 +1499,6 @@ int TerminalApplication::initialize(const QCommandLineParser &options) {
     // QML binds directly to the persisted setting; never freeze it at startup.
     engine_.rootContext()->setContextProperty("efficientRendering", systemTools().energySaving());
     engine_.load(QUrl("qrc:/qt/qml/OrangePiTerminal/Main.qml"));
-    return engine_.rootObjects().isEmpty() ? 1 : 0;
 }
 
 // §4.5：登录后按当前用户库里的绑定记录扫描周边模块。

@@ -100,9 +100,10 @@ void SecurityStatus::reloadIdentity()
 
 void SecurityStatus::reloadUidKey()
 {
-    QByteArray key;
-    const bool ready = uidIndexKey(&key);
-    key.fill('\0');   // 密钥不留在栈上
+    // 判 ready 只需要「文件在且长度对」：用只读探测，别为了检查存在而把密钥
+    // 读进内存（原写法读完再 fill('\0')，白留一段可被 core dump 抓到的窗口）。
+    // 「文件在但 uidIndexKey() 失败」= 内容损坏/权限不足，由绑卡路径按损坏处理。
+    const bool ready = uidIndexKeyPresent();
     if (ready != uidKeyReady_) {
         uidKeyReady_ = ready;
         emit uidKeyChanged();
