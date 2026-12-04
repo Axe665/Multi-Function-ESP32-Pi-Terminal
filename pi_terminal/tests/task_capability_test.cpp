@@ -157,9 +157,13 @@ private slots:
             // 代次不符同样拒绝（空令牌不是"任意代次"）。
             QVERIFY(!token.canAppend(junk, junk, 1));
 
-            // 自身 scope 值相等时放行：本类只做值比较、不校验非空（见文件头第 2 条）。
-            // 锁住这条契约，防止有人把空值当通配符实现成"全部放行"。
-            QVERIFY(token.canAppend(junk, junk, 0));
+            // 空字段令牌现在视为无效（TaskCapability 构造与 canAppend 双重失败关闭）；
+            // 非空但"损坏"的值仍按值比较放行。
+            // 锁住两条契约：空值不是通配符、非空值不放宽为跨 scope。
+            if (junk.isEmpty())
+                QVERIFY2(!token.canAppend(junk, junk, 0), "empty-field token must be invalid");
+            else
+                QVERIFY(token.canAppend(junk, junk, 0));
 
             // 撤销/推进代次/标记不完整在异常输入上同样不得 crash。
             token.bumpGeneration();
