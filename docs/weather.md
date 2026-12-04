@@ -81,23 +81,37 @@ URL 占位符：`{lat}` `{lon}` `{name}` `{key}` `{units}`（固定传 `metric`�
   MET Norway 的结果标记 `offsetApproximate`，页面底部提示"夏令时可能差一小时"。
 - 设备时钟本身由「时间」页的校时负责；天气页不重复校时。
 
-## 布局
+## 布局（2026-12 看板重做）
 
-与时间页同一套约束：
+天气页是「看板」，不是设置页的卡片列表——这是刻意的设计对照，改界面时不要把它做回
+「圆角卡片包住每一行」的样子。结构：
 
-    twoPane = width >= 760 * uiScale
-    leftPaneWidth = clamp(240 * uiScale, width * 0.42, 460)
+    Flickable（整页纵向滚动）
+    └── Column（通栏，间距 Theme.gap/2）
+        ├── 工具条：地点 · 更新时间 | 多地点胶囊 · 地点/播报/刷新三个图标按钮
+        ├── 概览 | 预报 两个胶囊分段（几何 32px 高，选中用 accent）
+        ├── 概览：日出日落进度 → 大温度 + 天气 + 图标 → 24h 温度曲线（Canvas）
+        │        → 4 个指标格（紫外线/气压/能见度/露点）→ 空气质量 → 未来 2 小时降水
+        └── 预报：7 天全行（行高 56 * uiScale）
 
-- 双栏时两卡撑满视口高度，正文在卡片内部滚动（复用 `TimePane` 的滚动条与底部渐隐）；
-  单栏时整页滚动，卡片按内容高。
-- 大号温度字号同时受宽度与高度约束（`min(width/9, height*0.13)`，上限 72），
-  800×480 预览下也不会把指标行顶出卡片。
-- 逐小时条固定高度 104，横向滚动；右侧 28px 渐隐只在还能继续滑时出现。
+- **单列通栏**：没有双栏断点，也没有左右卡；窄页只换字号与换行，不切换布局。
+- 大温度字号受宽度与高度共同约束（`min(72, max(40, min(width/9, height*0.13)))`），
+  800×480 预览下也留得住下面的指标行。
+- 24h 曲线用 `Canvas` 画（高 120 * uiScale）；指标取不到值显示 `--`，不编造 0。
+- 天气图标按 WMO 母类映射：毛毛雨 `water_drop`、雨/阵雨 `umbrella`、雷雨 `thunderstorm`、
+  雪 `ac_unit`、雾 `dehaze`。**不要再用 `grain`**——大尺寸下像蜂巢（2026-12 换掉）。
+- 三个动作都是图标按钮（`objectName`：`weatherPlaceButton` / `weatherAnnounceButton` /
+  `weatherRefreshButton`），不写文字标签；分段按钮是 `weatherSegmentOverview` /
+  `weatherSegmentForecast`，概览与预报两个容器是 `weatherOverviewPane` / `weatherForecastPane`，
+  回归用例靠这些名字定位，改结构时一起改。
+- 更新时间标签三态（`更新于 HH:MM` / `缓存 HH:MM` / `缓存已过期 HH:MM`）由
+  **`WeatherEngine.updatedLabel`** 一处算，页面只显示，不重复实现——两份实现迟早走偏
+  （2026-12 就是这么丢的「缓存已过期」）。
 - 地点弹层是页面内的遮罩 + 卡片（不是 Popup），整块内容放在一个 Flickable 里，
-  窄屏/大字档下不会把"添加"按钮挤出屏幕。
+  窄屏/大字档下不会把「添加」按钮挤出屏幕。
 - 输入框只在**点击**时请求屏幕键盘（`MouseArea` 包一层），不跟随 `activeFocus`：
-  键盘关闭时焦点回弹到输入框，跟随焦点会在那一刻再次弹出，表现为"键盘关了又开、
-  关不掉"——与时间页 `stepperInput` 的处理一致。
+  键盘关闭时焦点回弹到输入框，跟随焦点会在那一刻再次弹出，表现为「键盘关了又开、
+  关不掉」——与时间页 `stepperInput` 的处理一致。
 
 ## 语音播报
 
@@ -158,8 +172,9 @@ QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software ./weather_tools_test
 数据源去重/排序、逐日聚合、默认地点、**缓存 6 小时 TTL 与 `{key}` 判定**。
 该脚本已注册为 ctest `weather_math_functions`（找不到 node 时自动跳过）。
 
-`weather_tools_test.cpp` 覆盖：默认珠海、双栏断点、实况/逐小时渲染、公制↔英制切换、
-地点弹层开关、设置经宿主落盘、**自定义源缺 Key 时跳过**、**缓存过期后只换标签不丢数据**。
+`weather_tools_test.cpp` 覆盖：默认珠海、看板结构（工具条三个动作 + 概览/预报两态切换）、
+大温度渲染、公制↔英制切换、地点弹层开关、设置经宿主落盘、**自定义源缺 Key 时跳过**、
+**缓存过期后只换标签不丢数据**。
 
 固定样本在 `tests/fixtures/weather/`：Open-Meteo 与 MET Norway 为真实响应，
 OpenWeather 两份按官方响应结构构造（无 Key 也能测），`custom.json` 覆盖字段映射。

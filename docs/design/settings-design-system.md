@@ -339,13 +339,19 @@ CPU 由 3.6–3.7% 升到 3.9–4.0%（**+0.3%**）；RSS 差值落在启动抖�
 
 ### 6.7 SettingsGroup 与 SettingsSection 的边界
 
-`SettingsSection` 是设置页唯一的分组组件。`SettingsGroup` 是旧组件，仅保留给
-尚未迁移的页面（`LockSettings`、`TimePane`、`VoiceSettings`、`NetworkPermissionsPage`）
-与历史模板使用；**新代码不要再用 `SettingsGroup`**。
+`SettingsSection` 是设置页唯一的分组组件，**新代码只用它**。
 
-实际仍在实例化它的只有三处：`LockSettings`（1）、`VoiceSettings`（3）、
-`NetworkPermissionsPage`（6）。`TimePane` 只是「视觉与 SettingsGroup 一致」的
-自建副本，不依赖该组件；其余设置页已全部迁移。
+`SettingsGroup` 是旧组件，现状（2026-12 复核）：
+
+- **产品页面里已经没有实例化点**：`LockSettings` 已删除；`VoiceSettings`、
+  `NetworkPermissionsPage` 已迁移成 `SettingsSection`；`TimePane` 是自建副本、
+  不依赖它，且已改成 `flat` 看板形态（不画卡片底板）。
+- 文件仍在 `CMakeLists.txt` 的 `UI_QML_FILES` 里，唯一引用是
+  `tests/pet_manager_test.cpp` 的标题连点用例（保留它是为了继续覆盖那套
+  5 击/2 秒窗口的计数逻辑）。
+- 因此它现在的定位是**待删除的历史组件**：不要在新页面里用它；真要动它，
+  先确认那个测试的去向（彩蛋计数逻辑已经复制进 `PersonalizationSettingsPage.registerTitleTap()`，
+  迁移测试是删掉它的前置条件）。
 
 迁移一个页面时只换外壳，不改行内容与交互；两者能力差异（折叠等）在迁移时一并确认。
 

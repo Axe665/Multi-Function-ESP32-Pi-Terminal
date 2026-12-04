@@ -139,9 +139,8 @@ private slots:
         window.show();
         QTest::qWait(150);
 
-        // 默认地点是需求指定的珠海；1024 宽仍算「宽页」。
+        // 默认地点是需求指定的珠海。
         QVERIFY(weatherEngine->property("place").toMap().value("name").toString() == QStringLiteral("珠海"));
-        QVERIFY(page->property("twoPane").toBool());
         QVERIFY(page->property("hasData").toBool() == false);
         // 工具条三个动作 + 看板两态（概览/预报）。看板重做后不再有左右双栏卡片，
         // 名字也跟着换；断言按当前结构写，不迁就旧 objectName。
@@ -174,9 +173,9 @@ private slots:
         QVERIFY(!overviewPane->isVisible());
         QCOMPARE(page->property("viewIndex").toInt(), 1);
 
-        // 窄页：双栏标记关闭（看板本身单列，不降级）。
+        // 看板是单列通栏：窄页只换字号与换行，不切布局、不丢内容。
         page->setWidth(700);
-        QTRY_VERIFY(!page->property("twoPane").toBool());
+        QTRY_VERIFY(forecastPane->width() <= 700);
     }
 
     void announcementText() {
