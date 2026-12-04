@@ -329,11 +329,11 @@ Item {
                 title: I18n.t("本地 AI")
 
                 // 方案 §11.2 的预算是 p95 ≤ 15 s，档位从 15 s 起，不再提供「放宽到 2 分钟」。
-                // 当前档位进 value，三个档位按钮只表达选中态。
+                // 当前档位由按钮的选中态表达，不再另写一份 value —— 两者重复，
+                // 而且窄屏上 value 会被按钮挤掉半截（用户明确要求去掉）。
                 SettingsRow {
                     iconName: "s_timer"
                     title: I18n.t("推理超时")
-                    value: pageRoot.timeoutText
                     CarButton {
                         objectName: "adviceTimeout15"
                         compact: true
