@@ -283,14 +283,19 @@ m->host->send_data(m->host->context, m->transport,
 
 ## 五、五个待定决策点（需产品确认）
 
-### ① pogo 拔开的语义会变 —— 影响最大
+### ① pogo 拔开的语义（已确认：保持「拔开继续」）
 
-现在 `projects/xiaotian-pogo/HANDOVER.md:39` 写的是「pogo 拔开不停止 Wi-Fi、不改变 enabled」，
-拔开后仍可继续监测。
+原稿写「改成标准插件后，拔开 = detach = 会话结束 = 模块离线」，**与代码不符**。
+2026-12-05 核对：
 
-改成标准插件后，拔开 = `detach` = 会话结束 = 模块离线。
+- `pi_terminal/src/core/ConnectionManager.cpp:347-349`：detach 只把 `contact` 置 false，
+  状态转 `contact_detached`，注释明确「数据会话继续」；
+- `projects/xiaotian-pogo/HANDOVER.md:39`：pogo 拔开不停止 Wi-Fi、不改变 enabled、
+  不结束个人会话；验证清单第 3 条也要求「拔开 pogo，监测不中断」；
+- 花盆固件带电池与 Wi-Fi，pogo 只是 LinkIt 控制面，拔开不影响 LAN 业务面。
 
-**如果「拔开继续工作」是产品特性，就不能完全对齐花盆**，需要保留一条独立心跳。
+所以标准插件同样支持「拔开继续监测」，**不需要额外心跳**。只有模块断电/掉 Wi-Fi
+才会离线。产品决策：保持这条语义。
 
 ### ② HTTPS 服务端删不删
 
