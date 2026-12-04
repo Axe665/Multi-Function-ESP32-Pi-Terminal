@@ -1,6 +1,5 @@
 #include "core/NetworkGate.h"
 
-#include <QDebug>
 #include <QVariantMap>
 
 namespace {
@@ -78,24 +77,6 @@ void NetworkGate::setUpdatesAllowed(bool allowed) {
     updatesAllowed_ = allowed;
     emit changed();
     emit settingChanged();
-}
-
-void NetworkGate::setAdviceAllowedFromUi(bool allowed)
-{
-    // 真相源是 root 策略文件（/etc/orange-pi-terminal/network-policy.json），
-    // 不是这里的运行期成员：NetworkPolicyController::refresh() 读盘后会把文件里
-    // 的值经 setFeatureEnabledFromUi() 覆盖回来。
-    //
-    // 这个入口因此是**纯本地覆盖**，而且当前没有任何 QML 调用点 —— 联网权限页
-    // （qml/NetworkPermissionsPage.qml）只编辑草稿、保存走 NetworkPolicyController
-    // → polkit → root helper 写盘，理由正是「两条写路径会互相打回」。保留它是给
-    // 宿主进程/无界面场景做运行期急停用的；写日志是为了它不再是一个静默失效的
-    // 入口：谁调用了、什么时候会被策略刷新打回，日志里都能看见。
-    if (adviceAllowed_ != allowed)
-        qInfo("network gate: advice channel locally overridden to %s "
-              "(not persisted; the root policy file remains the source of truth)",
-              allowed ? "allowed" : "denied");
-    setAdviceAllowed(allowed);
 }
 
 void NetworkGate::setAdviceAllowed(bool allowed) {

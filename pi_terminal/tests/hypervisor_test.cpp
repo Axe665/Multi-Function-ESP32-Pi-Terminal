@@ -1886,6 +1886,57 @@ private slots:
         QCOMPARE(analytics.count(QStringLiteral("outbox")), 1);
     }
 
+    // 方案 §4.3「异常检测 = 稳健 z + 连续 N 窗口（默认 N=2）」。
+    // 这里锁的是一条曾经失效的链路：`evaluate()` 开头的 streak 清理只保留
+    // 「本轮命中过」的 key，而异常检测的 key（<moduleId>|<metric>|anomaly.z）
+    // 从来不在那个集合里 —— 每轮开始先被清空、当轮再 +1，计数永远停在 1，
+    // 告警永不触发。修复后必须做到：单窗口不告警、同窗口不重复计数、
+    // 连续第二个窗口告警。
+    void anomalyNeedsTwoConsecutiveWindows()
+    {
+        RuleEngine rules;
+        QVERIFY(rules.loadJson(RuleEngine::defaultRulesJson()));
+
+        const qint64 windowMs = 5LL * 60 * 1000;
+        const auto snapshotAt = [&]() {
+            FeatureSnapshot snapshot;
+            snapshot.userKey = QStringLiteral("key");
+            snapshot.generatedAtMs = kNow;
+            MetricFeature metric;
+            metric.metric = QStringLiteral("blood_pressure.systolic");
+            metric.moduleId = 83;
+            metric.moduleInstance = QStringLiteral("bp-1");
+            WindowFeature window;
+            window.n = 6;                 // ≥3 才进入异常判定
+            window.robustZ = 6.0;         // 明显超阈值 3σ
+            window.windowStartMs = kNow - windowMs;
+            metric.windows.insert(QStringLiteral("5m"), window);
+            snapshot.metrics.append(metric);
+            return snapshot;
+        };
+
+        // 第一个窗口：计数 1，不告警。
+        const QVector<AdviceItem> first = rules.evaluate(snapshotAt(), 83, kNow);
+        QVERIFY2(first.isEmpty(), "单窗口不得产生异常建议");
+
+        // 同一个窗口内重复评估：不重复计数，仍不告警。
+        QVERIFY2(rules.evaluate(snapshotAt(), 83, kNow + 1000).isEmpty(),
+                 "同一窗口内重复评估不得累加连续计数");
+
+        // 进入第二个窗口：连续 2 个窗口超阈值，必须告警。
+        const QVector<AdviceItem> second = rules.evaluate(snapshotAt(), 83, kNow + windowMs);
+        QVERIFY2(!second.isEmpty(), "连续两个窗口超阈值必须产出异常建议");
+        QVERIFY2(second.first().ruleId == QStringLiteral("anomaly.z"),
+                 qPrintable(second.first().ruleId));
+        QCOMPARE(second.first().risk, QStringLiteral("alert"));
+
+        // 偏离回落：计数清零，第三个窗口不再告警（避免历史抖动永久累计）。
+        FeatureSnapshot normal = snapshotAt();
+        normal.metrics[0].windows[QStringLiteral("5m")].robustZ = 0.5;
+        QVERIFY2(rules.evaluate(normal, 83, kNow + 2 * windowMs).isEmpty(),
+                 "偏离回落后不得继续告警");
+    }
+
     void rulesNoHitAndDefaultCount()
     {
         RuleEngine rules;
@@ -1955,7 +2006,7 @@ private slots:
     // 成员只是运行期快照。本用例钉住三件事：
     //   1) 默认放行（相对 v2.3「默认关闭」的有意偏差，与 initialPolicy() 一致）；
     //   2) 文件里关掉 advice → 读盘 → gate 跟随；
-    //   3) setAdviceAllowedFromUi() 是纯本地覆盖，下一次策略刷新会打回文件值。
+    //   3) 直写内存态（setAdviceAllowed）不写盘，下一次策略刷新会打回文件值。
     void adviceChannelGateFollowsPolicy()
     {
         NetworkGate gate;
@@ -1992,9 +2043,9 @@ private slots:
         QVERIFY(!gate.permits(NetworkGate::Purpose::Advice));
         QVERIFY(!gate.allow(QStringLiteral("advice")));   // 运行期判定同样拒绝
 
-        // setAdviceAllowedFromUi() 不写盘：它只是运行期覆盖，策略刷新会打回。
-        // 这不是「静默失效」——函数里会打 qInfo 说明真相源。
-        gate.setAdviceAllowedFromUi(true);
+        // 直写内存态不写盘：策略刷新会打回。QML 侧已没有直写入口
+        // （setAdviceAllowedFromUi 已删），真相源只有策略文件。
+        gate.setAdviceAllowed(true);
         QVERIFY(gate.adviceAllowed());
         applyPolicy(loaded);
         QVERIFY2(!gate.adviceAllowed(), "刷新后门控跟随策略文件，而不是上一次本地覆盖");

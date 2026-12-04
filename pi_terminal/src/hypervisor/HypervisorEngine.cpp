@@ -185,6 +185,12 @@ bool validatePayload(const QString &record, const QJsonObject &payload, QString 
 HypervisorEngine::HypervisorEngine(QObject *parent) : QObject(parent),
                                                      startedAtMs_(QDateTime::currentMSecsSinceEpoch())
 {
+    // 方案 §4.8：启动时就钉住「墙钟起点 + 单调起点」。此后 currentTimeMs()
+    // 只按 steady_clock 的增量推进，墙钟仅用于检测 >60 s 的跳变并重建基准。
+    // 这样 ≤60 s 的 NTP 步进/慢速校正不会平移 5 min 窗口。
+    wallBaseMs_ = startedAtMs_;
+    monoBaseMs_ = std::chrono::duration_cast<std::chrono::milliseconds>(
+                      std::chrono::steady_clock::now().time_since_epoch()).count();
     // 方案 §4.3：文案子进程跨线程排队需要注册类型。
     qRegisterMetaType<AdviceTextWriter::Input>();
     qRegisterMetaType<AdviceTextWriter::Result>();
@@ -627,6 +633,10 @@ void HypervisorEngine::handleEdgeCommand(const QJsonObject &command)
 void HypervisorEngine::setDeviceIdentity(const QString &deviceId, const QString &edgeId)
 {
     // 只影响 status/cmd/ack 与建议归属校验；聚合器的身份仍由 setServerSideOutbox 给。
+    // edgeId 只在 --outbox 跟踪上云时才需要（telemetry 的 edge_id），由
+    // setServerSideOutbox() 传下去；没有 --outbox 时这里用不到，保留参数是为了
+    // 调用点语义完整（main 始终同时持有 deviceId/edgeId）。
+    Q_UNUSED(edgeId);
     outboxSender_.setIdentity(deviceId);
 }
 
@@ -1399,26 +1409,45 @@ QJsonObject HypervisorEngine::reportNow(const QString &reason, qint64 nowMs)
 
 qint64 HypervisorEngine::currentTimeMs()
 {
-    // 方案 §4.8：窗口/冷却用单调时钟，墙钟大跳变（NTP/手动改时间）不带动窗口。
+    // 方案 §4.8「时钟跳变→单调时钟对齐窗口」。
+    //
+    // 为什么不能直接用墙钟：5 min 窗口、7 天基线同时段对齐、建议冷却都按
+    // 时间差计算。NTP 平时以 slewing 方式微调（内核上限 500 ppm，即 0.5 ms/s），
+    // 一天累计可达数十秒且**不会**触发下面 60 s 的跳变检测；如果窗口直接用
+    // 墙钟，每次校正都会把窗口整体平移一次，同一份数据会在两个相邻窗口里重复
+    // 计入（或漏计），baseline 也跟着漂。更小步的 NTP 步进（≤60 s）则更隐蔽：
+    // 窗口被平移，而 60 s 门限又认为"不算跳变"。
+    //
+    // 因此这里采用「墙钟起点 + 单调时钟增量」：
+    //   now = wallBaseMs_ + (monoNow - monoBaseMs_)
+    // 墙钟只在两个时刻被读取：启动时取一次起点；以及下面用来检测大跳变。
+    // steady_clock 的增量不受 NTP/手动改时间影响，窗口因此始终等宽、等距。
+    // 返回值仍然是毫秒级 Unix 时间（函数签名与调用方语义不变），只是它由
+    // 单调时钟推进，可能比 QDateTime::currentMSecsSinceEpoch() 慢/快几 ms
+    // 到几百 ms（取决于累计漂移）。
     const auto steady = std::chrono::steady_clock::now().time_since_epoch();
     const qint64 mono = std::chrono::duration_cast<std::chrono::milliseconds>(steady).count();
     const qint64 wall = QDateTime::currentMSecsSinceEpoch();
     if (monoBaseMs_ == 0) {
+        // 防御：构造函数已建立基准（steady_clock 的 ms 值正常不会为 0），
+        // 这里只在基准缺失时补建，保证函数不会返回 0 时间。
         monoBaseMs_ = mono;
         wallBaseMs_ = wall;
         return wall;
     }
     const qint64 projected = wallBaseMs_ + (mono - monoBaseMs_);
     if (std::llabs(wall - projected) > 60000) {
-        // 墙钟跳变超过 60 s（NTP 校正/手动改时间）：以新墙钟为新基准。
-        // 旧实现永久返回投影，记录里的 recorded_at 却来自墙钟，
-        // 校正后所有新记录都被判为"未来"而永久拒绝，不自愈。
+        // 墙钟跳变超过 60 s（NTP 大校正/手动改时间）：以新墙钟为新基准。
+        // 这里必须重新对齐而不是继续用投影，因为模块上报的 recorded_at 来自
+        // 墙钟：不重建基准的话，跳变后所有新记录都会被判为"未来"而永久拒绝，
+        // 不会自愈。只重建基准、不改变窗口的相对推进方式。
         ++clockJumps_;
         monoBaseMs_ = mono;
         wallBaseMs_ = wall;
         return wall;
     }
-    return wall;
+    // 常态：只按单调时钟推进，墙钟的慢速校正不会平移窗口。
+    return projected;
 }
 
 QJsonObject HypervisorEngine::features(const QJsonObject &params, Session *session, qint64 nowMs)

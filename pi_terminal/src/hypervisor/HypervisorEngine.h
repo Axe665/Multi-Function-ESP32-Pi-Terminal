@@ -152,6 +152,8 @@ public:
     // 停机：发一次 offline retained 再断开 MQTT（systemd 停止时调用）。
     void shutdownEdge();
     // 单调校准后的当前时间：窗口/冷却用它；健康检查暴露跳变次数。
+    // 实现为「启动时墙钟起点 + steady_clock 增量」，因此 ≤60 s 的 NTP 步进
+    // 不会平移 5 min 窗口；>60 s 的墙钟跳变会重建基准（见 .cpp 注释）。
     qint64 currentTimeMs();
     int clockJumps() const { return clockJumps_; }
 
@@ -274,6 +276,8 @@ private:
     OutboxSender outboxSender_;
     DeviceAdvertiser *advertiser_ = nullptr;
     qint64 grantExpiresAtMs_ = 0;
+    // 方案 §4.8：时钟基准。窗口时间 = wallBaseMs_ + (monoNow - monoBaseMs_)，
+    // 墙钟只用于起点与跳变检测，避免 NTP 慢校正平移窗口。
     qint64 monoBaseMs_ = 0;
     qint64 wallBaseMs_ = 0;
     int clockJumps_ = 0;

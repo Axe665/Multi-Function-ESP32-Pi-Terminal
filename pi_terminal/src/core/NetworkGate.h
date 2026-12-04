@@ -96,9 +96,13 @@ public:
     void setWeatherAllowed(bool allowed);
     void setTimeSyncAllowed(bool allowed);
     void setUpdatesAllowed(bool allowed);
+    // advice 通道开关：**只供策略加载**（NetworkPolicyController::applyToGate）写入。
+    //
+    // 真相源是 /etc/orange-pi-terminal/network-policy.json（root 拥有，经
+    // net-policy-helper 落盘）。QML 开关走 NetworkPolicyController → polkit →
+    // root helper 写盘，再由 refresh() 灌回这里；**不要直接写这里**——只改内存
+    // 会在下一次策略刷新时被打回，用户看到的开关状态就会闪回。
     void setAdviceAllowed(bool allowed);
-    // QML 入口：管理员在联网权限页切换 advice 通道。
-    Q_INVOKABLE void setAdviceAllowedFromUi(bool allowed);
     Q_INVOKABLE void setPetAllowedFromUi(bool allowed) { setPetAllowed(allowed); }
 
     // QML 用统一入口：feature 取 "browser"/"music"/"tv"/"weather"/"timesync"/"updates"。
@@ -176,8 +180,8 @@ private:
     // 谁是真相源：`/etc/orange-pi-terminal/network-policy.json`（root 拥有，
     // 经 net-policy-helper 写入）。NetworkPolicyController::refresh() 读盘后调
     // applyToGate() → setFeatureEnabledFromUi() 覆盖这里的运行期值，所以本类
-    // 的成员只是运行期快照，不持久化。setAdviceAllowedFromUi() 是**纯本地覆盖**：
-    // 它不写盘，下一次策略刷新会把它打回文件里的值（详见该函数注释）。
+    // 的成员只是运行期快照，不持久化。QML 侧没有直写入口（原
+    // setAdviceAllowedFromUi() 已删除），开关必须先落盘再走 refresh。
     bool adviceAllowed_ = true;
 
     // 模块实例 → 是否允许公网。缺省拒绝。

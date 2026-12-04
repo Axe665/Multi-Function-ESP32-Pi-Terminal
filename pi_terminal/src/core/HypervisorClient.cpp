@@ -769,7 +769,7 @@ void HypervisorClient::onReadyRead()
                 items.append(row);
             }
             nightAdvice_ = items;
-            qInfo("night advice received: items=%d", items.size());
+            qInfo("night advice received: items=%lld", static_cast<long long>(items.size()));
             emit nightAdviceChanged();
             if (!firstText.isEmpty()) {
                 emit nightAdviceReady(firstText, firstRisk,

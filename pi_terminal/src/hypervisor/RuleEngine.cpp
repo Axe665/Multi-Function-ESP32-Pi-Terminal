@@ -240,12 +240,6 @@ QVector<AdviceItem> RuleEngine::evaluate(const FeatureSnapshot &snapshot, int mo
             ++streak.count;
         }
     }
-    // 本轮没命中的规则计数清零：连续必须是「连续命中」，中间断一次就重来。
-    for (auto it = streaks_.begin(); it != streaks_.end();) {
-        if (!hitRuleKeys.contains(it.key())) it = streaks_.erase(it);
-        else ++it;
-    }
-
     for (const auto &pair : hits) {
         const Rule &rule = pair.first;
         const WindowFeature &feature = pair.second;
@@ -291,6 +285,10 @@ QVector<AdviceItem> RuleEngine::evaluate(const FeatureSnapshot &snapshot, int mo
         const double deviation = std::fabs(feature.robustZ) > 1e-9 ? feature.robustZ : feature.z;
         const QString anomalyKey =
             QStringLiteral("%1|%2|anomaly.z").arg(metric.moduleId).arg(metric.metric);
+        // 本轮评估过的异常指标必须进活跃集合：函数末尾的清理只保留「本轮命中过」
+        // 的 streak，少了这一句，异常 streak 会在下一次评估开始前被清空，连续 N
+        // 窗口永远停在 1，§4.3 的「连续 2 个窗口才告警」永不触发。
+        hitRuleKeys.insert(anomalyKey);
         if (feature.n < 3 || std::fabs(deviation) < 3.0) {
             // 偏离回落就清零，避免「历史上抖过一次」永久累计。
             if (updateCooldown) streaks_.remove(anomalyKey);
@@ -320,6 +318,12 @@ QVector<AdviceItem> RuleEngine::evaluate(const FeatureSnapshot &snapshot, int mo
         out.append(item);
         if (updateCooldown) cooldownUntil_.insert(anomalyKey, nowMs + 30LL * 60 * 1000);
         if (out.size() >= 32) break;
+    }
+    // 本轮没命中的计数清零：连续必须是「连续命中」，中间断一次就重来。
+    // 放在所有评估（普通规则 + 异常检测）之后，否则异常 streak 会在计数之前被清掉。
+    for (auto it = streaks_.begin(); it != streaks_.end();) {
+        if (!hitRuleKeys.contains(it.key())) it = streaks_.erase(it);
+        else ++it;
     }
     return out;
 }
