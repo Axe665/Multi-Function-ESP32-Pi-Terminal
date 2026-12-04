@@ -78,9 +78,11 @@ function wmoIcon(code, isDay) {
     case "partly": return "wb_cloudy";
     case "cloudy": return "cloud";
     case "fog": return "dehaze";
-    case "drizzle": return "grain";
-    case "rain": return "grain";
-    case "showers": return "grain";
+    // 2026-12：雨原先一律用 grain（点阵），在大尺寸下看起来像蜂巢。
+    // 改成「毛毛雨=水滴、雨/阵雨=伞」，语义一眼能读出来。
+    case "drizzle": return "water_drop";
+    case "rain": return "umbrella";
+    case "showers": return "umbrella";
     case "snow": return "ac_unit";
     case "thunder": return "thunderstorm";
     default: return "cloud";

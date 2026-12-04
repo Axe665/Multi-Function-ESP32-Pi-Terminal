@@ -78,6 +78,15 @@ Item {
     readonly property var today: root.daily.length > 0 ? root.daily[0] : null
     readonly property int placeIndexNow: root.engine ? root.engine.placeIndex : -1
     readonly property string updatedText: root.engine ? root.engine.updatedLabel : ""
+    // 未来 2 小时降水概率（hourly 前两条取最大；都没有就 -1，界面据此隐藏）。
+    readonly property real nextTwoHoursPop: {
+        if (!root.hourly || root.hourly.length === 0) return -1
+        let pop = -1
+        const count = Math.min(2, root.hourly.length)
+        for (let i = 0; i < count; ++i)
+            pop = Math.max(pop, WeatherMath.num(root.hourly[i].pop, -1))
+        return pop
+    }
     readonly property var airQuality: root.engine ? root.engine.airQuality : null
     readonly property string aqiText: {
         if (!root.airQuality || !isFinite(root.airQuality.aqi)) return ""
@@ -608,6 +617,22 @@ Item {
                         subdued: true
                     }
                 }
+
+                // 未来 2 小时降水概率：旧版实况卡片底部有这一行，重排时漏搬回来了。
+                CarText {
+                    width: parent.width
+                    visible: root.nextTwoHoursPop >= 0
+                    text: I18n.t("未来 2 小时") + " " + I18n.t("降水概率") + " "
+                          + Math.round(root.nextTwoHoursPop) + "%"
+                          + (root.today
+                             ? "  " + WeatherMath.tempNumberText(root.today.min, root.sourceMeta.units)
+                               + "°~" + WeatherMath.tempNumberText(root.today.max, root.sourceMeta.units) + "°"
+                             : "")
+                    fontPixelSize: Theme.fontLabel
+                    subdued: true
+                    maximumLineCount: 1
+                    elide: Text.ElideRight
+                }
             }
 
             // ===================== 预报：7 天全行 =====================
@@ -750,8 +775,11 @@ Item {
                              Math.min(620 * root.uiScale,
                                       dialogBody.implicitHeight + 48 * root.uiScale + Theme.gap * 4))
             radius: Theme.shapeLarge
-            color: Theme.surface
-            border.color: Theme.outlineVariant
+            // 浮层用比页面背景亮一档的表面，而不是设置页那种浅色卡片：
+            // 看板页里它应该像「从上面浮起来的一块」，不是又一张设置卡。
+            color: Theme.surfaceContainerHigh
+            border.color: Theme.outline
+            border.width: 1
             clip: true
 
             ColumnLayout {
@@ -796,8 +824,10 @@ Item {
                                     color: Theme.accent
                                     text: I18n.t("当前")
                                 }
-                                CarButton {
-                                    text: I18n.t("切换")
+                                IconButton {
+                                    // 单行切换是动作、不是表单提交：按设计规范用图标。
+                                    iconName: "check"
+                                    label: I18n.t("切换")
                                     enabled: root.engine !== null && root.engine.placeIndex !== index
                                     onClicked: {
                                         if (!root.engine) return
@@ -831,11 +861,12 @@ Item {
                                 }
                                 onAccepted: if (root.engine) root.engine.search(root.searchText)
                             }
-                            CarButton {
+                            IconButton {
                                 iconName: "search"
-                                compact: true
-                                text: root.engine && root.engine.searching ? I18n.t("搜索中…") : I18n.t("搜索")
-                                enabled: root.engine !== null && !root.engine.searching && root.searchText.trim() !== ""
+                                label: root.engine && root.engine.searching ? I18n.t("搜索中…")
+                                                                           : I18n.t("搜索")
+                                enabled: root.engine !== null && !root.engine.searching
+                                         && root.searchText.trim() !== ""
                                 onClicked: if (root.engine) root.engine.search(root.searchText)
                             }
                         }
@@ -916,8 +947,9 @@ Item {
                                     onClicked: { manualNameField.forceActiveFocus(); root.keyboardRequested() }
                                 }
                             }
-                            CarButton {
-                                text: I18n.t("添加")
+                            IconButton {
+                                iconName: "add"
+                                label: I18n.t("添加")
                                 onClicked: root.submitManualPlace()
                             }
                         }
