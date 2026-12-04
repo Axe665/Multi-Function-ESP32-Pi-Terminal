@@ -126,8 +126,11 @@ cd .. && ./build_scripts/deploy_pi.sh        # 脚本自己 exec sudo 申请提�
 ## 5. 当前状态（2026-12-05，接手请先读这段）
 
 1. **天气 / 时间 / 音乐已回退到 `origin/main`（4aa50a0）实现**，提交 `b80be23`。
-   - 回退范围：`WeatherTools/WeatherEngine/WeatherMath/WeatherSettings`、
+   - 回退范围（**只回退主页功能板块**）：`WeatherTools/WeatherEngine/WeatherMath`、
      `TimeTools/TimeMath/TimeSync/TimePane/AlarmEngine`、`MusicPlayer.qml` 及其测试与文档。
+   - **设置页保持最新**：`WeatherSettings.qml`（设置 → 天气）用新版单页滚动；
+     主页天气页右上角的齿轮与其内嵌设置层（老版 `WeatherSettings` 的 `section` 结构）
+     **已整体删除**，天气的所有设置统一进「设置 → 天气」。
    - 设置外壳、助手、其它功能保持本分支最新实现。
    - `Main.qml` 只改了两处接线（去掉新版 `MusicPlayer` 的 `keyboardRequested`，
      否则老版 MusicPlayer 会导致整份 `Main.qml` 加载失败、应用起不来）。
