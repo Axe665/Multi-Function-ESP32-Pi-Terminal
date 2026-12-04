@@ -81,7 +81,25 @@ Item {
     // 切分类时把内容区滚回顶部：content 是同一个 Flickable，换的只是 pageLoader
     // 的 item，contentY 会保留上一页的位置。新页比旧页短时 Flickable 会 clamp 到
     // 内容底部，看起来就是「新页面一打开就停在半空/末尾」。
-    onCurrentIndexChanged: content.contentY = 0
+    // 切分类后的一小段时间里，内容高度会随异步装载反复变化。Flickable 只要还
+    // 留着上一次的 contentY，就会在新高度上被 clamp 出一个「半空」的位置
+    // （实测：切到「安全 → 锁屏」后内容被推到下半屏）。所以用一个 500ms 的窗口
+    // 盯着：窗口内任何高度变化都把滚动位置压回 0，同时停掉上一次的惯性。
+    property bool scrollResetPending: false
+    Timer {
+        id: scrollResetTimer
+        interval: 500
+        repeat: false
+        onTriggered: page.scrollResetPending = false
+    }
+
+    onCurrentIndexChanged: {
+        scrollResetPending = true
+        scrollResetTimer.restart()
+        if (content.cancelFlick)
+            content.cancelFlick()
+        content.contentY = 0
+    }
 
     readonly property var segmentModel: pageLoader.item && pageLoader.item.segments
                                        ? pageLoader.item.segments : []
@@ -356,6 +374,10 @@ Item {
         x: (page.listMode && !page.listDetailOpen) ? parent.width : splitX
         width: page.listMode ? parent.width : splitWidth
         Behavior on x { NumberAnimation { duration: 240; easing.type: Easing.OutCubic } }
+        // 内容高度在装载过程中会变几次；过渡窗口内一律回顶，避免 clamp 出半空位置。
+        onContentHeightChanged: if (page.scrollResetPending) contentY = 0
+        // 用户自己开始拖动就不再压位置：切完分类立刻滑一下也是正常操作。
+        onMovementStarted: page.scrollResetPending = false
         clip: true
         contentWidth: width
         contentHeight: pageLoader.height + Theme.gap
@@ -389,8 +411,11 @@ Item {
                 const measured = target ? target.implicitHeight : 0
                 const next = measured > 0 ? measured : 0
                 // 差值小于半像素不写：避免同值反复赋值把绑定重新拉起来。
-                if (Math.abs(measuredHeight - next) >= 0.5)
+                if (Math.abs(measuredHeight - next) >= 0.5) {
                     measuredHeight = next
+                    if (page.scrollResetPending)
+                        content.contentY = 0
+                }
             }
             onLoaded: Qt.callLater(function() {
                 pageLoader.measureHeight()
