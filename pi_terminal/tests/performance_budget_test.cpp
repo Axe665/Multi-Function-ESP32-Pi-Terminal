@@ -24,6 +24,8 @@
 #include <QTemporaryDir>
 #include <QtEndian>
 
+#include <cmath>
+
 #include "core/DataSchema.h"
 #include "core/ModuleDataApi.h"
 #include "hypervisor/FeatureStore.h"
@@ -84,6 +86,22 @@ QJsonObject recordParams(int moduleId, qint64 ts, int systolic)
              QJsonObject{{QStringLiteral("systolic"), systolic},
                          {QStringLiteral("diastolic"), 82},
                          {QStringLiteral("measured_at"), static_cast<double>(ts)}}}};
+}
+
+// 一条血压记录（systolic/diastolic 两个数值字段 → 两条 metric 序列）。
+// allowHistorical=true 用于 7 天基线回填（§4.2：实时通道 24h，基线通道 7 天）。
+bool ingestBloodPressure(hypervisor::FeatureStore &store, const QString &user, qint64 tsMs,
+                         qint64 nowMs, bool allowHistorical, int systolic)
+{
+    hypervisor::RecordInput input;
+    input.record = QStringLiteral("measurement.blood_pressure");
+    input.moduleId = 83;
+    input.tsMs = tsMs;
+    input.payload = QJsonObject{
+        {QStringLiteral("systolic"), systolic},
+        {QStringLiteral("diastolic"), 80},
+        {QStringLiteral("measured_at"), static_cast<double>(tsMs)}};
+    return store.ingest(user, input, nowMs, allowHistorical).accepted;
 }
 
 // 方案 §11.2：走真实 daemon 的 IPC，把常驻态（会话、聚合、规则）跑热再量 RSS。
@@ -333,6 +351,222 @@ private slots:
         qInfo() << "rule advice p95 (us):" << p95Us;
         QVERIFY2(p95Us < 50000,
                  qPrintable(QStringLiteral("rule p95=%1us >= 50000us").arg(p95Us)));
+    }
+
+    // 方案 §4.3「趋势判断（斜率 + 7 天基线 z）」：预算 p95 < 5 ms（§11.2）。
+    // 实现落点是快照计算：最小二乘斜率在 src/hypervisor/FeatureStore.cpp:73-99，
+    // 基线 z / 稳健 z 在同文件:337-360；规则侧只比较阈值，不重算斜率。
+    void trendJudgementP95()
+    {
+        hypervisor::FeatureStore store;
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        const QString user = QStringLiteral("trenduser");
+        // 5 min 窗口内每 2 s 一个点（150 个）：回归输入规模与真机 1 Hz 上报同量级。
+        for (int i = 0; i < 150; ++i) {
+            QVERIFY2(ingestBloodPressure(store, user, now - i * 2000LL, now, false, 120 + i / 10),
+                     qPrintable(QStringLiteral("trend fixture ingest failed at i=%1").arg(i)));
+        }
+        // 7 天同时段基线（每天 ±30 min 内 3 个点）：让 z 计算真的执行，
+        // 否则测到的只是"没有基线时提前返回"。只取 1..6 天：第 7 天正好压在
+        // FeatureStore 的 7 天主窗口边界上，会因 tsMs < windowStart 被拒收。
+        for (int day = 1; day <= 6; ++day) {
+            for (int k = -1; k <= 1; ++k) {
+                QVERIFY2(ingestBloodPressure(store, user,
+                                             now - day * 24LL * 3600 * 1000 + k * 60000LL, now,
+                                             true, 130 + day),
+                         qPrintable(QStringLiteral("baseline fixture ingest failed day=%1").arg(day)));
+            }
+        }
+
+        const hypervisor::FeatureSnapshot warm = store.snapshotForModule(user, 83, now);
+        QVERIFY2(!warm.metrics.isEmpty(), "trend snapshot has no metrics");
+        // 一条血压记录会拆成 systolic/diastolic 两条 metric（diastolic 恒定，
+        // 斜率必然为 0），因此按名字取 systolic，不能取 metrics.first()。
+        hypervisor::WindowFeature five;
+        bool foundSystolic = false;
+        for (const hypervisor::MetricFeature &metric : warm.metrics) {
+            if (!metric.metric.endsWith(QStringLiteral("systolic"))) continue;
+            five = metric.windows.value(QStringLiteral("5m"));
+            foundSystolic = true;
+        }
+        QVERIFY2(foundSystolic, "trend snapshot has no systolic metric");
+        QVERIFY2(five.n >= 100,
+                 qPrintable(QStringLiteral("5m window n=%1, expected >=100").arg(five.n)));
+        QVERIFY2(std::fabs(five.slope) > 1e-9,
+                 "5m slope is zero: the trend regression path did not run");
+        // 基线 z/稳健 z 至少有一个非 0，才说明 7 天基线真的参与了计算。
+        QVERIFY2(std::fabs(five.z) > 1e-9 || std::fabs(five.robustZ) > 1e-9,
+                 "7-day baseline did not take effect (z/robustZ are both zero)");
+
+        QVector<qint64> samples;
+        samples.reserve(300);
+        for (int i = 0; i < 300; ++i) {
+            QElapsedTimer timer;
+            timer.start();
+            const hypervisor::FeatureSnapshot snapshot = store.snapshotForModule(user, 83, now);
+            samples.append(timer.nsecsElapsed() / 1000);
+            QVERIFY2(!snapshot.metrics.isEmpty(), "snapshot lost its metric during the run");
+        }
+        const qint64 p95Us = percentile(samples, 0.95);
+        QVERIFY2(!samples.isEmpty(), "no trend samples collected");
+        qInfo() << "trend judgement p95 (us):" << p95Us << "max:" << samples.last();
+        QVERIFY2(p95Us < 5000,
+                 qPrintable(QStringLiteral("trend judgement p95=%1us >= 5000us (v2.3 §11.2)")
+                                .arg(p95Us)));
+    }
+
+    // 方案 §4.3「异常检测 = 稳健 z（基线 MAD）+ 连续 N 窗口」：预算 p95 < 10 ms（§11.2）。
+    // 实现落点：src/hypervisor/RuleEngine.cpp:269-321 的异常分支（默认 N=2）。
+    //
+    // 实测发现（单独上报，这里不锁死）：evaluate 开头的清理会删掉所有不在本轮
+    // hitRuleKeys 里的 streak（RuleEngine.cpp:238-243），而异常 key
+    //（"module|metric|anomaly.z"）从不进入 hitRuleKeys —— 跨窗口连续计数每次都被
+    // 清空，实测恒停在 1，"连续 2 窗口"的告警可能永远不产出。因此本用例只锁
+    // 「单窗口/首次评估不报警 + 同窗口重复评估不重复计数 + 扫描耗时」，
+    // 不把"是否产出告警"写进断言，免得把疑似缺陷固化成期望行为。
+    void anomalyDetectionP95()
+    {
+        hypervisor::FeatureSnapshot snapshot;
+        snapshot.userKey = QStringLiteral("anomalyuser");
+        snapshot.generatedAtMs = 0;
+        hypervisor::MetricFeature metric;
+        metric.metric = QStringLiteral("measurement.blood_pressure.systolic");
+        metric.moduleId = 83;
+        hypervisor::WindowFeature window;
+        window.n = 5;
+        window.mean = 170.0;
+        window.slope = 0.0;
+        window.z = 6.0;
+        window.robustZ = 6.0;   // |deviation| >= 3，进入异常分支
+        window.min = 168.0;
+        window.max = 172.0;
+        window.last = 171.0;
+        window.std = 1.5;
+        window.windowStartMs = 0;
+        window.windowMs = 300000;
+        metric.windows.insert(QStringLiteral("5m"), window);
+        metric.windows.insert(QStringLiteral("1h"), window);
+        metric.windows.insert(QStringLiteral("24h"), window);
+        snapshot.metrics.append(metric);
+
+        // 只放一条永不命中的规则（阈值 1e9），把规则匹配的耗时从这条预算里排除，
+        // 剩下的是异常扫描本身。
+        hypervisor::RuleEngine rules;
+        QString error;
+        QJsonObject neverHit{
+            {QStringLiteral("id"), QStringLiteral("never-hit")},
+            {QStringLiteral("metric"), QStringLiteral("measurement.blood_pressure.systolic")},
+            {QStringLiteral("window_ms"), 300000},
+            {QStringLiteral("op"), QStringLiteral("gte")},
+            {QStringLiteral("threshold"), 1.0e9},
+            {QStringLiteral("min_samples"), 3},
+            {QStringLiteral("risk"), QStringLiteral("info")},
+            {QStringLiteral("confidence"), 0.1},
+            {QStringLiteral("text"),
+             QJsonObject{{QStringLiteral("zh"), QStringLiteral("未命中")},
+                         {QStringLiteral("en"), QStringLiteral("no hit")}}},
+            {QStringLiteral("cooldown_ms"), 0}};
+        QVERIFY2(rules.loadJson(QJsonObject{{QStringLiteral("schema"),
+                                             QStringLiteral("orpi.hv.rules.v1")},
+                                            {QStringLiteral("rules"), QJsonArray{neverHit}}},
+                                &error),
+                 qPrintable(error));
+
+        const qint64 base = QDateTime::currentMSecsSinceEpoch();
+        const qint64 windowMs = 300000;
+        QVector<qint64> samples;
+        samples.reserve(200);
+        for (int i = 0; i < 200; ++i) {
+            // 每次换一个 5 min 窗口槽，异常分支的窗口去重逻辑才会真正执行。
+            const qint64 now = base + i * (windowMs + 1000);
+            QElapsedTimer timer;
+            timer.start();
+            const QVector<hypervisor::AdviceItem> first =
+                rules.evaluate(snapshot, 83, now, QStringLiteral("zh"), false, {});
+            samples.append(timer.nsecsElapsed() / 1000);
+            // 同一窗口槽内重复评估（record 路径会多次 evaluate）：不得重复计数。
+            const QVector<hypervisor::AdviceItem> second =
+                rules.evaluate(snapshot, 83, now, QStringLiteral("zh"), false, {});
+            if (i == 0) {
+                // §4.3：单点抖动不得升级成 alert。
+                QVERIFY2(first.isEmpty(),
+                         "a single deviating window must not raise an alert on first evaluation");
+            }
+            QVERIFY2(second.size() <= first.size(),
+                     qPrintable(QStringLiteral(
+                                    "same-window re-evaluation produced more advice (%1 -> %2)")
+                                    .arg(first.size())
+                                    .arg(second.size())));
+            QVERIFY2(first.size() <= 1,
+                     qPrintable(QStringLiteral("one metric produced %1 anomaly items")
+                                    .arg(first.size())));
+        }
+        const qint64 p95Us = percentile(samples, 0.95);
+        qInfo() << "anomaly detection p95 (us):" << p95Us;
+        QVERIFY2(p95Us < 10000,
+                 qPrintable(QStringLiteral("anomaly detection p95=%1us >= 10000us (v2.3 §11.2)")
+                                .arg(p95Us)));
+    }
+
+    // 方案 §4.3「个性化建议」：预算 p95 < 5 ms（§11.2）。
+    // 负载口径：单个 userKey + 单个 moduleId 的快照（§4.5 只允许当前用户与自己的
+    // module），规则表用生产默认表，绝对阈值（range）与趋势（slope）同时命中；
+    // 不含文案子进程/IPC（那是 hypervisor_perf_test 里 50 ms 端到端的口径）。
+    void personalizedAdviceP95()
+    {
+        hypervisor::RuleEngine rules;
+        QString error;
+        QVERIFY2(rules.loadFile(QString::fromUtf8(HYPERVISOR_RULES_FILE), &error),
+                 qPrintable(error));
+
+        hypervisor::FeatureSnapshot snapshot;
+        snapshot.userKey = QStringLiteral("adviceuser");
+        snapshot.generatedAtMs = 0;
+        hypervisor::MetricFeature metric;
+        metric.metric = QStringLiteral("measurement.blood_pressure.systolic");
+        metric.moduleId = 83;
+        hypervisor::WindowFeature window;
+        window.n = 6;
+        window.mean = 152.0;
+        window.slope = 40.0;    // bp-systolic-rising：slope >= 15
+        window.z = 4.5;
+        window.robustZ = 4.5;
+        window.min = 148.0;
+        window.max = 156.0;
+        window.last = 152.0;    // bp-systolic-watch：140 <= last < 180
+        window.std = 2.0;
+        window.windowStartMs = 0;
+        window.windowMs = 300000;
+        metric.windows.insert(QStringLiteral("5m"), window);
+        metric.windows.insert(QStringLiteral("1h"), window);
+        metric.windows.insert(QStringLiteral("24h"), window);
+        snapshot.metrics.append(metric);
+
+        const qint64 base = QDateTime::currentMSecsSinceEpoch();
+        QVector<qint64> samples;
+        samples.reserve(200);
+        for (int i = 0; i < 200; ++i) {
+            // 每次推进 700 s：跨过规则冷却（600 s）与 5 min 窗口，保证每轮都重新
+            // 命中（否则测到的是冷却短路，而不是建议组装）。
+            const qint64 now = base + i * 700000LL;
+            QElapsedTimer timer;
+            timer.start();
+            const QVector<hypervisor::AdviceItem> items =
+                rules.evaluate(snapshot, 83, now, QStringLiteral("zh"), true, {});
+            samples.append(timer.nsecsElapsed() / 1000);
+            QVERIFY2(items.size() >= 2,
+                     qPrintable(QStringLiteral("personalized advice produced %1 item(s), expected "
+                                               ">=2 (absolute threshold + trend)")
+                                    .arg(items.size())));
+            // 个性化建议必须带免责声明（§4.3 显著标注"非医疗建议"）。
+            QVERIFY2(items.first().text.contains(rules.disclaimer()),
+                     "advice text is missing the disclaimer");
+        }
+        const qint64 p95Us = percentile(samples, 0.95);
+        qInfo() << "personalized advice p95 (us):" << p95Us;
+        QVERIFY2(p95Us < 5000,
+                 qPrintable(QStringLiteral("personalized advice p95=%1us >= 5000us (v2.3 §11.2)")
+                                .arg(p95Us)));
     }
 
     // 方案 §11.2「5 min 批次生成 + 入队 < 100 ms」。

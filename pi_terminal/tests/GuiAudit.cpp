@@ -565,6 +565,76 @@ int runGuiAudit(QQuickWindow *window, const QString &outputDirectory) {
                 }
             }
         }
+        // 设置页分类遍历（只在目标屏 1024×600 做）。之前两个尺寸只是把设置页打开过：
+        // 800×480 只验了竖向滚动（见下方 short-screen-scrolled），360×640 只验了大字号，
+        // 13 个分类页从未在这个尺寸下真正打开过一次 —— 分类页里的 binding loop /
+        // 布局告警因此一直是审计盲区。这里按分类下标依次打开，告警收集逻辑
+        // （文件顶部 QQmlEngine::warnings 的 connect）照常生效：遍历期间出现的告警
+        // 会自动进 errors 并落进 layout-report.json 的 errors 数组。
+        if(size==QSize(1024,600)) {
+            // 分类 key 只用于日志/报告标注；取不到时按 13 个分类继续遍历
+            // （Main.qml 的 settingsCategoryKeys 目前就是 13 项）。
+            const QVariantList categoryKeys = window->property("settingsCategoryKeys").toList();
+            const int categoryCount = categoryKeys.isEmpty() ? 13 : categoryKeys.size();
+            check(categoryCount==13,
+                  QStringLiteral("设置分类数量不是 13（当前 %1），QML 增删分类后请同步审计遍历")
+                      .arg(categoryCount));
+            const auto categoryLabel=[&](int index) {
+                return index < categoryKeys.size() ? categoryKeys.at(index).toString()
+                                                   : QString::number(index);
+            };
+            for(int i=0;i<categoryCount;++i) {
+                const bool invoked = QMetaObject::invokeMethod(
+                    window, "auditPageWithSettings",
+                    Q_ARG(QVariant, QVariant(4)), Q_ARG(QVariant, QVariant(i)));
+                check(invoked, name + QStringLiteral(": auditPageWithSettings(4,%1) 调用失败").arg(i));
+                QTest::qWait(400);
+                // 分类真的切过去了（QML 侧 settingsCategory 是 win 的属性）。
+                const int applied = window->property("settingsCategory").toInt();
+                check(applied==i, name + QStringLiteral(": 设置分类 %1 没有生效（settingsCategory=%2）")
+                                      .arg(i).arg(applied));
+                // 左栏选中项必须同步：只改 property 但列表没选中的话，下面统计到的
+                // 仍是上一个分类的页面，遍历会变成"看了 13 次同一页"。
+                if(auto *categoryList = findItem(window, QStringLiteral("settingsCategoryList"))) {
+                    const QVariant currentIndex = categoryList->property("currentIndex");
+                    if(currentIndex.isValid()) {
+                        check(currentIndex.toInt()==i,
+                              name + QStringLiteral(": 设置左栏选中项没有跟着切到分类 %1（currentIndex=%2）")
+                                         .arg(i).arg(currentIndex.toInt()));
+                    }
+                }
+                // 页面必须真的渲染出控件与文本；否则分类页白屏也算"通过"。
+                int controls=0, texts=0;
+                for(auto *item:visualItems(window->contentItem())) {
+                    if(!item->isVisible() || item->width()<=0 || item->height()<=0) continue;
+                    if(item->property("auditControl").toBool()) ++controls;
+                    if(item->property("auditText").toBool()) ++texts;
+                }
+                check(controls>0 && texts>0,
+                      name + QStringLiteral(": 设置分类 %1（%2）没有渲染出可审计控件/文本"
+                                            " [controls=%3 texts=%4]")
+                                 .arg(i).arg(categoryLabel(i))
+                                 .arg(controls).arg(texts));
+                qInfo().noquote() << "UI_AUDIT_SETTINGS_CATEGORY" << i
+                                  << categoryLabel(i)
+                                  << "applied=" << applied
+                                  << "controls=" << controls << "texts=" << texts;
+                // 覆盖写进报告：layout-report.json 的 cases 里能看到每个分类都走过了。
+                cases.append(QJsonObject{{"name", QStringLiteral("settings-category-%1").arg(i)},
+                                         {"category", categoryLabel(i)},
+                                         {"settings_category", applied},
+                                         {"checked_controls", controls},
+                                         {"checked_texts", texts}});
+                if(i==0 || i==categoryCount-1) capture(QStringLiteral("settings-category-%1-1024x600").arg(i));
+            }
+            // 回到稳定状态：设置分类复位到 0 并退出设置页，避免影响后续用例。
+            QMetaObject::invokeMethod(window, "auditPageWithSettings",
+                                      Q_ARG(QVariant, QVariant(4)), Q_ARG(QVariant, QVariant(0)));
+            QTest::qWait(400);
+            page(0);
+            check(waitUntil([&]{return window->property("section").toInt()==0;},2500),
+                  name + QStringLiteral(": 设置分类遍历后没有回到主页"));
+        }
         if(wallpaperItem)check(std::abs(wallpaperItem->width()-wallpaperItem->parentItem()->width())<1 && std::abs(wallpaperItem->height()-wallpaperItem->parentItem()->height())<1,name+": wallpaper does not fill the viewport");
         // 1 号页是原「连接管理」，已并入设置后只剩空占位；从 2（浏览器）开始。
         for(int number=2;number<=4;++number) {
