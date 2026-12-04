@@ -319,7 +319,9 @@ Item {
                     }
                     IconButton {
                         objectName: "weatherPlaceButton"
-                        iconName: "place"
+                        // 图标集里没有 place/location_on，用 public（地球）表达
+                        // 「切换地点」；原值渲染成占位方块（实测截图是拼图状）。
+                        iconName: "public"
                         label: I18n.t("切换地点")
                         enabled: root.engine !== null
                         onClicked: root.openPlaceDialog()
