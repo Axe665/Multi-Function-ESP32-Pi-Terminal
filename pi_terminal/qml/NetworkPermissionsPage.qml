@@ -9,7 +9,7 @@ import QtQuick.Layouts
 //   样式照抄「设置」应用的分类卡片（图标圆 + 标题 + 副标题 + chevron，2 列自适应）。
 // - 二级：点卡片后从右侧滑入详情层（与 RightSlidePage 同一套动画：
 //   x 从 width 到 0，240ms OutCubic，duration 直接取页面自身的 slideDuration）；
-//   详情顶部有返回箭头，分类内容仍用 SettingsGroup，不另造视觉。
+//   详情顶部有返回箭头，分类内容统一用设置设计系统的分组/行组件。
 //
 // 数据模型（重要）：
 // - 本页只编辑草稿（draftApps / moduleDraft），保存必须点“保存”并重验管理员 PIN；
@@ -219,15 +219,17 @@ RightSlidePage {
         saveStatus = ""
     }
 
+    // 每个 app 的图标：一律 s_ 前缀（新设置行不再用 Material 图标集）。
     function iconFor(appId) {
-        if (appId === "browser") return "public"
-        if (appId === "tv") return "tv"
-        if (appId === "weather") return "wb_cloudy"
-        if (appId === "time") return "schedule"
-        if (appId === "music") return "volume_up"
-        if (appId === "updates") return "download"
-        if (appId === "advice") return "auto_awesome"
-        return "apps"
+        if (appId === "browser") return "s_language"
+        if (appId === "tv") return "s_tv"
+        if (appId === "weather") return "s_cloud"
+        if (appId === "time") return "s_schedule"
+        if (appId === "music") return "s_headphones"
+        if (appId === "updates") return "s_download"
+        // s_psychology 在禁用清单里（像字母 i），建议用 s_sparkles。
+        if (appId === "advice") return "s_sparkles"
+        return "s_extension"
     }
 
     // 文档 §0.1-9「联网策略由 root helper 写入」。
@@ -329,7 +331,7 @@ RightSlidePage {
                 width: panelColumn.width
                 visible: page.saveStatus !== ""
                 wrapMode: Text.Wrap
-                fontPixelSize: Theme.fontCaption
+                fontPixelSize: Theme.fontDesc
                 // 「保存中…」是进行态，不用警告色；结果才分成功/失败。
                 color: page.saving
                        ? Theme.outline
@@ -424,7 +426,7 @@ RightSlidePage {
                                         fontPixelSize: Theme.fontCaption
                                         color: Theme.outline
                                         // 单行省略：这张卡在隐藏页里会被钳到 240 宽，
-                                        // 两行换行会让 SettingsGroup 的计算高度跨过
+                                        // 两行换行会让旧分组卡片的计算高度跨过
                                         // 收敛阈值，1024×600 的 UI 审计会报 polish loop。
                                         elide: Text.ElideRight
                                         maximumLineCount: 1
@@ -454,7 +456,7 @@ RightSlidePage {
                     width: pageColumn.width
                     visible: page.dirty
                     wrapMode: Text.Wrap
-                    fontPixelSize: Theme.fontCaption
+                    fontPixelSize: Theme.fontDesc
                     color: Theme.warning
                     text: I18n.t("有未保存的修改：点右上「保存策略」并验证管理员 PIN 后生效。")
                 }
@@ -463,7 +465,7 @@ RightSlidePage {
                 CarText {
                     width: pageColumn.width
                     wrapMode: Text.Wrap
-                    fontPixelSize: Theme.fontCaption
+                    fontPixelSize: Theme.fontDesc
                     color: networkPolicy.helperInstalled ? Theme.outline : Theme.warning
                     text: networkPolicy.helperInstalled
                           ? I18n.t("策略写入：已安装 helper，保存时只需验证管理员 PIN（系统认证已在安装时完成）。")
@@ -546,7 +548,7 @@ RightSlidePage {
                     width: detailColumn.width
                     visible: page.saveStatus !== ""
                     wrapMode: Text.Wrap
-                    fontPixelSize: Theme.fontCaption
+                    fontPixelSize: Theme.fontDesc
                     color: page.saving
                            ? Theme.outline
                            : (page.saveStatus === I18n.t("策略已保存并生效") ? Theme.accent : Theme.warning)
@@ -583,443 +585,303 @@ RightSlidePage {
                     spacing: Theme.gap
 
                     // ------------------------------------------------ 1 连接状态（只读）
-                    SettingsGroup {
+                    SettingsSection {
                         objectName: "networkCategoryStatus"
                         visible: page.section === 1
                         width: detailContent.width
-                        iconName: "wifi"
-                        accentColor: "#35a9ff"
                         title: I18n.t("连接状态")
-                        subtitle: I18n.t("只读状态，不提供开关")
 
+                        SettingsRow {
+                            iconName: page.gateValue("internetReachable", false)
+                                      ? "s_wifi_high" : "s_wifi_off"
+                            title: I18n.t("互联网")
+                            value: page.gateValue("internetReachable", false)
+                                   ? I18n.t("可达") : I18n.t("不可达")
+                            valueColor: page.gateValue("internetReachable", false)
+                                        ? Theme.foreground : Theme.warning
+                        }
+
+                        // reason 是「联网被拒原因」的唯一证据：拒绝时由
+                        // NetworkGate::allow() 写入，这里原样展示，不翻译不加工。
+                        // 它可能比一行长，所以用可换行的说明块，不塞进 SettingsRow.value
+                        //（后者是单行 elide，会把证据截掉）。
                         Column {
-                            width: parent.width
-                            spacing: Theme.gap / 2
-
-                            RowLayout {
-                                width: parent.width
-                                spacing: Theme.gap / 2
-                                MaterialIcon {
-                                    Layout.preferredWidth: Theme.icon
-                                    Layout.preferredHeight: Theme.icon
-                                    name: page.gateValue("internetReachable", false) ? "public" : "link_off"
-                                    light: true
-                                }
-                                CarText {
-                                    Layout.fillWidth: true
-                                    wrapMode: Text.Wrap
-                                    text: page.gateValue("internetReachable", false)
-                                          ? I18n.t("互联网可达")
-                                          : I18n.t("互联网不可达")
-                                    color: page.gateValue("internetReachable", false) ? Theme.accent : Theme.warning
-                                }
-                            }
-
-                            // reason 是「联网被拒原因」的唯一证据：拒绝时由
-                            // NetworkGate::allow() 写入，这里原样展示，不翻译不加工。
-                            Column {
-                                width: parent.width
-                                spacing: 2 * Theme.scaleFactor
-                                CarText {
-                                    width: parent.width
-                                    fontPixelSize: Theme.fontCaption
-                                    color: Theme.outline
-                                    text: I18n.t("当前限制原因")
-                                }
-                                CarText {
-                                    width: parent.width
-                                    wrapMode: Text.Wrap
-                                    fontPixelSize: Theme.fontNote
-                                    color: page.gateValue("reason", "") !== "" ? Theme.warning : Theme.outline
-                                    // reason 已是可读英文/中文串（如 "feature disabled: advice"），
-                                    // 空串表示最近没有拒绝。
-                                    text: page.gateValue("reason", "") !== ""
-                                          ? page.gateValue("reason", "")
-                                          : I18n.t("最近没有被拒绝的请求")
-                                }
-                            }
-
-                            Rectangle {
-                                width: parent.width
-                                height: 1
-                                color: Theme.outlineVariant
-                            }
-
-                            Repeater {
-                                model: [
-                                    { label: I18n.t("接口就绪"), value: page.gateValue("interfaceReady", false) },
-                                    { label: I18n.t("模块链路就绪"), value: page.gateValue("moduleLinkReady", false) }
-                                ]
-                                delegate: RowLayout {
-                                    required property var modelData
-                                    width: detailContent.width - Theme.gap * 2
-                                    spacing: Theme.gap / 2
-                                    CarText {
-                                        Layout.fillWidth: true
-                                        text: modelData.label
-                                        fontPixelSize: Theme.fontNote
-                                    }
-                                    CarText {
-                                        text: modelData.value ? I18n.t("已开启") : I18n.t("已关闭")
-                                        fontPixelSize: Theme.fontNote
-                                        color: modelData.value ? Theme.accent : Theme.outline
-                                    }
-                                }
-                            }
-
-                            RowLayout {
-                                width: parent.width
-                                spacing: Theme.gap / 2
-                                CarText {
-                                    Layout.fillWidth: true
-                                    text: I18n.t("联网总闸")
-                                    fontPixelSize: Theme.fontNote
-                                }
-                                CarText {
-                                    text: page.gateValue("enabled", false) ? I18n.t("已开启") : I18n.t("已关闭")
-                                    fontPixelSize: Theme.fontNote
-                                    color: page.gateValue("enabled", false) ? Theme.accent : Theme.warning
-                                }
-                            }
-
-                            RowLayout {
-                                width: parent.width
-                                spacing: Theme.gap / 2
-                                CarText {
-                                    Layout.fillWidth: true
-                                    text: I18n.t("在途请求")
-                                    fontPixelSize: Theme.fontNote
-                                }
-                                CarText {
-                                    text: String(page.gateValue("inFlight", 0))
-                                    fontPixelSize: Theme.fontNote
-                                    color: page.gateValue("inFlight", 0) > 0 ? Theme.warning : Theme.outline
-                                }
-                            }
+                            x: Theme.gap
+                            width: Math.max(1, parent ? parent.width - Theme.gap * 2 : 0)
+                            spacing: 2
 
                             CarText {
                                 width: parent.width
-                                wrapMode: Text.Wrap
-                                fontPixelSize: Theme.fontNote
+                                fontPixelSize: Theme.fontDesc
                                 subdued: true
-                                text: I18n.t("只读状态；总闸在设置主页「联网权限」里，各功能开关修改后点保存生效。")
+                                text: I18n.t("当前限制原因")
                             }
+                            CarText {
+                                width: parent.width
+                                wrapMode: Text.Wrap
+                                fontPixelSize: Theme.fontState
+                                color: page.gateValue("reason", "") !== "" ? Theme.warning : Theme.outline
+                                // reason 已是可读英文/中文串（如 "feature disabled: advice"），
+                                // 空串表示最近没有拒绝。
+                                text: page.gateValue("reason", "") !== ""
+                                      ? page.gateValue("reason", "")
+                                      : I18n.t("最近没有被拒绝的请求")
+                            }
+                        }
+
+                        SettingsRow {
+                            iconName: "s_link"
+                            title: I18n.t("接口就绪")
+                            value: page.gateValue("interfaceReady", false) ? I18n.t("已开启") : I18n.t("已关闭")
+                            valueColor: page.gateValue("interfaceReady", false)
+                                        ? Theme.foreground : Theme.warning
+                            showDivider: true
+                        }
+                        SettingsRow {
+                            iconName: "s_activity"
+                            title: I18n.t("模块链路就绪")
+                            value: page.gateValue("moduleLinkReady", false) ? I18n.t("已开启") : I18n.t("已关闭")
+                            valueColor: page.gateValue("moduleLinkReady", false)
+                                        ? Theme.foreground : Theme.warning
+                            showDivider: true
+                        }
+                        SettingsRow {
+                            iconName: "s_lan"
+                            title: I18n.t("联网总闸")
+                            value: page.gateValue("enabled", false) ? I18n.t("已开启") : I18n.t("已关闭")
+                            valueColor: page.gateValue("enabled", false)
+                                        ? Theme.foreground : Theme.warning
+                            showDivider: true
+                        }
+                        SettingsRow {
+                            iconName: "s_timer"
+                            title: I18n.t("在途请求")
+                            value: String(page.gateValue("inFlight", 0))
+                            valueColor: page.gateValue("inFlight", 0) > 0
+                                        ? Theme.warning : Theme.foreground
+                            showDivider: true
+                        }
+
+                        SettingsHint {
+                            // Column 不参与 Layout：卡内左右缩进与宽度要自己给，才和上下行对齐。
+                            x: Theme.gap
+                            width: Math.max(1, parent ? parent.width - Theme.gap * 2 : 0)
+                            iconName: "s_info"
+                            text: I18n.t("只读状态；总闸在设置主页「联网权限」里，各功能开关修改后点保存生效。")
                         }
                     }
 
                     // ------------------------------------------------ 2 媒体联网
-                    SettingsGroup {
+                    SettingsSection {
                         objectName: "networkCategoryMedia"
                         visible: page.section === 2
                         width: detailContent.width
-                        iconName: "volume_up"
-                        accentColor: "#5ec9a0"
                         title: I18n.t("媒体联网")
-                        subtitle: I18n.t("音乐、电视、天气")
 
-                        Column {
-                            width: parent.width
-                            spacing: Theme.gap / 2
+                        Repeater {
+                            model: page.mediaApps
+                            delegate: SettingsRow {
+                                required property var modelData
+                                required property int index
 
-                            Repeater {
-                                model: page.mediaApps
-                                delegate: Column {
-                                    id: mediaRow
-                                    required property var modelData
-                                    width: parent.width
-                                    spacing: 4 * Theme.scaleFactor
+                                iconName: page.iconFor(String(modelData.id))
+                                title: I18n.t(String(modelData.name))
+                                // 分隔线画在行顶部：首行贴着卡片上缘，不需要。
+                                showDivider: index > 0
 
-                                    RowLayout {
-                                        width: parent.width
-                                        spacing: Theme.gap / 2
-                                        MaterialIcon {
-                                            Layout.preferredWidth: 24 * Theme.scaleFactor
-                                            Layout.preferredHeight: 24 * Theme.scaleFactor
-                                            name: page.iconFor(String(mediaRow.modelData.id))
-                                            light: true
-                                        }
-                                        CarText {
-                                            Layout.fillWidth: true
-                                            text: I18n.t(String(mediaRow.modelData.name))
-                                            elide: Text.ElideRight
-                                        }
-                                        Switch {
-                                            // 每个 app 只出现一个开关实例（按分类摆放），
-                                            // objectName 与旧版一致，测试按 id 找得到。
-                                            objectName: "netPolicyApp_" + String(mediaRow.modelData.id)
-                                            checked: !!mediaRow.modelData.enabled
-                                            // draft 是唯一真值：保存后 networkPolicy.apply
-                                            // 再回来刷新；直接调 networkGate 的 setter 会被保存覆盖。
-                                            onClicked: page.updateApp(String(mediaRow.modelData.id), checked)
-                                        }
-                                    }
-
-                                    Rectangle {
-                                        width: parent.width
-                                        height: 1
-                                        color: Theme.outlineVariant
-                                    }
+                                Switch {
+                                    // 每个 app 只出现一个开关实例（按分类摆放），
+                                    // objectName 与旧版一致，测试按 id 找得到。
+                                    objectName: "netPolicyApp_" + String(modelData.id)
+                                    checked: !!modelData.enabled
+                                    // draft 是唯一真值：保存后 networkPolicy.apply
+                                    // 再回来刷新；直接调 networkGate 的 setter 会被保存覆盖。
+                                    onClicked: page.updateApp(String(modelData.id), checked)
                                 }
                             }
+                        }
 
-                            CarText {
-                                width: parent.width
-                                visible: page.mediaApps.length === 0
-                                wrapMode: Text.Wrap
-                                fontPixelSize: Theme.fontCaption
-                                color: Theme.warning
-                                text: I18n.t("策略未加载，暂时无法修改开关。")
-                            }
+                        SettingsHint {
+                            // Column 不参与 Layout：卡内左右缩进与宽度要自己给，才和上下行对齐。
+                            x: Theme.gap
+                            width: Math.max(1, parent ? parent.width - Theme.gap * 2 : 0)
+                            visible: page.mediaApps.length === 0
+                            iconName: "s_warning"
+                            warning: true
+                            text: I18n.t("策略未加载，暂时无法修改开关。")
                         }
                     }
 
                     // ------------------------------------------------ 3 系统联网
-                    SettingsGroup {
+                    SettingsSection {
                         objectName: "networkCategorySystem"
-                        visible: page.section === 5
-                        width: detailContent.width
-                        iconName: "pets"
-                        accentColor: "#ff9d37"
-                        title: I18n.t("桌宠")
-                        subtitle: I18n.t("下载宠物模型与资源")
-
-                        Column {
-                            width: parent.width
-                            spacing: Theme.gap / 2
-
-                            RowLayout {
-                                width: parent.width
-                                spacing: Theme.gap / 2
-                                Column {
-                                    Layout.fillWidth: true
-                                    spacing: 2
-                                    CarText { text: I18n.t("允许桌宠联网"); width: parent.width }
-                                    CarText {
-                                        width: parent.width
-                                        text: I18n.t("关闭后桌宠只使用本地已有的模型与素材，不再下载新资源。")
-                                        subdued: true
-                                        fontPixelSize: Theme.fontNote
-                                        wrapMode: Text.Wrap
-                                    }
-                                }
-                                Switch {
-                                    objectName: "petNetworkSwitch"
-                                    checked: typeof networkGate !== "undefined" && networkGate
-                                             ? networkGate.petAllowed : false
-                                    onToggled: if (typeof networkGate !== "undefined" && networkGate)
-                                                   networkGate.setPetAllowedFromUi(checked)
-                                }
-                            }
-                        }
-
-                    }
-
-                    SettingsGroup {
                         visible: page.section === 3
                         width: detailContent.width
-                        iconName: "schedule"
-                        accentColor: "#8f7bff"
                         title: I18n.t("系统联网")
-                        subtitle: I18n.t("校时、更新、模型建议与浏览器")
 
-                        Column {
-                            width: parent.width
-                            spacing: Theme.gap / 2
+                        Repeater {
+                            model: page.systemApps
+                            delegate: SettingsRow {
+                                required property var modelData
+                                required property int index
 
-                            Repeater {
-                                model: page.systemApps
-                                delegate: Column {
-                                    id: systemRow
-                                    required property var modelData
-                                    width: parent.width
-                                    spacing: 4 * Theme.scaleFactor
+                                iconName: page.iconFor(String(modelData.id))
+                                title: I18n.t(String(modelData.name))
+                                // 分隔线画在行顶部：首行贴着卡片上缘，不需要。
+                                showDivider: index > 0
 
-                                    RowLayout {
-                                        width: parent.width
-                                        spacing: Theme.gap / 2
-                                        MaterialIcon {
-                                            Layout.preferredWidth: 24 * Theme.scaleFactor
-                                            Layout.preferredHeight: 24 * Theme.scaleFactor
-                                            name: page.iconFor(String(systemRow.modelData.id))
-                                            light: true
-                                        }
-                                        CarText {
-                                            Layout.fillWidth: true
-                                            text: I18n.t(String(systemRow.modelData.name))
-                                            elide: Text.ElideRight
-                                        }
-                                        Switch {
-                                            objectName: "netPolicyApp_" + String(systemRow.modelData.id)
-                                            checked: !!systemRow.modelData.enabled
-                                            onClicked: page.updateApp(String(systemRow.modelData.id), checked)
-                                        }
-                                    }
-
-                                    Rectangle {
-                                        width: parent.width
-                                        height: 1
-                                        color: Theme.outlineVariant
-                                    }
+                                Switch {
+                                    objectName: "netPolicyApp_" + String(modelData.id)
+                                    checked: !!modelData.enabled
+                                    onClicked: page.updateApp(String(modelData.id), checked)
                                 }
                             }
+                        }
 
-                            CarText {
-                                width: parent.width
-                                visible: page.systemApps.length === 0
-                                wrapMode: Text.Wrap
-                                fontPixelSize: Theme.fontCaption
-                                color: Theme.warning
-                                text: I18n.t("策略未加载，暂时无法修改开关。")
-                            }
+                        SettingsHint {
+                            // Column 不参与 Layout：卡内左右缩进与宽度要自己给，才和上下行对齐。
+                            x: Theme.gap
+                            width: Math.max(1, parent ? parent.width - Theme.gap * 2 : 0)
+                            visible: page.systemApps.length === 0
+                            iconName: "s_warning"
+                            warning: true
+                            text: I18n.t("策略未加载，暂时无法修改开关。")
                         }
                     }
 
-                    // ------------------------------------------------ 4 策略与应用
-                    SettingsGroup {
+                    // ------------------------------------------------ 4 桌宠（彩蛋开启后才出现）
+                    SettingsSection {
+                        visible: page.section === 5
+                        width: detailContent.width
+                        title: I18n.t("桌宠")
+
+                        SettingsRow {
+                            iconName: "s_download"
+                            title: I18n.t("允许桌宠联网")
+                            Switch {
+                                objectName: "petNetworkSwitch"
+                                checked: typeof networkGate !== "undefined" && networkGate
+                                         ? networkGate.petAllowed : false
+                                onToggled: if (typeof networkGate !== "undefined" && networkGate)
+                                               networkGate.setPetAllowedFromUi(checked)
+                            }
+                        }
+                        SettingsHint {
+                            x: Theme.gap
+                            width: Math.max(1, parent ? parent.width - Theme.gap * 2 : 0)
+                            iconName: "s_info"
+                            text: I18n.t("关闭后桌宠只使用本地已有的模型与素材，不再下载新资源。")
+                        }
+                    }
+
+                    // ------------------------------------------------ 5 策略与应用
+                    SettingsSection {
                         objectName: "networkCategoryPolicy"
                         visible: page.section === 4
                         width: detailContent.width
-                        iconName: "public"
-                        accentColor: "#4c9dff"
                         title: I18n.t("联网策略")
-                        subtitle: I18n.t("默认拒绝；只有管理员保存后才生效")
 
-                        Column {
-                            width: parent.width
+                        SettingsHint {
+                            // Column 不参与 Layout：卡内左右缩进与宽度要自己给，才和上下行对齐。
+                            x: Theme.gap
+                            width: Math.max(1, parent ? parent.width - Theme.gap * 2 : 0)
+                            iconName: "s_shield"
+                            text: I18n.t("开启后允许访问公网、局域网与链路本地地址（模块链路、边/云模型都走这条）；其余目标一律拒绝。")
+                        }
+
+                        RowLayout {
+                            x: Theme.gap
+                            width: Math.max(1, parent ? parent.width - Theme.gap * 2 : 0)
                             spacing: Theme.gap / 2
-
-                            CarText {
-                                width: parent.width
-                                wrapMode: Text.Wrap
-                                fontPixelSize: Theme.fontNote
-                                subdued: true
-                                text: I18n.t("开启后允许访问公网、局域网与链路本地地址（模块链路、边/云模型都走这条）；其余目标一律拒绝。")
-                            }
-
-                            RowLayout {
-                                width: parent.width
-                                spacing: Theme.gap / 2
-                                Item { Layout.fillWidth: true }
-                                CarButton {
-                                    iconName: "save"
-                                    compact: true
-                                    objectName: "networkPolicySaveInline"
-                                    text: page.saving ? I18n.t("保存中…") : I18n.t("保存策略")
-                                    accent: true
-                                    enabled: !page.saving && page.dirty
-                                    onClicked: {
-                                        adminPinField.text = ""
-                                        adminPinDialog.open()
-                                    }
+                            Item { Layout.fillWidth: true }
+                            CarButton {
+                                iconName: "save"
+                                compact: true
+                                objectName: "networkPolicySaveInline"
+                                text: page.saving ? I18n.t("保存中…") : I18n.t("保存策略")
+                                accent: true
+                                enabled: !page.saving && page.dirty
+                                onClicked: {
+                                    adminPinField.text = ""
+                                    adminPinDialog.open()
                                 }
                             }
+                        }
 
-                            // 逐项开关已按媒体/系统分类摆放（每个 app 只有一个开关实例），
-                            // 这里不再重复一份全量列表，避免同一开关出现两处。
-                            CarText {
-                                width: parent.width
-                                wrapMode: Text.Wrap
-                                fontPixelSize: Theme.fontNote
-                                subdued: true
-                                text: I18n.t("逐项开关在「媒体联网」「系统联网」分类里；这里只管保存与第三方模块。")
-                            }
+                        // 逐项开关已按媒体/系统分类摆放（每个 app 只有一个开关实例），
+                        // 这里不再重复一份全量列表，避免同一开关出现两处。
+                        SettingsHint {
+                            // Column 不参与 Layout：卡内左右缩进与宽度要自己给，才和上下行对齐。
+                            x: Theme.gap
+                            width: Math.max(1, parent ? parent.width - Theme.gap * 2 : 0)
+                            iconName: "s_info"
+                            text: I18n.t("逐项开关在「媒体联网」「系统联网」分类里；这里只管保存与第三方模块。")
+                        }
 
-                            CarText {
-                                width: parent.width
-                                wrapMode: Text.Wrap
-                                fontPixelSize: Theme.fontNote
-                                subdued: true
-                                text: I18n.t("修改联网策略需要当前管理员 PIN；失败按登录限速与锁定计数处理。")
-                            }
+                        SettingsHint {
+                            // Column 不参与 Layout：卡内左右缩进与宽度要自己给，才和上下行对齐。
+                            x: Theme.gap
+                            width: Math.max(1, parent ? parent.width - Theme.gap * 2 : 0)
+                            iconName: "s_lock"
+                            text: I18n.t("修改联网策略需要当前管理员 PIN；失败按登录限速与锁定计数处理。")
                         }
                     }
 
-                    SettingsGroup {
+                    // ------------------------------------------------ 6 第三方应用
+                    SettingsSection {
                         objectName: "networkCategoryModules"
                         visible: page.section === 4 && page.moduleDraft.length > 0
                         width: detailContent.width
-                        iconName: "extension"
-                        accentColor: "#8f7bff"
                         title: I18n.t("第三方应用")
-                        subtitle: I18n.t("按模块授权公网/文件；保存后生效")
 
-                        Column {
-                            width: parent.width
-                            spacing: Theme.gap / 2
+                        SettingsHint {
+                            // Column 不参与 Layout：卡内左右缩进与宽度要自己给，才和上下行对齐。
+                            x: Theme.gap
+                            width: Math.max(1, parent ? parent.width - Theme.gap * 2 : 0)
+                            iconName: "s_info"
+                            text: I18n.t("与内置应用一起经管理员 PIN 保存。模块仍只能访问公网；文件访问为家目录只读、本包数据可写。")
+                        }
 
-                            CarText {
-                                width: parent.width
-                                wrapMode: Text.Wrap
-                                fontPixelSize: Theme.fontNote
-                                subdued: true
-                                text: I18n.t("与内置应用一起经管理员 PIN 保存。模块仍只能访问公网；文件访问为家目录只读、本包数据可写。")
-                            }
+                        Repeater {
+                            model: page.moduleDraft
+                            delegate: Column {
+                                id: moduleBlock
+                                required property var modelData
+                                required property int index
 
-                            Repeater {
-                                model: page.moduleDraft
-                                delegate: Column {
-                                    id: moduleRow
-                                    required property var modelData
-                                    width: parent.width
-                                    spacing: 4 * Theme.scaleFactor
+                                width: parent ? parent.width : 0
 
-                                    RowLayout {
-                                        width: parent.width
-                                        spacing: Theme.gap / 2
-                                        MaterialIcon {
-                                            Layout.preferredWidth: 24 * Theme.scaleFactor
-                                            Layout.preferredHeight: 24 * Theme.scaleFactor
-                                            name: "extension"
-                                            light: true
-                                        }
-                                        Column {
-                                            Layout.fillWidth: true
-                                            spacing: 2 * Theme.scaleFactor
-                                            CarText {
-                                                width: parent.width
-                                                text: moduleRow.modelData.title
-                                                elide: Text.ElideRight
-                                            }
-                                            CarText {
-                                                width: parent.width
-                                                text: moduleRow.modelData.packageId
-                                                fontPixelSize: Theme.fontNote
-                                                subdued: true
-                                                elide: Text.ElideMiddle
-                                            }
-                                        }
-                                        Switch {
-                                            objectName: "netPolicyModule_" + moduleRow.modelData.packageId
-                                            visible: moduleRow.modelData.networkApi === "broker"
-                                            checked: moduleRow.modelData.network
-                                            onClicked: page.updateModule(moduleRow.modelData.packageId,
-                                                                         "network", checked)
-                                        }
+                                SettingsRow {
+                                    iconName: "s_extension"
+                                    title: String(moduleBlock.modelData.title)
+                                    description: String(moduleBlock.modelData.packageId)
+                                    // 模块之间用上一行顶部分隔线断开；第一块不需要。
+                                    showDivider: moduleBlock.index > 0
+
+                                    Switch {
+                                        objectName: "netPolicyModule_"
+                                                  + String(moduleBlock.modelData.packageId)
+                                        visible: String(moduleBlock.modelData.networkApi) === "broker"
+                                        checked: moduleBlock.modelData.network
+                                        onClicked: page.updateModule(
+                                                       String(moduleBlock.modelData.packageId),
+                                                       "network", checked)
                                     }
+                                }
 
-                                    RowLayout {
-                                        width: parent.width
-                                        visible: String(moduleRow.modelData.fileApi) === "home-read"
-                                        spacing: Theme.gap / 2
-                                        CarText {
-                                            Layout.fillWidth: true
-                                            text: I18n.t("文件访问（家目录只读）")
-                                            fontPixelSize: Theme.fontNote
-                                            subdued: true
-                                            wrapMode: Text.Wrap
-                                        }
-                                        Switch {
-                                            objectName: "filePolicyModule_" + moduleRow.modelData.packageId
-                                            checked: moduleRow.modelData.file
-                                            onClicked: page.updateModule(moduleRow.modelData.packageId,
-                                                                         "file", checked)
-                                        }
-                                    }
+                                SettingsRow {
+                                    visible: String(moduleBlock.modelData.fileApi) === "home-read"
+                                    showDivider: true
+                                    iconName: "s_folder"
+                                    title: I18n.t("文件访问（家目录只读）")
 
-                                    Rectangle {
-                                        width: parent.width
-                                        height: 1
-                                        color: Theme.outlineVariant
+                                    Switch {
+                                        objectName: "filePolicyModule_"
+                                                  + String(moduleBlock.modelData.packageId)
+                                        checked: moduleBlock.modelData.file
+                                        onClicked: page.updateModule(
+                                                       String(moduleBlock.modelData.packageId),
+                                                       "file", checked)
                                     }
                                 }
                             }
@@ -1086,19 +948,20 @@ RightSlidePage {
                 visible: adminPinDialog.opened && page.saveStatus !== ""
                 text: page.saveStatus
                 color: page.saving ? Theme.outline : Theme.warning
-                fontPixelSize: Theme.fontCaption
+                fontPixelSize: Theme.fontDesc
                 wrapMode: Text.Wrap
             }
             RowLayout {
                 Layout.fillWidth: true
                 spacing: Theme.gap / 2
                 Item { Layout.fillWidth: true }
-                CarButton {
+                // 取消一律用图标（设计规范 §7.5）；「确认保存」是表单主提交，
+                // 保留文字，图标表达不出「保存」这个动词。
+                IconButton {
                     objectName: "networkPolicyPinCancel"
-                    text: I18n.t("取消")
+                    iconName: "s_close"
+                    label: I18n.t("取消")
                     onClicked: adminPinDialog.close()
-                    compact: true
-                    iconName: "close"
                 }
                 CarButton {
                     iconName: "save"

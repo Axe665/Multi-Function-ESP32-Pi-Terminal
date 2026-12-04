@@ -16,6 +16,11 @@ Rectangle {
     property color accentColor: Theme.accent
     // true：撑满容器高度，正文内部滚动；false：按内容高度。
     property bool scrollBody: false
+    // true：通栏模式（时间看板 2026-12 重做用）——透明背景、无边框圆角、
+    // 不画头部图标圈、内边距从一格收到半格。保留这个组件是因为它把
+    // 「头部 + 正文滚动 + 底部操作条」的账算得很细，换掉风险大；
+    // 但看板页不要卡片底板的装饰。
+    property bool flat: false
     // true：这块卡片始终吃住垂直拖动（即使内部没有可滚内容），不再把手势传给外层整页。
     property bool swallowVScroll: false
     property real swallowLastY: 0
@@ -29,9 +34,10 @@ Rectangle {
         ? headerActionLoader.item.implicitWidth + Theme.gap / 2 : 0
     default property alias content: body.data
 
-    radius: Theme.shapeLarge
-    color: Theme.surface
+    radius: flat ? 0 : Theme.shapeLarge
+    color: flat ? "transparent" : Theme.surface
     border.color: Theme.outlineVariant
+    border.width: flat ? 0 : 1
 
     // 用标题字体推一个确定的高度，而不是取 RowLayout.implicitHeight：后者经
     // 「副标题显隐 → 行内容 → 行高」会回到 headerHeight 上，日志里能直接看到
@@ -50,7 +56,7 @@ Rectangle {
 
     // 正文占用的纵向预算：上边距 + 标题 + 半格间距在上，一格间距在下。隐式高度与
     // 内部 Flickable 用同一套账，否则单栏“按内容高”的卡片自己就会溢出半格。
-    readonly property real bodyTop: headerHeight + Theme.gap * 1.5
+    readonly property real bodyTop: headerHeight + (flat ? Theme.gap / 2 : Theme.gap * 1.5)
     // 底部至少留一个圆角半径：正文与滚动条不贴边，卡片底部圆角才不会被内容盖掉。
     readonly property real bodyBottomInset: Theme.gap
     implicitHeight: bodyTop + body.implicitHeight + footerHeight + bodyBottomInset
@@ -62,14 +68,15 @@ Rectangle {
 
     Column {
         id: header
-        x: Theme.gap
-        y: Theme.gap
-        width: Math.max(1, card.width - Theme.gap * 2)
+        x: card.flat ? 0 : Theme.gap
+        y: card.flat ? Theme.gap / 2 : Theme.gap
+        width: Math.max(1, card.width - (card.flat ? 0 : Theme.gap * 2))
         spacing: 0
         Item {
             width: parent.width
             height: card.headerHeight
             Rectangle {
+                visible: !card.flat
                 width: 48 * Theme.scaleFactor
                 height: width
                 anchors.verticalCenter: parent.verticalCenter
@@ -88,8 +95,9 @@ Rectangle {
             // 全给正文。副标题放不下就整条不显示（宁可删掉也不截断成没意义的半句）。
             RowLayout {
                 id: headingRow
-                x: 48 * Theme.scaleFactor + Theme.gap
-                width: Math.max(1, parent.width - 48 * Theme.scaleFactor - Theme.gap)
+                x: card.flat ? 0 : 48 * Theme.scaleFactor + Theme.gap
+                width: Math.max(1, parent.width - (card.flat ? 0
+                                                            : 48 * Theme.scaleFactor + Theme.gap))
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: Theme.gap / 2
                 CarText {
@@ -127,12 +135,12 @@ Rectangle {
     Flickable {
         id: scroll
         objectName: card.objectName + "Body"
-        x: Theme.gap
+        x: card.flat ? 0 : Theme.gap
         y: card.bodyTop
         // While a page is hidden its card can be temporarily 0-wide. A 1px
         // column makes Qt's layout polish oscillate between wrapped text
         // heights; keep a usable measuring width instead.
-        width: Math.max(48 * Theme.scaleFactor, card.width - Theme.gap * 2)
+        width: Math.max(48 * Theme.scaleFactor, card.width - (card.flat ? 0 : Theme.gap * 2))
         height: card.scrollBody
                 ? Math.max(0, card.height - card.bodyTop - card.footerHeight - card.bodyBottomInset)
                 : body.implicitHeight

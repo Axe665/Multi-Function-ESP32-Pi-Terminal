@@ -185,6 +185,9 @@ Item {
     readonly property double timerRemainingMs: alarmEngine ? alarmEngine.timerRemainingMs : timerTotalMs
     readonly property real timerProgress: timerTotalMs <= 0 ? 0 : TimeMath.clamp(1 - timerRemainingMs / timerTotalMs, 0, 1)
     readonly property string timerLabel: timerFinished ? I18n.t("计时结束") : TimeMath.formatCountdown(timerRemainingMs)
+    // 计时器页的两态判定：没开始 = 输入态（滚轮），开始/暂停/刚结束 = 运行态（圆环）。
+    readonly property bool timerRunState: timerRunning || timerFinished
+                                          || (timerRemainingMs > 0 && timerRemainingMs < timerTotalMs)
 
     // -------------------------------------------------------------- stopwatch
 
@@ -231,6 +234,8 @@ Item {
     // -1 = 新建；>=0 = 正在编辑「已设置闹钟」里的第几条（点行回填）。
     property int editingAlarmIndex: -1
     readonly property bool editingAlarm: editingAlarmIndex >= 0
+    // 编辑面板是否打开（新建与编辑共用；列表页默认不显示表单）。
+    property bool alarmFormOpen: false
     property string ringtoneFolder: ""
     property var ringtoneRows: []
     readonly property var alarmList: alarmEngine ? alarmEngine.alarms : null
@@ -327,6 +332,7 @@ Item {
         alarmRingSeconds = record.ringSeconds
         alarmSnoozeMinutes = record.snoozeMinutes
         editingAlarmIndex = index
+        alarmFormOpen = true
     }
 
     function resetAlarmForm() {
@@ -347,6 +353,7 @@ Item {
 
     function cancelAlarmEdit() {
         resetAlarmForm()
+        alarmFormOpen = false
     }
 
     function saveAlarm() {
@@ -362,7 +369,10 @@ Item {
             snoozeMinutes: alarmSnoozeMinutes
         }
         if (editingAlarm) {
-            if (alarmEngine.updateAlarm(editingAlarmIndex, record)) resetAlarmForm()
+            if (alarmEngine.updateAlarm(editingAlarmIndex, record)) {
+                resetAlarmForm()
+                alarmFormOpen = false
+            }
             else notifyRequested(I18n.t("闹钟"), I18n.t("已有同名同时刻的闹钟，未保存"), false)
             return
         }
@@ -382,6 +392,7 @@ Item {
             snoozeMinutes: alarmSnoozeMinutes
         })
         if (!ok) notifyRequested(I18n.t("闹钟"), I18n.t("最多 8 个闹钟，或已有同名同时刻的闹钟"), false)
+        else alarmFormOpen = false
     }
 
     function openRingtonePicker() {
@@ -449,990 +460,1044 @@ Item {
     }
     Component.onCompleted: { root.loadSettings(); root.tick() }
 
+
     Flickable {
         id: flick
         objectName: "timePage"
         anchors.fill: parent
         contentWidth: width
-        contentHeight: root.twoPane ? height : column.implicitHeight
+        // column 是普通 Item（不是布局），implicitHeight 恒为 0；
+        // 窄屏要靠它自己的高度撑出滚动范围，否则第二栏会被裁在视口外。
+        contentHeight: root.twoPane ? height : column.height
         boundsBehavior: Flickable.StopAtBounds
         flickableDirection: Flickable.VerticalFlick
         clip: true
 
-        ColumnLayout {
+        // 用 Item + anchors 排「左导航 + 右内容」：ColumnLayout 在这里会让
+        // Loader 的高度被 item 的隐式高度反推（卡片只拿到半屏高），
+        // 而普通锚点布局的高度是确定的。
+        Item {
             id: column
             width: flick.width
-            // 双栏：整列正好等于视口，页面不整体滚动，溢出交给卡片内部 Flickable。
-            // 单栏：按内容高度，页面整体滚动。
-            // 这里若取 max(视口, 内容高)，双栏列会比视口更高，而被 clip 的页面又不滚，
-            // 末行内容（世界时钟的管理城市按钮）就永远看不到——曾卡住的 bug。
-            height: root.twoPane ? flick.height : implicitHeight
-            spacing: Theme.gap
+            height: root.twoPane ? flick.height : childrenRect.height
 
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: Theme.gap / 2
-                CarButton {
-                    text: I18n.t("时钟"); Layout.fillWidth: true; Layout.preferredHeight: Theme.hit
-                    checked: root.tab === root.tabClock; onClicked: root.setTab(root.tabClock)
-                }
-                CarButton {
-                    text: I18n.t("计时器"); Layout.fillWidth: true; Layout.preferredHeight: Theme.hit
-                    checked: root.tab === root.tabTimer; onClicked: root.setTab(root.tabTimer)
-                }
-                CarButton {
-                    text: I18n.t("秒表"); Layout.fillWidth: true; Layout.preferredHeight: Theme.hit
-                    checked: root.tab === root.tabStopwatch; onClicked: root.setTab(root.tabStopwatch)
-                }
-                CarButton {
-                    text: I18n.t("闹钟"); Layout.fillWidth: true; Layout.preferredHeight: Theme.hit
-                    checked: root.tab === root.tabAlarm; onClicked: root.setTab(root.tabAlarm)
+            // 左侧竖向导航 + 右侧全宽内容。
+            //
+            // 原来是整宽横排的 4 个大标签（每个 Theme.hit 高），在 1024×600 上
+            // 一次性吃掉近 100px 高度，而宽度还空着；换成竖排后同样的高度
+            // 用来放内容，世界时钟也不再需要卡片内滚动。
+            // 顶部四个胶囊分段（与天气看板的「概览|预报」同一套控件语言）。
+            // 2026-12 重做：原来的整宽横排大标签 + 双卡片换成「顶部胶囊 + 通栏内容」，
+            // 时钟页再拆成「左大数字 + 右城市网格」，四页共用同一套视觉语言。
+            Row {
+                id: tabNav
+                anchors.left: parent.left
+                anchors.top: parent.top
+                height: 32 * root.uiScale
+                spacing: 6
+                Repeater {
+                    model: [{ tab: root.tabClock, label: I18n.t("时钟") },
+                            { tab: root.tabTimer, label: I18n.t("计时器") },
+                            { tab: root.tabStopwatch, label: I18n.t("秒表") },
+                            { tab: root.tabAlarm, label: I18n.t("闹钟") }]
+                    delegate: Rectangle {
+                        required property var modelData
+                        height: 32 * root.uiScale
+                        width: tabLabel.implicitWidth + Theme.gap
+                        radius: height / 2
+                        color: root.tab === modelData.tab ? Theme.accent : Theme.surfaceContainerHigh
+                        CarText {
+                            id: tabLabel
+                            anchors.centerIn: parent
+                            text: modelData.label
+                            fontPixelSize: Theme.fontState
+                            color: root.tab === modelData.tab ? Theme.accentInk
+                                                              : Theme.onSurfaceVariant
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            onClicked: root.setTab(modelData.tab)
+                        }
+                    }
                 }
             }
 
-            // 只实例化当前标签页：Loader 的隐式高度紧跟 item，
-            // Flickable 的 contentHeight 不会再多出一截空白。
-            Loader {
-                id: tabLoader
-                objectName: "tabLoader"
-                Layout.fillWidth: true
-                Layout.fillHeight: root.twoPane
-                // 双栏必须允许 Loader 被压到可用行高，否则它的隐式高度（=整页内容高）
-                // 会被当成最小高度，挤不下就把卡片顶出视口。
-                Layout.minimumHeight: root.twoPane ? 0 : implicitHeight
-                sourceComponent: root.tab === root.tabClock ? clockPage
-                               : root.tab === root.tabTimer ? timerPage
-                               : root.tab === root.tabStopwatch ? stopwatchPage : alarmPage
+            Item {
+                id: mainArea
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: tabNav.bottom
+                anchors.topMargin: Theme.gap / 2
+                anchors.bottom: root.twoPane ? parent.bottom : undefined
+                height: root.twoPane ? Math.max(0, column.height - tabNav.height - Theme.gap / 2)
+                                     : implicitHeight
+
+                // 只实例化当前标签页：Loader 的隐式高度紧跟 item，
+                // Flickable 的 contentHeight 不会再多出一截空白。
+                Loader {
+                    id: tabLoader
+                    objectName: "tabLoader"
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.bottom: root.twoPane ? parent.bottom : undefined
+                    height: root.twoPane ? mainArea.height : implicitHeight
+                    sourceComponent: root.tab === root.tabClock ? clockPage
+                                   : root.tab === root.tabTimer ? timerPage
+                                   : root.tab === root.tabStopwatch ? stopwatchPage : alarmPage
+                }
             }
             Component {
                 id: clockPage
-                GridLayout {
+                Item {
+                    id: clockTab
                     objectName: "timeClockTab"
                     width: tabLoader.width
                     height: root.twoPane ? tabLoader.height : implicitHeight
-                    columns: root.twoPane ? 2 : 1
-                    columnSpacing: Theme.gap
-                    rowSpacing: Theme.gap
 
-            TimePane {
-                objectName: "clockLocalPane"
-                Layout.fillWidth: !root.twoPane
-                Layout.preferredWidth: root.twoPane ? root.leftPaneWidth : -1
-                Layout.fillHeight: root.twoPane
-                scrollBody: root.twoPane
-                iconName: "schedule"
-                accentColor: "#8f7bff"
-                title: I18n.t("中国时间")
-                subtitle: I18n.t("系统时钟") + "，" + TimeMath.formatOffset(root.localOffset)
+                    // 左：表盘 + 大数字 + 日期 + 报时
+                    Column {
+                        id: clockLeft
+                        objectName: "clockLocalPane"
+                        anchors.left: parent.left
+                        anchors.top: parent.top
+                        width: root.twoPane
+                               ? Math.min(parent.width * 0.40, 430 * root.uiScale)
+                               : parent.width
+                        spacing: Theme.gap / 2
 
-                // 报时入口放在卡片头部右上角：不再占正文一行，也不会像整卡热区那样
-                // 盖住其它控件。按钮按 48px 下限定尺寸，避免把头部撑得比一行还高。
-                headerAction: Component {
-                    IconButton {
-                        objectName: "clockAnnounce"
-                        iconName: "volume_up"
-                        label: I18n.t("报时")
-                        filled: true
-                        accentColor: "#8f7bff"
-                        implicitWidth: Math.max(48, 48 * Theme.scaleFactor)
-                        implicitHeight: implicitWidth
-                        onClicked: root.announceRequested(
-                            I18n.t("中国时间") + " " + root.clockTime + " " +
-                            TimeMath.formatOffset(root.localOffset))
-                    }
-                }
-
-                // 表盘、数字钟、日期直接作为正文列的居中对齐子项，不再套一层
-                // "Item + 锚定 Column"：那种写法里父项高度来自子项隐式高度、子项又
-                // 跟随父项宽度换行，首帧容易互相推（Qt 报 polish loop）。
-                AnalogClock {
-                    objectName: "analogClock"
-                    Layout.alignment: Qt.AlignHCenter
-                    // 布局子项必须用 Layout.preferredHeight：直接写 height 会被布局覆盖成 0，
-                    // 而 AnalogClock 是 width = height 的方盘，结果就是「表盘缩成一个点」。
-                    Layout.preferredHeight: root.height < 420
-                                            ? Math.max(56 * root.uiScale, root.height * 0.16)
-                                            : 112 * root.uiScale
-                    hours: root.clockHour
-                    minutes: root.clockMinute
-                    seconds: root.clockSecond
-                }
-                Row {
-                    id: digitalClockRow
-                    Layout.alignment: Qt.AlignHCenter
-                    Repeater {
-                        model: 3
-                        delegate: Row {
-                            required property int index
-                            Item {
-                                width: root.clockCellWidth
-                                height: clockText.implicitHeight
+                        Row {
+                            spacing: Theme.gap
+                            AnalogClock {
+                                id: analogClock
+                                objectName: "analogClock"
+                                width: 108 * root.uiScale
+                                height: width
+                                hours: root.clockHour
+                                minutes: root.clockMinute
+                                seconds: root.clockSecond
+                            }
+                            Column {
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: 2
                                 CarText {
-                                    id: clockText
-                                    anchors.centerIn: parent
-                                    fontPixelSize: root.clockFontPx
+                                    text: root.clockTime
+                                    fontPixelSize: Math.max(38 * root.uiScale,
+                                                            Math.min(76 * root.uiScale,
+                                                                     clockLeft.width * 0.30))
                                     maximumLineCount: 1
-                                    text: index === 0
-                                          ? (root.timeFormat === "12"
-                                             ? String(TimeMath.hour12(root.clockHour))
-                                             : root.clockTime.substring(0, 2))
-                                        : index === 1 ? root.clockTime.substring(3, 5)
-                                        : root.clockTime.substring(6, 8)
-                                    Accessible.name: index === 0 ? I18n.t("时")
-                                                     : index === 1 ? I18n.t("分") : I18n.t("秒")
+                                }
+                                CarText {
+                                    text: (root.timeFormat === "12"
+                                           ? (root.clockAfternoon ? I18n.t("下午") : I18n.t("上午"))
+                                             + " " : "")
+                                          + root.clockDate + " " + root.clockWeekday
+                                    fontPixelSize: Theme.fontLabel
+                                    subdued: true
+                                    maximumLineCount: 1
+                                    elide: Text.ElideRight
+                                    width: parent.width
                                 }
                             }
-                            CarText {
-                                visible: index < 2
-                                fontPixelSize: root.clockFontPx
-                                maximumLineCount: 1
-                                text: ":"
-                                Accessible.ignored: true
-                            }
                         }
-                    }
-                }
-                CarText {
-                    // 340px 卡片 + 12 小时制时，日期行加“下午”会顶到卡片外：
-                    // 用 label 字号并把超长部分省略，保证永不越界。
-                    Layout.fillWidth: true
-                    horizontalAlignment: Text.AlignHCenter
-                    maximumLineCount: 1
-                    elide: Text.ElideRight
-                    fontPixelSize: Theme.fontLabel
-                    // 12 小时制时把 上午/下午 放在日期行前面，不挤数字钟的宽度。
-                    text: (root.timeFormat === "12"
-                           ? (root.clockAfternoon ? I18n.t("下午") : I18n.t("上午")) + " " : "")
-                          + root.clockDate + " " + root.clockWeekday
-                }
-            }
 
-            TimePane {
-                objectName: "clockWorldPane"
-                Layout.fillWidth: true
-                Layout.fillHeight: root.twoPane
-                scrollBody: root.twoPane
-                iconName: "public"
-                accentColor: "#4fd4a4"
-                title: I18n.t("世界时钟")
-                subtitle: I18n.t("各城市当前时间")
-
-                RowLayout {
-                    Layout.fillWidth: true
-                    visible: root.timeSync !== null
-                    spacing: Theme.gap / 2
-                    CarText {
-                        Layout.fillWidth: true
-                        maximumLineCount: 1
-                        fontPixelSize: Theme.fontStrong
-                        text: I18n.t("城市") + " " + root.cities.length + "/" + root.maxCities
-                    }
-                    CarButton {
-                        objectName: "timeCityEdit"
-                        text: root.editingCities ? I18n.t("完成") : I18n.t("管理城市")
-                        checked: root.editingCities
-                        onClicked: root.editingCities = !root.editingCities
-                    }
-                }
-                CarText {
-                    objectName: "worldClockHint"
-                    Layout.fillWidth: true
-                    wrapMode: Text.Wrap
-                    subdued: true
-                    text: I18n.t("夏令时未知，校时见设置")
-                }
-                CarText {
-                    objectName: "worldClockUnavailable"
-                    Layout.fillWidth: true
-                    visible: root.timeSync === null
-                    wrapMode: Text.Wrap
-                    text: I18n.t("世界时钟不可用：校时模块未连接。")
-                }
-                // 每个城市一块：指针小时钟在上、城市名在下，下面再跟当天的 UTC 偏移。
-                GridLayout {
-                    objectName: "worldClockGrid"
-                    Layout.fillWidth: true
-                    columns: (root.worldCardWidth - Theme.gap * 2) < 360 * root.uiScale ? 2 : 3
-                    columnSpacing: Theme.gap / 2
-                    rowSpacing: Theme.gap / 2
-                    Repeater {
-                        model: root.cities
-                        delegate: ColumnLayout {
-                            id: cityTile
-                            required property var modelData
-                            required property int index
-                            readonly property var parts:
-                                TimeMath.cityParts(root.cityTickMs, root.zoneOffsets[index])
-                            spacing: 2 * root.uiScale
-                            AnalogClock {
-                                Layout.alignment: Qt.AlignHCenter
-                                Layout.preferredHeight: Math.min(80 * root.uiScale, 76)
-                                hours: cityTile.parts.hour
-                                minutes: cityTile.parts.minute
-                                seconds: cityTile.parts.second
-                            }
+                        Row {
+                            spacing: Theme.gap / 2
                             CarText {
-                                Layout.fillWidth: true
-                                horizontalAlignment: Text.AlignHCenter
-                                maximumLineCount: 1
-                                elide: Text.ElideRight
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: I18n.t("系统时钟") + "，" + TimeMath.formatOffset(root.localOffset)
                                 fontPixelSize: Theme.fontLabel
-                                text: I18n.t(cityTile.modelData.label)
+                                subdued: true
+                            }
+                            IconButton {
+                                objectName: "clockAnnounce"
+                                iconName: "volume_up"
+                                label: I18n.t("报时")
+                                onClicked: root.announceRequested(
+                                    I18n.t("中国时间") + " " + root.clockTime + " " +
+                                    TimeMath.formatOffset(root.localOffset))
+                            }
+                        }
+                    }
+
+                    // 右：城市网格 3×2（无卡片底板）
+                    Item {
+                        id: cityArea
+                        objectName: "clockWorldPane"
+                        anchors.left: root.twoPane ? clockLeft.right : parent.left
+                        anchors.leftMargin: root.twoPane ? Theme.gap : 0
+                        anchors.right: parent.right
+                        anchors.top: root.twoPane ? parent.top : clockLeft.bottom
+                        anchors.topMargin: root.twoPane ? 0 : Theme.gap / 2
+                        anchors.bottom: parent.bottom
+
+                        // 用 Item + 锚点，不用 Row：Row 会忽略子项的 left/right 锚点
+                        // （Qt 直接警告 "Cannot specify left, right ... inside Row"）。
+                        Item {
+                            id: worldHead
+                            width: parent.width
+                            height: 32 * root.uiScale
+                            CarText {
+                                anchors.left: parent.left
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: I18n.t("世界时钟")
+                                fontPixelSize: Theme.fontGroup
                             }
                             CarText {
-                                Layout.fillWidth: true
-                                horizontalAlignment: Text.AlignHCenter
-                                maximumLineCount: 1
+                                anchors.left: parent.left
+                                anchors.leftMargin: 132 * root.uiScale
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: I18n.t("城市") + " " + root.cities.length + "/" + root.maxCities
+                                fontPixelSize: Theme.fontLabel
                                 subdued: true
-                                fontPixelSize: Theme.fontCaption
-                                text: root.timeFormat === "12"
-                                      ? TimeMath.formatHm12(cityTile.parts) + " " +
-                                        (TimeMath.isAfternoon(cityTile.parts.hour)
-                                         ? I18n.t("下午") : I18n.t("上午"))
-                                      : TimeMath.formatHm(cityTile.parts)
+                            }
+                            CarButton {
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                objectName: "timeCityEdit"
+                                text: root.editingCities ? I18n.t("完成") : I18n.t("管理城市")
+                                checked: root.editingCities
+                                onClicked: root.editingCities = !root.editingCities
                             }
                         }
-                    }
-                }
 
-                GridLayout {
-                    objectName: "timeCityPicker"
-                    Layout.fillWidth: true
-                    visible: root.editingCities
-                    columns: root.width < 700 * root.uiScale ? 3 : 4
-                    columnSpacing: Theme.gap / 2
-                    rowSpacing: Theme.gap / 2
-                    Repeater {
-                        model: root.cityCatalog
-                        delegate: CarButton {
-                            required property var modelData
-                            Layout.fillWidth: true
-                            text: I18n.t(modelData.label)
-                            checked: root.timeSync ? root.timeSync.hasZone(modelData.id) : false
-                            onClicked: root.toggleCity(modelData.id)
-                            Accessible.name: I18n.t(modelData.label) + " " +
-                                (checked ? I18n.t("已添加") : I18n.t("未添加"))
+                        CarText {
+                            id: worldHint
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.top: worldHead.bottom
+                            text: I18n.t("夏令时未知，校时见设置")
+                            fontPixelSize: Theme.fontLabel
+                            subdued: true
+                            maximumLineCount: 1
+                            elide: Text.ElideRight
+                        }
+                        CarText {
+                            id: worldUnavailable
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.top: worldHint.bottom
+                            visible: root.timeSync === null
+                            text: I18n.t("世界时钟不可用：校时模块未连接。")
+                            fontPixelSize: Theme.fontLabel
+                            color: Theme.warning
+                            wrapMode: Text.Wrap
+                        }
+
+                        Grid {
+                            id: cityGrid
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.top: worldUnavailable.visible ? worldUnavailable.bottom : worldHint.bottom
+                            anchors.topMargin: Theme.gap / 2
+                            columns: 3
+                            columnSpacing: Theme.gap / 2
+                            rowSpacing: Theme.gap / 2
+                            Repeater {
+                                model: root.cities
+                                delegate: Item {
+                                    id: cityTile
+                                    required property var modelData
+                                    required property int index
+                                    readonly property var parts:
+                                        TimeMath.cityParts(root.cityTickMs, root.zoneOffsets[index])
+                                    width: (cityGrid.width - cityGrid.columnSpacing * 2) / 3
+                                    height: 108 * root.uiScale
+
+                                    AnalogClock {
+                                        anchors.left: parent.left
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: 64 * root.uiScale
+                                        height: width
+                                        hours: cityTile.parts.hour
+                                        minutes: cityTile.parts.minute
+                                        seconds: cityTile.parts.second
+                                    }
+                                    Column {
+                                        anchors.left: parent.left
+                                        anchors.leftMargin: 64 * root.uiScale + Theme.gap / 2
+                                        anchors.right: parent.right
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        spacing: 0
+                                        CarText {
+                                            width: parent.width
+                                            text: I18n.t(cityTile.modelData.label)
+                                            fontPixelSize: Theme.fontState
+                                            maximumLineCount: 1
+                                            elide: Text.ElideRight
+                                        }
+                                        CarText {
+                                            width: parent.width
+                                            text: root.timeFormat === "12"
+                                                  ? TimeMath.formatHm12(cityTile.parts) + " " +
+                                                    (TimeMath.isAfternoon(cityTile.parts.hour)
+                                                     ? I18n.t("下午") : I18n.t("上午"))
+                                                  : TimeMath.formatHm(cityTile.parts)
+                                            fontPixelSize: Theme.fontLabel
+                                            subdued: true
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Flow {
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.top: cityGrid.bottom
+                            anchors.topMargin: Theme.gap / 2
+                            visible: root.editingCities
+                            spacing: Theme.gap / 2
+                            Repeater {
+                                model: root.cityCatalog
+                                delegate: CarButton {
+                                    required property var modelData
+                                    text: I18n.t(modelData.label)
+                                    checked: root.timeSync ? root.timeSync.hasZone(modelData.id) : false
+                                    onClicked: root.toggleCity(modelData.id)
+                                    Accessible.name: I18n.t(modelData.label) + " " +
+                                        (checked ? I18n.t("已添加") : I18n.t("未添加"))
+                                }
+                            }
+                        }
+                        CarText {
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.top: cityGrid.bottom
+                            anchors.topMargin: Theme.gap / 2
+                            visible: root.cityNotice !== "" && !root.editingCities
+                            text: root.cityNotice
+                            fontPixelSize: Theme.fontLabel
+                            color: Theme.warning
+                            wrapMode: Text.Wrap
                         }
                     }
                 }
-                CarText {
-                    objectName: "timeCityNotice"
-                    Layout.fillWidth: true
-                    visible: root.cityNotice !== ""
-                    wrapMode: Text.Wrap
-                    text: root.cityNotice
-                }
-            }
-            }
             }
             // ---- 计时器
             Component {
                 id: timerPage
-                GridLayout {
+                Item {
                     objectName: "timeTimerTab"
                     width: tabLoader.width
                     height: root.twoPane ? tabLoader.height : implicitHeight
-                    columns: root.twoPane ? 2 : 1
-                    columnSpacing: Theme.gap
-                    rowSpacing: Theme.gap
-            TimePane {
-                Layout.fillWidth: !root.twoPane
-                Layout.preferredWidth: root.twoPane ? root.leftPaneWidth : -1
-                Layout.fillHeight: root.twoPane
-                scrollBody: root.twoPane
-                objectName: "timerInputPane"
-                iconName: "hourglass_empty"
-                accentColor: "#ffbd54"
-                title: I18n.t("计时器")
-                subtitle: I18n.t("到点后显示通知横幅并语音播报")
+                    // 两态：输入（滚轮）与倒计时（圆环）。Android 平板的计时器就是这样切，
+                    // 而不是左右并排两个中心。状态放在 root 上：Component 内引用自身 id
+                    // 在 QML 里并不可靠（实测两个分支同时可见）。
 
-                // 固定三列而不是 Flow：Flow 的高度依赖宽度，在嵌套 ColumnLayout 里会
-                // 触发 polish 循环（实机 log 可复现），网格布局行为确定。
-                GridLayout {
-                    Layout.fillWidth: true
-                    columns: 6      // 一行 6 个、只到 48% 高度；给下面的轮盘让出空间
-                    columnSpacing: Theme.gap / 2
-                    rowSpacing: Theme.gap / 2
-                    Repeater {
-                        model: [1, 3, 5, 10, 15, 30]
-                        delegate: CarButton {
-                            required property int modelData
-                            Layout.fillWidth: true
-                            implicitHeight: Math.max(38 * root.uiScale, 38)
-                            fontPixelSize: Theme.fontLabel
-                            topPadding: 0
-                            bottomPadding: 0
-                            leftPadding: Theme.gap * 0.4
-                            rightPadding: Theme.gap * 0.4
-                            text: modelData + I18n.t("分")
-                            checked: root.timerPresetMinutes === modelData && !root.timerRunning
-                            onClicked: root.applyPreset(modelData)
-                        }
-                    }
-                }
+                    // ===== 输入态：预设 + 滚轮 + 开始 =====
+                    Item {
+                        anchors.fill: parent
+                        visible: !root.timerRunState
 
-                // iOS 式轮盘：时/分/秒 三个 Tumbler 并排一行，每个上方标注单位。
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: Theme.gap / 2
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        spacing: 0
-                        CarText {
-                            Layout.fillWidth: true
-                            horizontalAlignment: Text.AlignHCenter
-                            maximumLineCount: 1
-                            subdued: true
-                            fontPixelSize: Theme.fontLabel
-                            text: I18n.t("时")
+                        Row {
+                            id: timerPresets
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            anchors.top: parent.top
+                            anchors.topMargin: Theme.gap / 2
+                            spacing: Theme.gap / 2
+                            Repeater {
+                                model: [1, 3, 5, 10, 15, 30]
+                                delegate: Rectangle {
+                                    required property int modelData
+                                    width: presetText.implicitWidth + Theme.gap
+                                    height: 34 * root.uiScale
+                                    radius: height / 2
+                                    color: root.timerPresetMinutes === modelData
+                                           ? Theme.accent : Theme.surfaceContainerHigh
+                                    CarText {
+                                        id: presetText
+                                        anchors.centerIn: parent
+                                        text: modelData + I18n.t("分")
+                                        fontPixelSize: Theme.fontLabel
+                                        color: root.timerPresetMinutes === modelData
+                                               ? Theme.accentInk : Theme.onSurfaceVariant
+                                    }
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        onClicked: root.applyPreset(modelData)
+                                    }
+                                }
+                            }
                         }
-                        Wheel {
-                            objectName: "timerHourWheel"
-                            Layout.fillWidth: true
-                            caption: I18n.t("时")
-                            maximum: 23
-                            value: root.timerHours
-                            onScrolled: function(value) { root.timerHours = value }
-                        }
-                    }
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        spacing: 0
-                        CarText {
-                            Layout.fillWidth: true
-                            horizontalAlignment: Text.AlignHCenter
-                            maximumLineCount: 1
-                            subdued: true
-                            fontPixelSize: Theme.fontLabel
-                            text: I18n.t("分")
-                        }
-                        Wheel {
-                            objectName: "timerMinuteWheel"
-                            Layout.fillWidth: true
-                            caption: I18n.t("分")
-                            maximum: 59
-                            value: root.timerMinutes
-                            onScrolled: function(value) { root.timerMinutes = value }
-                        }
-                    }
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        spacing: 0
-                        CarText {
-                            Layout.fillWidth: true
-                            horizontalAlignment: Text.AlignHCenter
-                            maximumLineCount: 1
-                            subdued: true
-                            fontPixelSize: Theme.fontLabel
-                            text: I18n.t("秒")
-                        }
-                        Wheel {
-                            objectName: "timerSecondWheel"
-                            Layout.fillWidth: true
-                            caption: I18n.t("秒")
-                            maximum: 59
-                            value: root.timerSeconds
-                            onScrolled: function(value) { root.timerSeconds = value }
-                        }
-                    }
-                }
 
-            }
-            TimePane {
-                Layout.fillWidth: true
-                Layout.fillHeight: root.twoPane
-                scrollBody: root.twoPane
-                objectName: "timerRunPane"
-                iconName: "av_timer"
-                accentColor: "#ff9d37"
-                title: I18n.t("倒计时")
-                subtitle: root.timerRunning ? I18n.t("倒计时进行中")
-                          : root.timerFinished ? I18n.t("计时结束")
-                          : I18n.t("准备就绪")
+                        Row {
+                            id: timerWheels
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.verticalCenterOffset: -Theme.gap
+                            spacing: Theme.gap
 
-                // 开始/重置固定在卡片底部，不在正文 Flickable 里：真机触摸时滚动区
-                // 会把带轻微位移的点击当成拖动吞掉，按钮就"按了没反应"。
-                footerAction: Component {
-                    RowLayout {
-                        width: parent ? parent.width : implicitWidth
-                        spacing: Theme.gap / 2
-                        CarButton {
-                            iconName: "pause"
-                            compact: true
+                            Column {
+                                spacing: 0
+                                CarText {
+                                    width: parent.width
+                                    horizontalAlignment: Text.AlignHCenter
+                                    text: I18n.t("时")
+                                    fontPixelSize: Theme.fontLabel
+                                    subdued: true
+                                }
+                                Wheel {
+                                    objectName: "timerHourWheel"
+                                    width: 96 * root.uiScale
+                                    caption: I18n.t("时")
+                                    maximum: 23
+                                    value: root.timerHours
+                                    onScrolled: function(next) { root.timerHours = next }
+                                }
+                            }
+                            Column {
+                                spacing: 0
+                                CarText {
+                                    width: parent.width
+                                    horizontalAlignment: Text.AlignHCenter
+                                    text: I18n.t("分")
+                                    fontPixelSize: Theme.fontLabel
+                                    subdued: true
+                                }
+                                Wheel {
+                                    objectName: "timerMinuteWheel"
+                                    width: 96 * root.uiScale
+                                    caption: I18n.t("分")
+                                    maximum: 59
+                                    value: root.timerMinutes
+                                    onScrolled: function(next) { root.timerMinutes = next }
+                                }
+                            }
+                            Column {
+                                spacing: 0
+                                CarText {
+                                    width: parent.width
+                                    horizontalAlignment: Text.AlignHCenter
+                                    text: I18n.t("秒")
+                                    fontPixelSize: Theme.fontLabel
+                                    subdued: true
+                                }
+                                Wheel {
+                                    objectName: "timerSecondWheel"
+                                    width: 96 * root.uiScale
+                                    caption: I18n.t("秒")
+                                    maximum: 59
+                                    value: root.timerSeconds
+                                    onScrolled: function(next) { root.timerSeconds = next }
+                                }
+                            }
+                        }
+
+                        IconButton {
                             objectName: "timerToggle"
-                            accent: !root.timerRunning
-                            text: root.timerRunning ? I18n.t("暂停")
-                                : root.timerRemainingMs > 0 && root.timerRemainingMs < root.timerTotalMs ? I18n.t("继续") : I18n.t("开始")
-                            onClicked: root.timerRunning ? root.pauseCountdown() : root.startCountdown()
-                        }
-                        CarButton {
-                        Layout.fillWidth: true
-                            objectName: "timerReset"
-                            text: I18n.t("重置")
-                            onClicked: root.resetCountdown()
-                            compact: true
-                            iconName: "refresh"
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            anchors.bottom: parent.bottom
+                            anchors.bottomMargin: Theme.gap
+                            iconName: "play_arrow"
+                            label: I18n.t("开始")
+                            filled: true
+                            glyphSize: 30 * root.uiScale
+                            enabled: root.timerTotalMs > 0
+                            onClicked: root.startCountdown()
                         }
                     }
-                }
 
-                Rectangle {
-                    objectName: "timerDisplayBox"
-                    Layout.fillWidth: true
-                    implicitHeight: Math.max(84 * root.uiScale, timerRemaining.implicitHeight + Theme.gap)
-                    radius: Theme.shapeLarge
-                    color: Theme.surfaceContainerHigh
-                    border.width: 1
-                    border.color: Theme.outlineVariant
-                    CarText {
-                        id: timerRemaining
-                        objectName: "timerRemaining"
-                        anchors.centerIn: parent
-                        maximumLineCount: 1
-                        fontPixelSize: Math.max(40, Math.min(64 * root.uiScale, root.width / 8))
-                        text: root.timerLabel
-                    }
-                }
-                Rectangle {
-                    Layout.fillWidth: true
-                    implicitHeight: 8 * root.uiScale
-                    radius: height / 2
-                    color: Theme.raised
-                    Rectangle {
-                        width: parent.width * root.timerProgress
-                        height: parent.height
-                        radius: parent.radius
-                        color: Theme.accent
-                    }
-                }
-            }
+                    // ===== 运行态：圆环 + 大数字 + 暂停/重置 =====
+                    Item {
+                        anchors.fill: parent
+                        visible: root.timerRunState
 
+                        Canvas {
+                            id: timerRing
+                            anchors.centerIn: parent
+                            width: Math.min(parent.width, parent.height) * 0.52
+                            height: width
+                            onWidthChanged: requestPaint()
+                            onHeightChanged: requestPaint()
+                            Connections {
+                                target: root
+                                function onTimerProgressChanged() { timerRing.requestPaint() }
+                            }
+                            onPaint: {
+                                const ctx = getContext("2d")
+                                ctx.reset()
+                                const radius = Math.min(width, height) / 2
+                                const line = Math.max(6, radius * 0.055)
+                                ctx.lineWidth = line
+                                ctx.lineCap = "round"
+                                ctx.strokeStyle = Theme.outlineVariant
+                                ctx.beginPath()
+                                ctx.arc(radius, radius, radius - line, 0, Math.PI * 2)
+                                ctx.stroke()
+                                const progress = Math.max(0, Math.min(1, root.timerProgress))
+                                if (progress > 0) {
+                                    ctx.strokeStyle = root.timerFinished ? Theme.warning : Theme.accent
+                                    ctx.beginPath()
+                                    ctx.arc(radius, radius, radius - line, -Math.PI / 2,
+                                            -Math.PI / 2 + Math.PI * 2 * progress)
+                                    ctx.stroke()
+                                }
+                            }
+                        }
+                        CarText {
+                            objectName: "timerRemaining"
+                            anchors.centerIn: parent
+                            text: root.timerLabel
+                            fontPixelSize: Math.min(timerRing.width * 0.26, 68 * root.uiScale)
+                            maximumLineCount: 1
+                        }
+
+                        Row {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            anchors.bottom: parent.bottom
+                            anchors.bottomMargin: Theme.gap
+                            spacing: Theme.gap
+                            IconButton {
+                                objectName: "timerPause"
+                                iconName: root.timerRunning ? "pause" : "play_arrow"
+                                label: root.timerRunning ? I18n.t("暂停") : I18n.t("继续")
+                                filled: true
+                                glyphSize: 30 * root.uiScale
+                                onClicked: root.timerRunning ? root.pauseCountdown()
+                                                             : root.startCountdown()
+                            }
+                            IconButton {
+                                objectName: "timerReset"
+                                iconName: "refresh"
+                                label: I18n.t("重置")
+                                glyphSize: 28 * root.uiScale
+                                onClicked: root.resetCountdown()
+                            }
+                        }
+                    }
                 }
             }
             // ---- 秒表
             Component {
                 id: stopwatchPage
-                GridLayout {
+                Item {
                     objectName: "timeStopwatchTab"
                     width: tabLoader.width
                     height: root.twoPane ? tabLoader.height : implicitHeight
-                    columns: root.twoPane ? 2 : 1
-                    columnSpacing: Theme.gap
-                    rowSpacing: Theme.gap
-            TimePane {
-                Layout.fillWidth: !root.twoPane
-                Layout.preferredWidth: root.twoPane ? root.leftPaneWidth : -1
-                Layout.fillHeight: root.twoPane
-                scrollBody: root.twoPane
-                objectName: "stopwatchRunPane"
-                iconName: "av_timer"
-                accentColor: "#36c8db"
-                title: I18n.t("秒表")
-                subtitle: ""
 
-                Rectangle {
-                    objectName: "stopwatchDisplayBox"
-                    Layout.fillWidth: true
-                    implicitHeight: Math.max(84 * root.uiScale, root.stopwatchFontPx * 1.6)
-                    radius: Theme.shapeLarge
-                    color: Theme.surfaceContainerHigh
-                    border.width: 1
-                    border.color: Theme.outlineVariant
-                    RowLayout {
-                        anchors.centerIn: parent
-                        spacing: 0
-                        CarText {
-                            maximumLineCount: 1
-                            fontPixelSize: root.stopwatchFontPx
-                            text: root.stopwatchMainText
-                            horizontalAlignment: Text.AlignRight
-                        }
-                        CarText {
-                            Layout.preferredWidth: stopwatchTenthsProbe.implicitWidth + 8 * root.uiScale
-                            maximumLineCount: 1
-                            fontPixelSize: root.stopwatchFontPx
-                            text: root.stopwatchTenths
-                        }
-                    }
-                }
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: Theme.gap / 2
-                    // 20px 字号下按钮按内容宽排会超出卡片，三个均分。
-                    CarButton {
-                        Layout.fillWidth: true
-                        iconName: "pause"
-                        compact: true
-                        objectName: "stopwatchToggle"
-                        accent: !root.stopwatchRunning
-                        text: root.stopwatchRunning ? I18n.t("暂停") : (root.stopwatchElapsedMs > 0 ? I18n.t("继续") : I18n.t("开始"))
-                        onClicked: root.toggleStopwatch()
-                    }
-                    CarButton {
-                        Layout.fillWidth: true
-                        text: I18n.t("计次")
-                        enabled: root.stopwatchRunning
-                        onClicked: root.addLap()
-                        compact: true
-                        iconName: "history"
-                    }
-                    CarButton {
-                        text: I18n.t("重置")
-                        enabled: root.stopwatchElapsedMs > 0
-                        onClicked: root.resetStopwatch()
-                        compact: true
-                        iconName: "refresh"
-                    }
-                }
-            }
-            TimePane {
-                Layout.fillWidth: true
-                Layout.fillHeight: root.twoPane
-                scrollBody: root.twoPane
-                objectName: "stopwatchLapPane"
-                iconName: "schedule"
-                accentColor: "#36c8db"
-                title: I18n.t("计次")
-                subtitle: ""
+                    // 中央：大数字（秒表是单焦点工具，数字占视觉中心）
+                    Item {
+                        id: stopwatchTop
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        height: parent.height * 0.46
 
-                CarText {
-                    Layout.fillWidth: true
-                    visible: root.stopwatchLaps.length === 0
-                    subdued: true
-                    text: I18n.t("暂无计次")
-                }
-                // 计次容器：条目越多容器越高（不设固定高度、不在内部滚动），
-                // 整页仍由外层 Flickable 滚动，和系统秒表的行为一致。
-                Rectangle {
-                    objectName: "stopwatchLapBox"
-                    Layout.fillWidth: true
-                    visible: root.stopwatchLaps.length > 0
-                    implicitHeight: lapColumn.implicitHeight + Theme.gap
-                    radius: Theme.shapeLarge
-                    color: Theme.surfaceContainerHigh
-                    border.width: 1
-                    border.color: Theme.outlineVariant
-                    ColumnLayout {
-                        id: lapColumn
-                        x: Theme.gap
-                        y: Theme.gap / 2
-                        width: Math.max(1, parent.width - Theme.gap * 2)
-                        spacing: 0
-                        RowLayout {
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: 30 * root.uiScale
-                            spacing: Theme.gap / 2
+                        CarText {
+                            objectName: "stopwatchDisplayBox"
+                            anchors.centerIn: parent
+                            anchors.verticalCenterOffset: -Theme.gap
+                            // 等宽数字：秒表读数每 100ms 跳一次，非等宽字体会左右抖。
+                            text: root.stopwatchMainText + root.stopwatchTenths
+                            fontPixelSize: Math.max(44 * root.uiScale,
+                                                    Math.min(104 * root.uiScale, width * 0.14))
+                            maximumLineCount: 1
+                        }
+
+                        Row {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            anchors.bottom: parent.bottom
+                            spacing: Theme.gap
+                            IconButton {
+                                objectName: "stopwatchToggle"
+                                iconName: root.stopwatchRunning ? "pause" : "play_arrow"
+                                label: root.stopwatchRunning ? I18n.t("暂停")
+                                                             : (root.stopwatchElapsedMs > 0
+                                                                ? I18n.t("继续") : I18n.t("开始"))
+                                filled: true
+                                glyphSize: 30 * root.uiScale
+                                onClicked: root.toggleStopwatch()
+                            }
+                            IconButton {
+                                objectName: "stopwatchLap"
+                                iconName: "bookmark"
+                                label: I18n.t("计次")
+                                glyphSize: 26 * root.uiScale
+                                enabled: root.stopwatchRunning || root.stopwatchElapsedMs > 0
+                                onClicked: root.addLap()
+                            }
+                            IconButton {
+                                objectName: "stopwatchReset"
+                                iconName: "refresh"
+                                label: I18n.t("重置")
+                                glyphSize: 26 * root.uiScale
+                                enabled: root.stopwatchElapsedMs > 0
+                                onClicked: root.resetStopwatch()
+                            }
+                        }
+                    }
+
+                    // 下方：计次列表（表头 + 行）
+                    Item {
+                        id: stopwatchBottom
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.top: stopwatchTop.bottom
+                        anchors.bottom: parent.bottom
+
+                        Rectangle {
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.top: parent.top
+                            height: 1
+                            color: Theme.outlineVariant
+                            opacity: 0.5
+                        }
+
+                        CarText {
+                            anchors.centerIn: parent
+                            visible: root.stopwatchLaps.length === 0
+                            text: I18n.t("暂无计次")
+                            fontPixelSize: Theme.fontLabel
+                            subdued: true
+                        }
+
+                        Item {
+                            id: lapHeader
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.top: parent.top
+                            anchors.topMargin: Theme.gap / 2
+                            height: 24 * root.uiScale
+                            visible: root.stopwatchLaps.length > 0
                             CarText {
-                                Layout.preferredWidth: 72 * root.uiScale
-                                maximumLineCount: 1
-                                fontPixelSize: Theme.fontCaption
+                                anchors.left: parent.left
                                 text: I18n.t("计次")
+                                fontPixelSize: Theme.fontLabel
+                                subdued: true
                             }
                             CarText {
-                                Layout.fillWidth: true
-                                maximumLineCount: 1
-                                horizontalAlignment: Text.AlignRight
-                                fontPixelSize: Theme.fontCaption
+                                anchors.horizontalCenter: parent.horizontalCenter
                                 text: I18n.t("分段")
+                                fontPixelSize: Theme.fontLabel
+                                subdued: true
                             }
                             CarText {
-                                Layout.preferredWidth: 120 * root.uiScale
-                                maximumLineCount: 1
-                                horizontalAlignment: Text.AlignRight
-                                fontPixelSize: Theme.fontCaption
+                                anchors.right: parent.right
                                 text: I18n.t("总计")
+                                fontPixelSize: Theme.fontLabel
+                                subdued: true
                             }
                         }
-                        Repeater {
+
+                        ListView {
+                            id: stopwatchLapBox
+                            objectName: "stopwatchLapBox"
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.top: lapHeader.bottom
+                            anchors.bottom: parent.bottom
+                            clip: true
                             model: root.stopwatchLaps.length
-                            delegate: ColumnLayout {
+                            spacing: 0
+                            delegate: Item {
                                 required property int index
-                                Layout.fillWidth: true
-                                spacing: 0
-                                Rectangle {
-                                    Layout.fillWidth: true
-                                    implicitHeight: 1
-                                    color: Theme.outlineVariant
-                                    opacity: 0.5
+                                readonly property int lapIndex: root.stopwatchLaps.length - 1 - index
+                                width: ListView.view ? ListView.view.width : 0
+                                height: 36 * root.uiScale
+                                CarText {
+                                    anchors.left: parent.left
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: I18n.t("计次") + " " + (lapIndex + 1)
+                                    fontPixelSize: Theme.fontLabel
                                 }
-                                RowLayout {
-                                    Layout.fillWidth: true
-                                    implicitHeight: Math.max(36 * root.uiScale, 36)
-                                    spacing: Theme.gap / 2
-                                    CarText {
-                                        Layout.preferredWidth: 72 * root.uiScale
-                                        maximumLineCount: 1
-                                        text: I18n.t("计次") + " " + (root.stopwatchLaps.length - index)
-                                    }
-                                    CarText {
-                                        Layout.fillWidth: true
-                                        horizontalAlignment: Text.AlignRight
-                                        maximumLineCount: 1
-                                        text: "+" + TimeMath.formatStopwatch(root.lapSplit(root.stopwatchLaps.length - 1 - index))
-                                    }
-                                    CarText {
-                                        Layout.preferredWidth: 120 * root.uiScale
-                                        horizontalAlignment: Text.AlignRight
-                                        maximumLineCount: 1
-                                        text: TimeMath.formatStopwatch(root.stopwatchLaps[root.stopwatchLaps.length - 1 - index])
-                                    }
+                                CarText {
+                                    anchors.horizontalCenter: parent.horizontalCenter
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: "+" + TimeMath.formatStopwatch(root.lapSplit(lapIndex))
+                                    fontPixelSize: Theme.fontLabel
+                                    subdued: true
+                                }
+                                CarText {
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: TimeMath.formatStopwatch(root.stopwatchLaps[lapIndex])
+                                    fontPixelSize: Theme.fontLabel
                                 }
                             }
                         }
                     }
-                }
-            }
-
                 }
             }
             // ---- 闹钟（数据与响铃由 AlarmEngine 持有）
             Component {
                 id: alarmPage
-                GridLayout {
+                Item {
                     objectName: "timeAlarmTab"
                     width: tabLoader.width
                     height: root.twoPane ? tabLoader.height : implicitHeight
-                    columns: root.twoPane ? 2 : 1
-                    columnSpacing: Theme.gap
-                    rowSpacing: Theme.gap
 
-                    TimePane {
-                        Layout.fillWidth: !root.twoPane
-                        Layout.preferredWidth: root.twoPane ? root.leftPaneWidth : -1
-                        Layout.fillHeight: root.twoPane
-                        scrollBody: root.twoPane
-                        visible: root.alarmEngine !== null
-                        objectName: "alarmEditPane"
-                        iconName: "alarm"
-                        accentColor: "#ff6584"
-                        title: root.editingAlarm ? I18n.t("编辑闹钟") : I18n.t("新建闹钟")
-                        subtitle: root.editingAlarm
-                                  ? I18n.t("保存会覆盖这一条，启用状态保持不变")
-                                  : I18n.t("到点弹通知并语音播报；闹钟会保存到本机")
+                    // 列表占满整页；新建/编辑走右下角浮动按钮 + 覆盖层面板。
+                    // Android 平板的闹钟页就是这个形态：列表是主体，表单不常驻。
+                    GridLayout {
+                        anchors.fill: parent
+                        columns: 1
+        TimePane {
+            flat: true
+            Layout.fillWidth: true
+            Layout.fillHeight: root.twoPane
+            scrollBody: root.twoPane
+            visible: root.alarmEngine !== null
+            objectName: "alarmListPane"
+            iconName: "schedule"
+            accentColor: "#ff9d37"
+            title: I18n.t("已设置闹钟")
+            subtitle: root.alarmEngine === null ? "" :
+                (root.alarmEngine.enabledCount + "/" + root.alarmEngine.maxAlarms + I18n.t(" 个已启用"))
 
-                        // 闹钟时间：一行两列（时 | 分），每列「标签在上、紧凑步进器在下」。
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: Theme.gap / 2
-                            ColumnLayout {
-                                Layout.fillWidth: true
-                                spacing: 0
-                                CarText {
-                                    Layout.fillWidth: true
-                                    horizontalAlignment: Text.AlignHCenter
-                                    maximumLineCount: 1
-                                    subdued: true
-                                    fontPixelSize: Theme.fontCaption
-                                    text: I18n.t("时")
-                                }
-                                StepperBox {
-                                    objectName: "alarmHourStepper"
-                                    Layout.alignment: Qt.AlignHCenter
-                                    compact: true
-                                    value: root.alarmHour
-                                    maximum: 23
-                                    caption: I18n.t("时")
-                                    onAdjusted: function(delta) {
-                                        root.alarmHour = (root.alarmHour + delta + 24) % 24
-                                    }
-                                }
-                            }
-                            ColumnLayout {
-                                Layout.fillWidth: true
-                                spacing: 0
-                                CarText {
-                                    Layout.fillWidth: true
-                                    horizontalAlignment: Text.AlignHCenter
-                                    maximumLineCount: 1
-                                    subdued: true
-                                    fontPixelSize: Theme.fontCaption
-                                    text: I18n.t("分")
-                                }
-                                StepperBox {
-                                    objectName: "alarmMinuteStepper"
-                                    Layout.alignment: Qt.AlignHCenter
-                                    compact: true
-                                    value: root.alarmMinute
-                                    maximum: 59
-                                    caption: I18n.t("分")
-                                    onAdjusted: function(delta) {
-                                        root.alarmMinute = (root.alarmMinute + delta + 60) % 60
-                                    }
-                                }
+            CarText {
+                Layout.fillWidth: true
+                visible: root.alarmList !== null && root.alarmList.count === 0
+                subdued: true
+                text: I18n.t("暂无闹钟")
+            }
+            Repeater {
+                model: root.alarmList
+                delegate: Item {
+                    id: alarmRow
+                    required property int index
+                    required property int hour
+                    required property int minute
+                    required property bool repeatDaily
+                    required property bool alarmEnabled
+                    required property string name
+                    required property int ringSeconds
+                    required property int snoozeMinutes
+                    Layout.fillWidth: true
+                    implicitHeight: Math.max(Theme.hit, 48 * root.uiScale)
+
+                    // 点整行回填到左栏编辑。MouseArea 垫在下面（z 最低），
+                    // 开关与删除按钮盖子上面，仍然各自响应自己的点击。
+                    MouseArea {
+                        objectName: "alarmRowTap" + alarmRow.index
+                        anchors.fill: parent
+                        z: -1
+                        acceptedButtons: Qt.LeftButton
+                        onClicked: root.beginEditAlarm(alarmRow.index)
+                        Accessible.name: I18n.t("编辑这个闹钟")
+                    }
+                    RowLayout {
+                        anchors.fill: parent
+                        spacing: Theme.gap
+                        Rectangle {
+                            Layout.preferredWidth: 104 * root.uiScale
+                            implicitHeight: 44 * root.uiScale
+                            radius: Theme.shapeMedium
+                            color: Theme.surfaceContainerHigh
+                            border.width: 1
+                            border.color: alarmRow.index === root.editingAlarmIndex
+                                          ? Theme.accent : Theme.outlineVariant
+                            CarText {
+                                anchors.centerIn: parent
+                                maximumLineCount: 1
+                                fontPixelSize: Theme.fontStrong
+                                text: TimeMath.alarmTimeLabel(
+                                          { hour: alarmRow.hour, minute: alarmRow.minute })
                             }
                         }
-                        RowLayout {
+                        ColumnLayout {
                             Layout.fillWidth: true
-                            spacing: Theme.gap / 2
-                            Switch {
-                                id: alarmRepeatSwitch
-                                objectName: "alarmRepeatSwitch"
-                                text: I18n.t("每天")
-                                implicitHeight: Theme.hit
-                                Binding { target: alarmRepeatSwitch; property: "checked"; value: root.alarmRepeatDaily }
-                                onClicked: root.alarmRepeatDaily = !root.alarmRepeatDaily
-                                Accessible.name: I18n.t("每天")
+                            spacing: 0
+                            CarText {
+                                Layout.fillWidth: true
+                                maximumLineCount: 1
+                                elide: Text.ElideRight
+                                text: alarmRow.name !== "" ? alarmRow.name : I18n.t("闹钟")
                             }
-                            Item { Layout.fillWidth: true }
+                            CarText {
+                                Layout.fillWidth: true
+                                maximumLineCount: 1
+                                elide: Text.ElideRight
+                                fontPixelSize: Theme.fontCaption
+                                text: (alarmRow.repeatDaily ? I18n.t("每天") : I18n.t("仅一次")) + "，" +
+                                      alarmRow.ringSeconds + I18n.t("秒") + "，" +
+                                      I18n.t("再响") + " " + alarmRow.snoozeMinutes + I18n.t("分")
+                            }
                         }
+                        Switch {
+                            id: alarmRowSwitch
+                            implicitHeight: Theme.hit
+                            Accessible.name: I18n.t("启用闹钟")
+                            Binding {
+                                target: alarmRowSwitch
+                                property: "checked"
+                                value: alarmRow.alarmEnabled
+                            }
+                            onClicked: root.alarmEngine.setEnabled(alarmRow.index,
+                                                                    !alarmRow.alarmEnabled)
+                        }
+                        IconButton {
+                            iconName: "delete"
+                            label: I18n.t("删除闹钟")
+                            onClicked: root.alarmEngine.removeAlarm(alarmRow.index)
+                        }
+                    }
+                }
+            }
+        }
+        TimePane {
+            flat: true
+            objectName: "alarmUnavailablePane"
+            Layout.fillWidth: true
+            visible: root.alarmEngine === null
+            iconName: "alarm"
+            accentColor: "#ff6584"
+            title: I18n.t("闹钟不可用")
+            subtitle: I18n.t("闹钟引擎未连接")
+        }
+                    }
 
-                        // 闹钟名：点一下就聚焦并请宿主弹出项目自带屏幕键盘。
-                        CarField {
-                            id: alarmNameField
-                            objectName: "alarmNameField"
-                            Layout.fillWidth: true
-                            text: root.alarmName
-                            // 点过一次之后就不再显示“点击输入”的提示。
-                            placeholderText: root.alarmNameTouched ? "" : I18n.t("闹钟名（点击输入）")
-                            onTextChanged: root.alarmName = text
+                    IconButton {
+                        objectName: "alarmAddFab"
+                        anchors.right: parent.right
+                        anchors.bottom: parent.bottom
+                        anchors.margins: Theme.gap
+                        z: 30
+                        iconName: "add"
+                        label: root.editingAlarm ? I18n.t("编辑闹钟") : I18n.t("新建闹钟")
+                        filled: true
+                        glyphSize: 30 * root.uiScale
+                        visible: root.alarmEngine !== null && !root.alarmFormOpen
+                        onClicked: {
+                            root.resetAlarmForm()
+                            root.alarmFormOpen = true
+                        }
+                    }
+
+                    // 编辑覆盖层：表单字段与原实现一致，只是不再常驻占用半屏。
+                    Item {
+                        anchors.fill: parent
+                        visible: root.alarmFormOpen
+                        z: 40
+                        Rectangle {
+                            anchors.fill: parent
+                            color: "#99040b14"
                             MouseArea {
                                 anchors.fill: parent
-                                onClicked: {
-                                    root.alarmNameTouched = true
-                                    alarmNameField.forceActiveFocus()
-                                    root.keyboardRequested()
-                                }
-                            }
-                        }
-
-                        CarText {
-                            objectName: "alarmRingtoneName"
-                            Layout.fillWidth: true
-                            maximumLineCount: 1
-                            elide: Text.ElideMiddle
-                            text: I18n.t("铃声") + "，" +
-                                (root.alarmEngine ? root.alarmEngine.ringtoneLabel(root.alarmRingtone)
-                                                  : I18n.t("未选择（仅语音播报）"))
-                        }
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: Theme.gap / 2
-                            CarButton {
-                                objectName: "alarmRingtoneDefault"
-                                text: I18n.t("默认")
-                                enabled: root.alarmEngine !== null &&
-                                         root.alarmRingtone !== root.alarmEngine.defaultRingtone
-                                onClicked: {
-                                    root.alarmRingtone = root.alarmEngine.defaultRingtone
-                                    root.alarmEngine.stopPreview()
-                                }
-                            }
-                            IconButton {
-                                objectName: "alarmRingtonePreview"
-                                iconName: root.alarmEngine && root.alarmEngine.previewing ? "stop" : "play_arrow"
-                                label: root.alarmEngine && root.alarmEngine.previewing ? I18n.t("停止试听") : I18n.t("试听铃声")
-                                onClicked: if (root.alarmEngine)
-                                               root.alarmEngine.togglePreview(root.alarmRingtone,
-                                                                              root.alarmRingtoneStartMs)
-                            }
-                            CarButton {
-                                objectName: "alarmRingtoneButton"
-                                text: I18n.t("选择铃声")
-                                onClicked: root.openRingtonePicker()
-                            }
-                        }
-                        // 自选铃声的 15 秒片段：起点以 5 秒步进，范围 0–5 分钟。
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: Theme.gap / 2
-                            visible: root.alarmRingtone !== "" &&
-                                     (!root.alarmEngine ||
-                                      root.alarmRingtone !== root.alarmEngine.defaultRingtone)
-                            CarText {
-                                Layout.fillWidth: true
-                                maximumLineCount: 1
-                                text: I18n.t("片段起点") + "，" + I18n.t("15 秒")
-                            }
-                            IconButton {
-                                objectName: "alarmClipBack"
-                                iconName: "remove"
-                                label: I18n.t("片段起点提前")
-                                onClicked: root.alarmRingtoneStartMs =
-                                    Math.max(0, root.alarmRingtoneStartMs - 5000)
-                            }
-                            CarText {
-                                objectName: "alarmClipStartLabel"
-                                heading: true
-                                maximumLineCount: 1
-                                horizontalAlignment: Text.AlignHCenter
-                                Layout.preferredWidth: 76 * root.uiScale
-                                text: root.alarmEngine
-                                      ? root.alarmEngine.clipStartLabel(
-                                            { ringtoneStartMs: root.alarmRingtoneStartMs }) : "00:00"
-                            }
-                            IconButton {
-                                objectName: "alarmClipForward"
-                                iconName: "add"
-                                label: I18n.t("片段起点推后")
-                                onClicked: root.alarmRingtoneStartMs =
-                                    Math.min(300000, root.alarmRingtoneStartMs + 5000)
-                            }
-                        }
-
-                        // 标题与自己的数字框同一行：两行搞定，不再出现“共用选择器”的错觉。
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: Theme.gap / 2
-                            CarText { Layout.fillWidth: true; maximumLineCount: 1; text: I18n.t("响铃时长") }
-                            StepperBox {
-                                objectName: "alarmDurationStepper"
-                                value: root.alarmRingSeconds
-                                maximum: 120
-                                caption: I18n.t("响铃时长")
-                                onAdjusted: function(delta) {
-                                    root.alarmRingSeconds = TimeMath.clamp(root.alarmRingSeconds + delta * 5, 5, 120)
-                                }
-                            }
-                            CarText { maximumLineCount: 1; text: I18n.t("秒") }
-                        }
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: Theme.gap / 2
-                            CarText { Layout.fillWidth: true; maximumLineCount: 1; text: I18n.t("再响间隔") }
-                            StepperBox {
-                                objectName: "alarmSnoozeStepper"
-                                value: root.alarmSnoozeMinutes
-                                maximum: 30
-                                caption: I18n.t("再响间隔")
-                                onAdjusted: function(delta) {
-                                    root.alarmSnoozeMinutes = TimeMath.clamp(root.alarmSnoozeMinutes + delta, 1, 30)
-                                }
-                            }
-                            CarText { maximumLineCount: 1; text: I18n.t("分") }
-                        }
-                        RowLayout {
-                            Layout.fillWidth: true
-                            Item { Layout.fillWidth: true }
-                            CarButton {
-                                objectName: "alarmCancelEditButton"
-                                visible: root.editingAlarm
-                                text: I18n.t("取消")
                                 onClicked: root.cancelAlarmEdit()
-                                compact: true
-                                iconName: "close"
                             }
-                            CarButton {
-                                iconName: "alarm"
-                                compact: true
-                                objectName: "alarmAddButton"
-                                accent: true
-                                text: root.editingAlarm ? I18n.t("保存修改") : I18n.t("添加闹钟")
-                                onClicked: root.saveAlarm()
-                            }
+                        }
+                        Rectangle {
+                            anchors.centerIn: parent
+                            width: Math.min(parent.width - Theme.gap * 4, 600 * root.uiScale)
+                            height: Math.min(parent.height - Theme.gap * 2, 620 * root.uiScale)
+                            radius: Theme.shapeLarge
+                            color: Theme.surface
+                            border.color: Theme.outline
+                            border.width: 1
+                            clip: true
+        TimePane {
+            flat: true
+            // 在覆盖层里用 anchors 铺满面板块：它不是 GridLayout 子项，
+            // 不写尺寸会得到 0×0，内部行全部叠在一起（实测）。
+            anchors.fill: parent
+            anchors.margins: Theme.gap / 2
+            scrollBody: true
+            visible: root.alarmEngine !== null
+            objectName: "alarmEditPane"
+            iconName: "alarm"
+            accentColor: "#ff6584"
+            title: root.editingAlarm ? I18n.t("编辑闹钟") : I18n.t("新建闹钟")
+            subtitle: root.editingAlarm
+                      ? I18n.t("保存会覆盖这一条，启用状态保持不变")
+                      : I18n.t("到点弹通知并语音播报；闹钟会保存到本机")
+
+            // 闹钟时间：一行两列（时 | 分），每列「标签在上、紧凑步进器在下」。
+            RowLayout {
+                spacing: Theme.gap / 2
+                ColumnLayout {
+                    spacing: 0
+                    CarText {
+                        horizontalAlignment: Text.AlignHCenter
+                        maximumLineCount: 1
+                        subdued: true
+                        fontPixelSize: Theme.fontCaption
+                        text: I18n.t("时")
+                    }
+                    StepperBox {
+                        objectName: "alarmHourStepper"
+                        compact: true
+                        value: root.alarmHour
+                        maximum: 23
+                        caption: I18n.t("时")
+                        onAdjusted: function(delta) {
+                            root.alarmHour = (root.alarmHour + delta + 24) % 24
                         }
                     }
-
-                    TimePane {
-                        Layout.fillWidth: true
-                        Layout.fillHeight: root.twoPane
-                        scrollBody: root.twoPane
-                        visible: root.alarmEngine !== null
-                        objectName: "alarmListPane"
-                        iconName: "schedule"
-                        accentColor: "#ff9d37"
-                        title: I18n.t("已设置闹钟")
-                        subtitle: root.alarmEngine === null ? "" :
-                            (root.alarmEngine.enabledCount + "/" + root.alarmEngine.maxAlarms + I18n.t(" 个已启用"))
-
-                        CarText {
-                            Layout.fillWidth: true
-                            visible: root.alarmList !== null && root.alarmList.count === 0
-                            subdued: true
-                            text: I18n.t("暂无闹钟")
-                        }
-                        Repeater {
-                            model: root.alarmList
-                            delegate: Item {
-                                id: alarmRow
-                                required property int index
-                                required property int hour
-                                required property int minute
-                                required property bool repeatDaily
-                                required property bool alarmEnabled
-                                required property string name
-                                required property int ringSeconds
-                                required property int snoozeMinutes
-                                Layout.fillWidth: true
-                                implicitHeight: Math.max(Theme.hit, 48 * root.uiScale)
-
-                                // 点整行回填到左栏编辑。MouseArea 垫在下面（z 最低），
-                                // 开关与删除按钮盖子上面，仍然各自响应自己的点击。
-                                MouseArea {
-                                    objectName: "alarmRowTap" + alarmRow.index
-                                    anchors.fill: parent
-                                    z: -1
-                                    acceptedButtons: Qt.LeftButton
-                                    onClicked: root.beginEditAlarm(alarmRow.index)
-                                    Accessible.name: I18n.t("编辑这个闹钟")
-                                }
-                                RowLayout {
-                                    anchors.fill: parent
-                                    spacing: Theme.gap
-                                    Rectangle {
-                                        Layout.preferredWidth: 104 * root.uiScale
-                                        implicitHeight: 44 * root.uiScale
-                                        radius: Theme.shapeMedium
-                                        color: Theme.surfaceContainerHigh
-                                        border.width: 1
-                                        border.color: alarmRow.index === root.editingAlarmIndex
-                                                      ? Theme.accent : Theme.outlineVariant
-                                        CarText {
-                                            anchors.centerIn: parent
-                                            maximumLineCount: 1
-                                            fontPixelSize: Theme.fontStrong
-                                            text: TimeMath.alarmTimeLabel(
-                                                      { hour: alarmRow.hour, minute: alarmRow.minute })
-                                        }
-                                    }
-                                    ColumnLayout {
-                                        Layout.fillWidth: true
-                                        spacing: 0
-                                        CarText {
-                                            Layout.fillWidth: true
-                                            maximumLineCount: 1
-                                            elide: Text.ElideRight
-                                            text: alarmRow.name !== "" ? alarmRow.name : I18n.t("闹钟")
-                                        }
-                                        CarText {
-                                            Layout.fillWidth: true
-                                            maximumLineCount: 1
-                                            elide: Text.ElideRight
-                                            fontPixelSize: Theme.fontCaption
-                                            text: (alarmRow.repeatDaily ? I18n.t("每天") : I18n.t("仅一次")) + "，" +
-                                                  alarmRow.ringSeconds + I18n.t("秒") + "，" +
-                                                  I18n.t("再响") + " " + alarmRow.snoozeMinutes + I18n.t("分")
-                                        }
-                                    }
-                                    Switch {
-                                        id: alarmRowSwitch
-                                        implicitHeight: Theme.hit
-                                        Accessible.name: I18n.t("启用闹钟")
-                                        Binding {
-                                            target: alarmRowSwitch
-                                            property: "checked"
-                                            value: alarmRow.alarmEnabled
-                                        }
-                                        onClicked: root.alarmEngine.setEnabled(alarmRow.index,
-                                                                                !alarmRow.alarmEnabled)
-                                    }
-                                    IconButton {
-                                        iconName: "delete"
-                                        label: I18n.t("删除闹钟")
-                                        onClicked: root.alarmEngine.removeAlarm(alarmRow.index)
-                                    }
-                                }
-                            }
+                }
+                ColumnLayout {
+                    spacing: 0
+                    CarText {
+                        horizontalAlignment: Text.AlignHCenter
+                        maximumLineCount: 1
+                        subdued: true
+                        fontPixelSize: Theme.fontCaption
+                        text: I18n.t("分")
+                    }
+                    StepperBox {
+                        objectName: "alarmMinuteStepper"
+                        compact: true
+                        value: root.alarmMinute
+                        maximum: 59
+                        caption: I18n.t("分")
+                        onAdjusted: function(delta) {
+                            root.alarmMinute = (root.alarmMinute + delta + 60) % 60
                         }
                     }
+                }
+            }
+            RowLayout {
+                spacing: Theme.gap / 2
+                Switch {
+                    id: alarmRepeatSwitch
+                    objectName: "alarmRepeatSwitch"
+                    text: I18n.t("每天")
+                    implicitHeight: Theme.hit
+                    Binding { target: alarmRepeatSwitch; property: "checked"; value: root.alarmRepeatDaily }
+                    onClicked: root.alarmRepeatDaily = !root.alarmRepeatDaily
+                    Accessible.name: I18n.t("每天")
+                }
+                Item { Layout.fillWidth: true }
+            }
 
-                    TimePane {
-                        objectName: "alarmUnavailablePane"
-                        Layout.fillWidth: true
-                        visible: root.alarmEngine === null
-                        iconName: "alarm"
-                        accentColor: "#ff6584"
-                        title: I18n.t("闹钟不可用")
-                        subtitle: I18n.t("闹钟引擎未连接")
+            // 闹钟名：点一下就聚焦并请宿主弹出项目自带屏幕键盘。
+            CarField {
+                id: alarmNameField
+                objectName: "alarmNameField"
+                text: root.alarmName
+                // 点过一次之后就不再显示“点击输入”的提示。
+                placeholderText: root.alarmNameTouched ? "" : I18n.t("闹钟名（点击输入）")
+                onTextChanged: root.alarmName = text
+                MouseArea {
+                    anchors.fill: parent
+                    onClicked: {
+                        root.alarmNameTouched = true
+                        alarmNameField.forceActiveFocus()
+                        root.keyboardRequested()
+                    }
+                }
+            }
+
+            CarText {
+                objectName: "alarmRingtoneName"
+                maximumLineCount: 1
+                elide: Text.ElideMiddle
+                text: I18n.t("铃声") + "，" +
+                    (root.alarmEngine ? root.alarmEngine.ringtoneLabel(root.alarmRingtone)
+                                      : I18n.t("未选择（仅语音播报）"))
+            }
+            RowLayout {
+                spacing: Theme.gap / 2
+                CarButton {
+                    objectName: "alarmRingtoneDefault"
+                    text: I18n.t("默认")
+                    enabled: root.alarmEngine !== null &&
+                             root.alarmRingtone !== root.alarmEngine.defaultRingtone
+                    onClicked: {
+                        root.alarmRingtone = root.alarmEngine.defaultRingtone
+                        root.alarmEngine.stopPreview()
+                    }
+                }
+                IconButton {
+                    objectName: "alarmRingtonePreview"
+                    iconName: root.alarmEngine && root.alarmEngine.previewing ? "stop" : "play_arrow"
+                    label: root.alarmEngine && root.alarmEngine.previewing ? I18n.t("停止试听") : I18n.t("试听铃声")
+                    onClicked: if (root.alarmEngine)
+                                   root.alarmEngine.togglePreview(root.alarmRingtone,
+                                                                  root.alarmRingtoneStartMs)
+                }
+                CarButton {
+                    objectName: "alarmRingtoneButton"
+                    text: I18n.t("选择铃声")
+                    onClicked: root.openRingtonePicker()
+                }
+            }
+            // 自选铃声的 15 秒片段：起点以 5 秒步进，范围 0–5 分钟。
+            RowLayout {
+                spacing: Theme.gap / 2
+                visible: root.alarmRingtone !== "" &&
+                         (!root.alarmEngine ||
+                          root.alarmRingtone !== root.alarmEngine.defaultRingtone)
+                CarText {
+                    maximumLineCount: 1
+                    text: I18n.t("片段起点") + "，" + I18n.t("15 秒")
+                }
+                IconButton {
+                    objectName: "alarmClipBack"
+                    iconName: "remove"
+                    label: I18n.t("片段起点提前")
+                    onClicked: root.alarmRingtoneStartMs =
+                        Math.max(0, root.alarmRingtoneStartMs - 5000)
+                }
+                CarText {
+                    objectName: "alarmClipStartLabel"
+                    heading: true
+                    maximumLineCount: 1
+                    horizontalAlignment: Text.AlignHCenter
+                    text: root.alarmEngine
+                          ? root.alarmEngine.clipStartLabel(
+                                { ringtoneStartMs: root.alarmRingtoneStartMs }) : "00:00"
+                }
+                IconButton {
+                    objectName: "alarmClipForward"
+                    iconName: "add"
+                    label: I18n.t("片段起点推后")
+                    onClicked: root.alarmRingtoneStartMs =
+                        Math.min(300000, root.alarmRingtoneStartMs + 5000)
+                }
+            }
+
+            // 标题与自己的数字框同一行：两行搞定，不再出现“共用选择器”的错觉。
+            RowLayout {
+                spacing: Theme.gap / 2
+                CarText { Layout.fillWidth: true; maximumLineCount: 1; text: I18n.t("响铃时长") }
+                StepperBox {
+                    objectName: "alarmDurationStepper"
+                    value: root.alarmRingSeconds
+                    maximum: 120
+                    caption: I18n.t("响铃时长")
+                    onAdjusted: function(delta) {
+                        root.alarmRingSeconds = TimeMath.clamp(root.alarmRingSeconds + delta * 5, 5, 120)
+                    }
+                }
+                CarText { maximumLineCount: 1; text: I18n.t("秒") }
+            }
+            RowLayout {
+                spacing: Theme.gap / 2
+                CarText { Layout.fillWidth: true; maximumLineCount: 1; text: I18n.t("再响间隔") }
+                StepperBox {
+                    objectName: "alarmSnoozeStepper"
+                    value: root.alarmSnoozeMinutes
+                    maximum: 30
+                    caption: I18n.t("再响间隔")
+                    onAdjusted: function(delta) {
+                        root.alarmSnoozeMinutes = TimeMath.clamp(root.alarmSnoozeMinutes + delta, 1, 30)
+                    }
+                }
+                CarText { maximumLineCount: 1; text: I18n.t("分") }
+            }
+            RowLayout {
+                Item { Layout.fillWidth: true }
+                CarButton {
+                    objectName: "alarmCancelEditButton"
+                    visible: root.editingAlarm
+                    text: I18n.t("取消")
+                    onClicked: root.cancelAlarmEdit()
+                    compact: true
+                    iconName: "close"
+                }
+                CarButton {
+                    iconName: "alarm"
+                    compact: true
+                    objectName: "alarmAddButton"
+                    accent: true
+                    text: root.editingAlarm ? I18n.t("保存修改") : I18n.t("添加闹钟")
+                    onClicked: root.saveAlarm()
+                }
+            }
+        }
+                        }
                     }
                 }
             }

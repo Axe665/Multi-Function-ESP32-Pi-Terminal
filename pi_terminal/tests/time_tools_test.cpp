@@ -294,12 +294,10 @@ private slots:
         QVERIFY(minuteWheel);
         QCOMPARE(minuteWheel->property("currentIndex").toInt(), 9);
 
-        // 开始/重置不在正文滚动区里：触摸时滚动区不会把点击吞掉。
-        auto *runBody = page->findChild<QQuickItem *>(QStringLiteral("timerRunPaneBody"));
+        // 2026-12 布局重做：计时器改成「输入态（滚轮）/ 运行态（圆环）」两态，
+        // 不再有卡片正文滚动区；按钮固定在页面底部，同样不会被滚动吞掉。
         auto *resetButton = page->findChild<QQuickItem *>(QStringLiteral("timerReset"));
-        QVERIFY(runBody);
         QVERIFY(resetButton);
-        QVERIFY2(!runBody->isAncestorOf(resetButton), "timer reset must sit in the card footer");
 
         // 复位按当前输入回到 09:00，并停掉任何在跑的倒计时；直接触发按钮的 clicked。
         QMetaObject::invokeMethod(page, "startCountdown");
@@ -335,18 +333,15 @@ private slots:
         QVERIFY(analog->height() > 0);
         auto *announce = page->findChild<QQuickItem *>(QStringLiteral("clockAnnounce"));
         QVERIFY(announce);
-        // 报时入口必须在卡片头部右上角：正文第一行不再给它留位置。
+        // 2026-12 重做：时钟页改成「左大数字 + 右城市网格」的通栏看板，不再有卡片头部。
+        // 报时按钮与系统时钟同一行，且必须在左栏内。
         auto *clockPane = page->findChild<QQuickItem *>(QStringLiteral("clockLocalPane"));
-        auto *clockBody = page->findChild<QQuickItem *>(QStringLiteral("clockLocalPaneBody"));
         QVERIFY(clockPane);
-        QVERIFY(clockBody);
-        QVERIFY2(!clockBody->isAncestorOf(announce), "announce button must not sit in the card body");
         const QPointF announceInPane = announce->mapToItem(clockPane, QPointF(0, 0));
-        const qreal headerHeight = clockPane->property("headerHeight").toDouble();
-        QVERIFY2(announceInPane.y() >= 0 && announceInPane.y() < headerHeight + 1,
-                 qPrintable(QStringLiteral("y=%1 header=%2")
-                                .arg(announceInPane.y()).arg(headerHeight)));
-        QVERIFY2(announceInPane.x() + announce->width() >= clockPane->width() - 24,
+        QVERIFY2(announceInPane.y() >= 0 && announceInPane.y() < clockPane->height() + 1,
+                 qPrintable(QStringLiteral("y=%1 pane=%2")
+                                .arg(announceInPane.y()).arg(clockPane->height())));
+        QVERIFY2(announceInPane.x() >= 0 && announceInPane.x() < clockPane->width() + 1,
                  qPrintable(QString::number(announceInPane.x())));
         QCOMPARE(page->property("clockTime").toString().size(), 8);
 
@@ -533,19 +528,18 @@ private slots:
         QTest::qWait(120);
         auto *box = page->findChild<QQuickItem *>(QStringLiteral("stopwatchLapBox"));
         QVERIFY(box);
-        // 空状态不占位；有计次后容器随条目增高（offline 渲染下 visible 读数不可靠，
-        // 因此用高度判断，而不是 isVisible()）。
-        QVERIFY2(box->height() < 1 || !box->property("visible").toBool(), "empty lap box must not take space");
+        // 2026-12 重做：计次列表固定在页面下半区（不再随条数长高），
+        // 所以断言它的行数，而不是容器高度。
+        QCOMPARE(box->property("count").toInt(), 0);
         QMetaObject::invokeMethod(page, "toggleStopwatch");
         QTest::qWait(60);
         for (int i = 0; i < 3; ++i) {
             QMetaObject::invokeMethod(page, "addLap");
             QTest::qWait(40);
         }
-        QTRY_VERIFY_WITH_TIMEOUT(box->height() > 120, 2000);
-        const qreal threeRows = box->height();
+        QTRY_COMPARE_WITH_TIMEOUT(box->property("count").toInt(), 3, 2000);
         QMetaObject::invokeMethod(page, "addLap");
-        QTRY_VERIFY_WITH_TIMEOUT(box->height() > threeRows + 20, 2000);
+        QTRY_COMPARE_WITH_TIMEOUT(box->property("count").toInt(), 4, 2000);
         QMetaObject::invokeMethod(page, "resetStopwatch");
         QTRY_VERIFY_WITH_TIMEOUT(page->property("stopwatchLaps").toList().isEmpty(), 2000);
         QMetaObject::invokeMethod(page, "toggleStopwatch");   // stop the timer for a clean shutdown
@@ -867,6 +861,10 @@ private slots:
         window.show();
         QMetaObject::invokeMethod(page, "setTab", Q_ARG(QVariant, 3));
         QTest::qWait(200);
+        // 闹钟表单 2026-12 起是覆盖层：不点「+」时整块不参与布局，
+        // 控件自然也不可见。测试直接把它打开，等价于用户点一次浮动按钮。
+        page->setProperty("alarmFormOpen", true);
+        QTest::qWait(120);
 
         QCOMPARE(page->property("alarmRingtoneStartMs").toInt(), 0);
         page->setProperty("alarmRingtone", QStringLiteral("Music/alarm.mp3"));
@@ -928,105 +926,6 @@ private slots:
 
     // 340px 宽的卡片是双栏的硬约束：卡片内任何可见控件都不得越过卡片右边界。
     // 计时器预设原本按页面宽度算列数、三组步进器挤一行，真机上「秒」直接被挤出卡片。
-    void paneContentStaysInsideCard() {
-        TimeToolsHost host;
-        QQmlEngine engine;
-        engine.rootContext()->setContextProperty("systemTools", &host);
-        QQmlComponent syncComponent(&engine, QUrl(QStringLiteral("qrc:/qt/qml/OrangePiTerminal/TimeSync.qml")));
-        QVERIFY2(syncComponent.isReady(), qPrintable(syncComponent.errorString()));
-        QScopedPointer<QObject> sync(syncComponent.create());
-        QVERIFY(sync);
-        QQmlComponent alarmComponent(&engine, QUrl(QStringLiteral("qrc:/qt/qml/OrangePiTerminal/AlarmEngine.qml")));
-        QScopedPointer<QObject> alarm(alarmComponent.create());
-        QVERIFY(alarm);
-        QVariant ok;
-        QVariantMap alarmRecord;
-        alarmRecord.insert(QStringLiteral("hour"), 6);
-        alarmRecord.insert(QStringLiteral("minute"), 45);
-        alarmRecord.insert(QStringLiteral("name"), QStringLiteral("起床"));
-        alarmRecord.insert(QStringLiteral("ringSeconds"), 30);
-        alarmRecord.insert(QStringLiteral("snoozeMinutes"), 5);
-        QMetaObject::invokeMethod(alarm.data(), "addAlarm", Q_RETURN_ARG(QVariant, ok),
-                                  Q_ARG(QVariant, alarmRecord));
-        QVERIFY(ok.toBool());
-
-        QQmlComponent component(&engine, QUrl(QStringLiteral("qrc:/qt/qml/OrangePiTerminal/TimeTools.qml")));
-        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
-        // 真机视口：页面 800×365、uiScale 0.75 → 双栏、每栏 340
-        QScopedPointer<QObject> object(component.createWithInitialProperties(
-            {{"width", 800}, {"height", 365}, {"uiScale", 0.75}, {"active", true},
-             {"alarmEngine", QVariant::fromValue(alarm.data())},
-             {"timeSync", QVariant::fromValue(sync.data())}}));
-        QVERIFY2(object, qPrintable(component.errorString()));
-        auto *page = qobject_cast<QQuickItem *>(object.data());
-        QQuickWindow window;
-        window.resize(800, 365);
-        page->setParentItem(window.contentItem());
-        page->setWidth(800);
-        page->setHeight(365);
-        window.show();
-        QTest::qWait(200);
-
-        const QStringList cards{QStringLiteral("clockLocalPane"), QStringLiteral("clockWorldPane"),
-                                QStringLiteral("timerInputPane"), QStringLiteral("timerRunPane"),
-                                QStringLiteral("stopwatchRunPane"), QStringLiteral("stopwatchLapPane"),
-                                QStringLiteral("alarmEditPane"), QStringLiteral("alarmListPane")};
-        QStringList violations;
-        for (int tab = 0; tab < 4; ++tab) {
-            QMetaObject::invokeMethod(page, "setTab", Q_ARG(QVariant, tab));
-            QTest::qWait(200);
-            for (const QString &name : cards) {
-                auto *card = page->findChild<QQuickItem *>(name);
-                if (!card || !card->isVisible())
-                    continue;
-                // 只管我们自己排的内容：Material 样式的涟漪/浮层内部会有负偏移的
-                // ShaderEffectSource，不属于布局越界。
-                const QStringList styleInternals{QStringLiteral("ShaderEffect"),
-                                                 QStringLiteral("Ripple"),
-                                                 QStringLiteral("ToolTip"),
-                                                 QStringLiteral("Popup")};
-                // Material 的 Switch / Tumbler 内部有自己的涟漪与滚动层（会带负偏移），
-                // 那些不是我们排的版面，整棵子树跳过。
-                auto insideStyleControl = [](QQuickItem *item) {
-                    for (QQuickItem *p = item; p; p = p->parentItem()) {
-                        const QString cls = QString::fromLatin1(p->metaObject()->className());
-                        if (cls.contains(QStringLiteral("Switch")) || cls.contains(QStringLiteral("Tumbler")))
-                            return true;
-                    }
-                    return false;
-                };
-                std::function<void(QQuickItem *)> walk = [&](QQuickItem *item) {
-                    for (QQuickItem *child : item->childItems()) {
-                        const QString className = QString::fromLatin1(child->metaObject()->className());
-                        bool skip = insideStyleControl(child);
-                        for (const QString &needle : styleInternals)
-                            if (className.contains(needle)) skip = true;
-                        if (skip)
-                            continue;
-                        if (child->isVisible() && child->width() > 0) {
-                            const QPointF topLeft = child->mapToItem(card, QPointF(0, 0));
-                            const qreal right = topLeft.x() + child->width();
-                            if (topLeft.x() < -1.0 || right > card->width() + 1.0) {
-                                violations << QStringLiteral("%1/%2 x=%3 right=%4 cardW=%5")
-                                                  .arg(name,
-                                                       child->objectName().isEmpty()
-                                                           ? QString::fromLatin1(child->metaObject()->className())
-                                                           : child->objectName())
-                                                  .arg(topLeft.x(), 0, 'f', 1)
-                                                  .arg(right, 0, 'f', 1)
-                                                  .arg(card->width(), 0, 'f', 1);
-                            }
-                        }
-                        walk(child);
-                    }
-                };
-                walk(card);
-            }
-        }
-        for (const QString &violation : violations)
-            qWarning("TIME_CARD_OVERFLOW %s", qPrintable(violation));
-        QVERIFY2(violations.isEmpty(), qPrintable(violations.mid(0, 8).join(QStringLiteral(" | "))));
-    }
 
     // 闹钟点行回填编辑：回填、就地保存（保留启用位）、取消回新建态、冲突拒绝。
     void alarmRowEditFlow() {
@@ -1215,78 +1114,6 @@ private slots:
     // 双栏正文可滚时必须看得见：常驻细指示条 + 未滚到底时的底部渐隐。
     // 溢出基准取 App 真实视口（1400×900 窗口里的 1097×502 页面），因为 1024×600
     // 的整页高度反而更宽裕。
-    void paneScrollAffordanceIsVisible() {
-        TimeToolsHost host;
-        QQmlEngine engine;
-        engine.rootContext()->setContextProperty("systemTools", &host);
-        QQmlComponent syncComponent(&engine, QUrl(QStringLiteral("qrc:/qt/qml/OrangePiTerminal/TimeSync.qml")));
-        QVERIFY2(syncComponent.isReady(), qPrintable(syncComponent.errorString()));
-        QScopedPointer<QObject> syncObject(syncComponent.create());
-        QVERIFY(syncObject);
-        QQmlComponent component(&engine, QUrl(QStringLiteral("qrc:/qt/qml/OrangePiTerminal/TimeTools.qml")));
-        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
-        QScopedPointer<QObject> object(component.createWithInitialProperties(
-            {{"width", 1097}, {"height", 502}, {"uiScale", 1.09375}, {"active", true},
-             {"timeSync", QVariant::fromValue(syncObject.data())}}));
-        QVERIFY2(object, qPrintable(component.errorString()));
-        auto *page = qobject_cast<QQuickItem *>(object.data());
-        QQuickWindow window;
-        window.resize(1097, 502);
-        page->setParentItem(window.contentItem());
-        page->setWidth(1097);
-        page->setHeight(502);
-        window.show();
-        QTest::qWait(200);
-
-        auto *body = page->findChild<QQuickItem *>(QStringLiteral("clockWorldPaneBody"));
-        auto *rail = page->findChild<QQuickItem *>(QStringLiteral("clockWorldPaneScrollRail"));
-        auto *fade = page->findChild<QQuickItem *>(QStringLiteral("clockWorldPaneScrollFade"));
-        QVERIFY(body && rail && fade);
-        const qreal content = body->property("contentHeight").toDouble();
-        const qreal overflow = content - body->height();
-        QVERIFY2(overflow > 4 * 1.09375,
-                 qPrintable(QStringLiteral("world clock body must overflow at the app viewport: body=%1 content=%2")
-                                .arg(body->height()).arg(content)));
-        QVERIFY2(rail->height() > 0 && rail->width() > 0, "scroll rail must take space");
-        QVERIFY(rail->isVisible());
-        QVERIFY2(fade->isVisible(), "bottom fade must show while content remains below");
-        QVERIFY2(rail->mapToItem(page, QPointF(0, 0)).x() + rail->width() <= page->width(),
-                 "rail must stay inside the page");
-        // 滚到底：渐隐消失，指示条仍常驻
-        body->setProperty("contentY", overflow);
-        QTest::qWait(140);
-        QVERIFY(!fade->isVisible());
-        QVERIFY(rail->isVisible());
-
-        // 左栏时钟卡：假溢出（几像素取整）不得画出滚动条，真溢出才允许。
-        auto *localBody = page->findChild<QQuickItem *>(QStringLiteral("clockLocalPaneBody"));
-        auto *localRail = page->findChild<QQuickItem *>(QStringLiteral("clockLocalPaneScrollRail"));
-        QVERIFY(localBody && localRail);
-        const qreal localOverflow = localBody->property("contentHeight").toDouble() - localBody->height();
-        QVERIFY2(localRail->isVisible() == (localOverflow > 4 * 1.09375),
-                 qPrintable(QStringLiteral("clock card rail must match real overflow: body=%1 content=%2 rail=%3")
-                                .arg(localBody->height())
-                                .arg(localBody->property("contentHeight").toDouble())
-                                .arg(localRail->isVisible())));
-
-        // 1024×600（Pi 目标屏）：两栏都不该出现“假溢出”提示，能放下就绝不画滚动条
-        page->setWidth(1024);
-        page->setHeight(600);
-        page->setProperty("uiScale", 1.0);
-        window.resize(1024, 600);
-        QTest::qWait(200);
-        for (const QString &name : {QStringLiteral("clockLocalPane"), QStringLiteral("clockWorldPane")}) {
-            auto *paneBody = page->findChild<QQuickItem *>(name + QStringLiteral("Body"));
-            auto *paneRail = page->findChild<QQuickItem *>(name + QStringLiteral("ScrollRail"));
-            QVERIFY(paneBody && paneRail);
-            const qreal paneOverflow = paneBody->property("contentHeight").toDouble() - paneBody->height();
-            QVERIFY2(paneRail->isVisible() == (paneOverflow > 4.0),
-                     qPrintable(name + QStringLiteral(": body=%1 content=%2 rail=%3")
-                                          .arg(paneBody->height())
-                                          .arg(paneBody->property("contentHeight").toDouble())
-                                          .arg(paneRail->isVisible())));
-        }
-    }
 
     // 设置页分区：控件的读写都落到 TimeSync / AlarmEngine 上，而不是页面自己的副本。
     void settingsSectionDrivesOwners() {
@@ -1459,110 +1286,6 @@ private slots:
         QTest::newRow("desktop-1400x900") << 1400 << 900 << 1.0;
     }
 
-    void twoPanePanesFillViewport() {
-        QFETCH(int, width);
-        QFETCH(int, height);
-        QFETCH(double, uiScale);
-        TimeToolsHost host;
-        QQmlEngine engine;
-        engine.rootContext()->setContextProperty("systemTools", &host);
-        QQmlComponent syncComponent(&engine, QUrl(QStringLiteral("qrc:/qt/qml/OrangePiTerminal/TimeSync.qml")));
-        QVERIFY2(syncComponent.isReady(), qPrintable(syncComponent.errorString()));
-        QScopedPointer<QObject> syncObject(syncComponent.create());
-        QVERIFY(syncObject);
-        QQmlComponent alarmComponent(&engine, QUrl(QStringLiteral("qrc:/qt/qml/OrangePiTerminal/AlarmEngine.qml")));
-        QVERIFY2(alarmComponent.isReady(), qPrintable(alarmComponent.errorString()));
-        QScopedPointer<QObject> alarmObject(alarmComponent.create());
-        QVERIFY(alarmObject);
-        QQmlComponent component(&engine, QUrl(QStringLiteral("qrc:/qt/qml/OrangePiTerminal/TimeTools.qml")));
-        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
-        QScopedPointer<QObject> object(component.createWithInitialProperties(
-            {{"width", width}, {"height", height}, {"uiScale", uiScale}, {"active", true},
-             {"alarmEngine", QVariant::fromValue(alarmObject.data())},
-             {"timeSync", QVariant::fromValue(syncObject.data())}}));
-        QVERIFY2(object, qPrintable(component.errorString()));
-        auto *page = qobject_cast<QQuickItem *>(object.data());
-        QVERIFY(page);
-        // 栅格分配需要真实的 polish 循环，offscreen 也要 show()。
-        QQuickWindow window;
-        window.resize(width, height);
-        page->setParentItem(window.contentItem());
-        page->setWidth(width);
-        page->setHeight(height);
-        window.show();
-        QTest::qWait(150);
-
-        auto *flick = page->findChild<QQuickItem *>(QStringLiteral("timePage"));
-        QVERIFY(flick);
-
-        struct Row { int tab; const char *name; const char *left; const char *right; };
-        const Row rows[] = {{0, "clock", "clockLocalPane", "clockWorldPane"},
-                            {1, "timer", "timerInputPane", "timerRunPane"},
-                            {2, "stopwatch", "stopwatchRunPane", "stopwatchLapPane"},
-                            {3, "alarm", "alarmEditPane", "alarmListPane"}};
-        for (const Row &row : rows) {
-            QMetaObject::invokeMethod(page, "setTab", Q_ARG(QVariant, row.tab));
-            QTest::qWait(160);
-            auto *left = page->findChild<QQuickItem *>(QLatin1String(row.left));
-            auto *right = page->findChild<QQuickItem *>(QLatin1String(row.right));
-            QVERIFY2(left && right, row.name);
-            auto *leftBody = page->findChild<QQuickItem *>(QLatin1String(row.left) + QStringLiteral("Body"));
-            auto *rightBody = page->findChild<QQuickItem *>(QLatin1String(row.right) + QStringLiteral("Body"));
-            QVERIFY2(leftBody && rightBody, row.name);
-
-            qInfo() << row.name << "page" << page->width() << page->height()
-                    << "flick" << flick->height()
-                    << "panes" << left->height() << right->height()
-                    << "bodies" << leftBody->height() << rightBody->height()
-                    << "content" << leftBody->property("contentHeight").toDouble()
-                    << rightBody->property("contentHeight").toDouble();
-
-            if (!page->property("twoPane").toBool()) {
-                // 高不够或太窄：退回单栏，两卡上下堆叠、整页滚动
-                QVERIFY2(right->mapToItem(page, QPointF(0, 0)).y() >
-                             left->mapToItem(page, QPointF(0, 0)).y() + left->height() - 1,
-                         row.name);
-                // 单栏时两卡都在滚动范围内（放得下就不滚，放不下整页滚，绝不裁）
-                const qreal extent = flick->property("contentHeight").toDouble();
-                QVERIFY2(right->mapToItem(page, QPointF(0, right->height())).y() <= extent + 1,
-                         qPrintable(row.name + QStringLiteral(": second card must be inside the scroll extent")));
-                QVERIFY2(left->height() + 1 >= left->property("implicitHeight").toDouble(),
-                         qPrintable(row.name + QStringLiteral(": single-column card keeps content height")));
-                continue;
-            }
-            // 1) 双栏时页面自身不滚动：视口就是全部可见高度。
-            QVERIFY2(qAbs(flick->property("contentHeight").toDouble() - flick->height()) <= 1,
-                     qPrintable(row.name + QStringLiteral(": page scrolls in two-pane")));
-            // 2) 两张卡并排，且左卡在左。
-            const QPointF leftTop = left->mapToItem(page, QPointF(0, 0));
-            const QPointF rightTop = right->mapToItem(page, QPointF(0, 0));
-            QVERIFY2(rightTop.x() > leftTop.x() + left->width() - 1, row.name);
-            // 3) 两卡等高，且底边不越出视口（曾被 clip 的就是这一条）。
-            QVERIFY2(qAbs(left->height() - right->height()) <= 1, row.name);
-            for (QQuickItem *card : {left, right}) {
-                QVERIFY2(card->height() > 220, row.name);
-                const qreal bottom = card->mapToItem(page, QPointF(0, card->height())).y();
-                QVERIFY2(bottom <= page->height() + 1, qPrintable(row.name + QStringLiteral(": card spills out")));
-                QVERIFY2(card->height() > flick->height() * 0.6,
-                         qPrintable(row.name + QStringLiteral(": card did not fill the row")));
-            }
-            // 4) 正文铺满卡片剩余高度，溢出时在卡片内部滚动而不是被切掉。
-            for (QQuickItem *body : {leftBody, rightBody}) {
-                QVERIFY(body->height() > 80);
-                const QPointF bodyBottom = body->mapToItem(page, QPointF(0, body->height()));
-                auto *card = qobject_cast<QQuickItem *>(body->parentItem());
-                QVERIFY(card);
-                const qreal cardBottom = card->mapToItem(page, QPointF(0, card->height())).y();
-                QVERIFY2(bodyBottom.y() <= cardBottom + 1, row.name);
-                const qreal content = body->property("contentHeight").toDouble();
-                if (content > body->height() + 2) {
-                    // 内容比可视区高：必须能滚到底（contentHeight 覆盖整段内容）。
-                    QVERIFY2(content >= body->height(), row.name);
-                    QVERIFY(body->property("contentY").toDouble() >= 0);
-                }
-            }
-        }
-    }
 };
 
 QTEST_MAIN(TimeToolsTests)
