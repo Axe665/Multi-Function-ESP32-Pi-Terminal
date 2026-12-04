@@ -1,4 +1,5 @@
 #include "controller.h"
+#include "i18n/Translations.h"
 #include "net/HttpDeviceClient.h"
 
 #include <QCryptographicHash>
@@ -36,7 +37,7 @@ IRController::IRController(bool demo, QObject *parent) : QObject(parent), m_demo
     m_stale.setInterval(4500);
     connect(&m_stale, &QTimer::timeout, this, [this] {
         m_online = false;
-        setMessage(QStringLiteral("数据超时，状态未知"));
+        setMessage(i18n::t(QStringLiteral("数据超时，状态未知")));
         emit changed();
     });
 
@@ -46,9 +47,9 @@ IRController::IRController(bool demo, QObject *parent) : QObject(parent), m_demo
                   {"mode", "monitoring"}, {"state", "clear"}, {"stable", 1},
                   {"recording", false}, {"changes", 0}, {"gpio", 4},
                   {"pogo", QVariantMap{{"wired", true}, {"ready", true}, {"rx_frames", 0}}}};
-        setMessage(QStringLiteral("演示数据 · 未连接真实设备"));
+        setMessage(i18n::t(QStringLiteral("演示数据 · 未连接真实设备")));
     } else {
-        setMessage(QStringLiteral("等待设备数据"));
+        setMessage(i18n::t(QStringLiteral("等待设备数据")));
     }
 }
 
@@ -61,7 +62,7 @@ void IRController::start(const QString &host, quint16 port, const QString &pinHe
     m_pin = decodePin(pinHex);
     if (m_pin.size() != 32) {
         // 没有指纹就不连：那等于不校验对端身份。
-        setMessage(QStringLiteral("配对文件缺少有效的证书指纹"));
+        setMessage(i18n::t(QStringLiteral("配对文件缺少有效的证书指纹")));
         emit changed();
         return;
     }
@@ -69,7 +70,7 @@ void IRController::start(const QString &host, quint16 port, const QString &pinHe
     m_port = port;
     m_token = token;
     m_running = true;
-    setMessage(QStringLiteral("正在连接设备"));
+    setMessage(i18n::t(QStringLiteral("正在连接设备")));
     emit changed();
     m_poll.start();
     pollStatus();
@@ -106,14 +107,14 @@ void IRController::pollStatus()
                                    : reply.error == QLatin1String("TIMEOUT") ? 2
                                    : reply.error.startsWith(QStringLiteral("NETWORK")) ? 3 : 0) {
                        case 1:
-                           setMessage(QStringLiteral("证书指纹不匹配，已拒绝连接（请求未发出）"));
+                           setMessage(i18n::t(QStringLiteral("证书指纹不匹配，已拒绝连接（请求未发出）")));
                            m_poll.stop();   // 指纹不对就不该继续重试
                            break;
                        case 2:
-                           setMessage(QStringLiteral("设备响应超时"));
+                           setMessage(i18n::t(QStringLiteral("设备响应超时")));
                            break;
                        case 3:
-                           setMessage(QStringLiteral("设备不可达：检查模块是否在同一网络"));
+                           setMessage(i18n::t(QStringLiteral("设备不可达：检查模块是否在同一网络")));
                            break;
                        default:
                            setMessage(reply.error);
@@ -127,18 +128,18 @@ void IRController::send(const QVariantMap &command)
 {
     if (m_demo) return;
     if (!m_running) {
-        setMessage(QStringLiteral("通道未启动"));
+        setMessage(i18n::t(QStringLiteral("通道未启动")));
         emit changed();
         return;
     }
     if (m_client->busy()) {
         // 轮询正在跑：让调用方稍后重试，比排一条队列更可预测。
-        setMessage(QStringLiteral("设备正忙，请稍后重试"));
+        setMessage(i18n::t(QStringLiteral("设备正忙，请稍后重试")));
         emit changed();
         return;
     }
     m_busy = true;
-    setMessage(QStringLiteral("等待设备确认…"));
+    setMessage(i18n::t(QStringLiteral("等待设备确认…")));
     emit changed();
 
     const QByteArray body = QJsonDocument::fromVariant(command).toJson(QJsonDocument::Compact);
@@ -148,7 +149,7 @@ void IRController::send(const QVariantMap &command)
                    6000, [this](const HttpDeviceClient::Reply &reply) {
                        m_busy = false;
                        if (!reply.ok) {
-                           setMessage(QStringLiteral("操作失败：") + reply.error);
+                           setMessage(i18n::t(QStringLiteral("操作失败：")) + reply.error);
                            emit changed();
                            return;
                        }
@@ -170,7 +171,8 @@ void IRController::handleReply(const QByteArray &body, const QString &error)
     if (!object.value(QStringLiteral("ok")).toBool(false)) {
         const QString code = object.value(QStringLiteral("error")).toString();
         m_online = false;
-        setMessage(code.isEmpty() ? QStringLiteral("设备返回失败") : QStringLiteral("设备错误：") + code);
+        setMessage(code.isEmpty() ? i18n::t(QStringLiteral("设备返回失败"))
+                                  : i18n::t(QStringLiteral("设备错误：")) + code);
         emit changed();
         return;
     }
@@ -180,7 +182,7 @@ void IRController::handleReply(const QByteArray &body, const QString &error)
     data.remove(QStringLiteral("ok"));
     const QString id = data.value(QStringLiteral("device_id")).toString();
     if (id.isEmpty() || data.value(QStringLiteral("schema")).toString() != QLatin1String(kStatusSchema)) {
-        setMessage(QStringLiteral("设备返回的 schema 不受支持"));
+        setMessage(i18n::t(QStringLiteral("设备返回的 schema 不受支持")));
         emit changed();
         return;
     }
@@ -188,7 +190,7 @@ void IRController::handleReply(const QByteArray &body, const QString &error)
     m_data = data;
     m_online = true;
     m_stale.start();
-    if (!m_busy) setMessage(QStringLiteral("实时连接 · 触点拔开不影响无线监测"));
+    if (!m_busy) setMessage(i18n::t(QStringLiteral("实时连接 · 触点拔开不影响无线监测")));
     emit changed();
 }
 
@@ -206,7 +208,7 @@ void IRController::setEnabled(bool enabled)
     const int revision = m_data.value(QStringLiteral("revision")).toInt();
     if (bootId.isEmpty()) {
         // 还没拿到过状态：先补一次，开一个短延时的重试，不丢用户的点击。
-        setMessage(QStringLiteral("正在读取设备状态，请稍后重试"));
+        setMessage(i18n::t(QStringLiteral("正在读取设备状态，请稍后重试")));
         emit changed();
         pollStatus();
         return;
@@ -223,12 +225,12 @@ void IRController::setRecording(bool enabled)
     // 设备侧的个人记录会话（record_start/events 流）当前没有接线，这里只维护
     // 界面上的开关状态，不伪装成已经开始在设备上录。
     if (enabled && !m_authenticated) {
-        setMessage(QStringLiteral("请先通过终端完成身份认证"));
+        setMessage(i18n::t(QStringLiteral("请先通过终端完成身份认证")));
         emit changed();
         return;
     }
     m_data["recording"] = enabled;
-    if (!enabled) setMessage(QStringLiteral("已停止记录"));
+    if (!enabled) setMessage(i18n::t(QStringLiteral("已停止记录")));
     emit changed();
 }
 

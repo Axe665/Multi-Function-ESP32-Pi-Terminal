@@ -1,4 +1,5 @@
 #include "ConnectionManager.h"
+#include "i18n/Translations.h"
 
 #include "core/NetworkGate.h"
 #include "security/UserDatabase.h"
@@ -287,7 +288,7 @@ QString ConnectionManager::stateLabel(const QString &state) const
     const auto it = labels.constFind(state);
     // 兜底与 Main.qml 原实现一致（|| state）：状态机新增状态而文案没跟上时，
     // 至少把原始状态名交给调用方，不要静默显示空串。
-    return it == labels.constEnd() ? state : it.value();
+    return it == labels.constEnd() ? state : i18n::t(it.value());
 }
 
 void ConnectionManager::state(const QSharedPointer<Session> &s, const QString &value, const QString &text) {
@@ -421,7 +422,7 @@ void ConnectionManager::attach(const QJsonObject &e) {
     const QString moduleUid = e.value(QStringLiteral("module_uid")).toString();
     if (!moduleUid.isEmpty() && !security::DeviceBinding::validDeviceUid(moduleUid)) {
         qWarning().noquote() << "module attach rejected: invalid module_uid" << instance;
-        emit announcement(QStringLiteral("模块指纹格式错误：module_uid 必须是 32 位小写十六进制"));
+        emit announcement(i18n::t(QStringLiteral("模块指纹格式错误：module_uid 必须是 32 位小写十六进制")));
         return;
     }
     const auto moduleConfig = e.value("module_config").toObject();
@@ -729,25 +730,25 @@ void ConnectionManager::requestModuleBinding(const QString &deviceUid, int modul
     // 三种「发不出去」的情况都必须让用户看见：旧实现在这里静默 return，
     // QML 点完按钮就关窗，用户以为请求已发出，其实什么都没发生。
     if (!deviceBinding_) {
-        emit announcement(QStringLiteral("无法发送绑定请求：设备绑定未初始化"));
+        emit announcement(i18n::t(QStringLiteral("无法发送绑定请求：设备绑定未初始化")));
         return;
     }
     if (guestSession_) {
-        emit announcement(QStringLiteral("访客模式无法保存设备绑定"));
+        emit announcement(i18n::t(QStringLiteral("访客模式无法保存设备绑定")));
         return;
     }
     if (activeUserId_.isEmpty()) {
-        emit announcement(QStringLiteral("请先登录后再发送绑定请求"));
+        emit announcement(i18n::t(QStringLiteral("请先登录后再发送绑定请求")));
         return;
     }
     QString error;
     if (!deviceBinding_->requestAccess(deviceUid, moduleId, activeUserId_, QString(), &error)) {
         qWarning().noquote() << "device binding: request access failed:"
                              << deviceUid << error;
-        emit announcement(QStringLiteral("无法发送绑定请求：%1").arg(error));
+        emit announcement(i18n::t(QStringLiteral("无法发送绑定请求：%1")).arg(error));
         return;
     }
-    emit announcement(QStringLiteral("已向设备所有者发送绑定请求，等待对方登录后确认"));
+    emit announcement(i18n::t(QStringLiteral("已向设备所有者发送绑定请求，等待对方登录后确认")));
     qInfo().noquote() << "device binding: access requested:" << deviceUid
                       << "module" << moduleId;
 }
@@ -758,7 +759,7 @@ QString ConnectionManager::bindingHint(const QString &instance) const
     if (!s || s->deviceUid.isEmpty()) return {};
     if (s->binding.verdict != security::DeviceBinding::Verdict::FirstBind) return {};
     if (activeUserId_.isEmpty() || guestSession_) return {};
-    return QStringLiteral("确认后，该模块会绑定到当前用户账户；可在「连接设置 → 我的设备」里随时解绑。");
+    return i18n::t(QStringLiteral("确认后，该模块会绑定到当前用户账户；可在「连接设置 → 我的设备」里随时解绑。"));
 }
 
 void ConnectionManager::applyBindingVerdict(const QSharedPointer<Session> &s,
@@ -823,8 +824,8 @@ void ConnectionManager::completeFirstBind(const QSharedPointer<Session> &s) {
     // 弹窗已经把连接流程打断过一次，这里只补一条不阻断的公告。
     const QString moduleName = s->verifiedManifest.value(QStringLiteral("name")).toString();
     emit announcement(moduleName.isEmpty()
-                          ? QStringLiteral("模块已绑定到当前用户")
-                          : QStringLiteral("模块「%1」已绑定到当前用户").arg(moduleName));
+                          ? i18n::t(QStringLiteral("模块已绑定到当前用户"))
+                          : i18n::t(QStringLiteral("模块「%1」已绑定到当前用户")).arg(moduleName));
 }
 
 // 登录时序决定的补写入口：begin() 里就发了 changed()，那一刻数据库还没打开，
@@ -1221,9 +1222,9 @@ void ConnectionManager::finishModuleLoad(const QString &instance, bool ok,
     if (!ok) {
         QTimer::singleShot(0, this, [this, instance] { modules_.unload(instance); });
         pages_.remove(instance);
-        const QString prefix = refresh ? QStringLiteral("热更新失败：")
-                                       : QStringLiteral("模块加载失败：");
-        state(s, "error", prefix + (errorCode.isEmpty() ? QStringLiteral("未知原因") : errorCode));
+        const QString prefix = refresh ? i18n::t(QStringLiteral("热更新失败："))
+                                       : i18n::t(QStringLiteral("模块加载失败："));
+        state(s, "error", prefix + (errorCode.isEmpty() ? i18n::t(QStringLiteral("未知原因")) : errorCode));
         return;
     }
     pages_.registerPage(instance, modules_.page(instance));

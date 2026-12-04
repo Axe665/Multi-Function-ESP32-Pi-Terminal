@@ -1,4 +1,5 @@
 #include "core/EdgePairing.h"
+#include "i18n/Translations.h"
 
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -253,7 +254,7 @@ bool EdgePairing::redeemWithEdge(const QString &baseUrl, const QString &ingestTo
     // GUI 线程在等待期间保持可交互（旧实现最坏同步卡 16 s）。
     if (redeeming_) return false;
     if (baseUrl.isEmpty()) {
-        emit completed(false, QStringLiteral("边地址为空"));
+        emit completed(false, i18n::t(QStringLiteral("边地址为空")));
         return false;
     }
     // 方案 §8.4「Information disclosure：密钥不落盘」：原实现把设备私钥固定写到
@@ -268,7 +269,7 @@ bool EdgePairing::redeemWithEdge(const QString &baseUrl, const QString &ingestTo
         // 直接清掉半成品临时目录并把失败发出去。
         delete privateDir_;
         privateDir_ = nullptr;
-        emit completed(false, QStringLiteral("无法创建临时目录"));
+        emit completed(false, i18n::t(QStringLiteral("无法创建临时目录")));
         return false;
     }
     keyPath_ = privateDir_->filePath(QStringLiteral("device.key"));
@@ -285,7 +286,7 @@ bool EdgePairing::redeemWithEdge(const QString &baseUrl, const QString &ingestTo
     openssl_ = new QProcess(this);
     connect(openssl_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
         if (!openssl_ || error != QProcess::FailedToStart) return;
-        finishRedeem(false, QStringLiteral("无法启动 openssl：%1").arg(openssl_->errorString()));
+        finishRedeem(false, i18n::t(QStringLiteral("无法启动 openssl：%1")).arg(openssl_->errorString()));
     });
     connect(openssl_, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
             [this](int exitCode, QProcess::ExitStatus) { onCsrFinished(exitCode); });
@@ -316,17 +317,17 @@ void EdgePairing::onCsrFinished(int exitCode)
     process->disconnect(this);
     process->deleteLater();
     if (csrTimedOut_) {
-        finishRedeem(false, QStringLiteral("生成 CSR 超时"));
+        finishRedeem(false, i18n::t(QStringLiteral("生成 CSR 超时")));
         return;
     }
     if (exitCode != 0) {
-        finishRedeem(false, QStringLiteral("生成 CSR 失败：%1").arg(stderrText));
+        finishRedeem(false, i18n::t(QStringLiteral("生成 CSR 失败：%1")).arg(stderrText));
         return;
     }
     QFile keyFile(keyPath_);
     QFile csrFile(csrPath_);
     if (!keyFile.open(QIODevice::ReadOnly) || !csrFile.open(QIODevice::ReadOnly)) {
-        finishRedeem(false, QStringLiteral("读取 CSR/私钥失败"));
+        finishRedeem(false, i18n::t(QStringLiteral("读取 CSR/私钥失败")));
         return;
     }
     // openssl 写私钥的权限受 umask 影响，这里显式收紧到 0600（目录本身 0700）。
@@ -336,7 +337,7 @@ void EdgePairing::onCsrFinished(int exitCode)
     csrFile.close();
     // 不再需要显式删除：privateDir_ 在收尾时整体清理（成功与失败路径一致）。
     if (csrPem.isEmpty()) {
-        finishRedeem(false, QStringLiteral("CSR 为空"));
+        finishRedeem(false, i18n::t(QStringLiteral("CSR 为空")));
         return;
     }
     postRedeemRequest(csrPem);
@@ -389,7 +390,7 @@ void EdgePairing::onRedeemFinished()
     reply->deleteLater();
 
     if (networkError == QNetworkReply::OperationCanceledError) {
-        finishRedeem(false, QStringLiteral("边响应超时"));
+        finishRedeem(false, i18n::t(QStringLiteral("边响应超时")));
         return;
     }
     if (status != 200) {
@@ -400,30 +401,30 @@ void EdgePairing::onRedeemFinished()
         } else if (status == 0) {
             // 没拿到 HTTP 状态码：连接被拒/DNS/证书问题，把真实原因带给界面。
             finishRedeem(false, networkErrorText.isEmpty()
-                                    ? QStringLiteral("连不上边")
+                                    ? i18n::t(QStringLiteral("连不上边"))
                                     : networkErrorText);
         } else {
-            finishRedeem(false, QStringLiteral("边返回 %1").arg(status));
+            finishRedeem(false, i18n::t(QStringLiteral("边返回 %1")).arg(status));
         }
         return;
     }
     const QJsonObject result = QJsonDocument::fromJson(payload).object();
     const QByteArray certPem = result.value(QStringLiteral("cert_pem")).toString().toUtf8();
     if (certPem.isEmpty()) {
-        finishRedeem(false, QStringLiteral("边没有返回证书"));
+        finishRedeem(false, i18n::t(QStringLiteral("边没有返回证书")));
         return;
     }
 
     // 私钥还留在临时目录里（RAII 即将删除），成功路径在这里读出来落盘。
     QFile keyFile(keyPath_);
     if (!keyFile.open(QIODevice::ReadOnly)) {
-        finishRedeem(false, QStringLiteral("无法保存设备私钥"));
+        finishRedeem(false, i18n::t(QStringLiteral("无法保存设备私钥")));
         return;
     }
     const QByteArray keyPem = keyFile.readAll();
     keyFile.close();
     if (keyPem.isEmpty()) {
-        finishRedeem(false, QStringLiteral("无法保存设备私钥"));
+        finishRedeem(false, i18n::t(QStringLiteral("无法保存设备私钥")));
         return;
     }
 
@@ -435,7 +436,7 @@ void EdgePairing::onRedeemFinished()
     {
         QFile out(savedKey);
         if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-            finishRedeem(false, QStringLiteral("无法保存设备私钥"));
+            finishRedeem(false, i18n::t(QStringLiteral("无法保存设备私钥")));
             return;
         }
         // 打开后立刻收紧，避免 umask=0644 时私钥在落盘瞬间对同机用户可读。
@@ -444,7 +445,7 @@ void EdgePairing::onRedeemFinished()
         out.close();
         if (!written) {
             QFile::remove(savedKey);
-            finishRedeem(false, QStringLiteral("无法保存设备私钥"));
+            finishRedeem(false, i18n::t(QStringLiteral("无法保存设备私钥")));
             return;
         }
     }
@@ -453,7 +454,7 @@ void EdgePairing::onRedeemFinished()
         if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
             // 证书写失败时不能把刚保存的私钥留成孤儿文件。
             QFile::remove(savedKey);
-            finishRedeem(false, QStringLiteral("无法保存设备证书"));
+            finishRedeem(false, i18n::t(QStringLiteral("无法保存设备证书")));
             return;
         }
         const bool written = out.write(certPem) == certPem.size();
@@ -461,7 +462,7 @@ void EdgePairing::onRedeemFinished()
         if (!written) {
             QFile::remove(savedKey);
             QFile::remove(savedCert);
-            finishRedeem(false, QStringLiteral("无法保存设备证书"));
+            finishRedeem(false, i18n::t(QStringLiteral("无法保存设备证书")));
             return;
         }
     }

@@ -1,4 +1,5 @@
 #include "PerformanceMonitor.h"
+#include "i18n/Translations.h"
 
 #include <QDir>
 #include <QtMath>
@@ -159,7 +160,7 @@ void PerformanceMonitor::probePlatform()
         gpuSource_ = vcgencmdPath_.isEmpty() ? GpuSource::None : GpuSource::VcGenCmd;
         return;
     }
-    platformLabel_ = model.isEmpty() ? QStringLiteral("通用 Linux") : model;
+    platformLabel_ = model.isEmpty() ? i18n::t(QStringLiteral("通用 Linux")) : model;
     probeGpu();
 }
 

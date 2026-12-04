@@ -1,4 +1,5 @@
 #include "GstVideoItem.h"
+#include "i18n/Translations.h"
 
 #include "net/NetChannels.h"
 
@@ -220,7 +221,7 @@ private:
             (*texture)->setMagnificationFilter(QOpenGLTexture::Nearest);
             (*texture)->setWrapMode(QOpenGLTexture::ClampToEdge);
             if (!(*texture)->isCreated())
-                qWarning("GstVideoItem: 纹理创建失败 (%dx%d)", w, h);
+                qWarning().noquote() << i18n::t(QStringLiteral("GstVideoItem: 纹理创建失败 (%1x%2)")).arg(w).arg(h);
         }
         (*texture)->bind(unit);
         glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
@@ -279,7 +280,7 @@ private:
             || !program_->addShaderFromSourceCode(QOpenGLShader::Fragment,
                                                   useRg_ ? fragmentShaderRg : fragmentShader)
             || !program_->link()) {
-            qWarning("GstVideoItem: 着色器失败: %s", qPrintable(program_->log()));
+            qWarning().noquote() << i18n::t(QStringLiteral("GstVideoItem: 着色器失败: %1")).arg(program_->log());
             delete program_;
             program_ = nullptr;
             return false;
@@ -367,7 +368,7 @@ void GstPlayerWorker::start(const QString &url)
     pipeline_ = gst_parse_launch(pipelineFor(url, hardware).toUtf8().constData(), &error);
     if (!pipeline_ || error) {
         const QString message = error ? QString::fromUtf8(error->message)
-                                      : QStringLiteral("播放管线创建失败");
+                                      : i18n::t(QStringLiteral("播放管线创建失败"));
         if (error)
             g_error_free(error);
         if (pipeline_) {
@@ -402,7 +403,7 @@ void GstPlayerWorker::start(const QString &url)
     const GstStateChangeReturn state = gst_element_set_state(pipeline_, GST_STATE_PLAYING);
     qInfo("GST_BUILD_MS %lld state=%d", clock.elapsed(), int(state));
     if (state == GST_STATE_CHANGE_FAILURE) {
-        emit failed(QStringLiteral("播放管线无法启动"));
+        emit failed(i18n::t(QStringLiteral("播放管线无法启动")));
         teardown();
         return;
     }
@@ -444,7 +445,7 @@ void GstPlayerWorker::pollBus()
             gchar *debug = nullptr;
             gst_message_parse_error(message, &error, &debug);
             const QString text = error ? QString::fromUtf8(error->message)
-                                       : QStringLiteral("播放错误");
+                                       : i18n::t(QStringLiteral("播放错误"));
             if (error)
                 g_error_free(error);
             g_free(debug);
@@ -868,7 +869,7 @@ void GstVideoItem::onConnectTimeout()
     if (!starting_)
         return;
     starting_ = false;
-    setError(QStringLiteral("连接超时"));
+    setError(i18n::t(QStringLiteral("连接超时")));
     if (worker_)
         QMetaObject::invokeMethod(worker_, "stop", Qt::QueuedConnection);
 }

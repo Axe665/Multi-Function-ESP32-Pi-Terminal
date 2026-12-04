@@ -15,6 +15,7 @@
 #include <QTcpSocket>
 #include <QTimer>
 #include "core/NetworkGate.h"
+#include "i18n/Translations.h"
 
 #include <QNetworkRequest>
 #include <memory>
@@ -69,7 +70,7 @@ void MusicService::setActiveUserId(const QString &userId)
     account_.clear();
     QFile file(credentialPath());
     if (file.open(QIODevice::ReadOnly)) cookie_ = QString::fromUtf8(file.readAll());
-    if (!cookie_.isEmpty()) account_ = QStringLiteral("已保存登录");
+    if (!cookie_.isEmpty()) account_ = i18n::t(QStringLiteral("已保存登录"));
     emit changed();
 }
 
@@ -97,14 +98,14 @@ void MusicService::ensureService(std::function<void(QString)> callback, int atte
     QTimer::singleShot(200, socket, [this, socket, done, callback, attempts] {
         if (*done) return;
         *done = true; socket->abort(); socket->deleteLater();
-        if (attempts >= 50) { callback(QStringLiteral("本机音乐 API 启动超时，请检查安装")); return; }
+        if (attempts >= 50) { callback(i18n::t(QStringLiteral("本机音乐 API 启动超时，请检查安装"))); return; }
         if (service_.state() == QProcess::NotRunning) {
-            if (attempts > 0) { callback(QStringLiteral("本机音乐 API 已退出，请运行音乐依赖安装脚本")); return; }
+            if (attempts > 0) { callback(i18n::t(QStringLiteral("本机音乐 API 已退出，请运行音乐依赖安装脚本"))); return; }
             const auto node = QStandardPaths::findExecutable("node");
             QString script = QCoreApplication::applicationDirPath() + "/../libexec/orange-pi-terminal/music-api/server.cjs";
             if (!QFileInfo::exists(script)) script = QStringLiteral(TERMINAL_MUSIC_API_SOURCE) + "/server.cjs";
             if (node.isEmpty() || !QFileInfo::exists(script)) {
-                callback(QStringLiteral("缺少音乐 API 或 Node.js，请运行 scripts/install-music-api.sh")); return;
+                callback(i18n::t(QStringLiteral("缺少音乐 API 或 Node.js，请运行 scripts/install-music-api.sh"))); return;
             }
             const auto state = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) + "/music-api";
             QDir().mkpath(state);
@@ -129,7 +130,7 @@ void MusicService::setEndpoint(const QString &value) {
     QUrl url(value.trimmed());
     if (!url.isValid() || url.host().isEmpty() || (url.scheme() != "http" && url.scheme() != "https") ||
         !url.userInfo().isEmpty() || url.hasQuery() || url.hasFragment()) {
-        error_ = QStringLiteral("请输入有效的 API 地址（http/https）"); emit changed(); return;
+        error_ = i18n::t(QStringLiteral("请输入有效的 API 地址（http/https）")); emit changed(); return;
     }
     if (endpoint() == value.trimmed()) return;
     cancelPlaybackRequest(); ++browsing_; ++login_;
@@ -143,7 +144,7 @@ void MusicService::request(const QString &path, const QMap<QString, QString> &pa
     // 「音乐联网」关闭时不拉起本机 Node，也不发任何请求：
     // 本地文件播放不经过这里，不受影响。
     if (gate_ && !gate_->allow(NetworkGate::Purpose::Music)) {
-        callback({}, QStringLiteral("联网已关闭"));
+        callback({}, i18n::t(QStringLiteral("联网已关闭")));
         return;
     }
     ensureService([this, path, params, callback](QString startupError) {
@@ -163,8 +164,8 @@ void MusicService::request(const QString &path, const QMap<QString, QString> &pa
         QString error;
         if (reply->error() != QNetworkReply::NoError) error = reply->errorString();
         if (object.contains("code") && object.value("code").toInt() != 200 && object.value("code").toInt() < 800)
-            error = object.value("message").toString(object.value("msg").toString(QStringLiteral("API 请求失败")));
-        if (object.isEmpty() && error.isEmpty()) error = QStringLiteral("API 返回格式错误");
+            error = object.value("message").toString(object.value("msg").toString(i18n::t(QStringLiteral("API 请求失败"))));
+        if (object.isEmpty() && error.isEmpty()) error = i18n::t(QStringLiteral("API 返回格式错误"));
         reply->deleteLater();
         callback(object, error);
     });
@@ -219,7 +220,7 @@ void MusicService::playlist(const QString &id, int offset) {
 void MusicService::myPlaylists(const QString &scope) {
     request("/login/status", {}, [this, scope](QJsonObject object, QString error) {
         const auto profile = object.value("data").toObject().value("profile").toObject();
-        if (!error.isEmpty() || profile.isEmpty()) { error_ = QStringLiteral("请先扫码登录"); emit changed(); return; }
+        if (!error.isEmpty() || profile.isEmpty()) { error_ = i18n::t(QStringLiteral("请先扫码登录")); emit changed(); return; }
         const auto uid = idText(profile.value("userId"));
         playlistOwner_ = uid;
         playlistScope_ = scope;
@@ -303,11 +304,11 @@ void MusicService::cacheAudioForSeek(const QString &requestedId, const QString &
     const QString id = requestedId.trimmed();
     const QUrl source(sourceText.trimmed());
     QString validationError;
-    if (id.isEmpty() || id.size() > 256) validationError = QStringLiteral("曲目标识无效");
-    else if (!source.isValid()) validationError = QStringLiteral("音源 URL 格式无效（长度 %1，协议 %2）").arg(sourceText.size()).arg(source.scheme());
-    else if (source.host().isEmpty()) validationError = QStringLiteral("音源 URL 缺少主机名");
-    else if (source.scheme() != QStringLiteral("http") && source.scheme() != QStringLiteral("https")) validationError = QStringLiteral("只支持 HTTP/HTTPS 音源缓存");
-    else if (!source.userInfo().isEmpty()) validationError = QStringLiteral("不接受内嵌用户凭据的音源 URL");
+    if (id.isEmpty() || id.size() > 256) validationError = i18n::t(QStringLiteral("曲目标识无效"));
+    else if (!source.isValid()) validationError = i18n::t(QStringLiteral("音源 URL 格式无效（长度 %1，协议 %2）")).arg(sourceText.size()).arg(source.scheme());
+    else if (source.host().isEmpty()) validationError = i18n::t(QStringLiteral("音源 URL 缺少主机名"));
+    else if (source.scheme() != QStringLiteral("http") && source.scheme() != QStringLiteral("https")) validationError = i18n::t(QStringLiteral("只支持 HTTP/HTTPS 音源缓存"));
+    else if (!source.userInfo().isEmpty()) validationError = i18n::t(QStringLiteral("不接受内嵌用户凭据的音源 URL"));
     if (!validationError.isEmpty()) {
         emit seekAudioCacheFailed(id, validationError);
         return;
@@ -317,7 +318,7 @@ void MusicService::cacheAudioForSeek(const QString &requestedId, const QString &
 
     const QString directory = seekCacheDirectory();
     if (!QDir().mkpath(directory)) {
-        emit seekAudioCacheFailed(id, QStringLiteral("无法创建本地音频缓存目录"));
+        emit seekAudioCacheFailed(id, i18n::t(QStringLiteral("无法创建本地音频缓存目录")));
         return;
     }
     const QByteArray cacheIdentity = endpoint().toUtf8() + '\0' + id.toUtf8();
@@ -336,11 +337,11 @@ void MusicService::cacheAudioForSeek(const QString &requestedId, const QString &
     }
 
     if (!makeSeekCacheSpace(0, path)) {
-        emit seekAudioCacheFailed(id, QStringLiteral("本地音频缓存空间不足"));
+        emit seekAudioCacheFailed(id, i18n::t(QStringLiteral("本地音频缓存空间不足")));
         return;
     }
     if (gate_ && !gate_->allow(NetworkGate::Purpose::Music)) {
-        emit seekAudioCacheFailed(id, QStringLiteral("联网已关闭"));
+        emit seekAudioCacheFailed(id, i18n::t(QStringLiteral("联网已关闭")));
         return;
     }
     seekCacheJob_ = std::make_unique<SeekCacheJob>();
@@ -355,7 +356,7 @@ void MusicService::cacheAudioForSeek(const QString &requestedId, const QString &
     if (!job->file->open(QIODevice::WriteOnly)) {
         const QString message = job->file->errorString();
         seekCacheJob_.reset();
-        emit seekAudioCacheFailed(id, QStringLiteral("无法写入音频缓存：") + message);
+        emit seekAudioCacheFailed(id, i18n::t(QStringLiteral("无法写入音频缓存：%1")).arg(message));
         return;
     }
     job->file->setPermissions(QFile::ReadOwner | QFile::WriteOwner);
@@ -370,7 +371,7 @@ void MusicService::cacheAudioForSeek(const QString &requestedId, const QString &
         seekCacheJob_->total = seekCacheJob_->reply->header(QNetworkRequest::ContentLengthHeader).toLongLong();
         const int status = seekCacheJob_->reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         if (status >= 400) {
-            seekCacheJob_->failure = QStringLiteral("音源服务器返回 HTTP %1").arg(status);
+            seekCacheJob_->failure = i18n::t(QStringLiteral("音源服务器返回 HTTP %1")).arg(status);
             seekCacheJob_->reply->abort();
         }
     });
@@ -381,14 +382,14 @@ void MusicService::cacheAudioForSeek(const QString &requestedId, const QString &
         const qint64 requestedBytes=seekCacheJob_->received + bytes.size();
         if (seekCacheJob_->otherCacheBytes + requestedBytes > kMaxSeekCacheBytes &&
             !makeSeekCacheSpace(requestedBytes, seekCacheJob_->path)) {
-            seekCacheJob_->failure = QStringLiteral("音频缓存超过 512 MiB 上限或磁盘空间不足");
+            seekCacheJob_->failure = i18n::t(QStringLiteral("音频缓存超过 512 MiB 上限或磁盘空间不足"));
             seekCacheJob_->reply->abort();
             return;
         }
         if (seekCacheJob_->otherCacheBytes + requestedBytes > kMaxSeekCacheBytes)
             seekCacheJob_->otherCacheBytes = seekCacheBytes(seekCacheJob_->path);
         if (seekCacheJob_->file->write(bytes) != bytes.size()) {
-            seekCacheJob_->failure = QStringLiteral("写入音频缓存失败：") + seekCacheJob_->file->errorString();
+            seekCacheJob_->failure = i18n::t(QStringLiteral("写入音频缓存失败：%1")).arg(seekCacheJob_->file->errorString());
             seekCacheJob_->reply->abort();
             return;
         }
@@ -409,7 +410,7 @@ void MusicService::cacheAudioForSeek(const QString &requestedId, const QString &
             if ((seekCacheJob_->otherCacheBytes + requestedBytes > kMaxSeekCacheBytes &&
                  !makeSeekCacheSpace(requestedBytes, seekCacheJob_->path)) ||
                 seekCacheJob_->file->write(tail) != tail.size()) {
-                seekCacheJob_->failure = QStringLiteral("写入音频缓存失败：磁盘空间不足");
+                seekCacheJob_->failure = i18n::t(QStringLiteral("写入音频缓存失败：磁盘空间不足"));
             } else {
                 if (seekCacheJob_->otherCacheBytes + requestedBytes > kMaxSeekCacheBytes)
                     seekCacheJob_->otherCacheBytes = seekCacheBytes(seekCacheJob_->path);
@@ -419,15 +420,15 @@ void MusicService::cacheAudioForSeek(const QString &requestedId, const QString &
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         QString failure = seekCacheJob_->failure;
         if (failure.isEmpty() && reply->error() != QNetworkReply::NoError) failure = reply->errorString();
-        if (failure.isEmpty() && status >= 400) failure = QStringLiteral("音源服务器返回 HTTP %1").arg(status);
+        if (failure.isEmpty() && status >= 400) failure = i18n::t(QStringLiteral("音源服务器返回 HTTP %1")).arg(status);
         const QString contentType = reply->header(QNetworkRequest::ContentTypeHeader).toString().toLower();
         if (failure.isEmpty() && (contentType.startsWith(QStringLiteral("text/")) || contentType.contains(QStringLiteral("json"))))
-            failure = QStringLiteral("音源服务器没有返回音频数据");
-        if (failure.isEmpty() && seekCacheJob_->received < 1024) failure = QStringLiteral("音源数据过短，缓存无效");
+            failure = i18n::t(QStringLiteral("音源服务器没有返回音频数据"));
+        if (failure.isEmpty() && seekCacheJob_->received < 1024) failure = i18n::t(QStringLiteral("音源数据过短，缓存无效"));
         const QString id = seekCacheJob_->id;
         const QString path = seekCacheJob_->path;
         const qint64 received = seekCacheJob_->received;
-        if (failure.isEmpty() && !seekCacheJob_->file->commit()) failure = QStringLiteral("提交音频缓存失败：") + seekCacheJob_->file->errorString();
+        if (failure.isEmpty() && !seekCacheJob_->file->commit()) failure = i18n::t(QStringLiteral("提交音频缓存失败：%1")).arg(seekCacheJob_->file->errorString());
         reply->deleteLater();
         seekCacheJob_.reset();
         if (!failure.isEmpty()) {
@@ -448,8 +449,8 @@ void MusicService::resolve(const QString &id) {
         const auto track = data.isEmpty() ? QJsonObject{} : data.first().toObject();
         QUrl url(track.value("url").toString());
         if (error.isEmpty() && (!url.isValid() || url.host().isEmpty() ||
-            (url.scheme() != "http" && url.scheme() != "https"))) error = QStringLiteral("该歌曲暂无音源或播放权限");
-        if (error.isEmpty() && track.value("freeTrialInfo").isObject()) error = QStringLiteral("该歌曲仅提供试听，请检查账号权限");
+            (url.scheme() != "http" && url.scheme() != "https"))) error = i18n::t(QStringLiteral("该歌曲暂无音源或播放权限"));
+        if (error.isEmpty() && track.value("freeTrialInfo").isObject()) error = i18n::t(QStringLiteral("该歌曲仅提供试听，请检查账号权限"));
         if (!error.isEmpty()) { error_ = error; emit changed(); emit sourceFailed(id, error); return; }
         emit sourceReady(id, url);
     });
@@ -479,7 +480,7 @@ void MusicService::checkLogin() {
             error_ = error;
             if (object.value("code").toInt() == 803) {
                 cookie_ = object.value("cookie").toString();
-                account_ = QStringLiteral("已登录"); qrKey_.clear(); qrUrl_.clear();
+                account_ = i18n::t(QStringLiteral("已登录")); qrKey_.clear(); qrUrl_.clear();
                 QDir().mkpath(QFileInfo(credentialPath()).absolutePath());
                 QSaveFile file(credentialPath());
                 if (file.open(QIODevice::WriteOnly)) {
@@ -487,7 +488,7 @@ void MusicService::checkLogin() {
                     file.write(cookie_.toUtf8()); file.commit();
                 }
             } else if (object.value("code").toInt() == 800) {
-                error_ = QStringLiteral("二维码已过期，请重新登录"); qrKey_.clear(); qrUrl_.clear();
+                error_ = i18n::t(QStringLiteral("二维码已过期，请重新登录")); qrKey_.clear(); qrUrl_.clear();
             }
             emit changed();
         });

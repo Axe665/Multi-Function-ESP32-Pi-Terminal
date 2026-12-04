@@ -14,6 +14,11 @@ AdviceTextWriter *AdviceAsyncWorker::ensureWriter()
 
 AdviceAsyncWorker::~AdviceAsyncWorker()
 {
+    // 必须先把常驻子进程停掉再 delete：writer_ 里持有 QProcess（llama-server），
+    // 进程仍在运行时析构 QProcess 会触发 Qt 的
+    // "QProcess: Destroyed while process is still running" 并 abort ——
+    // 退出路径直接崩在析构里，测试进程也是这么挂的。
+    if (writer_) writer_->shutdown();
     delete writer_;
     writer_ = nullptr;
 }

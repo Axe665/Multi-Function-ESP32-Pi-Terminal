@@ -1,4 +1,5 @@
 #include "net/NetworkPolicyController.h"
+#include "i18n/Translations.h"
 
 #include "core/NetworkGate.h"
 #include "security/SessionManager.h"
@@ -142,18 +143,18 @@ QVariantMap NetworkPolicyController::save(const QVariantList &apps,
     return QVariantMap{{QStringLiteral("ok"), false},
                        {QStringLiteral("code"), QStringLiteral("ASYNC_ONLY")},
                        {QStringLiteral("error"),
-                        QStringLiteral("保存已改为异步：请改用 saveAsync 并等待 saveFinished")}};
+                        i18n::t(QStringLiteral("保存已改为异步：请改用 saveAsync 并等待 saveFinished"))}};
 }
 
 void NetworkPolicyController::saveAsync(const QVariantList &apps,
                                         const QVariantList &modules,
                                         const QString &pin) {
     if (saving_) {
-        emit saveFinished(false, QStringLiteral("保存正在进行中"));
+        emit saveFinished(false, i18n::t(QStringLiteral("保存正在进行中")));
         return;
     }
     if (!session_ || !session_->loggedIn() || !session_->isAdmin()) {
-        emit saveFinished(false, QStringLiteral("需要管理员会话"));
+        emit saveFinished(false, i18n::t(QStringLiteral("需要管理员会话")));
         return;
     }
     saving_ = true;
@@ -207,12 +208,12 @@ void NetworkPolicyController::onAdminReauth(bool ok, const QString &code) {
 }
 
 QString NetworkPolicyController::reauthMessage(const QString &code) {
-    if (code == QLatin1String("AUTH_FAILED")) return QStringLiteral("管理员 PIN 验证失败");
-    if (code == QLatin1String("RATE_LIMITED")) return QStringLiteral("尝试次数过多，请稍后再试");
-    if (code == QLatin1String("NOT_AUTHORIZED")) return QStringLiteral("需要管理员会话");
-    if (code == QLatin1String("BUSY")) return QStringLiteral("正在验证，请稍候");
-    if (code == QLatin1String("STALE")) return QStringLiteral("会话已变化，请重试");
-    return code.isEmpty() ? QStringLiteral("管理员 PIN 验证失败") : code;
+    if (code == QLatin1String("AUTH_FAILED")) return i18n::t(QStringLiteral("管理员 PIN 验证失败"));
+    if (code == QLatin1String("RATE_LIMITED")) return i18n::t(QStringLiteral("尝试次数过多，请稍后再试"));
+    if (code == QLatin1String("NOT_AUTHORIZED")) return i18n::t(QStringLiteral("需要管理员会话"));
+    if (code == QLatin1String("BUSY")) return i18n::t(QStringLiteral("正在验证，请稍候"));
+    if (code == QLatin1String("STALE")) return i18n::t(QStringLiteral("会话已变化，请重试"));
+    return code.isEmpty() ? i18n::t(QStringLiteral("管理员 PIN 验证失败")) : code;
 }
 
 void NetworkPolicyController::beginHelperWrite(const QJsonObject &root) {
@@ -222,7 +223,7 @@ void NetworkPolicyController::beginHelperWrite(const QJsonObject &root) {
         // 安全模型不做降级：没有 helper 就拒绝保存（fail-closed）。
         // 开发/部署都必须先把 helper 装到 helperPath_，见 docs/devdocs 的部署步骤。
         finishSave(false,
-                   QStringLiteral("策略 helper 不存在或不可执行：%1（请先安装 net-policy-helper）")
+                   i18n::t(QStringLiteral("策略 helper 不存在或不可执行：%1（请先安装 net-policy-helper）"))
                        .arg(helperPath_));
         return;
     }
@@ -257,12 +258,12 @@ void NetworkPolicyController::beginHelperWrite(const QJsonObject &root) {
             QString::fromLocal8Bit(helper_->readAllStandardError()).trimmed();
         cleanupHelper();
         if (timedOut) {
-            finishSave(false, QStringLiteral("策略 helper 超时"));
+            finishSave(false, i18n::t(QStringLiteral("策略 helper 超时")));
             return;
         }
         if (status != QProcess::NormalExit || exitCode != 0) {
             finishSave(false, stderrText.isEmpty()
-                                  ? QStringLiteral("策略 helper 失败（退出码 %1）").arg(exitCode)
+                                  ? i18n::t(QStringLiteral("策略 helper 失败（退出码 %1）")).arg(exitCode)
                                   : stderrText);
             return;
         }
@@ -278,7 +279,7 @@ void NetworkPolicyController::beginHelperWrite(const QJsonObject &root) {
         if (!helper_ || error != QProcess::FailedToStart) return;
         const QString detail = helper_->errorString();
         cleanupHelper();
-        finishSave(false, QStringLiteral("无法启动策略 helper（pkexec 缺失？）：%1").arg(detail));
+        finishSave(false, i18n::t(QStringLiteral("无法启动策略 helper（pkexec 缺失？）：%1")).arg(detail));
     });
 
     // 8 s 总预算，与旧 waitForFinished(8000) 的上限一致：超时后 kill 并收尾，
@@ -292,7 +293,7 @@ void NetworkPolicyController::beginHelperWrite(const QJsonObject &root) {
         helper_->kill();
         QTimer::singleShot(1000, this, [this] {
             if (!helper_) return;
-            finishSave(false, QStringLiteral("策略 helper 超时"));
+            finishSave(false, i18n::t(QStringLiteral("策略 helper 超时")));
         });
     });
     helperTimeout_->start();

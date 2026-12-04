@@ -32,6 +32,8 @@
 #include "app/TerminalRuntime.h"
 #include "ui/TerminalUi.h"
 #include "SchemeRegistry.h"
+#include "i18n/Translations.h"
+#include <QSettings>
 
 // PGO：instrumented 构建里由 gcov 运行时提供；普通构建里是空弱符号。
 extern "C" void __gcov_dump(void) __attribute__((weak));
@@ -297,7 +299,7 @@ int main(int argc, char **argv) {
         && !qEnvironmentVariableIsEmpty("DISPLAY")
         && !qEnvironmentVariableIsSet("ORANGE_PI_TERMINAL_ALLOW_WAYLAND")) {
         qputenv("QT_QPA_PLATFORM", QByteArrayLiteral("xcb"));
-        qInfo("platform: Wayland 桌面下 QQuickWidget 会偶发卡帧，改用 xcb（XWayland）");
+        qInfo().noquote() << i18n::t(QStringLiteral("platform: Wayland 桌面下 QQuickWidget 会偶发卡帧，改用 xcb（XWayland）"));
     }
 
     // P2-4 的判定要早于 Chromium 参数（software 后端下要补 --disable-gpu），
@@ -329,9 +331,8 @@ int main(int argc, char **argv) {
     const QStringList overriddenTouchEvents =
         eraseChromiumFlag(&chromiumFlags, QStringLiteral("--touch-events"));
     if (!overriddenTouchEvents.isEmpty())
-        qWarning().noquote() << "chromium: 忽略配置里的"
-                             << overriddenTouchEvents.join(QLatin1Char(' '))
-                             << "，触摸终端强制使用 --touch-events=enabled";
+        qWarning().noquote() << i18n::t(QStringLiteral("chromium: 忽略配置里的 %1，触摸终端强制使用 --touch-events=enabled"))
+                                    .arg(overriddenTouchEvents.join(QLatin1Char(' ')));
     chromiumFlags.append(QStringLiteral("--touch-events=enabled"));
 
     // 捏合缩放：只有打开这个开关，Chromium 才把双指手势识别成 pinch-zoom，
@@ -482,6 +483,9 @@ int main(int argc, char **argv) {
     application.setWindowIcon(QIcon(QStringLiteral(":/icons/pi-terminal-icon.svg")));
     application.setOrganizationName("ModularTerminal");
     application.setApplicationName("OrangePiTerminal");
+    // 语言要早于界面与日志生效：这里先按设置读一次；TerminalApplication 里
+    // SystemTools 就绪后还会用 uiLanguage() 再同步一次（以它为准）。
+    i18n::setEnglish(QSettings().value("uiLanguage", QStringLiteral("zh")).toString() == "en");
 
     QCommandLineParser options;
     TerminalOptions::configure(options);
@@ -513,7 +517,7 @@ int main(int argc, char **argv) {
         for (QWindow *w : QGuiApplication::topLevelWindows()) {
             if (w == splash.windowHandle()) continue;
             if (w->isVisible() && w->isExposed()) {
-                splash.note(QStringLiteral("OK: 桌面窗口已呈现，关闭启动日志"));
+                splash.note(i18n::t(QStringLiteral("OK: 桌面窗口已呈现，关闭启动日志")));
                 splash.close();
                 splashWatcher.stop();
                 break;

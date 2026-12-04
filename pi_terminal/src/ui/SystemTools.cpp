@@ -1,4 +1,5 @@
 #include "SystemTools.h"
+#include "i18n/Translations.h"
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -72,7 +73,7 @@ bool SystemTools::tvAutoplay() const {
 QString SystemTools::tvChannelData() const {
     QFile file(QStringLiteral(":/tv/china.json"));
     if (!file.open(QIODevice::ReadOnly)) {
-        qWarning("内置电视频道表缺失: %s", qPrintable(file.fileName()));
+        qWarning().noquote() << i18n::t(QStringLiteral("内置电视频道表缺失: %1")).arg(file.fileName());
         return {};
     }
     return QString::fromUtf8(file.readAll());
@@ -387,6 +388,8 @@ void SystemTools::setUiLanguage(const QString &language) {
     const auto normalized = language == QStringLiteral("en") ? QStringLiteral("en") : QStringLiteral("zh");
     if (uiLanguage() == normalized) return;
     settings_.setValue("uiLanguage", normalized); settings_.sync();
+    // QML 的 I18n 读 uiLanguage 自身切换；C++ 侧（日志/播报/错误提示）靠这里同步。
+    i18n::setEnglish(normalized == QStringLiteral("en"));
     emit changed();
 }
 SystemTools::SystemTools(QObject *p) : QObject(p), speech_(this) {
@@ -429,7 +432,7 @@ SystemTools::SystemTools(QObject *p) : QObject(p), speech_(this) {
                 if (!found) {
                     settings_.remove("ttsOutputDevice");
                     settings_.sync();
-                    log(QStringLiteral("所选播报输出设备已断开，改回跟随系统"));
+                    log(i18n::t(QStringLiteral("所选播报输出设备已断开，改回跟随系统")));
                 }
             }
             emit audioOutputsChanged();
@@ -444,7 +447,7 @@ SystemTools::SystemTools(QObject *p) : QObject(p), speech_(this) {
     });
     connect(&speechProcess_, qOverload<int,QProcess::ExitStatus>(&QProcess::finished), this, [this](int code, QProcess::ExitStatus) {
         speechTimeout_.stop();
-        if (code != 0) log("语音播报失败，请检查音频输出：" + QString::fromUtf8(speechProcess_.readAllStandardError()).left(160));
+        if (code != 0) log(i18n::t(QStringLiteral("语音播报失败，请检查音频输出：%1")).arg(QString::fromUtf8(speechProcess_.readAllStandardError()).left(160)));
         if (speechEngine_ == SpeechFlite) {
             const QString wav = speechWavePath_;
             if (code == 0 && !wav.isEmpty() && QFileInfo::exists(wav)) {
@@ -461,7 +464,7 @@ SystemTools::SystemTools(QObject *p) : QObject(p), speech_(this) {
         if (speechProcess_.state() == QProcess::NotRunning) setSpeechActive(false);
     });
     connect(&speechProcess_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
-        if (error == QProcess::FailedToStart) { speechTimeout_.stop(); pendingSpeech_.clear(); setSpeechActive(false); log("无法启动中文语音引擎"); }
+        if (error == QProcess::FailedToStart) { speechTimeout_.stop(); pendingSpeech_.clear(); setSpeechActive(false); log(i18n::t(QStringLiteral("无法启动中文语音引擎"))); }
     });
     connect(&removableStorage_, &RemovableStorage::changed, this, &SystemTools::removableDevicesChanged);
     connect(&removableStorage_, &RemovableStorage::inserted, this, &SystemTools::removableDeviceInserted);
@@ -470,7 +473,7 @@ SystemTools::SystemTools(QObject *p) : QObject(p), speech_(this) {
     auto *timer = new QTimer(this); timer->setInterval(5000); connect(timer,&QTimer::timeout,this,&SystemTools::refreshStatus); timer->start();
     connect(&bluetooth_,&QBluetoothLocalDevice::hostModeStateChanged,this,[this](auto) { refreshStatus(); });
     connect(&bluetooth_,&QBluetoothLocalDevice::errorOccurred,this,[this](auto error) {
-        log("蓝牙操作失败：" + QString::number(static_cast<int>(error)));
+        log(i18n::t(QStringLiteral("蓝牙操作失败：%1")).arg(static_cast<int>(error)));
         refreshStatus();
     });
     hotspotOpenedByTerminal_ = QFileInfo::exists(hotspotOwnershipMarker());
@@ -855,16 +858,16 @@ QUrl SystemTools::wallpaper() const {
 bool SystemTools::setWallpaper(const QUrl &url) {
     sampledWallpaper_ = QUrl{}; wallpaperSample_ = QImage{};
     if (url.isEmpty()) { settings_.remove("wallpaper");settings_.sync();emit changed();return true; }
-    if (!url.isLocalFile()) { log("壁纸必须是本机图片文件");return false; }
+    if (!url.isLocalFile()) { log(i18n::t(QStringLiteral("壁纸必须是本机图片文件")));return false; }
     const auto path=QFileInfo(url.toLocalFile()).canonicalFilePath();
     QImageReader reader(path);
     const auto size=reader.size();
     if (path.isEmpty() || !reader.canRead() || !size.isValid() || qint64(size.width())*size.height()>100000000) {
-        log("无法设置壁纸：图片无效或尺寸过大");return false;
+        log(i18n::t(QStringLiteral("无法设置壁纸：图片无效或尺寸过大")));return false;
     }
     reader.setAutoTransform(true);
     reader.setScaledSize(size.scaled(QSize(3840,2160),Qt::KeepAspectRatio));
-    if (reader.read().isNull()) { log("无法设置壁纸："+reader.errorString());return false; }
+    if (reader.read().isNull()) { log(i18n::t(QStringLiteral("无法设置壁纸：%1")).arg(reader.errorString()));return false; }
     settings_.setValue("wallpaper",path);settings_.sync();emit changed();return true;
 }
 QColor SystemTools::wallpaperColor(double x, double y, double width, double height) const {
@@ -892,7 +895,7 @@ QColor SystemTools::wallpaperColor(double x, double y, double width, double heig
 }
 bool SystemTools::setFileWallpaper(const QString &relative) {
     const auto path=safePath(relative);
-    if (path.isEmpty()) { log("壁纸文件路径无效");return false; }
+    if (path.isEmpty()) { log(i18n::t(QStringLiteral("壁纸文件路径无效")));return false; }
     return setWallpaper(QUrl::fromLocalFile(path));
 }
 QString SystemTools::fileLocation(const QString &name) const {
@@ -906,12 +909,13 @@ bool SystemTools::createFile(const QString &relative, const QString &text) {
     const auto bytes = text.toUtf8();
     QFile file(path);
     if (path.isEmpty() || bytes.size() > 65536 || !file.open(QIODevice::WriteOnly | QIODevice::NewOnly)) {
-        log("创建失败：路径无效或文件已存在：" + relative); return false;
+        log(i18n::t(QStringLiteral("创建失败：路径无效或文件已存在：%1")).arg(relative)); return false;
     }
     const bool ok = file.write(bytes) == bytes.size();
     file.close();
     if (!ok) QFile::remove(path);
-    log((ok ? "已创建文件：" : "创建文件失败：") + relative);
+    log(ok ? i18n::t(QStringLiteral("已创建文件：%1")).arg(relative)
+          : i18n::t(QStringLiteral("创建文件失败：%1")).arg(relative));
     return ok;
 }
 void SystemTools::rememberFile(const QString &relative) {
@@ -944,24 +948,27 @@ QString SystemTools::safePath(const QString &relative, bool creating) const {
 }
 bool SystemTools::write(const QString &relative, const QString &text) {
     const auto path = safePath(relative, true); const auto data = text.toUtf8();
-    if (path.isEmpty() || data.size() > 65536) { log("保存失败：路径无效或文本超过 64 KiB"); return false; }
+    if (path.isEmpty() || data.size() > 65536) { log(i18n::t(QStringLiteral("保存失败：路径无效或文本超过 64 KiB"))); return false; }
     QSaveFile file(path);
-    if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit()) { log("保存失败：" + file.errorString()); return false; }
-    log("已保存：" + relative); return true;
+    if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit()) { log(i18n::t(QStringLiteral("保存失败：%1")).arg(file.errorString())); return false; }
+    log(i18n::t(QStringLiteral("已保存：%1")).arg(relative)); return true;
 }
 bool SystemTools::makeDirectory(const QString &relative) {
     const auto path = safePath(relative, true); const bool ok = !path.isEmpty() && QDir().mkdir(path);
-    log((ok ? "已创建目录：" : "创建目录失败：") + relative); return ok;
+    log(ok ? i18n::t(QStringLiteral("已创建目录：%1")).arg(relative)
+          : i18n::t(QStringLiteral("创建目录失败：%1")).arg(relative)); return ok;
 }
 bool SystemTools::rename(const QString &from, const QString &to) {
     const auto source = safePath(from), target = safePath(to, true);
     const bool ok = !source.isEmpty() && !target.isEmpty() && !QFileInfo::exists(target) && QDir().rename(source, target);
-    log((ok ? "已重命名：" : "重命名失败：") + from); return ok;
+    log(ok ? i18n::t(QStringLiteral("已重命名：%1")).arg(from)
+          : i18n::t(QStringLiteral("重命名失败：%1")).arg(from)); return ok;
 }
 bool SystemTools::remove(const QString &relative) {
     const auto path = safePath(relative);
     const bool ok = !path.isEmpty() && (QFileInfo(path).isDir() ? QDir().rmdir(path) : QFile::remove(path));
-    log((ok ? "已删除：" : "删除失败（目录必须为空）：") + relative); return ok;
+    log(ok ? i18n::t(QStringLiteral("已删除：%1")).arg(relative)
+          : i18n::t(QStringLiteral("删除失败（目录必须为空）：%1")).arg(relative)); return ok;
 }
 QVariantList SystemTools::files(const QString &relative) const {
     const auto path = relative.startsWith("@usb/") ? removableStorage_.resolve(relative, false, true)
@@ -1022,9 +1029,10 @@ bool SystemTools::editable(const QString &relative) const {
 }
 bool SystemTools::openWithDefault(const QString &relative) {
     const auto path = safePath(relative);
-    if (path.isEmpty() || !QFileInfo(path).isFile()) { log("无法打开：文件路径无效"); return false; }
+    if (path.isEmpty() || !QFileInfo(path).isFile()) { log(i18n::t(QStringLiteral("无法打开：文件路径无效"))); return false; }
     const bool opened = QDesktopServices::openUrl(QUrl::fromLocalFile(path));
-    log(opened ? "已调用系统默认应用：" + relative : "系统默认应用打开失败：" + relative);
+    log(opened ? i18n::t(QStringLiteral("已调用系统默认应用：%1")).arg(relative)
+               : i18n::t(QStringLiteral("系统默认应用打开失败：%1")).arg(relative));
     return opened;
 }
 QString SystemTools::network() const {
@@ -1152,11 +1160,11 @@ QString SystemTools::voiceDisplayName(const QString &id) const {
 }
 bool SystemTools::voiceAvailable(const QString &id) const { return fliteReady(id); }
 void SystemTools::setVoice(const QString &id) {
-    if (!fliteReady(id)) { log(QStringLiteral("语音音色不可用：") + id); return; }
+    if (!fliteReady(id)) { log(i18n::t(QStringLiteral("语音音色不可用：%1")).arg(id)); return; }
     if (voiceId() == id) return;
     settings_.setValue("ttsVoice", id);
     settings_.sync();
-    log(QStringLiteral("语音播报已切换到 ") + voiceDisplayName(id));
+    log(i18n::t(QStringLiteral("语音播报已切换到 %1")).arg(voiceDisplayName(id)));
     emit voiceChanged();
 }
 void SystemTools::setVoiceTestMode(bool enabled) {
@@ -1171,14 +1179,15 @@ void SystemTools::setVoiceTestMode(bool enabled) {
         }
     }
     settings_.sync();
-    log(enabled ? QStringLiteral("已开启语音播报测试模式") : QStringLiteral("已关闭语音播报测试模式"));
+    log(enabled ? i18n::t(QStringLiteral("已开启语音播报测试模式"))
+                : i18n::t(QStringLiteral("已关闭语音播报测试模式")));
     emit voiceChanged();
 }
 void SystemTools::speakWithVoice(const QString &text, const QString &id) {
     if (!settings_.value("speech", true).toBool()) return;
     const QString trimmed = truncateForSpeech(text);
     if (trimmed.trimmed().isEmpty()) return;
-    if (!fliteReady(id)) { log(QStringLiteral("语音音色不可用：") + id); return; }
+    if (!fliteReady(id)) { log(i18n::t(QStringLiteral("语音音色不可用：%1")).arg(id)); return; }
     if (speechProcess_.state() != QProcess::NotRunning) {
         // 连续播报时不要在主线程等旧进程退出；kill 后由 finished 信号收尾。
         speechProcess_.kill();
@@ -1208,7 +1217,7 @@ void SystemTools::speakWithVoice(const QString &text, const QString &id) {
                                          QStringLiteral("-t"), trimmed});
 }
 void SystemTools::previewVoice(const QString &id) {
-    speakWithVoice(QStringLiteral("你好，这是当前音色试听效果。"), id);
+    speakWithVoice(i18n::t(QStringLiteral("你好，这是当前音色试听效果。")), id);
 }
 bool SystemTools::speechReady() const { return fliteReady(voiceId()); }
 
@@ -1225,7 +1234,7 @@ void SystemTools::speak(const QString &s) {
         if (speech_.state() == QTextToSpeech::Error || speech_.state() == QTextToSpeech::Ready) setSpeechActive(false);
         return;
     }
-    log("中文语音引擎不可用：缺少 flite 音色或 espeak-ng");
+    log(i18n::t(QStringLiteral("中文语音引擎不可用：缺少 flite 音色或 espeak-ng")));
 }
 void SystemTools::playSpeechWave(const QString &path) {
     if (speechSound_ == nullptr) {
@@ -1273,7 +1282,8 @@ void SystemTools::setAudioOutputDevice(const QString &id) {
     if (id.isEmpty()) settings_.remove("ttsOutputDevice");
     else settings_.setValue("ttsOutputDevice", id);
     settings_.sync();
-    log(id.isEmpty() ? QStringLiteral("播报输出跟随系统") : QStringLiteral("播报输出已选择 ") + audioOutputName());
+    log(id.isEmpty() ? i18n::t(QStringLiteral("播报输出跟随系统"))
+                     : i18n::t(QStringLiteral("播报输出已选择 %1")).arg(audioOutputName()));
     emit audioOutputsChanged();
 }
 void SystemTools::bindDefaultAudioOutput() {
@@ -1284,7 +1294,7 @@ void SystemTools::bindDefaultAudioOutput() {
     if (output.isNull()) return;  // 设备切换瞬间可能为空，保留上一次绑定
     if (speechSound_->audioDevice().id() == output.id()) return;
     speechSound_->setAudioDevice(output);
-    log(QStringLiteral("语音输出切换到 ") + output.description());
+    log(i18n::t(QStringLiteral("语音输出切换到 %1")).arg(output.description()));
 }
 void SystemTools::finishSpeechAudio() {
     if (!speechWavePath_.isEmpty()) {
@@ -1452,9 +1462,9 @@ void SystemTools::refreshStatus() {
     if (!hotspotBusy_ && !hotspotQueryBusy_) queryHotspot();
 }
 void SystemTools::setBluetoothEnabled(bool enabled) {
-    if(!bluetooth_.isValid()) {log("未检测到蓝牙适配器");return;}
+    if(!bluetooth_.isValid()) {log(i18n::t(QStringLiteral("未检测到蓝牙适配器")));return;}
     if(enabled) bluetooth_.powerOn();else bluetooth_.setHostMode(QBluetoothLocalDevice::HostPoweredOff);
-    log(enabled?"已请求开启蓝牙":"已请求关闭蓝牙");
+    log(enabled?i18n::t(QStringLiteral("已请求开启蓝牙")):i18n::t(QStringLiteral("已请求关闭蓝牙")));
     QTimer::singleShot(300,this,&SystemTools::refreshStatus);
 }
 void SystemTools::remember(const QString &url) {
@@ -1617,7 +1627,7 @@ void SystemTools::completeDisconnectWifi(const QString &iface) {
     if (iface.isEmpty()) {
         wifiConnecting_ = false;
         emit wifiConnectingChanged();
-        emit wifiConnectFinished(false, QStringLiteral("没有找到无线网卡"));
+        emit wifiConnectFinished(false, i18n::t(QStringLiteral("没有找到无线网卡")));
         return;
     }
     auto *process = new QProcess(this);
@@ -1634,7 +1644,7 @@ void SystemTools::completeDisconnectWifi(const QString &iface) {
         process->deleteLater();
         wifiConnecting_ = false;
         emit wifiConnectingChanged();
-        emit wifiConnectFinished(false, QStringLiteral("断开失败"));
+        emit wifiConnectFinished(false, i18n::t(QStringLiteral("断开失败")));
     });
     // 10 s 兜底，避免按钮一直转。
     QTimer::singleShot(10000, process, [process] {
@@ -1673,7 +1683,7 @@ void SystemTools::resumeBackground()
 
 void SystemTools::hotspot(bool enabled) {
     if (!enabled && (!hotspotLeases_.isEmpty() || !pendingHotspotLeases_.isEmpty())) {
-        log("当前模块会话仍需要热点，暂不关闭");
+        log(i18n::t(QStringLiteral("当前模块会话仍需要热点，暂不关闭")));
         return;
     }
     if (enabled) hotspotUserPinned_ = true;
@@ -1760,7 +1770,7 @@ void SystemTools::setHotspot(bool enabled, std::function<void(bool, bool)> done)
     auto activate=[this,enabled,done](bool known, bool active) {
         if (known && active == enabled) {
             hotspotBusy_ = false; emit changed();
-            log(enabled ? "热点已开启" : "热点已关闭");
+            log(enabled ? i18n::t(QStringLiteral("热点已开启")) : i18n::t(QStringLiteral("热点已关闭")));
             if (done) done(true, active);
             QTimer::singleShot(0, this, &SystemTools::processHotspotLeaseRequests);
             return;
@@ -1773,9 +1783,11 @@ void SystemTools::setHotspot(bool enabled, std::function<void(bool, bool)> done)
             p->deleteLater();
             queryHotspot([this,enabled,code,error,timedOut,done](bool known,bool active) {
                 hotspotBusy_=false;emit changed();
-                if (*timedOut) log("热点操作超时，请检查NetworkManager");
-                else if (known && active==enabled) log(enabled?"热点已开启":"热点已关闭");
-                else log("热点操作未完成："+(error.isEmpty()?QString(code?"NetworkManager返回失败":"无法确认实际状态"):error.left(240)));
+                if (*timedOut) log(i18n::t(QStringLiteral("热点操作超时，请检查NetworkManager")));
+                else if (known && active==enabled) log(enabled?i18n::t(QStringLiteral("热点已开启")):i18n::t(QStringLiteral("热点已关闭")));
+                else log(i18n::t(QStringLiteral("热点操作未完成：%1")).arg(error.isEmpty()
+                    ? i18n::t(code ? QStringLiteral("NetworkManager返回失败") : QStringLiteral("无法确认实际状态"))
+                    : error.left(240)));
                 refreshStatus();
                 if (done) done(known && active == enabled, active);
                 QTimer::singleShot(0, this, &SystemTools::processHotspotLeaseRequests);
@@ -1783,7 +1795,7 @@ void SystemTools::setHotspot(bool enabled, std::function<void(bool, bool)> done)
         });
         connect(p,&QProcess::errorOccurred,this,[this,p,done,enabled](auto error) {
             if(error!=QProcess::FailedToStart)return;
-            hotspotBusy_=false;emit changed();log("热点进程无法启动："+p->errorString());p->deleteLater();
+            hotspotBusy_=false;emit changed();log(i18n::t(QStringLiteral("热点进程无法启动：%1")).arg(p->errorString()));p->deleteLater();
             if (done) done(false, hotspotActive_);
             QTimer::singleShot(0, this, &SystemTools::processHotspotLeaseRequests);
         });
@@ -1802,7 +1814,7 @@ void SystemTools::setHotspot(bool enabled, std::function<void(bool, bool)> done)
 void SystemTools::requestPowerAction(const QString &action) {
     if (powerActionBusy_) return;
     const QString command = action == "poweroff" ? "poweroff" : action == "reboot" ? "reboot" : QString{};
-    if (command.isEmpty()) { log("拒绝未知电源操作"); return; }
+    if (command.isEmpty()) { log(i18n::t(QStringLiteral("拒绝未知电源操作"))); return; }
     powerActionBusy_ = true; emit changed();
     auto *process = new QProcess(this);
     auto *timeout = new QTimer(process); timeout->setSingleShot(true); timeout->setInterval(8000);
@@ -1814,15 +1826,15 @@ void SystemTools::requestPowerAction(const QString &action) {
             timeout->stop();
             const QString error=QString::fromUtf8(process->readAllStandardError()).trimmed().left(240);
             powerActionBusy_=false; emit changed();
-            if (exitCode==0) log(command=="poweroff"?"已向系统提交关机请求":"已向系统提交重启请求");
-            else log("电源操作失败（sudo/systemctl权限不足或系统拒绝）："+
-                     (error.isEmpty()?QString("退出码 %1").arg(exitCode):error));
+            if (exitCode==0) log(command=="poweroff"?i18n::t(QStringLiteral("已向系统提交关机请求")):i18n::t(QStringLiteral("已向系统提交重启请求")));
+            else log(i18n::t(QStringLiteral("电源操作失败（sudo/systemctl权限不足或系统拒绝）：%1"))
+                         .arg(error.isEmpty() ? i18n::t(QStringLiteral("退出码 %1")).arg(exitCode) : error));
             process->deleteLater();
         });
     connect(process, &QProcess::errorOccurred, this, [this,process,timeout](QProcess::ProcessError error) {
         if (error != QProcess::FailedToStart) return;
         timeout->stop(); powerActionBusy_=false; emit changed();
-        log("无法启动sudo，未执行电源操作"); process->deleteLater();
+        log(i18n::t(QStringLiteral("无法启动sudo，未执行电源操作"))); process->deleteLater();
     });
     // Fixed executable and strict action allowlist; -n avoids hidden prompts.
     process->start("sudo", {"-n", "/usr/bin/systemctl", command});

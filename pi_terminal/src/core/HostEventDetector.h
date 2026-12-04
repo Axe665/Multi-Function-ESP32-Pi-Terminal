@@ -1,4 +1,6 @@
 #pragma once
+
+#include "i18n/Translations.h"
 #include <QObject>
 #include <QJsonObject>
 #include <QRegularExpression>
@@ -34,7 +36,7 @@ public:
             const qint64 nowReject = QDateTime::currentMSecsSinceEpoch();
             if (controlEvent && nowReject - lastRejectLog >= 2000) {
                 lastRejectLog = nowReject;
-                qWarning().noquote() << "PBR event: p0-control-v1 校验拒绝" << result.reason
+                qWarning().noquote() << i18n::t(QStringLiteral("PBR event: p0-control-v1 校验拒绝")) << result.reason
                                      << "event=" << rejectedName
                                      << "event_id=" << event.value("event_id").toDouble()
                                      << "bridge_id=" << event.value("bridge_id").toString()
@@ -87,7 +89,7 @@ public slots:
                 const qint64 nowSeqReject = QDateTime::currentMSecsSinceEpoch();
                 if (nowSeqReject - lastSeqRejectLog >= 2000) {
                     lastSeqRejectLog = nowSeqReject;
-                    qWarning().noquote() << "PBR event: 按 instance 的序号窗口拒绝"
+                    qWarning().noquote() << i18n::t(QStringLiteral("PBR event: 按 instance 的序号窗口拒绝"))
                                          << "instance=" << instance
                                          << "seq=" << sequence
                                          << "last=" << last_.value(instance);

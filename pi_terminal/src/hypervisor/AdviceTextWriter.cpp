@@ -1,4 +1,5 @@
 #include "hypervisor/AdviceTextWriter.h"
+#include "i18n/Translations.h"
 
 #include <QDateTime>
 #include <QDir>
@@ -399,15 +400,15 @@ QString AdviceTextWriter::ruleTemplate(const Input &input)
     // 措辞按「跟人说话」写：不写「基线偏离」「呈持续变化」这类统计口径，
     // 用户看到的是提醒，不是实验结果。（测试只要求 5 句互不相同且含指标名。）
     if (std::fabs(input.baselineZ) >= 2.0)
-        return QStringLiteral("「%1」和最近一周比差得有点多，最好尽快再测一次。").arg(name);
+        return i18n::t(QStringLiteral("「%1」和最近一周比差得有点多，最好尽快再测一次。")).arg(name);
     if (std::fabs(input.baselineZ) >= 1.0)
-        return QStringLiteral("「%1」比最近一周的平均值偏了一些，留意下，再测一次看看。").arg(name);
+        return i18n::t(QStringLiteral("「%1」比最近一周的平均值偏了一些，留意下，再测一次看看。")).arg(name);
     if (std::fabs(input.window.slope) >= 0.5)
-        return QStringLiteral("「%1」这一小时一直在往一个方向走，建议再测一次。").arg(name);
+        return i18n::t(QStringLiteral("「%1」这一小时一直在往一个方向走，建议再测一次。")).arg(name);
     if (input.window.std > 0 && input.window.mean != 0
         && input.window.std / std::fabs(input.window.mean) >= 0.15)
-        return QStringLiteral("「%1」忽高忽低，安静坐一会儿重测会更准。").arg(name);
-    return QStringLiteral("「%1」很平稳，按平时的节奏留意就行。").arg(name);
+        return i18n::t(QStringLiteral("「%1」忽高忽低，安静坐一会儿重测会更准。")).arg(name);
+    return i18n::t(QStringLiteral("「%1」很平稳，按平时的节奏留意就行。")).arg(name);
 }
 
 AdviceTextWriter::Result AdviceTextWriter::write(const Input &input, int timeoutMs)

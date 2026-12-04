@@ -1,4 +1,5 @@
 #include "core/HypervisorClient.h"
+#include "i18n/Translations.h"
 
 #include "core/FileApiBroker.h"
 #include "core/NetworkGate.h"
@@ -101,7 +102,7 @@ HypervisorClient::HypervisorClient(QObject *parent) : QObject(parent)
             // 云端不可用：把刚才压住的本地结果放出来，并明确告诉用户
             // 「本次由终端本地生成」—— 不能让它在云端失败后静默顶上本地文案，
             // 那样用户会误以为看的是云端建议。
-            cloudFallbackNotice_ = QStringLiteral("云端不可用，本次由终端本地生成");
+            cloudFallbackNotice_ = i18n::t(QStringLiteral("云端不可用，本次由终端本地生成"));
             if (deferLocalAdvice_) {
                 deferLocalAdvice_ = false;
                 if (!deferredLocalAdvice_.isEmpty()) {
@@ -1067,7 +1068,7 @@ QVariantMap HypervisorClient::requestLocalAdvice(bool userInitiated)
     // 配了边但判定不可用（上次出端失败过 / 通道关 / 个性化关）：这一轮从
     // 一开始就是端本地生成，必须当场说明，否则用户以为云端一直在工作。
     if (!deferLocalAdvice_ && userInitiated && l1out_ && l1out_->configured())
-        cloudFallbackNotice_ = QStringLiteral("云端不可用，本次由终端本地生成");
+        cloudFallbackNotice_ = i18n::t(QStringLiteral("云端不可用，本次由终端本地生成"));
     else
         cloudFallbackNotice_.clear();
     if (!connected_)
@@ -1805,12 +1806,12 @@ bool HypervisorClient::cloudAdviceAvailable() const
 QString HypervisorClient::cloudAdviceUnavailableReason() const
 {
     if (!l1out_ || !l1out_->configured())
-        return QStringLiteral("未发现边或边端点未配置");
+        return i18n::t(QStringLiteral("未发现边或边端点未配置"));
     // 通道未授权时云推理同样跑不起来（§4.7 的门控）。
     if (!gate_ || !gate_->allow(QStringLiteral("advice")))
-        return QStringLiteral("联网权限未开放「智能建议」通道");
+        return i18n::t(QStringLiteral("联网权限未开放「智能建议」通道"));
     if (privacy_ && !privacy_->personalizationEnabled())
-        return QStringLiteral("个性化分析已关闭");
+        return i18n::t(QStringLiteral("个性化分析已关闭"));
     return QString();
 }
 
@@ -1913,8 +1914,8 @@ bool HypervisorClient::nightAdviceAvailable() const
 QString HypervisorClient::nightAdviceUnavailableReason() const
 {
     if (!cloudAdviceInUse()) return QString();
-    return QStringLiteral("边在线且已开启自动云推理，夜间建议由边/云端生成；"
-                          "要改用端侧夜间推理，请先关闭「自动云推理」");
+    return i18n::t(QStringLiteral("边在线且已开启自动云推理，夜间建议由边/云端生成；"
+                                   "要改用端侧夜间推理，请先关闭「自动云推理」"));
 }
 
 void HypervisorClient::setMorningCloudBatch(bool on)

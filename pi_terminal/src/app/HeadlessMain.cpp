@@ -3,6 +3,7 @@
 //   orange_pi_terminal_headless --data-root /tmp/orpi-headless --users 10 \
 //       --interval 30 --pin 246810 --rounds 1
 #include "core/ConnectionManager.h"
+#include "i18n/Translations.h"
 #include "core/HypervisorClient.h"
 #include "core/ModuleDataApi.h"
 #include "core/PrivacySettings.h"
@@ -99,7 +100,7 @@ int main(int argc, char **argv)
     parser.process(app);
 #if !defined(TERMINAL_ALLOW_USER_ROTATE) || TERMINAL_ALLOW_USER_ROTATE == 0
     if (parser.isSet(rotateOption)) {
-        qCritical("headless: --user-rotate 只在测试构建可用");
+        qCritical().noquote() << i18n::t(QStringLiteral("headless: --user-rotate 只在测试构建可用"));
         return 2;
     }
 #endif
@@ -126,9 +127,9 @@ int main(int argc, char **argv)
     ConnectionManager connection;
     if (parser.isSet(moduleConfigOption) && !parser.value(moduleConfigOption).isEmpty()) {
         if (connection.configure(parser.value(moduleConfigOption)))
-            logLine(QStringLiteral("模块配置已加载：%1").arg(parser.value(moduleConfigOption)));
+            logLine(i18n::t(QStringLiteral("模块配置已加载：%1")).arg(parser.value(moduleConfigOption)));
         else
-            logLine(QStringLiteral("模块配置不可用（继续，模块链路可能无法加载）：%1")
+            logLine(i18n::t(QStringLiteral("模块配置不可用（继续，模块链路可能无法加载）：%1"))
                         .arg(parser.value(moduleConfigOption)));
     }
     // 模块观测写当前用户的加密库，与 GUI 宿主同一条约定（报告 §6.1）。
@@ -148,26 +149,26 @@ int main(int argc, char **argv)
     if (adminId.isEmpty()) {
         adminId = users.createInitialAdmin(QStringLiteral("Headless Admin"), pin);
         if (adminId.isEmpty()) {
-            logLine(QStringLiteral("无法创建初始管理员（PIN 需符合策略）"));
+            logLine(i18n::t(QStringLiteral("无法创建初始管理员（PIN 需符合策略）")));
             return 2;
         }
-        logLine(QStringLiteral("已创建管理员 %1").arg(adminId));
+        logLine(i18n::t(QStringLiteral("已创建管理员 %1")).arg(adminId));
     }
     QList<security::UserService::PublicUser> roster = users.listUsers();
     while (roster.size() < userCount) {
         const QString created = users.createUser(adminId,
             QStringLiteral("headless-%1").arg(roster.size() + 1, 2, 10, QLatin1Char('0')), pin);
         if (created.isEmpty()) {
-            logLine(QStringLiteral("创建用户失败，停在 %1 个").arg(roster.size()));
+            logLine(i18n::t(QStringLiteral("创建用户失败，停在 %1 个")).arg(roster.size()));
             break;
         }
         roster = users.listUsers();
     }
     if (roster.isEmpty()) {
-        logLine(QStringLiteral("没有可用用户"));
+        logLine(i18n::t(QStringLiteral("没有可用用户")));
         return 2;
     }
-    logLine(QStringLiteral("用户数=%1，轮换间隔=%2 s，轮数=%3，根目录=%4")
+    logLine(i18n::t(QStringLiteral("用户数=%1，轮换间隔=%2 s，轮数=%3，根目录=%4"))
                 .arg(roster.size())
                 .arg(intervalSeconds)
                 .arg(rounds == 0 ? QStringLiteral("∞") : QString::number(rounds))
@@ -198,9 +199,9 @@ int main(int argc, char **argv)
     const QString bridgeDevice = parser.value(bridgeDeviceOption);
     if (!bridgeDevice.isEmpty()) {
         if (connection.start(bridgeDevice))
-            logLine(QStringLiteral("控制桥已打开：%1").arg(bridgeDevice));
+            logLine(i18n::t(QStringLiteral("控制桥已打开：%1")).arg(bridgeDevice));
         else
-            logLine(QStringLiteral("控制桥打开失败（模块链路不可用）：%1").arg(bridgeDevice));
+            logLine(i18n::t(QStringLiteral("控制桥打开失败（模块链路不可用）：%1")).arg(bridgeDevice));
     }
 
     int index = 0;
@@ -215,7 +216,7 @@ int main(int argc, char **argv)
         // SessionManager::login 成功返回空串，失败返回错误码。
         const QString error = session.login(user.userId, pin);
         if (!error.isEmpty()) {
-            logLine(QStringLiteral("登录失败 user=%1 code=%2").arg(user.userId, error));
+            logLine(i18n::t(QStringLiteral("登录失败 user=%1 code=%2")).arg(user.userId, error));
         } else {
             if (!groupAnalyticsAudited && session.database() && session.database()->audit()) {
                 session.database()->audit()->record(
@@ -280,7 +281,7 @@ int main(int argc, char **argv)
             ++completedRounds;
             if (rounds > 0 && completedRounds >= rounds) {
                 logLine(QStringLiteral("rss_kb=%1").arg(selfRssKb()));
-                logLine(QStringLiteral("完成 %1 轮，退出").arg(completedRounds));
+                logLine(i18n::t(QStringLiteral("完成 %1 轮，退出")).arg(completedRounds));
                 session.logout();
                 QTimer::singleShot(0, &app, &QCoreApplication::quit);
             }

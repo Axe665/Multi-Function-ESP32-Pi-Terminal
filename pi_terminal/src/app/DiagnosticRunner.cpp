@@ -1,4 +1,5 @@
 #include "DiagnosticRunner.h"
+#include "i18n/Translations.h"
 
 #include "core/TestRunner.h"
 
@@ -213,7 +214,7 @@ void schedule(const QCommandLineParser &options, QObject *root, QQuickWindow *wi
                 }
                 if (spec.contains("duckPreview")) {
                     systemTools.setDuckMediaForSpeech(spec.value("duckPreview").toBool());
-                    systemTools.speak(QStringLiteral("正在测试系统语音播报，音乐和视频应根据设置自动降低音量，播报结束后恢复。"));
+                    systemTools.speak(i18n::t(QStringLiteral("正在测试系统语音播报，音乐和视频应根据设置自动降低音量，播报结束后恢复。")));
                     // Change the user's desired state DURING speech. Recovery
                     // must not restore a stale volume or restart paused media.
                     QTimer::singleShot(1200,root,[root] {

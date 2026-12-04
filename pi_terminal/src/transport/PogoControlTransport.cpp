@@ -1,4 +1,5 @@
 #include "PogoControlTransport.h"
+#include "i18n/Translations.h"
 #include "../protocol/pibridge_protocol.h"
 #include "../protocol/control_event.h"
 #include "../protocol/pbr_handshake.h"
@@ -195,10 +196,10 @@ void PogoControlTransport::readAvailable() {
                 const qint64 nowSeqReject = QDateTime::currentMSecsSinceEpoch();
                 if (nowSeqReject - lastSeqRejectLog >= 1000) {
                     lastSeqRejectLog = nowSeqReject;
-                    qWarning().noquote() << "PBR1 frame: 接收序号被拒 seq=" << sequence
+                    qWarning().noquote() << i18n::t(QStringLiteral("PBR1 frame: 接收序号被拒 seq=")) << sequence
                                          << "last=" << lastReceiveSequence_
                                          << "distance=" << distance
-                                         << "（对端可能已重启）";
+                                         << i18n::t(QStringLiteral("（对端可能已重启）"));
                 }
                 continue;
             }
@@ -250,8 +251,8 @@ void PogoControlTransport::readAvailable() {
                     if (!warnedNoKey) {
                         warnedNoKey = true;
                         qWarning().noquote()
-                            << "PBR event: 已认证但 bridgeToPiKey_ 长度=" << bridgeToPiKey_.size()
-                            << "（应为 32），丢弃加密帧";
+                            << i18n::t(QStringLiteral("PBR event: 已认证但 bridgeToPiKey_ 长度=")) << bridgeToPiKey_.size()
+                            << i18n::t(QStringLiteral("（应为 32），丢弃加密帧"));
                     }
                     continue;
                 }
@@ -273,8 +274,8 @@ void PogoControlTransport::readAvailable() {
                         if (!warnedPlainLinkEvent) {
                             warnedPlainLinkEvent = true;
                             qWarning().noquote()
-                                << "PBR event: 明文" << plainName
-                                << "（旧固件不支持加密业务帧），按兼容路径处理";
+                                << i18n::t(QStringLiteral("PBR event: 明文")) << plainName
+                                << i18n::t(QStringLiteral("（旧固件不支持加密业务帧），按兼容路径处理"));
                         }
                         QJsonObject forwarded = plainEvent;
                         forwarded[QStringLiteral("_plaintext")] = true;
@@ -309,13 +310,13 @@ void PogoControlTransport::readAvailable() {
                     const qint64 nowOpen = QDateTime::currentMSecsSinceEpoch();
                     if (openLogBudget > 0) {
                         --openLogBudget;
-                        qInfo().noquote() << "PBR event: 解密成功 auth_seq="
+                        qInfo().noquote() << i18n::t(QStringLiteral("PBR event: 解密成功 auth_seq="))
                                           << qulonglong(envelope.authSeq)
                                           << "len=" << plaintext.size()
                                           << "plain=" << plaintext.left(160);
                     } else if (nowOpen - lastOpenLog >= 1000) {
                         lastOpenLog = nowOpen;
-                        qInfo().noquote() << "PBR event: 解密成功 auth_seq="
+                        qInfo().noquote() << i18n::t(QStringLiteral("PBR event: 解密成功 auth_seq="))
                                           << qulonglong(envelope.authSeq)
                                           << "len=" << plaintext.size()
                                           << "event=" << PiBridge::event(plaintext)
@@ -328,7 +329,7 @@ void PogoControlTransport::readAvailable() {
                 if (seqVerdict != ReplayGuard::Verdict::Accepted) {
                     // 序号被拒 = 帧被整条丢弃。必须留下 verdict，否则表现为
                     // 「bridge 一直发、Pi 一直没反应」。
-                    qWarning().noquote() << "PBR event: auth_seq 被拒 verdict="
+                    qWarning().noquote() << i18n::t(QStringLiteral("PBR event: auth_seq 被拒 verdict="))
                                          << int(seqVerdict)
                                          << "auth_seq=" << qulonglong(envelope.authSeq)
                                          << "last_accepted=" << qulonglong(replay_.lastAccepted());
@@ -389,7 +390,7 @@ void PogoControlTransport::readAvailable() {
                 const qint64 nowEmpty = QDateTime::currentMSecsSinceEpoch();
                 if (nowEmpty - lastEmptyLog >= 1000) {
                     lastEmptyLog = nowEmpty;
-                    qWarning().noquote() << "PBR event: 解密后不是合法 JSON"
+                    qWarning().noquote() << i18n::t(QStringLiteral("PBR event: 解密后不是合法 JSON"))
                                          << plaintext.left(120);
                 }
                 continue;
@@ -415,7 +416,7 @@ void PogoControlTransport::readAvailable() {
                 if (!warnedNoUptime) {
                     warnedNoUptime = true;
                     qWarning().noquote()
-                        << "PBR event: bridge 事件缺少 uptime_ms（旧固件），跳过 TTL 判龄";
+                        << i18n::t(QStringLiteral("PBR event: bridge 事件缺少 uptime_ms（旧固件），跳过 TTL 判龄"));
                 }
             }
             if (eventName != QLatin1String("ack") && hasSenderClock) {
@@ -464,7 +465,7 @@ void PogoControlTransport::readAvailable() {
                 const auto verdict = dedup_.check(dedupKey);
                 if (verdict == EventDedup::Verdict::Duplicate) {
                     // 重复事件：回 duplicate，不重复分派。
-                    qInfo().noquote() << "PBR event: 重复事件 event_id="
+                    qInfo().noquote() << i18n::t(QStringLiteral("PBR event: 重复事件 event_id="))
                                       << event.value("event_id").toDouble();
                     emit controlEvent(QJsonObject{{"event", "ack"},
                                                   {"ack_event_id", event.value("event_id")},
@@ -478,7 +479,7 @@ void PogoControlTransport::readAvailable() {
             }
 
             event["_bridge_sequence"] = double(sequence);
-            qInfo().noquote() << "PBR event: 分派 event="
+            qInfo().noquote() << i18n::t(QStringLiteral("PBR event: 分派 event="))
                               << event.value("event").toString()
                               << "event_id=" << event.value("event_id").toDouble();
             emit controlEvent(event);

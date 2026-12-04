@@ -1,4 +1,5 @@
 #include "ViperBrowserController.h"
+#include "i18n/Translations.h"
 
 #include "BrowserApplication.h"
 #include "BookmarkManager.h"
@@ -138,7 +139,7 @@ void ViperBrowserController::ensurePrivateDir(const QString &path) const
     if (path.isEmpty())
         return;
     if (!QDir().mkpath(path)) {
-        qWarning("browser profile: 无法创建目录 %s", qPrintable(path));
+        qWarning().noquote() << i18n::t(QStringLiteral("browser profile: 无法创建目录 %1")).arg(path);
         return;
     }
     // 访客目录与配置目录里是未加密的会话数据，权限收到 0700（默认会是 0755，
@@ -172,7 +173,7 @@ void ViperBrowserController::setGuestProfile(bool guest, const QString &guestId)
         if (safeId.isEmpty()) {
             // 参数非法：不更新状态，保持与真实情况一致，
             // 免得下次真正的切换被误判成「身份没变」而整段跳过。
-            qWarning("browser profile: 拒绝非法的 guestId，保持当前 profile 不变");
+            qWarning().noquote() << i18n::t(QStringLiteral("browser profile: 拒绝非法的 guestId，保持当前 profile 不变"));
             return;
         }
         guestActive_ = true;
@@ -477,18 +478,18 @@ bool ViperBrowserController::installSubscription(const QUrl &url)
 {
     // P2-12：原来这几种失败都是静默的（函数返回 void，UI 上什么都看不到）。
     if (!browser_->getSettings()->getValue(BrowserSetting::AdBlockPlusEnabled).toBool()) {
-        setLastError(QStringLiteral("adblock-disabled"), QStringLiteral("广告过滤已关闭，无法安装订阅"));
+        setLastError(QStringLiteral("adblock-disabled"), i18n::t(QStringLiteral("广告过滤已关闭，无法安装订阅")));
         return false;
     }
     if (!url.isValid() || (url.scheme() != QLatin1String("https") && url.scheme() != QLatin1String("http"))) {
-        setLastError(QStringLiteral("subscription-invalid-url"), QStringLiteral("订阅地址必须是 http/https"));
+        setLastError(QStringLiteral("subscription-invalid-url"), i18n::t(QStringLiteral("订阅地址必须是 http/https")));
         return false;
     }
     auto *manager = browser_->getAdBlockManager();
     auto *model = manager->getModel();
     for (int row = 0; row < model->rowCount(); ++row) {
         if (model->data(model->index(row, 3)).toString() == url.toString()) {
-            setLastError(QStringLiteral("subscription-duplicate"), QStringLiteral("订阅已存在"));
+            setLastError(QStringLiteral("subscription-duplicate"), i18n::t(QStringLiteral("订阅已存在")));
             return false;
         }
     }
@@ -504,12 +505,12 @@ bool ViperBrowserController::updateSubscriptions()
     // 上游 updateSubscriptions() 在 m_enabled == false 时第一行就 return（静默无操作），
     // 所以先在这里判一次并给出可读错误码，而不是让 UI 以为「更新成功」。
     if (!browser_->getSettings()->getValue(BrowserSetting::AdBlockPlusEnabled).toBool()) {
-        setLastError(QStringLiteral("adblock-disabled"), QStringLiteral("广告过滤已关闭，无需更新订阅"));
+        setLastError(QStringLiteral("adblock-disabled"), i18n::t(QStringLiteral("广告过滤已关闭，无需更新订阅")));
         return false;
     }
     auto *model = browser_->getAdBlockManager()->getModel();
     if (model->rowCount() == 0) {
-        setLastError(QStringLiteral("subscription-empty"), QStringLiteral("还没有任何订阅规则可更新"));
+        setLastError(QStringLiteral("subscription-empty"), i18n::t(QStringLiteral("还没有任何订阅规则可更新")));
         return false;
     }
     browser_->getAdBlockManager()->updateSubscriptions();
@@ -521,12 +522,12 @@ bool ViperBrowserController::toggleSubscription(int row)
 {
     auto *model = browser_->getAdBlockManager()->getModel();
     if (row < 0 || row >= model->rowCount()) {
-        setLastError(QStringLiteral("subscription-out-of-range"), QStringLiteral("订阅行号越界"));
+        setLastError(QStringLiteral("subscription-out-of-range"), i18n::t(QStringLiteral("订阅行号越界")));
         return false;
     }
     const bool ok = model->setData(model->index(row, 0), {}, Qt::CheckStateRole);
     if (!ok)
-        setLastError(QStringLiteral("subscription-toggle-failed"), QStringLiteral("切换订阅状态失败"));
+        setLastError(QStringLiteral("subscription-toggle-failed"), i18n::t(QStringLiteral("切换订阅状态失败")));
     else
         clearLastError();
     return ok;
@@ -536,12 +537,12 @@ bool ViperBrowserController::removeSubscription(int row)
 {
     auto *model = browser_->getAdBlockManager()->getModel();
     if (row < 0 || row >= model->rowCount()) {
-        setLastError(QStringLiteral("subscription-out-of-range"), QStringLiteral("订阅行号越界"));
+        setLastError(QStringLiteral("subscription-out-of-range"), i18n::t(QStringLiteral("订阅行号越界")));
         return false;
     }
     const bool ok = model->removeRows(row, 1);
     if (!ok)
-        setLastError(QStringLiteral("subscription-remove-failed"), QStringLiteral("删除订阅失败"));
+        setLastError(QStringLiteral("subscription-remove-failed"), i18n::t(QStringLiteral("删除订阅失败")));
     else
         clearLastError();
     return ok;
@@ -671,8 +672,8 @@ QVariantMap ViperBrowserController::savedSession() const
     if (!info.isFile() || info.size() <= 0)
         return {};
     if (info.size() > maxSessionFileSize) {
-        qWarning("quick-session: 文件过大(%lld 字节 > %lld)，按空会话处理",
-                 static_cast<long long>(info.size()), static_cast<long long>(maxSessionFileSize));
+        qWarning().noquote() << i18n::t(QStringLiteral("quick-session: 文件过大(%1 字节 > %2)，按空会话处理"))
+                                    .arg(info.size()).arg(maxSessionFileSize);
         return {};
     }
     QFile file(path);
@@ -682,7 +683,8 @@ QVariantMap ViperBrowserController::savedSession() const
     const QJsonDocument document = QJsonDocument::fromJson(file.read(maxSessionFileSize), &error);
     if (error.error != QJsonParseError::NoError || !document.isObject()) {
         // 坏 JSON 不抛异常、不崩溃，也不要让下一次保存因为读不出来而卡住。
-        qWarning("quick-session: 解析失败(%s)，按空会话处理", qPrintable(error.errorString()));
+        qWarning().noquote() << i18n::t(QStringLiteral("quick-session: 解析失败(%1)，按空会话处理"))
+                                .arg(error.errorString());
         return {};
     }
     return document.object().toVariantMap();
@@ -716,7 +718,7 @@ bool ViperBrowserController::saveSession(const QVariantList &tabs, int currentIn
     if (ok)
         QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
     else
-        qWarning("quick-session: 写入失败 %s", qPrintable(path));
+        qWarning().noquote() << i18n::t(QStringLiteral("quick-session: 写入失败 %1")).arg(path);
     return ok;
 }
 

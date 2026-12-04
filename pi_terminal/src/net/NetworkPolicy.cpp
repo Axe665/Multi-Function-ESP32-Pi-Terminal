@@ -1,4 +1,5 @@
 #include "net/NetworkPolicy.h"
+#include "i18n/Translations.h"
 
 #include <QDir>
 #include <QFile>
@@ -52,13 +53,13 @@ bool validModuleId(const QString &id) {
 QStringList appIds() { return kApps; }
 
 QString displayName(const QString &app) {
-    if (app == QStringLiteral("browser")) return QStringLiteral("浏览器");
-    if (app == QStringLiteral("tv")) return QStringLiteral("网络电视");
-    if (app == QStringLiteral("weather")) return QStringLiteral("天气");
-    if (app == QStringLiteral("time")) return QStringLiteral("网络校时");
-    if (app == QStringLiteral("music")) return QStringLiteral("音乐");
-    if (app == QStringLiteral("updates")) return QStringLiteral("更新下载");
-    if (app == QStringLiteral("advice")) return QStringLiteral("建议 / 模型 API");
+    if (app == QStringLiteral("browser")) return i18n::t(QStringLiteral("浏览器"));
+    if (app == QStringLiteral("tv")) return i18n::t(QStringLiteral("网络电视"));
+    if (app == QStringLiteral("weather")) return i18n::t(QStringLiteral("天气"));
+    if (app == QStringLiteral("time")) return i18n::t(QStringLiteral("网络校时"));
+    if (app == QStringLiteral("music")) return i18n::t(QStringLiteral("音乐"));
+    if (app == QStringLiteral("updates")) return i18n::t(QStringLiteral("更新下载"));
+    if (app == QStringLiteral("advice")) return i18n::t(QStringLiteral("建议 / 模型 API"));
     return app;
 }
 

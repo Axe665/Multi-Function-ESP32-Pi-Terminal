@@ -1,4 +1,6 @@
 #pragma once
+
+#include "i18n/Translations.h"
 #include <functional>
 
 #include <QObject>
@@ -232,7 +234,7 @@ private:
     QHash<QString, QSharedPointer<Session>> sessions_;
     QSet<QString> suppressedInstances_;
     QJsonObject profiles_, config_;
-    QString status_ = QStringLiteral("等待模块");
+    QString status_ = i18n::t(QStringLiteral("等待模块"));
     QString activeUserId_;
     bool bridgeUnavailable_ = false;
     security::DeviceBindingManager *deviceBinding_ = nullptr;
