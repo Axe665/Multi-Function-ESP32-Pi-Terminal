@@ -6052,7 +6052,6 @@ ApplicationWindow {
             }
         }
         MusicPlayer {id:musicPage;objectName:"musicPlayerPage";active:win.section===9 && win.phase!=="home";uiScale:win.uiScale
-            onKeyboardRequested:screenKeyboard.show()
             onMediaPlayingChanged:if(mediaPlaying){devicePanel.preferVideo=false;videoPage.pauseMedia();tvPage.pauseMedia()}}
         VideoPlayer {id:videoPage;objectName:"videoPlayerPage";active:win.section===10 && win.phase!=="home";uiScale:win.uiScale;hostWindow:win;onFullscreenChanged:win.videoFullscreen=fullscreen
             onMediaPlayingChanged:if(mediaPlaying){devicePanel.preferVideo=true;musicPage.pauseMedia();tvPage.pauseMedia()}}

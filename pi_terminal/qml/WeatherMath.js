@@ -78,11 +78,9 @@ function wmoIcon(code, isDay) {
     case "partly": return "wb_cloudy";
     case "cloudy": return "cloud";
     case "fog": return "dehaze";
-    // 2026-12：雨原先一律用 grain（点阵），在大尺寸下看起来像蜂巢。
-    // 改成「毛毛雨=水滴、雨/阵雨=伞」，语义一眼能读出来。
-    case "drizzle": return "water_drop";
-    case "rain": return "umbrella";
-    case "showers": return "umbrella";
+    case "drizzle": return "grain";
+    case "rain": return "grain";
+    case "showers": return "grain";
     case "snow": return "ac_unit";
     case "thunder": return "thunderstorm";
     default: return "cloud";
@@ -299,42 +297,11 @@ function buildOpenMeteoUrl(place) {
     return "https://api.open-meteo.com/v1/forecast"
         + "?latitude=" + p.lat.toFixed(4) + "&longitude=" + p.lon.toFixed(4)
         + "&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m,"
-        + "wind_direction_10m,relative_humidity_2m,is_day,precipitation_probability,"
-        + "surface_pressure,visibility,dew_point_2m,uv_index,cloud_cover,wind_gusts_10m"
+        + "wind_direction_10m,relative_humidity_2m,is_day,precipitation_probability"
         + "&hourly=temperature_2m,weather_code,precipitation_probability,precipitation,wind_speed_10m"
-        + "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,"
-        + "sunrise,sunset,uv_index_max,precipitation_sum,wind_speed_10m_max"
+        + "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max"
         + "&timezone=auto&forecast_days=7&forecast_hours=24"
         + "&temperature_unit=celsius&wind_speed_unit=kmh&precipitation_unit=mm";
-}
-
-// 空气质量：Open-Meteo 的独立接口（同一个免费额度体系）。
-// 它和主预报分开请求：AQI 挂了不影响天气本身，界面上那一格显示「暂无数据」即可。
-function buildAirQualityUrl(place) {
-    var p = normalizePlace(place);
-    return "https://air-quality-api.open-meteo.com/v1/air-quality"
-        + "?latitude=" + p.lat.toFixed(4) + "&longitude=" + p.lon.toFixed(4)
-        + "&current=european_aqi,us_aqi,pm2_5,pm10"
-        + "&timezone=auto";
-}
-
-function parseAirQuality(json) {
-    var c = (json && json.current) || {};
-    var aqi = num(c.european_aqi, num(c.us_aqi, NaN));
-    if (!isFinite(aqi)) return null;
-    return { aqi: Math.round(aqi), pm25: num(c.pm2_5, NaN), pm10: num(c.pm10, NaN) };
-}
-
-// 欧洲 AQI 的六档（界面只显示两三个字，具体数值放 tooltip 式的小字）。
-function aqiLevel(aqi) {
-    var v = num(aqi, NaN);
-    if (!isFinite(v)) return { key: "", label: "", tone: "normal" };
-    if (v <= 20) return { key: "good", label: "优", tone: "good" };
-    if (v <= 40) return { key: "fair", label: "良", tone: "good" };
-    if (v <= 60) return { key: "moderate", label: "中", tone: "warn" };
-    if (v <= 80) return { key: "poor", label: "较差", tone: "warn" };
-    if (v <= 100) return { key: "veryPoor", label: "差", tone: "bad" };
-    return { key: "extremelyPoor", label: "极差", tone: "bad" };
 }
 
 // OpenWeather 两种版本：onecall 一次给全；2.5 需要 weather + forecast 两个请求。
@@ -476,15 +443,7 @@ function parseOpenMeteo(json, nowMs) {
         windDir: num(c.wind_direction_10m),
         humidity: num(c.relative_humidity_2m),
         isDay: num(c.is_day, 1) === 1,
-        pop: num(c.precipitation_probability, -1),
-        // 看板页新增字段（2026-12）。缺失时给 NaN，界面据此隐藏该格，
-        // 不要用 0 伪造——「气压 0 hPa」比「没有气压」更容易误导。
-        pressure: num(c.surface_pressure, NaN),
-        visibility: num(c.visibility, NaN),
-        dewPoint: num(c.dew_point_2m, NaN),
-        uvIndex: num(c.uv_index, NaN),
-        cloud: num(c.cloud_cover, NaN),
-        gust: num(c.wind_gusts_10m, NaN)
+        pop: num(c.precipitation_probability, -1)
     };
     var times = h.time || [];
     var rows = [];
@@ -506,12 +465,7 @@ function parseOpenMeteo(json, nowMs) {
             code: num((d.weather_code || [])[j], -1),
             max: num((d.temperature_2m_max || [])[j]),
             min: num((d.temperature_2m_min || [])[j]),
-            pop: num((d.precipitation_probability_max || [])[j], -1),
-            sunrise: parseLocalIso(String((d.sunrise || [])[j] || ""), offset),
-            sunset: parseLocalIso(String((d.sunset || [])[j] || ""), offset),
-            uvMax: num((d.uv_index_max || [])[j], NaN),
-            precipSum: num((d.precipitation_sum || [])[j], NaN),
-            windMax: num((d.wind_speed_10m_max || [])[j], NaN)
+            pop: num((d.precipitation_probability_max || [])[j], -1)
         });
     }
     model.fetchedAt = num(nowMs, Date.now());

@@ -195,24 +195,6 @@ function buildTimeApiUrl(host, zone) {
     return host.replace(/\/+$/, "") + "/api/time/current/zone?timeZone=" + encodeURIComponent(zone);
 }
 
-// Cloudflare trace：纯文本 key=value，其中 ts=<epoch 秒>。
-//
-// 换源原因（2026-12）：worldtimeapi.org 长期不可用（本机 DNS 还把它解析到
-// 198.18.0.0/15 的保留段，TLS 直接被重置），留作线路只会让每次校时先失败一次。
-// 这条兜底线路一次请求就能拿到 UTC 基准，城市偏移按目录里的固定值换算：
-// 夏令时期间 dst 城市可能差 1 小时，所以它只当主力线路挂掉时的后备。
-function buildCloudflareTraceUrl(host) {
-    return host.replace(/\/+$/, "") + "/cdn-cgi/trace";
-}
-
-function parseCloudflareTrace(body) {
-    var match = /(?:^|\n)ts=(\d+)(?:\.\d+)?/.exec(String(body || ""));
-    if (!match) return { ok: false, error: "missing ts" };
-    var seconds = Number(match[1]);
-    if (!isFinite(seconds) || seconds <= 0) return { ok: false, error: "invalid ts" };
-    return { ok: true, wallUtcMs: seconds * 1000 };
-}
-
 // worldtimeapi.org: {"utc_offset":"+08:00","unixtime":1793000443,"dst":false,...}
 // One request per zone; the offset and the server epoch arrive together.
 function parseWorldTimeApi(body) {
@@ -275,53 +257,4 @@ function formatSkew(ms) {
 // DST transitions, so the UI must say so instead of showing a wrong hour.
 function zoneNeedsSync(zone, offsetOverridden) {
     return !offsetOverridden && zone.dst === true;
-}
-
-// ---------------------------------------------------------------- 二十四节气
-// 节气是「太阳视黄经到达 15° 整数倍」的时刻。这里用平太阳近似（中心差 + 一项
-// 周期修正）直接算黄经，误差 < 0.02°，折合时间不到半小时——判断「今天是哪个
-// 节气、下一个是哪天」足够，不需要引天文历表。
-// 黄经 0° 是春分，之后每 15° 一个节气。
-var SOLAR_TERMS = ["春分", "清明", "谷雨", "立夏", "小满", "芒种",
-                   "夏至", "小暑", "大暑", "立秋", "处暑", "白露",
-                   "秋分", "寒露", "霜降", "立冬", "小雪", "大雪",
-                   "冬至", "小寒", "大寒", "立春", "雨水", "惊蛰"];
-
-function solarLongitudeDeg(epochMs) {
-    // 儒略日（以 UT 计）；J2000 = 2451545.0
-    var jd = Number(epochMs) / 86400000 + 2440587.5;
-    var n = jd - 2451545.0;
-    var meanLon = 280.460 + 0.9856474 * n;
-    var meanAnomaly = (357.528 + 0.9856003 * n) * Math.PI / 180;
-    var lon = meanLon + 1.915 * Math.sin(meanAnomaly) + 0.020 * Math.sin(2 * meanAnomaly);
-    return ((lon % 360) + 360) % 360;
-}
-
-// 当前所处的节气（最近一次已经到达的那个）。
-function solarTermIndex(epochMs) {
-    var lon = solarLongitudeDeg(epochMs);
-    // 0.0001° 容差：正好在交节那一刻时归到下一个节气。
-    return Math.floor((lon + 0.0001) / 15) % 24;
-}
-
-function solarTermName(epochMs) {
-    return SOLAR_TERMS[solarTermIndex(epochMs)];
-}
-
-// 下一个节气的到来时刻（毫秒）。用平均角速度做初值，再迭代三次收敛。
-function nextSolarTermMs(epochMs) {
-    var now = Number(epochMs);
-    var lon = solarLongitudeDeg(now);
-    var target = (Math.floor(lon / 15) + 1) * 15;
-    var guess = now + ((target - lon + 360) % 360) / 0.9856 * 86400000;
-    for (var i = 0; i < 3; ++i) {
-        var current = solarLongitudeDeg(guess);
-        var diff = ((target - current + 540) % 360) - 180;
-        guess += diff / 0.9856 * 86400000;
-    }
-    return Math.round(guess);
-}
-
-function nextSolarTermName(epochMs) {
-    return SOLAR_TERMS[(solarTermIndex(epochMs) + 1) % 24];
 }

@@ -31,11 +31,7 @@ assert.equal(context.wmoText(0), '晴朗');
 assert.equal(context.wmoText(61), '降雨');
 assert.equal(context.wmoIcon(0, true), 'wb_sunny');
 assert.equal(context.wmoIcon(0, false), 'nights_stay');
-// 雨图标 2026-12 从 grain（点阵，大尺寸像蜂巢）改成 umbrella；
-// 毛毛雨单独用 water_drop，语义一眼能读出来。
-assert.equal(context.wmoIcon(51, true), 'water_drop');
-assert.equal(context.wmoIcon(61, true), 'umbrella');
-assert.equal(context.wmoIcon(80, true), 'umbrella');
+assert.equal(context.wmoIcon(61, true), 'grain');
 assert.equal(context.wmoIcon(73, true), 'ac_unit');
 assert.equal(context.wmoIcon(95, true), 'thunderstorm');
 

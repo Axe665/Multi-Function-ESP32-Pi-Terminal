@@ -15,10 +15,6 @@ Item {
 
     signal notifyRequested(string title, string message, bool important)
     signal announceRequested(string text)
-    // 整点报时触发（hour 为 0–23）：宿主据此决定是否在报时后追加播报
-    // （例如夜间推理结果等到早上第一次报时一起读）。
-    // 必须在 announceRequested 之前发出，宿主才能把附加文本拼进同一条播报。
-    signal chimeFired(int hour)
     // 列表内容变化（增删改）。页面靠它把"正在编辑的那条被删掉"这种情况收干净，
     // 不依赖嵌套布局里的非可视 Connections 去接 ListModel 的 countChanged。
     // 不能叫 alarmsChanged：alarms 是 alias 属性，Qt 会自动生成同名变更信号。
@@ -288,7 +284,6 @@ Item {
         lastChimeHourEpoch = hourEpoch
         if (!chimeHourAllowed(parts.hour)) return
         if (ringing || snoozedAlarm) return          // 闹钟优先，不抢播报
-        chimeFired(parts.hour)
         announceRequested(I18n.t("整点报时") + "，" + parts.hour + I18n.t(" 点整"))
     }
 

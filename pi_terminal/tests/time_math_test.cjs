@@ -164,30 +164,3 @@ for (const zone of context.cityCatalog) {
 }
 
 console.log('time_math_test: all assertions passed');
-
-// 二十四节气：黄经近似算法。用已知的 2026 年交节时刻做锚点（天文历口径），
-// 容差给到半天——这个功能只用来显示「今天是哪个节气、距下一个几天」。
-{
-    const at = (iso) => new Date(iso).getTime();
-    assert.equal(context.solarTermName(at('2026-12-05T12:00:00+08:00')), '小雪');
-    assert.equal(context.solarTermName(at('2026-12-08T12:00:00+08:00')), '大雪');
-    assert.equal(context.solarTermName(at('2026-12-25T12:00:00+08:00')), '冬至');
-    assert.equal(context.solarTermName(at('2026-06-25T12:00:00+08:00')), '夏至');
-    // 大雪 2026-12-07 10:52（UTC+8）、冬至 2026-12-22 04:50、春分 2026-03-20 22:46
-    const near = (ms, expectIso, toleranceMs, label) => {
-        assert.ok(Math.abs(ms - Date.parse(expectIso)) <= toleranceMs,
-                  label + ' got ' + new Date(ms).toISOString() + ' expect ' + expectIso);
-    };
-    near(context.nextSolarTermMs(at('2026-12-01T12:00:00+08:00')),
-         '2026-12-07T10:52:00+08:00', 6 * 3600 * 1000, '大雪');
-    near(context.nextSolarTermMs(at('2026-12-10T12:00:00+08:00')),
-         '2026-12-22T04:50:00+08:00', 6 * 3600 * 1000, '冬至');
-    // 3 月 1 日之后先到的是惊蛰（3/5），到春分要等 3 月下旬。
-    near(context.nextSolarTermMs(at('2026-03-01T12:00:00+08:00')),
-         '2026-03-05T21:58:00+08:00', 6 * 3600 * 1000, '惊蛰');
-    near(context.nextSolarTermMs(at('2026-03-10T12:00:00+08:00')),
-         '2026-03-20T22:46:00+08:00', 6 * 3600 * 1000, '春分');
-    assert.equal(context.nextSolarTermName(at('2026-12-01T12:00:00+08:00')), '大雪');
-}
-
-console.log('time_math_test: all assertions passed');

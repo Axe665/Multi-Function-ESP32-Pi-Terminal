@@ -20,40 +20,8 @@ Item {
     // 珠海是需求指定的默认地点；其余地点由用户搜索或手输经纬度添加。
     property var places: WeatherMath.defaultPlaces()
     property int placeIndex: 0
-    onPlaceIndexChanged: airQuality = null
     property string units: "metric"                 // metric | imperial
     property int refreshMinutes: 15
-    // 报告 §9.3：有限超时/有上限自动重试/流量上限。
-    // 自动刷新在预算用尽后停下，必须用户手动点刷新才恢复（不自己无限重试）。
-    property bool autoRefreshPaused: false
-    // 网络刚恢复的 60 s 内不允许自动拉取，避免一恢复就自动下载。
-    property double networkRecoveredAt: 0
-    property bool currentRefreshManual: false
-    function budget() { return typeof fetchBudget !== "undefined" && fetchBudget ? fetchBudget : null }
-    function requestTimeoutMs() {
-        const b = budget()
-        return b ? b.timeoutMs() : 15000
-    }
-    function autoRefreshAllowed() {
-        if (autoRefreshPaused) return false
-        const b = budget()
-        if (!b) return true
-        // 累计预算用尽就停自动刷新（用户点刷新会重置重试预算，但流量预算不重置）。
-        if (b.usedBytes >= b.byteBudget) return false
-        const recovered = networkRecoveredAt > 0 && (Date.now() - networkRecoveredAt) < 60000
-        return b.autoDownloadAllowed(0, recovered)
-    }
-    function noteAutoFailure() {
-        const b = budget()
-        if (!b) return
-        if (!b.consumeAutoRetry()) autoRefreshPaused = true
-    }
-    function noteResponseBytes(count) {
-        const b = budget()
-        if (!b) return
-        // 记账失败 = 超出单次上限或累计预算：之后不再自动刷新。
-        if (!b.recordBytes(count)) autoRefreshPaused = true
-    }
     property var sources: WeatherMath.defaultSources()
     property string openWeatherKey: ""
     property string openWeatherMode: "onecall"      // onecall | 2.5
@@ -72,8 +40,6 @@ Item {
     property var model: null           // 当前地点的最近一次成功结果（可能来自缓存）
     property bool loading: false       // 正在请求
     property bool stale: false         // model 来自缓存 / 上次失败
-    // 空气质量：与主预报分开请求，失败不影响天气本身（那一格显示「暂无数据」）。
-    property var airQuality: null     // { aqi, pm25, pm10 } 或 null
     property string error: ""          // 最近一次失败原因；成功后清空
     property string activeSource: ""   // 最近一次成功的源 id
     property bool active: false        // 页面是否在前台（控制自动刷新）
@@ -112,16 +78,6 @@ Item {
     readonly property var hourly: model ? model.hourly : []
     readonly property var daily: model ? model.daily : []
     readonly property bool hasData: model !== null && model.current !== null
-    // 工具条上的「更新于 22:08 / 缓存 / 缓存已过期 22:08」：数据新鲜度必须能一眼看到，
-    // 否则用户会把一小时前的读数当成实时。
-    // 三种状态都在这里算完，界面只负责显示：依赖 engine.cacheExpired，过期后换措辞，
-    // 数据本身照常显示（不删、不伪造）。
-    readonly property string updatedLabel: {
-        if (!model || !model.fetchedAt) return ""
-        const time = WeatherMath.formatHm(model.fetchedAt, utcOffsetSeconds)
-        if (cacheExpired) return I18n.t("缓存已过期 ") + time
-        return (stale ? I18n.t("缓存 ") : I18n.t("更新于 ")) + time
-    }
     // 当前地点的本地偏移：优先用数据源返回值，其次用地点里存的（珠海默认 +8）。
     readonly property int utcOffsetSeconds: model
                                             ? model.utcOffsetSeconds
@@ -380,25 +336,8 @@ Item {
         attempt = 0
     }
 
-    // QML 方法按参数个数导出给 QMetaObject：refresh() 必须保持零参
-    // （测试与自动刷新都按零参调用），用户主动重试单独一个入口。
-    function refresh() { doRefresh(false) }
-    function refreshManually() { doRefresh(true) }
-    function doRefresh(manual) {
+    function refresh() {
         if (loading) return
-        const b = budget()
-        if (manual) {
-            // 用户主动重试：这是唯一重置自动重试预算的入口。
-            if (b) b.userRetry()
-            autoRefreshPaused = false
-        } else if (!autoRefreshAllowed()) {
-            // 预算用尽或网络刚恢复：不自动拉取，保留现有数据。
-            error = autoRefreshPaused ? I18n.t("自动刷新已暂停，点刷新重试")
-                                      : I18n.t("网络刚恢复，暂不自动刷新")
-            stale = model !== null
-            return
-        }
-        currentRefreshManual = !!manual
         cancelRequests()
         // 联网总开关关着：一个请求都不发，保留现有数据并如实说明原因。
         if (!networkAllowed()) {
@@ -426,8 +365,6 @@ Item {
             stale = model !== null
             if (error === "") error = I18n.t("所有数据源都不可用")
             else error = I18n.t("所有数据源均不可用") + " " + error
-            // 一次「所有源都失败」消耗一次自动重试；用尽后停到用户手动刷新。
-            if (!currentRefreshManual) noteAutoFailure()
             return
         }
         const id = queue[attempt++]
@@ -445,7 +382,6 @@ Item {
                 onError(request.status === 0 ? I18n.t("网络不可用或服务不可达") : ("HTTP " + request.status))
                 return
             }
-            noteResponseBytes(String(request.responseText || "").length)
             let parsed = null
             try {
                 parsed = JSON.parse(request.responseText)
@@ -459,7 +395,7 @@ Item {
             if (capture === generation) onError(I18n.t("请求超时"))
         }
         request.open("GET", url)
-        request.timeout = requestTimeoutMs()
+        request.timeout = 15000
         if (headers) {
             for (const name in headers) {
                 try { request.setRequestHeader(name, headers[name]) } catch (headerError) {}
@@ -535,19 +471,6 @@ Item {
         loading = false
         adoptOffset(next)
         storeCache(next)
-        requestAirQuality(capture)
-    }
-
-    // AQI 是独立接口：失败只把 airQuality 置空，不写 error、不触发降级链。
-    function requestAirQuality(capture) {
-        if (!networkAllowed()) { airQuality = null; return }
-        requestJson(WeatherMath.buildAirQualityUrl(place), null, capture, function(json) {
-            if (capture !== generation) return
-            airQuality = WeatherMath.parseAirQuality(json)
-        }, function() {
-            if (capture !== generation) return
-            airQuality = null
-        })
     }
 
     function failed(id, message, probe, capture) {
@@ -660,15 +583,6 @@ Item {
         repeat: true
         running: engine.active && !engine.loading
         onTriggered: engine.refresh()
-    }
-
-    // 联网总闸重新打开 = 网络刚恢复：60 s 内不自动拉取（报告 §9.3 第 6 条）。
-    // 不能写 onEnabledChanged：根对象是 Item，"enabled" 是它的属性，同名会与
-    // 属性变更信号冲突（Qt 6 直接报 Duplicate method name）。NetworkGate 的
-    // enabled 与其它属性共用 changed()，这里统一接 changed 再判断。
-    Connections {
-        target: typeof networkGate !== "undefined" && networkGate ? networkGate : null
-        function onChanged() { if (networkGate.enabled) engine.networkRecoveredAt = Date.now() }
     }
 
     Component.onCompleted: load()

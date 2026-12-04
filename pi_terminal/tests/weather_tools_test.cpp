@@ -9,7 +9,6 @@
 #include <QQuickItem>
 #include <QQuickStyle>
 #include <QQuickWindow>
-#include <QColor>
 #include <QElapsedTimer>
 #include <QVariantMap>
 #include "core/NetworkGate.h"
@@ -24,11 +23,6 @@ public:
     QString language = QStringLiteral("zh");
     QHash<QString, QString> settings;
     Q_INVOKABLE QString monochromeIcon(const QString &name, bool) {
-        return QStringLiteral("qrc:/icons/material/light/") + name + QStringLiteral(".svg");
-    }
-    // MaterialIcon 在 tint.a > 0 时走这条分支；桩里不真的着色，返回值能当 URL 用即可。
-    // 没有它每次绘制都会在日志里刷 "Property 'tintedIcon' ... is not a function"。
-    Q_INVOKABLE QString tintedIcon(const QString &name, const QColor &) {
         return QStringLiteral("qrc:/icons/material/light/") + name + QStringLiteral(".svg");
     }
     // Mirrors SystemTools: only "time/" and "weather/" keys are writable from a page.
@@ -139,43 +133,31 @@ private slots:
         window.show();
         QTest::qWait(150);
 
-        // 默认地点是需求指定的珠海。
+        // 默认地点是需求指定的珠海；双栏在 1024 宽下生效。
         QVERIFY(weatherEngine->property("place").toMap().value("name").toString() == QStringLiteral("珠海"));
+        QVERIFY(page->property("twoPane").toBool());
         QVERIFY(page->property("hasData").toBool() == false);
-        // 工具条三个动作 + 看板两态（概览/预报）。看板重做后不再有左右双栏卡片，
-        // 名字也跟着换；断言按当前结构写，不迁就旧 objectName。
-        QVERIFY(findItemByObjectName(page, QStringLiteral("weatherRefreshButton")));
-        QVERIFY(findItemByObjectName(page, QStringLiteral("weatherPlaceButton")));
-        QVERIFY(findItemByObjectName(page, QStringLiteral("weatherAnnounceButton")));
-        auto *overviewPane = findItemByObjectName(page, QStringLiteral("weatherOverviewPane"));
-        auto *forecastPane = findItemByObjectName(page, QStringLiteral("weatherForecastPane"));
-        QVERIFY(overviewPane);
-        QVERIFY(forecastPane);
-        // 默认停在概览：只有概览可见。
-        QCOMPARE(page->property("viewIndex").toInt(), 0);
-        QVERIFY(overviewPane->isVisible());
-        QVERIFY(!forecastPane->isVisible());
+        QVERIFY(findItemByObjectName(page, QStringLiteral("weatherRefresh")));
+        QVERIFY(findItemByObjectName(page, QStringLiteral("weatherCurrentPane")));
+        QVERIFY(findItemByObjectName(page, QStringLiteral("weatherForecastPane")));
 
-        // 注入归一化结果后，温度立刻有内容，且单位可切换。
+        // 注入归一化结果后，温度/实况/逐小时立刻有内容，且单位可切换。
         weatherEngine->setProperty("model", sampleModel());
         QVERIFY(page->property("hasData").toBool());
         QTest::qWait(50);
         auto *temperature = findItemByObjectName(page, QStringLiteral("weatherTemperature"));
         QVERIFY(temperature);
         QCOMPARE(temperature->property("text").toString(), QStringLiteral("26"));
+        auto *strip = findItemByObjectName(page, QStringLiteral("weatherHourlyStrip"));
+        QVERIFY(strip);
+        QVERIFY(strip->property("contentWidth").toDouble() > strip->width());
 
         weatherEngine->setProperty("units", QStringLiteral("imperial"));
         QTRY_COMPARE(temperature->property("text").toString(), QStringLiteral("80"));
 
-        // 切到「预报」：7 天全行接管内容区，概览让位。
-        page->setProperty("viewIndex", 1);
-        QTRY_VERIFY(forecastPane->isVisible());
-        QVERIFY(!overviewPane->isVisible());
-        QCOMPARE(page->property("viewIndex").toInt(), 1);
-
-        // 看板是单列通栏：窄页只换字号与换行，不切布局、不丢内容。
+        // 双栏在窄页退回单栏；卡片仍留在页面内。
         page->setWidth(700);
-        QTRY_VERIFY(forecastPane->width() <= 700);
+        QTRY_VERIFY(!page->property("twoPane").toBool());
     }
 
     void announcementText() {
@@ -399,7 +381,69 @@ private slots:
     }
 
     // D 写：设置从设置页搬进天气页右上角，齿轮打开/返回关闭。
-// 从设置层里找一段可读文案，确认搬过来的是真组件而不是空壳。
+    void settingsGearOpensPageSettings() {
+        WeatherToolsHost host;
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty("systemTools", &host);
+        QQmlComponent engineComponent(&engine, QUrl(QStringLiteral("qrc:/qt/qml/OrangePiTerminal/WeatherEngine.qml")));
+        QVERIFY2(engineComponent.isReady(), qPrintable(engineComponent.errorString()));
+        QScopedPointer<QObject> weatherEngine(engineComponent.create());
+        QVERIFY(weatherEngine);
+
+        QQmlComponent component(&engine, QUrl(QStringLiteral("qrc:/qt/qml/OrangePiTerminal/WeatherTools.qml")));
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        QScopedPointer<QObject> object(component.createWithInitialProperties(
+            {{"width", 1024}, {"height", 600}, {"uiScale", 1.0}, {"active", true},
+             {"weatherEngine", QVariant::fromValue(weatherEngine.data())}}));
+        QVERIFY2(object, qPrintable(component.errorString()));
+        auto *page = qobject_cast<QQuickItem *>(object.data());
+        QVERIFY(page);
+
+        QQuickWindow window;
+        window.resize(1024, 600);
+        page->setParentItem(window.contentItem());
+        page->setWidth(1024);
+        page->setHeight(600);
+        window.show();
+        QTest::qWait(150);
+
+        // 齿轮常驻，位于工具栏最右。
+        auto *gear = findItemByObjectName(page, QStringLiteral("weatherSettingsGear"));
+        QVERIFY(gear);
+        auto *layer = findItemByObjectName(page, QStringLiteral("weatherSettingsLayer"));
+        QVERIFY(layer);
+
+        QVERIFY(!page->property("settingsOpen").toBool());
+        QVERIFY(layer->x() >= 1024 - 1);          // 收起时停在右侧画外
+
+        QVERIFY(QMetaObject::invokeMethod(page, "openSettings"));
+        QTest::qWait(350);                        // 240ms 过渡
+        QVERIFY(page->property("settingsOpen").toBool());
+        QVERIFY(layer->x() < 1);                  // 滑入到位
+        // 设置内容确实在层里：应该能看到数据源/刷新这类文案。
+        QStringList texts;
+        collectTexts(layer, &texts);
+        QVERIFY2(!texts.isEmpty(), "settings layer should render WeatherSettings content");
+        // 设置页现在是「分类卡片 + 滑入二级页」：自定义 API 在第二页，先切过去。
+        auto *panel = findItemByObjectName(layer, QStringLiteral("weatherSettingsPanel"));
+        QVERIFY2(panel, "weather settings panel missing");
+        panel->setProperty("section", 2);
+        QTest::qWait(350);
+
+        // 自定义 API 的 Key 输入框必须在设置层里真实存在，而且是可见、有宽度的
+        // （只声明不渲染的控件也能被 findChild 找到，所以这里连几何一起断言）。
+        auto *customKey = findItemByObjectName(layer, QStringLiteral("weatherCustomKey"));
+        QVERIFY2(customKey, "custom API key field should be present in the weather settings layer");
+        QVERIFY2(customKey->isVisible(), "custom API key field should be visible");
+        QVERIFY2(customKey->width() > 0, "custom API key field should be laid out");
+
+        QVERIFY(QMetaObject::invokeMethod(page, "closeSettings"));
+        QTest::qWait(350);
+        QVERIFY(!page->property("settingsOpen").toBool());
+        QVERIFY(layer->x() >= 1024 - 1);
+    }
+
+    // 从设置层里找一段可读文案，确认搬过来的是真组件而不是空壳。
     void collectTexts(QQuickItem *item, QStringList *out) {
         if (!item) return;
         const QVariant text = item->property("text");

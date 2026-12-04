@@ -6,7 +6,6 @@ import QtMultimedia
 
 Item {
     id: root
-    signal keyboardRequested()
     objectName: "musicPlayerPage"
     Material.theme:Material.Dark
     Material.accent:"#1ed760"
@@ -40,8 +39,6 @@ Item {
     property string currentRelative: ""
     property string folder: ""
     property var entries: []
-    // 异步元数据回流队列：同一批文件会在几秒内陆续算完，攒一小会儿再刷一次列表。
-    property var pendingMetadataRefresh: []
     property var queue: []
     property int queueIndex: -1
     property string mode: "offline"
@@ -197,12 +194,6 @@ Item {
     property int playlistOffset: 0
     property string repeatMode: "off"
     property bool shufflePlayback: false
-    // 播放模式持久化：这两个是播放逻辑唯一的输入（rebuildPlaybackOrder /
-    // navigatePlayback 都读它们），重启后保持用户上次的选择。
-    // 用 _restoring 挡住 onXxxChanged 在初始化阶段的写回，避免启动即写盘。
-    property bool _restoringPlayMode: true
-    onRepeatModeChanged: if (!root._restoringPlayMode) systemTools.settingsWrite("music/repeatMode", repeatMode)
-    onShufflePlaybackChanged: if (!root._restoringPlayMode) systemTools.settingsWrite("music/shuffle", shufflePlayback ? "1" : "0")
     property var playbackOrder: []
     readonly property var playingQueue: onlinePlayback ? onlineQueue : queue
     readonly property int playingIndex: onlinePlayback ? onlineQueueIndex : queueIndex
@@ -267,28 +258,6 @@ Item {
         }
         playQueueIndex(playbackOrder[(target + playbackOrder.length) % playbackOrder.length])
     }
-    // 播放模式按钮（MusicModeButton）与两个状态的双向映射：
-    //   off → shuffle → all → one → off，点一次走一格。
-    // 按钮的 Canvas 约定：shuffle 画交叉箭头、order 画列表、其它值画循环箭头
-    // （one 额外加 "1"），所以 "all"/"one"/"order"/"shuffle" 四值足够。
-    function playModeIcon() {
-        if (shufflePlayback) return "shuffle"
-        if (repeatMode === "one") return "one"
-        if (repeatMode === "all") return "all"
-        return "order"
-    }
-    function playModeLabel() {
-        if (shufflePlayback) return I18n.t("随机播放")
-        if (repeatMode === "one") return I18n.t("单曲循环")
-        if (repeatMode === "all") return I18n.t("列表循环")
-        return I18n.t("顺序播放")
-    }
-    function cyclePlayMode() {
-        if (shufflePlayback) { shufflePlayback = false; repeatMode = "all" }
-        else if (repeatMode === "all") { repeatMode = "one" }
-        else if (repeatMode === "one") { repeatMode = "off" }
-        else { shufflePlayback = true; repeatMode = "off" }
-    }
     function updateLyricPosition() {
         const lines = lyricRows
         let low = 0, high = lines.length - 1, found = -1
@@ -317,64 +286,6 @@ Item {
             if (a.directory !== b.directory) return a.directory ? -1 : 1
             return a.name.localeCompare(b.name)
         })
-    }
-    // 元数据是异步的：localMusicMetadata() 首次只返回占位标题（文件名），ffprobe/ffmpeg
-    // 算完后 SystemTools 发 localMusicMetadataChanged(relative)。这里攒一小会儿再刷
-    // （见 metadataRefreshTimer）：列表对一个文件夹只重读一次，也不重跑 refresh()——
-    // refresh() 会重新探测整个目录并重排，正在滚动的列表会被拽回去。
-    function scheduleLocalMusicMetadata(relative) {
-        if (!relative) return
-        if (root.pendingMetadataRefresh.indexOf(relative) < 0) root.pendingMetadataRefresh.push(relative)
-        metadataRefreshTimer.restart()
-    }
-    function applyLocalMusicMetadata(batch) {
-        if (!batch || batch.length === 0) return
-        const folder = root.folder || ""
-        // relative -> 最新元数据；只收当前文件夹里的文件，别的目录算完的直接忽略。
-        const ready = ({})
-        for (let i = 0; i < batch.length; ++i) {
-            const relative = batch[i]
-            if (!relative) continue
-            const slash = relative.lastIndexOf("/")
-            if ((slash >= 0 ? relative.substring(0, slash) : "") !== folder) continue
-            const name = slash >= 0 ? relative.substring(slash + 1) : relative
-            ready[name] = { relative: relative, metadata: systemTools.localMusicMetadata(relative) }
-        }
-        if (Object.keys(ready).length === 0) return
-        // 音乐库列表：只替换命中的那一行，顺序不变（不 sort、不重排）。
-        let entriesChanged = false
-        const nextEntries = root.entries.slice(0)
-        for (let i = 0; i < nextEntries.length; ++i) {
-            const entry = nextEntries[i]
-            if (entry.directory || !ready[entry.name]) continue
-            nextEntries[i] = Object.assign({}, entry, ready[entry.name].metadata)
-            entriesChanged = true
-        }
-        if (entriesChanged) root.entries = nextEntries
-        // 播放队列是播放时的快照，也要同步，否则切回这一首还是占位标题。
-        let queueChanged = false
-        const nextQueue = root.queue.slice(0)
-        for (let i = 0; i < nextQueue.length; ++i) {
-            const item = nextQueue[i]
-            if (!item || !item.relative || !ready[item.name]) continue
-            nextQueue[i] = Object.assign({}, item, ready[item.name].metadata)
-            queueChanged = true
-        }
-        if (queueChanged) root.queue = nextQueue
-        // 正在播放这一首：标题 / 艺术家 / 封面跟着换成真实值。
-        if (root.currentRelative) {
-            const slash = root.currentRelative.lastIndexOf("/")
-            const currentName = slash >= 0 ? root.currentRelative.substring(slash + 1) : root.currentRelative
-            const current = ready[currentName]
-            if (current) {
-                root.currentTitle = current.metadata.title || currentName
-                root.currentArtist = current.metadata.artist || ""
-                root.currentAlbum = current.metadata.album || ""
-                root.currentGenre = current.metadata.genre || ""
-                root.currentYear = current.metadata.year || ""
-                root.currentCover = current.metadata.coverUrl || ""
-            }
-        }
     }
     function openMusicFolder() {
         const homeEntries = systemTools.files("")
@@ -505,15 +416,7 @@ Item {
         refresh()
     }
 
-    Component.onCompleted: {
-        openMusicFolder()
-        // 播放模式持久化恢复：必须在 _restoringPlayMode 置 false 之前完成，
-        // 否则赋值会触发 onXxxChanged 把同样的值写回一次（无害但多余）。
-        const savedMode = systemTools.settingsRead("music/repeatMode", "off")
-        root.repeatMode = (savedMode === "all" || savedMode === "one") ? savedMode : "off"
-        root.shufflePlayback = systemTools.settingsRead("music/shuffle", "0") === "1"
-        root._restoringPlayMode = false
-    }
+    Component.onCompleted: openMusicFolder()
     onActiveChanged: {
         if (!active) return
         updateContentViewport()
@@ -525,10 +428,6 @@ Item {
             if (!root.autoNetworkMode) return
             const next = systemTools.musicNetworkOnline ? "online" : "offline"
             if (root.mode !== next) root.mode = next
-        }
-        // 后台算好的封面/标题回来：攒一批后只刷命中的那几行（见 applyLocalMusicMetadata）。
-        function onLocalMusicMetadataChanged(relative) {
-            root.scheduleLocalMusicMetadata(relative)
         }
     }
     MediaPlayer {
@@ -558,16 +457,6 @@ Item {
         }
         onPositionChanged: root.updateLyricPosition()
         onSourceChanged: if (!root.seekCacheSourceSwap) root.cancelSeek()
-    }
-    // 合并窗口：一批 ffprobe/ffmpeg 完成通常只差几十毫秒，150ms 内只重建一次列表。
-    Timer {
-        id: metadataRefreshTimer
-        interval: 150
-        onTriggered: {
-            const batch = root.pendingMetadataRefresh
-            root.pendingMetadataRefresh = []
-            root.applyLocalMusicMetadata(batch)
-        }
     }
     Timer { id: seekCommitTimer; interval: 100; onTriggered: root.commitSeek() }
     Timer { id: seekSettleTimer; interval: 1500; onTriggered: root.seeking = false }
@@ -754,7 +643,7 @@ Item {
         title: I18n.t("配置 API"); standardButtons: Dialog.Save | Dialog.Cancel
         onOpened: apiEndpointField.text = musicService.endpoint
         onAccepted: musicService.setEndpoint(apiEndpointField.text)
-        contentItem: TextField { id: apiEndpointField; selectByMouse: true;onActiveFocusChanged:if(activeFocus)root.keyboardRequested() }
+        contentItem: TextField { id: apiEndpointField; selectByMouse: true }
     }
     Dialog {
         id: loginDialog; anchors.centerIn: parent; modal: true
@@ -840,16 +729,21 @@ Item {
                     }
                     Rectangle { width: sidebarContents.width; height: 1; color: "#29353b" }
                     MusicText { visible: !root.compact; text: root.mode === "offline" ? I18n.t("文件夹") : I18n.t("我的歌单"); subdued: true; width: sidebarContents.width }
-                    // 这里原本还有一条「‹ 上一级」侧栏按钮，和主区顶栏的返回键
-                    // 做的是同一件事（都是 root.parentFolder()），在 1024×600 下
-                    // 两条同时可见，看着像重复的返回键。目录向上只保留顶栏那一个：
-                    // 它还要兼任在线歌单的「返回歌单」，侧栏这条没有独立职责。
-                    CarButton { visible: root.mode === "online"; text: I18n.t("我创建的歌单"); buttonColor: down ? "#383838" : hovered ? "#282828" : "#181818"; textColor: enabled ? "#ffffff" : "#b3b3b3"; width: sidebarContents.width; enabled: !!musicService.account && !musicService.busy; onClicked: root.showMyPlaylists("created"); iconName: "view_list"; compact: true }
-                    CarButton { visible: root.mode === "online"; text: I18n.t("我收藏的歌单"); buttonColor: down ? "#383838" : hovered ? "#282828" : "#181818"; textColor: enabled ? "#ffffff" : "#b3b3b3"; width: sidebarContents.width; enabled: !!musicService.account && !musicService.busy; onClicked: root.showMyPlaylists("collected"); iconName: "bookmark"; compact: true }
+                    Button {
+                        width: sidebarContents.width
+                        visible: root.mode === "offline" && root.folder !== ""
+                        implicitHeight: Theme.hit * 0.8
+                        text: "‹  " + I18n.t("上一级")
+                        onClicked: root.parentFolder()
+                        background: Rectangle { radius: Theme.shapeMedium; color: parent.down ? Theme.pressed : "transparent" }
+                    }
+                    CarButton { visible: root.mode === "online"; text: I18n.t("我创建的歌单"); buttonColor: down ? "#383838" : hovered ? "#282828" : "#181818"; textColor: enabled ? "#ffffff" : "#b3b3b3"; width: sidebarContents.width; enabled: !!musicService.account && !musicService.busy; onClicked: root.showMyPlaylists("created") }
+                    CarButton { visible: root.mode === "online"; text: I18n.t("我收藏的歌单"); buttonColor: down ? "#383838" : hovered ? "#282828" : "#181818"; textColor: enabled ? "#ffffff" : "#b3b3b3"; width: sidebarContents.width; enabled: !!musicService.account && !musicService.busy; onClicked: root.showMyPlaylists("collected") }
                 }
             }
 
             Rectangle {
+                Layout.fillWidth: true
                 Layout.fillHeight: true
                 radius: Theme.shapeLarge
                 color: "#121212"
@@ -875,7 +769,6 @@ Item {
                                 MusicText { text: root.mode === "offline" ? root.folderLabel() : (root.currentPlaylistName || I18n.t("网易云音乐")); hero: !root.compact; heading: root.compact; Layout.fillWidth: true; maximumLineCount: 1; elide: Text.ElideRight }
                             }
                             TextField {
-                                TapHandler { onTapped: root.keyboardRequested() }
                                 visible: root.mode === "offline"
                                 Layout.preferredWidth: Math.min((root.compact ? 150 : 300) * root.uiScale, root.width * 0.25)
                                 Layout.preferredHeight: root.compact ? 48 * root.uiScale : implicitHeight
@@ -889,7 +782,6 @@ Item {
                                        text:parent.length===0?parent.placeholderText:""; color:"#b3b3b3"; font:parent.font; elide:Text.ElideRight; z:1 }
                             }
                             TextField {
-                                TapHandler { onTapped: root.keyboardRequested() }
                                 visible: root.mode === "online" && root.currentPlaylistId === ""
                                  enabled: !musicService.busy
                                 Layout.preferredWidth: Math.min((root.compact ? 180 : 220) * root.uiScale, root.width * 0.25)
@@ -982,23 +874,8 @@ Item {
                             RowLayout {
                                 Layout.fillWidth: true
                                  visible: !musicService.account
-                                CarButton {
-                                    text: I18n.t("配置 API")
-                                    buttonColor: down ? "#383838" : "#242424"
-                                    textColor: "#ffffff"
-                                    iconName: "settings"
-                                    compact: true
-                                    onClicked: apiEndpointDialog.open()
-                                }
-                                CarButton {
-                                    text: I18n.t("扫码登录")
-                                    buttonColor: down ? "#16b84d" : "#1ed760"
-                                    textColor: "#07120b"
-                                    enabled: !musicService.busy
-                                    iconName: "photo_camera"
-                                    compact: true
-                                    onClicked: { musicService.login(); loginDialog.open() }
-                                }
+                                 CarButton { text: I18n.t("配置 API"); buttonColor: down ? "#383838" : "#242424"; textColor: "#ffffff"; Layout.fillWidth: true; onClicked: apiEndpointDialog.open() }
+                                 CarButton { text: I18n.t("扫码登录"); buttonColor: down ? "#16b84d" : "#1ed760"; textColor: "#07120b"; enabled: !musicService.busy; Layout.fillWidth: true; onClicked: { musicService.login(); loginDialog.open() } }
                             }
                              BusyIndicator { running: musicService.busy; visible: running; Layout.alignment: Qt.AlignHCenter; Layout.preferredWidth: 36 * root.uiScale; Layout.preferredHeight: 36 * root.uiScale }
                              MusicText { text: root.statusText || musicService.error; visible: text !== ""; color: Theme.warning; wrapMode: Text.Wrap; Layout.fillWidth: true }
@@ -1100,16 +977,6 @@ Item {
                         IconButton { iconName: "arrow_back"; label: I18n.t("上一首"); enabled: root.playingQueue.length > 0; onClicked: root.navigatePlayback(-1, false) }
                          IconButton { iconName: audioPlayer.playbackState === MediaPlayer.PlayingState ? "pause" : "play_arrow"; label: root.onlinePaused ? I18n.t("继续播放") : I18n.t("暂停"); filled: true; accentColor: "#1ed760"; enabled: !root.onlineLoading && !root.seekCacheSourceSwap && audioPlayer.source.toString() !== ""; onClicked: audioPlayer.playbackState === MediaPlayer.PlayingState ? audioPlayer.pause() : audioPlayer.play() }
                         IconButton { iconName: "arrow_forward"; label: I18n.t("下一首"); enabled: root.playingQueue.length > 0; onClicked: root.navigatePlayback(1, false) }
-                        // 播放模式：与上面两个状态双向映射，点一次循环切换。
-                        // 尺寸继承 IconButton（Theme.hit），与同排按钮一致。
-                        MusicModeButton {
-                            objectName: "musicPlayModeButton"
-                            mode: root.playModeIcon()
-                            label: root.playModeLabel()
-                            filled: root.shufflePlayback || root.repeatMode !== "off"
-                            accentColor: "#1ed760"
-                            onClicked: root.cyclePlayMode()
-                        }
                     }
                     ProgressBar {
                         visible: root.onlineLoading
