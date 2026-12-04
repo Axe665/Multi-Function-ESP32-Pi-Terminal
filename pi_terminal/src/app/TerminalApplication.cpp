@@ -217,8 +217,27 @@ public:
 // 自报 business_adapter 就能被装配上——加模块不需要改宿主。
 QString TerminalApplication::devicePageRoot() const
 {
-    return QCoreApplication::applicationDirPath()
-        + QStringLiteral("/../share/orange-pi-terminal/pages");
+    // 安装布局：<prefix>/bin/orange_pi_terminal → <prefix>/share/orange-pi-terminal/pages。
+    // 构建树里没有 share/ 是正常的（页面已改由插件包提供，见 CMakeLists 里
+    // 「不再有独立的 pages/ 目录」），所以这里按候选顺序找第一个存在的目录，
+    // 而不是把安装路径当成硬预期。
+    const QString exeDir = QCoreApplication::applicationDirPath();
+    const QString installed = QDir::cleanPath(
+        exeDir + QStringLiteral("/../share/orange-pi-terminal/pages"));
+
+    const QStringList candidates{
+        // 安装布局：<prefix>/bin → <prefix>/share；构建树里 build-* 位于源码根
+        // 下时，这一项同时就是 <源码根>/share/orange-pi-terminal/pages。
+        installed,
+        // 源码根再退一级：构建目录不在源码树里时，<源码根>/../share 是唯一能找到
+        // 源码树 pages/ 的位置。
+        QDir::cleanPath(exeDir + QStringLiteral("/../../share/orange-pi-terminal/pages")),
+    };
+    for (const QString &candidate : candidates) {
+        if (QDir(candidate).exists()) return candidate;
+    }
+    // 都没找到：返回安装布局路径，由调用方打 qInfo（构建树里属正常）。
+    return installed;
 }
 
 void TerminalApplication::scanDevicePages()
@@ -226,7 +245,11 @@ void TerminalApplication::scanDevicePages()
     devicePages_.clear();
     const QDir root(devicePageRoot());
     if (!root.exists()) {
-        qInfo().noquote() << "device pages: 目录不存在，设备直连模块将没有界面:" << root.path();
+        // 构建树里没有安装布局的 share/ 属正常情况，不是错误；部署后若仍缺，
+        // 才说明打包漏了设备页，日志里的路径用于定位。
+        qInfo().noquote() << "device pages: 目录不存在（构建树里属正常，"
+                             "设备页现在由插件包提供），设备直连模块将没有界面:"
+                          << root.path();
         return;
     }
     const auto entries = root.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);

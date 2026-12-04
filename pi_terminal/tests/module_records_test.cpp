@@ -1,5 +1,6 @@
 #include "core/DataSchema.h"
 #include "core/ModuleDataApi.h"
+#include "security/AuditLog.h"
 #include "security/Backup.h"
 #include "security/SqlCipherStore.h"
 #include "security/UserDatabase.h"
@@ -7,8 +8,10 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -37,6 +40,21 @@ QJsonObject manifest()
         }
     })json";
     return QJsonDocument::fromJson(json).object();
+}
+
+// 方案 §3.3：kv 只允许 data_schema.kv_keys 声明内的键。
+// 在基础 manifest 上补一份 kv_keys，用来覆盖「未声明 / 超长键 / 超大值」三条拒绝规则。
+QJsonObject manifestWithKvKeys()
+{
+    QJsonObject root = manifest();
+    QJsonObject schema = root.value(QStringLiteral("data_schema")).toObject();
+    // 注意：kv_keys 的键名口径是 ^[a-z][a-z0-9_]*$（DataSchema.cpp:20-24），
+    // 不接受点号/大写 —— 与 ModuleDataApi::keyIsValid 的允许集合不一致。
+    schema.insert(QStringLiteral("kv_keys"),
+                  QJsonArray{QStringLiteral("ui_theme"), QStringLiteral("queue_name"),
+                             QStringLiteral("blob")});
+    root.insert(QStringLiteral("data_schema"), schema);
+    return root;
 }
 
 const char *legacySampleSql()
@@ -496,7 +514,12 @@ private slots:
             sample.deviceId = QStringLiteral("sensor-2");
             sample.hasTemperature = true;
             sample.temperatureC = 22.5;
+            // 有意识地调用已弃用 API：v3 起 appendSample 必须转发到 module_records
+            // （旧三表不再写入），这是兼容层要保住的行为，不是遗留误用。
+            QT_WARNING_PUSH
+            QT_WARNING_DISABLE_DEPRECATED
             QVERIFY(db.appendSample(sample));
+            QT_WARNING_POP
         }
 
         SqlCipherStore store;
@@ -584,6 +607,244 @@ private slots:
         QVERIFY(db.queryModuleRecords(83, QStringLiteral("bp-1"),
                                       QStringLiteral("measurement.custom"), -1, 10000, 10)
                     .isEmpty());
+    }
+
+    // 方案 §3.3：≤100 条/秒/模块，且按 module_id 共享（同模块多实例共用配额，
+    // 见 src/core/ModuleDataApi.cpp:158-166 的 rateWindows() 与 allowWrite()）。
+    // 断言的是"配额"而不是"时钟"：把窗口放大到 10 分钟，避免慢机上窗口在
+    // 100 次写库途中自然滚动，把第 101 条放进新窗口而偶发假绿。
+    void appendRateLimitedPerModule()
+    {
+        ModuleDataApi::resetRateLimitsForTest();
+        const QByteArray previousWindow = qgetenv("ORPI_RATE_WINDOW_MS");
+        qputenv("ORPI_RATE_WINDOW_MS", "600000");
+        const auto restore = qScopeGuard([previousWindow] {
+            if (previousWindow.isEmpty()) qunsetenv("ORPI_RATE_WINDOW_MS");
+            else qputenv("ORPI_RATE_WINDOW_MS", previousWindow);
+            // 限流计数是进程级静态表：用完必须清掉，否则污染后面的用例。
+            ModuleDataApi::resetRateLimitsForTest();
+        });
+
+        UserDatabase db(dir_.filePath("rate-limit"));
+        QVERIFY(db.openForSession(QStringLiteral("usera"), keyOf('h')));
+        ModuleDataApi api(83, QStringLiteral("bp-1"));
+        api.setDatabase(&db);
+        api.setDataSchema(DataSchema::parseManifest(manifest()));
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        const auto fields = [now](int i) {
+            return QVariantMap{{QStringLiteral("systolic"), 120 + (i % 10)},
+                               {QStringLiteral("diastolic"), 80},
+                               {QStringLiteral("measured_at"), now - i * 1000LL}};
+        };
+
+        for (int i = 0; i < 100; ++i) {
+            const QVariantMap result = api.append(QStringLiteral("measurement.blood_pressure"),
+                                                  fields(i));
+            QVERIFY2(result.value(QStringLiteral("ok")).toBool(),
+                     qPrintable(QStringLiteral("append %1 rejected by quota: %2")
+                                    .arg(i)
+                                    .arg(result.value(QStringLiteral("error")).toString())));
+        }
+
+        // 第 101 条：超出配额必须明确拒，且错误码是 RATE_LIMITED（不是笼统的 false）。
+        const QVariantMap limited = api.append(QStringLiteral("measurement.blood_pressure"),
+                                               fields(100));
+        QVERIFY(!limited.value(QStringLiteral("ok")).toBool());
+        QCOMPARE(limited.value(QStringLiteral("error")).toString(), QStringLiteral("RATE_LIMITED"));
+        QCOMPARE(api.lastError(), QStringLiteral("RATE_LIMITED"));
+        // 被拒的写入不能落库：库里恰好 100 条。
+        QCOMPARE(api.query(QStringLiteral("measurement.blood_pressure"),
+                           {{QStringLiteral("limit"), 200}})
+                     .size(),
+                 100);
+
+        // 同 module_id 的另一个实例共用配额（这是"按模块计"而不是"按实例计"）。
+        ModuleDataApi sameModule(83, QStringLiteral("bp-2"));
+        sameModule.setDatabase(&db);
+        sameModule.setDataSchema(DataSchema::parseManifest(manifest()));
+        const QVariantMap shared = sameModule.append(QStringLiteral("measurement.blood_pressure"),
+                                                     fields(101));
+        QVERIFY(!shared.value(QStringLiteral("ok")).toBool());
+        QCOMPARE(shared.value(QStringLiteral("error")).toString(), QStringLiteral("RATE_LIMITED"));
+
+        // 另一个模块不受牵连：限流 scope 必须是 module_id。
+        ModuleDataApi otherModule(84, QStringLiteral("bp-1"));
+        otherModule.setDatabase(&db);
+        otherModule.setDataSchema(DataSchema::parseManifest(manifest()));
+        const QVariantMap allowed = otherModule.append(QStringLiteral("measurement.blood_pressure"),
+                                                       fields(102));
+        QVERIFY2(allowed.value(QStringLiteral("ok")).toBool(),
+                 qPrintable(QStringLiteral("module 84 was throttled by module 83: %1")
+                                .arg(allowed.value(QStringLiteral("error")).toString())));
+    }
+
+    // 方案 §3.3：kv 只允许 data_schema.kv_keys 声明内的键、键长 ≤64、值 ≤64 KiB。
+    // 三个门槛各自的错误码必须可区分（src/core/ModuleDataApi.cpp:855-890）：
+    //   KV_INVALID_KEY（名字非法/超长，先于声明检查）→ KV_UNDECLARED（未声明）
+    //   → KV_TOO_LARGE（JSON 编码后 > 64 KiB）。
+    void kvRejectsUndeclaredAndOversized()
+    {
+        UserDatabase db(dir_.filePath("kv-contract"));
+        QVERIFY(db.openForSession(QStringLiteral("usera"), keyOf('k')));
+        ModuleDataApi api(83, QStringLiteral("bp-1"));
+        api.setDatabase(&db);
+        const DataSchema schema = DataSchema::parseManifest(manifestWithKvKeys());
+        QVERIFY2(schema.isValid(), qPrintable(schema.errorString()));
+        api.setDataSchema(schema);
+
+        // 声明层与写入层的键名口径已统一（DataSchema 的 kvKeyIsValid 与
+        // ModuleDataApi::keyIsValid 逐字一致）：点号/连字符/大写都可声明。
+        // 之前两套口径不一致，"ui.theme" 声明不出来、KV_INVALID_KEY 永远不可达。
+        {
+            QJsonObject root = manifest();
+            QJsonObject dataSchema = root.value(QStringLiteral("data_schema")).toObject();
+            dataSchema.insert(QStringLiteral("kv_keys"),
+                              QJsonArray{QStringLiteral("ui.theme"),
+                                         QStringLiteral("last-device-model")});
+            root.insert(QStringLiteral("data_schema"), dataSchema);
+            const DataSchema dotted = DataSchema::parseManifest(root);
+            QVERIFY2(dotted.isValid(), qPrintable(dotted.errorString()));
+            QVERIFY(dotted.kvKeys().contains(QStringLiteral("ui.theme")));
+            QVERIFY(dotted.kvKeys().contains(QStringLiteral("last-device-model")));
+        }
+        {
+            // 两端都仍拒绝真正非法的键名（空格/斜杠/中文），声明层先拦。
+            QJsonObject root = manifest();
+            QJsonObject dataSchema = root.value(QStringLiteral("data_schema")).toObject();
+            for (const QString &bad : {QStringLiteral("ui theme"), QStringLiteral("a/b"),
+                                       QStringLiteral("主题")}) {
+                dataSchema.insert(QStringLiteral("kv_keys"), QJsonArray{bad});
+                root.insert(QStringLiteral("data_schema"), dataSchema);
+                const DataSchema reject = DataSchema::parseManifest(root);
+                QVERIFY2(!reject.isValid(), qPrintable(bad));
+                QVERIFY2(reject.errorString().contains(QStringLiteral("kv_keys")),
+                         qPrintable(reject.errorString()));
+            }
+        }
+
+        // 基线：声明内的键能正常读写，避免后面几条因为"全都拒"而假绿。
+        QVERIFY2(api.setValue(QStringLiteral("ui_theme"), QStringLiteral("dark")),
+                 qPrintable(api.lastError()));
+        QCOMPARE(api.value(QStringLiteral("ui_theme")).toString(), QStringLiteral("dark"));
+        QVERIFY(api.keys().contains(QStringLiteral("ui_theme")));
+
+        // 未声明 → KV_UNDECLARED，且读侧不可见（返回 fallback）。
+        QVERIFY(!api.setValue(QStringLiteral("ui_unknown"), 1));
+        QCOMPARE(api.lastError(), QStringLiteral("KV_UNDECLARED"));
+        QCOMPARE(api.value(QStringLiteral("ui_unknown"), QStringLiteral("fallback")).toString(),
+                 QStringLiteral("fallback"));
+        QVERIFY(!api.keys().contains(QStringLiteral("ui_unknown")));
+
+        // 键长 > 64 → KV_INVALID_KEY（keyIsValid 在声明检查之前）。
+        QVERIFY(!api.setValue(QString(65, QLatin1Char('k')), 1));
+        QCOMPARE(api.lastError(), QStringLiteral("KV_INVALID_KEY"));
+        // 恰好 64 字符不越界：进入的是"未声明"分支（锁住没有把上限写成 63）。
+        QVERIFY(!api.setValue(QString(64, QLatin1Char('k')), 1));
+        QCOMPARE(api.lastError(), QStringLiteral("KV_UNDECLARED"));
+        // 非法字符（空格/斜杠/中文）同样在 keyIsValid 被拒。
+        QVERIFY(!api.setValue(QStringLiteral("ui theme"), 1));
+        QCOMPARE(api.lastError(), QStringLiteral("KV_INVALID_KEY"));
+        QVERIFY(!api.setValue(QStringLiteral("../etc/shadow"), 1));
+        QCOMPARE(api.lastError(), QStringLiteral("KV_INVALID_KEY"));
+        QVERIFY(!api.setValue(QStringLiteral("主题"), 1));
+        QCOMPARE(api.lastError(), QStringLiteral("KV_INVALID_KEY"));
+
+        // 值 > 64 KiB（按 JSON 编码后计）→ KV_TOO_LARGE，且不能落库。
+        QVERIFY(!api.setValue(QStringLiteral("blob"), QString(70 * 1024, QLatin1Char('x'))));
+        QCOMPARE(api.lastError(), QStringLiteral("KV_TOO_LARGE"));
+        QVERIFY(api.value(QStringLiteral("blob")).isNull());
+        // 上限内的大值仍可写：上限是 64 KiB 而不是更小。
+        const QString bigValue(48 * 1024, QLatin1Char('y'));
+        QVERIFY2(api.setValue(QStringLiteral("blob"), bigValue), qPrintable(api.lastError()));
+        QCOMPARE(api.value(QStringLiteral("blob")).toString().size(), bigValue.size());
+    }
+
+    // 方案 §3.4：`migrate_legacy_records()` 失败不阻塞登录，但要留下
+    // legacyMigrationFailed() 状态，并由会话层记一条 data.migrate/failed 审计。
+    // 造数方式：旧表存在且有行（探测阶段的 SELECT 1 会通过），但缺少迁移 SELECT
+    // 需要的列 → 迁移在 prepare 阶段失败，走的正是"迁移失败但不挡登录"这条路径。
+    void legacyMigrationFailureKeepsLogin()
+    {
+        const QString root = dir_.filePath("migration-failure");
+        const QString user = QStringLiteral("userbroken");
+        const QString path = root + QLatin1Char('/') + user + QStringLiteral("/data.db");
+        QVERIFY(QDir().mkpath(QFileInfo(path).absolutePath()));
+        {
+            SqlCipherStore store;
+            QVERIFY(store.open(path, keyOf('n')));
+            // 缺 temperature_c/humidity_rh/... ：迁移的 SELECT 列表在 prepare 阶段
+            // 就会失败（src/security/UserDatabase.cpp:1874-1880），不会被当成"没有新数据"。
+            QVERIFY2(store.exec(QStringLiteral(
+                         "CREATE TABLE samples(received_at_ms INTEGER, sample_seq INTEGER,"
+                         " device_id TEXT)")),
+                     qPrintable(store.lastError()));
+            QVERIFY(store.exec(QStringLiteral(
+                "INSERT INTO samples(received_at_ms, sample_seq, device_id)"
+                " VALUES(1000, 1, 'planter-1')")));
+            store.close();
+        }
+
+        UserDatabase db(root);
+        // 登录必须成功：迁移失败只降级，不能把用户挡在门外。
+        QVERIFY2(db.openForSession(user, keyOf('n')), "migration failure blocked login");
+        QVERIFY(db.isOpen());
+        QVERIFY2(db.legacyMigrationFailed(), "legacyMigrationFailed() was not set");
+
+        // 迁移失败不能让用户库变成不可用：新写入仍落在 module_records。
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        QVERIFY(db.appendModuleRecord(83, QStringLiteral("bp-1"),
+                                      QStringLiteral("measurement.blood_pressure"),
+                                      QStringLiteral("measurement"), 1, 365, now, now,
+                                      QStringLiteral("module.append"),
+                                      QJsonObject{{QStringLiteral("systolic"), 120},
+                                                  {QStringLiteral("diastolic"), 80}},
+                                      true));
+        QCOMPARE(db.queryModuleRecords(83, QStringLiteral("bp-1"),
+                                       QStringLiteral("measurement.blood_pressure"), -1,
+                                       now + 1000, 10)
+                     .size(),
+                 1);
+
+        // 审计归属（这是本用例唯一"测不到端到端"的地方，写清楚免得误判）：
+        // UserDatabase::openForSession 里那行迁移失败审计（UserDatabase.cpp:382-385）
+        // 在"直接开库"路径上不会触发 —— 方法开头 close() 把 audit_ 清成 nullptr，
+        // 而 audit_ 只有 audit() 被调用时才懒创建（同文件:1026-1030）。
+        // 真正落审计的是会话层 SessionManager::openDatabase
+        // （src/security/SessionManager.cpp:1460-1466），它拿 audit() 之后的句柄再记一条。
+        // 因此这里断言：
+        //   1. 库层不重复记录（避免上层已经记了、下层又记一次的重复审计）；
+        //   2. 会话层用的那组 (action, target, result) 能通过审计白名单并落库，
+        //      即上层那条审计在数据层是可行的。若 1 变红，说明审计已下沉到库层
+        //      （更正确），把断言与注释一起改掉即可。
+        AuditLog *log = db.audit();
+        QVERIFY(log != nullptr);
+        const auto entries = log->recent(50);
+        bool databaseLayerAudited = false;
+        for (const AuditEntry &entry : entries) {
+            if (entry.action == QString::fromLatin1(AuditAction::MigrateData)
+                && entry.result == QString::fromLatin1(AuditResult::Failed)) {
+                databaseLayerAudited = true;
+            }
+        }
+        // 库层现在自己记审计（openForSession 里显式调 audit() 而不是读空成员），
+        // 所以这里断言「有」——之前断言「没有」是把死代码当成了契约。
+        QVERIFY2(databaseLayerAudited,
+                 "UserDatabase must record the migration failure in its own audit log");
+
+        QVERIFY2(log->record(user, QString::fromLatin1(AuditAction::MigrateData),
+                             QStringLiteral("legacy.module_records"),
+                             QString::fromLatin1(AuditResult::Failed)),
+                 "audit layer rejected the migrate/failed record used by the session layer");
+        bool audited = false;
+        for (const AuditEntry &entry : log->recent(50)) {
+            if (entry.action == QString::fromLatin1(AuditAction::MigrateData)
+                && entry.result == QString::fromLatin1(AuditResult::Failed)
+                && entry.actor == user
+                && entry.target == QStringLiteral("legacy.module_records")) {
+                audited = true;
+            }
+        }
+        QVERIFY2(audited, "migrate/failed audit entry was not persisted");
     }
 };
 

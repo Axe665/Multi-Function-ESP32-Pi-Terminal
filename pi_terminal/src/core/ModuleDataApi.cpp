@@ -598,7 +598,11 @@ bool ModuleDataApi::checkReady() const {
 bool ModuleDataApi::keyIsValid(const QString &key) {
     if (key.isEmpty() || key.size() > 64) return false;
     for (const QChar c : key) {
-        if (!c.isLetterOrNumber() && c != QLatin1Char('_') && c != QLatin1Char('-')
+        // 与 DataSchema::kvKeyIsValid 逐字一致（两处改动必须同步）：只允许 ASCII。
+        const ushort u = c.unicode();
+        const bool asciiAlnum = (u >= 'a' && u <= 'z') || (u >= 'A' && u <= 'Z')
+                                || (u >= '0' && u <= '9');
+        if (!asciiAlnum && c != QLatin1Char('_') && c != QLatin1Char('-')
             && c != QLatin1Char('.'))
             return false;
     }

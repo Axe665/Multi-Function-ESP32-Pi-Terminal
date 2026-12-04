@@ -23,6 +23,28 @@ const QRegularExpression &fieldPattern()
     return pattern;
 }
 
+// kv 键与记录字段名不是同一套命名：模块常写 "ui.theme"、"last-device-model"
+// 这类键。原来 kv_keys 复用了 fieldPattern()，这类键根本声明不出来，而写入侧
+// ModuleDataApi::keyIsValid 允许 '.'/'-'/大写 —— 两套口径不一致，结果
+// KV_INVALID_KEY 永远不可达。这里与写入侧保持逐字一致，改动必须两处同步，
+// module_records_test 的 kvRejectsUndeclaredAndOversized 会同时覆盖两侧。
+bool kvKeyIsValid(const QString &key)
+{
+    if (key.isEmpty() || key.size() > 64)
+        return false;
+    for (const QChar c : key) {
+        // 只允许 ASCII：key 会进 SQLite 与 manifest，非 ASCII 会带来
+        // 编码/显示两套口径（字段名与记录名同样只接受 ASCII）。
+        const ushort u = c.unicode();
+        const bool asciiAlnum = (u >= 'a' && u <= 'z') || (u >= 'A' && u <= 'Z')
+                                || (u >= '0' && u <= '9');
+        if (!asciiAlnum && c != QLatin1Char('_') && c != QLatin1Char('-')
+            && c != QLatin1Char('.'))
+            return false;
+    }
+    return true;
+}
+
 bool isKind(const QString &kind)
 {
     return kind == QLatin1String("sample") || kind == QLatin1String("measurement")
@@ -366,8 +388,11 @@ DataSchema DataSchema::parseManifest(const QJsonObject &manifest, QString *error
         }
         QSet<QString> seen;
         for (const QJsonValue &value : keysValue.toArray()) {
-            if (!value.isString() || !fieldPattern().match(value.toString()).hasMatch()
-                || value.toString().size() > 64) {
+            // kv 键与记录字段名不是同一套命名：模块常写 "ui.theme"、"last-device-model"
+            // 这类键。原来复用字段名正则（^[a-z][a-z0-9_]*$），这类键根本声明不出来，
+            // 而写入侧 ModuleDataApi::keyIsValid 允许 '.'/'-'/大写 —— 两套口径不一致，
+            // 结果 KV_INVALID_KEY 永远不可达。这里改成与写入侧完全一致的规则。
+            if (!value.isString() || !kvKeyIsValid(value.toString())) {
                 schema.error_ = QStringLiteral("invalid kv_keys entry");
                 if (error) *error = schema.error_;
                 return schema;

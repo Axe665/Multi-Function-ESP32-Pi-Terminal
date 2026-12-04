@@ -379,10 +379,13 @@ bool UserDatabase::openForSession(const QString &userId, const QByteArray &dbKey
         legacyMigrationFailed_ = true;
         qWarning("legacy module_records migration failed for %s", qPrintable(userId));
         // 方案 §3.4：迁移失败不阻塞登录，但必须留审计（不记数据值）。
-        if (audit_)
-            audit_->record(userId, security::AuditAction::MigrateData,
-                           QStringLiteral("legacy_module_records"),
-                           QStringLiteral("failed"));
+        // 注意：openForSession 里 audit_ 通常还是空的（close() 会销毁它，只有
+        // audit() 会懒创建）。这里显式调 audit() 而不是读成员，否则这行是死代码，
+        // 审计只会由 SessionManager::openDatabase 兜底记一次。
+        if (auto *log = audit(); log)
+            log->record(userId, security::AuditAction::MigrateData,
+                        QStringLiteral("legacy_module_records"),
+                        QStringLiteral("failed"));
     }
     // 方案 §3.4：迁移后旧三表只读。迁移本身只 SELECT 旧表，所以放在迁移之后
     // 建触发器也不会挡住它；表已被 DROP 时跳过（触发器随表一起没了）。
