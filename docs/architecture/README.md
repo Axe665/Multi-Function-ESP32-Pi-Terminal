@@ -46,6 +46,20 @@
 | §5.10 | headless 构建、10 用户轮换、`--user-rotate` | **已实现** | `pi_terminal/CMakeLists.txt:262`（`orange_pi_terminal_headless`）、`:266`（`TERMINAL_ALLOW_USER_ROTATE`）、`:1127`（`headless_rotation_test`）；`tests/headless_rotation_test.cpp:53` 用 `ldd` 断言不链 `Qt6Quick`；产物 `build-x86/orange_pi_terminal_headless` |
 | §8.2 / §8.3 | `device_salt`、L1-out 默认出端、per-subject 删除 token | **已实现** | `device_salt` 与 subject 派生 `src/hypervisor/HypervisorIdentity.h:10-11`；L1-out `src/core/L1OutClient.h:16`、`L1OutClient.cpp:91-93`；per-subject 删除 `HypervisorAnalyticsStore.cpp:322`（`deleteSubject`）、`:377`（`deleteSubjectOutbox`） |
 
+### 端侧是两个模型（一大一小）
+
+端侧跑的不是一个模型，而是两个，分工不同：
+
+| 角色 | 模型 | 体积 | 谁用 | 何时跑 |
+|---|---|---|---|---|
+| **判断**（小） | `models/shared_student/shared_student_int8.orpi` + `head_generic.orpi` | **18.2 MB** | `SharedStudentModel`（纯 C++ INT8 MatMulInteger，无 onnxruntime） | 每次评估趋势/异常时 |
+| **文案**（大） | `models/advice/advice-270m-pruned-q4_0.gguf`（默认 fast）<br>`advice-270m-q4_0.gguf`（full） | **80.9 MB** / **238 MB** | `AdviceTextWriter` → `llama-server` 子进程 | 规则选定建议后，把候选写成 ≤40 字中文 |
+
+- 两者都是**端侧小模型**（相对云端 Qwen3.5-9B），随整包发布、不热更。
+- 判断与文案分离是 v2.3 的设计（§0.1-8「判断和文案分开」）：`risk` 由规则/判断侧给，文案模型只出 `text + confidence`。
+- `trend-mlp.onnx` 是 v2.3 设想的第三种「增强判断」路径，**未交付**；缺它时判断回落到规则 + shared student，功能不断链（见下节「真正的缺口」）。
+- 代码默认走 **fast（80.9 MB）**（`AdviceTextWriter.h:124`），因为 Pi 3B 只有 1 GB 内存；full 需要在设置里显式切档。
+
 ### 之前写错、现已证伪的一条
 
 旧版本这张表最后一句是「边、云两仓按 `orpi.telemetry.v1` 已经能收，但这份包目前没有端在发」。
