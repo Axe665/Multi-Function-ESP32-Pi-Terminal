@@ -404,7 +404,16 @@ int main(int argc, char **argv) {
     // 无法表达「默认值」。改由这里按图形后端补齐：软件渲染的板子（Pi 3B）
     // 没有可用的 GL/EGL 上下文，Chromium 的 GPU 进程只会启动失败并反复重启，
     // 直接关掉；有 GPU 的板子/开发机不设 QT_QUICK_BACKEND，保持硬件渲染。
-    if (softwareRendering)
+    // 无显示后端（offscreen / minimal）同样没有可用的 GLX 上下文：Chromium 的
+    // GPU 线程只初始化到半成品，退出清理时在 libGLX_mesa -> libgallium 里解引用
+    // 空映射地址（实测 SEGV_MAPERR，5/5 稳定复现）。与软件渲染同理直接关掉 GPU
+    // 进程；截图与渲染结果与不关时逐字节一致，不是靠黑屏通过。
+    // 注意：这里用环境变量判断而不是 QGuiApplication::platformName()，因为
+    // QtWebEngineQuick::initialize() 在 QApplication 构造之前就跑了。
+    const QString qpaPlatform = qEnvironmentVariable("QT_QPA_PLATFORM").toLower();
+    const bool headlessPlatform = qpaPlatform == QLatin1String("offscreen")
+                                  || qpaPlatform == QLatin1String("minimal");
+    if (softwareRendering || headlessPlatform)
         appendChromiumFlagIfMissing(&chromiumFlags, QStringLiteral("--disable-gpu"));
 
     // P3（指纹）：QtWebEngine 默认 UA 形如
@@ -435,7 +444,12 @@ int main(int argc, char **argv) {
     // QT_QUICK_BACKEND=software（避免 Chromium GPU 进程与 Qt GL 抢上下文），
     // 所以这里只在「没要求软件后端」时才设 OpenGL。有 GPU 的板子/开发机不设
     // 该变量，行为与过去完全一致。
-    if (!softwareRendering) {
+    if (headlessPlatform) {
+        // offscreen/minimal 没有 GL 上下文，强制 OpenGL 后端只会多一个必然失败的
+        // 初始化；保持后端默认（软件光栅）即可。
+        qInfo().noquote() << "render: headless platform" << qpaPlatform
+                          << ", keeping the default scenegraph backend";
+    } else if (!softwareRendering) {
         QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
     } else {
         qInfo().noquote() << "render: QT_QUICK_BACKEND=software, keeping the software "
