@@ -35,7 +35,13 @@ endif()
 #  1) 头文件侧会让 C++ 引用 __isoc23_*  -> 用 isoc23_compat.o 补符号
 #  2) 库侧会让链接记录 GLIBC_2.38 需求 -> 用 -L 把 sysroot 的 libc/libm 提到最前
 # 缺任何一项，产物在 Pi（glibc 2.36）上都会报 version `GLIBC_2.38' not found。
-set(_SYS_LIBS "-L${_SYSROOT}/usr/lib/aarch64-linux-gnu -L${_SYSROOT}/lib/aarch64-linux-gnu")
+# Arch/上游交叉 GCC 没有 Debian 的 multiarch startfile 搜索路径，且其内部
+# libgcc 版本目录（如 12.2.0）与 sysroot 里的 Debian 目录名（12）不一致。
+# 显式用 -B 指 crt 目录、-L 指 sysroot 的 libgcc 目录，否则链接报
+# cannot find Scrt1.o / -lgcc_s。
+set(_SYS_GCC_LIB "${_SYSROOT}/usr/lib/gcc/aarch64-linux-gnu/12")
+set(_SYS_LIBS "-B${_SYSROOT}/usr/lib/aarch64-linux-gnu/ -L${_SYSROOT}/usr/lib/aarch64-linux-gnu -L${_SYSROOT}/lib/aarch64-linux-gnu -L${_SYS_GCC_LIB}")
+set(_SYS_RPATH_LINK "-Wl,-rpath-link,${_SYSROOT}/usr/lib/aarch64-linux-gnu -Wl,-rpath-link,${_SYSROOT}/lib/aarch64-linux-gnu -Wl,-rpath-link,${_SYS_GCC_LIB}")
 # libEGL.so 这一类别名库会间接依赖 libGLdispatch.so.0 等；链接检查（Qt 的
 # HAVE_EGL/HAVE_GLESv2 try_compile）在没有 rpath-link 时会报 undefined reference，
 # 进而把 Qt6Gui 判成不可用。把两个库目录都加进 rpath-link。

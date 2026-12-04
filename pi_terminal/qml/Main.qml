@@ -119,7 +119,23 @@ ApplicationWindow {
         adviceModulePanel.instance = instance
         adviceModulePanel.moduleTitle = card.title || instance
         adviceModulePanel.opened = true
-        Qt.callLater(function() {
+        // 面板宽度从 0 展开到全宽需要 240ms；在展开前 load，页面容器宽度还是 0，
+        // 模块页会按 0 宽创建，表现为「打开了但一片空白」。等动画收尾再装。
+        adviceModuleLoadTimer.restart()
+    }
+    Timer {
+        id:adviceModuleLoadTimer
+        interval:320
+        repeat:false
+        onTriggered:{
+            const instance = adviceModulePanel.instance
+            if (!instance) return
+            const cards = (typeof connectionManager !== "undefined" && connectionManager)
+                          ? connectionManager.cards : []
+            let card = null
+            for (let i = 0; i < cards.length; ++i)
+                if (cards[i].instance === instance) card = cards[i]
+            if (!card || !card.ready) return
             modulePageHost.setActions(card.actions || [])
             modulePageHost.setNetworkInstance(instance)
             modulePageHost.setPackageId(connectionManager.modulePackageId(instance))
@@ -129,7 +145,7 @@ ApplicationWindow {
                                 {background:Theme.background, surface:Theme.surface,
                                  foreground:Theme.foreground, accent:Theme.accent,
                                  scale:win.uiScale})
-        })
+        }
     }
     function closeAdviceModule() {
         // 返回停在「模块」页（用户要的落点），只做收紧。
@@ -4029,7 +4045,12 @@ ApplicationWindow {
         z:24
         onCloseRequested:opened=false
         // 模块页里的卡片被点开：整屏覆盖显示模块页面。
-        onModulePageRequested:function(instance){win.openAdviceModule(instance)}
+        onModulePageRequested:function(instance){
+            // 模块页走应用页的 launch 路径：那条路径已经过「卡片 -> 模块页」
+            // 实测可用，助手内覆盖层那条路在 Pi 上会因容器宽度/时序问题打开空白。
+            adviceWidgetPanel.opened=false
+            Qt.callLater(function(){win.openModule(instance)})
+        }
         // 面板顶栏入口进「智能建议」设置页：切到设置应用再把分类落到索引 8。
         // 智能建议已并入设置分栏，不再有独立的滑入页。
         onSettingsRequested:{

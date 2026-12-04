@@ -8,16 +8,25 @@ PROJ=/home/yuanzingo/文档/deepseek-harness/default-workspace/Multi-Function-ES
 source "$SDKROOT/cross-build/env.sh"
 
 SYS="$ORPI_SYSROOT"
-# 顺序很关键：cmath 用 #include_next <math.h>，只会往「cmath 所在目录之后」
-# 继续找。sysroot 的 C 库头必须排在 C++ 头之后（-idirafter），排前面等于看不见。
-CXXFLAGS="-nostdinc \
--isystem /usr/aarch64-linux-gnu/include/c++/12.2.0 \
--isystem /usr/aarch64-linux-gnu/include/c++/12.2.0/aarch64-linux-gnu \
--isystem /usr/aarch64-linux-gnu/include/c++/12.2.0/backward \
--isystem /usr/lib/gcc/aarch64-linux-gnu/12.2.0/include \
--isystem /usr/lib/gcc/aarch64-linux-gnu/12.2.0/include-fixed \
--idirafter $SYS/usr/include \
--idirafter $SYS/usr/include/aarch64-linux-gnu"
+# 目标机是 Debian 12 / GCC 12。用更高版本 GCC 编译会引用目标 libstdc++
+# 没有的 CXXABI/GLIBCXX 符号（GCC 16 还会缺 __cxa_call_terminate）。
+# 因此编译器优先取 ORPI_CROSS_PREFIX（env.sh 已支持 -12 包装），否则才用系统默认。
+CXX_BIN="${ORPI_CROSS_PREFIX}g++"
+[ -x "$CXX_BIN" ] || CXX_BIN="$(command -v aarch64-linux-gnu-g++)"
+CXX_VER="$("$CXX_BIN" -dumpfullversion 2>/dev/null || echo 12.2.0)"
+echo "cross g++: $CXX_BIN ($CXX_VER)"
+# 头路径让编译器自己报（-nostdinc 下必须显式列）。只取 C++/GCC 的 5 个路径，
+# 排除宿主的 aarch64-linux-gnu/include：那是 glibc 2.39 的 C 头，会把
+# __isoc23_* 带进产物。C 库头统一用 sysroot（-idirafter）。
+CXXFLAGS="-nostdinc"
+while read -r inc; do
+    case "$inc" in
+        */aarch64-linux-gnu/include) continue ;;  # 宿主 glibc C 头，跳过
+    esac
+    [ -d "$inc" ] && CXXFLAGS+=" -isystem $inc"
+done < <("$CXX_BIN" -E -x c++ /dev/null -v 2>&1 \
+    | awk '/#include <...> search starts here:/{f=1;next} /End of search list/{f=0} f{print $1}')
+CXXFLAGS+=" -idirafter $SYS/usr/include -idirafter $SYS/usr/include/aarch64-linux-gnu"
 
 BUILD="$PROJ/pi_terminal/build-pi653"
 # vendored flite 的 configure 不接受带空格的 CC，交叉编译用预构建树覆盖。

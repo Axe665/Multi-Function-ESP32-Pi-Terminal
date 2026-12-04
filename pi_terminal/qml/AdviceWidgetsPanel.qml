@@ -1000,6 +1000,16 @@ Item {
                                             // 60 足够放下两行，又比带底色的胶囊版（72）紧凑。
                                             implicitHeight: 60
 
+                                            // 整行可点：以前只有右侧箭头是热区，用户点模块名
+                                            // 或数据胶囊没有任何反应，看起来像「打不开」。
+                                            // MouseArea 放在最底层，右侧 IconButton 仍在上层
+                                            // 接收自己的点击，不抢它的触摸。
+                                            MouseArea {
+                                                anchors.fill: parent
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: panel.modulePageRequested(moduleSummaryRow.modelData.instance)
+                                            }
+
                                             // 数据行：值 + 单位用「 · 」连接；过期补采集时间。
                                             // 没有数据时显示状态词（已断开 / 暂无数据 / 已连接）。
                                             readonly property string detailText: {
