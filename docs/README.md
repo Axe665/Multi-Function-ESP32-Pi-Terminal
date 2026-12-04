@@ -35,7 +35,6 @@
 | [handover.md](handover.md) | **交接指南**：新机器从零到编译/部署/出 deb |
 | [deb-packaging.md](deb-packaging.md) | DEB 打包：两个包、/opt 布局、构建与校验 |
 | [known-issues.md](known-issues.md) | **已知问题与修复**：GLIBC、worker 路径、代理冲突、fake-IP |
-| [changes-vs-main.md](changes-vs-main.md) | 相对 main 主线新增内容清单 |
 | [archive/deployment-20261018.md](archive/deployment-20261018.md) | 当前 Pi 的部署与维护细节 |
 | [../build_scripts/](../build_scripts/) | 构建/检查依赖/部署/验证/打包脚本 |
 | [../toolchain/README.md](../toolchain/README.md) | Qt 6.5.3 aarch64 交叉 SDK（完整仓库） |
@@ -88,7 +87,7 @@
 
 - [`devdocs/`](devdocs/)：按日期的轮次记录，含任务清单、评审意见、验证结论；
   下面几条是 2026-11-10 前后的索引，**更晚的轮次看 `devdocs/README.md`**；
-- 最新编号：[`devdocs/135-module-end-to-end-2026-11-14.md`](devdocs/135-module-end-to-end-2026-11-14.md)（编号 12–135 共 124 篇）；索引与「高危条目」见 [`devdocs/README.md`](devdocs/README.md)。
+- 最新编号：[`devdocs/135-module-end-to-end-2026-11-14.md`](devdocs/135-module-end-to-end-2026-11-14.md)（现存 114 篇编号）；索引见 [`devdocs/README.md`](devdocs/README.md)。
 - P2：[`devdocs/54-p2-sdk-schema-2026-11-09.md`](devdocs/54-p2-sdk-schema-2026-11-09.md)（SDK schema C++ 扫描、SDK 快照同步；**Pi 未实测**）。
 - **当前模型方案**：[`devdocs/61-shared-student-offline-2026-11-10.md`](devdocs/61-shared-student-offline-2026-11-10.md)（算法层 + 单一 25–40MB student（当前 33.95MB），50MB 上限；旧 15KB 方案作废）。
 - 算法/模型分层：[`devdocs/60-algorithm-model-layers-2026-11-10.md`](devdocs/60-algorithm-model-layers-2026-11-10.md)（15 KB 模型太小；先做算法层，再 shared encoder + head）。
@@ -97,7 +96,7 @@
 - 多指标训练：[`devdocs/57-multimetric-training-2026-11-09.md`](devdocs/57-multimetric-training-2026-11-09.md)（不只血压；含样本/标签/限制）。
 - 收尾快照：[`devdocs/56-hypervisor-round-wrapup-2026-11-09.md`](devdocs/56-hypervisor-round-wrapup-2026-11-09.md)（已做/未做清单；**Pi 未实测**）。
 - P0 硬化：[`devdocs/63-p0-hardening-2026-11-10.md`](devdocs/63-p0-hardening-2026-11-10.md)（TTL 收紧、UI 审计、契约 draft.2、模型口径；主机 81/81，**Pi 未实测**）。
-- HyperVisor 架构：[`devdocs/64-hypervisor-architecture-2026-11-10.md`](devdocs/64-hypervisor-architecture-2026-11-10.md)（当前实现图 + Mermaid + 未接线清单）。
+- HyperVisor 架构：不再单独维护实现架构图，以 [`architecture/README.md`](architecture/README.md) 的端侧实现状态表（每条带 `file:line`）与代码为准。
 - 对齐 v2.2：[`devdocs/65-hypervisor-alignment-2026-11-10.md`](devdocs/65-hypervisor-alignment-2026-11-10.md)（假名、7 天基线、IPC、1h 去重；模型层未做）。
 - 矩阵推进：[`devdocs/66-alignment-round2-2026-11-10.md`](devdocs/66-alignment-round2-2026-11-10.md)（系统级部署、单元隔离、基线回填、subjects 8 hex）。
 - HyperVisor skeleton：[`devdocs/55-hypervisor-skeleton-2026-11-09.md`](devdocs/55-hypervisor-skeleton-2026-11-09.md)（UDS IPC、record/特征、规则建议、ONNX 训练说明；**Pi 未实测**）。

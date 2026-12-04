@@ -1,7 +1,7 @@
 # devdocs 索引（历史开发日志）
 
 本目录是**按日期排列的历史开发日志**：任务清单、评审意见、当轮验证结论。
-共 **124 篇**编号文件（编号 12–135；01–11 的 P0 任务拆解已删除）。
+共 **114 篇**编号文件（编号 12–135；01–11 的 P0 任务拆解与一批端侧差距清单已删除）。
 
 > **这里写的都是「当时的状态」，不代表当前实现。**
 > 当前状态以 [`../architecture/README.md`](../architecture/README.md) 与代码为准。
@@ -14,33 +14,21 @@
 3. 发现记录与代码冲突：改专题文档，并在对应 devdocs 末尾补一行
    `> 已被 <commit/文档> 取代`。
 
-## 与当前实现已不符的高危条目
+## 已删除的端侧差距清单
 
-下面这些条目里「已修 / 未修 / 未测」的结论**最容易被误读**，引用前先回代码核对：
-
-| 条目 | 当时怎么写 | 2026-12-04 的事实 |
-|---|---|---|
-| `116-endside-gaps-2026-11-11.md` | 「50 项要求里 6 项未做、5 项部分实现；端到边与真机项搁置」 | 之后 118–135 又改了十余轮，这份「未做」清单已不能当现状；端侧状态看 `architecture/README.md` |
-| `123-endside-gaps-fixed-2026-11-12.md` | 声称 A 组 + P2「全量」修完，证书吊销/schema 二验/删除权都已落地 | 后续 126/129 又列出残余问题；「已修」只代表当时改过，不等于验收通过 |
-| `125-terminal-v23-gaps-fixed-2026-11-13.md` | 「已修 8 项」，并明说「模型层（trend-mlp ONNX、Gemma 270M 文案）不在本次范围」 | 文案模型后来已集成（127/128/131）；`trend-mlp.onnx` 至今未交付，`onnxruntime` 未安装 |
-| `128-terminal-model-runtime-and-privacy-2026-11-13.md` | 文案生成「仍主线程同步等子进程，最长 15 s/指标」 | 后续已异步化（`AdviceAsyncWorker`）；以代码为准 |
-| `129-endside-ten-gaps-2026-11-13.md` | E-09 文案 p95 ≤15 s「Pi 实机未测」 | 131 记录真机 25–45 s（UI 全速）、17 s（停 UI），已超预算；审计时点仍未做 p95 采样 |
-| `131-pi-deploy-2026-11-13.md` | 单次推理 25–45 s、超时 25 s→60 s | 这是目前唯一的真机延迟证据，但属单次记录，不是 p95 |
-| `124-battery-cross-deploy-2026-11-12.md` | 桥板电量补丁、Qt 6.5.3 交叉编译 | 构建目录/工具链口径以 `AGENTS.md` 与 `handover.md` 为准 |
+曾有一批「端侧差距清单」记录各轮的未做项，其结论已被后续实现与 2026-12-04 审计推翻，已删除以免误导。当前状态只以 [`../architecture/README.md`](../architecture/README.md) 与代码为准。
 
 最近几轮：
 
 | 文件 | 主题 |
 |---|---|
 | `124-battery-cross-deploy-2026-11-12.md` | 桥板电量：补丁合并、Qt 6.5.3 交叉编译（工具链四个坑）、树莓派替换部署、gdb 断点实测 |
-| `123-endside-gaps-fixed-2026-11-12.md` | 端侧补齐：证书吊销清单、schema 二验覆盖补读、删除权 `_subjects`、旧 API 校验、建议 record/窗口、趋势/稳健 z/连续 N 窗口、manifest 字段校验、CI 门禁；含 B 组「按文档改会坏功能」的例外说明 |
 | `122-planter-fake-2026-11-12.md` | 盆栽演示模块落地：模块页高度改按 `implicitHeight`（去掉容器回写造成的绑定环）、manifest 指向 `ModulePage.qml`、假数据改由页面 QML 驱动（worker 无事件循环） |
 | `121-mqtt-topics-2026-11-12.md` | 端内补齐：status（retained）/ cmd / ack 三条 MQTT 主题、`_orpi-device._tcp` 广播、两份契约；含假 broker 端到端测试 |
 | `120-test-mode-sync-2026-11-12.md` | 测试模式：脚本按目录自动同步（ctest 98 + python 12 + node 3）、烘焙构建目录、`--list-tests` |
 | `119-ui-lands-2026-11-11.md` | UI 落实补齐：建议未读清零、建议历史（daemon+UI）、health 面板、隐私恢复默认、FetchBudget 接线、模块 userContext、WiFi 配网搬进设置、设备状态归位 |
 | `118-endside-verify-hardening-2026-11-11.md` | 补强三项：HV 内存改量真实 daemon RSS（37 MB）、双网切换 10 场景自动化、trend-mlp 训练规格 |
 | `117-trend-mlp-training-2026-11-11.md` | **训练规格**：trend-mlp.onnx 的输入/输出/标签/数据/预算/导出/端上验收（等产物） |
-| `116-endside-gaps-2026-11-11.md` | 端内补齐：health 数据质量统计、DB/HV/headless 性能预算断言、RTC 回退、v3 迁移文档；端到边与真机项标注搁置 |
 | `115-data-schema-v3-migration-2026-11-11.md` | **操作指南**：数据格式 v3 迁移（manifest 写法、SDK 三命令、错误码对照、身份字段断言） |
 | `114-model-head-llm-manifest-2026-11-11.md` | 模型层第三阶段：per-metric head 接口、LLM 兜底、模型 SHA256 清单 |
 | `113-model-hv-integration-2026-11-11.md` | 模型层第二阶段：21 维 dimensionless_v1 + HV record/advise 合并模型建议 |
@@ -67,7 +55,6 @@
 | `92-v6-fixes-2026-11-11.md` | v6 端侧修复：schema 复核、kv 白名单、配对码、证书到期告警、headless 拆 QtQuick、k 抑制计数、L2 保留 30 天 |
 | `91-v5-fixes-2026-11-10.md` | v5 修复：subject/subjects 16 hex、appAdvice payload、锁屏失效、L3 365 天、outbox 过期、ABI 错误码、边建议解析、mt-hypervisor 二进制与路径迁移、WiFi 切换 |
 | `90-full-alignment-v5-2026-11-10.md` | 全量对照 v5：逐段重读 v2.2，发现 subject 16 hex（P0-4）、出端 16 hex（P0-5）、appAdvice 形态/锁屏/L3 保留等 |
-| `89-p2-hardening-2026-11-10.md` | P2 批次：`origin=rule`、全局演示横幅、边发现提示端点、`mt-hypervisor` 单元迁移、subject 口径 |
 | `88-privacy-plumbing-2026-11-10.md` | P0 收口：`privacy.set` 群体开关下发、L1-out `request_id`、个性化阻断出端 |
 | `87-deploy-checklist-2026-11-10.md` | 部署批次清单：三台真机、无头 10 用户、72h、边侧配对 |
 | `86-stability-smoke-2026-11-10.md` | 稳定性冒烟：10 min RSS 采样（-2%）、脚本 ORPI_STABILITY_SECONDS |
@@ -86,13 +73,11 @@
 | `73-telemetry-advice-portability-2026-11-10.md` | §4.6 telemetry advice[]/quality=low/outbox、§8.3 L0 导出 |
 | `72-l1out-egress-2026-11-10.md` | §4.5 L1-out 出端：features.req、34007、mTLS、回退本地 |
 | `71-db-file-privacy-2026-11-10.md` | §4.4/§4.5/§4.7：用户库迁 /var/lib、导出报告、隐私开关、34007 通道 |
-| `70-alignment-residuals-2026-11-10.md` | §4.1/§4.2 残余：payload 复核、单调时钟、共享 device-key、mt- 路径 |
 | `69-analytics-store-2026-11-10.md` | §4.2 设备聚合库：analytics.db 三表、k 抑制、保留期、outbox |
 | `68-db-readonly-2026-11-10.md` | §4.2 对齐（A1）：DB 只读直连、短时密钥、7 天补读、审计 |
 | `67-ipc-parity-2026-11-10.md` | §4.1 对齐：hello 会话签名、IPC 分片、record 字段、advice.req/report.now/ack |
 | `66-alignment-round2-2026-11-10.md` | 矩阵第二轮：系统级部署实测、单元网络隔离修正、7 天基线回填、subjects 8 hex |
 | `65-hypervisor-alignment-2026-11-10.md` | HyperVisor 对齐 v2.2：假名/device_salt、7 天基线、std、advice.req/report.now、1h 去重、退避 |
-| `64-hypervisor-architecture-2026-11-10.md` | HyperVisor 当前实现架构图（宿主/IPC/引擎/规则/聚合/部署/未接线） |
 | `63-p0-hardening-2026-11-10.md` | P0 硬化：TTL 收紧、UI 审计修复、契约 draft.2、模型口径裁决、产物存放；主机 81/81，Pi 未实测 |
 | `61-shared-student-offline-2026-11-10.md` | **当前方案**：算法层 + 单一 25–40MB shared student（当前 33.95MB，50MB 上限）、离线手动推理；旧 15KB 方案作废 |
 | `60-algorithm-model-layers-2026-11-10.md` | 算法层/模型层拆分：确定性特征/规则 vs shared encoder + per-metric head |
@@ -111,4 +96,9 @@
 
 04–11（P0 任务拆解与早期评审）已删除，代码与结论以 `pi_terminal/`、`docs/` 专题文档和 `tests/` 为准。
 
-历史文件不删除：它们是“为什么这么改”的证据链；只在开头标注状态。
+历史文件默认保留：它们是「为什么这么改」的证据链；只在开头标注状态。少数只记录「当时未做项」的清单例外，见下一节。
+
+## 为什么保留其余 ~110 篇
+
+它们记录的是「那一轮改了什么、为什么这么改」，是事实性的过程证据，不声称当前状态。
+判断实现现状时不要读它们，读 `docs/architecture/README.md`。

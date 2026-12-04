@@ -2,8 +2,8 @@
 
 > 2026-12-04 审计后修订：设置分类数、ctest/UI 审计用例数与主页连接管理入口按代码校正。
 > 原文生成于 2026-11-27，对应分支 `feat/xiaotian-next` @ `60dad81`（该 HEAD 已过期，仅记录出处）。
-> 本文是"把项目讲清楚"的入口，配合 [`changes-vs-main.md`](changes-vs-main.md) 使用：
-> 前者讲**是什么**，后者讲**比 main 多了什么**。
+> 本文是"把项目讲清楚"的入口，讲**是什么**；实现现状以
+> [`architecture/README.md`](architecture/README.md) 与代码为准。
 
 ---
 
@@ -186,7 +186,6 @@ ctest --test-dir build-x86 -R "ui_responsive_touch|ui_highdpi_touch"   # 每个 
 | 文档 | 用途 |
 |---|---|
 | [`README.md`](../README.md) | 项目介绍、交互式装配预览、仓库导航 |
-| [`changes-vs-main.md`](changes-vs-main.md) | 相对 main 的全量变更（42 提交） |
 | [`AGENTS.md`](../AGENTS.md) | 给接手的 AI/开发者的硬性要求（部署、验收、依赖边界） |
 | [`DEPLOY.md`](DEPLOY.md) | 部署步骤与症状对照表 |
 | [`DEVICE_PAGES.md`](DEVICE_PAGES.md) | 设备直连模块的宿主侧实现说明 |
@@ -235,5 +234,5 @@ ctest --test-dir build-x86 -R "ui_responsive_touch|ui_highdpi_touch"   # 每个 
   架构文档的状态表已于 2026-12-04 按代码重写，引用前先看表里的 `file:line`。
 - **写操作手册**：`docs/DEPLOY.md` + `build_scripts/`，以 `verify_install.sh` 的输出为准。
 - **写测试报告**：`ctest` 的 108 条 + UI 审计每个用例 51 cases（当前两个 UI 用例 FAILED），失败项根因见
-  [`changes-vs-main.md`](changes-vs-main.md) 第三节。
+  [`known-issues.md`](known-issues.md) 第 9 节。
 - **做演示材料**：`hardware/` 的 STL、`docs/showcase/` 的 WebGL 预览、真机截图。

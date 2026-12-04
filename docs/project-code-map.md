@@ -1,7 +1,7 @@
 # 项目代码结构图（QML / 源码总览）
 
 > 自动生成。重新盘点并更新本文：`python3 tools/generate_project_code_map.py`。
-> 生成时间：2026-12-04 03:31（本地时区）。
+> 生成时间：2026-12-04 13:30（本地时区）。
 > 文件清单包含仓库内维护的代码/构建脚本，排除 `.git`、`node_modules`、`__pycache__`、构建输出及非代码素材/配置。
 > `third_party/` 按子目录汇总；其余目录逐文件列出。
 > **ESP32 固件（`esp/`）不在本仓库**，位于独立仓库 `gggitj/ESP-Modular-Terminal-Service`；本文只在维护者本地并存时才会列出该目录。
@@ -51,7 +51,7 @@ flowchart LR
 
 ## 所有代码文件
 
-共 **3839 个**代码/构建脚本文件（不含依赖目录 `node_modules`）。下列清单按仓库目录列出，`third_party/` 按子目录汇总：
+共 **3833 个**代码/构建脚本文件（不含依赖目录 `node_modules`）。下列清单按仓库目录列出，`third_party/` 按子目录汇总：
 
 ### `build_scripts/`（13 个）
 
@@ -595,7 +595,7 @@ module-devkit/tools/mock_module.py
 module-devkit/tools/package_tool.py
 ```
 
-### `pi_terminal/`（546 个）
+### `pi_terminal/`（540 个）
 
 ```text
 pi_terminal/.desktop/blood_pressure/plugin/qml/BloodPressurePage.qml
@@ -640,7 +640,6 @@ pi_terminal/packaging/orpi-wifi-failover.sh
 pi_terminal/qml/AboutDevicePage.qml
 pi_terminal/qml/AboutInfoRow.qml
 pi_terminal/qml/AdminDeleteWait.qml
-pi_terminal/qml/AdviceSettingsDetail.qml
 pi_terminal/qml/AdviceSettingsPage.qml
 pi_terminal/qml/AdviceWidgetsPanel.qml
 pi_terminal/qml/AlarmEngine.qml
@@ -663,7 +662,6 @@ pi_terminal/qml/CreditsBreakout.qml
 pi_terminal/qml/CreditsPage.qml
 pi_terminal/qml/DemoModulePage.qml
 pi_terminal/qml/DesktopPet.qml
-pi_terminal/qml/DeveloperPanel.qml
 pi_terminal/qml/DeveloperSettingsPage.qml
 pi_terminal/qml/DeviceBindingDialogs.qml
 pi_terminal/qml/DeviceModuleSettingsPage.qml
@@ -689,7 +687,6 @@ pi_terminal/qml/MaterialIcon.qml
 pi_terminal/qml/MusicModeButton.qml
 pi_terminal/qml/MusicPlayer.qml
 pi_terminal/qml/MusicText.qml
-pi_terminal/qml/NetworkPermissions.qml
 pi_terminal/qml/NetworkPermissionsPage.qml
 pi_terminal/qml/NetworkPermissionsSettingsPage.qml
 pi_terminal/qml/NumberPad.qml
@@ -717,7 +714,6 @@ pi_terminal/qml/SettingsRow.qml
 pi_terminal/qml/SettingsRowAction.qml
 pi_terminal/qml/SettingsSection.qml
 pi_terminal/qml/SettingsSegmented.qml
-pi_terminal/qml/SettingsSubPage.qml
 pi_terminal/qml/Speech.qml
 pi_terminal/qml/StartupSplash.qml
 pi_terminal/qml/StatusDock.qml
@@ -728,13 +724,11 @@ pi_terminal/qml/TimeMath.js
 pi_terminal/qml/TimePane.qml
 pi_terminal/qml/TimeSync.qml
 pi_terminal/qml/TimeSyncSettings.qml
-pi_terminal/qml/TimeSyncSettingsPage.qml
 pi_terminal/qml/TimeTools.qml
 pi_terminal/qml/TvPlayer.qml
 pi_terminal/qml/UsbDevicePicker.qml
 pi_terminal/qml/UserPicker.qml
 pi_terminal/qml/UserSecurityPage.qml
-pi_terminal/qml/UserSecurityView.qml
 pi_terminal/qml/VideoPlayer.qml
 pi_terminal/qml/VoiceSettings.qml
 pi_terminal/qml/VoiceSettingsPage.qml

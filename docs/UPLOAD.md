@@ -94,4 +94,4 @@ git push -u origin main
 5. **不要提交 `dist/sdk`**：`.gitignore` 已排除，`git status --ignored` 能看到它。
    组员需要交叉 SDK 时，按 `tools/fetch_artifacts.sh` 从 GitHub Release 拉。
 6. 上传后如果要让组员克隆，建议在仓库 README 里补一行
-   「本仓库为内部整理版，基线见 `docs/changes-vs-main.md`」。
+   「本仓库为内部整理版，实现现状以 `docs/architecture/README.md` 与代码为准」。
