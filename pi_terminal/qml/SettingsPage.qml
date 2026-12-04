@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Window
 import QtQuick.Controls
 import QtQuick.Layouts
 
@@ -253,7 +254,8 @@ Item {
             clip: true
             boundsBehavior: Flickable.StopAtBounds
             flickableDirection: Flickable.VerticalFlick
-            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+            // 与分栏模式一致：不占宽度的滚动条，用右边缘 2px 指示。
+            ScrollBar.vertical: null
 
             Column {
                 id: listColumn
@@ -350,7 +352,9 @@ Item {
         contentHeight: pageLoader.height + Theme.gap
         boundsBehavior: Flickable.StopAtBounds
         flickableDirection: Flickable.VerticalFlick
-        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+        // 不放 ScrollBar：Qt 会按主题 implicitWidth 占十几 px，压缩内容宽度。
+        // 右边缘用 2px 覆盖指示条（见文件末尾 contentScrollHint）。
+        ScrollBar.vertical: null
 
         Loader {
             id:pageLoader
@@ -363,11 +367,14 @@ Item {
             property real measuredHeight: 0
             // 有的页面是「填充型」（根 Item 里用 anchors 铺满，没有 implicitHeight），
             // 这类要给可视区高度，否则 Loader 高度 0、页面一片空白。
-            // fallback 只能用「与 pageLoader.height 无依赖」的量：content.height
-            // 会经 content.contentHeight（= pageLoader.height + gap）反推回来，
-            // 真实窗口尺寸下就成环（实测 1792×1050 报 SettingsPage.qml:366）。
+            //
+            // fallback 必须用**与布局链完全无关**的量。试过两版都在真实尺寸下成环：
+            //   content.height → 经 content.contentHeight(= pageLoader.height + gap) 反推；
+            //   page.height    → 经外层 Loader 的 item.implicitHeight 反推。
+            // Screen.height 是设备常量，不参与任何布局反馈，所以这里用它兜底；
+            // 填充型页面拿到的是一屏高度，正常页面走 measuredHeight 不受影响。
             height: measuredHeight > 0 ? measuredHeight
-                                       : Math.max(page.height - Theme.hit, Theme.hit * 4)
+                                       : Math.max(Screen.height - Theme.hit * 6, Theme.hit * 8)
             function measureHeight() {
                 const target = pageLoader.item
                 const measured = target ? target.implicitHeight : 0
@@ -390,5 +397,36 @@ Item {
             sourceComponent: page.pageComponents.length > page.currentIndex
                              ? page.pageComponents[page.currentIndex] : null
         }
+    }
+
+    // 可滚指示：2px 覆盖在右边缘，不参与布局宽度。
+    // 分栏模式跟 content、列表模式跟 listScroll；高度按可视比例，位置按滚动进度。
+    Rectangle {
+        visible: content.contentHeight > content.height + 1
+        width: 2
+        radius: 1
+        color: Theme.outline
+        opacity: 0.35
+        anchors.right: content.right
+        anchors.rightMargin: 1
+        height: Math.max(24, content.height * content.height
+                             / Math.max(1, content.contentHeight))
+        y: content.y + (content.height - height)
+           * Math.min(1, Math.max(0, content.contentY
+                                     / Math.max(1, content.contentHeight - content.height)))
+    }
+    Rectangle {
+        visible: listScroll.contentHeight > listScroll.height + 1
+        width: 2
+        radius: 1
+        color: Theme.outline
+        opacity: 0.35
+        anchors.right: listScroll.right
+        anchors.rightMargin: 1
+        height: Math.max(24, listScroll.height * listScroll.height
+                             / Math.max(1, listScroll.contentHeight))
+        y: listScroll.y + (listScroll.height - height)
+           * Math.min(1, Math.max(0, listScroll.contentY
+                                     / Math.max(1, listScroll.contentHeight - listScroll.height)))
     }
 }

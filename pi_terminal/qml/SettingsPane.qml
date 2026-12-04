@@ -70,11 +70,17 @@ Item {
             }
         }
 
+        // ListView 外面包一层，是为了让右边缘的可滚指示条能用 anchors 覆盖、
+        // 不参与 ColumnLayout 的宽度分配（直接给 ListView 加 ScrollBar 会按主题
+        // implicitWidth 占位，一栏本来就只有 176px 宽，太吃空间）。
+        Item {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+
         ListView {
             id:list
             objectName: "settingsCategoryList"
-            Layout.fillWidth: true
-            Layout.fillHeight: true
+            anchors.fill: parent
             clip: true
             model: pane.categories
             // 左栏的「当前项」有两个消费者：行背景色（pane.currentIndex）和
@@ -83,18 +89,10 @@ Item {
             // 高亮的行和 ListView 的当前项对不上，也会被审计抓出来。
             currentIndex: pane.currentIndex
             boundsBehavior: Flickable.StopAtBounds
-            // 13 个分类在 600 高的屏上只放得下 6 个左右：滚动条必须能自己露出来，
-            // 否则用户看不出下面还有内容（AlwaysOff 时没有任何可滚动提示）。
-            // 皮肤仍然很窄，不会压住分类名。
-            ScrollBar.vertical: ScrollBar {
-                policy: ScrollBar.AsNeeded
-                contentItem: Rectangle {
-                    implicitWidth: 4 * Theme.scaleFactor
-                    radius: width / 2
-                    color: Theme.outline
-                    opacity: 0.7
-                }
-            }
+            // 不放滚动条：Qt 的 ScrollBar 即使把 contentItem 压到 4px，控件本身
+            // 仍按主题的 implicitWidth 占位，在一栏本来就很窄的分类列表上很吃空间。
+            // 13 项超出可视区的部分靠拖动/滚轮访问；左栏底部加了渐隐提示「下面还有」。
+            ScrollBar.vertical: null
 
             delegate: Item {
                 required property var modelData
@@ -148,6 +146,24 @@ Item {
                 activeFocusOnTab: true
                 Keys.onReturnPressed: pane.categoryActivated(index)
                 Keys.onSpacePressed: pane.categoryActivated(index)
+            }
+        }
+
+            // 右边缘可滚指示：2px 宽，anchors 覆盖在列表右侧，**不参与** ColumnLayout
+            // 的宽度分配。删掉 ScrollBar 后用户仍能看出「下面还有分类」，但不吃一栏宽度。
+            Rectangle {
+                visible: list.contentHeight > list.height + 1
+                width: 2
+                radius: 1
+                color: Theme.outline
+                opacity: 0.35
+                anchors.right: parent.right
+                anchors.rightMargin: 1
+                height: Math.max(20, list.height * list.height
+                                     / Math.max(1, list.contentHeight))
+                y: (list.height - height)
+                   * Math.min(1, Math.max(0, list.contentY
+                                             / Math.max(1, list.contentHeight - list.height)))
             }
         }
 
