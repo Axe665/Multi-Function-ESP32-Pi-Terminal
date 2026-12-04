@@ -90,18 +90,24 @@
 
 ---
 
-## 9. UI 审计软键盘断言失败（**修复中**）
+## 9. UI 审计软键盘断言失败（**已修**，2026-12-05）
 
-- **现象**：`ctest -R "ui_responsive_touch|ui_highdpi_touch"` 两个用例都 **FAILED**；
-  每个用例输出 `UI_AUDIT_FAIL: 51 layout cases; 1 errors; 0 skipped; touch=pass`。
-- **错误原文**：`UI_AUDIT: Focusing a page input did not raise the on-screen keyboard`
-  （断言在 `pi_terminal/tests/GuiAudit.cpp:1077`）。
-- **影响**：这不是「已知错误但可忽略」。CTest 判 FAILED，CI 会红。
-  断言位置在浏览器页面的输入框用例（`sawBrowserKeyboard`），描述的是「聚焦输入框后
-  没拉起软键盘」；是否为真机同款行为未单独复现，不要替它扩大范围。
-- **状态**：**修复中**（UI 代码，审计时点由其他施工员处理）。修复前不得把这两个用例
-  当绿基线；`docs/design/settings-design-system.md` §10 与 `skills/pi-settings-ui/SKILL.md`
-  已按失败状态改写。
+- **原现象**：`ctest -R "ui_responsive_touch|ui_highdpi_touch"` 判 **FAILED**。
+  早期版本报 `UI_AUDIT: Focusing a page input did not raise the on-screen keyboard`；
+  后期版本报 `UI_AUDIT: Typed character did not reach the page input: KBVALUE:`。
+- **根因**（后期版本，`KBVALUE:` 为空）：审计里排在前面的是「页内链接触摸」用例，它会把网页
+  fixture 标签**导航到** `https://touch-link.example/`（故意不可达，DNS/连接要好几秒才失败）。
+  紧随其后的软键盘探针跑在同一个标签上：注入 `#kbprobe` 时旧文档还在，等字符投递过去时
+  已经被迟到的失败导航换掉，于是「字符没进输入框」。这是**审计时序问题**，不是键盘坏了。
+- **修复**：`Main.qml` 抽出 `auditBrowserTouchFixtureHtml()` 并新增
+  `auditReloadBrowserTouchFixture()`（把 fixture 重新灌回当前标签，不新开标签，
+  标签数断言不受影响）；`GuiAudit.cpp` 在键盘探针前调用它，并等 `url` 回到
+  `data:text/html` 且 `loading=false` 才继续。
+- **现状**（2026-12-05 本机实测）：两个用例 **Passed**；`ui-audit/` 与 `ui-audit-hidpi/`
+  的 `layout-report.json` 均为 **64 个布局用例、0 error、0 skip**，截图 **45 / 48 张**。
+  这两个用例现在可以当绿基线。
+- **注意**：`touch=pass` 这类历史字段已不再输出；判断绿不绿以 CTest 退出码和
+  `layout-report.json` 的 `errors` 为准。
 - **验证**：
   ```bash
   cd pi_terminal/build-x86
@@ -161,7 +167,7 @@
 
 - **现象**：`.github/workflows/build-test.yml:61-66` 的注释说「UI 审计要 Xvfb，其余必须全绿」，
   但命令只 `-E "signed_package_integration"`，实际仍会跑
-  `ui_responsive_touch` / `ui_highdpi_touch`（当前 FAILED）与 hypervisor 的 perf/soak 长跑用例。
+  `ui_responsive_touch` / `ui_highdpi_touch`（2026-12-05 起为绿）与 hypervisor 的 perf/soak 长跑用例。
 - **影响**：CI 的「UI 审计失败」与「业务单测失败」混在一个 job 里，定位时要先看日志。
 - **状态**：**未修**；本次只把注释改成与命令一致的事实描述，**没有改 CI 策略**（按任务约束）。
 - **验证**：`sed -n '61,66p' .github/workflows/build-test.yml`。

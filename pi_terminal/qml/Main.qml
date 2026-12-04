@@ -3016,6 +3016,11 @@ ApplicationWindow {
         networkGate.setFeatureEnabledFromUi("browser",auditBrowserWasAllowed)
         networkGate.setEnabledFromUi(auditGateWasEnabled)
     }
+    // 审计网页 fixture（触摸滚动 / 页内链接 / 软键盘三件事共用这份 HTML）。
+    function auditBrowserTouchFixtureHtml() {
+        // kbprobe：审计用它验证「网页输入框获得焦点会弹出软键盘」。
+        return "<html><body style='font-size:32px'><a id='go' target='_blank' href='https://touch-link.example/'>TOUCH LINK</a><input id='kbprobe' style='font-size:24px'><div style='height:1800px'>TOUCH SCROLL TARGET</div></body></html>"
+    }
     function auditBrowserTouchPage() {
         tabs.append({address:"about:blank",privateMode:false});browserTabs.currentIndex=tabs.count-1
         viperBrowser.setJavascriptPopupsEnabled(true)
@@ -3026,10 +3031,19 @@ ApplicationWindow {
                 if (attempt<60) Qt.callLater(function(){ start(attempt+1) })
                 return
             }
-            // kbprobe：审计用它验证「网页输入框获得焦点会弹出软键盘」。
-            view.loadHtml("<html><body style='font-size:32px'><a id='go' target='_blank' href='https://touch-link.example/'>TOUCH LINK</a><input id='kbprobe' style='font-size:24px'><div style='height:1800px'>TOUCH SCROLL TARGET</div></body></html>")
+            view.loadHtml(auditBrowserTouchFixtureHtml())
         }
         Qt.callLater(function(){ start(0) })
+    }
+    // 审计用：把 fixture 重新灌回当前标签（不新开标签，标签数断言才不受影响）。
+    // 触摸链用例点过页内链接，fixture 标签已经导航到 https://touch-link.example/
+    // （故意不可达，会异步失败几秒）。键盘探针必须落在确定加载完的文档上，
+    // 否则注入进去的 #kbprobe 会被迟到的导航换掉，表现为「字符没进输入框」的假红。
+    function auditReloadBrowserTouchFixture() {
+        const view=win.activeBrowser
+        if (!view) return false
+        view.loadHtml(auditBrowserTouchFixtureHtml())
+        return true
     }
     // auditBrowserClickLink() 已删除：审计改用 QTest::touchEvent 走真实触摸链路后，
     // 这个"直接调 document.getElementById('go').click()"的捷径没有任何调用点，

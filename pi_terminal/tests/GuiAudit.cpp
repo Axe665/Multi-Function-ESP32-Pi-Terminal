@@ -1124,6 +1124,24 @@ int runGuiAudit(QQuickWindow *window, const QString &outputDirectory) {
                                   Q_RETURN_ARG(QVariant,activeTab),Q_ARG(QVariant,QVariant(fixtureTab)));
         QTest::qWait(400);
 
+        // 触摸链用例刚点过页内链接，fixture 标签已经导航到 https://touch-link.example/
+        // （故意不可达，会异步失败好几秒）。键盘探针必须落在「确定已加载完」的文档上：
+        // 否则下面注入的 #kbprobe 会被迟到的导航换掉，字符自然进不了输入框，
+        // 报出来的却是「键盘投递坏了」的假红。所以先把 fixture 重新灌回当前标签，
+        // 等 url 回到 data:text/html 且 loading 结束再继续。
+        QVariant fixtureReloaded;
+        QMetaObject::invokeMethod(window,"auditReloadBrowserTouchFixture",
+                                  Q_RETURN_ARG(QVariant,fixtureReloaded));
+        check(fixtureReloaded.toBool(),"Failed to reload the browser fixture before the keyboard probe");
+        const bool fixtureReady=waitUntil([&]{
+            auto *view=qobject_cast<QQuickItem *>(window->property("activeBrowser").value<QObject *>());
+            if(!view) return false;
+            const QString url=view->property("url").toString();
+            return url.startsWith(QStringLiteral("data:text/html"))&&!view->property("loading").toBool();
+        },5000);
+        check(fixtureReady,"Browser fixture did not finish loading before the keyboard probe");
+        QTest::qWait(150);
+
         // 键盘注入探针：网页里的输入框拿到焦点必须把软键盘弹出来。
         // 页面内的 focusin 由注入脚本经 console 通道回传（见
         // Main.qml 的 browserKeyboardScript / handleBrowserKeyboardMessage），

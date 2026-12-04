@@ -94,6 +94,6 @@ cd Multi-Function-ESP32-Pi-Terminal && ./tools/fetch_artifacts.sh      # 需要�
 
 - 文案用中文；标识符、协议字段保持英文。
 - 改 QML 后跑 `ui_responsive_touch` 与 `ui_highdpi_touch`，1024×600 下不允许有布局告警。
-  （2026-12-04 审计时点：这两个用例因软键盘断言 FAILED，修复中；跑完如实记录结果，
-  不要因为当前是红的就跳过，也不要把它写成绿基线。）
+  （2026-12-05 起这两条是绿基线：64 个布局用例、0 error、0 skip，截图 45 / 48 张；
+  改完 QML 跑完如实记录结果，红了就查，不要跳过、也不要写成绿。）
 - 提交信息用 `type(scope): 中文描述`。

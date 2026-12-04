@@ -200,10 +200,9 @@ ctest -L interface --output-on-failure              # 必须 13/13
 ctest -R "ui_responsive_touch|ui_highdpi_touch" --output-on-failure
 ```
 
-2026-12-04 审计时点：`ui_responsive_touch` 与 `ui_highdpi_touch` **都是 FAILED**。
-每个用例输出 `51 layout cases; 1 errors; 0 skipped; touch=pass`，错误原文是
-`UI_AUDIT: Focusing a page input did not raise the on-screen keyboard`
-（断言在 `pi_terminal/tests/GuiAudit.cpp:1077`）。**修复中；修复前不要把它当作绿基线。**
+2026-12-05 审计时点：`ui_responsive_touch` 与 `ui_highdpi_touch` **都是 Passed**
+（`64 layout cases; 0 errors; 0 skipped`，截图 45 / 48 张）。
+这两条是绿基线，改完 QML 必须保持绿；红的时候不要当成「历来如此」跳过。
 运行日志里不允许 `ReferenceError` / `TypeError` / `Cannot assign`。
 
 视觉核对：

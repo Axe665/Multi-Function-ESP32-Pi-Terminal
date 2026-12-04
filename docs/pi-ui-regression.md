@@ -82,12 +82,10 @@ python3 pi_terminal/tests/screenshot_regression.py \
 
 当前源码保留原有主题字号/自动缩放，基础热区下限为 48px。显式像素字号通过 `CarText/CarButton.fontPixelSize` 转为对应逻辑 DPI 的 point size，避免同时设置两种字体单位。自适应高度的设置、对话框、音量与媒体内容不再让布局同时决定父容器高度并填满父容器；`GlassSurface/StatusDock` 通过宿主 `blurBackdropItem` 获取背景，不递归遍历视觉树。
 
-电脑端 Qt 6.5.3 的审计产物（2026-12-04 核查 `pi_terminal/build-x86/ui-audit*/`）：
-普通 DPI **43 张 png**、1.5× DPI **46 张 png**；两份 `layout-report.json` 都是
-**51 个布局用例、1 个 error、0 个 skip、`touch=pass`**，不是零错误。那 1 个 error 是
-`Focusing a page input did not raise the on-screen keyboard`，并且当前
-`ui_responsive_touch` / `ui_highdpi_touch` 在 CTest 里都记为 **FAILED**（修复中，
-见 `docs/known-issues.md`）。原文「92 个截图场景…零错误」与产物不符，已改。审计按实际主题缩放/字体单位检查，分别验证背景 tint 与始终清晰的前景文字；旋转按现有 Y 轴翻卡设计检查。画图注入坐标从 JSON 小数取整，仅完全没有输入事件时才启用 host 采样回退，不重复追加笔划。
+电脑端 Qt 6.5.3 的审计产物（2026-12-05 核查 `pi_terminal/build-x86/ui-audit*/`）：
+普通 DPI **45 张 png**、1.5× DPI **48 张 png**；两份 `layout-report.json` 都是
+**64 个布局用例、0 error、0 skip**。`ui_responsive_touch` / `ui_highdpi_touch`
+在 CTest 里都是 **Passed**（软键盘断言的时序问题已修，见 `docs/known-issues.md` §9）。审计按实际主题缩放/字体单位检查，分别验证背景 tint 与始终清晰的前景文字；旋转按现有 Y 轴翻卡设计检查。画图注入坐标从 JSON 小数取整，仅完全没有输入事件时才启用 host 采样回退，不重复追加笔划。
 
 这不是全部 CTest 或 Pi 验收：Xvfb 渲染器为 llvmpipe，host 截图不验证 GPU 模糊像素。启动日志仍可见两条无 QML 位置的 Qt 内部 `Detected recursive rearrange` 警告（审计开始前），不能宣称日志完全无警告；外部网页脚本和宿主多媒体/托盘环境警告也须单独区分。此次未部署或重启 Pi，实机及物理触摸仍需另验。
 
