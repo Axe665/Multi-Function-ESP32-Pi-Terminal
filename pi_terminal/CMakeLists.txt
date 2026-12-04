@@ -201,7 +201,7 @@ add_library(terminal_transports STATIC
     src/transport/BleTransport.cpp src/transport/BleTransport.h
     src/transport/HotspotLanTransport.cpp src/transport/HotspotLanTransport.h)
 target_include_directories(terminal_transports PUBLIC src)
-target_link_libraries(terminal_transports PUBLIC terminal_protocol Qt6::Core Qt6::Network Qt6::Bluetooth Qt6::SerialPort)
+target_link_libraries(terminal_transports PUBLIC terminal_protocol terminal_i18n Qt6::Core Qt6::Network Qt6::Bluetooth Qt6::SerialPort)
 target_compile_options(terminal_transports PRIVATE -Wall -Wextra -Wpedantic)
 
 # 联网门控：只依赖 Qt Core，单独成一个库，这样 terminal_music / terminal_system /
@@ -224,6 +224,15 @@ add_library(terminal_schema STATIC
 target_include_directories(terminal_schema PUBLIC src)
 target_link_libraries(terminal_schema PUBLIC Qt6::Core)
 target_compile_options(terminal_schema PRIVATE -Wall -Wextra -Wpedantic)
+
+# 文案翻译表：必须 SHARED。terminal_music / terminal_system / terminal_ui 是
+# 共享库，如果做成 STATIC，每个 .so 会各自复制一份词表与语言开关，
+# SystemTools 里 setEnglish() 只改到自己那份，音乐/系统/UI 模块不会跟着切语言。
+qt_add_library(terminal_i18n SHARED
+    src/i18n/Translations.cpp src/i18n/Translations.h)
+target_include_directories(terminal_i18n PUBLIC src)
+target_link_libraries(terminal_i18n PUBLIC Qt6::Core)
+target_compile_options(terminal_i18n PRIVATE -Wall -Wextra -Wpedantic)
 
 add_library(terminal_hypervisor STATIC
     src/hypervisor/AdviceAsyncWorker.cpp src/hypervisor/AdviceAsyncWorker.h
@@ -248,7 +257,7 @@ add_library(terminal_hypervisor STATIC
     src/hypervisor/TrendModelClient.cpp src/hypervisor/TrendModelClient.h
     src/hypervisor/ServerSideAggregator.cpp src/hypervisor/ServerSideAggregator.h)
 target_include_directories(terminal_hypervisor PUBLIC src)
-target_link_libraries(terminal_hypervisor PUBLIC Qt6::Core Qt6::Network OpenSSL::Crypto ${SQLCIPHER_LIB} terminal_schema)
+target_link_libraries(terminal_hypervisor PUBLIC Qt6::Core Qt6::Network OpenSSL::Crypto ${SQLCIPHER_LIB} terminal_schema terminal_i18n)
 target_include_directories(terminal_hypervisor PRIVATE ${SQLCIPHER_INCLUDE_DIR})
 target_compile_definitions(terminal_hypervisor PRIVATE
     SQLITE_HAS_CODEC
@@ -385,7 +394,7 @@ add_executable(network_proxy src/net/proxy_main.cpp src/net/ProxyServer.cpp src/
     src/net/PublicNetwork.cpp src/net/PublicNetwork.h
     src/net/NetworkPolicy.cpp src/net/NetworkPolicy.h)
 target_include_directories(network_proxy PRIVATE src)
-target_link_libraries(network_proxy PRIVATE Qt6::Core Qt6::Network)
+target_link_libraries(network_proxy PRIVATE Qt6::Core Qt6::Network terminal_i18n)
 target_compile_options(network_proxy PRIVATE -Wall -Wextra -Wpedantic)
 
 # 每用户文件 daemon：唯一能访问家目录的组件；模块只能经宿主 API 使用。
@@ -406,7 +415,7 @@ target_compile_definitions(terminal_core_base PRIVATE
 add_executable(net_policy_helper src/net/net_policy_helper.cpp src/net/NetworkPolicy.cpp
     src/net/NetworkPolicy.h)
 target_include_directories(net_policy_helper PRIVATE src)
-target_link_libraries(net_policy_helper PRIVATE Qt6::Core)
+target_link_libraries(net_policy_helper PRIVATE Qt6::Core terminal_i18n)
 set_target_properties(net_policy_helper PROPERTIES OUTPUT_NAME net-policy-helper)
 target_compile_options(net_policy_helper PRIVATE -Wall -Wextra -Wpedantic)
 # 仅测试构建暴露 helper 的 --policy（审计缺陷 5）：契约测试与 NetworkPolicyController
@@ -424,7 +433,7 @@ target_compile_definitions(security_preview PRIVATE
 add_library(terminal_music SHARED
     src/ui/MusicService.cpp src/ui/MusicService.h)
 target_include_directories(terminal_music PUBLIC src)
-target_link_libraries(terminal_music PUBLIC terminal_gate Qt6::Core Qt6::Network)
+target_link_libraries(terminal_music PUBLIC terminal_gate Qt6::Core Qt6::Network terminal_i18n)
 target_compile_definitions(terminal_music PRIVATE TERMINAL_MUSIC_API_SOURCE="${CMAKE_CURRENT_SOURCE_DIR}/music_api")
 
 add_library(terminal_system SHARED
@@ -472,6 +481,7 @@ target_include_directories(terminal_system PRIVATE
     ../third_party/Viper-Browser/src/ui/cookies
     ../third_party/Viper-Browser/src/ui/downloads)
 target_link_libraries(terminal_system PUBLIC terminal_music Qt6::Gui Qt6::Bluetooth Qt6::TextToSpeech Qt6::WebEngineQuick
+    PRIVATE terminal_i18n
     PRIVATE Qt6::Widgets Qt6::WebEngineWidgets Qt6::Multimedia viper-core viper-ui)
 # Viper-Browser 静态链接了一份完整 SQLite（libviper-sqlite3.a），它的 sqlite3_* 是
 # 强符号；主程序另外链接了 libsqlcipher.so（也有同名强符号）。两者同时出现在动态
@@ -494,7 +504,7 @@ qt_add_library(terminal_ui SHARED
     src/net/HttpDeviceClient.cpp src/net/HttpDeviceClient.h)
 target_compile_definitions(terminal_ui PRIVATE ARKPETS_CONVERTER_SOURCE="${CMAKE_CURRENT_SOURCE_DIR}/tools/arkpets")
 target_include_directories(terminal_ui PUBLIC src)
-target_link_libraries(terminal_ui PUBLIC Qt6::Quick Qt6::Qml PRIVATE terminal_vlc Qt6::QuickControls2 Qt6::OpenGL Qt6::Network)
+target_link_libraries(terminal_ui PUBLIC Qt6::Quick Qt6::Qml PRIVATE terminal_vlc Qt6::QuickControls2 Qt6::OpenGL Qt6::Network terminal_i18n)
 # UI 层与两个主可执行此前没有开警告：13 个库/工具 target 都有 -Wall -Wextra -Wpedantic，
 # 唯独最活跃的 src/ui 与 src/app 裸奔，回归不会被发现。实测加上后当前为 0 警告。
 target_compile_options(terminal_ui PRIVATE -Wall -Wextra -Wpedantic)
@@ -661,7 +671,7 @@ target_compile_definitions(orange_pi_terminal PRIVATE ORANGE_PI_VERSION="${PROJE
 target_compile_options(orange_pi_terminal PRIVATE -Wall -Wextra -Wpedantic)
 
 set(TERMINAL_LIBRARY_DIR "${CMAKE_INSTALL_LIBDIR}/orange-pi-terminal")
-foreach(module IN ITEMS terminal_music terminal_system terminal_ui)
+foreach(module IN ITEMS terminal_music terminal_system terminal_ui terminal_i18n)
     set_target_properties(${module} PROPERTIES
         VERSION ${PROJECT_VERSION} SOVERSION 1
         LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/lib/orange-pi-terminal"
@@ -1060,7 +1070,7 @@ if(BUILD_TESTING)
     add_executable(hypervisor_test tests/hypervisor_test.cpp
         src/core/NetworkGate.cpp src/core/NetworkGate.h
         src/net/NetworkPolicy.cpp src/net/NetworkPolicy.h)
-    target_link_libraries(hypervisor_test PRIVATE terminal_hypervisor Qt6::Test)
+    target_link_libraries(hypervisor_test PRIVATE terminal_hypervisor Qt6::Test terminal_i18n)
     # §4.2 DB 只读直连：测试直接建一个 SQLCipher 用户库来喂 daemon。
     target_include_directories(hypervisor_test PRIVATE ${SQLCIPHER_INCLUDE_DIR})
     target_compile_definitions(hypervisor_test PRIVATE SQLITE_HAS_CODEC
@@ -1169,7 +1179,7 @@ if(BUILD_TESTING)
         src/net/NetworkPolicy.cpp src/net/NetworkPolicy.h
         src/core/NetworkGate.cpp src/core/NetworkGate.h)
     target_include_directories(net_policy_test PRIVATE src)
-    target_link_libraries(net_policy_test PRIVATE Qt6::Test Qt6::Core)
+    target_link_libraries(net_policy_test PRIVATE Qt6::Test Qt6::Core terminal_i18n)
     add_test(NAME net_policy_contract COMMAND net_policy_test)
     add_executable(public_network_test tests/public_network_test.cpp
         src/net/PublicNetwork.cpp src/net/PublicNetwork.h)
@@ -1243,7 +1253,7 @@ if(BUILD_TESTING)
         src/net/PublicNetwork.cpp src/net/PublicNetwork.h
         src/net/NetworkPolicy.cpp src/net/NetworkPolicy.h)
     target_include_directories(proxy_integration_test PRIVATE src)
-    target_link_libraries(proxy_integration_test PRIVATE Qt6::Test Qt6::Network)
+    target_link_libraries(proxy_integration_test PRIVATE Qt6::Test Qt6::Network terminal_i18n)
     target_compile_definitions(proxy_integration_test PRIVATE
         PROXY_BINARY="$<TARGET_FILE:network_proxy>")
     add_dependencies(proxy_integration_test network_proxy)
@@ -1265,7 +1275,7 @@ if(BUILD_TESTING)
     add_executable(task_capability_test tests/task_capability_test.cpp
         src/security/TaskCapability.cpp src/security/TaskCapability.h)
     target_include_directories(task_capability_test PRIVATE src)
-    target_link_libraries(task_capability_test PRIVATE Qt6::Test)
+    target_link_libraries(task_capability_test PRIVATE Qt6::Test terminal_i18n)
     add_test(NAME task_capability COMMAND task_capability_test)
     set_tests_properties(task_capability PROPERTIES LABELS unit TIMEOUT 60)
 
@@ -1274,9 +1284,53 @@ if(BUILD_TESTING)
     add_executable(http_device_client_test tests/http_device_client_test.cpp
         src/net/HttpDeviceClient.cpp src/net/HttpDeviceClient.h)
     target_include_directories(http_device_client_test PRIVATE src)
-    target_link_libraries(http_device_client_test PRIVATE Qt6::Network Qt6::Test)
+    target_link_libraries(http_device_client_test PRIVATE Qt6::Network Qt6::Test terminal_i18n)
     add_test(NAME http_device_client_pinning COMMAND http_device_client_test)
     set_tests_properties(http_device_client_pinning PROPERTIES LABELS unit TIMEOUT 60)
+
+    # 补测试：此前零测试的 6 个源文件（DiagnosticRunner 强依赖 QQuickWindow，
+    # 且唯一不建窗口的分支直接 std::exit，无法在测试进程内断言，暂不测）。
+    add_executable(performance_monitor_test tests/performance_monitor_test.cpp
+        src/ui/PerformanceMonitor.cpp src/ui/PerformanceMonitor.h)
+    target_include_directories(performance_monitor_test PRIVATE src)
+    target_link_libraries(performance_monitor_test PRIVATE Qt6::Core Qt6::Test terminal_i18n)
+    add_test(NAME performance_monitor_state_machine COMMAND performance_monitor_test)
+    set_tests_properties(performance_monitor_state_machine PROPERTIES LABELS unit TIMEOUT 30)
+
+    add_executable(advice_async_worker_test tests/advice_async_worker_test.cpp)
+    target_link_libraries(advice_async_worker_test PRIVATE terminal_hypervisor Qt6::Test)
+    add_test(NAME advice_async_worker COMMAND advice_async_worker_test)
+    set_tests_properties(advice_async_worker PROPERTIES LABELS unit TIMEOUT 60)
+
+    add_executable(terminal_options_test tests/terminal_options_test.cpp
+        src/app/TerminalOptions.cpp src/app/TerminalOptions.h)
+    target_include_directories(terminal_options_test PRIVATE src)
+    target_link_libraries(terminal_options_test PRIVATE Qt6::Core Qt6::Test terminal_i18n)
+    add_test(NAME terminal_options_parse COMMAND terminal_options_test)
+    set_tests_properties(terminal_options_parse PROPERTIES LABELS unit TIMEOUT 15)
+
+    add_executable(admin_initializer_test tests/admin_initializer_test.cpp
+        src/app/AdminInitializer.cpp src/app/AdminInitializer.h
+        src/app/TerminalOptions.cpp src/app/TerminalOptions.h)
+    target_include_directories(admin_initializer_test PRIVATE src)
+    target_link_libraries(admin_initializer_test PRIVATE terminal_security Qt6::Test terminal_i18n)
+    add_test(NAME admin_initializer_first_run COMMAND admin_initializer_test)
+    set_tests_properties(admin_initializer_first_run PROPERTIES LABELS unit TIMEOUT 60)
+
+    add_executable(developer_probe_test tests/developer_probe_test.cpp
+        src/core/DeveloperProbe.cpp src/core/DeveloperProbe.h)
+    target_include_directories(developer_probe_test PRIVATE src)
+    target_link_libraries(developer_probe_test PRIVATE Qt6::Gui Qt6::Test terminal_i18n)
+    add_test(NAME developer_probe_export COMMAND developer_probe_test)
+    set_tests_properties(developer_probe_export PROPERTIES LABELS unit TIMEOUT 30)
+
+    add_executable(xiaotian_controller_test tests/xiaotian_controller_test.cpp
+        src/ui/xiaotian/controller.cpp src/ui/xiaotian/controller.h
+        src/net/HttpDeviceClient.cpp src/net/HttpDeviceClient.h)
+    target_include_directories(xiaotian_controller_test PRIVATE src)
+    target_link_libraries(xiaotian_controller_test PRIVATE Qt6::Network Qt6::Test terminal_i18n)
+    add_test(NAME xiaotian_controller_channel COMMAND xiaotian_controller_test)
+    set_tests_properties(xiaotian_controller_channel PROPERTIES LABELS unit TIMEOUT 60)
     add_executable(business_security_test tests/business_security_test.cpp)
     target_link_libraries(business_security_test PRIVATE
         terminal_transports terminal_protocol Qt6::Test Qt6::Network Qt6::Bluetooth)
@@ -1309,7 +1363,7 @@ if(BUILD_TESTING)
         src/net/PublicNetwork.cpp src/net/PublicNetwork.h
         src/net/NetworkPolicy.cpp src/net/NetworkPolicy.h)
     target_include_directories(music_service_test PRIVATE src)
-    target_link_libraries(music_service_test PRIVATE terminal_music terminal_gate Qt6::Test Qt6::Network)
+    target_link_libraries(music_service_test PRIVATE terminal_music terminal_gate Qt6::Test Qt6::Network terminal_i18n)
     add_test(NAME music_native_api_requests COMMAND music_service_test)
     add_executable(music_seek_test tests/music_seek_test.cpp)
     target_include_directories(music_seek_test PRIVATE src)
@@ -1504,8 +1558,9 @@ install(FILES packaging/mt-hypervisor.socket packaging/mt-hypervisor.service
         DESTINATION share/orange-pi-terminal/systemd COMPONENT TerminalRuntime)
 install(FILES packaging/mt-hypervisor.sysusers.conf
         DESTINATION share/orange-pi-terminal/systemd COMPONENT TerminalRuntime)
-install(FILES packaging/hypervisord.user.socket packaging/hypervisord.user.service
-        DESTINATION share/orange-pi-terminal/systemd/user COMPONENT TerminalRuntime)
+# 用户级 hypervisord.user.{service,socket} 已删除：系统级统一用 mt-hypervisor.{service,socket}。
+# 旧机器升级后 systemctl --user 里可能还剩一个失效单元（指向已删文件），属已知残留，
+# 不在安装脚本里主动 disable —— 用户数据/状态不归打包管。
 # T-11：worker 二进制必须安装，否则 systemd unit 永远起不来，
 # 产品只能走 QProcess 降级路径（无隔离）。
 install(TARGETS module_worker RUNTIME DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/orange-pi-terminal
@@ -1533,7 +1588,7 @@ install(TARGETS net_policy_helper RUNTIME DESTINATION ${CMAKE_INSTALL_LIBEXECDIR
         COMPONENT TerminalRuntime)
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/com.orangepi.terminal.network-policy.policy"
         DESTINATION share/polkit-1/actions COMPONENT TerminalRuntime)
-install(TARGETS terminal_music terminal_system terminal_ui LIBRARY DESTINATION ${TERMINAL_LIBRARY_DIR} COMPONENT TerminalRuntime)
+install(TARGETS terminal_music terminal_system terminal_ui terminal_i18n LIBRARY DESTINATION ${TERMINAL_LIBRARY_DIR} COMPONENT TerminalRuntime)
 install(FILES music_api/server.cjs music_api/package.json music_api/package-lock.json DESTINATION libexec/orange-pi-terminal/music-api)
 install(DIRECTORY music_api/node_modules/ DESTINATION libexec/orange-pi-terminal/music-api/node_modules OPTIONAL)
 install(FILES tools/package_tool.py DESTINATION libexec/orange-pi-terminal)
