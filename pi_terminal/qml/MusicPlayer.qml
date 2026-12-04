@@ -40,6 +40,8 @@ Item {
     property string currentRelative: ""
     property string folder: ""
     property var entries: []
+    // 异步元数据回流队列：同一批文件会在几秒内陆续算完，攒一小会儿再刷一次列表。
+    property var pendingMetadataRefresh: []
     property var queue: []
     property int queueIndex: -1
     property string mode: "offline"
@@ -316,6 +318,64 @@ Item {
             return a.name.localeCompare(b.name)
         })
     }
+    // 元数据是异步的：localMusicMetadata() 首次只返回占位标题（文件名），ffprobe/ffmpeg
+    // 算完后 SystemTools 发 localMusicMetadataChanged(relative)。这里攒一小会儿再刷
+    // （见 metadataRefreshTimer）：列表对一个文件夹只重读一次，也不重跑 refresh()——
+    // refresh() 会重新探测整个目录并重排，正在滚动的列表会被拽回去。
+    function scheduleLocalMusicMetadata(relative) {
+        if (!relative) return
+        if (root.pendingMetadataRefresh.indexOf(relative) < 0) root.pendingMetadataRefresh.push(relative)
+        metadataRefreshTimer.restart()
+    }
+    function applyLocalMusicMetadata(batch) {
+        if (!batch || batch.length === 0) return
+        const folder = root.folder || ""
+        // relative -> 最新元数据；只收当前文件夹里的文件，别的目录算完的直接忽略。
+        const ready = ({})
+        for (let i = 0; i < batch.length; ++i) {
+            const relative = batch[i]
+            if (!relative) continue
+            const slash = relative.lastIndexOf("/")
+            if ((slash >= 0 ? relative.substring(0, slash) : "") !== folder) continue
+            const name = slash >= 0 ? relative.substring(slash + 1) : relative
+            ready[name] = { relative: relative, metadata: systemTools.localMusicMetadata(relative) }
+        }
+        if (Object.keys(ready).length === 0) return
+        // 音乐库列表：只替换命中的那一行，顺序不变（不 sort、不重排）。
+        let entriesChanged = false
+        const nextEntries = root.entries.slice(0)
+        for (let i = 0; i < nextEntries.length; ++i) {
+            const entry = nextEntries[i]
+            if (entry.directory || !ready[entry.name]) continue
+            nextEntries[i] = Object.assign({}, entry, ready[entry.name].metadata)
+            entriesChanged = true
+        }
+        if (entriesChanged) root.entries = nextEntries
+        // 播放队列是播放时的快照，也要同步，否则切回这一首还是占位标题。
+        let queueChanged = false
+        const nextQueue = root.queue.slice(0)
+        for (let i = 0; i < nextQueue.length; ++i) {
+            const item = nextQueue[i]
+            if (!item || !item.relative || !ready[item.name]) continue
+            nextQueue[i] = Object.assign({}, item, ready[item.name].metadata)
+            queueChanged = true
+        }
+        if (queueChanged) root.queue = nextQueue
+        // 正在播放这一首：标题 / 艺术家 / 封面跟着换成真实值。
+        if (root.currentRelative) {
+            const slash = root.currentRelative.lastIndexOf("/")
+            const currentName = slash >= 0 ? root.currentRelative.substring(slash + 1) : root.currentRelative
+            const current = ready[currentName]
+            if (current) {
+                root.currentTitle = current.metadata.title || currentName
+                root.currentArtist = current.metadata.artist || ""
+                root.currentAlbum = current.metadata.album || ""
+                root.currentGenre = current.metadata.genre || ""
+                root.currentYear = current.metadata.year || ""
+                root.currentCover = current.metadata.coverUrl || ""
+            }
+        }
+    }
     function openMusicFolder() {
         const homeEntries = systemTools.files("")
         const candidates = ["Music", "music", "音乐", "音樂"]
@@ -466,6 +526,10 @@ Item {
             const next = systemTools.musicNetworkOnline ? "online" : "offline"
             if (root.mode !== next) root.mode = next
         }
+        // 后台算好的封面/标题回来：攒一批后只刷命中的那几行（见 applyLocalMusicMetadata）。
+        function onLocalMusicMetadataChanged(relative) {
+            root.scheduleLocalMusicMetadata(relative)
+        }
     }
     MediaPlayer {
         id: audioPlayer
@@ -494,6 +558,16 @@ Item {
         }
         onPositionChanged: root.updateLyricPosition()
         onSourceChanged: if (!root.seekCacheSourceSwap) root.cancelSeek()
+    }
+    // 合并窗口：一批 ffprobe/ffmpeg 完成通常只差几十毫秒，150ms 内只重建一次列表。
+    Timer {
+        id: metadataRefreshTimer
+        interval: 150
+        onTriggered: {
+            const batch = root.pendingMetadataRefresh
+            root.pendingMetadataRefresh = []
+            root.applyLocalMusicMetadata(batch)
+        }
     }
     Timer { id: seekCommitTimer; interval: 100; onTriggered: root.commitSeek() }
     Timer { id: seekSettleTimer; interval: 1500; onTriggered: root.seeking = false }

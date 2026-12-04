@@ -179,6 +179,12 @@ Item {
         closePolicy: Popup.NoAutoClose
         padding: Theme.gap
         width: Math.min(560 * Theme.scaleFactor, (parent ? parent.width : 800) - Theme.gap * 4)
+        // 显式高度：不设的话 Popup 会从 contentItem 的 implicitHeight 反推，
+        // 而内容里有按宽度换行的说明文字，360×640 下报
+        // "Popup: Binding loop detected for property implicitHeight"。
+        // 标题 + 最多四行说明 + 按钮行，320 足够；更长的说明在 CarText 里 wrap。
+        height: Math.min(parent ? parent.height - Theme.gap * 4 : 560,
+                         320 * Theme.scaleFactor)
         background: Rectangle {
             radius: Theme.shapeLarge
             color: Theme.surface

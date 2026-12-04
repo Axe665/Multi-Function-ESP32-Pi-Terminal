@@ -77,6 +77,11 @@ Item {
             Layout.fillHeight: true
             clip: true
             model: pane.categories
+            // 左栏的「当前项」有两个消费者：行背景色（pane.currentIndex）和
+            // ListView 自己的 currentIndex（键盘导航、无障碍、滚动可见性）。
+            // 只绑前者会让后者的 currentIndex 永远是 0 —— 切换分类后视图中
+            // 高亮的行和 ListView 的当前项对不上，也会被审计抓出来。
+            currentIndex: pane.currentIndex
             boundsBehavior: Flickable.StopAtBounds
             // 13 个分类在 600 高的屏上只放得下 6 个左右：滚动条必须能自己露出来，
             // 否则用户看不出下面还有内容（AlwaysOff 时没有任何可滚动提示）。

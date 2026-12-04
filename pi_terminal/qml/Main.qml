@@ -7071,13 +7071,12 @@ ApplicationWindow {
         width:Math.min(460,win.width-32)
         x:(win.width-width)/2
         y:(win.height-height)/2
-        // 显式高度：Dialog 默认 height = implicitHeight，而 implicitHeight 又要从
-        // contentItem 反推；内容里有按宽度换行的设备名，360×640 下两轮 polish 就在
-        // height ↔ implicitHeight 之间成环（日志：Main.qml 的 usbInsertDialog
-        // "Binding loop detected for property implicitHeight"）。
-        // 这里直接用内容布局的隐式高 + 内边距算死高度，宽度只来自 width、与高度无关，
-        // 依赖变成单向，环断在原地。
-        height:Math.min(win.height-32,usbInsertLayout.implicitHeight+padding*2)
+        // 高度必须与内容隐式高解耦：Dialog 自己会按 contentItem 反推 implicitHeight，
+        // 而 contentItem 里又有按宽度换行的设备名，两者互推就成了
+        // "Binding loop detected for property height"（1024×600 下稳定复现，
+        // 13 分类遍历时每切一次设置页就多一条）。内容只有标题+两行设备名+按钮，
+        // 固定上限足够；真超长时 CarText 已 elide 到两行。
+        height:Math.min(win.height-32,320*Theme.scaleFactor)
         padding:Theme.gap*1.5
         background:GlassSurface {color:Theme.surface;radius:Theme.shapeExtraLarge;borderColor:Theme.outline}
         contentItem:ColumnLayout {

@@ -2,7 +2,7 @@
 
 > 2026-12-04 审计后修订：见文末变更记录
 
-**版本 1.2 · 2026-12-04**
+**版本 1.3 · 2026-12-04**
 
 本文档取代此前的 `settings-density-spec.md` 与 `settings-ui-spec.md`。两份旧文档已删除，
 其中的数值（15/16px 字阶、24px 行图标、72px 带描述行高）与现在的实现不符。
@@ -337,6 +337,18 @@ CPU 由 3.6–3.7% 升到 3.9–4.0%（**+0.3%**）；RSS 差值落在启动抖�
 **关闭时零开销**：`setEnabled(false)` 会 `stop()` 两个定时器，采样函数开头还有
 `if (!enabled_) return` 兜底。这是这个功能能叫「极其轻量」的前提。
 
+### 6.7 SettingsGroup 与 SettingsSection 的边界
+
+`SettingsSection` 是设置页唯一的分组组件。`SettingsGroup` 是旧组件，仅保留给
+尚未迁移的页面（`LockSettings`、`TimePane`、`VoiceSettings`、`NetworkPermissionsPage`）
+与历史模板使用；**新代码不要再用 `SettingsGroup`**。
+
+实际仍在实例化它的只有三处：`LockSettings`（1）、`VoiceSettings`（3）、
+`NetworkPermissionsPage`（6）。`TimePane` 只是「视觉与 SettingsGroup 一致」的
+自建副本，不依赖该组件；其余设置页已全部迁移。
+
+迁移一个页面时只换外壳，不改行内容与交互；两者能力差异（折叠等）在迁移时一并确认。
+
 ---
 
 ## 7. 交互硬性规则
@@ -477,3 +489,4 @@ M3 的落地差异见 `material-design-3-reference.md`。
 | 1.0 | 2026-12-04 | 首版：整合两轮设置界面重做（13 分类、组件 API、交互硬规则、迁移史、避坑清单），取代 `settings-density-spec.md` 与 `settings-ui-spec.md` |
 | 1.1 | 2026-12-04 | 新增 §6.6 性能监控浮层：位置四档/两档尺寸、GPU 双平台探测与降频策略、触摸穿透、关闭零定时器 |
 | 1.2 | 2026-12-04 | 按实现校正：显示分段为「界面比例 / 大字号」，声音分段为「音量 / 语音播报 / 音色」；§10 改写为当前两个 UI 测试 FAILED 的事实（不再写「1 个已知错误」）；§11.2/§12 补「宿主没接 `onXxx`」与 Loader 高度 `binding loop` 两条真实踩坑 |
+| 1.3 | 2026-12-04 | 补两套分组组件的边界说明 |
