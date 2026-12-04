@@ -100,8 +100,8 @@ RightSlidePage {
                 { name: "MET Norway", version: "—", license: "CC BY 4.0", note: I18n.t("天气数据（默认备选）") },
                 { name: "OpenWeatherMap", version: "—", license: "CC BY-SA 4.0", note: I18n.t("天气数据（可选，需密钥）") },
                 { name: "百度", version: "—", license: I18n.t("服务条款"), note: I18n.t("浏览器默认首页与搜索") },
-                { name: "worldtimeapi.org", version: "—", license: I18n.t("公开服务"), note: I18n.t("网络校时") },
-                { name: "timeapi.io", version: "—", license: I18n.t("公开服务"), note: I18n.t("网络校时备选") },
+                { name: "timeapi.io", version: "—", license: I18n.t("公开服务"), note: I18n.t("网络校时") },
+                { name: "Cloudflare", version: "—", license: I18n.t("服务条款"), note: I18n.t("网络校时备选") },
                 { name: "best-fan/iptv-sources", version: "—", license: I18n.t("第三方聚合"), note: I18n.t("网络电视源（非官方授权，仅个人使用）") },
                 { name: "网易云音乐", version: "—", license: I18n.t("服务条款"), note: I18n.t("在线音乐内容") }
             ]

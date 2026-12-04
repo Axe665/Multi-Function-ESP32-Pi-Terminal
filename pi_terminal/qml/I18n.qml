@@ -793,6 +793,7 @@ QtObject {
         "未就绪":"not ready",
         "可达":"reachable",
         "不可达":"unreachable",
+        "线路二（UTC 基准）":"Line 2 (UTC baseline)",
         "血压读数":"Blood pressure",
         "手工录入与最近读数":"Manual entry and recent readings",
         "红外围界":"Infrared fence",

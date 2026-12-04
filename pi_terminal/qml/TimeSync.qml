@@ -41,9 +41,16 @@ Item {
     property string fallbackReason: ""
     // 需要用户确认的一句提示（自定义地址格式不对等），由 UI 侧清除。
     property string alertText: ""
+    // 自动校时失败后的重试次数：启动早期网络/本地代理可能还没就绪，一次失败
+    // 就等 6 小时会让界面一直挂着「上次校时未成功」。
+    property int autoRetryCount: 0
 
-    property string primaryTimeHost: "https://worldtimeapi.org"
-    property string fallbackTimeHost: "https://timeapi.io"
+    // 校时源（2026-12 换源）：worldtimeapi.org 长期不可用，换掉。
+    //   线路一 timeapi.io    —— 每个城市一次请求，含真实夏令时状态；
+    //   线路二 Cloudflare    —— 一次请求拿 UTC 基准 + 城市目录固定偏移，
+    //                          夏令时期间 dst 城市可能差 1 小时，只做后备。
+    property string primaryTimeHost: "https://timeapi.io"
+    property string fallbackTimeHost: "https://www.cloudflare.com"
     property string apiMode: "auto"                  // "auto" | "custom"
     property string customHost: ""
     property var providerQueue: []
@@ -74,6 +81,16 @@ Item {
         running: sync.autoSync
         repeat: true
         onTriggered: if (!sync.syncing) sync.syncTimeSilently()
+    }
+    // 自动校时失败后的退避重试：1 分钟 → 5 分钟 → 25 分钟，最多 3 次。
+    Timer {
+        id: retryTimer
+        repeat: false
+        running: false
+        onTriggered: {
+            if (!sync.autoSync || sync.syncing || sync.lastAttemptOk) return
+            sync.syncTimeSilently()
+        }
     }
 
     Connections {
@@ -233,13 +250,14 @@ Item {
             if (!/^https?:\/\//i.test(host)) return []
             return [{ id: "custom", host: host, kind: "worldtimeapi" }]
         }
-        return [{ id: "worldtimeapi", host: primaryTimeHost, kind: "worldtimeapi" },
-                { id: "timeapi", host: fallbackTimeHost, kind: "timeapi" }]
+        return [{ id: "timeapi", host: primaryTimeHost, kind: "timeapi" },
+                { id: "cloudflare", host: fallbackTimeHost, kind: "cloudflare" }]
     }
 
     function providerLabel(id) {
         if (id === "custom") return I18n.t("自定义服务器")
-        return id === "worldtimeapi" ? I18n.t("线路一") : I18n.t("线路二")
+        if (id === "cloudflare") return I18n.t("线路二（UTC 基准）")
+        return I18n.t("线路一")
     }
 
     // 手动校时（会弹失败提示）与自动校时（静默）分成两个入口：
@@ -293,6 +311,14 @@ Item {
     function requestSyncStep() {
         if (!syncing) return
         const current = providerQueue[providerIndex]
+        // Cloudflare trace 只有 UTC 基准：拿到之后按城市目录的固定偏移一次算完。
+        if (current.kind === "cloudflare") {
+            if (baseUtcMs === 0) { sendSyncRequest(-1); return }
+            for (let i = 0; i < cities.length; ++i)
+                applyZoneOffset(i, Number(cities[i].offset) || 0)
+            finishSync()
+            return
+        }
         // timeapi.io 的返回只有城市墙上时间，没有偏移量，先取一次 UTC 基准。
         if (current.kind === "timeapi" && baseUtcMs === 0) { sendSyncRequest(-1); return }
         ++syncIndex
@@ -307,9 +333,11 @@ Item {
         const current = providerQueue[providerIndex]
         const token = ++syncToken
         const zone = index < 0 ? "UTC" : cities[index].id
-        const url = current.kind === "timeapi"
-            ? TimeMath.buildTimeApiUrl(current.host, zone)
-            : TimeMath.buildWorldTimeUrl(current.host, zone)
+        const url = current.kind === "cloudflare"
+            ? TimeMath.buildCloudflareTraceUrl(current.host)
+            : current.kind === "timeapi"
+              ? TimeMath.buildTimeApiUrl(current.host, zone)
+              : TimeMath.buildWorldTimeUrl(current.host, zone)
         if (typeof timeSyncClient === "undefined" || !timeSyncClient
                 || typeof timeSyncClient.fetch !== "function") {
             syncRequestFailed(index, token, I18n.t("网络校时组件不可用"))
@@ -330,8 +358,9 @@ Item {
         const current = providerQueue[providerIndex]
         let parsed = null
         try {
-            parsed = current.kind === "timeapi" ? TimeMath.parseTimeApiZone(body)
-                                                : TimeMath.parseWorldTimeApi(body)
+            parsed = current.kind === "cloudflare" ? TimeMath.parseCloudflareTrace(body)
+                   : current.kind === "timeapi"   ? TimeMath.parseTimeApiZone(body)
+                                                  : TimeMath.parseWorldTimeApi(body)
         } catch (error) {
             syncRequestFailed(index, token, I18n.t("数据格式无效"))
             return
@@ -439,9 +468,11 @@ Item {
             if (applyRtcFallback(I18n.t("网络不可用或服务不可达"))) {
                 syncedOnce = true
                 error = I18n.t("网络校时失败，已回退到 RTC 本地时钟")
+                scheduleAutoRetry()
                 return
             }
             error = I18n.t("网络校时失败：") + I18n.t("网络不可用或服务不可达")
+            scheduleAutoRetry()
             return
         }
         syncedOnce = true
@@ -452,5 +483,16 @@ Item {
         alertText = ""
         lastAttemptOk = true
         lastAttempt = syncedAt
+        autoRetryCount = 0
+        retryTimer.stop()
+    }
+
+    // 只在「自动校时」失败时重试：手动点的那次失败已经有弹窗，不再后台加码。
+    function scheduleAutoRetry() {
+        if (!autoSync || !silentSync) return
+        if (autoRetryCount >= 3) return
+        ++autoRetryCount
+        retryTimer.interval = 60000 * Math.pow(5, autoRetryCount - 1)
+        retryTimer.restart()
     }
 }

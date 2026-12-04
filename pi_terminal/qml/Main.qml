@@ -3531,6 +3531,12 @@ ApplicationWindow {
         if(name==="test-mode") { win.testModeOpen=true; return true }
         // 助手浮层的「模块」页：截图/审计数据胶囊用。浮层不受 section 影响，
         // 直接打开面板并切到第 3 页（0 建议 / 1 历史 / 2 模块管理）。
+        // 调试入口：立刻跑一次真实校时（走 timeSyncClient → 本地代理 → 外网），
+        // 用来在不起 UI 的情况下核对「均不可达」到底是网络还是解析问题。
+        if(name==="time-sync-now") {
+            timeSync.syncTime()
+            return true
+        }
         if(name==="advice-modules") {
             adviceWidgetPanel.opened=true
             adviceWidgetPanel.showPage(2)

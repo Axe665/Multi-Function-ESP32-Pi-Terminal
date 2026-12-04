@@ -87,7 +87,8 @@ class StubTimeServer : public QTcpServer {
 public:
     using QTcpServer::QTcpServer;
 
-    QHash<QString, int> offsets{{QStringLiteral("Asia/Shanghai"), 480},
+    QHash<QString, int> offsets{{QStringLiteral("UTC"), 0},
+                                {QStringLiteral("Asia/Shanghai"), 480},
                                 {QStringLiteral("Asia/Tokyo"), 540},
                                 {QStringLiteral("Asia/Singapore"), 480},
                                 {QStringLiteral("Europe/London"), 60},
@@ -108,14 +109,43 @@ protected:
             if (!buffer->contains("\r\n\r\n")) return;
             ++requests;
             const QByteArray path = buffer->split(' ').value(1);
-            const QString zone = QUrl::fromPercentEncoding(path.mid(QByteArray("/api/timezone/").size()));
             QByteArray body;
-            if (!failAll && offsets.contains(zone)) {
-                body = QStringLiteral("{\"utc_offset\":\"%1\",\"unixtime\":%2,\"dst\":false,\"timezone\":\"%3\"}")
-                           .arg(offsetText(offsets.value(zone)))
-                           .arg(QDateTime::currentSecsSinceEpoch())
-                           .arg(zone)
-                           .toUtf8();
+            // 线路一（timeapi.io 风格）：/api/time/current/zone?timeZone=<zone>，
+            // 只给城市墙上时间，不带偏移量；宿主配一次 UTC 基准自己相减。
+            if (path.contains("/api/time/current/zone")) {
+                const QUrl url(QString::fromUtf8("http://stub").append(QString::fromUtf8(path)));
+                const QString zone = QUrl::fromPercentEncoding(
+                    url.query(QUrl::FullyEncoded).section(QStringLiteral("timeZone="), 1).toUtf8());
+                if (!failAll && offsets.contains(zone)) {
+                    const QDateTime wall = QDateTime::currentDateTimeUtc()
+                                               .addSecs(offsets.value(zone) * 60);
+                    body = QStringLiteral("{\"year\":%1,\"month\":%2,\"day\":%3,"
+                                          "\"hour\":%4,\"minute\":%5,\"seconds\":%6,"
+                                          "\"milliSeconds\":0,\"dstActive\":false}")
+                               .arg(wall.date().year())
+                               .arg(wall.date().month())
+                               .arg(wall.date().day())
+                               .arg(wall.time().hour())
+                               .arg(wall.time().minute())
+                               .arg(wall.time().second())
+                               .toUtf8();
+                }
+            } else if (path == "/cdn-cgi/trace") {
+                // 线路二（Cloudflare trace）：一次请求给 UTC 秒。
+                if (!failAll) {
+                    body = QStringLiteral("fl=stub\nts=%1.000\n")
+                               .arg(QDateTime::currentSecsSinceEpoch())
+                               .toUtf8();
+                }
+            } else {
+                const QString zone = QUrl::fromPercentEncoding(path.mid(QByteArray("/api/timezone/").size()));
+                if (!failAll && offsets.contains(zone)) {
+                    body = QStringLiteral("{\"utc_offset\":\"%1\",\"unixtime\":%2,\"dst\":false,\"timezone\":\"%3\"}")
+                               .arg(offsetText(offsets.value(zone)))
+                               .arg(QDateTime::currentSecsSinceEpoch())
+                               .arg(zone)
+                               .toUtf8();
+                }
             }
             const QByteArray status = body.isEmpty() ? QByteArray("HTTP/1.1 503 Service Unavailable")
                                                      : QByteArray("HTTP/1.1 200 OK");
@@ -350,7 +380,8 @@ private slots:
 
         QMetaObject::invokeMethod(sync.data(), "syncTime");
         QTRY_VERIFY_WITH_TIMEOUT(sync->property("syncedOnce").toBool(), 8000);
-        QCOMPARE(server.requests, 6); // one self-contained request per city
+        // 线路一是 timeapi 风格：先取一次 UTC 基准，再按城市逐次请求 → 1 + 6。
+        QCOMPARE(server.requests, 7);
         // UI 只显示“线路一/线路二”，不暴露真实地址
         QCOMPARE(sync->property("provider").toString(), QStringLiteral("线路一"));
         QVERIFY(!sync->property("status").toString().contains(QStringLiteral("http")));

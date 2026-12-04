@@ -195,6 +195,24 @@ function buildTimeApiUrl(host, zone) {
     return host.replace(/\/+$/, "") + "/api/time/current/zone?timeZone=" + encodeURIComponent(zone);
 }
 
+// Cloudflare trace：纯文本 key=value，其中 ts=<epoch 秒>。
+//
+// 换源原因（2026-12）：worldtimeapi.org 长期不可用（本机 DNS 还把它解析到
+// 198.18.0.0/15 的保留段，TLS 直接被重置），留作线路只会让每次校时先失败一次。
+// 这条兜底线路一次请求就能拿到 UTC 基准，城市偏移按目录里的固定值换算：
+// 夏令时期间 dst 城市可能差 1 小时，所以它只当主力线路挂掉时的后备。
+function buildCloudflareTraceUrl(host) {
+    return host.replace(/\/+$/, "") + "/cdn-cgi/trace";
+}
+
+function parseCloudflareTrace(body) {
+    var match = /(?:^|\n)ts=(\d+)(?:\.\d+)?/.exec(String(body || ""));
+    if (!match) return { ok: false, error: "missing ts" };
+    var seconds = Number(match[1]);
+    if (!isFinite(seconds) || seconds <= 0) return { ok: false, error: "invalid ts" };
+    return { ok: true, wallUtcMs: seconds * 1000 };
+}
+
 // worldtimeapi.org: {"utc_offset":"+08:00","unixtime":1793000443,"dst":false,...}
 // One request per zone; the offset and the server epoch arrive together.
 function parseWorldTimeApi(body) {
