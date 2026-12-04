@@ -1450,6 +1450,11 @@ QtObject {
         "历史读取失败：%1":"Could not load history: %1",
         "夜里自动生成":"Generated overnight",
         "夜间建议":"Night advice",
+        // 本地 AI 段：夜间自动推理的开关与静默时段（2026-12 补，之前英文界面回落中文）。
+        "夜里自动检查":"Nightly auto-check",
+        "静默时段":"Quiet hours",
+        "静默时段开始":"Quiet hours start",
+        "静默时段结束":"Quiet hours end",
         "已忽略（%1）":"Ignored (%1)",
         "已忽略，可在「已忽略」里恢复":"Ignored; restore it under Ignored.",
         "已恢复这条建议":"Advice restored",

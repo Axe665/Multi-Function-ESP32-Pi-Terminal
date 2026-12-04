@@ -177,6 +177,15 @@ Item {
         const m = total % 60
         return (h < 10 ? "0" : "") + h + ":" + (m < 10 ? "0" : "") + m
     }
+    // 两个下拉共用的 48 档选项。label 必须是「09:30」这样的时间，不能把下标
+    // 直接交给下拉去渲染：ComboBox { model: 48 } 时按钮上有 displayText 兜着，
+    // 弹层 delegate 里却还是 0..47 的裸数字，用户反馈完全看不懂那是什么时候。
+    readonly property var nightSlotOptions: {
+        const out = []
+        for (let i = 0; i < 48; ++i)
+            out.push({ label: slotLabel(i) })
+        return out
+    }
     function reloadNight() {
         if (typeof hypervisorClient === "undefined" || !hypervisorClient) return
         const s = hypervisorClient.nightAdviceSettings()
@@ -446,6 +455,12 @@ Item {
 
                 // 静默时段：半小时粒度（0..47 共 48 档）。原来只有整点，且存 23:30
                 // 会显示成 23:00——显示值与真实分钟不符。
+                //
+                // 下拉用设置页自己的 SettingsPopupSelect，不用 ComboBox：
+                // 1) 选项文案来自 nightSlotOptions，弹层里是「22:30」这样的时间，
+                //    不再是 0..47 的裸下标（截图反馈过「看不懂对应的时段」）；
+                // 2) 48 档铺开 2688px，组件内部转成可滚动列表并把当前项滚到中间；
+                // 3) 弹层皮肤与设置页圆角卡片同一套，不是 Material 的灰底大列表。
                 SettingsRow {
                     showDivider: true
                     iconName: "s_schedule"
@@ -458,19 +473,18 @@ Item {
                                + nightDash.implicitWidth + Theme.gap * 2
                         height: Theme.hit
 
-                        ComboBox {
+                        SettingsPopupSelect {
                             id: nightStartBox
                             objectName: "adviceNightStartBox"
                             anchors.left: parent.left
                             anchors.verticalCenter: parent.verticalCenter
                             width: 132 * pageRoot.uiScale
-                            height: Theme.hit
-                            model: 48
-                            displayText: pageRoot.slotLabel(currentIndex)
-                            onActivated: {
+                            label: I18n.t("静默时段开始")
+                            options: pageRoot.nightSlotOptions
+                            onActivated: function(index) {
                                 const s = hypervisorClient.nightAdviceSettings()
                                 hypervisorClient.setNightAdviceSettings(s.enabled,
-                                                                        currentIndex * 30,
+                                                                        index * 30,
                                                                         s.end_min)
                             }
                         }
@@ -482,21 +496,20 @@ Item {
                             text: "—"
                             fontPixelSize: Theme.fontNote
                         }
-                        ComboBox {
+                        SettingsPopupSelect {
                             id: nightEndBox
                             objectName: "adviceNightEndBox"
                             anchors.left: nightDash.right
                             anchors.leftMargin: Theme.gap / 2
                             anchors.verticalCenter: parent.verticalCenter
                             width: 132 * pageRoot.uiScale
-                            height: Theme.hit
-                            model: 48
-                            displayText: pageRoot.slotLabel(currentIndex)
-                            onActivated: {
+                            label: I18n.t("静默时段结束")
+                            options: pageRoot.nightSlotOptions
+                            onActivated: function(index) {
                                 const s = hypervisorClient.nightAdviceSettings()
                                 hypervisorClient.setNightAdviceSettings(s.enabled,
                                                                         s.start_min,
-                                                                        currentIndex * 30)
+                                                                        index * 30)
                             }
                         }
                         // 用本地镜像属性驱动下拉框：原来看起来是"绑定"，但 value 里

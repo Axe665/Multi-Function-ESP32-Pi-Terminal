@@ -362,7 +362,7 @@ Item {
         boundsBehavior: Flickable.StopAtBounds
         flickableDirection: Flickable.VerticalFlick
         // 不放 ScrollBar：Qt 会按主题 implicitWidth 占十几 px，压缩内容宽度。
-        // 右边缘用 2px 覆盖指示条（见文件末尾 contentScrollHint）。
+        // 右边缘用 2px 覆盖指示条（见文件末尾两条匿名 Rectangle 指示条）。
         ScrollBar.vertical: null
 
         Loader {
@@ -435,11 +435,13 @@ Item {
         radius: 1
         color: Theme.outline
         opacity: 0.35
-        anchors.right: listScroll.right
-        anchors.rightMargin: 1
+        // listScroll 在 listOverview 里面，和本条不是兄弟节点，不能写 anchors
+        // （否则启动时刷 "Cannot anchor to an item that isn't a parent or sibling"）。
+        // 它铺满 listOverview，所以右缘就是 listOverview 的右缘。
+        x: listOverview.x + listOverview.width - width - 1
         height: Math.max(24, listScroll.height * listScroll.height
                              / Math.max(1, listScroll.contentHeight))
-        y: listScroll.y + (listScroll.height - height)
+        y: listOverview.y + listScroll.y + (listScroll.height - height)
            * Math.min(1, Math.max(0, listScroll.contentY
                                      / Math.max(1, listScroll.contentHeight - listScroll.height)))
     }
