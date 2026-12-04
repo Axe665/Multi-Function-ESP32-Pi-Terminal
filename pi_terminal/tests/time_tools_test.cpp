@@ -355,12 +355,15 @@ private slots:
         // 闹钟页是 Loader 懒加载的，先切过去。
         QMetaObject::invokeMethod(page, "setTab", Q_ARG(QVariant, 3));
         QTest::qWait(80);
-        auto *preview = page->findChild<QQuickItem *>(QStringLiteral("alarmRingtonePreview"));
-        QVERIFY(preview);
+        // 表单是按需实例化的：先打开新建面板，试听按钮才存在。
+        page->setProperty("alarmFormOpen", true);
+        QQuickItem *preview = nullptr;
+        QTRY_VERIFY((preview = page->findChild<QQuickItem *>(QStringLiteral("alarmRingtonePreview"))) != nullptr);
         QMetaObject::invokeMethod(alarmObject.data(), "togglePreview",
                                   Q_ARG(QVariant, page->property("alarmRingtone")));
         QMetaObject::invokeMethod(alarmObject.data(), "stopPreview");
         QVERIFY(!alarmObject->property("previewing").toBool());
+        page->setProperty("alarmFormOpen", false);
     }
 
     void timeSyncAppliesStubOffsets() {
@@ -621,7 +624,7 @@ private slots:
         QVERIFY(!page->property("ringtonePickerOpen").toBool());
     }
 
-    void citiesAreSelectableAndBounded() {
+    void citiesAreSelectableWithoutCap() {
         TimeToolsHost host;
         QQmlEngine engine;
         engine.rootContext()->setContextProperty("systemTools", &host);
@@ -642,20 +645,29 @@ private slots:
         QVERIFY(host.settings.value(QStringLiteral("time/cities")).contains(QStringLiteral("Europe/Paris")));
         QMetaObject::invokeMethod(page, "toggleCity", Q_ARG(QVariant, QStringLiteral("Europe/Paris")));
         QCOMPARE(cityCount(), 6);
-        // 上限 8：继续加会被拒绝，并在页面就地提示而不是静默丢弃
-        QMetaObject::invokeMethod(page, "toggleCity", Q_ARG(QVariant, QStringLiteral("Asia/Seoul")));
-        QCOMPARE(cityCount(), 7);
-        QVERIFY(page->property("cityNotice").toString().isEmpty());
-        QMetaObject::invokeMethod(page, "toggleCity", Q_ARG(QVariant, QStringLiteral("Asia/Dubai")));
-        QCOMPARE(cityCount(), 8);
-        QVERIFY(page->property("cityNotice").toString().isEmpty());
-        QMetaObject::invokeMethod(page, "toggleCity", Q_ARG(QVariant, QStringLiteral("Europe/Berlin")));
-        QCOMPARE(cityCount(), 8);
-        QVERIFY(!page->property("cityNotice").toString().isEmpty());
+        // 城市数量不再设上限（用户要求）：把目录里剩下的城市全部加进去也不会被拒。
+        const QVariantList catalog = sync->property("catalog").toList();
+        for (const QVariant &entry : catalog) {
+            const QString id = entry.toMap().value("id").toString();
+            QVariant selected;
+            QMetaObject::invokeMethod(sync.data(), "hasZone",
+                                      Q_RETURN_ARG(QVariant, selected), Q_ARG(QVariant, id));
+            // toggleCity 是「切换」：已经选中的再点会删掉，所以只补未选的。
+            if (!selected.toBool())
+                QMetaObject::invokeMethod(page, "toggleCity", Q_ARG(QVariant, id));
+        }
+        QCOMPARE(cityCount(), catalog.size());
+        // 至少保留一个城市这条边界还在。
+        while (cityCount() > 1) {
+            const QString id = page->property("cities").toList().last().toMap()
+                                   .value("id").toString();
+            QMetaObject::invokeMethod(page, "toggleCity", Q_ARG(QVariant, id));
+        }
+        QCOMPARE(cityCount(), 1);
         // 选择由 TimeSync 持久化：新的 TimeSync 实例（页面之外）也能读回同一份选择
         QScopedPointer<QObject> again(syncComponent.create());
         QVERIFY(again);
-        QCOMPARE(again->property("zones").toList().size(), 8);
+        QCOMPARE(again->property("zones").toList().size(), 1);
     }
 
     void customServerIsStrict() {
@@ -991,9 +1003,16 @@ private slots:
         window.show();
         QMetaObject::invokeMethod(page, "setTab", Q_ARG(QVariant, 3));
         QTest::qWait(200);
-        auto *pane = page->findChild<QQuickItem *>(QStringLiteral("alarmEditPane"));
-        QVERIFY(pane);
-        QCOMPARE(pane->property("title").toString(), QStringLiteral("新建闹钟"));
+        // 面板是按需实例化的（Loader active: alarmFormOpen）：没打开时不存在，
+        // 这里先手动打开一次，验完标题再关掉，后面靠点行走真实流程。
+        auto pane = [&]() -> QQuickItem * {
+            return page->findChild<QQuickItem *>(QStringLiteral("alarmEditPane"));
+        };
+        page->setProperty("alarmFormOpen", true);
+        QTRY_VERIFY(pane() != nullptr);
+        QCOMPARE(pane()->property("title").toString(), QStringLiteral("新建闹钟"));
+        page->setProperty("alarmFormOpen", false);
+        QTRY_VERIFY(pane() == nullptr);
 
         // 点第 2 行 → 左栏回填、标题切编辑态
         auto *tap = findItemByObjectName(page, QStringLiteral("alarmRowTap1"));
@@ -1009,7 +1028,8 @@ private slots:
         QCOMPARE(page->property("alarmName").toString(), QStringLiteral("上班"));
         QCOMPARE(page->property("alarmRingSeconds").toInt(), 30);
         QCOMPARE(page->property("alarmSnoozeMinutes").toInt(), 10);
-        QTRY_COMPARE(pane->property("title").toString(), QStringLiteral("编辑闹钟"));
+        QTRY_VERIFY(pane() != nullptr);
+        QCOMPARE(pane()->property("title").toString(), QStringLiteral("编辑闹钟"));
 
         // 启用位先关掉：就地保存必须保留它，条数不变
         QMetaObject::invokeMethod(alarm.data(), "setEnabled", Q_ARG(QVariant, 1), Q_ARG(QVariant, false));
@@ -1026,7 +1046,8 @@ private slots:
         QCOMPARE(page->property("editingAlarmIndex").toInt(), -1);
         QCOMPARE(page->property("alarmHour").toInt(), 7);
         QCOMPARE(page->property("alarmName").toString(), QString());
-        QTRY_COMPARE(pane->property("title").toString(), QStringLiteral("新建闹钟"));
+        // 保存后表单关闭，按需实例化的面板跟着卸载。
+        QTRY_VERIFY(pane() == nullptr);
 
         // 取消：回新建态且不落盘
         QMetaObject::invokeMethod(page, "beginEditAlarm", Q_ARG(QVariant, 0));

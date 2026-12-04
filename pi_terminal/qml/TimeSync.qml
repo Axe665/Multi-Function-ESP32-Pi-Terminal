@@ -16,7 +16,9 @@ Item {
     id: sync
 
     readonly property var catalog: TimeMath.cityCatalog
-    readonly property int maxCities: 8
+    // 城市数量不再设上限（用户要求）：能选的就是目录里的全部城市。
+    // 保留这个名字是为了兼容既有调用点与测试；值恒等于目录长度。
+    readonly property int maxCities: TimeMath.cityCatalog.length
 
     // 默认 6 个城市（北京/东京/新加坡/伦敦/纽约/洛杉矶），与时间页历史默认一致。
     property var zones: ["Asia/Shanghai", "Asia/Tokyo", "Asia/Singapore",
@@ -161,8 +163,8 @@ Item {
             try {
                 const list = JSON.parse(raw)
                 const kept = []
-                for (let i = 0; i < list.length && kept.length < maxCities; ++i)
-                    if (cityById(list[i])) kept.push(list[i])
+                for (let i = 0; i < list.length; ++i)
+                    if (cityById(list[i]) && kept.indexOf(list[i]) < 0) kept.push(list[i])
                 if (kept.length > 0) zones = kept
             } catch (error) {
                 console.warn("time sync: ignoring unreadable city list")
@@ -196,7 +198,7 @@ Item {
         return zones.indexOf(id) >= 0
     }
 
-    // 返回 false 表示这次点击没有改变选择（超出上限或删到只剩一个）。
+    // 返回 false 表示这次点击没有改变选择（只可能是「删到只剩一个」）。
     function toggleCity(id) {
         const list = zones.slice()
         const at = list.indexOf(id)
@@ -204,7 +206,6 @@ Item {
             if (list.length <= 1) return false        // 至少保留一个城市
             list.splice(at, 1)
         } else {
-            if (list.length >= maxCities) return false
             list.push(id)
         }
         zones = list

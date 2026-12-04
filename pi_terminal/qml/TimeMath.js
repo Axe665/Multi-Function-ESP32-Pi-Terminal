@@ -276,3 +276,52 @@ function formatSkew(ms) {
 function zoneNeedsSync(zone, offsetOverridden) {
     return !offsetOverridden && zone.dst === true;
 }
+
+// ---------------------------------------------------------------- 二十四节气
+// 节气是「太阳视黄经到达 15° 整数倍」的时刻。这里用平太阳近似（中心差 + 一项
+// 周期修正）直接算黄经，误差 < 0.02°，折合时间不到半小时——判断「今天是哪个
+// 节气、下一个是哪天」足够，不需要引天文历表。
+// 黄经 0° 是春分，之后每 15° 一个节气。
+var SOLAR_TERMS = ["春分", "清明", "谷雨", "立夏", "小满", "芒种",
+                   "夏至", "小暑", "大暑", "立秋", "处暑", "白露",
+                   "秋分", "寒露", "霜降", "立冬", "小雪", "大雪",
+                   "冬至", "小寒", "大寒", "立春", "雨水", "惊蛰"];
+
+function solarLongitudeDeg(epochMs) {
+    // 儒略日（以 UT 计）；J2000 = 2451545.0
+    var jd = Number(epochMs) / 86400000 + 2440587.5;
+    var n = jd - 2451545.0;
+    var meanLon = 280.460 + 0.9856474 * n;
+    var meanAnomaly = (357.528 + 0.9856003 * n) * Math.PI / 180;
+    var lon = meanLon + 1.915 * Math.sin(meanAnomaly) + 0.020 * Math.sin(2 * meanAnomaly);
+    return ((lon % 360) + 360) % 360;
+}
+
+// 当前所处的节气（最近一次已经到达的那个）。
+function solarTermIndex(epochMs) {
+    var lon = solarLongitudeDeg(epochMs);
+    // 0.0001° 容差：正好在交节那一刻时归到下一个节气。
+    return Math.floor((lon + 0.0001) / 15) % 24;
+}
+
+function solarTermName(epochMs) {
+    return SOLAR_TERMS[solarTermIndex(epochMs)];
+}
+
+// 下一个节气的到来时刻（毫秒）。用平均角速度做初值，再迭代三次收敛。
+function nextSolarTermMs(epochMs) {
+    var now = Number(epochMs);
+    var lon = solarLongitudeDeg(now);
+    var target = (Math.floor(lon / 15) + 1) * 15;
+    var guess = now + ((target - lon + 360) % 360) / 0.9856 * 86400000;
+    for (var i = 0; i < 3; ++i) {
+        var current = solarLongitudeDeg(guess);
+        var diff = ((target - current + 540) % 360) - 180;
+        guess += diff / 0.9856 * 86400000;
+    }
+    return Math.round(guess);
+}
+
+function nextSolarTermName(epochMs) {
+    return SOLAR_TERMS[(solarTermIndex(epochMs) + 1) % 24];
+}

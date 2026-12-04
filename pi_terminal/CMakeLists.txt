@@ -1425,6 +1425,15 @@ if(BUILD_TESTING)
     else()
         message(STATUS "node not found: weather_math_functions test skipped")
     endif()
+    # 时间纯函数（TimeMath.js：城市目录、12 小时制、偏移、节气）。同一个 node，
+    # 之前只能手动跑，现在跟着 ctest 一起回归。
+    if(WEATHER_NODE_EXECUTABLE)
+        add_test(NAME time_math_functions
+                 COMMAND ${WEATHER_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/time_math_test.cjs)
+        set_tests_properties(time_math_functions PROPERTIES LABELS "unit" TIMEOUT 60)
+    else()
+        message(STATUS "node not found: time_math_functions test skipped")
+    endif()
     # D 写：设备配对授权页渲染回归（信任库有记录时，已配对桥板必须出现）。
     # 见 tests/pairing_ui_test.cpp 文件头；修好 delegate 之前本用例是红的。
     add_executable(pairing_ui_test tests/pairing_ui_test.cpp)
