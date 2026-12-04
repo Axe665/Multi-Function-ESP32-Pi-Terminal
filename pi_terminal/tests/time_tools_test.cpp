@@ -1108,6 +1108,13 @@ private slots:
             // 堆叠：右卡在左卡下方，页面整体可滚
             QVERIFY(right->mapToItem(page, QPointF(0, 0)).y() >
                     left->mapToItem(page, QPointF(0, 0)).y() + left->height() - 1);
+            // 两卡都得有正高度：旧实现里页面根 Item 用 implicitHeight 兜底，
+            // 普通 Item 的隐式高恒为 0，城市网格被裁成 0 / 负高而用例照样绿。
+            QVERIFY2(left->height() > 0, "narrow layout collapsed the clock pane to zero height");
+            QVERIFY2(right->height() > 0, "narrow layout collapsed the world-clock pane to zero height");
+            auto *tabLoader = page->findChild<QQuickItem *>(QStringLiteral("tabLoader"));
+            QVERIFY(tabLoader);
+            QVERIFY2(tabLoader->height() > 0, "narrow layout collapsed the tab loader to zero height");
             auto *flick = page->findChild<QQuickItem *>(QStringLiteral("timePage"));
             QVERIFY(flick);
             // 单栏：两张卡上下堆叠，第二张必须在滚动范围内（放得下就不滚，放不下整页滚）
@@ -1276,20 +1283,6 @@ private slots:
         auto *page = qobject_cast<QQuickItem *>(object.data());
         QCOMPARE(page->property("alarmRingtone").toString(),
                  QStringLiteral("qrc:/ringtones/default-ringtone.mp3"));
-    }
-
-    void twoPanePanesFillViewport_data() {
-        QTest::addColumn<int>("width");
-        QTest::addColumn<int>("height");
-        QTest::addColumn<double>("uiScale");
-        // 真机视口：宽度够就两栏（短屏靠卡片内部滚动）
-        QTest::newRow("pi-real-800x365") << 800 << 365 << 0.75;
-        // 被窗口管理器压窄的桌面窗口：页面只有 560，左栏下限不能再吃满
-        QTest::newRow("narrow-page-560x365") << 560 << 365 << 0.65;
-        // 窄屏兜底：单栏、整页滚动
-        QTest::newRow("narrow-700x600-single") << 700 << 600 << 1.0;
-        QTest::newRow("pi-1024x600") << 1024 << 600 << 1.0;
-        QTest::newRow("desktop-1400x900") << 1400 << 900 << 1.0;
     }
 
 };

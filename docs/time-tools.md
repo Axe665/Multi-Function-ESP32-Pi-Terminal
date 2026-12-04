@@ -44,13 +44,19 @@
 `alarmListPane` 是 `TimePane`，两栏时 `Layout.fillHeight` + `scrollBody: true`，正文超出面板高时
 由面板内部的 `Flickable` 滚（带常驻细指示条与底部渐隐）；窄页 `scrollBody: false`。
 
-**窄页（`twoPane` 为 false）目前没有真正生效。** 代码把窄页写成单列：城市区锚在
-`clockLeft.bottom` 下方、整页按 `column.height` 滚动；但 `mainArea`、`tabLoader` 与四个标签页根
-`Item` 在窄页分支都用 `height: implicitHeight`，而它们是普通 `Item`，隐式高恒为 0。
-实测 700×600 / uiScale 1.0（`twoPaneBreakpointFollowsScale` 的窄页档）：标签页根高 0、
-`contentHeight` 只剩标签行 40、`clockWorldPane` 高 -202 被裁；1024×600 / uiScale 1.5 同样
-（60 / -301）。该用例只断言相对位置与滚动范围，盖不住高度为 0 / 负这一点。改窄页时先给这三处显式内容高
-（例如用 `childrenRect.height`），否则城市网格看不到，整页也滚不动（`contentHeight` 小于视口）。
+**窄页（`twoPane` 为 false）**：单列，城市区排在左栏下方，整页按 `column.height` 滚动。
+窄页的高度链是显式的，改之前先看这三处（都是「普通 `Item` 隐式高恒为 0」踩过的坑）：
+
+    mainArea.height  = tabLoader.height                    // 窄页
+    tabLoader.height = item ? item.height : 0              // 窄页，取标签页真实高度
+    时钟页根 height  = childrenRect.height                 // 其余三页给一屏高
+
+- 时钟页按内容高：`clockWorldPane` 在窄页不能锚 `bottom`（否则 `clockTab.childrenRect`
+  依赖自身高度成环），高度由城市网格 + 可展开的城市目录自己算。
+- 计时器 / 秒表 / 闹钟是填充型页面（内部 `anchors.fill: parent`），窄页给
+  `root.height - 标签行高 - 间距` 的一屏高，不按内容高算。
+- 2026-12-05 之前的写法是 `height: implicitHeight`，四个页面根在窄页一律 0 高，城市网格被裁、
+  整页滚不动；现在 640×600（`uiScale` 1.0 档）实测时钟页内容完整、可滚动。
 
 `TimePane.flat: true` 是闹钟列表与表单的底板：透明背景、无圆角边框、不画头部图标圈，
 内边距从一格收到半格，但标题行与正文滚动那套账保留。时钟、计时器、秒表不用 `TimePane`，

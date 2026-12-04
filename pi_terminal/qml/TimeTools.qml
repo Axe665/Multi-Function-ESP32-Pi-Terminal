@@ -529,8 +529,10 @@ Item {
                 anchors.top: tabNav.bottom
                 anchors.topMargin: Theme.gap / 2
                 anchors.bottom: root.twoPane ? parent.bottom : undefined
+                // 窄页里 mainArea 是普通 Item（隐式高恒 0），必须跟随 tabLoader 的
+                // 真实高度，否则下面整块内容高为 0，页面既滚不动也看不见。
                 height: root.twoPane ? Math.max(0, column.height - tabNav.height - Theme.gap / 2)
-                                     : implicitHeight
+                                     : tabLoader.height
 
                 // 只实例化当前标签页：Loader 的隐式高度紧跟 item，
                 // Flickable 的 contentHeight 不会再多出一截空白。
@@ -541,7 +543,9 @@ Item {
                     anchors.right: parent.right
                     anchors.top: parent.top
                     anchors.bottom: root.twoPane ? parent.bottom : undefined
-                    height: root.twoPane ? mainArea.height : implicitHeight
+                    // 窄页按标签页自身的真实高度算：Loader 的 implicitHeight 对普通
+                    // Item 恒为 0（老写法正是这里让整页高度变成 0）。
+                    height: root.twoPane ? mainArea.height : (item ? item.height : 0)
                     sourceComponent: root.tab === root.tabClock ? clockPage
                                    : root.tab === root.tabTimer ? timerPage
                                    : root.tab === root.tabStopwatch ? stopwatchPage : alarmPage
@@ -553,7 +557,8 @@ Item {
                     id: clockTab
                     objectName: "timeClockTab"
                     width: tabLoader.width
-                    height: root.twoPane ? tabLoader.height : implicitHeight
+                    // 窄页把城市网格排到左栏下面，整页按内容高滚动；两栏则撑满视口。
+                    height: root.twoPane ? tabLoader.height : childrenRect.height
 
                     // 左：表盘 + 大数字 + 日期 + 报时
                     Column {
@@ -629,7 +634,10 @@ Item {
                         anchors.right: parent.right
                         anchors.top: root.twoPane ? parent.top : clockLeft.bottom
                         anchors.topMargin: root.twoPane ? 0 : Theme.gap / 2
-                        anchors.bottom: parent.bottom
+                        // 两栏：撑满右栏。窄页：高度由网格与城市目录自己算，
+                        // 不能再锚 bottom —— 那会让 clockTab 的 childrenRect 依赖自身高度。
+                        anchors.bottom: root.twoPane ? parent.bottom : undefined
+                        height: root.twoPane ? undefined : childrenRect.height
 
                         // 用 Item + 锚点，不用 Row：Row 会忽略子项的 left/right 锚点
                         // （Qt 直接警告 "Cannot specify left, right ... inside Row"）。
@@ -780,7 +788,10 @@ Item {
                 Item {
                     objectName: "timeTimerTab"
                     width: tabLoader.width
-                    height: root.twoPane ? tabLoader.height : implicitHeight
+                    // 这三页是填充型（内部用 anchors.fill: parent），窄页给一屏高即可；
+                    // 不能按内容高算：它们的高度本身就依赖父高，会成环。
+                    height: root.twoPane ? tabLoader.height
+                                         : Math.max(0, root.height - 32 * root.uiScale - Theme.gap / 2)
                     // 两态：输入（滚轮）与倒计时（圆环）。Android 平板的计时器就是这样切，
                     // 而不是左右并排两个中心。状态放在 root 上：Component 内引用自身 id
                     // 在 QML 里并不可靠（实测两个分支同时可见）。
@@ -974,7 +985,10 @@ Item {
                 Item {
                     objectName: "timeStopwatchTab"
                     width: tabLoader.width
-                    height: root.twoPane ? tabLoader.height : implicitHeight
+                    // 这三页是填充型（内部用 anchors.fill: parent），窄页给一屏高即可；
+                    // 不能按内容高算：它们的高度本身就依赖父高，会成环。
+                    height: root.twoPane ? tabLoader.height
+                                         : Math.max(0, root.height - 32 * root.uiScale - Theme.gap / 2)
 
                     // 中央：大数字（秒表是单焦点工具，数字占视觉中心）
                     Item {
@@ -1126,7 +1140,10 @@ Item {
                 Item {
                     objectName: "timeAlarmTab"
                     width: tabLoader.width
-                    height: root.twoPane ? tabLoader.height : implicitHeight
+                    // 这三页是填充型（内部用 anchors.fill: parent），窄页给一屏高即可；
+                    // 不能按内容高算：它们的高度本身就依赖父高，会成环。
+                    height: root.twoPane ? tabLoader.height
+                                         : Math.max(0, root.height - 32 * root.uiScale - Theme.gap / 2)
 
                     // 列表占满整页；新建/编辑走右下角浮动按钮 + 覆盖层面板。
                     // Android 平板的闹钟页就是这个形态：列表是主体，表单不常驻。
