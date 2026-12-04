@@ -20,6 +20,7 @@ Item {
     // 珠海是需求指定的默认地点；其余地点由用户搜索或手输经纬度添加。
     property var places: WeatherMath.defaultPlaces()
     property int placeIndex: 0
+    onPlaceIndexChanged: airQuality = null
     property string units: "metric"                 // metric | imperial
     property int refreshMinutes: 15
     // 报告 §9.3：有限超时/有上限自动重试/流量上限。
@@ -71,6 +72,8 @@ Item {
     property var model: null           // 当前地点的最近一次成功结果（可能来自缓存）
     property bool loading: false       // 正在请求
     property bool stale: false         // model 来自缓存 / 上次失败
+    // 空气质量：与主预报分开请求，失败不影响天气本身（那一格显示「暂无数据」）。
+    property var airQuality: null     // { aqi, pm25, pm10 } 或 null
     property string error: ""          // 最近一次失败原因；成功后清空
     property string activeSource: ""   // 最近一次成功的源 id
     property bool active: false        // 页面是否在前台（控制自动刷新）
@@ -109,6 +112,15 @@ Item {
     readonly property var hourly: model ? model.hourly : []
     readonly property var daily: model ? model.daily : []
     readonly property bool hasData: model !== null && model.current !== null
+    // 工具条上的「更新于 22:08 / 缓存」：数据新鲜度必须能一眼看到，
+    // 否则用户会把一小时前的读数当成实时。
+    readonly property string updatedLabel: {
+        if (!model || !model.fetchedAt) return ""
+        const stamp = new Date(model.fetchedAt)
+        const hh = String(stamp.getHours()).padStart(2, "0")
+        const mm = String(stamp.getMinutes()).padStart(2, "0")
+        return (stale ? I18n.t("缓存") + " " : I18n.t("更新于") + " ") + hh + ":" + mm
+    }
     // 当前地点的本地偏移：优先用数据源返回值，其次用地点里存的（珠海默认 +8）。
     readonly property int utcOffsetSeconds: model
                                             ? model.utcOffsetSeconds
@@ -522,6 +534,19 @@ Item {
         loading = false
         adoptOffset(next)
         storeCache(next)
+        requestAirQuality(capture)
+    }
+
+    // AQI 是独立接口：失败只把 airQuality 置空，不写 error、不触发降级链。
+    function requestAirQuality(capture) {
+        if (!networkAllowed()) { airQuality = null; return }
+        requestJson(WeatherMath.buildAirQualityUrl(place), null, capture, function(json) {
+            if (capture !== generation) return
+            airQuality = WeatherMath.parseAirQuality(json)
+        }, function() {
+            if (capture !== generation) return
+            airQuality = null
+        })
     }
 
     function failed(id, message, probe, capture) {
