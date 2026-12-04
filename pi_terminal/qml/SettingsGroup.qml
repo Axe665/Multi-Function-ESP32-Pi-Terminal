@@ -2,6 +2,9 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
+// 【历史组件，产品页面已不再实例化】
+// 设置页的分组统一用 SettingsSection + SettingsRow；时间页用自己的 flat 容器。
+// 这一份只剩 tests/pet_manager_test.cpp 的标题连点用例在加载，别在新页面里再用。
 Rectangle {
     id: root
     property string iconName: "settings"

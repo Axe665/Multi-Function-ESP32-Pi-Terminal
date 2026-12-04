@@ -2,11 +2,11 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// 时间页的双栏卡片。
+// 时间页的历史容器：圆角 + 图标圈 + 标题/副标题 + 可滚动正文。
 //
-// 视觉与 SettingsGroup 一致（圆角、图标圈、标题/副标题），但正文放在 Flickable 里：
-// 宽屏双栏时卡片撑满页面高度、内容在卡片内部滚动；窄屏单栏时卡片按内容高度。
-// 刻意不改 SettingsGroup，避免影响设置页等既有页面。
+// 2026-12 时间页改成看板后，页面里的 `TimePane` 一律用 `flat: true`——不画卡片底板、
+// 不画图标圈，只留标题与正文，避免和设置页很像。保留非 flat 分支是因为
+// `tests/time_tools_test.cpp` 与别的页面仍按完整外观加载这个组件。
 Rectangle {
     id: card
 

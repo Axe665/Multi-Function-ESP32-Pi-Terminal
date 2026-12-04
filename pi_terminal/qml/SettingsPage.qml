@@ -99,6 +99,31 @@ Item {
         if (content.cancelFlick)
             content.cancelFlick()
         content.contentY = 0
+        // 先把高度退回视口高：否则新页会继承旧页的内容高度，Flickable 在这一帧
+        // 就有了错误的滚动范围，配合 clamp 会闪一下（实测「打开时先往上滑」）。
+        pageLoader.height = content.height
+        // 装载完成前不画中间态：旧页内容已卸载、新页还没量好高度，这一两帧的
+        // 位置/高度差异就是用户看到的「抽搐」。淡入把这段藏在同一次透明度变化里。
+        content.opacity = 0
+        fadeFallback.restart()
+    }
+
+    // 切分类时的淡入：内容在装载完成前是隐藏的，量好高度后 120ms 浮上来，
+    // 用户看不到「旧页卸载 → 新页量高」之间的位置差。
+    NumberAnimation {
+        id: fadeIn
+        target: content
+        property: "opacity"
+        to: 1
+        duration: 120
+        easing.type: Easing.OutCubic
+    }
+    // 兜底：极端情况下（连续切分类、装载被取消）onLoaded 不一定会来，
+    // 不能让内容永远停在透明白状态。
+    Timer {
+        id: fadeFallback
+        interval: 1200
+        onTriggered: if (content.opacity < 1) content.opacity = 1
     }
 
     readonly property var segmentModel: pageLoader.item && pageLoader.item.segments
@@ -380,7 +405,10 @@ Item {
         onMovementStarted: page.scrollResetPending = false
         clip: true
         contentWidth: width
-        contentHeight: pageLoader.height + Theme.gap
+        // 可视区尺寸变化（窗口缩放、左栏折叠）时要重新核对页面高度：
+        // 填充型页面的高度跟视口走，内容型页面跟自己的内容走。
+        onHeightChanged: pageLoader.measureHeight()
+        contentHeight: Math.max(height, pageLoader.height + Theme.gap)
         boundsBehavior: Flickable.StopAtBounds
         flickableDirection: Flickable.VerticalFlick
         // 不放 ScrollBar：Qt 会按主题 implicitWidth 占十几 px，压缩内容宽度。
@@ -390,29 +418,25 @@ Item {
         Loader {
             id:pageLoader
             width: content.width
-            // 高度不能直接绑 item.implicitHeight：内容里有按宽度换行的说明文字，
-            // 「换行后的高 → 布局宽 → 再换行」会在 polish 阶段成环，Qt 6.5 直接报
-            // "Binding loop detected for property height"（显示/安全/开发者/设备四页）。
-            // 改成「一次测量 + 值真变才写回」：height 只依赖 measuredHeight，
-            // measuredHeight 由 onLoaded 与 item.implicitHeightChanged 显式赋值。
-            property real measuredHeight: 0
-            // 有的页面是「填充型」（根 Item 里用 anchors 铺满，没有 implicitHeight），
-            // 这类要给可视区高度，否则 Loader 高度 0、页面一片空白。
+            // 高度**命令式**跟随页面内容，而不是写绑定。
             //
-            // fallback 必须用**与布局链完全无关**的量。试过两版都在真实尺寸下成环：
-            //   content.height → 经 content.contentHeight(= pageLoader.height + gap) 反推；
-            //   page.height    → 经外层 Loader 的 item.implicitHeight 反推。
-            // Screen.height 是设备常量，不参与任何布局反馈，所以这里用它兜底；
-            // 填充型页面拿到的是一屏高度，正常页面走 measuredHeight 不受影响。
-            height: measuredHeight > 0 ? measuredHeight
-                                       : Math.max(Screen.height - Theme.hit * 6, Theme.hit * 8)
+            // 为什么不用绑定：height 既要被 item.implicitHeight 驱动，item 又会被
+            // Loader 反向 resize，Qt 6.5 会判「Binding loop detected for property
+            // "height"」并把绑定**永久冻死**（实测冻在 626），之后切分类高度再也不
+            // 更新，内容被推到底部、滚动范围也错。
+            // 为什么必须跟着内容高：ColumnLayout 页面被拉得比内容高时，多余空间会
+            // 被分散到子项之间，视觉上就是「页面打开后内容沉到下半屏」（实测差 ~160px）。
+            // 填充型页面（用 anchors 铺满、implicitHeight 恒为 0）反过来要拿一屏高。
+            property real measuredHeight: 0
+            height: content.height
             function measureHeight() {
                 const target = pageLoader.item
                 const measured = target ? target.implicitHeight : 0
-                const next = measured > 0 ? measured : 0
+                measuredHeight = measured
+                const next = measured > 0 ? measured : content.height
                 // 差值小于半像素不写：避免同值反复赋值把绑定重新拉起来。
-                if (Math.abs(measuredHeight - next) >= 0.5) {
-                    measuredHeight = next
+                if (Math.abs(height - next) >= 0.5) {
+                    height = next
                     if (page.scrollResetPending)
                         content.contentY = 0
                 }
@@ -422,10 +446,15 @@ Item {
                 // 异步装载可能在切分类之后才完成，这里再保险复位一次，
                 // 避免「上上页的滚动位置」在延迟加载时被继承过来。
                 content.contentY = 0
+                fadeIn.restart()
             })
             // 页面卸载（切分类途中 item 短暂为 null）时把测量值清掉，
             // 否则上一页的高度会撑着一屏空白。
-            onItemChanged: if (!item && measuredHeight !== 0) measuredHeight = 0
+            onItemChanged: if (!item) { measuredHeight = 0; height = content.height }
+            // 装载失败或没有对应页面时不会触发 onLoaded，必须自己把透明度还原，
+            // 否则这一页会永远空着（用户看到的是「设置页白屏」）。
+            onStatusChanged: if (status === Loader.Error || status === Loader.Null)
+                                 content.opacity = 1
             Connections {
                 target: pageLoader.item
                 function onImplicitHeightChanged() { pageLoader.measureHeight() }
