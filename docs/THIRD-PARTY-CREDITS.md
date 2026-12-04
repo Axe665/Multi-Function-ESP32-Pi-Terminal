@@ -56,8 +56,12 @@ WebEngineWidgets, Widgets。
 
 系统服务（`pi_terminal/packaging/`）：`pi-module-terminal`、`orange-pi-net-proxy`、
 `orange-pi-worker@`、`orange-pi-file-daemon`、`mt-hypervisor`（含 `.socket`）、
-`hypervisord.user`、`orpi-egress`、`orpi-wifi-failover`（含 `.timer`）、`orpi-headless`，
+`orpi-egress`、`orpi-wifi-failover`（含 `.timer`）、`orpi-headless`，
 外加一个 polkit 动作与一条 polkit 规则。
+
+用户级 `hypervisord.user.{service,socket}` 已删除（系统级统一用 `mt-hypervisor.{service,socket}`）：
+旧机器升级后 `systemctl --user` 里可能还剩一个指向已删文件的失效单元，属已知残留，
+安装脚本不主动 disable（用户数据/状态不归打包管）。
 
 > `50-orpi-worker.rules` 名字像 udev 规则，实际是 polkit JS 规则；仓库里没有 udev 规则。
 
