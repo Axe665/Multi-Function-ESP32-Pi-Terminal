@@ -43,25 +43,30 @@ Item {
     // 点开某个已连接模块：由 Main 接管，在助手之上整屏显示它的 QML 页面。
     signal modulePageRequested(string instance)
 
-    // 已连接的模块列表（connectionManager.cards 里 ready 的那些）。
-    // 演示卡只在 --demo 下补一张，否则没有模块时面板会一直显示一个假的「演示模块」。
-    readonly property var readyModules: {
-        const out = []
-        const cards = (typeof connectionManager !== "undefined" && connectionManager)
-                      ? connectionManager.cards : []
-        for (let i = 0; i < cards.length; ++i) {
-            const card = cards[i]
-            if (!card || !card.ready) continue
-            out.push({ instance: String(card.instance || ""),
-                       title: String(card.title || ""),
-                       moduleId: Number(card.moduleId || 0),
-                       demo: false })
-        }
-        if (out.length === 0 && panel.demoActive)
-            out.push({ instance: "demo-preview", title: I18n.t("演示模块"),
-                       moduleId: 0, demo: true })
-        return out
+    // 「已连接模块」行的数据胶囊（C++ ModuleSummaryModel）。
+    //
+    // 每项：{ instance, title, moduleId, connected, declared, stale, timeText,
+    //        badges: [{ text, stale }] }
+    //
+    // 值来自 module_records 里该模块最新一条记录，按 manifest 的
+    // data_schema.records.<名>.summary 声明渲染 —— 所以模块页没打开也有数据，
+    // 模块自己也不需要写界面代码。断连的模块保留 24 小时并显示「已断开」。
+    readonly property var connectedModuleSummaries: {
+        if (typeof moduleSummaryModel === "undefined" || !moduleSummaryModel)
+            return []
+        return moduleSummaryModel.summaries
     }
+    // 面板可见时才轮询落库的最新值：模块数据由 daemon 直接写库，
+    // 没有信号通知 QML，只能定时拉。
+    Timer {
+        interval: 20000
+        running: panel.visible && panel.pageIndex === 2
+        repeat: true
+        onTriggered: if (typeof moduleSummaryModel !== "undefined" && moduleSummaryModel)
+                         moduleSummaryModel.refresh()
+    }
+    onVisibleChanged: if (visible && typeof moduleSummaryModel !== "undefined" && moduleSummaryModel)
+                          moduleSummaryModel.refresh()
 
     // 面板固定占屏幕左半边：主页让出等宽、内容按剩余宽度重排（不整体缩放，
     // 以免字号跟着变小）。半宽是产品要求，别再按内容多少回调窄。
@@ -475,6 +480,37 @@ Item {
             }
         }
         Accessible.name: pill.label
+    }
+
+    // 「已连接模块」行里的小胶囊：值 + 单位（Grilling Q4）。
+    //
+    // 过期（超过 manifest 里的 stale_after）整体降透明度、去掉底色，但值仍然显示：
+    // 用户需要知道「这是半小时前的读数」，而不是以为设备还在测。采集时间由行内
+    // 另起一小段灰字给出，胶囊本身只放值。
+    component ModuleBadge: Rectangle {
+        id: badge
+        property string text: ""
+        property bool stale: false
+        implicitWidth: badgeText.implicitWidth + Theme.gap
+        implicitHeight: 26
+        // Row 里按 width 排版（不是 implicitWidth），不绑的话每个胶囊宽度都是 0，
+        // 整排会叠在行的最右端、甚至溢出卡片。
+        width: implicitWidth
+        radius: height / 2
+        color: badge.stale ? "transparent" : Theme.surfaceContainerHigh
+        border.width: 1
+        border.color: badge.stale ? Theme.outlineVariant : "transparent"
+        opacity: badge.stale ? 0.6 : 1.0
+
+        CarText {
+            id: badgeText
+            anchors.centerIn: parent
+            text: badge.text
+            fontPixelSize: Theme.fontNote
+            color: Theme.foreground
+            maximumLineCount: 1
+        }
+        Accessible.name: badge.text
     }
 
     // 一条建议：左侧风险色条 + 正文 18 + 副行 17。
@@ -964,28 +1000,124 @@ Item {
                                 spacing: Theme.gap
 
                                 // ---- 已连接模块：点开整屏显示模块页面 ----
+                                // 行右侧是数据胶囊（最多 3 个），值来自 module_records
+                                // 里该模块最新一条记录，按 manifest 的 summary 声明渲染。
+                                // 断连的模块保留 24 小时：设备刚拔掉时用户最需要看到
+                                // 「已断开」，行不能跟着消失。
                                 SettingsSection {
                                     Layout.fillWidth: true
                                     title: I18n.t("已连接模块")
 
                                     Repeater {
-                                        model: panel.readyModules
-                                        delegate: SettingsRow {
+                                        model: panel.connectedModuleSummaries
+                                        // 两行式自定义行：上行「模块名 + 打开按钮」，下行数据胶囊。
+                                        // 不用 SettingsRow 的右侧槽：槽宽是遍历子项 width 累加出来的，
+                                        // 对 Repeater 生成的动态内容会在子项建好之前算成 0，槽就贴到
+                                        // 行右缘、整排胶囊溢出到卡片外（实测反复出现）。
+                                        delegate: Item {
+                                            id: moduleSummaryRow
                                             required property var modelData
-                                            iconName: "s_extension"
-                                            title: modelData.title || modelData.instance
-                                            value: I18n.t("已连接")
+                                            required property int index
+                                            width: parent ? parent.width : 0
+                                            implicitHeight: 72
+
+                                            Rectangle {
+                                                visible: index > 0
+                                                anchors.left: parent.left
+                                                anchors.right: parent.right
+                                                anchors.top: parent.top
+                                                anchors.leftMargin: Theme.gap
+                                                anchors.rightMargin: Theme.gap
+                                                height: 1
+                                                color: Theme.outlineVariant
+                                                opacity: 0.6
+                                            }
+
+                                            MaterialIcon {
+                                                id: moduleIcon
+                                                anchors.left: parent.left
+                                                anchors.leftMargin: Theme.gap
+                                                // 与第一行标题对齐，不是与整行居中：
+                                                // 两行式里行中心落在胶囊行上，居中会显得图标偏低。
+                                                anchors.verticalCenter: moduleTitle.verticalCenter
+                                                width: 18
+                                                height: 18
+                                                name: "s_extension"
+                                                tint: Theme.onSurfaceVariant
+                                            }
+
                                             IconButton {
-                                                objectName: "adviceModuleOpen_" + modelData.instance
+                                                id: moduleOpenButton
+                                                objectName: "adviceModuleOpen_" + moduleSummaryRow.modelData.instance
+                                                anchors.right: parent.right
+                                                anchors.rightMargin: Theme.gap / 2
+                                                anchors.verticalCenter: parent.verticalCenter
                                                 iconName: "s_chevron_right"
                                                 label: I18n.t("打开模块页面")
-                                                onClicked: panel.modulePageRequested(modelData.instance)
+                                                onClicked: panel.modulePageRequested(moduleSummaryRow.modelData.instance)
+                                            }
+
+                                            CarText {
+                                                id: moduleTitle
+                                                anchors.left: moduleIcon.right
+                                                anchors.leftMargin: Theme.gap
+                                                anchors.right: moduleOpenButton.left
+                                                anchors.rightMargin: Theme.gap
+                                                anchors.top: parent.top
+                                                anchors.topMargin: 10
+                                                text: moduleSummaryRow.modelData.title
+                                                      || moduleSummaryRow.modelData.instance
+                                                fontPixelSize: Theme.fontState
+                                                elide: Text.ElideRight
+                                                maximumLineCount: 1
+                                            }
+
+                                            Row {
+                                                id: capsuleRow
+                                                anchors.left: moduleIcon.right
+                                                anchors.leftMargin: Theme.gap
+                                                anchors.right: moduleOpenButton.left
+                                                anchors.rightMargin: Theme.gap
+                                                anchors.bottom: parent.bottom
+                                                anchors.bottomMargin: 10
+                                                spacing: Theme.gap / 2
+
+                                                Repeater {
+                                                    model: moduleSummaryRow.modelData.badges
+                                                    delegate: ModuleBadge {
+                                                        required property var modelData
+                                                        text: modelData.text
+                                                        stale: modelData.stale
+                                                    }
+                                                }
+                                                // 没有胶囊时的状态词：断连 = 已断开；声明了 summary
+                                                // 但还没落库 = 暂无数据；老模块（没声明）= 已连接。
+                                                ModuleBadge {
+                                                    visible: moduleSummaryRow.modelData.badges.length === 0
+                                                    stale: true
+                                                    text: !moduleSummaryRow.modelData.connected
+                                                          ? I18n.t("已断开")
+                                                          : (moduleSummaryRow.modelData.declared
+                                                             ? I18n.t("暂无数据")
+                                                             : I18n.t("已连接"))
+                                                }
+                                                // 过期时补绝对时间（当天 HH:mm / 昨天 HH:mm）。
+                                                CarText {
+                                                    visible: moduleSummaryRow.modelData.stale
+                                                             && moduleSummaryRow.modelData.timeText !== ""
+                                                    height: 26
+                                                    width: implicitWidth
+                                                    verticalAlignment: Text.AlignVCenter
+                                                    text: moduleSummaryRow.modelData.timeText
+                                                    fontPixelSize: Theme.fontNote
+                                                    color: Theme.outline
+                                                }
                                             }
                                         }
                                     }
 
                                     EmptyLine {
-                                        visible: panel.readyModules.length === 0
+                                        visible: panel.connectedModuleSummaries.length === 0
                                         text: I18n.t("还没有接入模块")
                                     }
                                 }

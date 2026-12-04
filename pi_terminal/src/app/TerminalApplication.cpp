@@ -824,6 +824,14 @@ bool TerminalApplication::initializeSecurityStack(const QCommandLineParser &) {
         connection_.start(device);
 
     engine_.rootContext()->setContextProperty("connectionManager", &connection_);
+    // 助手「已连接模块」行的小胶囊：按 manifest 的 summary 声明渲染最新落库记录。
+    // 卡片变化会触发一次重算（插入/拔出/重连都要立刻反映到界面上）。
+    moduleSummary_.setConnectionManager(&connection_);
+    engine_.rootContext()->setContextProperty("moduleSummaryModel", &moduleSummary_);
+    // 退出阶段 QML 还在销毁时面板定时器可能再调一次 refresh()，那时会话/连接
+    // 已经拆了。aboutToQuit 早于成员析构，用它把模型置为只读关闭。
+    QObject::connect(qApp, &QCoreApplication::aboutToQuit,
+                     &moduleSummary_, [this] { moduleSummary_.shutdown(); });
     engine_.rootContext()->setContextProperty("securityStatus", &securityStatus_);
     // 安全服务门面：QML 只能通过它做信任/绑卡/授权/审计/导出。
     securityService_.setSessionManager(&session_);
@@ -1418,6 +1426,8 @@ void TerminalApplication::initializeModuleHostAndAccountWiring() {
     QObject::connect(&session_, &security::SessionManager::databaseChanged,
                      &securityService_, [this](security::UserDatabase *database) {
         securityService_.setUserDatabase(database);
+        // 胶囊读的是当前用户的库：切用户/退出必须立刻换库，旧读数不许留在界面上。
+        moduleSummary_.setDatabase(database);
         if (moduleDataApi_) {
             moduleDataApi_->setDatabase(database);
             moduleDataApi_->pruneRecords(systemTools_.retentionDays());
@@ -1498,6 +1508,83 @@ void TerminalApplication::initializeAutomationHooks(const QCommandLineParser &op
     engine_.rootContext()->setContextProperty("modulePageHost", &modulePageHost_);
     // QML binds directly to the persisted setting; never freeze it at startup.
     engine_.rootContext()->setContextProperty("efficientRendering", systemTools().energySaving());
+    // 截图/审计夹具（--preview-summary）：本机没有模块硬件可 attach，
+    // 「已连接模块」会一直是空的。这里注入两张假卡片 + 真 manifest 解析出的
+    // schema，记录仍写进当前登录用户的加密库并走 latestModuleRecords 查询，
+    // 所以渲染链路（schema → SQL → 文案 → 过期判定）都是真的，只有卡片来源是模拟的。
+    if (options.isSet("preview-summary")) {
+        auto *seedTimer = new QTimer(&session_);
+        seedTimer->setInterval(400);
+        QObject::connect(seedTimer, &QTimer::timeout, &session_, [this, seedTimer] {
+            security::UserDatabase *database = session_.database();
+            if (!database || !database->isOpen())
+                return;
+            seedTimer->stop();
+            seedTimer->deleteLater();
+            const qint64 now = QDateTime::currentMSecsSinceEpoch();
+            database->appendModuleRecord(
+                201, QStringLiteral("bp-preview"),
+                QStringLiteral("measurement.blood_pressure"), QStringLiteral("measurement"),
+                1, 365, now - 2000, now - 2000, QStringLiteral("device.auto"),
+                QJsonObject{{QStringLiteral("systolic"), 128},
+                            {QStringLiteral("diastolic"), 82},
+                            {QStringLiteral("pulse"), 64}},
+                true);
+            database->appendModuleRecord(
+                81, QStringLiteral("fence-preview"),
+                QStringLiteral("sample.ir_fence"), QStringLiteral("sample"),
+                1, 365, now - 3 * 3600 * 1000, now - 3 * 3600 * 1000,
+                QStringLiteral("device.auto"),
+                QJsonObject{{QStringLiteral("enabled"), true},
+                            {QStringLiteral("changes"), 7},
+                            {QStringLiteral("battery_percent"), 87}},
+                true);
+            auto previewSchema = [](const char *json) {
+                return DataSchema::parseManifest(
+                    QJsonDocument::fromJson(QByteArray(json)).object());
+            };
+            moduleSummary_.setPreviewSchema(
+                QStringLiteral("bp-preview"),
+                previewSchema(R"json({"data_schema":{"version":1,"records":{
+                    "measurement.blood_pressure":{"kind":"measurement","stale_after":300,
+                     "summary":[{"fields":["systolic","diastolic"],"format":"{systolic}/{diastolic} mmHg"},
+                                {"fields":["pulse"],"format":"{pulse} 次/分"}],
+                     "fields":{"systolic":{"type":"int"},"diastolic":{"type":"int"},
+                               "pulse":{"type":"int"}}}}}})json"));
+            moduleSummary_.setPreviewSchema(
+                QStringLiteral("fence-preview"),
+                previewSchema(R"json({"data_schema":{"version":1,"records":{
+                    "sample.ir_fence":{"kind":"sample","stale_after":900,
+                     "summary":[{"fields":["enabled"],"format":"护栏{enabled}"},
+                                {"fields":["changes"],"format":"{changes} 次变化"},
+                                {"fields":["battery_percent"],"format":"电量 {battery_percent}%"}],
+                     "fields":{"enabled":{"type":"bool"},"changes":{"type":"int"},
+                               "battery_percent":{"type":"int","unit":"%"}}}}}})json"));
+            // 第三张卡片只声明 summary、不写记录：用来核对「暂无数据」分支。
+            moduleSummary_.setPreviewSchema(
+                QStringLiteral("temp-preview"),
+                previewSchema(R"json({"data_schema":{"version":1,"records":{
+                    "sample.temperature":{"kind":"sample",
+                     "summary":{"fields":["temperature_c"],"format":"{temperature_c} °C"},
+                     "fields":{"temperature_c":{"type":"double","unit":"°C"}}}}}})json"));
+            moduleSummary_.setPreviewCards(QVariantList{
+                QVariantMap{{QStringLiteral("instance"), QStringLiteral("bp-preview")},
+                            {QStringLiteral("moduleId"), 201},
+                            {QStringLiteral("title"), QStringLiteral("血压假数据")},
+                            {QStringLiteral("ready"), true}},
+                QVariantMap{{QStringLiteral("instance"), QStringLiteral("fence-preview")},
+                            {QStringLiteral("moduleId"), 81},
+                            {QStringLiteral("title"), QStringLiteral("红外护栏")},
+                            {QStringLiteral("ready"), true}},
+                QVariantMap{{QStringLiteral("instance"), QStringLiteral("temp-preview")},
+                            {QStringLiteral("moduleId"), 202},
+                            {QStringLiteral("title"), QStringLiteral("温湿度")},
+                            {QStringLiteral("ready"), true}}});
+            moduleSummary_.refresh();
+        });
+        seedTimer->start();
+    }
+
     engine_.load(QUrl("qrc:/qt/qml/OrangePiTerminal/Main.qml"));
 }
 

@@ -42,6 +42,21 @@
         "kind": "sample",
         "label": "红外护栏采样",
         "retention_days": 365,
+        "stale_after": 900,
+        "summary": [
+          {
+            "fields": ["enabled"],
+            "format": "护栏{enabled}"
+          },
+          {
+            "fields": ["changes"],
+            "format": "{changes} 次变化"
+          },
+          {
+            "fields": ["battery_percent"],
+            "format": "电量 {battery_percent}%"
+          }
+        ],
         "fields": {
           "enabled": {
             "type": "bool"

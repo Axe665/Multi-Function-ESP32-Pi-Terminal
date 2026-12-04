@@ -1,5 +1,19 @@
 # CHANGELOG
 
+## 1.0.0-draft.6 — 2026-12-04
+
+模块数据胶囊（助手「已连接模块」行）。**向后兼容**：新字段全部可选。
+
+- `manifest/data-schema.v1.json` 的 record 新增两个可选键：
+  - `summary`：胶囊声明，单个对象或 1..3 项数组。每项
+    `{fields, format, stale_after}`，`fields` 必须是该 record 已声明的字段，
+    `format` 里的占位符必须是本胶囊 `fields` 里的字段；宿主按最新一条记录渲染。
+  - `stale_after`（30..86400 秒，默认 600）：超过这么久没有新记录时，
+    宿主把胶囊按「过期」显示（变灰 + 补采集时间）。
+- 新增 `$defs/summaryEntry`；不写 `summary` 的模块行为不变（仍显示「已连接」）。
+- 示例：`pi_terminal/modules/blood_pressure`（血压 + 脉搏两个胶囊）、
+  `pi_terminal/modules/xiaotian`（护栏状态 / 变化次数 / 电量三个胶囊）。
+
 ## 1.0.0-draft.5 — 2026-11-10
 
 §4.6/§0.2-14 subject 截断口径修正（64-bit）。**不兼容变更，需边/云同步**。

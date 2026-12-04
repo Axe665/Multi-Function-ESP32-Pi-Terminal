@@ -29,6 +29,9 @@ void configure(QCommandLineParser &parser) {
                        {"preview-settings", "Open a settings category (only with --preview-page 4)", "index"},
                        // 页面内的二级面板（建议历史/建议设置/联网权限…），仅供截图与审计。
                        {"preview-panel", "Open a named in-page panel after --preview-page", "name"},
+                       // 截图夹具：往当前用户库写两条模块记录并伪造「已连接模块」卡片，
+                       // 用来核对胶囊渲染（本机没有模块硬件可 attach）。不要用于生产。
+                       {"preview-summary", "Test-only: seed module summary badges for screenshots"},
                        // 调试：往窗口里注入一次鼠标点击（逻辑坐标 x,y）。
                        // xdotool 的 XTest 事件在 XWayland 下进不了 QQuickWindow。
                        {"debug-click", "Debug: simulate one mouse click at logical x,y", "pos"},

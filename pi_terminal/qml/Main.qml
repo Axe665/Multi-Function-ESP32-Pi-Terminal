@@ -3529,6 +3529,13 @@ ApplicationWindow {
             return true
         }
         if(name==="test-mode") { win.testModeOpen=true; return true }
+        // 助手浮层的「模块」页：截图/审计数据胶囊用。浮层不受 section 影响，
+        // 直接打开面板并切到第 3 页（0 建议 / 1 历史 / 2 模块管理）。
+        if(name==="advice-modules") {
+            adviceWidgetPanel.opened=true
+            adviceWidgetPanel.showPage(2)
+            return true
+        }
         // 旧名字保留：settings-display-sub / settings-security-sub 落到新分类，
         // 不再拉起已删除的子卡滑入页。
         if(name==="settings-display-sub") { win.openSettingsCategory(1); return true }

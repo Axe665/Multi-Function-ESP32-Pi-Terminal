@@ -64,7 +64,8 @@ FIELD_TYPES = ("int", "double", "bool", "string", "enum")
 # 声明成业务字段只会静默丢数据，解析期直接拒载。
 RESERVED_FIELDS = ("valid", "recorded_at", "source", "invalid_reason")
 SCHEMA_TOP_KEYS = ("version", "records", "kv_keys", "attachments")
-RECORD_KEYS = ("kind", "label", "retention_days", "fields")
+RECORD_KEYS = ("kind", "label", "retention_days", "fields", "summary", "stale_after")
+SUMMARY_KEYS = ("fields", "format", "stale_after")
 FIELD_KEYS = ("type", "unit", "min", "max", "required", "enum", "label", "description")
 
 
@@ -177,6 +178,44 @@ def validate_data_schema(schema):
                     seen.add(marker)
             elif field_type == "enum":
                 return f"{prefix}: type=enum 必须提供 enum"
+        # 数据胶囊声明（宿主「已连接模块」行）。与 pi_terminal/src/core/DataSchema.cpp
+        # 的 summary 解析逐条对齐：字段必须已声明、format 占位符必须是本胶囊字段。
+        if "stale_after" in record:
+            if not _is_int(record["stale_after"]) or not 30 <= record["stale_after"] <= 86400:
+                return f"{name}: stale_after 必须是 30..86400 的整数"
+        if "summary" in record:
+            summary = record["summary"]
+            entries = [summary] if isinstance(summary, dict) else summary
+            if not isinstance(entries, list) or not 1 <= len(entries) <= 3:
+                return f"{name}: summary 必须是对象或 1..3 项的数组"
+            for index, entry in enumerate(entries):
+                prefix = f"{name}.summary[{index}]"
+                if not isinstance(entry, dict):
+                    return f"{prefix}: 必须是对象"
+                for key in entry:
+                    if key not in SUMMARY_KEYS:
+                        return f"{prefix}: 未定义键 {key}"
+                entry_fields = entry.get("fields")
+                if not isinstance(entry_fields, list) or not 1 <= len(entry_fields) <= 8:
+                    return f"{prefix}: fields 必须是 1..8 项的数组"
+                seen_fields = set()
+                for field_name in entry_fields:
+                    if not isinstance(field_name, str) or field_name not in fields:
+                        return f"{prefix}: 字段未声明: {field_name}"
+                    if field_name in seen_fields:
+                        return f"{prefix}: 字段重复: {field_name}"
+                    seen_fields.add(field_name)
+                if "format" in entry:
+                    fmt = entry["format"]
+                    if not isinstance(fmt, str) or not fmt or len(fmt) > 120:
+                        return f"{prefix}: format 必须是 1..120 字符的字符串"
+                    for token in re.findall(r"\{([a-z][a-z0-9_]*)\}", fmt):
+                        if token not in seen_fields:
+                            return f"{prefix}: format 引用了未声明的字段: {token}"
+                if "stale_after" in entry:
+                    stale = entry["stale_after"]
+                    if not _is_int(stale) or not 30 <= stale <= 86400:
+                        return f"{prefix}: stale_after 必须是 30..86400 的整数"
     if "kv_keys" in schema:
         kv_keys = schema["kv_keys"]
         if not isinstance(kv_keys, list) or len(kv_keys) > 64:

@@ -54,6 +54,37 @@
       "minLength": 1,
       "maxLength": 64
     },
+    "summaryEntry": {
+      "type": "object",
+      "description": "一个数据胶囊：从最新记录里取 fields 拼成一行，宿主负责渲染。",
+      "additionalProperties": false,
+      "required": [
+        "fields"
+      ],
+      "properties": {
+        "fields": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/fieldName"
+          }
+        },
+        "format": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "可选模板，占位符 {字段}；不写时宿主按字段顺序拼「值 单位 · 值 单位」。"
+        },
+        "stale_after": {
+          "type": "integer",
+          "minimum": 30,
+          "maximum": 86400,
+          "description": "覆盖记录级的 stale_after。"
+        }
+      }
+    },
     "field": {
       "type": "object",
       "additionalProperties": false,
@@ -260,6 +291,29 @@
           "minimum": 1,
           "maximum": 3650,
           "default": 365
+        },
+        "stale_after": {
+          "type": "integer",
+          "minimum": 30,
+          "maximum": 86400,
+          "default": 600,
+          "description": "超过这么多秒没有新记录时，宿主按「过期」显示该记录的摘要胶囊。"
+        },
+        "summary": {
+          "description": "助手「已连接模块」行里的小胶囊声明：哪些字段、怎么拼。单对象 = 一个胶囊，数组 = 多个（最多 3 个）。",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/summaryEntry"
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 3,
+              "items": {
+                "$ref": "#/$defs/summaryEntry"
+              }
+            }
+          ]
         },
         "fields": {
           "type": "object",

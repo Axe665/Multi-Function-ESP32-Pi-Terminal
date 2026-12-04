@@ -5,6 +5,7 @@
 #include <QJsonObject>
 #include <QString>
 #include <QStringList>
+#include <QVector>
 
 #include <optional>
 
@@ -49,12 +50,26 @@ public:
         QJsonArray enumValues;
     };
 
+    // 摘要徽标声明（data_schema.records.<名>.summary）。
+    //
+    // 宿主「已连接模块」那一行按它渲染小胶囊，模块侧不写一行 JS：
+    //   "summary": [{"fields":["systolic","diastolic"],"format":"{systolic}/{diastolic} mmHg"},
+    //               {"fields":["pulse"],"format":"{pulse} 次/分"}]
+    // 也允许直接写一个对象（= 一个胶囊）。format 里的 {字段} 必须出自 fields；
+    // 不写 format 时宿主按字段顺序拼「值 单位 · 值 单位」。
+    struct Summary {
+        QStringList fields;          // 参与渲染的字段，1..8 个，全部必须已声明
+        QString format;              // 可选模板；空 = 自动拼
+        int staleAfterSec = 600;     // 超过这么久视为过期（胶囊变灰 + 显示时间）
+    };
     struct Record {
         QString name;
         QString kind;   // sample / measurement / reading / event
         QString label;
         int retentionDays = 365;
         QHash<QString, Field> fields;
+        // 0..3 个胶囊；超出按声明顺序截断（面板是半屏宽，再多放不下）。
+        QVector<Summary> summaries;
     };
 
     DataSchema() = default;

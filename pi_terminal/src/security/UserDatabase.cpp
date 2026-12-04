@@ -1406,6 +1406,43 @@ QVector<UserDatabase::ModuleRecord> UserDatabase::moduleRecords(int offset, int 
     return out;
 }
 
+QVector<UserDatabase::ModuleRecord> UserDatabase::latestModuleRecords() const
+{
+    QVector<ModuleRecord> out;
+    if (!isOpen()) return out;
+    void *stmt = nullptr;
+    // 每个 (module_id, instance, record) 只留 id 最大的那一行。id 自增，
+    // 「最新落库」就是最新一条（同一毫秒内 received_at 可能相同，id 单调更可靠）。
+    // record 进分组键：一个模块可以有多种记录（采样 + 事件），胶囊要分别取。
+    if (!store_->prepare(QStringLiteral(
+            "SELECT id, module_id, instance, record, kind, schema_version, retention_days,"
+            " recorded_at, received_at, source, payload, valid FROM module_records"
+            " WHERE id IN (SELECT MAX(id) FROM module_records"
+            "              GROUP BY module_id, instance, record)"
+            " ORDER BY module_id, instance, record"),
+            &stmt)) {
+        return out;
+    }
+    while (store_->step(stmt)) {
+        ModuleRecord entry;
+        entry.id = store_->columnInt(stmt, 0);
+        entry.moduleId = int(store_->columnInt(stmt, 1));
+        entry.instance = store_->columnText(stmt, 2);
+        entry.record = store_->columnText(stmt, 3);
+        entry.kind = store_->columnText(stmt, 4);
+        entry.schemaVersion = int(store_->columnInt(stmt, 5));
+        entry.retentionDays = int(store_->columnInt(stmt, 6));
+        entry.recordedAt = store_->columnInt(stmt, 7);
+        entry.receivedAt = store_->columnInt(stmt, 8);
+        entry.source = store_->columnText(stmt, 9);
+        entry.payload = QJsonDocument::fromJson(store_->columnText(stmt, 10).toUtf8()).object();
+        entry.valid = store_->columnInt(stmt, 11) != 0;
+        out.append(entry);
+    }
+    store_->finalize(stmt);
+    return out;
+}
+
 bool UserDatabase::clearModuleRecords()
 {
     return isOpen() && store_->exec(QStringLiteral("DELETE FROM module_records"));

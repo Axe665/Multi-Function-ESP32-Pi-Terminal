@@ -20,6 +20,7 @@ class ModuleAdviceApi;
 #include "app/OnboardingController.h"
 #include "core/ModulePageHost.h"
 #include "core/ModuleDataApi.h"
+#include "core/ModuleSummaryModel.h"
 #include "core/NetworkGate.h"
 #include "net/ModuleDiscovery.h"
 #include "net/NetChannels.h"
@@ -242,6 +243,8 @@ private:
     HypervisorClient hypervisorClient_;
     // 当前模块页的数据接口（每实例一个，随会话重建）。
     ModuleDataApi *moduleDataApi_ = nullptr;
+    // 助手「已连接模块」行的小胶囊：按 manifest summary 声明 + 最新落库记录渲染。
+    ModuleSummaryModel moduleSummary_;
 
     // 登录后的已绑定设备扫描（设计 §4.5）：只在「已登录、非访客、未锁屏」运行。
     // 扫描只用于 UI 提示与发现状态，**不替代** attach 判定（控制面仍是唯一可信

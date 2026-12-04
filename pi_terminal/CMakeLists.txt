@@ -338,6 +338,7 @@ add_library(terminal_core_base STATIC
     src/core/EdgePairing.cpp src/core/EdgePairing.h
     src/core/RtcClock.cpp src/core/RtcClock.h
     src/core/ModuleDataApi.cpp src/core/ModuleDataApi.h
+    src/core/ModuleSummaryModel.cpp src/core/ModuleSummaryModel.h
     src/core/FetchBudget.cpp src/core/FetchBudget.h
     src/net/ModuleDiscovery.cpp src/net/ModuleDiscovery.h
     src/net/NetPolicy.cpp src/net/NetPolicy.h src/net/NetChannels.h
@@ -1002,6 +1003,11 @@ if(BUILD_TESTING)
     add_executable(module_manifest_test tests/module_manifest_test.cpp)
     target_link_libraries(module_manifest_test PRIVATE terminal_core Qt6::Test)
     add_test(NAME module_manifest_v3 COMMAND module_manifest_test)
+    # 助手「已连接模块」行的小胶囊：schema 解析 + 文案渲染 + 最新记录查询。
+    add_executable(module_summary_test tests/module_summary_test.cpp)
+    target_link_libraries(module_summary_test PRIVATE terminal_core terminal_security
+                                                     terminal_i18n Qt6::Test)
+    add_test(NAME module_summary_badges COMMAND module_summary_test)
     add_executable(module_records_bench tests/module_records_bench.cpp)
     target_link_libraries(module_records_bench PRIVATE terminal_core terminal_security Qt6::Core)
     add_executable(card_flow_test tests/card_flow_test.cpp)

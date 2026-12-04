@@ -245,6 +245,11 @@ public:
     int moduleRecordCount() const;
     // 分页查询，供后台备份按块导出。
     QVector<ModuleRecord> moduleRecords(int offset, int limit) const;
+    // 每个 (module_id, instance) 的最新一条记录。
+    //
+    // 助手「已连接模块」行的小胶囊只需要「现在是什么值」，不关心历史；
+    // 用全表分页查询自己挑最新会在记录多时把整库读一遍。
+    QVector<ModuleRecord> latestModuleRecords() const;
     bool clearModuleRecords();
     bool restoreModuleRecord(const ModuleRecord &record);
     // 备份恢复：同一事务内清空并写回，失败整体回滚。

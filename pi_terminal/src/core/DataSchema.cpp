@@ -179,7 +179,9 @@ DataSchema DataSchema::parseManifest(const QJsonObject &manifest, QString *error
         const QJsonObject recordObject = recordIt.value().toObject();
         for (auto it = recordObject.begin(); it != recordObject.end(); ++it) {
             if (it.key() != QLatin1String("kind") && it.key() != QLatin1String("label")
-                && it.key() != QLatin1String("retention_days") && it.key() != QLatin1String("fields")) {
+                && it.key() != QLatin1String("retention_days") && it.key() != QLatin1String("fields")
+                && it.key() != QLatin1String("summary")
+                && it.key() != QLatin1String("stale_after")) {
                 schema.error_ = QStringLiteral("%1: unknown record key: %2").arg(recordName, it.key());
                 if (error) *error = schema.error_;
                 return schema;
@@ -374,6 +376,131 @@ DataSchema DataSchema::parseManifest(const QJsonObject &manifest, QString *error
             }
 
             record.fields.insert(fieldName, field);
+        }
+
+        // ---- 摘要徽标（宿主「已连接模块」行里的小胶囊）----
+        // 一个 record 可声明 1..3 个胶囊：血压拆成「128/82 mmHg」和「62 次/分」，
+        // 红外拆成「护栏开 · 无线」和「剩余 87%」。宿主只按声明取字段拼文案，
+        // 模块不需要写 JS，也不需要知道界面长什么样。
+        int staleAfterSec = 600;
+        if (recordObject.contains(QStringLiteral("stale_after"))) {
+            double stale = 0;
+            if (!integerValue(recordObject.value(QStringLiteral("stale_after")), &stale)
+                || stale < 30 || stale > 86400) {
+                schema.error_ = QStringLiteral("%1: stale_after must be 30..86400").arg(recordName);
+                if (error) *error = schema.error_;
+                return schema;
+            }
+            staleAfterSec = int(stale);
+        }
+        if (recordObject.contains(QStringLiteral("summary"))) {
+            const QJsonValue summaryValue = recordObject.value(QStringLiteral("summary"));
+            QJsonArray entries;
+            if (summaryValue.isObject()) {
+                // 单对象 = 一个胶囊，最常见的写法。
+                entries.append(summaryValue);
+            } else if (summaryValue.isArray()) {
+                entries = summaryValue.toArray();
+            } else {
+                schema.error_ = QStringLiteral("%1: summary must be an object or array")
+                                    .arg(recordName);
+                if (error) *error = schema.error_;
+                return schema;
+            }
+            if (entries.isEmpty() || entries.size() > 3) {
+                schema.error_ = QStringLiteral("%1: summary needs 1..3 entries").arg(recordName);
+                if (error) *error = schema.error_;
+                return schema;
+            }
+            static const QRegularExpression placeholder(
+                QStringLiteral("\\{([a-z][a-z0-9_]*)\\}"));
+            for (const QJsonValue &entryValue : entries) {
+                if (!entryValue.isObject()) {
+                    schema.error_ = QStringLiteral("%1: summary entry must be an object")
+                                        .arg(recordName);
+                    if (error) *error = schema.error_;
+                    return schema;
+                }
+                const QJsonObject entryObject = entryValue.toObject();
+                for (auto it = entryObject.begin(); it != entryObject.end(); ++it) {
+                    if (it.key() != QLatin1String("fields")
+                        && it.key() != QLatin1String("format")
+                        && it.key() != QLatin1String("stale_after")) {
+                        schema.error_ = QStringLiteral("%1: unknown summary key: %2")
+                                            .arg(recordName, it.key());
+                        if (error) *error = schema.error_;
+                        return schema;
+                    }
+                }
+                const QJsonValue fieldsValue = entryObject.value(QStringLiteral("fields"));
+                if (!fieldsValue.isArray() || fieldsValue.toArray().isEmpty()
+                    || fieldsValue.toArray().size() > 8) {
+                    schema.error_ = QStringLiteral("%1: summary.fields must be 1..8 entries")
+                                        .arg(recordName);
+                    if (error) *error = schema.error_;
+                    return schema;
+                }
+                Summary summary;
+                summary.staleAfterSec = staleAfterSec;
+                for (const QJsonValue &fieldValue : fieldsValue.toArray()) {
+                    if (!fieldValue.isString()) {
+                        schema.error_ = QStringLiteral("%1: summary.fields must be strings")
+                                            .arg(recordName);
+                        if (error) *error = schema.error_;
+                        return schema;
+                    }
+                    const QString fieldName = fieldValue.toString();
+                    if (!record.fields.contains(fieldName)) {
+                        schema.error_ = QStringLiteral("%1: summary field not declared: %2")
+                                            .arg(recordName, fieldName);
+                        if (error) *error = schema.error_;
+                        return schema;
+                    }
+                    if (summary.fields.contains(fieldName)) {
+                        schema.error_ = QStringLiteral("%1: duplicate summary field: %2")
+                                            .arg(recordName, fieldName);
+                        if (error) *error = schema.error_;
+                        return schema;
+                    }
+                    summary.fields.append(fieldName);
+                }
+                if (entryObject.contains(QStringLiteral("format"))) {
+                    const QJsonValue format = entryObject.value(QStringLiteral("format"));
+                    if (!format.isString() || format.toString().isEmpty()
+                        || format.toString().size() > 120) {
+                        schema.error_ = QStringLiteral("%1: summary.format must be 1..120 chars")
+                                            .arg(recordName);
+                        if (error) *error = schema.error_;
+                        return schema;
+                    }
+                    summary.format = format.toString();
+                    // 占位符必须是本胶囊声明过的字段。拼错就装不上，也好过界面上
+                    // 直接显示 "{systlic}" 让用户猜。
+                    auto matches = placeholder.globalMatch(summary.format);
+                    while (matches.hasNext()) {
+                        const auto match = matches.next();
+                        if (!summary.fields.contains(match.captured(1))) {
+                            schema.error_ = QStringLiteral("%1: summary.format references "
+                                                           "undeclared field: %2")
+                                                .arg(recordName, match.captured(1));
+                            if (error) *error = schema.error_;
+                            return schema;
+                        }
+                    }
+                }
+                if (entryObject.contains(QStringLiteral("stale_after"))) {
+                    double stale = 0;
+                    if (!integerValue(entryObject.value(QStringLiteral("stale_after")), &stale)
+                        || stale < 30 || stale > 86400) {
+                        schema.error_ = QStringLiteral("%1: summary.stale_after must be 30..86400")
+                                            .arg(recordName);
+                        if (error) *error = schema.error_;
+                        return schema;
+                    }
+                    summary.staleAfterSec = int(stale);
+                }
+                record.summaries.append(summary);
+            }
         }
 
         schema.records_.insert(recordName, record);

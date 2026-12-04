@@ -37,6 +37,17 @@
         "kind": "measurement",
         "label": "血压",
         "retention_days": 365,
+        "stale_after": 300,
+        "summary": [
+          {
+            "fields": ["systolic", "diastolic"],
+            "format": "{systolic}/{diastolic} mmHg"
+          },
+          {
+            "fields": ["pulse"],
+            "format": "{pulse} 次/分"
+          }
+        ],
         "fields": {
           "systolic": { "type": "int" },
           "diastolic": { "type": "int" },
