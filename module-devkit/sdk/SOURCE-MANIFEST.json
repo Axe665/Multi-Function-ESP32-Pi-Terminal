@@ -163,7 +163,7 @@
     },
     "sdk/esp32/components/module_data_service/CMakeLists.txt": {
       "source": "sdk/esp-firmware/esp/shared/module_data_service/CMakeLists.txt",
-      "sha256": "dff74a2e8eda14e2a99331bef1ebf86600d3f9f587f14614c606be28ae249b9e"
+      "sha256": "75dea75113a2f78b847a721c49d23a6b3b73c1a11f22a5efdb6e00a0aa398f2f"
     },
     "sdk/esp32/components/module_data_service/include/module_data_ble.h": {
       "source": "sdk/esp-firmware/esp/shared/module_data_service/include/module_data_ble.h",
@@ -180,6 +180,14 @@
     "sdk/esp32/components/module_data_service/include/module_data_service.h": {
       "source": "sdk/esp-firmware/esp/shared/module_data_service/include/module_data_service.h",
       "sha256": "ddc4f462e6379c13f946b354328209bae1bb437f92731a9bead3af5e762bf156"
+    },
+    "sdk/esp32/components/module_data_service/include/module_data_tls.h": {
+      "source": "sdk/esp-firmware/esp/shared/module_data_service/include/module_data_tls.h",
+      "sha256": "7315e5e566f467128aa3d8bbb595320fa0607231a184e6d9db9e4a2b423bd1a9"
+    },
+    "sdk/esp32/components/module_data_service/include/module_tls_identity.h": {
+      "source": "sdk/esp-firmware/esp/shared/module_data_service/include/module_tls_identity.h",
+      "sha256": "e1fca83553cac0dc4b6ae381ab3801dedb26981b5447710a2cd518cb23cfb230"
     },
     "sdk/esp32/components/module_data_service/module_data_ble.c": {
       "source": "sdk/esp-firmware/esp/shared/module_data_service/module_data_ble.c",
@@ -203,7 +211,11 @@
     },
     "sdk/esp32/components/module_data_service/module_data_service.c": {
       "source": "sdk/esp-firmware/esp/shared/module_data_service/module_data_service.c",
-      "sha256": "3b535a73c39f32fe47a2b7aa56c6de0a275cf5cfb1fe504291490d9216f288c0"
+      "sha256": "21ba807bb16316aac5c2c0228bccc6c24445503330f10d7762942ce327de8154"
+    },
+    "sdk/esp32/components/module_data_service/module_data_tls.c": {
+      "source": "sdk/esp-firmware/esp/shared/module_data_service/module_data_tls.c",
+      "sha256": "99e5c3ba7da251af2bafb927b78b6eb6433c5b1dd4182364473153ec91e481da"
     },
     "sdk/esp32/components/module_data_service/module_data_wifi.c": {
       "source": "sdk/esp-firmware/esp/shared/module_data_service/module_data_wifi.c",
@@ -1871,7 +1883,7 @@
     },
     "examples/smart-planter/firmware/main/main.c": {
       "source": "sdk/esp-firmware/esp/S3_Pi_Module/main/main.c",
-      "sha256": "1c9ec340288790cfb0ccd075b0407274dc48f33516425a9f72204b55e6bd2cc7"
+      "sha256": "6d1435638e2dc5305a1c0b0575236f50d572c9aaca9d87626a02d45a1ee45142"
     },
     "examples/smart-planter/firmware/main/Kconfig.projbuild": {
       "source": "sdk/esp-firmware/esp/S3_Pi_Module/main/Kconfig.projbuild",

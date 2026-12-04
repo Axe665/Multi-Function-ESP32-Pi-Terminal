@@ -13,6 +13,7 @@
 #include "linkit.h"
 #include "linkit_pins.h"
 #include "module_data_service.h"
+#include "module_tls_identity.h"
 #include "pi_sensor_device.h"
 #include "lcd_st7789.h"
 #include "ui_env.h"
@@ -43,7 +44,11 @@ static const char *TAG = "POGO_DEVICE";
 #endif
 static const char s_module_transport_config[] =
     "{\"schema\":\"module-transport-v1\",\"transport_mode\":\"" MODULE_TRANSPORT_MODE
-    "\",\"package_transport\":\"" MODULE_PACKAGE_TRANSPORT "\"}";
+    "\",\"package_transport\":\"" MODULE_PACKAGE_TRANSPORT
+    // LAN 数据面已改成 TLS（pbr-v2 §0.8.1）。Pi 端要求证书指纹已登记才肯
+    // 建会话，所以必须把自己的公钥指纹随配置一起上报，否则会话永远卡在
+    // 「LAN 缺少已登记的证书指纹（pin_sha256）」。
+    "\",\"pin_sha256\":\"" MODULE_TLS_PIN_SHA256 "\"}";
 static bool s_transport_config_logged;
 static bool s_transport_config_attempt_logged;
 
