@@ -78,6 +78,11 @@ Item {
                                      : (defaultPane !== "" ? defaultPane : autoMode)
 
     // 内容页通过这两个属性把顶部栏要显示的东西交上来。
+    // 切分类时把内容区滚回顶部：content 是同一个 Flickable，换的只是 pageLoader
+    // 的 item，contentY 会保留上一页的位置。新页比旧页短时 Flickable 会 clamp 到
+    // 内容底部，看起来就是「新页面一打开就停在半空/末尾」。
+    onCurrentIndexChanged: content.contentY = 0
+
     readonly property var segmentModel: pageLoader.item && pageLoader.item.segments
                                        ? pageLoader.item.segments : []
     readonly property var actionModel: pageLoader.item && pageLoader.item.topActions
@@ -88,10 +93,14 @@ Item {
         const at = order.indexOf(paneMode)
         manualMode = order[(at + 1) % order.length]
     }
+    // 返回值表示「这次真的切了」：页面内容是异步 Loader 装载的，item 未就绪时
+    // 必须返回 false，让调用方（--preview-panel 的重试循环）继续等，
+    // 否则它会以为成功、停在默认分段上（实测 settings-sub-advice-1 就这么失效）。
     function pickSegment(index) {
-        if (!pageLoader.item) return
+        if (!pageLoader.item) return false
         pageLoader.item.currentIndex = index
         if (pageLoader.item.segmentActivated) pageLoader.item.segmentActivated(index)
+        return true
     }
     function runAction(action) {
         if (!pageLoader.item || !action || !action.method) return
@@ -383,7 +392,12 @@ Item {
                 if (Math.abs(measuredHeight - next) >= 0.5)
                     measuredHeight = next
             }
-            onLoaded: Qt.callLater(function() { pageLoader.measureHeight() })
+            onLoaded: Qt.callLater(function() {
+                pageLoader.measureHeight()
+                // 异步装载可能在切分类之后才完成，这里再保险复位一次，
+                // 避免「上上页的滚动位置」在延迟加载时被继承过来。
+                content.contentY = 0
+            })
             // 页面卸载（切分类途中 item 短暂为 null）时把测量值清掉，
             // 否则上一页的高度会撑着一屏空白。
             onItemChanged: if (!item && measuredHeight !== 0) measuredHeight = 0

@@ -1034,6 +1034,18 @@ ApplicationWindow {
                 })
         }
     }
+    // 见 openSettingsCategory()：等设置页与页内内容装载完成后选中指定分段。
+    Timer {
+        id:settingsSegmentRetry
+        interval:80
+        repeat:true
+        property int target:-1
+        property int tries:0
+        onTriggered:{
+            if(win.tryPickSegment(target)) { stop(); return }
+            if(++tries>=62) stop()   // 80ms × 62 ≈ 5 s
+        }
+    }
     property string phase:"home"
     property real openProgress:0
     property real originX:width/2
@@ -3482,21 +3494,27 @@ ApplicationWindow {
         win.settingsCategory=Number(index)
         const target=(segment===undefined) ? -1 : Number(segment)
         if(target<0) return
-        // 设置页是异步 Loader 装载的，settingsShellRef 要等页面建好才非空：
-        // 用 Qt.callLater 重试，直到能 pickSegment 为止（最多 60 次事件循环）。
-        let tries=0
-        const pick=function() {
-            // 设置页可能刚好在卸载：外露引用是 QML 的 var，读到已销毁对象时
-            // 属性访问会抛 TypeError，捕获后清掉、继续等新实例建好。
-            try {
-                const shell=win.settingsShellRef
-                if(shell && typeof shell.pickSegment==="function") { shell.pickSegment(target); return }
-            } catch (error) {
-                win.settingsShellRef=null
-            }
-            if(++tries<60) Qt.callLater(pick)
+        // 设置页与页内内容都是异步 Loader 装载的，首次打开可能 1–2 s 才就绪。
+        // 原来用 Qt.callLater 重试 60 次 —— 那是「一帧一次」，空闲时几百毫秒就
+        // 耗完了，页面还没建好就放弃（实测 --preview-panel settings-sub-advice-1
+        // 只切了分类、分段停在默认值）。改成 80 ms 间隔、最多 5 s。
+        settingsSegmentRetry.target=target
+        settingsSegmentRetry.tries=0
+        settingsSegmentRetry.restart()
+    }
+    // 分段选择的重试定时器（定义在文件后段的根 Item 里，id 在此可见）。
+    function tryPickSegment(target) {
+        try {
+            const shell=win.settingsShellRef
+            // 设置页可能刚好在卸载：读到已销毁对象时属性访问会抛 TypeError，
+            // 捕获后清掉、继续等新实例建好。
+            // pickSegment 返回 false = 页面内容还没装载完，继续重试。
+            if(shell && typeof shell.pickSegment==="function"
+               && shell.pickSegment(target)) return true
+        } catch (error) {
+            win.settingsShellRef=null
         }
-        Qt.callLater(pick)
+        return false
     }
     // 截图/审计入口：打开页面内的二级面板（不改业务状态，只用于看布局）。
     // 目前支持 developer / credits / test-mode / settings-sub-<分类>[-<分段>]。
