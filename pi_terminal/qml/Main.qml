@@ -6460,16 +6460,10 @@ ApplicationWindow {
             if(script)view.runJavaScript(script)
         }
     }
-    // 建议导出完成：daemon 写盘后回传路径（空串表示只提示完成）。
-    Connections {
-        target:hypervisorClient
-        function onAdviceExportCompleted(path) {
-            const exported=String(path||"")
-            win.notify(I18n.t("智能建议助手"),
-                       exported.length>0?I18n.t("已导出到 %1").arg(exported):I18n.t("导出完成"),
-                       false,I18n.t("智能建议助手"),"s_sparkles")
-        }
-    }
+    // 建议导出的完成提示已随旧设置栈一起删除：adviceExportCompleted 信号在
+    // HypervisorClient 异步化时被 exportFinished 取代，而 QML 侧不再有
+    // requestExportAdvice() 的调用点（导出入口在「安全」页，由
+    // SecuritySettingsPage 自己接 exportFinished）。
     // mDNS 发现失败：设备面板已有 edgeDiscovery.lastError 常驻条，这里补配对
     // 弹窗的状态文本 + 一次横幅，避免点「扫描局域网」后没有任何反馈。
     Connections {

@@ -363,8 +363,11 @@ Item {
             property real measuredHeight: 0
             // 有的页面是「填充型」（根 Item 里用 anchors 铺满，没有 implicitHeight），
             // 这类要给可视区高度，否则 Loader 高度 0、页面一片空白。
+            // fallback 只能用「与 pageLoader.height 无依赖」的量：content.height
+            // 会经 content.contentHeight（= pageLoader.height + gap）反推回来，
+            // 真实窗口尺寸下就成环（实测 1792×1050 报 SettingsPage.qml:366）。
             height: measuredHeight > 0 ? measuredHeight
-                                       : Math.max(content.height, Theme.hit * 4)
+                                       : Math.max(page.height - Theme.hit, Theme.hit * 4)
             function measureHeight() {
                 const target = pageLoader.item
                 const measured = target ? target.implicitHeight : 0
