@@ -15,6 +15,7 @@
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QFile>
+#include <QColor>
 #include <QRegularExpression>
 #include <QVariantList>
 #include <QVariantMap>
@@ -55,6 +56,18 @@ public:
     // 这样截图里的返回箭头等图标与产品一致。
     Q_INVOKABLE QUrl monochromeIcon(const QString &name, bool white) const
     {
+        return renderIcon(name, white ? QStringLiteral("#ffffff") : QStringLiteral("#000000"));
+    }
+    // MaterialIcon 的着色分支（tint 有 alpha 时走这里），桩里按 tint 颜色替换描边，
+    // 截图才和产品一致；缺了它每次绘制都会刷 "tintedIcon ... is not a function"。
+    Q_INVOKABLE QUrl tintedIcon(const QString &name, const QColor &tint) const
+    {
+        return renderIcon(name, tint.name(QColor::HexRgb));
+    }
+
+private:
+    QUrl renderIcon(const QString &name, const QString &paintColor) const
+    {
         QFile file(QStringLiteral(":/icons/material/light/") + name + QStringLiteral(".svg"));
         if (!file.exists())
             file.setFileName(QStringLiteral(":/icons/material/dark/") + name + QStringLiteral(".svg"));
@@ -62,7 +75,7 @@ public:
         QString svg = QString::fromUtf8(file.readAll());
         static const QRegularExpression paint(
             QStringLiteral("(fill|stroke)=\"#[0-9a-fA-F]{3,8}\""));
-        svg.replace(paint, QStringLiteral("\\1=\"%1\"").arg(white ? "#ffffff" : "#000000"));
+        svg.replace(paint, QStringLiteral("\\1=\"%1\"").arg(paintColor));
         return QUrl(QStringLiteral("data:image/svg+xml;base64,")
                     + QString::fromLatin1(svg.toUtf8().toBase64()));
     }

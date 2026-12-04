@@ -10,6 +10,7 @@
 #include <QQuickWindow>
 #include <QTcpServer>
 #include <QTcpSocket>
+#include <QColor>
 #include <QUrlQuery>
 #include <functional>
 #include <QJsonArray>
@@ -30,6 +31,11 @@ public:
     QString language = QStringLiteral("zh");
     QHash<QString, QString> settings;
     Q_INVOKABLE QString monochromeIcon(const QString &name, bool) {
+        return QStringLiteral("qrc:/icons/material/light/") + name + QStringLiteral(".svg");
+    }
+    // MaterialIcon 在 tint.a > 0 时走这条分支；桩里不真的着色，
+    // 返回一个能当 URL 用的值即可，否则绘制时会刷 TypeError。
+    Q_INVOKABLE QString tintedIcon(const QString &name, const QColor &) {
         return QStringLiteral("qrc:/icons/material/light/") + name + QStringLiteral(".svg");
     }
     // Mirrors SystemTools: only "time/" keys are writable from a page.

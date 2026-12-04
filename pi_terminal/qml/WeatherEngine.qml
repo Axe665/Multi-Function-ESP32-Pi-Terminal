@@ -112,14 +112,15 @@ Item {
     readonly property var hourly: model ? model.hourly : []
     readonly property var daily: model ? model.daily : []
     readonly property bool hasData: model !== null && model.current !== null
-    // 工具条上的「更新于 22:08 / 缓存」：数据新鲜度必须能一眼看到，
+    // 工具条上的「更新于 22:08 / 缓存 / 缓存已过期 22:08」：数据新鲜度必须能一眼看到，
     // 否则用户会把一小时前的读数当成实时。
+    // 三种状态都在这里算完，界面只负责显示：依赖 engine.cacheExpired，过期后换措辞，
+    // 数据本身照常显示（不删、不伪造）。
     readonly property string updatedLabel: {
         if (!model || !model.fetchedAt) return ""
-        const stamp = new Date(model.fetchedAt)
-        const hh = String(stamp.getHours()).padStart(2, "0")
-        const mm = String(stamp.getMinutes()).padStart(2, "0")
-        return (stale ? I18n.t("缓存") + " " : I18n.t("更新于") + " ") + hh + ":" + mm
+        const time = WeatherMath.formatHm(model.fetchedAt, utcOffsetSeconds)
+        if (cacheExpired) return I18n.t("缓存已过期 ") + time
+        return (stale ? I18n.t("缓存 ") : I18n.t("更新于 ")) + time
     }
     // 当前地点的本地偏移：优先用数据源返回值，其次用地点里存的（珠海默认 +8）。
     readonly property int utcOffsetSeconds: model

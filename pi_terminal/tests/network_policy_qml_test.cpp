@@ -1,7 +1,9 @@
 // 策略页 QML 运行时冒烟：加载真实模块、填假策略、切换应用开关。
 // 目的不是点按全流程，而是抓住属性名/绑定/Repeater 这类编译期看不到的错。
 #include <QQuickItem>
+#include <QColor>
 #include <QQuickWindow>
+#include <QUrl>
 #include <QQmlComponent>
 #include <QQmlContext>
 #include <QQmlEngine>
@@ -83,6 +85,8 @@ class FakeTools : public QObject {
 public:
     QString uiLanguage() const { return QStringLiteral("zh"); }
     Q_INVOKABLE QString monochromeIcon(const QString &, bool) const { return {}; }
+    // MaterialIcon 的着色分支；页面里有带 tint 的图标就会调它。
+    Q_INVOKABLE QUrl tintedIcon(const QString &, const QColor &) const { return {}; }
 };
 
 static QQuickItem *findItem(QQuickItem *root, const QString &name) {

@@ -9,6 +9,7 @@
 #include <QQuickItem>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QColor>
 #include <QElapsedTimer>
 #include <QVariantMap>
 #include "core/NetworkGate.h"
@@ -23,6 +24,11 @@ public:
     QString language = QStringLiteral("zh");
     QHash<QString, QString> settings;
     Q_INVOKABLE QString monochromeIcon(const QString &name, bool) {
+        return QStringLiteral("qrc:/icons/material/light/") + name + QStringLiteral(".svg");
+    }
+    // MaterialIcon 在 tint.a > 0 时走这条分支；桩里不真的着色，返回值能当 URL 用即可。
+    // 没有它每次绘制都会在日志里刷 "Property 'tintedIcon' ... is not a function"。
+    Q_INVOKABLE QString tintedIcon(const QString &name, const QColor &) {
         return QStringLiteral("qrc:/icons/material/light/") + name + QStringLiteral(".svg");
     }
     // Mirrors SystemTools: only "time/" and "weather/" keys are writable from a page.
@@ -133,29 +139,42 @@ private slots:
         window.show();
         QTest::qWait(150);
 
-        // 默认地点是需求指定的珠海；双栏在 1024 宽下生效。
+        // 默认地点是需求指定的珠海；1024 宽仍算「宽页」。
         QVERIFY(weatherEngine->property("place").toMap().value("name").toString() == QStringLiteral("珠海"));
         QVERIFY(page->property("twoPane").toBool());
         QVERIFY(page->property("hasData").toBool() == false);
-        QVERIFY(findItemByObjectName(page, QStringLiteral("weatherRefresh")));
-        QVERIFY(findItemByObjectName(page, QStringLiteral("weatherCurrentPane")));
-        QVERIFY(findItemByObjectName(page, QStringLiteral("weatherForecastPane")));
+        // 工具条三个动作 + 看板两态（概览/预报）。看板重做后不再有左右双栏卡片，
+        // 名字也跟着换；断言按当前结构写，不迁就旧 objectName。
+        QVERIFY(findItemByObjectName(page, QStringLiteral("weatherRefreshButton")));
+        QVERIFY(findItemByObjectName(page, QStringLiteral("weatherPlaceButton")));
+        QVERIFY(findItemByObjectName(page, QStringLiteral("weatherAnnounceButton")));
+        auto *overviewPane = findItemByObjectName(page, QStringLiteral("weatherOverviewPane"));
+        auto *forecastPane = findItemByObjectName(page, QStringLiteral("weatherForecastPane"));
+        QVERIFY(overviewPane);
+        QVERIFY(forecastPane);
+        // 默认停在概览：只有概览可见。
+        QCOMPARE(page->property("viewIndex").toInt(), 0);
+        QVERIFY(overviewPane->isVisible());
+        QVERIFY(!forecastPane->isVisible());
 
-        // 注入归一化结果后，温度/实况/逐小时立刻有内容，且单位可切换。
+        // 注入归一化结果后，温度立刻有内容，且单位可切换。
         weatherEngine->setProperty("model", sampleModel());
         QVERIFY(page->property("hasData").toBool());
         QTest::qWait(50);
         auto *temperature = findItemByObjectName(page, QStringLiteral("weatherTemperature"));
         QVERIFY(temperature);
         QCOMPARE(temperature->property("text").toString(), QStringLiteral("26"));
-        auto *strip = findItemByObjectName(page, QStringLiteral("weatherHourlyStrip"));
-        QVERIFY(strip);
-        QVERIFY(strip->property("contentWidth").toDouble() > strip->width());
 
         weatherEngine->setProperty("units", QStringLiteral("imperial"));
         QTRY_COMPARE(temperature->property("text").toString(), QStringLiteral("80"));
 
-        // 双栏在窄页退回单栏；卡片仍留在页面内。
+        // 切到「预报」：7 天全行接管内容区，概览让位。
+        page->setProperty("viewIndex", 1);
+        QTRY_VERIFY(forecastPane->isVisible());
+        QVERIFY(!overviewPane->isVisible());
+        QCOMPARE(page->property("viewIndex").toInt(), 1);
+
+        // 窄页：双栏标记关闭（看板本身单列，不降级）。
         page->setWidth(700);
         QTRY_VERIFY(!page->property("twoPane").toBool());
     }

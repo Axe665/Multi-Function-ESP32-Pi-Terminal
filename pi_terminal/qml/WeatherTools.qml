@@ -237,15 +237,6 @@ Item {
         root.announceRequested(text)
     }
 
-    function updatedLabel() {
-        if (!engine || !engine.hasData) return ""
-        const time = WeatherMath.formatHm(engine.model.fetchedAt, offsetSeconds)
-        // 三态：新鲜 → 「更新于」；用缓存 → 「缓存」；缓存超过 6 小时 → 「缓存已过期」。
-        // 过期只是标签变化，数据照常显示，不删也不伪造。
-        if (engine.cacheExpired) return I18n.t("缓存已过期 ") + time
-        return (engine.stale ? I18n.t("缓存 ") : I18n.t("更新于 ")) + time
-    }
-
     // ------------------------------------------------------------ 看板布局
     //
     // 2026-12 重做。两条硬约束：
@@ -285,7 +276,7 @@ Item {
                     maximumLineCount: 1
                 }
                 CarText {
-                    id: updatedLabel
+                    id: updatedLabelText
                     anchors.left: placeName.right
                     anchors.leftMargin: Theme.gap / 2
                     anchors.verticalCenter: parent.verticalCenter
@@ -362,6 +353,8 @@ Item {
                     delegate: Rectangle {
                         required property var modelData
                         required property int index
+                        // 稳定名字：审计/回归用例靠它点「概览 / 预报」，不按坐标碰运气。
+                        objectName: index === 0 ? "weatherSegmentOverview" : "weatherSegmentForecast"
                         width: segLabel.implicitWidth + Theme.gap
                         height: 32
                         radius: height / 2
@@ -383,6 +376,7 @@ Item {
 
             // ===================== 概览 =====================
             Column {
+                objectName: "weatherOverviewPane"
                 width: parent.width
                 visible: root.viewIndex === 0
                 spacing: Theme.gap / 2
@@ -637,6 +631,7 @@ Item {
 
             // ===================== 预报：7 天全行 =====================
             Column {
+                objectName: "weatherForecastPane"
                 width: parent.width
                 visible: root.viewIndex === 1
                 spacing: 0
