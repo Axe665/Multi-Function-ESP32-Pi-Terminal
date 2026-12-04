@@ -482,37 +482,6 @@ Item {
         Accessible.name: pill.label
     }
 
-    // 「已连接模块」行里的小胶囊：值 + 单位（Grilling Q4）。
-    //
-    // 过期（超过 manifest 里的 stale_after）整体降透明度、去掉底色，但值仍然显示：
-    // 用户需要知道「这是半小时前的读数」，而不是以为设备还在测。采集时间由行内
-    // 另起一小段灰字给出，胶囊本身只放值。
-    component ModuleBadge: Rectangle {
-        id: badge
-        property string text: ""
-        property bool stale: false
-        implicitWidth: badgeText.implicitWidth + Theme.gap
-        implicitHeight: 26
-        // Row 里按 width 排版（不是 implicitWidth），不绑的话每个胶囊宽度都是 0，
-        // 整排会叠在行的最右端、甚至溢出卡片。
-        width: implicitWidth
-        radius: height / 2
-        color: badge.stale ? "transparent" : Theme.surfaceContainerHigh
-        border.width: 1
-        border.color: badge.stale ? Theme.outlineVariant : "transparent"
-        opacity: badge.stale ? 0.6 : 1.0
-
-        CarText {
-            id: badgeText
-            anchors.centerIn: parent
-            text: badge.text
-            fontPixelSize: Theme.fontNote
-            color: Theme.foreground
-            maximumLineCount: 1
-        }
-        Accessible.name: badge.text
-    }
-
     // 一条建议：左侧风险色条 + 正文 18 + 副行 17。
     component AdviceLine: Item {
         id: line
@@ -1014,12 +983,43 @@ Item {
                                         // 不用 SettingsRow 的右侧槽：槽宽是遍历子项 width 累加出来的，
                                         // 对 Repeater 生成的动态内容会在子项建好之前算成 0，槽就贴到
                                         // 行右缘、整排胶囊溢出到卡片外（实测反复出现）。
+                                        // 两行式自定义行：上行「模块名 + 打开按钮」，下行一行数据文字。
+                                        // 不用 SettingsRow 的右侧槽：槽宽是遍历子项 width 累加出来的，
+                                        // 对 Repeater 生成的动态内容会在子项建好之前算成 0，槽就贴到
+                                        // 行右缘、内容溢出到卡片外（实测反复出现）。
+                                        //
+                                        // 数据区刻意不用胶囊（底色+边框）：一行 2～3 个胶囊在 480px
+                                        // 宽的面板里显得很臃肿，纯文字「128/82 mmHg · 64 次/分」
+                                        // 信息密度更高，也和下面「模块建议」的排版一致。
                                         delegate: Item {
                                             id: moduleSummaryRow
                                             required property var modelData
                                             required property int index
                                             width: parent ? parent.width : 0
-                                            implicitHeight: 72
+                                            // 两行：标题 18px + 数据 17px，上下各 4px。
+                                            // 60 足够放下两行，又比带底色的胶囊版（72）紧凑。
+                                            implicitHeight: 60
+
+                                            // 数据行：值 + 单位用「 · 」连接；过期补采集时间。
+                                            // 没有数据时显示状态词（已断开 / 暂无数据 / 已连接）。
+                                            readonly property string detailText: {
+                                                const parts = []
+                                                const badges = moduleSummaryRow.modelData.badges || []
+                                                for (let i = 0; i < badges.length; ++i)
+                                                    parts.push(String(badges[i].text))
+                                                if (parts.length === 0) {
+                                                    if (!moduleSummaryRow.modelData.connected)
+                                                        parts.push(I18n.t("已断开"))
+                                                    else if (moduleSummaryRow.modelData.declared)
+                                                        parts.push(I18n.t("暂无数据"))
+                                                    else
+                                                        parts.push(I18n.t("已连接"))
+                                                } else if (moduleSummaryRow.modelData.stale
+                                                           && moduleSummaryRow.modelData.timeText !== "") {
+                                                    parts.push(moduleSummaryRow.modelData.timeText)
+                                                }
+                                                return parts.join(" · ")
+                                            }
 
                                             Rectangle {
                                                 visible: index > 0
@@ -1037,8 +1037,8 @@ Item {
                                                 id: moduleIcon
                                                 anchors.left: parent.left
                                                 anchors.leftMargin: Theme.gap
-                                                // 与第一行标题对齐，不是与整行居中：
-                                                // 两行式里行中心落在胶囊行上，居中会显得图标偏低。
+                                                // 与标题行对齐：两行式里行中心落在数据行上，
+                                                // 居中会显得图标偏低。
                                                 anchors.verticalCenter: moduleTitle.verticalCenter
                                                 width: 18
                                                 height: 18
@@ -1050,8 +1050,11 @@ Item {
                                                 id: moduleOpenButton
                                                 objectName: "adviceModuleOpen_" + moduleSummaryRow.modelData.instance
                                                 anchors.right: parent.right
-                                                anchors.rightMargin: Theme.gap / 2
+                                                // 图标离卡片右缘留一个完整 gap：原来贴着边框，
+                                                // 48px 触摸热区看起来和卡片边框压在一起。
+                                                anchors.rightMargin: Theme.gap
                                                 anchors.verticalCenter: parent.verticalCenter
+                                                glyphSize: 18
                                                 iconName: "s_chevron_right"
                                                 label: I18n.t("打开模块页面")
                                                 onClicked: panel.modulePageRequested(moduleSummaryRow.modelData.instance)
@@ -1064,7 +1067,7 @@ Item {
                                                 anchors.right: moduleOpenButton.left
                                                 anchors.rightMargin: Theme.gap
                                                 anchors.top: parent.top
-                                                anchors.topMargin: 10
+                                                anchors.topMargin: 4
                                                 text: moduleSummaryRow.modelData.title
                                                       || moduleSummaryRow.modelData.instance
                                                 fontPixelSize: Theme.fontState
@@ -1072,46 +1075,24 @@ Item {
                                                 maximumLineCount: 1
                                             }
 
-                                            Row {
-                                                id: capsuleRow
+                                            CarText {
+                                                id: moduleDetail
                                                 anchors.left: moduleIcon.right
                                                 anchors.leftMargin: Theme.gap
                                                 anchors.right: moduleOpenButton.left
                                                 anchors.rightMargin: Theme.gap
                                                 anchors.bottom: parent.bottom
-                                                anchors.bottomMargin: 10
-                                                spacing: Theme.gap / 2
-
-                                                Repeater {
-                                                    model: moduleSummaryRow.modelData.badges
-                                                    delegate: ModuleBadge {
-                                                        required property var modelData
-                                                        text: modelData.text
-                                                        stale: modelData.stale
-                                                    }
-                                                }
-                                                // 没有胶囊时的状态词：断连 = 已断开；声明了 summary
-                                                // 但还没落库 = 暂无数据；老模块（没声明）= 已连接。
-                                                ModuleBadge {
-                                                    visible: moduleSummaryRow.modelData.badges.length === 0
-                                                    stale: true
-                                                    text: !moduleSummaryRow.modelData.connected
-                                                          ? I18n.t("已断开")
-                                                          : (moduleSummaryRow.modelData.declared
-                                                             ? I18n.t("暂无数据")
-                                                             : I18n.t("已连接"))
-                                                }
-                                                // 过期时补绝对时间（当天 HH:mm / 昨天 HH:mm）。
-                                                CarText {
-                                                    visible: moduleSummaryRow.modelData.stale
-                                                             && moduleSummaryRow.modelData.timeText !== ""
-                                                    height: 26
-                                                    width: implicitWidth
-                                                    verticalAlignment: Text.AlignVCenter
-                                                    text: moduleSummaryRow.modelData.timeText
-                                                    fontPixelSize: Theme.fontNote
-                                                    color: Theme.outline
-                                                }
+                                                anchors.bottomMargin: 4
+                                                text: moduleSummaryRow.detailText
+                                                // 比标题低一档（18 → 17）：1024×600 下约 12.75px，
+                                                // 仍然读得清；靠颜色（onSurfaceVariant）弱化，
+                                                // 不再靠缩小字号，避免小屏上糊成一片。
+                                                fontPixelSize: Theme.fontDesc
+                                                // 过期整行变灰：值仍然可读，但一眼能看出不是刚采的。
+                                                color: moduleSummaryRow.modelData.stale
+                                                       ? Theme.outline : Theme.onSurfaceVariant
+                                                elide: Text.ElideRight
+                                                maximumLineCount: 1
                                             }
                                         }
                                     }
