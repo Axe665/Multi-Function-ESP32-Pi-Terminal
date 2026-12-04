@@ -1,5 +1,7 @@
 #pragma once
 
+#include "net/HttpResponseParser.h"
+
 #include <QByteArray>
 #include <QHash>
 #include <QHostAddress>
@@ -58,10 +60,9 @@ private:
     struct Job {
         QByteArray pin;
         QByteArray request;
-        QByteArray buffer;
-        QByteArray body;
-        bool headerDone = false;
-        qint64 contentLength = -1;
+        // HTTP 响应解析全部交给纯逻辑类（src/net/HttpResponseParser.h）：
+        // 分片、Content-Length、chunked、EOF 收尾都在那里，socket 回调只负责喂。
+        HttpResponseParser parser;
         Handler handler;
     };
 
@@ -69,6 +70,9 @@ private:
                const QByteArray &request, int timeoutMs, Handler handler);
     void onEncrypted();
     void onReadyRead();
+    void onDisconnected();
+    // 每次喂完分片后把解析结果翻译成 Reply 的判定（顺序与改造前的 onReadyRead 一致）。
+    void handleParsedResponse();
     void onSocketError();
     void onTimeout();
     void finish(Reply reply);
@@ -78,5 +82,4 @@ private:
     QTimer timeout_;
     Job *job_ = nullptr;
     QString expectedCn_;
-    int status_ = 0;
 };
