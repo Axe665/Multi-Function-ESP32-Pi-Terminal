@@ -495,6 +495,9 @@ qt_add_library(terminal_ui SHARED
 target_compile_definitions(terminal_ui PRIVATE ARKPETS_CONVERTER_SOURCE="${CMAKE_CURRENT_SOURCE_DIR}/tools/arkpets")
 target_include_directories(terminal_ui PUBLIC src)
 target_link_libraries(terminal_ui PUBLIC Qt6::Quick Qt6::Qml PRIVATE terminal_vlc Qt6::QuickControls2 Qt6::OpenGL Qt6::Network)
+# UI 层与两个主可执行此前没有开警告：13 个库/工具 target 都有 -Wall -Wextra -Wpedantic，
+# 唯独最活跃的 src/ui 与 src/app 裸奔，回归不会被发现。实测加上后当前为 0 警告。
+target_compile_options(terminal_ui PRIVATE -Wall -Wextra -Wpedantic)
 
 # ── 中文语音引擎：vendored flite + 音节单元拼接 ──
 # 默认直接构建 third_party/flite（免安装、无外部依赖）；
@@ -654,6 +657,8 @@ target_include_directories(orange_pi_terminal PRIVATE ../third_party/Viper-Brows
 target_link_libraries(orange_pi_terminal PRIVATE terminal_security terminal_core)
 # 登录页右上角显示版本号；与 CMake project(VERSION) 保持单一来源。
 target_compile_definitions(orange_pi_terminal PRIVATE ORANGE_PI_VERSION="${PROJECT_VERSION}")
+# 主可执行同样补警告选项（此前只有 13 个库/工具 target 有）。
+target_compile_options(orange_pi_terminal PRIVATE -Wall -Wextra -Wpedantic)
 
 set(TERMINAL_LIBRARY_DIR "${CMAKE_INSTALL_LIBDIR}/orange-pi-terminal")
 foreach(module IN ITEMS terminal_music terminal_system terminal_ui)
@@ -682,7 +687,7 @@ list(APPEND UI_QML_FILES qml/AboutDevicePage.qml qml/AboutInfoRow.qml qml/Credit
 list(APPEND UI_QML_FILES qml/CreditsBreakout.qml)
 list(APPEND UI_QML_FILES qml/NetworkPermissionsPage.qml)
 # 设置 → 网络连接管理 → WiFi 配网（§5.7）。
-list(APPEND UI_QML_FILES qml/SettingsSubPage.qml qml/HotspotSettings.qml qml/NumberPad.qml qml/KeyboardAvoid.qml qml/DemoModulePage.qml)
+list(APPEND UI_QML_FILES qml/HotspotSettings.qml qml/NumberPad.qml qml/KeyboardAvoid.qml qml/DemoModulePage.qml)
 list(APPEND UI_QML_FILES qml/WifiSettings.qml)
 # 设置页重做（2026-12-02）：分栏外壳 + 行/分组/提示/分段四个基础组件。
 list(APPEND UI_QML_FILES qml/EdgeCloudSettings.qml)
@@ -1254,6 +1259,24 @@ if(BUILD_TESTING)
     add_executable(permission_matrix_test tests/permission_matrix_test.cpp)
     target_link_libraries(permission_matrix_test PRIVATE terminal_security Qt6::Test)
     add_test(NAME permission_mutual_exclusion COMMAND permission_matrix_test)
+
+    # 任务能力令牌：前台/任务分离、代次推进、撤销、跨用户拒绝。只依赖 QtCore，
+    # 直接编 .cpp，不引入 terminal_security 的加密依赖。
+    add_executable(task_capability_test tests/task_capability_test.cpp
+        src/security/TaskCapability.cpp src/security/TaskCapability.h)
+    target_include_directories(task_capability_test PRIVATE src)
+    target_link_libraries(task_capability_test PRIVATE Qt6::Test)
+    add_test(NAME task_capability COMMAND task_capability_test)
+    set_tests_properties(task_capability PROPERTIES LABELS unit TIMEOUT 60)
+
+    # 模块自有设备 HTTPS 客户端的信任模型：空/长度不对的 pin 必须失败关闭
+    # （PIN_REQUIRED），以及 pin = SHA-256(证书 DER) 的 32 字节约定。
+    add_executable(http_device_client_test tests/http_device_client_test.cpp
+        src/net/HttpDeviceClient.cpp src/net/HttpDeviceClient.h)
+    target_include_directories(http_device_client_test PRIVATE src)
+    target_link_libraries(http_device_client_test PRIVATE Qt6::Network Qt6::Test)
+    add_test(NAME http_device_client_pinning COMMAND http_device_client_test)
+    set_tests_properties(http_device_client_pinning PROPERTIES LABELS unit TIMEOUT 60)
     add_executable(business_security_test tests/business_security_test.cpp)
     target_link_libraries(business_security_test PRIVATE
         terminal_transports terminal_protocol Qt6::Test Qt6::Network Qt6::Bluetooth)

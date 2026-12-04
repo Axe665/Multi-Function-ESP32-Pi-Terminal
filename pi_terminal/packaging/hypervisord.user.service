@@ -1,3 +1,5 @@
+# 保留但不随部署安装：系统级已统一用 mt-hypervisor.{service,socket}。
+# 删除会打断已安装用户的 user session，故保留为历史兼容。
 [Unit]
 Description=Orange Pi HyperVisor (user mode)
 Requires=hypervisord.user.socket

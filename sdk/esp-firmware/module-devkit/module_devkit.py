@@ -4,6 +4,17 @@
 This is intentionally a thin developer-facing wrapper around the repository's
 existing C ABI and package_tool.py. It never flashes hardware or installs a
 module into a running terminal.
+
+CI gate for data_schema (方案 §3.6：schema check 在 CI 阻断):
+
+    python3 module-devkit/module_devkit.py schema check <module-dir> --ci
+
+`--ci` is the same verdict as `--strict` (undeclared records/fields already
+fail in both modes; unverifiable dynamic append payloads additionally fail),
+but prints one summary line instead of a [WARN] per dynamic site. A clean
+module still exits 0, so it can be dropped into any pipeline unchanged.
+Use plain `schema check` for local iteration and `--strict` when you want the
+per-site warnings in verbose form.
 """
 import argparse
 import json
@@ -938,8 +949,8 @@ def scan_sources(project):
 
     能解析：对象字面量、变量、字段赋值、展开、Object.assign、同文件/跨文件
     函数返回值。无法静态确定的动态键、函数返回值会进入 issues，由
-    schema check 打印 [WARN]；--strict 下按失败处理。宿主运行时
-    DataSchema::validateRecord 仍是最终防线。
+    schema check 打印 [WARN]（--ci 下只打一行汇总）；--strict/--ci 下
+    按失败处理。宿主运行时 DataSchema::validateRecord 仍是最终防线。
     """
     result = ScanResult()
     sources = []
@@ -1022,7 +1033,16 @@ def schema_init(project):
     print(f"data_schema draft written: {len(draft['records'])} records"
           "（以宿主 legacy 字段表为骨架，字段名取自源码扫描）")
 
-def schema_check(project, strict=False):
+def schema_check(project, strict=False, ci=False):
+    """校验 manifest 的 data_schema 与源码 append 调用是否一致。
+
+    退出码语义（不要改）：
+      0  没有 issue（CI 模式同样返回 0，干净树可直接进流水线）；
+      1  存在未声明的 record/字段，或 --strict/--ci 下存在无法静态确定的
+         append 载荷。
+    --ci 与 --strict 判定完全等价，只是把逐条 [WARN] 收敛成一行汇总，
+    避免 CI 日志被刷屏；明细位置仍打印前 5 个，便于定位。
+    """
     project = Path(project).resolve()
     manifest = load_manifest(project, require_binary=False, require_v3=False, require_data_schema=False)
     schema = manifest.get("data_schema")
@@ -1043,15 +1063,27 @@ def schema_check(project, strict=False):
         for field in sorted(fields):
             if field not in declared_fields:
                 problems.append(f"field not declared: {record}.{field}")
-    for issue in result.issues:
-        print(f"[WARN] {issue.path}:{issue.line}: {issue.message}", file=sys.stderr)
+    if not ci:
+        # 本地模式保留逐条 [WARN]，方便边改边看；CI 模式只留下面的一行汇总。
+        for issue in result.issues:
+            print(f"[WARN] {issue.path}:{issue.line}: {issue.message}", file=sys.stderr)
     if problems:
         for problem in problems:
             print(f"[FAIL] {problem}", file=sys.stderr)
         raise SystemExit(1)
-    if strict and result.issues:
-        print(f"[FAIL] {len(result.issues)} dynamic site(s) cannot be verified statically;"
-              " remove --strict or make them literal", file=sys.stderr)
+    if (strict or ci) and result.issues:
+        if ci:
+            # ScanIssue.path 是字符串（add_issue 里 str(path) 了），不是 Path。
+            preview = ", ".join(f"{Path(issue.path).name}:{issue.line}"
+                                for issue in result.issues[:5])
+            more = ("" if len(result.issues) <= 5
+                    else f", +{len(result.issues) - 5} more")
+            print(f"[FAIL] {len(result.issues)} dynamic append site(s) cannot be "
+                  f"verified statically ({preview}{more}); make them literal or "
+                  "drop --ci/--strict", file=sys.stderr)
+        else:
+            print(f"[FAIL] {len(result.issues)} dynamic site(s) cannot be verified statically;"
+                  " remove --strict or make them literal", file=sys.stderr)
         raise SystemExit(1)
     suffix = (f", {len(result.issues)} dynamic site(s) not statically verifiable"
               if result.issues else "")
@@ -1431,6 +1463,9 @@ def main():
     schema_check_p.add_argument("folder")
     schema_check_p.add_argument("--strict", action="store_true",
                                 help="fail when a dynamic payload/key cannot be verified statically")
+    schema_check_p.add_argument("--ci", action="store_true",
+                                help="CI gate: same verdict as --strict but one summary line instead of "
+                                     "per-site [WARN]; exits 0 when the module is clean")
     schema_migrate_p = schema_sub.add_parser(
         "migrate", help="add missing records/fields only; --force prints the impact diff and writes nothing")
     schema_migrate_p.add_argument("folder")
@@ -1441,7 +1476,7 @@ def main():
     args = parser.parse_args()
     if args.command == "schema":
         if args.schema_command == "init": schema_init(args.folder)
-        elif args.schema_command == "check": schema_check(args.folder, args.strict)
+        elif args.schema_command == "check": schema_check(args.folder, args.strict, args.ci)
         elif args.schema_command == "migrate": schema_migrate(args.folder, args.to, args.force)
         return
     if args.command == "stage":
