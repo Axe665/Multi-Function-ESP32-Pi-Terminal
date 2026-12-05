@@ -1,10 +1,10 @@
 # PR：模块数据面打通 + UI 重构 + 工具链/契约补全 + 仓库整理（2026-12-06）
 
-这个 PR 是本分支相对 `origin/main`（`4aa50a0`）的全部改动：434 个提交、1033 个文件。
+这个 PR 是本分支相对 `origin/main`（`4aa50a0`）的全部改动：436 个提交、1033 个文件。
 已经把 `origin/main` 合进来过一次（`#73`/`#74`），所以可以直接 fast-forward 式合并，没有冲突。
 
 仓库整理按你的规范做（目录布局、文档索引、devdocs 续编、`type(scope): 中文描述` 的提交信息）。
-如果你希望按主题 squash 成一个提交，告诉我，我把 426 条演进提交压成「模块数据面 / UI / 打包 / 文档」四条。
+如果你希望按主题 squash 成一个提交，告诉我，我把中间那 426 条演进提交压成「模块数据面 / UI / 打包 / 文档」四条；末端是 5 个整理提交 + 1 个上游合并 + 2 个文档/测试收尾。
 下面先说**用户能看到什么**，再说**工程上改了什么**，最后说**哪些没验证**。
 
 ## 1. 用户能感知的变化
@@ -37,14 +37,14 @@
 
 | 动作 | 内容 |
 |---|---|
-| 目录归位 | 删掉 `sdk/`（你在 #73 删过），`sdk/esp-firmware/esp/` 提升为根 `esp/`，`sdk/esp-firmware/archive/` 移到根 `archive/` |
+| 目录归位 | 删掉 `sdk/`（你在 #73 删过），`sdk/esp-firmware/esp/` 提升为根 `esp/`，`sdk/esp-firmware/archive/` 移到根 `archive/`；固件子目录再按你 `#73` 的布局重排成 `esp/bridge/<桥板>/` + `esp/modules/<模块名>/`（原来是 `esp/S3_PiBridge_LinkIt_Host/`、`esp/S3_Pi_Module/`），构建脚本、同步工具与清单跟着改 |
 | 删构建残留 | `debian/` 下 6 个 debhelper 中间态（内容是 **amd64** 残留，而项目只出 arm64；`.gitignore` 本来就声明要忽略）、`.git-commit`（零引用） |
 | 删过期文档 | `deb-packaging/` 整个目录（`debian/` 的一份**已不同步**的旧副本 + 两个旧脚本，还在教人 `cp -r deb-packaging/debian .`；其中有用的依赖清单已并入 `docs/deb-packaging.md`）；`docs/REPO-HYGIENE.md`、`docs/UPLOAD.md`（内部上传备忘，前提随 `sdk/` 删除失效） |
 | 删零引用 QML | `AboutInfoRow` / `AppSection` / `MusicModeButton`（QML、C++、测试、脚本全零引用）。`BrowserJoystick` 曾一并删掉，但 `third_party/vlc/tests/qml/tst_joystick.qml` 靠源码目录 import 引用它，`media_browser_joystick_interface` 因此变红，已恢复 |
 | 删死工具 | `tools/sync_sdk_devkit.py`（目标 `sdk/esp-firmware/module-devkit/` 随 `#73` 消失，跑起来全是 `missing SDK copy`）及其在 `CMakeLists.txt` 里的 `sdk_devkit_sync_check` 注册 |
 | 移出内部资料 | `_learn/`（2 篇会话笔记 + 3 张真机截图，含测试 PIN、设备 MAC、用户 ID）改为不入库并写进 `.gitignore`；两个测试视频改成中性文件名，并在 `stage-deb.sh` 里加 `*.mp4` 清除兜底 |
-| 修错误引用 | `MODULES.md` 的 `esp/modules/`、`esp/bridge/`（实际 `esp/S3_Pi_Module/`、`esp/S3_PiBridge_LinkIt_Host/`）；`docs/handover.md` 的 `sdk/install.sh`（改成 `tools/fetch_artifacts.sh`）与「`build_deb.sh` 出 arm64 包」（实际是双脚本）；CI 注释「UI 测试当前 FAILED」；`networking.md` 的七通道/`version 4`/`3400{1..5}`；`build-from-scratch.md` 的 `dist/sdk` 与 `build-qt653` |
-| 恢复被误删的上游资料 | `archive/README.md`、`docs/archive/端边云-v2.2/`（本分支上一轮误删，PR 里会显示「删除作者的归档」）；`pi_terminal/qml/BrowserJoystick.qml`（`third_party/vlc/tests/qml/tst_joystick.qml` 靠源码目录 import 引用它，删了会让 `media_browser_joystick_interface` 变红） |
+| 修错误引用 | `docs/handover.md` 的 `sdk/install.sh`（改成 `tools/fetch_artifacts.sh`）与「`build_deb.sh` 出 arm64 包」（实际是双脚本）；CI 注释「UI 测试当前 FAILED」；`networking.md` 的七通道/`version 4`/`3400{1..5}`；`build-from-scratch.md` 的 `dist/sdk` 与 `build-qt653`；`MODULES.md` 的 v2 口径与 xiaotian 定位 |
+| 恢复/删除归档 | 恢复 `archive/README.md`（本分支上一轮误删）；`pi_terminal/qml/BrowserJoystick.qml` 同样恢复（`third_party/vlc/tests/qml/tst_joystick.qml` 靠源码目录 import 引用它，删了会让 `media_browser_joystick_interface` 变红）。`docs/archive/端边云-v2.2/` 按你的要求删掉——端边云只留 `docs/architecture/` 里的 v2.3 那套 |
 | 测试素材 | `pi_terminal/tests/media/` 两个 1080p 回归片改成中性文件名（`test-video-1080p-h264-clip-0{1,2}.mp4`），README 里不再写作品名；`stage-deb.sh` 加 `find -name '*.mp4' -delete` 兜底，deb 里不会出现这 18 MB 视频 |
 
 `docs/devdocs/` 从 53 续编到 136。历史日志被后续提交推翻的结论**不改正文**，只在文末补一行
@@ -64,11 +64,11 @@
 | `docs/DEPLOY.md` | 数据目录 `~/.local/share/orange-pi-terminal`；自检项叫「策略 drop-in」 | `~/.local/share/ModularTerminal/OrangePiTerminal`；自检项叫「net-proxy 引导逻辑」 |
 | `docs/handover.md` | `./sdk/install.sh`；`build_deb.sh` 出 arm64 包 | `./tools/fetch_artifacts.sh`；双入口（本机 / `build_deb_arm64.sh`） |
 | `docs/build-from-scratch.md` | `toolchain/.../sysroot`、`toolchain/.../qt653-arm64`、产物 `build/` | `toolchain/.../dist/sdk/{pi-sysroot,qt653-arm64}`、产物 `build-qt653/` / `build-aarch64/` |
-| `MODULES.md` | `esp/modules/`、`esp/bridge/`；「pi_terminal 源码还在 v2，最新终端在另一台机器」；xiaotian 是「独立产品」 | `esp/S3_Pi_Module/`、`esp/S3_PiBridge_LinkIt_Host/`；宿主已是 v3（`PI_MODULE_API_VERSION 3u`）；xiaotian 已迁标准插件 `xiaotian.ir_fence` |
+| `MODULES.md` | 「pi_terminal 源码还在 v2，最新终端在另一台机器」；xiaotian 仍按「独立产品」写；ESP 侧路径与索引测试的注释停留在旧布局 | 宿主已是 v3（`PI_MODULE_API_VERSION 3u`）；xiaotian 已迁标准插件 `xiaotian.ir_fence`；ESP 侧写 `esp/modules/<模块名>/`（与目录实际一致） |
 | `module-devkit/docs/MAINTENANCE.md` | 教人跑 `tools/sync_sdk_devkit.py`（目标目录已不存在） | 只保留 `sync_module_devkit.py`，写清源→目标与 `different SDK copy` 的处理办法 |
 | `docs/native-runtime-modules.md` | mbedtls「不是现有依赖，别 vendored」 | 已内置在 `third_party/deps`，`CMakeLists.txt:158` 默认就指向它 |
 | `models/README.md` | 「hypervisord 尚未加载 ONNX，建议仍由规则生成」 | 已加载 `shared_student_int8.orpi` + `head_generic.orpi`，失败才按规则降级 |
-| `docs/third_party/README.md` | `deps/<arch>/` | `deps/{include,lib/x86_64-linux-gnu}` |
+| `third_party/README.md` | `deps/<arch>/` | `deps/{include,lib/x86_64-linux-gnu}` |
 | `skills/pi-settings-ui/SKILL.md` | 字号「不小于 14px」、`ctest -L interface` 13/13 | 四档字阶最小 17px（对齐 design v1.3）、9/9 |
 | `docs/design/*` | 两个 UI 用例「当前 FAILED」、`shapeExtraSmall` 缺失、图标 119/102 | 2026-12-05 起为绿基线（64 cases / 0 error）、`Theme.qml:70` 已有 `shapeExtraSmall`、实际 138/118 |
 | `docs/project-code-map.md` | 头部写「ESP 固件不在本仓库」 | 用 `tools/generate_project_code_map.py` 重出（生成器加 vendored 子树汇总，否则 3600 行） |
@@ -106,6 +106,7 @@ sudo ./build_scripts/build_deb_arm64.sh    # 交叉 arm64，Qt 取 toolchain/qt-
 | 模板业务逻辑测试 | ✅ `ctest` 100% 通过 |
 | 模板固件编译 | ✅ `idf.py build` 通过（1.15 MB / 0x177000 分区） |
 | 契约校验 | ✅ `check_contracts.py --check` 通过 |
+| 依赖自检 | ✅ `build_scripts/check_deps.sh` 九项全 `[ok]`（本轮补了 JDK 17 / ffmpeg / Xvfb / pkexec / avahi / 中文字体） |
 | devkit 导出一致性 | ✅ `module_devkit_sync_check`（476 files verified；本轮把示例固件与 `package_tool.py` 收敛到正式源码） |
 | 两条旧断言 | ✅ 已按当前实现更新：`hypervisor_skeleton` 的规则数 8 → **12**（`8e9ba9a` 补了环境 3 条 + 红外 1 条，断言停在趋势那轮）；`schema_tool_contract` 现在先按模板注释把 `sampleRecord` 占位符换成字面量再验 `--strict`，并新增一条用例固定「未替换的占位符在非 strict 只告警、strict 必须失败」 |
 | deb 实际出包 | ⚠️ **未验证**——开发机是 Arch 系，没有 `dpkg-buildpackage` / `debhelper`。脚本只做了语法检查（`bash -n` / `sh -n`），需要在 Debian 12 上跑一次 |
