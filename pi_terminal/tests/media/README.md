@@ -7,13 +7,16 @@
 ## 清单
 
 | 文件 | 编码 | 分辨率 | 帧率 | 音轨 | 时长 | 大小 |
-| --- | --- | --- | --- | --- |
-| `bandori-yumemita-ed1-1080p-h264.mp4` | H.264 | 1920×1080 | 23.976 fps | AAC 44.1 kHz 立体声 | 90 s | 8.9 MB |
-| `bandori-yumemita-ed2-1080p-h264.mp4` | H.264 | 1920×1080 | 23.976 fps | AAC 44.1 kHz 立体声 | 90 s | 9.0 MB |
+| --- | --- | --- | --- | --- | --- | --- |
+| `test-video-1080p-h264-clip-01.mp4` | H.264 | 1920×1080 | 23.976 fps | AAC 44.1 kHz 立体声 | 90 s | 8.9 MB |
+| `test-video-1080p-h264-clip-02.mp4` | H.264 | 1920×1080 | 23.976 fps | AAC 44.1 kHz 立体声 | 90 s | 9.0 MB |
 
-两个都是 TV 动画的片尾曲无字幕影像（*BanG Dream! Yume∞Mita*），原生 16:9。
-选它们的理由：片源干净、运动幅度中等、含渐变与字幕淡入淡出，主观上容易看出
-掉帧和色带；而且 90 秒正好覆盖一次完整播放而不至于让回归太慢。
+两条都是 1080p、16:9、无字幕的短片段。选它们的理由：画面干净、运动幅度中等、
+含渐变与文字淡入淡出，主观上容易看出掉帧和色带；90 秒正好覆盖一次完整播放而
+不至于让回归太慢。
+
+> 素材来源与授权记录留在维护者本地（不随仓库分发）。这两个文件只用于本地解码、
+> 渲染与界面适配回归，不随产品安装包发布，也不再分发。
 
 ## 用途
 
@@ -27,18 +30,21 @@
 
 ## 怎么播放
 
-桌面版的播放器/文件管理器从 `$HOME` 起浏览，所以直接在界面里进
-`文档/deepseek-harness/default-workspace/Multi-Function-ESP32-Pi-Terminal/pi_terminal/tests/media`
-就能选中这两个文件。
+桌面版的播放器/文件管理器从 `$HOME` 起浏览，进到本仓库的
+`pi_terminal/tests/media/` 目录即可选中这两个文件。
 
 不想开界面时，也能单独验解码链路：
 
 ```bash
-gst-launch-1.0 playbin uri=file://$PWD/bandori-yumemita-ed1-1080p-h264.mp4
+gst-launch-1.0 playbin uri=file://$PWD/test-video-1080p-h264-clip-01.mp4
 ```
 
-## 为什么放在仓库里
+## 为什么不进安装包
 
-单个文件都不到 20 MB，不触发 `.github/workflows/large-files.yml` 的闸门。
-如果以后要换更大的片源，优先换成短一点但码率更高的，而不是把 100 MB 的完整
-剧集塞进来 —— 测试要的是解码压力，不是片长。
+单个文件都不到 20 MB，不触发 `.github/workflows/large-files.yml` 的闸门，适合放在
+仓库里做回归素材；但它们**不是运行时资源**——CMake 没有给 `tests/` 写 install 规则，
+`debian/stage-deb.sh` 里还有一道 `find -name '*.mp4' -delete` 兜底，所以 deb 里不会
+出现这 18 MB 视频。
+
+如果以后要换更大的片源，优先换成短一点但码率更高的，而不是把完整剧集塞进来——
+测试要的是解码压力，不是片长。

@@ -74,6 +74,9 @@ module-devkit/examples/*/module_manifest.h
 /debian/files
 /debian/*.substvars
 
+# 内部会话笔记与真机截图（含 PIN/MAC/用户 ID 等现场数据，不入库）
+/_learn/
+
 # Playwright CLI 会话快照
 .playwright-cli/
 
