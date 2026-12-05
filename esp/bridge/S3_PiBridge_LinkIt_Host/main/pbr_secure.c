@@ -67,6 +67,8 @@ static handshake_t s_hs;
 static bool s_authenticated;
 static uint8_t s_keys[96]; /* handshake | pi2bridge | bridge2pi */
 static uint8_t s_nonce_prefix[4];
+/* 本次握手的 transcript hash：session_id 由它派生，握手重启时清零。 */
+static uint8_t s_transcript_hash[32];
 static uint64_t s_tx_seq;
 static uint64_t s_rx_seq;
 static int s_hs_error;
@@ -400,6 +402,7 @@ static bool pbr_derive_keys(const uint8_t shared[32], const uint8_t *transcript,
 {
     uint8_t transcript_hash[32];
     if (!pbr_sha256(transcript, transcript_len, transcript_hash)) return false;
+    memcpy(s_transcript_hash, transcript_hash, sizeof(s_transcript_hash));
     const mbedtls_md_info_t *md = mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
     if (!md) return false;
     static const char kInfo[] = "pbr-secure-v1";
@@ -526,6 +529,7 @@ void pbr_secure_init(const pbr_secure_identity_t *identity)
     memset(&s_id, 0, sizeof(s_id));
     memset(&s_hs, 0, sizeof(s_hs));
     memset(s_keys, 0, sizeof(s_keys));
+    memset(s_transcript_hash, 0, sizeof(s_transcript_hash));
     s_authenticated = false;
     s_tx_seq = 0;
     s_rx_seq = 0;
@@ -566,6 +570,32 @@ void pbr_secure_boot_id_hex(char out[9])
         out[i * 2 + 1] = kDigits[s_hs.boot_id[i] & 0x0f];
     }
     out[8] = '\0';
+}
+
+void pbr_secure_boot_id_hex32(char out[33])
+{
+    /* 左对齐补零：前 8 位必须与 pbr_secure_boot_id_hex() 完全相同，
+     * Pi 侧仍拿它和 hello_resp 的 boot_id4 比对（§3.5）。 */
+    pbr_secure_boot_id_hex(out);
+    memset(out + 8, '0', 24);
+    out[32] = '\0';
+}
+
+void pbr_secure_session_id_hex(char out[33])
+{
+    /* 二次哈希：上报的会话标识不应直接等于派生会话密钥的 transcript hash。 */
+    uint8_t digest[32];
+    uint8_t sid[16];
+    memset(digest, 0, sizeof(digest));
+    memset(sid, 0, sizeof(sid));
+    if (pbr_sha256(s_transcript_hash, sizeof(s_transcript_hash), digest))
+        memcpy(sid, digest, sizeof(sid));
+    pbr_hex_encode(sid, sizeof(sid), out);
+}
+
+uint8_t pbr_secure_key_id(void)
+{
+    return s_id.key_id;
 }
 
 size_t pbr_secure_wrap_tx(uint8_t kind, const uint8_t *plain, size_t plain_len,

@@ -41,6 +41,47 @@ void pbrControl() {
     require(PbrControl::validate(with({{"event", "attach"}, {"module_id", 80}, {"module_instance", "m-1"},
         {"slot_id", 2}, {"binding_generation", "0123456789abcdef0123456789abcdef"}})).reason == "SLOT_MISMATCH",
         "slot out of range");
+
+    // 模块设备绑定（_feat-device-binding/设计.md §3.1）：attach/status/detach 的
+    // `module_uid` 是**可选**字段，缺失时必须完全退化为原行为（旧桥板兼容底线）；
+    // 出现时必须是 32 位小写 hex，否则 INVALID_MESSAGE（伪造/截断指纹会让绑定表指向别的设备）。
+    const QString uid = QStringLiteral("0123456789abcdef0123456789abcdef");
+    // 构造模块位置事件；moduleUid 传 Undefined 表示「字段完全缺失」。
+    auto positionEvent = [&](const char *kind, const QJsonValue &moduleUid) {
+        QJsonObject event = with({{"event", kind}, {"module_id", 80}, {"module_instance", "m-1"},
+            {"slot_id", 0}, {"binding_generation", "0123456789abcdef0123456789abcdef"}});
+        if (!moduleUid.isUndefined()) event.insert("module_uid", moduleUid);
+        return event;
+    };
+    const QJsonValue absent = QJsonValue(QJsonValue::Undefined);
+    // 1) 缺失 → Trusted：三种事件都保持原行为（旧桥板不带该字段）。
+    for (const char *kind : {"attach", "status", "detach"}) {
+        require(PbrControl::validate(positionEvent(kind, absent)).verdict == Verdict::Trusted,
+                "module_uid absent must stay Trusted (old bridge compatibility)");
+        // 2) 合法 32 位小写 hex → Trusted。
+        require(PbrControl::validate(positionEvent(kind, uid)).verdict == Verdict::Trusted,
+                "module_uid valid 32 lowercase hex accepted");
+    }
+    // 3) 格式错 → INVALID_MESSAGE：长度不对 / 大写 / 非 hex / 空串 / null / 数字。
+    const QJsonValue badUids[] = {
+        QJsonValue(QStringLiteral("0123456789abcdef0123456789abcde")),    // 31 hex
+        QJsonValue(QStringLiteral("0123456789abcdef0123456789abcdef0")),  // 33 hex
+        QJsonValue(QStringLiteral("0123456789ABCDEF0123456789abcdef")),   // 大写
+        QJsonValue(QStringLiteral("0123456789abcdef0123456789abcdeZ")),   // 非 hex
+        QJsonValue(QString()),                                            // 空串
+        QJsonValue(),                                                     // JSON null
+        QJsonValue(12345),                                                // 非字符串
+    };
+    for (const char *kind : {"attach", "status", "detach"}) {
+        for (const QJsonValue &bad : badUids) {
+            require(PbrControl::validate(positionEvent(kind, bad)).reason == "INVALID_MESSAGE",
+                    "malformed module_uid must be INVALID_MESSAGE");
+        }
+    }
+    // 4) 该字段只对模块位置事件校验：其它事件带了也不影响判定（不引入新的拒绝面）。
+    require(PbrControl::validate(with({{"event", "rfid_card"}, {"reader_id", "rc522-1"},
+        {"uid_len", 4}, {"uid", "a1b2c3d4"}, {"module_uid", "not-a-uid"}})).verdict == Verdict::Trusted,
+        "module_uid is ignored outside position events");
     // RC522 is bridge-level: rfid_service.c sends no module_id/module_instance,
     // so requiring them would reject the real bridge's own events.
     require(PbrControl::validate(with({{"event", "rfid_card"},

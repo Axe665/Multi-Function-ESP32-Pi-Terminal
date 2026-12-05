@@ -77,16 +77,16 @@ ColumnLayout {
     CarText {
         Layout.fillWidth: true
         text: picker.caption
-        fontPixelSize: Theme.fontLabel
-        color: Theme.outline
+        fontPixelSize: Theme.fontDesc
+        color: Theme.onSurfaceVariant
     }
 
     CarText {
         Layout.fillWidth: true
         visible: picker.devices.length === 0
-        text: I18n.t("插上 U 盘后会自动出现在这里")
-        subdued: true
-        fontPixelSize: Theme.fontCaption
+        text: I18n.t("没有检测到 U 盘")
+        color: Theme.onSurfaceVariant
+        fontPixelSize: Theme.fontDesc
         wrapMode: Text.Wrap
     }
 
@@ -105,7 +105,7 @@ ColumnLayout {
                 readonly property bool blocked: picker.writableOnly && modelData.readOnly
 
                 width: parent.width
-                height: 64 * Theme.scaleFactor
+                height: 56
                 radius: Theme.shapeMedium
                 color: picked ? Theme.surfaceContainerHigh : Theme.surfaceContainer
                 border.width: 1
@@ -118,21 +118,21 @@ ColumnLayout {
                     spacing: Theme.gap / 2
 
                     MaterialIcon {
-                        width: 22 * Theme.scaleFactor
+                        width: 20
                         height: width
                         anchors.verticalCenter: parent.verticalCenter
-                        name: "storage"
-                        light: true
+                        name: "s_storage"
+                        tint: Theme.onSurfaceVariant
                         opacity: entry.blocked ? 0.4 : 1
                     }
                     Column {
-                        width: Math.max(1, parent.width - 22 * Theme.scaleFactor - parent.spacing)
+                        width: Math.max(1, parent.width - 20 - parent.spacing)
                         anchors.verticalCenter: parent.verticalCenter
                         spacing: 2
                         CarText {
                             width: parent.width
                             text: entry.modelData.name
-                            fontPixelSize: Theme.fontLabel
+                            fontPixelSize: Theme.fontState
                             elide: Text.ElideRight
                             maximumLineCount: 1
                             opacity: entry.blocked ? 0.5 : 1
@@ -141,7 +141,7 @@ ColumnLayout {
                             width: parent.width
                             text: picker.deviceSubtitle(entry.modelData)
                             subdued: true
-                            fontPixelSize: Theme.fontCaption
+                            fontPixelSize: Theme.fontDesc
                             elide: Text.ElideRight
                             maximumLineCount: 1
                         }
@@ -161,7 +161,7 @@ ColumnLayout {
         visible: picker.mountError !== ""
         text: picker.mountError
         color: Theme.danger
-        fontPixelSize: Theme.fontCaption
+        fontPixelSize: Theme.fontDesc
         wrapMode: Text.Wrap
     }
 }

@@ -1,0 +1,6 @@
+## 模块数据面需要 ESP-IDF 官方 mDNS 组件（_orpi-module._tcp 广播）。
+## ESP-IDF 5.x 主仓不自带，由组件管理器从注册表拉取。
+dependencies:
+  idf:
+    version: ">=5.0"
+  espressif/mdns: "^1.8"

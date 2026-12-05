@@ -74,5 +74,33 @@ module-devkit/examples/*/module_manifest.h
 /debian/files
 /debian/*.substvars
 
+# 内部会话笔记与真机截图（含 PIN/MAC/用户 ID 等现场数据，不入库）
+/_learn/
+
+# CTest 输出目录
+/pi_terminal/Testing/
+
 # Playwright CLI 会话快照
 .playwright-cli/
+
+# 模型权重与训练数据集走 GitHub Release（model-v1），不入库，见 models/README.md
+/models/**/*.onnx
+/models/**/*.jsonl.gz
+*.partdl
+
+# 交叉编译产物与下载的工件（体积大；需要时用 tools/fetch_artifacts.sh 拉）
+/dist/sdk/
+/dist/runtime/
+/pi-stage*/
+toolchain/qt-6.5.3-aarch64/artifacts/*.tar.zst*
+toolchain/qt-6.5.3-aarch64/artifacts/sdk/*.tar.zst*
+toolchain/qt-6.5.3-aarch64/build/
+toolchain/qt-6.5.3-aarch64/cross-build/build/
+toolchain/qt-6.5.3-aarch64/dist
+
+# 端侧文案模型（部署时放置，不入库）
+pi_terminal/models/advice/*.gguf
+
+# debhelper 构建中间态（生成物，不进版本库）
+/debian/*.debhelper
+/debian/.debhelper/

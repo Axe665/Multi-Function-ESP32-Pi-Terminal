@@ -12,6 +12,7 @@
 #include <QFile>
 #include <QJsonObject>
 #include <QProcess>
+#include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -69,8 +70,13 @@ private slots:
 
         const QJsonObject transport{{"transport_mode", "fixed_hotspot_lan"},
                                     {"token", "test-token"}};
-        const bool started = client.start(QStringLiteral("ipc-test"), libraryPath, transport);
-        QVERIFY2(started, qPrintable(client.errorCode() + QLatin1Char(' ') + client.lastError()));
+        // §E-1：start() 只提交请求，成败经 started 信号回传。
+        QSignalSpy started(&client, &security::ModuleWorkerClient::started);
+        QVERIFY2(client.start(QStringLiteral("ipc-test"), libraryPath, transport),
+                 qPrintable(client.errorCode() + QLatin1Char(' ') + client.lastError()));
+        QVERIFY2(started.wait(5000), "start did not finish");
+        QVERIFY2(started.last().at(0).toBool(),
+                 qPrintable(started.last().at(1).toString()));
         QVERIFY(client.isRunning());
         QVERIFY2(client.degraded(), "tests must not require an installed systemd unit");
 
@@ -82,11 +88,11 @@ private slots:
         QVERIFY(!client.sendData(QByteArray(513, 'x')));
         QCOMPARE(client.errorCode(), QStringLiteral("INVALID_MESSAGE"));
 
-        client.stop(QStringLiteral("ipc-test"));
+        client.stop();
         QVERIFY(!client.isRunning());
     }
 
-    // 模块库缺失时 start() 必须返回 false（而不是"连上了就算成功"），
+    // 模块库缺失时异步结果必须是失败（而不是"连上了就算成功"），
     // 否则宿主会在没有任何可用模块的情况下宣告 ready。
     void missingLibraryFailsClosed()
     {
@@ -96,11 +102,13 @@ private slots:
         qputenv("ORANGE_PI_MODULE_WORKER", workerBinary().toUtf8());
 
         security::ModuleWorkerClient client;
-        QVERIFY2(!client.start(QStringLiteral("ipc-missing"),
-                               dir.filePath(QStringLiteral("libmissing.so")), {}),
-                 "start must fail when the module library cannot be loaded");
+        QSignalSpy started(&client, &security::ModuleWorkerClient::started);
+        QVERIFY(client.start(QStringLiteral("ipc-missing"),
+                             dir.filePath(QStringLiteral("libmissing.so")), {}));
+        QVERIFY2(started.wait(5000), "start did not finish");
+        QCOMPARE(started.last().at(0).toBool(), false);
         QVERIFY(!client.errorCode().isEmpty());
-        client.stop(QStringLiteral("ipc-missing"));
+        client.stop();
     }
 
     // §8.4：模块自定义动作必须能经 IPC 传到模块（自定义模块页的按钮）。
@@ -117,9 +125,12 @@ private slots:
         QVERIFY(QFile::exists(libraryPath));
 
         security::ModuleWorkerClient client;
+        QSignalSpy started(&client, &security::ModuleWorkerClient::started);
         QVERIFY2(client.start(QStringLiteral("action-test"), libraryPath,
                               QJsonObject{{"transport_mode", "fixed_hotspot_lan"}}),
                  qPrintable(client.errorCode() + QLatin1Char(' ') + client.lastError()));
+        QVERIFY2(started.wait(5000), "start did not finish");
+        QVERIFY2(started.last().at(0).toBool(), qPrintable(started.last().at(1).toString()));
 
         // manifest 里声明的动作（example 模块有 "open"/"start"/"stop" 等）。
         QVERIFY2(client.invokeAction(QStringLiteral("start")),
@@ -130,7 +141,7 @@ private slots:
         QCOMPARE(client.errorCode(), QStringLiteral("INVALID_MESSAGE"));
         QVERIFY(!client.invokeAction(QString(65, 'a')));
 
-        client.stop(QStringLiteral("action-test"));
+        client.stop();
     }
 
 };

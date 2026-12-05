@@ -1,0 +1,12 @@
+{
+  "schema": "orpi.model.request.v1",
+  "request_id": "550e8400-e29b-41d4-a716-446655440000",
+  "task": "trend_advice",
+  "data_class": "L1-out",
+  "metrics": [
+    { "metric": "bp.systolic", "window_ms": 300000, "n": 42, "mean": 132.4, "slope": 0.31, "z": 1.8 },
+    { "metric": "bp.diastolic", "window_ms": 300000, "n": 42, "mean": 82.1, "slope": 0.09, "z": 0.6 }
+  ],
+  "locale": "zh-CN",
+  "max_tokens": 256
+}

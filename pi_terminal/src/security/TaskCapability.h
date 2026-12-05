@@ -20,6 +20,11 @@ public:
     // originUserId 在创建时固定，之后不可变更。
     // generation 由调用方传入：必须是该 taskId 当前已推进到的代次，
     // 否则同一 taskId 重建时旧代次的迟到回调会被误认成新的合法回调。
+    //
+    // 空字段令牌视为无效：originUserId / taskId / deviceId 任一为空，构造即判无效，
+    // 该令牌的 canAppend() 一律拒绝 —— 光靠值比较救不了「全空令牌 + 全空参数」。
+    // 生产路径构造不出这种令牌：SessionManager::startTask() 已拒绝空 activeUserId /
+    // deviceId，taskId 也由它随机生成；所以这是契约层兜底，不改变现网行为。
     TaskCapability(Kind kind, QString originUserId, QString taskId, QString deviceId,
                    qint64 generation = 0);
 
@@ -28,6 +33,8 @@ public:
     QString taskId() const { return taskId_; }
     QString deviceId() const { return deviceId_; }
     qint64 generation() const { return generation_; }
+    // 字段完整性：三个身份字段都非空才有效；无效令牌的 canAppend() 永远返回 false。
+    bool valid() const { return valid_; }
 
     // 撤销后所有调用被拒；撤销不可逆。
     void revoke() { revoked_ = true; }
@@ -47,6 +54,9 @@ public:
 
     // 只能向绑定任务追加；且 device 必须与绑定一致，防止串档。
     bool canAppend(const QString &deviceId, const QString &originUserId, qint64 generation) const {
+        // 自身无效（构造时三个身份字段有空的）令牌一律拒绝：没有这条短路，
+        // 「全空令牌 + 全空参数」会走到下面的值比较并被放行。
+        if (!valid_) return false;
         if (revoked_ || kind_ != Kind::Task) return false;
         return deviceId == deviceId_ && originUserId == originUserId_ && generation == generation_;
     }
@@ -57,6 +67,8 @@ private:
     QString taskId_;
     QString deviceId_;
     qint64 generation_ = 0;
+    // 构造时按三个身份字段是否非空判定；无效令牌不可用于追加。
+    bool valid_ = true;
     bool revoked_ = false;
     bool incomplete_ = false;
 };

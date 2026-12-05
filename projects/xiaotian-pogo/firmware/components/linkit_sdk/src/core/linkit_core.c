@@ -49,6 +49,12 @@
 
 static const char *TAG = "LINKIT_SDK";
 
+/* 发送互斥：SDK 自己的 keepalive（linkit_process 里的 0x7E）与应用任务
+ * （模块固件每秒发的 module-transport-v1 配置帧）共享同一条 UART。
+ * 没有锁时，约 200 字节的长帧会被 keepalive 插进中间，接收端 CRC 校验
+ * 失败后整帧丢弃，表现就是「心跳收得到、配置帧永远收不到」。 */
+static SemaphoreHandle_t s_tx_lock;
+
 int linkit_deinit(void);
 void linkit_process(void);
 void linkit_force_rollback_to_handshake(void);
@@ -651,7 +657,10 @@ esp_err_t linkit_write_frame(const linkit_frame_t *frame, TickType_t ticks_to_wa
      * WIRELESS 仅在 espnow enabled 时可用；DISCONNECTED/HANDSHAKING 不允许发送。 */
     linkit_state_t st = linkit_get_state();
     if (st == LINKIT_STATE_WIRED) {
+        if (s_tx_lock == NULL) s_tx_lock = xSemaphoreCreateMutex();
+        if (s_tx_lock != NULL) xSemaphoreTake(s_tx_lock, portMAX_DELAY);
         int written = linkit_uart_write_bytes(wire, wire_len);
+        if (s_tx_lock != NULL) xSemaphoreGive(s_tx_lock);
         return (written == (int)wire_len) ? ESP_OK : ESP_FAIL;
     }
     if (st == LINKIT_STATE_WIRELESS && g_espnow_enabled) {

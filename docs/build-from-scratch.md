@@ -10,7 +10,7 @@
 | `third_party/deps/` | OpenSSL 3.0.13、mbedTLS、SQLCipher 的头文件与库 | **不需要** |
 | `third_party/flite/`、`gst/`、`vlc/`、`Viper-Browser/`、`YesPlayMusic/`、`sqlite-amalgamation/` | 第三方源码；`gst/<arch>/plugins/` 已带运行期插件 | **不需要** |
 | `toolchain/qt-6.5.3-aarch64/` | Qt 6.5.3 aarch64 交叉 SDK 完整仓库（含 artifacts/sysroot） | **不需要**（交叉编译用） |
-| `esp/` | ESP 固件工程（独立仓库固定版本快照） | **不需要**（固件用） |
+| `esp/` | ESP 固件完整仓库 | **不需要**（固件用） |
 | `pi_terminal/assets/` | 界面资源、电视源、语音声库（`voices/`） | **不需要** |
 | `pi_terminal/tts/` | flite 声库构建材料 | **不需要** |
 
@@ -21,7 +21,7 @@ OpenSSL、mbedTLS、SQLCipher 都在这里找到，**不用装 `libssl-dev` / `l
 
 | 依赖 | 为什么不能内置 | 怎么来 |
 | --- | --- | --- |
-| **Qt 6.4.2**（目标机基线；开发可用 6.5.3；最低 6.4） | 与系统图形栈绑定，官方 SDK 约 1.2 GB | 发行版系统包，或 `build_scripts/check_deps.sh` 给出的 aqtinstall 命令 |
+| **Qt 6.5.3**（全项目唯一基线；最低 6.5，6.4.x 已不支持） | 与系统图形栈绑定，官方 SDK 约 1.2 GB | 发行版自带的 6.4.x 不可用，须用 `build_scripts/check_deps.sh` 给出的 aqtinstall 命令或官方安装器装 6.5.3 |
 | **GStreamer 运行时** | 与系统多媒体栈绑定 | 同上 |
 | **X11 / OpenGL 开发包** | 系统库 | 同上 |
 | Node.js（可选，仅在线音乐） | 运行时可选 | 同上 |
@@ -31,13 +31,12 @@ OpenSSL、mbedTLS、SQLCipher 都在这里找到，**不用装 `libssl-dev` / `l
 
 | | 版本 | 出处 |
 | --- | --- | --- |
-| **目标机基线** | **Qt 6.4.2**（Debian 12 / Ubuntu 24.04 系统包） | `pi_terminal/CMakePresets.json` 的 `linux-qt642` |
-| **开发机可用** | **Qt 6.5.3 gcc_64**（作者 SDK） | `linux-qt653` preset、`pi_terminal/scripts/env.sh` 的默认回退 |
-| 最低要求 | Qt 6.4 | `pi_terminal/CMakeLists.txt` 的 `find_package(Qt6 6.4 …)` |
+| **唯一基线（目标机 + 开发机）** | **Qt 6.5.3 gcc_64** | `pi_terminal/CMakePresets.json` 的 `linux-qt653`、`pi_terminal/scripts/env.sh` |
+| 最低要求 | Qt 6.5 | `pi_terminal/CMakeLists.txt` 的 `find_package(Qt6 6.5 …)` |
 | 必需组件 | Quick、QuickControls2、WebEngine(Quick/Widgets/Core)、Multimedia、TextToSpeech、SerialPort、Bluetooth、ShaderTools、Test | 同上 |
 
-低于 6.4 直接配置失败。6.4.2 是目标机基线，`linux-qt642` preset 与 CI 约定都以它为准；
-6.5.3 是开发机的可选加速路径，两条路径必须都能编过。
+低于 6.5 直接配置失败。项目已整体迁移到 **Qt 6.5.3**：目标机、开发机、交叉构建 sysroot
+必须是同一版本，原来的 `linux-qt642` preset 与「6.4.2 基线」口径已移除，不要再按 6.4 写构建脚本或文档。
 
 `QtQuickTemplates2` 的私有头（`QQuickTheme`）是可选的：官方安装器自带，Debian/Ubuntu 需要
 `qt6-declarative-private-dev`。缺失时主程序退化为仅 `QGuiApplication::setFont()`，构建与运行都不受影响。
@@ -59,7 +58,7 @@ export CMAKE_PREFIX_PATH=/path/to/qt/6.5.3/gcc_64
 
 cd pi_terminal
 source scripts/env.sh              # 把 SDK 的 Qt 加进 PATH / CMAKE_PREFIX_PATH
-cmake --preset linux-qt653         # 或 linux-qt642（系统 Qt 6.4.2 基线）
+cmake --preset linux-qt653         # Qt 6.5.3（全项目唯一基线）
 cmake --build --preset linux-qt653 --parallel 8
 ```
 
@@ -67,8 +66,8 @@ cmake --build --preset linux-qt653 --parallel 8
 
 ```bash
 # toolchain/qt-6.5.3-aarch64 里带 sysroot 与 Qt 运行库
-export ORPI_SYSROOT=$PWD/../toolchain/qt-6.5.3-aarch64/sysroot
-export ORPI_QT_PREFIX=$PWD/../toolchain/qt-6.5.3-aarch64/qt653-arm64
+export ORPI_SYSROOT=$PWD/../toolchain/qt-6.5.3-aarch64/dist/sdk/pi-sysroot
+export ORPI_QT_PREFIX=$PWD/../toolchain/qt-6.5.3-aarch64/dist/sdk/qt653-arm64
 export ORPI_HOST_QT=/opt/Qt/6.5.3/gcc_64        # 只用于 moc/qmlcachegen
 
 cd pi_terminal
@@ -82,7 +81,7 @@ cmake --build --preset aarch64-cross --parallel 8
 build_scripts/build_terminal.sh
 ```
 
-产物：`pi_terminal/build/orange_pi_terminal`。
+产物：本机 `pi_terminal/build-qt653/orange_pi_terminal`，交叉 `pi_terminal/build-aarch64/`（目录名由 `CMakePresets.json` 的 `binaryDir` 决定）。
 
 > **只编主程序会“登录卡死”**：`orange_pi_terminal` 还依赖两个配套可执行文件
 > `terminal_kdf_worker`（PBKDF2 子进程）和 `network_proxy`（本地代理）。只执行
@@ -101,13 +100,13 @@ build_scripts/build_terminal.sh
 ## 4. 运行
 
 ```bash
-./build/orange_pi_terminal --window-size 1024x600
+./build-qt653/orange_pi_terminal --window-size 1024x600
 ```
 
 首次运行没有管理员会进入开机向导；也可以直接建一个：
 
 ```bash
-echo "你的6位PIN" | ./build/orange_pi_terminal --init-admin "验收员" --init-pin-stdin
+echo "你的6位PIN" | ./build-qt653/orange_pi_terminal --init-admin "验收员" --init-pin-stdin
 ```
 
 ## 5. 常见问题

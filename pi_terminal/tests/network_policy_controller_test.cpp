@@ -52,8 +52,13 @@ private slots:
 
         // 错误 PIN 不能写盘。
         QVariantList apps = controller.apps();
-        QVariantMap wrongResult = controller.save(apps, {}, QStringLiteral("000000"));
-        QVERIFY(!wrongResult.value(QStringLiteral("ok")).toBool());
+        // save() 已废弃（同步等 pkexec 冻结界面）；异步结果走 saveFinished。
+        QSignalSpy wrongSpy(&controller, &NetworkPolicyController::saveFinished);
+        controller.saveAsync(apps, {}, QStringLiteral("000000"));
+        // KdfClient 不可用时重验走同步回退，信号可能在 saveAsync 返回前就发出；
+        // wait() 只等新信号，所以先看已有计数。
+        if (wrongSpy.isEmpty()) QVERIFY2(wrongSpy.wait(20000), "save did not finish");
+        QVERIFY(!wrongSpy.first().at(0).toBool());
         QVERIFY(!QFile::exists(policy_()));
         QTest::qWait(1100);
 
@@ -68,9 +73,11 @@ private slots:
             QVariantMap{{QStringLiteral("id"), QStringLiteral("example.device")},
                         {QStringLiteral("network"), true},
                         {QStringLiteral("file"), true}}};
-        const QVariantMap saved = controller.save(apps, modules, QStringLiteral("246810"));
-        QVERIFY2(saved.value(QStringLiteral("ok")).toBool(),
-                 qPrintable(saved.value(QStringLiteral("error")).toString()));
+        QSignalSpy savedSpy(&controller, &NetworkPolicyController::saveFinished);
+        controller.saveAsync(apps, modules, QStringLiteral("246810"));
+        if (savedSpy.isEmpty()) QVERIFY2(savedSpy.wait(30000), "save did not finish");
+        QVERIFY2(savedSpy.first().at(0).toBool(),
+                 qPrintable(savedSpy.first().at(1).toString()));
         QVERIFY(QFile::exists(policy_()));
         QVERIFY(controller.loaded());
         QVERIFY(gate.weatherAllowed());

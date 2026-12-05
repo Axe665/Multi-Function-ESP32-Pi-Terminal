@@ -24,7 +24,7 @@
 
 依赖安装及跨平台 SDK 布局见 `third_party/vlc/README.md`。
 独立测试要求 CMake 3.21+、C++17、Python 3、Qt 6.2+ 的 Quick、QuickControls2、
-Test、QuickTest、WebEngineQuick，以及 VLC 3.x SDK/运行时。完整终端仍要求 Qt 6.4+。
+Test、QuickTest、WebEngineQuick，以及 VLC 3.x SDK/运行时。完整终端要求 Qt 6.5.3。
 
 ```sh
 python3 pi_terminal/tests/run_media_browser_tests.py --configure
@@ -83,6 +83,6 @@ python3 pi_terminal/tests/run_media_browser_tests.py --build-dir build/terminal
 ## 平台验证状态
 
 - 已验证：Linux x86_64，GCC 11、Qt 6.2.4、VLC 3.0.16 的独立后端及浏览器测试构建。
-- 未验证：完整终端 Qt 6.4+ 构建、Windows/macOS SDK 构建、ARM 交叉编译与树莓派实机。
+- 未验证：完整终端 Qt 6.5.3 构建、Windows/macOS SDK 构建、ARM 交叉编译与树莓派实机。
 - 当前离屏 Qt 6.2 页面测试会记录视频页自适应布局的 binding-loop 警告；
   属性/几何断言通过并不表示视觉回归验收完成，需要在产品 Qt 版本与真实显示器复核。

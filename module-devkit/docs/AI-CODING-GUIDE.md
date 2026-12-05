@@ -23,7 +23,9 @@
 
 - 不读取、打印、提交或复制私钥、token、Wi-Fi 密码和私有 sdkconfig。
 - 不生成新的公钥替换目标 Pi 的信任链。
-- 不把 `send_control` 当业务数据通道；业务使用 `send_data`/`module_data_service_publish`。
+- 不把 `send_control` 当业务数据通道。**方向别写反**：上行（模块 → 宿主）用
+  `emit_event` / `publish_event`，固件侧是 `module_data_service_publish`；
+  下行（宿主 → 模块）才是 `send_data`，模块在 `pi_module_on_data` 里收。
 - LAN 模式只连接固定 Pi 热点；不自动回退 BLE。
 - BLE/LAN 使用独立 build 目录。
 - 不把编译成功说成物理验收成功。
@@ -42,7 +44,7 @@
 
 | 名字 | 提供什么 |
 | --- | --- |
-| `appData` | 模块数据入口（v3 名称）。`moduleId`、`ready`、`schemaReady`、`lastError`；`records()`、`append(record, fields)`、`appendBatch`、`query(record, options)`、`series(record, field, spanMs, stepMs)`、`validateRecord`、`requestAdvice()` |
+| `appData` | 模块数据入口（v3 名称）。`moduleId`、`ready`、`schemaReady`、`lastError`；`records()`、`append(record, fields)`、`appendBatch`、`query(record, {from,to,limit})`、`series(record, field, {spanMs, stepMs})`、`validateRecord`、`requestAdvice()` |
 | `moduleData` | 同上，**兼容别名**，保留一个版本周期。新代码写 `appData` |
 | `appAdvice` | 建议通道。见下 |
 | `appNetwork` | 异步 HTTP(S)。`request({method,url,headers,bodyBase64,timeoutMs})` 返回 id，结果走 `finished(id, response)` 信号；`allowed`、`lastError` |
@@ -57,6 +59,81 @@
   页面调到的永远是子项列表。宿主因此用 `moduleData` / `appData`。
 - **`appFiles` 的写权限是申请的，不是默认给的**：`requestWriteAccess()` 之后等
   `writeGrantExpiresAt` 变化，写类操作才会通过。
+
+### 落库：页面必须自己写，宿主不会替你写
+
+这是新模块最容易漏、且**不会报任何错**的一步。
+
+- 固件侧 `emit_event` / `pi_module_sdk::publish` 发出去的是「上行一条记录」；
+- 宿主收到 `sample` 事件后只做两件事：更新 `sessionModel.data`（给页面显示）、
+  写一条老的单值历史；**不写 `module_records`**；
+- 真正入库的是模块页里的 `appData.append(record, fields)`。
+
+不做这一步的后果是连锁的：`appData.query()` 永远返回空 → 页面曲线空 →
+规则引擎的 5 分钟窗口没数据 → `appAdvice` 只会回 `NO_ADVICE` → 端→边遥测也没得发。
+
+推荐写法（模板已经内置）：
+
+```qml
+readonly property var incoming: sessionModel ? sessionModel.data : ({})
+
+function appendSample(silent) {
+    if (!page.dataReady) return false
+    const d = page.incoming || ({})
+    const fields = ({})
+    for (let i = 0; i < page.metrics.length; ++i) {
+        const key = page.metrics[i].key
+        const v = d[key]
+        if (v === undefined || v === null) continue
+        fields[key] = (typeof v === "boolean") ? v : Number(v)
+    }
+    if (Object.keys(fields).length === 0) return false
+    return !!(appData.append(page.sampleRecord, fields) || {}).ok
+}
+
+Timer {   // 30 s 一帧：5 分钟窗口开满 90 s 就够 3 条，满足规则默认 min_samples
+    interval: 30000; repeat: true; running: page.visible && page.dataReady
+    onTriggered: page.appendSample(true)
+}
+```
+
+两个容易踩的细节：
+- **字段名可能和固件发的不一样**。固件常用 `temperature_C`（历史命名），
+  manifest 的 `data_schema` 要全小写 `temperature_c`；这一步映射要在页面里显式做，
+  别指望自动对上。
+- **`recorded_at` 缺省用宿主接收时间**，一般不用填；只在回放历史数据时才自己给，
+  且必须落在 `[now-365d, now+5min]`，越界会被拒。
+
+### 固件侧的三条硬限制
+
+这三条都不在 manifest 里、也不会被 `validate` 检查出来，踩了才知道：
+
+1. **单条业务上行 ≤ 512 字节**。宿主 `LaneGate` 对每条业务消息限制 512B，
+   超出整条丢弃并置 `INVALID_MESSAGE`；而固件侧 `module_data_service_publish`
+   只限 65532，不会提前拦住你。字段多的模块要自己裁（啸天就是这么裁掉 `pin_hex` 的）。
+2. **`CONFIG_ESP_MAIN_TASK_STACK_SIZE` 至少 8192，在 `app_main` 里跑 mbedtls
+   生成证书要 16384**。ESP-IDF 5.5 默认只有 3584，照抄“运行期生成 TLS 身份”
+   那段示例而不改栈，表现为启动即 `A stack overflow in task main`。
+3. **业务数据要登录用户后才放行**。宿主侧 `LaneGate::requestSwitch` 在未登录/
+   未绑定用户时直接拒绝（只记 warning，模块侧完全无感）。联调顺序必须是
+   **先登录终端 → 再插模块/开模块页**，否则看到的是“数据发出去了但页面永远空”。
+
+### 数据胶囊 `summary`：不写，助手页只显示「已连接」
+
+manifest 的 `data_schema.records.<record>` 里可以声明 `summary`（1–3 个胶囊），
+助手页「已连接模块」那一行就靠它显示温湿度这类摘要：
+
+```json
+"summary": [
+  {"fields": ["temperature_c"], "format": "{temperature_c} ℃"},
+  {"fields": ["temperature_c", "humidity_rh"]}
+]
+```
+
+- `format` 用 `{字段名}` 占位；不写 `format` 就自动拼成「值 单位 · 值 单位」；
+- `stale_after`（秒，默认 600）控制胶囊多久变灰并补上采集时间；
+- **不写 `summary` 的模块不会报错**，只是助手页那一行永远只有状态词
+  （`已连接` / `暂无数据`），用户看不出这个模块在测什么。
 
 ### 建议通道 `appAdvice`
 
@@ -81,8 +158,17 @@ Connections {
 
 ### C++ 侧：`pi_host_services` 的九个回调
 
-宿主 `module_worker_main.cpp` 全部实现，但**老宿主的函数指针可能是空的**——调用前判空
-（`pi_module_sdk` 的封装已经替你做）。
+九个字段都在 `pi_module_api.h` 里，但**两种运行模式的能力不同**，不要按“全都能用”写代码：
+
+| 能力 | worker 模式（默认） | inproc 模式（`ORANGE_PI_MODULE_INPROCESS=1`） |
+| --- | --- | --- |
+| `send_data` / `emit_event` / `publish_event` | ✅ | ✅ |
+| `send_control` | ❌ 直接返回 -1（`module_worker_main.cpp:124`，明确拒绝而不是假装成功） | ✅ |
+| `publish_action` | ❌ 空实现（`:250`） | ✅ |
+| `network_request` / `file_request` / `data_directory` / `log` | ✅ | ✅ |
+
+**老宿主的函数指针可能是空的**——调用前判空（`pi_module_sdk` 的封装已经替你做）。
+依赖 `send_control` 或 `publish_action` 的模块，在默认部署下拿不到效果。
 
 | 回调 | 用途 |
 | --- | --- |
@@ -157,7 +243,6 @@ AI 只修改模块工程，不修改 SDK 内置协议组件。实现顺序：
 
 ```sh
 python3 module-devkit/module_devkit.py doctor
-python3 module-devkit/module_devkit.py test ./my-module
 python3 module-devkit/module_devkit.py validate ./my-module
 python3 module-devkit/module_devkit.py schema check ./my-module
 ```

@@ -68,7 +68,7 @@ QByteArray seal(const QByteArray &plaintext, const QByteArray &key32,
     if (!ctx) { setResult(result, Result::Malformed); return {}; }
 
     std::vector<unsigned char> cipher(size_t(plaintext.size()) + kTagBytes);
-    int len = 0;
+    int len = 0;  // AAD 的 EVP_EncryptUpdate 输出长度（out=nullptr，只作占位）
     int written = 0;
     bool ok = EVP_EncryptInit_ex(ctx, EVP_chacha20_poly1305(), nullptr, nullptr, nullptr) == 1
         && EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_AEAD_SET_IVLEN, kNonceBytes, nullptr) == 1
@@ -77,8 +77,7 @@ QByteArray seal(const QByteArray &plaintext, const QByteArray &key32,
                               reinterpret_cast<const unsigned char *>(nonce.constData())) == 1
         && EVP_EncryptUpdate(ctx, nullptr, &len,
                              reinterpret_cast<const unsigned char *>(aad.constData()),
-                             aad.size()) == 1
-        && (len == 0 || true);
+                             aad.size()) == 1;
     if (ok && !plaintext.isEmpty()) {
         ok = EVP_EncryptUpdate(ctx, cipher.data(), &written,
                                reinterpret_cast<const unsigned char *>(plaintext.constData()),

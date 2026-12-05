@@ -34,7 +34,7 @@
     "background": "#000000",
     "font": "Noto Sans CJK SC 12/14 + Roboto numeric 24/36, 4bpp grayscale",
     "wire_format": "RGB565 big-endian",
-    "canonical_project": "esp/S3_Pi_Module",
+    "canonical_project": "esp/modules/smart-planter",
     "native_pixel_tests": "passed",
     "firmware_compile": "passed",
     "flash": "verified by esptool",

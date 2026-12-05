@@ -16,6 +16,11 @@ struct libvlc_event_t;
 class VlcVideoItem : public QQuickPaintedItem {
     Q_OBJECT
     Q_PROPERTY(QUrl source READ source WRITE setSource NOTIFY sourceChanged)
+    // 网页视频直链普遍校验 Referer/User-Agent（国内站点九成如此），不补这两项
+    // 就是一律 403。libVLC 本身支持 :http-referrer / :http-user-agent，
+    // 这里只是把它们暴露给 QML。
+    Q_PROPERTY(QString httpReferer READ httpReferer WRITE setHttpReferer NOTIFY httpRefererChanged)
+    Q_PROPERTY(QString userAgent READ userAgent WRITE setUserAgent NOTIFY userAgentChanged)
     Q_PROPERTY(qint64 position READ position WRITE setPosition NOTIFY statusChanged)
     Q_PROPERTY(qint64 duration READ duration NOTIFY statusChanged)
     Q_PROPERTY(bool playing READ playing NOTIFY statusChanged)
@@ -30,6 +35,10 @@ public:
     explicit VlcVideoItem(QQuickItem *parent = nullptr);
     ~VlcVideoItem() override;
     QUrl source() const { return source_; }
+    QString httpReferer() const { return httpReferer_; }
+    void setHttpReferer(const QString &value) { if (httpReferer_ == value) return; httpReferer_ = value; emit httpRefererChanged(); }
+    QString userAgent() const { return userAgent_; }
+    void setUserAgent(const QString &value) { if (userAgent_ == value) return; userAgent_ = value; emit userAgentChanged(); }
     void setSource(const QUrl &source);
     qint64 position() const { return position_; }
     void setPosition(qint64 position);
@@ -51,6 +60,8 @@ public:
     void paint(QPainter *painter) override;
 signals:
     void sourceChanged();
+    void httpRefererChanged();
+    void userAgentChanged();
     void statusChanged();
     void volumeChanged();
     void mutedChanged();
@@ -72,6 +83,8 @@ private:
     QTimer timer_;
     QTimer outputRestartTimer_;
     QUrl source_;
+    QString httpReferer_;
+    QString userAgent_;
     qint64 position_ = 0, duration_ = 0;
     bool playing_ = false, loading_ = false, seekable_ = false, muted_ = false;
     int outputHeight_ = 480;

@@ -146,10 +146,15 @@ Item {
         QVERIFY(host.hasPage());
         auto *item = qobject_cast<QQuickItem *>(host.page());
         QVERIFY(item);
-        // 页面必须真的挂进容器并占满尺寸，否则用户看到的是空白。
+        // 页面必须真的挂进容器；宽度跟随容器，高度按页面自己的 implicitHeight 取。
+        // 宿主的容器在 Flickable 的 ColumnLayout 里，是被子项撑开的：把页面高度
+        // 写成容器高度会形成绑定环，长页面会塌成一条、外层也滚不动。
         QCOMPARE(item->parentItem(), container);
         QCOMPARE(item->width(), 1024.0);
-        QCOMPARE(item->height(), 600.0);
+        QCOMPARE(item->height(), 120.0);
+        // 内容变长（implicitHeight 变化）时高度要跟着长。
+        item->setImplicitHeight(240);
+        QTRY_COMPARE(item->height(), 240.0);
         QVERIFY(host.lastError().isEmpty());
     }
 
@@ -262,6 +267,39 @@ Item {
         QCOMPARE(host.page()->property("apiScope").toString(), api.scope());
     }
 
+    // 回归：v16 发现 factory 只赋值不调用，生产路径 appData/appAdvice 永不注册。
+    void dataApiFactoryIsUsedOnLoad()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QFile page(dir.filePath("Factory.qml"));
+        QVERIFY(page.open(QIODevice::WriteOnly));
+        page.write(R"(
+import QtQuick
+Item {
+    property bool apiVisible: typeof appData !== "undefined" && appData !== null
+    property string apiScope: apiVisible ? appData.scope : ""
+}
+)");
+        page.close();
+
+        ModulePageHost host;
+        ModuleDataApi api(82, QStringLiteral("fence-slot0"));
+        int calls = 0;
+        host.setDataApiFactory([&](const QString &instance) -> QObject * {
+            ++calls;
+            if (instance == QLatin1String("fence-slot0")) return &api;
+            return nullptr;
+        });
+        host.setNetworkInstance(QStringLiteral("fence-slot0"));
+        QObject model;
+        QVERIFY2(host.load(QUrl::fromLocalFile(dir.filePath("Factory.qml")), &model, {}),
+                 qPrintable(host.lastError()));
+        QCOMPARE(calls, 1);
+        QCOMPARE(host.page()->property("apiVisible").toBool(), true);
+        QCOMPARE(host.page()->property("apiScope").toString(), api.scope());
+    }
+
     // 回归：SessionModel 更新必须真的驱动模块页绑定。
     // 曾经因页面声明同名属性遮蔽 context property，页面永远拿到 null。
     void sessionModelUpdateReachesPageBinding()
@@ -334,6 +372,7 @@ Item {
     property bool networkAllowed: hasNetwork && appNetwork.allowed
     property bool hasFiles: typeof appFiles !== "undefined"
     property bool fileAllowed: hasFiles && appFiles.allowed
+    property bool attachments: hasFiles && appFiles.attachments
     property string appRoot: hasFiles ? appFiles.appRoot : ""
 }
 )");
@@ -360,7 +399,13 @@ Item {
                  qPrintable(host.lastError()));
         QCOMPARE(host.page()->property("networkAllowed").toBool(), true);
         QCOMPARE(host.page()->property("fileAllowed").toBool(), true);
+        QCOMPARE(host.page()->property("attachments").toBool(), false);
         QVERIFY(!host.page()->property("appRoot").toString().isEmpty());
+        // 方案 §4.4：data_schema 声明 attachments 后才放开附件目录。
+        host.setAttachments(true);
+        QVERIFY2(host.load(QUrl::fromLocalFile(dir.filePath("AppApi.qml")), &model, {}),
+                 qPrintable(host.lastError()));
+        QCOMPARE(host.page()->property("attachments").toBool(), true);
     }
 
 };

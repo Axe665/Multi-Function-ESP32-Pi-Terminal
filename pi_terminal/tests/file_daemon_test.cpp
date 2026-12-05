@@ -1,5 +1,6 @@
 // 文件 daemon 边界：token、家目录只读、app 数据根可写、敏感路径拒绝。
 #include <QtTest>
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
@@ -170,6 +171,104 @@ private slots:
         QCOMPARE(wrong.value(QStringLiteral("ok")).toBool(), false);
     }
 
+
+    // 缺陷 1 回归：readyRead 回调里 delete socket 会让 daemon 在回调返回后访问已释放
+    // 对象（UAF）。只要 4 字节头声明 32 MiB（> kMaxFrameBytes 24 MiB）就能触发。
+    // 判据：daemon 进程必须存活并能继续服务。修复前 Qt 6.4.x 上这里直接崩溃；
+    // 较新的 Qt 因信号发射栈持有 connectionData 引用，可能只表现为静默 UAF，
+    // 所以保留多轮触发，让目标机 / 更严格的分配器下的崩溃可稳定复现。
+    void oversizedFrameHeaderKeepsDaemonAlive()
+    {
+        QByteArray header(4, Qt::Uninitialized);
+        qToLittleEndian<quint32>(quint32(32) * 1024 * 1024, header.data());
+        for (int i = 0; i < 64; ++i) {
+            QLocalSocket socket;
+            socket.connectToServer(socketPath());
+            if (!socket.waitForConnected(2000)) break;
+            socket.write(header);
+            socket.waitForBytesWritten(1000);
+            socket.waitForDisconnected(1000);
+            QCoreApplication::processEvents();
+        }
+        // 关键断言：修复前 daemon 在超限分支里被同步 delete，进程会在这里崩掉。
+        QTRY_VERIFY_WITH_TIMEOUT(daemon_.state() == QProcess::Running, 2000);
+
+        // 超限连接之后 daemon 仍能服务正常请求（同一进程未被拖死）。
+        FileApiBroker broker;
+        const QString appRoot = broker.appDataRoot(QStringLiteral("example.device"));
+        const QJsonObject stat = broker.requestSync(
+            QStringLiteral("stat"),
+            {{QStringLiteral("path"), dir_.filePath("home/readme.txt")},
+             {QStringLiteral("appRoot"), appRoot}});
+        QVERIFY2(stat.value(QStringLiteral("ok")).toBool(),
+                 qPrintable(stat.value(QStringLiteral("error")).toString()));
+    }
+
+    // 缺陷 2 回归：read 长度超 1 MiB 必须明确报 TOO_LARGE，不能静默 clamp。
+    void readOverChunkLimitIsRejected()
+    {
+        FileApiBroker broker;
+        const QString appRoot = broker.appDataRoot(QStringLiteral("example.device"));
+        const QString path = appRoot + QStringLiteral("/chunk.bin");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(QByteArray(64, 'x'));
+        file.close();
+
+        const QJsonObject over = broker.requestSync(
+            QStringLiteral("read"),
+            {{QStringLiteral("path"), path},
+             {QStringLiteral("appRoot"), appRoot},
+             {QStringLiteral("length"), static_cast<double>(FileProtocol::kMaxChunkBytes + 1)}});
+        QCOMPARE(over.value(QStringLiteral("ok")).toBool(), false);
+        QVERIFY2(over.value(QStringLiteral("error")).toString().contains(QStringLiteral("TOO_LARGE")),
+                 qPrintable(over.value(QStringLiteral("error")).toString()));
+
+        // 上限值本身仍然可用（文档 §4.4：单块 1 MiB）。
+        const QJsonObject limit = broker.requestSync(
+            QStringLiteral("read"),
+            {{QStringLiteral("path"), path},
+             {QStringLiteral("appRoot"), appRoot},
+             {QStringLiteral("length"), static_cast<double>(FileProtocol::kMaxChunkBytes)}});
+        QVERIFY2(limit.value(QStringLiteral("ok")).toBool(),
+                 qPrintable(limit.value(QStringLiteral("error")).toString()));
+        QCOMPARE(QByteArray::fromBase64(
+                     limit.value(QStringLiteral("dataBase64")).toString().toLatin1()).size(),
+                 64);
+    }
+
+    // 缺陷 3 回归：list 必须有条目上限（4096）并返回 truncated，与 exportL0 的
+    // 5000 + truncated 风格一致，避免大目录把响应撑到 24 MiB 帧上限以上。
+    void listIsBoundedAndReportsTruncation()
+    {
+        FileApiBroker broker;
+        const QString appRoot = broker.appDataRoot(QStringLiteral("list.app"));
+        const QString many = appRoot + QStringLiteral("/many");
+        QVERIFY(QDir().mkpath(many));
+        const int count = 4200;  // > 4096 上限
+        for (int i = 0; i < count; ++i) {
+            QFile file(many + QStringLiteral("/f%1").arg(i));
+            QVERIFY2(file.open(QIODevice::WriteOnly), qPrintable(file.errorString()));
+            file.close();
+        }
+
+        const QJsonObject listing = broker.requestSync(
+            QStringLiteral("list"),
+            {{QStringLiteral("path"), many}, {QStringLiteral("appRoot"), appRoot}});
+        QVERIFY2(listing.value(QStringLiteral("ok")).toBool(),
+                 qPrintable(listing.value(QStringLiteral("error")).toString()));
+        QCOMPARE(listing.value(QStringLiteral("entries")).toArray().size(), 4096);
+        QCOMPARE(listing.value(QStringLiteral("truncated")).toBool(), true);
+
+        // 小目录不应误报截断。
+        const QJsonObject small = broker.requestSync(
+            QStringLiteral("list"),
+            {{QStringLiteral("path"), appRoot}, {QStringLiteral("appRoot"), appRoot}});
+        QVERIFY2(small.value(QStringLiteral("ok")).toBool(),
+                 qPrintable(small.value(QStringLiteral("error")).toString()));
+        QCOMPARE(small.value(QStringLiteral("entries")).toArray().size(), 1);
+        QCOMPARE(small.value(QStringLiteral("truncated")).toBool(), false);
+    }
 
     void forgedCapabilityIsRejected()
     {

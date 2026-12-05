@@ -226,6 +226,33 @@ Settings *BrowserApplication::getSettings()
     return m_settings;
 }
 
+void BrowserApplication::switchUserStorage(const QString &rootDir)
+{
+    if (!m_settings || rootDir.trimmed().isEmpty())
+        return;
+
+    m_settings->setStorageRoot(rootDir);
+
+    // std::bind 在这里是**立即**求值 getPathValue() 的（路径作为参数被拷进
+    // factory），所以改完 StoragePath 必须重新注册 factory，否则新 worker 还是
+    // 打开旧用户的库文件。
+    m_databaseScheduler.replaceWorker(
+        "BookmarkStore",
+        std::bind(DatabaseFactory::createDBWorker<BookmarkStore>,
+                  m_settings->getPathValue(BrowserSetting::BookmarkPath)));
+    m_databaseScheduler.replaceWorker(
+        "HistoryStore",
+        std::bind(DatabaseFactory::createDBWorker<HistoryStore>,
+                  m_settings->getPathValue(BrowserSetting::HistoryPath)));
+
+    // 两个 reload 都只是往同一队列 post 任务：队列 FIFO + swap 优先，
+    // 所以它们一定在新 worker 建好之后执行。
+    if (m_bookmarkManager)
+        m_bookmarkManager->reloadFromStore();
+    if (m_historyMgr)
+        m_historyMgr->reloadFromStore();
+}
+
 DownloadManager *BrowserApplication::getDownloadManager()
 {
     return m_downloadMgr;

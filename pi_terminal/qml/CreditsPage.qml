@@ -2,63 +2,135 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// 「开发者与感谢」二级页：从「关于本机」里滑入的名单页。
+// 「开源与致谢」二级页。
 //
-// 结构（2026-11-01 与用户确认）：
-// - 一次滑入，页内用 M3 分段控件在「开发者 / 感谢」之间切换，不拆第二层导航；
-// - 每条是列表行：编号徽章 + 姓名 + 右侧组标签，按组放进一张卡片；
-// - 动画沿用 RightSlidePage 的 240ms OutCubic（同开发者选项/关于本机）；
-//   页内切换只做一次 180ms 的淡入位移，不逐行入场。
-// - 名单先写占位数据（开发人员 1–6、感谢人员 1–6），换真名只改下面两个数组。
+// 形态参考 AOSP 的「法律信息」与 GNOME 的 Credits：一页纵向滚到底，
+// 分组标题 + 行，不堆圆角卡片。许可证只标 SPDX 标识，按授权族上色——
+// 扫一眼能看出这台设备用了哪几类授权（GPL 族蓝、Apache 橙、MIT 绿、BSD 紫）。
+//
+// 收录原则不变：来源与授权可确认的才写；仓库缺许可证文本属于分发问题，
+// 记在 docs/THIRD-PARTY-CREDITS.md，这里不用「未确认」占位。
 RightSlidePage {
     id: root
     objectName: "creditsPage"
 
-    // 占位名单：badge 之后可换成真实姓名的首字，tag 是右侧的组标签。
-    property var developers: [
-        { name: I18n.t("开发人员 1"), badge: "1", tag: I18n.t("开发") },
-        { name: I18n.t("开发人员 2"), badge: "2", tag: I18n.t("开发") },
-        { name: I18n.t("开发人员 3"), badge: "3", tag: I18n.t("开发") },
-        { name: I18n.t("开发人员 4"), badge: "4", tag: I18n.t("开发") },
-        { name: I18n.t("开发人员 5"), badge: "5", tag: I18n.t("开发") },
-        { name: I18n.t("开发人员 6"), badge: "6", tag: I18n.t("开发") }
-    ]
-    property var thanks: [
-        { name: I18n.t("感谢人员 1"), badge: "1", tag: I18n.t("致谢") },
-        { name: I18n.t("感谢人员 2"), badge: "2", tag: I18n.t("致谢") },
-        { name: I18n.t("感谢人员 3"), badge: "3", tag: I18n.t("致谢") },
-        { name: I18n.t("感谢人员 4"), badge: "4", tag: I18n.t("致谢") },
-        { name: I18n.t("感谢人员 5"), badge: "5", tag: I18n.t("致谢") },
-        { name: I18n.t("感谢人员 6"), badge: "6", tag: I18n.t("致谢") }
-    ]
-
-    // 0 = 开发者，1 = 感谢。分组各自一个强调色：蓝=工程、紫=致谢，
-    // 两者都取自项目现有色板（设备信息卡 / 运行记录卡），不新增颜色。
-    property int tab: 0
-    readonly property color groupColor: tab === 0 ? "#4c9dff" : "#ad8cff"
-    readonly property var rows: tab === 0 ? developers : thanks
-
-    width: parent ? parent.width : 0
-    height: parent ? parent.height : 0
-
-    // 彩蛋：本页由「关于本机」连点版本号放出；「取消」把入口一起收回，
-    // 与只关页面的返回箭头区分开。
+    // 兼容宿主：AboutDevicePage 用它把彩蛋入口一并收回。
     signal cancelRequested()
 
-    onOpenChanged: {
-        if (open) {
-            tab = 0
-            Qt.callLater(function() { pageFlick.contentY = 0 })
+    // ---- 向个人，团体与组织：开发者 / 致谢者 / 素材与内容创作者 ----
+    property var peopleGroups: [
+        {
+            key: "developers", name: I18n.t("开发者"), icon: "developer_board", color: "#4c9dff",
+            rows: [
+                // 2026-12-02：开发者名单改为 GitHub 账号形式（保留 @ 前缀，便于对上仓库）。
+                // badge 取首字符，与原来中文姓氏取姓的做法一致。
+                { name: "@Axe665", badge: "A", tag: I18n.t("开发") },
+                { name: "@SomaRia-Meta", badge: "S", tag: I18n.t("开发") },
+                { name: "@2644573550-code", badge: "2", tag: I18n.t("开发") },
+                { name: "@gggitj", badge: "G", tag: I18n.t("开发") }
+            ]
+        },
+        {
+            key: "material", name: I18n.t("素材与内容创作者"), icon: "image", color: "#ff9d37",
+            rows: [
+                { name: I18n.t("上海鹰角网络科技有限公司"), badge: "方", tag: I18n.t("桌宠角色") },
+                { name: I18n.t("《うちゅうのふしぎ》原曲作者及权利方"), badge: "音", tag: I18n.t("测试铃声") },
+                { name: I18n.t("Microsoft"), badge: "语", tag: I18n.t("合成语音") },
+                { name: I18n.t("角色音色各权利方"), badge: "声", tag: I18n.t("克隆音色") }
+            ]
         }
+    ]
+
+    // ---- 向开源：按类别分二级 ----
+    property var openSourceGroups: [
+        {
+            key: "platform", name: I18n.t("平台与框架"), icon: "memory", color: "#4c9dff",
+            items: [
+                { name: "Qt 6", version: "6.5.3", license: "LGPLv3", note: I18n.t("全部界面、网络、媒体与蓝牙") },
+                { name: "Qt WebEngine", version: "6.5.3", license: "LGPLv3", note: I18n.t("内置浏览器与网页渲染（含 Chromium）") },
+                { name: "ESP-IDF", version: "5.5.4", license: "Apache-2.0", note: I18n.t("模块固件构建框架") },
+                { name: "FreeRTOS", version: "IDF", license: "MIT", note: I18n.t("模块固件实时调度") },
+                { name: "lwIP", version: "IDF", license: "BSD-3", note: I18n.t("模块固件网络协议栈") },
+                { name: "NimBLE", version: "IDF", license: "Apache-2.0", note: I18n.t("模块蓝牙业务面") },
+                { name: "LVGL", version: "8.4.0", license: "MIT", note: I18n.t("模块屏幕界面") },
+                { name: "cJSON", version: "IDF", license: "MIT", note: I18n.t("模块 JSON 编解码") },
+                { name: "mbedTLS", version: "固件侧", license: "Apache-2.0", note: I18n.t("模块 TLS 与协议向量") }
+            ]
+        },
+        {
+            key: "libraries", name: I18n.t("开源库"), icon: "extension", color: "#4fd4a4",
+            items: [
+                { name: "Viper-Browser", version: "1.0.0", license: "GPL-3.0", note: I18n.t("浏览器内核：请求过滤、书签、历史") },
+                { name: "CMU Flite", version: "2.2", license: "BSD", note: I18n.t("中文语音合成引擎") },
+                { name: "llama.cpp", version: "0.9.0", license: "MIT", note: I18n.t("端侧推理运行时") },
+                { name: "SQLite", version: "3.50.4", license: "公共领域", note: I18n.t("浏览器内置数据库") },
+                { name: "SQLCipher", version: "3.4.1", license: "BSD-3", note: I18n.t("加密用户库与审计日志") },
+                { name: "OpenSSL", version: "3.0.13", license: "Apache-2.0", note: I18n.t("加密、密钥派生与证书") },
+                { name: "mbedTLS", version: "2.28.8", license: "Apache-2.0", note: I18n.t("主机身份与设备配对") },
+                { name: "GStreamer", version: "1.22 / 1.24", license: "LGPL-2.0+", note: I18n.t("音视频解码管线") },
+                { name: "GLib", version: "2.80.0", license: "LGPL-2.1+", note: I18n.t("GStreamer 底层依赖") },
+                { name: "libvlc", version: "3.x", license: "LGPL-2.1+", note: I18n.t("本地视频播放后端") },
+                { name: "@neteaseapireborn/api", version: "4.29.7", license: "MIT", note: I18n.t("本地音乐 API 服务") }
+            ]
+        },
+        {
+            key: "data", name: I18n.t("数据与词典"), icon: "text_snippet", color: "#ffbd54",
+            items: [
+                { name: "Rime pinyin-simp", version: "—", license: "Apache-2.0", note: I18n.t("拼音字表（源自 Android 拼音输入法）") },
+                { name: "PyPinyin", version: "0.55.0", license: "MIT", note: I18n.t("词组拼音表") },
+                { name: "jieba", version: "—", license: "MIT", note: I18n.t("词频排序数据") },
+                { name: "pinyin-data", version: "—", license: "MIT", note: I18n.t("单字读音与常用音") },
+                { name: "phrase-pinyin-data", version: "—", license: "MIT", note: I18n.t("词组读音与纠正") },
+                { name: "Gemma 3 270M", version: "270M", license: "Gemma 条款", note: I18n.t("建议文案的语言模型底座") }
+            ]
+        },
+        {
+            key: "assets", name: I18n.t("字体与图标"), icon: "image", color: "#d889e8",
+            items: [
+                { name: "Google Sans", version: "—", license: "OFL 1.1", note: I18n.t("终端主字体") },
+                { name: "Roboto", version: "—", license: "Apache-2.0", note: I18n.t("模块屏幕数字字体") },
+                { name: "Noto Sans CJK SC", version: "2.004", license: "OFL 1.1", note: I18n.t("模块屏幕中文字体") },
+                { name: "Material Icons Round", version: "205 枚", license: "Apache-2.0", note: I18n.t("界面与状态图标") }
+            ]
+        },
+        {
+            key: "services", name: I18n.t("外部服务"), icon: "cloud", color: "#35a9ff",
+            items: [
+                { name: "Open-Meteo", version: "—", license: "CC BY 4.0", note: I18n.t("天气数据（默认）") },
+                { name: "MET Norway", version: "—", license: "CC BY 4.0", note: I18n.t("天气数据（默认备选）") },
+                { name: "OpenWeatherMap", version: "—", license: "CC BY-SA 4.0", note: I18n.t("天气数据（可选，需密钥）") },
+                { name: "百度", version: "—", license: I18n.t("服务条款"), note: I18n.t("浏览器默认首页与搜索") },
+                { name: "timeapi.io", version: "—", license: I18n.t("公开服务"), note: I18n.t("网络校时") },
+                { name: "Cloudflare", version: "—", license: I18n.t("服务条款"), note: I18n.t("网络校时备选") },
+                { name: "best-fan/iptv-sources", version: "—", license: I18n.t("第三方聚合"), note: I18n.t("网络电视源（非官方授权，仅个人使用）") },
+                { name: "网易云音乐", version: "—", license: I18n.t("服务条款"), note: I18n.t("在线音乐内容") }
+            ]
+        },
+        {
+            key: "tools", name: I18n.t("工具与参考"), icon: "build", color: "#8f7bff",
+            items: [
+                { name: "Anatomy", version: "—", license: "MIT", note: I18n.t("展示图的等轴测几何生成") },
+                { name: "YesPlayMusic", version: "0.4.11", license: "MIT", note: I18n.t("播放器交互参考（不参与构建）") },
+                { name: "Spine Runtime", version: "3.8.99", license: I18n.t("商业授权"), note: I18n.t("桌宠图集离线导出") },
+                { name: "libGDX", version: "1.12.1", license: "Apache-2.0", note: I18n.t("桌宠导出工具") }
+            ]
+        }
+    ]
+
+    // SPDX 标识 → 颜色。同一授权族用同一个色，跨分组也能横向比较。
+    function licenseColor(id) {
+        const k = String(id || "").toLowerCase()
+        if (k.indexOf("lgpl") >= 0 || k.indexOf("gpl") >= 0) return "#4c9dff"
+        if (k.indexOf("apache") >= 0) return "#ff9d37"
+        if (k.indexOf("mit") >= 0) return "#4fd4a4"
+        if (k.indexOf("bsd") >= 0) return "#8f7bff"
+        if (k.indexOf("isc") >= 0 || k.indexOf("zlib") >= 0) return "#27b7c5"
+        return Theme.outline
+    }
+    function versionText() {
+        return Qt.application.version !== "" ? Qt.application.version : "—"
     }
 
-    Shortcut {
-        sequence: "Escape"
-        enabled: root.open
-        onActivated: root.closeRequested()
-    }
-
-    // 与「关于本机」同一套外壳：外层直角底防漏色，内层圆角面板画边框。
     Rectangle {
         anchors.fill: parent
         radius: Theme.shapeLarge
@@ -66,219 +138,281 @@ RightSlidePage {
         antialiasing: true
     }
 
-    Rectangle {
+    Flickable {
         anchors.fill: parent
         anchors.margins: Theme.gap
-        radius: Theme.shapeLarge
-        color: Theme.surface
-        border.color: Theme.outlineVariant
-        border.width: 1
         clip: true
+        contentWidth: width
+        contentHeight: column.implicitHeight
+        boundsBehavior: Flickable.StopAtBounds
+        flickableDirection: Flickable.VerticalFlick
+        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
-        Column {
-            id: header
-            x: Theme.gap
-            y: Theme.gap
-            width: Math.max(1, parent.width - Theme.gap * 2)
+        ColumnLayout {
+            id: column
+            width: parent.width
             spacing: Theme.gap
 
-            Row {
-                width: header.width
-                height: Math.max(Theme.hit, backButton.height)
-
+            // ---- 返回 ----
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: Theme.gap / 2
                 IconButton {
-                    id: backButton
                     objectName: "creditsBack"
                     iconName: "arrow_back"
                     label: I18n.t("返回")
-                    onClicked: root.closeRequested()
+                    // 现在这一页默认是游戏，列表是从游戏里点「查看致谢」进来的：
+                    // 返回就是回游戏，关页由游戏的「退出」负责。
+                    onClicked: breakout.opened = true
                 }
-                CarText {
-                    width: Math.max(1, header.width - backButton.width - cancelButton.width)
-                    height: parent.height
-                    leftPadding: Theme.gap / 2
-                    verticalAlignment: Text.AlignVCenter
-                    heading: true
-                    text: I18n.t("开发者与感谢")
-                    elide: Text.ElideRight
-                }
-                CarButton {
-                    id: cancelButton
-                    objectName: "creditsCancel"
-                    text: I18n.t("取消")
-                    onClicked: root.cancelRequested()
-                }
+                CarText { Layout.fillWidth: true; heading: true; text: I18n.t("开源与致谢"); elide: Text.ElideRight }
             }
 
-            // M3 分段控件：一个胶囊底槽 + 两个等宽分段，选中段填充组色。
-            Rectangle {
-                id: segmented
-                width: header.width
-                height: 56 * Theme.scaleFactor
-                radius: height / 2
-                color: Theme.surfaceContainer
-                border.width: 1
-                border.color: Theme.outlineVariant
-
-                Row {
-                    anchors.fill: parent
-                    anchors.margins: 5 * Theme.scaleFactor
-                    spacing: 5 * Theme.scaleFactor
-
-                    Repeater {
-                        model: [I18n.t("开发者"), I18n.t("感谢")]
-                        delegate: Rectangle {
-                            id: segment
-                            required property string modelData
-                            required property int index
-                            width: (segmented.width - 15 * Theme.scaleFactor) / 2
-                            height: parent.height
-                            radius: height / 2
-                            color: root.tab === index ? root.groupColor : "transparent"
-                            Behavior on color {
-                                ColorAnimation { duration: 160; easing.type: Easing.OutCubic }
-                            }
-                            CarText {
-                                anchors.centerIn: parent
-                                text: segment.modelData
-                                fontPixelSize: Theme.fontLabel
-                                color: root.tab === index ? Theme.textOn(root.groupColor) : Theme.outline
-                            }
-                            MouseArea {
-                                anchors.fill: parent
-                                onClicked: root.tab = segment.index
-                            }
-                        }
+            // ---- 应用信息 ----
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.topMargin: Theme.gap / 2
+                spacing: Theme.gap
+                Rectangle {
+                    Layout.preferredWidth: 64 * Theme.scaleFactor
+                    Layout.preferredHeight: width
+                    radius: Theme.shapeMedium
+                    color: Qt.darker(Theme.accent, 2.4)
+                    border.width: 1
+                    border.color: Qt.lighter(Theme.accent, 1.2)
+                    MaterialIcon {
+                        anchors.centerIn: parent
+                        width: 32 * Theme.scaleFactor; height: width
+                        name: "settings"; light: true
+                    }
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 2
+                    CarText {
+                        Layout.fillWidth: true
+                        text: "Multi-Function ESP32 Pi Terminal"
+                        fontPixelSize: Theme.fontStrong
+                        elide: Text.ElideRight
+                    }
+                    CarText {
+                        Layout.fillWidth: true
+                        text: I18n.t("版本") + " " + root.versionText()
+                        fontPixelSize: Theme.fontCaption
+                        color: Theme.outline
+                    }
+                    CarText {
+                        Layout.fillWidth: true
+                        text: I18n.t("本机使用的开源组件与本机开发人员，排名不分先后。各组件按自己的许可证分发。")
+                        fontPixelSize: Theme.fontCaption
+                        color: Theme.outline
+                        wrapMode: Text.Wrap
                     }
                 }
             }
-        }
 
-        Flickable {
-            id: pageFlick
-            objectName: "creditsFlick"
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.top: header.bottom
-            anchors.bottom: parent.bottom
-            anchors.margins: Theme.gap
-            anchors.topMargin: Theme.gap / 2
-            clip: true
-            contentWidth: width
-            // 内容不足一屏时也不要出现滚动条（AsNeeded 仍会按更大的一边判定）。
-            contentHeight: Math.max(pageFlick.height, content.implicitHeight)
-            boundsBehavior: Flickable.StopAtBounds
-            flickableDirection: Flickable.VerticalFlick
-            ScrollBar.vertical: ScrollBar {
-                objectName: "creditsScrollBar"
-                policy: ScrollBar.AsNeeded
-                // Qt 6.5 的 AsNeeded 在 contentHeight 恰好等于 height 时仍可能
-                // 保持可见（size 由 0 变成 1 的那一帧没重新评估）。名单在一屏
-                // 内时显式隐藏，超出一屏再交给 policy 显示。
-                visible: pageFlick.contentHeight > pageFlick.height + 1
-                implicitWidth: 12 * Theme.scaleFactor
-                contentItem: Rectangle {
-                    implicitWidth: 4 * Theme.scaleFactor
-                    radius: Theme.shapeFull
-                    color: Theme.outline
-                }
-            }
+            Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.outlineVariant }
 
-            Column {
-                id: content
-                width: pageFlick.width
-                spacing: Theme.gap
+            // ---- 本机开发 ----
+            Repeater {
+                model: root.peopleGroups
+                delegate: ColumnLayout {
+                    id: peopleGroup
+                    required property var modelData
+                    Layout.fillWidth: true
+                    spacing: 0
 
-                CarText {
-                    width: content.width
-                    text: root.tab === 0
-                          ? I18n.t("COUNT 位开发者").replace("COUNT", String(root.developers.length))
-                          : I18n.t("COUNT 位致谢者").replace("COUNT", String(root.thanks.length))
-                    subdued: true
-                    fontPixelSize: Theme.fontCaption
-                }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Layout.topMargin: Theme.gap / 2
+                        Layout.bottomMargin: 4
+                        spacing: Theme.gap / 2
+                        MaterialIcon {
+                            Layout.preferredWidth: 16 * Theme.scaleFactor
+                            Layout.preferredHeight: 16 * Theme.scaleFactor
+                            name: peopleGroup.modelData.icon; light: true
+                        }
+                        CarText {
+                            Layout.fillWidth: true
+                            text: peopleGroup.modelData.name
+                            fontPixelSize: Theme.fontLabel
+                            color: Theme.outline
+                        }
+                        CarText {
+                            text: peopleGroup.modelData.rows.length + I18n.t(" 人")
+                            fontPixelSize: Theme.fontCaption
+                            color: Theme.outline
+                        }
+                    }
 
-                // 名单卡片：一组一张，条目之间用发丝线分隔（最后一条不画）。
-                Rectangle {
-                    id: card
-                    width: content.width
-                    height: listColumn.implicitHeight + Theme.gap * 2
-                    radius: Theme.shapeLarge
-                    color: Theme.surface
-                    border.width: 1
-                    border.color: Theme.outlineVariant
-                    opacity: 1
+                    Repeater {
+                        model: peopleGroup.modelData.rows
+                        delegate: Item {
+                            required property var modelData
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 52 * Theme.scaleFactor
 
-                    Column {
-                        id: listColumn
-                        x: Theme.gap
-                        y: Theme.gap
-                        width: Math.max(1, card.width - Theme.gap * 2)
-                        spacing: 0
-
-                        Repeater {
-                            model: root.rows
-                            delegate: Item {
-                                id: row
-                                required property var modelData
-                                required property int index
-                                width: listColumn.width
-                                height: 72 * Theme.scaleFactor
-
+                            RowLayout {
+                                anchors.fill: parent
+                                spacing: Theme.gap
                                 Rectangle {
-                                    id: badge
-                                    width: 44 * Theme.scaleFactor
-                                    height: width
-                                    anchors.left: parent.left
-                                    anchors.verticalCenter: parent.verticalCenter
+                                    Layout.preferredWidth: 36 * Theme.scaleFactor
+                                    Layout.preferredHeight: width
                                     radius: width / 2
-                                    color: Qt.darker(root.groupColor, 2.4)
-                                    border.width: 1
-                                    border.color: root.groupColor
+                                    color: Qt.darker(peopleGroup.modelData.color, 2.4)
+                                    border.color: Qt.lighter(peopleGroup.modelData.color, 1.2)
                                     CarText {
                                         anchors.centerIn: parent
-                                        text: row.modelData.badge
+                                        text: modelData.badge
                                         fontPixelSize: Theme.fontLabel
-                                        color: root.groupColor
                                     }
                                 }
-
                                 CarText {
-                                    id: personName
-                                    anchors.left: badge.right
-                                    anchors.leftMargin: Theme.gap
-                                    anchors.right: tagText.left
-                                    anchors.rightMargin: Theme.gap
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    text: row.modelData.name
-                                    fontPixelSize: Theme.fontStrong
-                                    color: Theme.foreground
+                                    Layout.fillWidth: true
+                                    text: modelData.name
+                                    fontPixelSize: Theme.fontLabel
                                     elide: Text.ElideRight
                                 }
-
                                 CarText {
-                                    id: tagText
-                                    anchors.right: parent.right
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    text: row.modelData.tag
+                                    text: modelData.tag
                                     fontPixelSize: Theme.fontCaption
                                     color: Theme.outline
                                 }
-
-                                Rectangle {
-                                    visible: row.index < root.rows.length - 1
-                                    anchors.left: badge.right
-                                    anchors.leftMargin: Theme.gap
-                                    anchors.right: parent.right
-                                    anchors.bottom: parent.bottom
-                                    height: 1
-                                    color: Theme.outlineVariant
-                                }
+                            }
+                            Rectangle {
+                                anchors.bottom: parent.bottom
+                                width: parent.width
+                                height: 1
+                                color: Theme.outlineVariant
                             }
                         }
                     }
                 }
             }
+
+            Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.outlineVariant }
+
+            // ---- 开源软件 ----
+            CarText {
+                Layout.fillWidth: true
+                Layout.topMargin: Theme.gap / 2
+                text: I18n.t("开源软件")
+                fontPixelSize: Theme.fontLabel
+                color: Theme.outline
+            }
+            CarText {
+                Layout.fillWidth: true
+                text: I18n.t("SPDX 标识对应各自的许可证；LGPL 族蓝色、Apache 橙色、MIT 绿色、BSD 紫色。")
+                fontPixelSize: Theme.fontCaption
+                color: Theme.outline
+                wrapMode: Text.Wrap
+            }
+
+            Repeater {
+                model: root.openSourceGroups
+                delegate: ColumnLayout {
+                    id: osGroup
+                    required property var modelData
+                    Layout.fillWidth: true
+                    spacing: 0
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Layout.topMargin: Theme.gap
+                        Layout.bottomMargin: 4
+                        spacing: Theme.gap / 2
+                        MaterialIcon {
+                            Layout.preferredWidth: 16 * Theme.scaleFactor
+                            Layout.preferredHeight: 16 * Theme.scaleFactor
+                            name: osGroup.modelData.icon; light: true
+                        }
+                        CarText {
+                            Layout.fillWidth: true
+                            text: osGroup.modelData.name
+                            fontPixelSize: Theme.fontLabel
+                        }
+                        CarText {
+                            text: osGroup.modelData.items.length + I18n.t(" 项")
+                            fontPixelSize: Theme.fontCaption
+                            color: Theme.outline
+                        }
+                    }
+
+                    Repeater {
+                        model: osGroup.modelData.items
+                        delegate: Item {
+                            required property var modelData
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 44 * Theme.scaleFactor
+
+                            RowLayout {
+                                anchors.fill: parent
+                                spacing: Theme.gap / 2
+                                CarText {
+                                    Layout.fillWidth: true
+                                    text: modelData.name
+                                    fontPixelSize: Theme.fontLabel
+                                    elide: Text.ElideRight
+                                }
+                                CarText {
+                                    Layout.preferredWidth: 88 * Theme.scaleFactor
+                                    horizontalAlignment: Text.AlignRight
+                                    text: modelData.version
+                                    fontPixelSize: Theme.fontCaption
+                                    color: Theme.outline
+                                    elide: Text.ElideRight
+                                }
+                                Rectangle {
+                                    Layout.preferredWidth: 96 * Theme.scaleFactor
+                                    Layout.preferredHeight: 22 * Theme.scaleFactor
+                                    radius: 4
+                                    color: Qt.darker(root.licenseColor(modelData.license), 1.6)
+                                    CarText {
+                                        anchors.centerIn: parent
+                                        text: modelData.license
+                                        fontPixelSize: 11 * Theme.scaleFactor
+                                    }
+                                }
+                            }
+                            Rectangle {
+                                anchors.bottom: parent.bottom
+                                width: parent.width
+                                height: 1
+                                color: Theme.outlineVariant
+                            }
+                        }
+                    }
+                }
+            }
+
+            CarText {
+                Layout.fillWidth: true
+                Layout.topMargin: Theme.gap
+                Layout.bottomMargin: Theme.gap
+                text: I18n.t("完整许可证文本见仓库 docs/THIRD-PARTY-CREDITS.md。")
+                fontPixelSize: Theme.fontCaption
+                color: Theme.outline
+                wrapMode: Text.Wrap
+            }
         }
+    }
+
+    // 依赖打砖块：砖块就是上面这份 openSourceGroups，数据同源，
+    // 改致谢不会让游戏里留下已删组件。
+    CreditsBreakout {
+        id: breakout
+        anchors.fill: parent
+        z: 60
+        groups: root.openSourceGroups
+        // 游戏里的「退出」= 关整个致谢页，回到关于本机。
+        // 这里不要写 root.open = false：open 绑定在宿主上，直接赋值会破坏绑定，
+        // 下一次宿主把它置 true 时页面再也不会打开。
+        onClosed: { root.forceActiveFocus(); root.closeRequested() }
+    }
+
+    // 页面一打开就进游戏；致谢列表退居二线，从游戏的「查看致谢」进。
+    onOpenChanged: {
+        if (open) Qt.callLater(function() { breakout.startFrom(root.openSourceGroups) })
+        else breakout.opened = false
     }
 }

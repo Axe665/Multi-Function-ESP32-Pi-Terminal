@@ -42,6 +42,9 @@ public:
     Q_INVOKABLE QUrl cachedAudioForTrack(const QString &id);
     Q_INVOKABLE void cacheAudioForSeek(const QString &id, const QString &source);
     Q_INVOKABLE void cancelSeekAudioCache(const QString &id);
+    // 当前登录用户：每次登录态落盘/读取都按这个人分目录
+    // （<AppConfig>/users/<userId>/music-session）。未登录不落盘。
+    void setActiveUserId(const QString &userId);
     Q_INVOKABLE void login();
     Q_INVOKABLE void checkLogin();
     // 联网门控：宿主注入，未注入时按放行处理（单元测试/独立工具）。
@@ -75,7 +78,9 @@ private:
     NetworkGate *gate_ = nullptr;
     QSettings settings_;
     QVariantList rows_;
+    QString credentialPath() const;
     QString error_, qrUrl_, qrKey_, account_, cookie_;
+    QString activeUserId_;
     QString playlistOwner_, playlistScope_;
     QVariantList lyrics_;
     QHash<QString, QVariantList> lyricCache_;

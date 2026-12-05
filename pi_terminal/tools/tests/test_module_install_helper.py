@@ -26,7 +26,23 @@ def main() -> int:
             "module_id": 77, "package_id": "helper.test", "package_version": "1.0.0",
             "name": "Helper Test", "abi_version": 1, "host_arch": [ARCH],
             "qt_major": 6, "unload_contract": "synchronous-stop-v1",
-            "library": "libhelper.so", "qml_page": "page.qml"}))
+            # v3：package_tool/validate_tree 强制 platform_api=2、min_host_api>=3 与 data_schema；
+            # 附录 A 还要求协议、载荷上限与能力声明（宿主加载时同样强制这四项）。
+            "platform_api": 2, "network_api": "none", "file_api": "none",
+            "min_host_api": 3,
+            "control_protocol": "pogo-control-v1", "data_protocol": "module-defined-v1",
+            "max_payload": 65532, "capabilities": [],
+            "library": "libhelper.so", "qml_page": "page.qml",
+            "data_schema": {
+                "version": 1,
+                "records": {
+                    "sample.probe": {
+                        "kind": "sample",
+                        "fields": {"value": {"type": "double"}},
+                    },
+                },
+                "kv_keys": [],
+            }}))
         shutil.copyfile("/bin/true", source / "libhelper.so")
         (source / "page.qml").write_text("import QtQuick\nItem {}\n")
         private = Ed25519PrivateKey.generate()

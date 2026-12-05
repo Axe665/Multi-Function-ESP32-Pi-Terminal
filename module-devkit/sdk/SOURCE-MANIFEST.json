@@ -163,7 +163,7 @@
     },
     "sdk/esp32/components/module_data_service/CMakeLists.txt": {
       "source": "esp/shared/module_data_service/CMakeLists.txt",
-      "sha256": "71ef2a898681405afba169b585a9ed8cc9f7192cb94c45a98f1ccbdedea48e44"
+      "sha256": "75dea75113a2f78b847a721c49d23a6b3b73c1a11f22a5efdb6e00a0aa398f2f"
     },
     "sdk/esp32/components/module_data_service/Kconfig": {
       "source": "esp/shared/module_data_service/Kconfig",
@@ -185,6 +185,14 @@
       "source": "esp/shared/module_data_service/include/module_data_service.h",
       "sha256": "ddc4f462e6379c13f946b354328209bae1bb437f92731a9bead3af5e762bf156"
     },
+    "sdk/esp32/components/module_data_service/include/module_data_tls.h": {
+      "source": "esp/shared/module_data_service/include/module_data_tls.h",
+      "sha256": "7315e5e566f467128aa3d8bbb595320fa0607231a184e6d9db9e4a2b423bd1a9"
+    },
+    "sdk/esp32/components/module_data_service/include/module_tls_identity.h": {
+      "source": "esp/shared/module_data_service/include/module_tls_identity.h",
+      "sha256": "e1fca83553cac0dc4b6ae381ab3801dedb26981b5447710a2cd518cb23cfb230"
+    },
     "sdk/esp32/components/module_data_service/module_data_ble.c": {
       "source": "esp/shared/module_data_service/module_data_ble.c",
       "sha256": "4fb26598065b0beedf143c460bf8e94ce18b030e8d07039f4f2ee787bd86a125"
@@ -199,7 +207,7 @@
     },
     "sdk/esp32/components/module_data_service/module_data_mdns.c": {
       "source": "esp/shared/module_data_service/module_data_mdns.c",
-      "sha256": "b0537d1406fbdcb0bb932fd2bb93093faa667b65bb98ae5f486878b08805e2fc"
+      "sha256": "eb7eddf03fbe8b96a8d17f6f0d863388cfbbc0e4ba51e82d13d001e45cc4f12e"
     },
     "sdk/esp32/components/module_data_service/module_data_package.c": {
       "source": "esp/shared/module_data_service/module_data_package.c",
@@ -207,7 +215,11 @@
     },
     "sdk/esp32/components/module_data_service/module_data_service.c": {
       "source": "esp/shared/module_data_service/module_data_service.c",
-      "sha256": "18fa624d86449bfc5c7fffab245ca1f47dc0fc685c8ad4f7d8eb58b539eca77c"
+      "sha256": "21ba807bb16316aac5c2c0228bccc6c24445503330f10d7762942ce327de8154"
+    },
+    "sdk/esp32/components/module_data_service/module_data_tls.c": {
+      "source": "esp/shared/module_data_service/module_data_tls.c",
+      "sha256": "99e5c3ba7da251af2bafb927b78b6eb6433c5b1dd4182364473153ec91e481da"
     },
     "sdk/esp32/components/module_data_service/module_data_wifi.c": {
       "source": "esp/shared/module_data_service/module_data_wifi.c",
@@ -219,11 +231,27 @@
     },
     "sdk/esp32/components/module_control_service/include/module_control_service.h": {
       "source": "esp/shared/module_control_service/include/module_control_service.h",
-      "sha256": "27eb0b0cb6b86b880a786e3496f5e4772fd3973d52afeebf8e73b86519706588"
+      "sha256": "c541715f3ab7ca84374e25910de6024e53120f517f2a13a5d657d2c4c8bafa02"
     },
     "sdk/esp32/components/module_control_service/module_control_service.c": {
       "source": "esp/shared/module_control_service/module_control_service.c",
-      "sha256": "ab1ac1ced568c2d30a430e72263a9217adf72830eba94d4fb34d75f50f0f8b55"
+      "sha256": "23074b59897e3011ae5de903ad5848b62162b44bf45585f4a53cca687fa57065"
+    },
+    "sdk/esp32/components/module_device_https/CMakeLists.txt": {
+      "source": "esp/shared/module_device_https/CMakeLists.txt",
+      "sha256": "0ff496efc5b6dbc182abd0230efb97d10c9cdd444e188ee6cbfe27ea6d556844"
+    },
+    "sdk/esp32/components/module_device_https/README.md": {
+      "source": "esp/shared/module_device_https/README.md",
+      "sha256": "4017607b67d6d435f65986167d44d3b90271df7f12042085ce1d5dc327d39d65"
+    },
+    "sdk/esp32/components/module_device_https/include/module_device_https.h": {
+      "source": "esp/shared/module_device_https/include/module_device_https.h",
+      "sha256": "0547310c8bbb2d8c2860e4779915d6ad16669e0076eaab87fb8c476a19e4a03b"
+    },
+    "sdk/esp32/components/module_device_https/module_device_https.c": {
+      "source": "esp/shared/module_device_https/module_device_https.c",
+      "sha256": "14e04d2e318226a91cd3bad12ca75b7b6e7121b902cf878a95041faa916db01e"
     },
     "examples/smart-planter/firmware/components/lcd_st7789/CMakeLists.txt": {
       "source": "esp/modules/smart-planter/components/lcd_st7789/CMakeLists.txt",
@@ -1859,7 +1887,7 @@
     },
     "examples/smart-planter/firmware/main/main.c": {
       "source": "esp/modules/smart-planter/main/main.c",
-      "sha256": "1c9ec340288790cfb0ccd075b0407274dc48f33516425a9f72204b55e6bd2cc7"
+      "sha256": "f19dfaec56c015e6ee3fd75de0512d8abc9ac2dc7f4f783072ac8dfcefe79462"
     },
     "examples/smart-planter/firmware/main/Kconfig.projbuild": {
       "source": "esp/modules/smart-planter/main/Kconfig.projbuild",
@@ -1869,9 +1897,13 @@
       "source": "esp/modules/smart-planter/partitions.csv",
       "sha256": "ce5e77649576bf899994b0a6858153b21bb724727c0429c4aa5f17e26ba94d7d"
     },
+    "sdk/include/pi_module_api.h": {
+      "source": "pi_terminal/src/modules/api/pi_module_api.h",
+      "sha256": "ccf767dcc14bb5a0a8c95261401a30c7f620258c043fcf8ea14026a734a4f437"
+    },
     "tools/package_tool.py": {
       "source": "pi_terminal/tools/package_tool.py",
-      "sha256": "ba98793b81e6ddea7da6cfe68908d1040094127af5f6d30eddadade8d5b7effd"
+      "sha256": "f2e2fc942264819c65cb4d0a358dc00d8f2de753c80cd7a3ab59d686a0cd7b17"
     },
     "tools/mock_module.py": {
       "source": "pi_terminal/tools/mock_module.py",

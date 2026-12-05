@@ -10,7 +10,9 @@ Item {
 
     readonly property string initial: {
         const name = (root.displayName || "").trim()
-        return name.length > 0 ? name.charAt(0).toUpperCase() : "?"
+        // 没有显示名时留空，不画问号：界面上一个孤立的「?」没有任何信息量，
+        // 看起来像渲染错误（用户页头像行就是这么被误认的）。
+        return name.length > 0 ? name.charAt(0).toUpperCase() : ""
     }
 
     implicitWidth: size
@@ -25,13 +27,23 @@ Item {
         border.color: Theme.outlineVariant
     }
 
+    // 有名字用首字，没名字画人形图标——不再画问号占位。
     CarText {
         anchors.centerIn: parent
-        visible: image.status !== Image.Ready
+        visible: image.status !== Image.Ready && root.initial.length > 0
         text: root.initial
         color: Theme.accent
         fontPixelSize: Math.max(Theme.fontLabel, root.size * 0.4)
         horizontalAlignment: Text.AlignHCenter
+    }
+
+    MaterialIcon {
+        anchors.centerIn: parent
+        visible: image.status !== Image.Ready && root.initial.length === 0
+        width: Math.max(12, parent.width * 0.52)
+        height: width
+        name: "manage_accounts"
+        tint: Theme.accent
     }
 
     Image {

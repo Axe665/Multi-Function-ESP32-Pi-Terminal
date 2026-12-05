@@ -1,4 +1,5 @@
 #include "DesktopShell.h"
+#include "i18n/Translations.h"
 
 #include <QAction>
 #include <QApplication>
@@ -8,16 +9,16 @@
 #include <QWindow>
 
 DesktopShell::DesktopShell(QObject *parent) : QObject(parent) {
-    tray_ = new QSystemTrayIcon(QIcon(QStringLiteral(":/icons/orange_pi_terminal.svg")), this);
+    tray_ = new QSystemTrayIcon(QIcon(QStringLiteral(":/icons/pi-terminal-icon.svg")), this);
 
     auto *menu = new QMenu;
-    auto *showAction = menu->addAction(QStringLiteral("返回主界面"));
+    auto *showAction = menu->addAction(i18n::t(QStringLiteral("返回主界面")));
     connect(showAction, &QAction::triggered, this, &DesktopShell::showMainWindow);
     menu->addSeparator();
-    auto *quitAction = menu->addAction(QStringLiteral("退出终端"));
+    auto *quitAction = menu->addAction(i18n::t(QStringLiteral("退出终端")));
     connect(quitAction, &QAction::triggered, this, &DesktopShell::quitApplication);
     tray_->setContextMenu(menu);
-    tray_->setToolTip(QStringLiteral("Orange Pi 模块化终端"));
+    tray_->setToolTip(i18n::t(QStringLiteral("Orange Pi 模块化终端")));
     connect(tray_, &QSystemTrayIcon::activated, this, [this](auto reason) {
         if (reason == QSystemTrayIcon::Trigger || reason == QSystemTrayIcon::DoubleClick)
             showMainWindow();

@@ -24,4 +24,15 @@ bool bridgeIdMatches(const QString &expected, const QString &actual);
 // but Qt's parser silently keeps the last duplicate and accepts any depth. This
 // scans the raw bytes before parsing; validate() cannot see what was dropped.
 bool payloadAcceptable(const QByteArray &payload);
+
+// 开发期明文桥板（ORANGE_PI_PBR_PLAINTEXT，默认关闭）的白名单判定。
+//
+// 公开仓库的 S3_PiBridge_LinkIt_Host 只有明文 PBR1+CRC，不跑 pbr-secure-v1
+// 握手。为了联调桥板电量，未认证通道只放行桥板级遥测：
+//   - battery     电量为数值时必须通过范围检查，valid=false 允许
+//   - bridge_status / pong 诊断回复，仅用于界面提示
+//
+// attach/detach/rfid_card 永远不在此列：未认证的串口输入不能伪造模块接入
+// 或刷卡事件。该函数必须是纯函数，便于单测。
+bool plaintextTelemetryEvent(const QJsonObject &event);
 }

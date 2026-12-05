@@ -1,0 +1,7 @@
+## 共享数据面组件 module_data_service 的 CMakeLists 里写着 PRIV_REQUIRES mdns,
+## 用于广播 _orpi-module._tcp；不在这里声明，构建阶段就会因为找不到 mdns 组件而失败
+## （不是运行期问题，也不是可选项）。
+dependencies:
+  idf:
+    version: ">=5.0"
+  espressif/mdns: "^1.8"

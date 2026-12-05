@@ -8,6 +8,7 @@
 #include <functional>
 #include <memory>
 #include "modules/api/pi_module_api.h"
+#include "core/DataSchema.h"
 
 namespace security { class ModuleWorkerClient; }
 class NetworkGate;
@@ -24,7 +25,11 @@ class ModuleManager : public QObject {
 public:
     explicit ModuleManager(QObject *parent = nullptr) : QObject(parent) {}
     ~ModuleManager() override;
-    bool load(const QString &session, int id, const QString &directory, const QJsonObject &transport);
+    // 加载模块。worker 模式是**异步**的：返回 true 且 *pending=true 时，
+    // 真正的成败经 loaded(session, ok, errorCode, refresh) 回传；返回 false
+    // 表示未发起（参数/环境错误）。inproc 模式同步完成，*pending=false 且不发信号。
+    bool load(const QString &session, int id, const QString &directory, const QJsonObject &transport,
+              bool *pending = nullptr, bool refresh = false);
     void unload(const QString &session);
     void data(const QString &session, quint8 transport, const QByteArray &payload);
     void connected(const QString &session, quint8 transport);
@@ -32,6 +37,7 @@ public:
     void setNetworkGate(NetworkGate *gate) { networkGate_ = gate; }
     void disconnectRequest(const QString &session, const QJsonObject &request);
     QJsonObject manifest(const QString &session) const;
+    DataSchema dataSchema(const QString &session) const;
     QString page(const QString &session) const;
     // 已加载模块的包版本（manifest 的 package_version 或 version）。
     QString packageVersion(const QString &session) const;
@@ -48,12 +54,15 @@ public:
     static bool inProcessMode();
 signals:
     void error(QString session, QString message);
+    // worker 模式的异步加载结果（§E-1）。inproc 模式同步完成，不发此信号。
+    void loaded(QString session, bool ok, QString errorCode, bool refresh);
     void event(QString session, QString type, QString json);
 private:
     struct Instance {
         ModuleManager *owner;
         QString session, directory;
         QJsonObject manifest;
+        DataSchema dataSchema;
         security::ModuleWorkerClient *worker = nullptr;
         // 只有在回退模式下才用到；正常情况下为空。
         QLibrary *library = nullptr;

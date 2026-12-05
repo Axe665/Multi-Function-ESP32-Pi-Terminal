@@ -9,7 +9,7 @@ import json
 
 root = Path(__file__).resolve().parents[1]
 workspace = root.parents[2]
-source = workspace / 'esp/S3_PiBridge_LinkIt_Host_20261030/S3_PiBridge_LinkIt_Host/main/main.c'
+source = workspace / 'esp/bridge/S3_PiBridge_LinkIt_Host_20261030/S3_PiBridge_LinkIt_Host/main/main.c'
 original = source.read_text(encoding='utf-8')
 text = original
 

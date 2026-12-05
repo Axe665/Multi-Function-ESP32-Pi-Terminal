@@ -152,6 +152,7 @@ Item {
             }
             CarField {
                 id: adminPin
+                kind: "pin"
                 objectName: "lockCreateUserAdminPin"
                 Layout.fillWidth: true
                 echoMode: TextInput.Password
@@ -172,6 +173,8 @@ Item {
                     Layout.fillWidth: true
                     text: I18n.t("取消")
                     onClicked: root.close()
+                    compact: true
+                    iconName: "close"
                 }
                 CarButton {
                     objectName: "lockCreateUserContinue"
@@ -226,10 +229,11 @@ Item {
             }
             CarField {
                 id: newPin
+                kind: "pin"
                 objectName: "lockCreateUserPin"
                 Layout.fillWidth: true
                 echoMode: TextInput.Password
-                placeholderText: I18n.t("初始 PIN（至少 6 位数字）")
+                placeholderText: I18n.t("初始 PIN")
                 onKeyboardRequested: root.keyboardRequested()
             }
             RowLayout {
@@ -252,10 +256,13 @@ Item {
                     Layout.fillWidth: true
                     text: I18n.t("取消")
                     onClicked: root.close()
+                    compact: true
+                    iconName: "close"
                 }
                 CarButton {
+                    iconName: "person_add"
+                    compact: true
                     objectName: "lockCreateUserSubmit"
-                    Layout.fillWidth: true
                     text: I18n.t("创建")
                     accent: true
                     onClicked: root.submitCreate()

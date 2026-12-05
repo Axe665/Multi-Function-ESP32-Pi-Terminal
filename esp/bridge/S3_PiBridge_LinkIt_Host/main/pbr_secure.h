@@ -44,3 +44,16 @@ size_t pbr_secure_wrap_tx(uint8_t kind, const uint8_t *plain, size_t plain_len,
 // 诊断：当前是否已完成握手、对端 bridge_id、握手时的 boot_id（8 hex）。
 const char *pbr_secure_bridge_id(void);
 void pbr_secure_boot_id_hex(char out[9]);
+
+// p0-control-v1 §4.2 要求 boot_id / session_id / binding_generation 都是
+// 32 个 hex（16 字节），而 hello_resp 里的 boot_id4 只有 8 个 hex。
+// 这里是同一个 boot_id 左对齐补零后的 32 hex 形式：前 8 位与
+// pbr_secure_boot_id_hex() 逐字节相同，Pi 侧仍用它和握手值比对。
+void pbr_secure_boot_id_hex32(char out[33]);
+
+// 会话标识（16 字节 → 32 hex），由本次握手的 transcript hash 派生，
+// 每次握手唯一。Pi 侧只用它做格式校验与事件去重键。
+void pbr_secure_session_id_hex(char out[33]);
+
+// 握手使用的桥板 key id（1 字节），事件里按 2 位小写 hex 上报。
+uint8_t pbr_secure_key_id(void);

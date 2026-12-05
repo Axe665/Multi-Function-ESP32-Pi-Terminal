@@ -1,4 +1,5 @@
 #include "net/NetworkPolicyController.h"
+#include "i18n/Translations.h"
 
 #include "core/NetworkGate.h"
 #include "security/SessionManager.h"
@@ -10,6 +11,7 @@
 #include <QJsonObject>
 #include <QProcess>
 #include <QStandardPaths>
+#include <QTimer>
 
 namespace {
 QString defaultPath() {
@@ -45,7 +47,14 @@ NetworkPolicyController::NetworkPolicyController(QString path, QObject *parent)
 }
 
 void NetworkPolicyController::setSessionManager(security::SessionManager *session) {
+    if (session_ == session) return;
+    if (session_) disconnect(session_, nullptr, this, nullptr);
     session_ = session;
+    // 异步重验的结果统一从这里回来：saveAsync 只负责发起，不在调用栈上等。
+    if (session_) {
+        connect(session_, &security::SessionManager::adminReauthFinished, this,
+                &NetworkPolicyController::onAdminReauth);
+    }
 }
 
 void NetworkPolicyController::setGate(NetworkGate *gate) {
@@ -96,9 +105,16 @@ void NetworkPolicyController::refresh() {
     policy_ = NetworkPolicy::loadFile(path_, &error);
     loaded_ = error.isEmpty();
     if (!loaded_) {
-        // 读不到/损坏 = 默认拒绝；不要沿用上次的内存策略。
-        policy_ = NetworkPolicy::defaults();
-        lastError_ = error;
+        // 分两种情况：文件**不存在**（首次运行）用 initialPolicy 给一个可用起点
+        // （advice 默认放行）；文件**存在但损坏/不可读**必须 fail-closed 全拒，
+        // 不能因为解析失败就退回宽松默认。
+        if (QFileInfo::exists(path_)) {
+            policy_ = NetworkPolicy::defaults();
+            lastError_ = error;
+        } else {
+            policy_ = NetworkPolicy::initialPolicy();
+            lastError_.clear();
+        }
     } else {
         lastError_.clear();
     }
@@ -118,24 +134,48 @@ void NetworkPolicyController::applyToGate() {
 QVariantMap NetworkPolicyController::save(const QVariantList &apps,
                                           const QVariantList &modules,
                                           const QString &pin) {
-    QVariantMap result{{QStringLiteral("ok"), false},
-                       {QStringLiteral("code"), QStringLiteral("NOT_AUTHORIZED")},
-                       {QStringLiteral("error"), QString()}};
-    if (!session_ || !session_->loggedIn() || !session_->isAdmin()) {
-        result.insert(QStringLiteral("error"), QStringLiteral("需要管理员会话"));
-        return result;
+    // 【已废弃】同步签名保留只为旧调用点不编译失败。真正保存走 saveAsync，
+    // 结果经 saveFinished 回传；这里立即返回失败，调用方读到 false 属于预期。
+    // 语义陷阱（已知并记录）：若旧调用点仍在用，可能出现「实际已保存、界面报失败」。
+    // 现存旧调用点：qml/NetworkPermissionsPage.qml（旧栈，宿主正在删除）与
+    // tests/network_policy_controller_test.cpp（不可改，需要后续迁移到信号断言）。
+    saveAsync(apps, modules, pin);
+    return QVariantMap{{QStringLiteral("ok"), false},
+                       {QStringLiteral("code"), QStringLiteral("ASYNC_ONLY")},
+                       {QStringLiteral("error"),
+                        i18n::t(QStringLiteral("保存已改为异步：请改用 saveAsync 并等待 saveFinished"))}};
+}
+
+void NetworkPolicyController::saveAsync(const QVariantList &apps,
+                                        const QVariantList &modules,
+                                        const QString &pin) {
+    if (saving_) {
+        emit saveFinished(false, i18n::t(QStringLiteral("保存正在进行中")));
+        return;
     }
-    const QVariantMap auth = session_->verifyAdminPinForPolicy(pin);
-    if (!auth.value(QStringLiteral("ok")).toBool()) {
-        result.insert(QStringLiteral("code"), auth.value(QStringLiteral("code")));
-        result.insert(QStringLiteral("retryAfterMs"), auth.value(QStringLiteral("retryAfterMs")));
-        result.insert(QStringLiteral("error"), QStringLiteral("管理员 PIN 验证失败"));
-        return result;
+    if (!session_ || !session_->loggedIn() || !session_->isAdmin()) {
+        emit saveFinished(false, i18n::t(QStringLiteral("需要管理员会话")));
+        return;
+    }
+    saving_ = true;
+    pendingApps_ = apps;
+    pendingModules_ = modules;
+    // 第一段：管理员 PIN 重验。PBKDF2 在 KdfClient 子进程里算，主线程不阻塞；
+    // SessionManager 保证 adminReauthFinished 恰好回传一次（含同步回退路径）。
+    session_->verifyAdminPinForPolicyAsync(pin);
+}
+
+void NetworkPolicyController::onAdminReauth(bool ok, const QString &code) {
+    // 不是本次保存发起的重验（例：别的页面直接调了重验）——不接管结果。
+    if (!saving_) return;
+    if (!ok) {
+        finishSave(false, reauthMessage(code));
+        return;
     }
 
     QJsonObject appObject;
     for (const QString &id : NetworkPolicy::appIds()) {
-        for (const QVariant &value : apps) {
+        for (const QVariant &value : pendingApps_) {
             const QVariantMap entry = value.toMap();
             if (entry.value(QStringLiteral("id")).toString() != id) continue;
             QJsonObject json{{QStringLiteral("enabled"), entry.value(QStringLiteral("enabled")).toBool()}};
@@ -146,9 +186,9 @@ QVariantMap NetworkPolicyController::save(const QVariantList &apps,
     const QJsonObject root{{QStringLiteral("schema"), QLatin1String(NetworkPolicy::Schema)},
                            {QStringLiteral("version"), NetworkPolicy::Version},
                            {QStringLiteral("apps"), appObject},
-                           {QStringLiteral("modules"), [&] {
+                           {QStringLiteral("modules"), [this] {
                                 QJsonObject out;
-                                for (const QVariant &value : modules) {
+                                for (const QVariant &value : pendingModules_) {
                                     const QVariantMap entry = value.toMap();
                                     const QString id = entry.value(QStringLiteral("id")).toString();
                                     if (id.isEmpty()) continue;
@@ -161,35 +201,31 @@ QVariantMap NetworkPolicyController::save(const QVariantList &apps,
     NetworkPolicy::Policy parsed;
     QString error;
     if (!NetworkPolicy::parse(root, &parsed, &error)) {
-        result.insert(QStringLiteral("code"), QStringLiteral("INVALID_POLICY"));
-        result.insert(QStringLiteral("error"), error);
-        return result;
+        finishSave(false, error);
+        return;
     }
-    if (!writeViaHelper(root, &error)) {
-        result.insert(QStringLiteral("code"), QStringLiteral("WRITE_FAILED"));
-        result.insert(QStringLiteral("error"), error);
-        return result;
-    }
-    refresh();
-    if (!loaded_) {
-        result.insert(QStringLiteral("code"), QStringLiteral("READ_FAILED"));
-        result.insert(QStringLiteral("error"), lastError_);
-        return result;
-    }
-    result.insert(QStringLiteral("ok"), true);
-    result.insert(QStringLiteral("code"), QStringLiteral("OK"));
-    result.insert(QStringLiteral("error"), QString());
-    return result;
+    beginHelperWrite(root);
 }
 
-bool NetworkPolicyController::writeViaHelper(const QJsonObject &root, QString *error) {
+QString NetworkPolicyController::reauthMessage(const QString &code) {
+    if (code == QLatin1String("AUTH_FAILED")) return i18n::t(QStringLiteral("管理员 PIN 验证失败"));
+    if (code == QLatin1String("RATE_LIMITED")) return i18n::t(QStringLiteral("尝试次数过多，请稍后再试"));
+    if (code == QLatin1String("NOT_AUTHORIZED")) return i18n::t(QStringLiteral("需要管理员会话"));
+    if (code == QLatin1String("BUSY")) return i18n::t(QStringLiteral("正在验证，请稍候"));
+    if (code == QLatin1String("STALE")) return i18n::t(QStringLiteral("会话已变化，请重试"));
+    return code.isEmpty() ? i18n::t(QStringLiteral("管理员 PIN 验证失败")) : code;
+}
+
+void NetworkPolicyController::beginHelperWrite(const QJsonObject &root) {
     const QByteArray payload = QJsonDocument(root).toJson(QJsonDocument::Compact);
     const QFileInfo helper(helperPath_);
     if (!helper.isExecutable()) {
         // 安全模型不做降级：没有 helper 就拒绝保存（fail-closed）。
         // 开发/部署都必须先把 helper 装到 helperPath_，见 docs/devdocs 的部署步骤。
-        if (error) *error = QStringLiteral("策略 helper 不存在或不可执行：%1（请先安装 net-policy-helper）").arg(helperPath_);
-        return false;
+        finishSave(false,
+                   i18n::t(QStringLiteral("策略 helper 不存在或不可执行：%1（请先安装 net-policy-helper）"))
+                       .arg(helperPath_));
+        return;
     }
 
     QString program;
@@ -204,27 +240,88 @@ bool NetworkPolicyController::writeViaHelper(const QJsonObject &root, QString *e
         arguments << helperPath_;
     }
 
-    QProcess process;
-    process.setProcessChannelMode(QProcess::SeparateChannels);
-    process.start(program, arguments);
-    if (!process.waitForStarted(5000)) {
-        if (error) *error = QStringLiteral("无法启动策略 helper（pkexec 缺失？）");
-        return false;
+    cleanupHelper();
+    helperTimedOut_ = false;
+    helper_ = new QProcess(this);
+    helper_->setProcessChannelMode(QProcess::SeparateChannels);
+
+    connect(helper_, &QProcess::started, this, [this, payload] {
+        if (!helper_) return;
+        helper_->write(payload);
+        helper_->closeWriteChannel();
+    });
+    connect(helper_, &QProcess::finished, this,
+            [this](int exitCode, QProcess::ExitStatus status) {
+        if (!helper_) return;
+        const bool timedOut = helperTimedOut_;
+        const QString stderrText =
+            QString::fromLocal8Bit(helper_->readAllStandardError()).trimmed();
+        cleanupHelper();
+        if (timedOut) {
+            finishSave(false, i18n::t(QStringLiteral("策略 helper 超时")));
+            return;
+        }
+        if (status != QProcess::NormalExit || exitCode != 0) {
+            finishSave(false, stderrText.isEmpty()
+                                  ? i18n::t(QStringLiteral("策略 helper 失败（退出码 %1）")).arg(exitCode)
+                                  : stderrText);
+            return;
+        }
+        // 写盘成功后重新读回：策略文件是唯一真值，helper 写完也可能被外部改过。
+        refresh();
+        if (!loaded_) {
+            finishSave(false, lastError_);
+            return;
+        }
+        finishSave(true, QString());
+    });
+    connect(helper_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+        if (!helper_ || error != QProcess::FailedToStart) return;
+        const QString detail = helper_->errorString();
+        cleanupHelper();
+        finishSave(false, i18n::t(QStringLiteral("无法启动策略 helper（pkexec 缺失？）：%1")).arg(detail));
+    });
+
+    // 8 s 总预算，与旧 waitForFinished(8000) 的上限一致：超时后 kill 并收尾，
+    // 绝不让保存永久挂着。kill 之后 finished 通常立刻到；1 s 兜底防止它不来。
+    helperTimeout_ = new QTimer(this);
+    helperTimeout_->setSingleShot(true);
+    helperTimeout_->setInterval(8000);
+    connect(helperTimeout_, &QTimer::timeout, this, [this] {
+        if (!helper_) return;
+        helperTimedOut_ = true;
+        helper_->kill();
+        QTimer::singleShot(1000, this, [this] {
+            if (!helper_) return;
+            finishSave(false, i18n::t(QStringLiteral("策略 helper 超时")));
+        });
+    });
+    helperTimeout_->start();
+    helper_->start(program, arguments);
+}
+
+void NetworkPolicyController::cleanupHelper() {
+    if (helperTimeout_) {
+        helperTimeout_->stop();
+        helperTimeout_->deleteLater();
+        helperTimeout_ = nullptr;
     }
-    process.write(payload);
-    process.closeWriteChannel();
-    if (!process.waitForFinished(8000)) {
-        process.kill();
-        process.waitForFinished(1000);
-        if (error) *error = QStringLiteral("策略 helper 超时");
-        return false;
+    if (helper_) {
+        QProcess *process = helper_;
+        helper_ = nullptr;
+        // 在可能由该进程自己的信号触发的回调里，只能 deleteLater；
+        // 先断开本对象的连接，避免指针置空后还有回调进来。
+        process->disconnect(this);
+        process->deleteLater();
     }
-    if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0) {
-        const QString stderrText = QString::fromLocal8Bit(process.readAllStandardError()).trimmed();
-        if (error) *error = stderrText.isEmpty()
-            ? QStringLiteral("策略 helper 失败（退出码 %1）").arg(process.exitCode())
-            : stderrText;
-        return false;
-    }
-    return true;
+}
+
+void NetworkPolicyController::finishSave(bool ok, const QString &message) {
+    // 超时兜底与 finished 回调可能争着收尾：只认第一次。
+    if (!saving_) return;
+    saving_ = false;
+    pendingApps_.clear();
+    pendingModules_.clear();
+    cleanupHelper();
+    emit saveFinished(ok, message);
 }

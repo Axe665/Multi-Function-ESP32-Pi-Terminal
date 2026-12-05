@@ -1,0 +1,115 @@
+name: build-test
+
+# 方案 §11/§7：把契约校验与单元测试接进门禁。
+# 之前只有 large-files.yml，性能预算、schema、契约测试再全也没人自动跑。
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  static:
+    name: 契约与 schema 静态校验
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      # check_contracts.py --check 会 import jsonschema 校验 payload；缺了它
+      # 直接 SystemExit(2)，static job 从第一次运行起就是红的。
+      - name: 安装 schema 校验依赖
+        run: python3 -m pip install jsonschema
+      - name: 校验 contracts 与 vendor 校验和
+        run: python3 tools/contracts/check_contracts.py --check
+      - name: 示例模块 schema 与代码一致
+        run: |
+          set -e
+          for m in module-devkit/examples/blood-pressure module-devkit/examples/smart-planter; do
+            if [ -f "$m/manifest.json" ]; then
+              echo "== $m"
+              python3 module-devkit/module_devkit.py schema check "$m"
+            fi
+          done
+
+  build-test:
+    name: 构建与单元测试
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: 安装依赖（非 Qt）
+        run: |
+          sudo apt-get update
+          # xcb 这一组是 Qt 6.5 的 xcb 平台插件要的：只装 libxcb-cursor0 不够，
+          # 插件能找到但依赖的 libxcb-*.so 加载不了，表现为
+          # "Could not load the Qt platform plugin xcb in """（in 后面是空串）。
+          # 清单与 debian/control 的整套 xcb 依赖保持一致。
+          sudo apt-get install -y ninja-build cmake g++ python3 \
+            libssl-dev libsqlcipher-dev xvfb \
+            libxkbcommon-dev libxkbcommon-x11-dev \
+            libxcb1 libx11-6 libx11-xcb1 libxcb-cursor0 libxcb-icccm4 \
+            libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render0 \
+            libxcb-render-util0 libxcb-shape0 libxcb-shm0 libxcb-sync1 \
+            libxcb-xfixes0 libxcb-xkb1 \
+            libgl1-mesa-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+            libvlc-dev vlc-plugin-base \
+            libpulse-dev libasound2-dev speech-dispatcher pulseaudio-utils \
+            python3-pil ffmpeg
+      # 全仓统一 Qt 6.5.3：6.4.x 已禁用（QQuickLayout resize 缺陷 + 验收口径）。
+      - name: 安装 Qt 6.5.3
+        run: |
+          python3 -m pip install --user aqtinstall
+          # 架构名是 `gcc_64`（aqt 里 linux desktop 的写法），不是 `linux_gcc_64`；
+          # `-m` 只能列可选模块，`qtdeclarative` 属于基础包（默认就装），
+          # 写成模块会报 "No modules available for this request"。
+          python3 -m aqt install-qt linux desktop 6.5.3 gcc_64 -O "$HOME/Qt" \
+            -m qtmultimedia qtwebengine qtwebchannel qt5compat \
+               qtshadertools qtserialport qtconnectivity qtspeech qtquicktimeline \
+               qtscxml qtpositioning
+      # 不写 `env: CMAKE_PREFIX_PATH: ${{ env.HOME }}/...`：GitHub Actions 的 env 上下文
+      # 只包含显式声明过的变量，`HOME` 不在里面，`${{ env.HOME }}` 会展开成空串，
+      # 路径变成 `/Qt/6.5.3/gcc_64`，configure 直接报 "Could not find Qt6Config.cmake"。
+      # 这里在 shell 里展开 `$HOME` 最稳。
+      - name: 配置
+        run: |
+          # 排错用：config 失败多半是 Qt 路径或组件不全，先把实际装出来的东西打出来。
+          echo "== Qt 安装位置"; ls -d "$HOME"/Qt/*/* 2>/dev/null || echo "(没找到)"
+          echo "== Qt6 cmake 包"; ls "$HOME"/Qt/6.5.3/gcc_64/lib/cmake 2>/dev/null | tr '\n' ' ' || true
+          cmake -S pi_terminal -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$HOME/Qt/6.5.3/gcc_64" \
+            -DQT_HOST_PATH="$HOME/Qt/6.5.3/gcc_64"
+      - name: 构建
+        run: cmake --build build --parallel 4
+      # 排除项（2026-12-06 实测后定）：
+      #   - signed_package_integration：要签名包 + 安装环境，本地跑。
+      #   - media_vlc_functional / media_vlc_performance / media_vlc_interface：
+      #     三条都断言 `decodedFrames() > 0`，需要 VLC 真的解出视频帧。容器里即使装了
+      #     vlc-plugin-base，也没有可用显示/音频输出，实测 30 s 后仍 0 帧。依赖包
+      #     （libvlc-dev + vlc-plugin-base）**保留**，只是在 CI 里不跑这三条；
+      #     它们的原始验证靠本机与 Pi 实机。
+      #   - runtime_models_state_files：speechDuckingLifecycle 需要真实声卡 + PulseAudio
+      #     守护 + speech-dispatcher，容器里 `pa_context_connect()` 必失败，
+      #     断言超时（实测 14.2 s vs 5 s 上限）。pulse/alsa 开发包保留。
+      #   - ui_responsive_touch / ui_highdpi_touch：自带 xvfb-run 能起来，但 runner 是
+      #     llvmpipe 软件渲染，设置页竖向滚动的断言等不到（64 布局用例里 1 个 error）。
+      #     这两条是本机与 Pi 实机的验收项，CI 只留不依赖真实渲染速度的用例。
+      # ⚠️ 上面这些排除项**只针对本 CI 的无头容器，真机上一条都不屏蔽。**
+      #
+      # 在本机（Arch / Ubuntu / Debian）和树莓派真机上必须全量跑，不要照抄下面的 -E：
+      #
+      #     cd pi_terminal/build-x86        # 或 build-qt653 / build-aarch64
+      #     ctest --output-on-failure       # 不带任何 -E，117 个用例全跑
+      #     ./build_scripts/verify_install.sh   # 部署后再验沙箱与网络策略
+      #
+      # 为什么只能在 CI 排除、真机必须跑：
+      #   - 它们的断言本身就依赖真实设备（声卡、显示输出、GPU 渲染速度、签名安装环境），
+      #     在容器里不管装多少包都过不了；反过来，真机上跳过它们等于放弃了这几项验收。
+      #   - 2026-12-05 的绿基线（ui_responsive_touch / ui_highdpi_touch 64 个布局用例
+      #     0 error/0 skip）就是在真机上测出来的，见 docs/known-issues.md #9。
+      #
+      # 其余用例在 CI 里照跑，任一失败都会让 job 变红。
+      - name: 测试
+        run: |
+          ctest --test-dir build --output-on-failure \
+            -E "signed_package_integration|media_vlc_functional|media_vlc_performance|media_vlc_interface|runtime_models_state_files|ui_responsive_touch|ui_highdpi_touch"

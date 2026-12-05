@@ -4,10 +4,10 @@
 
 | 项目 | 历史索引 |
 | --- | --- |
-| PC 仓库 | `/home/axe665/桌面/Multi-Function-ESP32-Debugger-master` |
+| PC 仓库 | `<开发者本机>/Multi-Function-ESP32-Pi-Terminal（私有路径，不随仓库）` |
 | 控制板 / 模块板 | ESP32-S3 USB 序列号 `5CF8045563` / `5CF8047843` |
 | Pi | `raspberrypi@192.168.77.1`；曾为 Debian 12 aarch64、Qt 6.4 |
-| Pi 仓库 | `/home/raspberrypi/Multi-Function-ESP32-Debugger-master` |
+| Pi 仓库 | `/home/raspberrypi/Multi-Function-ESP32-Pi-Terminal` |
 | 用户服务 | `pi-module-terminal.service` |
 | 历史安装候选（2026-10-18 核过） | `~/.local/opt/orange-pi-terminal/20261018/`；入口为 `bin/orange_pi_terminal`，仍需现场核 service/exe/maps/SHA256 |
 | 管理网 | Pi `192.168.77.1/24`、PC `192.168.77.2` |

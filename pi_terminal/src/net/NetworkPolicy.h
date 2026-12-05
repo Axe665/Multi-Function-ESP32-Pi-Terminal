@@ -43,6 +43,10 @@ QString channelForApp(const QString &app);     // proxy 通道名
 QString purposeForApp(const QString &app);     // NetworkGate feature 名
 
 Policy defaults();
+// 首次运行（策略文件尚未生成）用的初始策略：只有 advice 通道默认放行
+// （云推理自动上报需要），其余仍拒绝。与 defaults() 的区别是「文件不存在」
+// 还是「文件损坏」——后者必须 fail-closed，前者要给用户一个可用的起点。
+Policy initialPolicy();
 // 接受 v2，以及 v1 迁移（v1 的 hosts 字段直接丢弃，启用状态保留）。
 bool parse(const QJsonObject &root, Policy *out, QString *error);
 QJsonObject toJson(const Policy &policy);

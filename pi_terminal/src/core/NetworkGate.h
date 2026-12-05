@@ -37,6 +37,12 @@ class NetworkGate : public QObject
     Q_PROPERTY(bool weatherAllowed READ weatherAllowed NOTIFY changed)
     Q_PROPERTY(bool timeSyncAllowed READ timeSyncAllowed NOTIFY changed)
     Q_PROPERTY(bool updatesAllowed READ updatesAllowed NOTIFY changed)
+    // 方案 §4.7：advice（34007，模型/建议通道）也要在联网权限页单独授权。
+    // 默认值是**放行**（有意偏差，见下方 adviceAllowed_ 的说明）；界面上的
+    // 真相源是 root 策略文件，不是这个属性。
+    Q_PROPERTY(bool adviceAllowed READ adviceAllowed NOTIFY changed)
+    // 桌宠下载模型与资源：只在意开启彩蛋后才可改，默认拒绝。
+    Q_PROPERTY(bool petAllowed READ petAllowed NOTIFY changed)
 
     // 当前进行中的外网请求数（关闭时据此判断是否已静默）。
     Q_PROPERTY(int inFlight READ inFlight NOTIFY changed)
@@ -50,6 +56,13 @@ public:
         Weather,
         TimeSync,
         Updates,
+        Advice,        // 方案 §4.7：34007，模型/建议通道。
+                       // 文档要求默认关；本实现默认**放行**（有意偏差，理由见
+                       // 下面的 adviceAllowed_ 注释），联网权限页仍可单独关掉。
+        Pet,           // 34008，桌宠资源下载通道。桌宠的下载由 Python 子进程
+                       // （character_worker.py）发起，不经过 Qt 的 QNAM，所以
+                       // PetLibrary 启动它时会把 HTTPS_PROXY 指到这条通道上，
+                       // 否则「允许桌宠联网」开关对 worker 完全无效。
         Other,         // 兜底：不属于上面任何一类，只要总开关开着就放行
     };
     Q_ENUM(Purpose)
@@ -69,6 +82,8 @@ public:
     bool weatherAllowed() const { return weatherAllowed_; }
     bool timeSyncAllowed() const { return timeSyncAllowed_; }
     bool updatesAllowed() const { return updatesAllowed_; }
+    bool adviceAllowed() const { return adviceAllowed_; }
+    bool petAllowed() const { return petAllowed_; }
 
     int inFlight() const { return inFlight_; }
 
@@ -79,11 +94,20 @@ public:
     // 分功能开关：只有在总开关打开时才有效；关掉总开关不会改写它们，
     // 于是重新打开总开关时各自的状态原样恢复。
     void setBrowserAllowed(bool allowed);
+    void setPetAllowed(bool allowed);
     void setMusicAllowed(bool allowed);
     void setTvAllowed(bool allowed);
     void setWeatherAllowed(bool allowed);
     void setTimeSyncAllowed(bool allowed);
     void setUpdatesAllowed(bool allowed);
+    // advice 通道开关：**只供策略加载**（NetworkPolicyController::applyToGate）写入。
+    //
+    // 真相源是 /etc/orange-pi-terminal/network-policy.json（root 拥有，经
+    // net-policy-helper 落盘）。QML 开关走 NetworkPolicyController → polkit →
+    // root helper 写盘，再由 refresh() 灌回这里；**不要直接写这里**——只改内存
+    // 会在下一次策略刷新时被打回，用户看到的开关状态就会闪回。
+    void setAdviceAllowed(bool allowed);
+    Q_INVOKABLE void setPetAllowedFromUi(bool allowed) { setPetAllowed(allowed); }
 
     // QML 用统一入口：feature 取 "browser"/"music"/"tv"/"weather"/"timesync"/"updates"。
     Q_INVOKABLE bool setFeatureEnabledFromUi(const QString &feature, bool enabled);
@@ -146,11 +170,23 @@ private:
     // 默认拒绝：root 策略（NetworkPolicyController）加载后才逐项打开。
     // 策略缺失/损坏时保持 false，代理只拿到禁用通道。
     bool browserAllowed_ = false;
+    bool petAllowed_ = false;
     bool musicAllowed_ = false;
     bool tvAllowed_ = false;
     bool weatherAllowed_ = false;
     bool timeSyncAllowed_ = false;
     bool updatesAllowed_ = false;
+    // 方案 §4.7 要求 advice 通道「默认关闭」；本实现**默认放行**，这是有意的
+    // 产品偏差：云推理要求「边存在即自动上报」，首次运行没有策略文件时若默认
+    // 拒绝，advice 通道永远拿不到初始值（NetworkPolicy::initialPolicy() 同样
+    // 只放行 advice，两处口径必须一致）。其余六个通道仍默认关闭。
+    //
+    // 谁是真相源：`/etc/orange-pi-terminal/network-policy.json`（root 拥有，
+    // 经 net-policy-helper 写入）。NetworkPolicyController::refresh() 读盘后调
+    // applyToGate() → setFeatureEnabledFromUi() 覆盖这里的运行期值，所以本类
+    // 的成员只是运行期快照，不持久化。QML 侧没有直写入口（原
+    // setAdviceAllowedFromUi() 已删除），开关必须先落盘再走 refresh。
+    bool adviceAllowed_ = true;
 
     // 模块实例 → 是否允许公网。缺省拒绝。
     QHash<QString, bool> moduleAllowed_;

@@ -28,6 +28,8 @@ private:
     QProcess verifier_;
     QString fileName_, transfer_, python_, tool_, key_;
     int module_ = 0, retries_ = 0;
+    // §E-10：进度日志限流（每 10% 一条，而不是每 512 B 一条）。
+    int lastLoggedPercent_ = -1;
     qint64 expectedSize_ = -1, offset_ = 0;
     bool active_ = false;
     void openFile(const QString &name, qint64 size = -1);

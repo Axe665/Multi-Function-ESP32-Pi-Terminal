@@ -17,6 +17,9 @@ Item {
     property string displayName: ""
     property string pin: ""
     property var hostWindow: null
+    // 键盘避让开关：由键盘顶部那个按钮切换。与 Main.qml 的 win.keyboardAvoidEnabled
+    // 同一套语义——向导以前没接这个信号，按钮点了既不关避让、图标也不变。
+    property bool keyboardAvoidEnabled: true
 
     readonly property real contentWidth: Math.min(720, width - Theme.margin * 2)
     readonly property var stepFiles: [
@@ -26,6 +29,7 @@ Item {
     function goTo(index) {
         if (index < 0 || index >= stepFiles.length) return
         hideKeyboard()
+        clearKeyboardAvoid()
         step = index
     }
     function showKeyboard(chinese, upper) {
@@ -34,6 +38,12 @@ Item {
         onboardKeyboard.show()
     }
     function hideKeyboard() { onboardKeyboard.hide() }
+    // 输入框获得焦点后调用：把控件交给避让引擎，它自己找可滚容器。
+    function avoidKeyboard(item) {
+        if (!item) return
+        stepAvoid.report(item, Qt.rect(0, 0, item.width, item.height))
+    }
+    function clearKeyboardAvoid() { stepAvoid.clear() }
 
     // 底：纯色背景 + 吞掉点击，保证向导期间桌面收不到任何输入。
     Rectangle {
@@ -58,15 +68,67 @@ Item {
         total: wizard.stepFiles.length
     }
 
-    Loader {
-        id: stepLoader
+    // 向导自己的键盘实例：parent 设为向导根，让 Popup 的 z 在本层内比较，
+    // 从而压在向导内容之上。不碰 Main.qml 里那个全局 screenKeyboard（z=2000）。
+    FloatingKeyboard {
+        id: onboardKeyboard
+        parent: wizard
+        // Popup 的 z 与 Overlay 下的普通 item 同层比较（项目里门禁/弹窗都靠
+        // 这个规则），所以要压在 OOBE Loader(z=50000) 之上必须显式给 51000。
+        z: 51000
+        hostWindow: wizard.hostWindow
+        uiScale: Theme.scaleFactor
+        // 顶部那个「开启/关闭键盘避让」按钮：必须双向接上，否则点了既不改状态、
+        // 图标也不会从 keyboard_avoid_on 切成 _off（向导以前整段没接）。
+        avoidEnabled: wizard.keyboardAvoidEnabled
+        onAvoidToggled: wizard.keyboardAvoidEnabled = !wizard.keyboardAvoidEnabled
+    }
+    // 键盘避让：向导用自己的 FloatingKeyboard，这里把它的上沿喂给引擎。
+    KeyboardAvoid {
+        id: stepAvoid
+        anchors.fill: parent
+        pageEnabled: wizard.keyboardAvoidEnabled
+        keyboardTop: onboardKeyboard.visible ? onboardKeyboard.y : 1e9
+        // 键盘的上沿是异步出现的（Popup 显示有动画），首次 report 时量到的 y
+        // 往往比最终位置低，结果只把内容推了一半、输入框仍被盖住。
+        // keyboardTop 一变就重新测一次，让 shift 追到最终位置。
+        onKeyboardTopChanged: {
+            if (target)
+                report(target, Qt.rect(0, 0, target.width, target.height))
+        }
+    }
+
+    // 内容区可滚动：NetworkStep 这类步骤的内容本来就超过可视高度，
+    // 原来没有 clip，溢出的部分会直接画到外面压住底部按钮。
+    Flickable {
+        id: stepScroll
         anchors.horizontalCenter: parent.horizontalCenter
-        y: 88
+        // 键盘弹出时把整块内容上移，保证内容底部露在键盘上方。
+        // 不用 stepAvoid.shift：那个引擎按「输入框底边」算，实测在向导里
+        // baseBottom 量出来只有 181（实际约 600），判定成不重叠、shift 归零。
+        // 向导只有一个输入框且内容比视口矮，直接按内容底部算稳定得多。
+        readonly property real keyboardTopY: onboardKeyboard.visible ? onboardKeyboard.y : 1e9
+        y: (keyboardTopY >= 1e9 || !wizard.keyboardAvoidEnabled)
+           ? 88
+           : Math.min(88, 88 - Math.max(0, 88 + contentHeight - keyboardTopY + 12))
+
         width: wizard.contentWidth
         height: Math.max(320, wizard.height - 88 - Theme.hit - Theme.margin * 2)
-        source: wizard.stepFiles[wizard.step]
-        onLoaded: {
-            if (item) item.wizard = wizard
+        clip: true
+        contentWidth: width
+        contentHeight: stepLoader.height
+        boundsBehavior: Flickable.StopAtBounds
+        flickableDirection: Flickable.VerticalFlick
+
+        Loader {
+            id: stepLoader
+            width: stepScroll.width
+            // 步骤内容多高就多高，最少撑满可视区。
+            height: Math.max(stepScroll.height, item && item.implicitHeight ? item.implicitHeight : 0)
+            source: wizard.stepFiles[wizard.step]
+            onLoaded: {
+                if (item) item.wizard = wizard
+            }
         }
     }
 
@@ -245,7 +307,7 @@ Item {
                     Layout.fillWidth: true
                     Layout.preferredWidth: 0
                     text: recoveryAck.cooldown > 0
-                          ? I18n.t("冷静期") + " " + recoveryAck.cooldown + " " + I18n.t("秒")
+                          ? I18n.t("请确认已保存") + " " + recoveryAck.cooldown + " " + I18n.t("秒")
                           : I18n.t("可以确认了")
                     color: recoveryAck.cooldown > 0 ? Theme.warning : Theme.secondary
                     font.pointSize: Theme.body * 0.78
@@ -280,15 +342,4 @@ Item {
     // 步骤页通过这个入口叫起确认层。
     function showRecoveryAck() { recoveryAck.open() }
 
-    // 向导自己的键盘实例：parent 设为向导根，让 Popup 的 z 在本层内比较，
-    // 从而压在向导内容之上。不碰 Main.qml 里那个全局 screenKeyboard（z=2000）。
-    FloatingKeyboard {
-        id: onboardKeyboard
-        parent: wizard
-        // Popup 的 z 与 Overlay 下的普通 item 同层比较（项目里门禁/弹窗都靠
-        // 这个规则），所以要压在 OOBE Loader(z=50000) 之上必须显式给 51000。
-        z: 51000
-        hostWindow: wizard.hostWindow
-        uiScale: Theme.scaleFactor
-    }
 }

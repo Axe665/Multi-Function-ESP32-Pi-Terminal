@@ -1,8 +1,10 @@
 #include "core/AppNetworkApi.h"
 
 #include "core/AppNetworkBroker.h"
+#include "net/NetChannels.h"
 
 #include <QJsonDocument>
+#include <QNetworkProxy>
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QQmlNetworkAccessManagerFactory>
@@ -33,7 +35,16 @@ public:
 class AppNetworkNam final : public QNetworkAccessManager {
 public:
     AppNetworkNam(AppNetworkBroker *broker, QString appId, QObject *parent)
-        : QNetworkAccessManager(parent), broker_(broker), appId_(std::move(appId)) {}
+        : QNetworkAccessManager(parent), broker_(broker), appId_(std::move(appId))
+    {
+        // P1-7：这个 NAM 是模块 QML（XMLHttpRequest / Image 远程源）的出口。
+        // 原来只在 createRequest() 里问过一次 permits()，通过之后 NAM 是**直连**
+        // 出网的：代理的通道开关管不到它，许可判定之后的重定向/重解析也全都绕过。
+        // 和 AppNetworkBroker::managerFor() 一样指向 qml 通道（34004），
+        // 由代理做最终的解析-校验-连接（解析一次、复用地址，无 TOCTOU 窗口）。
+        setProxy(QNetworkProxy(QNetworkProxy::HttpProxy, QStringLiteral("127.0.0.1"),
+                               NetChannels::QmlPort));
+    }
 
 protected:
     QNetworkReply *createRequest(Operation op, const QNetworkRequest &request,

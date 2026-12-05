@@ -41,6 +41,15 @@ public:
     /// BookmarkManager destructor
     ~BookmarkManager();
 
+    /**
+     * @brief Re-fetches the store pointer and rebuilds the bookmark tree from the current database
+     *
+     * Call this after DatabaseTaskScheduler::replaceWorker("BookmarkStore", ...) has
+     * pointed the store at a different database file (per-user bookmarks). The refresh
+     * is posted to the scheduler queue, so it runs after the pending swap.
+     */
+    void reloadFromStore();
+
     /// Returns an iterator pointing to the first bookmark in the collection
     const_iterator begin() const { return m_nodeList.cbegin(); }
 

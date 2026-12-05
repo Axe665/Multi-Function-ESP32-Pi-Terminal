@@ -6,6 +6,7 @@
 #include <QTimer>
 #include <functional>
 #include <QSettings>
+#include <QScopedPointer>
 #include <QBluetoothLocalDevice>
 #include <QNetworkAccessManager>
 #include <QVariantMap>
@@ -16,7 +17,6 @@
 #include <QPointer>
 #include <QHash>
 #include <QVector>
-#include "MusicPlayback.h"
 #include "RemovableStorage.h"
 #include "SystemVolume.h"
 class QSoundEffect;
@@ -28,6 +28,8 @@ class SystemTools : public QObject {
     Q_PROPERTY(QString filesRoot READ filesRoot CONSTANT)
     Q_PROPERTY(QVariantList removableDevices READ removableDevices NOTIFY removableDevicesChanged)
     Q_PROPERTY(bool speechEnabled READ speechEnabled NOTIFY changed)
+    Q_PROPERTY(bool speechNotifyEnabled READ speechNotifyEnabled NOTIFY changed)
+    Q_PROPERTY(bool speechAdviceEnabled READ speechAdviceEnabled NOTIFY changed)
     Q_PROPERTY(SystemVolume* systemVolume READ systemVolume CONSTANT)
     Q_PROPERTY(QString voiceId READ voiceId NOTIFY voiceChanged)
     Q_PROPERTY(QString voiceName READ voiceName NOTIFY voiceChanged)
@@ -53,21 +55,7 @@ class SystemTools : public QObject {
     // 不是替换 Theme，而是让 Theme.scaleFactor 叠加，避免两套字号体系。
     Q_PROPERTY(bool largeText READ largeText NOTIFY changed)
     Q_PROPERTY(QString uiLanguage READ uiLanguage NOTIFY changed)
-    Q_PROPERTY(bool musicCliAvailable READ musicCliAvailable NOTIFY musicCliChanged)
     Q_PROPERTY(bool musicNetworkOnline READ musicNetworkOnline NOTIFY musicNetworkChanged)
-    Q_PROPERTY(bool musicCliAuthenticated READ musicCliAuthenticated NOTIFY musicCliChanged)
-    Q_PROPERTY(bool musicCliBusy READ musicCliBusy NOTIFY musicCliChanged)
-    Q_PROPERTY(bool musicCliLoading READ musicCliLoading NOTIFY musicCliChanged)
-    Q_PROPERTY(int musicCliPlayProgress READ musicCliPlayProgress NOTIFY musicCliChanged)
-    Q_PROPERTY(bool musicPlaybackSwitching READ musicPlaybackSwitching NOTIFY musicCliChanged)
-    Q_PROPERTY(QString musicCliOutput READ musicCliOutput NOTIFY musicCliChanged)
-    Q_PROPERTY(QString musicCliError READ musicCliError NOTIFY musicCliChanged)
-    Q_PROPERTY(QString musicCliAction READ musicCliAction NOTIFY musicCliChanged)
-    Q_PROPERTY(QVariantList musicCliTracks READ musicCliTracks NOTIFY musicCliChanged)
-    Q_PROPERTY(QVariantMap musicCliPlaybackState READ musicCliPlaybackState NOTIFY musicCliChanged)
-    Q_PROPERTY(int musicCliPlaylistOffset READ musicCliPlaylistOffset NOTIFY musicCliChanged)
-    Q_PROPERTY(int musicCliPlaylistTotal READ musicCliPlaylistTotal NOTIFY musicCliChanged)
-    Q_PROPERTY(bool musicCliHasNextPlaylistPage READ musicCliHasNextPlaylistPage NOTIFY musicCliChanged)
 public:
     Q_INVOKABLE QString saveCameraFrame(const QString &frame, const QUrl &destination);
     Q_INVOKABLE QString cameraPhotoPath() const;
@@ -83,50 +71,78 @@ public:
     Q_INVOKABLE bool tvAutoplay() const;
     // 仅测试：TERMINAL_TV_FULLSCREEN=1 时进入电视页即全屏。
     Q_INVOKABLE bool tvForceFullscreen() const { return qEnvironmentVariableIsSet("TERMINAL_TV_FULLSCREEN"); }
-    bool musicCliAvailable() const;
     bool musicNetworkOnline() const { return musicNetworkOnline_; }
-    bool musicCliAuthenticated() const { return musicCliAuthenticated_; }
-    bool musicCliBusy() const { return musicCliProcess_.state() != QProcess::NotRunning; }
-    bool musicCliLoading() const {
-        return musicCliProcess_.state() != QProcess::NotRunning && musicCliAction_ != QStringLiteral("state") &&
-            musicCliAction_ != QStringLiteral("volume") && musicCliAction_ != QStringLiteral("seek");
-    }
-    int musicCliPlayProgress() const { return musicPlayback_.progress(); }
-    bool musicPlaybackSwitching() const { return musicPlayback_.switching(); }
-    QString musicCliOutput() const { return musicCliOutput_; }
-    QString musicCliError() const { return musicCliError_; }
-    QString musicCliAction() const { return musicCliAction_; }
-    QVariantList musicCliTracks() const { return musicCliTracks_; }
-    QVariantMap musicCliPlaybackState() const { return musicPlayback_.state(); }
-    int musicCliPlaylistOffset() const { return musicCliPlaylistOffset_; }
-    int musicCliPlaylistTotal() const { return musicCliPlaylistTotal_; }
-    bool musicCliHasNextPlaylistPage() const;
-    Q_INVOKABLE bool launchMusicCliSetup(const QString &action);
-    Q_INVOKABLE bool musicCliSearch(const QString &keyword, const QString &type = QStringLiteral("song"));
-    Q_INVOKABLE bool musicCliControl(const QString &action);
-    Q_INVOKABLE bool musicCliPlaylists(const QString &scope);
-    Q_INVOKABLE bool musicCliPlaylistTracks(const QString &playlistId, int offset, int total);
-    Q_INVOKABLE bool musicCliPlay(const QString &encryptedId, const QString &originalId, const QString &type = QStringLiteral("song"));
-    Q_INVOKABLE bool musicCliVolume(int volume);
-    Q_INVOKABLE bool musicCliCheckLogin();
-    Q_INVOKABLE bool musicCliSeek(int positionSeconds);
     double launcherOpacity() const { return qBound(0.0,settings_.value("launcherOpacity",0.65).toDouble(),1.0); }
     double moduleOpacity() const { return qBound(0.0,settings_.value("moduleOpacity",0.65).toDouble(),1.0); }
     Q_INVOKABLE void setLauncherOpacity(double value);
     Q_INVOKABLE void setModuleOpacity(double value);
     bool energySaving() const { return settings_.value("energySaving", true).toBool(); }
-    int retentionDays() const { return settings_.value("privacy/retentionDays", 90).toInt(); }
+    int retentionDays() const { return settings_.value("privacy/retentionDays", 365).toInt(); }
     bool largeText() const { return settings_.value("accessibility/largeText", false).toBool(); }
     QString uiLanguage() const { return settings_.value("uiLanguage", QStringLiteral("zh")).toString(); }
     Q_INVOKABLE void setEnergySaving(bool value);
-    // 只接受 0/30/90/180；其他值拒绝，避免写入无意义保留期。
+    // 只接受 0/30/90/180/365；其他值拒绝，避免写入无意义保留期。
     Q_INVOKABLE bool setRetentionDays(int days);
+    // 方案 §8.4：磁盘水位要能在设置页看到，而不是只在写入失败时暴露。
+    Q_INVOKABLE qint64 diskAvailableBytes() const;
+    // 方案 §5.7：带屏机在设置页配网（nmcli）。
+    // 异步扫描：同步 nmcli 会阻塞 UI 线程，看起来像卡死。
+    Q_PROPERTY(bool wifiScanning READ wifiScanning NOTIFY wifiScanningChanged)
+    Q_INVOKABLE void scanWifi();
+    // 结构化扫描结果（SSID/信号/加密/是否已连），供 OOBE 联网页这类需要
+    // 信号强度与加密状态的地方用；wifiScanFinished(QStringList) 保留给旧调用点。
+    Q_PROPERTY(QVariantList wifiNetworks READ wifiNetworks NOTIFY wifiNetworksChanged)
+    QVariantList wifiNetworks() const { return wifiNetworks_; }
+    bool wifiScanning() const { return wifiScanning_; }
+    QVariantList wifiNetworks_;
+    // 异步连接：同步 nmcli 会阻塞 UI 20 s，用户看不到"连没连上"。
+    Q_PROPERTY(bool wifiConnecting READ wifiConnecting NOTIFY wifiConnectingChanged)
+    Q_INVOKABLE void connectWifi(const QString &ssid, const QString &password);
+    Q_INVOKABLE void disconnectWifi();    // 方案 §4.3：本地推理期间暂停非必要后台（媒体/浏览器/天气），完成后恢复。
+    Q_PROPERTY(bool backgroundPaused READ backgroundPaused NOTIFY backgroundPausedChanged)
+    Q_INVOKABLE void pauseBackground();
+    Q_INVOKABLE void resumeBackground();
+    bool backgroundPaused() const { return backgroundPaused_; }
+    // 本地推理超时（毫秒），默认 60 s；设置页可改。
+    Q_PROPERTY(int adviceTimeoutMs READ adviceTimeoutMs WRITE setAdviceTimeoutMs NOTIFY adviceTimeoutMsChanged)
+    // 文案模型总开关：关闭后 advice.req 带 rewrite=false，daemon 连子进程都不拉，
+    // 建议直接走规则模板。设置页据此把超时档位置灰（两个控件不能互相打架）。
+    Q_PROPERTY(bool adviceTextEnabled READ adviceTextEnabled WRITE setAdviceTextEnabled NOTIFY adviceTextEnabledChanged)
+    int adviceTimeoutMs() const;
+    bool adviceTextEnabled() const;
+    void setAdviceTimeoutMs(int value);
+    void setAdviceTextEnabled(bool enabled);
+    bool wifiConnecting() const { return wifiConnecting_; }
     Q_INVOKABLE void setLargeText(bool value);
     Q_INVOKABLE void setUiLanguage(const QString &language);
     // QML 页面持久化少量自有状态。键名必须落在允许的前缀里（当前只有 "time/"），
     // 以免页面脚本改写 trusted/* 等宿主信任记录；写入有大小上限。
     Q_INVOKABLE QString settingsRead(const QString &key, const QString &fallback = QString()) const;
     Q_INVOKABLE bool settingsWrite(const QString &key, const QString &value);
+
+    // ---- 用户数据作用域 ----
+    //
+    // 页面级状态（时间/天气/布局/关于/计算器/音乐/助手偏好）与便签、绘图这类
+    // 用户文件，都必须挂在当前登录用户下：切用户要换成另一个人的，删号/清除
+    // 数据要一起删掉。宿主偏好（uiLanguage、energySaving、trusted/* 等）不在
+    // 这个作用域里，它们属于设备而不是某个账户。
+    //
+    // 未登录（或访客）时 activeUserId 为空：页面设置读写退化为「不持久化」，
+    // 用户文件读写返回失败，避免把某个人的数据写到设备级位置。
+    void setActiveUserId(const QString &userId);
+    QString activeUserId() const { return activeUserId_; }
+    // <AppLocalData>/users/<userId>；未登录返回空串。
+    Q_INVOKABLE QString userDataRoot() const;
+    // 用户文件的绝对路径（便签页显示「保存位置」用）。
+    Q_INVOKABLE QString userFilePath(const QString &name) const;
+    Q_INVOKABLE QString userFileRead(const QString &name) const;
+    Q_INVOKABLE bool userFileWrite(const QString &name, const QString &text);
+    Q_INVOKABLE bool userFileExists(const QString &name) const;
+    // 整目录删除（清除用户数据 / 删号）。返回是否成功（目录不存在也算成功）。
+    bool removeUserDataRoot(const QString &userId) const;
+    // 重建用户级 QSettings（清除数据或外部改动后调用）。QSettings 会把值缓存在
+    // 内存里，删了 ini 文件它照样返回旧值，必须换一个新实例。
+    Q_INVOKABLE void reloadUserScope();
     explicit SystemTools(QObject *parent = nullptr);
     ~SystemTools() override;
     QStringList logs() const { return logs_; }
@@ -147,7 +163,10 @@ public:
     Q_INVOKABLE QVariantList files(const QString &relative) const;
     Q_INVOKABLE QUrl fileUrl(const QString &relative) const;
     Q_INVOKABLE QString fileLocation(const QString &name) const;
-    Q_INVOKABLE QVariantMap localMusicMetadata(const QString &relative) const;
+    // 本地音乐元数据：缓存命中立即返回；未命中时返回占位（title=文件名），
+    // 后台 ffprobe/ffmpeg 完成后发 localMusicMetadataChanged(relative)，调用方重读。
+    // 异步是为了不在 GUI 线程里等 ffprobe(2.5s) + ffmpeg(4s)。
+    Q_INVOKABLE QVariantMap localMusicMetadata(const QString &relative);
     Q_INVOKABLE bool createFile(const QString &relative, const QString &text);
     Q_INVOKABLE QVariantList recentFiles() const;
     Q_INVOKABLE void rememberFile(const QString &relative);
@@ -159,6 +178,12 @@ public:
     Q_INVOKABLE bool rename(const QString &from, const QString &to);
     Q_INVOKABLE bool remove(const QString &relative);
     bool speechEnabled() const { return settings_.value("speech", true).toBool(); }
+    // 语音播报分类：重要通知（安全/连接）与智能建议分开控制，
+    // 避免用户只想听建议却被迫听所有系统提醒。
+    bool speechNotifyEnabled() const { return settings_.value("speechNotify", true).toBool(); }
+    bool speechAdviceEnabled() const { return settings_.value("speechAdvice", true).toBool(); }
+    Q_INVOKABLE void setSpeechNotifyEnabled(bool enabled);
+    Q_INVOKABLE void setSpeechAdviceEnabled(bool enabled);
     SystemVolume *systemVolume() { return &systemVolume_; }
     bool duckMediaForSpeech() const { return settings_.value("duckMediaForSpeech", true).toBool(); }
     bool speechActive() const { return speechActive_; }
@@ -201,10 +226,20 @@ public:
     QUrl wallpaper() const;
     Q_INVOKABLE QColor wallpaperColor(double x, double y, double width, double height) const;
     Q_INVOKABLE QUrl monochromeIcon(const QString &name, bool white) const;
+    // 任意单色着色：危险操作要把图标染成 Theme.danger，二值化的 monochromeIcon 做不到。
+    Q_INVOKABLE QUrl tintedIcon(const QString &name, const QColor &color) const;
     Q_INVOKABLE bool setWallpaper(const QUrl &url);
     Q_INVOKABLE bool setFileWallpaper(const QString &relative);
     Q_INVOKABLE void captureKeyboardTarget();
     Q_INVOKABLE void captureKeyboardTargetItem(QObject *target);
+    // P1-10：显式清空键盘目标。QML 在键盘隐藏、页面切换、关闭视图时调用
+    // （例如 dismissScreenKeyboard()），避免按键投给已销毁/已切走的输入框。
+    //
+    // 注意：不在 FocusOut 里无条件清空 —— 浮层键盘（qml/FloatingKeyboard.qml）
+    // 的按键是 Qt.StrongFocus，点击它们会让输入框先丢失焦点，无条件清空会让
+    // 整个键盘无处投递。真正「谁该接收这一次按键」由 SystemTools.cpp 的
+    // pickKeyboardTarget() 在每次按键时按当前焦点重新判定，缓存只作回退。
+    Q_INVOKABLE void clearKeyboardTarget();
     Q_INVOKABLE void keyboardCommit(const QString &text);
     Q_INVOKABLE void keyboardBackspace();
     Q_INVOKABLE void keyboardReturn();
@@ -215,6 +250,14 @@ public:
     bool hotspotBusy() const { return hotspotBusy_; }
     void log(const QString &text);
 signals:
+    void wifiScanningChanged();
+    void wifiScanFinished(const QStringList &networks);
+    void wifiNetworksChanged();
+    void wifiConnectingChanged();
+    void wifiConnectFinished(bool ok, const QString &message);
+    void backgroundPausedChanged();
+    void adviceTimeoutMsChanged();
+    void adviceTextEnabledChanged();
     void voiceChanged();
     void audioOutputsChanged();
     void audioFocusChanged();
@@ -225,9 +268,16 @@ signals:
     void removableDeviceError(QString message);
     void notification(QString message);
     void hotspotLeaseReady(QString owner, bool ready);
-    void musicCliChanged();
     void musicNetworkChanged();
-    void musicPlaybackEnded();
+    // 异步元数据就绪：relative 是 localMusicMetadata() 的入参，调用方据此重读缓存。
+    void localMusicMetadataChanged(const QString &relative);
+    // 状态分组通知：refreshStatus 只在对应组真的变化时才发。deviceStatus 的
+    // Q_PROPERTY 仍挂 changed()（保持 QML 绑定兼容），这几条给新代码做精细刷新。
+    void networkChanged();
+    void powerChanged();
+    void memoryChanged();
+    void storageChanged();
+    void bluetoothChanged();
 private:
     SystemVolume systemVolume_;
     bool speechActive_ = false;
@@ -239,6 +289,11 @@ private:
     QHash<QString, QVector<PinyinCandidate>> characterPinyin_;
     QHash<QString, QVector<PinyinCandidate>> phrasePinyin_;
     void loadPinyinDictionaries();
+    // 词典是 46 万行（jieba 34.9 万 + pinyin 6.5 万 + phrases 4.7 万），
+    // 同步解析会把主线程占住数秒，首帧渲染不出来。改为事件循环启动后加载，
+    // 并在首次查询时兜底同步加载一次（保证正确性优先于延迟）。
+    void ensurePinyinDictionaries() const;
+    mutable bool dictionariesLoaded_ = false;
     QTextToSpeech speech_;
     QProcess speechProcess_;
     QSoundEffect *speechSound_ = nullptr;
@@ -249,14 +304,6 @@ private:
     void playSpeechWave(const QString &path);
     void bindDefaultAudioOutput();
     void finishSpeechAudio();
-    QProcess musicCliProcess_;
-    MusicPlayback musicPlayback_;
-    QString musicCliAction_, musicCliOutput_, musicCliError_, musicCliSearchType_;
-    QVariantList musicCliTracks_;
-    QVariantMap musicCliPlaybackState_;
-    QString musicCliPlaylistId_;
-    int musicCliPlaylistOffset_ = 0, musicCliPlaylistTotal_ = 0;
-    bool musicCliAuthenticated_ = false;
     bool musicNetworkOnline_ = false;
     QNetworkAccessManager musicNetworkManager_;
     QTimer musicNetworkProbeTimer_;
@@ -276,19 +323,36 @@ private:
     mutable QHash<QString, bool> voiceReadyCache_;
     QStringList logs_;
     QSettings settings_;
+    // 页面级设置按用户分文件：<AppConfig>/users/<userId>/settings.ini。
+    // 与上面那台 settings_ 分开，宿主偏好绝不能跟着切用户变。
+    QScopedPointer<QSettings> userSettings_;
+    QString activeUserId_;
     QBluetoothLocalDevice bluetooth_;
     QVariantMap deviceStatus_;
     // 输入法选词是高频写入，逐次 sync 会反复打 SD 卡；
     // 300ms 合并成一次落盘。
     QTimer settingsSyncTimer_;
     bool hotspotBusy_ = false;
+    bool wifiScanning_ = false;
+    bool wifiConnecting_ = false;
+    bool backgroundPaused_ = false;
     bool powerActionBusy_ = false;
     bool hotspotActive_ = false, hotspotKnown_ = false, hotspotQueryBusy_ = false;
+    // 本机热点（pi-module-ap）的 SSID：wlan0 正在广播它自己的名字。
+    // WiFi 列表必须把它藏起来、connectWifi 必须拒绝它——Pi 连自己的 AP 会把
+    // wlan0 从 AP 切成 station：模块（192.168.50.x）立刻掉线，热点网段也会
+    // 与 eth0 的边链路抢路由。
+    QString apSsid_;
+    bool apSsidLoaded_ = false;
+    bool apSsidQueryRunning_ = false;
+    void loadApSsid(std::function<void()> done = {});
     QSet<QString> hotspotLeases_;
     QSet<QString> pendingHotspotLeases_;
     bool hotspotOpenedByTerminal_ = false;
     bool hotspotUserPinned_ = false;
     void queryHotspot(std::function<void(bool, bool)> done = {});
+    // disconnectWifi 第二步：先异步拿到无线接口名（iface 为空=没找到），再发 disconnect。
+    void completeDisconnectWifi(const QString &iface);
     void setHotspot(bool enabled, std::function<void(bool, bool)> done = {});
     void processHotspotLeaseRequests();
     void completeHotspotLeaseRequests(bool ready);
@@ -297,6 +361,8 @@ private:
     mutable QUrl sampledWallpaper_;
     mutable QImage wallpaperSample_;
     QString safePath(const QString &relative, bool creating = false) const;
-    mutable QHash<QString, QVariantMap> localMusicMetadataCache_;
-    bool prepareMusicCliProcess();
+    QHash<QString, QVariantMap> localMusicMetadataCache_;
+    // 正在后台解析的条目：同一文件不重复起 ffprobe/ffmpeg。
+    QSet<QString> localMusicPending_;
+    void finishLocalMusicMetadata(const QString &relative, const QVariantMap &metadata);
 };

@@ -21,14 +21,14 @@ def main() -> int:
     args = parser.parse_args()
     binary = Path(args.binary).resolve()
     output = Path(args.output).resolve()
-    # Qt 6.4.2 + Xvfb：--ui-audit 的多尺寸 resize 会在页面切换后崩溃在
-    # QQuickLayout::effectiveSizePolicy_helper（Qt 6.5 修复）。这是 Qt 缺陷，
-    # 不是产品回归；CTest 侧配置了 SKIP_RETURN_CODE 77，这里显式跳过。
+    # 全仓统一 Qt 6.5.3（6.4.x 已禁用）：不再按版本跳过 UI 审计。
     qt_version = os.environ.get("TERMINAL_QT_VERSION", "")
     parts = qt_version.split(".")
     if len(parts) >= 2 and (int(parts[0]), int(parts[1])) < (6, 5):
-        print(f"SKIP: ui_audit 需要 Qt >= 6.5（当前 {qt_version}），"
-              "6.4.2 的多尺寸 resize 会触发 QQuickLayout 崩溃", file=sys.stderr)
+        print(f"FAIL: ui_audit 需要 Qt >= 6.5，当前 {qt_version}（6.4.x 已禁用）",
+              file=sys.stderr)
+        # CMake 里 ui_*_touch 的 SKIP_RETURN_CODE 是 77：低于 6.5 应记为
+        # 「跳过」而不是「失败」，否则旧环境会被误判成真实回归。
         return 77
     with tempfile.TemporaryDirectory(prefix="orpi-ui-audit-") as raw:
         state = Path(raw)

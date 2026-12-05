@@ -1,5 +1,7 @@
 # 部署引导（给下一台电脑的 AI / 运维）
 
+> 2026-12-04 审计后修订：systemd 单元清单与自检项数按 `deploy_pi.sh` 实际安装/断言校正。
+
 > ## 给接手的 AI：这些是硬性要求，不是建议
 >
 > 每一步都必须真的执行完，**不能跳过、不能假装成功、不能用替代方案绕开**。
@@ -36,7 +38,7 @@
 
 | 症状 | 缺哪一步 |
 | --- | --- |
-| 启动直接进桌面，**没有管理员也不弹开机向导** | 多半是数据库/数据目录没初始化成功；先确认 `~/.local/share/orange-pi-terminal` 可写、SQLCipher 能开库（部署后看 `journalctl`） |
+| 启动直接进桌面，**没有管理员也不弹开机向导** | 多半是数据库/数据目录没初始化成功；先确认 `~/.local/share/ModularTerminal/OrangePiTerminal` 可写、SQLCipher 能开库（部署后看 `journalctl`） |
 | 模块加载失败、`module_worker` 启动即退出 | 没装 systemd 单元，或 `/usr/libexec/orange-pi-terminal/module_worker` 不存在 |
 | 联网功能报错、helper 不存在 | 没执行 `build_scripts/deploy_pi.sh`（`net-policy-helper` 在 `/usr/libexec/…`，不装就是缺） |
 | 模块**沙箱没生效**（能读到 home） | `orange-pi-worker@.service` 没装或没 daemon-reload，worker 没跑在 `DynamicUser` + `ProtectHome` 下 |
@@ -53,7 +55,7 @@
 分三层报告：
 
 1. **内置**（`third_party/deps`，不用装）：OpenSSL / mbedTLS / SQLCipher；
-2. **编译必需**：Qt（目标机基线 6.4.2，开发可用 6.5.3，最低 6.4）、GStreamer 运行时、X11/OpenGL 开发包；
+2. **编译必需**：Qt **6.5.3**（全项目唯一基线，最低 6.5；6.4.x 已不支持）、GStreamer 运行时、X11/OpenGL 开发包；
 3. **功能级**（缺了不影响编译，但对应功能不可用）：
    `nft`（nftables，网络策略兜底）、`python3`（宠物库与测试脚本）、`espeak-ng`（中文语音播报）、
    可选 `node`（在线音乐 API）、`udisksctl`（U 盘自动挂载）。
@@ -80,15 +82,27 @@ cmake --build build --parallel 8
 
 脚本做的事（幂等）：
 
-1. `cmake --install build --prefix /usr` — 主程序、`network_proxy`、`orange-pi-file-daemon`、
-   `terminal_kdf_worker`、`module_worker`、`net-policy-helper`、共享库、声库、music-api；
-2. 装三个 systemd 单元到 `/etc/systemd/system/`：
-   `orange-pi-worker@.service`（模块沙箱）、`orange-pi-net-proxy.service`、`orange-pi-file-daemon.service`；
-3. 装 polkit：网络策略到 `/usr/share/polkit-1/actions/`，worker 单元规则到
+1. `cmake --install "$BUILD" --prefix /usr` — 主程序、`network_proxy`、`orange-pi-file-daemon`、
+   `terminal_kdf_worker`、`module_worker`、`net-policy-helper`、共享库、声库、music-api。
+   不传构建目录时脚本自动探测 `pi_terminal/{build,build-x86,build-pi653}`（`deploy_pi.sh:27-58`）；
+2. 装 systemd 单元到 `/etc/systemd/system/`（`deploy_pi.sh:216-291`）：
+   - 无条件：`orange-pi-worker@.service`（模块沙箱）、`orange-pi-net-proxy.service`、
+     `orange-pi-file-daemon.service`、`orpi-wifi-failover.service` + `orpi-wifi-failover.timer`；
+   - 按条件：`orpi-egress.service`（`ORPI_ENABLE_EGRESS=1`）、
+     `orpi-headless.service`（`ORPI_ENABLE_HEADLESS=1`）。
+   **合计 6 个 `.service` + 1 个 `.timer`**；
+3. HyperVisor 另有 `mt-hypervisor.socket` + `mt-hypervisor.service`，由
+   `pi_terminal/packaging/install-hypervisord-system.sh` 安装并 `enable mt-hypervisor.socket`
+   （需要构建产物 `pi_terminal/build-x86/mt-hypervisor`，或显式传入二进制路径）；
+4. 装 polkit：网络策略到 `/usr/share/polkit-1/actions/`，worker 单元规则到
    `/etc/polkit-1/rules.d/50-orpi-worker.rules`（否则用户级终端起不了系统级 worker）；
-4. 建 `/usr/lib/orange-pi-terminal/modules`（worker 只读挂载点）；
-5. `systemctl enable --now` 启动 net-proxy 与 file-daemon；
-6. 自检 11 项并打印 `[ok]/[缺]`。
+5. 建 `/usr/lib/orange-pi-terminal/modules`（worker 只读挂载点）；
+6. `systemctl enable --now` 启动 net-proxy 与 file-daemon；
+7. 自检 **16 条断言**并打印 `[ok]/[缺]`：13 条必查（主程序、module_worker、
+   net-policy-helper、network_proxy、kdf worker、共享库、声库、polkit 策略、模块目录、
+   net-proxy 运行中、net-proxy 引导逻辑（主单元 `ExecStartPre` 里有 `policy.json` 那段）、
+   file-daemon 运行中、wifi-failover 定时器），
+   3 条按条件（egress 规则、headless 运行中、mock_bridge_multi 入口）。
 
 ## 3.5 必须验收：沙箱与网络策略是否真的生效
 
@@ -131,6 +145,51 @@ XDG_DATA_HOME=/tmp/fresh-data XDG_CONFIG_HOME=/tmp/fresh-config orange_pi_termin
 - 模块只能经宿主文件 API 访问数据，worker 完全看不到 home
 
 所以**不装这个单元 = 沙箱不生效**。这是部署步骤，不是编译步骤。
+
+## 5.5 接边：MQTT over TLS（可选）
+
+部署版默认只在本地跑（outbox 落盘，不出端）。要接边管理节点：
+
+1. 把边 CA 签发的 `ca.crt` / `device.crt` / `device.key` 放到
+   `/etc/orange-pi-terminal/mqtt/`（root 只读，`device.key` 0600）。
+2. 编辑 `/etc/orange-pi-terminal/hypervisor.env`（安装时已生成模板）：
+
+   ```ini
+   ORPI_HV_MQTT_HOST=<边 broker 主机>
+   ORPI_HV_MQTT_PORT=8883
+   ORPI_HV_MQTT_CA=/etc/orange-pi-terminal/mqtt/ca.crt
+   ORPI_HV_MQTT_CERT=/etc/orange-pi-terminal/mqtt/device.crt
+   ORPI_HV_MQTT_KEY=/etc/orange-pi-terminal/mqtt/device.key
+   ORPI_HV_DEVICE_ID=mt-3b-01
+   ORPI_HV_EDGE_ID=edge-lab-01
+   ```
+
+3. `sudo systemctl restart mt-hypervisor.socket && sudo systemctl restart mt-hypervisor`
+   （顺序不能反：daemon 的 fd 3 来自 socket 单元）。
+
+验证（需要边侧或边证书）：
+
+```bash
+# 1) 端侧自证：health 里 outbox_mqtt.ready / subscribed 应为 true
+python3 -c "
+import json, socket, struct
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.connect('/run/mt-hypervisor/hypervisor.sock')
+b = json.dumps({'schema':'orpi.hv.ipc.v1','id':'h','method':'health','params':{}}).encode()
+s.sendall(struct.pack('<I', len(b)) + b)
+n = struct.unpack('<I', s.recv(4))[0]
+body = b''
+while len(body) < n: body += s.recv(n - len(body))
+print(json.loads(body)['result']['outbox_mqtt'])
+"
+
+# 2) broker 上应有 retained 的 orpi/v1/<device>/status
+mosquitto_sub -h <broker> -p 8883 --cafile ca.crt --cert edge.crt --key edge.key \
+  -t 'orpi/v1/<device>/status' -C 1
+```
+
+细节与踩坑（EC 私钥、device-id 环境变量、socket 目录）见
+`docs/devdocs/121-mqtt-topics-2026-11-12.md` §7。
 
 ## 6. 网络策略
 
@@ -175,12 +234,23 @@ onboarding: no users, starting first-run setup
 ## 8. 卸载
 
 ```bash
+# 核心两个 + 模块沙箱
 sudo systemctl disable --now orange-pi-net-proxy orange-pi-file-daemon
 sudo rm -f /etc/systemd/system/orange-pi-{worker@,net-proxy,file-daemon}.service
+
+# 条件单元（按实际装过的删）
+sudo systemctl disable --now orpi-wifi-failover.timer orpi-egress orpi-headless 2>/dev/null
+sudo rm -f /etc/systemd/system/orpi-{wifi-failover.service,wifi-failover.timer,egress.service,headless.service}
+
+# HyperVisor
+sudo systemctl disable --now mt-hypervisor.socket mt-hypervisor.service 2>/dev/null
+sudo rm -f /etc/systemd/system/mt-hypervisor.{socket,service}
+
 sudo rm -f /usr/share/polkit-1/actions/com.orangepi.terminal.network-policy.policy
 sudo rm -rf /usr/lib/orange-pi-terminal /usr/libexec/orange-pi-terminal
 sudo rm -f /usr/bin/{orange_pi_terminal,network_proxy,orange-pi-file-daemon,terminal_kdf_worker}
 sudo rm -rf /usr/share/orange-pi-terminal /usr/lib/orange-pi-terminal
+sudo systemctl daemon-reload
 ```
 
-用户数据在 `~/.local/share/orange-pi-terminal` 与 `~/.config/ModularTerminal`，卸载不清。
+用户数据在 `~/.local/share/ModularTerminal/OrangePiTerminal` 与 `~/.config/ModularTerminal/OrangePiTerminal`，卸载不清。

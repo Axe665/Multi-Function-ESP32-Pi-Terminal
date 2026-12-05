@@ -6,7 +6,8 @@
 > 位置:`hardware/enclosure/`(主项目主线是程序代码 `pi_terminal/`、`module-devkit/`,
 > 本目录只放配套的机械/外壳 CAD,不占用仓库根目录)
 >
-> 分支:`enclosure-cad` · 主项目 [`Axe665/Multi-Function-ESP32-Pi-Terminal`](https://github.com/Axe665/Multi-Function-ESP32-Pi-Terminal)
+> 历史:原先独立的 `enclosure-cad` 分支已并入主线;本目录随主仓分发,不是单独分支的副本。
+> 主项目 [`Axe665/Multi-Function-ESP32-Pi-Terminal`](https://github.com/Axe665/Multi-Function-ESP32-Pi-Terminal)
 
 ---
 

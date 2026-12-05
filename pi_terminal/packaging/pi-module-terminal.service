@@ -8,7 +8,35 @@ Type=simple
 ExecStart=/usr/bin/orange-pi-terminal
 Restart=on-failure
 RestartSec=5
-Environment=QTWEBENGINE_CHROMIUM_FLAGS=--disable-gpu
+
+# P2-5：部署侧/用户可改的环境变量集中在这里（terminal.env）。
+#
+# 这里**不放** QTWEBENGINE_CHROMIUM_FLAGS。两条 systemd 事实决定了 unit 里
+# 无法表达「默认值 + 用户扩展」：
+#   1) EnvironmentFile= 的优先级高于 Environment=（systemd.exec：「Settings from
+#      these files override settings made with Environment=」，systemd 255 实测
+#      一致），所以写在 Environment= 的默认值会被 terminal.env 整体覆盖；
+#   2) Environment= 的值**不做变量展开**（systemd.exec 的示例明确写
+#      `"VAR3=$word 5 6"` 得到字面 `$word 5 6`；systemd 255 实测
+#      `Environment="FOO=${BAR:-baz}"` 传下去的就是字面量），所以
+#      `Environment="QTWEBENGINE_CHROMIUM_FLAGS=--disable-gpu ${QTWEBENGINE_CHROMIUM_FLAGS}"`
+#      拼不出「追加」，只会把字面 `${...}` 当成一个参数传给 Chromium。
+# 因此合并逻辑放在 src/main.cpp 里（mergeChromiumFlags / deploymentEnvValue）：
+# 它读 terminal.env 与进程环境这两份值并按参数名合并。--disable-gpu 也在那里
+# 按 QT_QUICK_BACKEND=software 自动补齐。
+# 用户要追加/覆盖 Chromium 参数，直接在 terminal.env 里写完整的一份即可，例如：
+#   QTWEBENGINE_CHROMIUM_FLAGS=--disable-gpu --disable-features=Translate
+# 安全参数（--proxy-server / --proxy-bypass-list / --disable-quic）由
+# src/main.cpp 强制覆盖，terminal.env 改不动它们。
+EnvironmentFile=-/etc/orange-pi-terminal/terminal.env
+
+# P2-4：Pi 3B 保留软件渲染后端。它与 src/main.cpp 里的
+# QQuickWindow::setGraphicsApi(OpenGL) 互斥 —— 那边已改成「检测到 software
+# 就不设 OpenGL」，所以这里可以放心保留 software。
+# 写固定值而不是 ${QT_QUICK_BACKEND:-software}：见上面的第 2 条，
+# Environment= 不展开变量，那样写会把字面量传给 Qt。
+# 有 GPU 的板子可在 terminal.env 里覆盖成 opengl（EnvironmentFile 优先），
+# 不必改单元文件。
 Environment=QT_QUICK_BACKEND=software
 
 [Install]

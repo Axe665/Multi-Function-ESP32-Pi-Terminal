@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// 「我已抄写」的统一确认：5 秒冷静期。
+// 「我已抄写」的统一确认：5 秒倒计时，期间按钮不可按。
 //
 // 三处复用：其他用户的恢复码弹窗、锁屏建号、开机向导第 3 步。
 // 去掉「填第 2/5 组」的核对后，用这 5 秒代替——不拦人，但强制停一下，
@@ -54,7 +54,7 @@ Popup {
         CarText {
             Layout.fillWidth: true
             text: confirm.cooldown > 0
-                  ? I18n.t("冷静期") + " " + confirm.cooldown + " " + I18n.t("秒")
+                  ? I18n.t("请确认已保存") + " " + confirm.cooldown + " " + I18n.t("秒")
                   : I18n.t("可以确认了")
             color: confirm.cooldown > 0 ? Theme.warning : Theme.outline
             fontPixelSize: Theme.fontCaption

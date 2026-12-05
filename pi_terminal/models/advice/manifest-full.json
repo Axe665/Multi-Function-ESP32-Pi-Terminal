@@ -1,0 +1,18 @@
+{
+  "model_id": "advice-270m",
+  "base": "google/gemma-3-270m",
+  "quant": "q4_0",
+  "files": [
+    {
+      "path": "advice-270m-q4_0.gguf",
+      "size": 249578176,
+      "sha256": "237de084bd416df1f02678159c187ce31eeefce6e073df2f6fae402dbeb388ba"
+    }
+  ],
+  "runtime": {
+    "engine": "llama.cpp",
+    "subprocess_protocol": "line-json-v1",
+    "max_output_chars": 40,
+    "p95_latency_s": 15
+  }
+}

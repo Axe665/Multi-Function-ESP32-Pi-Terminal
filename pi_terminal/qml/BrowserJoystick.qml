@@ -1,3 +1,13 @@
+// 【已退役，勿接回 UI】产品里从未实例化这个组件。
+// Main.qml 工具栏的「网页方向轮盘」建的是 BrowserWheel（其内部用 DirectionWheel），
+// 不是这里。全仓仅有的两处真实引用都在测试侧、且都指向本文件本身：
+//   1) third_party/vlc/tests/qml/tst_joystick.qml —— 直接 import qml/ 并实例化
+//      Terminal.BrowserJoystick（ctest #103 media_browser_joystick_interface）；
+//   2) third_party/vlc/tests/browser_context_test.cpp —— 编译期注入
+//      BROWSER_SCROLL_JS 指向 BrowserScroll.js（ctest #104）。
+// 想删除本文件和 BrowserScroll.js，必须同步清理上述两个测试与
+// third_party/vlc/tests/CMakeLists.txt:54、以及 pi_terminal/CMakeLists.txt:633/634/704。
+// third_party 属 vendored 上游代码，故此处保留并标注，不在此处删除。
 import QtQuick
 import QtQuick.Window
 import QtQuick.Controls

@@ -18,7 +18,7 @@
 
 ## 改法
 
-**固件**（`esp/S3_PiBridge_LinkIt_Host/main/pbr_secure.c`）
+**固件**（`esp/bridge/S3_PiBridge_LinkIt_Host/main/pbr_secure.c`）
 
 首次生成即写回 NVS 并 commit；写失败只告警（ID 会在重启后变化，但不阻断启动）：
 

@@ -166,4 +166,4 @@ ready=true 只说明初始化完成；**wired=true 才表示当时处于握手�
 
 旧无pogo v2目录 `../xiaotian` 及其20261113 ZIP保留，可回退；本版在独立 `xiaotian-pogo` 目录，未覆盖旧交付。新板自行生成密钥，不能因为固件一样而认为它与旧板密钥相同。
 
-推荐后续AI用 esp32-orange-pi-bridge 技能核对协议，但以本次用户决定为准：**红外现在恢复pogo身份识别，拔开后继续独立无线工作**。验证结果见 `firmware/verification/RESULTS.md`。包有SHA256清单，未包含 `.private` 或任何设备token/私钥。
+推荐后续 AI 用 `skills/esp32-pogo-debugger/`（`references/firmware.md`）核对协议，但以本次用户决定为准：**红外现在恢复pogo身份识别，拔开后继续独立无线工作**。验证结果见 `firmware/verification/RESULTS.md`。包有SHA256清单，未包含 `.private` 或任何设备token/私钥。

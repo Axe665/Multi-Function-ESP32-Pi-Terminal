@@ -1,5 +1,7 @@
 # Pi UI 修复与无人值守截图回归
 
+> 2026-12-04 审计后修订：截图场景数与错误数按实际审计产物校正。
+
 ## 当前设计
 
 - `StartupSplash.qml` 为窗口内 Material 深色启动层：圆角容器、线性进度、分阶段说明和短时缩放/淡入淡出。进度对应偏好/主页初始化、壁纸解析（错误时说明默认背景）、首帧、双模糊缓存就绪，不伪造模块连接或音乐 API 加载。首帧后至少展示 1.1 秒，缓存 6 秒仍未完成则明确显示兼容渲染；完成后 Loader 卸载启动层，释放输入。它覆盖 QML 窗口初始化阶段，不是进程动态链接或 Qt 引擎建立前的系统开机画面。
@@ -29,6 +31,9 @@
 - 图片、歌曲、视频由文件管理器交给内置应用。`PictureViewer` 提供缩放/旋转/缩略图条；`FileThumbnail` 提供图片/专辑封面。文本编辑器使用 `EditorToolbar` + `TextFormatter`，纯文本和 HTML 分别保存，富文本另存需确认覆盖。
 - USB 存储由 `RemovableStorage` 检测，侧栏显示，插入弹出提示，按需通过 `udisksctl` 挂载。`@usb/<id>/...` 不是任意绝对路径授权；拒绝越界、符号链接逃逸、系统根卷，拔出后撤销访问并回主目录。模拟挂载测试不能冒充真实 U 盘验收。
 - 视频播放器分为文件库和独立播放页，选择文件后才进入播放；播放页采用宽松深色媒体布局，含进度、音量/静音及全屏按钮；全屏时隐藏宿主窗口装饰，可按 Escape 退出。无底部 codec 提示文案。
+- 浏览器视频播放层与本地播放器**有意分叉**：`BrowserVideoPlayer.qml` 是 `VideoPlayer.qml` 播放态的克隆，删除文件库态（`folder`/`videoRows`/文件列表委托整体不要），作为 `browserFlick` 内的覆盖层盖住整块浏览器页（含地址栏与标签栏），**不切 section** —— 切走会触发 `browserReclaimTimer` 销毁整棵 `WebEngineView`，返回时网页要按标签地址重新加载，滚动与表单全丢。草稿：该构建的 `QT_FEATURE_webengine_proprietary_codecs` 为 OFF，网页里的 `<video>` 只会是静止 poster 或黑框，所以不向页面注入任何 JS（`pause` 只会打乱站点播放器状态），候选的真实分辨率 `videoWidth` 恒为 0，缩略图优先 canvas 截帧、失败降级为文字块。返回键只在顶栏出现，底部控件条不放返回与标题；视频列表是当前页面 `<video>` 的右侧抽屉（宽 42%，上限 400px），不是文件目录，按「与当前视口的重叠面积」排序，`blob:` 分片置灰标注不可移交。关闭播放层必须复位 `videoFullscreen` 并把原视频滚回视口中央；全屏时顶栏隐藏，底部控件条浮起并按 3.5 秒规则自动隐藏。三个入口（工具栏、工具菜单、网页悬浮提示）与直链导航拦截都走同一条 `openBrowserVideo()`，不再出现 `section=10`。
+- 浏览器播放层分「收起」与「结束」两态，两者在界面上必须可分辨：顶栏返回键只**收起**（暂停播放，保留进度与候选列表，网页左下角出现「继续观看 / 结束播放」条子），条子上的「结束播放」才停播并清空候选，同时把原视频滚回视口中央。批量路径（切走 section、关应用、最小化）一律走结束，避免会话在页面重建后残留。播放结束时自动接列表里的下一个可播项，最后一个播完停在最后一帧不循环；播放失败给中文说明与「重试 / 下一个」两个出口，不直接甩 VLC 的英文 `errorString`。
+- **临时边界**：介于重新开发网页内播放适配与重新编译 arm64 / x86_64 网页视频播放引擎（`webengine_proprietary_codecs` 目前为 OFF）的成本，在更换更强的开发板之前，保持现在这套「把网页视频交给本地 VLC 播放」的实现方式，不再投入网页内直放。网页里的 `<video>` 只作为「有没有视频、地址是什么」的信息源。
 - 视频库不显示右侧文件数；播放界面只保留一个全屏切换按钮，图标/文案在全屏和退出全屏间切换。
 - 视频独占全屏通过 `QQuickWindow::showFullScreen()` 覆盖整个屏幕，隐藏终端状态栏和窗口标题栏；播放控件作为视频画面底部半透明浮层，提供 seek、音量、暂停和退出全屏。`Esc` 或全屏按钮退出。
 - 全屏工具栏初始显示 3.5 秒后隐藏；鼠标移动/触摸视频画面时重新显示并重新计时。退出全屏时恢复进入前的最大化/普通窗口状态。文件库条目只显示单行名称，副标题不挤占触控热区。
@@ -53,7 +58,7 @@
 
 独立修复优先扩展已有回归场景或原生测试，不要求每次另建临时脚本。只清理自动生成的图片、日志、字节码和一次性验证产物；保留通用脚本、长期测试、必要测试素材和报告中仍需追踪的问题。
 
-ARM64 产物按部署约定先在 PC 上使用 aarch64 工具链和 Pi Qt 6.4 target sysroot 交叉编译，并确认 ELF 架构；Pi 只运行目标机回归。主程序现依赖 `terminal_system`、`terminal_music`、`terminal_ui` 三个动态库，必须同步完整运行目录而非单个可执行文件，参见 `docs/native-runtime-modules.md`。然后执行：
+ARM64 产物按部署约定先在 PC 上使用 aarch64 工具链和 Pi Qt 6.5.3 target sysroot 交叉编译，并确认 ELF 架构；Pi 只运行目标机回归。主程序现依赖 `terminal_system`、`terminal_music`、`terminal_ui` 三个动态库，必须同步完整运行目录而非单个可执行文件，参见 `docs/native-runtime-modules.md`。然后执行：
 
 ```sh
 python3 pi_terminal/tests/screenshot_regression.py \
@@ -77,11 +82,17 @@ python3 pi_terminal/tests/screenshot_regression.py \
 
 当前源码保留原有主题字号/自动缩放，基础热区下限为 48px。显式像素字号通过 `CarText/CarButton.fontPixelSize` 转为对应逻辑 DPI 的 point size，避免同时设置两种字体单位。自适应高度的设置、对话框、音量与媒体内容不再让布局同时决定父容器高度并填满父容器；`GlassSurface/StatusDock` 通过宿主 `blurBackdropItem` 获取背景，不递归遍历视觉树。
 
-电脑端 Qt 6.5.3 当前修复版通过普通及 1.5× DPI 的完整审计，各 61 个场景（含 1024×600），结构化报告均为零错误；16 项选定截图场景以及桌宠、管理、启动层和 HTTP seek 时钟共 4 项 CTest 通过。审计按实际主题缩放/字体单位检查，分别验证背景 tint 与始终清晰的前景文字；旋转按现有 Y 轴翻卡设计检查。画图注入坐标从 JSON 小数取整，仅完全没有输入事件时才启用 host 采样回退，不重复追加笔划。
+电脑端 Qt 6.5.3 的审计产物（2026-12-05 核查 `pi_terminal/build-x86/ui-audit*/`）：
+普通 DPI **45 张 png**、1.5× DPI **48 张 png**；两份 `layout-report.json` 都是
+**64 个布局用例、0 error、0 skip**。`ui_responsive_touch` / `ui_highdpi_touch`
+在 CTest 里都是 **Passed**（软键盘断言的时序问题已修，见 `docs/known-issues.md` §9）。审计按实际主题缩放/字体单位检查，分别验证背景 tint 与始终清晰的前景文字；旋转按现有 Y 轴翻卡设计检查。画图注入坐标从 JSON 小数取整，仅完全没有输入事件时才启用 host 采样回退，不重复追加笔划。
 
 这不是全部 CTest 或 Pi 验收：Xvfb 渲染器为 llvmpipe，host 截图不验证 GPU 模糊像素。启动日志仍可见两条无 QML 位置的 Qt 内部 `Detected recursive rearrange` 警告（审计开始前），不能宣称日志完全无警告；外部网页脚本和宿主多媒体/托盘环境警告也须单独区分。此次未部署或重启 Pi，实机及物理触摸仍需另验。
 
-## Qt 6.4.2 基线下的差异（2026-11-04）
+## 历史：Qt 6.4.2 基线下的差异（2026-11-04，**已废弃**）
+
+> 项目已于 2026-11 整体迁移到 **Qt 6.5.3**，`linux-qt642` preset 与 6.4 基线口径均已移除。
+> 本节保留当时的事实记录（6.4.x 上 `--ui-audit` 会跳过两个用例），不再作为当前行为依据。
 
 - `ui_responsive_touch` 与 `ui_highdpi_touch` 在 **Qt 6.4.2 + Xvfb** 下返回 77（CTest 记为
   `Skipped`）：`--ui-audit` 的多尺寸 resize 在页面切换后进入
@@ -93,5 +104,5 @@ python3 pi_terminal/tests/screenshot_regression.py \
   需要 `qt6-declarative-private-dev`。缺失时主程序退化为仅 `QGuiApplication::setFont()`：
   构建、启动、交互都不受影响，只是 Material 控件的字体族沿用样式默认值（日志
   `font-theme: QQuickTheme private API unavailable`）。
-- 两套构建入口：`linux-qt642`（系统 Qt，目标机基线）与 `linux-qt653`（作者 SDK）。同一份
-  源码、两套 preset，`env.sh` 会打印实际使用的 Qt 版本并拒绝低于 6.4.0 的安装。
+- 构建入口：`linux-qt653`（Qt 6.5.3，全项目唯一基线）。`env.sh` 会打印实际使用的 Qt
+  版本并拒绝低于 6.5.0 的安装；原 `linux-qt642` preset 已随 6.4 基线一起移除。

@@ -10,6 +10,8 @@
 #include <stdio.h>
 #include <string.h>
 
+extern char data_pin[65];
+
 static portMUX_TYPE mux=portMUX_INITIALIZER_UNLOCKED;
 static xt_pogo_status_t snapshot;
 static char transport_config[256];
@@ -22,7 +24,14 @@ static void send(uint8_t command,const char *payload) {
     const linkit_frame_t frame={.module_id=XT_POGO_MODULE_ID,.msg_type=LINKIT_MSG_STREAM,
         .flags=LINKIT_FLAG_NONE,.cmd_id=command,.seq=0,
         .payload=(const uint8_t *)payload,.payload_len=payload?(uint16_t)strlen(payload):0};
-    (void)linkit_write_frame(&frame,0);
+    esp_err_t rc=linkit_write_frame(&frame,0);
+    /* 配置帧（0x03）是模块被桥板接纳的唯一途径：发送失败时桥板永远
+     * config_valid=0，现场表现是「心跳与电量通了、模块就是不出现」。
+     * 旧代码用 (void) 吞掉返回值，这条链路失败时完全没有可观测点。 */
+    if (command==0x03||rc!=ESP_OK) {
+        ESP_LOGW("XT_POGO","tx cmd=0x%02X len=%u rc=%s",
+                 command,(unsigned)frame.payload_len,esp_err_to_name(rc));
+    }
 }
 static void pump(void *arg) {
     (void)arg; bool was_wired=false; TickType_t last=0;
@@ -39,7 +48,13 @@ static void pump(void *arg) {
         }
         TickType_t now=xTaskGetTickCount();
         if(wired&&(!last||now-last>=pdMS_TO_TICKS(1000))) {
-            send(0x03,transport_config); send(0x7e,NULL); last=now;
+            send(0x03,transport_config);
+            /* 配置帧发完必须留间隔，不能紧接着发心跳：桥板侧 v2.1 解析器只有一个
+             * 接收槽（g_v21_rx_frame），一次读到「配置帧+心跳」两帧时后一帧会把前一帧
+             * 覆盖掉，配置帧永远到不了上层，表现为 attached=0 / config_valid=0。
+             * 心跳本来也由 SDK 自己按 LINKIT_WIRED_KEEPALIVE_PERIOD_MS 发，这里不再重复。 */
+            vTaskDelay(pdMS_TO_TICKS(80));
+            last=now;
         }
         vTaskDelay(pdMS_TO_TICKS(5));
     }
@@ -47,10 +62,12 @@ static void pump(void *arg) {
 esp_err_t xt_pogo_start(void) {
     uint8_t mac[6];
     esp_err_t result=esp_read_mac(mac,ESP_MAC_WIFI_STA); if(result!=ESP_OK)return result;
+    // 迁标准插件：不再自报 business_adapter/https_port，否则 Pi 会继续走
+    // 设备直连（DeviceDirectPolicy）。pin_sha256 是标准 LAN 会话的信任锚。
     int length=snprintf(transport_config,sizeof(transport_config),
         "{\"schema\":\"module-transport-v1\",\"transport_mode\":\"fixed_hotspot_lan\","
-        "\"package_transport\":\"data\",\"business_adapter\":\"xiaotian_https_v2\",\"https_port\":8443,"
-        "\"module_instance\":\"xiaotian-%02x%02x%02x%02x%02x%02x\"}",mac[0],mac[1],mac[2],mac[3],mac[4],mac[5]);
+        "\"package_transport\":\"data\",\"pin_sha256\":\"%s\","
+        "\"module_instance\":\"xiaotian-%02x%02x%02x%02x%02x%02x\"}",data_pin,mac[0],mac[1],mac[2],mac[3],mac[4],mac[5]);
     if(length<=0||length>=(int)sizeof(transport_config))return ESP_ERR_INVALID_SIZE;
     // Release through an input, never drive DET high against an attached peer.
     gpio_config_t det={.pin_bit_mask=1ULL<<POGO_PIN_DET,.mode=GPIO_MODE_INPUT,

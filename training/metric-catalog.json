@@ -1,0 +1,127 @@
+{
+  "schema": "orpi.hv.metric-catalog.v1",
+  "features": [
+    "5m.n",
+    "5m.mean",
+    "5m.slope",
+    "5m.z",
+    "5m.min",
+    "5m.max",
+    "5m.last",
+    "1h.n",
+    "1h.mean",
+    "1h.slope",
+    "1h.z",
+    "1h.min",
+    "1h.max",
+    "1h.last",
+    "24h.n",
+    "24h.mean",
+    "24h.slope",
+    "24h.z",
+    "24h.min",
+    "24h.max",
+    "24h.last"
+  ],
+  "metrics": [
+    {
+      "metric": "measurement.blood_pressure.systolic",
+      "module_ids": [
+        83
+      ],
+      "unit": "mmHg",
+      "kind": "health",
+      "label_notes": "demo rule label; human review required"
+    },
+    {
+      "metric": "measurement.blood_pressure.diastolic",
+      "module_ids": [
+        83
+      ],
+      "unit": "mmHg",
+      "kind": "health",
+      "label_notes": "demo rule label; human review required"
+    },
+    {
+      "metric": "measurement.blood_pressure.pulse",
+      "module_ids": [
+        83
+      ],
+      "unit": "bpm",
+      "kind": "health",
+      "label_notes": "demo rule label; human review required"
+    },
+    {
+      "metric": "sample.environment.temperature_c",
+      "module_ids": [
+        80
+      ],
+      "unit": "C",
+      "kind": "environment",
+      "label_notes": "demo rule label; human review required"
+    },
+    {
+      "metric": "sample.environment.humidity_rh",
+      "module_ids": [
+        80
+      ],
+      "unit": "%RH",
+      "kind": "environment",
+      "label_notes": "demo rule label; human review required"
+    },
+    {
+      "metric": "sample.environment.pressure_hpa",
+      "module_ids": [
+        80
+      ],
+      "unit": "hPa",
+      "kind": "environment",
+      "label_notes": "demo rule label; human review required"
+    },
+    {
+      "metric": "sample.environment.light_lux",
+      "module_ids": [
+        80
+      ],
+      "unit": "lux",
+      "kind": "environment",
+      "label_notes": "demo rule label; human review required"
+    },
+    {
+      "metric": "sample.environment.battery_v",
+      "module_ids": [
+        80
+      ],
+      "unit": "V",
+      "kind": "environment",
+      "label_notes": "demo rule label; human review required"
+    },
+    {
+      "metric": "sample.environment.battery_pct",
+      "module_ids": [
+        80
+      ],
+      "unit": "%",
+      "kind": "environment",
+      "label_notes": "demo rule label; human review required"
+    },
+    {
+      "metric": "sample.environment.trigger_count",
+      "module_ids": [
+        82
+      ],
+      "unit": "count",
+      "kind": "security",
+      "label_notes": "demo rule label; human review required"
+    },
+    {
+      "metric": "event.demo.value",
+      "module_ids": [
+        80
+      ],
+      "unit": "count",
+      "kind": "generic",
+      "label_notes": "demo rule label; human review required"
+    }
+  ]
+}

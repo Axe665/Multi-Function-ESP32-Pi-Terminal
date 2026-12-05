@@ -68,6 +68,9 @@ static bool read_gauge(max17043_sample_t *out)
 
     uint16_t soc = 0;
     if (!gauge_read(REG_SOC, &soc)) return false;
+    /* 注意：这里发的是芯片原始 SOC，不做满电标定。这块电池正常充满时芯片
+     * 只报 87%，Pi 侧（Power::calibratePercent）按 87=100% 映射。要改标定
+     * 就改 Pi 那边；在这里再标一次会双重放大。 */
     int percent = (int)(soc >> 8);
     if (percent < 0) percent = 0;
     if (percent > 100) percent = 100;

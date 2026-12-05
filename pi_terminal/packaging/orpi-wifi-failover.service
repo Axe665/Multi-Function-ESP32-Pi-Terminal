@@ -1,0 +1,17 @@
+[Unit]
+Description=Orange Pi Terminal WiFi→wired failover check
+Documentation=file:///usr/share/doc/orange-pi-terminal/networking.md
+After=NetworkManager.service
+
+[Service]
+Type=oneshot
+Environment=ORPI_WIFI_IF=wlan0
+Environment=ORPI_ETH_IF=eth0
+Environment=ORPI_FAILOVER_FAILS=3
+ExecStart=/usr/local/sbin/orpi-wifi-failover.sh
+# 只读系统 + 允许 nmcli 写 NetworkManager；无家目录、无新特权。
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+ReadWritePaths=/run

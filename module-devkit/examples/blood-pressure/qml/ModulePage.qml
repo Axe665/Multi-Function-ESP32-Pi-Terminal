@@ -1,7 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls.Material
-import "components"
 
 // 血压读数模块页面（模块自带 QML，由宿主独立引擎加载）。
 //
@@ -40,23 +39,12 @@ Rectangle {
     readonly property color background: theme.background || "#08121f"
     readonly property color surface: theme.surface || "#102238"
     readonly property color foreground: theme.foreground || "#ffffff"
-    readonly property color accent: theme.accent || "#85deff"
-    readonly property color muted: Qt.rgba(foreground.r, foreground.g, foreground.b, 0.62)
-    readonly property color line: Qt.rgba(foreground.r, foreground.g, foreground.b, 0.14)
-    readonly property color warn: "#fbbf24"
     readonly property real gap: 16 * uiScale
-
-    readonly property bool hosted: typeof appData !== "undefined" && appData
-    readonly property string statusKind: !hosted ? "empty"
-        : appData.lastError ? "error" : (rows.length === 0 ? "empty" : "live")
-    readonly property string statusText: !hosted ? "未连接宿主"
-        : appData.lastError ? "数据接口错误"
-        : rows.length === 0 ? "还没有读数" : ("已加载 " + rows.length + " 条")
     readonly property real hit: Math.max(48, 64 * uiScale)
 
     function reload() {
-        if (typeof appData === "undefined" || !appData) { rows = []; return }
-        rows = appData.query("measurement.blood_pressure", { limit: 100 })
+        if (typeof moduleData === "undefined" || !moduleData) { rows = []; return }
+        rows = moduleData.recentMeasurements(100)
     }
 
     function requestAdvice() {
@@ -71,7 +59,6 @@ Rectangle {
         page.adviceBusy = true
         page.adviceStatus = ""
         // windowMs 只接受 5m/1h/24h；7 天是 HV 的基线口径，不是窗口本身。
-        appAdvice.setModuleId(typeof appData !== "undefined" && appData ? appData.moduleId : 0)
         appAdvice.request({ record: "measurement.blood_pressure", windowMs: 86400000 })
     }
 
@@ -154,7 +141,7 @@ Rectangle {
     }
 
     function submit() {
-        if (typeof appData === "undefined" || !appData) return
+        if (typeof moduleData === "undefined" || !moduleData) return
         // 至少填一项才允许保存；空表单不造记录。
         const sys = entrySys.trim(), dia = entryDia.trim(), pulse = entryPulse.trim()
         if (sys.length === 0 && dia.length === 0 && pulse.length === 0) {
@@ -177,7 +164,7 @@ Rectangle {
         // 与 C++ 侧一致的物理范围：越界读数不是"正常数据"，走旧接口保留
         // valid=false + invalid_reason 的审计记录，不交给 schema 拒绝。
         const problems = []
-        if (payload.systolic !== undefined && (payload.systolic < 40 || payload.systolic > 260))
+        if (payload.systolic !== undefined && (payload.systolic < 40 || payload.systolic > 300))
             problems.push("systolic_out_of_range")
         if (payload.diastolic !== undefined && (payload.diastolic < 20 || payload.diastolic > 200))
             problems.push("diastolic_out_of_range")
@@ -187,8 +174,6 @@ Rectangle {
         if (problems.length > 0) {
             payload.valid = false
             payload.invalid_reason = problems.join(",")
-            // 越界读数不能进 data_schema（会被 SCHEMA_OUT_OF_RANGE 拒），
-            // 这里走 moduleData 兼容别名保留 valid=false 的审计记录。
             const ok = moduleData.appendMeasurement(payload)
             if (!ok) {
                 message = page.schemaErrorText(moduleData.lastError)
@@ -202,64 +187,38 @@ Rectangle {
         }
 
         // 有效读数走 v3 API，才能看到 SCHEMA_* 具体原因。
-        const result = appData.append("measurement.blood_pressure", payload)
+        const result = moduleData.append("measurement.blood_pressure", payload)
         if (result && result.ok) {
             entrySys = ""; entryDia = ""; entryPulse = ""
             message = page.english ? "Saved" : "已保存"
             reload()
         } else {
-            message = page.schemaErrorText(result && result.error ? result.error : appData.lastError)
+            message = page.schemaErrorText(result && result.error ? result.error : moduleData.lastError)
         }
     }
 
     Component.onCompleted: reload()
 
     Connections {
-        target: typeof appData !== "undefined" ? appData : null
+        target: typeof moduleData !== "undefined" ? moduleData : null
         function onDataChanged() { page.reload() }
     }
 
     color: page.background
-    Material.theme: Material.Dark
-    Material.accent: page.accent
-    Material.foreground: page.foreground
 
     ColumnLayout {
         anchors.fill: parent
         anchors.margins: page.gap
         spacing: page.gap
 
-        Item {
+        Text {
             Layout.fillWidth: true
-            implicitHeight: Math.max(titleColumn.implicitHeight, statusBadge.implicitHeight)
-
-            Column {
-                id: titleColumn
-                width: parent.width - statusBadge.implicitWidth - page.gap
-                spacing: 4 * page.uiScale
-                Text {
-                    text: page.english ? "Blood pressure" : "血压读数"
-                    color: page.foreground
-                    font.pixelSize: 22 * page.uiScale
-                    font.bold: true
-                }
-                Text {
-                    text: page.english ? "Daily reference only; not for diagnosis"
-                                      : "家庭日常参考，不作诊断依据"
-                    color: page.muted
-                    font.pixelSize: 12 * page.uiScale
-                    wrapMode: Text.Wrap
-                }
-            }
-
-            StateBadge {
-                id: statusBadge
-                anchors.right: parent.right
-                anchors.top: parent.top
-                theme: page.theme
-                kind: page.statusKind
-                text: page.statusText
-            }
+            text: page.english
+                  ? "Daily reference only; not for diagnosis"
+                  : "家庭日常参考，不作诊断依据"
+            color: "#6e9abb"
+            font.pixelSize: 12 * page.uiScale
+            wrapMode: Text.Wrap
         }
 
         // ---- 手工录入 ----
@@ -315,7 +274,7 @@ Rectangle {
             Layout.fillWidth: true
             visible: page.message.length > 0
             text: page.message
-            color: page.warn
+            color: "#ffdaa0"
             font.pixelSize: 12 * page.uiScale
             wrapMode: Text.Wrap
         }
@@ -323,14 +282,14 @@ Rectangle {
         // ---- 读数列表 ----
         Text {
             text: page.english ? "Recent readings" : "最近读数"
-            color: page.muted
+            color: "#6e9abb"
             font.pixelSize: 14 * page.uiScale
         }
         Text {
             Layout.fillWidth: true
             visible: page.rows.length === 0
             text: page.english ? "No readings yet" : "还没有读数"
-            color: page.muted
+            color: "#6e9abb"
             font.pixelSize: 12 * page.uiScale
         }
         Repeater {
@@ -352,18 +311,18 @@ Rectangle {
                               + "/" + (modelData.diastolic !== undefined ? String(modelData.diastolic) : "—")
                               + (modelData.pulse !== undefined ? "  ♥" + modelData.pulse : "")
                               + (unit.length > 0 ? "  " + unit : "")
-                        color: modelData.valid ? page.foreground : page.warn
+                        color: modelData.valid ? page.foreground : "#ffdaa0"
                         font.pixelSize: 14 * page.uiScale
                     }
                     Text {
                         text: page.sourceLabel(modelData.source)
-                        color: page.muted
+                        color: "#6e9abb"
                         font.pixelSize: 12 * page.uiScale
                     }
                     Text {
                         visible: !modelData.valid
                         text: page.english ? "Invalid" : "无效"
-                        color: page.warn
+                        color: "#ffdaa0"
                         font.pixelSize: 12 * page.uiScale
                     }
                 }
@@ -373,7 +332,7 @@ Rectangle {
         // ---- 趋势建议（user-side）----
         Text {
             text: page.english ? "Trend advice" : "趋势建议"
-            color: page.muted
+            color: "#6e9abb"
             font.pixelSize: 14 * page.uiScale
         }
         RowLayout {
@@ -391,7 +350,7 @@ Rectangle {
                 Layout.fillWidth: true
                 visible: page.adviceStatus.length > 0
                 text: page.adviceStatus
-                color: page.warn
+                color: "#ffdaa0"
                 font.pixelSize: 12 * page.uiScale
                 wrapMode: Text.Wrap
             }
@@ -420,7 +379,7 @@ Rectangle {
                         text: (page.english ? "risk " : "风险 ") + String(modelData.risk || "—")
                               + "  ·  " + (page.english ? "confidence " : "置信度 ")
                               + Math.round((modelData.confidence || 0) * 100) + "%"
-                        color: page.muted
+                        color: "#6e9abb"
                         font.pixelSize: 12 * page.uiScale
                     }
                 }

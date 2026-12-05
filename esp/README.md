@@ -1,24 +1,24 @@
-# ESP 固件源码入口
+# ESP 固件源码入口(ESP 模块化终端服务)
 
-设备侧固件按角色分类。模块目录名、显示名、`manifest.id` 与 `module_id` 的权威索引见仓库根 [MODULES.md](../MODULES.md)。
+## 当前有效代码
 
-| 目录 | 角色 | 模块名 | module_id |
-|---|---|---|---|
-| `bridge/S3_PiBridge_LinkIt_Host/` | 控制桥：LinkIt 模块通道、RC522 NFC、PBR1 上行；2026-11-21 通用透传发布包在 `releases/2026-11-21/` | —（不是模块） | — |
-| `modules/smart-planter/` | 模块固件：传感器、LCD、供电保护、认证 BLE/LAN、插件包嵌入 | 智能盆栽 · 环境看板 | 80 |
-| `shared/module_data_service/` | TCP/BLE 业务会话及插件包传输 | — | — |
-| `shared/module_control_service/` | LinkIt/PBR 控制面 | — | — |
-| `shared/pi_sensor_device/` | BME280、BH1750、MAX17043（含采样时间和有效标记） | — | — |
-| `shared/lvgl/` | LVGL 8.4.0 运行时子集，保留原许可证 | — | — |
+| 目录 | 职责 |
+| --- | --- |
+| `modules/smart-planter/` | 当前智能盆栽环境模块：传感器、LCD、供电保护策略、LinkIt、认证 BLE/LAN、插件包嵌入 |
+| `bridge/S3_PiBridge_LinkIt_Host/` | 控制桥固件；2026-10 加入 RC522 NFC 读 UID（PBR1 `rfid_card` 事件），已实机烧录验证，详见该目录 README |
+| `shared/module_data_service/` | 数据面会话与插件包传输（LAN 走 TLS 1.2+ 服务端，BLE 只有 GATT 分片骨架） |
+| `shared/pi_sensor_device/` | BME280、BH1750、MAX17043（含采样时间和有效标记） |
+| `shared/lvgl/` | LVGL 8.4.0 运行时子集，保留原许可证 |
 
-`modules/smart-planter/` 是正式模块源码入口；`module-devkit/examples/smart-planter/firmware/` 是供外部开发者独立使用的导出副本，不依赖主仓库。
-
-啸天红外护栏是独立 HTTPS 产品，不在 `esp/` 分类内：固件、面板和工具在 [`projects/xiaotian-pogo/`](../projects/xiaotian-pogo/README.md)。
+目录布局与上游 `#73` 之后的结构一致：`bridge/<桥板工程>/`、`modules/<模块名>/`、`shared/`。
+正式模块源码以 `modules/smart-planter/` 为维护入口。`module-devkit/examples/smart-planter/firmware/` 是供外部开发者独立使用的导出副本，不依赖主仓库。
 
 ```sh
-# 从仓库根目录检查正式固件与 SDK 副本的一致性
+# 从仓库根目录检查正式固件与SDK副本的一致性
 python3 tools/sync_module_devkit.py --check
 ```
+
+归并后已用 ESP-IDF 5.5.4 验证正式工程 LAN 构建与 SDK 示例 LAN 构建均通过；本轮仅整理和编译，没有烧录设备。
 
 ## 构建
 
@@ -27,20 +27,14 @@ python3 tools/sync_module_devkit.py --check
 ```sh
 export PI_MODULE_SDKCONFIG=/secure/sdkconfig
 export PI_MODULE_PACKAGE_DIR=/path/to/embedded-package
-build_scripts/build_module_variant.sh smart-planter LAN /path/to/module-lan-build
+build_scripts/build_pi_module_variant.sh LAN /path/to/module-lan-build
 ```
 
-桥板：
-
-```sh
-build_scripts/build_esp32.sh S3_PiBridge_LinkIt_Host
-```
-
-不自动烧录。模块板与控制桥必须按 USB by-id 分辨；Flash、分区及备份必须在每次烧录前核对。私有配置不在构建脚本中覆盖。
+不自动烧录。模块板与控制桥必须按 USB by-id 分辨；Flash、分区及备份必须在每次烧录前核对。私有配置不在本次合并中覆盖。
 
 ## 历史参考包
 
-2026-10-18 的历史交接包在仓库顶层 [`archive/20261018-env-module-handover/`](../archive/README.md)，包含当时的完整源码、配置和镜像。**不是当前构建入口**，仅作追溯，也不再更新。
+2026-10-18 的历史交接包已移至仓库顶层 [`archive/20261018-env-module-handover/`](../archive/README.md)，包含当时的完整源码、配置和镜像。**不是当前正式构建入口**，仅作追溯，也不再更新。最新模块业务、保护逻辑和页面开发说明以当前工程及 SDK 示例为准。
 
 ## 电源保护边界
 

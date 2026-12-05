@@ -7,7 +7,10 @@
 //
 // 线上格式：u32le 长度 + UTF-8 JSON。单消息 ≤65536、深度 ≤8。
 // 字段：请求 schema/request_id/op/body；响应 schema/request_id/code/body。
-// 操作白名单只有 publishSample/readOwnRecords/reportState/stop。
+// 操作白名单共 6 条，见 opAllowed()：
+//   load / publishSample / readOwnRecords / reportState / stop / invokeAction。
+// load 携带 {library, transport} 完成「加载模块库 + on_attach」；
+// publishSample 只承载业务数据，不再一 op 两用（§E-5）。
 //
 // 传输：**Unix domain socket**，不是 stdin/stdout。
 // 原因：worker 必须由 systemd 以 DynamicUser 启动才有隔离，而
@@ -39,6 +42,8 @@ QByteArray encode(const QJsonObject &message);
 QJsonObject decode(const QByteArray &frame);
 
 // 白名单校验。未知 op / 版本不符一律拒绝。
+// 6 条：load / publishSample / readOwnRecords / reportState / stop / invokeAction。
+// invokeAction 的参数还须先过 manifest 的 actions 白名单（宿主侧校验）。
 bool opAllowed(const QString &op);
 
 QJsonObject request(quint64 requestId, const QString &op, const QJsonObject &body);

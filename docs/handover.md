@@ -1,5 +1,7 @@
 # 交接指南（另一台电脑从零接手）
 
+> 2026-12-04 审计后修订：仓库体积、分支与交叉 SDK 获取方式按当前仓库事实校正。
+
 目标：新机器 `git clone` 后，不改代码即可编译、运行、出 deb、连树莓派部署。
 按顺序做，每步都有验收点。
 
@@ -8,7 +10,7 @@
 | 项 | 要求 |
 |---|---|
 | 系统 | Linux x86_64（Ubuntu 24.04 / Debian 12 验证过） |
-| 磁盘 | ≥ 8 GB 空闲（仓库 1.7 GB + 构建 2 GB + deb 1 GB） |
+| 磁盘 | ≥ 8 GB 空闲（clone 约 630 MB + 构建 2 GB + deb 1 GB；本地实测 `.git` 335 MB，未跟踪的模型/构建产物会让工作区到数 GB） |
 | 工具 | `git cmake ninja-build gcc g++ aarch64-linux-gnu-gcc-12 aarch64-linux-gnu-g++-12 patchelf zstd dpkg-deb debhelper lintian` |
 | 可选 | ESP-IDF 5.5.4（只做固件时需要，见 `module-devkit/docs/ESP-TOOLCHAIN.md`） |
 
@@ -23,21 +25,23 @@ sudo apt install git cmake ninja-build build-essential \
 ```sh
 git clone --recursive https://github.com/Axe665/Multi-Function-ESP32-Pi-Terminal.git
 cd Multi-Function-ESP32-Pi-Terminal
-git checkout pr/sync-terminal-2026-11     # 当前交付分支
+# 分支以 `git branch --show-current` 为准（2026-12-04 本机为 feat/xiaotian-next；
+# 旧文写的 pr/sync-terminal-2026-11 已不存在）
 ```
 
-仓库自带两个完整外部仓库快照（不需要联网再拉）：
+外部依赖的获取方式（与 `AGENTS.md`「四」统一）：
 
-- `toolchain/qt-6.5.3-aarch64/` — Qt 交叉 SDK（含 artifacts 分片）
-- `esp/` — ESP 固件工程
+- `toolchain/qt-6.5.3-aarch64/` — Qt 交叉 SDK 的脚本与说明；**artifacts 分片已从仓库历史剔除**，
+  需要时跑 `./tools/fetch_artifacts.sh` 按 `tools/artifacts.manifest` 下载并校验 SHA256；
+- `esp/` — ESP 固件工程快照（仓库内自带）。
 
 ## 3. 跑起来（最快路径，x86 桌面 Qt 6.5.3）
 
 ```sh
 cd pi_terminal
-cmake --preset linux-qt653          # 需要 /opt/Qt/6.5.3/gcc_64 或改 CMAKE_PREFIX_PATH
-cmake --build --preset linux-qt653 --parallel 8
-./build-qt653/orange_pi_terminal --window-size 1024x600
+# 已配置过 build-x86 就直接编；没有则用 preset（会生成 build-qt653）
+cmake --build build-x86 --parallel 8
+./build-x86/orange_pi_terminal --window-size 1024x600
 ```
 
 > **不要只编主程序**：`terminal_kdf_worker` 与 `network_proxy` 缺失时，登录会回退主线程
@@ -46,8 +50,9 @@ cmake --build --preset linux-qt653 --parallel 8
 ## 4. 交叉编译到 Pi
 
 ```sh
-# 解包 SDK（首次）
-cd toolchain/qt-6.5.3-aarch64 && ./sdk/install.sh && cd -
+# 取交叉三件套（首次；分片在 GitHub Release sdk-v1 上，脚本会补齐并校验 SHA256）
+./tools/fetch_artifacts.sh
+# 缺哪件、怎么补：toolchain/qt-6.5.3-aarch64/sdk/verify-sdk.sh 会逐条打印
 
 export ORPI_SYSROOT=$PWD/toolchain/qt-6.5.3-aarch64/dist/sdk/pi-sysroot
 export ORPI_QT_PREFIX=$PWD/toolchain/qt-6.5.3-aarch64/dist/sdk/qt653-arm64
@@ -75,18 +80,22 @@ journalctl --user -u pi-module-terminal -n 20 | grep -E 'STARTUP_READY|kdf-worke
 ## 6. 出 deb
 
 ```sh
-./build_scripts/build_deb.sh            # 封装了 dpkg-buildpackage 的环境变量
+# 两个入口，按目标架构选一个（脚本自己封装 dpkg-buildpackage 的环境变量）
+sudo ./build_scripts/build_deb.sh          # 本机架构（x86_64 开发机 → amd64 包）
+sudo ./build_scripts/build_deb_arm64.sh    # 交叉 arm64（树莓派用）
 ```
 
-产物在仓库上一级目录：`orange-pi-terminal_1.0.0_arm64.deb` 与
-`orange-pi-terminal-dev_1.0.0_arm64.deb`。安装与布局见 `docs/deb-packaging.md`。
+产物在仓库上一级目录，文件名带架构后缀：`orange-pi-terminal_1.0.0_<arch>.deb` 与
+`orange-pi-terminal-dev_1.0.0_<arch>.deb`（`<arch>` = `amd64` 或 `arm64`）。
+两个包都把 Qt 6.5.3 打进 `/opt/orange-pi-terminal/qt`，安装时不需要联网拉 Qt。
+安装与布局见 `docs/deb-packaging.md`。
 
 ## 7. 测试
 
 ```sh
-cd pi_terminal && cmake --preset linux-qt653 -DBUILD_TESTING=ON
-cmake --build --preset linux-qt653 --parallel 8
-ctest --test-dir build-qt653 --output-on-failure -j4
+cd pi_terminal
+cmake --build build-x86 --parallel 8
+ctest --test-dir build-x86 --output-on-failure -j4
 ```
 
 - 桌面环境缺图片/视频依赖时，`arkpets_sprite_packing`、`media_vlc_*` 会失败，

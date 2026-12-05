@@ -19,3 +19,9 @@ dist/
 build/
 *.tar.zst
 !artifacts/*.part*
+
+# 分卷工件改走 GitHub Release（sdk-v1），不再入库：覆盖上面的 !artifacts 例外
+artifacts/*.part*
+artifacts/sdk/*.part*
+artifacts/*.tar.zst
+artifacts/sdk/*.tar.zst

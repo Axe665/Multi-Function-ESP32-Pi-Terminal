@@ -13,6 +13,14 @@
 #include "linkit.h"
 #include "linkit_pins.h"
 #include "module_data_service.h"
+#include "module_data_tls.h"
+#include "module_tls_identity.h"
+#include "esp_random.h"
+#include "mbedtls/ctr_drbg.h"
+#include "mbedtls/ecp.h"
+#include "mbedtls/pk.h"
+#include "mbedtls/sha256.h"
+#include "mbedtls/x509_crt.h"
 #include "pi_sensor_device.h"
 #include "lcd_st7789.h"
 #include "ui_env.h"
@@ -41,9 +49,27 @@ static const char *TAG = "POGO_DEVICE";
 #else
 #define MODULE_PACKAGE_TRANSPORT "data"
 #endif
-static const char s_module_transport_config[] =
-    "{\"schema\":\"module-transport-v1\",\"transport_mode\":\"" MODULE_TRANSPORT_MODE
-    "\",\"package_transport\":\"" MODULE_PACKAGE_TRANSPORT "\"}";
+/* module-transport-v1 帧在运行期拼：pin_sha256 来自本机 NVS 身份（每台不同），
+ * 不再是编译期常量。留成静态常量会让所有设备共用同一把预置私钥——
+ * 拆一台就等于拿到全体身份。填充发生在 init_transport_config()。 */
+static char s_module_transport_config[384];
+static size_t s_module_transport_config_len;
+
+static void init_transport_config(const char *pin_sha256)
+{
+    // module_instance 必须与 module_data_service 的 module_instance 逐字一致，
+    // 否则固件侧会把 session_open 丢掉，表现为「连接超时」且不报错。
+    const int count = snprintf(
+        s_module_transport_config, sizeof(s_module_transport_config),
+        "{\"schema\":\"module-transport-v1\",\"transport_mode\":\"%s\","
+        "\"package_transport\":\"%s\",\"module_instance\":\"%s\","
+        "\"pin_sha256\":\"%s\"}",
+        MODULE_TRANSPORT_MODE, MODULE_PACKAGE_TRANSPORT,
+        CONFIG_APP_PI_DATA_INSTANCE, pin_sha256);
+    s_module_transport_config_len =
+        (count > 0 && (size_t)count < sizeof(s_module_transport_config))
+            ? (size_t)count : 0U;
+}
 static bool s_transport_config_logged;
 static bool s_transport_config_attempt_logged;
 
@@ -287,6 +313,90 @@ static esp_err_t init_nvs(void)
     return err;
 }
 
+/* ---------------------------------------------------------------- 数据面身份
+ *
+ * pbr-v2 §0.8.1：Pi 的 LAN 会话要求证书固定（pin_sha256），握手后还校验证书
+ * CN == module_id。共享组件默认带的是仓库里为 module 80 预置的那份自签证书——
+ * 所有 S3 模块共用同一把私钥，拆一台就等于拿到全体身份。
+ *
+ * 这里改成每台首次启动时在 NVS 生成 P-256 密钥对并自签 CN=module_id 证书，
+ * 私钥不出设备；指纹经 module_config 的 pin_sha256 上报给 Pi 做首次登记。
+ * 与 examples/smart-planter、projects/xiaotian-pogo 同一套做法。
+ *
+ * 注意：mbedtls 在 app_main 里生成证书需要更大的主任务栈
+ * （CONFIG_ESP_MAIN_TASK_STACK_SIZE，IDF 默认只有 3584，本项目设 8192；
+ * 若日志出现 "A stack overflow in task main" 就先加这一项）。
+ */
+static char s_cert_pem[2048];
+static char s_key_pem[1024];
+static char s_pin_sha256[65];
+
+static int s3_random(void *ctx, unsigned char *out, size_t len)
+{
+    (void)ctx;
+    esp_fill_random(out, len);
+    return 0;
+}
+
+static bool nvs_load_str(nvs_handle_t handle, const char *name, char *out, size_t size)
+{
+    return nvs_get_str(handle, name, out, &size) == ESP_OK && size > 1;
+}
+
+static void init_identity(void)
+{
+    nvs_handle_t handle;
+    ESP_ERROR_CHECK(nvs_open("s3module_id", NVS_READWRITE, &handle));
+    if (!nvs_load_str(handle, "cert", s_cert_pem, sizeof(s_cert_pem))
+        || !nvs_load_str(handle, "key", s_key_pem, sizeof(s_key_pem))) {
+        mbedtls_pk_context key;
+        mbedtls_pk_init(&key);
+        mbedtls_x509write_cert cert;
+        mbedtls_x509write_crt_init(&cert);
+        unsigned char serial[16];
+        ESP_ERROR_CHECK(mbedtls_pk_setup(&key, mbedtls_pk_info_from_type(MBEDTLS_PK_ECKEY)));
+        ESP_ERROR_CHECK(mbedtls_ecp_gen_key(MBEDTLS_ECP_DP_SECP256R1, mbedtls_pk_ec(key),
+                                            s3_random, NULL));
+        ESP_ERROR_CHECK(mbedtls_pk_write_key_pem(&key, (unsigned char *)s_key_pem,
+                                                  sizeof(s_key_pem)));
+        mbedtls_x509write_crt_set_version(&cert, MBEDTLS_X509_CRT_VERSION_3);
+        mbedtls_x509write_crt_set_md_alg(&cert, MBEDTLS_MD_SHA256);
+        mbedtls_x509write_crt_set_subject_key(&cert, &key);
+        mbedtls_x509write_crt_set_issuer_key(&cert, &key);
+        esp_fill_random(serial, sizeof(serial));
+        serial[0] = (serial[0] & 0x7f) | 1;
+        ESP_ERROR_CHECK(mbedtls_x509write_crt_set_serial_raw(&cert, serial, sizeof(serial)));
+        char name[32];
+        snprintf(name, sizeof(name), "CN=%u", (unsigned)POGO_MODULE_ID);
+        ESP_ERROR_CHECK(mbedtls_x509write_crt_set_subject_name(&cert, name));
+        ESP_ERROR_CHECK(mbedtls_x509write_crt_set_issuer_name(&cert, name));
+        ESP_ERROR_CHECK(mbedtls_x509write_crt_set_validity(&cert, "20260101000000",
+                                                           "20560101000000"));
+        ESP_ERROR_CHECK(mbedtls_x509write_crt_set_basic_constraints(&cert, 0, -1));
+        ESP_ERROR_CHECK(mbedtls_x509write_crt_set_key_usage(&cert,
+                             MBEDTLS_X509_KU_DIGITAL_SIGNATURE));
+        ESP_ERROR_CHECK(mbedtls_x509write_crt_pem(&cert, (unsigned char *)s_cert_pem,
+                                                   sizeof(s_cert_pem), s3_random, NULL));
+        ESP_ERROR_CHECK(nvs_set_str(handle, "cert", s_cert_pem));
+        ESP_ERROR_CHECK(nvs_set_str(handle, "key", s_key_pem));
+        mbedtls_x509write_crt_free(&cert);
+        mbedtls_pk_free(&key);
+        ESP_LOGI(TAG, "generated per-device TLS identity CN=%u", (unsigned)POGO_MODULE_ID);
+    }
+    ESP_ERROR_CHECK(nvs_commit(handle));
+    nvs_close(handle);
+    mbedtls_x509_crt parsed;
+    mbedtls_x509_crt_init(&parsed);
+    ESP_ERROR_CHECK(mbedtls_x509_crt_parse(&parsed, (unsigned char *)s_cert_pem,
+                                            strlen(s_cert_pem) + 1));
+    uint8_t digest[32];
+    ESP_ERROR_CHECK(mbedtls_sha256(parsed.raw.p, parsed.raw.len, digest, 0));
+    for (size_t i = 0; i < sizeof(digest); ++i) sprintf(s_pin_sha256 + 2 * i, "%02x", digest[i]);
+    s_pin_sha256[64] = 0;
+    mbedtls_x509_crt_free(&parsed);
+    ESP_LOGI(TAG, "data-plane identity ready pin=%s", s_pin_sha256);
+}
+
 /* Module side drives DET low so the host's pulled-up DET reads "attached". */
 static esp_err_t init_device_det(void)
 {
@@ -359,7 +469,7 @@ static void linkit_task(void *arg)
                 .cmd_id = POGO_CMD_MODULE_CONFIG,
                 .seq = 0,
                 .payload = (const uint8_t *)s_module_transport_config,
-                .payload_len = (uint16_t)(sizeof(s_module_transport_config) - 1U),
+                .payload_len = (uint16_t)s_module_transport_config_len,
             };
             const esp_err_t config_send_err = linkit_write_frame(&config_frame, 0);
             if (!s_transport_config_attempt_logged) {
@@ -434,6 +544,13 @@ static void linkit_task(void *arg)
 void app_main(void)
 {
     ESP_ERROR_CHECK(init_nvs());
+    // 数据面身份必须在第一次 module_data_service_start() 之前就绪：
+    // module_data_tls 在首次 accept 时就锁定了配置，start 之后再注入无效。
+    init_identity();
+    init_transport_config(s_pin_sha256);
+    if (s_module_transport_config_len == 0U)
+        ESP_LOGE(TAG, "module-transport-v1 frame too long; Pi will not register this module");
+    module_data_tls_set_identity(s_cert_pem, s_key_pem, s_pin_sha256);
     ESP_ERROR_CHECK(init_device_det());
     const esp_err_t sensor_err = pi_sensor_device_start();
     if (sensor_err != ESP_OK) ESP_LOGW(TAG, "sensor startup failed: %s; continuing communications", esp_err_to_name(sensor_err));

@@ -1,0 +1,63 @@
+{
+  "id": "demo.blood_pressure",
+  "name": "血压假数据",
+  "version": "1.0.0",
+  "module_id": 201,
+  "package_id": "demo.blood-pressure-1.0.0-x86_64",
+  "package_version": "1.0.0",
+  "host_arch": [
+    "x86_64",
+    "arm64"
+  ],
+  "library": "libexample_module.so",
+  "qml_page": "qml/BloodPressurePage.qml",
+  "control_protocol": "pogo-control-v1",
+  "data_protocol": "module-defined-v1",
+  "abi_version": 1,
+  "platform_api": 2,
+  "network_api": "none",
+  "file_api": "none",
+  "min_host_api": 3,
+  "max_payload": 65532,
+  "qt_major": 6,
+  "unload_contract": "synchronous-stop-v1",
+  "capabilities": [
+    "sample.read"
+  ],
+  "permissions": [],
+  "actions": [
+    "open",
+    "start",
+    "stop"
+  ],
+  "data_schema": {
+    "version": 1,
+    "records": {
+      "measurement.blood_pressure": {
+        "kind": "measurement",
+        "label": "血压",
+        "retention_days": 365,
+        "stale_after": 300,
+        "summary": [
+          {
+            "fields": ["systolic", "diastolic"],
+            "format": "{systolic}/{diastolic} mmHg"
+          },
+          {
+            "fields": ["pulse"],
+            "format": "{pulse} 次/分"
+          }
+        ],
+        "fields": {
+          "systolic": { "type": "int" },
+          "diastolic": { "type": "int" },
+          "pulse": { "type": "int" },
+          "unit": { "type": "string" },
+          "device_model": { "type": "string" },
+          "measured_at": { "type": "double" }
+        }
+      }
+    },
+    "kv_keys": []
+  }
+}

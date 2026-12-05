@@ -1,5 +1,7 @@
 // 特权策略写入器：由 Polkit/pkexec 以 root 调用，只接受标准输入上的完整策略。
-// 不接受任意路径（测试用 --policy 除外），避免变成任意文件写。
+// 生产只写固定的系统路径；--policy 只在测试构建里编译进来（审计缺陷 5）：
+// 契约测试和 NetworkPolicyController 的开发/测试模式需要写临时目录，而生产
+// 二进制若接受任意路径，就等于给 root 一个任意文件写入口。
 #include "net/NetworkPolicy.h"
 
 #include <QCoreApplication>
@@ -20,11 +22,18 @@ int main(int argc, char **argv) {
     QString path = QString::fromLatin1(kSystemPath);
     const QStringList args = app.arguments();
     for (int i = 1; i < args.size(); ++i) {
-        if (args.at(i) == QStringLiteral("--check")) check = true;
-        else if (args.at(i) == QStringLiteral("--policy") && i + 1 < args.size())
+        if (args.at(i) == QStringLiteral("--check")) {
+            check = true;
+#ifdef PI_NET_POLICY_HELPER_ALLOW_POLICY_PATH
+        } else if (args.at(i) == QStringLiteral("--policy") && i + 1 < args.size()) {
             path = args.at(++i);
-        else {
+#endif
+        } else {
+#ifdef PI_NET_POLICY_HELPER_ALLOW_POLICY_PATH
             QTextStream(stderr) << "usage: net-policy-helper [--check] [--policy PATH]\n";
+#else
+            QTextStream(stderr) << "usage: net-policy-helper [--check]\n";
+#endif
             return 2;
         }
     }

@@ -1,4 +1,7 @@
 #include "PetLibrary.h"
+
+#include "net/NetChannels.h"
+
 #include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
@@ -88,6 +91,21 @@ void PetLibrary::start(const QStringList &args) {
     if (!QFileInfo::exists(script)) { status_ = "未找到角色转换工具"; emit changed(); return; }
     output_.clear(); pendingFolder_ = QUrl(); status_ = "正在启动角色任务";
     process_.setProcessChannelMode(QProcess::SeparateChannels);
+    // 桌宠的下载由这个 Python 子进程发起，不经过宿主的 QNetworkAccessManager，
+    // 所以 net-proxy 拦不到它。把 HTTPS_PROXY 指到桌宠通道（34008）之后，
+    // worker 里 urllib 的请求才会受「允许桌宠联网」开关约束；
+    // 环境里已经显式设过代理时不覆盖（便于离线/调试环境绕开）。
+    auto env = QProcessEnvironment::systemEnvironment();
+    if (env.value(QStringLiteral("HTTPS_PROXY")).isEmpty()
+        && env.value(QStringLiteral("https_proxy")).isEmpty()) {
+        const QString proxy = QStringLiteral("http://127.0.0.1:%1")
+                                  .arg(NetChannels::PetPort);
+        env.insert(QStringLiteral("HTTPS_PROXY"), proxy);
+        env.insert(QStringLiteral("HTTP_PROXY"), proxy);
+        env.insert(QStringLiteral("https_proxy"), proxy);
+        env.insert(QStringLiteral("http_proxy"), proxy);
+    }
+    process_.setProcessEnvironment(env);
     const QString root = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)+"/arkpets";
     // Qt SDK's Python venv is often ahead of the system interpreter in PATH
     // and lacks Pillow. Use the target's explicitly configured/system Python.

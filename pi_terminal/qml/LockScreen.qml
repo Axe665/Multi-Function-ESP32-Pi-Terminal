@@ -74,5 +74,19 @@ Rectangle {
             onSubmitted: function(pin) { lockScreen.pinSubmitted(pin) }
             onCancelled: lockScreen.logoutRequested()
         }
+
+        // 后台节能提示（SystemTools::backgroundPaused）：应用被系统/宿主置为
+        // 后台暂停时，动画与部分后台任务已停；锁屏是最自然的提示位置。
+        // visible=false 时 ColumnLayout 不占位，不影响锁屏布局。
+        CarText {
+            objectName: "lockBackgroundPausedHint"
+            Layout.fillWidth: true
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.Wrap
+            fontPixelSize: Theme.fontCaption
+            subdued: true
+            visible: systemTools.backgroundPaused
+            text: I18n.t("后台节能中：界面动画与部分后台任务已暂停，解锁后恢复")
+        }
     }
 }

@@ -1,12 +1,12 @@
-# T-07 验收测试规格（待实现，未点亮）
+# T-07 验收测试规格（已实现，部分用例覆盖）
 
 | 项 | 内容 |
 |---|---|
-| 状态 | **规格文档，不含实现。** 按 `F-REVIEW-2.md` §7.5，DR-01 未关闭前 T-07 不开工；本文只是把验收条件写成可执行的用例清单，**不改变该门禁** |
+| 状态 | **已落地（2026-11-07），2026-11-10 复核。** 实现分布在 `pi_terminal/src/protocol/pbr_session.*` 与 `PogoControlTransport`；用例覆盖矩阵见 §5，未覆盖项在 §5.2 明确列出，**不宣称 41 条全绿** |
 | 依据 | `F-REVIEW-2.md` §5.2 T-07 的 6 条验收 + §5.3 的预裁决 + `pbr-secure-v1.md` §5/§6 |
-| 交付物 | `PbrSession`、`ReplayGuard`、`EventAckManager`（均**未实现**） |
-| 生产 API | **本文不定义生产接口。** 下方 C++ 骨架里的 API 只是建议形态，T-07 落地时以实际实现为准 |
-| 点亮方式 | 实现完成后新增 CMake target（骨架里给了片段），**默认不加入构建** |
+| 交付物 | `ReplayGuard`/`EventDedup`/`EventTtl`（`pbr_session.*`）、握手状态机（`PogoControlTransport`）；`PbrSession` 未抽成独立类；`EventAckManager` 未实现 |
+| 生产 API | 以实现为准；下方骨架只作规格参考 |
+| 点亮方式 | 已加入构建：`pbr_aead_envelope`、`pbr_replay_and_dedup`、`pbr_handshake_derivation`、`pbr_command_aead` |
 
 ## 0. 为什么写成文档而不是先提交测试代码
 
@@ -146,6 +146,33 @@ QTEST_GUILESS_MAIN(PbrSessionTests)
 `QSKIP` 而不是空实现：任何一条被漏写都会显示为 skipped 而不是 pass，
 不会被误读为"已通过"。
 
+
+## 5. 实现状态（2026-11-10 复核）
+
+### 5.1 已落地
+
+| 机制 | 实现位置 | 对应用例 |
+|---|---|---|
+| 信封编解码 + AAD + tag 校验 | `src/protocol/pbr_aead.cpp` | T07-01~10 |
+| `auth_seq` 严格递增、跳变上限、禁止环绕 | `src/protocol/pbr_session.cpp`（`ReplayGuard`） | T07-11/12/13/15 |
+| `event_id` 去重表（满则重建会话） | `pbr_session.cpp`（`EventDedup`） | T07-29/31 |
+| TTL 判定（`ttl_ms==3000`、负偏差 2 s 容差、上界 3000） | `pbr_session.cpp`（`EventTtl`） | T07-24/26/33 |
+| 握手状态机、双向签名、零化 | `PogoControlTransport` | T07-17/36/37 |
+| 单测入口 | `tests/pbr_aead_test.cpp`、`pbr_session_test.cpp`、`pbr_handshake_test.cpp`、`pogo_control_test.cpp` | ctest 4 项 |
+
+### 5.2 未覆盖 / 未满足（不得当作通过）
+
+- **T07-08 未满足**：规范要求未认证期回 `authentication required`、验签失败回 `IDENTITY_REJECTED`；实现只记日志并关串口，不 encode PBR1 Error 帧。
+- **T07-16 / ACK 重传**：`EventAckManager` 未实现（500 ms 等 ACK、≤3 次重传、队列满回 `BUSY`）。
+- **T07-39 产物级断言**：没有测试扫描编译产物中是否存在明文 fallback 开关。
+- **T07-23 碰撞逐候选验签**：`TrustStore` 有单测，但会话层未加"逐候选验签"的专门断言。
+- 41 条用例并未一一对应到 4 个 ctest target；覆盖是"机制级"而非"条目级"。
+
+### 5.3 复核结论
+
+T-07 的主体机制可工作、可回归，但**不能宣称 T07-01..41 全部通过**。T07-08 与 ACK 管理器是明确缺口，
+在补上之前，规范 §6.3 的"是否上线"列对这两项仍按"未实现"理解。
+
 ## 4. 与既有测试的边界
 
 - **`HostIdentity` 的 `r‖s` 与 DER 往返**已在 `tests/host_identity_test.cpp` 覆盖（555 条断言，含 r 高位为 1 的分支）。T07-21 只需断言**会话层**确实用 64 字节 `r‖s`，不重复测底层。
@@ -158,14 +185,17 @@ QTEST_GUILESS_MAIN(PbrSessionTests)
 
 ## 合并说明（2026-10-29）
 
+> 早期 P0 记录（`docs/devdocs/04`–`11`）未随包保留，下面只给文件名；
+> 历史索引见 [`../devdocs/README.md`](../devdocs/README.md)。
+
 本文所在的 PR 已并入 **`feat/p0-software-complete`**，本 PR 可以安全关闭。
 
-- **更新日志与测试详情**：[`docs/devdocs/11-changelog-and-tests.md`](../devdocs/11-changelog-and-tests.md)
-- **PR 关闭说明与包含关系验证**：[`docs/devdocs/10-pr-closure-notes.md`](../devdocs/10-pr-closure-notes.md)
-- **给 L 的硬件交接清单**：[`docs/devdocs/08-handoff-to-L.md`](../devdocs/08-handoff-to-L.md)
-- **调试钩子清单**：[`docs/devdocs/09-debug-hooks.md`](../devdocs/09-debug-hooks.md)
+- **更新日志与测试详情**：`docs/devdocs/11-changelog-and-tests.md`
+- **PR 关闭说明与包含关系验证**：`docs/devdocs/10-pr-closure-notes.md`
+- **给 L 的硬件交接清单**：`docs/devdocs/08-handoff-to-L.md`
+- **调试钩子清单**：`docs/devdocs/09-debug-hooks.md`
 
 > 关闭本 PR 不代表验收通过。P0 完成条件见
-> [`docs/devdocs/04-dev-tasks.md` §7](../devdocs/04-dev-tasks.md)，
+> `docs/devdocs/04-dev-tasks.md` §7（早期记录未随包保留），
 > 目前六层证据只完成前两层（源码单测、主机模拟），
 > 目标 Pi 构建 / Pi 实机 / ESP 板实机 / 环境实测均为零。

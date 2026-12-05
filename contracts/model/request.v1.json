@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.orpi.local/model/request.v1.json",
+  "title": "orpi.model.request.v1",
+  "description": "HyperVisor -> 边 -> 云 的 L1-out 脱敏趋势请求。禁止 userId/subject/min/max/原始序列。P0 draft。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "request_id", "task", "data_class", "metrics", "locale", "max_tokens"],
+  "properties": {
+    "schema": { "const": "orpi.model.request.v1" },
+    "request_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "task": { "const": "trend_advice" },
+    "data_class": { "const": "L1-out" },
+    "metrics": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 64,
+      "items": { "$ref": "#/$defs/metric" }
+    },
+    "locale": {
+      "type": "string",
+      "pattern": "^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$",
+      "maxLength": 32
+    },
+    "max_tokens": { "type": "integer", "minimum": 1, "maximum": 1024 }
+  },
+  "$defs": {
+    "metric": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["metric", "window_ms", "n", "mean", "slope", "z"],
+      "properties": {
+        "metric": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$",
+          "maxLength": 128
+        },
+        "window_ms": {
+          "type": "integer",
+          "minimum": 300000,
+          "maximum": 86400000,
+          "multipleOf": 300000
+        },
+        "n": { "type": "integer", "minimum": 1 },
+        "mean": { "type": "number" },
+        "slope": { "type": "number" },
+        "z": { "type": "number" }
+      }
+    }
+  }
+}
