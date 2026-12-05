@@ -6,7 +6,7 @@
 
 ## 正式工程与独立SDK
 
-- 仓库正式模块固件：`esp/S3_Pi_Module/`。
+- 仓库正式模块固件：`esp/modules/smart-planter/`。
 - 共享传感器、数据面及LVGL：`esp/shared/`。
 - SDK示例的固件：`module-devkit/examples/smart-planter/firmware/`，是正式源码的独立导出副本。
 - 主机插件、QML及其业务测试：只在SDK示例维护，不放进ESP执行代码。
@@ -23,8 +23,8 @@ python3 tools/sync_module_devkit.py --check
 python3 tools/sync_module_devkit.py --write
 ```
 
-- 源：`esp/S3_Pi_Module/components/`（`linkit_sdk`、`board_pins`、`diagnostics`、`lcd_st7789`、
-  `ui_env`、`power_guard`）、`esp/S3_Pi_Module/`（`main/main.c`、`main/Kconfig.projbuild`、
+- 源：`esp/modules/smart-planter/components/`（`linkit_sdk`、`board_pins`、`diagnostics`、`lcd_st7789`、
+  `ui_env`、`power_guard`）、`esp/modules/smart-planter/`（`main/main.c`、`main/Kconfig.projbuild`、
   `partitions.csv`）、`esp/shared/`（`module_data_service`、`module_control_service`、
   `module_device_https`、`pi_sensor_device`、`lvgl`）、`pi_terminal/src/modules/api/pi_module_api.h`、
   `pi_terminal/tools/{package_tool.py,mock_module.py}`。

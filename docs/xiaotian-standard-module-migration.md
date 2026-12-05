@@ -85,8 +85,8 @@ if (pinned.size() != 32) {
 `16aebdd..5be2927` 之间**只有这一个提交**，涉及 7 个文件：
 
 ```
-esp/S3_Pi_Module/main/main.c                                |   7 +-
-esp/S3_Pi_Module/sdkconfig.defaults                         |   4 +
+esp/modules/smart-planter/main/main.c                                |   7 +-
+esp/modules/smart-planter/sdkconfig.defaults                         |   4 +
 esp/shared/module_data_service/CMakeLists.txt               |   2 +-
 esp/shared/module_data_service/include/module_data_tls.h    |  35 +++++
 esp/shared/module_data_service/include/module_tls_identity.h|  65 +++++++
@@ -373,5 +373,5 @@ m->host->send_data(m->host->context, m->transport,
 | 端到端打通记录 | `docs/devdocs/135-module-end-to-end-2026-11-14.md` |
 | 设备直连设计 | `module-devkit/docs/DEVICE-DIRECT.md`、`docs/DEVICE_PAGES.md` |
 | 宿主侧直连实现 | `pi_terminal/src/core/DeviceDirectPolicy.h`、`ConnectionManager.cpp:453-530` |
-| 花盆参照实现 | `module-devkit/examples/smart-planter/`、`esp/S3_Pi_Module/main/main.c` |
+| 花盆参照实现 | `module-devkit/examples/smart-planter/`、`esp/modules/smart-planter/main/main.c` |
 | 验收清单 | `module-devkit/docs/PHYSICAL-PI-TEST.md` |

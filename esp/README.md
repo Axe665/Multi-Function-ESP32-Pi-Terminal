@@ -4,13 +4,14 @@
 
 | 目录 | 职责 |
 | --- | --- |
-| `S3_Pi_Module/` | 当前智能盆栽环境模块：传感器、LCD、供电保护策略、LinkIt、认证 BLE/LAN、插件包嵌入 |
-| `S3_PiBridge_LinkIt_Host/` | 控制桥固件；2026-10 加入 RC522 NFC 读 UID（PBR1 `rfid_card` 事件），已实机烧录验证，详见该目录 README |
-| `shared/module_data_service/` | TCP/BLE 会话及插件包传输 |
+| `modules/smart-planter/` | 当前智能盆栽环境模块：传感器、LCD、供电保护策略、LinkIt、认证 BLE/LAN、插件包嵌入 |
+| `bridge/S3_PiBridge_LinkIt_Host/` | 控制桥固件；2026-10 加入 RC522 NFC 读 UID（PBR1 `rfid_card` 事件），已实机烧录验证，详见该目录 README |
+| `shared/module_data_service/` | 数据面会话与插件包传输（LAN 走 TLS 1.2+ 服务端，BLE 只有 GATT 分片骨架） |
 | `shared/pi_sensor_device/` | BME280、BH1750、MAX17043（含采样时间和有效标记） |
 | `shared/lvgl/` | LVGL 8.4.0 运行时子集，保留原许可证 |
 
-正式模块源码以 `S3_Pi_Module/` 为维护入口。`module-devkit/examples/smart-planter/firmware/` 是供外部开发者独立使用的导出副本，不依赖主仓库。
+目录布局与上游 `#73` 之后的结构一致：`bridge/<桥板工程>/`、`modules/<模块名>/`、`shared/`。
+正式模块源码以 `modules/smart-planter/` 为维护入口。`module-devkit/examples/smart-planter/firmware/` 是供外部开发者独立使用的导出副本，不依赖主仓库。
 
 ```sh
 # 从仓库根目录检查正式固件与SDK副本的一致性

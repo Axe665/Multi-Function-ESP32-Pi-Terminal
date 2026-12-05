@@ -72,7 +72,7 @@ idf.py -B build set-target esp32s3 build
 ## 4. 烧录与调试
 
 ```sh
-idf.py -C esp/S3_Pi_Module -p /dev/ttyACM0 flash monitor
+idf.py -C esp/modules/smart-planter -p /dev/ttyACM0 flash monitor
 ```
 
 - 桥板走 CH343（`/dev/ttyUSB0`），模块走原生 USB-Serial/JTAG（`/dev/ttyACM0`）；

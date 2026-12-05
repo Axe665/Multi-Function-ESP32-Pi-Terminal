@@ -46,8 +46,8 @@
 
 ## ESP
 
-- `esp/S3_PiBridge_LinkIt_Host/main/`：控制桥 PBR1 UART0、LinkIt、模块配置转发。
-- `esp/S3_Pi_Module/main/`：模块编译模式、嵌入包、传感器发布和断开请求。
+- `esp/bridge/S3_PiBridge_LinkIt_Host/main/`：控制桥 PBR1 UART0、LinkIt、模块配置转发。
+- `esp/modules/smart-planter/main/`：模块编译模式、嵌入包、传感器发布和断开请求。
 - `esp/shared/module_data_service/`：BLE/TCP 业务会话、包 API、可选 HTTP/Wi-Fi。
 - `esp/shared/pi_sensor_device/`：BME/BMP280 与 BH1750，valid 标记和总线恢复。
 - `build_scripts/`：构建包装器、私有配置、BLE/LAN 隔离产物。

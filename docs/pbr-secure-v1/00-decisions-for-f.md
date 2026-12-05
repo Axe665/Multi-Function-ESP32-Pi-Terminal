@@ -247,7 +247,7 @@
 
 ### 6.3 T-05 ESP 半边：DR-06 已落地（本地未推送）
 
-`esp/S3_PiBridge_LinkIt_Host` 新增 `CONFIG_PBR_ISOLATION_BASELINE`（默认 y，保持当前诊断可用）。置 n 时 `pbr_handle_command` 编译期移除 ping/status 应答，改为回错误帧；两种配置均已用 ESP-IDF 5.5.4 实编通过（`PBR_ISOLATION_BASELINE=y` → 0xc6430 / 置 n → 0xc6240，分区余量 47%）。改动仅在本地克隆 `gggitj/ESP-Modular-Terminal-Service`，未推送、未建 PR。
+`esp/bridge/S3_PiBridge_LinkIt_Host` 新增 `CONFIG_PBR_ISOLATION_BASELINE`（默认 y，保持当前诊断可用）。置 n 时 `pbr_handle_command` 编译期移除 ping/status 应答，改为回错误帧；两种配置均已用 ESP-IDF 5.5.4 实编通过（`PBR_ISOLATION_BASELINE=y` → 0xc6430 / 置 n → 0xc6240，分区余量 47%）。改动仅在本地克隆 `gggitj/ESP-Modular-Terminal-Service`，未推送、未建 PR。
 
 **另发现**：`tests/run_host_tests.py` 生成的 `check_pins.c` stub 为 `int main(void) { return 0; }`，此前误读为 `0;` 导致的 `-Wunused-value` 失败**不成立**——已在 Linux 上以真实 stub 复现通过（rc=0）。DR-08 的条件中关于“引脚守卫测试必败”的说法撤回；该测试不可用的真实原因仍是 Windows-only（`<windows.h>`、`.exe`、MinGW 默认路径）。
 

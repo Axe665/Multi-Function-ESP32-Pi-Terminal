@@ -49,4 +49,4 @@ firmware/build.ps1 -StageDirectory <esp-workdir>
 - `firmware/artifacts/` 只保留可烧录 bin、分区表和 sdkconfig 快照；10 MB 的调试 `.elf`
   未入库。`MANIFEST-SHA256.json` 按入库文件重新生成。
 - `bridge-adapter/` 是历史候选，未编译、未烧录；通用桥板固件见
-  `esp/S3_PiBridge_LinkIt_Host/` 的 2026-11-21 发布包。
+  `esp/bridge/S3_PiBridge_LinkIt_Host/` 的 2026-11-21 发布包。

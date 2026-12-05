@@ -1,4 +1,6 @@
-# 当前环境模块固件
+# 智能盆栽 · 环境看板 模块固件
+
+> 模块：智能盆栽 · 环境看板 ｜ id 80 ｜ 形态：完整双端（ESP + 主机 + QML）
 
 本工程已合并 `module-devkit/examples/smart-planter/firmware/` 中完成并实测的模块业务代码，是仓库内正式维护入口。
 

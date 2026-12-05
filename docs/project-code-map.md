@@ -1,7 +1,7 @@
 # 项目代码结构图（QML / 源码总览）
 
 > 自动生成。重新盘点并更新本文：`python3 tools/generate_project_code_map.py`。
-> 生成时间：2026-12-06 01:13（本地时区）。
+> 生成时间：2026-12-06 01:54（本地时区）。
 > 文件清单包含仓库内维护的代码/构建脚本，排除 `.git`、`node_modules`、`__pycache__`、构建输出及非代码素材/配置。
 > `third_party/`、`archive/`、ESP-IDF `managed_components/` 与 LVGL 运行时按子目录汇总；其余目录逐文件列出。
 > ESP32 固件就在本仓库的根目录 `esp/`（上游 `#73` 起不再有 `sdk/` 快照目录），下一节按固件工程列出。
@@ -51,7 +51,7 @@ flowchart LR
 
 ## 所有代码文件
 
-共 **3623 个**代码/构建脚本文件（不含依赖目录 `node_modules`）。下列清单按仓库目录列出，vendored 子树按目录汇总：
+共 **3619 个**代码/构建脚本文件（不含依赖目录 `node_modules`）。下列清单按仓库目录列出，vendored 子树按目录汇总：
 
 ### `build_scripts/`（14 个）
 
@@ -72,11 +72,10 @@ build_scripts/test_terminal.sh
 build_scripts/verify_install.sh
 ```
 
-### `docs/`（9 个）
+### `docs/`（8 个）
 
 ```text
 docs/architecture/端边云架构图-v2.3.html
-docs/archive/端边云-v2.2/端边云架构图-v2.2.html
 docs/build_technical_word.py
 docs/devdocs/team-work-dependency-diagram.html
 docs/pbr-secure-v1/build_mbedtls_host.sh
@@ -249,7 +248,7 @@ module-devkit/examples/smart-planter/firmware/components/lvgl/       358 个
 module-devkit/examples/smart-planter/firmware/managed_components/     78 个
 ```
 
-### `pi_terminal/`（553 个）
+### `pi_terminal/`（554 个）
 
 ```text
 pi_terminal/.desktop/blood_pressure/plugin/qml/BloodPressurePage.qml
@@ -303,6 +302,7 @@ pi_terminal/qml/AppLauncher.qml
 pi_terminal/qml/ApplicationDrawer.qml
 pi_terminal/qml/Avatar.qml
 pi_terminal/qml/BlurCache.qml
+pi_terminal/qml/BrowserJoystick.qml
 pi_terminal/qml/BrowserScroll.js
 pi_terminal/qml/BrowserSettingsPage.qml
 pi_terminal/qml/BrowserVideoPlayer.qml
@@ -906,7 +906,7 @@ third_party/sqlite-amalgamation/      2 个
 third_party/vlc/                      8 个
 ```
 
-### `tools/`（27 个）
+### `tools/`（26 个）
 
 ```text
 tools/apply_tv_probe.py
@@ -927,7 +927,6 @@ tools/pibridge_serial_smoke.py
 tools/probe_tv_sources.py
 tools/sim/issue_records.sh
 tools/sync_module_devkit.py
-tools/sync_sdk_devkit.py
 tools/test_advice_chain.py
 tools/tests/test_modules_index.py
 tools/tests/test_sync_module_devkit.py
@@ -941,126 +940,126 @@ tools/train_shared_student_large.py
 ### `esp/`（144 个）
 
 ```text
-esp/S3_PiBridge_LinkIt_Host/CMakeLists.txt
-esp/S3_PiBridge_LinkIt_Host/components/board_pins/CMakeLists.txt
-esp/S3_PiBridge_LinkIt_Host/components/board_pins/include/board_pins.h
-esp/S3_PiBridge_LinkIt_Host/components/board_pins/include/linkit_pins.h
-esp/S3_PiBridge_LinkIt_Host/components/diagnostics/CMakeLists.txt
-esp/S3_PiBridge_LinkIt_Host/components/diagnostics/diagnostics.c
-esp/S3_PiBridge_LinkIt_Host/components/diagnostics/include/diagnostics.h
-esp/S3_PiBridge_LinkIt_Host/components/linkit_sdk/CMakeLists.txt
-esp/S3_PiBridge_LinkIt_Host/components/linkit_sdk/include/board_config.h
-esp/S3_PiBridge_LinkIt_Host/components/linkit_sdk/include/linkit.h
-esp/S3_PiBridge_LinkIt_Host/components/linkit_sdk/include/linkit_common.h
-esp/S3_PiBridge_LinkIt_Host/components/linkit_sdk/include/linkit_config.h
-esp/S3_PiBridge_LinkIt_Host/components/linkit_sdk/include/linkit_crc16.h
-esp/S3_PiBridge_LinkIt_Host/components/linkit_sdk/include/linkit_det.h
-esp/S3_PiBridge_LinkIt_Host/components/linkit_sdk/include/linkit_device.h
-esp/S3_PiBridge_LinkIt_Host/components/linkit_sdk/include/linkit_err.h
-esp/S3_PiBridge_LinkIt_Host/components/linkit_sdk/include/linkit_frame.h
-esp/S3_PiBridge_LinkIt_Host/components/linkit_sdk/include/linkit_handshake.h
-esp/S3_PiBridge_LinkIt_Host/components/linkit_sdk/include/linkit_host.h
-esp/S3_PiBridge_LinkIt_Host/components/linkit_sdk/include/linkit_parser.h
-esp/S3_PiBridge_LinkIt_Host/components/linkit_sdk/include/linkit_protocol.h
-esp/S3_PiBridge_LinkIt_Host/components/linkit_sdk/include/linkit_transport.h
-esp/S3_PiBridge_LinkIt_Host/components/linkit_sdk/include/linkit_types.h
-esp/S3_PiBridge_LinkIt_Host/components/linkit_sdk/src/core/linkit_config.c
-esp/S3_PiBridge_LinkIt_Host/components/linkit_sdk/src/core/linkit_core.c
-esp/S3_PiBridge_LinkIt_Host/components/linkit_sdk/src/core/linkit_core_internal.h
-esp/S3_PiBridge_LinkIt_Host/components/linkit_sdk/src/core/linkit_crc16.c
-esp/S3_PiBridge_LinkIt_Host/components/linkit_sdk/src/core/linkit_frame.c
-esp/S3_PiBridge_LinkIt_Host/components/linkit_sdk/src/core/linkit_handshake.c
-esp/S3_PiBridge_LinkIt_Host/components/linkit_sdk/src/core/linkit_parser.c
-esp/S3_PiBridge_LinkIt_Host/components/linkit_sdk/src/core/linkit_state.c
-esp/S3_PiBridge_LinkIt_Host/components/linkit_sdk/src/hal/linkit_hal_board.c
-esp/S3_PiBridge_LinkIt_Host/components/linkit_sdk/src/hal/linkit_hal_gpio.c
-esp/S3_PiBridge_LinkIt_Host/components/linkit_sdk/src/hal/linkit_hal_time.c
-esp/S3_PiBridge_LinkIt_Host/components/linkit_sdk/src/internal/linkit_hs_internal.h
-esp/S3_PiBridge_LinkIt_Host/components/linkit_sdk/src/roles/linkit_role_device.c
-esp/S3_PiBridge_LinkIt_Host/components/linkit_sdk/src/roles/linkit_role_host.c
-esp/S3_PiBridge_LinkIt_Host/components/linkit_sdk/src/transport/linkit_transport_espnow.c
-esp/S3_PiBridge_LinkIt_Host/components/linkit_sdk/src/transport/linkit_transport_i2c.c
-esp/S3_PiBridge_LinkIt_Host/components/linkit_sdk/src/transport/linkit_transport_spi.c
-esp/S3_PiBridge_LinkIt_Host/components/linkit_sdk/src/transport/linkit_transport_uart.c
-esp/S3_PiBridge_LinkIt_Host/main/CMakeLists.txt
-esp/S3_PiBridge_LinkIt_Host/main/bridge_pins.h
-esp/S3_PiBridge_LinkIt_Host/main/main.c
-esp/S3_PiBridge_LinkIt_Host/main/max17043.c
-esp/S3_PiBridge_LinkIt_Host/main/max17043.h
-esp/S3_PiBridge_LinkIt_Host/main/pbr_secure.c
-esp/S3_PiBridge_LinkIt_Host/main/pbr_secure.h
-esp/S3_PiBridge_LinkIt_Host/main/rc522.c
-esp/S3_PiBridge_LinkIt_Host/main/rc522.h
-esp/S3_PiBridge_LinkIt_Host/main/rfid_service.c
-esp/S3_PiBridge_LinkIt_Host/main/rfid_service.h
-esp/S3_PiBridge_LinkIt_Host/main/rfid_tracker.c
-esp/S3_PiBridge_LinkIt_Host/main/rfid_tracker.h
-esp/S3_PiBridge_LinkIt_Host/tests/run_host_tests.py
-esp/S3_PiBridge_LinkIt_Host/tests/test_pbr_sender.c
-esp/S3_PiBridge_LinkIt_Host/tests/test_rc522.c
-esp/S3_PiBridge_LinkIt_Host/tools/pbr1_tool.py
-esp/S3_Pi_Module/CMakeLists.txt
-esp/S3_Pi_Module/components/board_pins/CMakeLists.txt
-esp/S3_Pi_Module/components/board_pins/include/board_pins.h
-esp/S3_Pi_Module/components/board_pins/include/linkit_pins.h
-esp/S3_Pi_Module/components/diagnostics/CMakeLists.txt
-esp/S3_Pi_Module/components/diagnostics/diagnostics.c
-esp/S3_Pi_Module/components/diagnostics/include/diagnostics.h
-esp/S3_Pi_Module/components/lcd_st7789/CMakeLists.txt
-esp/S3_Pi_Module/components/lcd_st7789/include/lcd_rgb565.h
-esp/S3_Pi_Module/components/lcd_st7789/include/lcd_st7789.h
-esp/S3_Pi_Module/components/lcd_st7789/lcd_st7789.c
-esp/S3_Pi_Module/components/linkit_sdk/CMakeLists.txt
-esp/S3_Pi_Module/components/linkit_sdk/include/board_config.h
-esp/S3_Pi_Module/components/linkit_sdk/include/linkit.h
-esp/S3_Pi_Module/components/linkit_sdk/include/linkit_common.h
-esp/S3_Pi_Module/components/linkit_sdk/include/linkit_config.h
-esp/S3_Pi_Module/components/linkit_sdk/include/linkit_crc16.h
-esp/S3_Pi_Module/components/linkit_sdk/include/linkit_det.h
-esp/S3_Pi_Module/components/linkit_sdk/include/linkit_device.h
-esp/S3_Pi_Module/components/linkit_sdk/include/linkit_err.h
-esp/S3_Pi_Module/components/linkit_sdk/include/linkit_frame.h
-esp/S3_Pi_Module/components/linkit_sdk/include/linkit_handshake.h
-esp/S3_Pi_Module/components/linkit_sdk/include/linkit_host.h
-esp/S3_Pi_Module/components/linkit_sdk/include/linkit_parser.h
-esp/S3_Pi_Module/components/linkit_sdk/include/linkit_protocol.h
-esp/S3_Pi_Module/components/linkit_sdk/include/linkit_transport.h
-esp/S3_Pi_Module/components/linkit_sdk/include/linkit_types.h
-esp/S3_Pi_Module/components/linkit_sdk/src/core/linkit_config.c
-esp/S3_Pi_Module/components/linkit_sdk/src/core/linkit_core.c
-esp/S3_Pi_Module/components/linkit_sdk/src/core/linkit_core_internal.h
-esp/S3_Pi_Module/components/linkit_sdk/src/core/linkit_crc16.c
-esp/S3_Pi_Module/components/linkit_sdk/src/core/linkit_frame.c
-esp/S3_Pi_Module/components/linkit_sdk/src/core/linkit_handshake.c
-esp/S3_Pi_Module/components/linkit_sdk/src/core/linkit_parser.c
-esp/S3_Pi_Module/components/linkit_sdk/src/core/linkit_state.c
-esp/S3_Pi_Module/components/linkit_sdk/src/hal/linkit_hal_board.c
-esp/S3_Pi_Module/components/linkit_sdk/src/hal/linkit_hal_gpio.c
-esp/S3_Pi_Module/components/linkit_sdk/src/hal/linkit_hal_time.c
-esp/S3_Pi_Module/components/linkit_sdk/src/internal/linkit_hs_internal.h
-esp/S3_Pi_Module/components/linkit_sdk/src/roles/linkit_role_device.c
-esp/S3_Pi_Module/components/linkit_sdk/src/roles/linkit_role_host.c
-esp/S3_Pi_Module/components/linkit_sdk/src/transport/linkit_transport_espnow.c
-esp/S3_Pi_Module/components/linkit_sdk/src/transport/linkit_transport_i2c.c
-esp/S3_Pi_Module/components/linkit_sdk/src/transport/linkit_transport_spi.c
-esp/S3_Pi_Module/components/linkit_sdk/src/transport/linkit_transport_uart.c
-esp/S3_Pi_Module/components/power_guard/CMakeLists.txt
-esp/S3_Pi_Module/components/power_guard/include/power_guard.h
-esp/S3_Pi_Module/components/power_guard/include/power_policy.h
-esp/S3_Pi_Module/components/power_guard/power_guard.c
-esp/S3_Pi_Module/components/ui_env/CMakeLists.txt
-esp/S3_Pi_Module/components/ui_env/fonts/plant_roboto_24.c
-esp/S3_Pi_Module/components/ui_env/fonts/plant_roboto_36.c
-esp/S3_Pi_Module/components/ui_env/fonts/plant_zh_12.c
-esp/S3_Pi_Module/components/ui_env/fonts/plant_zh_14.c
-esp/S3_Pi_Module/components/ui_env/include/ui_env.h
-esp/S3_Pi_Module/components/ui_env/include/ui_env_view.h
-esp/S3_Pi_Module/components/ui_env/tests/CMakeLists.txt
-esp/S3_Pi_Module/components/ui_env/tests/lcd_view_test.c
-esp/S3_Pi_Module/components/ui_env/ui_env.c
-esp/S3_Pi_Module/components/ui_env/ui_env_view.c
-esp/S3_Pi_Module/main/CMakeLists.txt
-esp/S3_Pi_Module/main/main.c
+esp/bridge/S3_PiBridge_LinkIt_Host/CMakeLists.txt
+esp/bridge/S3_PiBridge_LinkIt_Host/components/board_pins/CMakeLists.txt
+esp/bridge/S3_PiBridge_LinkIt_Host/components/board_pins/include/board_pins.h
+esp/bridge/S3_PiBridge_LinkIt_Host/components/board_pins/include/linkit_pins.h
+esp/bridge/S3_PiBridge_LinkIt_Host/components/diagnostics/CMakeLists.txt
+esp/bridge/S3_PiBridge_LinkIt_Host/components/diagnostics/diagnostics.c
+esp/bridge/S3_PiBridge_LinkIt_Host/components/diagnostics/include/diagnostics.h
+esp/bridge/S3_PiBridge_LinkIt_Host/components/linkit_sdk/CMakeLists.txt
+esp/bridge/S3_PiBridge_LinkIt_Host/components/linkit_sdk/include/board_config.h
+esp/bridge/S3_PiBridge_LinkIt_Host/components/linkit_sdk/include/linkit.h
+esp/bridge/S3_PiBridge_LinkIt_Host/components/linkit_sdk/include/linkit_common.h
+esp/bridge/S3_PiBridge_LinkIt_Host/components/linkit_sdk/include/linkit_config.h
+esp/bridge/S3_PiBridge_LinkIt_Host/components/linkit_sdk/include/linkit_crc16.h
+esp/bridge/S3_PiBridge_LinkIt_Host/components/linkit_sdk/include/linkit_det.h
+esp/bridge/S3_PiBridge_LinkIt_Host/components/linkit_sdk/include/linkit_device.h
+esp/bridge/S3_PiBridge_LinkIt_Host/components/linkit_sdk/include/linkit_err.h
+esp/bridge/S3_PiBridge_LinkIt_Host/components/linkit_sdk/include/linkit_frame.h
+esp/bridge/S3_PiBridge_LinkIt_Host/components/linkit_sdk/include/linkit_handshake.h
+esp/bridge/S3_PiBridge_LinkIt_Host/components/linkit_sdk/include/linkit_host.h
+esp/bridge/S3_PiBridge_LinkIt_Host/components/linkit_sdk/include/linkit_parser.h
+esp/bridge/S3_PiBridge_LinkIt_Host/components/linkit_sdk/include/linkit_protocol.h
+esp/bridge/S3_PiBridge_LinkIt_Host/components/linkit_sdk/include/linkit_transport.h
+esp/bridge/S3_PiBridge_LinkIt_Host/components/linkit_sdk/include/linkit_types.h
+esp/bridge/S3_PiBridge_LinkIt_Host/components/linkit_sdk/src/core/linkit_config.c
+esp/bridge/S3_PiBridge_LinkIt_Host/components/linkit_sdk/src/core/linkit_core.c
+esp/bridge/S3_PiBridge_LinkIt_Host/components/linkit_sdk/src/core/linkit_core_internal.h
+esp/bridge/S3_PiBridge_LinkIt_Host/components/linkit_sdk/src/core/linkit_crc16.c
+esp/bridge/S3_PiBridge_LinkIt_Host/components/linkit_sdk/src/core/linkit_frame.c
+esp/bridge/S3_PiBridge_LinkIt_Host/components/linkit_sdk/src/core/linkit_handshake.c
+esp/bridge/S3_PiBridge_LinkIt_Host/components/linkit_sdk/src/core/linkit_parser.c
+esp/bridge/S3_PiBridge_LinkIt_Host/components/linkit_sdk/src/core/linkit_state.c
+esp/bridge/S3_PiBridge_LinkIt_Host/components/linkit_sdk/src/hal/linkit_hal_board.c
+esp/bridge/S3_PiBridge_LinkIt_Host/components/linkit_sdk/src/hal/linkit_hal_gpio.c
+esp/bridge/S3_PiBridge_LinkIt_Host/components/linkit_sdk/src/hal/linkit_hal_time.c
+esp/bridge/S3_PiBridge_LinkIt_Host/components/linkit_sdk/src/internal/linkit_hs_internal.h
+esp/bridge/S3_PiBridge_LinkIt_Host/components/linkit_sdk/src/roles/linkit_role_device.c
+esp/bridge/S3_PiBridge_LinkIt_Host/components/linkit_sdk/src/roles/linkit_role_host.c
+esp/bridge/S3_PiBridge_LinkIt_Host/components/linkit_sdk/src/transport/linkit_transport_espnow.c
+esp/bridge/S3_PiBridge_LinkIt_Host/components/linkit_sdk/src/transport/linkit_transport_i2c.c
+esp/bridge/S3_PiBridge_LinkIt_Host/components/linkit_sdk/src/transport/linkit_transport_spi.c
+esp/bridge/S3_PiBridge_LinkIt_Host/components/linkit_sdk/src/transport/linkit_transport_uart.c
+esp/bridge/S3_PiBridge_LinkIt_Host/main/CMakeLists.txt
+esp/bridge/S3_PiBridge_LinkIt_Host/main/bridge_pins.h
+esp/bridge/S3_PiBridge_LinkIt_Host/main/main.c
+esp/bridge/S3_PiBridge_LinkIt_Host/main/max17043.c
+esp/bridge/S3_PiBridge_LinkIt_Host/main/max17043.h
+esp/bridge/S3_PiBridge_LinkIt_Host/main/pbr_secure.c
+esp/bridge/S3_PiBridge_LinkIt_Host/main/pbr_secure.h
+esp/bridge/S3_PiBridge_LinkIt_Host/main/rc522.c
+esp/bridge/S3_PiBridge_LinkIt_Host/main/rc522.h
+esp/bridge/S3_PiBridge_LinkIt_Host/main/rfid_service.c
+esp/bridge/S3_PiBridge_LinkIt_Host/main/rfid_service.h
+esp/bridge/S3_PiBridge_LinkIt_Host/main/rfid_tracker.c
+esp/bridge/S3_PiBridge_LinkIt_Host/main/rfid_tracker.h
+esp/bridge/S3_PiBridge_LinkIt_Host/tests/run_host_tests.py
+esp/bridge/S3_PiBridge_LinkIt_Host/tests/test_pbr_sender.c
+esp/bridge/S3_PiBridge_LinkIt_Host/tests/test_rc522.c
+esp/bridge/S3_PiBridge_LinkIt_Host/tools/pbr1_tool.py
+esp/modules/smart-planter/CMakeLists.txt
+esp/modules/smart-planter/components/board_pins/CMakeLists.txt
+esp/modules/smart-planter/components/board_pins/include/board_pins.h
+esp/modules/smart-planter/components/board_pins/include/linkit_pins.h
+esp/modules/smart-planter/components/diagnostics/CMakeLists.txt
+esp/modules/smart-planter/components/diagnostics/diagnostics.c
+esp/modules/smart-planter/components/diagnostics/include/diagnostics.h
+esp/modules/smart-planter/components/lcd_st7789/CMakeLists.txt
+esp/modules/smart-planter/components/lcd_st7789/include/lcd_rgb565.h
+esp/modules/smart-planter/components/lcd_st7789/include/lcd_st7789.h
+esp/modules/smart-planter/components/lcd_st7789/lcd_st7789.c
+esp/modules/smart-planter/components/linkit_sdk/CMakeLists.txt
+esp/modules/smart-planter/components/linkit_sdk/include/board_config.h
+esp/modules/smart-planter/components/linkit_sdk/include/linkit.h
+esp/modules/smart-planter/components/linkit_sdk/include/linkit_common.h
+esp/modules/smart-planter/components/linkit_sdk/include/linkit_config.h
+esp/modules/smart-planter/components/linkit_sdk/include/linkit_crc16.h
+esp/modules/smart-planter/components/linkit_sdk/include/linkit_det.h
+esp/modules/smart-planter/components/linkit_sdk/include/linkit_device.h
+esp/modules/smart-planter/components/linkit_sdk/include/linkit_err.h
+esp/modules/smart-planter/components/linkit_sdk/include/linkit_frame.h
+esp/modules/smart-planter/components/linkit_sdk/include/linkit_handshake.h
+esp/modules/smart-planter/components/linkit_sdk/include/linkit_host.h
+esp/modules/smart-planter/components/linkit_sdk/include/linkit_parser.h
+esp/modules/smart-planter/components/linkit_sdk/include/linkit_protocol.h
+esp/modules/smart-planter/components/linkit_sdk/include/linkit_transport.h
+esp/modules/smart-planter/components/linkit_sdk/include/linkit_types.h
+esp/modules/smart-planter/components/linkit_sdk/src/core/linkit_config.c
+esp/modules/smart-planter/components/linkit_sdk/src/core/linkit_core.c
+esp/modules/smart-planter/components/linkit_sdk/src/core/linkit_core_internal.h
+esp/modules/smart-planter/components/linkit_sdk/src/core/linkit_crc16.c
+esp/modules/smart-planter/components/linkit_sdk/src/core/linkit_frame.c
+esp/modules/smart-planter/components/linkit_sdk/src/core/linkit_handshake.c
+esp/modules/smart-planter/components/linkit_sdk/src/core/linkit_parser.c
+esp/modules/smart-planter/components/linkit_sdk/src/core/linkit_state.c
+esp/modules/smart-planter/components/linkit_sdk/src/hal/linkit_hal_board.c
+esp/modules/smart-planter/components/linkit_sdk/src/hal/linkit_hal_gpio.c
+esp/modules/smart-planter/components/linkit_sdk/src/hal/linkit_hal_time.c
+esp/modules/smart-planter/components/linkit_sdk/src/internal/linkit_hs_internal.h
+esp/modules/smart-planter/components/linkit_sdk/src/roles/linkit_role_device.c
+esp/modules/smart-planter/components/linkit_sdk/src/roles/linkit_role_host.c
+esp/modules/smart-planter/components/linkit_sdk/src/transport/linkit_transport_espnow.c
+esp/modules/smart-planter/components/linkit_sdk/src/transport/linkit_transport_i2c.c
+esp/modules/smart-planter/components/linkit_sdk/src/transport/linkit_transport_spi.c
+esp/modules/smart-planter/components/linkit_sdk/src/transport/linkit_transport_uart.c
+esp/modules/smart-planter/components/power_guard/CMakeLists.txt
+esp/modules/smart-planter/components/power_guard/include/power_guard.h
+esp/modules/smart-planter/components/power_guard/include/power_policy.h
+esp/modules/smart-planter/components/power_guard/power_guard.c
+esp/modules/smart-planter/components/ui_env/CMakeLists.txt
+esp/modules/smart-planter/components/ui_env/fonts/plant_roboto_24.c
+esp/modules/smart-planter/components/ui_env/fonts/plant_roboto_36.c
+esp/modules/smart-planter/components/ui_env/fonts/plant_zh_12.c
+esp/modules/smart-planter/components/ui_env/fonts/plant_zh_14.c
+esp/modules/smart-planter/components/ui_env/include/ui_env.h
+esp/modules/smart-planter/components/ui_env/include/ui_env_view.h
+esp/modules/smart-planter/components/ui_env/tests/CMakeLists.txt
+esp/modules/smart-planter/components/ui_env/tests/lcd_view_test.c
+esp/modules/smart-planter/components/ui_env/ui_env.c
+esp/modules/smart-planter/components/ui_env/ui_env_view.c
+esp/modules/smart-planter/main/CMakeLists.txt
+esp/modules/smart-planter/main/main.c
 esp/shared/module_control_service/CMakeLists.txt
 esp/shared/module_control_service/include/module_control_service.h
 esp/shared/module_control_service/module_control_service.c
@@ -1090,6 +1089,6 @@ esp/shared/pi_sensor_device/pi_sensor_device.c
 ### `esp/` 中的 vendored 子树（436 个，按子树汇总）
 
 ```text
-esp/S3_Pi_Module/managed_components/     78 个
-esp/shared/lvgl/                        358 个
+esp/modules/smart-planter/managed_components/     78 个
+esp/shared/lvgl/                                 358 个
 ```

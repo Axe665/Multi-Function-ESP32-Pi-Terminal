@@ -159,7 +159,7 @@ BLE 可以不带这一项。
 模块没自报的字段桥板会兜底：`module_id` 回退编译期配置、`module_instance` 回退
 `CONFIG_PBRIDGE_INSTANCE`；任何**出现但格式非法**的可选字段会让整帧被拒，不会把半截配置传下去。
 
-细节见 `esp/S3_PiBridge_LinkIt_Host/README.md` 的「模块身份与配置透传」。
+细节见 `esp/bridge/S3_PiBridge_LinkIt_Host/README.md` 的「模块身份与配置透传」。
 
 ## Qt 基线：只有 6.5.3
 

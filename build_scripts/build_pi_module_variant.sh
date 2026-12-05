@@ -50,6 +50,6 @@ destination.write_text("\n".join(lines) + "\n")
 destination.chmod(0o600)
 PY
 
-exec idf.py -C "$ESP_ROOT/S3_Pi_Module" -B "$BUILD_DIR" \
+exec idf.py -C "$ESP_ROOT/modules/smart-planter" -B "$BUILD_DIR" \
     -DSDKCONFIG="$MODE_SDKCONFIG" \
     -DPI_MODULE_PACKAGE_DIR="$PI_MODULE_PACKAGE_DIR" build

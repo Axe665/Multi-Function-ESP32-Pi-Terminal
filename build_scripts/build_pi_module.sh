@@ -7,8 +7,8 @@ ESP_ROOT="$ROOT/esp"
 if [[ ! -d "$ESP_ROOT" && -d "$ROOT/esp" ]]; then
   ESP_ROOT="$ROOT/esp"
 fi
-PROJECT="$ESP_ROOT/S3_Pi_Module"
-BUILD_DIR="${1:-$HOME/esp32_workspace/builds/S3_Pi_Module}"
+PROJECT="$ESP_ROOT/modules/smart-planter"
+BUILD_DIR="${1:-$HOME/esp32_workspace/builds/smart-planter}"
 
 if ! command -v idf.py >/dev/null 2>&1; then
     printf 'ESP-IDF is not exported; source export.sh first.\n' >&2

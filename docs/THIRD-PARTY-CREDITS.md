@@ -16,7 +16,7 @@
 | Qt WebEngine（含 Chromium） | 随 Qt 6.5.3 | LGPLv3（Qt 侧）+ Chromium 自带 BSD 等混合 | 内置浏览器 | `pi_terminal/CMakeLists.txt:465-466` |
 | Qt QuickTemplates2 **私有 API** | 6.5.3 | 同 Qt，但私有 API 不承诺 ABI | `QQuickTheme` 字体注入 | `pi_terminal/CMakeLists.txt:51,735`、`src/main.cpp:26` |
 | ESP-IDF | 5.5.4 | 未附文本 | 固件构建框架 | `module-devkit/docs/ESP-TOOLCHAIN.md:11` |
-| FreeRTOS / lwIP / esp_wifi / esp_lcd / NimBLE / cJSON / mbedTLS(固件) | 随 IDF 5.5.4 | 未附文本 | 固件 RTOS、网络、BLE、JSON | `esp/S3_Pi_Module/main/CMakeLists.txt:3`、`.../sdkconfig.defaults:7-9` |
+| FreeRTOS / lwIP / esp_wifi / esp_lcd / NimBLE / cJSON / mbedTLS(固件) | 随 IDF 5.5.4 | 未附文本 | 固件 RTOS、网络、BLE、JSON | `esp/modules/smart-planter/main/CMakeLists.txt:3`、`.../sdkconfig.defaults:7-9` |
 | LVGL | 8.4.0 | MIT | 固件 LCD 界面 | `esp/shared/lvgl/LICENCE.txt:1` |
 
 实际链接的 Qt 模块（`ldd` 实测，共 24 个）：
