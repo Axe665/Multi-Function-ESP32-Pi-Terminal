@@ -1,7 +1,36 @@
 #!/bin/sh
+# 安装后要做两件事：建运行期目录、启用需要开机自启的单元。
+# 干净机器上没有这些目录，而宿主与 worker 单元都写死了预期路径，缺了会直接失败。
 set -e
+
+# 模块安装根目录：宿主 ConnectionManager 与 worker 的 ReadOnlyPaths 都用这个路径。
+# 以前只有 deploy_pi.sh 会建，deb 装完是缺的 → 模块装不进、worker 起不来。
+install -d -m 755 /usr/lib/orange-pi-terminal/modules
+# 每个用户的数据根：导出报告、headless 运行、hypervisor 状态都落在这里。
+install -d -m 755 /var/lib/orange-pi-terminal
+install -d -m 700 /var/lib/orange-pi-terminal/users
+install -d -m 755 /var/lib/orange-pi-terminal/exports
+# 系统级配置目录（terminal.env、network-policy.json 的落点）。
+install -d -m 755 /etc/orange-pi-terminal
+
+# 出站白名单脚本：orpi-egress.service 的 ExecStart 指向这个绝对路径。
+# 缺了它一旦 enable 服务就会失败，nft 兜底规则永远不生效。
+if [ -f /opt/orange-pi-terminal/libexec/orange-pi-terminal/net-egress.sh ]; then
+    install -D -m 755 /opt/orange-pi-terminal/libexec/orange-pi-terminal/net-egress.sh \
+        /usr/local/sbin/orpi-net-egress.sh
+fi
+
 if command -v systemctl >/dev/null 2>&1; then
+    # 用户态主程序：随图形会话启动。
     systemctl --global enable pi-module-terminal.service >/dev/null 2>&1 || true
+
+    # 文件守护进程是常驻服务，装完就要能起来。
+    systemctl enable orange-pi-file-daemon.service >/dev/null 2>&1 || true
+
+    # net-proxy 与 orpi-egress 故意不 enable：策略为空时它们把所有出站流量拒光，
+    # 由用户在设置里显式开启联网权限后，再由 lower-level helper 拉起
+    # （见 docs/known-issues.md 与 verify_install.sh 的口径）。
     systemctl daemon-reload >/dev/null 2>&1 || true
 fi
+
 exit 0

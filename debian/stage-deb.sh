@@ -32,16 +32,31 @@ for f in "$PKG$PREFIX"/lib/libpi_module_sdk*; do
 done
 
 # 3) Qt 运行时：解包一次并缓存
-if [ -n "${QT_BUNDLE_SRC:-}" ] && [ -d "$QT_BUNDLE_SRC" ]; then
+# 架构分支：arm64 用仓库里自编译的 Qt 6.5.3（Debian 源没有 6.5.3，只能随包带）；
+# amd64 用本机的 host Qt（同样是 6.5.3，aqtinstall 装的），路径由 ORPI_HOST_QT 给。
+# 两个架构都必须把 Qt 打进包——"装机时再去拉 Qt"在无外网的实验室环境里不可靠。
+DEB_ARCH="$(dpkg-architecture -qDEB_HOST_ARCH 2>/dev/null || echo amd64)"
+if [ "$DEB_ARCH" = "amd64" ] && [ -n "${ORPI_HOST_QT:-}" ] && [ -d "${ORPI_HOST_QT:-}" ]; then
+    QT_SRC="$ORPI_HOST_QT"
+elif [ -n "${QT_BUNDLE_SRC:-}" ] && [ -d "$QT_BUNDLE_SRC" ]; then
     QT_SRC="$QT_BUNDLE_SRC"
 else
     QT_SRC="$(find "$QT_CACHE" -maxdepth 3 -type d -path '*/opt/qt653-arm64' 2>/dev/null | head -1 || true)"
     if [ -z "$QT_SRC" ]; then
         # 分卷在 Release 上，缺了就先拉（见 tools/fetch_artifacts.sh）
-        [ -f "$SDKROOT/artifacts/orpi-qt653-pi3.tar.zst.part00" ] || "$ROOT/tools/fetch_artifacts.sh"
         install -d "$QT_CACHE"
         echo "解包 Qt 运行时（首次约 1 分钟）..."
-        cat "$SDKROOT"/artifacts/orpi-qt653-pi3.tar.zst.part* | zstd -d | tar -x -C "$QT_CACHE"
+        # 兼容两种分发形态：Release 上是分卷 .part00/.part01…，本地可能是单个 .tar.zst。
+        # 以前只认分卷，手里有单文件时会去联网重下 13 个分卷，还读不到本地文件。
+        QT_ARCHIVE_DIR="$SDKROOT/artifacts"
+        if ls "$QT_ARCHIVE_DIR"/orpi-qt653-pi3.tar.zst.part00 >/dev/null 2>&1; then
+            cat "$QT_ARCHIVE_DIR"/orpi-qt653-pi3.tar.zst.part* | zstd -d | tar -x -C "$QT_CACHE"
+        elif [ -f "$QT_ARCHIVE_DIR/orpi-qt653-pi3.tar.zst" ]; then
+            zstd -dc "$QT_ARCHIVE_DIR/orpi-qt653-pi3.tar.zst" | tar -x -C "$QT_CACHE"
+        else
+            "$ROOT/tools/fetch_artifacts.sh"
+            cat "$QT_ARCHIVE_DIR"/orpi-qt653-pi3.tar.zst.part* | zstd -d | tar -x -C "$QT_CACHE"
+        fi
         QT_SRC="$(find "$QT_CACHE" -maxdepth 3 -type d -path '*/opt/qt653-arm64' 2>/dev/null | head -1 || true)"
     fi
 fi
@@ -103,12 +118,9 @@ ExecStart=$PREFIX/bin/$args
 EOF
 done
 install -m644 "$ROOT/pi_terminal/packaging/pi-module-terminal.service" "$PKG/usr/lib/systemd/user/pi-module-terminal.service"
-install -m644 "$ROOT/pi_terminal/packaging/orange-pi-net-proxy.service.d/10-policy-bootstrap.conf" \
-    "$PKG/usr/lib/systemd/system/orange-pi-net-proxy.service.d/10-policy-bootstrap.conf" 2>/dev/null || {
-        install -d "$PKG/usr/lib/systemd/system/orange-pi-net-proxy.service.d"
-        install -m644 "$ROOT/pi_terminal/packaging/orange-pi-net-proxy.service.d/10-policy-bootstrap.conf" \
-            "$PKG/usr/lib/systemd/system/orange-pi-net-proxy.service.d/10-policy-bootstrap.conf"
-    }
+# 旧 drop-in（orange-pi-net-proxy.service.d/10-policy-bootstrap.conf）已废弃：
+# deploy_pi.sh 把它折进主单元的 ExecStartPre，这个文件在仓库里不存在，
+# 之前这里会在 set -e 下直接退出，导致后面 polkit/图标/policy 全装不进去。
 install -m644 "$ROOT/pi_terminal/packaging/50-orpi-worker.rules" "$PKG/etc/polkit-1/rules.d/50-orpi-worker.rules"
 install -m644 "$ROOT/pi_terminal/packaging/orange-pi-terminal.desktop" "$PKG/usr/share/applications/orange-pi-terminal.desktop"
 # 应用图标：desktop 的 Icon=orange-pi-terminal 靠 hicolor 主题解析，

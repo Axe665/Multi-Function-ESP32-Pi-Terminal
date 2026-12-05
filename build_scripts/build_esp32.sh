@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-# 固件源码有两种布局：独立固件仓 <repo>/esp/，本仓快照 <repo>/sdk/esp-firmware/esp/。
+# 固件源码有两种布局：独立固件仓 <repo>/esp/，本仓快照 <repo>/esp/。
 # 只认一种会让快照里的构建直接 -C 到不存在的目录（与 tools/sync_module_devkit.py 同口径）。
 ESP_ROOT="$ROOT/esp"
-if [[ ! -d "$ESP_ROOT" && -d "$ROOT/sdk/esp-firmware/esp" ]]; then
-  ESP_ROOT="$ROOT/sdk/esp-firmware/esp"
+if [[ ! -d "$ESP_ROOT" && -d "$ROOT/esp" ]]; then
+  ESP_ROOT="$ROOT/esp"
 fi
 PROJECT="${1:?Usage: build_esp32.sh PROJECT [idf.py arguments ...]}"
 shift

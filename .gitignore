@@ -94,3 +94,7 @@ toolchain/qt-6.5.3-aarch64/dist
 
 # 端侧文案模型（部署时放置，不入库）
 pi_terminal/models/advice/*.gguf
+
+# debhelper 构建中间态（生成物，不进版本库）
+/debian/*.debhelper
+/debian/.debhelper/
