@@ -684,6 +684,12 @@ set_target_properties(orange_pi_terminal PROPERTIES
 # v16：无头产物也必须带 RUNPATH，否则安装后缺 Qt/sqlcipher 起不来（两台无头机）。
 set_target_properties(orange_pi_terminal_headless PROPERTIES
     BUILD_RPATH_USE_ORIGIN TRUE INSTALL_RPATH "$ORIGIN/${TERMINAL_LIBRARY_FROM_BIN}")
+# network_proxy 链接 terminal_i18n（共享库，装在 <libdir>/orange-pi-terminal），
+# 但它是从 /usr/bin 启动的独立单元（DynamicUser），没有 rpath 就找不到
+# libterminal_i18n.so.1 —— 表现为 systemd 报 status=127 且反复重启直到
+# start-limit-hit，日志里只有 "error while loading shared libraries"。
+set_target_properties(network_proxy PROPERTIES
+    BUILD_RPATH_USE_ORIGIN TRUE INSTALL_RPATH "$ORIGIN/${TERMINAL_LIBRARY_FROM_BIN}")
 set(UI_QML_FILES qml/Main.qml qml/Theme.qml qml/I18n.qml qml/GlassSurface.qml qml/CarText.qml qml/CarButton.qml qml/CarField.qml qml/MaterialIcon.qml qml/IconButton.qml qml/AppIcon.qml qml/PaintToolButton.qml qml/AppLauncher.qml qml/ApplicationDrawer.qml qml/StatusDock.qml qml/SettingsGroup.qml qml/FloatingKeyboard.qml qml/MusicPlayer.qml qml/VideoPlayer.qml)
 list(APPEND UI_QML_FILES qml/RightSlidePage.qml)
 # 浏览器内嵌视频播放层：克隆自 VideoPlayer 的播放态，去掉文件库，

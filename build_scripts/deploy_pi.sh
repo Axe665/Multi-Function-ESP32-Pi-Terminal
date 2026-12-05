@@ -9,7 +9,8 @@ fi
 # 做的事：
 #   1. cmake --install 到 /usr（二进制、共享库、声库、music-api、模块工具）
 #   2. 安装 4 个 systemd 单元 + 1 个 drop-in：worker@.service、net-proxy、
-#      file-daemon、orpi-egress（内核出站白名单）与 net-proxy 的策略引导 drop-in
+#      file-daemon、orpi-egress（内核出站白名单）；net-proxy 的策略引导在主单元的
+#      ExecStartPre 里（旧 drop-in 已废弃）
 #   3. 安装 polkit 策略（允许 net-policy-helper 改 nftables）
 #   4. 建模块只读目录
 #   5. 启用并启动 net-proxy 与 file-daemon；orpi-egress 仅在目标机（aarch64）
@@ -367,7 +368,9 @@ chk "声库"             test -d "$PREFIX/share/orange-pi-terminal/voices"
 chk "polkit 策略"      test -f /usr/share/polkit-1/actions/com.orangepi.terminal.network-policy.policy
 chk "模块目录"         test -d /usr/lib/orange-pi-terminal/modules
 chk "net-proxy 运行中"  systemctl is-active --quiet orange-pi-net-proxy
-chk "策略引导 drop-in"  test -f /etc/systemd/system/orange-pi-net-proxy.service.d/10-policy-bootstrap.conf
+# 旧 drop-in（10-policy-bootstrap.conf）已废弃：引导逻辑折进主单元的 ExecStartPre。
+# 这条检查留着会让每次部署都报一个假 [缺]，改检查主单元里是否真有那段 ExecStartPre。
+chk "net-proxy 引导逻辑" grep -q "orpi-net-proxy/policy.json" /etc/systemd/system/orange-pi-net-proxy.service
 if [ "$ENABLE_EGRESS" = "1" ]; then
     chk "orpi-egress 规则" nft list table inet orpi_egress
 else
