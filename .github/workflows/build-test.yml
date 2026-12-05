@@ -54,11 +54,15 @@ jobs:
           python3 -m aqt install-qt linux desktop 6.5.3 gcc_64 -O "$HOME/Qt" \
             -m qtmultimedia qtwebengine qtwebchannel qt5compat \
                qtshadertools qtserialport qtconnectivity qtspeech qtquicktimeline
+      # 不写 `env: CMAKE_PREFIX_PATH: ${{ env.HOME }}/...`：GitHub Actions 的 env 上下文
+      # 只包含显式声明过的变量，`HOME` 不在里面，`${{ env.HOME }}` 会展开成空串，
+      # 路径变成 `/Qt/6.5.3/gcc_64`，configure 直接报 "Could not find Qt6Config.cmake"。
+      # 这里在 shell 里展开 `$HOME` 最稳。
       - name: 配置
-        env:
-          CMAKE_PREFIX_PATH: ${{ env.HOME }}/Qt/6.5.3/gcc_64
-          QT_HOST_PATH: ${{ env.HOME }}/Qt/6.5.3/gcc_64
-        run: cmake -S pi_terminal -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+        run: |
+          cmake -S pi_terminal -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$HOME/Qt/6.5.3/gcc_64" \
+            -DQT_HOST_PATH="$HOME/Qt/6.5.3/gcc_64"
       - name: 构建
         run: cmake --build build --parallel 4
       # 事实（2026-12-06）：命令只排除 signed_package_integration（需要签名包与安装环境），
