@@ -29,8 +29,10 @@ DynamicUser=yes
 # 目标机若用别的用户，部署时同步改这里。
 #
 # 文件内容必须一开始就是合法 JSON：空文件会让代理 reloadPolicy() 解析失败并
-# fail-closed 到全拒（六条通道全关）。[ -s ] 判断「不存在或为空」，两种情况都重写。
-ExecStartPre=+/bin/sh -c 'install -d -o 1000 -g 1000 -m 0755 /run/orpi-net-proxy; [ -s /run/orpi-net-proxy/policy.json ] || printf "{\42channels\42:{},\42version\42:4}" > /run/orpi-net-proxy/policy.json; chown 1000:1000 /run/orpi-net-proxy/policy.json; chmod 0644 /run/orpi-net-proxy/policy.json'
+# fail-closed 到全拒（八条通道全关）。[ -s ] 判断「不存在或为空」，两种情况都重写。
+# version 必须跟 NetChannels::PolicyVersion 一致（当前 5）；代理只读 channels 不校验版本，
+# 但写错的版本号会让排障时看到两份说法。
+ExecStartPre=+/bin/sh -c 'install -d -o 1000 -g 1000 -m 0755 /run/orpi-net-proxy; [ -s /run/orpi-net-proxy/policy.json ] || printf "{\42channels\42:{},\42version\42:5}" > /run/orpi-net-proxy/policy.json; chown 1000:1000 /run/orpi-net-proxy/policy.json; chmod 0644 /run/orpi-net-proxy/policy.json'
 
 # 与 cmake --install 的 BINDIR 一致；默认前缀 /usr 时就是 /usr/bin。
 # 装到别的前缀时改这一行。主进程用 applicationDirPath()/network_proxy 查找它。

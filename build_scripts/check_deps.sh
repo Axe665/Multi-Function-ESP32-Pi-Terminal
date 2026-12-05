@@ -108,6 +108,19 @@ check_cmd nft "nft（nftables，网络策略）"
 check_cmd python3 "python3（宠物库 / 测试脚本）"
 # espeak-ng：中文语音播报引擎。
 check_cmd espeak-ng "espeak-ng（语音播报）"
+# 桌宠（ArkPets）：转换 Spine 模型要 JDK 17，取流要 ffmpeg，离屏预览要 Xvfb。
+check_cmd java "openjdk-17-jdk-headless（桌宠 Spine 转换）"
+check_cmd ffmpeg "ffmpeg（桌宠取流 / 本地音乐元数据与封面）"
+check_cmd xvfb-run "xvfb（无头环境跑 UI 审计与离屏预览）"
+# pkexec：Debian 12 从 polkitd 拆出去了，缺它网络策略的两条提权链路 100% 失败。
+check_cmd pkexec "pkexec（网络策略提权，Debian 12 需单独装）"
+# avahi：mDNS 广播（_orpi-device._tcp）；fonts-noto-cjk 缺了中文界面变方框。
+check_cmd avahi-browse "avahi-utils（mDNS 广播与排障）"
+if fc-list :lang=zh >/dev/null 2>&1 && [ -n "$(fc-list :lang=zh 2>/dev/null | head -1)" ]; then
+    say_ok "中文字体（fonts-noto-cjk）"
+else
+    say_miss "中文字体 fonts-noto-cjk（中文界面会变方框）"
+fi
 
 echo "== 5. 可选 =="
 if command -v node >/dev/null 2>&1; then say_ok "Node.js $(node --version)（在线音乐 API）"; else say_miss "Node.js（仅在线音乐需要，可跳过）"; fi

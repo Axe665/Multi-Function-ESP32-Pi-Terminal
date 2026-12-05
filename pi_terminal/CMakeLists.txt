@@ -1200,9 +1200,8 @@ if(BUILD_TESTING)
     add_test(NAME module_devkit_sync_check
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../tools/sync_module_devkit.py --check)
     set_tests_properties(module_devkit_sync_check PROPERTIES TIMEOUT 30)
-    add_test(NAME sdk_devkit_sync_check
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../tools/sync_sdk_devkit.py --check)
-    set_tests_properties(sdk_devkit_sync_check PROPERTIES TIMEOUT 30)
+    # sdk_devkit_sync_check 已删除：它的目标 sdk/esp-firmware/module-devkit/ 随上游 #73
+    # 一起去掉，工具本身也一并移除。module-devkit 的导出副本由上面那条 sync_module_devkit 管。
     add_test(NAME contracts_schema
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/contracts_test.py)
     set_tests_properties(contracts_schema PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77)
@@ -1677,6 +1676,9 @@ if(BUILD_TESTING AND CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm")
         message(STATUS "tests: aarch64 超时 ×${TERMINAL_TEST_TIMEOUT_SCALE}")
     endif()
 endif()
+
+# tests/ 默认不进安装树：tests/media/ 的 1080p 回归片约 18 MB，只给人工验播放适配，
+# 装到目标机没有意义。debian/stage-deb.sh 另有 find -name '*.mp4' -delete 兜底。
 
 # 方案 §4.3：端侧文案模型（完整版/裁剪版）与子进程后端
 install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/models/advice/

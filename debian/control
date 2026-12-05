@@ -50,7 +50,9 @@ Depends: orange-pi-terminal (= ${binary:Version}), ${misc:Depends}
 Section: libdevel
 Description: Module SDK for orange-pi-terminal
  Headers and CMake package files needed to build native modules for the
- terminal: pi_module_api.h, IModulePlugin.h and OrangePiModuleSDKConfig.cmake.
+ terminal: the C ABI header pi_module_api.h and OrangePiModuleSDKConfig.cmake.
+ The old C++ IModulePlugin.h is no longer shipped: the host never included it,
+ and building against it produced modules that fail to load.
  .
  Install this package on a development machine or on the target when
  building modules on-device.

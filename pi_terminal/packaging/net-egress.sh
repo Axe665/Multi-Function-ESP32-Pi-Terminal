@@ -66,7 +66,7 @@ table inet $TABLE {
     chain out {
         type filter hook output priority 0; policy accept;
 
-        # 回环：本地代理（34001-34004）与 systemd-resolved 的 stub 都在这里。
+        # 回环：本地代理（34001-34008）与 systemd-resolved 的 stub 都在这里。
         socket cgroupv2 level $level "$cgroup" ip  daddr 127.0.0.0/8 accept
         socket cgroupv2 level $level "$cgroup" ip6 daddr ::1 accept
 

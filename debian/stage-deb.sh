@@ -16,6 +16,11 @@ install -d "$PKG/usr/bin" "$PKG/usr/lib/systemd/system" "$PKG/usr/lib/systemd/us
 install -d "$PKG$PREFIX"
 cp -a "$TMP$PREFIX/." "$PKG$PREFIX/"
 
+# 1.1) 测试素材不进包。pi_terminal/tests/media/ 的两个 1080p 回归片是给人工验播放
+# 适配用的（约 18 MB），CMake 里本来就没有 install 规则；这里再兜底删一次，
+# 避免以后有人给 tests/ 加了 install() 就把视频打进 deb。
+find "$PKG$PREFIX" -type f -name '*.mp4' -delete 2>/dev/null || true
+
 # 2) dev 拆分：头文件 / CMake / 静态库
 if [ -d "$PKG$PREFIX/include/orange-pi-terminal" ]; then
     install -d "$DEV/usr/include/orange-pi-terminal"
