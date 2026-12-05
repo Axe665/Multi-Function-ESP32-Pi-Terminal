@@ -2,7 +2,7 @@
 
 SDK 自动发布和编译不等于物理验收。部署人员必须逐项填写并保留日志；本文件不包含凭据。
 
-本文件的勾选记录为早期 SDK 基线，不代表所有后续构建。当前智能盆栽3.0.0的实际固件、页面与历史测试范围见 [示例验收记录](../examples/smart-planter/VALIDATION.md)。仓库正式ESP源码已归并到 `esp/S3_Pi_Module/`，SDK保留独立导出副本，见 [维护说明](MAINTENANCE.md)。
+本文件的勾选记录为早期 SDK 基线，不代表所有后续构建。当前智能盆栽3.0.0的实际固件、页面与历史测试范围见 [示例验收记录](../examples/smart-planter/VALIDATION.md)。仓库正式 ESP 源码已归并到 `sdk/esp-firmware/esp/S3_Pi_Module/`，SDK保留独立导出副本，见 [维护说明](MAINTENANCE.md)。
 
 ## 脱机能力声明
 
@@ -25,8 +25,8 @@ SDK 自动发布和编译不等于物理验收。部署人员必须逐项填写�
 - [ ] 观察控制桥发出 `attach` 和 `module-transport-v1`
 - [ ] 主机插件加载成功，`pi_module_on_attach` 返回成功
 - [ ] 业务通道完成 token 校验和 `session_ready`
-- [ ] LAN 模式确认模块连接固定 Pi 热点，业务走认证 TCP
-- [ ] BLE 模式确认业务没有偷偷回退 LAN
+- [ ] LAN 模式确认模块连接固定 Pi 热点，业务走 **TLS 1.2+（不是明文 TCP）**，证书指纹与 `pin_sha256` 一致
+- [ ] BLE 模式确认业务没有偷偷回退 LAN —— **预期 BLOCKED**：固件 BLE 侧只有 GATT 分片，没有宿主强制的 `0xB1‖challenge` HMAC 挑战应答，会话到不了 `session_ready`。这一项不要记成“待复验”，否则每轮都要重查一遍
 - [ ] 执行至少一个 action，并收到真实模块数据
 - [ ] 验证模块主动断开、主机确认、重新连接
 - [ ] 停止/卸载时无残留线程、回调或旧插件映射
@@ -51,7 +51,7 @@ Pi/Qt/终端版本：
 - [x] Pi 本机编译出 ARM64 主机插件
 - [x] 临时缓存安装验证通过
 - [x] 本机 ESP32-S3 LAN 固件编译通过
-- [x] 本机 ESP32-S3 BLE 固件编译通过
+- [x] 本机 ESP32-S3 BLE 固件编译通过（**只证明能编过，不代表 BLE 会话可用**）
 - [ ] 真实 ESP32 模块烧录
 - [ ] 真实 LinkIt attach
 - [ ] 真实 `session_ready`

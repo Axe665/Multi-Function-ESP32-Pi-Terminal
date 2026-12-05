@@ -1,0 +1,5 @@
+## 共享数据面组件需要 ESP-IDF 官方 mDNS（_orpi-module._tcp 广播）。
+dependencies:
+  idf:
+    version: ">=5.0"
+  espressif/mdns: "^1.8"

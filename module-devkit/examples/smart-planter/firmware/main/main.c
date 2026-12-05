@@ -3,6 +3,7 @@
 #include "esp_netif.h"
 #include "esp_log.h"
 #include "nvs_flash.h"
+#include "esp_random.h"
 #include "driver/gpio.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -13,6 +14,11 @@
 #include "linkit.h"
 #include "linkit_pins.h"
 #include "module_data_service.h"
+#include "module_data_tls.h"
+#include "mbedtls/pk.h"
+#include "mbedtls/x509_crt.h"
+#include "mbedtls/sha256.h"
+#include "mbedtls/ecp.h"
 #include "module_tls_identity.h"
 #include "pi_sensor_device.h"
 #include "lcd_st7789.h"
@@ -293,6 +299,78 @@ static esp_err_t init_nvs(void)
 }
 
 /* Module side drives DET low so the host's pulled-up DET reads "attached". */
+/* ---------------------------------------------------------------- 数据面身份
+ *
+ * 共享组件默认用仓库里为 module 80 预置的自签证书 —— 所有花盆共用一把私钥。
+ * 这里改成每台首次启动时在 NVS 生成 P-256 密钥对并自签 CN=80 证书，
+ * 私钥不出设备，指纹经 module_config 的 pin_sha256 上报给 Pi 登记。
+ * 与啸天 init_identity81() 同一套做法。
+ */
+static char s_cert80_pem[2048];
+static char s_key80_pem[1024];
+static char s_pin80[65];
+
+/* mbedtls 需要一个 RNG 回调：直接用硬件随机数，不引入额外熵源上下文。 */
+static int esp_rng(void *ctx, unsigned char *out, size_t len)
+{
+    (void)ctx;
+    esp_fill_random(out, len);
+    return 0;
+}
+
+static bool nvs_load_str(nvs_handle_t handle, const char *name, char *out, size_t size)
+{
+    return nvs_get_str(handle, name, out, &size) == ESP_OK && size > 1;
+}
+
+static void init_identity80(void)
+{
+    nvs_handle_t handle;
+    ESP_ERROR_CHECK(nvs_open("planter_id", NVS_READWRITE, &handle));
+    if (!nvs_load_str(handle, "cert80", s_cert80_pem, sizeof(s_cert80_pem))
+        || !nvs_load_str(handle, "key80", s_key80_pem, sizeof(s_key80_pem))) {
+        mbedtls_pk_context key;
+        mbedtls_pk_init(&key);
+        mbedtls_x509write_cert cert;
+        mbedtls_x509write_crt_init(&cert);
+        unsigned char serial[16];
+        ESP_ERROR_CHECK(mbedtls_pk_setup(&key, mbedtls_pk_info_from_type(MBEDTLS_PK_ECKEY)));
+        ESP_ERROR_CHECK(mbedtls_ecp_gen_key(MBEDTLS_ECP_DP_SECP256R1, mbedtls_pk_ec(key), esp_rng, NULL));
+        ESP_ERROR_CHECK(mbedtls_pk_write_key_pem(&key, (unsigned char *)s_key80_pem, sizeof(s_key80_pem)));
+        mbedtls_x509write_crt_set_version(&cert, MBEDTLS_X509_CRT_VERSION_3);
+        mbedtls_x509write_crt_set_md_alg(&cert, MBEDTLS_MD_SHA256);
+        mbedtls_x509write_crt_set_subject_key(&cert, &key);
+        mbedtls_x509write_crt_set_issuer_key(&cert, &key);
+        esp_fill_random(serial, sizeof(serial));
+        serial[0] = (serial[0] & 0x7f) | 1;
+        ESP_ERROR_CHECK(mbedtls_x509write_crt_set_serial_raw(&cert, serial, sizeof(serial)));
+        char name[32];
+        snprintf(name, sizeof(name), "CN=%u", (unsigned)POGO_MODULE_ID);
+        ESP_ERROR_CHECK(mbedtls_x509write_crt_set_subject_name(&cert, name));
+        ESP_ERROR_CHECK(mbedtls_x509write_crt_set_issuer_name(&cert, name));
+        ESP_ERROR_CHECK(mbedtls_x509write_crt_set_validity(&cert, "20260101000000", "20560101000000"));
+        ESP_ERROR_CHECK(mbedtls_x509write_crt_set_basic_constraints(&cert, 0, -1));
+        ESP_ERROR_CHECK(mbedtls_x509write_crt_set_key_usage(&cert, MBEDTLS_X509_KU_DIGITAL_SIGNATURE));
+        ESP_ERROR_CHECK(mbedtls_x509write_crt_pem(&cert, (unsigned char *)s_cert80_pem, sizeof(s_cert80_pem), esp_rng, NULL));
+        ESP_ERROR_CHECK(nvs_set_str(handle, "cert80", s_cert80_pem));
+        ESP_ERROR_CHECK(nvs_set_str(handle, "key80", s_key80_pem));
+        mbedtls_x509write_crt_free(&cert);
+        mbedtls_pk_free(&key);
+        ESP_LOGI(TAG, "generated per-device TLS identity CN=%u", (unsigned)POGO_MODULE_ID);
+    }
+    ESP_ERROR_CHECK(nvs_commit(handle));
+    nvs_close(handle);
+    mbedtls_x509_crt cert;
+    mbedtls_x509_crt_init(&cert);
+    ESP_ERROR_CHECK(mbedtls_x509_crt_parse(&cert, (unsigned char *)s_cert80_pem, strlen(s_cert80_pem) + 1));
+    uint8_t digest[32];
+    ESP_ERROR_CHECK(mbedtls_sha256(cert.raw.p, cert.raw.len, digest, 0));
+    for (size_t i = 0; i < sizeof(digest); ++i) sprintf(s_pin80 + 2 * i, "%02x", digest[i]);
+    s_pin80[64] = 0;
+    mbedtls_x509_crt_free(&cert);
+    ESP_LOGI(TAG, "data-plane identity ready pin=%s", s_pin80);
+}
+
 static esp_err_t init_device_det(void)
 {
     const gpio_config_t config = {
@@ -357,14 +435,26 @@ static void linkit_task(void *arg)
         }
         if (!last_config_tick || (config_now - last_config_tick) >= pdMS_TO_TICKS(POGO_MODULE_CONFIG_INTERVAL_MS)) {
             last_config_tick = config_now;
+            // pin_sha256 必须是本机 NVS 生成的那把（s_pin80）。
+            // 用编译期常量会把全体设备共用指纹报给桥板，Pi 端登记后就会拿
+            // 旧指纹去校验新证书，握手永远失败。
+            char config_payload[sizeof(s_module_transport_config) + 80];
+            const int config_len = snprintf(
+                config_payload, sizeof(config_payload),
+                "{\"schema\":\"module-transport-v1\",\"transport_mode\":\"%s\","
+                "\"package_transport\":\"%s\",\"pin_sha256\":\"%s\","
+                "\"module_instance\":\"%s\"}",
+                MODULE_TRANSPORT_MODE, MODULE_PACKAGE_TRANSPORT,
+                s_pin80[0] ? s_pin80 : MODULE_TLS_PIN_SHA256,
+                CONFIG_APP_PI_DATA_INSTANCE);
             linkit_frame_t config_frame = {
                 .module_id = POGO_MODULE_ID,
                 .msg_type = LINKIT_MSG_STREAM,
                 .flags = LINKIT_FLAG_NONE,
                 .cmd_id = POGO_CMD_MODULE_CONFIG,
                 .seq = 0,
-                .payload = (const uint8_t *)s_module_transport_config,
-                .payload_len = (uint16_t)(sizeof(s_module_transport_config) - 1U),
+                .payload = (const uint8_t *)config_payload,
+                .payload_len = (uint16_t)(config_len > 0 ? config_len : 0),
             };
             const esp_err_t config_send_err = linkit_write_frame(&config_frame, 0);
             if (!s_transport_config_attempt_logged) {
@@ -467,6 +557,10 @@ void app_main(void)
         .port = CONFIG_APP_PI_DATA_PORT,
     };
     module_data_service_set_package_reader(embedded_package_read, NULL);
+    // 必须在第一次 accept 之前换掉共享组件的默认身份，否则 Pi 登记到的
+    // 是全体花盆共用的那把公共指纹。
+    init_identity80();
+    module_data_tls_set_identity(s_cert80_pem, s_key80_pem, s_pin80);
     const esp_err_t service_err = module_data_service_start(&s_pi_data_config, pi_command_callback, NULL);
     if (service_err == ESP_OK) {
         s_module_data_service_started = true;

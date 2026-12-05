@@ -70,10 +70,30 @@ esp_err_t module_control_service_start(const module_control_service_config_t *co
     if (strcmp(config->transport_mode, "fixed_hotspot_lan") == 0 &&
         strcmp(config->package_transport, "data") != 0) return ESP_ERR_INVALID_ARG;
     service_config = *config;
+    // pin_sha256 / module_instance 是本帧的可选扩展：给了就带上，没给保持旧的
+    // 三字段形态（老固件与 BLE 模式不受影响）。LAN 会话缺 pin 会被宿主拒，
+    // 见 module_control_service_config_t 的注释。
     int count = snprintf(config_json, sizeof(config_json),
-        "{\"schema\":\"module-transport-v1\",\"transport_mode\":\"%s\",\"package_transport\":\"%s\"}",
+        "{\"schema\":\"module-transport-v1\",\"transport_mode\":\"%s\","
+        "\"package_transport\":\"%s\"",
         config->transport_mode, config->package_transport);
     if (count < 0 || (size_t)count >= sizeof(config_json)) return ESP_ERR_INVALID_SIZE;
+    if (config->module_instance) {
+        const int extra = snprintf(config_json + count, sizeof(config_json) - count,
+                                   ",\"module_instance\":\"%s\"", config->module_instance);
+        if (extra < 0 || (size_t)(count + extra) >= sizeof(config_json))
+            return ESP_ERR_INVALID_SIZE;
+        count += extra;
+    }
+    if (config->pin_sha256) {
+        const int extra = snprintf(config_json + count, sizeof(config_json) - count,
+                                   ",\"pin_sha256\":\"%s\"", config->pin_sha256);
+        if (extra < 0 || (size_t)(count + extra) >= sizeof(config_json))
+            return ESP_ERR_INVALID_SIZE;
+        count += extra;
+    }
+    const int tail = snprintf(config_json + count, sizeof(config_json) - count, "}");
+    if (tail < 0 || (size_t)(count + tail) >= sizeof(config_json)) return ESP_ERR_INVALID_SIZE;
     esp_err_t err = configure_det();
     if (err != ESP_OK) return err;
     linkit_device_config_t link_config = LINKIT_DEVICE_CONFIG_DEFAULT();

@@ -39,6 +39,16 @@ ALLOWLIST = (
     "template/tests/module_test.cpp",
     "toolchain/module-aarch64.cmake",
     "template/manifest.json",
+    # 模板固件工程：以前只同步了主机侧模板，固件侧停在旧版——缺 main/idf_component.yml
+    # 会让 module_data_service 因为找不到 mdns 组件直接编译失败，缺运行期 TLS 身份
+    # 说明则会让 LAN 会话卡在 pin_sha256 上。固件侧必须跟着一起同步。
+    "template/firmware/CMakeLists.txt",
+    "template/firmware/partitions.csv",
+    "template/firmware/sdkconfig.defaults",
+    "template/firmware/main/CMakeLists.txt",
+    "template/firmware/main/main.c",
+    "template/firmware/main/Kconfig.projbuild",
+    "template/firmware/main/idf_component.yml",
     "tools/package_tool.py",
     "examples/smart-planter/manifest.json",
     # 示例页面的注入清单注释也必须同步：它是 SDK 用户照抄的样板，写着

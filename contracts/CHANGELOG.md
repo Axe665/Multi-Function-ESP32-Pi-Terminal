@@ -79,7 +79,7 @@ P0 草案（端内部可校验；**待边/云签认**，不要当 frozen v1 使�
 - 新增 `examples/` 四个正例与 `SHA256SUMS`。
 - 新增 `tools/contracts/check_contracts.py` 与 `pi_terminal/tests/contracts_test.py`。
 
-## 1.0.0-draft.2 — v2.3(1) MQTT 主题补齐
+## 1.0.0-draft.2b — v2.3(1) MQTT 主题补齐（原误编为 draft.2，保留内容仅改编号）
 
 - 新增 `wire/status.v1.json`（端→边，retained）：`device_id/online/version/modules/queue_depth/ts_ms`，
   只放设备级信息；`online=false` 用于停机时的离线广播。
@@ -90,7 +90,7 @@ P0 草案（端内部可校验；**待边/云签认**，不要当 frozen v1 使�
   由 `mqtt_topics_test.py` 端到端覆盖；需要时可补 `wire/ack.v1.json`。
 - 修正 v2.3(1) §5.2 的 `ack` 方向：端→边 → 边→端（端只订阅，不发送）。
 
-## 1.0.0-draft.3 — 与边仓对齐（v2.3(1)）
+## 1.0.0-draft.3b — 与边仓对齐（v2.3(1)）（原误编为 draft.3，保留内容仅改编号）
 
 - **status / cmd 不以本仓为 owner**：两份 schema 移出 `wire/`，改为
   `vendor/edge/{status@v1,cmd@v1}.json`（源：边仓 `main@92a395b`，带 SOURCE + SHA256SUMS，

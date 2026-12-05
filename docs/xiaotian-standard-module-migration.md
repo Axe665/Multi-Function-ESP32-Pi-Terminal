@@ -2,7 +2,11 @@
 
 日期：2026-12-01
 范围：`projects/xiaotian-pogo/firmware/`、`pi_terminal/modules/xiaotian/`、`MODULES.md`
-状态：**方案待评审**，尚未实施。
+状态：**已实施（2026-12-05，`55b249d`）**。本文保留为当时的迁移方案与取舍记录；
+当前实现与进度看 `docs/xiaotian-migration-progress-2026-12-05.md`。阅读时注意三处已经变了：
+小天现在走**预装包短路**（`profile.preinstalled=true`，不下载验签），不是固件内嵌包下发；
+`module_config` 实报 5 个键（含 `module_instance`）；`module_data_tls` 已合入
+`sdk/esp-firmware/esp/shared/module_data_service`。
 
 ---
 

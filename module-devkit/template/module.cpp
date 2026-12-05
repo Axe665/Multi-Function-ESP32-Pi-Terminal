@@ -56,9 +56,20 @@ extern "C" int pi_module_on_data(pi_module_handle_t *module, uint8_t transport,
                                  const uint8_t *payload, uint32_t payload_length) {
     if (!module || !payload) return -1;
     (void)transport;
-    (void)payload_length;
-    pi_module_sdk::publish(module->host, "event.module_ready",
-                           R"({"at":0})");
+    // 模板没有真实传感器，就把「这一帧多大」当成演示数据发上去。目的很具体：
+    // 让你 init 出来的模块一装上就能看到「设备 → 模块 → 页面 → 数据库」这条
+    // 链路是通的，而不是对着一个永远空着的页面猜哪一段断了。
+    //
+    // 关键边界：publish 只是「上行一条记录」，宿主**不会**替你落库 ——
+    // 真正写进 module_records 的是模块页里的 appData.append(...)，
+    // 见 qml/ModulePage.qml 的 appendSample() 与自动采样 Timer。
+    // 少了那一步，页面曲线、建议链路、端→边遥测就全都永远是空的。
+    const unsigned size = static_cast<unsigned>(payload_length);
+    const std::string sample =
+        "{\"value_a\":" + std::to_string(size % 100) +
+        ",\"value_b\":" + std::to_string(size % 7) +
+        ",\"value_c\":1.0,\"online\":true}";
+    pi_module_sdk::publish(module->host, "sample.demo", sample);
     return 0;
 }
 

@@ -92,6 +92,63 @@ Rectangle {
         return ms > 0 ? new Date(ms).toLocaleString(Qt.locale("zh_CN"), "MM-dd hh:mm:ss") : "尚未收到数据"
     }
 
+    // 设备上行来的最新一帧。宿主把模块 publish 的 payload 放进 sessionModel.data，
+    // 但这只是「给页面看的镜像」，不是数据库。
+    readonly property var incoming: sessionModel ? sessionModel.data : ({})
+    property string storeMessage: ""
+
+    // =========================================================== 落库
+    // 为什么必须由页面写：宿主收到模块的 sample 事件后只更新 sessionModel.data
+    // 供界面显示，**不会**自动写进 module_records。页面不 append，下面的
+    // appData.query() 就永远是空的 —— 曲线、建议链路、端→边遥测全都无从谈起。
+    // 这是新模块最容易漏、且不会报任何错的一步。
+    function sampleFields() {
+        const d = page.incoming || ({})
+        const fields = ({})
+        for (let i = 0; i < page.metrics.length; ++i) {
+            const key = page.metrics[i].key
+            const value = d[key]
+            if (value === undefined || value === null) continue
+            if (typeof value === "boolean") { fields[key] = value; continue }
+            const n = Number(value)
+            if (isFinite(n)) fields[key] = n
+        }
+        return fields
+    }
+    function appendSample(silent) {
+        if (!page.dataReady) return false
+        const fields = page.sampleFields()
+        if (Object.keys(fields).length === 0) {
+            if (!silent) page.storeMessage = "这一帧还没有可用字段"
+            return false
+        }
+        const result = appData.append(sampleRecord, fields)
+        const ok = !!(result && result.ok)
+        if (!silent) {
+            page.storeMessage = ok
+                ? ("已记录一帧 · " + new Date().toLocaleTimeString(Qt.locale("zh_CN"), "hh:mm:ss"))
+                : ("记录失败：" + ((result && result.error) || "未知原因"))
+        }
+        return ok
+    }
+
+    // 自动采样：页面开着就每 30 s 写一帧。
+    // 30 s 的依据：宿主规则引擎的窗口是 5 分钟、min_samples 默认 3，
+    // 30 s 一帧意味着开满 90 s 就能满足最小样本数；再密只是空转，再疏则
+    // 开一分钟还凑不够一条规则。
+    property double lastAutoSampleMs: 0
+    Timer {
+        interval: 30000
+        repeat: true
+        running: page.visible && page.dataReady
+        onTriggered: {
+            const now = Date.now()
+            if (now - page.lastAutoSampleMs < 25000) return
+            page.lastAutoSampleMs = now
+            page.appendSample(true)
+        }
+    }
+
     // 轮询最近一行。模块页没有推送机制，靠定时 query 取最新记录；
     // 间隔不要小于上报周期的 2 倍，否则只是空转。
     function refreshLatest() {

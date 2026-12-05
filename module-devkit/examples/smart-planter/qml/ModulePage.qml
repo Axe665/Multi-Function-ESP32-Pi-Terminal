@@ -32,6 +32,7 @@ Rectangle {
     property var historyItems: []
     property string adviceStatus: ""
     property bool adviceBusy: false
+    property string injectStatus: ""
 
     function requestAdviceNow() {
         if (typeof appAdvice === "undefined" || !appAdvice) return
@@ -39,6 +40,65 @@ Rectangle {
         adviceStatus = "refreshing"
         appAdvice.request({ windowMs: 300000 })
         appAdvice.loadHistory()
+    }
+
+    // ---- 落库：把模块上报的最新一帧写进本模块的数据表 ----
+    // 为什么必须由页面写：宿主只把 sample 事件塞进 sessionModel.data 给界面看，
+    // 不自动落库（见 ConnectionManager 对 "sample" 分支的处理）。页面不写，
+    // 规则引擎的 5 分钟窗口永远是空的，advice 只会回 NO_ADVICE。
+    //
+    // 字段名有两套：固件上行用 temperature_C / humidity_RH / pressure_hPa（历史
+    // 命名，泵到界面上就是这几个键），manifest 的 data_schema 用全小写
+    // temperature_c / humidity_rh / pressure_hpa。这里做一次显式映射，
+    // 不要指望大小写自动对上。
+    function sampleFields() {
+        const d = page.latest || {}
+        const fields = {}
+        function take(target, value) {
+            if (value === undefined || value === null) return
+            const n = Number(value)
+            if (isFinite(n)) fields[target] = n
+        }
+        take("temperature_c", d.temperature_C)
+        take("humidity_rh", d.humidity_RH)
+        take("pressure_hpa", d.pressure_hPa)
+        take("light_lux", d.light_lux)
+        return fields
+    }
+    function appendSample(silent) {
+        if (typeof moduleData === "undefined" || !moduleData) {
+            if (!silent) page.storeMessage = "宿主未注入 moduleData"
+            return false
+        }
+        const fields = page.sampleFields()
+        if (Object.keys(fields).length === 0) {
+            if (!silent) page.storeMessage = "这一帧还没有读数"
+            return false
+        }
+        const result = moduleData.append("sample.environment", fields)
+        const ok = !!(result && result.ok)
+        if (!silent) {
+            page.storeMessage = ok ? ("已记录一帧 · " + new Date().toLocaleTimeString(Qt.locale("zh_CN"), "hh:mm:ss"))
+                                   : ("记录失败：" + ((result && result.error) || "未知原因"))
+        }
+        return ok
+    }
+
+    // 自动采样：页面开着就每 30 s 写一帧。
+    // 30 s 不是随手取的：规则引擎的窗口是 5 分钟、min_samples 默认 3，
+    // 30 s 一帧意味着开满 90 s 就能满足最小样本数；再密会把每秒一帧的
+    // status 也写进 SD 卡，再疏则开一分钟还凑不够一条规则。
+    property double lastAutoSampleMs: 0
+    Timer {
+        interval: 30000
+        repeat: true
+        running: page.visible && page.width > 0
+        onTriggered: {
+            const now = Date.now()
+            if (now - page.lastAutoSampleMs < 25000) return
+            page.lastAutoSampleMs = now
+            page.appendSample(true)
+        }
     }
     function formatTime(ms) {
         if (!ms) return "--"
@@ -175,6 +235,43 @@ Rectangle {
     Column {
         id: content
         x: 20; y: 20; width: parent.width - 40; spacing: 16
+
+        // 调试入口：一进模块页就能点到（之前放在「建议」面板里，用户要先点开
+        // 建议才能看见，实际根本点不到）。只在本机开了
+        // ORANGE_PI_ALLOW_SAMPLE_INJECT=1 时真正写库，否则返回 NOT_ALLOWED。
+        Row {
+            width: parent.width; height: 36; spacing: 8
+            Item { width: parent.width - 128; height: 1 }
+            Rectangle {
+                width: 128; height: 36; radius: 18; color: "#eef4ee"
+                border.width: 1; border.color: "#cfe0d4"
+                Text {
+                    anchors.centerIn: parent
+                    text: page.injectStatus.length > 0 ? page.injectStatus : "注入测试样本"
+                    color: "#286f49"; font.pixelSize: 13
+                    elide: Text.ElideRight; width: parent.width - 16
+                    horizontalAlignment: Text.AlignHCenter
+                }
+                MouseArea {
+                    anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        if (typeof moduleData === "undefined" || !moduleData) {
+                            page.injectStatus = "宿主未注入 moduleData"
+                            return
+                        }
+                        const records = moduleData.records ? moduleData.records() : []
+                        if (!records || records.length === 0) {
+                            page.injectStatus = "没有可用数据表"
+                            return
+                        }
+                        const r = moduleData.injectTestSamples(records[0], 12)
+                        page.injectStatus = r.ok ? ("已注入 " + r.inserted + " 条 · 点建议看看")
+                                                 : ("注入失败：" + r.error)
+                    }
+                }
+            }
+        }
 
         // 建议入口：放在整页最上面。它本身带一句当前建议摘要，
         // 所以不点进去也能知道植物今天有没有状况。

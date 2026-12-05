@@ -72,7 +72,10 @@ HTTPS 8443 (自签证书)                            │
 1. 固件用 `module_device_https` 起 HTTPS 服务，`module_config` 自报
    `business_adapter` + `https_port`；
 2. 新建 `pi_terminal/modules/<模块>/`：`manifest.json` + 插件 `.so`
-   （`pi_module_*` ABI v3，数据用 `network_request`）+ `qml/` 页面；
+   （`pi_module_*` C ABI，`abi_version: 1`；配套 `platform_api: 2`、
+   `min_host_api: 3`——**`abi_version` 与 `min_host_api` 是两个不同的数**，
+   写错任何一个都会被 `ModuleManager::loadVerified()` 拒载。数据用
+   `network_request` 拉，`emit_event` 上行）+ `qml/` 页面；
 3. 在 `pi_terminal/CMakeLists.txt` 里 `add_subdirectory(modules/<模块>)`；
 4. 配对文件按第三节的格式放进用户配置目录。
 

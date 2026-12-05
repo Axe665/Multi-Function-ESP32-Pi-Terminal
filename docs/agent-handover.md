@@ -188,6 +188,6 @@ cd .. && ./build_scripts/deploy_pi.sh        # 脚本自己 exec sudo 申请提�
 | QML 能读到的一切后端能力 | `src/ui/SystemTools.h`（属性/可调用函数清单） |
 | 应用装配、命令行、审计/截图 | `src/app/TerminalApplication.*`、`TerminalOptions.*`、`DiagnosticRunner.*` |
 | 数据库/迁移/模块记录 | `src/core/UserDatabase.*`、`src/core/ModuleSummaryModel.*` |
-| 模块沙箱/装载 | `src/modules/`、`deploy` 里的 `orange-pi-worker@.service` |
+| 模块沙箱/装载 | `src/core/ModuleManager.*`、`src/core/ModuleWorkerClient.*`、`src/core/module_worker_main.cpp`、`pi_terminal/packaging/orange-pi-worker@.service`（`src/modules/` 下只有 `api/pi_module_api.h` 一个头文件，没有装载代码） |
 | 契约字段 | `contracts/manifest/*.json`、`contracts/CHANGELOG.md` |
 | 测试注册 | `pi_terminal/CMakeLists.txt`（搜索 `add_test`） |

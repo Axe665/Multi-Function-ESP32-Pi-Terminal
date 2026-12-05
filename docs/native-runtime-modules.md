@@ -10,7 +10,11 @@
 | `libterminal_ui.so.1` | 原生模糊、编辑器格式处理、QML 界面、图标和字体资源 |
 
 这些是启动时由系统动态链接器加载的内置共享库，**不是按页面懒加载或可热卸载插件**。
-现有外接模块使用 `QLibrary` + `pi_module_api.h` 的 C ABI，机制保持不变，不是 `QPluginLoader`。内置库接口属于项目内部接口，
+外接模块**不再由宿主进程直接加载**：宿主经 `systemctl` 为每个会话起一个
+`orange-pi-worker@<session>.service`（`DynamicUser=yes`），由 worker 进程用
+`QLibrary` 加载模块 `.so`，宿主与 worker 之间只走 Unix socket 上的 `p0-worker-v1`。
+`ORANGE_PI_MODULE_INPROCESS=1` 是调试回退（在宿主进程内加载），**不能**当作
+隔离验收的证据。内置库接口属于项目内部接口，
 升级时应停止程序，将主程序和三个库作为同一版本整体更新，不要在线覆盖正在使用的库。
 
 同为 Release + 测试/截图审计开启的主机构建，主可执行文件由 16,354,200 字节降到

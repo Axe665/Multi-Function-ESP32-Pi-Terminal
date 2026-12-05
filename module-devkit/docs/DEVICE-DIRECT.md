@@ -13,10 +13,16 @@
 | 页面与数据 | 插件包（manifest + .so + qml） | **同一套插件包** |
 | 插件怎么拿数据 | `pi_module_on_data`（宿主推） | `network_request` 代发（宿主白名单） |
 
-**为什么单独一个组件**：`module_data_service` 的 LAN 数据面是裸 TCP（无 TLS），
-BLE 面也没有 Pi 要求的 `0xB1‖challenge` HMAC 应答，在强制 TLS + 指纹钉扎的
-Pi 上会在 `session_ready` 之前被拒。要安全数据面就用 `module_device_https`，
-不要试图给裸 TCP 打补丁——那会让原本给裸 TCP 用的模块失去回退路径。
+**为什么单独一个组件**：这条路的差别是**数据流方向**，不是“主数据面不安全”——
+`module_data_service` 的 LAN 面已经是 TLS 1.2+ 服务端（`module_data_tls.c`）+
+自签证书指纹钉扎 + token，能对接当前 Pi。两者的真正区别是：
+
+- `module_data_service`：**模块起服务、Pi 来连**，宿主主动推/收（`pi_module_on_data`）；
+- `module_device_https`：**模块起 HTTPS、Pi 来拉**，插件用 `network_request` 代发，
+  适合设备自己就能联网、不依赖 Pi 开热点的场景。
+
+所以选型看网络拓扑，不要理解成“后者才有加密”。BLE 面另说：宿主强制
+`0xB1‖challenge` HMAC 应答，固件侧尚未实现，两种组件都走不通 BLE。
 
 ## 模块固件
 
