@@ -392,7 +392,10 @@ ColumnLayout {
         SettingsRow {
             // 图标集里没有 s_signal_high/s_signal_zero，原来两个分支都会渲染成
             // 占位方块。改成地球常显，可达/不可达只改 valueColor。
-            iconName: "s_public"
+            // 注意：Lucide 目录里地球叫 s_language，s_public 并不存在——
+            // 写成 s_public 会命中 known=false 回退成 extension（拼图），
+            // 表现就是「互联网前面那个图标被吃了」。
+            iconName: "s_language"
             title: I18n.t("互联网")
             value: page.gateValue("internetReachable", false)
                    ? I18n.t("可达") : I18n.t("不可达")

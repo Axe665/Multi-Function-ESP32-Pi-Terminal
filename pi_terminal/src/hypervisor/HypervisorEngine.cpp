@@ -197,17 +197,31 @@ HypervisorEngine::HypervisorEngine(QObject *parent) : QObject(parent),
     qRegisterMetaType<QHash<QString, AdviceTextWriter::Input>>();
     qRegisterMetaType<QHash<QString, AdviceTextWriter::Result>>();
     startAdviceWorker();
-    // 验证开关：ORANGE_PI_AGG_MIN_K 能把群体上报的 k-匿名门限临时调低。
-    // 单机演示时桶里只有 1 个 subject，k=5 会让 telemetry 永远被抑制
-    // （端→边→云这条链路因此完全无法端到端验证）。默认不设=5，生产口径不变；
-    // 调低后 hello/health 里会看到 agg_k，避免"以为在跑生产口径"。
+    // 调试档：ORANGE_PI_AGG_MIN_K 能把群体上报的 k-匿名门限临时调低。
+    //
+    // 为什么需要它：单机单用户时桶里只有 1 个 subject，k=5 会让 telemetry 永远被
+    // 抑制（`lastSuppressedReason_` 恒为 pending_too_small），端→边→云这条链路
+    // 根本没法端到端验证。**但它只是调试档，不是产品口径**：
+    //   · 契约 contracts/wire/telemetry.v1.json 的 k minimum 仍是 5；
+    //   · 端降了必须把边的 EDGE_K_MIN 一起降，否则边按 K_BELOW_MIN 整批拒收；
+    //   · 降档期间写进边库的 aggregates 行会永久带 k=1，改回 5 不会自动清除；
+    //   · k=1 在语义上等于「这一行只有一个主体」，不具备匿名性。
+    // 所以这里用 qWarning 而不是 qInfo：任何一次非生产门限启动都必须在日志里
+    // 显眼可见，health 也会带 agg_k_override=true。
     if (qEnvironmentVariableIsSet("ORANGE_PI_AGG_MIN_K")) {
         bool ok = false;
         const int requested = qEnvironmentVariableIntValue("ORANGE_PI_AGG_MIN_K", &ok);
         if (ok && requested > 0) {
             serverSide_.setAnonymityK(requested);
-            qInfo("hypervisor: agg k-anonymity overridden to %d by ORANGE_PI_AGG_MIN_K "
-                  "(single-user testing only)", serverSide_.anonymityK());
+            if (serverSide_.anonymityK() != ServerSideAggregator::kDefaultAnonymity) {
+                aggKOverridden_ = true;
+                qWarning("hypervisor: *** 群体上报门限被调成 k=%d（生产口径是 %d）*** "
+                         "调试档，勿用于生产；端边必须同时降，且已落库的 k<5 行不可逆",
+                         serverSide_.anonymityK(), ServerSideAggregator::kDefaultAnonymity);
+            } else {
+                qInfo("hypervisor: ORANGE_PI_AGG_MIN_K=%d 与生产口径一致，无副作用",
+                      requested);
+            }
         } else {
             qWarning("hypervisor: ORANGE_PI_AGG_MIN_K ignored (not a positive integer)");
         }
@@ -1304,6 +1318,7 @@ QJsonObject HypervisorEngine::health(qint64 nowMs) const
         {QStringLiteral("agg_suppressed"), serverSide_.suppressedBuckets()},
         {QStringLiteral("agg_suppressed_reason"), serverSide_.lastSuppressedReason()},
         {QStringLiteral("agg_k"), serverSide_.anonymityK()},
+        {QStringLiteral("agg_k_override"), aggKOverridden_},
         {QStringLiteral("group_analytics"), groupAnalyticsEnabled_},
         {QStringLiteral("outbox_pending"), analytics_.pendingOutboxCount(nowMs)},
         {QStringLiteral("outbox_sent"), outboxSender_.delivered()},

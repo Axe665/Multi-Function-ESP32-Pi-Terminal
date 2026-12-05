@@ -263,6 +263,9 @@ private:
     bool requireHelloSignature_ = true;
     bool requireModuleSchema_ = false;
     bool groupAnalyticsEnabled_ = false;
+    // true 表示 k-匿名门限被 ORANGE_PI_AGG_MIN_K 调离了生产口径（调试档）。
+    // health 会带 agg_k_override，避免「以为在跑生产口径」的误判。
+    bool aggKOverridden_ = false;
     // 方案 §4.2「按用户/模块/过期时间限定」：只读授权必须按会话隔离。
     // 原来 readDb_ / expiresAt / backfilled 都是引擎级单值，B 的 db.grant 会
     // 直接 close 掉 A 的连接（10 用户轮换时 A 的补读被打断），过期审计还会

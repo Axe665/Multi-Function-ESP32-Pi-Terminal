@@ -46,7 +46,27 @@ python3 -m pip install -r pi_terminal/tools/requirements.txt
 - v1 内只允许**显式新增可选字段**；删改字段必须升 v2。
 - `data_schema` 的 record 名必须是 `<kind>.<语义>`，且 `kind` 与首段一致。
 - `telemetry.v1` 只允许 L2 聚合值；禁止 `userId/subject/min/max/原始序列`。
-- `privacy.raw` 必须是 `false`，`privacy.k >= 5`。
+- `privacy.raw` 必须是 `false`，`privacy.k >= 5`（`aggregate.n_subjects` / `n_samples` 同理）。
+- `aggregate` 的 `label` / `unit` / `table` / `package_id` / `decimals` 是**可选**展示字段，
+  端不报时边按 metric 名兜底登记；`privacy.suppressed` 同理（缺省 0，边用它累计抑制计数）。
+- `data_schema.kv_keys` 的键名规则比字段名宽松（`^[A-Za-z0-9_.-]{1,64}$`），与宿主
+  `DataSchema::kvKeyIsValid` 同口径——这类键常来自界面状态、设备名等外部来源，不要收紧。
+
+### 关于 `k=1`（调试档，不是产品口径）
+
+端侧 `ServerSideAggregator` 的 `k` 默认 5，可用环境变量 `ORANGE_PI_AGG_MIN_K` 临时调到 1；
+边侧默认 5，可用 `EDGE_K_MIN` 调整。**这只是端到端联调用的调试档**，契约里的
+`minimum: 5` 不因此放宽。用它之前必须知道四件事：
+
+1. **两端必须同时降**。只降端：端能出队、边按 `K_BELOW_MIN` 整批拒收；只降边：端自己
+   就出不来（`pending_too_small`）。
+2. **降档期间写进边库的 `aggregates` 行会永久带 `k=1`**，把门限改回 5 不会清除它们；
+   `edge/api.py` 的 `k_min` 统计与 `analysis.py` 的聚合会如实显示 1。
+3. **云侧目前不做二次过滤**（`edge/cloudpush.py` 不按 k 过滤），k=1 的聚合会原样上云。
+4. **语义上 k=1 等于没有匿名性**——这一行就是一个主体的数据。生产必须 ≥5。
+
+端启动时若门限被调离生产口径，日志会打显眼的 `*** 群体上报门限被调成 k=N ***` 警告，
+`health` 里也会带 `agg_k_override: true`，避免“以为在跑生产口径”。
 - `model.request.v1` 的 `data_class` 必须是 `L1-out`，metrics 只含 `metric/window_ms/n/mean/slope/z`。
 - `advice.v1` 的 `source` 只能是 `local` 或 `api`；`confidence ∈ [0,1]`。
 

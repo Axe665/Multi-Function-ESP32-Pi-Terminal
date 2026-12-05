@@ -159,7 +159,7 @@ worker 进程计数 0。
 
 SDK 原有的 `module_data_service` 是裸 TCP（LAN 无 TLS、BLE 无 0xB1 挑战应答），
 在强制 TLS + 指纹钉扎的 Pi 上过不了 `session_ready`。新增
-`sdk/esp-firmware/esp/shared/module_device_https/`：
+`esp/shared/module_device_https/`：
 
 - 自签 ECDSA P-256 证书 + 32 字节 token，首次启动生成并持久化到 NVS；
 - HTTPS `POST /v1/rpc` + Bearer token；内置 `status`/`provision`/`set_wifi`，

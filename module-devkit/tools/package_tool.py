@@ -36,6 +36,9 @@ def safe(name):
 # 与 pi_terminal/src/core/DataSchema.cpp。
 RECORD_NAME_RE = re.compile(r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$")
 FIELD_NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
+# kv 键比字段名宽松：允许大小写、下划线、连字符、点。口径与宿主
+# DataSchema::kvKeyIsValid / ModuleDataApi::keyIsValid 和 contracts 的 $defs/kvKey 一致。
+KV_KEY_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 KINDS = ("sample", "measurement", "reading", "event")
 FIELD_TYPES = ("int", "double", "bool", "string", "enum")
 RESERVED_FIELDS = ("valid", "recorded_at", "source", "invalid_reason")
@@ -180,7 +183,7 @@ def validate_data_schema(schema):
             return "kv_keys must be an array of at most 64 keys"
         seen = set()
         for item in kv_keys:
-            if not isinstance(item, str) or len(item) > 64 or not FIELD_NAME_RE.fullmatch(item):
+            if not isinstance(item, str) or not KV_KEY_RE.fullmatch(item):
                 return "invalid kv_keys entry"
             if item in seen:
                 return "duplicate kv_keys entry: " + item

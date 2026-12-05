@@ -239,7 +239,7 @@ python3 -m http.server 8000 --bind 127.0.0.1
 | 目录 | 内容 | 固定版本 |
 |---|---|---|
 | `toolchain/qt-6.5.3-aarch64/` | Qt 6.5.3 aarch64 交叉 SDK 的构建脚本与文档（二进制按需下载） | `d8c0c52` |
-| `sdk/esp-firmware/` | 桥板 / 模块 ESP-IDF 固件工程（替代旧 `esp/` 引用） | `16aebdd` |
+| `esp/` | 桥板 / 模块 ESP-IDF 固件工程（替代旧 `esp/` 引用） | `16aebdd` |
 
 SDK 交叉包的分片太大，不跟着 git 走，放在 GitHub Release `sdk-v1` 上。
 需要时跑 `./tools/fetch_artifacts.sh` 补齐（自动校验 SHA256），构建脚本缺文件时会自己调它。

@@ -33,7 +33,7 @@ cd Multi-Function-ESP32-Pi-Terminal
 
 - `toolchain/qt-6.5.3-aarch64/` — Qt 交叉 SDK 的脚本与说明；**artifacts 分片已从仓库历史剔除**，
   需要时跑 `./tools/fetch_artifacts.sh` 按 `tools/artifacts.manifest` 下载并校验 SHA256；
-- `sdk/esp-firmware/` — ESP 固件工程快照（仓库内自带）。
+- `esp/` — ESP 固件工程快照（仓库内自带）。
 
 ## 3. 跑起来（最快路径，x86 桌面 Qt 6.5.3）
 

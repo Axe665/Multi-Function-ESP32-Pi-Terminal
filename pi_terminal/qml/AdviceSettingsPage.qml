@@ -344,8 +344,16 @@ Item {
                 // 子进程都不拉，建议直接走规则模板。关着的时候下面的超时档位置灰
                 // ——「关掉了模型还在调超时」是自相矛盾的界面状态。
                 SettingsRow {
-                    iconName: "s_auto_awesome"
+                    // s_auto_awesome 在 Lucide 目录里没有对应文件，MaterialIcon
+                    // 的 known 判定会为 false，整行图标退化成 extension（拼图）。
+                    // s_sparkles 是同一套线性图标里的「星芒」，语义一致且真实存在。
+                    iconName: "s_sparkles"
                     title: I18n.t("文案模型")
+                    // 关掉模型后建议退回规则模板——这句原来单独占一条 SettingsHint，
+                    // 现在收进行内灰字，版面少一行且信息不丢。
+                    description: systemTools.adviceTextEnabled
+                                 ? ""
+                                 : I18n.t("已关闭：全部使用规则模板，不再启动模型子进程")
                     CarButton {
                         objectName: "adviceTextOn"
                         compact: true
@@ -361,13 +369,6 @@ Item {
                         onClicked: systemTools.adviceTextEnabled = false
                     }
                 }
-                SettingsHint {
-                    Layout.fillWidth: true
-                    text: systemTools.adviceTextEnabled
-                          ? I18n.t("一条建议里通常只有 1 条由模型改写成自然语言，其余是规则模板；数字与单位以规则结果为准。")
-                          : I18n.t("已关闭：建议全部使用规则模板，不再启动模型子进程。")
-                }
-
                 SettingsRow {
                     iconName: "s_timer"
                     title: I18n.t("推理超时")

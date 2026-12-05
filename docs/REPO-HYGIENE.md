@@ -36,7 +36,7 @@ GitHub 单文件上限 100 MB，本仓库最大单文件 23 MB（`assets/voices/
    保持三份普通文件是跨平台安全的选择。
 2. **`sdk/esp-firmware/module-devkit/`**：它是 SDK 分发快照的一部分，
    `tools/sync_module_devkit.py` 有明确的同步关系。删掉会让 SDK 不自洽。
-3. **LVGL 三份**：`module-devkit/examples/smart-planter/`、`sdk/esp-firmware/esp/shared/`、
+3. **LVGL 三份**：`module-devkit/examples/smart-planter/`、`esp/shared/`、
    `sdk/esp-firmware/module-devkit/examples/` 各带一份，因为 ESP 固件工程要求
    自包含组件目录，删任何一份都会让对应工程编不过。
 

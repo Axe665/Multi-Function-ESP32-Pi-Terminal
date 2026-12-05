@@ -38,8 +38,9 @@
       "type": "array",
       "maxItems": 64,
       "uniqueItems": true,
+      "description": "模块私有键值对的键名。与字段名不同，这里允许大写、点、连字符（宿主 ModuleDataApi::keyIsValid 与 DataSchema::kvKeyIsValid 同口径），因为这类键常来自界面状态、设备名等外部来源。",
       "items": {
-        "$ref": "#/$defs/fieldName"
+        "$ref": "#/$defs/kvKey"
       }
     },
     "attachments": {
@@ -53,6 +54,13 @@
       "pattern": "^[a-z][a-z0-9_]*$",
       "minLength": 1,
       "maxLength": 64
+    },
+    "kvKey": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.-]{1,64}$",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "kv 键名：允许大小写字母、数字、下划线、连字符、点。与宿主 DataSchema::kvKeyIsValid 逐字一致——比字段名宽松是有意的，不要收紧。"
     },
     "summaryEntry": {
       "type": "object",

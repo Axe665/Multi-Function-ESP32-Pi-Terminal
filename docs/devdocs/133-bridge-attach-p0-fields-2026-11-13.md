@@ -1,7 +1,7 @@
 # 133 · 桥板 attach 补齐 p0-control-v1 字段（模块接入打通）
 
 日期：2026-11-13
-范围：`sdk/esp-firmware/esp/S3_PiBridge_LinkIt_Host`、`pi_terminal/src/{transport,core}`
+范围：`esp/S3_PiBridge_LinkIt_Host`、`pi_terminal/src/{transport,core}`
 
 ## 症状
 
@@ -119,7 +119,7 @@ Module session state: 80 pogo-device-test error LAN 缺少已登记的证书指�
 
 ## 复现与回滚
 
-- 固件构建：`cd sdk/esp-firmware/esp/S3_PiBridge_LinkIt_Host && source ~/esp/esp-idf/export.sh && idf.py build`
+- 固件构建：`cd esp/S3_PiBridge_LinkIt_Host && source ~/esp/esp-idf/export.sh && idf.py build`
 - 烧录（串口在 Pi 上，CH343 `5CF8045563`）：停 `pi-module-terminal.service` 后
   `python3 -m esptool --chip esp32s3 -p /dev/ttyACM0 -b 460800 write_flash --flash_mode dio --flash_size 16MB --flash_freq 80m 0x0 bootloader.bin 0x8000 partition-table.bin 0x10000 s3_pogo_host.bin`
 - Pi 端备份：`/home/raspberrypi/orpi-bin-backup-20261113`

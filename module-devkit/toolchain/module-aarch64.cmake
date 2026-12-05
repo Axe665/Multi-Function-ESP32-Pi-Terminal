@@ -33,7 +33,7 @@ if(DEFINED ENV{ORPI_SDK_ROOT} AND NOT "$ENV{ORPI_SDK_ROOT}" STREQUAL "")
 endif()
 # devkit 可能出现在三个位置，三件套也可能放在 devkit 旁边或仓库根的 dist/sdk：
 #   <仓库根>/module-devkit            （主 devkit）
-#   <仓库根>/sdk/esp-firmware/module-devkit （随 SDK 快照分发的副本）
+#   <仓库根>/esp （固件工程，2026-12 起从 sdk/esp-firmware/esp 提升）
 #   <任意目录>/module-devkit          （独立 SDK，使用者自己放 dist/sdk）
 list(APPEND _SDK_CANDIDATES "${_DEVKIT_DIR}/dist/sdk")
 set(_probe "${_DEVKIT_DIR}")

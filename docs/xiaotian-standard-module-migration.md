@@ -6,7 +6,7 @@
 当前实现与进度看 `docs/xiaotian-migration-progress-2026-12-05.md`。阅读时注意三处已经变了：
 小天现在走**预装包短路**（`profile.preinstalled=true`，不下载验签），不是固件内嵌包下发；
 `module_config` 实报 5 个键（含 `module_instance`）；`module_data_tls` 已合入
-`sdk/esp-firmware/esp/shared/module_data_service`。
+`esp/shared/module_data_service`。
 
 ---
 
@@ -71,7 +71,7 @@ if (pinned.size() != 32) {
 }
 ```
 
-而主仓 `sdk/esp-firmware/esp/shared/module_data_service/` 是**裸 TCP**，没有 TLS 实现，
+而主仓 `esp/shared/module_data_service/` 是**裸 TCP**，没有 TLS 实现，
 也不上报 `pin_sha256`。原因不是「没做」，而是快照钉旧了：
 
 | 事实 | 出处 |
@@ -101,7 +101,7 @@ esp/shared/module_data_service/module_data_tls.c            | 166 +++++++++++++
 
 ```bash
 cd Multi-Function-ESP32-Pi-Terminal
-# 1) 把 5be2927 的 7 个文件落到 sdk/esp-firmware/esp/ 对应位置
+# 1) 把 5be2927 的 7 个文件落到 esp/ 对应位置
 # 2) 更新 sdk/README.md:8 的固定版本为 5be2927
 python3 tools/sync_module_devkit.py --write    # 让 SDK 导出副本跟上
 python3 tools/sync_module_devkit.py --check    # 必须 0 差异
@@ -373,5 +373,5 @@ m->host->send_data(m->host->context, m->transport,
 | 端到端打通记录 | `docs/devdocs/135-module-end-to-end-2026-11-14.md` |
 | 设备直连设计 | `module-devkit/docs/DEVICE-DIRECT.md`、`docs/DEVICE_PAGES.md` |
 | 宿主侧直连实现 | `pi_terminal/src/core/DeviceDirectPolicy.h`、`ConnectionManager.cpp:453-530` |
-| 花盆参照实现 | `module-devkit/examples/smart-planter/`、`sdk/esp-firmware/esp/S3_Pi_Module/main/main.c` |
+| 花盆参照实现 | `module-devkit/examples/smart-planter/`、`esp/S3_Pi_Module/main/main.c` |
 | 验收清单 | `module-devkit/docs/PHYSICAL-PI-TEST.md` |

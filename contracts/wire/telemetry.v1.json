@@ -122,6 +122,34 @@
         "k": {
           "type": "integer",
           "minimum": 5
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 32,
+          "description": "可选：指标显示名。端不报时边按 metric 名兜底。"
+        },
+        "unit": {
+          "type": "string",
+          "maxLength": 16,
+          "description": "可选：单位（C、%RH 等）。端不报时边留空。"
+        },
+        "table": {
+          "type": "string",
+          "enum": ["samples", "readings", "measurements"],
+          "default": "samples",
+          "description": "可选：该指标在端侧用户库里的表。默认 samples。"
+        },
+        "package_id": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "可选：产生该指标的模块包 id；换模块时边据此更新目录。"
+        },
+        "decimals": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4,
+          "default": 1,
+          "description": "可选：建议展示小数位。默认 1。"
         }
       }
     },
@@ -179,6 +207,12 @@
         },
         "raw": {
           "const": false
+        },
+        "suppressed": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0,
+          "description": "可选：本次被 k 门限抑制的桶数，端不报按 0。边用它累计 suppressed_buckets。"
         }
       }
     }

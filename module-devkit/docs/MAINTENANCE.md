@@ -1,13 +1,13 @@
 # SDK源码归属与维护
 
-> 路径说明：旧文档里的 `esp/...` 现位于 `sdk/esp-firmware/esp/...`（完整仓库快照随主仓分发）。外部仓库
+> 路径说明：旧文档里的 `esp/...` 现位于 `esp/...`（完整仓库快照随主仓分发）。外部仓库
 > [gggitj/ESP-Modular-Terminal-Service](https://github.com/gggitj/ESP-Modular-Terminal-Service) 里的相对路径不变。
 
 
 ## 正式工程与独立SDK
 
-- 仓库正式模块固件：`sdk/esp-firmware/esp/S3_Pi_Module/`。
-- 共享传感器、数据面及LVGL：`sdk/esp-firmware/esp/shared/`。
+- 仓库正式模块固件：`esp/S3_Pi_Module/`。
+- 共享传感器、数据面及LVGL：`esp/shared/`。
 - SDK示例的固件：`module-devkit/examples/smart-planter/firmware/`，是正式源码的独立导出副本。
 - 主机插件、QML及其业务测试：只在SDK示例维护，不放进ESP执行代码。
 - SDK通用模板、CLI、AI引导属于SDK本身，不覆盖到正式ESP工程。
@@ -51,7 +51,7 @@ python3 tools/sync_sdk_devkit.py --write
 - `sdk/esp-firmware/module-devkit/sdk/esp32/components/`：其中的 `module_data_service`
   还是**旧明文版**（没有 `module_data_tls.c`），没有同步工具覆盖它。它不会被
   `--check` 发现，也没有消费者——需要 ESP 组件请用
-  `sdk/esp-firmware/esp/shared/`（正式）或 `module-devkit/sdk/esp32/components/`
+  `esp/shared/`（正式）或 `module-devkit/sdk/esp32/components/`
   （SDK 分发给模板用的那份，`module_data_service` 已是 TLS 版）。
 - `sdk/esp-firmware/module-devkit/examples/`：随模板一起同步，但**不是**验收对象；
   验收一律以根 `module-devkit/examples/` 为准。
