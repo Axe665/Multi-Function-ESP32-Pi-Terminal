@@ -1,6 +1,22 @@
 # 桥板固件(S3_PiBridge_LinkIt_Host)与 RC522 NFC 读卡
 
+> 角色：控制桥 ｜ 不是模块 ｜ 目录：`esp/bridge/S3_PiBridge_LinkIt_Host/`
+
 本工程是 ESP32-S3 桥板固件:通过板载 CH343 USB-UART 以 PBR1 二进制帧与电脑/树莓派通信,通过 UART1 承载 LinkIt 模块通道。本轮在原有固件上加入 RC522 ISO14443A 读 UID 功能并实机验证;只修改 ESP32 固件,树莓派端程序未修改。
+
+## 2026-11-21 通用透传
+
+桥板不再写死某一个模块的产品 ID：
+
+- `module_id` 取模块在 LNK1 帧里自报的值，没自报才回退 `CONFIG_PBRIDGE_MODULE_ID`；
+- `business_adapter` / `https_port` / `module_instance` / `package_available` 从
+  `POGO_CMD_MODULE_CONFIG`(0x03) 原样透传，只校验类型、长度和字符集；
+- `package_transport` 新增 `http`，业务 lane × 包通道不再做组合限制；
+- 删除啸天专用分支和 `xiaotian-` 前缀校验。
+
+源码在 `main/main.c`；官方 2026-11-21 构建产物（bin/flash.sh/SHA256）归档在
+[`releases/2026-11-21/`](releases/2026-11-21/README.md)。官方包用于实机回滚，
+后续维护以源码重新编译为准。已用 ESP-IDF 5.5.4 编译通过，未烧录验证。
 
 ## 当前验证状态(2026-10-25)
 

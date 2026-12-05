@@ -1,8 +1,22 @@
 import QtQuick
+
+// 指标卡：颜色全部来自宿主 hostTheme；metric 仍由页面传入。
 Rectangle {
     id: tile
+    property var theme: ({})
     property var metric: ({})
-    height: 155; radius: 18; color: metric.tint || "#dbeadc"
+
+    readonly property real u: (theme.scale > 0) ? theme.scale : 1
+    readonly property color foreground: theme.foreground || "#ffffff"
+    readonly property color accent: theme.accent || "#85deff"
+    readonly property color muted: Qt.rgba(foreground.r, foreground.g, foreground.b, 0.62)
+
+    height: 155
+    radius: 18
+    color: Qt.rgba(foreground.r, foreground.g, foreground.b, 0.06)
+    border.width: 1
+    border.color: Qt.rgba(foreground.r, foreground.g, foreground.b, 0.10)
+
     Column {
         x: 13; y: 12; width: parent.width - 26; spacing: 7
         Row {
@@ -10,7 +24,7 @@ Rectangle {
             Canvas {
                 width: 25; height: 26
                 onPaint: {
-                    const c = getContext("2d"); c.reset(); c.strokeStyle = "#365f48"; c.fillStyle = "#365f48"; c.lineWidth = 2
+                    const c = getContext("2d"); c.reset(); c.strokeStyle = tile.accent; c.fillStyle = tile.accent; c.lineWidth = 2
                     if (tile.metric.kind === "temperature") {
                         c.strokeRect(10, 2, 6, 15); c.beginPath(); c.arc(13, 19, 5, 0, Math.PI * 2); c.fill()
                     } else if (tile.metric.kind === "humidity") {
@@ -23,10 +37,10 @@ Rectangle {
                     }
                 }
             }
-            Text { text: tile.metric.label || ""; font.pixelSize: 14; color: "#365f48"; height: 26; verticalAlignment: Text.AlignVCenter }
+            Text { text: tile.metric.label || ""; font.pixelSize: 14; color: tile.muted; height: 26; verticalAlignment: Text.AlignVCenter }
         }
-        Text { text: tile.metric.value || "--"; font.pixelSize: 28; font.bold: true; color: "#153d2b"; width: parent.width; elide: Text.ElideRight }
-        Text { text: tile.metric.unit || ""; color: "#365f48"; font.pixelSize: 13 }
-        Text { text: tile.metric.note || ""; width: parent.width; wrapMode: Text.Wrap; color: "#4d6755"; font.pixelSize: 12 }
+        Text { text: tile.metric.value || "--"; font.pixelSize: 28; font.bold: true; color: tile.foreground; width: parent.width; elide: Text.ElideRight }
+        Text { text: tile.metric.unit || ""; color: tile.muted; font.pixelSize: 13 }
+        Text { text: tile.metric.note || ""; width: parent.width; wrapMode: Text.Wrap; color: tile.muted; font.pixelSize: 12 }
     }
 }

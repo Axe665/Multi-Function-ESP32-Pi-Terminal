@@ -165,6 +165,10 @@
       "source": "esp/shared/module_data_service/CMakeLists.txt",
       "sha256": "75dea75113a2f78b847a721c49d23a6b3b73c1a11f22a5efdb6e00a0aa398f2f"
     },
+    "sdk/esp32/components/module_data_service/Kconfig": {
+      "source": "esp/shared/module_data_service/Kconfig",
+      "sha256": "6826ac108b34eecbb7465788dfc8f23373ed0a7eb044d657d1aed7ec78936478"
+    },
     "sdk/esp32/components/module_data_service/include/module_data_ble.h": {
       "source": "esp/shared/module_data_service/include/module_data_ble.h",
       "sha256": "0dc7d703da4faec7c6359f180e7e4b3684e6dfddd305d85374eb1113e4815c15"
@@ -315,7 +319,7 @@
     },
     "examples/smart-planter/firmware/components/ui_env/tests/CMakeLists.txt": {
       "source": "esp/modules/smart-planter/components/ui_env/tests/CMakeLists.txt",
-      "sha256": "d5ef0edad864c1a9d2e00fc4dce3bf9beec1c70a36f742226821e1f0f8080adc"
+      "sha256": "ddb55389fc85fd358e493cceb38efa514b44513a73527e0691c4dacc80409fd2"
     },
     "examples/smart-planter/firmware/components/ui_env/tests/lcd_view_test.c": {
       "source": "esp/modules/smart-planter/components/ui_env/tests/lcd_view_test.c",
