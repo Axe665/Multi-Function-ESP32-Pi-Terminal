@@ -102,12 +102,12 @@ sudo ./build_scripts/build_deb_arm64.sh    # 交叉 arm64，Qt 取 toolchain/qt-
 |---|---|
 | x86_64 编译 | ✅ 全量目标构建通过，`STARTUP_READY` |
 | 程序运行 | ✅ 界面、登录、音乐扫码流程都正常 |
-| 全量测试 | ✅ **115/117 通过**（2026-12-06 实跑，含 `ui_responsive_touch` 88 s、`ui_highdpi_touch` 92 s 两条 UI 审计、`media_browser_joystick_interface`、`module_devkit_sync_check`） |
+| 全量测试 | ✅ **117/117 全部通过**（2026-12-06 实跑，含 `ui_responsive_touch` 88 s、`ui_highdpi_touch` 92 s 两条 UI 审计） |
 | 模板业务逻辑测试 | ✅ `ctest` 100% 通过 |
 | 模板固件编译 | ✅ `idf.py build` 通过（1.15 MB / 0x177000 分区） |
 | 契约校验 | ✅ `check_contracts.py --check` 通过 |
 | devkit 导出一致性 | ✅ `module_devkit_sync_check`（476 files verified；本轮把示例固件与 `package_tool.py` 收敛到正式源码） |
-| 两项既有红灯 | ⚠️ `schema_tool_contract`（`--strict` 之外的动态 record 用例也判失败）与 `hypervisor_skeleton`（`rulesNoHitAndDefaultCount` 断言默认规则数 = 8，实际不是 8）。两项在本轮改动前就是红的，未在本 PR 修 |
+| 两条旧断言 | ✅ 已按当前实现更新：`hypervisor_skeleton` 的规则数 8 → **12**（`8e9ba9a` 补了环境 3 条 + 红外 1 条，断言停在趋势那轮）；`schema_tool_contract` 现在先按模板注释把 `sampleRecord` 占位符换成字面量再验 `--strict`，并新增一条用例固定「未替换的占位符在非 strict 只告警、strict 必须失败」 |
 | deb 实际出包 | ⚠️ **未验证**——开发机是 Arch 系，没有 `dpkg-buildpackage` / `debhelper`。脚本只做了语法检查（`bash -n` / `sh -n`），需要在 Debian 12 上跑一次 |
 | arm64 实机 | ⚠️ **未验证**——树莓派和模块已断开 |
 | S3 参考实现身份改造 | ⚠️ 只编过，没烧到实机（README 里标注了） |

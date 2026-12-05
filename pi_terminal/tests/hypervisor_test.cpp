@@ -1941,7 +1941,11 @@ private slots:
     {
         RuleEngine rules;
         QVERIFY(rules.loadJson(RuleEngine::defaultRulesJson()));
-        QCOMPARE(rules.ruleCount(), 8);
+        // 12 条：血压 6（systolic/diastolic/pulse 各 watch+alert）+ 趋势 2
+        // + 环境 3（温度高/湿度低/光照低）+ 红外 1（changes）。
+        // 环境与红外这 4 条是 8e9ba9a 为了让盆栽与护栏也能出建议加的，
+        // 断言当时没跟着改，一直停在趋势那轮的 8 条。
+        QCOMPARE(rules.ruleCount(), 12);
         FeatureSnapshot empty;
         empty.userKey = QStringLiteral("k");
         empty.generatedAtMs = kNow;

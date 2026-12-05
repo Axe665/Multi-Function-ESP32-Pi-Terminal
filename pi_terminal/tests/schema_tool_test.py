@@ -23,6 +23,16 @@ def main() -> int:
         project = Path(temp) / "demo"
         project.mkdir()
         shutil.copytree(ROOT / "module-devkit" / "template" / "qml", project / "qml")
+        # 模板页面的「自动落库」是占位符：record 名是 property（sampleRecord），
+        # 字段由 sampleFields() 按运行期数据拼，静态检查无法确认。主流程先按
+        # 模板注释第 2 步把它换成字面量，模拟「开发者改完之后」的状态；未改的
+        # 占位符行为放在末尾那条用例里单独验证。
+        page = project / "qml" / "ModulePage.qml"
+        text = page.read_text(encoding="utf-8").replace(
+            "const result = appData.append(sampleRecord, fields)",
+            'const result = appData.append("measurement.blood_pressure", '
+            '{ "systolic": 120, "diastolic": 80 })')
+        page.write_text(text, encoding="utf-8")
         template = (ROOT / "module-devkit" / "template" / "manifest.json").read_text()
         template = template.replace("@MODULE_ID@", "200").replace("@MODULE_NAME@", "demo")
         manifest = json.loads(template)
@@ -190,7 +200,28 @@ def main() -> int:
             print("schema check --strict accepted a dynamic key", file=sys.stderr)
             return 1
 
-    print("[ok] schema_tool_test: init/check/migrate/force/dynamic")
+        # 模板 QML 的「自动落库」占位符：record 名是 property（sampleRecord），
+        # payload 由 sampleFields() 按运行期数据拼，两者都无法静态确认。
+        # 约定是「开发时非 strict（只告警），发布/签名前把占位符换成真实记录名」，
+        # 所以这里固定它的行为，避免以后有人把模板改成字面量却没人发现。
+        source.write_text(
+            'extern "C" void demo() {\n'
+            '  const payload = { "systolic": 120, "diastolic": 80 };\n'
+            '  appData.append("measurement.blood_pressure", payload);\n'
+            '}\n')
+        shutil.copyfile(ROOT / "module-devkit" / "template" / "qml" / "ModulePage.qml",
+                        project / "qml" / "ModulePage.qml")
+        relaxed = run("schema", "check", str(project))
+        if relaxed.returncode != 0 or "dynamic record name cannot be verified" not in relaxed.stderr:
+            print(relaxed.stdout + relaxed.stderr, file=sys.stderr)
+            print("schema check did not warn about the template placeholder", file=sys.stderr)
+            return 1
+        strict = run("schema", "check", str(project), "--strict")
+        if strict.returncode == 0:
+            print("schema check --strict accepted the template placeholder", file=sys.stderr)
+            return 1
+
+    print("[ok] schema_tool_test: init/check/migrate/force/dynamic/template")
     return 0
 
 
