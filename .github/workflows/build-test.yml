@@ -94,9 +94,21 @@ jobs:
       #   - ui_responsive_touch / ui_highdpi_touch：自带 xvfb-run 能起来，但 runner 是
       #     llvmpipe 软件渲染，设置页竖向滚动的断言等不到（64 布局用例里 1 个 error）。
       #     这两条是本机与 Pi 实机的验收项，CI 只留不依赖真实渲染速度的用例。
-      # 其余注册用例全跑，包括 ui_responsive_touch / ui_highdpi_touch（2026-12-05
-      # 起为绿基线，64 个布局用例 0 error/0 skip，见 docs/known-issues.md #9）
-      # 与 hypervisor_perf / hypervisor_soak 等长跑用例。任一失败都会让 job 变红。
+      # ⚠️ 上面这些排除项**只针对本 CI 的无头容器，真机上一条都不屏蔽。**
+      #
+      # 在本机（Arch / Ubuntu / Debian）和树莓派真机上必须全量跑，不要照抄下面的 -E：
+      #
+      #     cd pi_terminal/build-x86        # 或 build-qt653 / build-aarch64
+      #     ctest --output-on-failure       # 不带任何 -E，117 个用例全跑
+      #     ./build_scripts/verify_install.sh   # 部署后再验沙箱与网络策略
+      #
+      # 为什么只能在 CI 排除、真机必须跑：
+      #   - 它们的断言本身就依赖真实设备（声卡、显示输出、GPU 渲染速度、签名安装环境），
+      #     在容器里不管装多少包都过不了；反过来，真机上跳过它们等于放弃了这几项验收。
+      #   - 2026-12-05 的绿基线（ui_responsive_touch / ui_highdpi_touch 64 个布局用例
+      #     0 error/0 skip）就是在真机上测出来的，见 docs/known-issues.md #9。
+      #
+      # 其余用例在 CI 里照跑，任一失败都会让 job 变红。
       - name: 测试
         run: |
           ctest --test-dir build --output-on-failure \

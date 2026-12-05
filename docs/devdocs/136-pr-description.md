@@ -102,7 +102,8 @@ sudo ./build_scripts/build_deb_arm64.sh    # 交叉 arm64，Qt 取 toolchain/qt-
 |---|---|
 | x86_64 编译 | ✅ 全量目标构建通过，`STARTUP_READY` |
 | 程序运行 | ✅ 界面、登录、音乐扫码流程都正常 |
-| 全量测试 | ✅ **117/117 全部通过**（2026-12-06 实跑，含 `ui_responsive_touch` 88 s、`ui_highdpi_touch` 92 s 两条 UI 审计） |
+| 全量测试（真机） | ✅ **117/117 全部通过**（2026-12-06 本机实跑，含 `ui_responsive_touch` 88 s、`ui_highdpi_touch` 92 s 两条 UI 审计） |
+| CI 排除项 | 新加的 `build-test.yml` 在无头容器里排除 7 条：`signed_package_integration`、3 条 `media_vlc_*`（要真实显示/音频输出）、`runtime_models_state_files`（要真实声卡）、2 条 `ui_*_touch`（llvmpipe 软件渲染下滚动断言等不到）。**这些排除只写在 CI 里，本机与 Pi 真机照常全量跑**；依赖包（`libvlc-dev`/`vlc-plugin-base`/`libpulse-dev`/`libasound2-dev`/`speech-dispatcher`）一个没删 |
 | 模板业务逻辑测试 | ✅ `ctest` 100% 通过 |
 | 模板固件编译 | ✅ `idf.py build` 通过（1.15 MB / 0x177000 分区） |
 | 契约校验 | ✅ `check_contracts.py --check` 通过 |
