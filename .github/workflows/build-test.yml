@@ -42,7 +42,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ninja-build cmake g++ python3 \
-            libssl-dev libsqlcipher-dev xvfb libxkbcommon-x11-0 libxcb-cursor0 \
+            libssl-dev libsqlcipher-dev xvfb \
+            libxkbcommon-dev libxkbcommon-x11-dev libxcb-cursor0 \
             libgl1-mesa-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
       # 全仓统一 Qt 6.5.3：6.4.x 已禁用（QQuickLayout resize 缺陷 + 验收口径）。
       - name: 安装 Qt 6.5.3
@@ -54,7 +55,7 @@ jobs:
           python3 -m aqt install-qt linux desktop 6.5.3 gcc_64 -O "$HOME/Qt" \
             -m qtmultimedia qtwebengine qtwebchannel qt5compat \
                qtshadertools qtserialport qtconnectivity qtspeech qtquicktimeline \
-               qtscxml
+               qtscxml qtpositioning
       # 不写 `env: CMAKE_PREFIX_PATH: ${{ env.HOME }}/...`：GitHub Actions 的 env 上下文
       # 只包含显式声明过的变量，`HOME` 不在里面，`${{ env.HOME }}` 会展开成空串，
       # 路径变成 `/Qt/6.5.3/gcc_64`，configure 直接报 "Could not find Qt6Config.cmake"。
