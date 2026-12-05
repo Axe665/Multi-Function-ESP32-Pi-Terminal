@@ -4,6 +4,7 @@
 #include <QMutex>
 #include <QObject>
 #include <QString>
+#include <QTimer>
 #include <QVariantList>
 #include <QVariantMap>
 #include <QVector>
@@ -101,6 +102,11 @@ public:
     Q_INVOKABLE QString unlockWithPin(const QString &pin);
     Q_INVOKABLE void lockNow();
     Q_INVOKABLE void signOut();
+    // 任何用户输入都会重置自动锁屏计时。
+    // 权威来源是应用级事件过滤器（见 eventFilter），QML 的 SessionGate.noteInput()
+    // 只是它的转发入口：触摸屏上很多操作不会让某个 QML Item 收到 press，
+    // 只靠 QML 计时会出现「一直在操作却还是被自动锁」。
+    Q_INVOKABLE void noteUserActivity();
 
     // ---- 用户管理（D 写：设置页入口；服务端复核管理员身份）----
     // 新建用户并生成一次性恢复码。返回 {userId, recoveryCode}；失败返回空 map。
@@ -255,6 +261,14 @@ private:
     void unlock(const QString &wantUserId);
     void clear();
     void setMessage(const QString &code, int retryAfterMs = 0);
+    // 按当前用户的 autoLockSeconds 重开/停止空闲计时。
+    void restartIdleTimer();
+
+protected:
+    // 应用级输入监听：鼠标/触摸/键盘/滚轮都算用户活动。
+    // 计时放在 C++ 而不是 QML，是因为模块页跑在独立 QQmlEngine 里，
+    // 触摸事件会被页面自己的 Flickable/按钮抓走，QML 层的 TapHandler 收不到。
+    bool eventFilter(QObject *watched, QEvent *event) override;
 
     // 头像目录与注册表同目录，测试里随临时 users.json 自动隔离。
     QString avatarDirectory() const;
@@ -268,6 +282,9 @@ private:
 
     UserService *usersService_ = nullptr;
     AuthService *authService_ = nullptr;
+
+    // 无操作自动锁屏：单次触发，任何输入都会 restart。
+    QTimer idleTimer_;
 
     QString activeUserId_;
     QString activeDisplayName_;

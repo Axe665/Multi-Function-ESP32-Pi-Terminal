@@ -334,15 +334,19 @@ QJsonObject RuleEngine::defaultRulesJson()
         return QJsonObject{{QStringLiteral("zh"), zh}, {QStringLiteral("en"), en}};
     };
     QJsonArray rules;
+    // minSamples 默认 3：连续测量类指标（血压）单点抖动不该出建议。
+    // 但累计计数类指标（护栏 changes）本身就是「这段时间发生了多少次」，
+    // 1 条样本就有意义——否则用户刚打开页面点「生成建议」永远拿不到建议。
     const auto add = [&rules, &text](const QString &id, const QString &metric, const QString &op,
                                      double threshold, double high, const QString &risk,
-                                     double confidence, const QString &zh, const QString &en) {
+                                     double confidence, const QString &zh, const QString &en,
+                                     int minSamples = 3) {
         QJsonObject rule{{QStringLiteral("id"), id},
                          {QStringLiteral("metric"), metric},
                          {QStringLiteral("window_ms"), 300000},
                          {QStringLiteral("op"), op},
                          {QStringLiteral("threshold"), threshold},
-                         {QStringLiteral("min_samples"), 3},
+                         {QStringLiteral("min_samples"), minSamples},
                          {QStringLiteral("risk"), risk},
                          {QStringLiteral("confidence"), confidence},
                          {QStringLiteral("text"), text(zh, en)},
@@ -404,6 +408,33 @@ QJsonObject RuleEngine::defaultRulesJson()
              QStringLiteral("info"), 0.45,
              QStringLiteral("收缩压呈下降趋势（约 {value}/小时）。如无不适可继续观察。"),
              QStringLiteral("Systolic pressure is trending down (about {value}/hour). Keep observing if you feel well."));
+
+    // 红外护栏（module_id 81，record sample.ir_fence）。
+    // 没有这条规则时，护栏的入库样本永远匹配不到任何 metric，advice.req 会被
+    // daemon 判成 "no matching rule" → 助手页一片「暂无建议」。
+    // 口径：changes 是设备本次启动以来的累计触发次数；5 分钟窗口内取到 ≥3 就
+    // 认为「这段时间被挡了不止一次」，冷却 10 分钟避免刷屏。
+    // 电量规则故意不加：模块目前上报 battery_percent=0（未知），lte 20 会恒真。
+    // 智能盆栽（module_id 80，record sample.environment）。
+    // 花盆上报的是真实环境读数，阈值取「人待着不舒服」的一档，不做医疗/农艺断言。
+    add(QStringLiteral("env-temperature-high"), QStringLiteral("sample.environment.temperature_c"),
+        QStringLiteral("gte"), 30.0, 0.0, QStringLiteral("watch"), 0.55,
+        QStringLiteral("环境温度偏高（{value}℃），建议开窗或开风扇。"),
+        QStringLiteral("Ambient temperature is high ({value} C); consider ventilation."));
+    add(QStringLiteral("env-humidity-low"), QStringLiteral("sample.environment.humidity_rh"),
+        QStringLiteral("lte"), 30.0, 0.0, QStringLiteral("watch"), 0.50,
+        QStringLiteral("空气偏干（{value}%RH），植物和人都会不舒服，建议加湿。"),
+        QStringLiteral("Humidity is low ({value}%RH); consider humidifying."));
+    add(QStringLiteral("env-light-low"), QStringLiteral("sample.environment.light_lux"),
+        QStringLiteral("lte"), 100.0, 0.0, QStringLiteral("info"), 0.45,
+        QStringLiteral("光照偏弱（{value} lx），如果这是白天，盆栽可能被遮住了。"),
+        QStringLiteral("Light level is low ({value} lx); the plant may be shaded."));
+
+    add(QStringLiteral("ir-fence-changes"), QStringLiteral("sample.ir_fence.changes"),
+        QStringLiteral("gte"), 3.0, 0.0, QStringLiteral("watch"), 0.55,
+        QStringLiteral("护栏近 5 分钟记录到 {value} 次遮挡，建议确认是人员通行还是环境干扰。"),
+        QStringLiteral("The fence recorded {value} triggers in the last 5 minutes; check traffic versus interference."),
+        /*minSamples=*/1);
 
     return {{QStringLiteral("schema"), kRuleSchema},
             {QStringLiteral("description"), QStringLiteral("HyperVisor demo rules; not medical advice")},

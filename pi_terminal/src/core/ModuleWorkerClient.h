@@ -81,6 +81,10 @@ signals:
     void started(bool ok, QString errorCode);
     // worker 主动上报的事件（reportState）
     void eventReceived(QString type, QString json);
+    // 模块经 pi_host_services.send_data 下发的业务帧（插件 → 模块设备）。
+    // transport 是插件自报的链路（1=BLE/2=LAN，0=未指定，由宿主按会话推断）。
+    // 宿主收到后必须转发到该会话的传输层，不能只记日志。
+    void downlinkRequested(int transport, QByteArray payload);
     // worker 崩溃：宿主必须存活，只报告。
     void workerExited(int code);
     // §E-4：异步请求失败（业务数据/动作被 worker 拒绝，或收到非法帧）。

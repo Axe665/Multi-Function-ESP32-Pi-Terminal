@@ -390,8 +390,9 @@ ColumnLayout {
         title: I18n.t("连通性")
 
         SettingsRow {
-            iconName: page.gateValue("internetReachable", false)
-                      ? "s_signal_high" : "s_signal_zero"
+            // 图标集里没有 s_signal_high/s_signal_zero，原来两个分支都会渲染成
+            // 占位方块。改成地球常显，可达/不可达只改 valueColor。
+            iconName: "s_public"
             title: I18n.t("互联网")
             value: page.gateValue("internetReachable", false)
                    ? I18n.t("可达") : I18n.t("不可达")

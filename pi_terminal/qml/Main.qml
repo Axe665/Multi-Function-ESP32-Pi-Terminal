@@ -115,12 +115,21 @@ ApplicationWindow {
                       ? connectionManager.cards : []
         for (let i = 0; i < cards.length; ++i)
             if (cards[i].instance === instance) card = cards[i]
-        if (!card || !card.ready) return
+        if (!card || !card.ready) {
+            // 面板不展开就什么都不显示时，用户只会看到"点了没反应"。
+            // 这里必须留下可查的日志：卡片缺失和未就绪是两种完全不同的故障。
+            console.warn("openAdviceModule: skip", instance,
+                         card ? ("ready=" + card.ready + " state=" + card.state) : "no-card")
+            return
+        }
         adviceModulePanel.instance = instance
         adviceModulePanel.moduleTitle = card.title || instance
+        adviceModulePanel.pageRequested = false
         adviceModulePanel.opened = true
         // 面板宽度从 0 展开到全宽需要 240ms；在展开前 load，页面容器宽度还是 0，
-        // 模块页会按 0 宽创建，表现为「打开了但一片空白」。等动画收尾再装。
+        // 模块页会按 0 宽创建，表现为「打开了但一片空白」。
+        // 这里先给一个兜底定时器，同时由 adviceModulePanel.onWidthChanged
+        // 在宽度真正到位时提前触发（慢机器上比固定 320ms 可靠）。
         adviceModuleLoadTimer.restart()
     }
     Timer {
@@ -135,16 +144,32 @@ ApplicationWindow {
             let card = null
             for (let i = 0; i < cards.length; ++i)
                 if (cards[i].instance === instance) card = cards[i]
-            if (!card || !card.ready) return
+            if (!card || !card.ready) {
+                console.warn("adviceModuleLoadTimer: card not ready", instance,
+                             card ? ("ready=" + card.ready + " state=" + card.state) : "no-card")
+                return
+            }
+            adviceModulePanel.pageRequested = true
+            const pageUrl = connectionManager.pageProvider.page(instance)
+            if (!pageUrl || String(pageUrl).length === 0) {
+                console.warn("adviceModuleLoadTimer: empty page url", instance)
+                return
+            }
             modulePageHost.setActions(card.actions || [])
             modulePageHost.setNetworkInstance(instance)
             modulePageHost.setPackageId(connectionManager.modulePackageId(instance))
             modulePageHost.setContainer(adviceModuleHost)
-            modulePageHost.load(Qt.url(connectionManager.pageProvider.page(instance)),
-                                connectionManager.pageProvider.model(instance),
-                                {background:Theme.background, surface:Theme.surface,
-                                 foreground:Theme.foreground, accent:Theme.accent,
-                                 scale:win.uiScale})
+            const ok = modulePageHost.load(Qt.url(pageUrl),
+                                           connectionManager.pageProvider.model(instance),
+                                           {background:Theme.background, surface:Theme.surface,
+                                            foreground:Theme.foreground, accent:Theme.accent,
+                                            scale:win.uiScale})
+            // load 成功与否、页面自然高度是否为 0，是"面板开了但空白"的两个分叉：
+            // 前者是 QML 加载失败，后者是容器/宽度没同步。日志分开记，便于定位。
+            console.log("adviceModule load:", instance, "ok=" + ok,
+                        "height=" + modulePageHost.pageHeight,
+                        "hostW=" + adviceModuleHost.width,
+                        "hostH=" + adviceModuleHost.height)
         }
     }
     function closeAdviceModule() {
@@ -972,6 +997,27 @@ ApplicationWindow {
     font.pointSize: Theme.body
     // 有输入就重置锁屏计时（5 分钟无交互自动锁）。
     onActiveChanged: if(sessionGate) sessionGate.noteInput()
+    // 触摸/滑动不改变 activeFocusItem，原来只有窗口激活和焦点变化会重置，
+    // 所以模块页里连续操作仍可能被自动锁。TapHandler 只观察 pressed，
+    // 不消费事件，子控件的点击照常处理。
+    property bool _wasLocked: false
+    Connections {
+        target: sessionManager
+        function onChanged() {
+            // 解锁后回桌面：用户明确要求不要让模块页停在空白状态。
+            if (win._wasLocked && !sessionManager.locked
+                && win.phase !== "home" && win.phase !== "splash") win.go(0)
+            win._wasLocked = sessionManager.locked
+        }
+    }
+    TapHandler {
+        acceptedButtons: Qt.AllButtons
+        gesturePolicy: TapHandler.DragThreshold
+        onPressedChanged: {
+            if (pressed && typeof sessionGate !== "undefined" && sessionGate)
+                sessionGate.noteInput()
+        }
+    }
     onActiveFocusItemChanged: {
         if(sessionGate) sessionGate.noteInput()
         const target=activeFocusItem
@@ -1739,6 +1785,13 @@ ApplicationWindow {
         win.networkPermissionsOpen=false
         win.creditsFullOpen=false
         win.testModeOpen=false
+        // 助手页点开的模块面板也是应用级浮层：切应用/最小化/锁屏解锁回桌面时
+        // 必须一起收起。旧实现没管它，面板会保持全宽但页面已被 modulePageHost
+        // 卸载，用户看到的就是「面板开着、里面一片空白」，而且再点模块也救不回来。
+        if (typeof adviceModulePanel !== "undefined" && adviceModulePanel.opened) {
+            adviceModulePanel.opened = false
+            adviceShrinkTimer.restart()
+        }
         // P1-4：权限/认证/证书弹窗也是"应用级"浮层，切应用、最小化、关闭时必须收起。
         // 旧实现完全不碰它们：浏览器里弹出的授权框会盖到下一个应用上，
         // 且 pending* 一直被占着，回到浏览器时新请求排队排不进去。
@@ -3980,6 +4033,15 @@ ApplicationWindow {
         property bool opened:false
         property string instance:""
         property string moduleTitle:""
+        // 宽度真正铺满后再装页面：慢机器上固定 320ms 会赶在布局之前，
+        // 页面按 0 宽创建，表现就是「面板开了但空白」。
+        property bool pageRequested: false
+        onWidthChanged: {
+            if (opened && !pageRequested && width >= win.contentItem.width - 1) {
+                pageRequested = true
+                adviceModuleLoadTimer.restart()
+            }
+        }
 
         Behavior on width {
             NumberAnimation { duration:240; easing.type:Easing.OutCubic }
@@ -4046,10 +4108,12 @@ ApplicationWindow {
         onCloseRequested:opened=false
         // 模块页里的卡片被点开：整屏覆盖显示模块页面。
         onModulePageRequested:function(instance){
-            // 模块页走应用页的 launch 路径：那条路径已经过「卡片 -> 模块页」
-            // 实测可用，助手内覆盖层那条路在 Pi 上会因容器宽度/时序问题打开空白。
-            adviceWidgetPanel.opened=false
-            Qt.callLater(function(){win.openModule(instance)})
+            // 最终决定：从助手模块行点进去直接跳转模块应用页（不再是面板内覆盖）。
+            // 面板覆盖那条路在独立 QQmlEngine + 宽度动画的夹缝里反复出现空白，
+            // 收益不值这个复杂度；跳应用页走的是和桌面卡片完全相同的一条路径。
+            // 先收起建议面板，否则它（z=24）会盖在应用壳上。
+            adviceWidgetPanel.opened = false
+            win.openModule(instance)
         }
         // 面板顶栏入口进「智能建议」设置页：切到设置应用再把分类落到索引 8。
         // 智能建议已并入设置分栏，不再有独立的滑入页。

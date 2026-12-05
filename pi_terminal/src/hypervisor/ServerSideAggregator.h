@@ -60,6 +60,18 @@ public:
     }
 
     static constexpr int kAnonymity = 5;
+    // 验证用口子：单机单用户时桶里永远只有 1 个 subject，k=5 会让 telemetry
+    // 一条都出不去（lastSuppressedReason_ 恒为 pending_too_small），端到端
+    // 链路根本没机会被验证。这里允许把 k 调低，但**只由显式环境变量驱动**，
+    // 默认仍是 5——生产行为不变。
+    static constexpr int kDefaultAnonymity = kAnonymity;
+    static constexpr int kMinAnonymity = 1;
+    static constexpr int kMaxAnonymity = 1000;
+    int anonymityK() const { return anonymityK_; }
+    void setAnonymityK(int k)
+    {
+        anonymityK_ = qBound(kMinAnonymity, k, kMaxAnonymity);
+    }
     static constexpr qint64 kMinIntervalMs = 5LL * 60 * 1000;
 
     // 方案 §5.2：边可以通过 cmd 主题下发 set_cadence 调整出端节奏。
@@ -92,6 +104,7 @@ private:
     QHash<QString, HourBucket> buckets_;
     int suppressedBuckets_ = 0;
     QString lastSuppressedReason_;
+    int anonymityK_ = kDefaultAnonymity;
     // 方案 §11.4：k 值分布（k → 出端批次次数）与出端批次总数。
     QHash<int, int> kHistogram_;
     int emittedBatches_ = 0;

@@ -229,6 +229,15 @@ rm -f "$UNITS/orange-pi-net-proxy.service.d/10-policy-bootstrap.conf"
 # 内核出站兜底：按 cgroup 只放行回环与局域网。脚本放 /usr/local/sbin，
 # 单元绑 app.slice（不是具体 unit，否则 unit 重启后规则静默失效）。
 install -Dm755 "$ROOT/pi_terminal/packaging/net-egress.sh" /usr/local/sbin/orpi-net-egress.sh
+# 私网端口清单由当前部署配置生成（模块 profile 的 port / 端点 URL 端口）。
+# 这样新增一个模块只跑部署即可，不必再回来改 net-egress.sh 的端口枚举；
+# 漏写端口的症状是终端只看到 "Connection refused"，非常难查。
+install -Dm755 "$ROOT/pi_terminal/packaging/gen-egress-ports.py" \
+    /usr/local/sbin/orpi-gen-egress-ports.py
+if [ -n "${ORPI_PRODUCT_CONFIG:-}" ] && [ -f "${ORPI_PRODUCT_CONFIG}" ]; then
+    /usr/local/sbin/orpi-gen-egress-ports.py "${ORPI_PRODUCT_CONFIG}" \
+        /etc/orange-pi-terminal/egress-tcp-ports || true
+fi
 install -Dm644 "$ROOT/pi_terminal/packaging/orpi-egress.service" "$UNITS/orpi-egress.service"
 # 允许登录用户启停模块 worker 单元（否则无人值守终端起不了沙箱）。
 install -Dm644 "$ROOT/pi_terminal/packaging/50-orpi-worker.rules" /etc/polkit-1/rules.d/50-orpi-worker.rules

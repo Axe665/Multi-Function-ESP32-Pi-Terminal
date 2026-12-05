@@ -105,8 +105,13 @@ public:
     bool backgroundPaused() const { return backgroundPaused_; }
     // 本地推理超时（毫秒），默认 60 s；设置页可改。
     Q_PROPERTY(int adviceTimeoutMs READ adviceTimeoutMs WRITE setAdviceTimeoutMs NOTIFY adviceTimeoutMsChanged)
+    // 文案模型总开关：关闭后 advice.req 带 rewrite=false，daemon 连子进程都不拉，
+    // 建议直接走规则模板。设置页据此把超时档位置灰（两个控件不能互相打架）。
+    Q_PROPERTY(bool adviceTextEnabled READ adviceTextEnabled WRITE setAdviceTextEnabled NOTIFY adviceTextEnabledChanged)
     int adviceTimeoutMs() const;
+    bool adviceTextEnabled() const;
     void setAdviceTimeoutMs(int value);
+    void setAdviceTextEnabled(bool enabled);
     bool wifiConnecting() const { return wifiConnecting_; }
     Q_INVOKABLE void setLargeText(bool value);
     Q_INVOKABLE void setUiLanguage(const QString &language);
@@ -252,6 +257,7 @@ signals:
     void wifiConnectFinished(bool ok, const QString &message);
     void backgroundPausedChanged();
     void adviceTimeoutMsChanged();
+    void adviceTextEnabledChanged();
     void voiceChanged();
     void audioOutputsChanged();
     void audioFocusChanged();
@@ -332,6 +338,14 @@ private:
     bool backgroundPaused_ = false;
     bool powerActionBusy_ = false;
     bool hotspotActive_ = false, hotspotKnown_ = false, hotspotQueryBusy_ = false;
+    // 本机热点（pi-module-ap）的 SSID：wlan0 正在广播它自己的名字。
+    // WiFi 列表必须把它藏起来、connectWifi 必须拒绝它——Pi 连自己的 AP 会把
+    // wlan0 从 AP 切成 station：模块（192.168.50.x）立刻掉线，热点网段也会
+    // 与 eth0 的边链路抢路由。
+    QString apSsid_;
+    bool apSsidLoaded_ = false;
+    bool apSsidQueryRunning_ = false;
+    void loadApSsid(std::function<void()> done = {});
     QSet<QString> hotspotLeases_;
     QSet<QString> pendingHotspotLeases_;
     bool hotspotOpenedByTerminal_ = false;

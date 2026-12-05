@@ -1495,10 +1495,49 @@ qint64 SystemTools::diskAvailableBytes() const {
     return info.bytesAvailable();
 }
 
+// 本机热点（pi-module-ap）的 SSID。wlan0 正在广播它自己的名字，WiFi 列表里
+// 出现这个名字等于给用户挖坑：点下去 Pi 就从 AP 切成 station，模块（192.168.50.x）
+// 立刻掉线，热点网段还会跟 eth0 上的边链路抢路由。
+// 只读查询，异步一次后缓存；connectWifi 另有同步兜底（见那里）。
+void SystemTools::loadApSsid(std::function<void()> done) {
+    if (apSsidLoaded_ || apSsidQueryRunning_) {
+        if (done) done();
+        return;
+    }
+    apSsidQueryRunning_ = true;
+    auto *process = new QProcess(this);
+    auto called = std::make_shared<bool>(false);
+    auto finish = [this, process, called, done](bool ok) {
+        if (!*called) *called = true; else return;
+        const QString text = ok ? QString::fromUtf8(process->readAllStandardOutput()).trimmed()
+                                : QString();
+        process->deleteLater();
+        apSsidQueryRunning_ = false;
+        apSsidLoaded_ = true;
+        // nmcli -t 输出 `802-11-wireless.ssid:PI_MODULE_NET`；也兼容只有 SSID 的情况。
+        const int sep = text.indexOf(QLatin1Char(':'));
+        apSsid_ = sep >= 0 ? text.mid(sep + 1).trimmed() : text;
+        if (done) done();
+    };
+    connect(process, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
+            [finish](int, QProcess::ExitStatus) { finish(true); });
+    connect(process, &QProcess::errorOccurred, this,
+            [finish](QProcess::ProcessError) { finish(false); });
+    QTimer::singleShot(2000, process, [process] {
+        if (process->state() != QProcess::NotRunning) process->kill();
+    });
+    process->start(QStringLiteral("nmcli"), {QStringLiteral("-t"), QStringLiteral("-f"),
+                                             QStringLiteral("802-11-wireless.ssid"),
+                                             QStringLiteral("connection"), QStringLiteral("show"),
+                                             QStringLiteral("pi-module-ap")});
+}
+
 void SystemTools::scanWifi() {
     if (wifiScanning_) return;
     wifiScanning_ = true;
     emit wifiScanningChanged();
+    // 顺手刷新本机热点 SSID：扫描结果回来时用它把自身热点剔掉。
+    loadApSsid();
     auto *process = new QProcess(this);
     connect(process, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
             [this, process](int, QProcess::ExitStatus) {
@@ -1528,6 +1567,9 @@ void SystemTools::scanWifi() {
             if (fields.isEmpty()) continue;
             const QString ssid = fields.value(0).trimmed();
             if (ssid.isEmpty() || seen.contains(ssid)) continue;   // 隐藏 SSID 记为空，跳过
+            // 本机正在广播的热点不列出来：Pi 连自己的 AP 会把 wlan0 从 AP 切成
+            // station，模块直接掉线，热点网段还会跟 eth0 的边链路抢默认路由。
+            if (!this->apSsid_.isEmpty() && ssid == this->apSsid_) continue;
             seen.insert(ssid);
             out.append(ssid);
             networks.append(QVariantMap{
@@ -1562,6 +1604,33 @@ void SystemTools::scanWifi() {
 
 void SystemTools::connectWifi(const QString &ssid, const QString &password) {
     if (wifiConnecting_ || ssid.trimmed().isEmpty()) return;
+    // 硬性拦截：绝不能连本机自己广播的热点。
+    // 列表层已经过滤（scanWifi），这里再挡一次——SSID 也可能由设置页/脚本直接传进来。
+    // 真连上去的后果：wlan0 从 AP 变 station，模块 192.168.50.x 掉线，
+    // 同一网段还会跟 eth0 上的边链路抢路由，边就断了。
+    QString selfSsid = apSsid_;
+    if (selfSsid.isEmpty()) {
+        // 缓存还没填（刚开机就点连接）：同步查一次，上限 800ms。
+        // 这是低频动作，宁可卡这 0.8s 也不能把设备连断。
+        QProcess probe;
+        probe.start(QStringLiteral("nmcli"),
+                    {QStringLiteral("-t"), QStringLiteral("-f"),
+                     QStringLiteral("802-11-wireless.ssid"),
+                     QStringLiteral("connection"), QStringLiteral("show"),
+                     QStringLiteral("pi-module-ap")});
+        if (probe.waitForFinished(800) && probe.exitStatus() == QProcess::NormalExit) {
+            const QString text = QString::fromUtf8(probe.readAllStandardOutput()).trimmed();
+            const int sep = text.indexOf(QLatin1Char(':'));
+            selfSsid = sep >= 0 ? text.mid(sep + 1).trimmed() : text;
+        }
+        apSsid_ = selfSsid;
+        apSsidLoaded_ = true;
+    }
+    if (!selfSsid.isEmpty() && ssid.trimmed() == selfSsid) {
+        log(i18n::t(QStringLiteral("不能连接本机热点 %1：连上后模块与边链路都会断")).arg(selfSsid));
+        emit wifiConnectFinished(false, i18n::t(QStringLiteral("这是本机自己广播的热点")));
+        return;
+    }
     wifiConnecting_ = true;
     emit wifiConnectingChanged();
     auto *process = new QProcess(this);
@@ -1656,15 +1725,30 @@ void SystemTools::completeDisconnectWifi(const QString &iface) {
 int SystemTools::adviceTimeoutMs() const
 {
     QSettings settings;
-    return settings.value(QStringLiteral("advice/timeoutMs"), 15000).toInt();
+    return settings.value(QStringLiteral("advice/timeoutMs"), 30000).toInt();
 }
 
 void SystemTools::setAdviceTimeoutMs(int value)
 {
-    const int bounded = qBound(5000, value, 60000);
+    // 上限 120 s：实测单条文案（含后端脚本开销）在 Pi 4 上约 20-70 s，
+    // 60 s 封顶会让「选到最大也超时」。120 s 作为保险丝，不是常态。
+    const int bounded = qBound(5000, value, 120000);
     QSettings settings;
     settings.setValue(QStringLiteral("advice/timeoutMs"), bounded);
     emit adviceTimeoutMsChanged();
+}
+
+bool SystemTools::adviceTextEnabled() const
+{
+    QSettings settings;
+    return settings.value(QStringLiteral("advice/textEnabled"), true).toBool();
+}
+
+void SystemTools::setAdviceTextEnabled(bool enabled)
+{
+    QSettings settings;
+    settings.setValue(QStringLiteral("advice/textEnabled"), enabled);
+    emit adviceTextEnabledChanged();
 }
 
 void SystemTools::pauseBackground()

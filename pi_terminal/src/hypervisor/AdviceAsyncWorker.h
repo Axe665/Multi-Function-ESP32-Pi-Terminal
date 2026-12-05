@@ -25,6 +25,8 @@ public slots:
                   const QHash<QString, hypervisor::AdviceTextWriter::Input> &inputs,
                   int timeoutMs);
     void shutdown();
+    // 预热文案后端：只启动子进程并等它 ready，不产生建议。
+    void warmUp();
 
 signals:
     void finished(const QString &requestId, const QString &userKey,

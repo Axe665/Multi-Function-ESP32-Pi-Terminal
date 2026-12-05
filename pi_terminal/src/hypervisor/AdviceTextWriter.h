@@ -23,6 +23,10 @@ namespace hypervisor {
 class AdviceTextWriter {
 public:
     AdviceTextWriter();
+    // 预热：把后端子进程（以及它拉起的 llama-server）提前拉起来。
+    // 首次推理的冷启动（加载 81 MB q4 约 5.6 s）不应该算在用户等待里。
+    // 由 worker 线程调用；失败只返回 false，不影响规则链路。
+    bool warmUp(QString *error = nullptr);
     // 方案 §4.3：端侧输出 ≤40 字、p95 ≤15 s。
     static constexpr int kMaxChars = 40;
     // 方案 §11.2：文案生成 p95 ≤15 s。生成跑在 worker 线程（AdviceAsyncWorker），
@@ -43,7 +47,10 @@ public:
     // 方案 §4.8：连续 3 次崩溃后本会话不再拉起子进程。
     static constexpr int kMaxCrashes = 3;
     // 方案 §4.1：模型子进程空闲 60 s 退出（mt-hypervisor-model 的形态约定）。
-    static constexpr int kIdleExitMs = 60000;
+    // 空闲退出：原值 60 s 意味着用户每分钟来一条建议就要重新冷启动
+    // （llama-server 加载 81 MB q4 约 5.6 s），叠在推理上就是十几秒起步。
+    // 拉到 10 分钟：常驻代价是一份 270M q4 的内存，换来的是连续使用时不冷启动。
+    static constexpr int kIdleExitMs = 600000;
 
     struct Input {
         QString metric;

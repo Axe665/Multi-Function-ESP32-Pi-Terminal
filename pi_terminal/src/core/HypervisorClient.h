@@ -93,6 +93,10 @@ class HypervisorClient : public QObject {
     Q_PROPERTY(int cloudAdviceIntervalMin READ cloudAdviceIntervalMin
                WRITE setCloudAdviceIntervalMin NOTIFY cloudAdviceIntervalChanged)
     // 边是否可用：驱动 QML 的置灰。不可用时 reason 说明原因。
+    // 「允许建议联网」总开关：默认关。关着时即使边可用也不出端，
+    // 建议完全由本机规则/小模型/文案模型生成；开着且边在线时才用云端替代本地。
+    Q_PROPERTY(bool networkAdviceAllowed READ networkAdviceAllowed
+               WRITE setNetworkAdviceAllowed NOTIFY networkAdviceAllowedChanged)
     Q_PROPERTY(bool cloudAdviceAvailable READ cloudAdviceAvailable NOTIFY cloudAdviceStateChanged)
     Q_PROPERTY(QString cloudAdviceUnavailableReason READ cloudAdviceUnavailableReason
                NOTIFY cloudAdviceStateChanged)
@@ -129,6 +133,8 @@ class HypervisorClient : public QObject {
     void setCloudAdviceAuto(bool on);
     int cloudAdviceIntervalMin() const { return cloudAdviceIntervalMin_; }
     void setCloudAdviceIntervalMin(int minutes);
+    bool networkAdviceAllowed() const { return networkAdviceAllowed_; }
+    void setNetworkAdviceAllowed(bool on);
     bool cloudAdviceAvailable() const;
     QString cloudAdviceUnavailableReason() const;
     int cloudAdviceLastRunAgoSec() const;
@@ -269,6 +275,7 @@ signals:
     void adviceModelVariantChanged();
     void showPastelLogoChanged();
     void cloudAdviceAutoChanged();
+    void networkAdviceAllowedChanged();
     void cloudAdviceIntervalChanged();
     void cloudAdviceStateChanged();
     void nightAdviceStateChanged();
@@ -411,6 +418,7 @@ private:
     bool showPastelLogo_ = true;
     // 云推理自动上报：默认开启（产品需求），间隔按分钟，默认 30 min。
     bool cloudAdviceAuto_ = true;
+    bool networkAdviceAllowed_ = false;   // 默认不出端
     // 早上第一次报时后补报整晚数据（QSettings advice/cloud/morningBatch）。
     bool morningCloudBatch_ = true;
     // 夜间推理语音播报，默认关（QSettings advice/night/speech）。

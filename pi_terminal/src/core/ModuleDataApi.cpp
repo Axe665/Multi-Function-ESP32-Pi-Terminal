@@ -308,9 +308,79 @@ QVariantMap ModuleDataApi::append(const QString &record, const QVariantMap &fiel
     qint64 id = 0;
     if (!appendRaw(record, definition->kind, schema_.version(), definition->retentionDays,
                    data, source, recordedAt, valid, &id)) {
+        qWarning("module data append FAILED record=%s error=%s",
+                 qPrintable(record), qPrintable(lastError_));
         return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), lastError_}};
     }
+    // 入库是「建议链路有没有数据」的唯一判据：不打印的话，页面上「暂无建议」
+    // 没法区分「没写进去」和「写进去了但规则没命中」。
+    qInfo("module data append ok record=%s id=%lld source=%s",
+          qPrintable(record), static_cast<long long>(id), qPrintable(source));
     return {{QStringLiteral("ok"), true}, {QStringLiteral("id"), id}};
+}
+
+QVariantMap ModuleDataApi::injectTestSamples(const QString &record, int count)
+{
+    // 只允许在开发者开关下注入：这是造假数据的口子，不能默认可达。
+    if (qEnvironmentVariableIntValue("ORANGE_PI_ALLOW_SAMPLE_INJECT") != 1) {
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("NOT_ALLOWED")}};
+    }
+    if (count < 1) count = 1;
+    if (count > 200) count = 200;
+    const auto definition = schema_.record(record);
+    if (!definition) {
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("SCHEMA_UNKNOWN_RECORD")}};
+    }
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    // 均匀铺在过去 4 分钟内：既落在 5 分钟窗口里，又留出 1 分钟余量避免边界抖动。
+    const qint64 spanMs = 4LL * 60 * 1000;
+    int inserted = 0;
+    qint64 firstId = 0, lastId = 0;
+    for (int i = 0; i < count; ++i) {
+        const qint64 at = now - spanMs + (spanMs * i) / qMax(1, count - 1);
+        QVariantMap fields;
+        // 按 schema 给每个字段一个合理值：数值字段取基础值 + 轻微上行趋势，
+        // 让 slope/规则都有东西可看；bool 给 true，string 给固定标记。
+        double seq = double(i);
+        for (auto it = definition->fields.constBegin(); it != definition->fields.constEnd(); ++it) {
+            const QString type = it.value().type;
+            const QString name = it.key();
+            if (type == QLatin1String("bool")) {
+                fields.insert(name, true);
+            } else if (type == QLatin1String("int") || type == QLatin1String("number")
+                       || type == QLatin1String("double") || type == QLatin1String("float")) {
+                double base = 1.0 + seq;      // 默认呈上升趋势，够触发 slope 类规则
+                if (name.contains(QLatin1String("temperature"), Qt::CaseInsensitive)) base = 24.0 + seq * 0.8;
+                else if (name.contains(QLatin1String("humidity"), Qt::CaseInsensitive)) base = 60.0 - seq * 1.5;
+                else if (name.contains(QLatin1String("light"), Qt::CaseInsensitive)) base = 300.0 + seq * 10.0;
+                else if (name.contains(QLatin1String("pressure"), Qt::CaseInsensitive)) base = 1013.0 + seq * 0.2;
+                else if (name.contains(QLatin1String("systolic"), Qt::CaseInsensitive)) base = 128.0 + seq * 2.0;
+                else if (name.contains(QLatin1String("diastolic"), Qt::CaseInsensitive)) base = 82.0 + seq * 1.2;
+                else if (name.contains(QLatin1String("pulse"), Qt::CaseInsensitive)) base = 72.0 + seq;
+                else if (name.contains(QLatin1String("changes"), Qt::CaseInsensitive)) base = 1.0 + seq;
+                else if (name.contains(QLatin1String("battery"), Qt::CaseInsensitive)) base = 88.0;
+                fields.insert(name, type == QLatin1String("int") ? QVariant(int(base)) : QVariant(base));
+            } else {
+                fields.insert(name, QStringLiteral("injected"));
+            }
+        }
+        fields.insert(QStringLiteral("recorded_at"), double(at));
+        const QVariantMap result = append(record, fields);
+        if (!result.value(QStringLiteral("ok")).toBool()) {
+            return {{QStringLiteral("ok"), false},
+                    {QStringLiteral("error"), result.value(QStringLiteral("error"))},
+                    {QStringLiteral("inserted"), inserted}};
+        }
+        const qint64 id = result.value(QStringLiteral("id")).toLongLong();
+        if (i == 0) firstId = id;
+        lastId = id;
+        ++inserted;
+    }
+    qInfo("module data inject: record=%s inserted=%d", qPrintable(record), inserted);
+    return {{QStringLiteral("ok"), true},
+            {QStringLiteral("inserted"), inserted},
+            {QStringLiteral("first_id"), firstId},
+            {QStringLiteral("last_id"), lastId}};
 }
 
 QVariantMap ModuleDataApi::appendBatch(const QString &record, const QVariantList &rows)

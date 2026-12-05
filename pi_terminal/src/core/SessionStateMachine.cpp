@@ -47,7 +47,12 @@ QHash<QString, QStringList> stateEdges(bool deviceDirect) {
         {"data_lost", {"ready", "contact_detached", "downloading_package", "verifying_package",
                        "installing_package", "awaiting_trust", "loading_plugin", "error",
                        "disconnecting"}},
-        {"error", {"connecting", "downloading_package", "disconnecting"}},
+        // error 是「这一次尝试失败」，不是终态：重新 attach /
+        // 重新给出已验签的包时，会话会直接从 error 走到 downloading_package
+        // 或 awaiting_trust。少了这两条边，一次 ABI/manifest 失败就会把会话
+        // 永久钉死在 error，连重试都进不去（只能重启宿主）。
+        {"error", {"connecting", "downloading_package", "awaiting_trust",
+                   "loading_plugin", "disconnecting"}},
         {"disconnecting", {"unloading"}}, {"unloading", {"closed"}}, {"closed", {}}
     };
     if (deviceDirect) {

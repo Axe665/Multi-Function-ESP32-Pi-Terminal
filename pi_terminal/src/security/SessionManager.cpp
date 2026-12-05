@@ -36,11 +36,47 @@ SessionManager::SessionManager(UserService *users, AuthService *auth, QObject *p
     : QObject(parent), usersService_(users), authService_(auth) {
     lastUserHintPath_ = QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation)
         + QStringLiteral("/last_user.json");
+    // 自动锁屏的权威计时在 C++：QML 侧的 TapHandler 在模块页（独立 QQmlEngine、
+    // 自带 Flickable/按钮）里会被子项抢走事件，实测「一直在操作还是被锁」。
+    idleTimer_.setSingleShot(true);
+    connect(&idleTimer_, &QTimer::timeout, this, [this] {
+        if (loggedIn() && !locked_) lock();
+    });
+    if (auto *app = QCoreApplication::instance()) app->installEventFilter(this);
     refreshUsers();
 }
 
 SessionManager::~SessionManager() {
+    if (auto *app = QCoreApplication::instance()) app->removeEventFilter(this);
     clear();
+}
+
+void SessionManager::restartIdleTimer() {
+    if (!loggedIn() || locked_) { idleTimer_.stop(); return; }
+    const int seconds = autoLockSeconds();
+    if (seconds <= 0) { idleTimer_.stop(); return; }   // 0 = 永不自动锁
+    idleTimer_.start(seconds * 1000);
+}
+
+void SessionManager::noteUserActivity() { restartIdleTimer(); }
+
+bool SessionManager::eventFilter(QObject *watched, QEvent *event) {
+    switch (event->type()) {
+    case QEvent::MouseButtonPress:
+    case QEvent::MouseButtonDblClick:
+    case QEvent::KeyPress:
+    case QEvent::Wheel:
+    case QEvent::TouchBegin:
+    case QEvent::TouchUpdate:
+    case QEvent::TabletPress:
+    case QEvent::TabletMove:
+        // 只在已登录未锁屏时重置；锁屏界面上的输入不该延长下一次锁定。
+        restartIdleTimer();
+        break;
+    default:
+        break;
+    }
+    return QObject::eventFilter(watched, event);
 }
 
 QString SessionManager::begin(const QString &userId, const QByteArray &dbKey, bool admin) {
@@ -64,6 +100,7 @@ QString SessionManager::begin(const QString &userId, const QByteArray &dbKey, bo
     for (int i = 0; i < token.size(); ++i) token[i] = static_cast<char>(QRandomGenerator::system()->bounded(256));
     tokenHex_ = QString::fromLatin1(token.toHex());
     token.fill('\0');
+    restartIdleTimer();
     emit changed();
     return tokenHex_;
 }
@@ -72,6 +109,7 @@ void SessionManager::lock() {
     if (activeUserId_.isEmpty() || locked_) return;
     // 前台能力立即失效；任务能力保留（仍可向原用户追加）。
     locked_ = true;
+    idleTimer_.stop();
     emit changed();
     emit lockStateChanged();
 }
@@ -81,6 +119,7 @@ void SessionManager::unlock(const QString &wantUserId) {
     if (!locked_ || wantUserId != activeUserId_) return;
     locked_ = false;
     setMessage(QString());
+    restartIdleTimer();
     emit changed();
     emit lockStateChanged();
 }
@@ -555,6 +594,7 @@ bool SessionManager::setOwnLockTimeout(int minutes) {
     }
     setMessage(QString());
     refreshUsers();
+    restartIdleTimer();
     emit changed();
     emit lockTimeoutChanged();
     return true;
@@ -1407,6 +1447,8 @@ void SessionManager::clear() {
     // 这样登录/解锁/访客切换/登出都会自然让旧回调失效。
     ++loginGeneration_;
     ++authAttempt_;
+    // 会话结束就停表：登出/切用户后没有可锁的对象，留着只会误触发。
+    idleTimer_.stop();
     if (database_) {
         database_->close();
         delete database_;

@@ -106,15 +106,19 @@ public:
 
     bool isLoaded() const { return library_.isLoaded(); }
 
-    // 模块经 pi_host_services.send_data 回传业务数据：转成 reportState 帧
-    // 发给宿主（宿主按 event 处理），而不是直接写网络。
-    static int sendDataCallback(void *context, uint8_t /*transport*/,
+    // 模块经 pi_host_services.send_data 下发的业务帧：方向是 **插件 → 模块设备**，
+    // 由宿主按会话的 LAN/BLE 传输层发出（module_worker_main 注释里的
+    // "Business commands and payloads must use send_data" 就是这个语义）。
+    //
+    // 这里曾经把它实现成 emitEventFrame("sample")，等于把下行命令当成上行样本
+    // 数据交回宿主：命令到不了设备，页面还会被 {"op":"enable",…} 覆盖成垃圾。
+    // 正确做法是发 reportDownlink 帧，由宿主 ModuleManager 转 owner->sender()。
+    static int sendDataCallback(void *context, uint8_t transport,
                                 const uint8_t *payload, uint32_t length) {
         auto *self = static_cast<Worker *>(context);
         if (!self || !payload || length == 0 || length > 65536) return -1;
-        const QByteArray raw(reinterpret_cast<const char *>(payload), int(length));
-        emitEventFrame("sample", QString::fromUtf8(raw).toUtf8().constData());
-        return int(length);
+        return sendDownlinkFrame(transport,
+                                 QByteArray(reinterpret_cast<const char *>(payload), int(length)));
     }
 
     // 控制面回传：P0 的 worker 不直接拿控制通道，明确拒绝而不是假装成功。
@@ -216,6 +220,20 @@ private:
             WorkerIpc::request(0, QStringLiteral("reportState"), event));
         peer->write(frame);
         peer->flush();
+    }
+    // 插件 → 设备的下行业务帧。写成 worker 主动上报（reportDownlink），
+    // 宿主 ModuleWorkerClient 收到后交给当前会话的传输层发出。
+    // 返回 0 表示已交给宿主；-1 表示 worker 与宿主断开或写失败。
+    static int sendDownlinkFrame(uint8_t transport, const QByteArray &payload) {
+        if (!peer || peer->state() != QLocalSocket::ConnectedState) return -1;
+        const QJsonObject body{
+            {"transport", int(transport)},
+            {"payload", QString::fromLatin1(payload.toBase64())}};
+        const QByteArray frame = WorkerIpc::encode(
+            WorkerIpc::request(0, QStringLiteral("reportDownlink"), body));
+        if (peer->write(frame) != frame.size()) return -1;
+        peer->flush();
+        return 0;
     }
     static void publishEvent(const char *type, const char *json) { emitEventFrame(type, json); }
     // 已知缺口（用户决策：先标注，不打通）：publish_action 是空实现，模块主动

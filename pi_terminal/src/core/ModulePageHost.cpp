@@ -243,11 +243,11 @@ bool ModulePageHost::load(const QUrl &source, QObject *sessionModel, const QVari
             pageHeight_ = qRound(item->implicitHeight());
             if (container_) {
                 item->setParentItem(container_);
-                item->setWidth(container_->width());
-                // 模块页高度交给页面自己的 implicitHeight：宿主容器是固定高度，
-                // 写死高度会把长页面裁掉、且外层无法滚动。
-                const qreal implicit = item->implicitHeight();
-                item->setHeight(implicit > 0 ? implicit : container_->height());
+                // 直接调 setContainer 而不是只设一次宽高：它会建立
+                // widthChanged/implicitHeightChanged → 页面的同步连接。
+                // 助手页的模块面板是从 0 宽展开的，load 时容器宽度可能还是 0；
+                // 只设一次宽度的话，页面会永远停在 0 宽（面板开了但一片空白）。
+                setContainer(container_);
             }
         }
     }

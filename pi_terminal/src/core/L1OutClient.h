@@ -4,6 +4,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QObject>
+#include <QSslConfiguration>
 #include <QString>
 #include <QVariantList>
 #include <QUrl>
@@ -32,7 +33,14 @@ public:
 
     explicit L1OutClient(QObject *parent = nullptr);
 
-    void setConfig(const Config &config) { config_ = config; }
+    void setConfig(const Config &config) {
+        config_ = config;
+        invalidateSslCache();
+        // 立刻装配一次 TLS 配置：把 QSslKey/QSslCertificate 的 OpenSSL
+        // 初始化放在「还没有活跃模块连接」的时刻完成。放到第一次真正出端时
+        // 才做，就会和模块数据链路的 SSL_read 撞在一起（见下方私有成员的注释）。
+        if (configured()) (void)sslConfiguration();
+    }
     bool configured() const { return config_.endpoint.isValid() && !config_.endpoint.isEmpty(); }
     QString certificatePin() const { return config_.certificatePin; }
     Config config() const { return config_; }
@@ -93,10 +101,21 @@ signals:
 
 private:
     void configureSsl(QNetworkRequest &request) const;
+    // 缓存组装好的 QSslConfiguration（含 mTLS 客户端证书链与私钥）。
+    // 为什么必须缓存：每次请求都重新读 PEM 并构造 QSslKey，会走
+    // PEM_read_bio_PrivateKey → OpenSSL 3 的 decoder/provider 初始化路径；
+    // 此时模块数据链路的 QSslSocket 往往正处在 SSL_read 里，两条连接在同一个
+    // OpenSSL 运行时上互相踩状态，模块侧下一次读取直接抛
+    // 0x0300007F "expecting an rsa key"（Pi 上 3/3 复现，见 term.log）。
+    // 装配一次后复用，OpenSSL 只在首次请求时初始化一遍。
+    QSslConfiguration sslConfiguration() const;
+    void invalidateSslCache() { sslCacheKey_.clear(); cachedSsl_ = QSslConfiguration(); }
 
     QNetworkAccessManager *manager_ = nullptr;
     bool renewalPending_ = false;
     Config config_;
     int failures_ = 0;
     QString lastError_;
+    mutable QSslConfiguration cachedSsl_;
+    mutable QString sslCacheKey_;
 };

@@ -44,7 +44,11 @@ SERVER = os.environ.get("LLAMA_SERVER") or str(HERE / "llama" / "llama-server")
 SERVER_PORT = int(os.environ.get("ORPI_ADVICE_SERVER_PORT", "18088"))
 # /completion 的 HTTP 超时必须短于宿主的读超时（AdviceTextWriter 15 s），
 # 否则宿主先超时、本进程还在等，layered timeout 只会放大问题。
-HTTP_TIMEOUT = float(os.environ.get("ORPI_ADVICE_HTTP_TIMEOUT", "10"))
+# 单次 HTTP 推理的兜底超时。宿主每次请求会带 budget_ms，infer_server 会按它
+# 收紧（预算 - 2 s），这里的值只在没带预算时使用。
+# 原值 10 s 低于实测推理耗时（prompt 8.9 s + 生成 2.6 s ≈ 11.5 s），
+# 等于每次都在客户端先超时，宿主看到的永远是 response timeout。
+HTTP_TIMEOUT = float(os.environ.get("ORPI_ADVICE_HTTP_TIMEOUT", "30"))
 HEALTH_TIMEOUT_S = 40
 MODEL_DIR = os.environ.get("ORPI_ADVICE_TEXT_DIR") or str(
     HERE.parent.parent / "share" / "orange-pi-terminal" / "models" / "advice-270m")
@@ -193,13 +197,21 @@ def infer_server(request: dict) -> dict:
         "temperature": 0,
         "logprobs": 1,
         "stop": ["<end_of_turn>"],
-        "cache_prompt": False,
+        # system prompt 是固定前缀，只有 JSON 数据在变：缓存能省掉大部分
+        # prompt 处理时间（Pi 上实测 prompt 处理 8.9 s，是单次耗时的大头）。
+        "cache_prompt": True,
     }).encode()
+    # 宿主的读超时是这条链路的硬上限：这里必须比它短，否则宿主先超时、
+    # 本进程还在等，layered timeout 只会把问题放大。
+    budget = request.get("budget_ms")
+    timeout_s = HTTP_TIMEOUT
+    if isinstance(budget, (int, float)) and budget > 0:
+        timeout_s = max(5.0, min(HTTP_TIMEOUT, float(budget) / 1000.0 - 2.0))
     try:
         req = urllib.request.Request(
             f"http://127.0.0.1:{_server_port}/completion", data=payload,
             headers={"Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT) as response:
+        with urllib.request.urlopen(req, timeout=timeout_s) as response:
             body = json.loads(response.read().decode("utf-8"))
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "reason": f"{type(exc).__name__}: {exc}"[:200]}

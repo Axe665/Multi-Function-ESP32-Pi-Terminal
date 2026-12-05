@@ -231,6 +231,9 @@ private:
     // 「端侧模型就绪 · LLM」，但后端可能每次都回退规则模板（实测缺少
     // llama-server 时 CLI 路径恒 verified=false），形成假绿。
     QString lastTextOrigin_;   // "llama" / "rule_template" / 空=还没跑过
+    // 最近一次 advice.req 实际生效的文案预算（设置页下发）。health 回显它，
+    // 避免用代码常量冒充运行值。
+    int lastTextTimeoutMs_ = AdviceTextWriter::kDefaultTimeoutMs;
     QString lastTextReject_;   // 最近一次回退原因（backend_error / unverified / ...）
     qint64 lastTextAtMs_ = 0;
     // 文案回退次数（origin != llama）：health 用它区分「偶发回退」与「一直回退」。

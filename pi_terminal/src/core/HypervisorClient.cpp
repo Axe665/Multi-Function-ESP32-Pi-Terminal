@@ -61,6 +61,8 @@ HypervisorClient::HypervisorClient(QObject *parent) : QObject(parent)
                                                           : QStringLiteral("full");
     showPastelLogo_ = settings.value(QStringLiteral("advice/showPastelLogo"), true).toBool();
     cloudAdviceAuto_ = settings.value(QStringLiteral("advice/cloud/autoEnabled"), true).toBool();
+    // 「允许建议联网」默认关：不开就不出端，避免用户没授权就把特征发到边。
+    networkAdviceAllowed_ = settings.value(QStringLiteral("advice/networkAllowed"), false).toBool();
     morningCloudBatch_ =
         settings.value(QStringLiteral("advice/cloud/morningBatch"), true).toBool();
     // 夜间语音播报默认关：夜里出建议只弹通知，不发声。
@@ -481,8 +483,12 @@ void HypervisorClient::sendHello()
     }
     ensureIdentity();
     // 方案 §4.1：hello {session, uid, exp, sig}；sig 不可用时退回旧 user_id 形态。
-    // 24 h 上限（daemon 允许的最大有效期）；终端每天重启，足够覆盖。
-    const qint64 exp = QDateTime::currentMSecsSinceEpoch() + 24LL * 60 * 60 * 1000;
+    // 取 20 h 而不是 daemon 允许的上限 24 h：daemon 的判定是严格的
+    // `exp > now + 24h → hello exp too far`，宿主一旦取满 24 h，两边时钟只要
+    // 差几毫秒（甚至同一次握手里 now 往后走了一格）就会被判过期，
+    // 表现为「connected 之后 hello failed NOT_AUTHORIZED hello exp too far」，
+    // 整条建议链路静默失效。留 4 h 余量，与 startHelloRefresh() 的刷新周期一致。
+    const qint64 exp = QDateTime::currentMSecsSinceEpoch() + 20LL * 60 * 60 * 1000;
     const QString sessionId = hypervisor::ipc::newId();
     QJsonObject params{{QStringLiteral("uid"), userId_},
                        {QStringLiteral("protocol_versions"), QJsonArray{1}},
@@ -1053,7 +1059,8 @@ QVariantMap HypervisorClient::requestLocalAdvice(bool userInitiated)
     // 云端优先（§4.3：有网走云端，超时才回端上模型）：边可能可用时，
     // 本地结果先暂存不显示，等云端回来再决定显示哪一批。否则用户会先看到
     // 本地文案、1.5 s 后被云端替换，观感就是「闪了一下」。
-    deferLocalAdvice_ = userInitiated && l1out_ && l1out_->configured()
+    // 「允许建议联网」关着时一律不出端：这是硬门，比「边可用」优先。
+    deferLocalAdvice_ = networkAdviceAllowed_ && userInitiated && l1out_ && l1out_->configured()
                         && edgeProbablyOnline()
                         && privacy_ && privacy_->l1OutEnabled()
                         && gate_ && gate_->allow(QStringLiteral("advice"));
@@ -1091,9 +1098,19 @@ QVariantMap HypervisorClient::requestLocalAdvice(bool userInitiated)
     const QString requestId = QUuid::createUuid().toString(QUuid::WithoutBraces);
     // 未 refresh 过时 lastModuleId_ 为 0，HV 会拒绝；这里退回 83（无头/mock 模块号）。
     const int moduleId = lastModuleId_ > 0 ? lastModuleId_ : 83;
+    // 文案模型（大模型）的预算由设置页决定，随请求一起下发。
+    // daemon 不读 QSettings（它是 systemd 起的独立进程），不下发就只能用
+    // 硬编码的 15 s —— 用户选 60 s 也会被模型侧提前掐断，永远回退规则模板。
+    QSettings budgetSettings;
+    const int textBudgetMs = qBound(5000,
+        budgetSettings.value(QStringLiteral("advice/timeoutMs"), 30000).toInt(), 120000);
+    // 设置页的「文案模型：自动/关闭」开关：关掉时连子进程都不该启动。
+    const bool rewriteText = budgetSettings.value(QStringLiteral("advice/textEnabled"), true).toBool();
     QJsonObject params{{QStringLiteral("module_id"), moduleId},
                        {QStringLiteral("window_ms"), lastWindowMs_ > 0 ? lastWindowMs_ : 300000},
-                       {QStringLiteral("request_id"), requestId}};
+                       {QStringLiteral("request_id"), requestId},
+                       {QStringLiteral("timeout_ms"), textBudgetMs},
+                       {QStringLiteral("rewrite"), rewriteText}};
     if (!lastRecord_.isEmpty()) params.insert(QStringLiteral("record"), lastRecord_);
     adviceError_.clear();
     emit adviceErrorChanged();
@@ -1158,7 +1175,7 @@ QVariantMap HypervisorClient::requestLocalAdvice(bool userInitiated)
     });
     // 默认 60 s，设置页可改；超时按取消处理，回退规则建议。
     QSettings timeoutSettings;
-    const int timeoutMs = timeoutSettings.value(QStringLiteral("advice/timeoutMs"), 15000).toInt();
+    const int timeoutMs = timeoutSettings.value(QStringLiteral("advice/timeoutMs"), 30000).toInt();
     // 捕获本次请求的代次：上一次请求的定时器若在这次请求开始后才到期，
     // 会把**当前**请求的 localInference_ 置 false，导致「推理中」提前结束，
     // 随后真正的推送到达时 QML 已按「无建议」收尾。
@@ -1847,6 +1864,20 @@ void HypervisorClient::setCloudAdviceIntervalMin(int minutes)
     emit cloudAdviceStateChanged();
 }
 
+void HypervisorClient::setNetworkAdviceAllowed(bool on)
+{
+    if (networkAdviceAllowed_ == on) return;
+    networkAdviceAllowed_ = on;
+    QSettings settings;
+    settings.setValue(QStringLiteral("advice/networkAllowed"), on);
+    settings.sync();
+    qInfo("advice: network allowed = %d", int(on));
+    emit networkAdviceAllowedChanged();
+    // 开关关掉时，下一次请求立刻回到纯本地；开关打开时也让「云是否在用」重新评估。
+    emit cloudAdviceStateChanged();
+    emit nightAdviceStateChanged();
+}
+
 void HypervisorClient::tickAutoAdvice()
 {
     // 边状态可能随时变化（配对/断连/通道授权），每次都发一次，
@@ -1899,6 +1930,7 @@ bool HypervisorClient::edgeProbablyOnline() const
 
 bool HypervisorClient::cloudAdviceInUse() const
 {
+    if (!networkAdviceAllowed_) return false;             // 没授权联网，一律本地
     if (!cloudAdviceAuto_) return false;                 // 用户手动选了本地
     if (!l1out_ || !l1out_->configured()) return false;   // 没有边
     if (!edgeOnline()) return false;                      // 边不在线

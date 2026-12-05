@@ -411,6 +411,15 @@ QString AdviceTextWriter::ruleTemplate(const Input &input)
     return i18n::t(QStringLiteral("「%1」很平稳，按平时的节奏留意就行。")).arg(name);
 }
 
+bool AdviceTextWriter::warmUp(QString *error)
+{
+    if (!available()) {
+        if (error) *error = QStringLiteral("backend_unavailable");
+        return false;
+    }
+    return ensureStarted(error);
+}
+
 AdviceTextWriter::Result AdviceTextWriter::write(const Input &input, int timeoutMs)
 {
     // 方案 §4.1：空闲 60 s 退出。请求期间必须停表，否则一次慢推理
@@ -445,6 +454,9 @@ AdviceTextWriter::Result AdviceTextWriter::writeInternal(const Input &input, int
         // 推理仍跑 239 MB 的 full 模型，用户切档没有任何性能收益。
         {QStringLiteral("variant"), modelVariant_},
         {QStringLiteral("input"), inputToJson(input)},
+        // 后端脚本据此收紧自己的 HTTP 超时（预算 - 2 s），保证它总比宿主先放弃：
+        // 否则宿主超时杀掉整组进程时，llama-server 还在算，端口长期被占。
+        {QStringLiteral("budget_ms"), timeoutMs},
     };
     const QJsonObject response = ensureStarted(&error) ? request(message, timeoutMs, &error)
                                                        : QJsonObject{};

@@ -73,6 +73,11 @@ public:
     // [now-365d, now+5min]；越界拒绝 SCHEMA_TIMESTAMP_OUT_OF_RANGE（A-6：
     // 未来时间会让 retention_days 永远算不到）。
     Q_INVOKABLE QVariantMap appendBatch(const QString &record, const QVariantList &rows);
+    // 调试用：往当前 record 里注入 count 条「过去 5 分钟内的递增样本」。
+    // 存在的意义是让「建议链路 / 遥测上报」可以在没有真实传感器时序的情况下
+    // 被端到端验证——否则只能干等 3 分钟才攒够 min_samples。
+    // 返回 {ok, inserted, first_id, last_id}；只在开发者开关打开时可调用。
+    Q_INVOKABLE QVariantMap injectTestSamples(const QString &record, int count = 12);
     // options: {from,to,limit}；返回扁平字段行 + id/record/recorded_at/received_at/source/valid。
     Q_INVOKABLE QVariantList query(const QString &record, const QVariantMap &options = {}) const;
     // options: {spanMs,stepMs}；返回 [{t,n,mean,min,max}]，空桶省略。

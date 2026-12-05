@@ -77,6 +77,22 @@ void AdviceAsyncWorker::generate(const QString &requestId, const QString &userKe
     emit finished(requestId, userKey, results);
 }
 
+void AdviceAsyncWorker::warmUp()
+{
+    AdviceTextWriter *writer = ensureWriter();
+    if (!writer || !writer->available()) {
+        emit availabilityChanged(writer && writer->available());
+        return;
+    }
+    QString error;
+    const bool ok = writer->warmUp(&error);
+    if (!ok)
+        qInfo("advice text warmup failed: %s", qPrintable(error));
+    else
+        qInfo("advice text warmup ready");
+    emit availabilityChanged(writer->available());
+}
+
 void AdviceAsyncWorker::shutdown()
 {
     if (writer_) writer_->shutdown();

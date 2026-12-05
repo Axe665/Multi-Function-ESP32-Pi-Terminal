@@ -192,6 +192,17 @@ bool ModuleManager::load(const QString &session, int id, const QString &director
     i->worker = new security::ModuleWorkerClient(this);
     connect(i->worker, &security::ModuleWorkerClient::eventReceived, this,
             [this, session](const QString &type, const QString &json) { emit event(session, type, json); });
+    // 插件 → 模块设备的下行链路：worker 把 pi_host_services.send_data 的帧报上来，
+    // 这里交给会话的传输层（ConnectionManager::send 的 data 事件）。
+    // 少了这条，插件的 enable/disable/命令类动作永远到不了设备。
+    connect(i->worker, &security::ModuleWorkerClient::downlinkRequested, this,
+            [this, session](int transport, const QByteArray &payload) {
+        auto it = instances_.value(session);
+        if (!it || it->stopping || !it->owner || !it->owner->sender) return;
+        const quint8 t = quint8(transport > 0 ? transport : 2);
+        if (!it->owner->sender(session, t, payload))
+            emit error(session, QStringLiteral("业务下行被拒绝：会话未就绪"));
+    });
     connect(i->worker, &security::ModuleWorkerClient::workerExited, this,
             [this, session](int code) {
         // worker 崩溃不得带崩宿主：只报告，由上层决定是否重连。

@@ -32,6 +32,19 @@ usage() {
 
 [[ $EUID -eq 0 ]] || { echo "需要 root（nftables）" >&2; exit 1; }
 
+# 私网 TCP 放行端口：内置基线（边/云 HTTPS、模块数据面、边 MQTT、配对）
+# 加上外置清单 /etc/orange-pi-terminal/egress-tcp-ports（部署时由 product.json
+# 的模块端口生成）。外置清单的意义：新增一个模块只需重跑部署，不用改本脚本、
+# 更不会因为漏写端口而让终端只看到 "Connection refused"。
+EGRESS_TCP_PORTS="${ORPI_EGRESS_TCP_PORTS:-443, 8443, 8444, 4580, 18883}"
+EGRESS_PORTS_FILE="/etc/orange-pi-terminal/egress-tcp-ports"
+if [[ -r "$EGRESS_PORTS_FILE" ]]; then
+    _extra=$(grep -oE '[0-9]{1,5}' "$EGRESS_PORTS_FILE" 2>/dev/null | awk '$1>0 && $1<65536' | sort -un | paste -sd, -)
+    [[ -n "$_extra" ]] && EGRESS_TCP_PORTS="$EGRESS_TCP_PORTS, $_extra"
+fi
+# 去重（保持可读）
+EGRESS_TCP_PORTS=$(printf '%s' "$EGRESS_TCP_PORTS" | tr ',' '\n' | tr -d ' ' | awk 'NF' | sort -un | paste -sd, - | sed 's/,/, /g')
+
 case "${1:-}" in
 install)
     cgroup="${2:-}"
@@ -64,21 +77,26 @@ table inet $TABLE {
         #     本机/私网/链路本地/组播一律拒绝」与「公网边界」段。
         # 保留的两条通道：
         #   1) mDNS 5353/udp —— §4.7 边发现（_orpi-edge._tcp / avahi-browse）；
+        #   2a) 边的 MQTT（mt-hypervisor outbox，mTLS 到 edge 的 18883）——
+        #       不在白名单里时 app.slice 的出站被 reject with tcp reset，
+        #       Qt 侧只看到 "Connection refused"，遥测/建议永远上不了边。
         #   2) advice 通道 443/8443/tcp —— §4.7 的「局域网 HTTPS」（边/云），
         #      与 ProxyServer::targetAllowed 对 advice 的端口约束一致。
         # 其余私网端口落到底部 tcp reject / 全协议 reject。
         socket cgroupv2 level $level "$cgroup" ip  daddr { 192.168.0.0/16, 10.0.0.0/8, 172.16.0.0/12, 169.254.0.0/16 } udp dport 5353 accept
         socket cgroupv2 level $level "$cgroup" ip6 daddr { fe80::/10, fc00::/7 } udp dport 5353 accept
-        socket cgroupv2 level $level "$cgroup" ip  daddr { 192.168.0.0/16, 10.0.0.0/8, 172.16.0.0/12, 169.254.0.0/16 } tcp dport { 443, 8443, 4580 } accept
-        socket cgroupv2 level $level "$cgroup" ip6 daddr { fe80::/10, fc00::/7 } tcp dport { 443, 8443, 4580 } accept
+        socket cgroupv2 level $level "$cgroup" ip  daddr { 192.168.0.0/16, 10.0.0.0/8, 172.16.0.0/12, 169.254.0.0/16 } tcp dport { $EGRESS_TCP_PORTS } accept
+        socket cgroupv2 level $level "$cgroup" ip6 daddr { fe80::/10, fc00::/7 } tcp dport { $EGRESS_TCP_PORTS } accept
 
         # 其余一律拒绝：TCP 回 RST（快速失败，不让界面等超时），UDP 直接丢。
-        socket cgroupv2 level $level "$cgroup" meta l4proto tcp counter reject with tcp reset
+        # 拒绝要留痕：应用层只会看到 "Connection refused"，没有这条日志就只能靠猜。
+        socket cgroupv2 level $level "$cgroup" meta l4proto tcp counter log prefix "orpi-egress-deny " level warn reject with tcp reset
         socket cgroupv2 level $level "$cgroup" counter reject
     }
 }
 EOF
     echo "已加载 inet $TABLE，作用域 cgroup=$cgroup (level $level)"
+    echo "私网 TCP 放行端口: $EGRESS_TCP_PORTS"
     echo "代理端口 $PROXY_PORTS 在回环内，无需单独放行。"
     ;;
 status)

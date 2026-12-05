@@ -197,6 +197,21 @@ HypervisorEngine::HypervisorEngine(QObject *parent) : QObject(parent),
     qRegisterMetaType<QHash<QString, AdviceTextWriter::Input>>();
     qRegisterMetaType<QHash<QString, AdviceTextWriter::Result>>();
     startAdviceWorker();
+    // 验证开关：ORANGE_PI_AGG_MIN_K 能把群体上报的 k-匿名门限临时调低。
+    // 单机演示时桶里只有 1 个 subject，k=5 会让 telemetry 永远被抑制
+    // （端→边→云这条链路因此完全无法端到端验证）。默认不设=5，生产口径不变；
+    // 调低后 hello/health 里会看到 agg_k，避免"以为在跑生产口径"。
+    if (qEnvironmentVariableIsSet("ORANGE_PI_AGG_MIN_K")) {
+        bool ok = false;
+        const int requested = qEnvironmentVariableIntValue("ORANGE_PI_AGG_MIN_K", &ok);
+        if (ok && requested > 0) {
+            serverSide_.setAnonymityK(requested);
+            qInfo("hypervisor: agg k-anonymity overridden to %d by ORANGE_PI_AGG_MIN_K "
+                  "(single-user testing only)", serverSide_.anonymityK());
+        } else {
+            qWarning("hypervisor: ORANGE_PI_AGG_MIN_K ignored (not a positive integer)");
+        }
+    }
     // 默认目录：ORANGE_PI_HV_STATE_DIR > XDG state。失败不阻塞启动，
     // hello 会回退旧 SHA-256，并在 health 标注 fallback-sha256。
     QString identityError;
@@ -1161,6 +1176,12 @@ QJsonObject HypervisorEngine::advise(const QJsonObject &params, Session *session
     if (windowMs < 0 || windowMs > 7LL * 24 * 60 * 60 * 1000)
         return ipc::failure(QString(), QStringLiteral("INVALID_ARGUMENT"),
                             QStringLiteral("window_ms must be 0..604800000"));
+    // 文案模型的预算与开关由宿主随请求下发（daemon 不读 QSettings）。
+    // 缺省 15 s 是为了兼容旧宿主；上限 300 s 防止一条请求长期占住 worker。
+    const int textTimeoutMs = qBound(5000, params.value(QStringLiteral("timeout_ms")).toInt(30000), 300000);
+    lastTextTimeoutMs_ = textTimeoutMs;
+    // rewrite=false 表示用户在设置里关掉了文案模型：连子进程都不要拉。
+    const bool rewriteText = params.value(QStringLiteral("rewrite")).toBool(true);
     AdviceFilter filter;
     filter.windowMs = windowMs;
     filter.recordPrefix = record;
@@ -1170,7 +1191,7 @@ QJsonObject HypervisorEngine::advise(const QJsonObject &params, Session *session
     const int ruleCount = items.size();
     // 方案 §4.3/§11.2：文案模型可用时，规则候选与模型判断都交给 worker 线程重写，
     // 主线程立即回 pending，不再同步等 llama-cli。
-    const bool asyncText = adviceAsyncReady();
+    const bool asyncText = rewriteText && adviceAsyncReady();
     QHash<QString, AdviceTextWriter::Input> deferred;
     const QVector<AdviceItem> modelItems =
         modelAdvice(snapshot, moduleId, nowMs, items, asyncText ? &deferred : nullptr);
@@ -1241,7 +1262,7 @@ QJsonObject HypervisorEngine::advise(const QJsonObject &params, Session *session
         pending.origin = origin;
         pendingAdvice_.insert(requestId, pending);
         emit adviceGenerationRequested(requestId, session->userKey, deferred,
-                                       AdviceTextWriter::kDefaultTimeoutMs);
+                                       textTimeoutMs);
         return ipc::success(QString(), withAck(QJsonObject{
             {QStringLiteral("status"), QStringLiteral("pending")},
             {QStringLiteral("request_id"), requestId},
@@ -1282,6 +1303,7 @@ QJsonObject HypervisorEngine::health(qint64 nowMs) const
         }},
         {QStringLiteral("agg_suppressed"), serverSide_.suppressedBuckets()},
         {QStringLiteral("agg_suppressed_reason"), serverSide_.lastSuppressedReason()},
+        {QStringLiteral("agg_k"), serverSide_.anonymityK()},
         {QStringLiteral("group_analytics"), groupAnalyticsEnabled_},
         {QStringLiteral("outbox_pending"), analytics_.pendingOutboxCount(nowMs)},
         {QStringLiteral("outbox_sent"), outboxSender_.delivered()},
@@ -1365,7 +1387,9 @@ QJsonObject HypervisorEngine::health(qint64 nowMs) const
             {QStringLiteral("available"), adviceTextAvailable_},
             {QStringLiteral("model"), QFileInfo(writer_.modelPath()).fileName()},
             {QStringLiteral("max_chars"), AdviceTextWriter::kMaxChars},
-            {QStringLiteral("timeout_ms"), AdviceTextWriter::kDefaultTimeoutMs},
+            // 回显**实际生效**的预算（设置页下发），而不是代码里的缺省常量：
+            // 验收时要能一眼看出「用户选了多少、daemon 用的是多少」。
+            {QStringLiteral("timeout_ms"), lastTextTimeoutMs_},
             {QStringLiteral("last_origin"), lastTextOrigin_},
             {QStringLiteral("last_reject"), lastTextReject_},
             {QStringLiteral("last_ok_ms"), static_cast<double>(lastTextAtMs_)},
@@ -1760,6 +1784,13 @@ void HypervisorEngine::startAdviceWorker()
     // configure 在 worker 线程启动后由 adviceSetModel 触发，这里先按部署情况
     // 给一个初值（与 worker 里的 available() 判定一致：可执行文件存在）。
     adviceTextAvailable_ = !writer_.executable().isEmpty() && QFileInfo::exists(writer_.executable());
+    // 启动后预热一次：llama-server 首次加载 81 MB q4 约 5.6 s，不该让用户
+    // 第一条建议替这份冷启动买单。延迟 20 s 是等 daemon 自己启动完成、
+    // 别和首轮特征扫描抢 CPU；失败只记日志，规则链路不受影响。
+    QTimer::singleShot(20000, this, [this] {
+        if (!adviceWorker_) return;
+        QMetaObject::invokeMethod(adviceWorker_, "warmUp", Qt::QueuedConnection);
+    });
 }
 
 void HypervisorEngine::setAdviceTextBackend(const QString &executable, const QString &modelDir)
@@ -1869,6 +1900,10 @@ bool HypervisorEngine::domainAdvice(const FeatureSnapshot &snapshot, int moduleI
         if (moduleId > 0 && metric.moduleId != moduleId) continue;
         const WindowFeature window = metric.windows.value(QStringLiteral("5m"));
         if (window.n <= 0) continue;
+        // 电量字段的 0 是「没有读数」而不是「没电了」：模块没接电量计时常报 0，
+        // 直接放行会生成一条「电量偏低」的假建议，还会占掉唯一一次模型改写名额。
+        if (metric.metric.endsWith(QStringLiteral(".battery_percent"))
+            && window.mean <= 0.0) continue;
 
         AdviceTextWriter::Input input;
         input.metric = metric.metric;

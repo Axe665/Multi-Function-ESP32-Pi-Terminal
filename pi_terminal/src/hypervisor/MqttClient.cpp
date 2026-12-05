@@ -186,6 +186,11 @@ bool MqttClient::connecting() const
 
 void MqttClient::connectToBroker()
 {
+    // 排查边链路时必须能看到「到底连的是谁」：systemd 单元、环境变量、
+    // 命令行三处都可能改 host，只凭 errorString 无法区分。
+    qInfo("mqtt connect: host=%s port=%u tls=%d ca=%s cert=%s key=%s",
+          qPrintable(config_.host), unsigned(config_.port), int(config_.useTls),
+          qPrintable(config_.caFile), qPrintable(config_.certFile), qPrintable(config_.keyFile));
     if (!configured()) {
         emit errorOccurred(QStringLiteral("mqtt broker not configured"));
         return;
@@ -218,6 +223,13 @@ void MqttClient::connectToBroker()
         emit closed();
     });
     connect(socket_, &QSslSocket::readyRead, this, &MqttClient::onReadyRead);
+    // 握手失败时 socket 的 errorString 往往只有 "Connection refused" 之类，
+    // 看不到真实原因（证书没发出去 / 协议版本被拒 / CA 不匹配）。
+    // 把 sslErrors 原样打出来，否则只能在 broker 侧看 "unexpected eof"。
+    connect(socket_, &QSslSocket::sslErrors, this, [](const QList<QSslError> &errors) {
+        for (const QSslError &error : errors)
+            qWarning("mqtt tls error: %s", qPrintable(error.errorString()));
+    });
     if (config_.useTls) {
         QSslConfiguration ssl = socket_->sslConfiguration();
         // 与 mosquitto 协商 TLS 1.2+：强制 1.3 会在部分 broker/OpenSSL 组合上
@@ -244,6 +256,9 @@ void MqttClient::connectToBroker()
         }
         socket_->setSslConfiguration(ssl);
         connect(socket_, &QSslSocket::encrypted, this, [this] {
+            qInfo("mqtt tls established: %s %s",
+                  qPrintable(socket_->sessionProtocol() == QSsl::TlsV1_3 ? "TLS1.3" : "TLS1.2"),
+                  qPrintable(socket_->peerCertificate().subjectInfo(QSslCertificate::CommonName).value(0)));
             // 方案 §8.4：证书固定；配置了 pin 就必须匹配，不匹配直接断开。
             // pin 为空时仅当显式配置了 caFile 才允许退回 CA 校验（connectToBroker
             // 已拒绝「pin 与 CA 都缺」的配置）。
@@ -402,7 +417,12 @@ quint16 MqttClient::publish(const QString &topic, const QByteArray &payload, boo
         queue_.enqueue({topic, payload, retain});
         return 0;
     }
-    return sendPublish(topic, payload, retain);
+    const quint16 id = sendPublish(topic, payload, retain);
+    // 「数据有没有真的发到边」必须能从日志里看出来：之前只有 ready/error，
+    // 发没发、发到哪个 topic、多大，全不可见。
+    qInfo("mqtt publish topic=%s bytes=%d packet_id=%u retain=%d",
+          qPrintable(topic), int(payload.size()), unsigned(id), int(retain));
+    return id;
 }
 
 quint16 MqttClient::sendPublish(const QString &topic, const QByteArray &payload, bool retain)

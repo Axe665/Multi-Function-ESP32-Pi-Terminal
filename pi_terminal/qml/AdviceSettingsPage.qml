@@ -340,13 +340,44 @@ Item {
                 // 方案 §11.2 的预算是 p95 ≤ 15 s，档位从 15 s 起，不再提供「放宽到 2 分钟」。
                 // 当前档位由按钮的选中态表达，不再另写一份 value —— 两者重复，
                 // 而且窄屏上 value 会被按钮挤掉半截（用户明确要求去掉）。
+                // 文案模型总开关：关掉后 advice.req 带 rewrite=false，daemon 连
+                // 子进程都不拉，建议直接走规则模板。关着的时候下面的超时档位置灰
+                // ——「关掉了模型还在调超时」是自相矛盾的界面状态。
+                SettingsRow {
+                    iconName: "s_auto_awesome"
+                    title: I18n.t("文案模型")
+                    CarButton {
+                        objectName: "adviceTextOn"
+                        compact: true
+                        text: I18n.t("自动")
+                        checked: systemTools.adviceTextEnabled
+                        onClicked: systemTools.adviceTextEnabled = true
+                    }
+                    CarButton {
+                        objectName: "adviceTextOff"
+                        compact: true
+                        text: I18n.t("关闭")
+                        checked: !systemTools.adviceTextEnabled
+                        onClicked: systemTools.adviceTextEnabled = false
+                    }
+                }
+                SettingsHint {
+                    Layout.fillWidth: true
+                    text: systemTools.adviceTextEnabled
+                          ? I18n.t("一条建议里通常只有 1 条由模型改写成自然语言，其余是规则模板；数字与单位以规则结果为准。")
+                          : I18n.t("已关闭：建议全部使用规则模板，不再启动模型子进程。")
+                }
+
                 SettingsRow {
                     iconName: "s_timer"
                     title: I18n.t("推理超时")
+                    enabled: systemTools.adviceTextEnabled
+                    opacity: systemTools.adviceTextEnabled ? 1.0 : 0.45
                     CarButton {
                         objectName: "adviceTimeout15"
                         compact: true
                         text: I18n.t("15 秒")
+                        enabled: systemTools.adviceTextEnabled
                         checked: systemTools.adviceTimeoutMs === 15000
                         // adviceTimeoutMs 是 Q_PROPERTY，WRITE 函数不是 Q_INVOKABLE：
                         // 调 systemTools.setAdviceTimeoutMs(...) 在 QML 里是静默失败
@@ -358,6 +389,7 @@ Item {
                         objectName: "adviceTimeout30"
                         compact: true
                         text: I18n.t("30 秒")
+                        enabled: systemTools.adviceTextEnabled
                         checked: systemTools.adviceTimeoutMs === 30000
                         onClicked: systemTools.adviceTimeoutMs = 30000
                     }
@@ -365,8 +397,17 @@ Item {
                         objectName: "adviceTimeout60"
                         compact: true
                         text: I18n.t("60 秒")
+                        enabled: systemTools.adviceTextEnabled
                         checked: systemTools.adviceTimeoutMs === 60000
                         onClicked: systemTools.adviceTimeoutMs = 60000
+                    }
+                    CarButton {
+                        objectName: "adviceTimeout120"
+                        compact: true
+                        text: I18n.t("120 秒")
+                        enabled: systemTools.adviceTextEnabled
+                        checked: systemTools.adviceTimeoutMs === 120000
+                        onClicked: systemTools.adviceTimeoutMs = 120000
                     }
                 }
 
@@ -549,11 +590,33 @@ Item {
                 Layout.fillWidth: true
                 title: I18n.t("云端 AI")
 
+                // 「允许建议联网」是硬门：关着时即使边可用也不出端，
+                // 建议完全由本机生成。它是用户对「数据会不会离开本机」的显式授权，
+                // 不能藏在「自动用云端 AI」下面（那个只管频率）。
                 SettingsRow {
+                    iconName: "s_lan"
+                    title: I18n.t("允许建议联网")
+                    description: hypervisorClient.networkAdviceAllowed
+                                 ? I18n.t("边在线时用云端生成建议")
+                                 : I18n.t("只用本机推理，不出网")
+                    Switch {
+                        objectName: "adviceNetworkSwitch"
+                        checked: hypervisorClient.networkAdviceAllowed
+                        Binding on checked {
+                            value: hypervisorClient.networkAdviceAllowed
+                            restoreMode: Binding.RestoreNone
+                        }
+                        onToggled: hypervisorClient.networkAdviceAllowed = checked
+                        implicitHeight: Theme.hit
+                    }
+                }
+
+                SettingsRow {
+                    showDivider: true
                     iconName: "s_cloud"
                     title: I18n.t("自动用云端 AI")
                     description: I18n.t("只发脱敏趋势")
-                    enabled: pageRoot.cloudUsable
+                    enabled: pageRoot.cloudUsable && hypervisorClient.networkAdviceAllowed
                     Switch {
                         objectName: "adviceCloudAutoSwitch"
                         checked: hypervisorClient.cloudAdviceAuto

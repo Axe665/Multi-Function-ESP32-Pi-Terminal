@@ -7,6 +7,7 @@
 #include "net/NetChannels.h"
 
 #include <QFile>
+#include <QFileInfo>
 #include <QSaveFile>
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -177,9 +178,24 @@ int L1OutClient::daysUntil(const QDateTime &expiry, const QDateTime &now)
     return static_cast<int>(now.date().daysTo(expiry.date()));
 }
 
-void L1OutClient::configureSsl(QNetworkRequest &request) const
+QSslConfiguration L1OutClient::sslConfiguration() const
 {
-    QSslConfiguration ssl = request.sslConfiguration();
+    // 缓存键＝三个 PEM 的路径 + mtime/size。续期流程会**原地替换** certFile，
+    // 只比路径会让换证后继续用旧链，所以必须带上 mtime 与大小。
+    const auto stampOf = [](const QString &path) {
+        if (path.isEmpty()) return QStringLiteral("-");
+        const QFileInfo info(path);
+        return QString::number(info.lastModified().toMSecsSinceEpoch()) + QLatin1Char(':')
+               + QString::number(info.size());
+    };
+    const QString cacheKey = config_.caFile + QLatin1Char('|') + config_.certFile
+                             + QLatin1Char('|') + config_.keyFile + QLatin1Char('|')
+                             + stampOf(config_.caFile) + QLatin1Char('|')
+                             + stampOf(config_.certFile) + QLatin1Char('|')
+                             + stampOf(config_.keyFile);
+    if (!cachedSsl_.isNull() && sslCacheKey_ == cacheKey) return cachedSsl_;
+
+    QSslConfiguration ssl = QSslConfiguration::defaultConfiguration();
     // 与 mosquitto 协商 TLS 1.2+：强制 1.3 会在部分 broker/OpenSSL 组合上
     // 报 "tlsv1 alert decrypt error"（Pi 实测）。1.2OrLater 仍优先 1.3。
     ssl.setProtocol(QSsl::TlsV1_2OrLater);
@@ -202,7 +218,14 @@ void L1OutClient::configureSsl(QNetworkRequest &request) const
             if (!key.isNull()) ssl.setPrivateKey(key);
         }
     }
-    request.setSslConfiguration(ssl);
+    cachedSsl_ = ssl;
+    sslCacheKey_ = cacheKey;
+    return cachedSsl_;
+}
+
+void L1OutClient::configureSsl(QNetworkRequest &request) const
+{
+    request.setSslConfiguration(sslConfiguration());
 }
 
 QJsonObject L1OutClient::buildRenewalPayload(const QByteArray &currentCertificateSha256)

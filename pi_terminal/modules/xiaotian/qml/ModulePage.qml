@@ -51,8 +51,9 @@ Rectangle {
     // =========================================================== 数据
     readonly property var latest: (typeof sessionModel !== "undefined" && sessionModel)
                                   ? sessionModel.data : ({})
-    readonly property string message: (typeof sessionModel !== "undefined" && sessionModel)
-                                      ? sessionModel.message : ""
+    readonly property string message: (typeof sessionModel !== "undefined" && sessionModel
+                                       && sessionModel.message !== undefined)
+                                      ? String(sessionModel.message) : ""
     readonly property bool loggedIn: (typeof userContext !== "undefined" && userContext)
                                      ? !userContext.locked && userContext.activeUserId !== "" : false
 
@@ -147,22 +148,48 @@ Rectangle {
         }
         return rows
     }
-    function recordSnapshot() {
+    // 入库一帧样本。silent=true 时不动页面文案（自动采样用），返回是否成功。
+    function appendSample(silent) {
         if (typeof appData === "undefined" || !appData) {
-            storeMessage = "宿主未提供数据接口"
-            return
+            if (!silent) storeMessage = "宿主未提供数据接口"
+            return false
         }
-        if (!loggedIn) { storeMessage = "登录后才能写入本模块历史"; return }
+        if (!loggedIn) {
+            if (!silent) storeMessage = "登录后才能写入本模块历史"
+            return false
+        }
         const result = appData.append("sample.ir_fence", {
             enabled: page.enabled,
             mode: page.mode,
             changes: page.changes,
             device_state: page.deviceState,
             wired: page.wired,
-            battery_percent: 0
+            // -1 = 本机没有电量传感；写 0 会让领域建议误判成「电量耗尽」
+            battery_percent: -1
         })
-        storeMessage = (result && result.ok === false) ? ("写入失败：" + (result.error || "")) : "已记录一帧"
-        reloadHistory()
+        const ok = !(result && result.ok === false)
+        if (!silent)
+            storeMessage = ok ? "已记录一帧" : ("写入失败：" + ((result && result.error) || ""))
+        if (ok) reloadHistory()
+        return ok
+    }
+    function recordSnapshot() { appendSample(false) }
+
+    // 自动采样：建议链路的规则引擎只看「用户库里已入库的样本」——
+    // 页面开着却不入库，advice.req 永远 no matching rule，助手页就一直是空的。
+    // 60 s 一帧：5 分钟窗口刚好攒够 3 个样本（规则 min_samples=3），
+    // 又不会把每秒一帧的 status 全写进 SD 卡。
+    property double lastAutoSampleMs: 0
+    Timer {
+        interval: 30000
+        repeat: true
+        running: page.loggedIn && page.enabled && page.online
+        onTriggered: {
+            const now = Date.now()
+            if (now - page.lastAutoSampleMs < 25000) return
+            page.lastAutoSampleMs = now
+            page.appendSample(true)
+        }
     }
 
     // ---- 动作（manifest.actions）----
@@ -203,6 +230,10 @@ Rectangle {
             adviceStatus = "宿主未提供建议通道"
             return
         }
+        // 先落一帧样本再请求：规则引擎只看「已入库的样本」，刚打开页面时
+        // 库里可能是空的，advice.req 会直接以 NO_ADVICE 收尾——用户看到的就是
+        // 「点了生成建议没反应」。有数据时这帧是幂等的重复观测，不影响趋势。
+        if (page.loggedIn && page.online) page.appendSample(true)
         adviceBusy = true
         adviceStatus = ""
         appAdvice.request({"record": "sample.ir_fence", "windowMs": 3600000})
@@ -441,7 +472,7 @@ Rectangle {
                     }
                     Text {
                         width: parent.width
-                        text: "只在本地识别与记录遮挡事件，不上报互联网。"
+                        text: "默认只在本地识别；开启「允许建议联网」后仅把统计特征（不含原始读数）发给边推理。"
                         color: Qt.rgba(0.73, 0.78, 0.79, 0.9)
                         font.pixelSize: u * 12
                         wrapMode: Text.Wrap

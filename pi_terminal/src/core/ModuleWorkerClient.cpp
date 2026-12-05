@@ -286,6 +286,18 @@ void ModuleWorkerClient::dispatch(const QJsonObject &message)
                            payload.value(QStringLiteral("json")).toString());
         return;
     }
+    if (op == QLatin1String("reportDownlink")) {
+        const QJsonObject body = message.value(QStringLiteral("body")).toObject();
+        const QByteArray payload = QByteArray::fromBase64(
+            body.value(QStringLiteral("payload")).toString().toLatin1(),
+            QByteArray::AbortOnBase64DecodingErrors);
+        if (payload.isEmpty() || payload.size() > LaneGate::kMaxBusinessPayload) {
+            emit requestFailed(QStringLiteral("downlink"), QStringLiteral("INVALID_MESSAGE"));
+            return;
+        }
+        emit downlinkRequested(body.value(QStringLiteral("transport")).toInt(0), payload);
+        return;
+    }
     if (op == QLatin1String("appRequest")) {
         const QJsonObject body = message.value(QStringLiteral("body")).toObject();
         QJsonObject result;

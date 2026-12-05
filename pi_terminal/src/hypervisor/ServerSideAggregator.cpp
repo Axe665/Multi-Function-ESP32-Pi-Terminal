@@ -104,7 +104,7 @@ int ServerSideAggregator::flush(const FeatureStore &store, qint64 nowMs, bool fo
         HourBucket &bucket = it.value();
         if (bucket.hourMs != hourBucket) continue;
         const int totalSubjects = bucket.subjects.size();
-        if (totalSubjects < kAnonymity) {
+        if (totalSubjects < anonymityK_) {
             ++suppressedBuckets_;
             lastSuppressedReason_ = QStringLiteral("k_too_small");
             continue;
@@ -131,8 +131,8 @@ int ServerSideAggregator::flush(const FeatureStore &store, qint64 nowMs, bool fo
             zSum += subject.value().z;
         }
         // 整桶够 k 但本批新增不足：等后续 subject，不能把已发过的再算一遍。
-        if (pending.size() < kAnonymity || samples < kAnonymity) {
-            lastSuppressedReason_ = samples < kAnonymity ? QStringLiteral("samples_too_small")
+        if (pending.size() < anonymityK_ || samples < anonymityK_) {
+            lastSuppressedReason_ = samples < anonymityK_ ? QStringLiteral("samples_too_small")
                                                          : QStringLiteral("pending_too_small");
             continue;
         }
@@ -249,7 +249,7 @@ int ServerSideAggregator::flush(const FeatureStore &store, qint64 nowMs, bool fo
     const qint64 windowFrom = windowTo - windowMs;
     // §4.6-2 的 1 h 去重桶由 batch_id（device+window.from+to）承担，这里不再单独
     // 计算小时起点；保留注释说明口径，避免后来人误以为去重粒度是 flushInterval。
-    int minK = kAnonymity;
+    int minK = anonymityK_;
     for (const QJsonValue &value : aggregates) {
         const int k = value.toObject().value(QStringLiteral("k")).toInt();
         if (k > 0 && k < minK) minK = k;
