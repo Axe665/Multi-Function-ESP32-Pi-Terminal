@@ -15,6 +15,7 @@
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
+#include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/semphr.h"
@@ -25,6 +26,7 @@
 #include "cJSON.h"
 #include "node_state.h"
 #include "pogo_service.h"
+#include "data_lan.h"
 
 #define VERSION "2.1.0"
 #define RPC_PORT 8443
@@ -33,6 +35,9 @@ static SemaphoreHandle_t lock;
 static nvs_handle_t store;
 static char device_id[32], boot_id[33], token[65], pin[65];
 static char cert_pem[2048], key_pem[1024], ip[20]="0.0.0.0", setup_pass[24];
+// 标准 LAN 数据面（CN=81）的身份与指纹；HTTPS 直连继续用上面的 cert/key。
+char data_pin[65];
+static char cert81_pem[2048], key81_pem[1024];
 static bool wifi_up, setup_ap;
 /* 事件循环里只置位，由主循环负责打印：事件处理器跑在 esp_event 任务里，
  * 直接在它里面 printf 会去抢 stdio 锁（内部 portENTER_CRITICAL），与事件
@@ -81,6 +86,44 @@ static void init_identity(void) {
     ESP_ERROR_CHECK(mbedtls_x509_crt_parse(&cert,(unsigned char *)cert_pem,strlen(cert_pem)+1));
     uint8_t digest[32]; ESP_ERROR_CHECK(mbedtls_sha256(cert.raw.p,cert.raw.len,digest,0));
     hex(digest,32,pin); mbedtls_x509_crt_free(&cert);
+}
+// 标准 LAN 会话要求证书 CN == module_id（Pi 的 HotspotLanTransport 在指纹之后
+// 还会校验 CN），所以单独生成一套 CN=81 的身份；HTTPS 直连仍用旧证书，
+// 过渡期两条路都在。
+static void init_identity81(void) {
+    if(!load("cert81",cert81_pem,sizeof(cert81_pem)) || !load("key81",key81_pem,sizeof(key81_pem))) {
+        mbedtls_pk_context key; mbedtls_pk_init(&key);
+        mbedtls_x509write_cert cert; mbedtls_x509write_crt_init(&cert);
+        unsigned char serial[16];
+        ESP_ERROR_CHECK(mbedtls_pk_setup(&key,mbedtls_pk_info_from_type(MBEDTLS_PK_ECKEY)));
+        ESP_ERROR_CHECK(mbedtls_ecp_gen_key(MBEDTLS_ECP_DP_SECP256R1,mbedtls_pk_ec(key),rng,NULL));
+        ESP_ERROR_CHECK(mbedtls_pk_write_key_pem(&key,(unsigned char *)key81_pem,sizeof(key81_pem)));
+        mbedtls_x509write_crt_set_version(&cert,MBEDTLS_X509_CRT_VERSION_3);
+        mbedtls_x509write_crt_set_md_alg(&cert,MBEDTLS_MD_SHA256);
+        mbedtls_x509write_crt_set_subject_key(&cert,&key); mbedtls_x509write_crt_set_issuer_key(&cert,&key);
+        esp_fill_random(serial,sizeof(serial)); serial[0]=(serial[0]&0x7f)|1;
+        ESP_ERROR_CHECK(mbedtls_x509write_crt_set_serial_raw(&cert,serial,sizeof(serial)));
+        char name[32]; snprintf(name,sizeof(name),"CN=%u",(unsigned)XT_POGO_MODULE_ID);
+        ESP_ERROR_CHECK(mbedtls_x509write_crt_set_subject_name(&cert,name));
+        ESP_ERROR_CHECK(mbedtls_x509write_crt_set_issuer_name(&cert,name));
+        ESP_ERROR_CHECK(mbedtls_x509write_crt_set_validity(&cert,"20260101000000","20560101000000"));
+        ESP_ERROR_CHECK(mbedtls_x509write_crt_set_basic_constraints(&cert,0,-1));
+        ESP_ERROR_CHECK(mbedtls_x509write_crt_set_key_usage(&cert,MBEDTLS_X509_KU_DIGITAL_SIGNATURE));
+        ESP_ERROR_CHECK(mbedtls_x509write_crt_pem(&cert,(unsigned char *)cert81_pem,sizeof(cert81_pem),rng,NULL));
+        ESP_ERROR_CHECK(nvs_set_str(store,"cert81",cert81_pem)); ESP_ERROR_CHECK(nvs_set_str(store,"key81",key81_pem));
+        mbedtls_x509write_crt_free(&cert); mbedtls_pk_free(&key);
+    }
+    ESP_ERROR_CHECK(nvs_commit(store));
+    mbedtls_x509_crt cert; mbedtls_x509_crt_init(&cert);
+    ESP_ERROR_CHECK(mbedtls_x509_crt_parse(&cert,(unsigned char *)cert81_pem,strlen(cert81_pem)+1));
+    uint8_t digest[32]; ESP_ERROR_CHECK(mbedtls_sha256(cert.raw.p,cert.raw.len,digest,0));
+    hex(digest,32,data_pin); mbedtls_x509_crt_free(&cert);
+    ESP_LOGI("XT_DATA","CN=%u pin=%s",(unsigned)XT_POGO_MODULE_ID,data_pin);
+}
+static cJSON *rpc(const cJSON *j, bool local);
+static cJSON *data_lan_command(const cJSON *request, void *context) {
+    (void)context;
+    return rpc(request,false);
 }
 static cJSON *error(const char *why) {
     cJSON *j=cJSON_CreateObject(); cJSON_AddBoolToObject(j,"ok",false); cJSON_AddStringToObject(j,"error",why); return j;
@@ -276,6 +319,9 @@ void app_main(void) {
     gpio_config_t input={.pin_bit_mask=1ULL<<4,.mode=GPIO_MODE_INPUT,.pull_up_en=GPIO_PULLUP_ENABLE,
         .pull_down_en=GPIO_PULLDOWN_DISABLE,.intr_type=GPIO_INTR_DISABLE}; ESP_ERROR_CHECK(gpio_config(&input));
     init_wifi(); // Start radio entropy before generating identity material.
+    // 必须在 xt_pogo_start() 之前生成 CN=81 身份：pogo_service 在 start 时
+    // 构造 module-transport-v1，pin_sha256 为空会被桥板清空、Pi 拒绝建会话。
+    init_identity81();
     ESP_ERROR_CHECK(xt_pogo_start()); // UART-only SDK; Wi-Fi stays owned by this application.
     uint8_t boot[16]; esp_fill_random(boot,16); hex(boot,16,boot_id); init_identity();
     httpd_ssl_config_t conf=HTTPD_SSL_CONFIG_DEFAULT(); conf.port_secure=RPC_PORT;
@@ -285,6 +331,10 @@ void app_main(void) {
     conf.httpd.recv_wait_timeout=2; conf.httpd.send_wait_timeout=2; conf.tls_handshake_timeout_ms=3000;
     httpd_handle_t server=NULL; ESP_ERROR_CHECK(httpd_ssl_start(&server,&conf));
     const httpd_uri_t uri={.uri="/v1/rpc",.method=HTTP_POST,.handler=https_rpc}; ESP_ERROR_CHECK(httpd_register_uri_handler(server,&uri));
+    data_lan_set_command(data_lan_command,NULL);
+    const data_lan_config_t lan_cfg={.module_id=XT_POGO_MODULE_ID,.module_instance=device_id,
+        .token=token,.cert_pem=cert81_pem,.key_pem=key81_pem,.pin_sha256=data_pin,.port=4580};
+    if(!data_lan_start(&lan_cfg)) ESP_LOGW("XT_DATA","standard LAN data plane start failed");
     ESP_ERROR_CHECK(uart_driver_install(UART_NUM_0,2048,0,0,NULL,0));
     assert(xTaskCreate(serial_task,"usb_console",8192,NULL,3,NULL)==pdPASS);
     assert(xTaskCreate(sampling_task,"ir_sample",3072,NULL,4,NULL)==pdPASS);
@@ -302,6 +352,21 @@ void app_main(void) {
         }
         xSemaphoreTake(lock,portMAX_DELAY);
         cJSON *j=status(); cJSON_AddStringToObject(j,"event","STATUS"); xSemaphoreGive(lock); print_json(j);
+        if(data_lan_ready()) {
+            xSemaphoreTake(lock,portMAX_DELAY);
+            cJSON *s=status();
+            // 标准数据面单条业务 payload 上限 512 字节（§0.8.4）。完整 status
+            // 有 600+ 字节，会被宿主按 INVALID_MESSAGE 丢弃；这里只保留页面
+            // 与入库实际消费的字段，USB/HTTPS 的完整 status 不受影响。
+            static const char *const kDropKeys[]={"app","ok","device_id","boot_id","revision",
+                "ip","port","wifi_up","wifi_mode","record_epoch","lease_remaining_ms","seq",
+                "business_transport"};
+            for(size_t i=0;i<sizeof(kDropKeys)/sizeof(kDropKeys[0]);++i)
+                cJSON_DeleteItemFromObject(s,kDropKeys[i]);
+            char *text=cJSON_PrintUnformatted(s); cJSON_Delete(s);
+            xSemaphoreGive(lock);
+            if(text) { data_lan_publish(text); free(text); }
+        }
         if(++tick%3==0&&!setup_ap&&!wifi_up) esp_wifi_connect();
     }
 }

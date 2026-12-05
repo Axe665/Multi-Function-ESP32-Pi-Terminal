@@ -10,6 +10,8 @@
 #include <stdio.h>
 #include <string.h>
 
+extern char data_pin[65];
+
 static portMUX_TYPE mux=portMUX_INITIALIZER_UNLOCKED;
 static xt_pogo_status_t snapshot;
 static char transport_config[256];
@@ -60,10 +62,12 @@ static void pump(void *arg) {
 esp_err_t xt_pogo_start(void) {
     uint8_t mac[6];
     esp_err_t result=esp_read_mac(mac,ESP_MAC_WIFI_STA); if(result!=ESP_OK)return result;
+    // 迁标准插件：不再自报 business_adapter/https_port，否则 Pi 会继续走
+    // 设备直连（DeviceDirectPolicy）。pin_sha256 是标准 LAN 会话的信任锚。
     int length=snprintf(transport_config,sizeof(transport_config),
         "{\"schema\":\"module-transport-v1\",\"transport_mode\":\"fixed_hotspot_lan\","
-        "\"package_transport\":\"data\",\"business_adapter\":\"xiaotian_https_v2\",\"https_port\":8443,"
-        "\"module_instance\":\"xiaotian-%02x%02x%02x%02x%02x%02x\"}",mac[0],mac[1],mac[2],mac[3],mac[4],mac[5]);
+        "\"package_transport\":\"data\",\"pin_sha256\":\"%s\","
+        "\"module_instance\":\"xiaotian-%02x%02x%02x%02x%02x%02x\"}",data_pin,mac[0],mac[1],mac[2],mac[3],mac[4],mac[5]);
     if(length<=0||length>=(int)sizeof(transport_config))return ESP_ERR_INVALID_SIZE;
     // Release through an input, never drive DET high against an attached peer.
     gpio_config_t det={.pin_bit_mask=1ULL<<POGO_PIN_DET,.mode=GPIO_MODE_INPUT,

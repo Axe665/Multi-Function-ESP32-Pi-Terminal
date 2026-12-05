@@ -87,9 +87,13 @@ struct pi_module_handle {
     // 请求根本发不出去。轮询节奏改由宿主用 action("sync") 驱动。
     bool attached = false;
 
-    // 设备四要素（只在内存里，不落盘）
-    std::string host, pin, token;
+    // 设备四要素（只在内存里，不落盘）；标准 LAN 会话下 host 为空。
+    std::string host, pin, token, instance;
     int port = 0;
+    uint8_t transport = 2;
+    // 标准数据面是宿主推送（pi_module_on_data），这里缓存最近一帧 status，
+    // action 需要它的 boot_id/revision 做乐观并发校验。
+    std::string lastStatus;
 
     std::atomic<bool> enableRequested{false};
     std::atomic<bool> disableRequested{false};
@@ -212,26 +216,48 @@ int pi_module_on_attach(pi_module_handle_t *module, const char *transport_json)
     module->port = int(jsonNumber(module->transportJson, "device_port", 8443));
     module->pin = jsonString(module->transportJson, "pin_sha256");
     module->token = jsonString(module->transportJson, "token");
-    if (module->host.empty() || module->pin.empty() || module->token.empty() || module->port <= 0) {
+    module->instance = jsonString(module->transportJson, "module_instance");
+    // 两种形态：
+    //   · 设备直连（过渡期）：有 device_host，数据走 network_request 拉 HTTPS；
+    //   · 标准 LAN：只有 pin_sha256 + token，数据由宿主推 pi_module_on_data，
+    //     命令走 send_data。后者不再要求 host/port。
+    const bool standardLane = module->host.empty() && !module->pin.empty();
+    if (!standardLane &&
+        (module->host.empty() || module->pin.empty() || module->token.empty() || module->port <= 0)) {
         if (module->services && module->services->log)
             module->services->log(2, "xiaotian: 缺少设备连接参数（host/port/pin_sha256/token）");
         return -1;
     }
     module->attached = true;
     if (module->services && module->services->log) {
-        const std::string note = "xiaotian: attach host=" + module->host + ":"
-            + std::to_string(module->port) + " pin=" + module->pin.substr(0, 8)
+        const std::string note = std::string("xiaotian: attach ")
+            + (standardLane ? "standard-lan" : "device-direct")
+            + (module->host.empty() ? "" : " host=" + module->host + ":" + std::to_string(module->port))
+            + " pin=" + module->pin.substr(0, 8)
             + " token=" + std::to_string(module->token.size()) + "B";
         module->services->log(3, note.c_str());
     }
-    // 先同步拉一次，页面打开时就有数据；之后由宿主的轮询驱动 sync。
-    pi_module_action(module, "sync");
+    if (!standardLane) {
+        // 直连：先同步拉一次，页面打开时就有数据；之后由宿主的轮询驱动 sync。
+        pi_module_action(module, "sync");
+    }
     return 0;
 }
 
-void pi_module_on_transport_connected(pi_module_handle_t *, uint8_t) {}
+void pi_module_on_transport_connected(pi_module_handle_t *module, uint8_t transport)
+{
+    if (module) module->transport = transport;
+}
 
-int pi_module_on_data(pi_module_handle_t *, uint8_t, const uint8_t *, uint32_t) { return 0; }
+int pi_module_on_data(pi_module_handle_t *module, uint8_t, const uint8_t *payload, uint32_t length)
+{
+    if (!module || !payload || !length) return -1;
+    module->lastStatus.assign(reinterpret_cast<const char *>(payload), length);
+    if (module->services && module->services->emit_event)
+        module->services->emit_event(module->services->context, "status",
+                                     module->lastStatus.c_str());
+    return 0;
+}
 
 void pi_module_on_disconnect_request(pi_module_handle_t *, const char *) {}
 
@@ -248,6 +274,37 @@ int pi_module_action(pi_module_handle_t *module, const char *action)
 {
     if (!module || !action || !module->attached) return -1;
     const std::string name(action);
+
+    // 标准 LAN：命令走业务通道 send_data；格式与 HTTPS RPC 的 body 一致，
+    // 固件的 data_lan 回调会把它原样交给 rpc()。
+    if (module->host.empty()) {
+        if (!module->services || !module->services->send_data) return -1;
+        std::string body;
+        if (name == "enable" || name == "disable") {
+            // 还没有收到过 status：先要一帧，下一次点击才能带上 boot_id。
+            if (module->lastStatus.empty()) {
+                const std::string request = "{\"op\":\"status\"}";
+                return module->services->send_data(module->services->context, module->transport,
+                                                   reinterpret_cast<const uint8_t *>(request.data()),
+                                                   uint32_t(request.size())) == 0 ? 0 : -1;
+            }
+            const std::string boot = jsonString(module->lastStatus, "boot_id");
+            const long revision = std::lround(jsonNumber(module->lastStatus, "revision", 0));
+            body = std::string("{\"op\":\"") + (name == "enable" ? "enable" : "disable")
+                + "\",\"boot_id\":\"" + boot + "\",\"if_revision\":" + std::to_string(revision) + "}";
+        } else if (name == "sync") {
+            body = "{\"op\":\"status\"}";
+        } else {
+            return -1;
+        }
+        const int rc = module->services->send_data(module->services->context, module->transport,
+                                                   reinterpret_cast<const uint8_t *>(body.data()),
+                                                   uint32_t(body.size()));
+        if (module->services->log)
+            module->services->log(rc == 0 ? 3 : 2,
+                (std::string("xiaotian: send_data ") + name + (rc == 0 ? " queued" : " failed")).c_str());
+        return rc == 0 ? 0 : -1;
+    }
 
     std::string body = "{\"op\":\"status\"}";
     if (name == "enable" || name == "disable") {

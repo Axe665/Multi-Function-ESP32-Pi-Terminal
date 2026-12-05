@@ -14,17 +14,17 @@
   ],
   "qt_major": 6,
   "unload_contract": "synchronous-stop-v1",
-  "control_protocol": "pbr1",
-  "data_protocol": "https-json-rpc",
-  "max_payload": 4096,
+  "control_protocol": "pogo-control-v1",
+  "data_protocol": "module-defined-v1",
+  "max_payload": 65532,
   "capabilities": [
-    "network.broker",
-    "device.tls_pin"
+    "ir.read",
+    "record.read"
   ],
   "permissions": [
-    "network.broker"
+    "transport.hotspot_lan"
   ],
-  "network_api": "broker",
+  "network_api": "none",
   "file_api": "none",
   "library": "libxiaotian_module.so",
   "qml_page": "qml/ModulePage.qml",
@@ -45,15 +45,21 @@
         "stale_after": 900,
         "summary": [
           {
-            "fields": ["enabled"],
+            "fields": [
+              "enabled"
+            ],
             "format": "护栏{enabled}"
           },
           {
-            "fields": ["changes"],
+            "fields": [
+              "changes"
+            ],
             "format": "{changes} 次变化"
           },
           {
-            "fields": ["battery_percent"],
+            "fields": [
+              "battery_percent"
+            ],
             "format": "电量 {battery_percent}%"
           }
         ],

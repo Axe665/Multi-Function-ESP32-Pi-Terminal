@@ -69,8 +69,8 @@ table inet $TABLE {
         # 其余私网端口落到底部 tcp reject / 全协议 reject。
         socket cgroupv2 level $level "$cgroup" ip  daddr { 192.168.0.0/16, 10.0.0.0/8, 172.16.0.0/12, 169.254.0.0/16 } udp dport 5353 accept
         socket cgroupv2 level $level "$cgroup" ip6 daddr { fe80::/10, fc00::/7 } udp dport 5353 accept
-        socket cgroupv2 level $level "$cgroup" ip  daddr { 192.168.0.0/16, 10.0.0.0/8, 172.16.0.0/12, 169.254.0.0/16 } tcp dport { 443, 8443 } accept
-        socket cgroupv2 level $level "$cgroup" ip6 daddr { fe80::/10, fc00::/7 } tcp dport { 443, 8443 } accept
+        socket cgroupv2 level $level "$cgroup" ip  daddr { 192.168.0.0/16, 10.0.0.0/8, 172.16.0.0/12, 169.254.0.0/16 } tcp dport { 443, 8443, 4580 } accept
+        socket cgroupv2 level $level "$cgroup" ip6 daddr { fe80::/10, fc00::/7 } tcp dport { 443, 8443, 4580 } accept
 
         # 其余一律拒绝：TCP 回 RST（快速失败，不让界面等超时），UDP 直接丢。
         socket cgroupv2 level $level "$cgroup" meta l4proto tcp counter reject with tcp reset

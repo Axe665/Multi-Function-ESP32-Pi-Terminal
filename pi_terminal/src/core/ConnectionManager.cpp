@@ -419,13 +419,28 @@ void ConnectionManager::attach(const QJsonObject &e) {
     s->profile = profiles_.value(QString::number(s->id)).toObject();
     // 设备绑定（§3.1）：module_uid 可选；存在时必须是 32 hex，格式错拒绝本次
     // attach（旧桥板不带该字段，直接继续，行为与引入本功能前一致）。
-    const QString moduleUid = e.value(QStringLiteral("module_uid")).toString();
+    QString moduleUid = e.value(QStringLiteral("module_uid")).toString();
     if (!moduleUid.isEmpty() && !security::DeviceBinding::validDeviceUid(moduleUid)) {
         qWarning().noquote() << "module attach rejected: invalid module_uid" << instance;
         emit announcement(i18n::t(QStringLiteral("模块指纹格式错误：module_uid 必须是 32 位小写十六进制")));
         return;
     }
+    if (moduleUid.isEmpty()) {
+        // 桥板没上报 module_uid（旧桥板固件/模块没报 MAC）。用实例名派生一个
+        // 稳定指纹，让账户绑定至少可用；它不是桥板认证过的身份，日志明确标注。
+        // 桥板升级并上报 uid 后，这里自动走真实指纹。
+        const QByteArray digest = QCryptographicHash::hash(instance.toUtf8(),
+                                                           QCryptographicHash::Sha256).left(16);
+        moduleUid = QString::fromLatin1(digest.toHex());
+        qWarning().noquote() << "module_uid missing; derived from instance" << instance
+                             << moduleUid.left(8) << "...";
+    }
     const auto moduleConfig = e.value("module_config").toObject();
+    qInfo().noquote() << "Module attach identity:" << instance
+                      << "module_id=" << int(e.value("module_id").toDouble(-1))
+                      << "module_uid=" << (e.value("module_uid").toString().isEmpty()
+                                            ? QStringLiteral("(none)")
+                                            : e.value("module_uid").toString().left(8) + "...");
     // Module-provided configuration is authoritative for data/package lanes.
     // The host profile supplies only local credentials, BLE discovery identity,
     // trust key, and network endpoint details; it cannot override the module.
@@ -603,6 +618,8 @@ void ConnectionManager::connectData(const QSharedPointer<Session> &s) {
             return;
         }
         const QString sessionName = s->instance;
+        qInfo().noquote() << "Session LAN target:" << s->profile.value("address").toString()
+                          << s->profile.value("port").toInt() << "pin_bytes" << pinned.size();
         connect(s->lan, &HotspotLanTransport::identityRejected, this,
                 [this, sessionName](const QString &reason) {
             auto session = sessions_.value(sessionName);
@@ -1006,6 +1023,21 @@ void ConnectionManager::receive(const QString &instance, quint8 t, const QByteAr
 }
 void ConnectionManager::install(const QSharedPointer<Session> &s) {
     if (s->installer) return;
+    // 预装包（product.json 的 profile.preinstalled=true）：随宿主发布的包已经在
+    // <moduleRoot>/<id>/，不需要向固件要 package_get。标准插件路径在
+    // downloading_package 阶段会卡住（旧固件没有内嵌包），所以在这里短路。
+    if (s->profile.value(QStringLiteral("preinstalled")).toBool()) {
+        // 目录名不一定等于 module_id（xiaotian 是 xiaotian-81），按 manifest
+        // 里的 module_id 扫描，和直连分支用同一套查找。
+        const QString dir = findPreinstalledPackage(s->id);
+        if (!dir.isEmpty()) {
+            s->progress = 100;
+            finishInstall(s, dir);
+            return;
+        }
+        state(s, "error", QStringLiteral("预装插件包缺失（module_id=%1）").arg(s->id));
+        return;
+    }
     const auto policy = TransportPolicy::fromProfile(s->profile);
     if (!policy.valid()) { state(s, "error", "未知传输方式或包传输配置"); return; }
     if (!policy.packageUsesDataLane() && s->profile.value("package_url").toString().isEmpty()) {

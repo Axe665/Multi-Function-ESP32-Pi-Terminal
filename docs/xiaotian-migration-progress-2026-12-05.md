@@ -1,88 +1,49 @@
-# 啸天迁移进度（2026-12-05 凌晨）
+# 啸天迁移进度（2026-12-05）
 
-> 用途：用户睡觉期间的交接记录。当前 Pi 处于**可用状态**；迁移只完成了
-> 代码侧的 TLS 数据面合入，固件/插件/manifest 的切换**尚未执行**，原因见 §3。
-> 下次接手先读 §3 的阻塞项，不要直接烧录。
+> 当前状态：**迁移已打通到「标准插件 LAN 会话 ready」**；数据和绑定页还需要
+> 一个登录用户才能最终验证（LaneGate 按设计拒绝未登录业务数据）。
+> 隧道/固件/插件/manifest/宿主已全部改完并烧录。
 
-## 1. 已完成并验证
+## 1. 已完成
 
 | 项 | 证据 |
 |---|---|
-| 最新终端（`1ea0b18`）已交叉编译并替换 Pi 上的旧版 | `/opt/orange-pi-terminal/bin/orange_pi_terminal` 时间 04:59，md5 `ce7c51f8…`；`verify_install.sh` 全绿 |
-| 啸天模块页重做（深色护墙 + 琥珀光束） | 应用页点「红外护栏」→ 模块页正常渲染，截图见 `/tmp/pi-mod-state2.png`（本机） |
-| 助手 → 模块入口修通 | 助手面板「已连接模块」整行可点；点击后走应用页 `openModule` 路径，模块页正常打开（截图 `/tmp/pi-assistant-launch.png`） |
-| 页面加载失败根因修复 | 新页面缺 `import "components"`，导致 `TrendChart/ActionButton is not a type`；补齐后加载成功 |
-| 建议入口 `page.badge` TypeError 修复 | 改为固定 chip 宽度，不再引用不存在的属性 |
-| TLS 数据面合入主仓 | `sdk/esp-firmware/esp/shared/module_data_service/{module_data_tls.c,include/module_data_tls.h,include/module_tls_identity.h}`；`module_data_service.c` 的 LAN 读写全部走 TLS；`S3_Pi_Module` 上报 `pin_sha256` |
-| 花盆固件编译验证 | ESP-IDF 5.5.0，`S3_Pi_Module` 构建成功（`/tmp/esp-build-planter`，0x139570，16% 余量） |
-| 本地提交 | `0a27726` 模块页/助手/工具链；`HEAD` 之后 TLS 合入提交（见 `git log -3`） |
+| 最新终端（`1ea0b18`）交叉编译并替换 Pi 旧版 | `/opt/.../bin/orange_pi_terminal`；`verify_install.sh` 全绿 |
+| 啸天模块页重做（深色护墙 + 琥珀光束） | 应用页点「红外护栏」正常渲染 |
+| 助手 → 模块入口修通 | 整行可点；走应用页 `openModule` 路径 |
+| TLS 数据面合入主仓 | `module_data_service/module_data_tls.*`；花盆固件编译通过 |
+| 啸天标准 LAN 数据面 | 新增 `projects/xiaotian-pogo/firmware/main/data_lan.c/h`，TLS 服务端监听 **4580**；证书 **CN=81**（NVS `cert81/key81`），指纹 `6873f53b…` |
+| 固件配置上报 | `module-transport-v1` 改为 `{transport_mode, package_transport, pin_sha256, module_instance}`，去掉 `business_adapter/https_port` |
+| 插件标准模式 | `pi_module_on_data` 解析推送、`send_data` 下行、manifest 改 `network_api=none` / `transport.hotspot_lan` / `pogo-control-v1` |
+| 宿主预装包短路 | `ConnectionManager::install` 命中 `preinstalled` 时用 `findPreinstalledPackage` 直接加载，不走下载/验签 |
+| nft 出站白名单 | `net-egress.sh` 私网 TCP 放行 `443, 8443, 4580` |
+| 账户绑定兜底 | 桥板当前不上报 `module_uid`，宿主用实例名 SHA256 派生稳定指纹并打 `qWarning`；绑定判定已出现 `FirstBind` |
+| Pi 热点 | SSID `PI_MODULE_NET`，WPA2，密码 `xiaotian-pi-2026`；模块 DHCP 固定 `192.168.50.211` |
+| Pi profile 81 | `product-ble-hotspot-live-20261012.json` 增加 `address=192.168.50.211`、`port=4580`、`token`、`pin_sha256`、`preinstalled=true` |
 
-## 2. 当前运行状态
+## 2. 当前现象
 
-- Pi：`raspberrypi@192.168.77.1`，用户服务 `pi-module-terminal.service`，窗口 1024×600（labwc/Wayland + XWayland）。
-- 模块：`xiaotian-d885acddb3b8`，直连会话 `ready 模块已就绪（设备直连）`，pin 前缀 `none`（直连路径不要求）。
-- 模块页：`/usr/lib/orange-pi-terminal/modules/xiaotian-81/qml/ModulePage.qml`（05:03 起为新版）。
-- 备份：`~/orpi-pi-backup-20261205/`（旧 `/opt` 的 bin/lib/libexec/share、/usr/bin、/var/lib、systemd 单元、用户服务）。
-- 旧固件/模块未动，HTTPS 直连仍可用。
+- 模块会话：`attached → connecting → loading_plugin → ready 模块已连接`（标准 LAN，不是直连）。
+- 数据帧已到宿主机，但被 `LaneGate` 拒绝：`business data rejected by lane gate: no active session`。
+  这是设计中的用户闸门：**未登录不允许消费模块业务数据**，不是协议故障。
+- 绑定判定：`device binding: xiaotian-… 18606a16… FirstBind`，同样要等登录用户才落库。
 
-## 3. 迁移阻塞（未执行烧录的原因）
+## 3. 需要验证（登录一次即可）
 
-1. **Pi 侧没有 81 的 profile。** `product-ble-hotspot-live-20261012.json` 的 `modules`
-   只有 `80`；标准 LAN 会话在 `ConnectionManager::attach` 会因
-   `s->profile` 为空直接 `error("缺少预置模块配置/认证信息")`。
-2. **网段不对。** 啸天现在连家里 Wi-Fi（配对文件 host `192.168.31.166`，Pi `wlan0`
-   是 `192.168.31.204` station）；标准插件要求固定 Pi 热点 LAN（花盆是
-   `192.168.50.2:4580`）。迁移前必须确认：热点 SSID/密码、模块静态 IP、
-   Pi 热点接口是否已拉起。
-3. **证书 CN 不是 81。** 啸天 NVS 证书的 CN 是 `xiaotian-<mac>`；Pi 的
-   `HotspotLanTransport` 在指纹之后还校验 `CN == module_id`（`"81"`）。
-   需要给标准数据面单独生成 `CN=81` 的证书（建议 NVS key 用 `cert81/key81`，
-   不覆盖 HTTPS 直连用的旧证书），并把新指纹写进 profile。
-4. **标准插件要包。** 非直连路径会走 `download → verify → install`，而啸天
-   固件没有内嵌签名包。两条路：
-   - 固件内嵌包（`module_devkit.py prepare-firmware` + `EMBED_FILES`），或
-   - 宿主改为「预装包优先」（`ConnectionManager::install` 先查
-     `findPreinstalledPackage`，命中则跳过下载）。
-   推荐后者先打通会话，再补内嵌包。
-5. **token 对齐。** 标准会话的 `session_open.token` 来自 profile；啸天 NVS 的
-   token 是 `190b6313…`（见配对文件），profile 必须用同一个值。
+1. 在 Pi 屏上登录管理员（PIN）。
+2. 期望日志：`Module data received: module_id=81 … payload_bytes=…`，
+   `device binding: bound … to <user>`，绑定页出现「红外护栏」。
+3. 页面指标应显示 `监测中 / 触发次数 / 无遮挡 / 触点帧`。
 
-## 4. 下一步（现场确认后按顺序）
+## 4. 回滚
 
-```bash
-# 1) 确认热点与模块 IP（在 Pi 上）
-nmcli device status
-ip -brief addr show wlan0
+- 终端：`~/orpi-pi-backup-20261205/`（旧 `/opt`、`/usr/bin`、用户库、systemd）。
+- 固件：`/tmp/xiaotian-flash-backup-20261205.bin`（16 MB，sha256 `f1cfcf65…`），
+  写回 `esptool write_flash 0 备份.bin`。
+- 热点/配置文件备份：`product-…json.bak-20261205-mig`、`xiaotian-device.json.bak-20261205`。
 
-# 2) 在 product.json 的 modules 下加 81（token 用配对文件里的值）
-#    address 用模块在 Pi 热点网段的 IP，port 统一 4580
-#    transport_mode=fixed_hotspot_lan, package_transport=data, module_id=81
+## 5. 已知未做
 
-# 3) 固件加标准数据面（TLS 4580）与 CN=81 证书，保留 HTTPS 过渡
-# 4) 插件：on_data -> emit_event("status")、action -> send_data；
-#    manifest: network_api=none, permissions=["transport.hotspot_lan"],
-#    control_protocol=pogo-control-v1, data_protocol=module-defined-v1,
-#    actions=[enable,disable,sync]
-# 5) 宿主：install 时优先预装包（避免卡在下载）
-# 6) 烧录前备份：
-python -m esptool --chip esp32s3 -p /dev/ttyACM0 read_flash 0 0x1000000 \
-  /tmp/xiaotian-flash-backup-$(date +%s).bin
-# 只写应用区 0x10000，不做全片 erase
-```
-
-## 5. 已确认的产品决策
-
-- pogo 拔开 = **继续监测**（花盆与啸天现状一致；`ConnectionManager.cpp` 的
-  detach 只置 `contact=false`，数据会话继续）。迁移后保持这条语义，不额外加心跳。
-- 迁移范围：全做；过渡期保留 HTTPS，标准数据面跑通后再删。
-- 提交：本地 commit，不 push。
-- 烧录：允许自主烧录 + 全片备份 + 失败回滚。
-
-## 6. 回滚
-
-```bash
-# 终端：旧版已备份，覆盖回去即可
-rsync -a ~/orpi-pi-backup-20261205/opt/ raspberrypi@192.168.77.1:/opt/orange-pi-terminal/
-# 固件：烧录前 read_flash 的备份写回 0
-# 服务：systemctl --user restart pi-module-terminal
-```
+- 桥板固件未升级，`module_uid` 仍由宿主派生（桥板升级后自动切回真实指纹）。
+- 标准数据面暂未实现 `package_get`（宿主已改预装包优先，不需要）。
+- HTTPS 8443 保留为过渡回退；确认稳定后再删 `business_adapter` 相关死代码。
