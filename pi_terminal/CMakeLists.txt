@@ -1011,6 +1011,9 @@ if(BUILD_TESTING)
     target_link_libraries(module_summary_test PRIVATE terminal_core terminal_security
                                                      terminal_i18n Qt6::Test)
     add_test(NAME module_summary_badges COMMAND module_summary_test)
+    # 这几个用例会建 QGuiApplication，Linux 上默认走 xcb；无 DISPLAY 的构建机上
+    # 直接 "could not connect to display" 崩掉。本来就不需要真窗口，统一 offscreen。
+    set_tests_properties(module_summary_badges PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     add_executable(module_records_bench tests/module_records_bench.cpp)
     target_link_libraries(module_records_bench PRIVATE terminal_core terminal_security Qt6::Core)
     add_executable(card_flow_test tests/card_flow_test.cpp)
@@ -1109,7 +1112,8 @@ if(BUILD_TESTING)
         HYPERVISOR_RULES_FILE="${CMAKE_CURRENT_SOURCE_DIR}/config/hypervisor-rules.default.json")
     add_dependencies(performance_budget_test orange_pi_terminal_headless hypervisord)
     add_test(NAME performance_budget COMMAND performance_budget_test)
-    set_tests_properties(performance_budget PROPERTIES LABELS performance TIMEOUT 180)
+    set_tests_properties(performance_budget PROPERTIES LABELS performance TIMEOUT 180
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     # §11.1「72h 无崩溃 / 内存增长≤5%」与 §11.2「24h 崩溃 0 次」的可重复代理：
     # 默认 60 s 持续 IPC（≈660 次请求），断言 daemon 不退出、IPC 不断链、RSS 增长在
@@ -1160,7 +1164,8 @@ if(BUILD_TESTING)
     add_executable(rtc_clock_test tests/rtc_clock_test.cpp)
     target_link_libraries(rtc_clock_test PRIVATE terminal_core_base Qt6::Test)
     add_test(NAME rtc_clock COMMAND rtc_clock_test)
-    set_tests_properties(rtc_clock PROPERTIES LABELS unit TIMEOUT 60)
+    set_tests_properties(rtc_clock PROPERTIES LABELS unit TIMEOUT 60
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     add_executable(hypervisor_integration_test tests/hypervisor_integration_test.cpp)
     target_link_libraries(hypervisor_integration_test PRIVATE terminal_hypervisor Qt6::Test Qt6::Network)
@@ -1353,6 +1358,7 @@ if(BUILD_TESTING)
     add_executable(tls_revocation_test tests/tls_revocation_test.cpp)
     target_link_libraries(tls_revocation_test PRIVATE terminal_core Qt6::Test)
     add_test(NAME tls_revocation COMMAND tls_revocation_test)
+    set_tests_properties(tls_revocation PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     add_executable(module_page_host_test tests/module_page_host_test.cpp)
     target_link_libraries(module_page_host_test PRIVATE terminal_core Qt6::Test Qt6::Qml Qt6::Quick)
