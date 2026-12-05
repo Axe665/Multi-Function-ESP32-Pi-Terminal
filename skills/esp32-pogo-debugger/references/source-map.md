@@ -42,7 +42,7 @@
 - `qml/DesktopPet.qml`、`PetManager.qml`、`src/ui/PetSpriteItem.*`、`PetLibrary.*` 与 `tools/arkpets/`：默认关闭的桌宠彩蛋、角色目录/本机转换、角色级已下载/未下载筛选、已下载模型待机图集预览、单节点图集、质量/大小与逐帧接地；细则见 [桌宠参考](desktop-pets.md)。
 - `src/ui/ViperBrowserController.*` 与 `third_party/Viper-Browser/`：终端基本触屏浏览器服务；主页默认百度。能力边界及有意移除项见 `docs/viper-browser-port.md`，Material 菜单和图标规则见 `docs/pi-ui-regression.md`；不得将 Qt Widgets 主窗口当作终端内浏览器页。
 - `tests/screenshot_regression.py` / `src/app/DiagnosticRunner.cpp`：唯一 UI 场景入口、硬件模糊性能观测与独立过渡帧捕获；脚本区分冷启动预算和场景运行时限，超时保留日志并判失败。不是所有测试脚本都可作为临时文件删除。
-- `tests/shared_runtime_install.py` / `tools/runtime_bundle.py`：安装搬移、资源、依赖闭包与复制边界；helper 无服务控制副作用。
+- `tests/shared_runtime_install.py` / `pi_terminal/tools/runtime_bundle.py`：安装搬移、资源、依赖闭包与复制边界；helper 无服务控制副作用。
 
 ## ESP
 

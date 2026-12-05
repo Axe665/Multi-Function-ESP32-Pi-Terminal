@@ -34,7 +34,7 @@
 
 - **现象**：`/opt/.../network_proxy` 由 system unit 启动时，所有通道返回 `403 channel-off`。
 - **根因**：两条路径用**不同的策略文件**：
-  - system unit：`--policy /run/orpi-net-proxy/policy.json`（开机 drop-in 写入的空策略，默认拒绝）；
+  - system unit：`--policy /run/orpi-net-proxy/policy.json`（开机由主单元 `ExecStartPre` 写入的空策略，默认拒绝）；
   - 应用自拉：`--policy /tmp/runtime-<user>/orange-pi-net-policy.json`（应用实时写入）。
   应用检测到端口已占用后不再写 system 那份策略，于是 system 代理一直“全关”。
 - **修法（当前）**：deb 安装后**不要 enable** `orange-pi-net-proxy`，让应用自己拉代理；
@@ -165,9 +165,10 @@
 
 ## 15. CI 尚未区分 UI 审计与常规用例（**未修**）
 
-- **现象**：`.github/workflows/build-test.yml:61-66` 的注释说「UI 审计要 Xvfb，其余必须全绿」，
-  但命令只 `-E "signed_package_integration"`，实际仍会跑
-  `ui_responsive_touch` / `ui_highdpi_touch`（2026-12-05 起为绿）与 hypervisor 的 perf/soak 长跑用例。
+- **现象**：`.github/workflows/build-test.yml` 的注释与 `ctest` 命令不在一个粒度上：命令只
+  `-E "signed_package_integration"`，实际仍会跑 `ui_responsive_touch` / `ui_highdpi_touch`
+  （2026-12-05 起为绿基线）与 hypervisor 的 perf/soak 长跑用例。
 - **影响**：CI 的「UI 审计失败」与「业务单测失败」混在一个 job 里，定位时要先看日志。
-- **状态**：**未修**；本次只把注释改成与命令一致的事实描述，**没有改 CI 策略**（按任务约束）。
-- **验证**：`sed -n '61,66p' .github/workflows/build-test.yml`。
+- **状态**：**未修**；2026-12-06 只把注释改成与当前命令、当前测试状态一致的事实描述
+  （UI 两条已改为绿基线表述），**没有改 CI 策略**。
+- **验证**：`grep -n -A6 '构建' .github/workflows/build-test.yml`。

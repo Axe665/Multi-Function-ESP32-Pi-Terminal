@@ -60,9 +60,14 @@ scale       = |mean| + 1e-6
 
 - 训练域 metric 用 `telemetry.<domain>.<subject>.<field>`；运行时键是 `<record>.<字段路径>`，
   两者由 `training/metric-map.json` 桥接（§7.1）。
-- `hypervisord` **尚未加载 ONNX**：没有 `OnnxAdviceModel`/`ModelRegistry`/离线状态机，
-  当前建议仍由规则生成。
-- 接入顺序：算法层拆分 → `OnnxAdviceModel` + metadata 校验 → 离线手动推理 → Pi 门槛实测。
+- `hypervisord` **已经加载影子学生模型**：`HypervisorEngine.cpp:519` 从
+  `<models>/shared_student/shared_student_int8.orpi` 载入，`:525` 再尝试 `head_generic.orpi`
+  做 per-metric head；模型参与判定后 `ruleId` 记为 `model.shared_student`，
+  `health` 里能读到 `shared_student_ready`。**加载失败按规则降级**，不影响 daemon 启动。
+- 仍未接入的是 **`trend-mlp.onnx`**（产物未交付，见 `docs/devdocs/117`），以及**文案生成**
+  （走 `advice-270m` GGUF，与本目录的判定模型是两条链路）。
+- `shared_student.onnx`（33.95 MB）不入库，走 GitHub Release `model-v1`；
+  入库的是 INT8 导出 `shared_student_int8.orpi`（19 MB）与 `head_generic.orpi`。
 
 ## trend-mlp（v2.3 §4.3，待训练）
 

@@ -25,7 +25,8 @@ description: 改动 Multi-Function-ESP32-Pi-Terminal 的设置界面（SettingsP
 
 违反任意一条都会被打回：
 
-1. **任何设置界面文字不小于 14px**。
+1. **只用设计规范的四档字阶（20 / 18 / 18 / 17），任何设置界面文字不小于 17px**；
+   `Theme.fontCaption`(12) / `Theme.fontLabel`(14) 在设置页是禁用项（见 `docs/design/settings-design-system.md` §3.1）。
 2. **按钮不能用就变灰**，不要写「暂不可用，因为…」。
 3. **有开关的行不再显示状态**（`Switch` 本身就是状态）。
 4. **选项超过 3 个改 `SettingsPopupSelect`**，≤3 个保留胶囊。
@@ -196,7 +197,7 @@ cd pi_terminal && source scripts/env.sh
 cmake --build build-x86 --parallel 8
 
 cd build-x86
-ctest -L interface --output-on-failure              # 必须 13/13
+ctest -L interface --output-on-failure              # 必须 9/9（数量以 `grep -c 'LABELS "interface"' CMakeLists.txt` 为准）
 ctest -R "ui_responsive_touch|ui_highdpi_touch" --output-on-failure
 ```
 
@@ -223,4 +224,5 @@ Xvfb/xdotool 下点击可能送不进窗口，必要时临时改默认分段，�
 | 版本 | 日期 | 变更 |
 |---|---|---|
 | 1.0 | 2026-12-04 | 首版：30 秒硬规则、组件速查、加设置项流程、常见错误、验证命令 |
-| 1.1 | 2026-12-04 | 按实现校正：`SettingsRowAction` 没有 `text` 属性（示例改为实际条件）；验证基线改为两个 UI 测试当前 FAILED 的事实；「搬 UI ≠ 搬连接」补「关于本机改名」「开发者页桥板输入框」两个案例 |
+| 1.1 | 2026-12-04 | 按实现校正：`SettingsRowAction` 没有 `text` 属性（示例改为实际条件）；「搬 UI ≠ 搬连接」补「关于本机改名」「开发者页桥板输入框」两个案例 |
+| 1.2 | 2026-12-06 | 字阶硬规则由「不小于 14px」改为「不小于 17px、只用四档」（对齐 design v1.3）；`ctest -L interface` 由 13/13 改为当前的 9/9；删掉 1.1 里「UI 测试当前 FAILED」的旧结论（2026-12-05 起两条都是绿基线） |

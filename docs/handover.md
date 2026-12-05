@@ -50,8 +50,9 @@ cmake --build build-x86 --parallel 8
 ## 4. 交叉编译到 Pi
 
 ```sh
-# 解包 SDK（首次）
-cd toolchain/qt-6.5.3-aarch64 && ./sdk/install.sh && cd -
+# 取交叉三件套（首次；分片在 GitHub Release sdk-v1 上，脚本会补齐并校验 SHA256）
+./tools/fetch_artifacts.sh
+# 缺哪件、怎么补：toolchain/qt-6.5.3-aarch64/sdk/verify-sdk.sh 会逐条打印
 
 export ORPI_SYSROOT=$PWD/toolchain/qt-6.5.3-aarch64/dist/sdk/pi-sysroot
 export ORPI_QT_PREFIX=$PWD/toolchain/qt-6.5.3-aarch64/dist/sdk/qt653-arm64
@@ -79,11 +80,15 @@ journalctl --user -u pi-module-terminal -n 20 | grep -E 'STARTUP_READY|kdf-worke
 ## 6. 出 deb
 
 ```sh
-./build_scripts/build_deb.sh            # 封装了 dpkg-buildpackage 的环境变量
+# 两个入口，按目标架构选一个（脚本自己封装 dpkg-buildpackage 的环境变量）
+sudo ./build_scripts/build_deb.sh          # 本机架构（x86_64 开发机 → amd64 包）
+sudo ./build_scripts/build_deb_arm64.sh    # 交叉 arm64（树莓派用）
 ```
 
-产物在仓库上一级目录：`orange-pi-terminal_1.0.0_arm64.deb` 与
-`orange-pi-terminal-dev_1.0.0_arm64.deb`。安装与布局见 `docs/deb-packaging.md`。
+产物在仓库上一级目录，文件名带架构后缀：`orange-pi-terminal_1.0.0_<arch>.deb` 与
+`orange-pi-terminal-dev_1.0.0_<arch>.deb`（`<arch>` = `amd64` 或 `arm64`）。
+两个包都把 Qt 6.5.3 打进 `/opt/orange-pi-terminal/qt`，安装时不需要联网拉 Qt。
+安装与布局见 `docs/deb-packaging.md`。
 
 ## 7. 测试
 

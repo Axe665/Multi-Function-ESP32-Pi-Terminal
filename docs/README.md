@@ -11,8 +11,8 @@
 | [`design/`](design/) | 设计规范 | 改 UI 前读；与实现冲突时以代码为准并在同 PR 修正规范 |
 | 根目录专题文档（`networking.md`、`DEPLOY.md`、`performance.md` 等） | 当前专题 | 按主题引用；带验证日期的数字优先信日期近的 |
 | [`devdocs/`](devdocs/) | **历史开发日志** | 只用于追溯「当时为什么这么改」；描述当时状态，不代表当前实现 |
-| [`archive/`](archive/) | 已归档 | 旧部署快照，仅存档 |
-| 仓库根 `HANDOVER-*.md` | 历史交接 | 仅存档；当前交接看 [`handover.md`](handover.md) |
+| [`archive/`](archive/) | 已归档 | 旧部署快照，仅存档（仓库根的 `archive/` 是固件历史快照，本目录的 `archive/` 是部署记录） |
+| [`agent-handover.md`](agent-handover.md) | **仓库地图** | 接手时先读：目录职责、当前状态、坑；操作步骤看 [`handover.md`](handover.md) |
 
 > 一句话：**当前实现以 `architecture/README.md` + 代码为准；devdocs 里的「已修/未修」都可能已被后续提交推翻。**
 
@@ -23,6 +23,7 @@
 |---|---|
 | [../README.md](../README.md) | 项目定位、架构图、最小上手路径 |
 | [architecture/](architecture/README.md) | 端-边-云架构：v2.3 方案 + **端侧实现状态表**（带 `file:line`）+ 有意偏差 + 真实缺口 |
+| [changes-vs-main.md](changes-vs-main.md) | **本分支相对 `origin/main` 新增了什么**（按用户可感知→工程排序） |
 | [project-code-map.md](project-code-map.md) | 代码结构总览（QML / 源码 / 目录职责） |
 | [native-runtime-modules.md](native-runtime-modules.md) | 主程序与 `libterminal_*` 动态库的边界 |
 
@@ -35,10 +36,10 @@
 | [handover.md](handover.md) | **交接指南**：新机器从零到编译/部署/出 deb |
 | [deb-packaging.md](deb-packaging.md) | DEB 打包：两个包、/opt 布局、构建与校验 |
 | [known-issues.md](known-issues.md) | **已知问题与修复**：GLIBC、worker 路径、代理冲突、fake-IP |
-| [archive/deployment-20261018.md](archive/deployment-20261018.md) | 当前 Pi 的部署与维护细节 |
+| [archive/deployment-20261018.md](archive/deployment-20261018.md) | 2026-10-18 的 Pi 部署快照（**历史**；当前部署看 [DEPLOY.md](DEPLOY.md) 与 `build_scripts/deploy_pi.sh`） |
 | [../build_scripts/](../build_scripts/) | 构建/检查依赖/部署/验证/打包脚本 |
 | [../toolchain/README.md](../toolchain/README.md) | Qt 6.5.3 aarch64 交叉 SDK（完整仓库） |
-| [../sdk/README.md](../sdk/README.md) | ESP 固件完整仓库 |
+| [../esp/README.md](../esp/README.md) | ESP 固件源码入口（根 `esp/`；上游 `#73` 起不再有 `sdk/` 快照目录） |
 | [../module-devkit/docs/ESP-TOOLCHAIN.md](../module-devkit/docs/ESP-TOOLCHAIN.md) | ESP-IDF 5.5.4 工具链安装与构建 |
 
 ## 3. 运行、安全与网络
@@ -87,7 +88,7 @@
 
 - [`devdocs/`](devdocs/)：按日期的轮次记录，含任务清单、评审意见、验证结论；
   下面几条是 2026-11-10 前后的索引，**更晚的轮次看 `devdocs/README.md`**；
-- 最新编号：[`devdocs/135-module-end-to-end-2026-11-14.md`](devdocs/135-module-end-to-end-2026-11-14.md)（现存 114 篇编号）；索引见 [`devdocs/README.md`](devdocs/README.md)。
+- 最新编号：[`devdocs/136-pr-description.md`](devdocs/136-pr-description.md)（编号到 136，现存 115 篇编号文件）；索引见 [`devdocs/README.md`](devdocs/README.md)。
 - P2：[`devdocs/54-p2-sdk-schema-2026-11-09.md`](devdocs/54-p2-sdk-schema-2026-11-09.md)（SDK schema C++ 扫描、SDK 快照同步；**Pi 未实测**）。
 - **当前模型方案**：[`devdocs/61-shared-student-offline-2026-11-10.md`](devdocs/61-shared-student-offline-2026-11-10.md)（算法层 + 单一 25–40MB student（当前 33.95MB），50MB 上限；旧 15KB 方案作废）。
 - 算法/模型分层：[`devdocs/60-algorithm-model-layers-2026-11-10.md`](devdocs/60-algorithm-model-layers-2026-11-10.md)（15 KB 模型太小；先做算法层，再 shared encoder + head）。

@@ -8,11 +8,11 @@
 树莓派触屏终端（Linux + Qt 6.5.3 + QML，C++17），带 ESP32 桥板/模块生态：
 终端是主体，另有固件工程、模块 SDK、契约与打包脚本。全部在本仓库。
 
-- **工作目录**：`/home/yuanzingo/文档/deepseek-harness/default-workspace/Multi-Function-ESP32-Pi-Terminal`
-- **当前分支**：`feat/xiaotian-next`，HEAD `b80be23`
+- **分支**：以 `git branch --show-current` 为准（本文修订时为 `feat/xiaotian-next`）；
+  HEAD 也用 `git rev-parse --short HEAD` 现查，别信文档里的哈希。
 - **远端**：`origin = git@github.com:Axe665/Multi-Function-ESP32-Pi-Terminal.git`；
   仓库另有 `soma` 远端（上游镜像）。
-- `origin/main` = `4aa50a0`，是用户口中的「老库」基线。
+- `origin/main` = `4aa50a0`，是用户口中的「老库」基线；本分支历史从 `ce2e0e6` 分出。
 
 ## 1. 顶层目录（按用途）
 
@@ -21,20 +21,20 @@
 | `pi_terminal/` | **终端主体**（C++ + QML + 测试 + 构建脚本）。日常改动 95% 在这里 |
 | `module-devkit/` | 模块开发包：`module_devkit.py`（打包/校验）、`sdk/`（模块侧 SDK）、`docs/`、`mock-device.py`、`examples/` |
 | `contracts/` | 端云/模块契约：`manifest/`、`wire/`、`model/`、`vendor/`、`SHA256SUMS`、`CHANGELOG.md` |
-| `sdk/esp-firmware/` | ESP 固件工程快照（`esp/` 是工程，`tools/` 是构建脚本） |
+| `esp/` | ESP32 固件工程（控制桥 `S3_PiBridge_LinkIt_Host/`、模块 `S3_Pi_Module/`、`shared/`）；上游 `#73` 起由 `sdk/esp-firmware/` 提升为根目录 |
 | `hardware/` | 外壳/结构件（CAD、Blender 模型等） |
 | `build_scripts/` | 仓库级脚本：`check_deps.sh`、`build_terminal.sh`、`deploy_pi.sh`、`verify_install.sh`、`build_deb.sh`、`test_all.sh` |
-| `debian/`、`deb-packaging/` | 打包（deb）相关 |
+| `debian/` | deb 打包规则、`stage-deb.sh`、postinst；入口脚本在 `build_scripts/build_deb*.sh` |
 | `toolchain/` | Qt 6.5.3 交叉 SDK 的脚本与清单（分片在 GitHub Release，`tools/fetch_artifacts.sh` 拉取） |
 | `docs/` | 全部文档（索引见 §6） |
 | `skills/` | 本仓库内的技能包（如 `pi-settings-ui`），给智能体读的约定 |
 | `third_party/` | 内置依赖（OpenSSL/mbedTLS/SQLCipher、Viper-Browser 等）与补丁 |
-| `archive/`、`_learn/`、`projects/`、`training/`、`models/`、`dist/` | 历史归档、学习/训练材料、模型产物、本地构建产物。**通常不用碰** |
+| `archive/`、`projects/`、`training/`、`models/`、`dist/` | 历史归档、独立产品、训练脚本、模型产物、本地构建产物。**通常不用碰** |
 | `AGENTS.md` | 硬性交付要求（部署、验收、提 PR 前清数据、依赖边界、提交规范） |
 
 ## 2. `pi_terminal/` 结构与关键文件
 
-### 2.1 `pi_terminal/qml/`（96 个 .qml）
+### 2.1 `pi_terminal/qml/`（顶层 92 个 .qml，含子目录共 100 个）
 
 | 文件 | 职责 |
 | :--- | :--- |
@@ -43,7 +43,7 @@
 | `SettingsSection/Row/RowAction/Hint/PopupSelect.qml` | 设置设计系统组件（v1.3，规范见 `docs/design/settings-design-system.md`） |
 | `WeatherTools.qml` / `WeatherEngine.qml` / `WeatherMath.js` | 天气页 / 引擎（多地点、数据源降级、缓存）/ 纯函数解析 |
 | `TimeTools.qml` / `TimeMath.js` / `TimeSync.qml` / `AlarmEngine.qml` / `TimePane.qml` | 时间页 / 纯函数 / 校时 / 闹钟与计时器引擎 / 页内容器 |
-| `MusicPlayer.qml` / `MusicText.qml` / `MusicModeButton.qml` | 音乐播放器（本地离线 + 网易云在线，靠 `music_api/` 的 Node 服务） |
+| `MusicPlayer.qml` / `MusicText.qml` | 音乐播放器（本地离线 + 网易云在线，靠 `music_api/` 的 Node 服务） |
 | `VideoPlayer.qml` / `TvPlayer.qml` / `Browser*.qml` | 视频 / 网络电视 / 浏览器（QtWebEngine，Viper-Browser 内核） |
 | `Theme.qml` / `I18n.qml` / `CarText.qml` / `CarButton.qml` / `IconButton.qml` / `MaterialIcon.qml` | 设计 token / 翻译表（中英）/ 文本 / 按钮 / 图标按钮 / 图标 |
 | `AdviceWidgetsPanel.qml` 等 `Advice*` | 助手（智能建议）面板与模块徽标 |
@@ -67,22 +67,25 @@
 
 ### 2.3 设置分类页（`qml/`，与 `Main.qml` 的 `pageComponents` 一一对应）
 
-`NetworkSettingsPage`、`DisplaySettingsPage`、`PersonalizationSettingsPage`、`SoundSettingsPage`、
-`TimeSyncSettings`（时间：校时/报时两段）、`WeatherSettings`、`BrowserSettingsPage`、
-`UserSettingsPage`、`AdviceSettingsPage`、`SecuritySettingsPage`、`DeveloperSettingsPage`、
-`DeviceModuleSettingsPage`、`AboutDevicePage`。
+分类 key 与标题以 `SettingsPage.qml` 的 `defaultCategories` 为准（13 个）：
+network / display / personal / sound / time / weather / browser / user / advice / security / developer / devices / about。
+
+对应页面组件：`WifiSettings` + `HotspotSettings` + `NetworkPermissionsSettingsPage` + `EdgeCloudSettings`（网络）、
+`DisplaySettingsPage`、`PersonalizationSettingsPage`、`VoiceSettingsPage`（声音）、`TimeSyncSettings`、
+`WeatherSettings`、`BrowserSettingsPage`、`UserSecurityPage`（用户）、`AdviceSettingsPage`、
+`SecuritySettingsPage`、`DeveloperSettingsPage`、`DeviceModuleSettingsPage`、`AboutDevicePage`。
 
 ### 2.4 其它
 
 | 路径 | 说明 |
 | :--- | :--- |
-| `pi_terminal/tests/` | 约 119 个测试源文件：QtTest（`.cpp`）、node 纯函数（`.cjs`）、Python、UI 审计（`run_ui_audit.py`）；ctest 实际注册 **118** 个用例 |
+| `pi_terminal/tests/` | 约 100 个 QtTest 源文件（`.cpp`）+ node 纯函数（`.cjs`）+ Python（契约、schema 工具、UI 审计 `run_ui_audit.py`）；ctest 注册数以 `ctest -N` 为准 |
 | `pi_terminal/scripts/` | `env.sh`（**cmake 前必须 source**）、`build.sh`、`install-music-api.sh`、`run-desktop.sh` |
 | `pi_terminal/music_api/` | 音乐 API 的 Node 服务（`server.cjs`，在线音乐依赖它） |
 | `pi_terminal/modules/` | 模块包（`xiaotian`、`blood_pressure`、`example`…） |
 | `pi_terminal/assets/` | 铃声、字体、图片等运行期资源 |
-| `pi_terminal/CMakeLists.txt` | 唯一构建入口（约 1800 行，含全部 target 与测试注册） |
-| `pi_terminal/build-x86/` | **本机开发构建目录**（Qt 6.5.3 在 `/opt/Qt/6.5.3/gcc_64`） |
+| `pi_terminal/CMakeLists.txt` | 唯一构建入口（约 1720 行，含全部 target 与测试注册） |
+| `pi_terminal/build-x86/` | **本机开发构建目录**（Qt 6.5.3 在 `/opt/Qt/6.5.3/gcc_64`）；preset 生成的目录是 `build-qt653/` |
 | `pi_terminal/build-pi653/`、`build-pi-new/` | 交叉构建目录（aarch64） |
 
 ## 3. 怎么跑（本机 x86）
@@ -123,7 +126,7 @@ cd .. && ./build_scripts/deploy_pi.sh        # 脚本自己 exec sudo 申请提�
 `9` 音乐 · `10` 视频 · `11` 网络电视 · `12` 时间 · `13` 语音音色 · `14` 天气
 （`0` 关闭应用/回主屏；`1`、`5` 无内置页）。
 
-## 5. 当前状态（2026-12-05，接手请先读这段）
+## 5. 当前状态（2026-12-06，接手请先读这段）
 
 1. **天气 / 时间 / 音乐已回退到 `origin/main`（4aa50a0）实现**，提交 `b80be23`。
    - 回退范围（**只回退主页功能板块**）：`WeatherTools/WeatherEngine/WeatherMath`、
@@ -137,8 +140,10 @@ cd .. && ./build_scripts/deploy_pi.sh        # 脚本自己 exec sudo 申请提�
 2. **看板版天气/时间实现已备份**在工作区根：
    `../../board-redesign-backup-2026-12-05/`（含 README 说明来源提交与依赖上下文）。
    不要直接拷回仓库。
-3. 全量测试基线：`ctest` **118 项全绿**；`ui_responsive_touch` / `ui_highdpi_touch` 通过
-   （64 个布局用例、0 error）。改动 QML 后必须保持绿。
+3. 测试基线：`ctest` 里 `ui_responsive_touch` / `ui_highdpi_touch` 是**绿基线**
+   （64 个布局用例、0 error、0 skip），改动 QML 后必须保持绿。
+   已知红项：`schema_tool_contract`（`--strict` 之外的动态 record 用例也判失败，改文档前就红，
+   见 `docs/known-issues.md`）；`module_devkit_sync_check` 已于 2026-12-06 收敛为绿。
 4. 音乐在线播放依赖 `music_api/` 的 Node 服务与网易云登录态；本地离线播放走
    QML `MediaPlayer` + `SystemTools.files/localMusicMetadata`。用户报告「音乐彻底死掉」
    时的直接原因已定位为 `Main.qml` 引用了不存在的信号（回退过程中暴露），当前已修。

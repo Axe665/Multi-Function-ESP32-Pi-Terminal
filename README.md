@@ -118,7 +118,7 @@ flowchart LR
     UI --> Session[连接 / 会话 / 模块管理]
     Session <-->|PBR1 / LinkIt 控制面| Bridge[控制桥 / 模块识别]
     Bridge <--> ESP[ESP32-S3 模块]
-    Session <-->|认证 BLE 或固定热点 LAN / TCP| ESP
+    Session <-->|固定热点 LAN：TLS 1.2+ / TCP 4580| ESP
     ESP --> Sensors[传感器 / 设备侧业务]
     Session --> Verify[包签名 / 哈希 / 架构检查]
     Verify --> Plugin[Pi 原生插件 + QML 页面]
@@ -159,7 +159,9 @@ flowchart LR
 
 #### 控制面与数据面
 
-![PBR1 控制面与认证 BLE/LAN 数据面的职责边界](docs/figures/02_control_data_plane.png)
+![PBR1 控制面与 LAN 数据面的职责边界](docs/figures/02_control_data_plane.png)
+> 数据面当前只有 LAN（TLS 1.2+ / 4580）可用；BLE 通道只有 GATT 分片骨架，
+> 缺宿主强制的 `0xB1` 挑战应答，业务会话到不了 `session_ready`。
 
 #### 会话状态机
 
@@ -227,19 +229,19 @@ python3 -m http.server 8000 --bind 127.0.0.1
 │   └── enclosure/    外壳 CAD、STL / STEP / 3MF、打印和装配资料
 ├── build_scripts/     构建/依赖检查/部署/验证/打包/出 deb
 ├── toolchain/         交叉编译 SDK：Qt 6.5.3 aarch64 完整仓库快照
-├── sdk/               设备固件：ESP 固件完整仓库快照
+├── esp/               ESP32 固件：控制桥、智能盆栽模块、共享组件（ESP-IDF 工程）
 ├── docs/              架构、专项实现、验证记录和项目展示
 ├── tools/             配包、维护、数据生成和文档素材工具
 └── third_party/       Viper、媒体参考代码、GStreamer（头文件 + 运行期插件）等第三方内容
 ```
 
-`toolchain/` 与 `sdk/` 都随主仓分发（不含各自的 `.git`），
+`toolchain/` 随主仓分发（不含自己的 `.git`），`esp/` 就是本仓库的固件工程目录，
 保证下一台开发机不需要再猜版本：
 
 | 目录 | 内容 | 固定版本 |
 |---|---|---|
 | `toolchain/qt-6.5.3-aarch64/` | Qt 6.5.3 aarch64 交叉 SDK 的构建脚本与文档（二进制按需下载） | `d8c0c52` |
-| `esp/` | 桥板 / 模块 ESP-IDF 固件工程（替代旧 `esp/` 引用） | `16aebdd` |
+| `esp/` | 控制桥 / 模块的 ESP-IDF 固件工程（上游 `#73` 起由 `sdk/esp-firmware/` 提升为根目录，并已合入 LAN TLS 数据面） | 随本仓库 |
 
 SDK 交叉包的分片太大，不跟着 git 走，放在 GitHub Release `sdk-v1` 上。
 需要时跑 `./tools/fetch_artifacts.sh` 补齐（自动校验 SHA256），构建脚本缺文件时会自己调它。

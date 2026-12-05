@@ -3,7 +3,10 @@ Ark-Models
 Arknights Spine Models (Excerpt)  
 明日方舟Spine动画小人模型(节选)
 
-**🇨🇳中文** **|** [🌎English](README-eng.md)
+**🇨🇳中文** **|** 🌎English
+
+> 本文件节选自上游 `isHarryh/Ark-Models` 的 `NOTICE.md`（版本与来源见同目录 `SOURCES.json`）；
+> 上游的 `README.md` / `README-eng.md` 未随包分发，故这里不保留指向上游 README 的链接。
 
 ## 状态
 

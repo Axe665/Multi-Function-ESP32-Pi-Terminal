@@ -24,9 +24,9 @@ ctest --test-dir /tmp/opencode/terminal-dev --output-on-failure
 - `terminal_ui` 含 QML/字体/图标/QSB，`terminal_system` 含词库，`initializeTerminalUi()` 保留强引用并注册原生类型。不要把资源再重复编进主程序或遗漏 CMake QML/shader 列表。
 - 主程序变小不代表总安装体积、启动耗时或内存同步减少；按相同编译选项测量，不能引用固定字节数作为永久保证。
 - `shared_runtime_install.py` 验证安装后搬移、三个库实际解析位置、字体/QML、临时构建树复制、拒绝覆盖异版目标；不是要求保留产品旧版备份。
-- `tools/runtime_bundle.py` 的 `copy_runtime()`、`runtime_digest()` 仅处理构建树完整复制、SONAME 链接与组合哈希，不停止服务、不删除目录、不自动生成检查点名称。安装树复制整个前缀，不能把构建树 helper 当成通用安装部署器。
+- `pi_terminal/tools/runtime_bundle.py` 的 `copy_runtime()`、`runtime_digest()` 仅处理构建树完整复制、SONAME 链接与组合哈希，不停止服务、不删除目录、不自动生成检查点名称。安装树复制整个前缀，不能把构建树 helper 当成通用安装部署器。
 - 运行前选取本次成功构建的二进制。不要习惯性启动旧临时预览目录。主程序和库作为同版整体更新，先停止授权范围内的服务，再更新。
-- 当前同步/安装约定见项目 `docs/deployment-20261018.md`。旧的日期硬编码部署入口已移除，不重建或引用它；先现场确认服务入口，资料同步不等于启用新版本。
+- 当前同步/安装约定见项目 `docs/archive/deployment-20261018.md`。旧的日期硬编码部署入口已移除，不重建或引用它；先现场确认服务入口，资料同步不等于启用新版本。
 
 ## ARM64 与真实设备
 
@@ -82,8 +82,8 @@ python3 pi_terminal/tests/screenshot_regression.py \
 
 ## 结果边界与已知限制
 
-- 最近历史设备发布记录见 `docs/deployment-20261018.md` 与对应 checkpoints；实际启用版本、服务和构建指纹须现场复核。主机源码可能已领先该发布，不从旧报告推断当前设备状态，也不为更新文档擅自连接设备。skill 不固化逐轮日志、PID、短暂在线状态或安装 SHA。
+- 最近历史设备发布记录见 `docs/archive/deployment-20261018.md` 与对应 checkpoints；实际启用版本、服务和构建指纹须现场复核。主机源码可能已领先该发布，不从旧报告推断当前设备状态，也不为更新文档擅自连接设备。skill 不固化逐轮日志、PID、短暂在线状态或安装 SHA。
 - 默认运行 `ctest --test-dir <host-build> --output-on-failure`，包括桌宠/管理/工作进程、文本、协议、音乐事务/API/HTTP seek、运行模型、启动层、插件、安装搬移、签名会话与普通/高 DPI UI 审计。选定子集时明确列出排除项，不能再把旧全局 UI 失败视为永久豁免。
 
 当前 Arkpets 代码的 `TerminalRuntime.cpp`、`GuiAudit.cpp` 与其他副本不同；运行前必须核对审计等待、状态隔离、警告捕获和断言的实际实现，不假定已具备其他分支的审计修正。音乐页是否延迟布局也以当前 `MusicPlayer.qml` 为准；隐藏页布局警告不能按旧修复结论忽略。回归同时查报告和启动日志，不全局屏蔽警告或删除测试来“全绿”。
-Pi 硬件 OpenGL 的部分场景已有验收记录，见 `docs/deployment-20261018.md`；真实 USB 热插拔/挂载、在线媒体 seek、实体触摸与持续性能仍需单独验证。不能把历史设备在线信息或旧测试成功当成本次结果。
+Pi 硬件 OpenGL 的部分场景已有验收记录，见 `docs/archive/deployment-20261018.md`；真实 USB 热插拔/挂载、在线媒体 seek、实体触摸与持续性能仍需单独验证。不能把历史设备在线信息或旧测试成功当成本次结果。

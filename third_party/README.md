@@ -60,9 +60,10 @@ gst-inspect-1.0 playbin
 
 ## 内置开发依赖（`deps/`）
 
-`deps/<arch>/` 是从发行版 `-dev` 包解出来的 OpenSSL / mbedTLS / SQLCipher 头文件与
-库，供**没有系统开发包**的机器编译。当前只放了 `x86_64-linux-gnu/`；目标机（Pi）
-直接用系统包，不需要这一份。
+`deps/` 是从发行版 `-dev` 包解出来的 OpenSSL / mbedTLS / SQLCipher 头文件与库，
+供**没有系统开发包**的机器编译。布局是 `deps/{include,lib,share}`，其中多架构库落在
+`deps/lib/x86_64-linux-gnu/`（不是 `deps/<arch>/`）。目标机（Pi）直接用系统包，
+交叉构建时用 sysroot 里那一份，不需要内置这份 x86_64 副本。
 
 `pi_terminal/CMakeLists.txt` 通过 `TERMINAL_VENDOR_DEPS` 自动发现，不需要设置
 `CMAKE_PREFIX_PATH`。

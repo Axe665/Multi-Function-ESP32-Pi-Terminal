@@ -1,6 +1,9 @@
 # 原生 Qt/QML 网页方向轮盘（重做版）
 
-本目录是与终端 Qt Quick/WebEngineView 架构一致的独立新实现，不修改原仓库文件。
+**已并入主仓**：`pi_terminal/qml/BrowserWheel.qml`、`DirectionWheel.qml`、`ContextScroll.js` 是它的正式归宿
+（`CMakeLists.txt` 已注册 QML 模块，`Main.qml` 的浏览器页在用）。本目录保留原型、回归用例与设计来由，
+不再是一份「待接入的独立实现」——改行为请改主仓那份。
+
 上级 HTML 原型不是本实现的依赖，也不作为原生验收证据。
 
 ## 文件与接口

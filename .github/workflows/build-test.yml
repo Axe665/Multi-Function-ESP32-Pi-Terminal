@@ -58,9 +58,10 @@ jobs:
         run: cmake -S pi_terminal -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
       - name: 构建
         run: cmake --build build --parallel 4
-      # 事实（2026-12-04）：命令只排除 signed_package_integration（需要签名包与安装环境），
+      # 事实（2026-12-06）：命令只排除 signed_package_integration（需要签名包与安装环境），
       # 其余注册用例全跑，包括：
-      #   - ui_responsive_touch / ui_highdpi_touch（当前 FAILED，软键盘断言，见 known-issues #9）
+      #   - ui_responsive_touch / ui_highdpi_touch（2026-12-05 起为绿基线：软键盘断言时序已修，
+      #     64 个布局用例 0 error、0 skip；背景见 docs/known-issues.md #9）
       #   - hypervisor_perf / hypervisor_soak 等长跑用例
       # 也就是说，CI 目前**没有**把「UI 审计」与「常规单测」分开；任一失败都会让 job 变红。
       # 不要按注释以为 UI 用例被排除。

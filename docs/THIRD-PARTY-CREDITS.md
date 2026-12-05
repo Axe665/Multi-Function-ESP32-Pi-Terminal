@@ -36,7 +36,7 @@ WebEngineWidgets, Widgets。
 
 | 命令 | 用途 | 证据 |
 |---|---|---|
-| `nft` | 内核出站白名单（按 cgroup 放行 34001–34007） | `pi_terminal/packaging/net-egress.sh:42`、`orpi-egress.service:14` |
+| `nft` | 内核出站白名单（按 cgroup 放行本地代理端口 34001–34008） | `pi_terminal/packaging/net-egress.sh:26`（`PROXY_PORTS`）、`orpi-egress.service:14` |
 | `python3` | 桌宠图集转换、模块包校验、安装 helper | `PetLibrary.cpp:94`、`PackageReceiver.cpp:61`、`ConnectionManager.cpp:792` |
 | `espeak-ng` | 中文语音回退（`-v cmn-latn-pinyin`） | `SystemTools.cpp:379,1385` |
 | `flite_zh` | 中文语音主引擎（随包自建） | `SystemTools.cpp:1165,1261,1376` |
@@ -131,7 +131,7 @@ WebEngineWidgets, Widgets。
 | best-fan/iptv-sources | 网络电视源（74 条 m3u8） | `pi_terminal/assets/tv/china.json:2`、`SOURCE.md:26-30` | **第三方聚合、非官方授权、仅个人使用** |
 | gitee / imgur | 台标图片 | `assets/tv/china.json:12,30,47` | 仅显示用途 |
 | raw.githubusercontent.com / api.github.com | 桌宠模型下载 | `character_worker.py:25,48,159` | — |
-| repo.maven.apache.org | Spine 转换器 JAR | `deb-packaging/dependencies.md:52` | 哈希锁定 |
+| repo.maven.apache.org | Spine 转换器 JAR | `pi_terminal/tools/arkpets/runtime-lock.json` | 哈希锁定 |
 | 边端私域（`ORANGE_PI_EDGE_URL`） | 配对兑换 `/api/v1/pair/redeem` | `TerminalApplication.cpp:596-607` | 自建服务 |
 | L1-out（`ORANGE_PI_L1OUT_ENDPOINT`） | `/v1/model/trend`、`/v1/cert/renew` | `L1OutClient.cpp:212,265,352` | 自建服务 |
 | MQTT 8883（TLS+mTLS） | 模块上行 | `HypervisorOutboxSender.cpp:99-117` | 自建 Broker |

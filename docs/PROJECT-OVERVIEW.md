@@ -44,7 +44,7 @@
 |---|---|---:|
 | `pi_terminal/` | 宿主程序：C++ 源码、QML、测试、打包、模型、语音资源 | ~355 MB |
 | `third_party/` | 内置依赖：VLC 封装、llama、SQLCipher、OpenSSL、LVGL 等 | ~122 MB |
-| `sdk/esp-firmware/` | ESP 固件工程快照：桥板、模块 SDK、示例 | ~35 MB |
+| `esp/` | ESP32 固件工程：控制桥、智能盆栽模块、共享组件（上游 `#73` 起为根目录，不再有 `sdk/` 快照） | ~35 MB |
 | `module-devkit/` | 模块开发套件：模板、示例（盆栽/床边/血压）、SDK 组件 | ~18 MB |
 | `hardware/` | 3D 打印外壳、支架、装配图（STL / CAD） | ~16 MB |
 | `docs/` | 文档：部署、网络、设备页、已知问题、代码地图、图片 | ~10 MB |
@@ -53,10 +53,9 @@
 | `build_scripts/` | 依赖检查、部署、验收、出 deb | ~76 KB |
 | `contracts/` | 端-边-云数据契约（`orpi.telemetry.v1`） | ~68 KB |
 | `training/` | 端侧模型的训练脚本与配置 | ~48 KB |
-| `archive/` | 已弃用的历史实现（啸天 mock 等），不参与构建 | ~48 KB |
-| `debian/` `deb-packaging/` | Debian 打包规则与布局 | 小 |
+| `archive/` | 历史快照（2026-10-18 的模块交接包、啸天围界 mock），不参与构建 | ~1.9 MB |
+| `debian/` | Debian 打包规则与安装后置脚本 | 小 |
 | `toolchain/` `dist/` | 交叉编译 SDK（`dist/sdk` 约 3.1 GB，**不入库**） | — |
-| `_learn/` | 接入记录与真机截图（内部资料，可作文档素材） | ~532 KB |
 
 **不入库**（`.gitignore` 已排除，clone 后需要单独获取）：
 
@@ -228,11 +227,10 @@ ctest --test-dir build-x86 -R "ui_responsive_touch|ui_highdpi_touch"   # 每个 
 
 ## 九、给组员的建议分工
 
-- **写产品/功能文档**：从本文第四节出发，配合 `docs/DEVICE_PAGES.md` 与真机截图
-  （`_learn/shots/`、`docs/figures/`）。
+- **写产品/功能文档**：从本文第四节出发，配合 `docs/DEVICE_PAGES.md` 与真机截图（`docs/figures/`）。
 - **写技术方案**：`docs/architecture/` + `contracts/` + `module-devkit/docs/`。
   架构文档的状态表已于 2026-12-04 按代码重写，引用前先看表里的 `file:line`。
 - **写操作手册**：`docs/DEPLOY.md` + `build_scripts/`，以 `verify_install.sh` 的输出为准。
-- **写测试报告**：`ctest` 的 108 条 + UI 审计每个用例 51 cases（当前两个 UI 用例 FAILED），失败项根因见
-  [`known-issues.md`](known-issues.md) 第 9 节。
+- **写测试报告**：`ctest` 全量 + UI 审计每个用例 64 个布局用例（2026-12-05 起 `ui_responsive_touch` /
+  `ui_highdpi_touch` 都是 Passed、0 error、0 skip），历史失败根因见 [`known-issues.md`](known-issues.md) 第 9 节。
 - **做演示材料**：`hardware/` 的 STL、`docs/showcase/` 的 WebGL 预览、真机截图。

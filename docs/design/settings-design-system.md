@@ -413,19 +413,20 @@ cd pi_terminal && source scripts/env.sh
 cmake --build build-x86 --parallel 8
 
 cd build-x86
-ctest -L interface --output-on-failure          # 必须 13/13
+ctest -L interface --output-on-failure          # 必须 9/9（数量以 CMakeLists 里 LABELS "interface" 为准）
 ctest -R "ui_responsive_touch|ui_highdpi_touch" --output-on-failure
 ```
 
-2026-12-04 审计时点的实测结果（`pi_terminal/build-x86/Testing/Temporary/LastTest.log`）：
+2026-12-05 修复后的实测结果（详见 `docs/known-issues.md` #9）：
 
-- `ui_responsive_touch` 与 `ui_highdpi_touch` **当前都是 FAILED**；
-- 每个用例输出 `51 layout cases; 1 errors; 0 skipped; touch=pass`；
-- 错误原文：`UI_AUDIT: Focusing a page input did not raise the on-screen keyboard`
-  （断言在 `pi_terminal/tests/GuiAudit.cpp:1077`）。
+- `ui_responsive_touch` 与 `ui_highdpi_touch` **都是 Passed**，这两条现在是**绿基线**；
+- 每个用例输出 `64 layout cases; 0 errors; 0 skipped`，截图 45 / 48 张；
+- 原失败原因不是键盘坏了，而是审计时序：页内链接触摸用例把 fixture 标签导航到不可达地址，
+  软键盘探针在同一个标签上跑，字符投递前标签已被换掉。修法是在 `GuiAudit.cpp`
+  的键盘探针前重新灌回 fixture 并等 `url` 回到 `data:text/html`。
 
-**修复中；修复前不得把这两个用例当作绿基线**，也不接受这条断言之外的新增错误。
-（同一次 `ctest` 里 `runtime_models_state_files` 也失败，与本文件无关，见 `docs/known-issues.md`。）
+**改完 QML 必须保持绿**；红了要查，不要当「历来如此」跳过，也不接受新增错误。
+（同一次 `ctest` 里的 `runtime_models_state_files` 仍是既有失败，与本文件无关，见 `docs/known-issues.md` #10。）
 
 视觉核对用内置截图（Xvfb 下 xdotool 可能送不进点击，必要时临时改默认分段，抓完立刻回滚）：
 

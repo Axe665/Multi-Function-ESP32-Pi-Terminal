@@ -46,15 +46,17 @@ cmake --install /tmp/opencode/terminal-release --prefix /path/to/prefix
 相邻库使用 `$ORIGIN` 查找彼此。QML、字体、图标和词库已嵌入相应动态库，不依赖源码目录。
 原有音乐 API 的 `libexec` 安装规则继续保留。Qt、Node.js、ffmpeg 和 udisks2 等系统依赖不变。
 
-P0 安全链路（`pbr-secure-v1`）在 Pi 侧需要 mbedtls 开发头文件，用于 ECDSA P-256、X25519、HKDF-SHA256 与 ChaCha20-Poly1305。这些**不是现有依赖**，构建时按需供应：
+P0 安全链路（`pbr-secure-v1`）用到 mbedtls 的 ECDSA P-256、X25519、HKDF-SHA256 与 ChaCha20-Poly1305。
+**mbedtls 已经内置**：`third_party/deps/{include,lib/x86_64-linux-gnu}` 里有 2.28.8 的头文件与
+`libmbedtls/libmbedcrypto/libmbedx509`，`CMakeLists.txt:158` 默认就把它当 `MBEDTLS_ROOT`，
+不需要额外安装。要换版本才需要覆盖：
 
 ```sh
-apt download libmbedtls-dev          # 免 sudo，解包到仓库外路径
-dpkg-deb -x libmbedtls-dev_*.deb /path/to/mbedtls-sdk
-cmake ... -DMBEDTLS_ROOT=/path/to/mbedtls-sdk/usr
+cmake ... -DMBEDTLS_ROOT=/path/to/mbedtls-prefix   # 需含 include/ 与 lib/
 ```
 
-不要把 mbedtls 头文件 vendored 进 `third_party/`：Pi 目标的 ARM64 sysroot 需要同一版本，vendored 会产生两套漂移。系统若已装 `libmbedtls-dev` 可直接用，无需解包。
+交叉构建 arm64 时用 sysroot 里同一份 mbedtls 版本（`debian/control` 依赖 `libmbedx509-1`），
+不要让它和内置的 x86_64 副本混用。系统若另有 `libmbedtls-dev`，只在覆盖 `MBEDTLS_ROOT` 时才生效。
 搬移安装目录时必须搬移整个前缀，不能只搬移 `bin/`。
 
 `pi_terminal/tools/runtime_bundle.py` 仅提供构建树依赖闭包复制与组合哈希，不执行服务切换、删除目录或自动归档。
@@ -66,6 +68,6 @@ cmake ... -DMBEDTLS_ROOT=/path/to/mbedtls-sdk/usr
 - 原生测试直接链接实际运行的共享库，不再重复编译另一份服务源码。
 - `shared_runtime_install` 验证安装后搬移目录、共享库解析、QML/字体资源和部署副本。
 - `tests/screenshot_regression.py` 继续用于文件管理、编辑器、输入法、媒体和快捷面板。
-- 当前验收见 `docs/deployment-20261018.md` 与 `docs/blur-performance.md`：Pi Qt 6.4.2 / VC4 硬件 OpenGL 已有分场景验证。
+- 当前验收见 `docs/archive/deployment-20261018.md` 与 `docs/blur-performance.md`：Pi Qt 6.5.3 / VC4 硬件 OpenGL 已有分场景验证。
   真实 USB 挂载、实体触摸与在线 seek 仍需单独验收；最大化整体 FPS 未证明稳定提升。
-- `ui_responsive_touch` 和 `ui_highdpi_touch` 曾出现字号/透明度基线问题及隐藏音乐布局循环超时；当前 Arkpets 代码仍需按实际日志核对布局/字体警告。保留完整测试，不以历史结果永久排除或宣称通过。
+- `ui_responsive_touch` 和 `ui_highdpi_touch` 曾在字号/透明度基线上失败；2026-12-05 起两条都是 Passed（64 layout cases、0 errors、0 skip），可以当绿基线（见 `docs/known-issues.md` #9）。

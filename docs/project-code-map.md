@@ -1,10 +1,10 @@
 # 项目代码结构图（QML / 源码总览）
 
 > 自动生成。重新盘点并更新本文：`python3 tools/generate_project_code_map.py`。
-> 生成时间：2026-12-04 13:30（本地时区）。
+> 生成时间：2026-12-06 01:13（本地时区）。
 > 文件清单包含仓库内维护的代码/构建脚本，排除 `.git`、`node_modules`、`__pycache__`、构建输出及非代码素材/配置。
-> `third_party/` 按子目录汇总；其余目录逐文件列出。
-> **ESP32 固件（`esp/`）不在本仓库**，位于独立仓库 `gggitj/ESP-Modular-Terminal-Service`；本文只在维护者本地并存时才会列出该目录。
+> `third_party/`、`archive/`、ESP-IDF `managed_components/` 与 LVGL 运行时按子目录汇总；其余目录逐文件列出。
+> ESP32 固件就在本仓库的根目录 `esp/`（上游 `#73` 起不再有 `sdk/` 快照目录），下一节按固件工程列出。
 
 ## 架构简图
 
@@ -45,19 +45,20 @@ flowchart LR
     Hv --> L1Out[L1OutClient → 本机 34007 advice 通道]
     Pages --> Perf[PerformanceMonitor → PerformanceOverlay HUD]
     CoreCpp --> Wire[src/transport + src/protocol]
-    Wire --> Esp[esp：桥接器 / Pi 模块 / 共享组件<br/>（独立 ESP 仓库）]
+    Wire --> Esp[esp：桥接器 / Pi 模块 / 共享组件]
     MusicCpp --> Node[music_api：第三方 API adapter]
 ```
 
 ## 所有代码文件
 
-共 **3833 个**代码/构建脚本文件（不含依赖目录 `node_modules`）。下列清单按仓库目录列出，`third_party/` 按子目录汇总：
+共 **3623 个**代码/构建脚本文件（不含依赖目录 `node_modules`）。下列清单按仓库目录列出，vendored 子树按目录汇总：
 
-### `build_scripts/`（13 个）
+### `build_scripts/`（14 个）
 
 ```text
 build_scripts/build_all_esp32.sh
 build_scripts/build_deb.sh
+build_scripts/build_deb_arm64.sh
 build_scripts/build_esp32.sh
 build_scripts/build_pi_module.sh
 build_scripts/build_pi_module_variant.sh
@@ -71,10 +72,11 @@ build_scripts/test_terminal.sh
 build_scripts/verify_install.sh
 ```
 
-### `docs/`（8 个）
+### `docs/`（9 个）
 
 ```text
 docs/architecture/端边云架构图-v2.3.html
+docs/archive/端边云-v2.2/端边云架构图-v2.2.html
 docs/build_technical_word.py
 docs/devdocs/team-work-dependency-diagram.html
 docs/pbr-secure-v1/build_mbedtls_host.sh
@@ -93,7 +95,7 @@ hardware/enclosure/scripts/pack_v32.py
 hardware/enclosure/scripts/rebuild_v32.py
 ```
 
-### `module-devkit/`（497 个）
+### `module-devkit/`（142 个）
 
 ```text
 module-devkit/ai_guide.py
@@ -130,364 +132,6 @@ module-devkit/examples/smart-planter/firmware/components/lcd_st7789/CMakeLists.t
 module-devkit/examples/smart-planter/firmware/components/lcd_st7789/include/lcd_rgb565.h
 module-devkit/examples/smart-planter/firmware/components/lcd_st7789/include/lcd_st7789.h
 module-devkit/examples/smart-planter/firmware/components/lcd_st7789/lcd_st7789.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/CMakeLists.txt
-module-devkit/examples/smart-planter/firmware/components/lvgl/lv_conf_template.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/lvgl.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/core/lv_disp.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/core/lv_disp.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/core/lv_event.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/core/lv_event.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/core/lv_group.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/core/lv_group.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/core/lv_indev.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/core/lv_indev.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/core/lv_indev_scroll.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/core/lv_indev_scroll.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/core/lv_obj.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/core/lv_obj.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/core/lv_obj_class.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/core/lv_obj_class.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/core/lv_obj_draw.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/core/lv_obj_draw.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/core/lv_obj_pos.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/core/lv_obj_pos.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/core/lv_obj_scroll.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/core/lv_obj_scroll.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/core/lv_obj_style.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/core/lv_obj_style.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/core/lv_obj_style_gen.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/core/lv_obj_style_gen.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/core/lv_obj_tree.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/core/lv_obj_tree.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/core/lv_refr.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/core/lv_refr.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/core/lv_theme.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/core/lv_theme.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/arm2d/lv_gpu_arm2d.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/arm2d/lv_gpu_arm2d.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/lv_draw.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/lv_draw.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/lv_draw_arc.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/lv_draw_arc.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/lv_draw_img.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/lv_draw_img.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/lv_draw_label.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/lv_draw_label.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/lv_draw_layer.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/lv_draw_layer.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/lv_draw_line.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/lv_draw_line.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/lv_draw_mask.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/lv_draw_mask.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/lv_draw_rect.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/lv_draw_rect.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/lv_draw_transform.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/lv_draw_transform.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/lv_draw_triangle.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/lv_draw_triangle.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/lv_img_buf.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/lv_img_buf.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/lv_img_cache.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/lv_img_cache.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/lv_img_decoder.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/lv_img_decoder.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/nxp/pxp/lv_draw_pxp.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/nxp/pxp/lv_draw_pxp.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/nxp/pxp/lv_draw_pxp_blend.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/nxp/pxp/lv_draw_pxp_blend.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/nxp/pxp/lv_gpu_nxp_pxp.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/nxp/pxp/lv_gpu_nxp_pxp.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/nxp/pxp/lv_gpu_nxp_pxp_osa.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/nxp/pxp/lv_gpu_nxp_pxp_osa.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/nxp/vglite/lv_draw_vglite.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/nxp/vglite/lv_draw_vglite.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/nxp/vglite/lv_draw_vglite_arc.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/nxp/vglite/lv_draw_vglite_arc.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/nxp/vglite/lv_draw_vglite_blend.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/nxp/vglite/lv_draw_vglite_blend.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/nxp/vglite/lv_draw_vglite_line.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/nxp/vglite/lv_draw_vglite_line.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/nxp/vglite/lv_draw_vglite_rect.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/nxp/vglite/lv_draw_vglite_rect.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/nxp/vglite/lv_vglite_buf.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/nxp/vglite/lv_vglite_buf.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/nxp/vglite/lv_vglite_utils.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/nxp/vglite/lv_vglite_utils.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/renesas/lv_gpu_d2_draw_label.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/renesas/lv_gpu_d2_ra6m3.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/renesas/lv_gpu_d2_ra6m3.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/sdl/lv_draw_sdl.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/sdl/lv_draw_sdl.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/sdl/lv_draw_sdl_arc.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/sdl/lv_draw_sdl_bg.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/sdl/lv_draw_sdl_composite.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/sdl/lv_draw_sdl_composite.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/sdl/lv_draw_sdl_img.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/sdl/lv_draw_sdl_img.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/sdl/lv_draw_sdl_label.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/sdl/lv_draw_sdl_layer.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/sdl/lv_draw_sdl_layer.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/sdl/lv_draw_sdl_line.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/sdl/lv_draw_sdl_mask.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/sdl/lv_draw_sdl_mask.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/sdl/lv_draw_sdl_polygon.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/sdl/lv_draw_sdl_priv.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/sdl/lv_draw_sdl_rect.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/sdl/lv_draw_sdl_rect.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/sdl/lv_draw_sdl_stack_blur.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/sdl/lv_draw_sdl_stack_blur.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/sdl/lv_draw_sdl_texture_cache.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/sdl/lv_draw_sdl_texture_cache.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/sdl/lv_draw_sdl_utils.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/sdl/lv_draw_sdl_utils.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/stm32_dma2d/lv_gpu_stm32_dma2d.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/stm32_dma2d/lv_gpu_stm32_dma2d.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/sw/lv_draw_sw.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/sw/lv_draw_sw.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/sw/lv_draw_sw_arc.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/sw/lv_draw_sw_blend.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/sw/lv_draw_sw_blend.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/sw/lv_draw_sw_dither.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/sw/lv_draw_sw_dither.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/sw/lv_draw_sw_gradient.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/sw/lv_draw_sw_gradient.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/sw/lv_draw_sw_img.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/sw/lv_draw_sw_layer.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/sw/lv_draw_sw_letter.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/sw/lv_draw_sw_line.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/sw/lv_draw_sw_polygon.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/sw/lv_draw_sw_rect.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/sw/lv_draw_sw_transform.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/swm341_dma2d/lv_gpu_swm341_dma2d.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/draw/swm341_dma2d/lv_gpu_swm341_dma2d.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/layouts/flex/lv_flex.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/layouts/flex/lv_flex.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/layouts/grid/lv_grid.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/layouts/grid/lv_grid.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/layouts/lv_layouts.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/libs/bmp/lv_bmp.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/libs/bmp/lv_bmp.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/libs/ffmpeg/lv_ffmpeg.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/libs/ffmpeg/lv_ffmpeg.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/libs/freetype/lv_freetype.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/libs/freetype/lv_freetype.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/libs/fsdrv/lv_fs_fatfs.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/libs/fsdrv/lv_fs_littlefs.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/libs/fsdrv/lv_fs_posix.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/libs/fsdrv/lv_fs_stdio.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/libs/fsdrv/lv_fs_win32.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/libs/fsdrv/lv_fsdrv.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/libs/gif/gifdec.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/libs/gif/gifdec.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/libs/gif/lv_gif.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/libs/gif/lv_gif.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/libs/lv_libs.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/libs/png/lodepng.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/libs/png/lodepng.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/libs/png/lv_png.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/libs/png/lv_png.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/libs/qrcode/lv_qrcode.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/libs/qrcode/lv_qrcode.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/libs/qrcode/qrcodegen.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/libs/qrcode/qrcodegen.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/libs/rlottie/lv_rlottie.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/libs/rlottie/lv_rlottie.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/libs/sjpg/lv_sjpg.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/libs/sjpg/lv_sjpg.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/libs/sjpg/tjpgd.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/libs/sjpg/tjpgd.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/libs/sjpg/tjpgdcnf.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/libs/tiny_ttf/lv_tiny_ttf.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/libs/tiny_ttf/lv_tiny_ttf.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/libs/tiny_ttf/stb_rect_pack.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/libs/tiny_ttf/stb_truetype_htcw.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/lv_extra.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/lv_extra.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/others/fragment/lv_fragment.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/others/fragment/lv_fragment.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/others/fragment/lv_fragment_manager.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/others/gridnav/lv_gridnav.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/others/gridnav/lv_gridnav.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/others/ime/lv_ime_pinyin.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/others/ime/lv_ime_pinyin.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/others/imgfont/lv_imgfont.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/others/imgfont/lv_imgfont.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/others/lv_others.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/others/monkey/lv_monkey.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/others/monkey/lv_monkey.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/others/msg/lv_msg.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/others/msg/lv_msg.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/others/snapshot/lv_snapshot.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/others/snapshot/lv_snapshot.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/themes/basic/lv_theme_basic.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/themes/basic/lv_theme_basic.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/themes/default/lv_theme_default.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/themes/default/lv_theme_default.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/themes/lv_themes.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/themes/mono/lv_theme_mono.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/themes/mono/lv_theme_mono.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/widgets/animimg/lv_animimg.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/widgets/animimg/lv_animimg.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/widgets/calendar/lv_calendar.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/widgets/calendar/lv_calendar.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/widgets/calendar/lv_calendar_header_arrow.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/widgets/calendar/lv_calendar_header_arrow.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/widgets/calendar/lv_calendar_header_dropdown.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/widgets/calendar/lv_calendar_header_dropdown.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/widgets/chart/lv_chart.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/widgets/chart/lv_chart.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/widgets/colorwheel/lv_colorwheel.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/widgets/colorwheel/lv_colorwheel.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/widgets/imgbtn/lv_imgbtn.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/widgets/imgbtn/lv_imgbtn.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/widgets/keyboard/lv_keyboard.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/widgets/keyboard/lv_keyboard.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/widgets/led/lv_led.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/widgets/led/lv_led.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/widgets/list/lv_list.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/widgets/list/lv_list.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/widgets/lv_widgets.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/widgets/menu/lv_menu.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/widgets/menu/lv_menu.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/widgets/meter/lv_meter.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/widgets/meter/lv_meter.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/widgets/msgbox/lv_msgbox.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/widgets/msgbox/lv_msgbox.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/widgets/span/lv_span.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/widgets/span/lv_span.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/widgets/spinbox/lv_spinbox.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/widgets/spinbox/lv_spinbox.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/widgets/spinner/lv_spinner.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/widgets/spinner/lv_spinner.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/widgets/tabview/lv_tabview.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/widgets/tabview/lv_tabview.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/widgets/tileview/lv_tileview.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/widgets/tileview/lv_tileview.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/widgets/win/lv_win.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/extra/widgets/win/lv_win.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/font/lv_font.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/font/lv_font.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/font/lv_font_dejavu_16_persian_hebrew.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/font/lv_font_fmt_txt.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/font/lv_font_fmt_txt.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/font/lv_font_loader.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/font/lv_font_loader.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/font/lv_font_montserrat_10.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/font/lv_font_montserrat_12.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/font/lv_font_montserrat_12_subpx.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/font/lv_font_montserrat_14.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/font/lv_font_montserrat_16.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/font/lv_font_montserrat_18.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/font/lv_font_montserrat_20.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/font/lv_font_montserrat_22.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/font/lv_font_montserrat_24.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/font/lv_font_montserrat_26.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/font/lv_font_montserrat_28.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/font/lv_font_montserrat_28_compressed.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/font/lv_font_montserrat_30.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/font/lv_font_montserrat_32.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/font/lv_font_montserrat_34.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/font/lv_font_montserrat_36.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/font/lv_font_montserrat_38.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/font/lv_font_montserrat_40.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/font/lv_font_montserrat_42.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/font/lv_font_montserrat_44.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/font/lv_font_montserrat_46.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/font/lv_font_montserrat_48.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/font/lv_font_montserrat_8.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/font/lv_font_simsun_16_cjk.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/font/lv_font_unscii_16.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/font/lv_font_unscii_8.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/font/lv_symbol_def.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/hal/lv_hal.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/hal/lv_hal_disp.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/hal/lv_hal_disp.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/hal/lv_hal_indev.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/hal/lv_hal_indev.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/hal/lv_hal_tick.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/hal/lv_hal_tick.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/lv_api_map.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/lv_conf_internal.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/lv_conf_kconfig.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/lvgl.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/misc/lv_anim.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/misc/lv_anim.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/misc/lv_anim_timeline.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/misc/lv_anim_timeline.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/misc/lv_area.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/misc/lv_area.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/misc/lv_assert.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/misc/lv_async.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/misc/lv_async.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/misc/lv_bidi.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/misc/lv_bidi.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/misc/lv_color.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/misc/lv_color.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/misc/lv_fs.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/misc/lv_fs.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/misc/lv_gc.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/misc/lv_gc.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/misc/lv_ll.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/misc/lv_ll.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/misc/lv_log.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/misc/lv_log.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/misc/lv_lru.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/misc/lv_lru.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/misc/lv_math.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/misc/lv_math.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/misc/lv_mem.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/misc/lv_mem.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/misc/lv_printf.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/misc/lv_printf.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/misc/lv_style.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/misc/lv_style.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/misc/lv_style_gen.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/misc/lv_style_gen.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/misc/lv_templ.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/misc/lv_templ.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/misc/lv_timer.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/misc/lv_timer.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/misc/lv_tlsf.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/misc/lv_tlsf.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/misc/lv_txt.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/misc/lv_txt.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/misc/lv_txt_ap.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/misc/lv_txt_ap.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/misc/lv_types.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/misc/lv_utils.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/misc/lv_utils.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/widgets/lv_arc.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/widgets/lv_arc.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/widgets/lv_bar.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/widgets/lv_bar.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/widgets/lv_btn.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/widgets/lv_btn.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/widgets/lv_btnmatrix.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/widgets/lv_btnmatrix.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/widgets/lv_canvas.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/widgets/lv_canvas.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/widgets/lv_checkbox.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/widgets/lv_checkbox.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/widgets/lv_dropdown.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/widgets/lv_dropdown.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/widgets/lv_img.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/widgets/lv_img.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/widgets/lv_label.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/widgets/lv_label.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/widgets/lv_line.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/widgets/lv_line.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/widgets/lv_objx_templ.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/widgets/lv_objx_templ.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/widgets/lv_roller.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/widgets/lv_roller.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/widgets/lv_slider.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/widgets/lv_slider.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/widgets/lv_switch.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/widgets/lv_switch.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/widgets/lv_table.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/widgets/lv_table.h
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/widgets/lv_textarea.c
-module-devkit/examples/smart-planter/firmware/components/lvgl/src/widgets/lv_textarea.h
 module-devkit/examples/smart-planter/firmware/components/pi_sensor_device/CMakeLists.txt
 module-devkit/examples/smart-planter/firmware/components/pi_sensor_device/include/pi_sensor_device.h
 module-devkit/examples/smart-planter/firmware/components/pi_sensor_device/pi_sensor_device.c
@@ -566,12 +210,15 @@ module-devkit/sdk/esp32/components/module_data_service/include/module_data_ble.h
 module-devkit/sdk/esp32/components/module_data_service/include/module_data_ble_gatt.h
 module-devkit/sdk/esp32/components/module_data_service/include/module_data_mdns.h
 module-devkit/sdk/esp32/components/module_data_service/include/module_data_service.h
+module-devkit/sdk/esp32/components/module_data_service/include/module_data_tls.h
+module-devkit/sdk/esp32/components/module_data_service/include/module_tls_identity.h
 module-devkit/sdk/esp32/components/module_data_service/module_data_ble.c
 module-devkit/sdk/esp32/components/module_data_service/module_data_ble_gatt.c
 module-devkit/sdk/esp32/components/module_data_service/module_data_http_package.c
 module-devkit/sdk/esp32/components/module_data_service/module_data_mdns.c
 module-devkit/sdk/esp32/components/module_data_service/module_data_package.c
 module-devkit/sdk/esp32/components/module_data_service/module_data_service.c
+module-devkit/sdk/esp32/components/module_data_service/module_data_tls.c
 module-devkit/sdk/esp32/components/module_data_service/module_data_wifi.c
 module-devkit/sdk/esp32/components/module_device_https/CMakeLists.txt
 module-devkit/sdk/esp32/components/module_device_https/include/module_device_https.h
@@ -595,7 +242,14 @@ module-devkit/tools/mock_module.py
 module-devkit/tools/package_tool.py
 ```
 
-### `pi_terminal/`（540 个）
+### `module-devkit/` 中的 vendored 子树（436 个，按子树汇总）
+
+```text
+module-devkit/examples/smart-planter/firmware/components/lvgl/       358 个
+module-devkit/examples/smart-planter/firmware/managed_components/     78 个
+```
+
+### `pi_terminal/`（553 个）
 
 ```text
 pi_terminal/.desktop/blood_pressure/plugin/qml/BloodPressurePage.qml
@@ -625,12 +279,14 @@ pi_terminal/modules/test_devices/counter.qml
 pi_terminal/modules/test_devices/environment.qml
 pi_terminal/modules/xiaotian/CMakeLists.txt
 pi_terminal/modules/xiaotian/qml/ModulePage.qml
+pi_terminal/modules/xiaotian/qml/components/ActionButton.qml
 pi_terminal/modules/xiaotian/qml/components/BeamScene.qml
 pi_terminal/modules/xiaotian/qml/components/MetricTile.qml
 pi_terminal/modules/xiaotian/qml/components/StateBadge.qml
 pi_terminal/modules/xiaotian/qml/components/TrendChart.qml
 pi_terminal/modules/xiaotian/src/module.cpp
 pi_terminal/music_api/server.cjs
+pi_terminal/packaging/gen-egress-ports.py
 pi_terminal/packaging/install-hypervisord-system.sh
 pi_terminal/packaging/net-egress.sh
 pi_terminal/packaging/orange-pi-terminal.sh
@@ -638,7 +294,6 @@ pi_terminal/packaging/orpi-headless-mock-bridge.py
 pi_terminal/packaging/orpi-headless-mock.sh
 pi_terminal/packaging/orpi-wifi-failover.sh
 pi_terminal/qml/AboutDevicePage.qml
-pi_terminal/qml/AboutInfoRow.qml
 pi_terminal/qml/AdminDeleteWait.qml
 pi_terminal/qml/AdviceSettingsPage.qml
 pi_terminal/qml/AdviceWidgetsPanel.qml
@@ -648,7 +303,6 @@ pi_terminal/qml/AppLauncher.qml
 pi_terminal/qml/ApplicationDrawer.qml
 pi_terminal/qml/Avatar.qml
 pi_terminal/qml/BlurCache.qml
-pi_terminal/qml/BrowserJoystick.qml
 pi_terminal/qml/BrowserScroll.js
 pi_terminal/qml/BrowserSettingsPage.qml
 pi_terminal/qml/BrowserVideoPlayer.qml
@@ -680,11 +334,9 @@ pi_terminal/qml/KeyboardAvoid.qml
 pi_terminal/qml/KeyboardKey.qml
 pi_terminal/qml/LockCreateUser.qml
 pi_terminal/qml/LockScreen.qml
-pi_terminal/qml/LockSettings.qml
 pi_terminal/qml/LoginPage.qml
 pi_terminal/qml/Main.qml
 pi_terminal/qml/MaterialIcon.qml
-pi_terminal/qml/MusicModeButton.qml
 pi_terminal/qml/MusicPlayer.qml
 pi_terminal/qml/MusicText.qml
 pi_terminal/qml/NetworkPermissionsPage.qml
@@ -815,6 +467,8 @@ pi_terminal/src/core/ModuleManager.cpp
 pi_terminal/src/core/ModuleManager.h
 pi_terminal/src/core/ModulePageHost.cpp
 pi_terminal/src/core/ModulePageHost.h
+pi_terminal/src/core/ModuleSummaryModel.cpp
+pi_terminal/src/core/ModuleSummaryModel.h
 pi_terminal/src/core/ModuleWorkerClient.cpp
 pi_terminal/src/core/ModuleWorkerClient.h
 pi_terminal/src/core/NetworkGate.cpp
@@ -889,10 +543,14 @@ pi_terminal/src/hypervisor/TlsRevocation.h
 pi_terminal/src/hypervisor/TrendModelClient.cpp
 pi_terminal/src/hypervisor/TrendModelClient.h
 pi_terminal/src/hypervisor/main.cpp
+pi_terminal/src/i18n/Translations.cpp
+pi_terminal/src/i18n/Translations.h
 pi_terminal/src/main.cpp
 pi_terminal/src/modules/api/pi_module_api.h
+pi_terminal/src/net/DevicePinPolicy.h
 pi_terminal/src/net/HttpDeviceClient.cpp
 pi_terminal/src/net/HttpDeviceClient.h
+pi_terminal/src/net/HttpResponseParser.h
 pi_terminal/src/net/ModuleDiscovery.cpp
 pi_terminal/src/net/ModuleDiscovery.h
 pi_terminal/src/net/NetChannels.h
@@ -1000,6 +658,8 @@ pi_terminal/src/ui/xiaotian/controller.h
 pi_terminal/tests/GuiAudit.cpp
 pi_terminal/tests/GuiAudit.h
 pi_terminal/tests/about_ui_test.cpp
+pi_terminal/tests/admin_initializer_test.cpp
+pi_terminal/tests/advice_async_worker_test.cpp
 pi_terminal/tests/advice_text_writer_test.cpp
 pi_terminal/tests/app_launcher_edit_test.cpp
 pi_terminal/tests/app_network_broker_test.cpp
@@ -1019,6 +679,7 @@ pi_terminal/tests/data_schema_test.cpp
 pi_terminal/tests/db_webengine_probe.cpp
 pi_terminal/tests/demo_mode_test.cpp
 pi_terminal/tests/desktop_pet_test.cpp
+pi_terminal/tests/developer_probe_test.cpp
 pi_terminal/tests/device_binding_test.cpp
 pi_terminal/tests/edge_discovery_test.cpp
 pi_terminal/tests/edge_pairing_test.cpp
@@ -1028,6 +689,7 @@ pi_terminal/tests/file_daemon_test.cpp
 pi_terminal/tests/fixtures/backup/make_fixture.py
 pi_terminal/tests/headless_rotation_test.cpp
 pi_terminal/tests/host_identity_test.cpp
+pi_terminal/tests/http_device_client_test.cpp
 pi_terminal/tests/hypervisor_integration_test.cpp
 pi_terminal/tests/hypervisor_perf_test.cpp
 pi_terminal/tests/hypervisor_quality_test.cpp
@@ -1043,6 +705,7 @@ pi_terminal/tests/module_manifest_test.cpp
 pi_terminal/tests/module_page_host_test.cpp
 pi_terminal/tests/module_records_bench.cpp
 pi_terminal/tests/module_records_test.cpp
+pi_terminal/tests/module_summary_test.cpp
 pi_terminal/tests/module_worker_async_test.cpp
 pi_terminal/tests/module_worker_ipc_test.cpp
 pi_terminal/tests/mqtt_broker_integration_test.cpp
@@ -1063,6 +726,7 @@ pi_terminal/tests/pbr_aead_test.cpp
 pi_terminal/tests/pbr_handshake_test.cpp
 pi_terminal/tests/pbr_session_test.cpp
 pi_terminal/tests/performance_budget_test.cpp
+pi_terminal/tests/performance_monitor_test.cpp
 pi_terminal/tests/permission_matrix_test.cpp
 pi_terminal/tests/pet_manager_test.cpp
 pi_terminal/tests/plugin_scale_test.cpp
@@ -1088,6 +752,8 @@ pi_terminal/tests/shared_student_model_test.cpp
 pi_terminal/tests/slot_router_test.cpp
 pi_terminal/tests/startup_splash_test.cpp
 pi_terminal/tests/support/uid_index_key_fixed.cpp
+pi_terminal/tests/task_capability_test.cpp
+pi_terminal/tests/terminal_options_test.cpp
 pi_terminal/tests/test_runner_discovery_test.cpp
 pi_terminal/tests/text_formatter_test.cpp
 pi_terminal/tests/time_math_test.cjs
@@ -1106,6 +772,7 @@ pi_terminal/tests/weather_math_test.cjs
 pi_terminal/tests/weather_tools_test.cpp
 pi_terminal/tests/wifi_failover_test.py
 pi_terminal/tests/worker_isolation_test.cpp
+pi_terminal/tests/xiaotian_controller_test.cpp
 pi_terminal/tools/arkpets/character_worker.py
 pi_terminal/tools/arkpets/pack_sprites.py
 pi_terminal/tools/build_pinyin_dictionary.py
@@ -1221,16 +888,22 @@ projects/xiaotian-pogo/tools/test_panel_worker.py
 projects/xiaotian-pogo/tools/verify_device.py
 ```
 
-### `third_party/`（1496 个，按子目录汇总）
+### `projects/` 中的 vendored 子树（78 个，按子树汇总）
 
 ```text
-Viper-Browser/          364 个
-YesPlayMusic/           101 个
-deps/                   252 个
-flite/                  166 个
-gst/                    603 个
-sqlite-amalgamation/      2 个
-vlc/                      8 个
+projects/xiaotian-pogo/firmware/managed_components/     78 个
+```
+
+### `third_party/` 中的 vendored 子树（1496 个，按子树汇总）
+
+```text
+third_party/Viper-Browser/          364 个
+third_party/YesPlayMusic/           101 个
+third_party/deps/                   252 个
+third_party/flite/                  166 个
+third_party/gst/                    603 个
+third_party/sqlite-amalgamation/      2 个
+third_party/vlc/                      8 个
 ```
 
 ### `tools/`（27 个）
@@ -1263,4 +936,160 @@ tools/train_advice_models.py
 tools/train_generic_advice_model.py
 tools/train_shared_student.py
 tools/train_shared_student_large.py
+```
+
+### `esp/`（144 个）
+
+```text
+esp/S3_PiBridge_LinkIt_Host/CMakeLists.txt
+esp/S3_PiBridge_LinkIt_Host/components/board_pins/CMakeLists.txt
+esp/S3_PiBridge_LinkIt_Host/components/board_pins/include/board_pins.h
+esp/S3_PiBridge_LinkIt_Host/components/board_pins/include/linkit_pins.h
+esp/S3_PiBridge_LinkIt_Host/components/diagnostics/CMakeLists.txt
+esp/S3_PiBridge_LinkIt_Host/components/diagnostics/diagnostics.c
+esp/S3_PiBridge_LinkIt_Host/components/diagnostics/include/diagnostics.h
+esp/S3_PiBridge_LinkIt_Host/components/linkit_sdk/CMakeLists.txt
+esp/S3_PiBridge_LinkIt_Host/components/linkit_sdk/include/board_config.h
+esp/S3_PiBridge_LinkIt_Host/components/linkit_sdk/include/linkit.h
+esp/S3_PiBridge_LinkIt_Host/components/linkit_sdk/include/linkit_common.h
+esp/S3_PiBridge_LinkIt_Host/components/linkit_sdk/include/linkit_config.h
+esp/S3_PiBridge_LinkIt_Host/components/linkit_sdk/include/linkit_crc16.h
+esp/S3_PiBridge_LinkIt_Host/components/linkit_sdk/include/linkit_det.h
+esp/S3_PiBridge_LinkIt_Host/components/linkit_sdk/include/linkit_device.h
+esp/S3_PiBridge_LinkIt_Host/components/linkit_sdk/include/linkit_err.h
+esp/S3_PiBridge_LinkIt_Host/components/linkit_sdk/include/linkit_frame.h
+esp/S3_PiBridge_LinkIt_Host/components/linkit_sdk/include/linkit_handshake.h
+esp/S3_PiBridge_LinkIt_Host/components/linkit_sdk/include/linkit_host.h
+esp/S3_PiBridge_LinkIt_Host/components/linkit_sdk/include/linkit_parser.h
+esp/S3_PiBridge_LinkIt_Host/components/linkit_sdk/include/linkit_protocol.h
+esp/S3_PiBridge_LinkIt_Host/components/linkit_sdk/include/linkit_transport.h
+esp/S3_PiBridge_LinkIt_Host/components/linkit_sdk/include/linkit_types.h
+esp/S3_PiBridge_LinkIt_Host/components/linkit_sdk/src/core/linkit_config.c
+esp/S3_PiBridge_LinkIt_Host/components/linkit_sdk/src/core/linkit_core.c
+esp/S3_PiBridge_LinkIt_Host/components/linkit_sdk/src/core/linkit_core_internal.h
+esp/S3_PiBridge_LinkIt_Host/components/linkit_sdk/src/core/linkit_crc16.c
+esp/S3_PiBridge_LinkIt_Host/components/linkit_sdk/src/core/linkit_frame.c
+esp/S3_PiBridge_LinkIt_Host/components/linkit_sdk/src/core/linkit_handshake.c
+esp/S3_PiBridge_LinkIt_Host/components/linkit_sdk/src/core/linkit_parser.c
+esp/S3_PiBridge_LinkIt_Host/components/linkit_sdk/src/core/linkit_state.c
+esp/S3_PiBridge_LinkIt_Host/components/linkit_sdk/src/hal/linkit_hal_board.c
+esp/S3_PiBridge_LinkIt_Host/components/linkit_sdk/src/hal/linkit_hal_gpio.c
+esp/S3_PiBridge_LinkIt_Host/components/linkit_sdk/src/hal/linkit_hal_time.c
+esp/S3_PiBridge_LinkIt_Host/components/linkit_sdk/src/internal/linkit_hs_internal.h
+esp/S3_PiBridge_LinkIt_Host/components/linkit_sdk/src/roles/linkit_role_device.c
+esp/S3_PiBridge_LinkIt_Host/components/linkit_sdk/src/roles/linkit_role_host.c
+esp/S3_PiBridge_LinkIt_Host/components/linkit_sdk/src/transport/linkit_transport_espnow.c
+esp/S3_PiBridge_LinkIt_Host/components/linkit_sdk/src/transport/linkit_transport_i2c.c
+esp/S3_PiBridge_LinkIt_Host/components/linkit_sdk/src/transport/linkit_transport_spi.c
+esp/S3_PiBridge_LinkIt_Host/components/linkit_sdk/src/transport/linkit_transport_uart.c
+esp/S3_PiBridge_LinkIt_Host/main/CMakeLists.txt
+esp/S3_PiBridge_LinkIt_Host/main/bridge_pins.h
+esp/S3_PiBridge_LinkIt_Host/main/main.c
+esp/S3_PiBridge_LinkIt_Host/main/max17043.c
+esp/S3_PiBridge_LinkIt_Host/main/max17043.h
+esp/S3_PiBridge_LinkIt_Host/main/pbr_secure.c
+esp/S3_PiBridge_LinkIt_Host/main/pbr_secure.h
+esp/S3_PiBridge_LinkIt_Host/main/rc522.c
+esp/S3_PiBridge_LinkIt_Host/main/rc522.h
+esp/S3_PiBridge_LinkIt_Host/main/rfid_service.c
+esp/S3_PiBridge_LinkIt_Host/main/rfid_service.h
+esp/S3_PiBridge_LinkIt_Host/main/rfid_tracker.c
+esp/S3_PiBridge_LinkIt_Host/main/rfid_tracker.h
+esp/S3_PiBridge_LinkIt_Host/tests/run_host_tests.py
+esp/S3_PiBridge_LinkIt_Host/tests/test_pbr_sender.c
+esp/S3_PiBridge_LinkIt_Host/tests/test_rc522.c
+esp/S3_PiBridge_LinkIt_Host/tools/pbr1_tool.py
+esp/S3_Pi_Module/CMakeLists.txt
+esp/S3_Pi_Module/components/board_pins/CMakeLists.txt
+esp/S3_Pi_Module/components/board_pins/include/board_pins.h
+esp/S3_Pi_Module/components/board_pins/include/linkit_pins.h
+esp/S3_Pi_Module/components/diagnostics/CMakeLists.txt
+esp/S3_Pi_Module/components/diagnostics/diagnostics.c
+esp/S3_Pi_Module/components/diagnostics/include/diagnostics.h
+esp/S3_Pi_Module/components/lcd_st7789/CMakeLists.txt
+esp/S3_Pi_Module/components/lcd_st7789/include/lcd_rgb565.h
+esp/S3_Pi_Module/components/lcd_st7789/include/lcd_st7789.h
+esp/S3_Pi_Module/components/lcd_st7789/lcd_st7789.c
+esp/S3_Pi_Module/components/linkit_sdk/CMakeLists.txt
+esp/S3_Pi_Module/components/linkit_sdk/include/board_config.h
+esp/S3_Pi_Module/components/linkit_sdk/include/linkit.h
+esp/S3_Pi_Module/components/linkit_sdk/include/linkit_common.h
+esp/S3_Pi_Module/components/linkit_sdk/include/linkit_config.h
+esp/S3_Pi_Module/components/linkit_sdk/include/linkit_crc16.h
+esp/S3_Pi_Module/components/linkit_sdk/include/linkit_det.h
+esp/S3_Pi_Module/components/linkit_sdk/include/linkit_device.h
+esp/S3_Pi_Module/components/linkit_sdk/include/linkit_err.h
+esp/S3_Pi_Module/components/linkit_sdk/include/linkit_frame.h
+esp/S3_Pi_Module/components/linkit_sdk/include/linkit_handshake.h
+esp/S3_Pi_Module/components/linkit_sdk/include/linkit_host.h
+esp/S3_Pi_Module/components/linkit_sdk/include/linkit_parser.h
+esp/S3_Pi_Module/components/linkit_sdk/include/linkit_protocol.h
+esp/S3_Pi_Module/components/linkit_sdk/include/linkit_transport.h
+esp/S3_Pi_Module/components/linkit_sdk/include/linkit_types.h
+esp/S3_Pi_Module/components/linkit_sdk/src/core/linkit_config.c
+esp/S3_Pi_Module/components/linkit_sdk/src/core/linkit_core.c
+esp/S3_Pi_Module/components/linkit_sdk/src/core/linkit_core_internal.h
+esp/S3_Pi_Module/components/linkit_sdk/src/core/linkit_crc16.c
+esp/S3_Pi_Module/components/linkit_sdk/src/core/linkit_frame.c
+esp/S3_Pi_Module/components/linkit_sdk/src/core/linkit_handshake.c
+esp/S3_Pi_Module/components/linkit_sdk/src/core/linkit_parser.c
+esp/S3_Pi_Module/components/linkit_sdk/src/core/linkit_state.c
+esp/S3_Pi_Module/components/linkit_sdk/src/hal/linkit_hal_board.c
+esp/S3_Pi_Module/components/linkit_sdk/src/hal/linkit_hal_gpio.c
+esp/S3_Pi_Module/components/linkit_sdk/src/hal/linkit_hal_time.c
+esp/S3_Pi_Module/components/linkit_sdk/src/internal/linkit_hs_internal.h
+esp/S3_Pi_Module/components/linkit_sdk/src/roles/linkit_role_device.c
+esp/S3_Pi_Module/components/linkit_sdk/src/roles/linkit_role_host.c
+esp/S3_Pi_Module/components/linkit_sdk/src/transport/linkit_transport_espnow.c
+esp/S3_Pi_Module/components/linkit_sdk/src/transport/linkit_transport_i2c.c
+esp/S3_Pi_Module/components/linkit_sdk/src/transport/linkit_transport_spi.c
+esp/S3_Pi_Module/components/linkit_sdk/src/transport/linkit_transport_uart.c
+esp/S3_Pi_Module/components/power_guard/CMakeLists.txt
+esp/S3_Pi_Module/components/power_guard/include/power_guard.h
+esp/S3_Pi_Module/components/power_guard/include/power_policy.h
+esp/S3_Pi_Module/components/power_guard/power_guard.c
+esp/S3_Pi_Module/components/ui_env/CMakeLists.txt
+esp/S3_Pi_Module/components/ui_env/fonts/plant_roboto_24.c
+esp/S3_Pi_Module/components/ui_env/fonts/plant_roboto_36.c
+esp/S3_Pi_Module/components/ui_env/fonts/plant_zh_12.c
+esp/S3_Pi_Module/components/ui_env/fonts/plant_zh_14.c
+esp/S3_Pi_Module/components/ui_env/include/ui_env.h
+esp/S3_Pi_Module/components/ui_env/include/ui_env_view.h
+esp/S3_Pi_Module/components/ui_env/tests/CMakeLists.txt
+esp/S3_Pi_Module/components/ui_env/tests/lcd_view_test.c
+esp/S3_Pi_Module/components/ui_env/ui_env.c
+esp/S3_Pi_Module/components/ui_env/ui_env_view.c
+esp/S3_Pi_Module/main/CMakeLists.txt
+esp/S3_Pi_Module/main/main.c
+esp/shared/module_control_service/CMakeLists.txt
+esp/shared/module_control_service/include/module_control_service.h
+esp/shared/module_control_service/module_control_service.c
+esp/shared/module_data_service/CMakeLists.txt
+esp/shared/module_data_service/include/module_data_ble.h
+esp/shared/module_data_service/include/module_data_ble_gatt.h
+esp/shared/module_data_service/include/module_data_mdns.h
+esp/shared/module_data_service/include/module_data_service.h
+esp/shared/module_data_service/include/module_data_tls.h
+esp/shared/module_data_service/include/module_tls_identity.h
+esp/shared/module_data_service/module_data_ble.c
+esp/shared/module_data_service/module_data_ble_gatt.c
+esp/shared/module_data_service/module_data_http_package.c
+esp/shared/module_data_service/module_data_mdns.c
+esp/shared/module_data_service/module_data_package.c
+esp/shared/module_data_service/module_data_service.c
+esp/shared/module_data_service/module_data_tls.c
+esp/shared/module_data_service/module_data_wifi.c
+esp/shared/module_device_https/CMakeLists.txt
+esp/shared/module_device_https/include/module_device_https.h
+esp/shared/module_device_https/module_device_https.c
+esp/shared/pi_sensor_device/CMakeLists.txt
+esp/shared/pi_sensor_device/include/pi_sensor_device.h
+esp/shared/pi_sensor_device/pi_sensor_device.c
+```
+
+### `esp/` 中的 vendored 子树（436 个，按子树汇总）
+
+```text
+esp/S3_Pi_Module/managed_components/     78 个
+esp/shared/lvgl/                        358 个
 ```

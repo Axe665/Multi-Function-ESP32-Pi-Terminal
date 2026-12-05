@@ -14,7 +14,7 @@ M3 的圆角刻度，单位 dp：
 | token | 值 | 本项目 |
 |---|---|---|
 | corner-none | 0 | — |
-| corner-extra-small | **4** | **缺** |
+| corner-extra-small | **4** | `Theme.shapeExtraSmall` = 4 ✅（`Theme.qml:70`） |
 | corner-small | 8 | `Theme.shapeSmall` = 8 ✅ |
 | corner-medium | 12 | `Theme.shapeMedium` = 12 ✅ |
 | corner-large | 16 | `Theme.shapeLarge` = 16 ✅ |
@@ -260,12 +260,12 @@ M3 图标标准尺寸 20 / 24 / 32 / 40 / 48，默认 24。项目 `Theme.icon = 
 
 `qml/icons/material/light/` 与 `dark/` 各存一套 SVG，**不是**明暗主题切换，而是两套不同填充色的原始素材：
 
-- `src/ui/SystemTools.cpp:748` 优先读 `light/<name>.svg`，不存在再读 `dark/<name>.svg`，都没有就回退 `light/extension.svg`；
+- `src/ui/SystemTools.cpp:815`（`monochromeIcon`）/`:834`（`tintedIcon`）优先读 `light/<name>.svg`，不存在再读 `dark/<name>.svg`，都没有就回退 `light/extension.svg`；
 - `MaterialIcon.qml` 通过 `systemTools.monochromeIcon(name, white)` 或 `tintedIcon(name, color)` 重新着色，`light` 属性只影响极少数回退路径的文字对比度。
 
-**已知缺口**：`light/` 有 119 个，`dark/` 只有 102 个。`dark/` 独有 4 个（`archive` `code` `image` `text_snippet`），`light/` 独有 21 个（`arrow_upward`、`build`、`search`、`keyboard*`、`logout` 等）。因为优先读 `light/`，功能上没暴露问题，但这是历史遗留的两套库存不一致。
+**已知缺口**：`light/` 有 138 个，`dark/` 只有 118 个；`dark/` 没有独有条目，多出的 20 个全在 `light/`（`arrow_upward`、`build`、`search`、`keyboard*`、`logout` 等）。因为优先读 `light/`，功能上没暴露问题，但这是历史遗留的两套库存不一致。
 
-另一个缺口：`SOURCES.json` 只登记了 98 个，`light/` 里还有 21 个没登记来源——`arrow_forward`、`build`、`close_fullscreen`、`description`、`developer_board`、`fullscreen`、`gpu`、`home`、`info`、`keyboard_avoid_off`、`keyboard_avoid_on`、`lock`、`logout`、`minimize`、`pause`、`search`、`skip_next`、`skip_previous`、`system_update`、`tag`、`view_list`。
+另一个缺口：`SOURCES.json` 只登记了 114 个，`light/` 里还有 24 个没登记来源——`arrow_forward`、`build`、`close_fullscreen`、`description`、`developer_board`、`fullscreen`、`gpu`、`home`、`info`、`keyboard_avoid_off`、`keyboard_avoid_on`、`lock`、`logout`、`minimize`、`pause`、`search`、`skip_next`、`skip_previous`、`system_update`、`tag`、`view_list`。
 
 ### 8.5 两代 SVG 的坐标系不同（换包时必须处理）
 
@@ -286,11 +286,11 @@ M3 图标标准尺寸 20 / 24 / 32 / 40 / 48，默认 24。项目 `Theme.icon = 
 
 **值得改**
 
-1. 补 `Theme.shapeExtraSmall = 4`，供菜单、标记用；
+1. ~~补 `Theme.shapeExtraSmall = 4`~~ —— 已有（`Theme.qml:70`）；
 2. 动效时长收敛到 M3 分档（200 / 300 / 450），并在 `Theme` 里露出常量；
 3. 排版加一张「M3 角色 → 项目 pt/px」映射表，消掉 21 与 22 的相邻档；
-4. 图标库补 `dark/` 缺失的 21 个，或统一改为单目录 + 运行时着色；
-5. `SOURCES.json` 补登 21 个缺失条目，否则图标来源不可追溯；
+4. 图标库补齐两套不一致（`light/` 138 vs `dark/` 118），或统一改为单目录 + 运行时着色；
+5. `SOURCES.json` 补登缺失的 24 个条目，否则图标来源不可追溯；
 6. 若要迁新版 Symbols，先解决 §8.5 的坐标系差异，不要直接覆盖文件。
 
 **不必改**

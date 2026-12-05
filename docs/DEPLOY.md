@@ -38,7 +38,7 @@
 
 | 症状 | 缺哪一步 |
 | --- | --- |
-| 启动直接进桌面，**没有管理员也不弹开机向导** | 多半是数据库/数据目录没初始化成功；先确认 `~/.local/share/orange-pi-terminal` 可写、SQLCipher 能开库（部署后看 `journalctl`） |
+| 启动直接进桌面，**没有管理员也不弹开机向导** | 多半是数据库/数据目录没初始化成功；先确认 `~/.local/share/ModularTerminal/OrangePiTerminal` 可写、SQLCipher 能开库（部署后看 `journalctl`） |
 | 模块加载失败、`module_worker` 启动即退出 | 没装 systemd 单元，或 `/usr/libexec/orange-pi-terminal/module_worker` 不存在 |
 | 联网功能报错、helper 不存在 | 没执行 `build_scripts/deploy_pi.sh`（`net-policy-helper` 在 `/usr/libexec/…`，不装就是缺） |
 | 模块**沙箱没生效**（能读到 home） | `orange-pi-worker@.service` 没装或没 daemon-reload，worker 没跑在 `DynamicUser` + `ProtectHome` 下 |
@@ -100,7 +100,8 @@ cmake --build build --parallel 8
 6. `systemctl enable --now` 启动 net-proxy 与 file-daemon；
 7. 自检 **16 条断言**并打印 `[ok]/[缺]`：13 条必查（主程序、module_worker、
    net-policy-helper、network_proxy、kdf worker、共享库、声库、polkit 策略、模块目录、
-   net-proxy 运行中、策略 drop-in、file-daemon 运行中、wifi-failover 定时器），
+   net-proxy 运行中、net-proxy 引导逻辑（主单元 `ExecStartPre` 里有 `policy.json` 那段）、
+   file-daemon 运行中、wifi-failover 定时器），
    3 条按条件（egress 规则、headless 运行中、mock_bridge_multi 入口）。
 
 ## 3.5 必须验收：沙箱与网络策略是否真的生效
@@ -252,4 +253,4 @@ sudo rm -rf /usr/share/orange-pi-terminal /usr/lib/orange-pi-terminal
 sudo systemctl daemon-reload
 ```
 
-用户数据在 `~/.local/share/orange-pi-terminal` 与 `~/.config/ModularTerminal`，卸载不清。
+用户数据在 `~/.local/share/ModularTerminal/OrangePiTerminal` 与 `~/.config/ModularTerminal/OrangePiTerminal`，卸载不清。

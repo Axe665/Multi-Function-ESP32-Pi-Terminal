@@ -66,8 +66,8 @@ cmake --build --preset linux-qt653 --parallel 8
 
 ```bash
 # toolchain/qt-6.5.3-aarch64 里带 sysroot 与 Qt 运行库
-export ORPI_SYSROOT=$PWD/../toolchain/qt-6.5.3-aarch64/sysroot
-export ORPI_QT_PREFIX=$PWD/../toolchain/qt-6.5.3-aarch64/qt653-arm64
+export ORPI_SYSROOT=$PWD/../toolchain/qt-6.5.3-aarch64/dist/sdk/pi-sysroot
+export ORPI_QT_PREFIX=$PWD/../toolchain/qt-6.5.3-aarch64/dist/sdk/qt653-arm64
 export ORPI_HOST_QT=/opt/Qt/6.5.3/gcc_64        # 只用于 moc/qmlcachegen
 
 cd pi_terminal
@@ -81,7 +81,7 @@ cmake --build --preset aarch64-cross --parallel 8
 build_scripts/build_terminal.sh
 ```
 
-产物：`pi_terminal/build/orange_pi_terminal`。
+产物：本机 `pi_terminal/build-qt653/orange_pi_terminal`，交叉 `pi_terminal/build-aarch64/`（目录名由 `CMakePresets.json` 的 `binaryDir` 决定）。
 
 > **只编主程序会“登录卡死”**：`orange_pi_terminal` 还依赖两个配套可执行文件
 > `terminal_kdf_worker`（PBKDF2 子进程）和 `network_proxy`（本地代理）。只执行
@@ -100,13 +100,13 @@ build_scripts/build_terminal.sh
 ## 4. 运行
 
 ```bash
-./build/orange_pi_terminal --window-size 1024x600
+./build-qt653/orange_pi_terminal --window-size 1024x600
 ```
 
 首次运行没有管理员会进入开机向导；也可以直接建一个：
 
 ```bash
-echo "你的6位PIN" | ./build/orange_pi_terminal --init-admin "验收员" --init-pin-stdin
+echo "你的6位PIN" | ./build-qt653/orange_pi_terminal --init-admin "验收员" --init-pin-stdin
 ```
 
 ## 5. 常见问题
