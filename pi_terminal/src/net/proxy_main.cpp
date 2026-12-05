@@ -43,7 +43,7 @@ int main(int argc, char **argv)
     }
     bool ok = false;
     const uint base = parser.value(basePortOption).toUInt(&ok);
-    if (!ok || base == 0 || base > 65000 - 5) {
+    if (!ok || base == 0 || base > 65000 - 8) {
         qWarning("net-proxy: bad --base-port");
         return 2;
     }
@@ -56,6 +56,7 @@ int main(int argc, char **argv)
         { QString::fromLatin1(NetChannels::TimeSync), static_cast<quint16>(base + 4) },
         { QString::fromLatin1(NetChannels::Updates), static_cast<quint16>(base + 5) },
         { QString::fromLatin1(NetChannels::Advice), static_cast<quint16>(base + 6) },
+        { QString::fromLatin1(NetChannels::Pet), static_cast<quint16>(base + 7) },
     };
 
     ProxyServer server(channels, parser.value(policyOption), nullptr,

@@ -32,16 +32,29 @@ private slots:
         const QJsonObject policy = NetPolicy::build(gate);
         QCOMPARE(policy.value(QStringLiteral("version")).toInt(), NetChannels::PolicyVersion);
         const QJsonObject channels = policy.value(QStringLiteral("channels")).toObject();
-        // 方案 §4.7：第 7 通道 advice。
-        QCOMPARE(channels.size(), 7);
+        // 方案 §4.7：第 7 通道 advice；第 8 通道 pet（桌宠资源下载，2026-12 补）。
+        QCOMPARE(channels.size(), 8);
         for (const char *name : {NetChannels::Browser, NetChannels::Music, NetChannels::Tv,
                                  NetChannels::Qml, NetChannels::TimeSync, NetChannels::Updates,
-                                 NetChannels::Advice}) {
+                                 NetChannels::Advice, NetChannels::Pet}) {
             QVERIFY2(channels.contains(QString::fromLatin1(name)), name);
             const QJsonObject entry = channels.value(QString::fromLatin1(name)).toObject();
             QCOMPARE(entry.size(), 1);
             QVERIFY(entry.value(QStringLiteral("enabled")).isBool());
         }
+    }
+
+    void petChannelDefaultsToDeny()
+    {
+        // 桌宠下载走独立通道，默认必须是拒绝：它能把任意 Spine 模型拉进本地，
+        // 属于“需要用户显式授权”的能力，不能跟着总开关自动放开。
+        NetworkGate gate;
+        gate.setEnabled(true);
+        QVERIFY(!gate.permits(NetworkGate::Purpose::Pet));
+        gate.setPetAllowed(true);
+        QVERIFY(gate.permits(NetworkGate::Purpose::Pet));
+        gate.setEnabled(false);
+        QVERIFY(!gate.permits(NetworkGate::Purpose::Pet));
     }
 
     void defaultIsDenyEverywhere()

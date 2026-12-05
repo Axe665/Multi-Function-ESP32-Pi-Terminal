@@ -6,7 +6,7 @@ namespace {
 
 // 与 Purpose 的声明顺序严格对应，allow() 用下标取名字。
 const char *const kPurposeNames[] = {"browser", "music", "tv", "weather",
-                                     "timesync", "updates", "advice", "other"};
+                                     "timesync", "updates", "advice", "pet", "other"};
 
 }  // namespace
 
@@ -182,6 +182,7 @@ bool NetworkGate::permits(Purpose purpose) const {
     case Purpose::TimeSync: return timeSyncAllowed_;
     case Purpose::Updates: return updatesAllowed_;
     case Purpose::Advice: return adviceAllowed_;
+    case Purpose::Pet: return petAllowed_;
     case Purpose::Other: return true;
     }
     return true;
@@ -199,6 +200,7 @@ bool NetworkGate::permits(const QString &purpose) const {
     if (startsWith("timesync")) return permits(Purpose::TimeSync);
     if (startsWith("updates")) return permits(Purpose::Updates);
     if (startsWith("advice")) return permits(Purpose::Advice);
+    if (startsWith("pet")) return permits(Purpose::Pet);
     return permits(Purpose::Other);
 }
 

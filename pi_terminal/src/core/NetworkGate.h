@@ -59,6 +59,10 @@ public:
         Advice,        // 方案 §4.7：34007，模型/建议通道。
                        // 文档要求默认关；本实现默认**放行**（有意偏差，理由见
                        // 下面的 adviceAllowed_ 注释），联网权限页仍可单独关掉。
+        Pet,           // 34008，桌宠资源下载通道。桌宠的下载由 Python 子进程
+                       // （character_worker.py）发起，不经过 Qt 的 QNAM，所以
+                       // PetLibrary 启动它时会把 HTTPS_PROXY 指到这条通道上，
+                       // 否则「允许桌宠联网」开关对 worker 完全无效。
         Other,         // 兜底：不属于上面任何一类，只要总开关开着就放行
     };
     Q_ENUM(Purpose)
