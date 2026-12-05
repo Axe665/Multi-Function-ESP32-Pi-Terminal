@@ -10,11 +10,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 KIT = ROOT / "module-devkit"
-# 固件源码有两种布局：独立固件仓里是 <repo>/esp/，本仓快照里是
-# <repo>/esp/。两种都要认，否则快照里跑 --check 会全部 SKIP。
+# 固件源码在仓库根 esp/（上游 #73 起由 sdk/esp-firmware/ 提升上来）。
+# 独立固件仓也是同样的 <repo>/esp/ 布局，所以这里只认一种。
 ESP_ROOT = ROOT / "esp"
-if not ESP_ROOT.is_dir():
-    ESP_ROOT = ROOT / "esp"
 MANIFEST = KIT / "sdk" / "SOURCE-MANIFEST.json"
 
 

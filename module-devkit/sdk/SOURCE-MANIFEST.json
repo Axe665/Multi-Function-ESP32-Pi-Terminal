@@ -227,11 +227,11 @@
     },
     "sdk/esp32/components/module_control_service/include/module_control_service.h": {
       "source": "esp/shared/module_control_service/include/module_control_service.h",
-      "sha256": "27eb0b0cb6b86b880a786e3496f5e4772fd3973d52afeebf8e73b86519706588"
+      "sha256": "c541715f3ab7ca84374e25910de6024e53120f517f2a13a5d657d2c4c8bafa02"
     },
     "sdk/esp32/components/module_control_service/module_control_service.c": {
       "source": "esp/shared/module_control_service/module_control_service.c",
-      "sha256": "ab1ac1ced568c2d30a430e72263a9217adf72830eba94d4fb34d75f50f0f8b55"
+      "sha256": "23074b59897e3011ae5de903ad5848b62162b44bf45585f4a53cca687fa57065"
     },
     "sdk/esp32/components/module_device_https/CMakeLists.txt": {
       "source": "esp/shared/module_device_https/CMakeLists.txt",
@@ -1883,7 +1883,7 @@
     },
     "examples/smart-planter/firmware/main/main.c": {
       "source": "esp/S3_Pi_Module/main/main.c",
-      "sha256": "6d1435638e2dc5305a1c0b0575236f50d572c9aaca9d87626a02d45a1ee45142"
+      "sha256": "f19dfaec56c015e6ee3fd75de0512d8abc9ac2dc7f4f783072ac8dfcefe79462"
     },
     "examples/smart-planter/firmware/main/Kconfig.projbuild": {
       "source": "esp/S3_Pi_Module/main/Kconfig.projbuild",
@@ -1899,7 +1899,7 @@
     },
     "tools/package_tool.py": {
       "source": "pi_terminal/tools/package_tool.py",
-      "sha256": "9fcda28599a974d704515937fb04cfd465ee757aae0e0e0c5130e225057a99c3"
+      "sha256": "f2e2fc942264819c65cb4d0a358dc00d8f2de753c80cd7a3ab59d686a0cd7b17"
     },
     "tools/mock_module.py": {
       "source": "pi_terminal/tools/mock_module.py",

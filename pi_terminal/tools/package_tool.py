@@ -36,11 +36,15 @@ def safe(name):
 # 与 pi_terminal/src/core/DataSchema.cpp。
 RECORD_NAME_RE = re.compile(r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$")
 FIELD_NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
+# kv 键比字段名宽松：允许大小写、下划线、连字符、点。口径与宿主
+# DataSchema::kvKeyIsValid / ModuleDataApi::keyIsValid 和 contracts 的 $defs/kvKey 一致。
+KV_KEY_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 KINDS = ("sample", "measurement", "reading", "event")
 FIELD_TYPES = ("int", "double", "bool", "string", "enum")
 RESERVED_FIELDS = ("valid", "recorded_at", "source", "invalid_reason")
 SCHEMA_TOP_KEYS = ("version", "records", "kv_keys", "attachments")
-RECORD_KEYS = ("kind", "label", "retention_days", "fields")
+RECORD_KEYS = ("kind", "label", "retention_days", "fields", "summary", "stale_after")
+SUMMARY_KEYS = ("fields", "format")
 FIELD_KEYS = ("type", "unit", "min", "max", "required", "enum", "label", "description")
 
 def _is_int(value):
@@ -94,9 +98,38 @@ def validate_data_schema(schema):
             retention = record["retention_days"]
             if not _is_int(retention) or not 1 <= retention <= 3650:
                 return name + ": retention_days must be 1..3650"
+        # summary：助手页「已连接模块」那一行的数据胶囊。少了它宿主不会报错，
+        # 只是永远只显示状态词，所以这里的校验口径要与 DataSchema.cpp 一致。
+        if "stale_after" in record:
+            stale = record["stale_after"]
+            if not _is_int(stale) or not 30 <= stale <= 86400:
+                return name + ": stale_after must be 30..86400 seconds"
         fields = record.get("fields")
         if not isinstance(fields, dict) or not fields:
             return name + ": fields must be a non-empty object"
+        if "summary" in record:
+            entries = record["summary"]
+            if isinstance(entries, dict):
+                entries = [entries]
+            if not isinstance(entries, list) or not 1 <= len(entries) <= 3:
+                return name + ": summary needs 1..3 entries"
+            for index, entry in enumerate(entries):
+                prefix = "%s.summary[%d]" % (name, index)
+                if not isinstance(entry, dict):
+                    return prefix + ": entry must be an object"
+                for key in entry:
+                    if key not in SUMMARY_KEYS:
+                        return prefix + ": unknown key: " + str(key)
+                capsule_fields = entry.get("fields")
+                if not isinstance(capsule_fields, list) or not 1 <= len(capsule_fields) <= 8:
+                    return prefix + ": fields must be 1..8 names"
+                for field_name in capsule_fields:
+                    if field_name not in fields:
+                        return prefix + ": undeclared field: " + str(field_name)
+                if "format" in entry:
+                    fmt = entry["format"]
+                    if not isinstance(fmt, str) or not fmt or len(fmt) > 120:
+                        return prefix + ": format must be a non-empty string <=120"
         if len(fields) > 64:
             return name + ": too many fields"
         for field_name, field in fields.items():
@@ -150,7 +183,7 @@ def validate_data_schema(schema):
             return "kv_keys must be an array of at most 64 keys"
         seen = set()
         for item in kv_keys:
-            if not isinstance(item, str) or len(item) > 64 or not FIELD_NAME_RE.fullmatch(item):
+            if not isinstance(item, str) or not KV_KEY_RE.fullmatch(item):
                 return "invalid kv_keys entry"
             if item in seen:
                 return "duplicate kv_keys entry: " + item

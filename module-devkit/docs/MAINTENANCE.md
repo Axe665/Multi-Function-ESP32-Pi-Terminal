@@ -1,7 +1,7 @@
 # SDK源码归属与维护
 
-> 路径说明：旧文档里的 `esp/...` 现位于 `esp/...`（完整仓库快照随主仓分发）。外部仓库
-> [gggitj/ESP-Modular-Terminal-Service](https://github.com/gggitj/ESP-Modular-Terminal-Service) 里的相对路径不变。
+> 路径说明：上游 `#73` 把固件从 `sdk/esp-firmware/` 提升为仓库根 `esp/`，本仓库已同步；
+> 外部仓库 [gggitj/ESP-Modular-Terminal-Service](https://github.com/gggitj/ESP-Modular-Terminal-Service) 里的相对路径不受影响。
 
 
 ## 正式工程与独立SDK
@@ -11,53 +11,34 @@
 - SDK示例的固件：`module-devkit/examples/smart-planter/firmware/`，是正式源码的独立导出副本。
 - 主机插件、QML及其业务测试：只在SDK示例维护，不放进ESP执行代码。
 - SDK通用模板、CLI、AI引导属于SDK本身，不覆盖到正式ESP工程。
-- 用户提供的 `esp/ESP32_Env_Module_Firmware_20261018/` 保留为历史参考，不是当前维护入口。
 
 为满足外部开发者拿不到主仓库的条件，SDK不能通过符号链接或相对主仓库路径引用正式固件；部分源文件必须随包提供。它们是有清单的导出副本，不是两个并行维护分支。
 
 ## 同步工具（仅主仓库维护者使用）
 
-从主仓库根目录运行：
+全仓只有一份同步工具，方向固定为「`esp/` 正式源码 → `module-devkit/` 里的导出副本」：
 
 ```sh
 python3 tools/sync_module_devkit.py --check
 python3 tools/sync_module_devkit.py --write
-# 根 module-devkit -> sdk/esp-firmware/module-devkit 的白名单同步
-python3 tools/sync_sdk_devkit.py --check
-python3 tools/sync_sdk_devkit.py --write
 ```
 
-工具使用明确映射，校验每个源文件和副本SHA256，清单位于 `module-devkit/sdk/SOURCE-MANIFEST.json`（与 `sdk/esp-firmware/module-devkit/SYNC-MANIFEST.json` 是两份不同的清单，别混）。
-主仓库快照若没有 `esp/`（独立仓库），缺失的 canonical source 会输出 `SKIP` 而不是
-让整条闸门失败；仍会校验 `pi_module_api.h`、`package_tool.py`、`mock_module.py`
-三份实际存在的副本。`ctest -R module_devkit_sync_check` 已接入同一检查。
+- 源：`esp/S3_Pi_Module/components/`（`linkit_sdk`、`board_pins`、`diagnostics`、`lcd_st7789`、
+  `ui_env`、`power_guard`）、`esp/S3_Pi_Module/`（`main/main.c`、`main/Kconfig.projbuild`、
+  `partitions.csv`）、`esp/shared/`（`module_data_service`、`module_control_service`、
+  `module_device_https`、`pi_sensor_device`、`lvgl`）、`pi_terminal/src/modules/api/pi_module_api.h`、
+  `pi_terminal/tools/{package_tool.py,mock_module.py}`。
+- 目标：`module-devkit/sdk/`（SDK 组件与头文件）与 `module-devkit/examples/smart-planter/firmware/`（示例固件）。
+- 清单：`module-devkit/sdk/SOURCE-MANIFEST.json`，逐文件记录源路径与 SHA256。
+- `ctest -R module_devkit_sync_check` 已接入同一检查。
 
-`sync_sdk_devkit.py` 的白名单覆盖的是「SDK 用户实际用到的东西」，不只是 CLI：
+`--check` 遇到「源与副本内容不同」会打 `different SDK copy (not overwritten)`：先判断该改
+哪一侧（改源后 `--write` 收敛，还是副本侧被手工改过应先合并），再决定是否写。这正是把
+`package_tool.py` 这类会两边演进的工具纳进清单的原因。
 
-- CLI 与文档：`module_devkit.py`、`README.md`、`docs/AI-CODING-GUIDE.md`；
-- API 头文件：`pi_module_api.h` **和** `pi_module_sdk.h`。后者是 v2/v3 新能力
-  （`network_request` / `file_request` / `data_directory`）的安全封装，漏同步会让
-  SDK 用户拿到只有 `send_json`/`publish`/`log` 的旧版；
-- 模板工程整包：`template/CMakeLists.txt`（Qt 6.5.3 门槛）、`module.cpp`、
-  `qml/ModulePage.qml`、`tests/module_test.cpp`、`manifest.json`、`module_manifest.h.in`；
-- 交叉工具链：`toolchain/module-aarch64.cmake`。
-
-模板与工具链必须同步，否则独立 SDK 会给出「不带 Qt 6.5.3 门槛、没有交叉工具链」
-的旧模板——使用者照着老版本开发，编出来的模块与当前宿主的 6.5.3 运行时对不上。
-这就是把模板和工具链放进白名单、而不是只同步 CLI 的原因。
-
-**白名单之外的两份副本不要当成可用产物**：
-
-- `sdk/esp-firmware/module-devkit/sdk/esp32/components/`：其中的 `module_data_service`
-  还是**旧明文版**（没有 `module_data_tls.c`），没有同步工具覆盖它。它不会被
-  `--check` 发现，也没有消费者——需要 ESP 组件请用
-  `esp/shared/`（正式）或 `module-devkit/sdk/esp32/components/`
-  （SDK 分发给模板用的那份，`module_data_service` 已是 TLS 版）。
-- `sdk/esp-firmware/module-devkit/examples/`：随模板一起同步，但**不是**验收对象；
-  验收一律以根 `module-devkit/examples/` 为准。
-
-改动这三个地方时先问一句“谁会加载它”，避免出现“改了一份、跑的是另一份”的
-情况（这已经真实发生过一次：身份代码改进旧副本，构建用的那份没变）。
+上游曾另有第二份同步工具 `tools/sync_sdk_devkit.py`（根 `module-devkit/` →
+`sdk/esp-firmware/module-devkit/`）。`#73` 删掉 `sdk/` 后它已没有目标目录，本轮已从仓库移除；
+旧文档里若还写它，按本文件为准。
 
 - `--check` 只读。
 - `--write` 只更新尚未被手工修改的已登记副本，或新增缺失文件。
