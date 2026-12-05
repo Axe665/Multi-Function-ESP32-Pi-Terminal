@@ -80,16 +80,22 @@ private slots:
         pi_module_destroy(m);
     }
 
-    // 收到数据应当发出一条 event.module_ready；名字必须与 manifest 的 data_schema 一致，
-    // 否则宿主会静默丢弃。
+    // 收到设备数据应当发出一条 sample.demo；名字必须与 manifest 的 data_schema 一致，
+    // 否则宿主会静默丢弃。字段也一并核对：模板发的是 value_a/b/c + online，
+    // 少一个或多一个都会在宿主侧被 DataSchema::validateRecord 拒掉。
     void dataEmitsDeclaredRecord() {
         pi_module_handle_t *m = pi_module_create(&services_);
         QVERIFY(m != nullptr);
         QCOMPARE(pi_module_on_attach(m, "{}"), 0);
-        const uint8_t payload[] = {0x01};
+        const uint8_t payload[] = {0x01, 0x02, 0x03};
         QCOMPARE(pi_module_on_data(m, PI_TRANSPORT_BLE, payload, sizeof(payload)), 0);
         QVERIFY(!g_events.isEmpty());
-        QCOMPARE(g_events.last().type, QStringLiteral("event.module_ready"));
+        QCOMPARE(g_events.last().type, QStringLiteral("sample.demo"));
+        const QJsonObject body = g_events.last().data;
+        QVERIFY2(body.contains("value_a"), "sample.demo 必须带 value_a");
+        QVERIFY2(body.contains("value_b"), "sample.demo 必须带 value_b");
+        QVERIFY2(body.contains("value_c"), "sample.demo 必须带 value_c");
+        QVERIFY2(body.contains("online"), "sample.demo 必须带 online");
         pi_module_destroy(m);
     }
 

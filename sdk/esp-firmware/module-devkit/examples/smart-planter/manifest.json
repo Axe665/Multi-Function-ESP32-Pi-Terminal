@@ -24,6 +24,7 @@
     "history.read"
   ],
   "permissions": [
+    "transport.ble",
     "transport.hotspot_lan"
   ],
   "actions": [
@@ -39,6 +40,21 @@
         "kind": "sample",
         "label": "sample",
         "retention_days": 365,
+        "stale_after": 900,
+        "summary": [
+          {
+            "fields": ["temperature_c"],
+            "format": "{temperature_c} ℃"
+          },
+          {
+            "fields": ["humidity_rh"],
+            "format": "{humidity_rh} %RH"
+          },
+          {
+            "fields": ["light_lux"],
+            "format": "{light_lux} lux"
+          }
+        ],
         "fields": {
           "temperature_c": {
             "type": "double",
@@ -68,5 +84,6 @@
       }
     },
     "kv_keys": []
-  }
+  },
+  "package_transport": "data"
 }

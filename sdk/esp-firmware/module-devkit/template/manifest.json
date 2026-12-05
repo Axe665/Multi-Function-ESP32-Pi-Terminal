@@ -36,6 +36,10 @@
         "kind": "sample",
         "label": "demo sample",
         "retention_days": 365,
+        "stale_after": 900,
+        "summary": [
+          {"fields": ["value_a", "value_b"]}
+        ],
         "fields": {
           "value_a": {"type": "double"},
           "value_b": {"type": "double"},

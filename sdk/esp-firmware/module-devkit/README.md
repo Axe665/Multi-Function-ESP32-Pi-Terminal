@@ -8,16 +8,24 @@
 
 ## 能力边界（先读）
 
-这份公开 SDK 覆盖“打包、签名、验签、清单校验、明文 mock 联调”，**不等于**能直接
-对接当前 Pi 终端：
+这份公开 SDK 覆盖“打包、签名、验签、清单校验、明文 mock 联调”。能不能对接当前
+Pi 终端，取决于你走哪条链路 —— 三条路径的成熟度**不一样**：
 
-- Pi 的 LAN 业务面强制 **TLS 1.2+ + 证书指纹 pin + CN == module_id**；
-- Pi 的 BLE 业务面强制 **32 字节 session key + `0xB1‖challenge` HMAC 挑战应答**；
-- 公开 SDK 的 ESP 数据面仍是裸 TCP / 无 HMAC 实现（`module_data_service`）。
+- **LAN（可通）**：`module_data_service` 已是 **TLS 1.2+ 服务端**（`module_data_tls.c`），
+  自签证书 + 指纹钉扎（`pin_sha256`）+ token；证书 CN 必须等于十进制 `module_id`。
+  `examples/smart-planter` 与 `projects/xiaotian-pogo` 都按这条跑到了 `session_ready`。
+- **BLE（走不通）**：宿主强制 **32 字节 session key + `0xB1‖challenge` HMAC 挑战应答**
+  （`pi_terminal/src/transport/BleTransport.cpp`），而固件侧只有 GATT 分片与重组
+  （`module_data_ble.c` / `module_data_ble_gatt.c`），**没有应用层认证**。
+  BLE 会话当前到不了 `session_ready`；验收时按 `BLOCKED` 记，不要留成“待复验”，
+  否则每轮验收都要重新发现一次。
+- **`template/` 生成的工程（半成品）**：控制面走 `module_control_service`，它发的
+  `module_config` 没有 `pin_sha256` 也没有 `module_instance`，宿主会直接报
+  「LAN 缺少已登记的证书指纹（pin_sha256）」。要用本模板做 LAN 模块，先把控制面
+  换成 LinkIt 0x03 帧上报（见下文「接入新模块不需要改桥板固件」）。
 
-因此用本 SDK 的 `examples/` 或 `template/` 构建的固件，在当前 Pi 上会停在
-`session_ready` 之前。正式 `esp/S3_Pi_Module` 是否已带安全数据面不在本快照内；
-在补齐前，请把本文的“离线包验证”与“业务面联调”分开验收。
+因此请把本文的“离线包验证”与“业务面联调”分开验收；不要因为包签名验过，
+就认为业务链路已经通了。
 
 另外注意：BLE 示例配置的 write/notify UUID 是
 `9b860002-214c-4de0-a9f4-f70e6a100002` / `9b860003-214c-4de0-a9f4-f70e6a100003`；
@@ -86,8 +94,8 @@ python3 module_devkit.py schema migrate /path/to/my-module --to 2
 
 | 属性 | 用途 |
 | --- | --- |
-| `appData` | 模块数据入口（v3 名；`moduleData` 是兼容别名）：`records`、`append`、`query`、`series`、`validateRecord` |
-| `appAdvice` | 建议通道：`setModuleId` + `request({record, windowMs})`，异步回 `adviceReady` / `adviceFailed` |
+| `appData` | 模块数据入口（v3 名；`moduleData` 是兼容别名）：`records()`、`append(record, fields)`、`appendBatch`、`query(record, {from,to,limit})`、`series(record, field, {spanMs, stepMs})`、`validateRecord`、`requestAdvice()` |
+| `appAdvice` | 建议通道：`setModuleId(id)` + `request({record, windowMs})`，异步回 `adviceReady` / `adviceFailed` |
 | `appNetwork` | 异步 HTTP(S)：`request({method,url,headers,bodyBase64,timeoutMs})` → `finished(id, response)` |
 | `appFiles` | 受控文件：`request(op, args)`；写权限需先 `requestWriteAccess()` |
 | `sessionModel` / `userContext` / `hostTheme` | 会话、用户、主题 |
@@ -104,7 +112,15 @@ python3 module_devkit.py schema migrate /path/to/my-module --to 2
 - 返回的 `const char*` 只活到下一次调用。`pi_module_sdk` 已拷成 `std::string`。
 - 老宿主的函数指针可能是空的，调用前判空（封装里已经做了）。
 
-网络上行的业务数据一律走 `send_data`；`send_control` 是 PBR1 桥控制面，不是业务通道。
+**上行业务数据一律走 `emit_event` / `pi_module_sdk::publish`**（模块 → 宿主）；
+`send_data` 是**反方向**：宿主把业务指令下发给模块（模块侧在 `pi_module_on_data`
+里收），不要拿它当上行通道用——这条在旧实现里被写反过，症状是模块页发出去的
+命令被当成一条样本记进了库。`send_control` 是 PBR1 桥控制面，同样不是业务通道。
+
+**上行 ≠ 落库。** 宿主收到模块的 `sample` 事件后只更新 `sessionModel.data`
+供页面显示，**不会**自动写进 `module_records`。真正入库的是模块页里的
+`appData.append(record, fields)`；页面不写，曲线、建议、端→边遥测就永远是空的，
+而且不会报任何错。模板与所有示例都自带 30 s 自动采样，新模块照抄这一段即可。
 
 ## 接入新模块不需要改桥板固件
 
@@ -117,8 +133,22 @@ python3 module_devkit.py schema migrate /path/to/my-module --to 2
 ```json
 {"schema":"module-transport-v1","transport_mode":"fixed_hotspot_lan",
  "package_transport":"data","business_adapter":"<你的适配器名>",
- "https_port":8443,"module_instance":"<你的实例名>"}
+ "https_port":8443,"module_instance":"<你的实例名>",
+ "pin_sha256":"<64 位 hex>"}
 ```
+
+`pin_sha256` 是 **LAN 的必需项**，不是可选项：宿主在 `TransportPolicy` 里用它做首次
+信任登记（TOFU），缺失时 `ConnectionManager` 直接报「LAN 缺少已登记的证书指纹」，
+会话永远起不来。它的值是 **SHA256(证书 DER)**（不是 PEM），由固件在启动时算出来
+—— 照 `examples/smart-planter/firmware/main/main.c` 的 `init_identity*()` 抄。
+BLE 可以不带这一项。
+
+`module_instance` 会被桥板搬到 attach 帧顶层；没自报时桥板回退
+`CONFIG_PBRIDGE_INSTANCE`。注意它与固件数据面里的 `module_instance` **必须逐字相同**，
+否则 `module_data_service` 会把 `session_open` 直接丢掉（表现为“连接超时”，不报错）。
+
+`token` 不在这帧里：它只在宿主 profile 与固件 Kconfig 两处手工对齐，不一致时
+固件同样静默丢弃 `session_open`。
 
 桥板对 `business_adapter`、`https_port`、`module_instance`、`package_available` **只做结构性校验
 （类型、长度、字符集），不校验取值**——所以适配器名字、端口号、实例前缀随便你定，都不需要改桥板。
@@ -228,8 +258,11 @@ export PI_MODULE_PACKAGE_DIR=/path/to/embedded
 
 ## 平台规则与边界
 
-- 控制面走 LinkIt/PBR1；业务只走认证 BLE 或固定 Pi 热点 LAN/TCP，不跨模式回退。
-- `attach` 不是业务就绪；认证、身份、序号及 `session_ready` 都通过才算建立会话。
+- 控制面走 LinkIt/PBR1；业务走固定 Pi 热点 LAN（TLS 1.2+ + 证书指纹 + token），
+  不跨模式回退。BLE 的分片通道已实现，但应用层（`0xB1` 挑战应答）固件侧尚未实现，
+  当前不可用于业务。
+- `attach` 不是业务就绪；TLS 握手、证书指纹比对、token、序号及 `session_ready`
+  全部通过才算建立会话。
 - 沿用 Pi 当前发布公钥时无须修改 Pi 配置；包须由匹配私钥签名。SDK不自带私钥，不能凭公钥生成匹配私钥。
 - 可脱离实机开发、构建和签名，前提是已有工具链与匹配私钥；最终硬件验收仍需实机。
 - `pi_module_stop()` 同步停止所有线程、定时器、回调和发送后才允许卸载。
