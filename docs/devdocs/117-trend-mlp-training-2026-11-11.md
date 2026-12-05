@@ -442,3 +442,5 @@ orange-pi-terminal --headless --help >/dev/null   # 或直接看 health
 | 6 | 训练算力、GPU 厂商与数据来源 | v2.3-1 把云端推理卡改成「卡待定（CUDA 或 ROCm）」，附录 G 仍把训练算力列为未定；本文按合成数据 + 规则标签给出可执行口径 |
 | 7 | 子进程运行时用 Python 3.12 还是 C++ | §4.1 写 Python 3.12，但 60 MB 预算与 Python + onnxruntime 的基线冲突（§2 风险提示）；等实测数据再定 |
 | 8 | 教师模型（仅文案模型用） | v2.3-1 改为 Qwen3.5-9B q4 / OpenAI 兼容 `qwen3.5`（默认关）；trend-mlp 不用教师 |
+
+> 其中「运行时侧（onnxruntime 链接、子进程、协议、健康上报）还没写」已被 `pi_terminal/src/hypervisor/TrendModelClient.h` 的实现取代（`health.trend_model` 现报 `configured`/`ready`/`error`）；`trend-mlp.onnx` 产物本身仍未交付（2026-12-06 复核）。

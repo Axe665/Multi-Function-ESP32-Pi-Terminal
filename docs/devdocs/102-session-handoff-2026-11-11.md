@@ -367,3 +367,5 @@ wc -l /tmp/plan-v2.2.txt   # 约 1,870 行（含空行）
 | `.orpi-test-build/` | 测试构建目录（仓库外），不要删 |
 | `Pi-Terminal-HyperVisor-差距与对照-v*.md` | 历史对照清单，只读档案 |
 | `orpi-inspect/` | 早期检查工具，只读 |
+
+> 其中「§4.3 模型层搁置、端侧只有规则路径」已被 `112`–`114` 三篇模型层文档取代（shared_student INT8 + C++ 推理 + per-metric head 接口 + LLM 兜底）；边/云与三台真机项仍成立（2026-12-06 复核）。

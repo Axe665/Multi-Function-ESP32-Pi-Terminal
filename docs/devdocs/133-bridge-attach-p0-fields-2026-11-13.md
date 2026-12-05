@@ -123,3 +123,5 @@ Module session state: 80 pogo-device-test error LAN 缺少已登记的证书指�
 - 烧录（串口在 Pi 上，CH343 `5CF8045563`）：停 `pi-module-terminal.service` 后
   `python3 -m esptool --chip esp32s3 -p /dev/ttyACM0 -b 460800 write_flash --flash_mode dio --flash_size 16MB --flash_freq 80m 0x0 bootloader.bin 0x8000 partition-table.bin 0x10000 s3_pogo_host.bin`
 - Pi 端备份：`/home/raspberrypi/orpi-bin-backup-20261113`
+
+> 其中「或改用带配对下发的 BLE 通道」已被 134-module-lan-tls-2026-11-13.md 的 LAN TLS 数据面取代：模块固件仍缺 `0xB1` 挑战应答，BLE 永远到不了 `session_ready`，不是可行备选（2026-12-06 复核）。

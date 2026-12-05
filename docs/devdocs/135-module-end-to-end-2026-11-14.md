@@ -196,3 +196,5 @@ grep -ac "business data rejected\|STORAGE_UNAVAILABLE\|contact_detached" /tmp/te
   直观对应，排查时容易找错 unit。
 - Pi 3B 上模块页首次打开有约 1-2 秒白屏（插件包 52 KB 解压 + QML 编译）。
 - 触点信号仍是单根线，本次只是让它的抖动不再破坏会话；硬件层建议加 RC 去抖。
+
+> 其中「内置代理占住 34001-34007」已被 `pi_terminal/src/net/NetChannels.h` 的 8 条通道 34001–34008（新增 `pet`）取代；「模块 LAN 数据面是裸 TCP」只是本轮的诊断，现为 TLS 1.2+ 的 4580 服务端 + `pin_sha256`（2026-12-06 复核）。

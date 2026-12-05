@@ -1,6 +1,6 @@
 # PR：模块数据面打通 + UI 重构 + 工具链/契约补全 + 仓库整理（2026-12-06）
 
-这个 PR 把本地相对 `origin/main` 的 420 条提交整理成可 review 的形态，按你的仓库规范做了归位与清理。
+这个 PR 把本地相对 `origin/main`（`4aa50a0`，从 `ce2e0e6` 分出）的 426 条提交整理成可 review 的形态，按你的仓库规范做了归位与清理。合并口径是**按主题 squash**，不是 426 个零碎提交。
 下面先说**用户能看到什么**，再说**工程上改了什么**，最后说**哪些没验证**。
 
 ## 1. 用户能感知的变化
@@ -35,11 +35,42 @@
 |---|---|
 | 目录归位 | 删掉 `sdk/`（你在 #73 删过），`sdk/esp-firmware/esp/` 提升为根 `esp/`，`sdk/esp-firmware/archive/` 移到根 `archive/` |
 | 删构建残留 | `debian/` 下 6 个 debhelper 中间态（内容是 **amd64** 残留，而项目只出 arm64；`.gitignore` 本来就声明要忽略）、`.git-commit`（零引用） |
-| 删过期文档 | `deb-packaging/known-issues.md`（`docs/known-issues.md` 的过期子集，第 5 节结论已被推翻） |
-| 删零引用 QML | `AboutInfoRow` / `AppSection` / `BrowserJoystick` / `MusicModeButton`（QML、C++、测试、脚本四处全零引用） |
-| 修错误引用 | `MODULES.md` 写的 `esp/modules/` 不存在（实际 `esp/S3_Pi_Module/`）、`docs/handover.md` 让人跑一个不存在的 `sdk/install.sh`、CI 注释说 UI 测试「当前 FAILED」而文档里已记 12-05 实测通过 |
+| 删过期文档 | `deb-packaging/` 整个目录（`debian/` 的一份**已不同步**的旧副本 + 两个旧脚本，还在教人 `cp -r deb-packaging/debian .`；其中有用的依赖清单已并入 `docs/deb-packaging.md`）；`docs/REPO-HYGIENE.md`、`docs/UPLOAD.md`（内部上传备忘，前提随 `sdk/` 删除失效） |
+| 删零引用 QML | `AboutInfoRow` / `AppSection` / `MusicModeButton`（QML、C++、测试、脚本全零引用）。`BrowserJoystick` 曾一并删掉，但 `third_party/vlc/tests/qml/tst_joystick.qml` 靠源码目录 import 引用它，`media_browser_joystick_interface` 因此变红，已恢复 |
+| 删死工具 | `tools/sync_sdk_devkit.py`（目标 `sdk/esp-firmware/module-devkit/` 随 `#73` 消失，跑起来全是 `missing SDK copy`）及其在 `CMakeLists.txt` 里的 `sdk_devkit_sync_check` 注册 |
+| 移出内部资料 | `_learn/`（2 篇会话笔记 + 3 张真机截图，含测试 PIN、设备 MAC、用户 ID）改为不入库并写进 `.gitignore`；两个测试视频改成中性文件名，并在 `stage-deb.sh` 里加 `*.mp4` 清除兜底 |
+| 修错误引用 | `MODULES.md` 的 `esp/modules/`、`esp/bridge/`（实际 `esp/S3_Pi_Module/`、`esp/S3_PiBridge_LinkIt_Host/`）；`docs/handover.md` 的 `sdk/install.sh`（改成 `tools/fetch_artifacts.sh`）与「`build_deb.sh` 出 arm64 包」（实际是双脚本）；CI 注释「UI 测试当前 FAILED」；`networking.md` 的七通道/`version 4`/`3400{1..5}`；`build-from-scratch.md` 的 `dist/sdk` 与 `build-qt653` |
+| 恢复被误删的上游资料 | `archive/README.md`、`docs/archive/端边云-v2.2/`（本分支上一轮误删，PR 里会显示「删除作者的归档」）；`pi_terminal/qml/BrowserJoystick.qml`（`third_party/vlc/tests/qml/tst_joystick.qml` 靠源码目录 import 引用它，删了会让 `media_browser_joystick_interface` 变红） |
+| 测试素材 | `pi_terminal/tests/media/` 两个 1080p 回归片改成中性文件名（`test-video-1080p-h264-clip-0{1,2}.mp4`），README 里不再写作品名；`stage-deb.sh` 加 `find -name '*.mp4' -delete` 兜底，deb 里不会出现这 18 MB 视频 |
 
-`docs/devdocs/` 从 53 续编到 136，没删任何历史（照 `docs/devdocs/README.md` 的约定）。其中 `v5`~`v19` 那批是逐轮修复流水账，文件头统一加了状态行，正文不动。
+`docs/devdocs/` 从 53 续编到 136。历史日志被后续提交推翻的结论**不改正文**，只在文末补一行
+`> 已被 <commit/文档> 取代`（`docs/devdocs/README.md` 的约定），本轮补了 21 处（同一文件里多件事的合并成一行）。
+
+有一处例外要说明：本 PR 里早先的 `d891fee` 删过 9 篇「端侧差距清单」（编号 64/70/89/116/123/125/126/128/129），
+原因是那些文件的结论已被代码证伪、留着会让后续审计反复照着旧清单「发现」已经做完的事。
+删除记录与理由写在 `docs/devdocs/README.md` 的「已删除的端侧差距清单」一节。
+
+### 4.1 文档一致性（统一按代码改，不按记忆改）
+
+一次全仓文档审计（228 篇自有文档，逐条回代码求证）修掉了一批会把人带偏的说法：
+
+| 文档 | 原来的说法 | 现在 |
+|---|---|---|
+| `docs/networking.md` | 七个通道、`version 4`、`3400{1..5}`、`setAdviceAllowedFromUi()` 可本地覆盖、代理引导靠 `10-policy-bootstrap.conf` | 八通道 34001–34008（含 `pet`）、`version 5`、补 `pet` 整行；该覆盖入口已删除，只有落盘一条路；引导改述主单元 `ExecStartPre` |
+| `docs/DEPLOY.md` | 数据目录 `~/.local/share/orange-pi-terminal`；自检项叫「策略 drop-in」 | `~/.local/share/ModularTerminal/OrangePiTerminal`；自检项叫「net-proxy 引导逻辑」 |
+| `docs/handover.md` | `./sdk/install.sh`；`build_deb.sh` 出 arm64 包 | `./tools/fetch_artifacts.sh`；双入口（本机 / `build_deb_arm64.sh`） |
+| `docs/build-from-scratch.md` | `toolchain/.../sysroot`、`toolchain/.../qt653-arm64`、产物 `build/` | `toolchain/.../dist/sdk/{pi-sysroot,qt653-arm64}`、产物 `build-qt653/` / `build-aarch64/` |
+| `MODULES.md` | `esp/modules/`、`esp/bridge/`；「pi_terminal 源码还在 v2，最新终端在另一台机器」；xiaotian 是「独立产品」 | `esp/S3_Pi_Module/`、`esp/S3_PiBridge_LinkIt_Host/`；宿主已是 v3（`PI_MODULE_API_VERSION 3u`）；xiaotian 已迁标准插件 `xiaotian.ir_fence` |
+| `module-devkit/docs/MAINTENANCE.md` | 教人跑 `tools/sync_sdk_devkit.py`（目标目录已不存在） | 只保留 `sync_module_devkit.py`，写清源→目标与 `different SDK copy` 的处理办法 |
+| `docs/native-runtime-modules.md` | mbedtls「不是现有依赖，别 vendored」 | 已内置在 `third_party/deps`，`CMakeLists.txt:158` 默认就指向它 |
+| `models/README.md` | 「hypervisord 尚未加载 ONNX，建议仍由规则生成」 | 已加载 `shared_student_int8.orpi` + `head_generic.orpi`，失败才按规则降级 |
+| `docs/third_party/README.md` | `deps/<arch>/` | `deps/{include,lib/x86_64-linux-gnu}` |
+| `skills/pi-settings-ui/SKILL.md` | 字号「不小于 14px」、`ctest -L interface` 13/13 | 四档字阶最小 17px（对齐 design v1.3）、9/9 |
+| `docs/design/*` | 两个 UI 用例「当前 FAILED」、`shapeExtraSmall` 缺失、图标 119/102 | 2026-12-05 起为绿基线（64 cases / 0 error）、`Theme.qml:70` 已有 `shapeExtraSmall`、实际 138/118 |
+| `docs/project-code-map.md` | 头部写「ESP 固件不在本仓库」 | 用 `tools/generate_project_code_map.py` 重出（生成器加 vendored 子树汇总，否则 3600 行） |
+
+`docs/devdocs/` 里 21 篇「当时说未做、后来做完了」的日志，按目录约定只在文末补一行
+`> 已被 <commit/文档> 取代`，正文不动。
 
 ## 5. deb 打包
 
@@ -65,11 +96,14 @@ sudo ./build_scripts/build_deb_arm64.sh    # 交叉 arm64，Qt 取 toolchain/qt-
 
 | 项 | 状态 |
 |---|---|
-| x86_64 编译 | ✅ 370/370 目标，`STARTUP_READY` |
+| x86_64 编译 | ✅ 全量目标构建通过，`STARTUP_READY` |
 | 程序运行 | ✅ 界面、登录、音乐扫码流程都正常 |
+| 全量测试 | ✅ **115/117 通过**（2026-12-06 实跑，含 `ui_responsive_touch` 88 s、`ui_highdpi_touch` 92 s 两条 UI 审计、`media_browser_joystick_interface`、`module_devkit_sync_check`） |
 | 模板业务逻辑测试 | ✅ `ctest` 100% 通过 |
 | 模板固件编译 | ✅ `idf.py build` 通过（1.15 MB / 0x177000 分区） |
 | 契约校验 | ✅ `check_contracts.py --check` 通过 |
+| devkit 导出一致性 | ✅ `module_devkit_sync_check`（476 files verified；本轮把示例固件与 `package_tool.py` 收敛到正式源码） |
+| 两项既有红灯 | ⚠️ `schema_tool_contract`（`--strict` 之外的动态 record 用例也判失败）与 `hypervisor_skeleton`（`rulesNoHitAndDefaultCount` 断言默认规则数 = 8，实际不是 8）。两项在本轮改动前就是红的，未在本 PR 修 |
 | deb 实际出包 | ⚠️ **未验证**——开发机是 Arch 系，没有 `dpkg-buildpackage` / `debhelper`。脚本只做了语法检查（`bash -n` / `sh -n`），需要在 Debian 12 上跑一次 |
 | arm64 实机 | ⚠️ **未验证**——树莓派和模块已断开 |
 | S3 参考实现身份改造 | ⚠️ 只编过，没烧到实机（README 里标注了） |
@@ -77,4 +111,4 @@ sudo ./build_scripts/build_deb_arm64.sh    # 交叉 arm64，Qt 取 toolchain/qt-
 ## 7. 需要你拍板的两件事
 
 1. **`contracts/` 要不要留在端仓**。你在 `docs/architecture/v2.3-实现差异.md` 里把「端仓没有 contracts/」列为未做项，所以我按补齐的思路加进来了。如果更希望放到边仓或独立仓，我搬。
-2. **`docs/agent-handover.md`** 和你已有的 `docs/handover.md` 定位重叠（一个回答「东西在哪」，一个回答「换台机器怎么跑」）。我倾向合并进 `handover.md`，但改动量大，先留着等你决定。
+2. **`docs/agent-handover.md` 要不要并进 `handover.md`**。本轮已按现状重写 `agent-handover.md`（去掉本机绝对路径、旧 HEAD、`sdk/` 目录、已删页面名），两份现在是「仓库地图 vs 换机操作步骤」的分工，没有再重复。若你仍想合成一份，我再合。

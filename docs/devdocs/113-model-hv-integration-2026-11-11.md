@@ -50,3 +50,5 @@ n_frac     = clamp(n/300, 0, 1)
 - 模型仓的 `per-metric head`（docs 60 建议的共享 encoder + 小头）；
 - 0.5B LLM 兜底（方案 §4.3 的"低置信度本地 LLM"，属后续阶段）；
 - 模型 SHA256 清单进 `tools/artifacts.manifest`（当前 19 MB 随仓库提交，低于 CI 20 MB 阈值）。
+
+> 其中「per-metric head」与「0.5B LLM 兜底」已被 114-model-head-llm-manifest-2026-11-11.md 取代（head 加载/推理/回退接口与 `LlmFallback` 均已落地，模型 SHA256 清单同轮补齐）；head 训练产物与 LLM 真实模型仍未交付（2026-12-06 复核）。

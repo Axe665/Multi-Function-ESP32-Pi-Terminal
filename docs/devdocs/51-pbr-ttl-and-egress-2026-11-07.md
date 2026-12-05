@@ -95,3 +95,5 @@ systemctl disable --now orpi-egress && nft delete table inet orpi_egress
 rm -f /etc/systemd/system/orange-pi-net-proxy.service.d/10-policy-bootstrap.conf
 systemctl daemon-reload && systemctl restart orange-pi-net-proxy
 ```
+
+> 其中「模块会话缺 `pin_sha256`」已被 6ee4811 取代：模块经 `module_config.pin_sha256` 上报，宿主 `TransportPolicy::applyModuleConfig` 首次登记、`ConnectionManager::connectData` 强制校验（2026-12-06 复核）。

@@ -112,3 +112,5 @@ ctest --test-dir <build> -R "performance_budget|wifi_failover" --output-on-failu
 QINFO : hypervisor daemon rss (KiB): 37632 peak: 37632
 QINFO : headless rss (KiB): 25952
 ```
+
+> 其中「运行时侧还没写」与「`health.trend_model` 继续报 `available=false`」已被 `TrendModelClient` 的实现取代（字段已改为 `configured`/`ready`/`error`）；`trend-mlp.onnx` 产物仍未交付（2026-12-06 复核）。

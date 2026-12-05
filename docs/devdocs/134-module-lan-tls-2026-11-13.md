@@ -147,3 +147,5 @@ python -m esptool --chip esp32s3 -p /dev/ttyACM0 -b 460800 write_flash \
 ```
 
 桥板：见 133。Pi 端：`99-exec-usr-bin.conf` 去掉 `--demo`。
+
+> 其中「剩余阻塞：插件 manifest 版本」已被 135-module-end-to-end-2026-11-14.md 取代（重新打包并签名后会话到 `ready`）；其余结论仍成立（2026-12-06 复核）。

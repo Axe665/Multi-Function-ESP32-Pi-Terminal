@@ -130,3 +130,5 @@ pi_terminal/tests/hypervisor_integration_test.cpp
 - 工作树未提交。
 - `SecurityService::exportEncrypted` 仍保留 history-only 旧接口，UI 不再使用，未清理。
 - 全量 CTest 未跑完（大量 target 未构建）。
+
+> 其中「系统级单元尚未安装/enable」已被 79-system-service-enable-2026-11-10.md 取代（`hypervisord.socket` 已 enabled + active）；其余未做项仍成立（2026-12-06 复核）。

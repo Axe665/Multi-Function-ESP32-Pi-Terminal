@@ -184,3 +184,5 @@ Phase 1 功能回归；没有删除这两个测试来“变绿”。
 - `pkexec` 的交互认证仍无法在无 Polkit agent 的当前会话自动化；应用控制器
   通过测试用的 `ORANGE_PI_NET_POLICY_HELPER` 直连路径验证了保存/重载/gate 更新。
   正式机仍需用真实管理员会话点一次保存确认。
+
+> 其中「模块 LAN 仍未强加密、Phase 2 未做」已被 6ee4811 的 LAN TLS 数据面取代（模块侧 mbedTLS 服务端 TLS 1.2+，Pi 侧 `pin_sha256` 指纹固定）；「BLE 仍未强加密、Phase 3 未做」仍成立（BLE 仍无 `0xB1` 挑战应答）（2026-12-06 复核）。
