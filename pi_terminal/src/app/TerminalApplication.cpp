@@ -1455,8 +1455,8 @@ void TerminalApplication::initializeModuleHostAndAccountWiring() {
 // sessionGateBypassed / modulePageHost / efficientRendering 也都要在 engine_.load()
 // 之前定稿，否则首帧 QML 读到的是旧状态。
 void TerminalApplication::initializeAutomationHooks(const QCommandLineParser &options) {
-    // 调试/演示：ORANGE_PI_AUTO_LOGIN=<pin> 用第一个用户自动登录（见
-    // docs/devdocs/09-debug-hooks.md）。PIN 只从环境读一次，不写日志、不落盘。
+    // 调试/演示：ORANGE_PI_AUTO_LOGIN=<pin> 用第一个用户自动登录（原见早期
+    // 开发日志 09，该日志已移除）。PIN 只从环境读一次，不写日志、不落盘。
     const QString autoLoginPin = qEnvironmentVariable("ORANGE_PI_AUTO_LOGIN");
     if (!autoLoginPin.isEmpty() && session_.hasUsers()) {
         const QVariantList users = session_.users();

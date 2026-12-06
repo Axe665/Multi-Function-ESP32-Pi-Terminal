@@ -54,7 +54,7 @@ scale       = |mean| + 1e-6
 
 窗口顺序 `5m, 1h, 24h`；随后按 `shared_student.json` 的 `normalization.mean/std` 标准化。
 **实现以 `tools/train_shared_student.py::generic_features()` 为准**，C++ 侧必须逐字节复刻
-（见 `docs/devdocs/61-shared-student-offline-2026-11-10.md` §7.2）。
+（早期开发日志 §7.2，已移除）。
 
 ## 与运行时的关系
 
@@ -64,7 +64,7 @@ scale       = |mean| + 1e-6
   `<models>/shared_student/shared_student_int8.orpi` 载入，`:525` 再尝试 `head_generic.orpi`
   做 per-metric head；模型参与判定后 `ruleId` 记为 `model.shared_student`，
   `health` 里能读到 `shared_student_ready`。**加载失败按规则降级**，不影响 daemon 启动。
-- 仍未接入的是 **`trend-mlp.onnx`**（产物未交付，见 `docs/devdocs/117`），以及**文案生成**
+- 仍未接入的是 **`trend-mlp.onnx`**（产物未交付，见早期开发日志），以及**文案生成**
   （走 `advice-270m` GGUF，与本目录的判定模型是两条链路）。
 - `shared_student.onnx`（33.95 MB）不入库，走 GitHub Release `model-v1`；
   入库的是 INT8 导出 `shared_student_int8.orpi`（19 MB）与 `head_generic.orpi`。
@@ -73,8 +73,7 @@ scale       = |mean| + 1e-6
 
 v2.3 把判断侧从「21 维 INT8 自研格式」改成 `trend-mlp.onnx`（24 窗口 → 未来 6 h 趋势分，
 <2 MB，<50 ms，子进程常驻 ≤60 MB）。**模型文件还没有**，训练规格（输入/输出/标签/数据/
-预算/导出/端上验收）写在
-[`../docs/devdocs/117-trend-mlp-training-2026-11-11.md`](../docs/devdocs/117-trend-mlp-training-2026-11-11.md)。
+预算/导出/端上验收）见早期开发日志（已移除，需要时从 git 历史取）。
 
 产物到位后按同一套流程走：`models/trend-mlp/{trend-mlp.onnx,trend-mlp.json}` +
 `manifest.json` + `reports/`，不进 git。

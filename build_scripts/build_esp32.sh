@@ -9,10 +9,12 @@ if [[ ! -d "$ESP_ROOT" && -d "$ROOT/esp" ]]; then
 fi
 PROJECT="${1:?Usage: build_esp32.sh PROJECT [idf.py arguments ...]}"
 shift
-case "$PROJECT" in
-  S3_Pi_Module|S3_PiBridge_LinkIt_Host|modules/smart-planter|bridge/S3_PiBridge_LinkIt_Host) ;;
-  *) echo "Unknown ESP32 project: $PROJECT" >&2; exit 2 ;;
-esac
+# 兼容旧名字：桥板一直在 esp/bridge/ 下，只写板名时补全目录。
+[[ "$PROJECT" == "S3_PiBridge_LinkIt_Host" ]] && PROJECT="bridge/S3_PiBridge_LinkIt_Host"
+if [[ ! -d "$ESP_ROOT/$PROJECT" ]]; then
+  echo "Unknown ESP32 project: $PROJECT（$ESP_ROOT 下没有这个目录）" >&2
+  exit 2
+fi
 command -v idf.py >/dev/null || { echo "ESP-IDF is not exported; source export.sh first." >&2; exit 127; }
 BUILD_DIR="${ESP_BUILD_DIR:-$HOME/esp32_workspace/builds/$PROJECT}"
 if [[ -n "${ESP_SDKCONFIG:-}" ]]; then

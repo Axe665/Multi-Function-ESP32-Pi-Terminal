@@ -11,7 +11,7 @@
 | `shared/lvgl/` | LVGL 8.4.0 运行时子集，保留原许可证 |
 
 目录布局与上游 `#73` 之后的结构一致：`bridge/<桥板工程>/`、`modules/<模块名>/`、`shared/`。
-正式模块源码以 `modules/smart-planter/` 为维护入口。`module-devkit/examples/smart-planter/firmware/` 是供外部开发者独立使用的导出副本，不依赖主仓库。
+正式模块源码以 `modules/smart-planter/` 为维护入口。`modules/smart-planter/esp/` 是供外部开发者独立使用的导出副本，不依赖主仓库。
 
 ```sh
 # 从仓库根目录检查正式固件与SDK副本的一致性

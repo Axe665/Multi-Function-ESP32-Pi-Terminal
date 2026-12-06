@@ -13,7 +13,7 @@ CODE_SUFFIXES = {
     ".cmake", ".html", ".css", ".rs",
 }
 ROOTS = (
-    "build_scripts", "docs", "hardware", "module-devkit", "pi_terminal",
+    "build_scripts", "docs", "hardware", "module-devkit", "modules", "pi_terminal",
     "projects", "third_party", "tools", "esp",
 )
 SKIP_PARTS = {".git", "node_modules", "__pycache__"}

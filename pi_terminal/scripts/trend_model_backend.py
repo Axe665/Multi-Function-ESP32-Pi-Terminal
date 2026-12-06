@@ -8,7 +8,7 @@
   → {"ok":false,"reason":"model_missing"|"onnxruntime_missing"|"..."}
 
 产物（trend-mlp.onnx，24 窗口 → 未来 6 h 趋势分）不在本仓库，训练规格见
-docs/devdocs/117。没有产物或缺 onnxruntime 时明确返回 ok=false，宿主按
+早期开发日志（已移除）。没有产物或缺 onnxruntime 时明确返回 ok=false，宿主按
 §4.3 回退规则 + shared student，不会把「没模型」误当「趋势平稳」。
 """
 from __future__ import annotations
@@ -42,7 +42,7 @@ def load_session(model_path: str):
 
 def feature_vector(payload: dict) -> list[float]:
     """24 维：三个窗口 × (n, mean, std, slope, z) 再补常数项 / 归一化。
-    输入口径与 docs/devdocs/117 的训练规格一致；模型不在时不会走到这里。"""
+    输入口径与早期开发日志（已移除）的训练规格一致；模型不在时不会走到这里。"""
     windows = payload.get("windows") or {}
     values: list[float] = []
     for name in WINDOW_ORDER:

@@ -20,7 +20,7 @@ QJsonObject manifestFrom(const char *json)
     return document.object();
 }
 
-// 血压假模块的 manifest（与 pi_terminal/modules/blood_pressure 同形）：
+// 血压假模块的 manifest（与 modules/blood-pressure 同形）：
 // 一条 measurement 拆两个胶囊 —— 血压和脉搏。
 const char *bloodPressureManifest()
 {

@@ -188,8 +188,7 @@ mosquitto_sub -h <broker> -p 8883 --cafile ca.crt --cert edge.crt --key edge.key
   -t 'orpi/v1/<device>/status' -C 1
 ```
 
-细节与踩坑（EC 私钥、device-id 环境变量、socket 目录）见
-`docs/devdocs/121-mqtt-topics-2026-11-12.md` §7。
+细节与踩坑（EC 私钥、device-id 环境变量、socket 目录）见早期开发日志（已移除）§7。
 
 ## 6. 网络策略
 

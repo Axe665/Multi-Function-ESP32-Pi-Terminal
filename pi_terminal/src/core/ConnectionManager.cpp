@@ -1185,8 +1185,8 @@ void ConnectionManager::finishInstall(const QSharedPointer<Session> &s, const QS
     const auto policy = TransportPolicy::fromProfile(s->profile);
     if (policy.mode == TransportPolicy::Mode::BleOnly && policy.packageNeedsHotspot()) releaseHotspot(s);
     QSettings settings;
-    // 调试/演示：ORANGE_PI_AUTO_TRUST=1 跳过首次信任弹窗（见
-    // docs/devdocs/09-debug-hooks.md）。生产不设置即可，默认行为不变。
+    // 调试/演示：ORANGE_PI_AUTO_TRUST=1 跳过首次信任弹窗（原见早期开发
+    // 日志 09，该日志已移除）。生产不设置即可，默认行为不变。
     // §P3-2：开关统一 IntValue()==1 口径（写 "0"/"false" 一律视为关闭）。
     const bool autoTrust =
         qEnvironmentVariableIntValue("ORANGE_PI_AUTO_TRUST") == 1;

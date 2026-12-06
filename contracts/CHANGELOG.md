@@ -11,8 +11,8 @@
   - `stale_after`（30..86400 秒，默认 600）：超过这么久没有新记录时，
     宿主把胶囊按「过期」显示（变灰 + 补采集时间）。
 - 新增 `$defs/summaryEntry`；不写 `summary` 的模块行为不变（仍显示「已连接」）。
-- 示例：`pi_terminal/modules/blood_pressure`（血压 + 脉搏两个胶囊）、
-  `pi_terminal/modules/xiaotian`（护栏状态 / 变化次数 / 电量三个胶囊）。
+- 示例：`modules/blood-pressure`（血压 + 脉搏两个胶囊）、
+  `modules/xiaotian`（护栏状态 / 变化次数 / 电量三个胶囊）。
 
 ## 1.0.0-draft.5 — 2026-11-10
 
@@ -53,7 +53,7 @@ P0 硬化：模型接入前的口径收敛。**仍待边/云签认**。
   - `source` 保持 `local|api` 不扩枚举，避免破坏已 vendor 的消费方；
   - 离线手动推理输出 `source=local` + `origin=offline`；
   - 缺失 `origin` 视为旧行为（规则），消费方可忽略。
-- 明确 metric 命名空间（见 `devdocs/61-shared-student-offline-2026-11-10.md` §7.1）：
+- 明确 metric 命名空间（早期开发日志 §7.1，已移除）：
   - 运行时唯一键为 `<record>.<字段路径>`（如 `measurement.blood_pressure.systolic`）；
   - `telemetry.<domain>.<subject>.<field>` 只用于训练/模型侧泛化，不进入运行时配置；
   - 两者用 `training/metric-map.json` 桥接。

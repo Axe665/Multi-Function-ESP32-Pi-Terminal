@@ -3,7 +3,8 @@
 #include <QJsonObject>
 #include <QString>
 
-// Validates a decrypted PBR control event against docs/devdocs/04-dev-tasks-f-day1.md §4.2.
+// Validates a decrypted PBR control event against the schema in the early P0
+// design notes (since removed) §4.2.
 // "p0-control-v1" is the only trusted schema. Schema-less attach/detach is the
 // pre-P0 bridge frame and is now rejected: PBR command AEAD made the old firmware
 // incompatible anyway, so the temporary legacy branch is gone (T-07).

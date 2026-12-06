@@ -135,7 +135,7 @@
   说明后端缺产物/运行时会返回 `onnxruntime_missing` 并降级；判断实际由
   `SharedStudentModel` + 规则承担。
 - **状态**：**未交付**。v2.3 §11.2 的「trend-mlp p95 <50 ms」没有实测对象。
-- **验证**：`ls pi_terminal/models/trend-mlp.onnx`；`python3 -c "import onnxruntime"`。
+- **验证**：`ls resources/models/trend-mlp.onnx`；`python3 -c "import onnxruntime"`。
 
 ## 12. 文案模型体积超 v2.3 预算（**未修**）
 
@@ -145,12 +145,12 @@
 - **现状**：代码默认 `fast`（`AdviceTextWriter.h:124`、`HypervisorClient.cpp:56-59`），
   `full` 仍可切换。体积偏差本身没有消除，只是默认值避开。
 - **状态**：**未修**（要改量化或再裁剪词表，不是文档能解决）。
-- **验证**：`stat -c "%n %s" pi_terminal/models/advice/*.gguf`。
+- **验证**：`stat -c "%n %s" resources/models/advice/*.gguf`。
 
 ## 13. 真机文案生成延迟超 §11.2（**未修，未复测**）
 
 - **现象**：Pi 3B 上 UI 全速渲染时单次推理 **25–45 s**，停 UI 后 17 s
-  （`docs/devdocs/131-pi-deploy-2026-11-13.md:34,44`）。
+  （早期开发日志，已移除）。
 - **预算**：v2.3 §11.2 p95 ≤15 s。
 - **口径警告**：这是单次记录，不是 p95 采样；审计时点（2026-12-04）没有复测。
   不要写成「p95 15–45 s」——没有 p95 数据。

@@ -44,7 +44,7 @@ ninja -C "$BUILD" -j"$JOBS"
 # 分两段跑，避免「重复到通过」变成掩盖真实失败的温床：
 #   · 非 UI 用例严格跑一次，失败就是失败；
 #   · 只有两个 UI 布局审计允许一次重试，原意是吸收 xvfb 下的触摸/动画时序抖动
-#     （docs/devdocs/63-p0-hardening-2026-11-10.md §5）。
+#     （早期开发日志 §5，已移除）。
 #     注意（2026-12-04）：当前失败原因是确定性的软键盘断言
 #     （`Focusing a page input did not raise the on-screen keyboard`），重试不会变绿；
 #     这里保留 --repeat 只是历史行为，不要把它当成「重试可过」的证据。

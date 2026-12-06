@@ -117,9 +117,7 @@
 ## 建模与打印脚本：`hardware/enclosure/scripts/`
 
 - `build_v32.py`：FreeCAD Python 主机外壳 v32 构建脚本，包含参数和几何创建逻辑。
-- `rebuild_v32.py`：主机外壳 v32 重建辅助脚本。
-- `pack_v32.py`：v32 模型打包辅助脚本。
-- `make_print_files.py`：生成打印用文件的辅助脚本。
+- `build_v32.py`：外壳 v32 参数化重建脚本（FreeCAD）。其余 Windows 专用辅助脚本已随仓库整理移除。
 
 脚本依赖 FreeCAD Python API。执行前先检查脚本内输入/输出路径、版本和参数；特别是旧脚本可能保留作者环境中的绝对路径，需根据当前机器调整。脚本输出不应未经检查就覆盖目录中的现有模型或打印文件。
 

@@ -221,7 +221,7 @@ void NetworkPolicyController::beginHelperWrite(const QJsonObject &root) {
     const QFileInfo helper(helperPath_);
     if (!helper.isExecutable()) {
         // 安全模型不做降级：没有 helper 就拒绝保存（fail-closed）。
-        // 开发/部署都必须先把 helper 装到 helperPath_，见 docs/devdocs 的部署步骤。
+        // 开发/部署都必须先把 helper 装到 helperPath_；部署步骤见 docs/DEPLOY.md。
         finishSave(false,
                    i18n::t(QStringLiteral("策略 helper 不存在或不可执行：%1（请先安装 net-policy-helper）"))
                        .arg(helperPath_));

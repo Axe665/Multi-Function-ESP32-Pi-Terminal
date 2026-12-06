@@ -1,6 +1,5 @@
 [Unit]
 Description=Orange Pi HyperVisor socket (mt-hypervisor)
-Documentation=file:/usr/share/orange-pi-terminal/devdocs/55-hypervisor-skeleton-2026-11-09.md
 
 [Socket]
 # 目录归 socket 单元所有：交给 service 的 RuntimeDirectory 会在每次重启时

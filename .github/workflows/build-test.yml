@@ -26,7 +26,7 @@ jobs:
       - name: 示例模块 schema 与代码一致
         run: |
           set -e
-          for m in module-devkit/examples/blood-pressure module-devkit/examples/smart-planter; do
+          for m in modules/blood-pressure modules/smart-planter; do
             if [ -f "$m/manifest.json" ]; then
               echo "== $m"
               python3 module-devkit/module_devkit.py schema check "$m"

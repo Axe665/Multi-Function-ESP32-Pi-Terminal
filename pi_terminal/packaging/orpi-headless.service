@@ -15,7 +15,7 @@ RestartSec=10
 StartLimitIntervalSec=300
 StartLimitBurst=5
 # mock_bridge_multi 是 PTY 驱动，不涉及网络监听；模块业务端点由
-# mock_module 单独提供（见 docs/devdocs 与 tools/mock_module.py）。
+# mock_module 单独提供（见 tools/mock_module.py；早期开发日志已移除）。
 RuntimeDirectory=orpi-headless
 RuntimeDirectoryMode=0755
 Environment=ORPI_HEADLESS_RUN_DIR=/run/orpi-headless

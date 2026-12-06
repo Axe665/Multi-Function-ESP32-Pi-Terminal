@@ -42,18 +42,19 @@
 
 | 目录 | 内容 | 体积（跟踪） |
 |---|---|---:|
-| `pi_terminal/` | 宿主程序：C++ 源码、QML、测试、打包、模型、语音资源 | ~355 MB |
+| `pi_terminal/` | 宿主程序：C++ 源码、QML、测试、打包 | 约 8 MB |
+| `modules/` | 模块源码：页面、插件、固件、测试 | 约 24 MB |
+| `resources/` | 运行期资源与模型：声库、字体、图标、提示音 | 约 211 MB |
 | `third_party/` | 内置依赖：VLC 封装、llama、SQLCipher、OpenSSL、LVGL 等 | ~122 MB |
-| `esp/` | ESP32 固件工程：控制桥、智能盆栽模块、共享组件（上游 `#73` 起为根目录，不再有 `sdk/` 快照） | ~35 MB |
-| `module-devkit/` | 模块开发套件：模板、示例（盆栽/床边/血压）、SDK 组件 | ~18 MB |
+| `esp/` | ESP32 固件工程：控制桥与模块共享组件（模块固件在 `modules/<名>/esp/`） | ~5 MB |
+| `module-devkit/` | 模块开发套件：模板、SDK 组件（示例已并入 `modules/`） | ~2 MB |
 | `hardware/` | 3D 打印外壳、支架、装配图（STL / CAD） | ~16 MB |
 | `docs/` | 文档：部署、网络、设备页、已知问题、代码地图、图片 | ~10 MB |
-| `projects/xiaotian-pogo/` | 独立产品：啸天红外护栏（固件 + Pi 面板 + 工具） | ~1.8 MB |
 | `tools/` | 构建辅助脚本、模块索引测试 | ~192 KB |
 | `build_scripts/` | 依赖检查、部署、验收、出 deb | ~76 KB |
 | `contracts/` | 端-边-云数据契约（`orpi.telemetry.v1`） | ~68 KB |
 | `training/` | 端侧模型的训练脚本与配置 | ~48 KB |
-| `archive/` | 历史快照（2026-10-18 的模块交接包、啸天围界 mock），不参与构建 | ~1.9 MB |
+| `archive/` | 已移除（原为 2026-10-18 的模块交接包、啸天围界 mock 快照） | — |
 | `debian/` | Debian 打包规则与安装后置脚本 | 小 |
 | `toolchain/` `dist/` | 交叉编译 SDK（`dist/sdk` 约 3.1 GB，**不入库**） | — |
 
@@ -61,7 +62,7 @@
 
 - 构建产物：`pi_terminal/build-*/`、`**/build/`、`*.o`、`*.elf`
 - 交叉 SDK：`dist/sdk/`、`toolchain/qt-6.5.3-aarch64/artifacts/`
-- 语音模型大文件：`pi_terminal/models/advice/*.gguf`
+- 语音模型大文件：`resources/models/advice/*.gguf`
 - 缓存：`__pycache__/`、`node_modules/`、`sdkconfig`、`managed_components/`
 
 ---
