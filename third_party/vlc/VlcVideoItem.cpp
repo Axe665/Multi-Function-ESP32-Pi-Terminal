@@ -139,6 +139,16 @@ void VlcVideoItem::play() {
         const QByteArray encoded = source_.toEncoded();
         libvlc_media_t *media = libvlc_media_new_location(instance_, encoded.constData());
         if (!media) { setError(QStringLiteral("VLC could not open media.")); return; }
+        // 网页视频直链的防盗链校验：不带 Referer/UA 一律 403，而 VLC 默认
+        // 既不发 Referer、UA 也是 "VLC/3.x"。这两项必须在 set_media 之前加。
+        if (!httpReferer_.isEmpty()) {
+            const QByteArray referer = QStringLiteral(":http-referrer=%1").arg(httpReferer_).toUtf8();
+            libvlc_media_add_option(media, referer.constData());
+        }
+        if (!userAgent_.isEmpty()) {
+            const QByteArray agent = QStringLiteral(":http-user-agent=%1").arg(userAgent_).toUtf8();
+            libvlc_media_add_option(media, agent.constData());
+        }
         libvlc_media_player_set_media(player_, media);
         libvlc_media_release(media);
     } else {

@@ -2,6 +2,8 @@
 Type=Application
 Name=Modular Terminal
 Comment=ESP32 modular terminal
+Icon=orange-pi-terminal
 Exec=/usr/bin/orange-pi-terminal
 Terminal=false
 Categories=Utility;
+StartupWMClass=orange_pi_terminal

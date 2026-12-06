@@ -23,8 +23,8 @@ ColumnLayout {
 
     CarButton {
         objectName: "exportRecoveryButton"
-        Layout.fillWidth: true
-        Layout.preferredHeight: Theme.hit
+        iconName: "download"
+        compact: true
         text: exportPanel.expanded ? I18n.t("收起 U 盘列表") : I18n.t("导出到 U 盘")
         onClicked: {
             exportPanel.expanded = !exportPanel.expanded

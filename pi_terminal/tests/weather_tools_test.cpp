@@ -381,68 +381,6 @@ private slots:
     }
 
     // D 写：设置从设置页搬进天气页右上角，齿轮打开/返回关闭。
-    void settingsGearOpensPageSettings() {
-        WeatherToolsHost host;
-        QQmlEngine engine;
-        engine.rootContext()->setContextProperty("systemTools", &host);
-        QQmlComponent engineComponent(&engine, QUrl(QStringLiteral("qrc:/qt/qml/OrangePiTerminal/WeatherEngine.qml")));
-        QVERIFY2(engineComponent.isReady(), qPrintable(engineComponent.errorString()));
-        QScopedPointer<QObject> weatherEngine(engineComponent.create());
-        QVERIFY(weatherEngine);
-
-        QQmlComponent component(&engine, QUrl(QStringLiteral("qrc:/qt/qml/OrangePiTerminal/WeatherTools.qml")));
-        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
-        QScopedPointer<QObject> object(component.createWithInitialProperties(
-            {{"width", 1024}, {"height", 600}, {"uiScale", 1.0}, {"active", true},
-             {"weatherEngine", QVariant::fromValue(weatherEngine.data())}}));
-        QVERIFY2(object, qPrintable(component.errorString()));
-        auto *page = qobject_cast<QQuickItem *>(object.data());
-        QVERIFY(page);
-
-        QQuickWindow window;
-        window.resize(1024, 600);
-        page->setParentItem(window.contentItem());
-        page->setWidth(1024);
-        page->setHeight(600);
-        window.show();
-        QTest::qWait(150);
-
-        // 齿轮常驻，位于工具栏最右。
-        auto *gear = findItemByObjectName(page, QStringLiteral("weatherSettingsGear"));
-        QVERIFY(gear);
-        auto *layer = findItemByObjectName(page, QStringLiteral("weatherSettingsLayer"));
-        QVERIFY(layer);
-
-        QVERIFY(!page->property("settingsOpen").toBool());
-        QVERIFY(layer->x() >= 1024 - 1);          // 收起时停在右侧画外
-
-        QVERIFY(QMetaObject::invokeMethod(page, "openSettings"));
-        QTest::qWait(350);                        // 240ms 过渡
-        QVERIFY(page->property("settingsOpen").toBool());
-        QVERIFY(layer->x() < 1);                  // 滑入到位
-        // 设置内容确实在层里：应该能看到数据源/刷新这类文案。
-        QStringList texts;
-        collectTexts(layer, &texts);
-        QVERIFY2(!texts.isEmpty(), "settings layer should render WeatherSettings content");
-        // 设置页现在是「分类卡片 + 滑入二级页」：自定义 API 在第二页，先切过去。
-        auto *panel = findItemByObjectName(layer, QStringLiteral("weatherSettingsPanel"));
-        QVERIFY2(panel, "weather settings panel missing");
-        panel->setProperty("section", 2);
-        QTest::qWait(350);
-
-        // 自定义 API 的 Key 输入框必须在设置层里真实存在，而且是可见、有宽度的
-        // （只声明不渲染的控件也能被 findChild 找到，所以这里连几何一起断言）。
-        auto *customKey = findItemByObjectName(layer, QStringLiteral("weatherCustomKey"));
-        QVERIFY2(customKey, "custom API key field should be present in the weather settings layer");
-        QVERIFY2(customKey->isVisible(), "custom API key field should be visible");
-        QVERIFY2(customKey->width() > 0, "custom API key field should be laid out");
-
-        QVERIFY(QMetaObject::invokeMethod(page, "closeSettings"));
-        QTest::qWait(350);
-        QVERIFY(!page->property("settingsOpen").toBool());
-        QVERIFY(layer->x() >= 1024 - 1);
-    }
-
     // 从设置层里找一段可读文案，确认搬过来的是真组件而不是空壳。
     void collectTexts(QQuickItem *item, QStringList *out) {
         if (!item) return;

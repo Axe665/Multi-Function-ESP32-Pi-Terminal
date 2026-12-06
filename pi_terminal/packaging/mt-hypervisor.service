@@ -1,0 +1,51 @@
+[Unit]
+Description=Orange Pi HyperVisor (local advice + anonymous outbox)
+Requires=mt-hypervisor.socket
+After=mt-hypervisor.socket
+
+[Service]
+Type=simple
+# 方案 §4.1 的 socket 权限是 root:mt-hypervisor 0660；DynamicUser 会把 socket
+# 移进 /run/private，组用户无法遍历。这里用静态 root 用户，权限靠 socket 组限制。
+# 不传 --require-hello-sig：该选项从未在 main.cpp 注册（eb352b8 已改为反向开关
+# --allow-unsigned-hello），QCommandLineParser 遇未知选项会 exit(1)，daemon 起不来。
+# 代码默认就强制 hello 签名（setRequireHelloSignature 默认 true），无需再传。
+ExecStart=/usr/libexec/orange-pi-terminal/mt-hypervisor --systemd-socket --rules /usr/share/orange-pi-terminal/hypervisor-rules.default.json --outbox /var/lib/orange-pi-terminal/outbox.jsonl --state-dir /var/lib/orange-pi-terminal --modules-dir /usr/lib/orange-pi-terminal/modules --require-module-schema
+Restart=on-failure
+RestartSec=5
+# 方案 §4.6：边端地址由部署写入 /etc/orange-pi-terminal/hypervisor.env，
+# 没有该文件时 daemon 只把批次留在本地 outbox（联调模式）。
+EnvironmentFile=-/etc/orange-pi-terminal/hypervisor.env
+StateDirectory=orange-pi-terminal
+# 宿主（终端运行用户）要用同一份 device-key 签 hello：目录组可遍历、key 组可读。
+StateDirectoryMode=0755
+Group=mt-hypervisor
+# 目录由 mt-hypervisor.socket 创建并保留；service 不再声明 RuntimeDirectory——
+# 否则每次 service 重启都会重建 /run/mt-hypervisor，把 socket 文件删掉。
+NoNewPrivileges=yes
+PrivateTmp=yes
+# 方案 §4.1 要求“HV 不直连外网、只走 34007 本地代理”。
+# 但 PrivateNetwork=yes 会给 HV 独立 netns，127.0.0.1 也随之隔离，反而连不上宿主代理；
+# 这里用地址过滤实现同一目标：允许回环，禁其它出站。
+IPAddressDeny=any
+IPAddressAllow=localhost
+# 方案 §4.1/§4.6：HV 不直连外网，但 server-side 要把聚合批次发到局域网边。
+# PrivateNetwork=yes 会连 127.0.0.1 都隔离，这里用地址白名单表达同一意图：
+# 只准内网（私网/链路本地）+ 回环，公网仍然全拒。
+IPAddressAllow=10.0.0.0/8
+IPAddressAllow=172.16.0.0/12
+IPAddressAllow=192.168.0.0/16
+IPAddressAllow=169.254.0.0/16
+IPAddressAllow=fd00::/8
+IPAddressAllow=fe80::/10
+# 用户库只读挂载（DB 只读直连落地后生效；路径暂不存在时用 - 前缀忽略）。
+BindReadOnlyPaths=-/var/lib/orange-pi-terminal/users
+ProtectSystem=strict
+ProtectHome=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+# 方案 §11.2：daemon 常驻 <120 MB，模型子进程另计 ≤200 MB。子进程与 daemon
+# 共用 cgroup，128M 会让 150 MB 的 Gemma 模型一拉起就 OOM 并触发 Restart。
+MemoryMax=320M
+
+[Install]
+WantedBy=multi-user.target

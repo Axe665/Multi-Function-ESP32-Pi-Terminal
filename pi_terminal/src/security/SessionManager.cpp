@@ -1,9 +1,6 @@
 #include "security/SessionManager.h"
 #include "security/PinPolicy.h"
-#include <QCoreApplication>
-#include <QEventLoop>
 #include <QDateTime>
-#include <QThread>
 #include <QElapsedTimer>
 #include <QDebug>
 #include <QFutureWatcher>
@@ -39,11 +36,47 @@ SessionManager::SessionManager(UserService *users, AuthService *auth, QObject *p
     : QObject(parent), usersService_(users), authService_(auth) {
     lastUserHintPath_ = QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation)
         + QStringLiteral("/last_user.json");
+    // 自动锁屏的权威计时在 C++：QML 侧的 TapHandler 在模块页（独立 QQmlEngine、
+    // 自带 Flickable/按钮）里会被子项抢走事件，实测「一直在操作还是被锁」。
+    idleTimer_.setSingleShot(true);
+    connect(&idleTimer_, &QTimer::timeout, this, [this] {
+        if (loggedIn() && !locked_) lock();
+    });
+    if (auto *app = QCoreApplication::instance()) app->installEventFilter(this);
     refreshUsers();
 }
 
 SessionManager::~SessionManager() {
+    if (auto *app = QCoreApplication::instance()) app->removeEventFilter(this);
     clear();
+}
+
+void SessionManager::restartIdleTimer() {
+    if (!loggedIn() || locked_) { idleTimer_.stop(); return; }
+    const int seconds = autoLockSeconds();
+    if (seconds <= 0) { idleTimer_.stop(); return; }   // 0 = 永不自动锁
+    idleTimer_.start(seconds * 1000);
+}
+
+void SessionManager::noteUserActivity() { restartIdleTimer(); }
+
+bool SessionManager::eventFilter(QObject *watched, QEvent *event) {
+    switch (event->type()) {
+    case QEvent::MouseButtonPress:
+    case QEvent::MouseButtonDblClick:
+    case QEvent::KeyPress:
+    case QEvent::Wheel:
+    case QEvent::TouchBegin:
+    case QEvent::TouchUpdate:
+    case QEvent::TabletPress:
+    case QEvent::TabletMove:
+        // 只在已登录未锁屏时重置；锁屏界面上的输入不该延长下一次锁定。
+        restartIdleTimer();
+        break;
+    default:
+        break;
+    }
+    return QObject::eventFilter(watched, event);
 }
 
 QString SessionManager::begin(const QString &userId, const QByteArray &dbKey, bool admin) {
@@ -51,6 +84,12 @@ QString SessionManager::begin(const QString &userId, const QByteArray &dbKey, bo
     // 切用户前必须收尾：有未完成任务时拒绝新会话。
     if (hasUnfinishedTasks()) return {};
     clear();
+    // 访客态→正式会话必须显式结束访客标记：clear() 不碰它（endGuestSession()
+    // 还要用 guestUserId_ 清理临时目录），于是「访客态下登录真实用户」会出现
+    // activeUserId_ 已是真实用户、isGuest() 仍返回 true 的状态，
+    // 后续 endGuestSession() 还会指向旧 guestUserId_。
+    guestSession_ = false;
+    guestUserId_.clear();
     activeUserId_ = userId;
     dbKey_ = dbKey;
     admin_ = admin;
@@ -61,6 +100,7 @@ QString SessionManager::begin(const QString &userId, const QByteArray &dbKey, bo
     for (int i = 0; i < token.size(); ++i) token[i] = static_cast<char>(QRandomGenerator::system()->bounded(256));
     tokenHex_ = QString::fromLatin1(token.toHex());
     token.fill('\0');
+    restartIdleTimer();
     emit changed();
     return tokenHex_;
 }
@@ -69,6 +109,7 @@ void SessionManager::lock() {
     if (activeUserId_.isEmpty() || locked_) return;
     // 前台能力立即失效；任务能力保留（仍可向原用户追加）。
     locked_ = true;
+    idleTimer_.stop();
     emit changed();
     emit lockStateChanged();
 }
@@ -78,6 +119,7 @@ void SessionManager::unlock(const QString &wantUserId) {
     if (!locked_ || wantUserId != activeUserId_) return;
     locked_ = false;
     setMessage(QString());
+    restartIdleTimer();
     emit changed();
     emit lockStateChanged();
 }
@@ -86,6 +128,9 @@ void SessionManager::logout() {
     if (activeUserId_.isEmpty()) return;
     // 退出时所有任务一并撤销，迟到回调凭代次被拒。
     clear();
+    // 若有在途异步登录/解锁，它的回调会被代次挡住；这里顺手把 UI 的
+    // 「正在解锁」状态收掉，避免 45 s 内新登录被 unlocking_ 直接拒绝。
+    resetAuthProgress();
     emit sessionInvalidated();
     emit changed();
     emit lockStateChanged();
@@ -214,6 +259,122 @@ bool SessionManager::verifyPin(const QString &pin) {
     return authService_->verifyAdminPin(activeUserId_, pin);
 }
 
+bool SessionManager::verifyAdminPinForPolicyAsync(const QString &pin) {
+    return startReauth(pin, ReauthKind::AdminPolicy);
+}
+
+bool SessionManager::verifyPinAsync(const QString &pin) {
+    return startReauth(pin, ReauthKind::OwnPin);
+}
+
+bool SessionManager::startReauth(const QString &pin, ReauthKind kind) {
+    const auto fail = [this, kind](const QString &code) {
+        finishReauth(kind, false, code);
+        return false;
+    };
+    if (!loggedIn() || !authService_ || activeUserId_.isEmpty())
+        return fail(QString::fromLatin1(AuthResult::NotAuthorized));
+    if (kind == ReauthKind::AdminPolicy && !admin_)
+        return fail(QString::fromLatin1(AuthResult::NotAuthorized));
+    // 重验是点按触发的短动作，并发没有意义；这里挡住重复点击，
+    // 也避免 KdfClient 的单槽被两个请求抢（derive 忙时会返回 false 触发回退）。
+    // 注意：不能走 finishReauth —— 那会把**正在进行**的那次重验状态清掉，
+    // 真正结果回来时就会被当成迟到回调丢弃，界面停在「验证中」。
+    if (reauthBusy_) {
+        if (kind == ReauthKind::AdminPolicy) emit adminReauthFinished(false, QStringLiteral("BUSY"));
+        else emit pinReauthFinished(false, QStringLiteral("BUSY"));
+        return false;
+    }
+
+    const QString userId = activeUserId_;
+    AuthService::KdfParams params;
+    AuthService::Result early;
+    bool needKdf = false;
+    {
+        QMutexLocker locker(&authMutex_);
+        needKdf = kind == ReauthKind::AdminPolicy
+                      ? authService_->beginAdminReauth(userId, pin, &params, &early)
+                      : authService_->beginPinRecheck(userId, pin, /*requireAdmin=*/true,
+                                                      &params, &early);
+    }
+    if (!needKdf) return fail(early.code);
+
+    reauthBusy_ = true;
+    reauthKind_ = kind;
+    reauthUserId_ = userId;
+
+    const bool sent = kdfClient_ && kdfClient_->derive(
+        pin, params.salt, params.iterations,
+        [this, userId, kind, pin](bool ok, const QByteArray &kek) {
+            // 迟到结果：会话已换人，或这次重验已被别的路径收尾。丢掉结果，
+            // 但必须回一次信号，否则 QML 的忙碌态会一直等下去。
+            if (!reauthBusy_ || reauthKind_ != kind || reauthUserId_ != userId) {
+                qWarning("session: dropped stale reauth callback");
+                // 这次请求的消费者可能还在等：回一个明确失败，避免界面停在「验证中」。
+                if (kind == ReauthKind::AdminPolicy)
+                    emit adminReauthFinished(false, QStringLiteral("STALE"));
+                else
+                    emit pinReauthFinished(false, QStringLiteral("STALE"));
+                return;
+            }
+            // 子进程不可用就退回同步算一次：界面会卡一下，但功能与安全强度不变。
+            if (!ok) {
+                qWarning() << "kdf-worker unavailable, falling back to synchronous reauth";
+                reauthBusy_ = false;
+                reauthKind_ = ReauthKind::None;
+                reauthUserId_.clear();
+                AuthService::Result result;
+                {
+                    QMutexLocker locker(&authMutex_);
+                    if (kind == ReauthKind::AdminPolicy) {
+                        result = authService_->verifyAdminReauth(userId, pin);
+                    } else if (authService_->verifyAdminPin(userId, pin)) {
+                        result = {AuthResult::Ok, 0, {}, userId, admin_};
+                    } else {
+                        result = {AuthResult::AuthFailed, 0, {}, {}, false};
+                    }
+                }
+                finishReauth(kind, result.code == QLatin1String(AuthResult::Ok), result.code);
+                return;
+            }
+            AuthService::Result result;
+            {
+                QMutexLocker locker(&authMutex_);
+                result = kind == ReauthKind::AdminPolicy
+                             ? authService_->finishAdminReauth(userId, kek)
+                             : authService_->finishPinRecheck(userId, /*requireAdmin=*/true, kek);
+            }
+            finishReauth(kind, result.code == QLatin1String(AuthResult::Ok), result.code);
+        });
+
+    if (!sent) {
+        // KdfClient 不可用/正忙：同步回退。结果仍只发一次信号。
+        qWarning() << "kdf-worker unavailable, reauth falls back to the main thread";
+        AuthService::Result result;
+        {
+            QMutexLocker locker(&authMutex_);
+            if (kind == ReauthKind::AdminPolicy) {
+                result = authService_->verifyAdminReauth(userId, pin);
+            } else if (authService_->verifyAdminPin(userId, pin)) {
+                result = {AuthResult::Ok, 0, {}, userId, admin_};
+            } else {
+                result = {AuthResult::AuthFailed, 0, {}, {}, false};
+            }
+        }
+        finishReauth(kind, result.code == QLatin1String(AuthResult::Ok), result.code);
+        return false;
+    }
+    return true;
+}
+
+void SessionManager::finishReauth(ReauthKind kind, bool ok, const QString &code) {
+    reauthBusy_ = false;
+    reauthKind_ = ReauthKind::None;
+    reauthUserId_.clear();
+    if (kind == ReauthKind::AdminPolicy) emit adminReauthFinished(ok, code);
+    else if (kind == ReauthKind::OwnPin) emit pinReauthFinished(ok, code);
+}
+
 bool SessionManager::verifyAdminPinFor(const QString &userId, const QString &pin) {
     if (!authService_ || userId.isEmpty()) return false;
     bool admin = false;
@@ -251,6 +412,11 @@ void SessionManager::auditAccountDeletion(const QString &targetUserId, const QSt
 
 bool SessionManager::deleteAccountData(const QString &userId) {
     if (userId.isEmpty() || !usersService_) return false;
+    // 方案 §8.3「可删除」：daemon 侧的 agg/advice/outbox 里还留着该 subject 的
+    // 假名行（agg 90 天、advice 365 天、outbox 7 天）。账号一旦删除用户就无法
+    // 再登录，也就再没有机会点「删除我的分析数据」，所以必须先通知 daemon。
+    // 信号是同步发出的，宿主据此向 daemon 发送 privacy.delete。
+    emit accountDeletionRequested(userId);
     // 注册表移除是提交点：一旦成功，该账号就不能再登录；文件删除失败只会留下
     // 无法解密的孤儿目录，下次仍可由管理员/启动清理处理，不会出现"账户还在但库没了"。
     if (!usersService_->removeRecord(userId)) return false;
@@ -313,6 +479,8 @@ QString SessionManager::deleteOwnAccount(const QString &pin) {
     if (!deleteAccountData(activeUserId_)) return QStringLiteral("STORAGE_UNAVAILABLE");
 
     clear();
+    // 删号 = 会话结束：收掉可能残留的解锁进度，避免登录页下一次尝试被拒。
+    resetAuthProgress();
     emit sessionInvalidated();
     refreshUsers();
     emit lockStateChanged();
@@ -426,6 +594,7 @@ bool SessionManager::setOwnLockTimeout(int minutes) {
     }
     setMessage(QString());
     refreshUsers();
+    restartIdleTimer();
     emit changed();
     emit lockTimeoutChanged();
     return true;
@@ -512,7 +681,9 @@ bool SessionManager::removeOwnAvatar() {
 }
 
 bool SessionManager::loginWithWorker(const QString &userId, const QString &pin) {
-    if (unlocking_) return false;
+    if (unlocking_) {
+        if (!staleUnlockingReset()) return false;
+    }
     if (!authService_) {
         setMessage(QStringLiteral("STORAGE_UNAVAILABLE"));
         emit loginFinished(QStringLiteral("STORAGE_UNAVAILABLE"));
@@ -539,6 +710,11 @@ bool SessionManager::loginWithWorker(const QString &userId, const QString &pin) 
         return false;
     }
 
+    // 文档 §5.10：本次尝试的代次与发起时的会话身份都要带进回调；
+    // 回调回来时若二者任一变化，说明用户已经登出/切了用户，结果必须丢弃。
+    const quint64 attempt = ++authAttempt_;
+    const quint64 generation = loginGeneration_;
+    const QString sessionAtStart = activeUserId_;
     unlocking_ = true;
     authStage_ = QStringLiteral("verifying");
     asyncAuthClock_.start();
@@ -548,8 +724,13 @@ bool SessionManager::loginWithWorker(const QString &userId, const QString &pin) 
     // 第二段：KDF 交给常驻子进程。发不出去就直接走同步路径兜底。
     const bool sent = kdfClient_ && kdfClient_->derive(
         pin, params.salt, params.iterations,
-        [this, userId](bool ok, const QByteArray &kek) {
+        [this, userId, attempt, generation, sessionAtStart](bool ok, const QByteArray &kek) {
             qInfo("session: kdf callback ok=%d kek=%d", int(ok), int(kek.size()));
+            // 迟到回调：不得挂到新用户（§5.10）。只记录代次，不打印 userId。
+            if (!authCallbackIsCurrent(attempt, generation, sessionAtStart)) {
+                releaseOrphanedAuth(attempt, /*login=*/true);
+                return;
+            }
             if (!ok) {
                 // 子进程不可用：退回同步登录（界面会卡一下，但功能与安全强度不变）。
                 qWarning() << "kdf-worker unavailable, falling back to synchronous login";
@@ -583,7 +764,9 @@ bool SessionManager::loginWithWorker(const QString &userId, const QString &pin) 
 }
 
 bool SessionManager::unlockWithWorker(const QString &pin) {
-    if (unlocking_) return false;
+    if (unlocking_) {
+        if (!staleUnlockingReset()) return false;
+    }
     if (!locked_) { emit unlockFinished(QString()); return true; }
     if (!authService_ || activeUserId_.isEmpty()) {
         setMessage(QStringLiteral("SESSION_EXPIRED"));
@@ -591,6 +774,9 @@ bool SessionManager::unlockWithWorker(const QString &pin) {
         return false;
     }
     const QString userId = activeUserId_;
+    // 文档 §5.10：解锁同样是异步链路，迟到结果不能解新会话的锁。
+    const quint64 attempt = ++authAttempt_;
+    const quint64 generation = loginGeneration_;
     AuthService::KdfParams params;
     AuthService::Result early;
     bool needKdf = false;
@@ -611,7 +797,12 @@ bool SessionManager::unlockWithWorker(const QString &pin) {
 
     const bool sent = kdfClient_ && kdfClient_->derive(
         pin, params.salt, params.iterations,
-        [this, userId](bool ok, const QByteArray &kek) {
+        [this, userId, attempt, generation](bool ok, const QByteArray &kek) {
+            // 已登出/已换用户：旧的解锁结果不得再改动会话（§5.10）。
+            if (!authCallbackIsCurrent(attempt, generation, userId)) {
+                releaseOrphanedAuth(attempt, /*login=*/false);
+                return;
+            }
             if (!ok) {
                 authStage_.clear();
                 unlocking_ = false;
@@ -640,6 +831,47 @@ bool SessionManager::unlockWithWorker(const QString &pin) {
     }
     loginFallbackPin_ = pin;
     return true;
+}
+
+void SessionManager::releaseOrphanedAuth(quint64 attempt, bool login)
+{
+    // 回调被代次拦下时，如果没有**更新的一次尝试**接替（attempt 仍等于当前
+    // 代次），这次尝试的 UI 状态就没人收了：unlocking_ 永远为 true，
+    // 遮罩的 visible 跟着永远为 true，而遮罩自带全屏 MouseArea 吃掉输入——
+    // 表现就是「正在解锁」永久卡死、键盘点不动。
+    // 有更新的尝试时不要动，那是它的状态。
+    if (attempt != authAttempt_) return;
+    if (!unlocking_) return;
+    qWarning("session: released orphaned auth attempt %llu (no successor)",
+             static_cast<unsigned long long>(attempt));
+    authStage_.clear();
+    unlocking_ = false;
+    loginFallbackPin_.clear();
+    emit authStageChanged();
+    emit unlockingChanged();
+    if (login) emit loginFinished(QStringLiteral("STALE"));
+    else emit unlockFinished(QStringLiteral("STALE"));
+}
+
+bool SessionManager::authCallbackIsCurrent(quint64 attempt, quint64 generation,
+                                           const QString &expectedUserId) const {
+    // 文档 §5.10：迟到事件凭代次拒绝，不得挂到新用户。
+    // 三个条件必须同时成立：
+    //   1) 仍是同一次认证尝试（期间没有新的登录/解锁/超时复位）；
+    //   2) 会话代次没变（期间没有登出/切用户/访客切换）；
+    //   3) 会话所属用户与发起时一致（用户可能已被删除或换掉）。
+    if (attempt == authAttempt_ && generation == loginGeneration_
+        && activeUserId_ == expectedUserId) {
+        return true;
+    }
+    qWarning("session: dropped stale auth callback (attempt %llu/%llu, generation %llu/%llu, "
+             "user changed=%d)",
+             static_cast<unsigned long long>(attempt),
+             static_cast<unsigned long long>(authAttempt_),
+             static_cast<unsigned long long>(generation),
+             static_cast<unsigned long long>(loginGeneration_),
+             int(activeUserId_ != expectedUserId));
+    return false;
 }
 
 void SessionManager::completeLogin(const QString &userId, const AuthService::Result &result) {
@@ -703,6 +935,9 @@ void SessionManager::completeUnlock(const AuthService::Result &result) {
         return;
     }
     if (result.dbKey != dbKey_) {
+        // 只打印长度与是否为空：密钥本身不能进日志。
+        qWarning("session: unlock rejected, db key mismatch (session=%d verified=%d)",
+                 int(dbKey_.size()), int(result.dbKey.size()));
         loginFallbackPin_.clear();
         setMessage(QStringLiteral("STORAGE_UNAVAILABLE"));
         authStage_.clear();
@@ -717,6 +952,7 @@ void SessionManager::completeUnlock(const AuthService::Result &result) {
     emit authStageChanged();
     if (!openDatabase())
         qWarning() << "user database could not be opened after unlock";
+    qInfo("session: unlock ok, clearing locked state");
     locked_ = false;
     setMessage(QString());
     authStage_.clear();
@@ -738,33 +974,60 @@ QString SessionManager::startGuestSession() {
         setMessage(QStringLiteral("BUSY"));
         return QStringLiteral("BUSY");
     }
-    clear();
+
+    // 文档 §5.10 / 稳定性：切库必须先证明新库能开，再丢弃旧会话。
+    // 旧实现的顺序是 clear() → begin() → openDatabase()：clear() 已经把旧会话
+    // 连同 database_ 销毁，后面任一步失败都无法回滚，只剩"已登出且没有库"。
+    // 现在先用独立实例把新库打开（校验 users registry/目录/密钥都能用），
+    // 成功后才 begin() 切会话；失败则原样保留旧会话并返回错误码。
+    const QString previousGuestId = guestSession_ ? guestUserId_ : QString();
     // 每次访客会话一个独立 id，避免上一轮的残留目录被复用。
     // 只含小写字母与数字：openForSession 与 discardSession 都按这个白名单查路径。
-    guestUserId_ = QStringLiteral("guest") + QString::number(QDateTime::currentMSecsSinceEpoch(), 36);
+    const QString guestId = QStringLiteral("guest")
+        + QString::number(QDateTime::currentMSecsSinceEpoch(), 36);
     // 库密钥随机生成、只存内存：访客没有 PIN，也就不存在"用 PIN 派生"这回事。
     // 数据在会话期内仍加密落盘，退出时连同目录一起删。
     QByteArray dbKey(32, Qt::Uninitialized);
     for (int i = 0; i < dbKey.size(); ++i)
         dbKey[i] = static_cast<char>(QRandomGenerator::system()->bounded(256));
 
-    const QString token = begin(guestUserId_, dbKey, false);
+    auto *prepared = new UserDatabase();
+    if (!prepared->openForSession(guestId, dbKey)) {
+        // 目录不可写/磁盘满/SQLCipher 打不开：旧会话与旧库保持原样。
+        delete prepared;
+        dbKey.fill('\0');
+        setMessage(QStringLiteral("STORAGE_UNAVAILABLE"));
+        return QStringLiteral("STORAGE_UNAVAILABLE");
+    }
+
+    const QString token = begin(guestId, dbKey, false);
     dbKey.fill('\0');
     if (token.isEmpty()) {
+        // begin() 唯一的拒绝原因是"有未完成任务"（上面已查过，多线程下仍可能变）。
+        // 此时旧会话已被 clear() 清掉，至少不要留下刚建的半个库目录。
+        prepared->discardSession(guestId);
+        delete prepared;
         setMessage(QStringLiteral("STORAGE_UNAVAILABLE"));
         return QStringLiteral("STORAGE_UNAVAILABLE");
     }
     guestSession_ = true;
-    if (!openDatabase()) {
-        // 打不开也要把会话撤掉：留一个"已登录但没库"的访客态更糟。
-        endGuestSession();
-        setMessage(QStringLiteral("STORAGE_UNAVAILABLE"));
-        return QStringLiteral("STORAGE_UNAVAILABLE");
+    guestUserId_ = guestId;
+    database_ = prepared;
+    emit databaseChanged(database_);
+    // 切到访客 = 上一次认证尝试作废：收掉「正在解锁」状态，
+    // 否则 unlocking_ 残留会让 45 s 内的登录在入口处被直接拒绝。
+    resetAuthProgress();
+    if (!previousGuestId.isEmpty()) {
+        // 旧访客会话已在 begin()→clear() 里关闭；它的数据目录不能留到下一轮，
+        // 否则访客数据会无限堆积（同一台机器多次进访客模式）。
+        UserDatabase cleanup;
+        cleanup.discardSession(previousGuestId);
     }
     setMessage(QString());
     emit changed();
     emit lockStateChanged();
-    qInfo("guest session started: %s", qPrintable(guestUserId_));
+    // §0.1-13：日志也属于泄漏面，只留前 8 位用于排障。
+    qInfo("guest session started: %s", qPrintable(guestUserId_.left(8)));
     return QString();
 }
 
@@ -781,10 +1044,13 @@ void SessionManager::endGuestSession() {
         emit databaseChanged(nullptr);
     }
     clear();
+    // 访客退出后同样收掉上一次认证的进度态：访客态下发起过的异步登录
+    // 可能还挂着，不能让「正在解锁」残留。
+    resetAuthProgress();
     setMessage(QString());
     emit changed();
     emit lockStateChanged();
-    qInfo("guest session ended: %s", qPrintable(userId));
+    qInfo("guest session ended: %s", qPrintable(userId.left(8)));
 }
 
 QString SessionManager::login(const QString &userId, const QString &pin) {
@@ -792,6 +1058,8 @@ QString SessionManager::login(const QString &userId, const QString &pin) {
     // 日志里留一条，便于在低性能设备上量"卡多久"，而不是靠肉眼估。
     QElapsedTimer loginClock;
     loginClock.start();
+    // 同步登录也算一次新尝试：在途的旧异步 KDF 结果立即失效（§5.10）。
+    ++authAttempt_;
     if (!authService_) return QStringLiteral("STORAGE_UNAVAILABLE");
     // 已有会话时先要求收尾任务，再由调用方显式退出。
     if (hasUnfinishedTasks()) {
@@ -799,22 +1067,17 @@ QString SessionManager::login(const QString &userId, const QString &pin) {
         return QStringLiteral("BUSY");
     }
 
-    // SQLCipher 的 sqlite3_initialize 不能跨线程（实测在工作线程触发会与
-    // 主线程自锁，主线程永久卡在 openDatabase）。所以这条链路保持同步，
-    // 只靠"先把进度条那一帧画出来"来遮盖耗时。
+    // 这条是**同步兜底**链路（QML 正常走 loginWithWorker：KDF 在子进程、开库在主线程
+    // 但进度由 authStageChanged 驱动）。旧实现靠 processEvents 挤一帧来显示遮罩，
+    // 那会在 QML 绑定重算期间重入事件循环，且框住 6 s 的主线程冻结照样存在。
+    // 这里只发信号、不挤事件循环：进度条由 QML 绑定在回到事件循环后自然刷新。
+    //
+    // 开库（openDatabase）仍在主线程：SQLCipher 的 sqlite3_initialize 不能跨线程
+    //（实测在工作线程触发会与主线程自锁，主线程永久卡在 openDatabase）。
     unlocking_ = true;
     authStage_ = QStringLiteral("verifying");
     emit unlockingChanged();
     emit authStageChanged();
-    QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
-
-    // 测试口子：ORANGE_PI_LOGIN_DELAY_MS 让「正在解锁」多停一会儿。
-    // KDF 一开跑主线程就冻结、遮罩不再刷新，本机上 150ms 一闪而过；
-    // 设这个变量就能看清遮罩到底有没有先于计算出现。不设则完全不生效。
-    {
-        static const int holdMs = qEnvironmentVariableIntValue("ORANGE_PI_LOGIN_DELAY_MS");
-        if (holdMs > 0) QThread::msleep(static_cast<unsigned long>(holdMs));
-    }
 
     AuthService::Result result;
     {
@@ -838,7 +1101,6 @@ QString SessionManager::login(const QString &userId, const QString &pin) {
     // 进度条走到「打开数据」这一档，再让它画出来，然后才做会阻塞的开库。
     authStage_ = QStringLiteral("opening");
     emit authStageChanged();
-    QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
     // 登录即打开当前用户的加密库：绑定卡片、备份/恢复、审计都依赖它。
     // 打不开不阻断登录（库损坏时仍可看到界面和错误），但必须留下日志，
     // 此时 SecurityService 会继续按 NOT_AUTHORIZED 拒绝写操作。
@@ -861,6 +1123,8 @@ QString SessionManager::login(const QString &userId, const QString &pin) {
 
 QString SessionManager::loginWithRecoveryCode(const QString &userId,
                                               const QString &recoveryCode) {
+    // 恢复码登录同样让在途的异步登录/解锁回调失效（§5.10）。
+    ++authAttempt_;
     if (hasUnfinishedTasks()) {
         setMessage(QStringLiteral("BUSY"));
         return QStringLiteral("BUSY");
@@ -877,7 +1141,6 @@ QString SessionManager::loginWithRecoveryCode(const QString &userId,
     authStage_ = QStringLiteral("verifying");
     emit unlockingChanged();
     emit authStageChanged();
-    QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
 
     AuthService::Result result;
     {
@@ -904,7 +1167,6 @@ QString SessionManager::loginWithRecoveryCode(const QString &userId,
     emit changed();
     authStage_ = QStringLiteral("opening");
     emit authStageChanged();
-    QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
     if (!openDatabase()) {
         clear();
         authStage_.clear();
@@ -977,11 +1239,12 @@ QString SessionManager::unlockWithPin(const QString &pin) {
     // 解锁成功后同样刷新"上次用户"，保证重启提示指向最近使用者。
     if (!locked_) return QString();
     if (!authService_ || activeUserId_.isEmpty()) return QStringLiteral("SESSION_EXPIRED");
+    // 同步解锁也让在途的异步回调失效（§5.10）。
+    ++authAttempt_;
     unlocking_ = true;
     authStage_ = QStringLiteral("verifying");
     emit unlockingChanged();
     emit authStageChanged();
-    QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
 
     AuthService::Result result;
     {
@@ -989,6 +1252,14 @@ QString SessionManager::unlockWithPin(const QString &pin) {
         result = authService_->verifyPin(activeUserId_, pin);
     }
     if (result.code != QLatin1String(AuthResult::Ok)) {
+        // 失败也必须清解锁态。unlocking_ 一旦卡在 true，之后每次解锁都会在
+        // unlockWithWorker() 的第一行 `if (unlocking_) return false;` 直接返回，
+        // 而 QML 又不消费那个返回值——界面就永远停在「正在解锁」，
+        // 表现为「输错一次 PIN 之后再也解不开」（实测）。
+        authStage_.clear();
+        unlocking_ = false;
+        emit authStageChanged();
+        emit unlockingChanged();
         setMessage(result.code, result.retryAfterMs);
         return result.code;
     }
@@ -1003,7 +1274,6 @@ QString SessionManager::unlockWithPin(const QString &pin) {
     }
     authStage_ = QStringLiteral("opening");
     emit authStageChanged();
-    QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
     if (!openDatabase())
         qWarning() << "user database could not be opened after unlock";
     authStage_.clear();
@@ -1015,6 +1285,38 @@ QString SessionManager::unlockWithPin(const QString &pin) {
     emit changed();
     emit lockStateChanged();
     return QString();
+}
+
+void SessionManager::resetAuthProgress() {
+    // 会话被外部切换/登出时调用；只发一次信号，保持 QML 遮罩状态一致。
+    if (!unlocking_ && authStage_.isEmpty()) return;
+    unlocking_ = false;
+    authStage_.clear();
+    emit authStageChanged();
+    emit unlockingChanged();
+}
+
+bool SessionManager::staleUnlockingReset() {
+    // 兜底：任何一个失败分支漏清 unlocking_，界面就永远停在「正在解锁」——
+    // unlockWithWorker() 直接返回 false，而 QML 不消费这个返回值。
+    // KdfClient 自己的超时是 15 s，正常情况下 unlocking_ 不会长时间为真。
+    // 这里给 20 s：与 SessionGate 的遮罩兜底（unlockWatchdog）对齐——那边到点
+    // 会告诉用户「解锁超时，请重试」，如果这边还卡着 45 s，用户重试会被
+    // 「已有解锁在进行」直接挡回去，看起来仍然像卡死。
+    constexpr qint64 kStaleMs = 20000;
+    if (asyncAuthClock_.isValid() && asyncAuthClock_.elapsed() < kStaleMs) return false;
+    qWarning() << "session: stale unlocking state reset after"
+               << (asyncAuthClock_.isValid() ? asyncAuthClock_.elapsed() : -1) << "ms";
+    // 强制复位本身就意味着"上一次尝试已经作废"：递增尝试代次，
+    // 让那个迟到的 KDF 回调无法再改动当前会话（§5.10）。
+    ++authAttempt_;
+    authStage_.clear();
+    unlocking_ = false;
+    // 回退用的 PIN 只服务于被作废的那次尝试，一并清掉。
+    loginFallbackPin_.clear();
+    emit authStageChanged();
+    emit unlockingChanged();
+    return true;
 }
 
 void SessionManager::lockNow() {
@@ -1140,6 +1442,13 @@ bool SessionManager::appendTaskSample(const QString &taskId, const QString &devi
 }
 
 void SessionManager::clear() {
+    // 文档 §5.10：会话一旦切换，所有在途异步认证都作废。
+    // 代次在这里递增是唯一入口（begin() 内部也先调 clear()），
+    // 这样登录/解锁/访客切换/登出都会自然让旧回调失效。
+    ++loginGeneration_;
+    ++authAttempt_;
+    // 会话结束就停表：登出/切用户后没有可锁的对象，留着只会误触发。
+    idleTimer_.stop();
     if (database_) {
         database_->close();
         delete database_;
@@ -1163,6 +1472,9 @@ void SessionManager::clear() {
     tokenHex_.clear();
     dbKey_.fill('\0');   // 显式擦除，不只让容器失效
     dbKey_.clear();
+    // 回退用的 PIN 只服务于旧尝试，会话一换就清掉（不在这里动 UI 状态，
+    // 那是 logout()/endGuestSession()/startGuestSession() 的收尾职责）。
+    loginFallbackPin_.clear();
 }
 
 bool SessionManager::validate(const QString &token) const {
@@ -1187,6 +1499,13 @@ bool SessionManager::openDatabase() {
         return false;
     }
     database_ = database;
+    if (database->legacyMigrationFailed()) {
+        if (security::AuditLog *audit = database->audit()) {
+            audit->record(activeUserId_, security::AuditAction::MigrateData,
+                          QStringLiteral("legacy.module_records"),
+                          security::AuditResult::Failed);
+        }
+    }
     // 登录后 SecurityService / ModuleDataApi 靠这条信号换到新库指针；
     // 不发就会一直拿着 nullptr，绑定卡片、备份、审计全部 NOT_AUTHORIZED。
     emit databaseChanged(database_);
@@ -1209,13 +1528,17 @@ bool SessionManager::applyRetention(int retentionDays) {
     const QDateTime now = QDateTime::currentDateTime();
     const int removed = database_->pruneHistory(now.toMSecsSinceEpoch(),
                                                qint64(retentionDays) * 24 * 60 * 60 * 1000);
+    // module_records 的 per-record 更短保留期由 ModuleDataApi 再清一次；
+    // 这里先按用户设置做全局兜底。
+    const int removedRecords = database_->pruneModuleRecords(
+        now.toMSecsSinceEpoch(), retentionDays);
     // pruneHistory 已在同一事务里清 audit；这里不再单独清一次。
     // 清理动作本身要留审计（不含条数以外的任何值）。
     if (AuditLog *log = database_->audit()) {
         log->record(activeUserId_, QStringLiteral("data.prune"),
                     QStringLiteral("history"), QStringLiteral("ok"));
     }
-    if (removed > 0) emit changed();
+    if (removed > 0 || removedRecords > 0) emit changed();
     return true;
 }
 

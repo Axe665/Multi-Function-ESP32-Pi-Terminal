@@ -25,7 +25,9 @@ public:
     explicit KdfClient(QObject *parent = nullptr);
     ~KdfClient() override;
 
-    // 拉起常驻子进程；失败返回 false（调用方之后会一直走同步回退）。
+    // 拉起常驻子进程（不阻塞）。返回 true 只表示启动请求已发出；
+    // 真正的可用性看 available()（started 信号之后才为真）。不可用时
+    // derive() 返回 false，调用方自动回退同步路径。
     bool start(const QString &workerPath);
     bool available() const { return available_; }
     QString lastError() const { return lastError_; }
@@ -35,6 +37,8 @@ public:
     bool derive(const QString &pin, const QByteArray &salt, int iterations, Callback done);
 
 private:
+    bool sendDerived(const QString &pin, const QByteArray &salt, int iterations, Callback done);
+    void failQueued(const QString &reason);
     void onReadyRead();
     void onFinished(int exitCode);
     void failPending(const QString &reason);
@@ -44,6 +48,13 @@ private:
     QString lastError_;
     bool busy_ = false;
     Callback pending_;
+    // worker 还在启动时收到的请求：排队等 started 后自动发出，而不是让调用方
+    // 退回主线程同步算 600k 次 PBKDF2（那会在登录/解锁时冻住界面数秒）。
+    bool hasQueued_ = false;
+    QString queuedPin_;
+    QByteArray queuedSalt_;
+    int queuedIterations_ = 0;
+    Callback queued_;
     QByteArray rxBuffer_;
 };
 

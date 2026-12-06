@@ -1,9 +1,15 @@
 #include "DiagnosticRunner.h"
+#include "i18n/Translations.h"
+
+#include "core/TestRunner.h"
+
+#include <cstdlib>
 
 #include <QCommandLineParser>
 #include <QCursor>
 #include <QMetaObject>
 #include <QObject>
+#include <QMouseEvent>
 #include <QQuickWindow>
 #include <QTimer>
 #include <QVariant>
@@ -87,7 +93,26 @@ public:
 namespace DiagnosticRunner {
 
 void schedule(const QCommandLineParser &options, QObject *root, QQuickWindow *window,
-              SystemTools &systemTools) {
+              SystemTools &systemTools, TestRunner *testRunner) {
+    // 开发者选项「测试模式」发现的测试清单（ctest + 脚本），命令行同源导出，
+    // 便于确认新加的用例/脚本有没有被同步进去，不用开界面点。
+    if (options.isSet("list-tests") && testRunner) {
+        const QVariantList entries = testRunner->discover();
+        for (const QVariant &value : entries) {
+            const QVariantMap entry = value.toMap();
+            const QString args = entry.value(QStringLiteral("args")).toStringList().join(QLatin1Char(' '));
+            printf("%-10s %-34s %s%s%s\n",
+                   qPrintable(entry.value(QStringLiteral("kind")).toString()),
+                   qPrintable(entry.value(QStringLiteral("id")).toString()),
+                   entry.value(QStringLiteral("available")).toBool() ? "ok" : "N/A",
+                   args.isEmpty() ? "" : "  args: ", qPrintable(args));
+        }
+        fflush(stdout);
+        // 纯诊断出口：事件循环还没起，QCoreApplication::exit() 不生效，
+        // 直接退出进程（窗口只是临时建的，不需要清理）。
+        std::exit(entries.isEmpty() ? 1 : 0);
+    }
+
 #ifdef TERMINAL_REPAIR_AUDIT
     const auto repairSpec=qEnvironmentVariable("PI_REPAIR_SPEC");
     if(!repairSpec.isEmpty()) {
@@ -189,7 +214,7 @@ void schedule(const QCommandLineParser &options, QObject *root, QQuickWindow *wi
                 }
                 if (spec.contains("duckPreview")) {
                     systemTools.setDuckMediaForSpeech(spec.value("duckPreview").toBool());
-                    systemTools.speak(QStringLiteral("正在测试系统语音播报，音乐和视频应根据设置自动降低音量，播报结束后恢复。"));
+                    systemTools.speak(i18n::t(QStringLiteral("正在测试系统语音播报，音乐和视频应根据设置自动降低音量，播报结束后恢复。")));
                     // Change the user's desired state DURING speech. Recovery
                     // must not restore a stale volume or restart paused media.
                     QTimer::singleShot(1200,root,[root] {
@@ -282,16 +307,135 @@ void schedule(const QCommandLineParser &options, QObject *root, QQuickWindow *wi
         });
     }
 #endif
+    // 调试用：模拟一次鼠标点击（逻辑坐标，x,y）。xdotool 的 XTest 事件在
+    // XWayland 下进不了这个 QQuickWindow，只能自己往窗口里塞事件来验证交互。
+    if(options.isSet("debug-click") && window) {
+        // 支持点击序列："x,y;x,y;…"，每个间隔 600ms。
+        int delay = 3500;
+        const auto steps = options.value("debug-click").split(";");
+        for(const QString &step : steps) {
+            const auto parts = step.split(",");
+            if(parts.size()!=2) continue;
+            const QPointF pos(parts[0].toDouble(), parts[1].toDouble());
+            // 绑在 window 上而不是 root：登录成功会重建根对象，
+            // 绑 root 的后续点击会被一起取消，只能点到登录页为止。
+            QTimer::singleShot(delay, window, [window,pos] {
+                QMouseEvent press(QEvent::MouseButtonPress,pos,window->mapToGlobal(pos.toPoint()),
+                                  Qt::LeftButton,Qt::LeftButton,Qt::NoModifier);
+                QCoreApplication::sendEvent(window,&press);
+                // press/release 必须同帧连发：中间让出事件循环会让 QQuickAbstractButton
+                // 的 pressed 状态过期，clicked 不再触发（登录 PIN 就点不动了）。
+                // TapHandler 收不到合成事件是另一回事，用 --debug-page 直达页面绕开。
+                QMouseEvent release(QEvent::MouseButtonRelease,pos,window->mapToGlobal(pos.toPoint()),
+                                    Qt::LeftButton,Qt::NoButton,Qt::NoModifier);
+                QCoreApplication::sendEvent(window,&release);
+                qInfo()<<"DEBUG_CLICK"<<pos;
+            });
+            delay += 600;
+        }
+    }
+    if(options.isSet("debug-page")) {
+        // 冷启动 + 登录完成大约要 9–10 秒，留足余量再切页，免得点到锁屏上。
+        const int page=options.value("debug-page").toInt();
+        const int settingsSection=options.isSet("preview-settings")
+            ? options.value("preview-settings").toInt() : -1;
+        const QString shot=options.value("screenshot");
+        QTimer::singleShot(12000, window, [window,page,settingsSection,shot] {
+            const bool ok=settingsSection>=0
+                ? QMetaObject::invokeMethod(window,"auditPageWithSettings",
+                                            Q_ARG(QVariant,QVariant(page)),
+                                            Q_ARG(QVariant,QVariant(settingsSection)))
+                : QMetaObject::invokeMethod(window,"auditPage",Q_ARG(QVariant,QVariant(page)));
+            qInfo()<<"DEBUG_PAGE"<<page<<"section="<<settingsSection<<"ok="<<ok;
+            // 外部截图工具在 XWayland 下抓不到合成内容，直接让窗口自己抓。
+            if(!shot.isEmpty()) {
+                QTimer::singleShot(6000, window, [window,shot] {
+                    window->grabWindow().save(shot);
+                    qInfo().noquote()<<"DEBUG_SCREENSHOT"<<shot;
+                });
+            }
+        });
+    }
+    if(options.isSet("debug-usb")) {
+        QTimer::singleShot(4000, root, [root] {
+            QMetaObject::invokeMethod(root,"debugOpenUsbDialog");
+            qInfo()<<"DEBUG_USB";
+        });
+    }
+    if(options.isSet("debug-open-pin")) {
+        QTimer::singleShot(4000, root, [root] {
+            const bool ok=QMetaObject::invokeMethod(root,"debugOpenNumberPad");
+            QVariant vis;
+            QMetaObject::invokeMethod(root,"debugNumberPadState",Q_RETURN_ARG(QVariant,vis));
+            qInfo()<<"DEBUG_OPEN_PIN ok="<<ok<<" state="<<vis.toString();
+        });
+    }
+    // 通用截图：不走 --preview-page / --debug-page 的启动路径（比如空库进向导）
+    // 也能在启动层卸载后抓一张，用来核对 OOBE 这类一次性界面。
+    if(options.isSet("screenshot") && window
+       && !options.isSet("preview-page") && !options.isSet("debug-page")) {
+        const QString shotPath = options.value("screenshot");
+        auto *shotTimer = new QTimer(window);
+        shotTimer->setInterval(250);
+        QObject::connect(shotTimer, &QTimer::timeout, window, [window, shotPath, shotTimer] {
+            if (!window->property("startupComplete").toBool()) return;
+            shotTimer->stop();
+            shotTimer->deleteLater();
+            window->grabWindow().save(shotPath);
+            qInfo().noquote() << "PLAIN_SCREENSHOT" << shotPath;
+        });
+        shotTimer->start();
+    }
     if(options.isSet("preview-page")) {
         const int page=options.value("preview-page").toInt();
-        QTimer::singleShot(700,root,[root,page] {
-            QMetaObject::invokeMethod(root,"auditPage",Q_ARG(QVariant,QVariant(page)));
+        // 设置页的分类：-1 = 停在分类列表（默认）。
+        const int settingsSection=options.isSet("preview-settings")
+            ? options.value("preview-settings").toInt() : -1;
+        const QString panel=options.isSet("preview-panel")
+            ? options.value("preview-panel") : QString();
+        QTimer::singleShot(700,root,[root,page,settingsSection,panel] {
+            if(settingsSection>=0)
+                QMetaObject::invokeMethod(root,"auditPageWithSettings",
+                                          Q_ARG(QVariant,QVariant(page)),
+                                          Q_ARG(QVariant,QVariant(settingsSection)));
+            else
+                QMetaObject::invokeMethod(root,"auditPage",Q_ARG(QVariant,QVariant(page)));
+            if(!panel.isEmpty())
+                QTimer::singleShot(600,root,[root,panel] {
+                    QMetaObject::invokeMethod(root,"auditPanel",Q_ARG(QVariant,QVariant(panel)));
+                });
             QTimer::singleShot(1200,root,[root] {
                 QVariant geometry;
                 QMetaObject::invokeMethod(root,"targetPageAudit",Q_RETURN_ARG(QVariant,geometry));
                 qInfo().noquote()<<"UI_PAGE_GEOMETRY"<<geometry.toString();
             });
         });
+        // --preview-page 的用途就是「按目标屏尺寸看某个内置页」，
+        // 截图属于这条路径本身，不必再挂到 --paint-test 上。
+        // 不按固定毫秒猜：启动覆盖层多久结束随机器负载变化，猜早了截到的是启动画面。
+        // 改成轮询 window.startupComplete，启动一完成立刻抓图。
+        if(options.isSet("screenshot") && window) {
+            const QString shotPath = options.value("screenshot");
+            auto *shotTimer = new QTimer(root);
+            shotTimer->setInterval(250);
+            QObject::connect(shotTimer, &QTimer::timeout, root, [window, shotPath, shotTimer] {
+                if (!window->property("startupComplete").toBool()) return;
+                // 二级面板是启动完成之后才打开的：等它滑入结束再抓图，否则截到的是
+                // 设置主页（面板还没出现）。
+                if (!shotTimer->property("panelReady").toBool()) return;
+                shotTimer->stop();
+                shotTimer->deleteLater();
+                window->grabWindow().save(shotPath);
+                qInfo().noquote() << "UI_PREVIEW_SCREENSHOT" << shotPath;
+            });
+            // 面板滑入 240 ms + 创建开销：给 900 ms 再开始抓。
+            const int panelDelay = options.isSet("preview-panel") ? 900 : 0;
+            QTimer::singleShot(panelDelay, shotTimer, [shotTimer] {
+                shotTimer->setProperty("panelReady", true);
+            });
+            shotTimer->setProperty("panelReady", panelDelay == 0);
+            shotTimer->start();
+        }
     }
     if (options.isSet("quick-panel-test"))
         QTimer::singleShot(1800, root, [root] {

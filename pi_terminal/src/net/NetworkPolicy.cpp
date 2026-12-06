@@ -1,4 +1,5 @@
 #include "net/NetworkPolicy.h"
+#include "i18n/Translations.h"
 
 #include <QDir>
 #include <QFile>
@@ -13,7 +14,8 @@ namespace {
 
 const QStringList kApps{
     QStringLiteral("browser"), QStringLiteral("tv"), QStringLiteral("weather"),
-    QStringLiteral("time"), QStringLiteral("music"), QStringLiteral("updates")};
+    QStringLiteral("time"), QStringLiteral("music"), QStringLiteral("updates"),
+    QStringLiteral("advice")};
 
 bool hasOnlyKnownApps(const QJsonObject &apps, QString *error) {
     for (auto it = apps.begin(); it != apps.end(); ++it) {
@@ -51,12 +53,13 @@ bool validModuleId(const QString &id) {
 QStringList appIds() { return kApps; }
 
 QString displayName(const QString &app) {
-    if (app == QStringLiteral("browser")) return QStringLiteral("浏览器");
-    if (app == QStringLiteral("tv")) return QStringLiteral("网络电视");
-    if (app == QStringLiteral("weather")) return QStringLiteral("天气");
-    if (app == QStringLiteral("time")) return QStringLiteral("网络校时");
-    if (app == QStringLiteral("music")) return QStringLiteral("音乐");
-    if (app == QStringLiteral("updates")) return QStringLiteral("更新下载");
+    if (app == QStringLiteral("browser")) return i18n::t(QStringLiteral("浏览器"));
+    if (app == QStringLiteral("tv")) return i18n::t(QStringLiteral("网络电视"));
+    if (app == QStringLiteral("weather")) return i18n::t(QStringLiteral("天气"));
+    if (app == QStringLiteral("time")) return i18n::t(QStringLiteral("网络校时"));
+    if (app == QStringLiteral("music")) return i18n::t(QStringLiteral("音乐"));
+    if (app == QStringLiteral("updates")) return i18n::t(QStringLiteral("更新下载"));
+    if (app == QStringLiteral("advice")) return i18n::t(QStringLiteral("建议 / 模型 API"));
     return app;
 }
 
@@ -74,6 +77,17 @@ QString purposeForApp(const QString &app) {
 Policy defaults() {
     Policy policy;
     for (const QString &id : kApps) policy.apps.append(AppPolicy{id, false});
+    return policy;
+}
+
+Policy initialPolicy() {
+    Policy policy;
+    for (const QString &id : kApps) {
+        // 产品决策（覆盖 §4.7 对 advice 的「默认关闭」）：边存在即自动上报云推理，
+        // 所以首次生成策略时 advice 默认放行；其余六个通道维持默认拒绝。
+        const bool enabled = id == QLatin1String("advice");
+        policy.apps.append(AppPolicy{id, enabled});
+    }
     return policy;
 }
 

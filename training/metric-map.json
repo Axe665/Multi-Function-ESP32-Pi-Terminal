@@ -1,0 +1,18 @@
+{
+  "schema": "orpi.hv.metric-map.v1",
+  "note": "运行时 metric（<record>.<字段路径>）到训练域 metric（telemetry.*）的桥接。仅训练/评估/模型路由使用；不进入运行时配置、规则或 advice.v1。未列出的运行时 metric 走通用 dimensionless_v1 变换 + 通用模型（低置信度），不拒收。裁决见早期开发日志（已移除）§7.1。",
+  "default": "generic",
+  "mappings": {
+    "measurement.blood_pressure.systolic": "telemetry.health.vital.systolic",
+    "measurement.blood_pressure.diastolic": "telemetry.health.vital.diastolic",
+    "measurement.blood_pressure.pulse": "telemetry.health.vital.pulse",
+    "sample.environment.temperature_c": "telemetry.environment.air.temperature",
+    "sample.environment.humidity_rh": "telemetry.environment.air.humidity",
+    "sample.environment.pressure_hpa": "telemetry.environment.air.pressure",
+    "sample.environment.light_lux": "telemetry.environment.light.lux",
+    "sample.environment.battery_v": "telemetry.environment.power.battery_v",
+    "sample.environment.battery_pct": "telemetry.environment.power.battery_pct",
+    "sample.environment.trigger_count": "telemetry.security.fence.trigger_count",
+    "event.demo.value": "telemetry.generic.sensor.reading"
+  }
+}

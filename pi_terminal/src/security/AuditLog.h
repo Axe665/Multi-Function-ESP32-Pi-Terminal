@@ -29,13 +29,18 @@ constexpr auto DeleteUser = "user.delete";
 constexpr auto ChangePin = "pin.change";
 // 数据生命周期（§6.4 / §7）
 constexpr auto ExportData = "data.export";
+constexpr auto L1Out = "data.l1out";
 constexpr auto BackupData = "data.backup";
 constexpr auto RestoreData = "data.restore";
 constexpr auto PurgeData = "data.purge";
 constexpr auto PruneHistory = "data.prune";
+constexpr auto MigrateData = "data.migrate";
 // 隐私设置
 constexpr auto SetRetention = "privacy.retention";
 constexpr auto SetNetworkPolicy = "privacy.network";
+constexpr auto SetModuleNetwork = "privacy.module_network";
+constexpr auto SetModuleFile = "privacy.module_file";
+constexpr auto SetPrivacy = "privacy.set";
 }  // namespace AuditAction
 
 namespace AuditResult {

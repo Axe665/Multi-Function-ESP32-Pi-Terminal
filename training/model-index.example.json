@@ -1,0 +1,16 @@
+{
+  "schema": "orpi.hv.model-index.v1",
+  "generic": "generic_risk",
+  "overrides": {
+    "measurement.blood_pressure.systolic": "measurement_blood_pressure_systolic",
+    "measurement.blood_pressure.diastolic": "measurement_blood_pressure_diastolic",
+    "measurement.blood_pressure.pulse": "measurement_blood_pressure_pulse",
+    "sample.environment.temperature_c": "sample_environment_temperature_c",
+    "sample.environment.humidity_rh": "sample_environment_humidity_rh",
+    "sample.environment.pressure_hpa": "sample_environment_pressure_hpa",
+    "sample.environment.light_lux": "sample_environment_light_lux",
+    "sample.environment.battery_v": "sample_environment_battery_v",
+    "sample.environment.battery_pct": "sample_environment_battery_pct",
+    "sample.environment.trigger_count": "sample_environment_trigger_count"
+  }
+}

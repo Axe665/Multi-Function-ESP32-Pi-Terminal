@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """生成终端内置的中国网络电视频道表。
 
-数据来源是第三方公开聚合列表（见 pi_terminal/assets/tv/SOURCE.md），
+数据来源是第三方公开聚合列表（见 resources/tv/SOURCE.md），
 本脚本只做拉取、归类、去重和排序，不保证任何流长期有效。
 
 用法:
     python3 tools/build_tv_channels.py [--offline]
 
 输出:
-    pi_terminal/assets/tv/china.json
+    resources/tv/china.json
 """
 
 from __future__ import annotations

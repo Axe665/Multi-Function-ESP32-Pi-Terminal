@@ -18,6 +18,21 @@ while read -r f; do
 done < "$ROOT/tools/artifacts.manifest"
 
 status=0
+# 端侧模型：文件随仓库时也校验 SHA256；换成 Release 分发后由上面的循环下载。
+if [ -f "$ROOT/resources/models/shared_student/SHA256SUMS" ]; then
+    while read -r sum name; do
+        file="$ROOT/resources/models/shared_student/$name"
+        [ -f "$file" ] || { echo "MISS $name" >&2; status=1; continue; }
+        got="$(sha256sum "$file" | cut -d' ' -f1)"
+        if [ "$got" = "$sum" ]; then
+            echo "OK   models/shared_student/$name"
+        else
+            echo "FAIL models/shared_student/$name（期望 $sum，实得 $got）" >&2
+            status=1
+        fi
+    done < "$ROOT/resources/models/shared_student/SHA256SUMS"
+fi
+
 for dir in toolchain/qt-6.5.3-aarch64/artifacts toolchain/qt-6.5.3-aarch64/artifacts/sdk; do
     [ -f "$ROOT/$dir/SHA256SUMS" ] || continue
     while read -r sum name; do

@@ -1,0 +1,396 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.orpi.local/manifest/data-schema.v1.json",
+  "title": "orpi manifest data_schema v1",
+  "description": "模块在 manifest.json 顶层声明的数据格式。P0 draft: 待边/云签认后冻结为 1.0.0。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "records"
+  ],
+  "properties": {
+    "version": {
+      "const": 1,
+      "description": "schema 版本；同一 platform_api 内只增不改。"
+    },
+    "records": {
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 128,
+      "patternProperties": {
+        "^sample\\.[a-z][a-z0-9_]*$": {
+          "$ref": "#/$defs/recordSample"
+        },
+        "^measurement\\.[a-z][a-z0-9_]*$": {
+          "$ref": "#/$defs/recordMeasurement"
+        },
+        "^reading\\.[a-z][a-z0-9_]*$": {
+          "$ref": "#/$defs/recordReading"
+        },
+        "^event\\.[a-z][a-z0-9_]*$": {
+          "$ref": "#/$defs/recordEvent"
+        }
+      },
+      "additionalProperties": false
+    },
+    "kv_keys": {
+      "type": "array",
+      "maxItems": 64,
+      "uniqueItems": true,
+      "description": "模块私有键值对的键名。与字段名不同，这里允许大写、点、连字符（宿主 ModuleDataApi::keyIsValid 与 DataSchema::kvKeyIsValid 同口径），因为这类键常来自界面状态、设备名等外部来源。",
+      "items": {
+        "$ref": "#/$defs/kvKey"
+      }
+    },
+    "attachments": {
+      "type": "boolean",
+      "description": "模块是否声明附件目录（方案 §4.4）"
+    }
+  },
+  "$defs": {
+    "fieldName": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "kvKey": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.-]{1,64}$",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "kv 键名：允许大小写字母、数字、下划线、连字符、点。与宿主 DataSchema::kvKeyIsValid 逐字一致——比字段名宽松是有意的，不要收紧。"
+    },
+    "summaryEntry": {
+      "type": "object",
+      "description": "一个数据胶囊：从最新记录里取 fields 拼成一行，宿主负责渲染。",
+      "additionalProperties": false,
+      "required": [
+        "fields"
+      ],
+      "properties": {
+        "fields": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/fieldName"
+          }
+        },
+        "format": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "可选模板，占位符 {字段}；不写时宿主按字段顺序拼「值 单位 · 值 单位」。"
+        },
+        "stale_after": {
+          "type": "integer",
+          "minimum": 30,
+          "maximum": 86400,
+          "description": "覆盖记录级的 stale_after。"
+        }
+      }
+    },
+    "field": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "enum": [
+            "int",
+            "double",
+            "bool",
+            "string",
+            "enum"
+          ]
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "min": {
+          "type": "number"
+        },
+        "max": {
+          "type": "number"
+        },
+        "required": {
+          "type": "boolean",
+          "default": false
+        },
+        "enum": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "uniqueItems": true,
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          }
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 256
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "enum"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "required": [
+              "enum"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "enum": [
+                  "bool",
+                  "string",
+                  "enum"
+                ]
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "properties": {
+              "min": false,
+              "max": false
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "string"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "properties": {
+              "enum": {
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "int"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "properties": {
+              "enum": {
+                "items": {
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "double"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "properties": {
+              "enum": {
+                "items": {
+                  "type": "number"
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "bool"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "properties": {
+              "enum": {
+                "items": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "recordBase": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "fields"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "sample",
+            "measurement",
+            "reading",
+            "event"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "retention_days": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3650,
+          "default": 365
+        },
+        "stale_after": {
+          "type": "integer",
+          "minimum": 30,
+          "maximum": 86400,
+          "default": 600,
+          "description": "超过这么多秒没有新记录时，宿主按「过期」显示该记录的摘要胶囊。"
+        },
+        "summary": {
+          "description": "助手「已连接模块」行里的小胶囊声明：哪些字段、怎么拼。单对象 = 一个胶囊，数组 = 多个（最多 3 个）。",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/summaryEntry"
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 3,
+              "items": {
+                "$ref": "#/$defs/summaryEntry"
+              }
+            }
+          ]
+        },
+        "fields": {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 64,
+          "propertyNames": {
+            "$ref": "#/$defs/fieldName"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/field"
+          }
+        }
+      }
+    },
+    "recordSample": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/recordBase"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "sample"
+            }
+          }
+        }
+      ]
+    },
+    "recordMeasurement": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/recordBase"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "measurement"
+            }
+          }
+        }
+      ]
+    },
+    "recordReading": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/recordBase"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "reading"
+            }
+          }
+        }
+      ]
+    },
+    "recordEvent": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/recordBase"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "event"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

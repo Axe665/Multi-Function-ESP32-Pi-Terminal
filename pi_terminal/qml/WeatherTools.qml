@@ -61,17 +61,6 @@ Item {
         return Math.max(0, Math.min(1, (WeatherMath.num(day.max) - root.weekMin) / span))
     }
 
-    // 页面设置：从右上角齿轮滑入，盖住内容区，工具栏保留（齿轮变返回）。
-    property bool settingsOpen: false
-
-    function openSettings() { settingsOpen = true }
-    function closeSettings() { settingsOpen = false }
-    // 切走/最小化时立即收起设置层，避免下次回到天气页时还停在上一个菜单。
-    onActiveChanged: if (!active) {
-        settingsOpen = false
-        if (settingsLayer) settingsLayer.hideImmediately()
-    }
-
     // 与时间页同一断点：760 * uiScale，不看高度。
     readonly property bool twoPane: width >= 760 * uiScale
     // 左右栏接近等宽：右栏原来明显更宽，整页视觉重心偏右。
@@ -258,14 +247,6 @@ Item {
                     label: I18n.t("刷新天气")
                     enabled: engine !== null && !engine.loading
                     onClicked: if (engine) engine.refresh()
-                }
-                // 页面设置入口：放在最右、与高频操作之间留一个 gap，避免误触。
-                Item { Layout.preferredWidth: Theme.gap / 2 }
-                IconButton {
-                    objectName: "weatherSettingsGear"
-                    iconName: root.settingsOpen ? "arrow_back" : "settings"
-                    label: root.settingsOpen ? I18n.t("返回") : I18n.t("设置")
-                    onClicked: root.settingsOpen ? root.closeSettings() : root.openSettings()
                 }
             }
 
@@ -840,81 +821,4 @@ Item {
         }
     }
 
-    // ------------------------------------------------------ 页面设置层
-    // 整页不透明覆盖（连工具栏一起盖）：不依赖任何尺寸计算，下层一定被挡住。
-    // 返回按钮由设置层自己提供；翻页过渡参考 VideoPlayer 的 transitionPanel。
-    RightSlidePage {
-        id: settingsLayer
-        objectName: "weatherSettingsLayer"
-        z: 20
-        width: root.width
-        height: root.height
-        y: 0
-        open: root.settingsOpen
-        onCloseRequested: root.closeSettings()
-
-        // 最外层也做圆角：整页铺满 + shapeExtraLarge 圆角，四角与窗口底色形成弧线。
-        // 不透明底：先铺一层直角底把天气页彻底盖住（圆角处也不能漏），
-        // 圆角交给上层面板画。
-        // 边框区：与「预报」板块同一个圆角 token，四角跟着圆。
-        Rectangle {
-            anchors.fill: parent
-            radius: Theme.shapeLarge
-            color: Theme.surfaceContainer
-            antialiasing: true
-        }
-
-        // 圆角面板：与设置页 SettingsGroup 同一套 token（surface + outlineVariant + shapeLarge）。
-        Rectangle {
-            anchors.fill: parent
-            anchors.margins: Theme.gap
-            radius: Theme.shapeLarge
-            color: Theme.surface
-            border.color: Theme.outlineVariant
-            border.width: 1
-            clip: true
-
-        Loader {
-            id: weatherSettingsContent
-            anchors.fill: parent
-            active: settingsLayer.visible
-            sourceComponent: Component {
-        ColumnLayout {
-            x: Theme.gap
-            y: Theme.gap
-            width: Math.max(1, parent.width - Theme.gap * 2)
-            height: Math.max(1, parent.height - Theme.gap * 2)
-            spacing: Theme.gap
-
-            // 标题在左、返回在右上角。
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: Theme.gap / 2
-                CarText {
-                    Layout.fillWidth: true
-                    heading: true
-                    text: I18n.t("天气设置")
-                }
-                IconButton {
-                    objectName: "weatherSettingsBack"
-                    iconName: "arrow_back"
-                    label: I18n.t("返回")
-                    // 往左收一格：右侧不再贴着面板边框（那里看起来像被描边盖住）。
-                    Layout.rightMargin: Theme.gap
-                    onClicked: root.closeSettings()
-                }
-            }
-
-            // 天气设置自己就是「主页卡片 + 滑入二级页」，这里只给它整块空间。
-            WeatherSettings {
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                weatherEngine: root.weatherEngine
-                onKeyboardRequested: root.keyboardRequested()
-            }
-        }
-            }
-        }
-        }
-    }
 }

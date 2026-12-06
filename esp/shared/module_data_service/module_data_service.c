@@ -11,6 +11,7 @@
 #include "esp_log.h"
 #include "module_data_ble_gatt.h"
 #include "module_data_mdns.h"
+#include "module_data_tls.h"
 
 #include <errno.h>
 #include <stdlib.h>
@@ -39,6 +40,8 @@ static SemaphoreHandle_t s_lock;
 static EventGroupHandle_t s_done;
 static int s_server = -1;
 static int s_client = -1;
+// 已建立的 LAN 会话必须走 TLS：业务读写一律经 s_tls，s_client 只用于 shutdown。
+static module_data_tls_t *s_tls;
 static uint32_t s_tx = 1;
 static uint32_t s_rx = 0;
 static bool s_ready;
@@ -90,12 +93,10 @@ static uint32_t crc32(const uint8_t *data, size_t length)
 
 static bool send_all(int fd, const uint8_t *data, size_t length)
 {
-    while (length) {
-        const int n = send(fd, data, length, 0);
-        if (n <= 0) return false;
-        data += n; length -= (size_t)n;
-    }
-    return true;
+    (void)fd;
+    // 没有 TLS 上下文时不允许发送：宁可这条 JSON 发不出去，也不能退回明文。
+    if (!s_tls) return false;
+    return module_data_tls_write(s_tls, data, length) == (int)length;
 }
 
 static bool send_json_locked(const char *event, cJSON *body)
@@ -135,8 +136,10 @@ static bool sequence_ok(cJSON *object, uint32_t *out, bool new_session)
 
 static bool read_full(int fd, uint8_t *buffer, size_t length)
 {
+    (void)fd;
+    if (!s_tls) return false;
     while (length) {
-        const int n = recv(fd, buffer, length, 0);
+        const int n = module_data_tls_read(s_tls, buffer, length);
         if (n <= 0) return false;
         buffer += n; length -= (size_t)n;
     }
@@ -297,7 +300,13 @@ static void service_task(void *arg)
         int client = accept(server, NULL, NULL); if (client < 0) continue;
         setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
         setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
-        xSemaphoreTake(s_lock, portMAX_DELAY); s_client = client; xSemaphoreGive(s_lock);
+        // 握手放在锁外：ECDHE + 证书可能阻塞几百毫秒，占着锁会卡住发布路径。
+        module_data_tls_t *tls = module_data_tls_accept(client);
+        if (!tls) {
+            // 握手失败直接断开，绝不退回明文：Pi 端靠证书指纹认身份。
+            shutdown(client, SHUT_RDWR); close(client); continue;
+        }
+        xSemaphoreTake(s_lock, portMAX_DELAY); s_client = client; s_tls = tls; xSemaphoreGive(s_lock);
         while (s_task && !s_stop_requested) {
             uint8_t header[4]; if (!read_full(client, header, sizeof(header))) break;
             const uint32_t length = ((uint32_t)header[0] << 24) | ((uint32_t)header[1] << 16) | ((uint32_t)header[2] << 8) | header[3];
@@ -309,7 +318,9 @@ static void service_task(void *arg)
             free(payload);
         }
         shutdown(client, SHUT_RDWR); close(client);
-        xSemaphoreTake(s_lock, portMAX_DELAY); s_client = -1;
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        if (s_tls) { module_data_tls_close(s_tls); s_tls = NULL; }
+        s_client = -1;
         if (!s_ble_active) { s_ready = false; s_disconnect_pending = false; }
         xSemaphoreGive(s_lock);
     }
@@ -349,7 +360,7 @@ esp_err_t module_data_service_start(const module_data_config_t *config, module_d
                                 : config->module_instance;
     const esp_err_t mdns_err = module_data_mdns_start(config->module_id, config->port,
                                                      config->module_type, mdns_name);
-    if (mdns_err != ESP_OK && mdns_err != ESP_ERR_INVALID_STATE && mdns_err != ESP_ERR_NOT_SUPPORTED)
+    if (mdns_err != ESP_OK && mdns_err != ESP_ERR_INVALID_STATE)
         ESP_LOGW(TAG, "module mDNS broadcast unavailable: %s", esp_err_to_name(mdns_err));
     return ESP_OK;
 }
@@ -362,7 +373,7 @@ void module_data_service_refresh_mdns(void)
                                 : s_instance;
     const esp_err_t err = module_data_mdns_start(s_cfg.module_id, s_cfg.port,
                                                  s_cfg.module_type, mdns_name);
-    if (err != ESP_OK && err != ESP_ERR_INVALID_STATE && err != ESP_ERR_NOT_SUPPORTED)
+    if (err != ESP_OK && err != ESP_ERR_INVALID_STATE)
         ESP_LOGW(TAG, "module mDNS re-broadcast failed: %s", esp_err_to_name(err));
 }
 
@@ -375,6 +386,7 @@ void module_data_service_stop(void)
     module_data_service_stop_package_http();
     module_data_ble_gatt_stop(); s_ble_sender = NULL; s_ble_context = NULL; s_ble_active = false;
     xSemaphoreTake(s_lock, portMAX_DELAY);
+    if (s_tls) { module_data_tls_close(s_tls); s_tls = NULL; }
     if (s_client >= 0) shutdown(s_client, SHUT_RDWR);
     if (s_server >= 0) shutdown(s_server, SHUT_RDWR);
     xSemaphoreGive(s_lock);

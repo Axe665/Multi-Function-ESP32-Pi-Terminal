@@ -3,146 +3,96 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import "TimeMath.js" as TimeMath
 
-// 设置页的「时间与报时」分区：世界时钟校时 + 整点报时。
+// 设置 → 时间：校时 / 报时两段，靠 Main 传进来的 onlySection 只展开一段。
+// 表盘配色已移到「个性化 → 颜色」，这里不再有 appearance 段。
 //
-// 边界（与作者约定一致）：
-// - 只做设置界面；校时状态归 TimeSync.qml，报时状态归 AlarmEngine.qml，两者都在
-//   Main.qml 实例化一次，因此这里改完，时间页立刻是同一份状态。
-// - 只有点「网络校时」才联网；失败如实显示，自定义模式不自动回退到公共接口。
-// - 控件全部复用项目既有组件（CarButton / CarField / Switch / IconButton）与 Theme
-//   token，热区不小于 Theme.hit（内部有 48px 下限），不引入新依赖。
-SettingsGroup {
+// 结构按 docs/design/settings-design-system.md：
+// - 本页只有内容。页头、卡片底板、Flickable 都不在这里——滚动归 SettingsPage，
+//   页头归 SettingsPage 顶栏。
+// - 分组用 SettingsSection（标题在卡外），卡内只放 SettingsRow；选项与输入框铺整行。
+// - 状态一律进 SettingsRow.value（异常传 valueColor），不再写成标题下的灰小字。
+// - 说明只留「后果不直观」的一句短话（SettingsHint），解释原理与罗列步骤的整句删掉。
+//
+// 状态归属不变：校时归 TimeSync.qml，报时归 AlarmEngine.qml（Main.qml 各实例化一次），
+// 这里改开关就是改同一份状态，不另存副本。
+ColumnLayout {
     id: settings
+    objectName: "timeSyncSettings"
+    spacing: Theme.gap
 
+    // ---------------------------------------------------------------- 宿主接口
     property var timeSync: null
     property var alarmEngine: null
-    // 指针表盘配色：auto / light / dark，由 Main 持有并持久化。
-    property string clockFace: "auto"
-    signal clockFaceRequested(string mode)
     // 时间格式：24 / 12（上午·下午），同样由 Main 持有。
     property string timeFormat: "24"
     signal timeFormatRequested(string mode)
+    signal keyboardRequested()
 
+    // 兼容旧调用点：分栏后页头归 SettingsPage，这两个属性保留但不再产生视觉影响。
+    property bool headerVisible: false
+    // 空串 = 整页（两段都显示）；"sync" / "chime" = 只显示一段。
+    property string onlySection: ""
+
+    // 只读的本机时间：每秒刷新一次。
     property string nowText: ""
     property int localOffsetMinutes: 0
-    readonly property string statusText: {
-        if (!timeSync) return ""
-        if (timeSync.syncing) return I18n.t("正在校时") + "…"
-        if (timeSync.lastAttempt === "") return I18n.t("尚未校时，世界时钟按内置标准时区显示")
-        return (timeSync.lastAttemptOk ? I18n.t("上次校时 ") : I18n.t("上次校时未成功 "))
-               + timeSync.lastAttempt
-               + (timeSync.lastAttemptOk ? "" : I18n.t("，仍显示内置时区"))
+    // 「恢复内置时区」的行内二次确认。
+    property bool confirmingReset: false
+
+    readonly property bool hasSync: settings.timeSync !== null && settings.timeSync !== undefined
+    readonly property bool hasAlarm: settings.alarmEngine !== null && settings.alarmEngine !== undefined
+    readonly property bool online: systemTools.musicNetworkOnline
+    readonly property bool syncingNow: settings.hasSync && settings.timeSync.syncing === true
+    readonly property bool customMode: settings.hasSync && settings.timeSync.apiMode === "custom"
+    readonly property bool syncedOnce: settings.hasSync && settings.timeSync.syncedOnce === true
+    readonly property bool chimeOn: settings.hasAlarm && settings.alarmEngine.chimeEnabled === true
+    readonly property bool syncVisible: settings.onlySection === "" || settings.onlySection === "sync"
+    readonly property bool chimeVisible: settings.onlySection === "" || settings.onlySection === "chime"
+
+    // 时区只读值：终端不改系统时区，显示本机偏移；城市钟各按城市时区。
+    readonly property string zoneText: TimeMath.formatOffset(settings.localOffsetMinutes)
+                                        + " · " + I18n.t("本机")
+
+    // 校时状态：进行中 → 上次结果。失败详情由 alertText 弹窗给，这里只放短状态。
+    readonly property string syncStatus: {
+        if (!settings.hasSync)
+            return I18n.t("不可用")
+        if (settings.timeSync.syncing)
+            return I18n.t("校时中…")
+        if (settings.timeSync.lastAttempt === "")
+            return I18n.t("尚未校时")
+        return (settings.timeSync.lastAttemptOk ? I18n.t("上次校时 ")
+                                                : I18n.t("上次校时未成功 "))
+               + settings.timeSync.lastAttempt
+    }
+    readonly property color syncStatusColor: {
+        if (!settings.hasSync)
+            return Theme.warning
+        if (settings.syncingNow)
+            return Theme.foreground
+        if (settings.timeSync.alertText !== "")
+            return Theme.danger
+        if (settings.timeSync.lastAttempt !== "" && !settings.timeSync.lastAttemptOk)
+            return Theme.danger
+        if (settings.timeSync.lastAttempt === "")
+            return Theme.warning
+        return Theme.foreground
     }
 
     function refreshNow() {
         const parts = TimeMath.localParts(Date.now())
-        localOffsetMinutes = TimeMath.localOffsetMinutes(Date.now())
+        settings.localOffsetMinutes = TimeMath.localOffsetMinutes(Date.now())
         const date = parts.year + I18n.t("年") + parts.month + I18n.t("月") + parts.day + I18n.t("日")
         const time = settings.timeFormat === "12"
                      ? TimeMath.formatHm12(parts) + " " +
                        (TimeMath.isAfternoon(parts.hour) ? I18n.t("下午") : I18n.t("上午"))
                      : TimeMath.formatHms(parts, false)
-        nowText = date + "  " + time
+        settings.nowText = date + "  " + time
     }
 
-    Component.onCompleted: refreshNow()
+    Component.onCompleted: settings.refreshNow()
+    onOnlySectionChanged: settings.confirmingReset = false
 
-    // 供页面/测试观察：线路失效弹窗是否在屏上。
-    readonly property bool alertPopupOpen: syncAlert.visible
-
-    iconName: "schedule"
-    accentColor: "#8f7bff"
-    title: I18n.t("时间与报时")
-    subtitle: I18n.t("世界时钟校时与整点语音报时")
-
-    // ------------------------------------------------------------ 表盘配色
-
-    RowLayout {
-        Layout.fillWidth: true
-        spacing: Theme.gap / 2
-        CarText {
-            Layout.fillWidth: true
-            maximumLineCount: 1
-            elide: Text.ElideRight
-            text: I18n.t("指针表盘配色")
-        }
-        CarButton {
-            objectName: "clockFaceLight"
-            text: I18n.t("白")
-            checked: settings.clockFace === "light"
-            onClicked: settings.clockFaceRequested("light")
-        }
-        CarButton {
-            objectName: "clockFaceDark"
-            text: I18n.t("黑")
-            checked: settings.clockFace === "dark"
-            onClicked: settings.clockFaceRequested("dark")
-        }
-        CarButton {
-            objectName: "clockFaceAuto"
-            text: I18n.t("跟随白天夜晚")
-            checked: settings.clockFace === "auto"
-            onClicked: settings.clockFaceRequested("auto")
-        }
-    }
-    CarText {
-        Layout.fillWidth: true
-        wrapMode: Text.Wrap
-        subdued: true
-        text: I18n.t("自动模式：06:00–17:59 用浅色盘面，其余时间用深色盘面；城市钟按各自城市的时间判断。")
-    }
-
-    // ------------------------------------------------------------ 日期与时间（自动校时）
-
-    // 仿系统「日期和时间」设置：开关 + 只读值，用户不需要点「校时」。
-    RowLayout {
-        Layout.fillWidth: true
-        spacing: Theme.gap / 2
-        ColumnLayout {
-            Layout.fillWidth: true
-            spacing: 0
-            CarText {
-                Layout.fillWidth: true
-                maximumLineCount: 1
-                elide: Text.ElideRight
-                text: I18n.t("自动设置日期和时间")
-            }
-        }
-        Switch {
-            id: autoTimeSwitch
-            objectName: "timeAutoSyncSwitch"
-            implicitHeight: Theme.hit
-            // 没联网时置灰：不再用长说明提醒，开关本身表达“当前不可用”。
-            enabled: systemTools.musicNetworkOnline
-            opacity: enabled ? 1.0 : 0.45
-            Accessible.name: I18n.t("自动设置日期和时间")
-            Binding {
-                target: autoTimeSwitch
-                property: "checked"
-                value: settings.timeSync ? settings.timeSync.autoSync : true
-            }
-            onClicked: if (settings.timeSync) settings.timeSync.setAutoSync(!settings.timeSync.autoSync)
-        }
-    }
-
-    // 只读的当前日期与时间
-    RowLayout {
-        Layout.fillWidth: true
-        spacing: Theme.gap / 2
-        CarText {
-            Layout.fillWidth: true
-            maximumLineCount: 1
-            elide: Text.ElideRight
-            text: I18n.t("日期和时间")
-        }
-        CarText {
-            objectName: "timeNowValue"
-            maximumLineCount: 1
-            elide: Text.ElideRight
-            subdued: true
-            text: settings.nowText
-        }
-    }
     Timer {
         interval: 1000
         running: true
@@ -150,175 +100,259 @@ SettingsGroup {
         onTriggered: settings.refreshNow()
     }
 
-    // 自动选线路：开 = 线路一回退线路二，关 = 只用自定义服务器
-    RowLayout {
+    // 表盘配色已移到「个性化 → 颜色」：本页只留校时与报时。
+
+    // ---------------------------------------------------------------- 校时
+    SettingsSection {
         Layout.fillWidth: true
-        spacing: Theme.gap / 2
-        CarText {
-            Layout.fillWidth: true
-            maximumLineCount: 1
-            elide: Text.ElideRight
-            text: I18n.t("自动选择校时线路")
-        }
-        Switch {
-            id: autoRouteSwitch
-            objectName: "timeAutoRouteSwitch"
-            implicitHeight: Theme.hit
-            Accessible.name: I18n.t("自动选择校时线路")
-            Binding {
-                target: autoRouteSwitch
-                property: "checked"
-                value: settings.timeSync ? settings.timeSync.apiMode === "auto" : true
+        visible: settings.syncVisible
+        title: I18n.t("校时")
+
+        SettingsRow {
+            title: I18n.t("自动设置日期和时间")
+            Switch {
+                id: autoTimeSwitch
+                objectName: "timeAutoSyncSwitch"
+                implicitHeight: Theme.hit
+                // 没联网时置灰：开关本身表达「当前不可用」，不再用长句解释。
+                enabled: settings.online
+                opacity: enabled ? 1 : 0.45
+                Accessible.name: I18n.t("自动设置日期和时间")
+                Binding {
+                    target: autoTimeSwitch
+                    property: "checked"
+                    value: settings.hasSync ? settings.timeSync.autoSync : true
+                }
+                onClicked: if (settings.hasSync)
+                               settings.timeSync.setAutoSync(!settings.timeSync.autoSync)
             }
-            onClicked: if (settings.timeSync)
-                           settings.timeSync.apiMode =
-                               settings.timeSync.apiMode === "auto" ? "custom" : "auto"
         }
-    }
-    CarField { plainHint: true
-        objectName: "timeSyncHostField"
-        Layout.fillWidth: true
-        visible: settings.timeSync ? settings.timeSync.apiMode === "custom" : false
-        text: settings.timeSync ? settings.timeSync.customHost : ""
-        placeholderText: "https://time.example.com"
-        onTextChanged: if (settings.timeSync) settings.timeSync.customHost = text
-    }
 
-    // 时区（只读）：终端不修改系统时区，这里显示本机偏移；城市钟各按城市时区
-    RowLayout {
-        Layout.fillWidth: true
-        spacing: Theme.gap / 2
-        CarText {
-            Layout.fillWidth: true
-            maximumLineCount: 1
-            elide: Text.ElideRight
-            text: I18n.t("时区")
+        SettingsRow {
+            showDivider: true
+            title: I18n.t("自动选择校时线路")
+            Switch {
+                id: autoRouteSwitch
+                objectName: "timeAutoRouteSwitch"
+                implicitHeight: Theme.hit
+                Accessible.name: I18n.t("自动选择校时线路")
+                Binding {
+                    target: autoRouteSwitch
+                    property: "checked"
+                    value: settings.hasSync ? settings.timeSync.apiMode === "auto" : true
+                }
+                onClicked: if (settings.hasSync)
+                               settings.timeSync.apiMode =
+                                   settings.timeSync.apiMode === "auto" ? "custom" : "auto"
+            }
         }
-        CarText {
-            objectName: "timeZoneValue"
-            maximumLineCount: 1
-            elide: Text.ElideRight
-            subdued: true
-            text: TimeMath.formatOffset(settings.localOffsetMinutes) + I18n.t("，") + I18n.t("本机")
-        }
-    }
 
-    // 时间格式：24 小时 / 上午·下午
-    RowLayout {
-        Layout.fillWidth: true
-        spacing: Theme.gap / 2
-        CarText {
-            Layout.fillWidth: true
-            maximumLineCount: 1
-            elide: Text.ElideRight
-            text: I18n.t("时间格式")
+        // 自定义服务器：关掉自动选线路才出现，输入框铺整行（右侧槽只有半行宽）。
+        SettingsRow {
+            showDivider: true
+            visible: settings.customMode
+            title: I18n.t("校时服务器")
         }
-        CarButton {
-            objectName: "timeFormat24"
-            text: I18n.t("24 小时")
-            checked: settings.timeFormat === "24"
-            onClicked: settings.timeFormatRequested("24")
+        FieldLine {
+            visible: settings.customMode
+            CarField {
+                objectName: "timeSyncHostField"
+                Layout.fillWidth: true
+                text: settings.hasSync ? settings.timeSync.customHost : ""
+                placeholderText: "https://time.example.com"
+                // 边输边存：TimeSync 的持久化挂在 customHost 变化上，切段销毁后不丢。
+                onTextEdited: if (settings.hasSync) settings.timeSync.customHost = text
+                onKeyboardRequested: settings.keyboardRequested()
+            }
         }
-        CarButton {
-            objectName: "timeFormat12"
-            text: I18n.t("上午/下午")
-            checked: settings.timeFormat === "12"
-            onClicked: settings.timeFormatRequested("12")
-        }
-    }
 
-    // 上次校时结果 + 手动入口（自动挡下平时不用点）
-    RowLayout {
-        Layout.fillWidth: true
-        spacing: Theme.gap / 2
-        CarText {
+        // 上次校时结果 + 手动入口：进行态留在原位，图标变灰即表示不可点。
+        StatusRow {
             objectName: "timeSyncStatus"
-            Layout.fillWidth: true
-            wrapMode: Text.Wrap
-            subdued: true
-            text: settings.statusText
-        }
-        CarButton {
-            objectName: "timeSyncReset"
-            visible: settings.timeSync ? settings.timeSync.syncedOnce : false
-            text: I18n.t("恢复内置时区")
-            onClicked: if (settings.timeSync) settings.timeSync.resetZones()
-        }
-        CarButton {
-            objectName: "timeSyncStart"
-            visible: settings.timeSync ? !settings.timeSync.syncing : false
-            enabled: systemTools.musicNetworkOnline
-            text: I18n.t("立即校时")
-            onClicked: if (settings.timeSync) settings.timeSync.syncTime()
-        }
-    }
-
-    // ------------------------------------------------------------ 整点报时
-
-    Switch {
-        id: chimeSwitch
-        objectName: "chimeSwitch"
-        Layout.fillWidth: true
-        text: I18n.t("整点报时")
-        font.pointSize: Theme.body
-        implicitHeight: Theme.hit
-        enabled: settings.alarmEngine !== null
-        Binding {
-            target: chimeSwitch
-            property: "checked"
-            value: settings.alarmEngine ? settings.alarmEngine.chimeEnabled : false
-        }
-        onClicked: if (settings.alarmEngine)
-                       settings.alarmEngine.setChime(!settings.alarmEngine.chimeEnabled,
-                                                     settings.alarmEngine.chimeFromHour,
-                                                     settings.alarmEngine.chimeToHour)
-    }
-    RowLayout {
-        Layout.fillWidth: true
-        visible: settings.alarmEngine ? settings.alarmEngine.chimeEnabled : false
-        spacing: Theme.gap / 2
-        HourStepper {
-            objectName: "chimeFromStepper"
-            caption: I18n.t("起")
-            value: settings.alarmEngine ? settings.alarmEngine.chimeFromHour : 8
-            onAdjusted: function(delta) {
-                if (settings.alarmEngine)
-                    settings.alarmEngine.chimeFromHour =
-                        (settings.alarmEngine.chimeFromHour + delta + 24) % 24
+            showDivider: true
+            iconName: "s_timer"
+            title: I18n.t("手动校时")
+            text: settings.syncStatus
+            valueColor: settings.syncStatusColor
+            SettingsRowAction {
+                objectName: "timeSyncStart"
+                iconName: "s_refresh"
+                label: settings.syncingNow ? I18n.t("校时中…") : I18n.t("立即校时")
+                enabled: settings.online && settings.hasSync && !settings.syncingNow
+                onClicked: if (settings.hasSync) settings.timeSync.syncTime()
             }
         }
-        Item { Layout.fillWidth: true }
-        HourStepper {
-            objectName: "chimeToStepper"
-            caption: I18n.t("止")
-            value: settings.alarmEngine ? settings.alarmEngine.chimeToHour : 22
-            onAdjusted: function(delta) {
-                if (settings.alarmEngine)
-                    settings.alarmEngine.chimeToHour =
-                        (settings.alarmEngine.chimeToHour + delta + 24) % 24
+
+        // 恢复内置时区会清掉已校时的城市偏移：危险操作，行内二次确认。
+        SettingsRow {
+            showDivider: true
+            visible: settings.syncedOnce
+            danger: true
+            title: I18n.t("恢复内置时区")
+            SettingsRowAction {
+                objectName: "timeSyncReset"
+                iconName: "s_refresh"
+                label: I18n.t("恢复")
+                visible: !settings.confirmingReset
+                onClicked: settings.confirmingReset = true
+            }
+            Row {
+                objectName: "timeSyncResetConfirm"
+                visible: settings.confirmingReset
+                spacing: Theme.gap / 2
+                SettingsRowAction {
+                    objectName: "timeSyncResetConfirmYes"
+                    iconName: "s_check"
+                    label: I18n.t("确认恢复")
+                    onClicked: {
+                        settings.confirmingReset = false
+                        if (settings.hasSync) settings.timeSync.resetZones()
+                    }
+                }
+                SettingsRowAction {
+                    objectName: "timeSyncResetConfirmNo"
+                    iconName: "s_close"
+                    label: I18n.t("取消")
+                    onClicked: settings.confirmingReset = false
+                }
             }
         }
     }
-    CarText {
+
+    // ---------------------------------------------------------------- 本机时间
+    SettingsSection {
         Layout.fillWidth: true
-        wrapMode: Text.Wrap
-        subdued: true
-        text: I18n.t("起止按小时且含两端；起晚于止表示跨午夜。只在整点播报语音，闹钟响铃或再响等待期间跳过。")
-    }
-    CarText {
-        Layout.fillWidth: true
-        visible: settings.alarmEngine === null
-        wrapMode: Text.Wrap
-        text: I18n.t("闹钟引擎未连接，整点报时暂不可用。")
+        visible: settings.syncVisible
+        title: I18n.t("本机时间")
+
+        // 状态值行：调用点写 text，内部即 SettingsRow.value（GUI 审计/测试按 text 读取）。
+        StatusRow {
+            objectName: "timeNowValue"
+            title: I18n.t("日期和时间")
+            text: settings.nowText
+        }
+        StatusRow {
+            objectName: "timeZoneValue"
+            showDivider: true
+            title: I18n.t("时区")
+            text: settings.zoneText
+        }
     }
 
-    // 线路失效/校时失败必须弹出来看清：与闹钟响铃弹窗同一套 Popup 机制（挂在
-    // Overlay.overlay 上，不新建 Window），换线路时也会弹，不会只在状态行里悄悄换。
+    // ---------------------------------------------------------------- 时间格式
+    SettingsSection {
+        Layout.fillWidth: true
+        visible: settings.syncVisible
+        title: I18n.t("时间格式")
+
+        FlowRow {
+            CarButton {
+                objectName: "timeFormat24"
+                compact: true
+                text: I18n.t("24 小时")
+                checked: settings.timeFormat === "24"
+                Accessible.name: I18n.t("时间格式") + " " + I18n.t("24 小时")
+                onClicked: settings.timeFormatRequested("24")
+            }
+            CarButton {
+                objectName: "timeFormat12"
+                compact: true
+                text: I18n.t("上午/下午")
+                checked: settings.timeFormat === "12"
+                Accessible.name: I18n.t("时间格式") + " " + I18n.t("上午/下午")
+                onClicked: settings.timeFormatRequested("12")
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- 报时
+    SettingsSection {
+        Layout.fillWidth: true
+        visible: settings.chimeVisible
+        title: I18n.t("报时")
+
+        SettingsRow {
+            iconName: "s_bell"
+            title: I18n.t("整点报时")
+            Switch {
+                id: chimeSwitch
+                objectName: "chimeSwitch"
+                implicitHeight: Theme.hit
+                enabled: settings.hasAlarm
+                // 行标题已经写了「整点报时」，控件自带的文字不再重复显示；
+                // text 保留，旧测试/审计按它读取文案。
+                text: I18n.t("整点报时")
+                contentItem: Item {
+                    implicitWidth: chimeSwitch.indicator
+                                   ? chimeSwitch.indicator.width + chimeSwitch.spacing : 0
+                    implicitHeight: 0
+                }
+                Accessible.name: I18n.t("整点报时")
+                Binding {
+                    target: chimeSwitch
+                    property: "checked"
+                    value: settings.chimeOn
+                }
+                onClicked: if (settings.hasAlarm)
+                               settings.alarmEngine.setChime(!settings.alarmEngine.chimeEnabled,
+                                                             settings.alarmEngine.chimeFromHour,
+                                                             settings.alarmEngine.chimeToHour)
+            }
+        }
+    }
+
+    // 报时时段：起 / 止各一个整点步进器。关掉报时时整段置灰而不是消失，页面高度不跳。
+    SettingsSection {
+        Layout.fillWidth: true
+        visible: settings.chimeVisible
+        enabled: settings.chimeOn
+        opacity: settings.chimeOn ? 1 : 0.38
+        title: I18n.t("时段")
+
+        FlowRow {
+            HourStepper {
+                objectName: "chimeFromStepper"
+                caption: I18n.t("起")
+                value: settings.hasAlarm ? settings.alarmEngine.chimeFromHour : 8
+                onAdjusted: function(delta) {
+                    if (settings.hasAlarm)
+                        settings.alarmEngine.chimeFromHour =
+                            (settings.alarmEngine.chimeFromHour + delta + 24) % 24
+                }
+            }
+            HourStepper {
+                objectName: "chimeToStepper"
+                caption: I18n.t("止")
+                value: settings.hasAlarm ? settings.alarmEngine.chimeToHour : 22
+                onAdjusted: function(delta) {
+                    if (settings.hasAlarm)
+                        settings.alarmEngine.chimeToHour =
+                            (settings.alarmEngine.chimeToHour + delta + 24) % 24
+                }
+            }
+        }
+    }
+
+    // 起晚于止表示跨午夜；整点只在 :00 触发（控件本身已表达，不写）。
+    SettingsHint {
+        Layout.fillWidth: true
+        visible: settings.chimeVisible && settings.chimeOn
+        text: I18n.t("起晚于止即跨午夜")
+    }
+    // 与智能建议的联动：夜间收到的建议攒到早上第一次整点再播。
+    SettingsHint {
+        Layout.fillWidth: true
+        visible: settings.chimeVisible && settings.chimeOn
+        text: I18n.t("夜间建议攒到早上播")
+    }
+
+    // 线路失效/校时失败必须看清：失败详情多行且要「知道了」才收，所以仍走弹窗；
+    // 常规状态已经在「手动校时」行的 value 里。
     Popup {
         id: syncAlert
         objectName: "timeSyncAlert"
         parent: Overlay.overlay
-        // 键盘可见时上移，避免弹窗里的输入框被挡。
+        // 键盘可见时上移，避免弹窗里的内容被挡。
         x: parent ? (parent.width - width) / 2 : 0
         y: {
             const host = parent ? parent.Window.window : null
@@ -330,8 +364,8 @@ SettingsGroup {
         modal: true
         dim: true
         closePolicy: Popup.CloseOnEscape
-        // 声明式：有 alertText 就弹，清了就收（不再靠信号里手动 open/close）。
-        visible: settings.timeSync ? settings.timeSync.alertText !== "" : false
+        // 声明式：有 alertText 就弹，清了就收。
+        visible: settings.hasSync ? settings.timeSync.alertText !== "" : false
         padding: Theme.gap
         width: Math.min(520 * Theme.scaleFactor, (parent ? parent.width : 800) - Theme.gap * 4)
         background: Rectangle {
@@ -351,7 +385,8 @@ SettingsGroup {
                     Layout.preferredHeight: 28 * Theme.scaleFactor
                 }
                 CarText {
-                    heading: true
+                    fontPixelSize: Theme.fontGroup
+                font.weight: Font.DemiBold
                     Layout.fillWidth: true
                     maximumLineCount: 1
                     elide: Text.ElideRight
@@ -362,23 +397,68 @@ SettingsGroup {
                 objectName: "timeSyncAlertText"
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
-                text: settings.timeSync ? settings.timeSync.alertText : ""
+                text: settings.hasSync ? settings.timeSync.alertText : ""
             }
             RowLayout {
                 Layout.fillWidth: true
                 Item { Layout.fillWidth: true }
-                CarButton {
+                IconButton {
                     objectName: "timeSyncAlertClose"
-                    accent: true
-                    text: I18n.t("知道了")
                     onClicked: {
-                        if (settings.timeSync) settings.timeSync.clearAlert()
+                        if (settings.hasSync) settings.timeSync.clearAlert()
                         syncAlert.close()
                     }
+                    label: I18n.t("知道了")
+                    iconName: "s_close"
                 }
             }
         }
     }
+
+    // 供页面/测试观察：失败提示是否在屏上。
+    readonly property bool alertPopupOpen: syncAlert.visible
+
+    // ---------------------------------------------------------------- 复用件
+
+    // 只读状态行：状态进 value（右对齐、16px 主色），同时以 text 暴露，
+    // 供 GUI 审计/测试按文本读取（旧实现是标题下的一行灰字 CarText）。
+    component StatusRow: SettingsRow {
+        id: statusRow
+        property string text: ""
+        value: statusRow.text
+    }
+
+    // 一排整行铺开的胶囊选项：放不下自动换行，不挤进 SettingsRow 的右侧槽
+    // （槽按规范最多占半行，高缩放下会压到标题）。
+    component FlowRow: Item {
+        id: flowRow
+        default property alias content: flow.data
+        width: parent ? parent.width : 0
+        height: flow.implicitHeight + Theme.gap
+        Flow {
+            id: flow
+            x: Theme.gap
+            y: Theme.gap / 2
+            width: Math.max(1, flowRow.width - Theme.gap * 2)
+            spacing: Theme.gap / 2
+        }
+    }
+
+    // 一行表单：输入框铺整行，右侧可带一个保存按钮（右侧槽放不下 URL）。
+    component FieldLine: Item {
+        id: fieldLine
+        default property alias content: line.data
+        width: parent ? parent.width : 0
+        height: line.implicitHeight + Theme.gap
+        RowLayout {
+            id: line
+            x: Theme.gap
+            y: Theme.gap / 2
+            width: Math.max(1, fieldLine.width - Theme.gap * 2)
+            spacing: Theme.gap / 2
+        }
+    }
+
     // 小时步进器：复用 IconButton 的 48px 热区，只调小时（报时本身只在 :00 触发）。
     component HourStepper: RowLayout {
         id: stepper
@@ -398,7 +478,6 @@ SettingsGroup {
         }
         CarText {
             objectName: "chimeHourValue"
-            heading: true
             maximumLineCount: 1
             elide: Text.ElideRight
             horizontalAlignment: Text.AlignHCenter

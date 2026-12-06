@@ -70,12 +70,14 @@ QJsonObject decode(const QByteArray &frame) {
 }
 
 bool opAllowed(const QString &op) {
-    // 白名单固定五条；任何扩展都要改这里并走 PR 审核。
+    // 白名单固定六条；任何扩展都要改这里并走 PR 审核。
+    // load：携带 {library, transport}，由 worker 加载 .so 并 on_attach。
+    // publishSample：只承载业务数据（不再兼任加载，§E-5）。
     // invokeAction：模块自定义动作（模块页按钮）。参数只允许白名单 ID，
     // 不做任意字符串透传（§8.4 动作采用白名单 ID）。
-    return op == QLatin1String("publishSample") || op == QLatin1String("readOwnRecords")
-        || op == QLatin1String("reportState") || op == QLatin1String("stop")
-        || op == QLatin1String("invokeAction");
+    return op == QLatin1String("load") || op == QLatin1String("publishSample")
+        || op == QLatin1String("readOwnRecords") || op == QLatin1String("reportState")
+        || op == QLatin1String("stop") || op == QLatin1String("invokeAction");
 }
 
 QJsonObject request(quint64 requestId, const QString &op, const QJsonObject &body) {

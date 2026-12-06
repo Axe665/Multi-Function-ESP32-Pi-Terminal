@@ -38,17 +38,22 @@ bool SqlCipherStore::open(const QString &path, const QByteArray &key) {
 
     // 先设 key 再第一次访问；顺序反了会拿到明文错误。
     sqlite3_key(db_, key.constData(), key.size());
+    sqlite3_busy_timeout(db_, 2000);
 
     // §6.3：禁用不安全的明文临时文件路径。
     //   cipher_memory_security —— 密钥与中间态不落内存交换
     //   temp_store=MEMORY      —— 排序/临时表不写 /tmp 明文
-    //   journal_mode=DELETE    —— 不用 WAL（WAL 是明文 sidecar 文件）
+    //   journal_mode=WAL       —— SQLCipher 加密 WAL（walDoesNotLeakPlaintext 回归），
+    //                             WAL 提升单条写入 p95（§11.2）
+    //   synchronous=NORMAL     —— 减少每条提交的 fsync；崩溃最多丢最近事务，
+    //                             数据库一致性由 WAL 保证（替代 FULL 的高延迟）
     //   secure_delete=ON       —— 删除的页当场清零，不留在空闲页里
     // 任一条设置失败即失败关闭：宁可打不开库，也不留明文落盘面。
     const char *kHardening[] = {
         "PRAGMA cipher_memory_security = ON",
         "PRAGMA temp_store = MEMORY",
-        "PRAGMA journal_mode = DELETE",
+        "PRAGMA journal_mode = WAL",
+        "PRAGMA synchronous = NORMAL",
         "PRAGMA secure_delete = ON",
     };
     for (const char *pragma : kHardening) {
@@ -141,6 +146,11 @@ QString SqlCipherStore::columnText(void *statement, int index) const {
 qint64 SqlCipherStore::columnInt(void *statement, int index) const {
     return sqlite3_column_int64(static_cast<sqlite3_stmt *>(statement), index);
 }
+qint64 SqlCipherStore::lastInsertId() const
+{
+    return db_ ? qint64(sqlite3_last_insert_rowid(db_)) : 0;
+}
+
 int SqlCipherStore::changes() const {
     return db_ ? sqlite3_changes(db_) : 0;
 }

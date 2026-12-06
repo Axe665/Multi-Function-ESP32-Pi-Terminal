@@ -9,11 +9,30 @@ After=network.target
 DynamicUser=yes
 
 # 策略文件目录：主程序（普通用户）要写得进，代理（DynamicUser）要读得到。
-# 所以是 0777 的公共目录 + 0644 的文件。
-# 这在本项目的威胁模型内（只防应用遗漏与绕过，不防同一登录用户的恶意进程）；
-# 若要防后者，需要改成 root 持有策略 + polkit 授权，见 docs/networking.md。
-RuntimeDirectory=orpi-net-proxy
-RuntimeDirectoryMode=0777
+#
+# 这里**不用** RuntimeDirectory=orpi-net-proxy。踩过的坑：DynamicUser=yes 时
+# systemd 在 ExecStartPre 之后会把 RuntimeDirectory 的属主再改回动态用户，
+# 于是下面 ExecStartPre 里的 chown 会被静默覆盖 —— 目录最终是
+# orange-pi-net-proxy:orange-pi-net-proxy 0755，宿主（终端用户）既不能建临时
+# 文件也不能 rename，QSaveFile 直接 open 失败，运行期策略永远写不出去。
+# 表现出来就是「改了联网权限还是不通」，日志只有一行
+# "net-proxy: policy cannot write /run/orpi-net-proxy/policy.json"。
+# 改由带 + 前缀（root、绕过沙箱）的 ExecStartPre 自己 install -d，systemd 就
+# 不再插手；/run 是 tmpfs，每次启动重建，不需要 RuntimeDirectory 的清理。
+#
+# 审计缺陷 5：原来是 0777 公共目录，任何本机用户都能改写 policy.json，
+# 绕开 root 策略与 gate。现为 0755 且属主是终端用户 —— 只有终端用户可写，
+# 其他本机用户只能读。属主=终端用户意味着「同一登录用户的恶意进程」仍能改写，
+# 这与 docs/networking.md 的威胁模型一致（防应用遗漏与绕过，不防同 UID 进程）。
+#
+# UID 1000 与 orpi-egress.service 的 user-1000 绑定的是同一个终端用户；
+# 目标机若用别的用户，部署时同步改这里。
+#
+# 文件内容必须一开始就是合法 JSON：空文件会让代理 reloadPolicy() 解析失败并
+# fail-closed 到全拒（八条通道全关）。[ -s ] 判断「不存在或为空」，两种情况都重写。
+# version 必须跟 NetChannels::PolicyVersion 一致（当前 5）；代理只读 channels 不校验版本，
+# 但写错的版本号会让排障时看到两份说法。
+ExecStartPre=+/bin/sh -c 'install -d -o 1000 -g 1000 -m 0755 /run/orpi-net-proxy; [ -s /run/orpi-net-proxy/policy.json ] || printf "{\42channels\42:{},\42version\42:5}" > /run/orpi-net-proxy/policy.json; chown 1000:1000 /run/orpi-net-proxy/policy.json; chmod 0644 /run/orpi-net-proxy/policy.json'
 
 # 与 cmake --install 的 BINDIR 一致；默认前缀 /usr 时就是 /usr/bin。
 # 装到别的前缀时改这一行。主进程用 applicationDirPath()/network_proxy 查找它。
@@ -27,6 +46,24 @@ ProtectHome=yes
 PrivateTmp=yes
 NoNewPrivileges=yes
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+# P2-9（观测，非鉴权）：代理监听 127.0.0.1，本机任何进程都能连上来借用已经
+# 放行的通道（docs/networking.md 的威胁模型只声明「不防同 UID 进程」）。
+# 现在代理对每条接入连接记录 SO_PEERCRED 给出的 uid/pid（抽样写日志，
+# 见 src/net/ProxyServer.cpp 的 logPeerCredential），事后可以核对
+# 「有没有别的 UID 在用这些通道」。
+#
+# 为什么这里没有配 Proxy-Authorization 鉴权：加鉴权会让现有链路全部 407 ——
+# Chromium 的 --proxy-server 不带凭据，宿主 QNAM（qml/timesync 通道）与
+# GStreamer souphttpsrc 的 proxy= 也都不带凭据，要改就得同时改浏览器启动参数
+# 和每一条 Qt 网络栈的 QNetworkProxy 用户名/密码，属于跨模块改动且会破坏
+# 音乐/视频/校时。真正的边界仍由上层 nftables（orpi-egress.service +
+# net-egress.sh，按 cgroup 限制主进程只能连回环）承担。
+# 如果将来要在这台机器上开启鉴权，改动点：
+#   1) main.cpp 的 --proxy-server 带上 user:pass@；
+#   2) TerminalApplication 的 ProxiedNamFactory / TimeSyncClient /
+#      AppNetworkBroker 的 QNetworkProxy 设置用户名密码；
+#   3) 本单元用 EnvironmentFile 下发同一份凭据（0600）。
 
 [Install]
 WantedBy=multi-user.target

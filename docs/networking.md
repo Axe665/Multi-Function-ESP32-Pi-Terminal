@@ -1,5 +1,7 @@
 # 联网权限（默认拒绝 + 管理员 root 策略）
 
+> 2026-12-04 审计后修订：见文末变更记录
+
 > 实现：`pi_terminal/src/core/NetworkGate.{h,cpp}`（独立库 `terminal_gate`）、
 > `pi_terminal/src/net/NetPolicy.cpp`（策略 JSON 的唯一构造点）、
 > `pi_terminal/src/net/NetChannels.h`（端口/通道名单一来源）、
@@ -25,7 +27,7 @@ gate 不会读写真实配置。
 | 项 | 行为 |
 | :--- | :--- |
 | 总开关 | 运行期紧急总闸，默认开；它不授予任何应用权限 |
-| 六个应用开关 | 浏览器 / 网络电视 / 天气 / 网络校时 / 音乐 / 更新下载；**默认全部拒绝** |
+| 八个应用开关 | 浏览器 / 网络电视 / 天气（含其它 QML XHR）/ 网络校时 / 音乐 / 更新下载 / 模型建议（34007）/ 桌宠资源（34008）；**advice 默认放行，其余七个默认拒绝**（有意偏差，见下） |
 | 应用授权 | 只有管理员能改；保存前重验管理员 PIN（1 次/秒、5 次锁定） |
 | 目的地边界 | 应用开关打开后只允许公网；本机/私网/链路本地/组播一律拒绝 |
 | 本地 Node 例外 | 只有 `music` 通道允许 `http://127.0.0.1:3000` |
@@ -37,19 +39,44 @@ gate 不会读写真实配置。
 `allow()` 的字符串入口支持带后缀的老写法（如 `music.api`），按前缀映射到对应功能；
 未知用途按 `Other` 处理——总开关开着就放行，不会被误拦。
 
+`NetworkGate` 里的 `*Allowed_` 成员只是**运行期快照**，不写盘。原 `setAdviceAllowedFromUi()`
+这个本地覆盖入口已经删除（`NetworkGate.h:188` 的注释记着），QML 侧没有直写开关——联网权限页
+（`qml/NetworkPermissionsPage.qml`）只编辑草稿，保存走 `NetworkPolicyController` → polkit
+→ `net-policy-helper` 写 root 策略，再 `refresh()` 回灌 gate。想改开关必须落盘，绕不过去。
+
 ## 持久化与首次启动
 
 | 文件 | 内容 |
 | :--- | :--- |
-| `/etc/orange-pi-terminal/network-policy.json` | `orpi-net-policy-v2`：六个应用 `enabled`，无 hosts |
-| `/run/orpi-net-proxy/policy.json` | 宿主按当前 gate 生成的运行期代理策略（version 4） |
+| `/etc/orange-pi-terminal/network-policy.json` | `orpi-net-policy-v2`：八个应用 `enabled`，无 hosts |
+| `/run/orpi-net-proxy/policy.json` | 宿主按当前 gate 生成的运行期代理策略（version 5） |
 
 - 策略文件缺失/损坏 = **默认拒绝**，不会从旧 QSettings 继承；升级后管理员要重新授权。
 - 策略是 root:root 0644：完整性由 root 保证，应用只需读；普通用户/访客不能写。
 - 保存链路：QML → `NetworkPolicyController::save()` → 管理员 PIN → `pkexec`
   → `net-policy-helper`（校验 v2 schema）→ 原子写 → 重新加载 → 更新 gate/代理。
+- **`pkexec` 这一步不再要 root 密码**：`packaging/com.orangepi.terminal.network-policy.policy.in`
+  把 action 的 `allow_active` 设成 `yes`（`allow_any`/`allow_inactive` 仍是 `no`），
+  和星火应用商店 `store.spark-app.ssinstall.policy` 用的是同一套办法——安装时把策略文件
+  装进 `/usr/share/polkit-1/actions/`，之后 `pkexec` 只对
+  `/usr/libexec/orange-pi-terminal/net-policy-helper` 免密。**root 只在安装那一次需要**。
+  免密的能力上限被 helper 钉死：生产编译不接受 `--policy`（任意路径只存在于测试构建），
+  入参 ≤64 KiB、必须是 JSON 对象、过 `NetworkPolicy::parse` 结构校验，只能写
+  `/etc/orange-pi-terminal/network-policy.json` 这一个固定路径，不执行任何命令。
+  管理员 PIN 重验仍然是保存的前置条件，免密只是去掉了系统级的二次认证。
 - v1 策略可读：启用状态保留，旧 `hosts` 字段丢弃；新写入一律 v2。
 - 旧六个 QSettings 键只作为升级前的历史数据，不再参与判定。
+
+## 与本机代理（Clash/Mihomo 等）共存
+
+- fake-IP 模式下系统 DNS 把所有域名解析到 `198.18.0.0/15`（RFC 2544 保留段）。
+  这个段在公网没有真实服务，出现它只可能是本机代理在做占位，域名本身仍是公网域名，
+  中转由那个代理完成。
+- 因此 `PublicNetwork` 默认**放行**该段（`isProxyFakeIp`），不必关代理、也不必改
+  redir-host。内网、回环、链路本地、CGNAT 仍然拒绝，边界没有整体放开。
+- 需要严格判定时设 `ORANGE_PI_STRICT_PUBLIC_NETWORK=1`（出借/审计场景）。
+- 代理自身的出站仍受 `orpi-egress` 的 nftables 规则约束；这条改动只影响
+  「解析结果算不算公网」这一层判定。
 
 ## 各功能的接入点
 
@@ -65,11 +92,11 @@ gate 不会读写真实配置。
 ## 出站代理（C/S）
 
 前面那些判定都在**应用层**——新代码忘了调用 `allow()` 就绕过去了。为了让"不能联网"有真正的
-边界，另起一个本地出站代理进程，五条网络栈按通道接进来。
+边界，另起一个本地出站代理进程，八条网络栈按通道接进来。
 
 ```
 音乐 NAM ─────┐
-QML XHR(天气) ─┼─→ HTTP 代理 127.0.0.1:3400{1..5} ─→ 外网
+QML XHR(天气) ─┼─→ HTTP 代理 127.0.0.1:34001–34008 ─→ 外网
 校时 C++ QNAM ─┤        （代理按"哪个端口收到连接"判通道）
 WebEngine ────┤
 GStreamer ────┘
@@ -83,13 +110,16 @@ GStreamer ────┘
 | `qml` | 34004 | `QQmlEngine::setNetworkAccessManagerFactory()` 提供的 NAM 默认带代理；**只跟 Weather 开关** |
 | `timesync` | 34005 | `TimeSyncClient` 的独立 QNAM；只跟校时开关，关天气不再连坐校时 |
 | `updates` | 34006 | 预留；当前没有更新器 |
+| `advice` | 34007 | 模型/建议 API（方案 §4.7）；**默认放行**——这是对 §4.7「默认关闭」的有意偏差，理由是「边存在即自动上报云推理」（`src/core/NetworkGate.h:181`、`src/net/NetworkPolicy.cpp:85-88`）。用户可在联网权限页把 advice 关掉并保存（写入 root 策略文件），关闭时模型层走本地路径 |
+| `pet` | 34008 | 桌宠资源下载：`PetLibrary` 启动 `character_worker.py` 时注入 `HTTPS_PROXY` / `HTTP_PROXY=http://127.0.0.1:34008`（已有同名变量则不覆盖）；**默认关**，关着桌宠装不了角色 |
 
 **策略**由宿主写 JSON（生产 `/run/orpi-net-proxy/policy.json`，开发回退到
 `$XDG_RUNTIME_DIR/orange-pi-net-policy.json`），代理由 `QFileSystemWatcher` 热载。
 先写策略、再拉起代理，读不到文件时代理**全拒**（缺键也按拒——宁可拒绝，不因拼写错误
-静默放行）。策略 `version` 为 4，`channels` 含
-browser/music/tv/qml/timesync/updates 六项；每项只有
+静默放行）。策略 `version` 为 5（`NetChannels::PolicyVersion`），`channels` 含
+browser/music/tv/qml/timesync/updates/advice/pet 八项；每项只有
 `{"enabled":true}`，没有域名 allowlist。代理对每个目标做公网地址校验。
+版本历史：v1 四通道、v2 加 timesync、v3 加 updates 并带 host allowlist、v4 去掉 allowlist、v5 加 pet。
 
 **协议**是标准 HTTP 代理：CONNECT 隧道 + 明文 HTTP 的 absolute-URI 请求，不做 MITM。
 非 CONNECT 请求会改写成 **origin-form**（只留 path+query），并清掉
@@ -108,7 +138,7 @@ browser/music/tv/qml/timesync/updates 六项；每项只有
 - WebEngine → `ERR_TUNNEL_CONNECTION_FAILED`
 - GStreamer → 连接失败
 
-**故障**：主程序看护代理进程，退避重启（最多 5 次）；期间六条栈都指向没人监听的端口
+**故障**：主程序看护代理进程，退避重启（最多 5 次）；期间八条栈都指向没人监听的端口
 = 全部失败，不会偷偷直连（fail-closed）。
 
 **运行期回写**：`NetworkGate::settingChanged → writeNetPolicy()` 在
@@ -118,6 +148,24 @@ browser/music/tv/qml/timesync/updates 六项；每项只有
 **公网边界**：应用开关打开后，代理仍拒绝回环、RFC1918 私网、链路本地、唯一本地、
 组播、广播与保留地址；域名先解析并检查全部地址。唯一例外是 `music` 的
 `http://127.0.0.1:3000`。浏览器/电视启用后也只做公网 HTTP(S)。
+
+**advice 边界（方案 §4.7）**：`advice` 34007 只允许「局域网 HTTPS（边/云）」：
+目标地址必须是 RFC1918（10/8、172.16/12、192.168/16）或 CGNAT（100.64/10），
+`::ffff:a.b.c.d` 按内嵌 IPv4 判定；端口只放行 443/8443。回环（127/8、::1、
+`localhost`）显式拒绝——它是端内本机服务，不是边/云，否则 34007 会成为访问本机
+任意 HTTPS 服务的跳板。拒绝日志带具体原因：`advice-target-loopback`、
+`advice-port-not-https`、`advice-target-not-lan`、`advice-target-unresolved`。
+
+**已知偏差（端口白名单）**：非 `advice` 通道对公网只做地址校验、不限端口，
+`CONNECT host:22/25/3306` 也会被放行。CONNECT 看不到 URL 路径，端口是唯一可用的
+粗粒度约束；当前产品口径是功能优先、保持行为不变，端口白名单留待后续。这与本文
+「只允许公网 HTTP(S)」的功能语义有偏差，属已知风险
+（`ProxyServer::targetAllowed` 内已有同内容注释）。
+
+**数据面背压（方案 §4.8）**：隧道两个方向都设 256 KiB 读缓冲，并在目标 socket
+待写超过 128 KiB 高水位时暂停读源 socket，降到 32 KiB 低水位后恢复；单方向在途
+数据超过 1 MiB 硬上限时关闭会话并记 `net-proxy: buffer hard limit` 日志，
+避免被慢速对端拖到内存耗尽。
 
 **可观测**：`net-proxy: allow #N channel=... target=host:port` 与
 `net-proxy: deny #N channel=... why=... line=...`，各限流到 1/20 条。
@@ -133,8 +181,7 @@ browser/music/tv/qml/timesync/updates 六项；每项只有
 - 管理员在“设置 → 联网权限 → 第三方应用”按 manifest id 授权，和内置应用一起
   写入 root 策略的 `modules` 对象并需要管理员 PIN；运行期 `NetworkGate` 只保存
   实例判定，缺省拒绝。
-- `file://`/`qrc:` 资源仍由 QML 直接加载；文件 API 见
-  `docs/devdocs/23-file-api-2026-11-01.md`。
+- `file://`/`qrc:` 资源仍由 QML 直接加载；文件 API 细节见早期开发日志（已移除）。
 
 ### 边界
 
@@ -151,7 +198,8 @@ browser/music/tv/qml/timesync/updates 六项；每项只有
 ```ini
 DynamicUser=yes                                    # 独立 UID
 RuntimeDirectory=orpi-net-proxy
-RuntimeDirectoryMode=0777                          # 宿主可写、代理可读
+RuntimeDirectoryMode=0755                          # 目录 0755、policy.json 属主为终端用户 0644
+                                                   # （其他本机用户只读；同 UID 恶意进程仍可改写，见威胁模型）
 ExecStart=/usr/bin/network_proxy --policy /run/orpi-net-proxy/policy.json
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 ```
@@ -164,8 +212,8 @@ RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 否则两者会在同一个 cgroup 里，系统级规则会把代理也拦掉。
 
 **开发机验证的限制**：本机 `DynamicUser` 起不来——`ExecStart` 在 `$HOME` 下（0700，
-临时 UID 进不去），且二进制链接的是 `$HOME` 里那套 Qt SDK，退到系统 Qt 6.4 就报
-`version Qt_6.5 not found`。所以开发机用「独立 cgroup + 同 UID」的 transient unit
+临时 UID 进不去），且二进制链接的是 `$HOME` 里那套 Qt SDK，退到发行版自带的 Qt 6.4 就报
+`version Qt_6.5 not found`（项目基线是 6.5.3，部署侧不应再装 6.4）。所以开发机用「独立 cgroup + 同 UID」的 transient unit
 验证了链路（unit 在 `/system.slice/orpi-proxy-test.service`、app 探测复用、策略落到
 `/run/orpi-net-proxy/policy.json`）；**独立 UID 这一段标 NOT TESTED**，生产镜像里
 ExecStart 在系统前缀、链接目标机 Qt，不存在上述两个问题。
@@ -185,7 +233,7 @@ sudo pi_terminal/packaging/net-egress.sh status|remove
 
 规则要点：
 
-- 放行 `127.0.0.0/8` / `::1`：本地代理 34001-34005 与 systemd-resolved 的 stub 都在这；
+- 放行 `127.0.0.0/8` / `::1`：本地代理 34001–34008 与 systemd-resolved 的 stub 都在这；
 - 放行 `192.168/16`、`10/8`、`172.16/12`、`169.254/16`、`fe80::/10`、`fc00::/7`：
   模块的 BLE/LAN 链路、USB 网卡、邻居发现；
 - 其余 TCP 回 RST（界面立刻失败，不用等超时），其余协议直接 reject。
@@ -261,7 +309,25 @@ sudo pi_terminal/packaging/net-egress.sh status|remove
 因此单元绑定 `user.slice/user-1000.slice/user@1000.service/app.slice`（level 4），
 并在 `ExecStartPre` 里等该 slice 出现。
 
-**代理 drop-in 不能写 `printf %s`。** `%s` 是 systemd specifier（用户 shell），
-展开后策略文件会变成 9 字节的 `/bin/bash`，代理解析失败后 `allowed=[]`，六条通道全拒。
-仓库的 `packaging/orange-pi-net-proxy.service.d/10-policy-bootstrap.conf` 已改用
-`printf "\42..."` 的八进制转义。
+**引导策略写在主单元的 `ExecStartPre` 里，不要用 drop-in 写 `printf %s`。** `%s` 是
+systemd specifier（用户 shell），展开后策略文件会变成 9 字节的 `/bin/bash`，代理解析失败后
+`allowed=[]`，通道全拒。旧的 `orange-pi-net-proxy.service.d/10-policy-bootstrap.conf`
+已删除，引导逻辑折进 `packaging/orange-pi-net-proxy.service` 的 `ExecStartPre`
+（带 `+` 前缀，以 root 绕过沙箱；`printf "\42..."` 用八进制转义写合法 JSON）。
+
+---
+
+## 变更记录
+
+- **2026-12-04**：修正 advice 通道口径。原文写「七个应用默认全部拒绝」「advice 默认关闭」，
+  与代码不符：`NetworkGate.h:181` 的 `adviceAllowed_ = true`、`NetworkPolicy.cpp:86-87`
+  首次生成策略时 advice 即为 `enabled=true`。改为「advice 默认放行，其余六个默认拒绝」。
+  另按代码核实：`setAdviceAllowedFromUi` 是**运行期本地覆盖、不写盘、当前无 QML 调用点**，
+  不是 QML 保存入口（保存走 `NetworkPolicyController` → polkit → root 策略文件）。
+  其余六通道行为不变。
+
+- **2026-12-06**：按代码把通道数改成 **8**（新增 `pet` 34008，`NetChannels.h` 的 `PolicyVersion`
+  升到 5），同步改掉正文里的「五个/七个」「3400{1..5}」「version 4」等旧数字；
+  `setAdviceAllowedFromUi()` 已从 `NetworkGate` 删除，正文改为「只有落盘这一条路」；
+  代理引导从已删除的 `10-policy-bootstrap.conf` 改为主单元 `ExecStartPre`，
+  顺带把其中的 `version` 从 4 改成 5。

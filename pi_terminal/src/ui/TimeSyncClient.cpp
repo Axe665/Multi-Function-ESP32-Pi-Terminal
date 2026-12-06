@@ -2,6 +2,7 @@
 
 #include "core/NetworkGate.h"
 
+#include <QDebug>
 #include <QNetworkProxy>
 #include <QNetworkReply>
 #include <QNetworkRequest>
@@ -38,6 +39,7 @@ void TimeSyncClient::fetch(const QString &url, int requestId)
     QNetworkRequest request(target);
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
                          QNetworkRequest::NoLessSafeRedirectPolicy);
+    qInfo().noquote() << "timesync: GET" << target.toString();
     QNetworkReply *reply = network_.get(request);
     replies_.insert(requestId, reply);
 
@@ -77,12 +79,16 @@ void TimeSyncClient::finish(QNetworkReply *reply, int requestId)
     }
     const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     if (status <= 0) {
+        qWarning().noquote() << "timesync: network error" << reply->url().toString()
+                             << reply->errorString();
         if (reply->error() != QNetworkReply::OperationCanceledError)
             emit failed(requestId, QStringLiteral("network"));
         reply->deleteLater();
         return;
     }
     const QByteArray body = reply->readAll();
+    qInfo().noquote() << "timesync: status" << status << reply->url().toString()
+                      << "bytes" << body.size();
     if (body.size() > 1024 * 1024) {
         emit failed(requestId, QStringLiteral("network"));
         reply->deleteLater();

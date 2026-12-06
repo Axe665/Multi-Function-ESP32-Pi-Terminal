@@ -1,0 +1,27 @@
+[Unit]
+Description=Orange Pi headless core (mock_bridge_multi + mock_module)
+Documentation=file:///usr/share/doc/orange-pi-terminal/README.md
+# 方案 §13.1：只给无头机（A64-DB-2G / Rock64）用；带屏机跑 orange-pi-terminal。
+# 部署脚本默认不 enable 该单元，需在无头机上显式 ORPI_ENABLE_HEADLESS=1。
+After=network.target
+Wants=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/orpi-headless-mock.sh
+# 无头机是无人值守的数据面：崩了自动重启，但不要无限快速重启拖垮 SD 卡。
+Restart=on-failure
+RestartSec=10
+StartLimitIntervalSec=300
+StartLimitBurst=5
+# mock_bridge_multi 是 PTY 驱动，不涉及网络监听；模块业务端点由
+# mock_module 单独提供（见 tools/mock_module.py；早期开发日志已移除）。
+RuntimeDirectory=orpi-headless
+RuntimeDirectoryMode=0755
+Environment=ORPI_HEADLESS_RUN_DIR=/run/orpi-headless
+Environment=ORPI_HEADLESS_DATA_ROOT=/var/lib/orange-pi-terminal/headless
+# 与 net-proxy 相同：终端环境变量由部署文件下发。
+EnvironmentFile=-/etc/orange-pi-terminal/terminal.env
+
+[Install]
+WantedBy=multi-user.target

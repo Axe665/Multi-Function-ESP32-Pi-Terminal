@@ -1,6 +1,6 @@
 ---
 name: ESP32 Pogo Debugger
-description: 维护 Multi-Function-ESP32-Debugger 的 ESP32-S3 固件、PBR1/BLE/LAN 协议、原生 Qt/QML 终端、启动与 UI 审计、桌宠彩蛋和模型转换、模糊预缓存、系统音量、HTTP 音乐跳转、媒体、USB、输入法、项目清理、回归测试和安全部署时使用。
+description: 维护 Multi-Function-ESP32-Pi-Terminal 的 ESP32-S3 固件、PBR1/BLE/LAN 协议、原生 Qt/QML 终端、启动与 UI 审计、桌宠彩蛋和模型转换、模糊预缓存、系统音量、HTTP 音乐跳转、媒体、USB、输入法、项目清理、回归测试和安全部署时使用。
 ---
 
 # ESP32 Pogo Debugger：项目维护工作流
@@ -69,7 +69,7 @@ description: 维护 Multi-Function-ESP32-Debugger 的 ESP32-S3 固件、PBR1/BLE
 - `--ui-test` 必须等待 `startupComplete` 再点击主页；启动遮罩拦截早期输入是正确行为，不能禁用遮罩或删除触控/会话断言来修测试。
 - `--quit-after` 在同步 Qt/QML 初始化后才设定，不等于进程总生存时间。当前截图脚本单独给予冷启动 120 秒预算，再加场景运行时间；超时仍失败并保存 stdout/stderr。用 `REPAIR_PHASE` 定位 setup、snapshot、image，不能凭总超时就断言语言切换死锁，也不能把 1.1 秒最短动画时间当成总启动承诺。
 - 运行中英文切换 `language-en-4` 与预选英文启动是不同验收，不能互相替代。以当前结构化报告及对应构建为准；已闭环的旧超时不反复列为当前未通过项，也不把旧成功延伸为未来构建全绿或物理触摸验收。
-- 保留完整库安装/搬移测试。`tools/runtime_bundle.py` 只是无服务副作用的构建树复制/哈希工具，不是自动部署器，也不默认创建旧版备份。
+- 保留完整库安装/搬移测试。`pi_terminal/tools/runtime_bundle.py` 只是无服务副作用的构建树复制/哈希工具，不是自动部署器，也不默认创建旧版备份。
 - 当前已有 Pi 分场景、模糊过渡及受控 HTTP seek 时钟验证；最大化整体 FPS 仍波动。真实 USB 挂载、物理触摸耐久、特定线上音源听感与模块握手需单独现场验收。
 - 每次核对 GlassSurface、SettingsGroup、Flow 和 CarText 的实际源码再判断模糊源、隐式高度与字体单位；旧修正不能自动沿用到替代代码树。当前 Arkpets 版本中 GlassSurface 经 `findControl()` 查找背景，SettingsGroup 用 ColumnLayout anchors.fill 同时依赖 implicitHeight，CarText 默认 pointSize；运行日志曾出现布局循环与 point/pixel 冲突警告，不能写成已经消除。
 - UI 验证需隔离 XDG/控制设备并等待启动完成；先阅读当前 TerminalRuntime 和 GuiAudit，不能将隔离、初始化警告捕获或审计等待当作本版本已实现的功能。保留热区、裁切、触摸和模糊测试，不删失败测试或屏蔽警告；文档描述验证入口和已知限制，不沿用另一版本的通过结论。

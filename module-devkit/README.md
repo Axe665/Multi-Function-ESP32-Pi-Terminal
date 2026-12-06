@@ -1,23 +1,31 @@
 # 模块开发者工具包
 
-> 路径说明：旧文档里的 `esp/...` 现在就在仓库根 `esp/`（`esp/modules/`、`esp/bridge/`、`esp/shared/`）。
-> 外部仓库 [gggitj/ESP-Modular-Terminal-Service](https://github.com/gggitj/ESP-Modular-Terminal-Service) 的相对路径不变。
+> 路径说明：旧文档里的 `esp/...` 现位于 `esp/...`（完整仓库快照随主仓分发）。外部仓库
+> [gggitj/ESP-Modular-Terminal-Service](https://github.com/gggitj/ESP-Modular-Terminal-Service) 里的相对路径不变。
 
 
 面向固定 ESP32-S3 / LinkIt / Pi 终端平台的独立 SDK。复制本目录即可开发，不需要主仓库源码。主机 `.so` 在 Pi 上运行，ESP 负责传感器、控制面、数据面及插件包提供。
 
 ## 能力边界（先读）
 
-这份公开 SDK 覆盖“打包、签名、验签、清单校验、明文 mock 联调”，**不等于**能直接
-对接当前 Pi 终端：
+这份公开 SDK 覆盖“打包、签名、验签、清单校验、明文 mock 联调”。能不能对接当前
+Pi 终端，取决于你走哪条链路 —— 三条路径的成熟度**不一样**：
 
-- Pi 的 LAN 业务面强制 **TLS 1.2+ + 证书指纹 pin + CN == module_id**；
-- Pi 的 BLE 业务面强制 **32 字节 session key + `0xB1‖challenge` HMAC 挑战应答**；
-- 公开 SDK 的 ESP 数据面仍是裸 TCP / 无 HMAC 实现（`module_data_service`）。
+- **LAN（可通）**：`module_data_service` 已是 **TLS 1.2+ 服务端**（`module_data_tls.c`），
+  自签证书 + 指纹钉扎（`pin_sha256`）+ token；证书 CN 必须等于十进制 `module_id`。
+  `modules/smart-planter` 按这条跑到了 `session_ready`。
+- **BLE（走不通）**：宿主强制 **32 字节 session key + `0xB1‖challenge` HMAC 挑战应答**
+  （`pi_terminal/src/transport/BleTransport.cpp`），而固件侧只有 GATT 分片与重组
+  （`module_data_ble.c` / `module_data_ble_gatt.c`），**没有应用层认证**。
+  BLE 会话当前到不了 `session_ready`；验收时按 `BLOCKED` 记，不要留成“待复验”，
+  否则每轮验收都要重新发现一次。
+- **`template/` 生成的工程（半成品）**：控制面走 `module_control_service`，它发的
+  `module_config` 没有 `pin_sha256` 也没有 `module_instance`，宿主会直接报
+  「LAN 缺少已登记的证书指纹（pin_sha256）」。要用本模板做 LAN 模块，先把控制面
+  换成 LinkIt 0x03 帧上报（见下文「接入新模块不需要改桥板固件」）。
 
-因此用本 SDK 的 `examples/` 或 `template/` 构建的固件，在当前 Pi 上会停在
-`session_ready` 之前。正式 `esp/modules/smart-planter` 是否已带安全数据面不在本快照内；
-在补齐前，请把本文的“离线包验证”与“业务面联调”分开验收。
+因此请把本文的“离线包验证”与“业务面联调”分开验收；不要因为包签名验过，
+就认为业务链路已经通了。
 
 另外注意：BLE 示例配置的 write/notify UUID 是
 `9b860002-214c-4de0-a9f4-f70e6a100002` / `9b860003-214c-4de0-a9f4-f70e6a100003`；
@@ -27,33 +35,28 @@
 
 | 路径 | 内容 |
 | --- | --- |
-| `module_devkit.py` | 初始化、环境检查、离线测试、校验、`data_schema`、资源整理、签名发布 |
+| `module_devkit.py` | 初始化、环境检查、校验、资源整理、签名发布、准备固件嵌入包 |
 | `firmware-build.sh` | 构建指定模块工程的固定 BLE/LAN 变体，不烧录 |
 | `ai_guide.py` | 为模块生成 AI 开发上下文 |
 | `mock-device.py` | 本机回环 TCP/HTTP 模拟设备入口 |
 | `sdk/include/` | 稳定主机 C ABI 和 C++ 辅助头文件 |
 | `sdk/esp32/` | 独立 LinkIt、控制面、业务数据面、标准板组件 |
 | `toolchain/module-aarch64.cmake` | aarch64 交叉工具链：自动探测 Qt 6.5.3 SDK，校验基线，关闭 RPATH |
-| `template/` | 最小完整模块：ESP 固件 + 主机插件 + 通用 QML 页面 + 组件 + 测试 |
-| `examples/smart-planter/` | 智能盆栽（id 80）：完整双端，植物图示、日/周温度历史、电量、LCD 与供电保护 |
-| `examples/bed-sensor/` | 床边守护（id 84）：完整双端，四路 HX711、重心/离床/翻身/坐起状态机 |
-| `examples/blood-pressure/` | 血压读数（id 83）：仅主机，录入/接收测量并校验边界 |
-| `examples/planter-fake/` | 智能盆栽演示（id 80）：仅 x86_64，桌面假数据，不用于实机 |
-| `projects/xiaotian-pogo/` | 啸天红外护栏（module_id 81）：独立 HTTPS 产品基线，**不是模块包** |
+| `template/` | 新模块工程模板：双端骨架 + 接入新 API 的通用 QML 页面 + 业务逻辑测试 |
 | `tools/` | 自带的签名/验签配包器和模拟协议实现 |
 | `docs/` | AI 分阶段指南、物理验收清单、SDK维护与同步说明 |
-| `artifacts/` | 本机比赛构建产物（v2 历史签名包）。**不能装到 v3 宿主**；保留用于追溯，重新签名前不得分发 |
+| `artifacts/` | 本机比赛构建产物。**`.gitignore` 已列出该目录，但已跟踪的文件不受其保护**——当前这些文件仍随仓库分发；含私有 provision 的固件在 B-07 核查与处置完成前不得再分发 |
 
 ### 主要文档
 
-- [模块索引（仓库根 MODULES.md）](../MODULES.md)
 - [AI coding 引导](docs/AI-CODING-GUIDE.md)
 - [物理 Pi 验收清单](docs/PHYSICAL-PI-TEST.md)
 - [SDK 与正式 ESP 源码的维护关系](docs/MAINTENANCE.md)
-- [智能盆栽完整示例](examples/smart-planter/README.md)
-- [智能盆栽已测/未测范围](examples/smart-planter/VALIDATION.md)
-- [简体中文LCD布局与颜色传输](examples/smart-planter/firmware/components/ui_env/LCD-DESIGN.md)
-- [中文字体、许可证及生成方式](examples/smart-planter/firmware/components/ui_env/fonts/README.md)
+- [设备直连模块（自带 HTTPS 数据面）](docs/DEVICE-DIRECT.md)
+- [智能盆栽完整示例](../modules/smart-planter/README.md)（示例工程在主仓库 `modules/`）
+- [智能盆栽已测/未测范围](../modules/smart-planter/VALIDATION.md)
+- [简体中文LCD布局与颜色传输](../modules/smart-planter/esp/components/ui_env/LCD-DESIGN.md)
+- [中文字体、许可证及生成方式](../modules/smart-planter/esp/components/ui_env/fonts/README.md)
 
 ## 从零开始
 
@@ -62,7 +65,6 @@
 ```sh
 python3 module_devkit.py doctor
 python3 module_devkit.py init /path/to/my-module --module-id 200 --name "我的模块"
-python3 module_devkit.py test /path/to/my-module      # cmake + ctest + QML 离屏加载
 python3 ai_guide.py /path/to/my-module --module-id 200 --transport LAN
 python3 module_devkit.py validate /path/to/my-module
 ```
@@ -91,8 +93,8 @@ python3 module_devkit.py schema migrate /path/to/my-module --to 2
 
 | 属性 | 用途 |
 | --- | --- |
-| `appData` | 模块数据入口（v3 名；`moduleData` 是兼容别名）：`records`、`append`、`query`、`series`、`validateRecord` |
-| `appAdvice` | 建议通道：`setModuleId` + `request({record, windowMs})`，异步回 `adviceReady` / `adviceFailed` |
+| `appData` | 模块数据入口（v3 名；`moduleData` 是兼容别名）：`records()`、`append(record, fields)`、`appendBatch`、`query(record, {from,to,limit})`、`series(record, field, {spanMs, stepMs})`、`validateRecord`、`requestAdvice()` |
+| `appAdvice` | 建议通道：`setModuleId(id)` + `request({record, windowMs})`，异步回 `adviceReady` / `adviceFailed` |
 | `appNetwork` | 异步 HTTP(S)：`request({method,url,headers,bodyBase64,timeoutMs})` → `finished(id, response)` |
 | `appFiles` | 受控文件：`request(op, args)`；写权限需先 `requestWriteAccess()` |
 | `sessionModel` / `userContext` / `hostTheme` | 会话、用户、主题 |
@@ -109,16 +111,60 @@ python3 module_devkit.py schema migrate /path/to/my-module --to 2
 - 返回的 `const char*` 只活到下一次调用。`pi_module_sdk` 已拷成 `std::string`。
 - 老宿主的函数指针可能是空的，调用前判空（封装里已经做了）。
 
-网络上行的业务数据一律走 `send_data`；`send_control` 是 PBR1 桥控制面，不是业务通道。
+**上行业务数据一律走 `emit_event` / `pi_module_sdk::publish`**（模块 → 宿主）；
+`send_data` 是**反方向**：宿主把业务指令下发给模块（模块侧在 `pi_module_on_data`
+里收），不要拿它当上行通道用——这条在旧实现里被写反过，症状是模块页发出去的
+命令被当成一条样本记进了库。`send_control` 是 PBR1 桥控制面，同样不是业务通道。
 
-## Qt 基线：模块只有 6.5.3
+**上行 ≠ 落库。** 宿主收到模块的 `sample` 事件后只更新 `sessionModel.data`
+供页面显示，**不会**自动写进 `module_records`。真正入库的是模块页里的
+`appData.append(record, fields)`；页面不写，曲线、建议、端→边遥测就永远是空的，
+而且不会报任何错。模板与所有示例都自带 30 s 自动采样，新模块照抄这一段即可。
 
-**模块 SDK** 统一在 **Qt 6.5.3**，6.4.x 已不支持。模板与所有 `examples/` 的
-`CMakeLists.txt` 都写 `find_package(Qt6 6.5 REQUIRED COMPONENTS Core)`，低于 6.5
-直接配置失败——这是故意的，别为了编过把门槛调低。
+## 接入新模块不需要改桥板固件
 
-仓库里的 `pi_terminal` 宿主源码仍在开发中（当前最低 6.4，API v2）；最新终端软件在
-另一台机器上，同步前这些 v3 模块只能做离线验收，不能在本仓库宿主里加载。
+桥板（`S3_PiBridge_LinkIt_Host`）是通用链路层，固件里不认识任何具体产品。新模块只要做到两件事，
+桥板就不用动：
+
+1. 在 LNK1 帧里自报自己的 `module_id`（花盘 0x50、啸天 0x51 …）；
+2. 用 `POGO_CMD_MODULE_CONFIG`（0x03）上报一段合法的 `module-transport-v1`：
+
+```json
+{"schema":"module-transport-v1","transport_mode":"fixed_hotspot_lan",
+ "package_transport":"data","business_adapter":"<你的适配器名>",
+ "https_port":8443,"module_instance":"<你的实例名>",
+ "pin_sha256":"<64 位 hex>"}
+```
+
+`pin_sha256` 是 **LAN 的必需项**，不是可选项：宿主在 `TransportPolicy` 里用它做首次
+信任登记（TOFU），缺失时 `ConnectionManager` 直接报「LAN 缺少已登记的证书指纹」，
+会话永远起不来。它的值是 **SHA256(证书 DER)**（不是 PEM），由固件在启动时算出来
+—— 照 `modules/smart-planter/esp/main/main.c` 的 `init_identity*()` 抄。
+BLE 可以不带这一项。
+
+`module_instance` 会被桥板搬到 attach 帧顶层；没自报时桥板回退
+`CONFIG_PBRIDGE_INSTANCE`。注意它与固件数据面里的 `module_instance` **必须逐字相同**，
+否则 `module_data_service` 会把 `session_open` 直接丢掉（表现为“连接超时”，不报错）。
+
+`token` 不在这帧里：它只在宿主 profile 与固件 Kconfig 两处手工对齐，不一致时
+固件同样静默丢弃 `session_open`。
+
+桥板对 `business_adapter`、`https_port`、`module_instance`、`package_available` **只做结构性校验
+（类型、长度、字符集），不校验取值**——所以适配器名字、端口号、实例前缀随便你定，都不需要改桥板。
+只有 `transport_mode` 与 `package_transport` 是协议级枚举，必须与树莓派侧
+`TransportPolicy::applyModuleConfig()` 一致（`fixed_ble`/`fixed_hotspot_lan` ×
+`data`/`hotspot_lan`/`http`，六种组合全合法）。
+
+模块没自报的字段桥板会兜底：`module_id` 回退编译期配置、`module_instance` 回退
+`CONFIG_PBRIDGE_INSTANCE`；任何**出现但格式非法**的可选字段会让整帧被拒，不会把半截配置传下去。
+
+细节见 `esp/bridge/S3_PiBridge_LinkIt_Host/README.md` 的「模块身份与配置透传」。
+
+## Qt 基线：只有 6.5.3
+
+全项目统一在 **Qt 6.5.3**（目标机与开发机同版本），**6.4.x 已不支持**。模板与所有
+`modules/` 模块的 `CMakeLists.txt` 都写 `find_package(Qt6 6.5 REQUIRED COMPONENTS Core)`，
+低于 6.5 直接配置失败——这是故意的，别为了编过把门槛调低。
 
 **不要用板端系统 Qt 编模块。** Pi 的发行版 Qt 是 6.4.2，用它编出来的 `.so` 会和宿主的
 6.5.3 运行时不匹配；症状是模块加载失败或运行时找不到符号，而错误现场离构建很远。
@@ -176,9 +222,6 @@ export ORPI_STUB=/path/to/isoc23_compat.o   # 可选，见下
 五个令牌，模板**不写任何色值**，卡片层次靠 `veil(alpha)`（前景色低透明度）和
 `accentVeil(alpha)` 派生。因此同一份页面在浅色与深色主题下都成立，也不会和宿主主题打架。
 
-指标卡、趋势图、状态徽标拆成 `qml/components/MetricTile.qml`、`TrendChart.qml`、
-`StateBadge.qml`；状态统一为 `live / stale / offline / loading / error / empty` 六种。
-
 新模块主要改文件顶部「模块配置」那一段：`kicker`、`headline`、`heroNote`、
 `sampleRecord`（换成自己 `data_schema` 里的记录名）、`metrics`、以及可选的 `heroVisual`。
 
@@ -214,8 +257,11 @@ export PI_MODULE_PACKAGE_DIR=/path/to/embedded
 
 ## 平台规则与边界
 
-- 控制面走 LinkIt/PBR1；业务只走认证 BLE 或固定 Pi 热点 LAN/TCP，不跨模式回退。
-- `attach` 不是业务就绪；认证、身份、序号及 `session_ready` 都通过才算建立会话。
+- 控制面走 LinkIt/PBR1；业务走固定 Pi 热点 LAN（TLS 1.2+ + 证书指纹 + token），
+  不跨模式回退。BLE 的分片通道已实现，但应用层（`0xB1` 挑战应答）固件侧尚未实现，
+  当前不可用于业务。
+- `attach` 不是业务就绪；TLS 握手、证书指纹比对、token、序号及 `session_ready`
+  全部通过才算建立会话。
 - 沿用 Pi 当前发布公钥时无须修改 Pi 配置；包须由匹配私钥签名。SDK不自带私钥，不能凭公钥生成匹配私钥。
 - 可脱离实机开发、构建和签名，前提是已有工具链与匹配私钥；最终硬件验收仍需实机。
 - `pi_module_stop()` 同步停止所有线程、定时器、回调和发送后才允许卸载。

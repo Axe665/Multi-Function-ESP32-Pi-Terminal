@@ -134,8 +134,19 @@ RightSlidePage {
                 anchors.top: parent.top
                 height: Theme.hit
 
-                CarText {
+                // 返回键固定在最左，与其它二级页同一侧。
+                IconButton {
+                    id: testModeBackButton
+                    objectName: "testModeBack"
                     anchors.left: parent.left
+                    anchors.verticalCenter: parent.verticalCenter
+                    iconName: "arrow_back"
+                    label: "Back"
+                    onClicked: page.closeRequested()
+                }
+                CarText {
+                    anchors.left: testModeBackButton.right
+                    anchors.leftMargin: Theme.gap / 2
                     anchors.verticalCenter: parent.verticalCenter
                     heading: true
                     text: "Test mode"
@@ -153,7 +164,6 @@ RightSlidePage {
                     IconButton { objectName: "testModeReload"; iconName: "refresh"; label: "Reload"; onClicked: page.reload() }
                     IconButton { objectName: "testModeCancel"; iconName: "close"; label: "Cancel"
                         visible: testRunner.running; onClicked: testRunner.cancel() }
-                    IconButton { objectName: "testModeBack"; iconName: "arrow_back"; label: "Back"; onClicked: page.closeRequested() }
                 }
             }
 
@@ -227,6 +237,8 @@ RightSlidePage {
                                     anchors.verticalCenter: parent.verticalCenter
                                     spacing: Theme.gap / 2
                                     CarButton {
+                                        iconName: "play_arrow"
+                                        compact: true
                                         text: "Run all"
                                         visible: modelData.type === "group"
                                         onClicked: page.requestGroup(modelData.group)
@@ -242,6 +254,8 @@ RightSlidePage {
                                             page.statusText = "Running: " + modelData.label
                                             testRunner.run(modelData.id)
                                         }
+                                        compact: true
+                                        iconName: "play_arrow"
                                     }
                                 }
                             }
@@ -304,8 +318,8 @@ RightSlidePage {
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
                 spacing: Theme.gap / 2
-                CarButton { text: "Cancel"; onClicked: confirmDialog.close() }
-                CarButton { text: "Run"; accent: true; onClicked: page.confirmRun() }
+                CarButton { text: "Cancel"; onClicked: confirmDialog.close(); iconName: "close"; compact: true }
+                CarButton { text: "Run"; accent: true; onClicked: page.confirmRun(); iconName: "play_arrow"; compact: true }
             }
         }
     }

@@ -12,7 +12,7 @@ Item {
     id: step
     property var wizard
     property string primaryLabel: I18n.t("已抄写或已保存，继续")
-    // 核对框已去掉：主按钮始终可点，点完弹一个 5 秒冷静期的确认。
+    // 核对框已去掉：主按钮始终可点，点完弹一个 5 秒倒计时的确认。
     property bool primaryEnabled: true
     property bool canGoBack: true
 

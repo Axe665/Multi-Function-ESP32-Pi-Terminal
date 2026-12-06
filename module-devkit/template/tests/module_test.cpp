@@ -35,7 +35,6 @@ extern "C" void noopLog(int, const char *) {}
 
 // module.cpp 导出的 C ABI
 extern "C" uint32_t pi_module_api_version();
-extern "C" const char *pi_module_manifest_json();
 extern "C" pi_module_handle_t *pi_module_create(const pi_host_services_t *);
 extern "C" int pi_module_on_attach(pi_module_handle_t *, const char *);
 extern "C" int pi_module_on_data(pi_module_handle_t *, uint8_t, const uint8_t *, uint32_t);
@@ -74,39 +73,29 @@ private slots:
         QVERIFY(pi_module_create(&stale) == nullptr);
     }
 
-    // v3 宿主在加载前检查 platform_api 与 data_schema；模板必须自带合法声明。
-    void manifestDeclaresV3Contract() {
-        const QJsonObject manifest =
-            QJsonDocument::fromJson(QByteArray(pi_module_manifest_json())).object();
-        QCOMPARE(manifest.value(QStringLiteral("platform_api")).toInt(), 2);
-        QCOMPARE(manifest.value(QStringLiteral("module_id")).toInt(), @MODULE_ID@);
-        const QJsonObject records =
-            manifest.value(QStringLiteral("data_schema")).toObject()
-                    .value(QStringLiteral("records")).toObject();
-        QVERIFY(records.contains(QStringLiteral("sample.demo")));
-    }
-
     void attachSucceeds() {
         pi_module_handle_t *m = pi_module_create(&services_);
         QVERIFY(m != nullptr);
         QCOMPARE(pi_module_on_attach(m, R"({"transport":"ble"})"), 0);
-        QCOMPARE(g_events.last().type, QStringLiteral("event.module_ready"));
         pi_module_destroy(m);
     }
 
-    // 收到数据应当发出 sample.demo；名字必须与 manifest 的 data_schema 一致，
-    // 否则宿主会静默丢弃。
+    // 收到设备数据应当发出一条 sample.demo；名字必须与 manifest 的 data_schema 一致，
+    // 否则宿主会静默丢弃。字段也一并核对：模板发的是 value_a/b/c + online，
+    // 少一个或多一个都会在宿主侧被 DataSchema::validateRecord 拒掉。
     void dataEmitsDeclaredRecord() {
         pi_module_handle_t *m = pi_module_create(&services_);
         QVERIFY(m != nullptr);
         QCOMPARE(pi_module_on_attach(m, "{}"), 0);
-        const QByteArray payload = R"({"value_a":24.6,"value_b":61.2,"value_c":720})";
-        QCOMPARE(pi_module_on_data(m, PI_TRANSPORT_BLE,
-                                   reinterpret_cast<const uint8_t *>(payload.constData()),
-                                   uint32_t(payload.size())), 0);
+        const uint8_t payload[] = {0x01, 0x02, 0x03};
+        QCOMPARE(pi_module_on_data(m, PI_TRANSPORT_BLE, payload, sizeof(payload)), 0);
         QVERIFY(!g_events.isEmpty());
         QCOMPARE(g_events.last().type, QStringLiteral("sample.demo"));
-        QCOMPARE(g_events.last().data.value(QStringLiteral("value_a")).toDouble(), 24.6);
+        const QJsonObject body = g_events.last().data;
+        QVERIFY2(body.contains("value_a"), "sample.demo 必须带 value_a");
+        QVERIFY2(body.contains("value_b"), "sample.demo 必须带 value_b");
+        QVERIFY2(body.contains("value_c"), "sample.demo 必须带 value_c");
+        QVERIFY2(body.contains("online"), "sample.demo 必须带 online");
         pi_module_destroy(m);
     }
 

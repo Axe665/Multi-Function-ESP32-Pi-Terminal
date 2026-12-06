@@ -40,7 +40,7 @@ def main():
         tmp=Path(tmp); plugin=tmp/'plugin'; plugin.mkdir()
         for name in ('manifest.json','libexample_module.so'):
             shutil.copy(build/'modules/example'/name,plugin/name)
-        shutil.copytree(root/'modules/example/qml',plugin/'qml')
+        shutil.copytree(root.parent/'modules/example/qml',plugin/'qml')
         subprocess.run([sys.executable,str(root/'tools/package_tool.py'),'keys',str(tmp/'keys')],check=True)
         arch=json.loads((plugin/'manifest.json').read_text())['host_arch'][0]
         package_tool.build(plugin,tmp/'http',tmp/'keys/private.pem',arch)

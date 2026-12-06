@@ -1,0 +1,46 @@
+{
+  "schema": "orpi.telemetry.v1",
+  "device_id": "mt-3b-01",
+  "edge_id": "edge-lab-01",
+  "sent_at": 1762200000000,
+  "window": {
+    "from": 1762199700000,
+    "to": 1762200000000,
+    "step_ms": 300000
+  },
+  "aggregates": [
+    {
+      "metric": "bp.systolic",
+      "module_id": 83,
+      "n_subjects": 6,
+      "n_samples": 240,
+      "mean": 131.2,
+      "slope": 0.27,
+      "z": 1.6,
+      "k": 6
+    },
+    {
+      "metric": "bp.diastolic",
+      "module_id": 83,
+      "n_subjects": 6,
+      "n_samples": 240,
+      "mean": 82.4,
+      "slope": 0.11,
+      "z": 0.7,
+      "k": 6
+    }
+  ],
+  "advice": [
+    {
+      "text": "近 7 天收缩压缓慢上升，建议复测并关注晨间读数",
+      "risk": "watch",
+      "confidence": 0.72,
+      "source": "local"
+    }
+  ],
+  "privacy": {
+    "k": 6,
+    "pseudonym": "hmac16",
+    "raw": false
+  }
+}

@@ -1,4 +1,5 @@
 #include "SystemTools.h"
+#include "i18n/Translations.h"
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -6,6 +7,7 @@
 #include <QStandardPaths>
 #include <QTimer>
 #include <QProcess>
+#include <QSettings>
 #include <QDateTime>
 #include <QSaveFile>
 #include <QStorageInfo>
@@ -21,6 +23,7 @@
 #include <QHash>
 #include <QGuiApplication>
 #include <QCoreApplication>
+#include <QQuickItem>
 #include <QSoundEffect>
 #include <QMediaDevices>
 #include <QAudioDevice>
@@ -31,6 +34,20 @@
 #include <QCryptographicHash>
 #include <QRegularExpression>
 #include <cmath>
+
+namespace {
+// UI 审计（P3）：TTS 输入按 UTF-16 码元 left(300) 截断会切断代理对——
+// emoji、部分生僻字都是代理对，下游 flite/espeak 会拿到半个码点，
+// 表现为末尾乱码/替换字符。这里按"不切断代理对"截断：left(n) 保留
+// [0, n)，若第 n-1 个码元是高代理，说明低代理被切掉，往前退一个码元。
+QString truncateForSpeech(const QString &text, int maxUnits = 300) {
+    if (maxUnits <= 0 || text.size() <= maxUnits) return text;
+    int cut = maxUnits;
+    if (cut > 0 && text.at(cut - 1).isHighSurrogate()) --cut;
+    return text.left(cut);
+}
+}  // namespace
+
 QString SystemTools::saveCameraFrame(const QString &frame, const QUrl &destination) {
     const auto path=destination.isLocalFile()?destination.toLocalFile():destination.scheme().isEmpty()?destination.toString():QString{};
     if (!QDir::isAbsolutePath(path)) return "请输入本机文件的完整路径";
@@ -56,81 +73,126 @@ bool SystemTools::tvAutoplay() const {
 QString SystemTools::tvChannelData() const {
     QFile file(QStringLiteral(":/tv/china.json"));
     if (!file.open(QIODevice::ReadOnly)) {
-        qWarning("内置电视频道表缺失: %s", qPrintable(file.fileName()));
+        qWarning().noquote() << i18n::t(QStringLiteral("内置电视频道表缺失: %1")).arg(file.fileName());
         return {};
     }
     return QString::fromUtf8(file.readAll());
 }
 
-QVariantMap SystemTools::localMusicMetadata(const QString &relative) const {
+QVariantMap SystemTools::localMusicMetadata(const QString &relative) {
     if (localMusicMetadataCache_.contains(relative)) return localMusicMetadataCache_.value(relative);
     const auto path = safePath(relative);
     if (path.isEmpty() || !QFileInfo(path).isFile()) return {};
+    // 首次未命中：先返回占位（文件名），真实元数据在后台解析。
+    // 旧实现在 GUI 线程里 waitForFinished(2500) + waitForFinished(4000)：
+    // 列表滚动/点歌时一次最多冻 6.5 s。
+    const QVariantMap placeholder{
+        {QStringLiteral("title"), QFileInfo(path).completeBaseName()}};
+    if (localMusicPending_.contains(relative)) return placeholder;
     const auto ffprobe = QStandardPaths::findExecutable(QStringLiteral("ffprobe"));
-    if (ffprobe.isEmpty()) return QVariantMap{{QStringLiteral("title"), QFileInfo(path).completeBaseName()}};
-    QProcess probe;
-    probe.start(ffprobe, {QStringLiteral("-v"), QStringLiteral("error"), QStringLiteral("-print_format"), QStringLiteral("json"),
-        QStringLiteral("-show_entries"), QStringLiteral("format_tags:format=duration:stream=codec_type,disposition:stream_tags"), path});
-    if (!probe.waitForFinished(2500)) { probe.kill(); return {}; }
-    const auto object = QJsonDocument::fromJson(probe.readAllStandardOutput()).object();
-    const auto format = object.value(QStringLiteral("format")).toObject();
-    const auto tags = format.value(QStringLiteral("tags")).toObject();
-    auto tag = [&tags](const QStringList &keys) {
-        for (const auto &key : keys) if (!tags.value(key).toString().isEmpty()) return tags.value(key).toString();
-        return QString{};
-    };
-    QVariantMap result{
-        {QStringLiteral("title"), tag({QStringLiteral("title"), QStringLiteral("TITLE")})},
-        {QStringLiteral("artist"), tag({QStringLiteral("artist"), QStringLiteral("ARTIST"), QStringLiteral("album_artist"), QStringLiteral("ALBUM_ARTIST")})},
-        {QStringLiteral("album"), tag({QStringLiteral("album"), QStringLiteral("ALBUM")})},
-        {QStringLiteral("genre"), tag({QStringLiteral("genre"), QStringLiteral("GENRE")})},
-        {QStringLiteral("year"), tag({QStringLiteral("date"), QStringLiteral("DATE"), QStringLiteral("year"), QStringLiteral("YEAR")})},
-        {QStringLiteral("duration"), format.value(QStringLiteral("duration")).toString().toDouble() * 1000.0}
-    };
-    if (result.value(QStringLiteral("title")).toString().isEmpty()) result.insert(QStringLiteral("title"), QFileInfo(path).completeBaseName());
-    const auto coverDir = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) + QStringLiteral("/music-covers");
-    const auto key = QCryptographicHash::hash(path.toUtf8(), QCryptographicHash::Sha1).toHex();
-    const auto cover = QDir(coverDir).filePath(QString::fromLatin1(key) + QStringLiteral(".jpg"));
-    if (!QFileInfo::exists(cover)) {
-        const auto ffmpeg = QStandardPaths::findExecutable(QStringLiteral("ffmpeg"));
-        if (!ffmpeg.isEmpty()) {
-            QDir().mkpath(coverDir);
-            QProcess extract;
-            extract.start(ffmpeg, {QStringLiteral("-y"), QStringLiteral("-loglevel"), QStringLiteral("error"), QStringLiteral("-i"), path,
-                QStringLiteral("-map"), QStringLiteral("0:v:0"), QStringLiteral("-frames:v"), QStringLiteral("1"), cover});
-            extract.waitForFinished(4000);
-            if (extract.exitStatus() != QProcess::NormalExit || extract.exitCode() != 0) QFile::remove(cover);
-        }
+    if (ffprobe.isEmpty()) {
+        localMusicMetadataCache_.insert(relative, placeholder);
+        return placeholder;
     }
-    if (QFileInfo(cover).isFile()) result.insert(QStringLiteral("coverUrl"), QUrl::fromLocalFile(cover).toString());
-    localMusicMetadataCache_.insert(relative, result);
-    return result;
+    localMusicPending_.insert(relative);
+
+    auto *probe = new QProcess(this);
+    connect(probe, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
+            [this, probe, relative, path](int code, QProcess::ExitStatus status) {
+        const QByteArray output = probe->readAllStandardOutput();
+        probe->deleteLater();
+        if (status != QProcess::NormalExit || code != 0) {
+            finishLocalMusicMetadata(relative, QVariantMap{
+                {QStringLiteral("title"), QFileInfo(path).completeBaseName()}});
+            return;
+        }
+        const auto object = QJsonDocument::fromJson(output).object();
+        const auto format = object.value(QStringLiteral("format")).toObject();
+        const auto tags = format.value(QStringLiteral("tags")).toObject();
+        auto tag = [&tags](const QStringList &keys) {
+            for (const auto &key : keys)
+                if (!tags.value(key).toString().isEmpty()) return tags.value(key).toString();
+            return QString{};
+        };
+        QVariantMap result{
+            {QStringLiteral("title"), tag({QStringLiteral("title"), QStringLiteral("TITLE")})},
+            {QStringLiteral("artist"), tag({QStringLiteral("artist"), QStringLiteral("ARTIST"), QStringLiteral("album_artist"), QStringLiteral("ALBUM_ARTIST")})},
+            {QStringLiteral("album"), tag({QStringLiteral("album"), QStringLiteral("ALBUM")})},
+            {QStringLiteral("genre"), tag({QStringLiteral("genre"), QStringLiteral("GENRE")})},
+            {QStringLiteral("year"), tag({QStringLiteral("date"), QStringLiteral("DATE"), QStringLiteral("year"), QStringLiteral("YEAR")})},
+            {QStringLiteral("duration"), format.value(QStringLiteral("duration")).toString().toDouble() * 1000.0}
+        };
+        if (result.value(QStringLiteral("title")).toString().isEmpty())
+            result.insert(QStringLiteral("title"), QFileInfo(path).completeBaseName());
+
+        const auto coverDir = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)
+            + QStringLiteral("/music-covers");
+        const auto key = QCryptographicHash::hash(path.toUtf8(), QCryptographicHash::Sha1).toHex();
+        const auto cover = QDir(coverDir).filePath(QString::fromLatin1(key) + QStringLiteral(".jpg"));
+        if (QFileInfo::exists(cover)) {
+            result.insert(QStringLiteral("coverUrl"), QUrl::fromLocalFile(cover).toString());
+            finishLocalMusicMetadata(relative, result);
+            return;
+        }
+        const auto ffmpeg = QStandardPaths::findExecutable(QStringLiteral("ffmpeg"));
+        if (ffmpeg.isEmpty()) {
+            finishLocalMusicMetadata(relative, result);
+            return;
+        }
+        QDir().mkpath(coverDir);
+        auto *extract = new QProcess(this);
+        connect(extract, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
+                [this, extract, cover, relative, result](int extractCode, QProcess::ExitStatus extractStatus) {
+            extract->deleteLater();
+            QVariantMap finalResult = result;
+            if (extractStatus == QProcess::NormalExit && extractCode == 0
+                && QFileInfo(cover).isFile()) {
+                finalResult.insert(QStringLiteral("coverUrl"), QUrl::fromLocalFile(cover).toString());
+            } else {
+                QFile::remove(cover);
+            }
+            finishLocalMusicMetadata(relative, finalResult);
+        });
+        connect(extract, &QProcess::errorOccurred, this,
+                [this, extract, cover, relative, result](QProcess::ProcessError) {
+            extract->deleteLater();
+            QFile::remove(cover);
+            finishLocalMusicMetadata(relative, result);
+        });
+        // 4 s 上限，与旧 waitForFinished(4000) 一致：超时 kill 后 finished 仍会到。
+        QTimer::singleShot(4000, extract, [extract] {
+            if (extract->state() != QProcess::NotRunning) extract->kill();
+        });
+        extract->start(ffmpeg, {QStringLiteral("-y"), QStringLiteral("-loglevel"), QStringLiteral("error"),
+                                QStringLiteral("-i"), path,
+                                QStringLiteral("-map"), QStringLiteral("0:v:0"),
+                                QStringLiteral("-frames:v"), QStringLiteral("1"), cover});
+    });
+    connect(probe, &QProcess::errorOccurred, this,
+            [this, probe, relative, path](QProcess::ProcessError error) {
+        if (error != QProcess::FailedToStart) return;
+        probe->deleteLater();
+        finishLocalMusicMetadata(relative, QVariantMap{
+            {QStringLiteral("title"), QFileInfo(path).completeBaseName()}});
+    });
+    // 2.5 s 上限，与旧 waitForFinished(2500) 一致。
+    QTimer::singleShot(2500, probe, [probe] {
+        if (probe->state() != QProcess::NotRunning) probe->kill();
+    });
+    probe->start(ffprobe, {QStringLiteral("-v"), QStringLiteral("error"), QStringLiteral("-print_format"), QStringLiteral("json"),
+        QStringLiteral("-show_entries"), QStringLiteral("format_tags:format=duration:stream=codec_type,disposition:stream_tags"), path});
+    return placeholder;
 }
-QString musicCliExecutable() {
-    const auto fromPath=QStandardPaths::findExecutable(QStringLiteral("ncm-cli"));
-    if(!fromPath.isEmpty())return fromPath;
-    const QStringList candidates={
-        QDir::home().filePath(QStringLiteral(".local/opt/ncm-cli/bin/ncm-cli")),
-        QDir::home().filePath(QStringLiteral(".npm-global/bin/ncm-cli")),
-        QDir::home().filePath(QStringLiteral(".local/bin/ncm-cli"))
-    };
-    for(const auto &candidate:candidates)if(QFileInfo(candidate).isExecutable())return candidate;
-    return {};
+
+void SystemTools::finishLocalMusicMetadata(const QString &relative, const QVariantMap &metadata) {
+    // 同一文件的 finished/errorOccurred 可能都到：只认第一次收尾。
+    if (!localMusicPending_.contains(relative)) return;
+    localMusicPending_.remove(relative);
+    // 空结果也缓存：坏文件不该每次滚动列表都重试一遍。
+    localMusicMetadataCache_.insert(relative, metadata);
+    emit localMusicMetadataChanged(relative);
 }
-QString musicCliPathEnvironment() {
-    const auto nodeBin=QDir::home().filePath(QStringLiteral(".local/opt/node-v24.22.0/bin"));
-    const auto cliBin=QDir::home().filePath(QStringLiteral(".local/opt/ncm-cli/bin"));
-    const auto mpvBin=QDir::home().filePath(QStringLiteral(".local/opt/mpv/usr/bin"));
-    return nodeBin+QLatin1Char(':')+cliBin+QLatin1Char(':')+mpvBin+QLatin1Char(':')+qEnvironmentVariable("PATH");
-}
-QString localMpvLibraryDirectory() {
-    auto arch=QSysInfo::currentCpuArchitecture();
-    if(arch==QStringLiteral("arm64") || arch.startsWith(QStringLiteral("armv8")))arch=QStringLiteral("aarch64");
-    return QDir::home().filePath(QStringLiteral(".local/opt/mpv/usr/lib/%1-linux-gnu").arg(arch));
-}
-bool SystemTools::musicCliAvailable() const {
-    return !musicCliExecutable().isEmpty();
-}
+
 void SystemTools::probeMusicNetwork() {
     QNetworkRequest request(QUrl(QStringLiteral("https://www.baidu.com/")));
     request.setTransferTimeout(2500);
@@ -141,135 +203,6 @@ void SystemTools::probeMusicNetwork() {
         if(musicNetworkOnline_==online)return;
         musicNetworkOnline_=online; emit musicNetworkChanged();
     });
-}
-bool SystemTools::prepareMusicCliProcess() {
-    if(musicCliProcess_.state()==QProcess::NotRunning)return true;
-    // Library requests may not interrupt another request or playback transport.
-    return false;
-}
-bool SystemTools::musicCliHasNextPlaylistPage() const {
-    if(musicCliPlaylistId_.isEmpty() || musicCliTracks_.size()<50 || musicCliPlaylistOffset_+musicCliTracks_.size()>=500)return false;
-    return musicCliPlaylistTotal_<=0 || musicCliPlaylistOffset_+musicCliTracks_.size()<musicCliPlaylistTotal_;
-}
-bool SystemTools::launchMusicCliSetup(const QString &action) {
-    if(action!=QStringLiteral("configure") && action!=QStringLiteral("login"))return false;
-    if(!musicCliAvailable()) {
-        musicCliError_=QStringLiteral("ncm-cli is not installed. Install Node.js 18+ and @music163/ncm-cli first.");
-        emit musicCliChanged();
-        return false;
-    }
-    const auto terminal=QStandardPaths::findExecutable(QStringLiteral("x-terminal-emulator"));
-    if(terminal.isEmpty()) {
-        musicCliError_=QStringLiteral("No terminal emulator was found to run the official interactive CLI.");
-        emit musicCliChanged();
-        return false;
-    }
-    const auto title=action==QStringLiteral("configure")?QStringLiteral("NetEase CLI setup"):QStringLiteral("NetEase QR login");
-    const auto mpvLibArch=QFileInfo(localMpvLibraryDirectory()).fileName();
-    const auto script=QStringLiteral("export PATH=\"$HOME/.local/opt/node-v24.22.0/bin:$HOME/.local/opt/ncm-cli/bin:$HOME/.local/opt/mpv/usr/bin:$PATH\"; export LD_LIBRARY_PATH=\"$HOME/.local/opt/mpv/usr/lib/%3:${LD_LIBRARY_PATH:-}\"; ncm-cli %1; rc=$?; echo; echo '%2'; read -r -p 'Press Enter to close...' _; exit $rc")
-        .arg(action,title,mpvLibArch);
-    qint64 pid=0;
-    const bool started=QProcess::startDetached(terminal,{QStringLiteral("-T"),title,QStringLiteral("-e"),QStringLiteral("/bin/bash"),QStringLiteral("-lc"),script},QDir::homePath(),&pid);
-    if(!started)musicCliError_=QStringLiteral("Could not open a terminal for the official CLI.");
-    else musicCliError_.clear();
-    emit musicCliChanged();
-    return started;
-}
-bool SystemTools::musicCliSearch(const QString &keyword,const QString &type) {
-    const auto executable=musicCliExecutable();
-    if(executable.isEmpty()) {
-        musicCliError_=QStringLiteral("ncm-cli is not installed."); emit musicCliChanged(); return false;
-    }
-    if(keyword.trimmed().isEmpty())return false;
-    if(type!=QStringLiteral("song") && type!=QStringLiteral("playlist"))return false;
-    if(!prepareMusicCliProcess())return false;
-    musicCliAction_=QStringLiteral("search"); musicCliSearchType_=type; musicCliOutput_.clear(); musicCliError_.clear(); musicCliTracks_.clear();
-    auto env=QProcessEnvironment::systemEnvironment();
-    env.insert(QStringLiteral("PATH"),musicCliPathEnvironment());
-    const auto mpvLib=localMpvLibraryDirectory();
-    env.insert(QStringLiteral("LD_LIBRARY_PATH"),mpvLib+QLatin1Char(':')+env.value(QStringLiteral("LD_LIBRARY_PATH")));
-    musicCliProcess_.setProcessEnvironment(env);
-    musicCliProcess_.setProgram(executable);
-    musicCliProcess_.setArguments({QStringLiteral("search"),type,QStringLiteral("--keyword"),keyword.trimmed(),QStringLiteral("--limit"),QStringLiteral("20"),QStringLiteral("--output"),QStringLiteral("json")});
-    musicCliProcess_.start();
-    emit musicCliChanged();
-    return true;
-}
-bool SystemTools::musicCliControl(const QString &action) {
-    if(action==QStringLiteral("state") || action==QStringLiteral("pause") || action==QStringLiteral("resume") || action==QStringLiteral("stop"))
-        return musicPlayback_.control(action);
-    const auto executable=musicCliExecutable();
-    if(executable.isEmpty()) {
-        musicCliError_=QStringLiteral("ncm-cli is not installed."); emit musicCliChanged(); return false;
-    }
-    QStringList args;
-    if(action==QStringLiteral("pause") || action==QStringLiteral("resume") || action==QStringLiteral("stop") ||
-       action==QStringLiteral("next") || action==QStringLiteral("prev") || action==QStringLiteral("state") ||
-       action==QStringLiteral("queue"))args.append(action);
-    else if(action==QStringLiteral("logout"))args={QStringLiteral("logout"),QStringLiteral("--output"),QStringLiteral("json")};
-    else if(action==QStringLiteral("recommend"))args={QStringLiteral("recommend"),QStringLiteral("daily"),QStringLiteral("--limit"),QStringLiteral("20")};
-    else return false;
-    if(!prepareMusicCliProcess())return false;
-    musicCliAction_=action; musicCliOutput_.clear(); musicCliError_.clear();
-    auto env=QProcessEnvironment::systemEnvironment(); env.insert(QStringLiteral("PATH"),musicCliPathEnvironment());
-    const auto mpvLib=localMpvLibraryDirectory();
-    env.insert(QStringLiteral("LD_LIBRARY_PATH"),mpvLib+QLatin1Char(':')+env.value(QStringLiteral("LD_LIBRARY_PATH")));
-    musicCliProcess_.setProcessEnvironment(env); musicCliProcess_.setProgram(executable); musicCliProcess_.setArguments(args); musicCliProcess_.start();
-    emit musicCliChanged(); return true;
-}
-bool SystemTools::musicCliPlaylists(const QString &scope) {
-    if(scope!=QStringLiteral("created") && scope!=QStringLiteral("collected"))return false;
-    const auto executable=musicCliExecutable();
-    if(executable.isEmpty()) { musicCliError_=QStringLiteral("ncm-cli is not installed."); emit musicCliChanged(); return false; }
-    if(!prepareMusicCliProcess())return false;
-    musicCliAction_=QStringLiteral("playlistList"); musicCliSearchType_=QStringLiteral("playlist"); musicCliPlaylistId_.clear(); musicCliPlaylistOffset_=0; musicCliPlaylistTotal_=0; musicCliOutput_.clear(); musicCliError_.clear(); musicCliTracks_.clear();
-    auto env=QProcessEnvironment::systemEnvironment(); env.insert(QStringLiteral("PATH"),musicCliPathEnvironment());
-    musicCliProcess_.setProcessEnvironment(env); musicCliProcess_.setProgram(executable);
-    musicCliProcess_.setArguments({QStringLiteral("playlist"),scope,QStringLiteral("--limit"),QStringLiteral("100"),QStringLiteral("--output"),QStringLiteral("json")});
-    musicCliProcess_.start(); emit musicCliChanged(); return true;
-}
-bool SystemTools::musicCliPlaylistTracks(const QString &playlistId,int offset,int total) {
-    static const QRegularExpression playlistIdPattern(QStringLiteral("^[A-Za-z0-9_-]{8,128}$"));
-    if(!playlistIdPattern.match(playlistId).hasMatch() || offset<0 || offset>=500)return false;
-    const auto executable=musicCliExecutable();
-    if(executable.isEmpty()) { musicCliError_=QStringLiteral("ncm-cli is not installed."); emit musicCliChanged(); return false; }
-    if(!prepareMusicCliProcess())return false;
-    musicCliAction_=QStringLiteral("playlistTracks"); musicCliSearchType_=QStringLiteral("song"); musicCliPlaylistId_=playlistId;
-    musicCliPlaylistOffset_=offset; musicCliPlaylistTotal_=qMax(0,total); musicCliOutput_.clear(); musicCliError_.clear(); musicCliTracks_.clear();
-    auto env=QProcessEnvironment::systemEnvironment(); env.insert(QStringLiteral("PATH"),musicCliPathEnvironment());
-    musicCliProcess_.setProcessEnvironment(env); musicCliProcess_.setProgram(executable);
-    musicCliProcess_.setArguments({QStringLiteral("playlist"),QStringLiteral("tracks"),QStringLiteral("--playlistId"),playlistId,QStringLiteral("--limit"),QStringLiteral("50"),QStringLiteral("--offset"),QString::number(offset),QStringLiteral("--output"),QStringLiteral("json")});
-    musicCliProcess_.start(); emit musicCliChanged(); return true;
-}
-bool SystemTools::musicCliPlay(const QString &encryptedId,const QString &originalId,const QString &type) {
-    static const QRegularExpression encryptedPattern(QStringLiteral("^[A-Za-z0-9_-]{16,128}$"));
-    static const QRegularExpression originalPattern(QStringLiteral("^[0-9]{1,20}$"));
-    if(!encryptedPattern.match(encryptedId).hasMatch() || !originalPattern.match(originalId).hasMatch() ||
-       (type!=QStringLiteral("song") && type!=QStringLiteral("playlist")))return false;
-    const auto executable=musicCliExecutable();
-    if(executable.isEmpty()) { musicCliError_=QStringLiteral("ncm-cli is not installed."); emit musicCliChanged(); return false; }
-    auto env=QProcessEnvironment::systemEnvironment(); env.insert(QStringLiteral("PATH"),musicCliPathEnvironment());
-    const auto mpvLib=localMpvLibraryDirectory();
-    env.insert(QStringLiteral("LD_LIBRARY_PATH"),mpvLib+QLatin1Char(':')+env.value(QStringLiteral("LD_LIBRARY_PATH")));
-    musicPlayback_.configure(executable,env);
-    return musicPlayback_.play({QStringLiteral("play"),type==QStringLiteral("playlist")?QStringLiteral("--playlist"):QStringLiteral("--song"),QStringLiteral("--encrypted-id"),encryptedId,QStringLiteral("--original-id"),originalId});
-}
-bool SystemTools::musicCliVolume(int volume) {
-    return musicPlayback_.control(QStringLiteral("volume"),QString::number(qBound(0,volume,100)));
-}
-bool SystemTools::musicCliCheckLogin() {
-    const auto executable=musicCliExecutable();
-    if(executable.isEmpty()) { musicCliAuthenticated_=false; musicCliError_=QStringLiteral("ncm-cli is not installed."); emit musicCliChanged(); return false; }
-    if(musicCliProcess_.state()!=QProcess::NotRunning)return false;
-    musicCliAction_=QStringLiteral("loginCheck"); musicCliOutput_.clear(); musicCliError_.clear();
-    auto env=QProcessEnvironment::systemEnvironment(); env.insert(QStringLiteral("PATH"),musicCliPathEnvironment());
-    musicCliProcess_.setProcessEnvironment(env); musicCliProcess_.setProgram(executable);
-    musicCliProcess_.setArguments({QStringLiteral("login"),QStringLiteral("--check")});
-    musicCliProcess_.start(); emit musicCliChanged(); return true;
-}
-bool SystemTools::musicCliSeek(int positionSeconds) {
-    if(positionSeconds<0)return false;
-    return musicPlayback_.control(QStringLiteral("seek"),QString::number(positionSeconds));
 }
 void SystemTools::setLauncherOpacity(double value) {
     if(!std::isfinite(value))return;
@@ -288,7 +221,7 @@ void SystemTools::setLargeText(bool value) {
 
 bool SystemTools::setRetentionDays(int days) {
     // 只允许四个明确档位；0 表示永久保留。
-    if (days != 0 && days != 30 && days != 90 && days != 180) return false;
+    if (days != 0 && days != 30 && days != 90 && days != 180 && days != 365) return false;
     if (retentionDays() == days) return true;
     settings_.setValue("privacy/retentionDays", days);
     settings_.sync();
@@ -308,9 +241,13 @@ const QStringList &pageSettingPrefixes() {
     // layout/：应用卡片顺序（编辑模式确认后由 AppLauncher 写入）。
     // about/：本机名称（只落在应用设置里，不写 hostname）。
     // calc/：计算器历史（持久化，重启后仍在）。
+    // music/：播放模式与随机开关（MusicPlayer 持久化，重启后保持）。
+    // advice/：助手面板的显示偏好（打开动画样式）。注意建议的忽略规则不走这里，
+    //          由 HypervisorClient 直接写 QSettings 的 advice/ignored/*。
     static const QStringList prefixes{QStringLiteral("time/"), QStringLiteral("weather/"),
                                       QStringLiteral("layout/"), QStringLiteral("about/"),
-                                      QStringLiteral("calc/")};
+                                      QStringLiteral("calc/"), QStringLiteral("music/"),
+                                      QStringLiteral("advice/")};
     return prefixes;
 }
 constexpr int kPageSettingMaxKey = 96;
@@ -324,24 +261,145 @@ bool pageSettingKeyAllowed(const QString &key) {
 }
 QString SystemTools::settingsRead(const QString &key, const QString &fallback) const {
     if (!pageSettingKeyAllowed(key)) return fallback;
-    return settings_.value(key, fallback).toString();
+    // 未登录/访客：页面状态一律不持久化，读到的是默认值。
+    if (!userSettings_) return fallback;
+    return userSettings_->value(key, fallback).toString();
 }
 bool SystemTools::settingsWrite(const QString &key, const QString &value) {
     if (!pageSettingKeyAllowed(key)) { qWarning("page settings: rejected key %s", qPrintable(key.left(96))); return false; }
     if (value.toUtf8().size() > kPageSettingMaxBytes) { qWarning("page settings: value too large for %s", qPrintable(key)); return false; }
-    settings_.setValue(key, value);
-    settings_.sync();
+    if (!userSettings_) return false;
+    userSettings_->setValue(key, value);
+    userSettings_->sync();
     return true;
+}
+
+// ---- 用户数据作用域 ----
+//
+// 为什么要有这一层：便签、绘图、计算器历史、天气城市、音乐登录态原本都写在
+// 设备级位置（home 下的固定文件或共享的 QSettings），于是切用户不换、清数据
+// 不删。这里给它们一个统一的根：<AppLocalData>/users/<userId>/，页面设置另用
+// <AppConfig>/users/<userId>/settings.ini。
+//
+// userId 是不透明串，仍然做一次字符集校验 —— 它会拼进路径。
+namespace {
+bool validUserIdSegment(const QString &userId) {
+    if (userId.isEmpty() || userId.size() > 64) return false;
+    for (const QChar c : userId) {
+        if (!(c.isLetterOrNumber() && c.unicode() < 128) && c != QLatin1Char('-')
+            && c != QLatin1Char('_'))
+            return false;
+    }
+    return true;
+}
+// 用户文件只允许单层文件名：挡掉 "../"、绝对路径和子目录。
+bool validUserFileName(const QString &name) {
+    if (name.isEmpty() || name.size() > 96) return false;
+    if (name.contains(QLatin1Char('/')) || name.contains(QLatin1Char('\\'))) return false;
+    if (name == QLatin1String(".") || name == QLatin1String("..")) return false;
+    for (const QChar c : name) {
+        if (!(c.isLetterOrNumber() && c.unicode() < 128) && c != QLatin1Char('-')
+            && c != QLatin1Char('_') && c != QLatin1Char('.'))
+            return false;
+    }
+    return true;
+}
+QString userConfigDir(const QString &userId) {
+    return QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation)
+        + QStringLiteral("/users/") + userId;
+}
+}  // namespace
+
+void SystemTools::setActiveUserId(const QString &userId) {
+    if (activeUserId_ == userId) return;
+    activeUserId_.clear();
+    userSettings_.reset();
+    if (validUserIdSegment(userId)) {
+        const QString dir = userConfigDir(userId);
+        QDir().mkpath(dir);
+        const QString path = dir + QStringLiteral("/settings.ini");
+        userSettings_.reset(new QSettings(path, QSettings::IniFormat));
+        QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner);
+        activeUserId_ = userId;
+    }
+    emit changed();
+}
+
+QString SystemTools::userDataRoot() const {
+    if (!validUserIdSegment(activeUserId_)) return {};
+    return QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)
+        + QStringLiteral("/users/") + activeUserId_;
+}
+
+QString SystemTools::userFilePath(const QString &name) const {
+    if (!validUserFileName(name)) return {};
+    const QString root = userDataRoot();
+    if (root.isEmpty()) return {};
+    return root + QStringLiteral("/files/") + name;
+}
+
+QString SystemTools::userFileRead(const QString &name) const {
+    const QString path = userFilePath(name);
+    if (path.isEmpty()) return {};
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) return {};
+    return QString::fromUtf8(file.readAll());
+}
+
+bool SystemTools::userFileWrite(const QString &name, const QString &text) {
+    const QString path = userFilePath(name);
+    if (path.isEmpty()) return false;
+    if (!QDir().mkpath(QFileInfo(path).absolutePath())) return false;
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly)) return false;
+    file.setPermissions(QFile::ReadOwner | QFile::WriteOwner);
+    file.write(text.toUtf8());
+    return file.commit();
+}
+
+bool SystemTools::userFileExists(const QString &name) const {
+    const QString path = userFilePath(name);
+    return !path.isEmpty() && QFileInfo::exists(path);
+}
+
+void SystemTools::reloadUserScope()
+{
+    userSettings_.reset();
+    if (!validUserIdSegment(activeUserId_)) return;
+    const QString dir = userConfigDir(activeUserId_);
+    QDir().mkpath(dir);
+    const QString path = dir + QStringLiteral("/settings.ini");
+    userSettings_.reset(new QSettings(path, QSettings::IniFormat));
+    QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner);
+    emit changed();
+}
+
+bool SystemTools::removeUserDataRoot(const QString &userId) const {
+    if (!validUserIdSegment(userId)) return false;
+    bool ok = true;
+    const QString localRoot = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)
+        + QStringLiteral("/users/") + userId;
+    if (QFileInfo::exists(localRoot)) ok = QDir(localRoot).removeRecursively() && ok;
+    const QString configRoot = userConfigDir(userId);
+    if (QFileInfo::exists(configRoot)) ok = QDir(configRoot).removeRecursively() && ok;
+    return ok;
 }
 void SystemTools::setUiLanguage(const QString &language) {
     const auto normalized = language == QStringLiteral("en") ? QStringLiteral("en") : QStringLiteral("zh");
     if (uiLanguage() == normalized) return;
     settings_.setValue("uiLanguage", normalized); settings_.sync();
+    // QML 的 I18n 读 uiLanguage 自身切换；C++ 侧（日志/播报/错误提示）靠这里同步。
+    i18n::setEnglish(normalized == QStringLiteral("en"));
     emit changed();
 }
 SystemTools::SystemTools(QObject *p) : QObject(p), speech_(this) {
     qApp->installEventFilter(this);
-    loadPinyinDictionaries();
+    // 不在构造函数里同步解析词典（46 万行，Pi 3B 上 2–6 s），先让首帧出来。
+    // 延后到启动完成之后：singleShot(0) 会落在事件循环第一轮，与启动动画、
+    // 首屏交互、UI 自动化用例的操作窗口重叠，反而把它们卡住。
+    QTimer::singleShot(3000, this, [this] {
+        if (!dictionariesLoaded_) loadPinyinDictionaries();
+    });
     settingsSyncTimer_.setSingleShot(true);
     settingsSyncTimer_.setInterval(300);
     connect(&settingsSyncTimer_, &QTimer::timeout, this, [this] { settings_.sync(); });
@@ -374,7 +432,7 @@ SystemTools::SystemTools(QObject *p) : QObject(p), speech_(this) {
                 if (!found) {
                     settings_.remove("ttsOutputDevice");
                     settings_.sync();
-                    log(QStringLiteral("所选播报输出设备已断开，改回跟随系统"));
+                    log(i18n::t(QStringLiteral("所选播报输出设备已断开，改回跟随系统")));
                 }
             }
             emit audioOutputsChanged();
@@ -389,7 +447,7 @@ SystemTools::SystemTools(QObject *p) : QObject(p), speech_(this) {
     });
     connect(&speechProcess_, qOverload<int,QProcess::ExitStatus>(&QProcess::finished), this, [this](int code, QProcess::ExitStatus) {
         speechTimeout_.stop();
-        if (code != 0) log("语音播报失败，请检查音频输出：" + QString::fromUtf8(speechProcess_.readAllStandardError()).left(160));
+        if (code != 0) log(i18n::t(QStringLiteral("语音播报失败，请检查音频输出：%1")).arg(QString::fromUtf8(speechProcess_.readAllStandardError()).left(160)));
         if (speechEngine_ == SpeechFlite) {
             const QString wav = speechWavePath_;
             if (code == 0 && !wav.isEmpty() && QFileInfo::exists(wav)) {
@@ -406,116 +464,8 @@ SystemTools::SystemTools(QObject *p) : QObject(p), speech_(this) {
         if (speechProcess_.state() == QProcess::NotRunning) setSpeechActive(false);
     });
     connect(&speechProcess_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
-        if (error == QProcess::FailedToStart) { speechTimeout_.stop(); pendingSpeech_.clear(); setSpeechActive(false); log("无法启动中文语音引擎"); }
+        if (error == QProcess::FailedToStart) { speechTimeout_.stop(); pendingSpeech_.clear(); setSpeechActive(false); log(i18n::t(QStringLiteral("无法启动中文语音引擎"))); }
     });
-    connect(&musicCliProcess_, qOverload<int,QProcess::ExitStatus>(&QProcess::finished), this, [this](int code, QProcess::ExitStatus status) {
-        if(musicCliAction_==QStringLiteral("loginCheck")) {
-            musicCliProcess_.readAllStandardOutput(); musicCliProcess_.readAllStandardError();
-            musicCliOutput_.clear(); musicCliError_.clear();
-            musicCliAuthenticated_=status==QProcess::NormalExit && code==0;
-            emit musicCliChanged();
-            return;
-        }
-        musicCliOutput_=QString::fromUtf8(musicCliProcess_.readAllStandardOutput()).trimmed();
-        musicCliError_=QString::fromUtf8(musicCliProcess_.readAllStandardError()).trimmed();
-        static const QRegularExpression ansi(QStringLiteral("\\x1B\\[[0-?]*[ -/]*[@-~]"));
-        musicCliOutput_.remove(ansi); musicCliError_.remove(ansi);
-        if(musicCliAction_==QStringLiteral("play") && !musicCliOutput_.isEmpty()) {
-            QJsonParseError playError;
-            const auto playResponse=QJsonDocument::fromJson(musicCliOutput_.toUtf8(),&playError);
-            if(playError.error==QJsonParseError::NoError && playResponse.isObject()) {
-                const auto object=playResponse.object();
-                const auto code=object.value(QStringLiteral("code"));
-                if(code.isDouble() && code.toInt()!=200) {
-                    musicCliError_=object.value(QStringLiteral("message")).toString();
-                    if(musicCliError_.isEmpty())musicCliError_=QStringLiteral("该歌曲当前无法播放");
-                }
-            }
-        }
-        if(musicCliAction_==QStringLiteral("logout")) {
-            if(status==QProcess::NormalExit && code==0) {
-                musicCliAuthenticated_=false;
-                musicCliTracks_.clear(); musicCliPlaybackState_.clear(); musicCliPlaylistId_.clear();
-                musicCliPlaylistOffset_=0; musicCliPlaylistTotal_=0; musicCliError_.clear();
-            }
-        } else if(musicCliAction_==QStringLiteral("state")) {
-            QJsonParseError parseError;
-            const auto response=QJsonDocument::fromJson(musicCliOutput_.toUtf8(),&parseError);
-            if(parseError.error==QJsonParseError::NoError && response.isObject()) {
-                const auto state=response.object().value(QStringLiteral("state")).toObject();
-                musicCliPlaybackState_={
-                    {QStringLiteral("status"),state.value(QStringLiteral("status")).toString()},
-                    {QStringLiteral("title"),state.value(QStringLiteral("title")).toString()},
-                    {QStringLiteral("position"),state.value(QStringLiteral("position")).toDouble()},
-                    {QStringLiteral("duration"),state.value(QStringLiteral("duration")).toDouble()},
-                    {QStringLiteral("volume"),state.value(QStringLiteral("volume")).isNull()?-1:state.value(QStringLiteral("volume")).toDouble()},
-                    {QStringLiteral("currentIndex"),state.value(QStringLiteral("currentIndex")).toInt()},
-                    {QStringLiteral("queueLength"),state.value(QStringLiteral("queueLength")).toInt()}
-                };
-            }
-        } else if(musicCliAction_==QStringLiteral("search") || musicCliAction_==QStringLiteral("recommend") ||
-                  musicCliAction_==QStringLiteral("playlistList") || musicCliAction_==QStringLiteral("playlistTracks")) {
-            musicCliTracks_.clear();
-            QJsonParseError parseError;
-            const auto response=QJsonDocument::fromJson(musicCliOutput_.toUtf8(),&parseError);
-            if(parseError.error==QJsonParseError::NoError && response.isObject()) {
-                    const auto data=response.object().value(QStringLiteral("data"));
-                QJsonArray records;
-                if(data.isObject()) {
-                    const auto object=data.toObject();
-                    records=object.value(QStringLiteral("records")).toArray();
-                    if(records.isEmpty())records=object.value(QStringLiteral("playlists")).toArray();
-                    if(records.isEmpty())records=object.value(QStringLiteral("list")).toArray();
-                }
-                else if(data.isArray())records=data.toArray();
-                for(const auto &value:records) {
-                    if(!value.isObject())continue;
-                    const auto song=value.toObject();
-                    QStringList artistNames;
-                    for(const auto &artist:song.value(QStringLiteral("artists")).toArray())
-                        if(artist.isObject())artistNames.append(artist.toObject().value(QStringLiteral("name")).toString());
-                    auto idString=[](const QJsonValue &id) {
-                        if(id.isString())return id.toString();
-                        if(id.isDouble())return QString::number(static_cast<qint64>(id.toDouble()));
-                        return QString{};
-                    };
-                    const auto album=song.value(QStringLiteral("album")).toObject();
-                    const auto creator=song.value(QStringLiteral("creator")).toObject();
-                    const auto recordType=(musicCliAction_==QStringLiteral("recommend") || musicCliAction_==QStringLiteral("playlistTracks"))?QStringLiteral("song"):musicCliSearchType_;
-                    auto creatorName=song.value(QStringLiteral("creatorNickName")).toString();
-                    if(creatorName.isEmpty())creatorName=creator.value(QStringLiteral("nickname")).toString();
-                    musicCliTracks_.append(QVariantMap{
-                        {QStringLiteral("name"),song.value(QStringLiteral("name")).toString()},
-                        {QStringLiteral("artist"),recordType==QStringLiteral("song")?artistNames.join(QStringLiteral(" / ")):creatorName},
-                        {QStringLiteral("album"),album.value(QStringLiteral("name")).toString()},
-                        {QStringLiteral("type"),recordType},
-                        {QStringLiteral("encryptedId"),song.value(QStringLiteral("id")).toString()},
-                        {QStringLiteral("originalId"),idString(song.value(QStringLiteral("originalId")))},
-                        {QStringLiteral("duration"),static_cast<qint64>(song.value(QStringLiteral("duration")).toDouble())},
-                        {QStringLiteral("trackCount"),static_cast<int>(song.value(QStringLiteral("trackCount")).toDouble())},
-                        {QStringLiteral("coverUrl"),song.value(QStringLiteral("coverImgUrl")).toString()},
-                        {QStringLiteral("playable"),recordType==QStringLiteral("playlist") || song.value(QStringLiteral("playFlag")).toBool()}
-                    });
-                }
-            }
-        }
-        if(status!=QProcess::NormalExit || code!=0) {
-            if(musicCliError_.isEmpty())musicCliError_=QStringLiteral("ncm-cli command failed (exit %1). Check setup and sign-in.").arg(code);
-        }
-        emit musicCliChanged();
-    });
-    connect(&musicCliProcess_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
-        if(error==QProcess::FailedToStart) {
-            musicCliError_=QStringLiteral("Could not start ncm-cli. Check Node.js and the CLI installation.");
-            emit musicCliChanged();
-        }
-    });
-    connect(&musicPlayback_, &MusicPlayback::changed, this, [this] {
-        musicCliError_=musicPlayback_.error();
-        emit musicCliChanged();
-    });
-    connect(&musicPlayback_, &MusicPlayback::ended, this, &SystemTools::musicPlaybackEnded);
-    QDir().mkpath(filesRoot());
     connect(&removableStorage_, &RemovableStorage::changed, this, &SystemTools::removableDevicesChanged);
     connect(&removableStorage_, &RemovableStorage::inserted, this, &SystemTools::removableDeviceInserted);
     connect(&removableStorage_, &RemovableStorage::ready, this, &SystemTools::removableDeviceReady);
@@ -523,7 +473,7 @@ SystemTools::SystemTools(QObject *p) : QObject(p), speech_(this) {
     auto *timer = new QTimer(this); timer->setInterval(5000); connect(timer,&QTimer::timeout,this,&SystemTools::refreshStatus); timer->start();
     connect(&bluetooth_,&QBluetoothLocalDevice::hostModeStateChanged,this,[this](auto) { refreshStatus(); });
     connect(&bluetooth_,&QBluetoothLocalDevice::errorOccurred,this,[this](auto error) {
-        log("蓝牙操作失败：" + QString::number(static_cast<int>(error)));
+        log(i18n::t(QStringLiteral("蓝牙操作失败：%1")).arg(static_cast<int>(error)));
         refreshStatus();
     });
     hotspotOpenedByTerminal_ = QFileInfo::exists(hotspotOwnershipMarker());
@@ -552,46 +502,152 @@ SystemTools::SystemTools(QObject *p) : QObject(p), speech_(this) {
         });
     }
 }
+
+// P1-10：浮层键盘的目标解析。三个自由函数只在本文件内使用，
+// 不放进头文件（SystemTools.h 的接口保持不变）。
+namespace {
+
+// 能否接收输入法提交的「文本输入控件」判定。
+// 与改造前的启发式保持同一份规则：先按 QML 类型继承判断（QQuickTextInput /
+// QQuickTextEdit），再退回类名匹配 —— WebEngine 的 RenderWidget、
+// TextField 的包装类型既不是那两个 QQuick 类型，也不一定以 TextInput 命名。
+bool acceptsTextInput(QObject *object) {
+    if (!object) return false;
+    const auto name = QString::fromLatin1(object->metaObject()->className());
+    return object->inherits("QQuickTextInput") || object->inherits("QQuickTextEdit") ||
+           name.contains("TextInput") || name.contains("TextField") ||
+           name.contains("TextEdit") || name.contains("TextArea") ||
+           name.contains("RenderWidget") || name.contains("WebEngine");
+}
+
+// 缓存的键盘目标是否还能投递。QPointer 只解决「对象已被销毁」，
+// 解决不了「输入框所在页面/弹层已经隐藏」；向不可见的 QQuickItem 投递
+// 输入法事件会被静默丢弃，表现就是「键盘打字没反应」。
+// 非 QQuickItem 的目标（WebEngine 内部对象等）无法判断，按可用处理。
+bool keyboardTargetUsable(QObject *object) {
+    if (!object) return false;
+    if (auto *item = qobject_cast<QQuickItem *>(object))
+        return item->isVisible() && item->isEnabled();
+    return true;
+}
+
+// 本次按键要投递的目标：
+//   1) 当前焦点是文本控件 → 就用它，并更新缓存（修掉「目标残留」：
+//      用户换了输入框，按键立刻跟到新输入框，而不是继续打进旧的）；
+//   2) 否则回退到缓存目标（用户点了浮层键盘的按钮，焦点被按钮拿走，
+//      此时必须继续打到刚才那个输入框）；
+//   3) 缓存目标已不可用（销毁/隐藏）→ 清空并丢弃这次按键。
+QObject *pickKeyboardTarget(QPointer<QObject> *cached) {
+    if (QObject *focus = QGuiApplication::focusObject()) {
+        if (acceptsTextInput(focus) && keyboardTargetUsable(focus)) {
+            if (cached->data() != focus) *cached = focus;
+            return focus;
+        }
+    }
+    if (!keyboardTargetUsable(cached->data())) {
+        cached->clear();
+        return nullptr;
+    }
+    return cached->data();
+}
+
+}  // namespace
+
 bool SystemTools::eventFilter(QObject *watched, QEvent *event) {
+    // P1-10：键盘目标的生命周期管理。
+    //
+    // 原实现只在 FocusIn 时记录 keyboardTarget_，从不清理：焦点离开输入框后
+    // （切页面、关闭弹层、点别的控件），浮层键盘仍然把按键投给那个旧输入框，
+    // 表现是「键盘没反应」或「文字打到了别处」。QPointer 只解决对象销毁，
+    // 解决不了「焦点已经换了」。
+    //
+    // 为什么 FocusOut 不「立即无条件清空」：qml/FloatingKeyboard.qml 是同一
+    // 窗口内的浮层，点击它的按键时输入框先失去焦点（按键是 Qt.StrongFocus 的
+    // IconButton），无条件清空会让整个浮层键盘无处投递——这正是原实现干脆
+    // 不做 FocusOut 清理的原因。现在的规则：
+    //   · FocusIn 进文本控件 → 直接更新目标（用户换输入框时按键立刻跟过去）；
+    //   · FocusOut → 推迟到事件循环末尾再判定当前焦点：
+    //       焦点变成另一个文本控件 → 换成它；
+    //       焦点变空（窗口失活/视图销毁）→ 清空（没有可投递对象，留着就是残留）；
+    //       焦点被浮层键盘按钮拿走 → 保留，否则键盘「按一下就没反应」；
+    //   · 目标对象被销毁 → 清空（QPointer 也会同时置空）。
+    // 另外提供 Q_INVOKABLE clearKeyboardTarget()，让 QML 在键盘隐藏、页面切换
+    // 这些「C++ 看不到的语义时刻」显式清空（例如 dismissScreenKeyboard()）。
+    // 投递侧也再兜一层：pickKeyboardTarget() 每次都以当前焦点为准，缓存只作回退。
     if (event->type() == QEvent::FocusIn) {
-        const auto name = QString::fromLatin1(watched->metaObject()->className());
-        if (watched->inherits("QQuickTextInput") || watched->inherits("QQuickTextEdit") ||
-            name.contains("TextInput") || name.contains("TextField") || name.contains("TextEdit") || name.contains("TextArea") ||
-            name.contains("RenderWidget") || name.contains("WebEngine"))
-            keyboardTarget_ = watched;
+        if (acceptsTextInput(watched)) keyboardTarget_ = watched;
+    } else if (event->type() == QEvent::FocusOut) {
+        // 父项要求：目标失焦时清空。但「立即无条件清空」会破坏浮层键盘
+        // （点键盘按钮时输入框先失焦，之后按键无处投递），所以这里推迟到
+        // 事件循环末尾再判定当前焦点：
+        //   · 焦点已经变成另一个文本控件 → 清（交给 FocusIn 覆盖，缓存不留旧值）；
+        //   · 焦点为空（窗口失活/视图销毁）→ 清（没有可投递对象，留着就是残留）；
+        //   · 焦点是被非文本控件拿走（浮层键盘的 StrongFocus 按键）→ 保留，
+        //     否则键盘会「按一下就没反应」。
+        QPointer<QObject> leaving = keyboardTarget_;
+        if (leaving && watched == leaving.data()) {
+            QTimer::singleShot(0, this, [this, leaving] {
+                if (keyboardTarget_.data() != leaving.data()) return;  // 已被新焦点更新
+                QObject *focus = QGuiApplication::focusObject();
+                if (acceptsTextInput(focus) && keyboardTargetUsable(focus)) {
+                    keyboardTarget_ = focus;
+                    return;
+                }
+                if (!focus) keyboardTarget_.clear();
+            });
+        }
+    } else if (event->type() == QEvent::Destroy) {
+        if (watched == keyboardTarget_.data()) keyboardTarget_.clear();
     }
     return QObject::eventFilter(watched, event);
+}
+void SystemTools::clearKeyboardTarget() {
+    // P1-10：QML 的权威清理入口（键盘隐藏、页面切换、关闭视图时调用）。
+    // 放在这里而不是靠 FocusOut 自动清，是因为 FocusOut 分不清「用户点到了
+    // 浮层键盘」和「用户切走了页面」（见头文件注释）。
+    keyboardTarget_.clear();
 }
 void SystemTools::captureKeyboardTargetItem(QObject *target) {
     if (target) keyboardTarget_ = target;
 }
 void SystemTools::captureKeyboardTarget() {
-    if (auto *focus = QGuiApplication::focusObject()) {
-        const auto name = QString::fromLatin1(focus->metaObject()->className());
-        if (focus->inherits("QQuickTextInput") || focus->inherits("QQuickTextEdit") ||
-            name.contains("TextInput") || name.contains("TextField") || name.contains("TextEdit") || name.contains("TextArea") ||
-            name.contains("RenderWidget") || name.contains("WebEngine")) keyboardTarget_ = focus;
+    // 浮层键盘显示时由 QML 调用（qml/FloatingKeyboard.qml 的 onVisibleChanged）。
+    // 只在当前焦点确实是文本输入控件时才更新目标：焦点落在键盘按钮上时
+    // （qml/StatusDock.qml 的 IconButton 是 Qt.StrongFocus）保持上一次有效目标，
+    // 否则键盘会「记住」按钮本身，按键全部丢失。
+    QObject *focus = QGuiApplication::focusObject();
+    if (acceptsTextInput(focus) && keyboardTargetUsable(focus)) {
+        keyboardTarget_ = focus;
+        return;
     }
+    // 焦点不在文本控件上：缓存的旧目标仍可用就继续用它（用户从输入框点到
+    // 键盘按钮的正常路径）；不可用则清掉，避免向已销毁/已隐藏的输入框投递。
+    if (!keyboardTargetUsable(keyboardTarget_.data())) keyboardTarget_.clear();
 }
 void SystemTools::keyboardCommit(const QString &text) {
-    if (!keyboardTarget_ || text.isEmpty()) return;
+    // P1-10：空目标直接返回；目标改为按当前焦点重新解析（见 pickKeyboardTarget）。
+    if (text.isEmpty()) return;
+    QObject *target = pickKeyboardTarget(&keyboardTarget_);
+    if (!target) return;
     QInputMethodEvent event;
     event.setCommitString(text);
-    QCoreApplication::sendEvent(keyboardTarget_, &event);
+    QCoreApplication::sendEvent(target, &event);
 }
 void SystemTools::keyboardBackspace() {
-    if (!keyboardTarget_) return;
+    QObject *target = pickKeyboardTarget(&keyboardTarget_);
+    if (!target) return;
     QKeyEvent press(QEvent::KeyPress, Qt::Key_Backspace, Qt::NoModifier);
-    QCoreApplication::sendEvent(keyboardTarget_, &press);
+    QCoreApplication::sendEvent(target, &press);
     QKeyEvent release(QEvent::KeyRelease, Qt::Key_Backspace, Qt::NoModifier);
-    QCoreApplication::sendEvent(keyboardTarget_, &release);
+    QCoreApplication::sendEvent(target, &release);
 }
 void SystemTools::keyboardReturn() {
-    if (!keyboardTarget_) return;
+    QObject *target = pickKeyboardTarget(&keyboardTarget_);
+    if (!target) return;
     QKeyEvent press(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier, QStringLiteral("\r"));
-    QCoreApplication::sendEvent(keyboardTarget_, &press);
+    QCoreApplication::sendEvent(target, &press);
     QKeyEvent release(QEvent::KeyRelease, Qt::Key_Return, Qt::NoModifier, QStringLiteral("\r"));
-    QCoreApplication::sendEvent(keyboardTarget_, &release);
+    QCoreApplication::sendEvent(target, &release);
 }
 QString SystemTools::pinyinDictionary() const {
     static const QString contents = [] {
@@ -609,7 +665,13 @@ QString SystemTools::pinyinPhraseDictionary() const {
     }();
     return contents;
 }
+void SystemTools::ensurePinyinDictionaries() const {
+    if (dictionariesLoaded_) return;
+    const_cast<SystemTools *>(this)->loadPinyinDictionaries();
+}
+
 void SystemTools::loadPinyinDictionaries() {
+    dictionariesLoaded_ = true;
     QHash<QString,int> frequencies;
     QFile frequencyFile(QStringLiteral(":/pinyin/jieba-dict.txt"));
     if(frequencyFile.open(QIODevice::ReadOnly|QIODevice::Text)) {
@@ -655,6 +717,7 @@ void SystemTools::loadPinyinDictionaries() {
     }
 }
 QStringList SystemTools::pinyinCandidates(const QString &input) const {
+    ensurePinyinDictionaries();
     QString code=input.toLower();code.remove(QLatin1Char('\''));code.replace(QChar(0x00fc),QLatin1Char('v'));
     if (code.isEmpty() || code.size() > 32) return {};
     struct Path { QString text; double score; };
@@ -719,9 +782,6 @@ SystemTools::~SystemTools() {
     if (speechProcess_.state()!=QProcess::NotRunning) {
         speechProcess_.kill(); speechProcess_.waitForFinished(1000);
     }
-    if(musicCliProcess_.state()!=QProcess::NotRunning) {
-        musicCliProcess_.kill(); musicCliProcess_.waitForFinished(1000);
-    }
     // nmcli helpers are asynchronous children. Kill and reap them before the
     // QObject base destructor deletes QProcess children; otherwise a quick
     // window/application exit can leave "QProcess destroyed while running"
@@ -758,13 +818,36 @@ QUrl SystemTools::monochromeIcon(const QString &name, bool white) const {
     const auto icon=valid.match(name).hasMatch()?name:QString("extension");
     const auto key=icon+(white?"/white":"/black");
     if(cache.contains(key))return cache.value(key);
-    QFile file(":/icons/material/light/"+icon+".svg");
-    if(!file.exists())file.setFileName(":/icons/material/dark/"+icon+".svg");
-    if(!file.exists())file.setFileName(":/icons/material/light/extension.svg");
+    // 设置页换成了 Lucide 线性图标，放在独立目录，用 s_ 前缀区分，避免覆盖全局 Material 资源。
+    const bool settingsGlyph=icon.startsWith(QLatin1String("s_"));
+    const QString base=settingsGlyph?QStringLiteral(":/icons/settings/"):QStringLiteral(":/icons/material/");
+    QFile file(base+"light/"+icon+".svg");
+    if(!file.exists())file.setFileName(base+"dark/"+icon+".svg");
+    if(!file.exists())file.setFileName(base+"light/"+(settingsGlyph?QStringLiteral("s_info"):QStringLiteral("extension"))+".svg");
     if(!file.open(QIODevice::ReadOnly))return {};
     QString svg=QString::fromUtf8(file.readAll());
     static const QRegularExpression paint("(fill|stroke)=\"#[0-9a-fA-F]{3,8}\"");
     svg.replace(paint,QString("\\1=\"%1\"").arg(white?"#ffffff":"#000000"));
+    const QUrl source(QString("data:image/svg+xml;base64,")+QString::fromLatin1(svg.toUtf8().toBase64()));
+    cache.insert(key,source);return source;
+}
+QUrl SystemTools::tintedIcon(const QString &name, const QColor &color) const {
+    if(!color.isValid())return monochromeIcon(name,true);
+    static QHash<QString,QUrl> cache;
+    static const QRegularExpression valid("^[a-z0-9_]+$");
+    const auto icon=valid.match(name).hasMatch()?name:QString("extension");
+    const auto key=icon+"/"+color.name(QColor::HexRgb);
+    if(cache.contains(key))return cache.value(key);
+    // 设置页换成了 Lucide 线性图标，放在独立目录，用 s_ 前缀区分，避免覆盖全局 Material 资源。
+    const bool settingsGlyph=icon.startsWith(QLatin1String("s_"));
+    const QString base=settingsGlyph?QStringLiteral(":/icons/settings/"):QStringLiteral(":/icons/material/");
+    QFile file(base+"light/"+icon+".svg");
+    if(!file.exists())file.setFileName(base+"dark/"+icon+".svg");
+    if(!file.exists())file.setFileName(base+"light/"+(settingsGlyph?QStringLiteral("s_info"):QStringLiteral("extension"))+".svg");
+    if(!file.open(QIODevice::ReadOnly))return {};
+    QString svg=QString::fromUtf8(file.readAll());
+    static const QRegularExpression paint("(fill|stroke)=\"#[0-9a-fA-F]{3,8}\"");
+    svg.replace(paint,QString("\\1=\"%1\"").arg(color.name(QColor::HexRgb)));
     const QUrl source(QString("data:image/svg+xml;base64,")+QString::fromLatin1(svg.toUtf8().toBase64()));
     cache.insert(key,source);return source;
 }
@@ -775,16 +858,16 @@ QUrl SystemTools::wallpaper() const {
 bool SystemTools::setWallpaper(const QUrl &url) {
     sampledWallpaper_ = QUrl{}; wallpaperSample_ = QImage{};
     if (url.isEmpty()) { settings_.remove("wallpaper");settings_.sync();emit changed();return true; }
-    if (!url.isLocalFile()) { log("壁纸必须是本机图片文件");return false; }
+    if (!url.isLocalFile()) { log(i18n::t(QStringLiteral("壁纸必须是本机图片文件")));return false; }
     const auto path=QFileInfo(url.toLocalFile()).canonicalFilePath();
     QImageReader reader(path);
     const auto size=reader.size();
     if (path.isEmpty() || !reader.canRead() || !size.isValid() || qint64(size.width())*size.height()>100000000) {
-        log("无法设置壁纸：图片无效或尺寸过大");return false;
+        log(i18n::t(QStringLiteral("无法设置壁纸：图片无效或尺寸过大")));return false;
     }
     reader.setAutoTransform(true);
     reader.setScaledSize(size.scaled(QSize(3840,2160),Qt::KeepAspectRatio));
-    if (reader.read().isNull()) { log("无法设置壁纸："+reader.errorString());return false; }
+    if (reader.read().isNull()) { log(i18n::t(QStringLiteral("无法设置壁纸：%1")).arg(reader.errorString()));return false; }
     settings_.setValue("wallpaper",path);settings_.sync();emit changed();return true;
 }
 QColor SystemTools::wallpaperColor(double x, double y, double width, double height) const {
@@ -812,7 +895,7 @@ QColor SystemTools::wallpaperColor(double x, double y, double width, double heig
 }
 bool SystemTools::setFileWallpaper(const QString &relative) {
     const auto path=safePath(relative);
-    if (path.isEmpty()) { log("壁纸文件路径无效");return false; }
+    if (path.isEmpty()) { log(i18n::t(QStringLiteral("壁纸文件路径无效")));return false; }
     return setWallpaper(QUrl::fromLocalFile(path));
 }
 QString SystemTools::fileLocation(const QString &name) const {
@@ -826,12 +909,13 @@ bool SystemTools::createFile(const QString &relative, const QString &text) {
     const auto bytes = text.toUtf8();
     QFile file(path);
     if (path.isEmpty() || bytes.size() > 65536 || !file.open(QIODevice::WriteOnly | QIODevice::NewOnly)) {
-        log("创建失败：路径无效或文件已存在：" + relative); return false;
+        log(i18n::t(QStringLiteral("创建失败：路径无效或文件已存在：%1")).arg(relative)); return false;
     }
     const bool ok = file.write(bytes) == bytes.size();
     file.close();
     if (!ok) QFile::remove(path);
-    log((ok ? "已创建文件：" : "创建文件失败：") + relative);
+    log(ok ? i18n::t(QStringLiteral("已创建文件：%1")).arg(relative)
+          : i18n::t(QStringLiteral("创建文件失败：%1")).arg(relative));
     return ok;
 }
 void SystemTools::rememberFile(const QString &relative) {
@@ -864,24 +948,27 @@ QString SystemTools::safePath(const QString &relative, bool creating) const {
 }
 bool SystemTools::write(const QString &relative, const QString &text) {
     const auto path = safePath(relative, true); const auto data = text.toUtf8();
-    if (path.isEmpty() || data.size() > 65536) { log("保存失败：路径无效或文本超过 64 KiB"); return false; }
+    if (path.isEmpty() || data.size() > 65536) { log(i18n::t(QStringLiteral("保存失败：路径无效或文本超过 64 KiB"))); return false; }
     QSaveFile file(path);
-    if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit()) { log("保存失败：" + file.errorString()); return false; }
-    log("已保存：" + relative); return true;
+    if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit()) { log(i18n::t(QStringLiteral("保存失败：%1")).arg(file.errorString())); return false; }
+    log(i18n::t(QStringLiteral("已保存：%1")).arg(relative)); return true;
 }
 bool SystemTools::makeDirectory(const QString &relative) {
     const auto path = safePath(relative, true); const bool ok = !path.isEmpty() && QDir().mkdir(path);
-    log((ok ? "已创建目录：" : "创建目录失败：") + relative); return ok;
+    log(ok ? i18n::t(QStringLiteral("已创建目录：%1")).arg(relative)
+          : i18n::t(QStringLiteral("创建目录失败：%1")).arg(relative)); return ok;
 }
 bool SystemTools::rename(const QString &from, const QString &to) {
     const auto source = safePath(from), target = safePath(to, true);
     const bool ok = !source.isEmpty() && !target.isEmpty() && !QFileInfo::exists(target) && QDir().rename(source, target);
-    log((ok ? "已重命名：" : "重命名失败：") + from); return ok;
+    log(ok ? i18n::t(QStringLiteral("已重命名：%1")).arg(from)
+          : i18n::t(QStringLiteral("重命名失败：%1")).arg(from)); return ok;
 }
 bool SystemTools::remove(const QString &relative) {
     const auto path = safePath(relative);
     const bool ok = !path.isEmpty() && (QFileInfo(path).isDir() ? QDir().rmdir(path) : QFile::remove(path));
-    log((ok ? "已删除：" : "删除失败（目录必须为空）：") + relative); return ok;
+    log(ok ? i18n::t(QStringLiteral("已删除：%1")).arg(relative)
+          : i18n::t(QStringLiteral("删除失败（目录必须为空）：%1")).arg(relative)); return ok;
 }
 QVariantList SystemTools::files(const QString &relative) const {
     const auto path = relative.startsWith("@usb/") ? removableStorage_.resolve(relative, false, true)
@@ -942,9 +1029,10 @@ bool SystemTools::editable(const QString &relative) const {
 }
 bool SystemTools::openWithDefault(const QString &relative) {
     const auto path = safePath(relative);
-    if (path.isEmpty() || !QFileInfo(path).isFile()) { log("无法打开：文件路径无效"); return false; }
+    if (path.isEmpty() || !QFileInfo(path).isFile()) { log(i18n::t(QStringLiteral("无法打开：文件路径无效"))); return false; }
     const bool opened = QDesktopServices::openUrl(QUrl::fromLocalFile(path));
-    log(opened ? "已调用系统默认应用：" + relative : "系统默认应用打开失败：" + relative);
+    log(opened ? i18n::t(QStringLiteral("已调用系统默认应用：%1")).arg(relative)
+               : i18n::t(QStringLiteral("系统默认应用打开失败：%1")).arg(relative));
     return opened;
 }
 QString SystemTools::network() const {
@@ -1072,11 +1160,11 @@ QString SystemTools::voiceDisplayName(const QString &id) const {
 }
 bool SystemTools::voiceAvailable(const QString &id) const { return fliteReady(id); }
 void SystemTools::setVoice(const QString &id) {
-    if (!fliteReady(id)) { log(QStringLiteral("语音音色不可用：") + id); return; }
+    if (!fliteReady(id)) { log(i18n::t(QStringLiteral("语音音色不可用：%1")).arg(id)); return; }
     if (voiceId() == id) return;
     settings_.setValue("ttsVoice", id);
     settings_.sync();
-    log(QStringLiteral("语音播报已切换到 ") + voiceDisplayName(id));
+    log(i18n::t(QStringLiteral("语音播报已切换到 %1")).arg(voiceDisplayName(id)));
     emit voiceChanged();
 }
 void SystemTools::setVoiceTestMode(bool enabled) {
@@ -1091,14 +1179,15 @@ void SystemTools::setVoiceTestMode(bool enabled) {
         }
     }
     settings_.sync();
-    log(enabled ? QStringLiteral("已开启语音播报测试模式") : QStringLiteral("已关闭语音播报测试模式"));
+    log(enabled ? i18n::t(QStringLiteral("已开启语音播报测试模式"))
+                : i18n::t(QStringLiteral("已关闭语音播报测试模式")));
     emit voiceChanged();
 }
 void SystemTools::speakWithVoice(const QString &text, const QString &id) {
     if (!settings_.value("speech", true).toBool()) return;
-    const QString trimmed = text.left(300);
+    const QString trimmed = truncateForSpeech(text);
     if (trimmed.trimmed().isEmpty()) return;
-    if (!fliteReady(id)) { log(QStringLiteral("语音音色不可用：") + id); return; }
+    if (!fliteReady(id)) { log(i18n::t(QStringLiteral("语音音色不可用：%1")).arg(id)); return; }
     if (speechProcess_.state() != QProcess::NotRunning) {
         // 连续播报时不要在主线程等旧进程退出；kill 后由 finished 信号收尾。
         speechProcess_.kill();
@@ -1128,13 +1217,13 @@ void SystemTools::speakWithVoice(const QString &text, const QString &id) {
                                          QStringLiteral("-t"), trimmed});
 }
 void SystemTools::previewVoice(const QString &id) {
-    speakWithVoice(QStringLiteral("你好，这是当前音色试听效果。"), id);
+    speakWithVoice(i18n::t(QStringLiteral("你好，这是当前音色试听效果。")), id);
 }
 bool SystemTools::speechReady() const { return fliteReady(voiceId()); }
 
 void SystemTools::speak(const QString &s) {
     if (!settings_.value("speech",true).toBool() || s.trimmed().isEmpty()) return;
-    const QString text = s.left(300);
+    const QString text = truncateForSpeech(s);
     if ((containsHan(text) || !englishVoiceFile().isEmpty()) && fliteReady(voiceId())) {
         pendingSpeech_ = text; startPendingSpeech(); return;
     }
@@ -1145,7 +1234,7 @@ void SystemTools::speak(const QString &s) {
         if (speech_.state() == QTextToSpeech::Error || speech_.state() == QTextToSpeech::Ready) setSpeechActive(false);
         return;
     }
-    log("中文语音引擎不可用：缺少 flite 音色或 espeak-ng");
+    log(i18n::t(QStringLiteral("中文语音引擎不可用：缺少 flite 音色或 espeak-ng")));
 }
 void SystemTools::playSpeechWave(const QString &path) {
     if (speechSound_ == nullptr) {
@@ -1193,7 +1282,8 @@ void SystemTools::setAudioOutputDevice(const QString &id) {
     if (id.isEmpty()) settings_.remove("ttsOutputDevice");
     else settings_.setValue("ttsOutputDevice", id);
     settings_.sync();
-    log(id.isEmpty() ? QStringLiteral("播报输出跟随系统") : QStringLiteral("播报输出已选择 ") + audioOutputName());
+    log(id.isEmpty() ? i18n::t(QStringLiteral("播报输出跟随系统"))
+                     : i18n::t(QStringLiteral("播报输出已选择 %1")).arg(audioOutputName()));
     emit audioOutputsChanged();
 }
 void SystemTools::bindDefaultAudioOutput() {
@@ -1204,7 +1294,7 @@ void SystemTools::bindDefaultAudioOutput() {
     if (output.isNull()) return;  // 设备切换瞬间可能为空，保留上一次绑定
     if (speechSound_->audioDevice().id() == output.id()) return;
     speechSound_->setAudioDevice(output);
-    log(QStringLiteral("语音输出切换到 ") + output.description());
+    log(i18n::t(QStringLiteral("语音输出切换到 %1")).arg(output.description()));
 }
 void SystemTools::finishSpeechAudio() {
     if (!speechWavePath_.isEmpty()) {
@@ -1262,6 +1352,18 @@ void SystemTools::setSpeechEnabled(bool e) {
     }
     emit changed();
 }
+void SystemTools::setSpeechNotifyEnabled(bool enabled) {
+    settings_.setValue("speechNotify", enabled);
+    settings_.sync();
+    emit changed();
+}
+
+void SystemTools::setSpeechAdviceEnabled(bool enabled) {
+    settings_.setValue("speechAdvice", enabled);
+    settings_.sync();
+    emit changed();
+}
+
 void SystemTools::setSpeechActive(bool active) {
     if (speechActive_ == active) return;
     speechActive_ = active;
@@ -1276,13 +1378,25 @@ void SystemTools::setDuckMediaForSpeech(bool enabled) {
 void SystemTools::setInterfaceScale(double scale) { settings_.setValue("interface_scale",qBound(1.0,scale,1.5)); emit changed(); }
 void SystemTools::refreshStatus() {
     auto readText=[](const QString &path) { QFile f(path); return f.open(QIODevice::ReadOnly)?QString::fromUtf8(f.readAll()).trimmed():QString{}; };
-    bool online=false,wifi=false;
+    bool online=false,wifi=false,ethernet=false;
+    QString ethernetName;
+    // 虚拟网卡（docker/veth/bridge/tun）类型也是 Ethernet，会把「有线已连接」
+    // 误报成真；按名字前缀排除，只认物理口。
+    const auto isVirtualNic=[](const QString &name) {
+        static const QStringList prefixes{"veth","docker","br-","virbr","tun","tap","dummy","lo"};
+        for (const auto &prefix : prefixes) if (name.startsWith(prefix)) return true;
+        return false;
+    };
     for (const auto &nic:QNetworkInterface::allInterfaces()) {
         if (!(nic.flags()&QNetworkInterface::IsUp) || !(nic.flags()&QNetworkInterface::IsRunning) || (nic.flags()&QNetworkInterface::IsLoopBack)) continue;
         bool addressed=false;
         for(const auto &address:nic.addressEntries()) if(!address.ip().isNull() && !address.ip().isLoopback() && !address.ip().isLinkLocal()) addressed=true;
         online=online||addressed;
-        if(nic.type()==QNetworkInterface::Ieee80211) wifi=wifi||addressed;
+        if(nic.type()==QNetworkInterface::Ieee80211) { wifi=wifi||addressed; continue; }
+        if(nic.type()==QNetworkInterface::Ethernet && addressed && !ethernet && !isVirtualNic(nic.name())) {
+            ethernet=true;
+            ethernetName=nic.humanReadableName();
+        }
     }
     int battery=-1;QString batteryState;bool externalPower=false;QString externalPowerType;
     const QDir power("/sys/class/power_supply");
@@ -1307,7 +1421,9 @@ void SystemTools::refreshStatus() {
     }
     QStorageInfo storage(filesRoot());
     const auto bluetoothState=bluetooth_.isValid()?bluetooth_.hostMode():QBluetoothLocalDevice::HostPoweredOff;
-    deviceStatus_={{"networkOnline",online},{"wifiConnected",wifi},
+    const QVariantMap nextStatus{
+        {"networkOnline",online},{"wifiConnected",wifi},
+        {"ethernetConnected",ethernet},{"ethernetInterface",ethernetName},
         {"hotspotActive",hotspotActive_},{"hotspotKnown",hotspotKnown_},
         {"networkLabel",wifi?"Wi-Fi 已连接":online?"网络接口已连接":"网络未连接"},
         {"bluetoothAvailable",bluetooth_.isValid()},
@@ -1316,13 +1432,39 @@ void SystemTools::refreshStatus() {
         {"externalPower",externalPower},{"externalPowerType",externalPowerType},{"powerMode",powerMode},
         {"memoryLabel",total>0?QString("%1 / %2 GiB").arg((total-available)/1048576.0,0,'f',1).arg(total/1048576.0,0,'f',1):QString("未检测到")},
         {"storageLabel",storage.isValid()?QString("可用 %1 GiB").arg(storage.bytesAvailable()/1073741824.0,0,'f',1):QString("未检测到")}};
-    emit changed();
+
+    // 分组比较：这个函数每 5 秒跑一次。旧实现无论有没有变化都 emit changed()，
+    // QML 里所有挂 changed 的绑定（含整个 deviceStatus map）全量重算，是设置页
+    // 5 秒一次可感知卡顿的来源之一。现在只有真的变了的组才发信号；
+    // changed() 仍然保留（deviceStatus 等 Q_PROPERTY 挂的是它），但也只在
+    // 至少一组变化时才发。
+    const auto groupChanged=[this,&nextStatus](const QStringList &keys) {
+        if (deviceStatus_.isEmpty()) return true;
+        for (const auto &key:keys) if (deviceStatus_.value(key)!=nextStatus.value(key)) return true;
+        return false;
+    };
+    const bool networkDiff=groupChanged({"networkOnline","wifiConnected","ethernetConnected",
+        "ethernetInterface","hotspotActive","hotspotKnown","networkLabel"});
+    const bool powerDiff=groupChanged({"batteryPresent","batteryPercent","batteryState",
+        "externalPower","externalPowerType","powerMode"});
+    const bool memoryDiff=groupChanged({"memoryLabel"});
+    const bool storageDiff=groupChanged({"storageLabel"});
+    const bool bluetoothDiff=groupChanged({"bluetoothAvailable","bluetoothOn"});
+    const bool anyDiff=networkDiff||powerDiff||memoryDiff||storageDiff||bluetoothDiff;
+
+    deviceStatus_=nextStatus;
+    if (networkDiff) emit networkChanged();
+    if (powerDiff) emit powerChanged();
+    if (memoryDiff) emit memoryChanged();
+    if (storageDiff) emit storageChanged();
+    if (bluetoothDiff) emit bluetoothChanged();
+    if (anyDiff) emit changed();
     if (!hotspotBusy_ && !hotspotQueryBusy_) queryHotspot();
 }
 void SystemTools::setBluetoothEnabled(bool enabled) {
-    if(!bluetooth_.isValid()) {log("未检测到蓝牙适配器");return;}
+    if(!bluetooth_.isValid()) {log(i18n::t(QStringLiteral("未检测到蓝牙适配器")));return;}
     if(enabled) bluetooth_.powerOn();else bluetooth_.setHostMode(QBluetoothLocalDevice::HostPoweredOff);
-    log(enabled?"已请求开启蓝牙":"已请求关闭蓝牙");
+    log(enabled?i18n::t(QStringLiteral("已请求开启蓝牙")):i18n::t(QStringLiteral("已请求关闭蓝牙")));
     QTimer::singleShot(300,this,&SystemTools::refreshStatus);
 }
 void SystemTools::remember(const QString &url) {
@@ -1347,9 +1489,285 @@ void SystemTools::log(const QString &s) {
     emit notification(s);
     emit changed();
 }
+qint64 SystemTools::diskAvailableBytes() const {
+    QStorageInfo info(QStringLiteral("/var/lib/orange-pi-terminal"));
+    if (!info.isValid() || !info.isReady()) return -1;
+    return info.bytesAvailable();
+}
+
+// 本机热点（pi-module-ap）的 SSID。wlan0 正在广播它自己的名字，WiFi 列表里
+// 出现这个名字等于给用户挖坑：点下去 Pi 就从 AP 切成 station，模块（192.168.50.x）
+// 立刻掉线，热点网段还会跟 eth0 上的边链路抢路由。
+// 只读查询，异步一次后缓存；connectWifi 另有同步兜底（见那里）。
+void SystemTools::loadApSsid(std::function<void()> done) {
+    if (apSsidLoaded_ || apSsidQueryRunning_) {
+        if (done) done();
+        return;
+    }
+    apSsidQueryRunning_ = true;
+    auto *process = new QProcess(this);
+    auto called = std::make_shared<bool>(false);
+    auto finish = [this, process, called, done](bool ok) {
+        if (!*called) *called = true; else return;
+        const QString text = ok ? QString::fromUtf8(process->readAllStandardOutput()).trimmed()
+                                : QString();
+        process->deleteLater();
+        apSsidQueryRunning_ = false;
+        apSsidLoaded_ = true;
+        // nmcli -t 输出 `802-11-wireless.ssid:PI_MODULE_NET`；也兼容只有 SSID 的情况。
+        const int sep = text.indexOf(QLatin1Char(':'));
+        apSsid_ = sep >= 0 ? text.mid(sep + 1).trimmed() : text;
+        if (done) done();
+    };
+    connect(process, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
+            [finish](int, QProcess::ExitStatus) { finish(true); });
+    connect(process, &QProcess::errorOccurred, this,
+            [finish](QProcess::ProcessError) { finish(false); });
+    QTimer::singleShot(2000, process, [process] {
+        if (process->state() != QProcess::NotRunning) process->kill();
+    });
+    process->start(QStringLiteral("nmcli"), {QStringLiteral("-t"), QStringLiteral("-f"),
+                                             QStringLiteral("802-11-wireless.ssid"),
+                                             QStringLiteral("connection"), QStringLiteral("show"),
+                                             QStringLiteral("pi-module-ap")});
+}
+
+void SystemTools::scanWifi() {
+    if (wifiScanning_) return;
+    wifiScanning_ = true;
+    emit wifiScanningChanged();
+    // 顺手刷新本机热点 SSID：扫描结果回来时用它把自身热点剔掉。
+    loadApSsid();
+    auto *process = new QProcess(this);
+    connect(process, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
+            [this, process](int, QProcess::ExitStatus) {
+        QStringList out;
+        QVariantList networks;
+        QSet<QString> seen;
+        // nmcli -t 的转义：值内的 ':' 写成 "\:"、'\' 写成 "\\"，字段之间才是裸 ':'。
+        // 必须逐字符扫描，不能直接 split(':')，否则带冒号的 SSID 会拆错。
+        const auto splitTerse=[](const QString &line) {
+            QStringList parts; QString current;
+            for (int i = 0; i < line.size(); ++i) {
+                const QChar ch = line.at(i);
+                if (ch == QLatin1Char('\\') && i + 1 < line.size()) {
+                    current.append(line.at(++i));
+                    continue;
+                }
+                if (ch == QLatin1Char(':')) { parts.append(current); current.clear(); continue; }
+                current.append(ch);
+            }
+            parts.append(current);
+            return parts;
+        };
+        for (const QByteArray &raw : process->readAllStandardOutput().split('\n')) {
+            const QString line = QString::fromUtf8(raw).trimmed();
+            if (line.isEmpty()) continue;
+            const QStringList fields = splitTerse(line);
+            if (fields.isEmpty()) continue;
+            const QString ssid = fields.value(0).trimmed();
+            if (ssid.isEmpty() || seen.contains(ssid)) continue;   // 隐藏 SSID 记为空，跳过
+            // 本机正在广播的热点不列出来：Pi 连自己的 AP 会把 wlan0 从 AP 切成
+            // station，模块直接掉线，热点网段还会跟 eth0 的边链路抢默认路由。
+            if (!this->apSsid_.isEmpty() && ssid == this->apSsid_) continue;
+            seen.insert(ssid);
+            out.append(ssid);
+            networks.append(QVariantMap{
+                {QStringLiteral("ssid"), ssid},
+                {QStringLiteral("signal"), fields.value(1).toInt()},
+                {QStringLiteral("security"), fields.value(2).trimmed()},
+                {QStringLiteral("connected"), fields.value(3).trimmed() == QLatin1String("*")},
+            });
+        }
+        process->deleteLater();
+        wifiScanning_ = false;
+        wifiNetworks_ = networks;
+        emit wifiScanningChanged();
+        emit wifiNetworksChanged();
+        emit wifiScanFinished(out);
+    });
+    connect(process, &QProcess::errorOccurred, this, [this, process](QProcess::ProcessError) {
+        process->deleteLater();
+        wifiScanning_ = false;
+        emit wifiScanningChanged();
+        emit wifiScanFinished({});
+    });
+    // 12 s 兜底：nmcli 卡住时不能让弹窗一直转。
+    QTimer::singleShot(12000, process, [process] {
+        if (process->state() != QProcess::NotRunning) process->kill();
+    });
+    process->start(QStringLiteral("nmcli"), {QStringLiteral("-t"), QStringLiteral("-f"),
+                                            QStringLiteral("SSID,SIGNAL,SECURITY,IN-USE"),
+                                            QStringLiteral("device"),
+                                            QStringLiteral("wifi"), QStringLiteral("list")});
+}
+
+void SystemTools::connectWifi(const QString &ssid, const QString &password) {
+    if (wifiConnecting_ || ssid.trimmed().isEmpty()) return;
+    // 硬性拦截：绝不能连本机自己广播的热点。
+    // 列表层已经过滤（scanWifi），这里再挡一次——SSID 也可能由设置页/脚本直接传进来。
+    // 真连上去的后果：wlan0 从 AP 变 station，模块 192.168.50.x 掉线，
+    // 同一网段还会跟 eth0 上的边链路抢路由，边就断了。
+    QString selfSsid = apSsid_;
+    if (selfSsid.isEmpty()) {
+        // 缓存还没填（刚开机就点连接）：同步查一次，上限 800ms。
+        // 这是低频动作，宁可卡这 0.8s 也不能把设备连断。
+        QProcess probe;
+        probe.start(QStringLiteral("nmcli"),
+                    {QStringLiteral("-t"), QStringLiteral("-f"),
+                     QStringLiteral("802-11-wireless.ssid"),
+                     QStringLiteral("connection"), QStringLiteral("show"),
+                     QStringLiteral("pi-module-ap")});
+        if (probe.waitForFinished(800) && probe.exitStatus() == QProcess::NormalExit) {
+            const QString text = QString::fromUtf8(probe.readAllStandardOutput()).trimmed();
+            const int sep = text.indexOf(QLatin1Char(':'));
+            selfSsid = sep >= 0 ? text.mid(sep + 1).trimmed() : text;
+        }
+        apSsid_ = selfSsid;
+        apSsidLoaded_ = true;
+    }
+    if (!selfSsid.isEmpty() && ssid.trimmed() == selfSsid) {
+        log(i18n::t(QStringLiteral("不能连接本机热点 %1：连上后模块与边链路都会断")).arg(selfSsid));
+        emit wifiConnectFinished(false, i18n::t(QStringLiteral("这是本机自己广播的热点")));
+        return;
+    }
+    wifiConnecting_ = true;
+    emit wifiConnectingChanged();
+    auto *process = new QProcess(this);
+    connect(process, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
+            [this, process, ssid](int code, QProcess::ExitStatus status) {
+        const QString error = QString::fromUtf8(process->readAllStandardError()).trimmed();
+        process->deleteLater();
+        wifiConnecting_ = false;
+        emit wifiConnectingChanged();
+        emit wifiConnectFinished(status == QProcess::NormalExit && code == 0,
+                                 error.isEmpty() ? ssid : error);
+    });
+    connect(process, &QProcess::errorOccurred, this, [this, process, ssid](QProcess::ProcessError) {
+        process->deleteLater();
+        wifiConnecting_ = false;
+        emit wifiConnectingChanged();
+        emit wifiConnectFinished(false, ssid);
+    });
+    // 30 s 兜底：认证阶段可能慢，但不能让弹窗一直转。
+    QTimer::singleShot(30000, process, [process] {
+        if (process->state() != QProcess::NotRunning) process->kill();
+    });
+    process->start(QStringLiteral("nmcli"), {QStringLiteral("device"), QStringLiteral("wifi"),
+                                            QStringLiteral("connect"), ssid.trimmed(),
+                                            QStringLiteral("password"), password});
+}
+
+void SystemTools::disconnectWifi() {
+    if (wifiConnecting_) return;
+    wifiConnecting_ = true;
+    emit wifiConnectingChanged();
+    // nmcli device disconnect 需要接口名，先从 device 列表里找出无线那张网卡。
+    // 这一步也走异步：旧实现 waitForFinished(2000)，点一下「断开」界面直接冻 2 s，
+    // 而且失败时 wifiConnecting_ 会卡在 true（没有 errorOccurred 兜底）。
+    auto *discover = new QProcess(this);
+    connect(discover, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
+            [this, discover](int, QProcess::ExitStatus) {
+        const QString output = QString::fromUtf8(discover->readAllStandardOutput());
+        discover->deleteLater();
+        QString iface;
+        for (const QString &line : output.split('\n')) {
+            const QStringList parts = line.trimmed().split(QLatin1Char(':'));
+            if (parts.size() >= 2 && parts.at(1) == QLatin1String("wifi")) {
+                iface = parts.at(0);
+                break;
+            }
+        }
+        completeDisconnectWifi(iface);
+    });
+    connect(discover, &QProcess::errorOccurred, this, [this, discover](QProcess::ProcessError) {
+        discover->deleteLater();
+        completeDisconnectWifi(QString());
+    });
+    // 与连接路径同一个上限 2 s：探测只读列表，正常是毫秒级。
+    QTimer::singleShot(2000, discover, [discover] {
+        if (discover->state() != QProcess::NotRunning) discover->kill();
+    });
+    discover->start(QStringLiteral("nmcli"), {QStringLiteral("-t"), QStringLiteral("-f"),
+                                              QStringLiteral("DEVICE,TYPE"), QStringLiteral("device")});
+}
+
+void SystemTools::completeDisconnectWifi(const QString &iface) {
+    if (iface.isEmpty()) {
+        wifiConnecting_ = false;
+        emit wifiConnectingChanged();
+        emit wifiConnectFinished(false, i18n::t(QStringLiteral("没有找到无线网卡")));
+        return;
+    }
+    auto *process = new QProcess(this);
+    connect(process, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
+            [this, process](int code, QProcess::ExitStatus status) {
+        const QString error = QString::fromUtf8(process->readAllStandardError()).trimmed();
+        process->deleteLater();
+        wifiConnecting_ = false;
+        emit wifiConnectingChanged();
+        refreshStatus();
+        emit wifiConnectFinished(status == QProcess::NormalExit && code == 0, error);
+    });
+    connect(process, &QProcess::errorOccurred, this, [this, process](QProcess::ProcessError) {
+        process->deleteLater();
+        wifiConnecting_ = false;
+        emit wifiConnectingChanged();
+        emit wifiConnectFinished(false, i18n::t(QStringLiteral("断开失败")));
+    });
+    // 10 s 兜底，避免按钮一直转。
+    QTimer::singleShot(10000, process, [process] {
+        if (process->state() != QProcess::NotRunning) process->kill();
+    });
+    process->start(QStringLiteral("nmcli"), {QStringLiteral("device"), QStringLiteral("disconnect"), iface});
+}
+
+int SystemTools::adviceTimeoutMs() const
+{
+    QSettings settings;
+    return settings.value(QStringLiteral("advice/timeoutMs"), 30000).toInt();
+}
+
+void SystemTools::setAdviceTimeoutMs(int value)
+{
+    // 上限 120 s：实测单条文案（含后端脚本开销）在 Pi 4 上约 20-70 s，
+    // 60 s 封顶会让「选到最大也超时」。120 s 作为保险丝，不是常态。
+    const int bounded = qBound(5000, value, 120000);
+    QSettings settings;
+    settings.setValue(QStringLiteral("advice/timeoutMs"), bounded);
+    emit adviceTimeoutMsChanged();
+}
+
+bool SystemTools::adviceTextEnabled() const
+{
+    QSettings settings;
+    return settings.value(QStringLiteral("advice/textEnabled"), true).toBool();
+}
+
+void SystemTools::setAdviceTextEnabled(bool enabled)
+{
+    QSettings settings;
+    settings.setValue(QStringLiteral("advice/textEnabled"), enabled);
+    emit adviceTextEnabledChanged();
+}
+
+void SystemTools::pauseBackground()
+{
+    if (backgroundPaused_) return;
+    backgroundPaused_ = true;
+    emit backgroundPausedChanged();
+}
+
+void SystemTools::resumeBackground()
+{
+    if (!backgroundPaused_) return;
+    backgroundPaused_ = false;
+    emit backgroundPausedChanged();
+}
+
 void SystemTools::hotspot(bool enabled) {
     if (!enabled && (!hotspotLeases_.isEmpty() || !pendingHotspotLeases_.isEmpty())) {
-        log("当前模块会话仍需要热点，暂不关闭");
+        log(i18n::t(QStringLiteral("当前模块会话仍需要热点，暂不关闭")));
         return;
     }
     if (enabled) hotspotUserPinned_ = true;
@@ -1436,7 +1854,7 @@ void SystemTools::setHotspot(bool enabled, std::function<void(bool, bool)> done)
     auto activate=[this,enabled,done](bool known, bool active) {
         if (known && active == enabled) {
             hotspotBusy_ = false; emit changed();
-            log(enabled ? "热点已开启" : "热点已关闭");
+            log(enabled ? i18n::t(QStringLiteral("热点已开启")) : i18n::t(QStringLiteral("热点已关闭")));
             if (done) done(true, active);
             QTimer::singleShot(0, this, &SystemTools::processHotspotLeaseRequests);
             return;
@@ -1449,9 +1867,11 @@ void SystemTools::setHotspot(bool enabled, std::function<void(bool, bool)> done)
             p->deleteLater();
             queryHotspot([this,enabled,code,error,timedOut,done](bool known,bool active) {
                 hotspotBusy_=false;emit changed();
-                if (*timedOut) log("热点操作超时，请检查NetworkManager");
-                else if (known && active==enabled) log(enabled?"热点已开启":"热点已关闭");
-                else log("热点操作未完成："+(error.isEmpty()?QString(code?"NetworkManager返回失败":"无法确认实际状态"):error.left(240)));
+                if (*timedOut) log(i18n::t(QStringLiteral("热点操作超时，请检查NetworkManager")));
+                else if (known && active==enabled) log(enabled?i18n::t(QStringLiteral("热点已开启")):i18n::t(QStringLiteral("热点已关闭")));
+                else log(i18n::t(QStringLiteral("热点操作未完成：%1")).arg(error.isEmpty()
+                    ? i18n::t(code ? QStringLiteral("NetworkManager返回失败") : QStringLiteral("无法确认实际状态"))
+                    : error.left(240)));
                 refreshStatus();
                 if (done) done(known && active == enabled, active);
                 QTimer::singleShot(0, this, &SystemTools::processHotspotLeaseRequests);
@@ -1459,7 +1879,7 @@ void SystemTools::setHotspot(bool enabled, std::function<void(bool, bool)> done)
         });
         connect(p,&QProcess::errorOccurred,this,[this,p,done,enabled](auto error) {
             if(error!=QProcess::FailedToStart)return;
-            hotspotBusy_=false;emit changed();log("热点进程无法启动："+p->errorString());p->deleteLater();
+            hotspotBusy_=false;emit changed();log(i18n::t(QStringLiteral("热点进程无法启动：%1")).arg(p->errorString()));p->deleteLater();
             if (done) done(false, hotspotActive_);
             QTimer::singleShot(0, this, &SystemTools::processHotspotLeaseRequests);
         });
@@ -1478,7 +1898,7 @@ void SystemTools::setHotspot(bool enabled, std::function<void(bool, bool)> done)
 void SystemTools::requestPowerAction(const QString &action) {
     if (powerActionBusy_) return;
     const QString command = action == "poweroff" ? "poweroff" : action == "reboot" ? "reboot" : QString{};
-    if (command.isEmpty()) { log("拒绝未知电源操作"); return; }
+    if (command.isEmpty()) { log(i18n::t(QStringLiteral("拒绝未知电源操作"))); return; }
     powerActionBusy_ = true; emit changed();
     auto *process = new QProcess(this);
     auto *timeout = new QTimer(process); timeout->setSingleShot(true); timeout->setInterval(8000);
@@ -1490,15 +1910,15 @@ void SystemTools::requestPowerAction(const QString &action) {
             timeout->stop();
             const QString error=QString::fromUtf8(process->readAllStandardError()).trimmed().left(240);
             powerActionBusy_=false; emit changed();
-            if (exitCode==0) log(command=="poweroff"?"已向系统提交关机请求":"已向系统提交重启请求");
-            else log("电源操作失败（sudo/systemctl权限不足或系统拒绝）："+
-                     (error.isEmpty()?QString("退出码 %1").arg(exitCode):error));
+            if (exitCode==0) log(command=="poweroff"?i18n::t(QStringLiteral("已向系统提交关机请求")):i18n::t(QStringLiteral("已向系统提交重启请求")));
+            else log(i18n::t(QStringLiteral("电源操作失败（sudo/systemctl权限不足或系统拒绝）：%1"))
+                         .arg(error.isEmpty() ? i18n::t(QStringLiteral("退出码 %1")).arg(exitCode) : error));
             process->deleteLater();
         });
     connect(process, &QProcess::errorOccurred, this, [this,process,timeout](QProcess::ProcessError error) {
         if (error != QProcess::FailedToStart) return;
         timeout->stop(); powerActionBusy_=false; emit changed();
-        log("无法启动sudo，未执行电源操作"); process->deleteLater();
+        log(i18n::t(QStringLiteral("无法启动sudo，未执行电源操作"))); process->deleteLater();
     });
     // Fixed executable and strict action allowlist; -n avoids hidden prompts.
     process->start("sudo", {"-n", "/usr/bin/systemctl", command});
@@ -1515,10 +1935,13 @@ void SystemTools::queryHotspot(std::function<void(bool,bool)> done) {
         if (!p || p->property("queryFinished").toBool()) return;
         p->setProperty("queryFinished", true);
         const auto names=QString::fromUtf8(p->readAllStandardOutput()).split('\n');
-        hotspotKnown_=ok;hotspotActive_=ok && names.contains("pi-module-ap");
+        const bool nextActive=ok && names.contains("pi-module-ap");
+        const bool hotspotDiff=(hotspotKnown_!=ok)||(hotspotActive_!=nextActive);
+        hotspotKnown_=ok;hotspotActive_=nextActive;
         hotspotQueryBusy_=false;
         deviceStatus_["hotspotActive"]=hotspotActive_;deviceStatus_["hotspotKnown"]=hotspotKnown_;
-        emit changed();p->deleteLater();if(done)done(hotspotKnown_,hotspotActive_);
+        if(hotspotDiff) { emit networkChanged(); emit changed(); }
+        p->deleteLater();if(done)done(hotspotKnown_,hotspotActive_);
     };
     connect(p,qOverload<int,QProcess::ExitStatus>(&QProcess::finished),this,[finish](int code,auto) {finish(code==0);});
     connect(p,&QProcess::errorOccurred,this,[finish](auto error) {if(error==QProcess::FailedToStart)finish(false);});

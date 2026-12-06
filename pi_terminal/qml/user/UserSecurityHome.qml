@@ -31,12 +31,13 @@ Item {
             columnSpacing: Theme.gap
 
             Repeater {
+                // color 与主设置主页的卡片同一套取色，图标底座按 132/48 的规格。
                 model: [
-                    { icon: "verified_user", title: I18n.t("我的账户"), desc: I18n.t("头像、显示名与角色") },
-                    { icon: "lock", title: I18n.t("安全"), desc: I18n.t("PIN、恢复码与重置") },
-                    { icon: "person_add", title: I18n.t("其他用户"), desc: I18n.t("添加、禁用与删除") },
-                    { icon: "folder", title: I18n.t("数据"), desc: I18n.t("导出、备份、恢复与清空") },
-                    { icon: "tune", title: I18n.t("高级"), desc: I18n.t("安全状态与删除账户") }
+                    { icon: "verified_user", color: "#4fd4a4", title: I18n.t("我的账户"), desc: I18n.t("头像、显示名与角色") },
+                    { icon: "lock", color: "#ffb74d", title: I18n.t("安全"), desc: I18n.t("PIN、恢复码与重置") },
+                    { icon: "person_add", color: "#85deff", title: I18n.t("其他用户"), desc: I18n.t("添加、禁用与删除") },
+                    { icon: "folder", color: "#ff9d37", title: I18n.t("数据"), desc: I18n.t("导出、备份、恢复与清空") },
+                    { icon: "tune", color: "#8f7bff", title: I18n.t("高级"), desc: I18n.t("安全状态与删除账户") }
                 ]
                 delegate: Rectangle {
                     id: card
@@ -62,16 +63,25 @@ Item {
                         anchors.margins: Theme.gap
                         spacing: Theme.gap
 
-                        MaterialIcon {
-                            width: 32 * Theme.scaleFactor
+                        // 图标底座：与主设置主页同一套 48 圆底 + 25 图标。
+                        Rectangle {
+                            width: 48 * Theme.scaleFactor
                             height: width
+                            radius: width / 2
                             anchors.verticalCenter: parent.verticalCenter
-                            name: card.modelData.icon
-                            light: true
+                            color: Qt.darker(card.modelData.color, 2.1)
+                            border.color: Qt.lighter(card.modelData.color, 1.15)
+                            MaterialIcon {
+                                anchors.centerIn: parent
+                                width: 25 * Theme.scaleFactor
+                                height: width
+                                name: card.modelData.icon
+                                light: true
+                            }
                         }
                         Column {
                             id: textColumn
-                            width: Math.max(1, parent.width - 32 * Theme.scaleFactor
+                            width: Math.max(1, parent.width - 48 * Theme.scaleFactor
                                             - Theme.icon - parent.spacing * 2)
                             anchors.verticalCenter: parent.verticalCenter
                             spacing: 4

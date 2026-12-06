@@ -40,7 +40,9 @@ def download(url, maximum=32*1024*1024):
             raise ValueError("Unexpected Ark-Models path")
         repository_path = parsed.path[len(prefix):]
         commit, separator, file_path = repository_path.partition("/")
-        if not separator or not re.fullmatch(r"[a-f0-9]{40}", commit) or not file_path:
+        # 允许用分支名（main）代替 40 位 commit：raw 支持分支地址且不消耗 API 配额，
+        # 而 api.github.com 未认证只有 60 次/小时，先查 commit 很容易 403。
+        if not separator or not re.fullmatch(r"[a-f0-9]{40}|main", commit) or not file_path:
             raise ValueError("Unexpected Ark-Models revision/path")
         file_path = urllib.parse.unquote(file_path)
         if any(part in {"", ".", ".."} for part in file_path.split("/")):
@@ -83,10 +85,20 @@ def safe_name(name):
 
 def catalog(root):
     emit(status="正在读取角色目录")
-    commit = json.loads(download("https://api.github.com/repos/isHarryh/Ark-Models/commits/main", 1024*1024))["sha"]
-    if not re.fullmatch(r"[a-f0-9]{40}", commit):
-        raise ValueError("Invalid repository revision")
-    data = json.loads(download(RAW + commit + "/models_data.json", 8*1024*1024))
+    # 优先走 raw 分支地址：raw.githubusercontent.com 不消耗 GitHub API 配额。
+    # 以前每次刷新目录都先请求 api.github.com/commits（未认证只有 60 次/小时），
+    # 刷几次就 403 rate limit，表现出来就是「桌宠不能联网」。
+    data = None
+    try:
+        data = json.loads(download(RAW + "main/models_data.json", 8*1024*1024))
+        commit = "main"
+    except Exception:
+        commit = json.loads(download(
+            "https://api.github.com/repos/isHarryh/Ark-Models/commits/main",
+            1024*1024))["sha"]
+        if not re.fullmatch(r"[a-f0-9]{40}", commit):
+            raise ValueError("Invalid repository revision")
+        data = json.loads(download(RAW + commit + "/models_data.json", 8*1024*1024))
     data["commit"] = commit
     pending = root/".catalog-new.json"
     pending.write_text(json.dumps(data))

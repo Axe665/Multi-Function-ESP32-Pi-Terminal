@@ -4,6 +4,8 @@
 `pi_terminal/qml/WeatherTools.qml`（页面 UI）、`WeatherEngine.qml`（地点、数据源、缓存、
 网络与降级）、`WeatherMath.js`（纯函数：URL、解析、WMO 映射、单位与时间换算）、
 `WeatherSettings.qml`（设置页分区），另加 `SystemTools` 设置白名单里的 `weather/` 前缀。
+**天气页本身不再有设置入口**（老版右上角那个齿轮与其内嵌设置层 2026-12-05 已删除），
+数据源、Key、刷新与单位统一在「设置 → 天气」里改。
 
 参考 `open-meteo/open-meteo` 的取数模型：一次请求只要"一个点 × 一组变量 × 一段时间"，
 所以页面按"当前实况 + 24 小时逐时 + 7 天逐日"三段取数，不做地图、雷达或历史回放。

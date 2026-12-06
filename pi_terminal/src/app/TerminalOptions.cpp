@@ -25,11 +25,29 @@ void configure(QCommandLineParser &parser) {
                        {"notification-banner-test", "Show one app-style notification banner for screenshot verification"},
                        {"window-size", "Initial logical window size, e.g. 800x480", "size"},
                        {"preview-page", "Open a built-in page for target-screen layout testing", "page"},
+                       // 直接落到「设置」的某个分类（用于 WiFi 配网这类二级页的截图/审计）。
+                       {"preview-settings", "Open a settings category (only with --preview-page 4)", "index"},
+                       // 页面内的二级面板（建议历史/建议设置/联网权限…），仅供截图与审计。
+                       {"preview-panel", "Open a named in-page panel after --preview-page", "name"},
+                       // 截图夹具：往当前用户库写两条模块记录并伪造「已连接模块」卡片，
+                       // 用来核对胶囊渲染（本机没有模块硬件可 attach）。不要用于生产。
+                       {"preview-summary", "Test-only: seed module summary badges for screenshots"},
+                       // 调试：往窗口里注入一次鼠标点击（逻辑坐标 x,y）。
+                       // xdotool 的 XTest 事件在 XWayland 下进不了 QQuickWindow。
+                       {"debug-click", "Debug: simulate one mouse click at logical x,y", "pos"},
+                       // 延时切页：--preview-page 在 700ms 就切，冷启动时根对象可能还没就绪。
+                       {"debug-page", "Debug: switch to page N after startup settles", "n"},
+                       {"debug-open-pin", "Debug: open the number password pad"},
+                       {"debug-usb", "Debug: open the USB insert dialog"},
+                       // 开发者选项「测试模式」的发现清单（与面板同一套逻辑），用于核对同步。
+                       {"list-tests", "Print the developer test-mode test list and exit"},
                        {"open-module", "Open this ready module session in the foreground", "instance"},
                        {"invoke-action", "Invoke an available action after opening the module", "action"},
                        {"ui-audit", "Run responsive layout and injected touch tests", "directory"},
                        {"ui-test", "Exercise dynamic page/actions/disconnect automatically"},
                        // 首次管理员初始化：本地受控、无默认 PIN。注册表非空时拒绝。
+                       // 桥板身份注册（调试）：注册公钥后退出，用于 PBR secure 握手联调。
+                       {"pair-bridge", "Register a bridge identity public key and exit (bridgeId:pubkeyHex)", "spec"},
                        {"init-admin", "Create the first administrator (local initialisation only); "
                                       "asks for PIN on stdin unless --init-pin-stdin is given", "display-name"},
                        {"init-pin-stdin", "Read the initial administrator PIN from stdin instead of a TTY prompt"},

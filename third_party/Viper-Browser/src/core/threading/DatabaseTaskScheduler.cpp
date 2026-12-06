@@ -43,6 +43,14 @@ void DatabaseTaskScheduler::addWorker(const std::string &name, std::function<std
     m_workersToCreate.push_back({name, construction});
 }
 
+void DatabaseTaskScheduler::replaceWorker(const std::string &name,
+                                          std::function<std::unique_ptr<DatabaseWorker>()> construction)
+{
+    std::lock_guard<std::mutex> lock{m_mutex};
+    m_workersToReplace.emplace_back(name, std::move(construction));
+    m_cv.notify_one();
+}
+
 void DatabaseTaskScheduler::run()
 {
     if (m_thread != nullptr || m_working)
@@ -83,11 +91,31 @@ void DatabaseTaskScheduler::workerThread()
     {
         std::unique_lock<std::mutex> lock{m_mutex};
         m_cv.wait(lock, [this](){
-            return !m_tasks.empty() || !m_working;
+            return !m_tasks.empty() || !m_workersToReplace.empty() || !m_working;
         });
 
-        if (!m_working && m_tasks.empty())
+        if (!m_working && m_tasks.empty() && m_workersToReplace.empty())
             break;
+
+        // Worker swaps take priority over queued work: the tasks behind this call
+        // were posted by a caller that has already switched databases and expects
+        // to observe the new worker.
+        if (!m_workersToReplace.empty())
+        {
+            auto pending = std::move(m_workersToReplace.front());
+            m_workersToReplace.pop_front();
+            lock.unlock();
+
+            const auto existing = m_registry.find(pending.first);
+            if (existing != m_registry.end())
+            {
+                // Retire instead of destroy — see replaceWorker() declaration.
+                m_retiredWorkers.push_back(std::move(existing->second));
+                m_registry.erase(existing);
+            }
+            m_registry[pending.first] = pending.second();
+            continue;
+        }
 
         std::function<void()> task = std::move(m_tasks.front());
         m_tasks.pop_front();
@@ -95,7 +123,7 @@ void DatabaseTaskScheduler::workerThread()
 
         task();
 
-        if (!m_working && m_tasks.empty())
+        if (!m_working && m_tasks.empty() && m_workersToReplace.empty())
             break;
     }
 }

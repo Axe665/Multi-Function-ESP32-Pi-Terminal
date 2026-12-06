@@ -1,6 +1,9 @@
-# 已知问题与修复记录（2026-11-07）
+# 已知问题与修复记录（2026-11-07，2026-12-04 增补）
 
-按“现象 → 根因 → 修法 → 验证”记录本轮踩过的坑。全部有实机日志，不是推测。
+> 2026-12-04 审计后修订：编号 12 改为 8（1–8 连续），并补齐本次审计确认的未修项（9–15）。
+
+按“现象 → 根因 → 修法 → 验证”记录踩过的坑。1–8 条有实机日志；9 条起是 2026-12-04
+审计登记项，**写明「已修/修复中/未修」的当前状态**，不要把「修复中」读成「已修」。
 
 ## 1. 登录后界面冻结数秒
 
@@ -31,7 +34,7 @@
 
 - **现象**：`/opt/.../network_proxy` 由 system unit 启动时，所有通道返回 `403 channel-off`。
 - **根因**：两条路径用**不同的策略文件**：
-  - system unit：`--policy /run/orpi-net-proxy/policy.json`（开机 drop-in 写入的空策略，默认拒绝）；
+  - system unit：`--policy /run/orpi-net-proxy/policy.json`（开机由主单元 `ExecStartPre` 写入的空策略，默认拒绝）；
   - 应用自拉：`--policy /tmp/runtime-<user>/orange-pi-net-policy.json`（应用实时写入）。
   应用检测到端口已占用后不再写 system 那份策略，于是 system 代理一直“全关”。
 - **修法（当前）**：deb 安装后**不要 enable** `orange-pi-net-proxy`，让应用自己拉代理；
@@ -46,9 +49,16 @@
 - **现象**：`deny ... why=target-not-public line=CONNECT api.met.no:443`。
 - **根因**：代理软件 fake-IP 把域名解析到 `198.18.0.0/15`（RFC 2544 保留段），
   出站策略只允许公网 IP，遂拒绝。
-- **修法**：关掉 fake-IP（改 redir-host）后恢复正常；若必须共存，可加
-  `ORANGE_PI_TRUSTED_FAKE_IP=1` 白名单（尚未实现）。
-- **验证**：关闭后 `getent hosts timeapi.io` 返回 `51.75.52.74`，`net-proxy: allow`。
+- **修法（已实现避让）**：不再要求关代理或改 redir-host。`PublicNetwork` 把
+  `198.18.0.0/15` 识别为 fake-IP 占位段（`isProxyFakeIp`）并放行 —— 该段在公网上
+  没有真实服务，系统 DNS 返回它只可能是本地 fake-IP 代理造成的，域名本身仍是公网域名。
+  真正的内网/回环/链路本地仍然拒绝，边界没有整体放开。
+  需要严格判定的场景（出借、审计）设 `ORANGE_PI_STRICT_PUBLIC_NETWORK=1`，会把这一段
+  重新当作非公网。原计划的 `ORANGE_PI_TRUSTED_FAKE_IP=1` 语义相反（"信任"需显式开启），
+  这里改成正向的"严格"开关：默认可用，收紧要显式声明。
+- **验证**：`public_network_test` 覆盖默认放行、mapped 地址、严格模式与内网仍拒；
+  开着 Clash（`getent hosts www.baidu.com` → `198.18.0.19`）时 qml/timesync 通道
+  不再 `deny ... target-not-public`。
 
 ## 6. 测试超时误判（Pi 3B）
 
@@ -63,3 +73,102 @@
 - **根因**：目标机缺 GStreamer 运行期插件。
 - **修法**：`third_party/gst/<arch>/plugins/`（已预置 arm64 255 个 / amd64 264 个），
   运行时设 `GST_PLUGIN_PATH`/`LD_LIBRARY_PATH`。
+
+## 8. 关窗后进程 SIGSEGV（QtWebEngine + Mesa/AMD）
+
+- **现象**：正常关闭窗口后进程以 SIGSEGV 退出（`dumped core`），功能期间无异常、数据不丢。
+- **根因**：崩溃线程是 `Chrome_InProcGp`（QtWebEngine 的 in-process GPU 线程），栈全在
+  `libQt6WebEngineCore.so.6` → `libgallium` → `libGLX_mesa` 里，主线程也在 WebEngine 的
+  teardown 路径。是 Chromium GPU 线程与 radeonsi 退出顺序的问题，与业务代码无关：
+  `--demo` 与不带 `--demo` 的两次崩溃栈一致（`coredumpctl info <pid>` 可对拍）。
+- **修法**：启动时给 WebEngine 关掉 GPU 进程——
+  `QTWEBENGINE_CHROMIUM_FLAGS="--disable-gpu"`。只影响浏览器内页渲染（退回软件合成），
+  不影响 Qt Quick 自己的 GL 渲染，也不影响模块/绑定功能。
+- **验证**：加参数后同样的关闭动作退出码为 0（`completed, exit code 0`），无新 core dump。
+- **备注**：开发机上 `QT_QPA_PLATFORM` 会自动从 wayland 切到 xcb（XWayland），
+  这条与崩溃无关，日志里那句「改用 xcb」是预期行为。
+
+---
+
+## 9. UI 审计软键盘断言失败（**已修**，2026-12-05）
+
+- **原现象**：`ctest -R "ui_responsive_touch|ui_highdpi_touch"` 判 **FAILED**。
+  早期版本报 `UI_AUDIT: Focusing a page input did not raise the on-screen keyboard`；
+  后期版本报 `UI_AUDIT: Typed character did not reach the page input: KBVALUE:`。
+- **根因**（后期版本，`KBVALUE:` 为空）：审计里排在前面的是「页内链接触摸」用例，它会把网页
+  fixture 标签**导航到** `https://touch-link.example/`（故意不可达，DNS/连接要好几秒才失败）。
+  紧随其后的软键盘探针跑在同一个标签上：注入 `#kbprobe` 时旧文档还在，等字符投递过去时
+  已经被迟到的失败导航换掉，于是「字符没进输入框」。这是**审计时序问题**，不是键盘坏了。
+- **修复**：`Main.qml` 抽出 `auditBrowserTouchFixtureHtml()` 并新增
+  `auditReloadBrowserTouchFixture()`（把 fixture 重新灌回当前标签，不新开标签，
+  标签数断言不受影响）；`GuiAudit.cpp` 在键盘探针前调用它，并等 `url` 回到
+  `data:text/html` 且 `loading=false` 才继续。
+- **现状**（2026-12-05 本机实测）：两个用例 **Passed**；`ui-audit/` 与 `ui-audit-hidpi/`
+  的 `layout-report.json` 均为 **64 个布局用例、0 error、0 skip**，截图 **45 / 48 张**。
+  这两个用例现在可以当绿基线。
+- **注意**：`touch=pass` 这类历史字段已不再输出；判断绿不绿以 CTest 退出码和
+  `layout-report.json` 的 `errors` 为准。
+- **验证**：
+  ```bash
+  cd pi_terminal/build-x86
+  ctest -R "ui_responsive_touch|ui_highdpi_touch" --output-on-failure
+  python3 -c "import json;d=json.load(open('ui-audit/layout-report.json'));print(len(d['cases']),len(d['errors']))"
+  ```
+
+## 10. `runtime_models_state_files` 失败（**未修**）
+
+- **现象**：同一次 `ctest` 的 `LastTestsFailed.log` 里有 `runtime_models_state_files`
+  （第 83 项），与 UI 审计并列。
+- **根因**：未核实。本次审计只读 `build-x86/Testing/Temporary/LastTest.log`，没有复跑
+  该用例，也没有读它的日志段。
+- **状态**：**未修**；不要根据测试名猜结论。
+- **验证**：
+  ```bash
+  cd pi_terminal/build-x86 && ctest -R runtime_models_state_files --output-on-failure
+  ```
+
+## 11. `trend-mlp.onnx` 未交付（**未交付**）
+
+- **现象**：仓库里没有 `trend-mlp.onnx`（`find . -name trend-mlp.onnx` 无结果）；
+  Python `onnxruntime` 未安装（2026-12-04 `python3 -c "import onnxruntime"` 失败）。
+- **代码现状**：`CMakeLists.txt:1596` 以 `OPTIONAL` 安装该文件；`TrendModelClient.h:11-18`
+  说明后端缺产物/运行时会返回 `onnxruntime_missing` 并降级；判断实际由
+  `SharedStudentModel` + 规则承担。
+- **状态**：**未交付**。v2.3 §11.2 的「trend-mlp p95 <50 ms」没有实测对象。
+- **验证**：`ls resources/models/trend-mlp.onnx`；`python3 -c "import onnxruntime"`。
+
+## 12. 文案模型体积超 v2.3 预算（**未修**）
+
+- **现象**：实物 `advice-270m-pruned-q4_0.gguf` 84,844,992 字节（80.9 MiB，fast）、
+  `advice-270m-q4_0.gguf` 249,578,176 字节（238.0 MiB，full）。
+- **预算**：v2.3 附录 G 写「Q4_0 约 150 MB；词表裁剪后 60–90 MB」。`full` 超约 90 MB。
+- **现状**：代码默认 `fast`（`AdviceTextWriter.h:124`、`HypervisorClient.cpp:56-59`），
+  `full` 仍可切换。体积偏差本身没有消除，只是默认值避开。
+- **状态**：**未修**（要改量化或再裁剪词表，不是文档能解决）。
+- **验证**：`stat -c "%n %s" resources/models/advice/*.gguf`。
+
+## 13. 真机文案生成延迟超 §11.2（**未修，未复测**）
+
+- **现象**：Pi 3B 上 UI 全速渲染时单次推理 **25–45 s**，停 UI 后 17 s
+  （早期开发日志，已移除）。
+- **预算**：v2.3 §11.2 p95 ≤15 s。
+- **口径警告**：这是单次记录，不是 p95 采样；审计时点（2026-12-04）没有复测。
+  不要写成「p95 15–45 s」——没有 p95 数据。
+- **状态**：**未修，未复测**。
+
+## 14. 迁移数据归属、旧表只读等 P2 项（**修复中**）
+
+- **现象**：2026-12-04 审计把「迁移后的数据归属」与「旧表只读」列为 P2。
+- **状态**：**修复中**，由另一个施工员处理；本文只登记待核，不写「已修」。
+- **验证**：以修复后的提交为准；在此之前，`docs/architecture/README.md` 的缺口一节
+  与本文都保持「修复中」，不承诺结果。
+
+## 15. CI 尚未区分 UI 审计与常规用例（**未修**）
+
+- **现象**：`.github/workflows/build-test.yml` 的注释与 `ctest` 命令不在一个粒度上：命令只
+  `-E "signed_package_integration"`，实际仍会跑 `ui_responsive_touch` / `ui_highdpi_touch`
+  （2026-12-05 起为绿基线）与 hypervisor 的 perf/soak 长跑用例。
+- **影响**：CI 的「UI 审计失败」与「业务单测失败」混在一个 job 里，定位时要先看日志。
+- **状态**：**未修**；2026-12-06 只把注释改成与当前命令、当前测试状态一致的事实描述
+  （UI 两条已改为绿基线表述），**没有改 CI 策略**。
+- **验证**：`grep -n -A6 '构建' .github/workflows/build-test.yml`。

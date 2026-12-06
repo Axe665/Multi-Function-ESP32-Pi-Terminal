@@ -19,7 +19,7 @@
 
 bool ModuleManager::inProcessMode() {
     // 只认显式的 "1"：默认走 worker，避免"忘了配"就悄悄退回非隔离路径。
-    return qEnvironmentVariable("ORANGE_PI_MODULE_INPROCESS") == QLatin1String("1");
+    return qEnvironmentVariableIntValue("ORANGE_PI_MODULE_INPROCESS") == 1;
 }
 
 ModuleManager::~ModuleManager() {
@@ -41,7 +41,13 @@ bool verifyManifest(const QJsonObject &m, int id, const QString &directory, QStr
     auto fail = [error](const QString &s) { if (error) *error = s; return false; };
     if (m.value("module_id").toDouble(-1) != id || id < 1 || id > 255
         || m.value("id").toString().isEmpty() || m.value("abi_version").toDouble(-1) != 1
-        || !m.value("host_arch").toArray().contains(QSysInfo::currentCpuArchitecture())
+        // 附录 A 写字符串、示例 manifest 写数组；两种都接受。
+        || !([&m] {
+               const QJsonValue arch = m.value(QStringLiteral("host_arch"));
+               const QString current = QSysInfo::currentCpuArchitecture();
+               if (arch.isString()) return arch.toString() == current;
+               return arch.toArray().contains(current);
+           })()
         || m.value("qt_major").toInt() != 6
         || m.value("unload_contract").toString() != QLatin1String("synchronous-stop-v1"))
         return fail(QStringLiteral("manifest incompatible"));
@@ -50,10 +56,34 @@ bool verifyManifest(const QJsonObject &m, int id, const QString &directory, QStr
     const int platformApi = m.value(QStringLiteral("platform_api")).toInt(-1);
     const QString networkApi = m.value(QStringLiteral("network_api")).toString();
     const QString fileApi = m.value(QStringLiteral("file_api")).toString(QStringLiteral("none"));
-    if (platformApi != 1
+    if (platformApi != 2
         || (networkApi != QLatin1String("broker") && networkApi != QLatin1String("none"))
         || (fileApi != QLatin1String("none") && fileApi != QLatin1String("home-read"))) {
         return fail(QStringLiteral("platform/network/file API declaration missing or unsupported"));
+    }
+    // v3：data_schema 是加载前置条件；缺了直接拒载，不做 legacy 兼容。
+    if (!m.value(QStringLiteral("data_schema")).isObject())
+        return fail(QStringLiteral("MANIFEST_SCHEMA_MISSING"));
+    const int minHostApi = m.value(QStringLiteral("min_host_api")).toInt(-1);
+    if (minHostApi < 1 || minHostApi > 3)
+        return fail(QStringLiteral("min_host_api unsupported"));
+    // 附录 A 的完整示例要求 manifest 声明协议、载荷上限与能力；以前这几个字段
+    // 文档写了但代码没人读，等于"按文档写的 manifest"和"能装上的"不是同一份。
+    const QString controlProtocol = m.value(QStringLiteral("control_protocol")).toString().trimmed();
+    const QString dataProtocol = m.value(QStringLiteral("data_protocol")).toString().trimmed();
+    if (controlProtocol.isEmpty() || controlProtocol.size() > 64
+        || dataProtocol.isEmpty() || dataProtocol.size() > 64)
+        return fail(QStringLiteral("MANIFEST_PROTOCOL_MISSING"));
+    const int maxPayload = m.value(QStringLiteral("max_payload")).toInt(-1);
+    if (maxPayload <= 0 || maxPayload > 65536)
+        return fail(QStringLiteral("MANIFEST_MAX_PAYLOAD_INVALID"));
+    const QJsonValue capabilities = m.value(QStringLiteral("capabilities"));
+    if (!capabilities.isArray() || capabilities.toArray().size() > 32)
+        return fail(QStringLiteral("MANIFEST_CAPABILITIES_INVALID"));
+    for (const QJsonValue &capability : capabilities.toArray()) {
+        if (!capability.isString() || capability.toString().trimmed().isEmpty()
+            || capability.toString().size() > 64)
+            return fail(QStringLiteral("MANIFEST_CAPABILITIES_INVALID"));
     }
     // 页面 schema 版本：宿主在加载前就要拒绝不兼容页面，
     // 而不是等 QML 运行时报一堆绑定错误。缺省视为 1（存量模块兼容）。
@@ -81,7 +111,7 @@ bool verifyManifest(const QJsonObject &m, int id, const QString &directory, QStr
 }  // namespace
 
 bool ModuleManager::load(const QString &session, int id, const QString &directory,
-                         const QJsonObject &transport) {
+                         const QJsonObject &transport, bool *pending, bool refresh) {
     auto fail = [this, &session](const QString &s) { emit error(session, s); return false; };
     if (instances_.contains(session)) return fail(QStringLiteral("duplicate session"));
 
@@ -94,11 +124,20 @@ bool ModuleManager::load(const QString &session, int id, const QString &director
     QString manifestError;
     if (!verifyManifest(m, id, directory, &manifestError)) return fail(manifestError);
 
+    // v3：data_schema 已是加载前置条件（verifyManifest 缺它直接返回
+    // MANIFEST_SCHEMA_MISSING）。这里再解析一次，是为了在任何模块代码被加载前
+    // 拒绝“声明存在但格式非法”的包，而不是等到运行时写入才报错。
+    QString schemaError;
+    const DataSchema schema = DataSchema::parseManifest(m, &schemaError);
+    if (schema.status() == DataSchema::Status::Invalid)
+        return fail(QStringLiteral("data_schema invalid: ") + schemaError);
+
     auto i = QSharedPointer<Instance>::create();
     i->owner = this;
     i->session = session;
     i->directory = directory;
     i->manifest = m;
+    i->dataSchema = schema;
 
     if (inProcessMode()) {
         // 回退路径：同进程 QLibrary。保留是为了既有测试与开发调试，
@@ -124,7 +163,8 @@ bool ModuleManager::load(const QString &session, int id, const QString &director
         if (version() != PI_MODULE_API_VERSION || QJsonDocument::fromJson(embedded()).object() != m) {
             i->library->unload();
             delete i->library;
-            return fail(QStringLiteral("embedded manifest/ABI differs"));
+            // 方案 §3.7：旧 .so（api_version 不匹配）用契约错误码拒载。
+            return fail(QStringLiteral("ABI_VERSION_MISMATCH"));
         }
         i->services = {PI_MODULE_API_VERSION, i.data(), sendControl, sendData, publishAction,
                        publishEvent, dataDirectory,
@@ -152,10 +192,31 @@ bool ModuleManager::load(const QString &session, int id, const QString &director
     i->worker = new security::ModuleWorkerClient(this);
     connect(i->worker, &security::ModuleWorkerClient::eventReceived, this,
             [this, session](const QString &type, const QString &json) { emit event(session, type, json); });
+    // 插件 → 模块设备的下行链路：worker 把 pi_host_services.send_data 的帧报上来，
+    // 这里交给会话的传输层（ConnectionManager::send 的 data 事件）。
+    // 少了这条，插件的 enable/disable/命令类动作永远到不了设备。
+    connect(i->worker, &security::ModuleWorkerClient::downlinkRequested, this,
+            [this, session](int transport, const QByteArray &payload) {
+        auto it = instances_.value(session);
+        if (!it || it->stopping || !it->owner || !it->owner->sender) return;
+        const quint8 t = quint8(transport > 0 ? transport : 2);
+        if (!it->owner->sender(session, t, payload))
+            emit error(session, QStringLiteral("业务下行被拒绝：会话未就绪"));
+    });
     connect(i->worker, &security::ModuleWorkerClient::workerExited, this,
             [this, session](int code) {
         // worker 崩溃不得带崩宿主：只报告，由上层决定是否重连。
         emit error(session, QStringLiteral("worker exited with code %1").arg(code));
+    });
+    // §E-1：加载结果是异步的；宿主不再阻塞等 IPC。
+    connect(i->worker, &security::ModuleWorkerClient::started, this,
+            [this, session, refresh](bool ok, const QString &code) {
+        emit loaded(session, ok, code, refresh);
+    });
+    connect(i->worker, &security::ModuleWorkerClient::requestFailed, this,
+            [this, session](const QString &op, const QString &code) {
+        // 写帧成功但 worker 拒绝：数据/动作失败必须可见，不能静默。
+        emit error(session, QStringLiteral("worker request failed (%1): %2").arg(op, code));
     });
     if (!appNetworkBroker_ && networkGate_) {
         appNetworkBroker_ = new AppNetworkBroker(
@@ -164,6 +225,19 @@ bool ModuleManager::load(const QString &session, int id, const QString &director
             }, this);
     }
     const QString packageId = m.value(QStringLiteral("id")).toString();
+    // 设备直连模块：把它的数据面地址登记进网络白名单。地址来自宿主持有的
+    // 配对文件（transport 的 device_host/device_port），插件自己无法写入，
+    // 因此既不是「放开私网」也不是「模块自报地址」。
+    {
+        const QString deviceHost = transport.value(QStringLiteral("device_host")).toString();
+        const int devicePort = transport.value(QStringLiteral("device_port")).toInt(0);
+        // 白名单按 **session（instance）** 登记：broker 的 appId 就是它
+        // （见下面的 requestSync(session, …)），用 packageId 登记会永远命中不了。
+        if (appNetworkBroker_ && !deviceHost.isEmpty() && devicePort > 0
+            && devicePort <= 65535)
+            appNetworkBroker_->allowDeviceHost(session, deviceHost, quint16(devicePort),
+                                               transport.value(QStringLiteral("pin_sha256")).toString());
+    }
     i->worker->setAppRequestHandler([this, session, packageId](const QJsonObject &body) {
         QJsonObject result;
         auto fail = [&result](const QString &message) {
@@ -209,9 +283,11 @@ bool ModuleManager::load(const QString &session, int id, const QString &director
     if (!i->worker->start(session, libraryPath, transport)) {
         const QString reason = i->worker->lastError();
         delete i->worker;
+        i->worker = nullptr;
         return fail(QStringLiteral("worker start failed: %1").arg(reason));
     }
     instances_.insert(session, i);
+    if (pending) *pending = true;
     return true;
 }
 
@@ -220,7 +296,7 @@ void ModuleManager::unload(const QString &session) {
     if (!i || i->stopping) return;
     i->stopping = true;
     if (i->worker) {
-        i->worker->stop(session);
+        i->worker->stop();
         delete i->worker;
         i->worker = nullptr;
     }
@@ -296,6 +372,12 @@ QJsonObject ModuleManager::manifest(const QString &session) const {
     return i ? i->manifest : QJsonObject{};
 }
 
+DataSchema ModuleManager::dataSchema(const QString &session) const
+{
+    auto i = instances_.value(session);
+    return i ? i->dataSchema : DataSchema{};
+}
+
 QString ModuleManager::packageVersion(const QString &session) const {
     auto i = instances_.value(session);
     if (!i) return {};
@@ -332,6 +414,16 @@ int ModuleManager::sendData(void *c, uint8_t t, const uint8_t *p, uint32_t n) {
 }
 
 void ModuleManager::publishAction(const char *action, const char *text) {
+    // 已知缺口（用户决策：先标注，不打通）：模块主动通知宿主的动作事件当前
+    // 只写一条日志，不会到达任何会话、界面或 QML。
+    //   · worker 模式更彻底：module_worker_main.cpp 里的 publishAction 是空实现，
+    //     事件被直接丢弃、连日志都没有 —— **两种模式行为不一致**。
+    //   · 对比 publish_event：worker 模式下它走 reportState IPC 到宿主，是通的；
+    //     断的只有 publish_action。
+    //   · 方向别搞混：manifest 的 actions 是「宿主渲染按钮 → 调模块
+    //     pi_module_action」（宿主→模块，这条通）；publish_action 是
+    //     「模块 → 宿主」，当前无通路。
+    // 模块若需要用户可点的操作，请在 manifest 的 actions 里声明，由宿主驱动。
     qInfo("plugin action: %s (%s)", action ? action : "", text ? text : "");
 }
 

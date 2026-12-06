@@ -10,7 +10,7 @@
 
 ## 0. 为什么需要你先裁决
 
-`docs/devdocs/04-dev-tasks-f-day1.md:68` 规定：
+早期开发日志（已移除）:68 规定：
 
 > 「握手字节布局、成熟协议/库、算法套件、KDF、nonce/AAD 编码和测试向量**须 D 提交、F 审核**，记录在 B-01；未关闭前 T-07 安全实现不可宣称可互操作。禁止自行拼接一个『看似 AEAD』的握手。」
 
@@ -247,7 +247,7 @@
 
 ### 6.3 T-05 ESP 半边：DR-06 已落地（本地未推送）
 
-`esp/S3_PiBridge_LinkIt_Host` 新增 `CONFIG_PBR_ISOLATION_BASELINE`（默认 y，保持当前诊断可用）。置 n 时 `pbr_handle_command` 编译期移除 ping/status 应答，改为回错误帧；两种配置均已用 ESP-IDF 5.5.4 实编通过（`PBR_ISOLATION_BASELINE=y` → 0xc6430 / 置 n → 0xc6240，分区余量 47%）。改动仅在本地克隆 `gggitj/ESP-Modular-Terminal-Service`，未推送、未建 PR。
+`esp/bridge/S3_PiBridge_LinkIt_Host` 新增 `CONFIG_PBR_ISOLATION_BASELINE`（默认 y，保持当前诊断可用）。置 n 时 `pbr_handle_command` 编译期移除 ping/status 应答，改为回错误帧；两种配置均已用 ESP-IDF 5.5.4 实编通过（`PBR_ISOLATION_BASELINE=y` → 0xc6430 / 置 n → 0xc6240，分区余量 47%）。改动仅在本地克隆 `gggitj/ESP-Modular-Terminal-Service`，未推送、未建 PR。
 
 **另发现**：`tests/run_host_tests.py` 生成的 `check_pins.c` stub 为 `int main(void) { return 0; }`，此前误读为 `0;` 导致的 `-Wunused-value` 失败**不成立**——已在 Linux 上以真实 stub 复现通过（rc=0）。DR-08 的条件中关于“引脚守卫测试必败”的说法撤回；该测试不可用的真实原因仍是 Windows-only（`<windows.h>`、`.exe`、MinGW 默认路径）。
 
@@ -319,7 +319,7 @@ PR #28 只在文档标注了 B-07。**裁决**：本轮只做受控核查（只�
 
 #### 6.7.1 只读扫描结果（2026-10-27，F）
 
-扫描对象：`module-devkit/artifacts/smart-planter-3.0.0/` 下 6 个被跟踪文件，共 1,190,076 字节。
+扫描对象：`module-devkit/artifacts/` 里的历史签名包（smart-planter-3.0.0）下 6 个被跟踪文件，共 1,190,076 字节。
 
 | 文件 | 结果 |
 |---|---|
@@ -333,14 +333,14 @@ PR #28 只在文档标注了 B-07。**裁决**：本轮只做受控核查（只�
 
 - `module_instance` = `pogo-device-test`（与 `CONFIG_APP_PI_DATA_INSTANCE` 默认值一致）
 - WiFi SSID = `PI_MODULE_NET`（与 Kconfig 默认值一致）
-- session token = 仓库 `archive/20261018-env-module-handover/README.md:273` 记录的测试 token
+- session token = 已移除的 2026-10-18 模块交接包 README:273 记录的测试 token
 - 静态地址 `192.168.50.2` / `255.255.255.0` / `192.168.50.1`
 
 **判定**：
 
 1. **不是私钥**：全文无 `BEGIN ... PRIVATE KEY` 块；签名私钥未入仓。
 2. **是有效测试凭据**：token 以明文常量编入固件并随仓库分发。任何拿到该固件的人可读出 token，进而对使用同一 token 的模块发起 `session_open`。
-3. **严重度低于"生产凭据泄漏"**：SSID/token/IP 与公开 Kconfig 默认值和公开 archive README 一致，不是本机独有秘密；且 `docs/devdocs/04-dev-tasks.md` §3 已要求 P0 使用不入库的私有 sdkconfig 与测试 token。
+3. **严重度低于"生产凭据泄漏"**：SSID/token/IP 与公开 Kconfig 默认值和公开 archive README 一致，不是本机独有秘密；且早期开发日志（已移除）§3 已要求 P0 使用不入库的私有 sdkconfig 与测试 token。
 4. **仍是发布阻塞**：只要该 token 在现网设备的私有 sdkconfig 中仍被使用，公开固件就等于公开凭据。**先确认该 token 是否仍在任何在役设备上使用**；若是，轮换后再谈历史清理。
 
 **下一步（需授权）**：确认在役设备 token → 需要则轮换 → 独立任务处理索引/历史。本轮不动 Git。
@@ -443,9 +443,11 @@ PR #28 只在文档标注了 B-07。**裁决**：本轮只做受控核查（只�
 | UID hex 大小写 | 都接受（`rc522.c` 实际发大写），校验时折叠，索引用原始字节 |
 | B-07 token | 记为未关闭风险，不阻塞本轮软件合并；轮换归固件任务 |
 
-### 7.5 状态
+### 7.5 状态（2026-11-10 回填）
 
-- **DR-01 仍未关闭**：D 需对修订 2 作技术签认。
-- **B-01 不关闭，T-07 不开工。**
-- T-05（Pi 侧校验器）本轮已完成并通过测试，不受 DR-01 阻塞。
+- **DR-01 已关闭**：D 于 2026-10-28 对修订 3 作技术签认（`D-SIGNOFF.md`），DR-01 的"D 技术签认"条件已满足。
+- **B-01 可关闭；T-07 已开工并落地**（实现见 `T-07-ACCEPTANCE-TESTS.md` §5）。
+- **但 T-07 未全量通过**：T07-08（Error 帧）与 `EventAckManager` 是明确缺口，见该文档 §5.2；不得把"已实现"读成"41 条全绿"。
+- T-05（Pi 侧校验器）已完成并通过测试，不受 DR-01 阻塞。
 - 本仓库无固件代码。分工：D/Z 只做软件，L 等软件完成后才动固件。
+- 原句"DR-01 仍未关闭、T-07 不开工"写于 D 签认之前，保留在修订历史里；**以本节为准**。

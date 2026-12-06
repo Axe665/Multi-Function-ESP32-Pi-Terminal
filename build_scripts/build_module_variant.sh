@@ -10,9 +10,9 @@ if [[ -z "$MODULE" || ( "$MODE" != "BLE" && "$MODE" != "LAN" ) || -z "$BUILD_DIR
     printf 'Usage: build_module_variant.sh MODULE BLE|LAN BUILD_DIR\n' >&2
     exit 2
 fi
-PROJECT="$ROOT/esp/modules/$MODULE"
+PROJECT="$ROOT/modules/$MODULE/esp"
 if [[ ! -d "$PROJECT" ]]; then
-    printf 'Unknown module: %s (no esp/modules/%s)\n' "$MODULE" "$MODULE" >&2
+    printf 'Unknown module: %s (no modules/%s/esp)\n' "$MODULE" "$MODULE" >&2
     exit 2
 fi
 if ! command -v idf.py >/dev/null 2>&1; then
@@ -50,4 +50,4 @@ PY
 
 exec idf.py -C "$PROJECT" -B "$BUILD_DIR" \
     -DSDKCONFIG="$MODE_SDKCONFIG" \
-    -DPI_MODULE_PACKAGE_DIR="$PI_MODULE_PACKAGE_DIR" build
+    -DPI_MODULE_PACKAGE_DIR="$PACKAGE_DIR" build

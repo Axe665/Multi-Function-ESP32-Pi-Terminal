@@ -55,7 +55,7 @@ payload: s16le PCM
 
 ### 设计合规
 
-- 复用 `SettingsGroup`/`CarButton`/`CarText`/`MaterialIcon` 与 `Theme` token，热区 ≥ `Theme.hit`
+- 复用 `SettingsSection`/`SettingsRow`/`CarButton`/`CarText`/`MaterialIcon` 与 `Theme` token，热区 ≥ `Theme.hit`
 - 弹窗是 `Overlay` 上的 `Popup`，不新建 Window；无新模糊算法；文案全走 `I18n.t()`
 
 ## 给后续开发的语音接口
@@ -100,7 +100,7 @@ cmake --build build --parallel 4
 | 作者约束 | 本实现的处理 |
 | :--- | :--- |
 | 不新建全局 UI 层 / Window | 音色页是普通 section 13；弹窗全部挂在 `Overlay.overlay` |
-| 复用组件与 Theme token、热区 ≥48px | 只用 `SettingsGroup`/`CarButton`/`CarText`/`MaterialIcon`；`Theme.hit` 下限 |
+| 复用组件与 Theme token、热区 ≥48px | 只用 `SettingsSection`/`SettingsRow`/`CarButton`/`CarText`/`MaterialIcon`；`Theme.hit` 下限 |
 | 不新增模糊/渲染算法 | 未触碰 `CachedBlur`/`BlurCache`/窗口背景 |
 | 文案全走 I18n | 新增字符串中英均有；`win.announce` 不拼 shell |
 | 播报降音范围 | 仅 `MusicPlayer`/`VideoPlayer` 乘 `mediaGain`；铃声不受影响 |

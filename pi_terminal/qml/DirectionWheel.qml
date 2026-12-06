@@ -6,6 +6,10 @@ Item {
     id: root
     implicitWidth: 184
     implicitHeight: 184
+    // 宿主（BrowserWheel/Main.qml）会传这个值。上游本体没有它，这里只做
+    // 接口兼容、不参与任何逻辑——回退时保留声明，避免 "Cannot assign to
+    // non-existent property" 而不得不改宿主。
+    property real uiScale: 1
     property real deadZone: 0.16
     property real offsetX: 0
     property real offsetY: 0

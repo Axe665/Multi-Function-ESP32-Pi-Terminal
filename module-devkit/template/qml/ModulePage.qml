@@ -1,5 +1,4 @@
 import QtQuick
-import "components"
 
 // 模块页面通用模板：结构与信息层级参照智能花盘（examples/smart-planter），
 // 但**不写死任何颜色**——全部颜色来自宿主注入的 hostTheme，因此同一份页面
@@ -53,7 +52,7 @@ Rectangle {
 
     // =========================================================== 模块配置
     // ↓↓↓ 新模块主要改这一段 ↓↓↓
-    property string kicker: "MODULE / @MODULE_NAME@"
+    property string kicker: "MODULE / 模块名"
     property string headline: "一句话说明这个模块在观察什么"
     property string heroNote: "这里写这段数据的适用边界：测的是什么、不测什么、别据此推断什么。"
     property string heroCaption: "我的设备"
@@ -72,40 +71,14 @@ Rectangle {
     // 主视觉插槽：给一个 Component 就替换默认占位图形。
     property Component heroVisual: null
 
-    // 趋势区：留空 trendField 即整块隐藏。series() 返回 [{t,v,min,max}]。
-    property bool showTrend: true
-    property string trendField: "value_a"
-    property string trendUnit: ""
-    property double trendSpanMs: 6 * 3600 * 1000
-    property double trendStepMs: 15 * 60 * 1000
-
     // ↑↑↑ 到这里为止 ↑↑↑
 
     // =========================================================== 数据
     property var latest: ({})          // 最近一条 sample 记录
-    property string storeMessage: ""   // 手动保存结果
     property real lastSeenMs: 0
-    property var trendPoints: []
-    property double clock: Date.now()
-    readonly property bool hosted: typeof appData !== "undefined" && appData
-    readonly property bool demoMode: !hosted
-    readonly property bool deviceOnline: lastSeenMs > 0 && (clock - lastSeenMs) < 15000
-    readonly property bool dataReady: hosted && appData.ready
-    readonly property bool schemaReady: hosted && appData.schemaReady
-    readonly property string statusKind: !hosted ? "empty"
-        : (appData.lastError ? "error" : "")
-        || (!dataReady ? "loading" : "")
-        || (!latest || latest.received_at === undefined ? "empty" : "")
-        || (typeof sessionModel !== "undefined" && sessionModel
-            && (sessionModel.online === false || sessionModel.connected === false) ? "offline" : "")
-        || (deviceOnline ? "live" : "stale")
-    readonly property string statusText: !hosted ? "演示数据 · 未连接宿主"
-        : appData.lastError ? "数据接口错误"
-        : !dataReady ? "等待宿主就绪"
-        : !latest || latest.received_at === undefined ? "还没有读数"
-        : (typeof sessionModel !== "undefined" && sessionModel
-           && (sessionModel.online === false || sessionModel.connected === false)) ? "设备离线"
-        : deviceOnline ? "实时监测中" : "数据已过期"
+    readonly property bool deviceOnline: lastSeenMs > 0 && (Date.now() - lastSeenMs) < 15000
+    readonly property bool dataReady: typeof appData !== "undefined" && appData && appData.ready
+    readonly property bool schemaReady: typeof appData !== "undefined" && appData && appData.schemaReady
 
     function number(v) {
         return (v === null || v === undefined || typeof v === "boolean") ? NaN : Number(v)
@@ -119,6 +92,63 @@ Rectangle {
         return ms > 0 ? new Date(ms).toLocaleString(Qt.locale("zh_CN"), "MM-dd hh:mm:ss") : "尚未收到数据"
     }
 
+    // 设备上行来的最新一帧。宿主把模块 publish 的 payload 放进 sessionModel.data，
+    // 但这只是「给页面看的镜像」，不是数据库。
+    readonly property var incoming: sessionModel ? sessionModel.data : ({})
+    property string storeMessage: ""
+
+    // =========================================================== 落库
+    // 为什么必须由页面写：宿主收到模块的 sample 事件后只更新 sessionModel.data
+    // 供界面显示，**不会**自动写进 module_records。页面不 append，下面的
+    // appData.query() 就永远是空的 —— 曲线、建议链路、端→边遥测全都无从谈起。
+    // 这是新模块最容易漏、且不会报任何错的一步。
+    function sampleFields() {
+        const d = page.incoming || ({})
+        const fields = ({})
+        for (let i = 0; i < page.metrics.length; ++i) {
+            const key = page.metrics[i].key
+            const value = d[key]
+            if (value === undefined || value === null) continue
+            if (typeof value === "boolean") { fields[key] = value; continue }
+            const n = Number(value)
+            if (isFinite(n)) fields[key] = n
+        }
+        return fields
+    }
+    function appendSample(silent) {
+        if (!page.dataReady) return false
+        const fields = page.sampleFields()
+        if (Object.keys(fields).length === 0) {
+            if (!silent) page.storeMessage = "这一帧还没有可用字段"
+            return false
+        }
+        const result = appData.append(sampleRecord, fields)
+        const ok = !!(result && result.ok)
+        if (!silent) {
+            page.storeMessage = ok
+                ? ("已记录一帧 · " + new Date().toLocaleTimeString(Qt.locale("zh_CN"), "hh:mm:ss"))
+                : ("记录失败：" + ((result && result.error) || "未知原因"))
+        }
+        return ok
+    }
+
+    // 自动采样：页面开着就每 30 s 写一帧。
+    // 30 s 的依据：宿主规则引擎的窗口是 5 分钟、min_samples 默认 3，
+    // 30 s 一帧意味着开满 90 s 就能满足最小样本数；再密只是空转，再疏则
+    // 开一分钟还凑不够一条规则。
+    property double lastAutoSampleMs: 0
+    Timer {
+        interval: 30000
+        repeat: true
+        running: page.visible && page.dataReady
+        onTriggered: {
+            const now = Date.now()
+            if (now - page.lastAutoSampleMs < 25000) return
+            page.lastAutoSampleMs = now
+            page.appendSample(true)
+        }
+    }
+
     // 轮询最近一行。模块页没有推送机制，靠定时 query 取最新记录；
     // 间隔不要小于上报周期的 2 倍，否则只是空转。
     function refreshLatest() {
@@ -128,45 +158,7 @@ Rectangle {
             latest = rows[0]
             lastSeenMs = Number(rows[0].received_at || 0)
         }
-        refreshTrend()
     }
-
-    function refreshTrend() {
-        if (!dataReady || trendField === "") return
-        trendPoints = appData.series(sampleRecord, trendField, trendSpanMs, trendStepMs)
-    }
-
-    // DB API 写路径：显式保存最近一行，返回 {ok,error}；不自动每秒写入。
-    function persistLatest() {
-        if (!dataReady) { storeMessage = "未连接宿主数据接口"; return }
-        const a = number(latest.value_a), b = number(latest.value_b), c = number(latest.value_c)
-        if (!isFinite(a) && !isFinite(b) && !isFinite(c)) {
-            storeMessage = "没有可保存的读数"
-            return
-        }
-        const fields = { "online": latest.online === true }
-        if (isFinite(a)) fields.value_a = a
-        if (isFinite(b)) fields.value_b = b
-        if (isFinite(c)) fields.value_c = c
-        const result = appData.append(sampleRecord, fields)
-        storeMessage = result && result.ok
-            ? "已保存最近一行"
-            : "保存失败：" + (result && result.error ? result.error : (appData.lastError || "未知原因"))
-    }
-
-    // 脱离宿主单独打开时用演示数据，先验收布局；接上宿主后自动改用真实数据。
-    function loadDemo() {
-        latest = { value_a: 24.6, value_b: 61.2, value_c: 720, online: true, received_at: Date.now() }
-        lastSeenMs = latest.received_at
-        const out = [], end = Date.now(), step = 15 * 60000
-        for (let i = 23; i >= 0; --i) {
-            const v = 22 + 2.4 * Math.sin(i / 4)
-            out.push({ t: end - i * step, v: v, min: v - 0.6, max: v + 0.6 })
-        }
-        trendPoints = out
-    }
-
-    Component.onCompleted: { if (demoMode) loadDemo() }
 
     Timer {
         interval: 3000
@@ -174,13 +166,6 @@ Rectangle {
         running: page.dataReady
         triggeredOnStart: true
         onTriggered: page.refreshLatest()
-    }
-
-    Timer {
-        interval: 1000
-        repeat: true
-        running: true
-        onTriggered: page.clock = Date.now()
     }
 
     // =========================================================== 建议
@@ -354,7 +339,7 @@ Rectangle {
                 spacing: u * 12
 
                 Column {
-                    width: parent.width - statusBadge.implicitWidth - u * 12
+                    width: parent.width - u * 160
                     spacing: u * 5
                     Text {
                         text: page.kicker
@@ -373,11 +358,17 @@ Rectangle {
                     }
                 }
 
-                StateBadge {
-                    id: statusBadge
-                    theme: page.theme
-                    kind: page.statusKind
-                    text: page.statusText
+                Rectangle {
+                    width: u * 148
+                    height: u * 48
+                    radius: u * 24
+                    color: page.deviceOnline ? accentVeil(0.20) : veil(0.10)
+                    Text {
+                        anchors.centerIn: parent
+                        text: page.deviceOnline ? "实时监测中" : "等待新数据"
+                        color: page.deviceOnline ? cAccent : veil(0.75)
+                        font.pixelSize: u * 15
+                    }
                 }
             }
 
@@ -489,83 +480,50 @@ Rectangle {
 
                 Repeater {
                     model: page.metrics
-                    delegate: MetricTile {
+                    delegate: Rectangle {
                         width: (metricGrid.width - (metricGrid.columns - 1) * metricGrid.spacing) / metricGrid.columns
                         height: u * 96
-                        theme: page.theme
-                        label: modelData.label
-                        value: page.format(page.latest[modelData.key], 1)
-                        unit: modelData.unit
-                        note: modelData.note
-                    }
-                }
-            }
+                        radius: u * 16
+                        color: veil(0.06)
+                        border.width: u * 1
+                        border.color: veil(0.08)
 
-            // ---- 趋势卡：trendField 为空时整块隐藏 ----
-            Rectangle {
-                visible: page.showTrend && page.trendField !== ""
-                width: parent.width
-                height: u * 250
-                radius: u * 22
-                color: cSurface
-                border.width: u * 1
-                border.color: veil(0.10)
+                        Column {
+                            x: u * 14
+                            y: u * 12
+                            width: parent.width - u * 28
+                            spacing: u * 4
 
-                Column {
-                    anchors.fill: parent
-                    anchors.margins: u * 16
-                    spacing: u * 8
-
-                    Row {
-                        width: parent.width
-                        spacing: u * 8
-                        Text {
-                            width: parent.width - spanLabel.implicitWidth - saveButton.width - u * 16
-                            text: "最近趋势 · " + page.trendField
-                            color: cForeground
-                            font.pixelSize: u * 16
-                            font.bold: true
-                            elide: Text.ElideRight
-                        }
-                        Rectangle {
-                            id: saveButton
-                            width: 96 * u; height: 44 * u; radius: 12 * u
-                            opacity: page.dataReady ? 1 : 0.45
-                            color: accentVeil(0.18)
-                            border.width: u
-                            border.color: accentVeil(0.55)
                             Text {
-                                anchors.centerIn: parent
-                                text: "保存读数"
-                                color: cForeground
-                                font.pixelSize: u * 13
+                                text: modelData.label
+                                color: veil(0.62)
+                                font.pixelSize: u * 12
                             }
-                            MouseArea {
-                                anchors.fill: parent
-                                enabled: page.dataReady
-                                onClicked: page.persistLatest()
-                                Accessible.name: "保存最近一行模块读数"
+                            Row {
+                                spacing: u * 4
+                                Text {
+                                    text: page.format(page.latest[modelData.key], 1)
+                                    color: cForeground
+                                    font.pixelSize: u * 24
+                                    font.bold: true
+                                }
+                                Text {
+                                    text: modelData.unit
+                                    color: veil(0.60)
+                                    font.pixelSize: u * 12
+                                    anchors.bottom: parent.bottom
+                                    anchors.bottomMargin: u * 4
+                                }
+                            }
+                            Text {
+                                width: parent.width
+                                text: modelData.note
+                                color: veil(0.50)
+                                font.pixelSize: u * 11
+                                elide: Text.ElideRight
+                                maximumLineCount: 1
                             }
                         }
-                        Text {
-                            id: spanLabel
-                            text: page.trendSpanMs >= 86400000
-                                  ? Math.round(page.trendSpanMs / 86400000) + " 天"
-                                  : Math.round(page.trendSpanMs / 3600000) + " 小时"
-                            color: veil(0.55)
-                            font.pixelSize: u * 12
-                        }
-                    }
-
-                    TrendChart {
-                        width: parent.width
-                        height: parent.height - u * 30
-                        theme: page.theme
-                        points: page.trendPoints
-                        unit: page.trendUnit
-                        spanMs: page.trendSpanMs
-                        endTime: page.lastSeenMs
-                        emptyText: "还没有趋势数据"
                     }
                 }
             }
@@ -576,13 +534,10 @@ Rectangle {
                 wrapMode: Text.Wrap
                 font.pixelSize: u * 12
                 color: veil(0.50)
-                text: page.storeMessage !== "" ? page.storeMessage
-                      : page.demoMode
-                        ? "演示数据 · 未连接宿主；接入后改为 appData.query('" + page.sampleRecord + "')"
-                        : page.schemaReady
-                        ? "最后更新：" + page.receivedText()
-                          + "   ·   记录名 " + page.sampleRecord + " 已在 data_schema 中声明"
-                        : "宿主未就绪或 data_schema 未加载；检查 manifest.json 的 platform_api 与 data_schema 字段"
+                text: page.schemaReady
+                      ? "最后更新：" + page.receivedText()
+                        + "   ·   记录名 " + page.sampleRecord + " 已在 data_schema 中声明"
+                      : "宿主未就绪或 data_schema 未加载；检查 manifest.json 的 platform_api 与 data_schema 字段"
             }
         }
     }

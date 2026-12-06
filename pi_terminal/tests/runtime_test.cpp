@@ -355,12 +355,53 @@ private slots:
     }
     void rejectsIllegalTransitions() {
         SessionStateMachine machine; QSignalSpy states(&machine, &SessionStateMachine::changed);
+        // 插件模块的路径：attached 不能直接 ready（必须先下载/校验/加载）。
         machine.request("ready", "must not bypass verification"); QTest::qWait(30); QCOMPARE(states.count(), 0);
         for (const auto *name : {"connecting", "downloading_package", "awaiting_trust", "loading_plugin", "ready", "contact_detached", "ready", "disconnecting", "unloading", "closed"}) {
             machine.request(name, name); QTRY_VERIFY(!states.isEmpty()); QCOMPARE(states.takeLast().first().toString(), QString(name));
         }
         machine.request("ready", "cannot resurrect"); QTest::qWait(30); QCOMPARE(states.count(), 0);
     }
+
+    // 设备直连模块（自带业务服务端）没有包要下载、没有插件要加载：
+    // 它的会话必须能从 attached 直接进 ready，否则这类模块永远接不进来。
+    // 这条边**只**对直连会话开放，插件模块仍被 rejectsIllegalTransitions 覆盖。
+    void deviceDirectReachesReadyFromAttached() {
+        SessionStateMachine machine(nullptr, /*deviceDirect=*/true);
+        QSignalSpy states(&machine, &SessionStateMachine::changed);
+        QVERIFY(machine.request("ready", "device-direct module"));
+        QTRY_COMPARE(states.count(), 1);
+        QCOMPARE(states.takeLast().first().toString(), QStringLiteral("ready"));
+        // 直连会话也不该凭空跳到下载/安装态。
+        QVERIFY(!machine.request("downloading_package", "no package lane"));
+    }
+
+    // §E-2：install() 会用 installing_package，它必须在状态表与合法边里，
+    // 否则事件被 QStateMachine 静默丢弃（安装几秒内 UI 状态不更新）。
+    void installingPackageIsRegistered() {
+        SessionStateMachine machine; QSignalSpy states(&machine, &SessionStateMachine::changed);
+        // attached → connecting → downloading_package → installing_package
+        for (const auto *name : {"connecting", "downloading_package", "installing_package"}) {
+            QVERIFY2(machine.request(name, name), name);
+            QTRY_VERIFY(!states.isEmpty());
+            QCOMPARE(states.takeLast().first().toString(), QString(name));
+        }
+        // 安装成功 → loading_plugin；必须是一条合法边。
+        QVERIFY(machine.request("loading_plugin", "install done"));
+        QTRY_COMPARE(states.count(), 1);
+        QCOMPARE(states.takeLast().first().toString(), QStringLiteral("loading_plugin"));
+    }
+
+    // §E-2：非法/未注册的迁移必须返回 false（调用方据此告警），
+    // 而不是"返回 void、事件被静默丢弃"。
+    void requestReportsRejectedTransitions() {
+        SessionStateMachine machine; QSignalSpy states(&machine, &SessionStateMachine::changed);
+        QVERIFY(!machine.request("ready", "must not bypass verification"));
+        QVERIFY(!machine.request("not_a_state", "unregistered"));
+        QTest::qWait(30);
+        QCOMPARE(states.count(), 0);
+    }
+
     void chunkIdentityAndBounds() {
         PackageReceiver receiver; QSignalSpy requests(&receiver, &PackageReceiver::request), errors(&receiver, &PackageReceiver::failed);
         receiver.start("python3", "unused", "unused", 128);
@@ -390,6 +431,10 @@ private slots:
     void pageSettingsArePrefixScoped() {
         QStandardPaths::setTestModeEnabled(true);
         SystemTools tools;
+        // 页面设置自 e9e3116 起是「每用户」的：没有活动用户时 settingsWrite
+        // 会 fail-closed 返回 false（未登录不持久化）。测试必须显式给一个用户，
+        // 否则白名单外的断言全是假红——这正是它静默红了 10 天的原因。
+        tools.setActiveUserId(QStringLiteral("page-settings-test"));
         const QString key = "time/test-" + QUuid::createUuid().toString(QUuid::WithoutBraces);
         QVERIFY(tools.settingsWrite(key, "{\"hour\":7}"));
         const QString weatherKey = "weather/test-" + QUuid::createUuid().toString(QUuid::WithoutBraces);

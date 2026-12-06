@@ -32,9 +32,11 @@ private slots:
         const QJsonObject policy = NetPolicy::build(gate);
         QCOMPARE(policy.value(QStringLiteral("version")).toInt(), NetChannels::PolicyVersion);
         const QJsonObject channels = policy.value(QStringLiteral("channels")).toObject();
-        QCOMPARE(channels.size(), 6);
+        // 方案 §4.7：第 7 通道 advice；第 8 通道 pet（桌宠资源下载，2026-12 补）。
+        QCOMPARE(channels.size(), 8);
         for (const char *name : {NetChannels::Browser, NetChannels::Music, NetChannels::Tv,
-                                 NetChannels::Qml, NetChannels::TimeSync, NetChannels::Updates}) {
+                                 NetChannels::Qml, NetChannels::TimeSync, NetChannels::Updates,
+                                 NetChannels::Advice, NetChannels::Pet}) {
             QVERIFY2(channels.contains(QString::fromLatin1(name)), name);
             const QJsonObject entry = channels.value(QString::fromLatin1(name)).toObject();
             QCOMPARE(entry.size(), 1);
@@ -42,12 +44,40 @@ private slots:
         }
     }
 
+    void petChannelDefaultsToDeny()
+    {
+        // 桌宠下载走独立通道，默认必须是拒绝：它能把任意 Spine 模型拉进本地，
+        // 属于“需要用户显式授权”的能力，不能跟着总开关自动放开。
+        NetworkGate gate;
+        gate.setEnabled(true);
+        QVERIFY(!gate.permits(NetworkGate::Purpose::Pet));
+        gate.setPetAllowed(true);
+        QVERIFY(gate.permits(NetworkGate::Purpose::Pet));
+        gate.setEnabled(false);
+        QVERIFY(!gate.permits(NetworkGate::Purpose::Pet));
+    }
+
     void defaultIsDenyEverywhere()
     {
+        // 产品决策（覆盖 §4.7 对 advice 的默认关闭）：云推理要求「边存在即自动
+        // 上报」，所以 advice 是唯一默认放行的通道。其余六个通道仍默认拒绝，
+        // 且 NetworkPolicy::defaults()（策略文件损坏时的回落）仍是全拒。
         NetworkGate gate;
         const QJsonObject channels = NetPolicy::build(gate).value(QStringLiteral("channels")).toObject();
-        for (auto it = channels.begin(); it != channels.end(); ++it)
-            QCOMPARE(it.value().toObject().value(QStringLiteral("enabled")).toBool(), false);
+        for (auto it = channels.begin(); it != channels.end(); ++it) {
+            const bool expected = it.key() == QLatin1String("advice");
+            QCOMPARE(it.value().toObject().value(QStringLiteral("enabled")).toBool(), expected);
+        }
+        for (const NetworkPolicy::AppPolicy &app : NetworkPolicy::defaults().apps)
+            QCOMPARE(app.enabled, false);
+    }
+
+    void initialPolicyOnlyEnablesAdvice()
+    {
+        for (const NetworkPolicy::AppPolicy &app : NetworkPolicy::initialPolicy().apps) {
+            const bool expected = app.id == QLatin1String("advice");
+            QCOMPARE(app.enabled, expected);
+        }
     }
 
     void weatherAndTimeSyncDoNotFollowEachOther()
@@ -148,7 +178,7 @@ private slots:
         QVERIFY2(NetworkPolicy::writeFile(path, root, &error), qPrintable(error));
         const NetworkPolicy::Policy loaded = NetworkPolicy::loadFile(path, &error);
         QVERIFY(error.isEmpty());
-        QCOMPARE(loaded.apps.size(), 6);
+        QCOMPARE(loaded.apps.size(), 7);
         for (const NetworkPolicy::AppPolicy &app : loaded.apps)
             if (app.id == QStringLiteral("time")) QVERIFY(app.enabled);
         QCOMPARE(loaded.modules.size(), 1);

@@ -3,3 +3,6 @@
 cryptography>=41
 Pillow>=10
 numpy>=1.24
+
+# 契约校验（P0 contracts/，仅开发/测试）
+jsonschema>=4.18

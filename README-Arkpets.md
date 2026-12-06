@@ -18,4 +18,4 @@ bash pi_terminal/scripts/run-arkpets-preview.sh
 
 技术说明、完整终端启动方法及本机测试命令见 [docs/arkpets-local.md](docs/arkpets-local.md)。
 
-人物素材仅用于本机非商业验证，授权和来源见 [素材说明](pi_terminal/assets/arkpets/NOTICE.md)。置顶指终端内部页面，不是操作系统其他窗口。
+人物素材仅用于本机非商业验证，授权和来源见 [素材说明](resources/arkpets/NOTICE.md)。置顶指终端内部页面，不是操作系统其他窗口。

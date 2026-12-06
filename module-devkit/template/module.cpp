@@ -12,13 +12,9 @@
 //   3. 业务数据一律走 pi_module_sdk::publish，且记录名必须已写进 data_schema。
 //      写成 schema 里没有的名字，宿主的 DataSchema 直接丢弃，不报错。
 //
-// 本文件把固件每秒上报的 JSON 转成 sample.demo 记录；真实模块在这里做协议解析。
+// 设备数据请参考 examples/ 下的完整范例；本文件只示范最小可用的骨架。
 #include "pi_module_sdk.h"
 #include "module_manifest.h"
-
-#include <QDateTime>
-#include <QJsonDocument>
-#include <QJsonObject>
 
 #include <string>
 
@@ -47,9 +43,6 @@ extern "C" int pi_module_on_attach(pi_module_handle_t *module, const char *trans
     module->attached = true;
     pi_module_sdk::log(module->host, 2,
                        std::string("attached: ") + (transport_json ? transport_json : "{}"));
-    const QJsonObject ready{{QStringLiteral("at"), double(QDateTime::currentMSecsSinceEpoch())}};
-    pi_module_sdk::publish(module->host, "event.module_ready",
-                           QJsonDocument(ready).toJson(QJsonDocument::Compact).toStdString());
     return 0;
 }
 
@@ -57,23 +50,26 @@ extern "C" void pi_module_on_transport_connected(pi_module_handle_t *module, uin
     if (module) module->transport = transport;
 }
 
-// 设备侧上行的原始字节：解析固件的 JSON，按 data_schema 发布结构化记录。
+// 设备侧上行的原始字节。返回 0 表示已消费。
+// 真正的模块通常在这里解析帧，再用 publish 把结构化记录交给宿主。
 extern "C" int pi_module_on_data(pi_module_handle_t *module, uint8_t transport,
                                  const uint8_t *payload, uint32_t payload_length) {
-    if (!module || (!payload && payload_length)) return -1;
+    if (!module || !payload) return -1;
     (void)transport;
-    const QJsonDocument document =
-        QJsonDocument::fromJson(QByteArray(reinterpret_cast<const char *>(payload), int(payload_length)));
-    if (!document.isObject()) return -1;
-
-    QJsonObject sample = document.object();
-    QJsonObject record;
-    for (const char *key : {"value_a", "value_b", "value_c"}) {
-        if (sample.contains(QLatin1String(key))) record.insert(QLatin1String(key), sample.value(QLatin1String(key)));
-    }
-    record.insert(QStringLiteral("online"), true);
-    pi_module_sdk::publish(module->host, "sample.demo",
-                           QJsonDocument(record).toJson(QJsonDocument::Compact).toStdString());
+    // 模板没有真实传感器，就把「这一帧多大」当成演示数据发上去。目的很具体：
+    // 让你 init 出来的模块一装上就能看到「设备 → 模块 → 页面 → 数据库」这条
+    // 链路是通的，而不是对着一个永远空着的页面猜哪一段断了。
+    //
+    // 关键边界：publish 只是「上行一条记录」，宿主**不会**替你落库 ——
+    // 真正写进 module_records 的是模块页里的 appData.append(...)，
+    // 见 qml/ModulePage.qml 的 appendSample() 与自动采样 Timer。
+    // 少了那一步，页面曲线、建议链路、端→边遥测就全都永远是空的。
+    const unsigned size = static_cast<unsigned>(payload_length);
+    const std::string sample =
+        "{\"value_a\":" + std::to_string(size % 100) +
+        ",\"value_b\":" + std::to_string(size % 7) +
+        ",\"value_c\":1.0,\"online\":true}";
+    pi_module_sdk::publish(module->host, "sample.demo", sample);
     return 0;
 }
 

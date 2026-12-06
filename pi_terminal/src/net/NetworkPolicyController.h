@@ -6,6 +6,8 @@
 #include <QVariantList>
 #include <QVariantMap>
 
+class QProcess;
+class QTimer;
 class NetworkGate;
 namespace security { class SessionManager; }
 
@@ -45,15 +47,31 @@ public:
     // 重新读盘；失败时回到全拒绝，不保留上一份“看起来能用”的策略。
     Q_INVOKABLE void refresh();
     // 保存整份策略；pin 必须是当前管理员 PIN。
+    //
+    // 【已废弃】同步签名只为尚未迁移的旧调用点保留，内部转 saveAsync 后**立即
+    // 返回 ok=false**（实际结果稍后经 saveFinished 回传）。QML 必须改用
+    // saveAsync + onSaveFinished，否则会出现「实际保存成功但界面报失败」。
+    // 现存未迁移调用点：qml/NetworkPermissionsPage.qml（旧栈，宿主正在删除）、
+    // tests/network_policy_controller_test.cpp（测试要改成 QSignalSpy 等信号）。
     Q_INVOKABLE QVariantMap save(const QVariantList &apps, const QVariantList &modules,
                                  const QString &pin);
+    // 异步保存：立即返回；结果经 saveFinished 恰好回传一次。
+    // 管理员 PIN 重验走 KdfClient（不阻塞主线程），写盘走 QProcess::finished。
+    Q_INVOKABLE void saveAsync(const QVariantList &apps, const QVariantList &modules,
+                               const QString &pin);
 
 signals:
     void changed();
     void policyApplied();
+    // 异步保存结果。message 是可直接上屏的中文/本地化文案；成功时为空。
+    void saveFinished(bool ok, const QString &message);
 
 private:
-    bool writeViaHelper(const QJsonObject &root, QString *error);
+    void beginHelperWrite(const QJsonObject &root);
+    void finishSave(bool ok, const QString &message);
+    void onAdminReauth(bool ok, const QString &code);
+    static QString reauthMessage(const QString &code);
+    void cleanupHelper();
     void applyToGate();
     void setError(const QString &error);
 
@@ -64,4 +82,13 @@ private:
     NetworkPolicy::Policy policy_;
     security::SessionManager *session_ = nullptr;
     NetworkGate *gate_ = nullptr;
+
+    // ---- 异步保存流水线 ----
+    // 同一时刻只允许一次保存：UI 在保存期间禁用入口，这里再兜一层。
+    bool saving_ = false;
+    QVariantList pendingApps_;
+    QVariantList pendingModules_;
+    QProcess *helper_ = nullptr;
+    QTimer *helperTimeout_ = nullptr;
+    bool helperTimedOut_ = false;
 };

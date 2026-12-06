@@ -1,4 +1,5 @@
 #include "GstVideoItem.h"
+#include "i18n/Translations.h"
 
 #include "net/NetChannels.h"
 
@@ -220,7 +221,7 @@ private:
             (*texture)->setMagnificationFilter(QOpenGLTexture::Nearest);
             (*texture)->setWrapMode(QOpenGLTexture::ClampToEdge);
             if (!(*texture)->isCreated())
-                qWarning("GstVideoItem: 纹理创建失败 (%dx%d)", w, h);
+                qWarning().noquote() << i18n::t(QStringLiteral("GstVideoItem: 纹理创建失败 (%1x%2)")).arg(w).arg(h);
         }
         (*texture)->bind(unit);
         glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
@@ -279,7 +280,7 @@ private:
             || !program_->addShaderFromSourceCode(QOpenGLShader::Fragment,
                                                   useRg_ ? fragmentShaderRg : fragmentShader)
             || !program_->link()) {
-            qWarning("GstVideoItem: 着色器失败: %s", qPrintable(program_->log()));
+            qWarning().noquote() << i18n::t(QStringLiteral("GstVideoItem: 着色器失败: %1")).arg(program_->log());
             delete program_;
             program_ = nullptr;
             return false;
@@ -367,7 +368,7 @@ void GstPlayerWorker::start(const QString &url)
     pipeline_ = gst_parse_launch(pipelineFor(url, hardware).toUtf8().constData(), &error);
     if (!pipeline_ || error) {
         const QString message = error ? QString::fromUtf8(error->message)
-                                      : QStringLiteral("播放管线创建失败");
+                                      : i18n::t(QStringLiteral("播放管线创建失败"));
         if (error)
             g_error_free(error);
         if (pipeline_) {
@@ -402,7 +403,7 @@ void GstPlayerWorker::start(const QString &url)
     const GstStateChangeReturn state = gst_element_set_state(pipeline_, GST_STATE_PLAYING);
     qInfo("GST_BUILD_MS %lld state=%d", clock.elapsed(), int(state));
     if (state == GST_STATE_CHANGE_FAILURE) {
-        emit failed(QStringLiteral("播放管线无法启动"));
+        emit failed(i18n::t(QStringLiteral("播放管线无法启动")));
         teardown();
         return;
     }
@@ -444,7 +445,7 @@ void GstPlayerWorker::pollBus()
             gchar *debug = nullptr;
             gst_message_parse_error(message, &error, &debug);
             const QString text = error ? QString::fromUtf8(error->message)
-                                       : QStringLiteral("播放错误");
+                                       : i18n::t(QStringLiteral("播放错误"));
             if (error)
                 g_error_free(error);
             g_free(debug);
@@ -504,12 +505,32 @@ GstVideoItem::~GstVideoItem()
     if (renderTick_)
         renderTick_->stop();
     if (worker_ && workerThread_.isRunning()) {
+        // stop() 必须在 worker 自己的线程里跑：teardown() 要 stop 一个属于该线程的
+        // QTimer 并 set_state(NULL)，跨线程执行会触发 QObject 线程亲和性告警。
         QMetaObject::invokeMethod(worker_, "stop", Qt::BlockingQueuedConnection);
         workerThread_.quit();
-        workerThread_.wait(5000);
+        if (!workerThread_.wait(5000)) {
+            // 线程没在 5 s 内退出：此时**不能**从 GUI 线程 delete 一个仍在另一个
+            // 线程里运行的对象（worker 的 QTimer/GStreamer 状态会被跨线程拆掉，
+            // 轻则告警重则 use-after-free）。terminate 后再给一次退出的机会，
+            // 仍然不退就交给事件循环销毁（进程退出时统一回收）。
+            qWarning("gst-player: worker thread did not stop in 5s, terminating");
+            workerThread_.terminate();
+            if (!workerThread_.wait(2000))
+                qWarning("gst-player: worker thread still running after terminate");
+            worker_->deleteLater();
+            worker_ = nullptr;
+            clearFrames();
+            return;
+        }
+        // 线程已确认退出：这时 delete 不会与 worker 线程并发。
+        delete worker_;
+        worker_ = nullptr;
+    } else {
+        // 线程没起来（或已经停）：直接删；worker_ 的析构里 teardown() 会兜底。
+        delete worker_;
+        worker_ = nullptr;
     }
-    delete worker_;
-    worker_ = nullptr;
     clearFrames();
 }
 
@@ -848,7 +869,7 @@ void GstVideoItem::onConnectTimeout()
     if (!starting_)
         return;
     starting_ = false;
-    setError(QStringLiteral("连接超时"));
+    setError(i18n::t(QStringLiteral("连接超时")));
     if (worker_)
         QMetaObject::invokeMethod(worker_, "stop", Qt::QueuedConnection);
 }

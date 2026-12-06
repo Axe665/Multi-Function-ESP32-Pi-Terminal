@@ -1,4 +1,5 @@
 #include "ViperBrowserController.h"
+#include "i18n/Translations.h"
 
 #include "BrowserApplication.h"
 #include "BookmarkManager.h"
@@ -17,9 +18,12 @@
 #include <QWebEngineCookieStore>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QJsonParseError>
 #include <QSaveFile>
 #include <QFile>
 #include <QFileInfo>
+
+#include <QUrlQuery>
 #include <QStandardPaths>
 #include <QDir>
 
@@ -38,7 +42,49 @@ const QMap<QString, BrowserSetting> preferenceKeys{
     {"fixedFont", BrowserSetting::FixedFont}, {"fontSize", BrowserSetting::StandardFontSize},
     {"fixedFontSize", BrowserSetting::FixedFontSize}
 };
+
+// 会话文件上限。quick-session.json 是纯本地可写文件，读之前先卡大小，
+// 免得一个被写坏的巨大文件把 UI 启动路径拖住。
+constexpr qint64 maxSessionFileSize = 256 * 1024;
+
+// P2-13：guestId 会被直接拼进文件系统路径。activeUserId 目前由 SessionManager
+// 生成（受控），但这里不打算依赖上游的校验：只放行字母/数字/'-'/'_'，
+// '/'、'..'、'.' 等一律拒绝。
+QString sanitizeGuestId(const QString &id)
+{
+    const QString trimmed = id.trimmed();
+    if (trimmed.isEmpty() || trimmed.size() > 64)
+        return {};
+    for (const QChar c : trimmed) {
+        if (!(c.isLetterOrNumber() || c == QLatin1Char('-') || c == QLatin1Char('_')))
+            return {};
+    }
+    return trimmed;
 }
+
+// P1-5：判断输入是不是「带了显式 scheme」。
+// 注意 host:port（example.com:8080、localhost:3000、127.0.0.1:80）不是 scheme，
+// 否则裸域名带端口会被误判成未知协议而整条拒绝。
+bool looksLikeScheme(const QString &s)
+{
+    const int colon = s.indexOf(QLatin1Char(':'));
+    if (colon <= 0 || colon > 15)
+        return false;
+    const QString head = s.left(colon);
+    if (head.contains(QLatin1Char('.')) || head.startsWith(QLatin1String("localhost"), Qt::CaseInsensitive))
+        return false;
+    for (int i = 0; i < head.size(); ++i) {
+        const QChar c = head.at(i);
+        const bool valid = (i == 0) ? c.isLetter()
+                                    : (c.isLetterOrNumber() || c == QLatin1Char('+')
+                                       || c == QLatin1Char('-') || c == QLatin1Char('.'));
+        if (!valid)
+            return false;
+    }
+    return true;
+}
+}
+
 ViperBrowserController::ViperBrowserController(QObject *parent)
     : QObject(parent), browser_(new BrowserApplication(nullptr, this))
 {
@@ -65,39 +111,114 @@ ViperBrowserController::ViperBrowserController(QObject *parent)
     connect(&search, &SearchEngineManager::engineAdded, this, [this] { emit searchEnginesChanged(); });
     connect(&search, &SearchEngineManager::engineRemoved, this, [this] { emit searchEnginesChanged(); });
     connect(&search, &SearchEngineManager::defaultEngineChanged, this, [this] { emit searchEnginesChanged(); });
+
+    // P2-11：宿主注入 gate 之前按「未授权」处理（fail-closed）。
+    // TerminalApplication::initialize() 里会注入真实 gate
+    // （TerminalApplication.cpp:414），之后的每次 changed 都按真实策略重算。
+    applyNetworkGate();
 }
 
 ViperBrowserController::~ViperBrowserController() = default;
 
+QString ViperBrowserController::guestBasePath() const
+{
+    return QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + QStringLiteral("/guest-web");
+}
+
+// P3-14：快捷会话是「应用配置」，不是「Web 引擎 profile 数据」。
+// 原来它写在 profileStoragePath()（Chromium 的存储目录）里，一旦用户清空浏览器
+// 数据/重置 profile 就一起被删；而且 Chromium 会把它当成无关文件忽略，语义也不对。
+QString ViperBrowserController::sessionFilePath() const
+{
+    return QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation)
+           + QStringLiteral("/viper-browser/quick-session.json");
+}
+
+void ViperBrowserController::ensurePrivateDir(const QString &path) const
+{
+    if (path.isEmpty())
+        return;
+    if (!QDir().mkpath(path)) {
+        qWarning().noquote() << i18n::t(QStringLiteral("browser profile: 无法创建目录 %1")).arg(path);
+        return;
+    }
+    // 访客目录与配置目录里是未加密的会话数据，权限收到 0700（默认会是 0755，
+    // 同机其它用户能列目录、读到 JSON）。
+    QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+}
+
+void ViperBrowserController::setLastError(const QString &code, const QString &message)
+{
+    if (lastErrorCode_ == code && lastError_ == message)
+        return;
+    lastErrorCode_ = code;
+    lastError_ = message;
+    emit lastErrorChanged();
+}
+
+void ViperBrowserController::clearLastError()
+{
+    setLastError(QString(), QString());
+}
+
 void ViperBrowserController::setGuestProfile(bool guest, const QString &guestId)
 {
-    auto *target = profile();
-    if (!target) return;
+    // 会话身份没变（锁屏/解锁）时什么都不做：既不清 cookie，也不动标签。
+    if (guest == guestActive_ && guestId == guestId_)
+        return;
 
-    const QString base = QStandardPaths::writableLocation(QStandardPaths::CacheLocation)
-                         + QStringLiteral("/guest-web");
     if (guest) {
-        if (guestId.isEmpty()) return;
-        const QString dir = base + QLatin1Char('/') + guestId;
-        QDir().mkpath(dir + QStringLiteral("/storage"));
-        QDir().mkpath(dir + QStringLiteral("/cache"));
-        QDir().mkpath(dir + QStringLiteral("/downloads"));
-        target->setPersistentStoragePath(dir + QStringLiteral("/storage"));
-        target->setCachePath(dir + QStringLiteral("/cache"));
-        target->setDownloadPath(dir + QStringLiteral("/downloads"));
-        // 访客不继承任何持久 cookie：先把现有 store 清掉，避免上一个用户的书签态泄漏。
-        target->cookieStore()->deleteAllCookies();
-        qInfo("browser profile: guest at %s", qPrintable(dir));
+        // guestId 会被拼进残留目录路径与日志，先过滤 / 与 ..。
+        const QString safeId = sanitizeGuestId(guestId);
+        if (safeId.isEmpty()) {
+            // 参数非法：不更新状态，保持与真实情况一致，
+            // 免得下次真正的切换被误判成「身份没变」而整段跳过。
+            qWarning().noquote() << i18n::t(QStringLiteral("browser profile: 拒绝非法的 guestId，保持当前 profile 不变"));
+            return;
+        }
+        guestActive_ = true;
+        guestId_ = safeId;
+        guestSession_ = true;
+        sessionUserId_ = safeId;
+        // 访客一律无痕：QML 侧 `profile: privateMode ? terminalPrivateProfile
+        // : terminalViperProfile`，而访客态下新开的每个标签 privateMode 都是 true。
+        // off-the-record profile 不写 cookie / localStorage / IndexedDB / 缓存，
+        // 退出即消失；这同时绕开了「Qt 要求 page 创建前设 persistentStoragePath、
+        // 运行中改会被静默忽略」这个死结——访客根本不需要一份持久目录。
+        qInfo("browser profile: guest session (sessionUser=%s), using off-the-record profile",
+              qPrintable(safeId));
+        // 清掉早期「切持久目录」方案留下的访客目录，不让旧数据留在盘上。
+        QDir(guestBasePath()).removeRecursively();
     } else {
-        // 传空串让 Qt 回到默认路径（QStandardPaths 下的应用目录）。
-        target->setPersistentStoragePath(QString());
-        target->setCachePath(QString());
-        target->setDownloadPath(downloadDirectory());
-        target->cookieStore()->deleteAllCookies();
-        // 访客目录整棵删掉：退出即清理，不等到下次开机。
-        QDir(base).removeRecursively();
-        qInfo("browser profile: back to default");
+        guestActive_ = false;
+        guestId_.clear();
+        guestSession_ = false;
+        sessionUserId_.clear();
+        QDir(guestBasePath()).removeRecursively();
+        qInfo("browser profile: left guest session, back to the persistent profile");
     }
+    // QML 收到后清空标签并按新状态重建，避免访客看到上一个用户的页面。
+    emit guestModeChanged();
+}
+
+void ViperBrowserController::setSessionUser(const QString &userId)
+{
+    // 同 setGuestProfile 的入口校验：id 会被拼进路径。
+    const QString safe = userId.trimmed().isEmpty() ? QString() : sanitizeGuestId(userId);
+    if (safe == storageUserId_)
+        return;
+    storageUserId_ = safe;
+    if (safe.isEmpty())
+        return;   // 未登录：不碰任何库
+
+    // 每用户一个独立目录，history.db / bookmarks.db 由 Viper 的 StoragePath
+    // 拼出来（Settings::getPathValue 就是 m_storagePath + 文件名）。
+    const QString root = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)
+                         + QStringLiteral("/viper-browser/users/") + safe + QLatin1Char('/');
+    QDir().mkpath(root);
+    if (browser_)
+        browser_->switchUserStorage(root);
+    qInfo("browser storage: history/bookmarks switched to user database at %s", qPrintable(root));
 }
 
 QQuickWebEngineProfile *ViperBrowserController::profile() const
@@ -108,11 +229,6 @@ QQuickWebEngineProfile *ViperBrowserController::profile() const
 bool ViperBrowserController::profileReady() const
 {
     return browser_->quickProfile()!=nullptr;
-}
-
-int ViperBrowserController::bookmarkCount() const
-{
-    return bookmarks().size();
 }
 
 void ViperBrowserController::appendBookmarks(QVariantList &items, const BookmarkNode *node) const
@@ -131,6 +247,11 @@ void ViperBrowserController::appendBookmarks(QVariantList &items, const Bookmark
 QVariantList ViperBrowserController::bookmarks() const
 {
     QVariantList items;
+    // P0-2 隔离钩子：上游 BookmarkManager 没有用户维度（BookmarkNode/数据库表
+    // 都没有 userId 列，也没有按用户切库的接口），共享一份 ~/.config/Vaccarelli
+    // 下的库。这里只能做到「访客态不读主用户的书签」，做不到按用户分库。
+    if (guestSession_)
+        return items;
     if (bookmarks_)
         appendBookmarks(items, bookmarks_->getRoot());
     return items;
@@ -150,18 +271,18 @@ QString ViperBrowserController::downloadDirectory() const
     return info.isDir() && info.isWritable() ? info.absoluteFilePath() : QString{};
 }
 
+// P3-14：查询类接口不再有 mkpath 副作用。
+// 原来 profileStoragePath()/profileCachePath() 在 getter 里建目录，于是 QML
+// 每次读属性都会碰一次文件系统，纯查询变成有副作用的操作。目录现在由
+// attachProfile()/saveSession() 显式 ensurePrivateDir()。
 QString ViperBrowserController::profileStoragePath() const
 {
-    const QString path=QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)+QStringLiteral("/viper-browser");
-    QDir().mkpath(path);
-    return path;
+    return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)+QStringLiteral("/viper-browser");
 }
 
 QString ViperBrowserController::profileCachePath() const
 {
-    const QString path=QStandardPaths::writableLocation(QStandardPaths::CacheLocation)+QStringLiteral("/viper-browser");
-    QDir().mkpath(path);
-    return path;
+    return QStandardPaths::writableLocation(QStandardPaths::CacheLocation)+QStringLiteral("/viper-browser");
 }
 
 bool ViperBrowserController::attachProfile(QObject *object)
@@ -170,22 +291,39 @@ bool ViperBrowserController::attachProfile(QObject *object)
     if(!quickProfile)return false;
     const bool wasReady=profileReady();
     browser_->attachQuickProfile(quickProfile);
-    if (!wasReady) {
-        auto *store = quickProfile->cookieStore();
-        connect(store, &QWebEngineCookieStore::cookieAdded, this, [this](const QNetworkCookie &cookie) {
-            for (auto &existing : cookies_) {
-                if (existing.hasSameIdentifier(cookie)) { existing = cookie; emit cookiesChanged(); return; }
-            }
-            cookies_.append(cookie);
-            emit cookiesChanged();
-        });
-        connect(store, &QWebEngineCookieStore::cookieRemoved, this, [this](const QNetworkCookie &cookie) {
-            for (qsizetype i = cookies_.size(); i-- > 0;)
-                if (cookies_[i].hasSameIdentifier(cookie)) cookies_.removeAt(i);
-            emit cookiesChanged();
-        });
-        store->loadAllCookies();
+
+    // P2-10：每次 attach 都重连 cookieStore（先断开旧的）。
+    // 原来只在 !wasReady 时连接，换过 profile 之后 cookies_ 列表就再也不会更新，
+    // 而新 profile 的 cookieRemoved 也没有任何处理者。
+    if (cookieAddedConnection_)
+        QObject::disconnect(cookieAddedConnection_);
+    if (cookieRemovedConnection_)
+        QObject::disconnect(cookieRemovedConnection_);
+    if (!cookies_.isEmpty()) {
+        cookies_.clear();
+        emit cookiesChanged();
     }
+
+    auto *store = quickProfile->cookieStore();
+    cookieAddedConnection_ = connect(store, &QWebEngineCookieStore::cookieAdded, this, [this](const QNetworkCookie &cookie) {
+        for (auto &existing : cookies_) {
+            if (existing.hasSameIdentifier(cookie)) { existing = cookie; emit cookiesChanged(); return; }
+        }
+        cookies_.append(cookie);
+        emit cookiesChanged();
+    });
+    cookieRemovedConnection_ = connect(store, &QWebEngineCookieStore::cookieRemoved, this, [this](const QNetworkCookie &cookie) {
+        for (qsizetype i = cookies_.size(); i-- > 0;)
+            if (cookies_[i].hasSameIdentifier(cookie)) cookies_.removeAt(i);
+        emit cookiesChanged();
+    });
+    store->loadAllCookies();
+
+    // P0-4：从这一刻起 Chromium 的存储路径已经锁定，setGuestProfile() 不能再改路径。
+    profileUsed_ = true;
+    ensurePrivateDir(profileStoragePath());
+    ensurePrivateDir(profileCachePath());
+
     configureProfile(quickProfile);
     emit browserSettingsChanged();
     if(!wasReady)emit profileReadyChanged();
@@ -207,7 +345,25 @@ bool ViperBrowserController::setPreference(const QString &key, const QVariant &v
     if ((key == "startupMode" && (value.toInt() < 0 || value.toInt() > 3)) ||
         (key == "newTabPage" && (value.toInt() < 0 || value.toInt() > 2)) ||
         ((key == "fontSize" || key == "fixedFontSize") && (value.toInt() < 6 || value.toInt() > 72))) return false;
+
+    // P2-13：homePage 的值会被直接塞进 WebEngineView 的地址栏，必须校验 scheme。
+    // 原来接受任意字符串：一条 "file:///etc/passwd" 或 "javascript:..." 设置项
+    // 就等于把首页变成任意代码/本地文件执行入口。
+    if (key == QLatin1String("homePage")) {
+        const QString home = value.toString().trimmed();
+        if (!home.isEmpty()) {
+            const QUrl homeUrl = QUrl::fromUserInput(home);
+            if (!homeUrl.isValid() || (homeUrl.scheme() != QLatin1String("http")
+                                       && homeUrl.scheme() != QLatin1String("https")))
+                return false;
+        }
+    }
+
     browser_->getSettings()->setValue(it.value(), value);
+    // 这里**不**额外 emit browserSettingsChanged：Settings::setValue() 在值真的
+    // 变化时会 emit settingChanged，而构造函数已经把该信号转发成
+    // configureProfile() + browserSettingsChanged()。再发一次就是同一路径双发；
+    // 值没变时上游不发信号，UI 本来也无需刷新。
     return true;
 }
 
@@ -216,17 +372,34 @@ bool ViperBrowserController::setPreference(const QString &key, const QVariant &v
 //
 // 用 permits() 而不是 allow()：allow() 被拒时会 emit changed，而这个槽本身
 // 就挂在 changed 上，会无限递归。
+void ViperBrowserController::applyNetworkGate()
+{
+    // P2-11：fail-closed。原来 gate_ 为空时 blocked = false，等于把「没有门控」
+    // 当成「全开允许」；宿主忘记注入、或注入之前的那段时间，浏览器可以任意联网。
+    // 没有 gate 就是「未授权」。
+    const bool blocked = !gate_ || !gate_->permits(NetworkGate::Purpose::Browser);
+    RequestInterceptor::setNetworkBlocked(blocked);
+}
+
 void ViperBrowserController::setNetworkGate(NetworkGate *gate)
 {
     if (gate_ == gate) return;
+
+    // P2-11：换 gate 时必须断开旧连接。否则旧 gate 的 changed 仍会改写这个
+    // 全局开关，两个 gate 抢着设置同一个 atomic。
+    if (gateConnection_)
+        QObject::disconnect(gateConnection_);
+    gateConnection_ = QMetaObject::Connection();
+
     gate_ = gate;
-    const auto apply = [this] {
-        const bool blocked = gate_ && !gate_->permits(NetworkGate::Purpose::Browser);
-        RequestInterceptor::setNetworkBlocked(blocked);
-    };
+
+    // 换 gate 的瞬间先主动 fail-closed 一次：在新 gate 的首次判定到达之前不放行，
+    // 避免出现一段「既没有旧门控、新门控又还没评估」的窗口。
+    RequestInterceptor::setNetworkBlocked(true);
+
     if (gate_)
-        QObject::connect(gate_, &NetworkGate::changed, this, [apply] { apply(); });
-    apply();
+        gateConnection_ = QObject::connect(gate_, &NetworkGate::changed, this, [this] { applyNetworkGate(); });
+    applyNetworkGate();
 }
 
 void ViperBrowserController::configureProfile(QQuickWebEngineProfile *target)
@@ -257,10 +430,28 @@ QVariantList ViperBrowserController::cookies() const
 
 bool ViperBrowserController::setCookie(const QString &rawCookie, const QUrl &origin)
 {
-    if (!profile() || (origin.scheme() != "https" && origin.scheme() != "http")) return false;
+    auto *target = profile();
+    if (!target || (origin.scheme() != "https" && origin.scheme() != "http")) return false;
     const auto parsed = QNetworkCookie::parseCookies(rawCookie.toUtf8());
     if (parsed.size() != 1 || parsed.first().name().isEmpty()) return false;
-    profile()->cookieStore()->setCookie(parsed.first(), origin);
+    const QNetworkCookie cookie = parsed.first();
+
+    // P2-13：cookie 的 Domain 必须能覆盖 origin，否则任何页面都能借这个入口
+    // 往别的站点种 cookie（cookie tossing / 会话固定）。
+    // 空 Domain 表示 host-only，由 Qt 按 origin 处理，直接放行。
+    if (!cookie.domain().isEmpty()) {
+        QString cookieDomain = cookie.domain().toLower();
+        while (cookieDomain.startsWith(QLatin1Char('.')))
+            cookieDomain.remove(0, 1);
+        const QString host = origin.host().toLower();
+        if (!host.isEmpty() && host != cookieDomain) {
+            // host 必须是 cookieDomain 的子域：evil-example.com 不能被 example.com 覆盖。
+            if (!host.endsWith(QLatin1Char('.') + cookieDomain))
+                return false;
+        }
+    }
+
+    target->cookieStore()->setCookie(cookie, origin);
     return true;
 }
 
@@ -283,21 +474,80 @@ QVariantList ViperBrowserController::subscriptions() const
     return result;
 }
 
-void ViperBrowserController::installSubscription(const QUrl &url)
+bool ViperBrowserController::installSubscription(const QUrl &url)
 {
-    if (url.scheme() == "https" || url.scheme() == "http") browser_->getAdBlockManager()->installSubscription(url);
+    // P2-12：原来这几种失败都是静默的（函数返回 void，UI 上什么都看不到）。
+    if (!browser_->getSettings()->getValue(BrowserSetting::AdBlockPlusEnabled).toBool()) {
+        setLastError(QStringLiteral("adblock-disabled"), i18n::t(QStringLiteral("广告过滤已关闭，无法安装订阅")));
+        return false;
+    }
+    if (!url.isValid() || (url.scheme() != QLatin1String("https") && url.scheme() != QLatin1String("http"))) {
+        setLastError(QStringLiteral("subscription-invalid-url"), i18n::t(QStringLiteral("订阅地址必须是 http/https")));
+        return false;
+    }
+    auto *manager = browser_->getAdBlockManager();
+    auto *model = manager->getModel();
+    for (int row = 0; row < model->rowCount(); ++row) {
+        if (model->data(model->index(row, 3)).toString() == url.toString()) {
+            setLastError(QStringLiteral("subscription-duplicate"), i18n::t(QStringLiteral("订阅已存在")));
+            return false;
+        }
+    }
+    // 上游 installSubscription() 是异步下载，这里返回 true 表示「已受理」，
+    // 真正的结果由 AdBlockModel 的行插入信号体现（已连到 subscriptionsChanged）。
+    manager->installSubscription(url);
+    clearLastError();
+    return true;
 }
-void ViperBrowserController::updateSubscriptions() { browser_->getAdBlockManager()->updateSubscriptions(); }
-void ViperBrowserController::toggleSubscription(int row)
+
+bool ViperBrowserController::updateSubscriptions()
+{
+    // 上游 updateSubscriptions() 在 m_enabled == false 时第一行就 return（静默无操作），
+    // 所以先在这里判一次并给出可读错误码，而不是让 UI 以为「更新成功」。
+    if (!browser_->getSettings()->getValue(BrowserSetting::AdBlockPlusEnabled).toBool()) {
+        setLastError(QStringLiteral("adblock-disabled"), i18n::t(QStringLiteral("广告过滤已关闭，无需更新订阅")));
+        return false;
+    }
+    auto *model = browser_->getAdBlockManager()->getModel();
+    if (model->rowCount() == 0) {
+        setLastError(QStringLiteral("subscription-empty"), i18n::t(QStringLiteral("还没有任何订阅规则可更新")));
+        return false;
+    }
+    browser_->getAdBlockManager()->updateSubscriptions();
+    clearLastError();
+    return true;
+}
+
+bool ViperBrowserController::toggleSubscription(int row)
 {
     auto *model = browser_->getAdBlockManager()->getModel();
-    if (row >= 0 && row < model->rowCount()) model->setData(model->index(row, 0), {}, Qt::CheckStateRole);
+    if (row < 0 || row >= model->rowCount()) {
+        setLastError(QStringLiteral("subscription-out-of-range"), i18n::t(QStringLiteral("订阅行号越界")));
+        return false;
+    }
+    const bool ok = model->setData(model->index(row, 0), {}, Qt::CheckStateRole);
+    if (!ok)
+        setLastError(QStringLiteral("subscription-toggle-failed"), i18n::t(QStringLiteral("切换订阅状态失败")));
+    else
+        clearLastError();
+    return ok;
 }
-void ViperBrowserController::removeSubscription(int row)
+
+bool ViperBrowserController::removeSubscription(int row)
 {
     auto *model = browser_->getAdBlockManager()->getModel();
-    if (row >= 0 && row < model->rowCount()) model->removeRows(row, 1);
+    if (row < 0 || row >= model->rowCount()) {
+        setLastError(QStringLiteral("subscription-out-of-range"), i18n::t(QStringLiteral("订阅行号越界")));
+        return false;
+    }
+    const bool ok = model->removeRows(row, 1);
+    if (!ok)
+        setLastError(QStringLiteral("subscription-remove-failed"), i18n::t(QStringLiteral("删除订阅失败")));
+    else
+        clearLastError();
+    return ok;
 }
+
 bool ViperBrowserController::attachPrivateProfile(QObject *object)
 {
     auto *target = qobject_cast<QQuickWebEngineProfile *>(object);
@@ -311,12 +561,18 @@ bool ViperBrowserController::attachPrivateProfile(QObject *object)
 
 QString ViperBrowserController::newTabUrl() const
 {
+    const QString homePage = browser_->getSettings()->getValue(BrowserSetting::HomePage).toString().trimmed();
     switch (browser_->getSettings()->getValue(BrowserSetting::NewTabPage).toInt()) {
-    case 0: return browser_->getSettings()->getValue(BrowserSetting::HomePage).toString();
-    // The Viper new-tab cards rely on a removed WebChannel integration; use
-    // the configured search home as a practical new-tab destination instead.
-    case 2: return browser_->getSettings()->getValue(BrowserSetting::HomePage).toString();
-    default: return "about:blank";
+    // 上游 NewTabPage 的 0 与 2 语义完全一致：Viper 自带的新标签卡片依赖
+    // 已被移除的 WebChannel 集成，两者都退回配置的搜索首页。
+    // 原来的 case 2 与 case 0 实现一模一样，合并成一个标签，别再假装有两条路径。
+    case 0:
+    case 2:
+        // P1-8b：homePage 为空时不能返回空串 —— QML 会拿它当地址去 load，空地址
+        // 会让页面停在错误页。兜底 about:blank。
+        return homePage.isEmpty() ? QStringLiteral("about:blank") : homePage;
+    default:
+        return QStringLiteral("about:blank");
     }
 }
 
@@ -324,34 +580,146 @@ QString ViperBrowserController::resolveAddress(const QString &text) const
 {
     const QString input = text.trimmed();
     if (input.isEmpty()) return {};
-    if (input.contains("://") || input.startsWith("about:") || input.startsWith("view-source:") ||
-        (!input.contains(' ') && (input.contains('.') || input.startsWith("localhost"))))
-        return QUrl::fromUserInput(input).toString();
-    const auto request = SearchEngineManager::instance().getSearchRequest(input);
-    return request.getUrl().toString();
+
+    // P1-5：带显式 scheme 的输入必须先过白名单。
+    // 原来只要含 "://" 就交给 QUrl::fromUserInput 原样返回，于是
+    // file:///etc/passwd、javascript:alert(1)、data:text/html,... 都能被
+    // WebEngineView 直接加载 —— 前者等于把本机任意文件读给页面。
+    if (looksLikeScheme(input)) {
+        const QString scheme = input.left(input.indexOf(QLatin1Char(':'))).toLower();
+        if (scheme == QLatin1String("about"))
+            return input;                     // about:blank 一类空白页，无害
+        if (scheme == QLatin1String("view-source")) {
+            // view-source:file:///etc/passwd 同样能把本地文件内容读出来，
+            // 只允许它包裹 http(s)。
+            const QString inner = input.mid(input.indexOf(QLatin1Char(':')) + 1).trimmed().toLower();
+            if (!inner.startsWith(QLatin1String("http://")) && !inner.startsWith(QLatin1String("https://")))
+                return {};
+            return input;
+        }
+        if (scheme != QLatin1String("http") && scheme != QLatin1String("https"))
+            return {};                        // file:/javascript:/data:/chrome:/ftp: 一律拒绝
+        // http/https：已经写明协议，交给 Qt 规范化即可。
+        const QUrl explicitUrl = QUrl::fromUserInput(input);
+        return explicitUrl.isValid() ? explicitUrl.toString() : QString{};
+    }
+
+    const bool hostLike = !input.contains(QLatin1Char(' '))
+        && (input.contains(QLatin1Char('.'))
+            || input.startsWith(QLatin1String("localhost"), Qt::CaseInsensitive));
+    if (hostLike) {
+        // P1-6：裸域名优先补 https。QUrl::fromUserInput() 默认补的是 http://，
+        // 于是打开 example.com 会先走一段明文（现代站点多半直接拒绝或跳转）。
+        const QUrl httpsUrl(QStringLiteral("https://") + input);
+        if (httpsUrl.isValid() && !httpsUrl.host().isEmpty())
+            return httpsUrl.toString();
+        // 极少数解析不出来的（例如 "1.2.3"），退回 fromUserInput 再试一次；
+        // 仍然失败就往下走搜索分支，不返回垃圾地址。
+        const QUrl fallback = QUrl::fromUserInput(input);
+        if (fallback.isValid() && !fallback.host().isEmpty())
+            return fallback.toString();
+    }
+
+    // P1-7：文字搜索。上游 SearchEngineManager::getSearchRequest() 对 POST 型引擎
+    // （SearchEngine.PostUrl 非空）返回的是 POST 端点 URL，查询词在 PostData 里，
+    // 直接取 getUrl() 会丢掉查询词（用户看到的是搜索首页而不是结果页）。
+    auto &manager = SearchEngineManager::instance();
+    const HttpRequest request = manager.getSearchRequest(input);
+    QUrl searchUrl = request.getUrl();
+    if (request.getMethod() == HttpRequestMethod::POST || searchUrl.isEmpty() || !searchUrl.hasQuery()) {
+        const SearchEngine engine = manager.getSearchEngineInfo(manager.getDefaultSearchEngine());
+        const QString encoded = QString::fromLatin1(QUrl::toPercentEncoding(input));
+        bool rebuilt = false;
+        // 优先用引擎自带的 GET 模板（上游只替换 "=%s"，见 SearchEngineManager.cpp）。
+        if (engine.QueryString.contains(QLatin1String("=%s"))) {
+            QString getForm = engine.QueryString;
+            getForm.replace(QLatin1String("=%s"), QLatin1String("=") + encoded);
+            const QUrl candidate(getForm, QUrl::StrictMode);
+            if (candidate.isValid() && !candidate.host().isEmpty()) {
+                searchUrl = candidate;
+                rebuilt = true;
+            }
+        }
+        if (!rebuilt && !searchUrl.isEmpty()) {
+            // 连 GET 模板都没有（纯 POST 引擎）：至少把查询词拼成 GET 参数，
+            // 不返回一个一定丢词的端点地址。
+            QUrlQuery query(searchUrl);
+            query.addQueryItem(QStringLiteral("q"), input);
+            searchUrl.setQuery(query);
+        }
+    }
+    return searchUrl.toString();
 }
 
 QVariantMap ViperBrowserController::savedSession() const
 {
-    QFile file(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/viper-browser/quick-session.json");
-    if (!file.open(QIODevice::ReadOnly)) return {};
-    return QJsonDocument::fromJson(file.readAll()).object().toVariantMap();
+    // P1-8c：这里保持 Q_INVOKABLE（不改成同名 Q_PROPERTY）。
+    // QML 侧（Main.qml 的 Component.onCompleted）已经改成 `viperBrowser.savedSession()`
+    // 的函数调用形式；如果 C++ 再暴露一个同名属性，QML 会把 `savedSession` 解析成
+    // 属性值（QVariantMap），随后对 map 做函数调用 → TypeError，会话恢复反而彻底坏掉。
+    //
+    // P3-14：会话文件从 Chromium 的 profile 目录迁到了 AppConfigLocation（见
+    // sessionFilePath()）。老用户上次留下的文件还在旧位置，这里兼容读取一次，
+    // 下一次 saveSession() 自然写到新位置。
+    QString path = sessionFilePath();
+    if (!QFileInfo::exists(path)) {
+        const QString legacyPath = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)
+                                   + QStringLiteral("/viper-browser/quick-session.json");
+        if (QFileInfo::exists(legacyPath))
+            path = legacyPath;
+    }
+    const QFileInfo info(path);
+    if (!info.isFile() || info.size() <= 0)
+        return {};
+    if (info.size() > maxSessionFileSize) {
+        qWarning().noquote() << i18n::t(QStringLiteral("quick-session: 文件过大(%1 字节 > %2)，按空会话处理"))
+                                    .arg(info.size()).arg(maxSessionFileSize);
+        return {};
+    }
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+    QJsonParseError error{};
+    const QJsonDocument document = QJsonDocument::fromJson(file.read(maxSessionFileSize), &error);
+    if (error.error != QJsonParseError::NoError || !document.isObject()) {
+        // 坏 JSON 不抛异常、不崩溃，也不要让下一次保存因为读不出来而卡住。
+        qWarning().noquote() << i18n::t(QStringLiteral("quick-session: 解析失败(%1)，按空会话处理"))
+                                .arg(error.errorString());
+        return {};
+    }
+    return document.object().toVariantMap();
 }
 
 bool ViperBrowserController::saveSession(const QVariantList &tabs, int currentIndex)
 {
     QVariantList publicTabs;
     int publicIndex = 0;
-    for (const auto &entry : tabs) {
-        const auto tab = entry.toMap();
-        if (!tab.value("privateMode").toBool()) {
-            if (publicTabs.size() == currentIndex) publicIndex = publicTabs.size();
-            publicTabs.append(tab);
-        }
+    for (int i = 0; i < tabs.size(); ++i) {
+        const auto tab = tabs.at(i).toMap();
+        if (tab.value("privateMode").toBool())
+            continue;                          // 无痕标签不进会话文件
+        // P1-8a：currentIndex 是**原始**标签数组里的下标。原实现拿
+        // publicTabs.size() 跟它比较，前面只要有一个无痕标签就整个错位，
+        // 恢复出来的「当前标签」指到别的页面上。
+        if (i == currentIndex)
+            publicIndex = publicTabs.size();
+        publicTabs.append(tab);
     }
-    QSaveFile file(profileStoragePath() + "/quick-session.json");
+    // currentIndex 落在无痕标签上（或越界）时，退回首标签，避免恢复出一个空下标。
+    if (publicIndex >= publicTabs.size())
+        publicIndex = 0;
+
+    const QString path = sessionFilePath();
+    ensurePrivateDir(QFileInfo(path).absolutePath());
+
+    QSaveFile file(path);
     const auto bytes = QJsonDocument::fromVariant(QVariantMap{{"tabs", publicTabs}, {"currentIndex", publicIndex}}).toJson();
-    return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size() && file.commit();
+    const bool ok = file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size() && file.commit();
+    if (ok)
+        QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+    else
+        qWarning().noquote() << i18n::t(QStringLiteral("quick-session: 写入失败 %1")).arg(path);
+    return ok;
 }
 
 QVariantList ViperBrowserController::searchEngines() const
@@ -364,36 +732,43 @@ QVariantList ViperBrowserController::searchEngines() const
     return result;
 }
 
-QString ViperBrowserController::defaultSearchEngine() const
-{
-    return SearchEngineManager::instance().getDefaultSearchEngine();
-}
-
 bool ViperBrowserController::addSearchEngine(const QString &name, const QString &queryTemplate)
 {
     const QString cleanName = name.trimmed();
     const QString cleanQuery = queryTemplate.trimmed();
     if (cleanName.isEmpty() || cleanName.size() > 48 || cleanQuery.size() > 2048 ||
-        cleanQuery.count("%s") != 1 || cleanQuery.contains('\n') || cleanQuery.contains('\r')) return false;
+        cleanQuery.contains('\n') || cleanQuery.contains('\r')) return false;
+    // P2-13：上游只替换 "=%s"（SearchEngineManager.cpp 里是
+    // replace(QLatin1String("=%s"), ...)），只校验 "%s" 会放过一个永远不会被
+    // 替换的模板 —— 用户点搜索时拿到的是带字面 %s 的地址，属于静默退化。
+    if (cleanQuery.count(QStringLiteral("=%s")) != 1) return false;
     QString testQuery = cleanQuery;
-    testQuery.replace("%s", "test");
+    testQuery.replace(QStringLiteral("=%s"), QStringLiteral("=test"));
     const QUrl url(testQuery);
     if (!url.isValid() || (url.scheme() != "http" && url.scheme() != "https")) return false;
-    SearchEngineManager::instance().addSearchEngine(cleanName, cleanQuery);
-    emit searchEnginesChanged();
+
+    auto &manager = SearchEngineManager::instance();
+    const bool existed = manager.getSearchEngineNames().contains(cleanName);
+    manager.addSearchEngine(cleanName, cleanQuery);
+    // 上游 addSearchEngine() 只在「新建」分支 emit engineAdded（构造函数已转发到
+    // searchEnginesChanged）；「更新同名引擎」分支是静默 return。
+    // 所以只在这个不会发信号的分支补一次，避免新建时同一路径双发。
+    if (existed)
+        emit searchEnginesChanged();
     return true;
 }
 
 void ViperBrowserController::removeSearchEngine(const QString &name)
 {
+    // 上游在真正删除时会 emit engineRemoved（构造函数已转发到
+    // searchEnginesChanged）；名字不存在时什么都没发生，也不需要通知 UI。
     SearchEngineManager::instance().removeSearchEngine(name);
-    emit searchEnginesChanged();
 }
 
 void ViperBrowserController::setDefaultSearchEngine(const QString &name)
 {
+    // 同上：上游变化时会 emit defaultEngineChanged。
     SearchEngineManager::instance().setDefaultSearchEngine(name);
-    emit searchEnginesChanged();
 }
 
 bool ViperBrowserController::javascriptEnabled() const
@@ -416,8 +791,15 @@ bool ViperBrowserController::imagesEnabled() const
     return browser_->getSettings()->getValue(BrowserSetting::AutoLoadImages).toBool();
 }
 
-void ViperBrowserController::recordVisit(const QUrl &url, const QString &title)
+void ViperBrowserController::recordVisit(const QUrl &url, const QString &title, bool privateMode)
 {
+    // P0-3：无痕标签的 URL 不能进持久历史。
+    // QML 侧仍按 recordVisit(url, title) 调用，这里靠默认参数保持兼容。
+    if (privateMode)
+        return;
+    // P0-2 隔离钩子：访客会话的访问记录不写进主用户的历史库。
+    if (guestSession_)
+        return;
     if (!url.isValid() || (url.scheme() != QStringLiteral("http") && url.scheme() != QStringLiteral("https")))
         return;
     auto *history = qobject_cast<HistoryManager *>(browser_->getService(QStringLiteral("HistoryManager")));
@@ -428,10 +810,16 @@ void ViperBrowserController::recordVisit(const QUrl &url, const QString &title)
 QVariantList ViperBrowserController::recentHistory() const
 {
     QVariantList items;
+    // P0-2 隔离钩子：访客读不到主用户的近期历史。
+    if (guestSession_)
+        return items;
     auto *history=qobject_cast<HistoryManager *>(browser_->getService(QStringLiteral("HistoryManager")));
     if(!history)return items;
+    // P2-9：上游 HistoryStore 的查询就是 `LIMIT 15`，HistoryManager 也把
+    // m_recentItems 裁到 15 条（HistoryManager.cpp:129）。这里再写 100 只是
+    // 假装有 100 条 —— 直接透传上游结果，条数上限由上游定义。
     const auto &recent=history->getRecentItems();
-    for(auto it=recent.begin();it!=recent.end()&&items.size()<100;++it)
+    for(auto it=recent.begin();it!=recent.end();++it)
         items.append(QVariantMap{{QStringLiteral("title"),it->Title},
                                  {QStringLiteral("url"),it->URL.toString()},
                                  {QStringLiteral("lastVisit"),it->LastVisit}});
@@ -440,8 +828,13 @@ QVariantList ViperBrowserController::recentHistory() const
 
 void ViperBrowserController::clearHistory()
 {
+    // P0-2 隔离钩子：访客不能清掉主用户的历史。
+    if (guestSession_)
+        return;
     if(auto *history=qobject_cast<HistoryManager *>(browser_->getService(QStringLiteral("HistoryManager"))))
         history->clearAllHistory();
+    // 这一次手动 emit 是必要的：上游 HistoryManager::clearAllHistory() 只清内存
+    // 并投递数据库任务，**不** emit historyCleared（见 HistoryManager.cpp:58-64）。
     emit historyChanged();
 }
 
@@ -457,6 +850,11 @@ void ViperBrowserController::requestAdBlockData(const QUrl &url, int token)
 
 bool ViperBrowserController::requestFilteringReady() const
 {
+    // 它反映的是「过滤管线是否装配完成」（RequestInterceptor 与 AdBlockManager
+    // 都已创建），上游 BrowserApplication::requestFilteringReady() 就是
+    // `m_requestInterceptor && m_adBlockManager`，构造完成后必然为真。
+    // 想区分「规则是否已下载」需要 AdBlockManager 暴露 getNumSubscriptions()，
+    // 但它在上游是 protected，本类拿不到 —— 那需要上游改动，这里不伪造。
     return browser_->requestFilteringReady();
 }
 
@@ -467,15 +865,29 @@ bool ViperBrowserController::customSchemesReady() const
 
 bool ViperBrowserController::isBookmarked(const QUrl &url) const
 {
+    // P0-2 隔离钩子：访客态下主用户的书签对它不可见。
+    if (guestSession_)
+        return false;
     return bookmarks_ && bookmarks_->isBookmarked(url);
 }
 
 bool ViperBrowserController::addBookmark(const QUrl &url, const QString &title)
 {
-    if (!bookmarks_ || !url.isValid() || url.isEmpty() || isBookmarked(url))
+    if (!bookmarks_ || !url.isValid() || url.isEmpty())
+        return false;
+    // P2-13：书签会原样出现在浏览器地址栏，只允许 http/https；
+    // 否则一条 file:///etc/passwd 书签就是一个稳定可复用的本地文件读取入口。
+    if (url.scheme() != QStringLiteral("http") && url.scheme() != QStringLiteral("https"))
+        return false;
+    // P0-2 隔离钩子：访客不能改主用户的书签。
+    if (guestSession_)
+        return false;
+    if (isBookmarked(url))
         return false;
     bookmarks_->appendBookmark(title.isEmpty() ? url.host() : title, url);
-    emit bookmarksChanged();
+    // 这里不手动 emit bookmarksChanged：BookmarkManager::appendBookmark() 会
+    // scheduleResetList()，resetBookmarkList() 结束时 emit bookmarksChanged，
+    // 构造函数已把它接到本类信号。原来「手动 + 上游」各发一次 = 重复刷新。
     return true;
 }
 
@@ -483,7 +895,9 @@ bool ViperBrowserController::removeBookmark(const QUrl &url)
 {
     if (!bookmarks_ || !isBookmarked(url))
         return false;
+    if (guestSession_)
+        return false;
     bookmarks_->removeBookmark(url);
-    emit bookmarksChanged();
+    // 同上：上游 resetBookmarkList() 负责 emit bookmarksChanged。
     return true;
 }

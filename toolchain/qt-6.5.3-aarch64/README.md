@@ -160,6 +160,75 @@ export ORPI_FLITE_ROOT=$(pwd)/build/flite   # 见下方"项目侧还需要一步
 | [`docs/QT-SOURCE-CHANGES.txt`](docs/QT-SOURCE-CHANGES.txt) | 对 Qt 源码的改动清单 |
 | [`docs/PROJECT-PATCHES.txt`](docs/PROJECT-PATCHES.txt) | 对示例项目的改动清单 |
 
+## 交叉编译 llama.cpp（文案模型常驻后端）
+
+`third_party/llama-aarch64/` 里的 `llama-server` / `llama-cli`
+是本机交叉编译产物（llama.cpp 1.0.0-dev）。为什么必须补：`advice_backend.py`
+有两条路径——常驻 `llama-server` 能拿到 token logprob，单次 `llama-cli` 拿不到，
+而宿主对 `verified=false` 一律回退规则模板。**只有 llama-server 存在，270M
+文案模型才可能真的写出一句话。**
+
+### 前置：修补 pi-sysroot 的 asm 头断链
+
+`dist/sdk/pi-sysroot`（gitignore，不在版本库）里
+`usr/include/aarch64-linux-gnu/asm/*` 是 38 个相对符号链接，指向
+`usr/lib/linux/uapi/arm64/asm/`——该目录在打包时丢了，任何交叉编译都会报
+`fatal error: 'asm/errno.h' file not found`。补一次即可：
+
+```bash
+SYS=dist/sdk/pi-sysroot
+mkdir -p "$SYS/usr/lib/linux/uapi/arm64/asm"
+cp /usr/include/asm-generic/*.h "$SYS/usr/lib/linux/uapi/arm64/asm/"
+# aarch64 特有的 sigcontext 按 Linux uapi 最小定义补上（glibc 的
+# bits/sigcontext.h 只为取 struct sigcontext）
+printf '#ifndef _ASM_SIGCONTEXT_H\n#define _ASM_SIGCONTEXT_H\nstruct sigcontext {\n    unsigned long long fault_address;\n    unsigned long long regs[31];\n    unsigned long long sp;\n    unsigned long long pc;\n    unsigned long long pstate;\n    unsigned char __reserved[4096] __attribute__((__aligned__(16)));\n};\n#endif\n' \
+  > "$SYS/usr/lib/linux/uapi/arm64/asm/sigcontext.h"
+```
+
+### 构建
+
+```bash
+SYS=$PWD/dist/sdk/pi-sysroot
+curl -sL https://github.com/ggml-org/llama.cpp/archive/refs/heads/master.tar.gz | tar xz
+mv llama.cpp-master /tmp/llama.cpp
+cmake -B /tmp/llama-build -S /tmp/llama.cpp -G Ninja \
+  -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=aarch64 \
+  -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+  -DCMAKE_C_COMPILER_TARGET=aarch64-linux-gnu \
+  -DCMAKE_CXX_COMPILER_TARGET=aarch64-linux-gnu \
+  -DCMAKE_SYSROOT="$SYS" \
+  -DCMAKE_C_FLAGS="-isystem $SYS/usr/include/aarch64-linux-gnu" \
+  -DCMAKE_CXX_FLAGS="-isystem $SYS/usr/include/aarch64-linux-gnu" \
+  -DCMAKE_EXE_LINKER_FLAGS="--sysroot=$SYS -B$SYS/usr/lib/gcc/aarch64-linux-gnu/12 -fuse-ld=lld" \
+  -DCMAKE_SHARED_LINKER_FLAGS="--sysroot=$SYS -B$SYS/usr/lib/gcc/aarch64-linux-gnu/12 -fuse-ld=lld" \
+  -DBUILD_SHARED_LIBS=ON -DGGML_NATIVE=OFF -DGGML_CPU_ARM_ARCH=armv8-a \
+  -DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF \
+  -DCMAKE_BUILD_TYPE=Release
+ninja -C /tmp/llama-build -j12 llama-server llama-cli
+cp /tmp/llama-build/bin/llama-{server,cli} /tmp/llama-build/bin/*.so* \
+   third_party/llama-aarch64/
+```
+
+要点：
+
+- `-isystem .../aarch64-linux-gnu` 不能省：clang 不像 gcc 交叉版会自动加 triplet 头目录。
+- `-B$SYS/usr/lib/gcc/aarch64-linux-gnu/12` 让 lld 找到 crtbegin.o / libgcc。
+- `GGML_CPU_ARM_ARCH=armv8-a`：Pi 3B(A53)/A64/Rock64 都不支持 dotprod，
+  按最低公分母编译；`GGML_NATIVE=OFF` 避免把宿主机特性编进去。
+
+### 验证（无真机时用 qemu）
+
+```bash
+qemu-aarch64 -L "$SYS" -E LD_LIBRARY_PATH=third_party/llama-aarch64 \
+  third_party/llama-aarch64/llama-cli \
+  -m /usr/share/orange-pi-terminal/models/advice-270m/advice-270m-pruned-q4_0.gguf \
+  -p "给出健康建议：" -n 8 --temp 0
+```
+
+实测（qemu，非真机性能）：模型 81 MB 正常加载，Prompt 7.9 t/s、Generation 6.0 t/s。
+开发机是 x86_64，直接跑这批二进制会 `Exec format error`——文案层在开发机上
+会如实降级到规则模板，这是预期行为。
+
 ## 许可
 
 `src/` 沿用原项目许可；本仓库新增的构建脚本与文档为 MIT。

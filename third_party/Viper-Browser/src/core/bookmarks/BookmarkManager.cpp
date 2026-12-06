@@ -47,6 +47,22 @@ BookmarkManager::~BookmarkManager()
 {
 }
 
+void BookmarkManager::reloadFromStore()
+{
+    m_taskScheduler.post([this](){
+        m_bookmarkStore = static_cast<BookmarkStore*>(m_taskScheduler.getWorker("BookmarkStore"));
+        if (!m_bookmarkStore)
+        {
+            qWarning() << "BookmarkManager::reloadFromStore - no bookmark store registered";
+            return;
+        }
+
+        // 换库后必须用新库的根节点重建整棵树：旧树里的节点属于上一个用户。
+        m_nextBookmarkId = m_bookmarkStore->getMaxUniqueId() + 1;
+        setRootNode(m_bookmarkStore->getRootNode());
+    });
+}
+
 BookmarkNode *BookmarkManager::getRoot() const
 {
     return m_rootNode.get();

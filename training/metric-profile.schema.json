@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.orpi.local/hypervisor/metric-profile.v1.json",
+  "title": "orpi.hypervisor.metric-profile.v1",
+  "description": "Optional metric metadata. Missing profile must not reject a record.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["metric"],
+  "properties": {
+    "metric": { "type": "string", "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$", "maxLength": 128 },
+    "kind": { "type": "string", "maxLength": 64 },
+    "unit": { "type": "string", "maxLength": 32 },
+    "normal_min": { "type": "number" },
+    "normal_max": { "type": "number" },
+    "label_policy": { "type": "string", "maxLength": 128 }
+  }
+}

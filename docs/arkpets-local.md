@@ -120,4 +120,4 @@ ARKPETS_TEST_MODEL=/absolute/path/to/converted/character xvfb-run -a build-host/
 
 ## 授权
 
-Ark-Pets 作为交互参考，未引入其 Java 程序。角色来源与原版权限制、Spine 独立许可保留于 `pi_terminal/assets/arkpets/`；`tools/arkpets/runtime-lock.json` 固定转换依赖 SHA256。终端正常动画不加载 Java/Spine，只在用户请求下载未转换角色时启动本机转换子进程。此原型不授予角色素材商业使用权。
+Ark-Pets 作为交互参考，未引入其 Java 程序。角色来源与原版权限制、Spine 独立许可保留于 `resources/arkpets/`；`tools/arkpets/runtime-lock.json` 固定转换依赖 SHA256。终端正常动画不加载 Java/Spine，只在用户请求下载未转换角色时启动本机转换子进程。此原型不授予角色素材商业使用权。

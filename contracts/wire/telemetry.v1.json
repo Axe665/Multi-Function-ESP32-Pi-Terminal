@@ -1,0 +1,220 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.orpi.local/wire/telemetry.v1.json",
+  "title": "orpi.telemetry.v1",
+  "description": "端 -> 边 的 5 分钟聚合批次。只允许 L2 聚合值，禁止 userId/subject/min/max/原始序列。P0 draft。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "device_id",
+    "edge_id",
+    "sent_at",
+    "window",
+    "aggregates",
+    "privacy"
+  ],
+  "properties": {
+    "schema": {
+      "const": "orpi.telemetry.v1"
+    },
+    "device_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
+    },
+    "edge_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
+    },
+    "sent_at": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9000000000000000
+    },
+    "window": {
+      "$ref": "#/$defs/window"
+    },
+    "aggregates": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 512,
+      "items": {
+        "$ref": "#/$defs/aggregate"
+      }
+    },
+    "advice": {
+      "type": "array",
+      "maxItems": 32,
+      "items": {
+        "$ref": "#/$defs/adviceItem"
+      }
+    },
+    "privacy": {
+      "$ref": "#/$defs/privacy"
+    }
+  },
+  "$defs": {
+    "window": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "from",
+        "to",
+        "step_ms"
+      ],
+      "properties": {
+        "from": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9000000000000000
+        },
+        "to": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9000000000000000
+        },
+        "step_ms": {
+          "const": 300000
+        }
+      }
+    },
+    "aggregate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "metric",
+        "module_id",
+        "n_subjects",
+        "n_samples",
+        "mean",
+        "slope",
+        "z",
+        "k"
+      ],
+      "properties": {
+        "metric": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$",
+          "maxLength": 128
+        },
+        "module_id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 255
+        },
+        "n_subjects": {
+          "type": "integer",
+          "minimum": 5
+        },
+        "n_samples": {
+          "type": "integer",
+          "minimum": 5
+        },
+        "mean": {
+          "type": "number"
+        },
+        "slope": {
+          "type": "number"
+        },
+        "z": {
+          "type": "number"
+        },
+        "k": {
+          "type": "integer",
+          "minimum": 5
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 32,
+          "description": "可选：指标显示名。端不报时边按 metric 名兜底。"
+        },
+        "unit": {
+          "type": "string",
+          "maxLength": 16,
+          "description": "可选：单位（C、%RH 等）。端不报时边留空。"
+        },
+        "table": {
+          "type": "string",
+          "enum": ["samples", "readings", "measurements"],
+          "default": "samples",
+          "description": "可选：该指标在端侧用户库里的表。默认 samples。"
+        },
+        "package_id": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "可选：产生该指标的模块包 id；换模块时边据此更新目录。"
+        },
+        "decimals": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4,
+          "default": 1,
+          "description": "可选：建议展示小数位。默认 1。"
+        }
+      }
+    },
+    "adviceItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "text",
+        "risk",
+        "confidence"
+      ],
+      "properties": {
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "risk": {
+          "enum": [
+            "info",
+            "watch",
+            "alert"
+          ]
+        },
+        "confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "source": {
+          "description": "local=端侧规则；api=边/云模型。缺失按 local。",
+          "enum": [
+            "local",
+            "api"
+          ]
+        }
+      },
+      "description": "端侧就地生成的建议。只发边仓 orpi.telemetry.v1 接受的字段（text/risk/confidence/source）；低精度建议用 confidence 表达。"
+    },
+    "privacy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "k",
+        "pseudonym",
+        "raw"
+      ],
+      "properties": {
+        "k": {
+          "type": "integer",
+          "minimum": 5
+        },
+        "pseudonym": {
+          "const": "hmac16"
+        },
+        "raw": {
+          "const": false
+        },
+        "suppressed": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0,
+          "description": "可选：本次被 k 门限抑制的桶数，端不报按 0。边用它累计 suppressed_buckets。"
+        }
+      }
+    }
+  }
+}

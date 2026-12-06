@@ -24,8 +24,12 @@ QJsonObject build(const NetworkGate &gate, const NetworkPolicy::Policy * /*polic
                     channel(gate, NetworkGate::Purpose::Weather));
     channels.insert(QString::fromLatin1(NetChannels::TimeSync),
                     channel(gate, NetworkGate::Purpose::TimeSync));
+    channels.insert(QString::fromLatin1(NetChannels::Advice),
+                    channel(gate, NetworkGate::Purpose::Advice));
     channels.insert(QString::fromLatin1(NetChannels::Updates),
                     channel(gate, NetworkGate::Purpose::Updates));
+    channels.insert(QString::fromLatin1(NetChannels::Pet),
+                    channel(gate, NetworkGate::Purpose::Pet));
     return QJsonObject{{QStringLiteral("version"), NetChannels::PolicyVersion},
                        {QStringLiteral("channels"), channels}};
 }

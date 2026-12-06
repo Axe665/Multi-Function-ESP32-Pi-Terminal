@@ -60,6 +60,16 @@ public:
     /// Clears all browsing history
     void clearAllHistory();
 
+    /**
+     * @brief Re-fetches the store pointer and reloads recent items from the current database
+     *
+     * Call this after DatabaseTaskScheduler::replaceWorker("HistoryStore", ...) has
+     * pointed the store at a different database file (per-user history). The refresh
+     * is posted to the scheduler queue, so it runs after the pending swap and before
+     * any task posted afterwards.
+     */
+    void reloadFromStore();
+
     /// Clears history stored from the given start time to the present
     void clearHistoryFrom(const QDateTime &start);
 

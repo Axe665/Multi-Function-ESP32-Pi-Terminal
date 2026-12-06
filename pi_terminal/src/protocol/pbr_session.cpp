@@ -44,7 +44,7 @@ Verdict evaluateWithOffset(qint64 ttlMs, qint64 senderUptimeMs, qint64 receiverU
     if (!hasOffset) return Verdict::MissingClock;
     const qint64 age = senderUptimeMs - (receiverUptimeMs + offsetMs);
     // 负值不是"未来事件"，而是握手锚点把单向传输时延算进了 offset。
-    // 允许 kMaxSkewMs 的负偏差；更早的事件仍然过期。
+    // 允许 kMaxSkewMs 的负偏差（规范 §6.4）；正上界仍为规范值 3000 ms。
     if (age < -kMaxSkewMs || age > kMaxAgeMs) return Verdict::Expired;
     return Verdict::Ok;
 }

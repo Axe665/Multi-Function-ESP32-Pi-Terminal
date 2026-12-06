@@ -6,7 +6,7 @@
 
 ## 终端生命周期和构建
 
-- `pi_terminal/CMakeLists.txt`：Qt 6.4+ 组件、内置共享库、QML/资源归属、测试和安装。
+- `pi_terminal/CMakeLists.txt`：Qt 6.5.3 组件、内置共享库、QML/资源归属、测试和安装。
 - `src/main.cpp`：OpenGL、Qt WebEngine/Material 初始化、`initializeTerminalUi()`、字体、命令行。
 - `src/app/TerminalApplication.{h,cpp}`：系统/连接/音乐/桌面对象及 QML context；销毁顺序保护页面、会话和热点租约。
 - `src/app/TerminalRuntime.cpp`、`TerminalOptions.cpp`、`DiagnosticRunner.cpp`：窗口、调度、诊断；`--ui-test` 等待 startupComplete 后操作，REPAIR_PHASE 标记 setup/审计/采集。测试模式不能误触串口/热点。
@@ -42,12 +42,12 @@
 - `qml/DesktopPet.qml`、`PetManager.qml`、`src/ui/PetSpriteItem.*`、`PetLibrary.*` 与 `tools/arkpets/`：默认关闭的桌宠彩蛋、角色目录/本机转换、角色级已下载/未下载筛选、已下载模型待机图集预览、单节点图集、质量/大小与逐帧接地；细则见 [桌宠参考](desktop-pets.md)。
 - `src/ui/ViperBrowserController.*` 与 `third_party/Viper-Browser/`：终端基本触屏浏览器服务；主页默认百度。能力边界及有意移除项见 `docs/viper-browser-port.md`，Material 菜单和图标规则见 `docs/pi-ui-regression.md`；不得将 Qt Widgets 主窗口当作终端内浏览器页。
 - `tests/screenshot_regression.py` / `src/app/DiagnosticRunner.cpp`：唯一 UI 场景入口、硬件模糊性能观测与独立过渡帧捕获；脚本区分冷启动预算和场景运行时限，超时保留日志并判失败。不是所有测试脚本都可作为临时文件删除。
-- `tests/shared_runtime_install.py` / `tools/runtime_bundle.py`：安装搬移、资源、依赖闭包与复制边界；helper 无服务控制副作用。
+- `tests/shared_runtime_install.py` / `pi_terminal/tools/runtime_bundle.py`：安装搬移、资源、依赖闭包与复制边界；helper 无服务控制副作用。
 
 ## ESP
 
-- `esp/S3_PiBridge_LinkIt_Host/main/`：控制桥 PBR1 UART0、LinkIt、模块配置转发。
-- `esp/modules/smart-planter/main/`：模块编译模式、嵌入包、传感器发布和断开请求。
+- `esp/bridge/S3_PiBridge_LinkIt_Host/main/`：控制桥 PBR1 UART0、LinkIt、模块配置转发。
+- `modules/smart-planter/esp/main/`：模块编译模式、嵌入包、传感器发布和断开请求。
 - `esp/shared/module_data_service/`：BLE/TCP 业务会话、包 API、可选 HTTP/Wi-Fi。
 - `esp/shared/pi_sensor_device/`：BME/BMP280 与 BH1750，valid 标记和总线恢复。
 - `build_scripts/`：构建包装器、私有配置、BLE/LAN 隔离产物。

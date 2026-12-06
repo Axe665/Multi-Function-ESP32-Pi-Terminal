@@ -181,7 +181,8 @@ QtObject { property string label: I18n.t("登录") }
         QString error;
         QScopedPointer<QObject> avatar(instantiate(QStringLiteral("Avatar.qml"), &error));
         QVERIFY2(avatar, qPrintable(error));
-        QCOMPARE(avatar->property("initial").toString(), QStringLiteral("?"));
+        // 2026-12：没有显示名时不再画问号占位，改为空串（Avatar 里画人形图标）。
+        QCOMPARE(avatar->property("initial").toString(), QString());
         avatar->setProperty("displayName", QStringLiteral("zoe"));
         QCOMPARE(avatar->property("initial").toString(), QStringLiteral("Z"));
         avatar->setProperty("displayName", QString::fromUtf8("验收员"));
@@ -237,7 +238,7 @@ QtObject { property string label: I18n.t("登录") }
         const QStringList pages{QStringLiteral("LoginPage"), QStringLiteral("LockScreen"),
                                 QStringLiteral("PinPad"), QStringLiteral("UserPicker"),
                                 QStringLiteral("SessionGate"), QStringLiteral("TaskFinishDialog"),
-                                QStringLiteral("AdminPairingPage")};
+                                QStringLiteral("DeviceModuleSettingsPage")};
         QFile i18n(QStringLiteral(TERMINAL_QML_DIR "/I18n.qml"));
         QVERIFY(i18n.open(QIODevice::ReadOnly));
         const QString table = QString::fromUtf8(i18n.readAll());

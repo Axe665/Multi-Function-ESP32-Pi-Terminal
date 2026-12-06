@@ -43,6 +43,18 @@ public:
     /// Returns the value associated with the given key
     QVariant getValue(BrowserSetting key);
 
+    /**
+     * @brief Redirects the storage root that getPathValue() prefixes onto every
+     *        database/file path, e.g. to isolate one user's history and bookmarks
+     *        in their own directory
+     * @param root Directory that ends with a separator (added if missing)
+     *
+     * Persisted to the settings file as well, so a restart with the same session
+     * keeps pointing at the same place. Callers switch the database workers
+     * separately (BrowserApplication::switchUserStorage).
+     */
+    void setStorageRoot(const QString &root);
+
     /// Sets the value for the given key
     void setValue(BrowserSetting key, const QVariant &value);
 

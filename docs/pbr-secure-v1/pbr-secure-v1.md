@@ -4,9 +4,9 @@
 |---|---|
 | 版本 | `pbr-secure-v1`，`proto_ver = 1`，`env_ver = 1`，本文件修订 3 |
 | 状态 | **F 起草并裁决；D 技术签认后即由 D 拥有维护权，F 只审核变更。** |
-| 上游 | `docs/devdocs/04-dev-tasks-f-day1.md` §4；`docs/pbr-secure-v1/00-decisions-for-f.md` §6；`F-REVIEW-2.md` |
+| 上游 | 早期开发日志（已移除）§4；`docs/pbr-secure-v1/00-decisions-for-f.md` §6；`F-REVIEW-2.md` |
 | 向量 | `vectors.json`，由 `gen_vectors.py` 生成，可重跑 |
-| 实现基线 | ESP-IDF 5.5.4（mbedtls 3.6.5）；Pi Qt 6.5.3 + libmbedtls |
+| 实现基线 | ESP-IDF 5.5.4（mbedtls 3.6.5）；Pi Qt 6.5.3 + **OpenSSL 3**（HKDF/ChaCha20-Poly1305）+ **mbedTLS 2.28**（仅 ECDSA P-256 签名/验签，`HostIdentity`） |
 | 修订 2 变更 | 握手加**桥板签名**（修订 1 是单向认证，见 §3.3）；`session_id` 与 `nonce_prefix` 拆分；`auth_seq` 单调规则按实际字段重写；`key_id` 统一 2 位 hex；诊断响应移出本规范 |
 | 修订 3 变更 | **纯文字补全，字节布局与修订 2 完全相同。** 补 §3.0 记法定义：`tag()`/`elem()` 此前从未定义，只能从 `gen_vectors.py` 反推；按裸字符串实现会使 T2 每元素少 2 字节，桥板签名永不通过。`vectors.json` 与 `mbedtls_check.c` **无需改动**，重跑结果不变 |
 
@@ -238,10 +238,12 @@ hex(boot_id4) == boot_id_text[0..8]      // 32 hex 的前 8 字符
 offset        = hello_ok.uptime_ms - (Pi 收到 hello_ok 时的本地单调时间)
 时间偏移在会话内固定，不随事件更新
 事件年龄 age  = event.uptime_ms - (本地当前单调时间 + offset)
-age < 0 或 age > 3000 → EVENT_EXPIRED
+age < -2000 或 age > 3000 → EVENT_EXPIRED
 ```
 
 `offset` 只接受一次（首条 `hello_ok`），后续帧不得改写，否则攻击者可借伪造时间戳延长事件寿命。
+
+**负偏差容差 −2000 ms 是必需项，不是放宽 TTL**：`offset` 在 `hello_ok` 到达时计算，而桥板的时间戳生成于发送之前，串口/USB 的单向时延（CH343 实测约 34 ms）会被整体算进 `offset`，使之后每条事件的 `age` 稳定为负。若按 `age < 0` 判定，所有事件都会被判过期（现场 `EVENT_EXPIRED` 累计 100+、模块永远不进入会话）。容差远小于 TTL 上限，重放仍由 `auth_seq` 单调性与 `event_id` 去重拦截。正上界保持 3000 ms，不得再放宽（2026-11-10 裁决，见早期开发日志 63，已移除）。
 
 **`hello_ok` 是唯一使用 `k_handshake` 的帧。** 之后的业务事件用 `k_pi_to_bridge` / `k_bridge_to_pi`。
 
@@ -504,7 +506,11 @@ python3 docs/pbr-secure-v1/gen_vectors.py
 
 ## 8. mbedtls 互操作检查
 
-`mbedtls_check.c` 用 mbedtls 独立复现 `vectors.json`（不依赖 Python），是两侧实现的**共同靶子**：
+`mbedtls_check.c` 用 mbedtls 独立复现 `vectors.json`（不依赖 Python），用于证明**跨实现字节一致**：
+
+> 2026-11-10 注：Pi 侧主实现已改用 OpenSSL 3（`EVP_KDF` HKDF、`EVP_chacha20_poly1305`），
+> mbedTLS 在 Pi 侧只承担 ECDSA P-256 签名/验签。本检查仍是固件（mbedtls 3.6.5）与向量之间的
+> 共同靶子，但不再是"Pi 主实现也是 mbedtls"的证据。
 
 ```sh
 cc -I<prefix>/include docs/pbr-secure-v1/mbedtls_check.c \
@@ -550,14 +556,11 @@ cc -I<prefix>/include docs/pbr-secure-v1/mbedtls_check.c \
 
 ## 合并说明（2026-10-29）
 
+> 早期 P0 记录（早期开发日志 04–11）已随仓库整理移除，不再保留。
+
 本文所在的 PR 已并入 **`feat/p0-software-complete`**，本 PR 可以安全关闭。
 
-- **更新日志与测试详情**：[`docs/devdocs/11-changelog-and-tests.md`](../devdocs/11-changelog-and-tests.md)
-- **PR 关闭说明与包含关系验证**：[`docs/devdocs/10-pr-closure-notes.md`](../devdocs/10-pr-closure-notes.md)
-- **给 L 的硬件交接清单**：[`docs/devdocs/08-handoff-to-L.md`](../devdocs/08-handoff-to-L.md)
-- **调试钩子清单**：[`docs/devdocs/09-debug-hooks.md`](../devdocs/09-debug-hooks.md)
-
 > 关闭本 PR 不代表验收通过。P0 完成条件见
-> [`docs/devdocs/04-dev-tasks.md` §7](../devdocs/04-dev-tasks.md)，
+> 早期开发日志 04 §7（已移除），
 > 目前六层证据只完成前两层（源码单测、主机模拟），
 > 目标 Pi 构建 / Pi 实机 / ESP 板实机 / 环境实测均为零。

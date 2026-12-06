@@ -35,6 +35,10 @@ var installSource = `(function() {
     return true;
 })()`;
 
+// 每帧注入的滚动必须"瞬时"：显式 behavior:"instant" 会压过页面自己写的
+// html{scroll-behavior:smooth}，否则 scrollTo 会起一条平滑滚动动画，和
+// Chromium 合成器的滚动动画叠加——页面看着就是来回抽搐。
+// 单帧在途保护在 BrowserWheel.qml：pending 为真时不再发下一帧，IPC 不会积压。
 var moveSource = `(function(dx, dy) {
     function choose(doc) {
         var state = doc.__nativeWheel || {};

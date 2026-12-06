@@ -4,6 +4,7 @@
 #include <QMutex>
 #include <QObject>
 #include <QString>
+#include <QTimer>
 #include <QVariantList>
 #include <QVariantMap>
 #include <QVector>
@@ -101,6 +102,11 @@ public:
     Q_INVOKABLE QString unlockWithPin(const QString &pin);
     Q_INVOKABLE void lockNow();
     Q_INVOKABLE void signOut();
+    // 任何用户输入都会重置自动锁屏计时。
+    // 权威来源是应用级事件过滤器（见 eventFilter），QML 的 SessionGate.noteInput()
+    // 只是它的转发入口：触摸屏上很多操作不会让某个 QML Item 收到 press，
+    // 只靠 QML 计时会出现「一直在操作却还是被自动锁」。
+    Q_INVOKABLE void noteUserActivity();
 
     // ---- 用户管理（D 写：设置页入口；服务端复核管理员身份）----
     // 新建用户并生成一次性恢复码。返回 {userId, recoveryCode}；失败返回空 map。
@@ -121,6 +127,14 @@ public:
     Q_INVOKABLE bool verifyAdminPinFor(const QString &userId, const QString &pin);
     // 改网络策略前重验管理员 PIN：返回 {ok, code, retryAfterMs}。
     Q_INVOKABLE QVariantMap verifyAdminPinForPolicy(const QString &pin);
+    // 异步版本：PBKDF2 交给 KdfClient 子进程，主线程只等回调。
+    // 结果经 adminReauthFinished 恰好回传一次（无论走异步还是同步回退）。
+    // 返回值 true = 已走异步（结果稍后到）；false = 已同步算完并已发信号，
+    // 调用方统一等信号即可，不需要分支。
+    Q_INVOKABLE bool verifyAdminPinForPolicyAsync(const QString &pin);
+    // 异步本人 PIN 重验（清空本人数据等高风险动作）：语义与 verifyPin() 相同。
+    // 结果经 pinReauthFinished 恰好回传一次。
+    Q_INVOKABLE bool verifyPinAsync(const QString &pin);
 
     // 保存当前用户自己的自动锁屏时长；只影响该账户。
     // 允许 0（永不）/1/2/5/10/15/30 分钟；其它值拒绝。
@@ -186,6 +200,9 @@ public:
     Q_INVOKABLE bool applyRetention(int retentionDays);
 
     QString activeUserId() const { return activeUserId_; }
+    // 当前会话的 SQLCipher 密钥（32 字节）。只供宿主内部转发给 HyperVisor 的
+    // 短时只读授权；不暴露 QML，不写日志，不落盘。
+    QByteArray databaseKey() const { return dbKey_; }
     QString activeDisplayName() const { return activeDisplayName_; }
     bool locked() const { return locked_; }
     bool loggedIn() const { return !activeUserId_.isEmpty(); }
@@ -218,6 +235,9 @@ signals:
     void sessionInvalidated();
     // 账户已从注册表移除：宿主据此清理卡索引/权限矩阵等非库内状态。
     void userDeleted(const QString &userId);
+    // 账号即将被删除：宿主必须在此刻（用户还有会话）让 daemon 删掉该 subject 的
+    // 聚合数据，否则删除后 daemon 侧的假名行会残留到保留期结束。
+    void accountDeletionRequested(const QString &userId);
     // 当前用户的加密库被打开/关闭（含切用户、退出、删号）。
     // SecurityService、ModuleDataApi 等持有者必须换指针；否则库关闭后仍用
     // 旧指针，或者一直拿不到库而误报 NOT_AUTHORIZED。
@@ -228,6 +248,10 @@ signals:
     void authStageChanged();
     void loginFinished(const QString &error);
     void unlockFinished(const QString &error);
+    // 异步重验结果：ok=false 时 error 是错误码（AUTH_FAILED / RATE_LIMITED /
+    // NOT_AUTHORIZED / BUSY / STALE），空串表示通过。两个信号各自只发一次。
+    void adminReauthFinished(bool ok, const QString &error);
+    void pinReauthFinished(bool ok, const QString &error);
     // 当前用户的自动锁屏时长被修改：SessionGate 重置空闲计时。
     void lockTimeoutChanged();
 
@@ -237,6 +261,14 @@ private:
     void unlock(const QString &wantUserId);
     void clear();
     void setMessage(const QString &code, int retryAfterMs = 0);
+    // 按当前用户的 autoLockSeconds 重开/停止空闲计时。
+    void restartIdleTimer();
+
+protected:
+    // 应用级输入监听：鼠标/触摸/键盘/滚轮都算用户活动。
+    // 计时放在 C++ 而不是 QML，是因为模块页跑在独立 QQmlEngine 里，
+    // 触摸事件会被页面自己的 Flickable/按钮抓走，QML 层的 TapHandler 收不到。
+    bool eventFilter(QObject *watched, QEvent *event) override;
 
     // 头像目录与注册表同目录，测试里随临时 users.json 自动隔离。
     QString avatarDirectory() const;
@@ -250,6 +282,9 @@ private:
 
     UserService *usersService_ = nullptr;
     AuthService *authService_ = nullptr;
+
+    // 无操作自动锁屏：单次触发，任何输入都会 restart。
+    QTimer idleTimer_;
 
     QString activeUserId_;
     QString activeDisplayName_;
@@ -270,6 +305,26 @@ private:
     QHash<QString, TaskCapability *> tasks_;
     QHash<QString, qint64> taskGenerations_;
     bool unlocking_ = false;
+    // 文档 §5.10「迟到事件凭代次拒绝，不得挂到新用户」：
+    // loginGeneration_ 跟着会话走（clear()/切换/登出时递增），
+    // authAttempt_ 跟着"这次认证尝试"走（每次发起或强制复位时递增）。
+    // 异步 KDF 回调必须同时匹配两者，否则丢弃；否则旧 KDF 结果会覆盖新会话
+    // （实测：访客会话建立后，上一次慢登录的回调把 activeUserId_ 改回旧用户，
+    //  database_ 却还指着访客库）。
+    quint64 loginGeneration_ = 0;
+    quint64 authAttempt_ = 0;
+    // 异步回调是否仍属于当前会话/当前尝试；不一致时记录并拒绝。
+    bool authCallbackIsCurrent(quint64 attempt, quint64 generation,
+                               const QString &expectedUserId) const;
+    // 异步回调被代次拦下、且没有更新的尝试接替时，收掉这次尝试的 UI 状态。
+    // 不做这件事，「正在解锁」遮罩会永久留在屏幕上并吃掉所有输入。
+    void releaseOrphanedAuth(quint64 attempt, bool login);
+    // 会话被外部切换/登出时收掉上一次认证的 UI 进度状态（unlocking_/authStage_）。
+    // 不能放进 clear()：begin()/login() 内部也会调 clear()，那里的中间态由
+    // 登录流程自己收尾，提前发信号会让 QML 的遮罩闪一下。
+    void resetAuthProgress();
+    // unlocking_ 残留时的兜底复位：清掉超时未完成的解锁态并返回 true。
+    bool staleUnlockingReset();
     // 临时会话状态。库密钥只存内存（随机生成，不落盘），退出即随对象销毁。
     bool guestSession_ = false;
     QString guestUserId_;
@@ -277,6 +332,14 @@ private:
     void completeLogin(const QString &userId, const AuthService::Result &result);
     void completeUnlock(const AuthService::Result &result);
     KdfClient *kdfClient_ = nullptr;
+    // ---- 异步重验（策略保存前的管理员 PIN / 本人 PIN）----
+    // 与登录/解锁分开的"单飞"状态：重验不能占用登录的代次，也不能并发两次。
+    enum class ReauthKind { None, AdminPolicy, OwnPin };
+    bool startReauth(const QString &pin, ReauthKind kind);
+    void finishReauth(ReauthKind kind, bool ok, const QString &code);
+    bool reauthBusy_ = false;
+    ReauthKind reauthKind_ = ReauthKind::None;
+    QString reauthUserId_;
     // 失败回退时需要重算一次，用完立刻清掉（不在内存里长期留存 PIN）。
     QString loginFallbackPin_;
     // AuthService 有内部状态、会写账户锁定文件：所有入口串行调用它。

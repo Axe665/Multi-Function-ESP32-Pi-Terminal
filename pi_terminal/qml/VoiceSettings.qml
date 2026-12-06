@@ -7,11 +7,18 @@ import QtQuick.Layouts
 // 边界（与作者约定一致）：
 // - 只做界面：音色列表、当前选择与试听都调用 SystemTools 的既有 Q_INVOKABLE；
 //   试听按一次正常播报处理（走 speechActive_ 降音、15 s 超时与播报开关）。
-// - 全部复用项目既有组件（SettingsGroup / CarButton / CarText / MaterialIcon）与
-//   Theme token；热区不小于 Theme.hit（内部有 48px 下限），不引入新依赖、新模糊算法。
+// - 全部复用项目既有组件（SettingsSection / SettingsRow / SettingsRowAction /
+//   SettingsHint / CarText / MaterialIcon）与 Theme token；热区不小于 Theme.hit，
+//   不引入新依赖、新模糊算法。
 // - 不新建 Window：确认弹窗用 Overlay 上的 Popup，与时间页的提示同一套机制。
 // - 文案全部走 I18n.t()，中英文词表同步补齐；用户内容不翻译。
 // - 微软音色常驻；BanG Dream 只在「测试模式」（彩蛋）开启后出现，并给关闭入口。
+//
+// 2026-12-04 迁移：外壳从旧的分组卡片组件（36px 彩图标卡头 + 自绘行）换成
+// 设置设计系统的 SettingsSection + SettingsRow，属性、信号、SystemTools 调用与
+// objectName 全部原样保留。旧卡头用 headerVisible: false 收起，连点标题开彩蛋的
+// 热区实际不可见；现在标题按设计系统回到卡外，彩蛋入口随之恢复（仍是连点 5 次，
+// 仍然调宿主已有的 hostWindow.openVoiceTestConfirm()）。
 Item {
     id: root
     objectName: "voiceSettingsPage"
@@ -42,6 +49,24 @@ Item {
     }
     readonly property string currentName: I18n.t(systemTools.voiceName)
 
+    // 「跟随系统」优先显示实际设备名，否则只看「跟随系统」不知道落到了哪个喇叭。
+    readonly property string outputLabel: systemTools.audioOutputDevice === ""
+        ? I18n.t("跟随系统") + (systemTools.audioOutputName !== "" ? "（" + systemTools.audioOutputName + "）" : "")
+        : systemTools.audioOutputName
+
+    // 标题五连击的计数：1.8 s 内连点 5 次算一次触发（与旧分组组件标题上的
+    // titleTapEnabled 同一套阈值）。触发后仍调宿主已有的确认框。
+    property int titleTapCount: 0
+    property real titleTapStarted: 0
+    function registerTitleTap() {
+        const now = Date.now()
+        if (now - titleTapStarted > 1800) titleTapCount = 0
+        titleTapStarted = now
+        if (++titleTapCount < 5) return
+        titleTapCount = 0
+        if (root.hostWindow) root.hostWindow.openVoiceTestConfirm()
+    }
+
     Flickable {
         anchors.fill: parent
         contentWidth: width
@@ -56,82 +81,87 @@ Item {
             width: parent.width
             spacing: Theme.gap
 
-            CarText {
-                Layout.fillWidth: true
-                wrapMode: Text.Wrap
-                text: I18n.t("当前音色：") + root.currentName
-            }
-            CarText {
-                Layout.fillWidth: true
-                wrapMode: Text.Wrap
-                subdued: true
+            SettingsHint {
+                iconName: "s_info"
                 text: I18n.t("点「试听」会用该音色播报一句话；中文走本地引擎，英文或音色缺失时自动回退系统语音。")
             }
 
             // ------------------------------------------------------ 语音播报
             // 语音播报的全部配置都在这里：开关、输出设备、降音与引擎就绪状态。
             // 设置页不再保留「声音与语音」分区（2026-10-29 迁移）。
-            SettingsGroup {
-                id: speechGroup
+            SettingsSection {
                 Layout.fillWidth: true
-                // 页面已有主标题，分组标题收起来；彩蛋仍是这一组的 5 连击逻辑。
-                headerVisible: false
-                iconName: "volume_up"
-                accentColor: "#10b7a8"
-                title: I18n.t("语音播报")
-                subtitle: I18n.t("开关、输出设备与降音")
                 // 五连击标题开启「测试音色」彩蛋；未触发时测试音色不展示也不可用。
-                titleTapEnabled: true
-                onTitleTapped: { if (root.hostWindow) root.hostWindow.openVoiceTestConfirm() }
+                title: I18n.t("语音播报")
+                titleClickable: true
+                onTitleClicked: root.registerTitleTap()
 
-                Switch {
-                    objectName: "speechEnabledSwitch"
-                    Layout.fillWidth: true
-                    text: I18n.t("中文语音播报")
-                    font.pointSize: Theme.body
-                    implicitHeight: Theme.hit
-                    checked: systemTools.speechEnabled
-                    onToggled: systemTools.setSpeechEnabled(checked)
-                }
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: Theme.gap / 2
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        spacing: 0
-                        CarText { Layout.fillWidth: true; text: I18n.t("播报输出设备"); maximumLineCount: 1; elide: Text.ElideRight }
-                        CarText {
-                            Layout.fillWidth: true; maximumLineCount: 1; elide: Text.ElideRight
-                            subdued: true; fontPixelSize: Theme.fontCaption
-                            text: systemTools.audioOutputDevice === ""
-                                  ? I18n.t("跟随系统") + (systemTools.audioOutputName !== "" ? "（" + systemTools.audioOutputName + "）" : "")
-                                  : systemTools.audioOutputName
-                        }
+                SettingsRow {
+                    iconName: "s_volume"
+                    title: I18n.t("中文语音播报")
+                    Switch {
+                        objectName: "speechEnabledSwitch"
+                        checked: systemTools.speechEnabled
+                        Accessible.name: I18n.t("中文语音播报")
+                        onToggled: systemTools.setSpeechEnabled(checked)
                     }
-                    CarButton {
+                }
+                // 播报分类：重要通知（安全/连接/失败）单独开关，
+                // 与「智能建议播报」互不影响。
+                SettingsRow {
+                    iconName: "s_bell"
+                    title: I18n.t("播报重要通知")
+                    showDivider: true
+                    // 总开关关掉时这条也失效：图标与文字自动降到 38% 透明度。
+                    enabled: systemTools.speechEnabled
+                    Switch {
+                        objectName: "speechNotifySwitch"
+                        // 行变淡不代表点不动：开关自己也要一起禁用。
+                        enabled: systemTools.speechEnabled
+                        checked: systemTools.speechNotifyEnabled
+                        Accessible.name: I18n.t("播报重要通知")
+                        onToggled: systemTools.setSpeechNotifyEnabled(checked)
+                    }
+                }
+                SettingsRow {
+                    iconName: "s_headphones"
+                    title: I18n.t("播报输出设备")
+                    description: root.outputLabel
+                    showDivider: true
+                    SettingsRowAction {
                         objectName: "audioOutputEntry"
-                        text: I18n.t("选择")
+                        // 行首已经有耳机图标，行尾用「选择」把弹层交给宿主。
+                        iconName: "s_chevron_right"
+                        glyphRotation: 90
+                        label: I18n.t("选择")
                         onClicked: { if (root.hostWindow) root.hostWindow.openAudioOutputPopup() }
                     }
                 }
-                Switch {
-                    id: duckSpeechSwitch
-                    objectName: "duckSpeechSwitch"
-                    Layout.fillWidth: true
-                    text: I18n.t("播报时降低媒体音量")
-                    font.pointSize: Theme.body
-                    implicitHeight: Theme.hit
-                    Binding { target: duckSpeechSwitch; property: "checked"; value: systemTools.duckMediaForSpeech }
-                    onClicked: systemTools.setDuckMediaForSpeech(!systemTools.duckMediaForSpeech)
+                SettingsRow {
+                    iconName: "s_volume_off"
+                    title: I18n.t("播报时降低媒体音量")
+                    showDivider: true
+                    Switch {
+                        id: duckSpeechSwitch
+                        objectName: "duckSpeechSwitch"
+                        Accessible.name: I18n.t("播报时降低媒体音量")
+                        Binding { target: duckSpeechSwitch; property: "checked"; value: systemTools.duckMediaForSpeech }
+                        onClicked: systemTools.setDuckMediaForSpeech(!systemTools.duckMediaForSpeech)
+                    }
                 }
-                CarText {
-                    Layout.fillWidth: true; wrapMode: Text.Wrap; subdued: true
+                SettingsHint {
+                    // Column 不参与 Layout：卡内左右缩进与宽度要自己给，才和上下行对齐。
+                    x: Theme.gap
+                    width: Math.max(1, parent ? parent.width - Theme.gap * 2 : 0)
+                    iconName: "s_volume_off"
                     text: I18n.t("播报期间将音乐和视频降至原音量的 20%，结束后恢复；不改变播放或静音状态。")
                 }
-                CarText {
+                SettingsHint {
                     objectName: "speechReadyStatus"
-                    Layout.fillWidth: true; wrapMode: Text.Wrap; fontPixelSize: Theme.fontCaption
-                    color: Speech.ready ? Theme.outline : Theme.warning
+                    x: Theme.gap
+                    width: Math.max(1, parent ? parent.width - Theme.gap * 2 : 0)
+                    iconName: Speech.ready ? "s_check" : "s_warning"
+                    warning: !Speech.ready
                     text: Speech.ready
                           ? I18n.t("语音引擎就绪")
                           : I18n.t("语音引擎不可用：缺少 flite 或声库，播报不会出声")
@@ -139,51 +169,68 @@ Item {
             }
 
             // ------------------------------------------------------ 微软声音
-            SettingsGroup {
+            SettingsSection {
                 Layout.fillWidth: true
-                headerVisible: false
-                iconName: "volume_up"
-                accentColor: "#10b7a8"
                 title: I18n.t("微软声音")
-                subtitle: I18n.t("Edge 微软神经网络音色")
 
+                SettingsRow {
+                    iconName: "s_headphones"
+                    title: I18n.t("当前音色")
+                    value: root.currentName
+                }
                 Repeater {
                     model: root.microsoftVoices
-                    delegate: VoiceRow { rowData: modelData }
+                    delegate: VoiceRow {
+                        required property var modelData
+                        rowData: modelData
+                    }
                 }
-                CarText {
-                    Layout.fillWidth: true
+                SettingsHint {
+                    // Column 不参与 Layout：卡内左右缩进与宽度要自己给，才和上下行对齐。
+                    x: Theme.gap
+                    width: Math.max(1, parent ? parent.width - Theme.gap * 2 : 0)
                     visible: root.microsoftVoices.length === 0
-                    wrapMode: Text.Wrap
+                    iconName: "s_warning"
+                    warning: true
                     text: I18n.t("没有找到微软音色数据，请检查安装目录。")
                 }
             }
 
             // ------------------------------------------------ 测试音色（彩蛋）
-            SettingsGroup {
+            SettingsSection {
                 Layout.fillWidth: true
-                headerVisible: false
                 visible: systemTools.voiceTestMode
-                iconName: "volume_up"
-                accentColor: "#d889e8"
                 title: I18n.t("BanG Dream 测试音色")
-                subtitle: I18n.t("测试版：音质与稳定性较差")
 
                 Repeater {
                     model: root.testVoices
-                    delegate: VoiceRow { rowData: modelData }
+                    delegate: VoiceRow {
+                        required property var modelData
+                        required property int index
+                        // 分隔线画在行顶部：首行贴着卡片上缘，不需要。
+                        showDivider: index > 0
+                        rowData: modelData
+                    }
                 }
-                CarText {
-                    Layout.fillWidth: true
-                    wrapMode: Text.Wrap
-                    subdued: true
+
+                SettingsRow {
+                    iconName: "s_close"
+                    title: I18n.t("关闭测试模式")
+                    showDivider: true
+                    SettingsRowAction {
+                        objectName: "voiceDisableTestMode"
+                        iconName: "s_chevron_right"
+                        glyphRotation: 90
+                        label: I18n.t("关闭测试模式")
+                        onClicked: disableTestMode.open()
+                    }
+                }
+                SettingsHint {
+                    // Column 不参与 Layout：卡内左右缩进与宽度要自己给，才和上下行对齐。
+                    x: Theme.gap
+                    width: Math.max(1, parent ? parent.width - Theme.gap * 2 : 0)
+                    iconName: "s_info"
                     text: I18n.t("测试音色由本地零样本模型逐音节生成，声调与音质不如正式音色；关闭测试模式会自动切回晓晓。")
-                }
-                CarButton {
-                    objectName: "voiceDisableTestMode"
-                    Layout.fillWidth: true
-                    text: I18n.t("关闭测试模式")
-                    onClicked: disableTestMode.open()
                 }
             }
 
@@ -229,15 +276,16 @@ Item {
                 Layout.fillWidth: true
                 spacing: Theme.gap / 2
                 Item { Layout.fillWidth: true }
-                CarButton {
+                IconButton {
                     objectName: "voiceDisableTestModeCancel"
-                    text: I18n.t("取消")
+                    iconName: "s_close"
+                    label: I18n.t("取消")
                     onClicked: disableTestMode.close()
                 }
-                CarButton {
+                IconButton {
                     objectName: "voiceDisableTestModeConfirmButton"
-                    text: I18n.t("确认关闭")
-                    accent: true
+                    iconName: "s_check"
+                    label: I18n.t("确认关闭")
                     onClicked: {
                         systemTools.setVoiceTestMode(false)
                         disableTestMode.close()
@@ -250,46 +298,30 @@ Item {
     }
 
     // 一行 = 名称 + 来源 + 试听 + 使用/使用中。热区与文字都走 Theme token。
-    component VoiceRow: RowLayout {
+    component VoiceRow: SettingsRow {
         id: voiceRow
         property var rowData: null
-        Layout.fillWidth: true
-        spacing: Theme.gap / 2
-        implicitHeight: Math.max(Theme.hit, labelColumn.implicitHeight)
+        readonly property bool selectedVoice: rowData !== null && systemTools.voiceId === rowData.id
+        iconName: "s_headphones"
+        showDivider: true
+        title: rowData ? I18n.t(rowData.name) : ""
+        description: (rowData ? rowData.family : "") === "microsoft"
+                     ? I18n.t("微软语音") : I18n.t("测试音色")
 
-        ColumnLayout {
-            id: labelColumn
-            Layout.fillWidth: true
-            spacing: 0
-            CarText {
-                Layout.fillWidth: true
-                maximumLineCount: 1
-                elide: Text.ElideRight
-                text: voiceRow.rowData ? I18n.t(voiceRow.rowData.name) : ""
-            }
-            CarText {
-                Layout.fillWidth: true
-                maximumLineCount: 1
-                elide: Text.ElideRight
-                subdued: true
-                fontPixelSize: Theme.fontCaption
-                text: (voiceRow.rowData ? voiceRow.rowData.family : "") === "microsoft" ? I18n.t("微软语音") : I18n.t("测试音色")
-            }
-        }
-        CarButton {
-            objectName: "voicePreview-" + voiceRow.rowData ? voiceRow.rowData.id : ""
-            text: I18n.t("试听")
+        SettingsRowAction {
+            objectName: "voicePreview-" + (voiceRow.rowData ? voiceRow.rowData.id : "")
+            iconName: "s_play"
+            label: I18n.t("试听") + " " + (voiceRow.rowData ? I18n.t(voiceRow.rowData.name) : "")
             onClicked: systemTools.previewVoice(voiceRow.rowData ? voiceRow.rowData.id : "")
         }
-        CarButton {
-            objectName: "voiceSelect-" + voiceRow.rowData ? voiceRow.rowData.id : ""
-            text: voiceRow.rowData && systemTools.voiceId === voiceRow.rowData.id ? I18n.t("使用中") : I18n.t("使用")
-            checked: voiceRow.rowData !== null && systemTools.voiceId === voiceRow.rowData.id
+        SettingsRowAction {
+            objectName: "voiceSelect-" + (voiceRow.rowData ? voiceRow.rowData.id : "")
+            iconName: voiceRow.selectedVoice ? "s_check_circle" : "s_check"
+            // 选中只变色，不改尺寸——放大过会挤动整行。
+            color: voiceRow.selectedVoice ? Theme.accent : Theme.onSurfaceVariant
+            label: (voiceRow.selectedVoice ? I18n.t("使用中") : I18n.t("使用"))
+                   + " " + (voiceRow.rowData ? I18n.t(voiceRow.rowData.name) : "")
             onClicked: systemTools.setVoice(voiceRow.rowData ? voiceRow.rowData.id : "")
         }
     }
-
-    // 设置页的主标题连点 5 次时调用：转给「语音播报」分组原有的计数与回调，
-    // 彩蛋本身的逻辑与代码不变。
-    function registerTitleTap() { speechGroup.registerTitleTap() }
 }

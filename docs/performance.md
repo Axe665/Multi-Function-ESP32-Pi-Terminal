@@ -90,7 +90,7 @@ cmake --build --preset aarch64-pgo-use
 
 ### 2.4 构建产物与 RUNPATH
 
-交叉产物部署前必须改 RUNPATH，否则到 Pi 上会解析到系统 Qt 6.4：
+交叉产物部署前必须改 RUNPATH，否则到 Pi 上会解析到发行版自带的 Qt 6.4（项目基线 6.5.3）：
 
 ```sh
 patchelf --set-rpath '$ORIGIN/../lib/orange-pi-terminal:/opt/qt653-arm64/lib' orange_pi_terminal
@@ -214,5 +214,6 @@ dmesg | grep -i undervoltage | tail
   抵消；测试/采集性能数据前先换 5 V/3 A 电源。
 - GPU 是 VC4，模糊走预缓存而非实时；4K/高 DPI 场景不在目标范围。
 - GStreamer 插件不全会让音乐/电视解码失败（`no element playbin`），这不是性能问题，
-  按 [third_party/gst/README.md](../third_party/gst/README.md) 补齐。
+  按 `third_party/gst/<arch>/plugins` 补齐（仓库内没有 `third_party/gst/README.md`；
+  插件用 `tools/fetch_gst_plugins.sh` 获取）。
 - 顺序核上继续做微优化的边际收益已经很低，下一步应优先解决供电与插件完整性。

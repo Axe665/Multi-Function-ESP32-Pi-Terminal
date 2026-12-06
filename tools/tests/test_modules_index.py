@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-DEVKIT = ROOT / "module-devkit"
+MODULES = ROOT / "modules"
 INDEX = ROOT / "MODULES.md"
 
 
@@ -24,7 +24,9 @@ class ModulesIndexTest(unittest.TestCase):
         self.rows = index_rows()
 
     def examples(self):
-        return sorted(p for p in (DEVKIT / "examples").iterdir() if (p / "manifest.json").is_file())
+        # 只算真正的模块包：有 manifest 与 README；example/test_devices 是宿主测试桩。
+        return sorted(p for p in MODULES.iterdir()
+                      if (p / "manifest.json").is_file() and (p / "README.md").is_file())
 
     def test_every_example_is_listed(self):
         for project in self.examples():
@@ -46,16 +48,6 @@ class ModulesIndexTest(unittest.TestCase):
                 self.assertIn("> 模块：" + manifest["name"], head)
                 self.assertIn("id %d" % manifest["module_id"], head)
                 self.assertIn("形态：", head)
-
-    def test_esp_modules_are_listed_and_labeled(self):
-        for project in sorted(p for p in (ROOT / "esp/modules").iterdir() if p.is_dir()):
-            with self.subTest(module=project.name):
-                self.assertIn(project.name, self.rows, "MODULES.md 漏登记 ESP 模块")
-                readme = project / "README.md"
-                self.assertTrue(readme.is_file(), "ESP 模块缺少 README.md")
-                head = "\n".join(readme.read_text(encoding="utf-8").splitlines()[:6])
-                self.assertIn("> 模块：", head)
-                self.assertIn("id %s" % self.rows[project.name][3], head)
 
     def test_module_ids_are_unique(self):
         seen = {}

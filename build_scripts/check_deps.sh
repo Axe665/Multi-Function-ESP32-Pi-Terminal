@@ -4,7 +4,7 @@
 # 分两类：
 #   1) 已经打包进仓库、不需要安装的：OpenSSL / mbedTLS / SQLCipher
 #      —— 在 third_party/deps，pi_terminal/CMakeLists.txt 会自动找到。
-#   2) 体积太大或与系统绑定、必须由使用者提供的：Qt 6.4+、GStreamer、X11/OpenGL、Node.js
+#   2) 体积太大或与系统绑定、必须由使用者提供的：Qt 6.5.3、GStreamer、X11/OpenGL、Node.js
 #      —— 本脚本只做检查并给出命令，不自动执行（避免动到你的系统）。
 set -uo pipefail
 
@@ -26,10 +26,10 @@ for mod in cryptography PIL numpy; do
     if python3 -c "import $mod" >/dev/null 2>&1; then say_ok "python: $mod"; else say_miss "python: $mod（pip install -r pi_terminal/tools/requirements.txt）"; fi
 done
 
-echo "== 2. Qt（必需，体积太大不内置）；目标机基线 6.4.2（系统包），开发可用 6.5.3，最低 6.4 =="
+echo "== 2. Qt（必需，体积太大不内置）；全项目基线 6.5.3，最低 6.5（6.4.x 已不支持） =="
 QT_OK=""
 # 作者 SDK 的默认落点（CMakePresets.json 里也指向这里）
-for q in "$HOME/.local/share/orange-pi-terminal-sdk/qt/6.5.3/gcc_64" "$HOME/Qt/6.5.3/gcc_64"; do
+for q in "$HOME/.local/share/orange-pi-terminal-sdk/qt/6.5.3/gcc_64" "$HOME/Qt/6.5.3/gcc_64" "/opt/Qt/6.5.3/gcc_64"; do
     [ -x "$q/bin/qmake" ] && QT_OK="$("$q/bin/qmake" -query QT_VERSION 2>/dev/null)" && break
 done
 # 系统 Qt：Debian/Ubuntu 用 qmake6（/usr/bin/qmake 可能不存在）
@@ -41,28 +41,33 @@ if [ -z "$QT_OK" ] && [ -n "${CMAKE_PREFIX_PATH:-}" ]; then
         [ -x "$p/bin/qmake6" ] && QT_OK="$("$p/bin/qmake6" -query QT_VERSION)" && break
     done
 fi
+QT_TOO_OLD=0
 if [ -n "$QT_OK" ]; then
-    say_ok "Qt $QT_OK"
+    # 找到 qmake 不等于能配：项目已统一到 Qt 6.5.3，6.4.x（Debian 12 / Ubuntu 24.04
+    # 的发行版包）会在 cmake 配置阶段直接失败，所以这里必须真判版本下限。
+    QT_MAJOR="$(printf '%s' "$QT_OK" | cut -d. -f1)"
+    QT_MINOR="$(printf '%s' "$QT_OK" | cut -d. -f2)"
+    if [ "${QT_MAJOR:-0}" -gt 6 ] || { [ "${QT_MAJOR:-0}" -eq 6 ] && [ "${QT_MINOR:-0}" -ge 5 ]; }; then
+        say_ok "Qt $QT_OK（满足 >= 6.5）"
+    else
+        say_miss "Qt $QT_OK 版本过低（项目基线 6.5.3，最低 6.5；6.4.x 已不支持）"
+        QT_TOO_OLD=1
+    fi
 else
-    say_miss "Qt 未找到（目标基线 6.4.2；开发可用 6.5.3；最低 6.4）"
+    say_miss "Qt 未找到（基线 6.5.3；最低要求 6.5，6.4.x 已不支持）"
+    QT_TOO_OLD=1
+fi
+if [ "$QT_TOO_OLD" = "1" ]; then
     cat <<'TIP'
-        三种来源任选其一：
-          a) 目标机基线：发行版系统包（Debian 12 / Ubuntu 24.04 自带 Qt 6.4.2）
-             sudo apt install qt6-base-dev qt6-declarative-dev qt6-webengine-dev \
-                  qt6-multimedia-dev qt6-speech-dev qt6-shadertools-dev \
-                  qt6-connectivity-dev qt6-serialport-dev qt6-svg-dev qt6-webchannel-dev
-             可选（控件字体逐 Scope 覆盖，缺了也能编过）：
-                  sudo apt install qt6-declarative-private-dev
-          b) 用官方安装器（需要 Qt 账号，选 Desktop gcc_64 + Qt WebEngine）：
-             https://www.qt.io/download-qt-installer
-          c) 或用 aqtinstall 命令行装（免登录）：
+        发行版自带的 Qt 是 6.4.x，已不在支持范围，必须自行安装 6.5.3：
+          a) aqtinstall 命令行（免登录，推荐）：
              python3 -m pip install aqtinstall
-             # 与目标机完全一致的基线：
-             python3 -m aqt install-qt linux desktop 6.4.2 gcc_64 -m qtwebengine qtmultimedia qtshadertools qtconnectivity qtserialport qtscxml
-             # 或开发用 6.5.3：
              python3 -m aqt install-qt linux desktop 6.5.3 gcc_64 -m qtwebengine qtmultimedia qtimageformats qtshadertools qtconnectivity qtserialport qtscxml
-             装完用 CMakePresets 的 linux-qt642 / linux-qt653，或：
-             export OPI_QT_ROOT=/path/to/<version>/gcc_64
+          b) 官方安装器（需要 Qt 账号，选 Desktop gcc_64 + Qt WebEngine）：
+             https://www.qt.io/download-qt-installer
+          c) 用已有 SDK 的落点（CMakePresets 的 linux-qt653 默认指向 /opt/Qt/6.5.3/gcc_64）：
+             export OPI_QT_ROOT=/path/to/6.5.3/gcc_64
+         装完确认：<prefix>/bin/qmake -query QT_VERSION  必须 >= 6.5
 TIP
 fi
 
@@ -86,6 +91,10 @@ if [ "$missing" -eq 1 ]; then
                libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
                gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav \
                libpulse-dev
+        缺系统库时（Arch / CachyOS / Manjaro）：
+          sudo pacman -S --needed base-devel cmake ninja pkgconf mesa libx11 libxkbcommon \
+               gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-libav \
+               libpulse nss libxcomposite libxdamage libxrandr libxtst libcups alsa-lib
 TIP
 fi
 
@@ -99,6 +108,19 @@ check_cmd nft "nft（nftables，网络策略）"
 check_cmd python3 "python3（宠物库 / 测试脚本）"
 # espeak-ng：中文语音播报引擎。
 check_cmd espeak-ng "espeak-ng（语音播报）"
+# 桌宠（ArkPets）：转换 Spine 模型要 JDK 17，取流要 ffmpeg，离屏预览要 Xvfb。
+check_cmd java "openjdk-17-jdk-headless（桌宠 Spine 转换）"
+check_cmd ffmpeg "ffmpeg（桌宠取流 / 本地音乐元数据与封面）"
+check_cmd xvfb-run "xvfb（无头环境跑 UI 审计与离屏预览）"
+# pkexec：Debian 12 从 polkitd 拆出去了，缺它网络策略的两条提权链路 100% 失败。
+check_cmd pkexec "pkexec（网络策略提权，Debian 12 需单独装）"
+# avahi：mDNS 广播（_orpi-device._tcp）；fonts-noto-cjk 缺了中文界面变方框。
+check_cmd avahi-browse "avahi-utils（mDNS 广播与排障）"
+if fc-list :lang=zh >/dev/null 2>&1 && [ -n "$(fc-list :lang=zh 2>/dev/null | head -1)" ]; then
+    say_ok "中文字体（fonts-noto-cjk）"
+else
+    say_miss "中文字体 fonts-noto-cjk（中文界面会变方框）"
+fi
 
 echo "== 5. 可选 =="
 if command -v node >/dev/null 2>&1; then say_ok "Node.js $(node --version)（在线音乐 API）"; else say_miss "Node.js（仅在线音乐需要，可跳过）"; fi

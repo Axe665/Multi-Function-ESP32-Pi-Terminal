@@ -15,6 +15,7 @@
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QFile>
+#include <QColor>
 #include <QRegularExpression>
 #include <QVariantList>
 #include <QVariantMap>
@@ -55,6 +56,18 @@ public:
     // 这样截图里的返回箭头等图标与产品一致。
     Q_INVOKABLE QUrl monochromeIcon(const QString &name, bool white) const
     {
+        return renderIcon(name, white ? QStringLiteral("#ffffff") : QStringLiteral("#000000"));
+    }
+    // MaterialIcon 的着色分支（tint 有 alpha 时走这里），桩里按 tint 颜色替换描边，
+    // 截图才和产品一致；缺了它每次绘制都会刷 "tintedIcon ... is not a function"。
+    Q_INVOKABLE QUrl tintedIcon(const QString &name, const QColor &tint) const
+    {
+        return renderIcon(name, tint.name(QColor::HexRgb));
+    }
+
+private:
+    QUrl renderIcon(const QString &name, const QString &paintColor) const
+    {
         QFile file(QStringLiteral(":/icons/material/light/") + name + QStringLiteral(".svg"));
         if (!file.exists())
             file.setFileName(QStringLiteral(":/icons/material/dark/") + name + QStringLiteral(".svg"));
@@ -62,7 +75,7 @@ public:
         QString svg = QString::fromUtf8(file.readAll());
         static const QRegularExpression paint(
             QStringLiteral("(fill|stroke)=\"#[0-9a-fA-F]{3,8}\""));
-        svg.replace(paint, QStringLiteral("\\1=\"%1\"").arg(white ? "#ffffff" : "#000000"));
+        svg.replace(paint, QStringLiteral("\\1=\"%1\"").arg(paintColor));
         return QUrl(QStringLiteral("data:image/svg+xml;base64,")
                     + QString::fromLatin1(svg.toUtf8().toBase64()));
     }
@@ -91,6 +104,63 @@ void collectTexts(QQuickItem *root, QStringList *out)
 class AboutUiTest : public QObject {
     Q_OBJECT
 private slots:
+    // 依赖打砖块：至少验证「打开后 board 有尺寸、发球后球真的在动」。
+    // 这三步任一为假，用户看到的就是「进去了但发不了球」。
+    void creditsBreakoutRuns() {
+        StubSystemTools tools;
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty(QStringLiteral("systemTools"), &tools);
+        QQuickWindow window;
+        QQmlComponent component(&engine, QUrl("qrc:/qt/qml/OrangePiTerminal/CreditsPage.qml"));
+        QScopedPointer<QObject> object(component.createWithInitialProperties({{"width", 1024}, {"height", 900}}));
+        QVERIFY2(object, qPrintable(component.errorString()));
+        auto *page = qobject_cast<QQuickItem *>(object.data());
+        QVERIFY(page);
+        page->setParentItem(window.contentItem());
+        window.show();
+        QTest::qWait(200);
+
+        auto *game = findItemByObjectName(page, QStringLiteral("creditsBreakout"));
+        QVERIFY2(game, "breakout easter egg missing");
+        QVariant groups = page->property("openSourceGroups");
+        QVERIFY(QMetaObject::invokeMethod(game, "startFrom", Q_ARG(QVariant, groups)));
+        QTRY_VERIFY_WITH_TIMEOUT(game->property("opened").toBool(), 2000);
+
+        auto *board = findItemByObjectName(game, QStringLiteral("creditsBreakoutBoard"));
+        QVERIFY2(board, "board missing");
+        QTRY_VERIFY_WITH_TIMEOUT(board->width() > 0 && board->height() > 0, 2000);
+
+        auto *ball = findItemByObjectName(game, QStringLiteral("creditsBreakoutBall"));
+        QVERIFY2(ball, "ball missing");
+        qDebug() << "board" << board->width() << board->height()
+                 << "ball" << ball->x() << ball->y()
+                 << "opened" << game->property("opened").toBool()
+                 << "bricks" << game->property("brickCount").toInt()
+                 << "root" << page->width() << page->height();
+        QVERIFY2(ball->y() > 0, "ball must start inside the board, not at y=0");
+
+        QVERIFY(QMetaObject::invokeMethod(game, "launch"));
+        QTRY_VERIFY_WITH_TIMEOUT(game->property("ballRunning").toBool(), 1000);
+        const qreal before = ball->y();
+        QTest::qWait(150);
+        QVERIFY2(ball->y() != before, "ball did not move after launch");
+
+        // 关卡推进：清一关应该进下一关，打完最后一关应该把 finished 置真并
+        // 显示通关层。原来 isCleared() 读一个不存在的 alive 字段，永远判不清关。
+        auto *win = findItemByObjectName(game, QStringLiteral("creditsBreakoutWin"));
+        QVERIFY2(win, "win layer missing");
+        QVERIFY2(!win->property("active").toBool(), "win layer must be inactive before finishing");
+        const int totalGroups = page->property("openSourceGroups").toList().size();
+        QVERIFY2(totalGroups > 0, "no credit groups");
+        for (int i = 0; i < totalGroups; ++i) {
+            QVERIFY(QMetaObject::invokeMethod(game, "nextLevel"));
+            QTest::qWait(30);
+        }
+        QVERIFY2(game->property("finished").toBool(), "last level must set finished");
+        // Loader active 为真时会真的创建通关层
+        QTRY_VERIFY_WITH_TIMEOUT(win->property("active").toBool(), 2000);
+    }
+
     void initTestCase()
     {
         QQuickStyle::setStyle(QStringLiteral("Material"));
@@ -125,6 +195,11 @@ private slots:
         // 240ms 滑入 + 布局余量。
         QTest::qWait(400);
 
+        // 2026-12 起「关于本机」拆成三段（本机 / 设备信息 / 软件与更新）：
+        // 版本号与致谢入口都在第三段，先切过去再跑彩蛋。
+        page->setProperty("currentIndex", 2);
+        QTest::qWait(300);
+
         // 彩蛋：默认不出现入口，连点版本号 5 次才放出来。
         auto *entry = findItemByObjectName(page, QStringLiteral("creditsEntry"));
         QVERIFY2(entry, "credits entry row missing");
@@ -143,83 +218,60 @@ private slots:
         collectTexts(page, &texts);
         const QString joined = texts.join(QStringLiteral(" | "));
         QVERIFY2(joined.contains(QStringLiteral("开发者与感谢")), qPrintable(joined));
-        // 入口在「设备信息」之后，先把滚动区滚到它，截图才看得到。
-        auto *aboutFlick = findItemByObjectName(page, QStringLiteral("aboutDeviceFlick"));
-        QVERIFY(aboutFlick);
-        const qreal entryY = entry->mapToItem(page, QPointF(0, 0)).y();
-        if (entryY > 520) {
-            const qreal target = aboutFlick->property("contentY").toReal() + entryY - 320;
-            aboutFlick->setProperty("contentY", target);
-            QTest::qWait(200);
-        }
+        // 2026-12 起页面嵌在设置页右栏、滚动归宿主，页面内不再有 aboutDeviceFlick。
+        // 截图只作为人工复核用，不再自己滚滚动区。
+        QVERIFY(entry);
         window.grabWindow().save(QStringLiteral("/tmp/about-with-credits.png"));
 
-        // 打开名单页：先按真实鼠标点击入口行（覆盖 MouseArea 接线），
-        // 滑入结束后默认停在开发者分组。
+        // 入口现在向宿主请求「全屏致谢页」（Main 层显示）：嵌在设置右栏里游戏太小。
+        QSignalSpy creditsSpy(page, SIGNAL(creditsRequested()));
         const QPoint clickAt = entry->mapToScene(QPointF(entry->width() / 2, entry->height() / 2)).toPoint();
         QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, clickAt);
+        QTest::qWait(150);
+        QCOMPARE(creditsSpy.count(), 1);
+
+        // 致谢页本身单独加载验证（它是窗口层全屏页，不再挂在关于本机里）。
+        QQmlComponent creditsComp(
+            &engine, QUrl(QStringLiteral("qrc:/qt/qml/OrangePiTerminal/CreditsPage.qml")));
+        QVERIFY2(creditsComp.isReady(), qPrintable(creditsComp.errorString()));
+        QScopedPointer<QObject> creditsObj(creditsComp.createWithInitialProperties(
+            {{QStringLiteral("width"), 1024}, {QStringLiteral("height"), 600}}));
+        QVERIFY2(creditsObj, qPrintable(creditsComp.errorString()));
+        auto *creditsPage = qobject_cast<QQuickItem *>(creditsObj.data());
+        QVERIFY(creditsPage);
+        creditsPage->setParentItem(window.contentItem());
+        creditsPage->setProperty("open", true);
         QTest::qWait(400);
-        QCOMPARE(page->property("creditsOpen").toBool(), true);
-        QTest::qWait(400);
+
         QStringList devTexts;
-        collectTexts(page, &devTexts);
+        collectTexts(creditsPage, &devTexts);
         const QString devJoined = devTexts.join(QStringLiteral(" | "));
-        QVERIFY2(devJoined.contains(QStringLiteral("开发人员 1")), qPrintable(devJoined));
-        QVERIFY2(devJoined.contains(QStringLiteral("开发人员 6")), qPrintable(devJoined));
-        QVERIFY2(!devJoined.contains(QStringLiteral("感谢人员 1")),
-                 "contributor list must stay hidden until the Thanks segment is selected");
-        window.grabWindow().save(QStringLiteral("/tmp/credits-developer.png"));
+        QVERIFY2(devJoined.contains(QStringLiteral("@Axe665")), qPrintable(devJoined));
+        QVERIFY2(devJoined.contains(QStringLiteral("@gggitj")), qPrintable(devJoined));
 
         // 切到「感谢」分段。
-        auto *credits = findItemByObjectName(page, QStringLiteral("creditsPageHost"));
-        QVERIFY(credits);
-        credits->setProperty("tab", 1);
+        creditsPage->setProperty("tab", 1);
         QTest::qWait(300);
         QStringList thanksTexts;
-        collectTexts(page, &thanksTexts);
+        collectTexts(creditsPage, &thanksTexts);
         const QString thanksJoined = thanksTexts.join(QStringLiteral(" | "));
-        QVERIFY2(thanksJoined.contains(QStringLiteral("感谢人员 1")), qPrintable(thanksJoined));
-        QVERIFY2(thanksJoined.contains(QStringLiteral("感谢人员 6")), qPrintable(thanksJoined));
-        // 一屏放得下时不应出现滚动条：Qt 6.5 的 AsNeeded 在 contentHeight
-        // 恰好等于 height 时仍会保持可见，CreditsPage 用显式 visible 兜住了。
-        auto *bar = findItemByObjectName(page, QStringLiteral("creditsScrollBar"));
-        QVERIFY2(bar, "credits scroll bar missing");
-        QVERIFY2(!bar->isVisible(), "a one-screen list must not show a scroll bar");
+        QVERIFY2(thanksJoined.contains(QStringLiteral("平台与框架")), qPrintable(thanksJoined));
+        QVERIFY2(thanksJoined.contains(QStringLiteral("工具与参考")), qPrintable(thanksJoined));
         window.grabWindow().save(QStringLiteral("/tmp/credits-thanks.png"));
 
-        // 返回箭头只关页面，彩蛋入口保留。
-        auto *back = findItemByObjectName(page, QStringLiteral("creditsBack"));
-        QVERIFY2(back, "credits back button missing");
-        const QPoint backAt = back->mapToScene(QPointF(back->width() / 2, back->height() / 2)).toPoint();
-        QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, backAt);
-        QTest::qWait(400);
-        QCOMPARE(page->property("creditsOpen").toBool(), false);
-        QCOMPARE(page->property("creditsRevealed").toBool(), true);
-        QVERIFY2(entry->isVisible(), "back must keep the easter egg entry");
+        // 页面打开默认进游戏。
+        auto *game = findItemByObjectName(creditsPage, QStringLiteral("creditsBreakout"));
+        QVERIFY2(game, "breakout layer missing");
+        QVERIFY2(game->property("opened").toBool(), "credits page must open into the game");
 
-        // 「取消」：关页面并把彩蛋入口一起收回。
-        page->setProperty("creditsOpen", true);
-        QTest::qWait(400);
-        auto *cancelButton = findItemByObjectName(page, QStringLiteral("creditsCancel"));
-        QVERIFY2(cancelButton, "credits cancel button missing");
-        const QPoint cancelAt = cancelButton->mapToScene(QPointF(cancelButton->width() / 2,
-                                                                 cancelButton->height() / 2)).toPoint();
-        QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, cancelAt);
-        QTest::qWait(400);
-        QCOMPARE(page->property("creditsOpen").toBool(), false);
-        QCOMPARE(page->property("creditsRevealed").toBool(), false);
-        QVERIFY2(!entry->isVisible(), "cancel must hide the easter egg entry again");
-
-        // 再触发一次，供最后一段验证「关闭关于本机时名单页一并收起」。
-        for (int i = 0; i < 5; ++i) QMetaObject::invokeMethod(page, "registerVersionTap");
-        page->setProperty("creditsOpen", true);
-        QTest::qWait(400);
-
-        // 关闭关于本机：名单页必须一起收起。
-        page->setProperty("open", false);
+        // 回归：游戏里的「退出」只发 closeRequested，不能直接写 open（会破坏宿主绑定）。
+        // 关掉再打开必须还能显示——之前第二次点入口没反应就是这个原因。
+        creditsPage->setProperty("open", false);
         QTest::qWait(350);
-        QVERIFY(!credits->property("shown").toBool());
-        QCOMPARE(page->property("creditsOpen").toBool(), false);
+        QVERIFY(!creditsPage->property("shown").toBool());
+        creditsPage->setProperty("open", true);
+        QTest::qWait(400);
+        QVERIFY2(creditsPage->property("shown").toBool(), "reopening the credits page must work");
     }
 };
 

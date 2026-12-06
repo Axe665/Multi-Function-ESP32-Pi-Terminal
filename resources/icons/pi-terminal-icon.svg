@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <!-- 底色：满幅青，圆角 28/108（MD3 extra-large 比例） -->
+  <rect width="512" height="512" rx="128" fill="#85deff"/>
+
+  <!-- 提示符 > 与块状光标：笔宽 21（同 M），高 112 对 M 的 145，略小一档 -->
+  <path d="M72 72 L143.7 128 L72 184" fill="none" stroke="#102238"
+        stroke-width="21" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="157.7" y="160" width="36" height="24" rx="6.7" fill="#102238"/>
+
+  <!-- 边云的 M（17 x 14.5 单元）：三节点换成三角、圆、方 -->
+  <path d="M268 429.4 L268 301.5 L343 376.5 L418 301.5 L418 429.4" fill="none"
+        stroke="#102238" stroke-width="21.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="268" cy="301.5" r="22" fill="#102238"/>
+  <path d="M268.0 287.9 L279.8 308.3 L256.2 308.3 Z" fill="#85deff" stroke="#85deff" stroke-width="2.0" stroke-linejoin="round"/>
+  <circle cx="343" cy="376.5" r="22" fill="#102238"/>
+  <circle cx="343" cy="376.5" r="11" fill="#85deff"/>
+  <circle cx="418" cy="301.5" r="22" fill="#102238"/>
+  <rect x="406.3" y="289.8" width="23.3" height="23.3" rx="4.2" fill="#85deff"/>
+</svg>

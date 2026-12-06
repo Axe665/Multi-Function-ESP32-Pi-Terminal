@@ -57,6 +57,12 @@ Result validate(const QJsonObject &event) {
             !integer(event.value("module_id"), 1, 255)) return fail("INVALID_MESSAGE");
         if (!integer(event.value("slot_id"), 0, 1)) return fail("SLOT_MISMATCH");
         if (!hex128(event.value("binding_generation"))) return fail("INVALID_MESSAGE");
+        // 模块设备绑定（设计 §3.1）：module_uid = SHA256(module_mac ‖ module_type)
+        // 前 16 字节的 32 hex。**可选** —— 旧桥板不带该字段，必须完全退化为
+        // 现行为（主机按「无指纹」处理，不参与设备表），所以缺失时什么都不做。
+        // 出现则必须格式正确：伪造/截断的指纹会让绑定表指向另一台设备。
+        const QJsonValue moduleUid = event.value("module_uid");
+        if (!moduleUid.isUndefined() && !hex128(moduleUid)) return fail("INVALID_MESSAGE");
     }
     if (name == "rfid_card") {
         // RC522 is a bridge-level event: f-day1 §4.2 forbids inventing
@@ -91,6 +97,36 @@ bool bridgeIdMatches(const QString &expected, const QString &actual)
 {
     if (expected.isEmpty()) return true;   // 没有已认证身份可比
     return expected == actual;
+}
+
+bool plaintextTelemetryEvent(const QJsonObject &event)
+{
+    static const QSet<QString> allowed{
+        QStringLiteral("battery"),
+        QStringLiteral("bridge_status"),
+        QStringLiteral("pong"),
+    };
+    const QString name = event.value(QStringLiteral("event")).toString();
+    if (!allowed.contains(name)) return false;
+    if (name != QLatin1String("battery")) return true;
+
+    // 电量必须是可判定的数值：valid 缺失或类型不对一律不放行，避免上层
+    // 把"没读到字段"当成 true。
+    const QJsonObject battery = event.value(QStringLiteral("battery")).toObject();
+    if (battery.isEmpty()) return false;
+    const QJsonValue valid = battery.value(QStringLiteral("valid"));
+    if (!valid.isBool()) return false;
+    if (!valid.toBool()) return true;   // 明确报"无电池"，由上层显示未知
+
+    const QJsonValue percent = battery.value(QStringLiteral("percent"));
+    if (!percent.isDouble()) return false;
+    const double p = percent.toDouble();
+    if (!std::isfinite(p) || p < 0 || p > 100 || p != std::floor(p)) return false;
+
+    const QJsonValue volts = battery.value(QStringLiteral("volts"));
+    if (!volts.isDouble()) return false;
+    const double v = volts.toDouble();
+    return std::isfinite(v) && v >= 2.0 && v <= 4.5;
 }
 
 bool payloadAcceptable(const QByteArray &payload) {

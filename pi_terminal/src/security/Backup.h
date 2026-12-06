@@ -1,6 +1,10 @@
 #pragma once
 
+#include "security/UserDatabase.h"
+
+#include <QJsonObject>
 #include <QString>
+#include <QVector>
 
 namespace security {
 
@@ -16,7 +20,7 @@ class UserDatabase;
 // 整机备份需要跨用户遍历，涉及管理员不得解密成员数据，列 P1。
 //
 // 关键约束：
-//   - 一致性快照：备份时先关库再读，或读副本，避免半写
+//   - 一致性快照：备份时冻结外部写入，再按块读同一时点
 //   - 失败不覆盖：写到临时文件，校验通过才替换
 //   - 不把明文写进临时目录：全程在内存里加密后一次落盘
 namespace Backup {
@@ -28,19 +32,35 @@ constexpr int kSaltBytes = 16;
 constexpr int kNonceBytes = 12;
 constexpr int kTagBytes = 16;
 constexpr int kMinPassword = 8;
-// 备份文件格式版本；不兼容时拒绝恢复而不是猜测。
-constexpr int kFormatVersion = 1;
+
+// v1：只有 365 天聚合 history。
+// v2：增加 module_records，history 仍是 365 天聚合。
+// v3：history 改为全部原始分钟桶，恢复时是完整快照。
+constexpr int kFormatVersion = 3;
 
 enum class Result {
     Ok,
     BadPassword,
-    CorruptFile,          // 魔数/版本/长度不对
+    CorruptFile,          // 魔数/版本/长度/schema 不对
     WrongUser,            // 备份属于另一个用户
+    UnsupportedVersion,   // 备份来自更新版本，当前程序打不开
     StorageUnavailable,
     InvalidArgument,
 };
 
 QString describe(Result result);
+// 稳定错误码：QML 用它做本地化，不依赖 describe() 的英文。
+QString code(Result result);
+
+// 只读文件头，不解密。成功返回 1..N；读不到/魔数不对返回 0。
+int peekVersion(const QString &path);
+
+struct Snapshot {
+    int version = 0;
+    QString userId;
+    QVector<UserDatabase::HistoryBucket> history;
+    QVector<UserDatabase::ModuleRecord> records;
+};
 
 // 备份当前打开的用户库到 path。password 由用户提供，不落盘。
 Result create(const UserDatabase &database, const QString &path, const QString &password);
@@ -49,6 +69,21 @@ Result create(const UserDatabase &database, const QString &path, const QString &
 // 恢复前会校验备份里的 userId 与当前会话一致，防止串档。
 Result restore(UserDatabase *database, const QString &path, const QString &password,
                const QString &expectedUserId);
+
+// ---- 后台任务使用的低层原语 ----
+// seal/open 不碰数据库，可以放到 worker 线程。
+Result seal(const QJsonObject &body, const QString &path, const QString &password);
+Result open(const QString &path, const QString &password, int *version, QJsonObject *body);
+
+// 校验已解密的 JSON；不碰数据库。version 来自文件头。
+Result parse(const QJsonObject &body, int version, Snapshot *snapshot);
+
+// 对已校验的 Snapshot 执行 v1/v2/v3 恢复矩阵；调用方负责事务。
+Result apply(UserDatabase *database, const Snapshot &snapshot);
+
+// JSON 行转换：后台任务分块导出和同步 create 共用。
+QJsonObject historyToJson(const UserDatabase::HistoryBucket &bucket);
+QJsonObject recordToJson(const UserDatabase::ModuleRecord &record);
 
 }  // namespace Backup
 

@@ -4,16 +4,10 @@
  * 主仓不再自带该组件，需要由工程通过 idf_component.yml 声明
  *   dependencies:
  *     espressif/mdns: "^1.8"
- * 或预置 managed_components/espressif__mdns。
- *
- * shortcut: 默认关闭（CONFIG_MODULE_DATA_MDNS_ENABLED=n），因为本仓库要能离线
- * 构建；需要周边扫描时在 sdkconfig 打开并确保 mdns 组件已获取。关闭时本文件只
- * 提供空实现，数据面仍可用，主机走 BLE/手动连接。
+ * 或预置 managed_components/espressif__mdns。缺该组件时本文件编译失败——
+ * 这是有意的（不允许静默不广播，否则"扫描周边"在固件层就是失效的）。
  */
 #include "module_data_mdns.h"
-#include "sdkconfig.h"
-
-#if CONFIG_MODULE_DATA_MDNS_ENABLED
 
 #include "esp_log.h"
 #include "esp_mac.h"
@@ -153,25 +147,3 @@ esp_err_t module_data_mdns_start(uint8_t module_id, uint16_t port,
              s_uid, (unsigned)module_id, (unsigned)port, display);
     return ESP_OK;
 }
-
-#else
-
-bool module_data_module_uid(char out[33], const char *module_type)
-{
-    (void)module_type;
-    if (out != NULL) out[0] = '\0';
-    return false;
-}
-
-esp_err_t module_data_mdns_start(uint8_t module_id, uint16_t port,
-                                 const char *module_type, const char *display_name)
-{
-    (void)module_id; (void)port; (void)module_type; (void)display_name;
-    return ESP_ERR_NOT_SUPPORTED;
-}
-
-void module_data_mdns_stop(void) {}
-
-const char *module_data_mdns_uid(void) { return ""; }
-
-#endif

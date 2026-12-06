@@ -11,8 +11,12 @@ Item {
     property Item backgroundBlurTexture
     readonly property bool efficientRendering:systemTools.energySaving
     // Larger app cards leave room for a visible 3D turn while paging.
-    readonly property int columns:Math.max(2,Math.min(3,Math.floor(width/(260*Theme.scaleFactor))))
-    readonly property int rows:Math.max(1,Math.min(2,Math.floor((height-24*Theme.scaleFactor)/(170*Theme.scaleFactor))))
+    // 建议面板展开时主页被压到右半区：改成固定 2 列 × 3 行、卡片缩到 132 高，
+    // 六个应用正好铺满右侧，不出现滚动条。非 compact 时完全走原逻辑。
+    property bool compact:false
+    readonly property real cardUnit:(compact?132:170)*Theme.scaleFactor
+    readonly property int columns:compact?2:Math.max(2,Math.min(3,Math.floor(width/(260*Theme.scaleFactor))))
+    readonly property int rows:compact?3:Math.max(1,Math.min(2,Math.floor((height-24*Theme.scaleFactor)/(170*Theme.scaleFactor))))
     readonly property int capacity:columns*rows
     readonly property int pageCount:Math.max(1,Math.ceil((model?model.count:0)/capacity))
     property alias currentIndex:view.currentIndex
@@ -152,7 +156,7 @@ Item {
     Flickable {
         id:vertical;objectName:"homePage";anchors.fill:parent;clip:true
         interactive:!root.editMode
-        contentWidth:width;contentHeight:Math.max(height,root.rows*170*Theme.scaleFactor+48*Theme.scaleFactor)
+        contentWidth:width;contentHeight:Math.max(height,root.rows*root.cardUnit+48*Theme.scaleFactor)
         boundsBehavior:Flickable.StopAtBounds;flickableDirection:Flickable.VerticalFlick
         ListView {
             id:view;objectName:"homeCarousel";width:parent.width;height:vertical.contentHeight-48*Theme.scaleFactor

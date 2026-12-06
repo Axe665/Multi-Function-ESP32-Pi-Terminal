@@ -14,6 +14,9 @@ Popup {
     property bool symbolMode: false
     property var currentCandidates: []
     property bool dictionaryLoaded: false
+    // 键盘顶部的避让开关状态由宿主维护，这里只显示与上报。
+    property bool avoidEnabled: true
+    signal avoidToggled()
     property int candidatePage: 0
     parent:Overlay.overlay
     modal:false;dim:false;focus:false
@@ -33,7 +36,15 @@ Popup {
         y = Math.max(8, host.height - height - 76)
         clampPosition()
     }
-    function show(){open()}
+    // pin 框直接走数字键盘：先 open 再判断的话，用户会看到全键盘闪一下。
+    function show(){
+        const target = hostWindow ? hostWindow.activeFocusItem : null
+        if (target && target.digitOnly === true) {
+            if (hostWindow.openNumberPad) hostWindow.openNumberPad(target)
+            return
+        }
+        open()
+    }
     function hide(){close()}
     function clampPosition(){if(parent){x=Math.max(8,Math.min(x,parent.width-width-8));y=Math.max(8,Math.min(y,parent.height-height-8))}}
     Connections {target:keyboard.parent;function onWidthChanged(){keyboard.clampPosition()}function onHeightChanged(){keyboard.clampPosition()}}
@@ -47,20 +58,36 @@ Popup {
         currentCandidates=systemTools.pinyinCandidates(pinyin)
     }
     function candidates() { return currentCandidates.slice(candidatePage*4,candidatePage*4+4) }
-    function commitCandidate(value) { systemTools.recordPinyinSelection(pinyin,value);systemTools.keyboardCommit(value);pinyin="" }
+    // 输入投递分派。焦点在网页里时必须走 hostWindow.keyboardInput()：
+    // QInputMethodEvent 送不到 Chromium 的渲染进程（实测键盘弹出来了，但
+    // 页面里 input.value 一直是空的），只能由页面脚本自己写进 DOM。
+    // 焦点在普通 QML 输入框时仍走 SystemTools 的输入法事件路径。
+    function commitText(text) {
+        if (hostWindow && hostWindow.keyboardInput) hostWindow.keyboardInput("commit", text)
+        else systemTools.keyboardCommit(text)
+    }
+    function backspaceKey() {
+        if (hostWindow && hostWindow.keyboardInput) hostWindow.keyboardInput("backspace", "")
+        else systemTools.keyboardBackspace()
+    }
+    function returnKey() {
+        if (hostWindow && hostWindow.keyboardInput) hostWindow.keyboardInput("return", "")
+        else systemTools.keyboardReturn()
+    }
+    function commitCandidate(value) { systemTools.recordPinyinSelection(pinyin,value);commitText(value);pinyin="" }
     function typeLetter(letter) {
-        if (symbolMode) { systemTools.keyboardCommit(letter); return }
-        if (!chineseMode) { systemTools.keyboardCommit(uppercase?letter.toUpperCase():letter); return }
+        if (symbolMode) { commitText(letter); return }
+        if (!chineseMode) { commitText(uppercase?letter.toUpperCase():letter); return }
         if (pinyin.length < 32) pinyin += letter.toLowerCase()
     }
     function backspace() {
         if(pinyin.length)pinyin=pinyin.slice(0,-1)
-        else systemTools.keyboardBackspace()
+        else backspaceKey()
     }
     function finishComposition() {
         const values = currentCandidates
         if (values.length) commitCandidate(values[0])
-        else if (pinyin) { systemTools.keyboardCommit(pinyin); pinyin = "" }
+        else if (pinyin) { commitText(pinyin); pinyin = "" }
     }
 
     contentItem:Rectangle {
@@ -89,7 +116,7 @@ Popup {
                 CarText {visible:keyboard.pinyin!==""&&keyboard.currentCandidates.length===0;text:I18n.t("无候选");subdued:true}
                 CarText {visible:keyboard.pinyin==="";text:I18n.t("输入拼音后选择候选");fontPixelSize:16;subdued:true;Layout.fillWidth:true;maximumLineCount:1;elide:Text.ElideRight}
                 IconButton {
-                    enabled:keyboard.candidatePage>0;Layout.minimumWidth:0;Layout.maximumWidth:48;Layout.preferredWidth:48;Layout.preferredHeight:48;padding:12;topInset:0;bottomInset:0
+                    visible:keyboard.candidatePage>0;Layout.minimumWidth:0;Layout.maximumWidth:48;Layout.preferredWidth:48;Layout.preferredHeight:48;padding:12;topInset:0;bottomInset:0
                     iconName:"chevron_left";glyphSize:20;label:I18n.t("上一页候选")
                     onClicked:keyboard.candidatePage=Math.max(0,keyboard.candidatePage-1)
                 }
@@ -104,9 +131,16 @@ Popup {
                     }
                 }
                 IconButton {
-                    enabled:(keyboard.candidatePage+1)*4<keyboard.currentCandidates.length;Layout.minimumWidth:0;Layout.maximumWidth:48;Layout.preferredWidth:48;Layout.preferredHeight:48;padding:12;topInset:0;bottomInset:0
+                    visible:(keyboard.candidatePage+1)*4<keyboard.currentCandidates.length;Layout.minimumWidth:0;Layout.maximumWidth:48;Layout.preferredWidth:48;Layout.preferredHeight:48;padding:12;topInset:0;bottomInset:0
                     iconName:"chevron_right";glyphSize:20;label:I18n.t("下一页候选")
                     onClicked:keyboard.candidatePage++
+                }
+                IconButton {
+                    objectName:"keyboardAvoid"
+                    iconName:keyboard.avoidEnabled?"keyboard_avoid_on":"keyboard_avoid_off"
+                    label:keyboard.avoidEnabled?I18n.t("关闭键盘避让"):I18n.t("开启键盘避让")
+                    glyphSize:20;padding:0;Layout.preferredWidth:48;Layout.preferredHeight:48
+                    onClicked:keyboard.avoidToggled()
                 }
                 IconButton {objectName:"keyboardClose";iconName:"close";label:I18n.t("关闭屏幕键盘");glyphSize:20;padding:0;Layout.preferredWidth:48;Layout.preferredHeight:48;onClicked:keyboard.hide()}
             }
@@ -161,11 +195,11 @@ Popup {
                 }
                 KeyboardKey {
                     text:I18n.t("空格");Layout.fillWidth:true;implicitHeight:48;font.pixelSize:16
-                    onClicked: keyboard.pinyin ? keyboard.finishComposition() : systemTools.keyboardCommit(" ")
+                    onClicked: keyboard.pinyin ? keyboard.finishComposition() : commitText(" ")
                 }
                 KeyboardKey {
                     text:I18n.t("回车");implicitWidth:76;implicitHeight:48;font.pixelSize:16
-                    onClicked: { keyboard.finishComposition(); systemTools.keyboardReturn() }
+                    onClicked: { keyboard.finishComposition(); returnKey() }
                 }
             }
         }

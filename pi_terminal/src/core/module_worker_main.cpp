@@ -28,6 +28,8 @@ namespace {
 
 class Worker {
 public:
+    bool abiMismatch() const { return abiMismatch_; }
+public:
     ~Worker() { shutdown(); }
 
     bool load(const QString &path) {
@@ -43,7 +45,11 @@ public:
         }
         const auto apiVersion = reinterpret_cast<uint32_t (*)()>(
             library_.resolve("pi_module_api_version"));
-        if (!apiVersion || apiVersion() != PI_MODULE_API_VERSION) return false;
+        if (!apiVersion || apiVersion() != PI_MODULE_API_VERSION) {
+            // 方案 §3.7：版本不匹配与"库加载失败"要区分，宿主才能给出升级提示。
+            abiMismatch_ = apiVersion != nullptr;
+            return false;
+        }
         create_ = reinterpret_cast<decltype(&pi_module_create)>(library_.resolve("pi_module_create"));
         destroy_ = reinterpret_cast<decltype(&pi_module_destroy)>(library_.resolve("pi_module_destroy"));
         onAttach_ = reinterpret_cast<decltype(&pi_module_on_attach)>(library_.resolve("pi_module_on_attach"));
@@ -56,7 +62,16 @@ public:
     }
 
     bool attach(const QJsonObject &transport) {
-        if (!create_ || handle_) return false;
+        if (!create_) { qWarning() << "worker attach: create_ missing"; return false; }
+        // worker 是常驻单元（orange-pi-worker@<instance>），宿主重启后它会带着
+        // 上一次的 handle 继续活着。这里如果直接「already attached」返回 false，
+        // 宿主侧看到的就是 ATTACH_REJECTED，卡片变成「连接失败」。
+        // 正确做法：把上一轮的实例收干净再建新的（detach 的语义也在这里兑现）。
+        if (handle_) {
+            if (onDetach_) onDetach_(handle_);
+            if (destroy_) destroy_(handle_);
+            handle_ = nullptr;
+        }
         // services 必须是成员：模块在 create 时保存这个指针，
         // 用栈上局部变量会在 attach 返回后变悬空（实测 SIGSEGV）。
         services_.api_version = PI_MODULE_API_VERSION;
@@ -74,9 +89,12 @@ public:
         services_.network_request = &Worker::networkRequestCallback;
         services_.file_request = &Worker::fileRequestCallback;
         handle_ = create_(&services_);
-        if (!handle_) return false;
+        if (!handle_) { qWarning() << "worker attach: create returned null"; return false; }
         const QByteArray json = QJsonDocument(transport).toJson(QJsonDocument::Compact);
-        return onAttach_ ? onAttach_(handle_, json.constData()) == 0 : true;
+        if (!onAttach_) return true;
+        const int rc = onAttach_(handle_, json.constData());
+        if (rc != 0) qWarning() << "worker attach: on_attach returned" << rc;
+        return rc == 0;
     }
 
     bool data(const QByteArray &payload) {
@@ -88,15 +106,19 @@ public:
 
     bool isLoaded() const { return library_.isLoaded(); }
 
-    // 模块经 pi_host_services.send_data 回传业务数据：转成 reportState 帧
-    // 发给宿主（宿主按 event 处理），而不是直接写网络。
-    static int sendDataCallback(void *context, uint8_t /*transport*/,
+    // 模块经 pi_host_services.send_data 下发的业务帧：方向是 **插件 → 模块设备**，
+    // 由宿主按会话的 LAN/BLE 传输层发出（module_worker_main 注释里的
+    // "Business commands and payloads must use send_data" 就是这个语义）。
+    //
+    // 这里曾经把它实现成 emitEventFrame("sample")，等于把下行命令当成上行样本
+    // 数据交回宿主：命令到不了设备，页面还会被 {"op":"enable",…} 覆盖成垃圾。
+    // 正确做法是发 reportDownlink 帧，由宿主 ModuleManager 转 owner->sender()。
+    static int sendDataCallback(void *context, uint8_t transport,
                                 const uint8_t *payload, uint32_t length) {
         auto *self = static_cast<Worker *>(context);
         if (!self || !payload || length == 0 || length > 65536) return -1;
-        const QByteArray raw(reinterpret_cast<const char *>(payload), int(length));
-        emitEventFrame("sample", QString::fromUtf8(raw).toUtf8().constData());
-        return int(length);
+        return sendDownlinkFrame(transport,
+                                 QByteArray(reinterpret_cast<const char *>(payload), int(length)));
     }
 
     // 控制面回传：P0 的 worker 不直接拿控制通道，明确拒绝而不是假装成功。
@@ -183,6 +205,7 @@ public:
     }
 
 private:
+    bool abiMismatch_ = false;
 public:
     // 当前宿主连接。模块的 emit_event 回调可能在任意时刻触发，
     // 因此用进程内静态指针指向当次连接；无连接时事件直接丢弃（不缓存）。
@@ -198,7 +221,32 @@ private:
         peer->write(frame);
         peer->flush();
     }
+    // 插件 → 设备的下行业务帧。写成 worker 主动上报（reportDownlink），
+    // 宿主 ModuleWorkerClient 收到后交给当前会话的传输层发出。
+    // 返回 0 表示已交给宿主；-1 表示 worker 与宿主断开或写失败。
+    static int sendDownlinkFrame(uint8_t transport, const QByteArray &payload) {
+        if (!peer || peer->state() != QLocalSocket::ConnectedState) return -1;
+        const QJsonObject body{
+            {"transport", int(transport)},
+            {"payload", QString::fromLatin1(payload.toBase64())}};
+        const QByteArray frame = WorkerIpc::encode(
+            WorkerIpc::request(0, QStringLiteral("reportDownlink"), body));
+        if (peer->write(frame) != frame.size()) return -1;
+        peer->flush();
+        return 0;
+    }
     static void publishEvent(const char *type, const char *json) { emitEventFrame(type, json); }
+    // 已知缺口（用户决策：先标注，不打通）：publish_action 是空实现，模块主动
+    // 通知宿主的动作事件在 worker 模式下被**直接丢弃**。
+    //   · 对比 publish_event：它是通的 —— 走 emitEventFrame() 发 reportState IPC
+    //     给宿主；publish_action 在 WorkerIpc 的 op 白名单里没有对应通道，
+    //     所以这里没有可发的帧。
+    //   · 与 inproc 模式**行为不一致**：ModuleManager::publishAction 至少打一条
+    //     qInfo，worker 模式连日志都没有（同一次模块调用在两种模式下表现不同）。
+    //   · 方向别搞混：manifest 的 actions 是「宿主渲染按钮 → 调模块
+    //     pi_module_action」（宿主→模块，这条通）；publish_action 是
+    //     「模块 → 宿主」，当前无通路。
+    // 模块若需要用户可点的操作，请在 manifest 的 actions 里声明，由宿主驱动。
     static void publishAction(const char *, const char *) {}
     static void emitEvent(void *, const char *type, const char *json) { emitEventFrame(type, json); }
     static void logMessage(int, const char *message) {
@@ -300,18 +348,22 @@ int main(int argc, char **argv) {
 
                 const QJsonObject body = request.value("body").toObject();
                 QString code = QStringLiteral("OK");
-                if (op == QLatin1String("publishSample")) {
-                    // 第一次 publishSample 带 library：加载并 attach。
-                    // 之后的 publishSample 是业务数据（宿主 sendData 走这个 op）。
-                    if (!body.value("library").toString().isEmpty()) {
-                        // 库加载失败与 attach 失败用不同错误码：
-                        // 前者是部署/路径问题，后者是模块自身拒绝。
-                        if (!worker.load(body.value("library").toString()))
-                            code = QStringLiteral("LIBRARY_UNAVAILABLE");
-                        else if (!worker.attach(body.value("transport").toObject()))
-                            code = QStringLiteral("ATTACH_REJECTED");
-                    } else if (!worker.data(
-                                   QByteArray::fromBase64(body.value("payload").toString().toLatin1()))) {
+                if (op == QLatin1String("load")) {
+                    // §E-5：加载与业务数据分成两个 op，不再靠 body 形状区分。
+                    // 库加载失败与 attach 失败用不同错误码：前者是部署/路径
+                    // 问题，后者是模块自身拒绝（宿主据此给出不同提示）。
+                    if (body.value("library").toString().isEmpty()) {
+                        code = QStringLiteral("INVALID_MESSAGE");
+                    } else if (!worker.load(body.value("library").toString())) {
+                        code = worker.abiMismatch() ? QStringLiteral("ABI_VERSION_MISMATCH")
+                                                    : QStringLiteral("LIBRARY_UNAVAILABLE");
+                    } else if (!worker.attach(body.value("transport").toObject())) {
+                        code = QStringLiteral("ATTACH_REJECTED");
+                    }
+                } else if (op == QLatin1String("publishSample")) {
+                    // 业务数据（宿主 sendData 走这个 op）。
+                    if (!worker.data(
+                            QByteArray::fromBase64(body.value("payload").toString().toLatin1()))) {
                         code = QStringLiteral("INVALID_MESSAGE");
                     }
                 } else if (op == QLatin1String("readOwnRecords")) {

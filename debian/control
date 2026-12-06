@@ -12,11 +12,29 @@ Vcs-Git: https://github.com/Axe665/Multi-Function-ESP32-Pi-Terminal.git
 Package: orange-pi-terminal
 Architecture: any
 Depends: ${shlibs:Depends}, ${misc:Depends},
- libc6, libstdc++6, libgcc-s1, libsqlcipher0 [arm64], libmbedcrypto7, libasound2 (>= 1.2),
+ libc6, libstdc++6, libgcc-s1, libssl3,
+ libsqlcipher0, libmbedcrypto7, libmbedx509-1,
  nodejs, python3, python3-cryptography, python3-pil,
- nftables, polkitd, pulseaudio-utils
-Recommends: gstreamer1.0-plugins-base, gstreamer1.0-plugins-good,
- gstreamer1.0-plugins-bad, gstreamer1.0-plugins-ugly, gstreamer1.0-libav
+ nftables, polkitd, pkexec, pulseaudio-utils,
+ libasound2 (>= 1.2),
+ libgstreamer1.0-0, libgstreamer-plugins-base1.0-0,
+ libglib2.0-0, libgobject-2.0-0,
+ libvlc5, vlc-plugin-base,
+ libegl1, libgles2,
+ libxcb-cursor0, libxcb-icccm4, libxcb-image0, libxcb-keysyms1, libxcb-randr0,
+ libxcb-render0, libxcb-render-util0, libxcb-shape0, libxcb-shm0, libxcb-sync1,
+ libxcb-xfixes0, libxcb-xkb1, libx11-6, libx11-xcb1, libxcb1, libsm6, libice6,
+ libxkbcommon0, libxkbcommon-x11-0,
+ libfontconfig1, libfreetype6, libpng16-16, zlib1g, libicu72, libpcre2-16-0,
+ libnss3, libnspr4, libevent-2.1-7, libjpeg62-turbo, libopus0, libvpx7,
+ libwebp7, libwebpdemux2, libwebpmux3, libexpat1, libre2-9, libsnappy1v5,
+ libdbus-1-3, libminizip1, libxml2, libxslt1.1, libpulse0, libudev1, libtiff6,
+ gstreamer1.0-plugins-base, gstreamer1.0-plugins-good,
+ gstreamer1.0-plugins-bad, gstreamer1.0-plugins-ugly, gstreamer1.0-libav,
+ ffmpeg, espeak-ng, avahi-utils, udisks2, network-manager, fonts-noto-cjk,
+ openjdk-17-jdk-headless, xvfb
+Recommends: sqlcipher
+Suggests: sqlcipher
 Description: Modular terminal for Raspberry Pi with ESP32 module support
  Qt 6 based kiosk terminal for the Raspberry Pi. Provides the UI,
  the PBR1 serial control plane, BLE/LAN business transport, per-user
@@ -32,7 +50,9 @@ Depends: orange-pi-terminal (= ${binary:Version}), ${misc:Depends}
 Section: libdevel
 Description: Module SDK for orange-pi-terminal
  Headers and CMake package files needed to build native modules for the
- terminal: pi_module_api.h, IModulePlugin.h and OrangePiModuleSDKConfig.cmake.
+ terminal: the C ABI header pi_module_api.h and OrangePiModuleSDKConfig.cmake.
+ The old C++ IModulePlugin.h is no longer shipped: the host never included it,
+ and building against it produced modules that fail to load.
  .
  Install this package on a development machine or on the target when
  building modules on-device.

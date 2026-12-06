@@ -27,6 +27,18 @@ Item {
     visible: shown
     Behavior on x { NumberAnimation { duration: root.slideDuration; easing.type: Easing.OutCubic } }
 
+    // 吞掉落在本页空白处的点击。派生页的内容控件只在各自区域内接收事件，
+    // 空白处的点击原本会穿透到下面的设置首页分类卡片，表现就是「想点二级页
+    // 的操作，结果进了前一个页面」。放在 z:-1：内容控件照常工作，只在没有
+    // 其他接收者时才由它接住。
+    MouseArea {
+        anchors.fill: parent
+        z: -1
+        // open 在关闭瞬间就是 false，但页面还要滑出 240ms；这期间不拦的话，
+        // 点到正在滑走的区域会直接打到下层页面。shown 直到动画结束才清零。
+        enabled: root.open || root.shown
+    }
+
     // 关闭时保留最终一帧直到滑出动画结束。定时器比在 visible 绑定里读
     // x/width 更稳定：窗口缩放导致的 x 变化不会把隐藏页重新显示出来。
     Timer {
