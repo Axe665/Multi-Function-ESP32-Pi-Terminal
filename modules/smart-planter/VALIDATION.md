@@ -30,6 +30,6 @@
 
 ## 产物
 
-历史签名包与烧录镜像原在 `module-devkit/artifacts/smart-planter-3.0.0/`，已于 2026-12-06 按授权删除（`validation.json` 里的哈希与测试范围需要时从 git 历史取）。固件含私有设备配置，不要把它当作可公开分发的通用模板。
+签名包与烧录镜像在 `module-devkit/artifacts/smart-planter-3.0.0/`（`validation.json` 保存哈希与测试范围）；编译固件用的嵌入包放在本模块的 `esp/embedded_package.{json,tar.zst}`。固件包含私有设备配置，**在受控核查与必要凭据轮换完成前不得再分发**，也不要把它当作可公开分发的通用模板。
 
 源代码、测试及开发说明位于本目录，复制SDK到其他机器仍需自行安装匹配工具链、提供平台签名路径和私有配置。

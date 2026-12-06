@@ -19,7 +19,9 @@ if [[ -z "${PI_MODULE_SDKCONFIG:-}" || ! -f "$PI_MODULE_SDKCONFIG" ]]; then
     printf 'Set PI_MODULE_SDKCONFIG to the private provisioned sdkconfig.\n' >&2
     exit 2
 fi
-if [[ -z "${PI_MODULE_PACKAGE_DIR:-}" || ! -f "$PI_MODULE_PACKAGE_DIR/embedded_package.json" || ! -f "$PI_MODULE_PACKAGE_DIR/embedded_package.tar.zst" ]]; then
+# 嵌入包默认就在模块自己的 esp/ 下（modules/<名>/esp/embedded_package.*）。
+PACKAGE_DIR="${PI_MODULE_PACKAGE_DIR:-$PROJECT}"
+if [[ ! -f "$PACKAGE_DIR/embedded_package.json" || ! -f "$PACKAGE_DIR/embedded_package.tar.zst" ]]; then
     printf 'Set PI_MODULE_PACKAGE_DIR to a directory containing the signed embedded package files.\n' >&2
     exit 2
 fi
@@ -27,4 +29,4 @@ fi
 BUILD_DIR="${ESP_BUILD_DIR:-$HOME/esp32_workspace/builds/$MODULE}"
 exec idf.py -C "$PROJECT" -B "$BUILD_DIR" \
     -DSDKCONFIG="$PI_MODULE_SDKCONFIG" \
-    -DPI_MODULE_PACKAGE_DIR="$PI_MODULE_PACKAGE_DIR" build "$@"
+    -DPI_MODULE_PACKAGE_DIR="$PACKAGE_DIR" build "$@"

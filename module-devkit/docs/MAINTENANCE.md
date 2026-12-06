@@ -53,5 +53,5 @@ python3 tools/sync_module_devkit.py --write
 - `docs/` 集中开发流程及验收文档。
 - 模块测试留在各自的 `modules/<名>/tests/`，SDK 不复制测试产物。
 - LCD长期测试随固件放在 `modules/smart-planter/esp/components/ui_env/tests/`；字体C数组、来源清单、Roboto及Noto许可证完整保留，目标文案为简体中文。
-- 本机发布产物不入库（历史 `artifacts/` 已于 2026-12-06 删除）。
-- 分发SDK源码时排除生成的嵌入包、构建目录、缓存和任何私有配置。LVGL许可证必须保留。
+- `artifacts/` 仅保存本机有效发布产物，固件可能含私有设备配置，已 gitignore。
+- 分发SDK源码时排除 `artifacts/`、生成的嵌入包、构建目录、缓存和任何私有配置。LVGL许可证必须保留。
