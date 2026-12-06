@@ -29,7 +29,7 @@
   端口 4580，帧格式 4B 大端长度 + JSON + 小端 CRC32，上行 ≤512B。
   **BLE 只有 GATT 分片**，缺宿主强制的 `0xB1` 挑战应答，业务会话到不了 `session_ready`。
 - **模块下行通道**：`send_data` 曾实现成「发一条上行 sample」，现在走真正的 `reportDownlink`。
-- **xiaotian 迁标准插件**：从独立面板变成 `pi_terminal/modules/xiaotian/`（`xiaotian.ir_fence`），
+- **xiaotian 迁标准插件**：从独立面板变成 `modules/xiaotian/`（`xiaotian.ir_fence`），
   旧独立基线已移除。
 - 契约新增 `contracts/`：`orpi.telemetry.v1` 补 `label`/`unit`/`table`/`package_id`/`decimals`
   与 `privacy.suppressed`；`data_schema` 的 `kv_keys` 放宽成 `^[A-Za-z0-9_.-]{1,64}$`。

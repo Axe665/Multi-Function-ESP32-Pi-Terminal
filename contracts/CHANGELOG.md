@@ -11,8 +11,8 @@
   - `stale_after`（30..86400 秒，默认 600）：超过这么久没有新记录时，
     宿主把胶囊按「过期」显示（变灰 + 补采集时间）。
 - 新增 `$defs/summaryEntry`；不写 `summary` 的模块行为不变（仍显示「已连接」）。
-- 示例：`pi_terminal/modules/blood_pressure`（血压 + 脉搏两个胶囊）、
-  `pi_terminal/modules/xiaotian`（护栏状态 / 变化次数 / 电量三个胶囊）。
+- 示例：`modules/blood-pressure`（血压 + 脉搏两个胶囊）、
+  `modules/xiaotian`（护栏状态 / 变化次数 / 电量三个胶囊）。
 
 ## 1.0.0-draft.5 — 2026-11-10
 

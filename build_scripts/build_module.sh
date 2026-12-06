@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# 构建 esp/modules/<模块名> 下的模块固件；不烧录。
+# 构建 modules/<模块名>/esp 下的模块固件；不烧录。
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MODULE="${1:-smart-planter}"
 shift || true
-PROJECT="$ROOT/esp/modules/$MODULE"
+PROJECT="$ROOT/modules/$MODULE/esp"
 
 if [[ ! -d "$PROJECT" ]]; then
-    printf 'Unknown module: %s (no esp/modules/%s)\n' "$MODULE" "$MODULE" >&2
+    printf 'Unknown module: %s (no modules/%s/esp)\n' "$MODULE" "$MODULE" >&2
     exit 2
 fi
 if ! command -v idf.py >/dev/null 2>&1; then

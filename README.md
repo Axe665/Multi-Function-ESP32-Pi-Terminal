@@ -97,7 +97,7 @@ python3 -m http.server 8000 --bind 127.0.0.1
 | 文件与系统 | 文件操作、图片预览、文本编辑、受限 USB 存储访问、系统音量及播报时媒体降音 | [系统库与运行时](docs/native-runtime-modules.md)。USB 与音量控制需要相应系统服务。 |
 | 时间 | 时钟、世界时钟（20 城市可选，最多 8 个）、计时器、秒表与闹钟；闹钟、城市与最近设置写入本机设置 | [时间页说明](docs/time-tools.md)。世界时钟默认用内置标准时区，校时依赖第三方公开接口，失败显式报错、不改用猜测值；闹钟按分钟匹配，终端休眠跨过整分钟不会补响。 |
 | 渲染与个性化 | 双槽背景模糊缓存、普通/节能渲染模式 | [模糊设计](docs/blur-performance.md)。 |
-| 环境模块示例 | 温度、空气湿度、气压、照度、电量和日/周温度历史 | [智能盆栽](module-devkit/examples/smart-planter/README.md) · [验证范围](module-devkit/examples/smart-planter/VALIDATION.md)。**没有土壤传感器或浇水执行器**。 |
+| 环境模块示例 | 温度、空气湿度、气压、照度、电量和日/周温度历史 | [智能盆栽](modules/smart-planter/README.md) · [验证范围](modules/smart-planter/VALIDATION.md)。**没有土壤传感器或浇水执行器**。 |
 
 <details>
 <summary><strong>实现与验收不能画等号</strong></summary>
@@ -223,16 +223,18 @@ python3 -m http.server 8000 --bind 127.0.0.1
 
 ```text
 .
-├── pi_terminal/       C++ / Qt Quick 主程序、原生库、QML、媒体与测试
-├── module-devkit/     可独立使用的模块 SDK、模板与智能盆栽完整示例
+├── pi_terminal/       主机程序：C++ / Qt Quick、原生库、QML 与测试
+├── modules/           模块源码：<名>/{qml,src,esp,tests}
+├── module-devkit/     可独立使用的模块 SDK 与模板（示例模块已并入 modules/）
+├── resources/         运行期资源与模型：声库、字体、图标、提示音、INT8 模型
 ├── hardware/
 │   └── enclosure/    外壳 CAD、STL / STEP / 3MF、打印和装配资料
-├── build_scripts/     构建/依赖检查/部署/验证/打包/出 deb
+├── build_scripts/     构建/依赖检查/部署/验证/打包/出 deb（唯一入口）
 ├── toolchain/         交叉编译 SDK：Qt 6.5.3 aarch64 完整仓库快照
-├── esp/               ESP32 固件：控制桥、智能盆栽模块、共享组件（ESP-IDF 工程）
-├── docs/              架构、专项实现、验证记录和项目展示
+├── esp/               ESP32 固件：控制桥与模块共享组件（ESP-IDF 工程）
+├── docs/              架构、专项实现和验证记录
 ├── tools/             配包、维护、数据生成和文档素材工具
-└── third_party/       Viper、媒体参考代码、GStreamer（头文件 + 运行期插件）等第三方内容
+└── third_party/       第三方内容：Viper、VLC 适配层、GStreamer、内置依赖、llama 引擎
 ```
 
 `toolchain/` 随主仓分发（不含自己的 `.git`），`esp/` 就是本仓库的固件工程目录，
@@ -241,7 +243,7 @@ python3 -m http.server 8000 --bind 127.0.0.1
 | 目录 | 内容 | 固定版本 |
 |---|---|---|
 | `toolchain/qt-6.5.3-aarch64/` | Qt 6.5.3 aarch64 交叉 SDK 的构建脚本与文档（二进制按需下载） | `d8c0c52` |
-| `esp/` | 控制桥 / 模块的 ESP-IDF 固件工程（上游 `#73` 起由 `sdk/esp-firmware/` 提升为根目录，并已合入 LAN TLS 数据面） | 随本仓库 |
+| `esp/` | 控制桥固件与模块共享组件的 ESP-IDF 工程（模块固件在 `modules/<名>/esp/`） | 随本仓库 |
 
 SDK 交叉包的分片太大，不跟着 git 走，放在 GitHub Release `sdk-v1` 上。
 需要时跑 `./tools/fetch_artifacts.sh` 补齐（自动校验 SHA256），构建脚本缺文件时会自己调它。
@@ -312,7 +314,7 @@ bash build_scripts/test_terminal.sh
 | 全部代码结构与入口 | [源码地图](docs/project-code-map.md) |
 | 原生共享库与安装边界 | [运行时设计](docs/native-runtime-modules.md) |
 | 模块开发、签名与物理验收 | [SDK](module-devkit/README.md) · [AI 开发指南](module-devkit/docs/AI-CODING-GUIDE.md) |
-| 真实环境模块与测试边界 | [智能盆栽示例](module-devkit/examples/smart-planter/README.md) · [验证记录](module-devkit/examples/smart-planter/VALIDATION.md) |
+| 真实环境模块与测试边界 | [智能盆栽示例](modules/smart-planter/README.md) · [验证记录](modules/smart-planter/VALIDATION.md) |
 | 外壳文件、打印与装配 | [CAD 总览](hardware/enclosure/README.md) · [文件说明](docs/enclosure-cad-merge.md) |
 | 界面、媒体与浏览器 | [UI 回归](docs/pi-ui-regression.md) · [音乐](docs/native-music.md) · [电视](docs/tv-hls-player-notes.md) · [浏览器](docs/viper-browser-port.md) |
 
@@ -322,7 +324,7 @@ bash build_scripts/test_terminal.sh
 
 - 连接工作台的 SVG 几何使用 [Anatomy](https://github.com/wheresryan22/anatomy) iso-kit 生成（MIT © 2026 Ryan），保留许可证于 SVG 内；交互状态模型为项目源码语义演示，不包含真实设备控制。真实外壳封面与模型图仍由仓库 STL 生成，和概念连接工作台分开标明。来源与使用方式见 [展示资源说明](docs/showcase/README.md)。
 - Viper-Browser、YesPlayMusic、字体与图标分别保留自己的授权与来源说明。YesPlayMusic 是参考代码，不是终端的 Electron 播放运行路径。
-- [频道源说明](pi_terminal/assets/tv/SOURCE.md) 说明了第三方直播流的来源、网络与使用限制，不代表官方授权分发。
+- [频道源说明](resources/tv/SOURCE.md) 说明了第三方直播流的来源、网络与使用限制，不代表官方授权分发。
 - 当前仓库根目录未提供统一的主项目 LICENSE；不要从第三方目录的许可证推导出主项目代码、CAD 或角色素材可自由商用。使用或再分发前，请核对相应授权并向维护者确认。
 
 ---

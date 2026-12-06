@@ -44,12 +44,12 @@ export PI_MODULE_SDKCONFIG=$PWD/sdkconfig.private     # 私有配置，不入库
 ./build_scripts/build_esp32.sh S3_PiBridge_LinkIt_Host
 ```
 
-示例/模板固件（`module-devkit/*/firmware/`）需要显式指向组件 SDK：
+示例/模板固件（`modules/<名>/esp/`、`module-devkit/template/firmware/`）需要显式指向组件 SDK：
 
 ```sh
 . ~/esp/esp-idf/export.sh
 export MODULE_SDK_DIR=$PWD/module-devkit/sdk
-cd module-devkit/examples/smart-planter/firmware
+cd modules/smart-planter/esp
 idf.py -B build set-target esp32s3 build
 ```
 
@@ -72,7 +72,7 @@ idf.py -B build set-target esp32s3 build
 ## 4. 烧录与调试
 
 ```sh
-idf.py -C esp/modules/smart-planter -p /dev/ttyACM0 flash monitor
+idf.py -C modules/smart-planter/esp -p /dev/ttyACM0 flash monitor
 ```
 
 - 桥板走 CH343（`/dev/ttyUSB0`），模块走原生 USB-Serial/JTAG（`/dev/ttyACM0`）；

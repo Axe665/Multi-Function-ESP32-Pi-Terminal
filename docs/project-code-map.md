@@ -1,7 +1,7 @@
 # 项目代码结构图（QML / 源码总览）
 
 > 自动生成。重新盘点并更新本文：`python3 tools/generate_project_code_map.py`。
-> 生成时间：2026-12-06 01:54（本地时区）。
+> 生成时间：2026-12-06 16:12（本地时区）。
 > 文件清单包含仓库内维护的代码/构建脚本，排除 `.git`、`node_modules`、`__pycache__`、构建输出及非代码素材/配置。
 > `third_party/`、`archive/`、ESP-IDF `managed_components/` 与 LVGL 运行时按子目录汇总；其余目录逐文件列出。
 > ESP32 固件就在本仓库的根目录 `esp/`（上游 `#73` 起不再有 `sdk/` 快照目录），下一节按固件工程列出。
@@ -51,7 +51,7 @@ flowchart LR
 
 ## 所有代码文件
 
-共 **3619 个**代码/构建脚本文件（不含依赖目录 `node_modules`）。下列清单按仓库目录列出，vendored 子树按目录汇总：
+共 **2733 个**代码/构建脚本文件（不含依赖目录 `node_modules`）。下列清单按仓库目录列出，vendored 子树按目录汇总：
 
 ### `build_scripts/`（14 个）
 
@@ -60,8 +60,8 @@ build_scripts/build_all_esp32.sh
 build_scripts/build_deb.sh
 build_scripts/build_deb_arm64.sh
 build_scripts/build_esp32.sh
-build_scripts/build_pi_module.sh
-build_scripts/build_pi_module_variant.sh
+build_scripts/build_module.sh
+build_scripts/build_module_variant.sh
 build_scripts/build_terminal.sh
 build_scripts/check_deps.sh
 build_scripts/deploy_pi.sh
@@ -72,12 +72,11 @@ build_scripts/test_terminal.sh
 build_scripts/verify_install.sh
 ```
 
-### `docs/`（8 个）
+### `docs/`（7 个）
 
 ```text
 docs/architecture/端边云架构图-v2.3.html
 docs/build_technical_word.py
-docs/devdocs/team-work-dependency-diagram.html
 docs/pbr-secure-v1/build_mbedtls_host.sh
 docs/pbr-secure-v1/gen_vectors.py
 docs/pbr-secure-v1/mbedtls_check.c
@@ -85,79 +84,16 @@ docs/showcase/connection.html
 docs/showcase/index.html
 ```
 
-### `hardware/`（4 个）
+### `hardware/`（1 个）
 
 ```text
 hardware/enclosure/scripts/build_v32.py
-hardware/enclosure/scripts/make_print_files.py
-hardware/enclosure/scripts/pack_v32.py
-hardware/enclosure/scripts/rebuild_v32.py
 ```
 
-### `module-devkit/`（142 个）
+### `module-devkit/`（82 个）
 
 ```text
 module-devkit/ai_guide.py
-module-devkit/examples/bed-sensor/CMakeLists.txt
-module-devkit/examples/bed-sensor/firmware/CMakeLists.txt
-module-devkit/examples/bed-sensor/firmware/components/bed_logic/CMakeLists.txt
-module-devkit/examples/bed-sensor/firmware/components/bed_logic/bed_logic.c
-module-devkit/examples/bed-sensor/firmware/components/bed_logic/include/bed_logic.h
-module-devkit/examples/bed-sensor/firmware/components/hx711/CMakeLists.txt
-module-devkit/examples/bed-sensor/firmware/components/hx711/hx711.c
-module-devkit/examples/bed-sensor/firmware/components/hx711/include/hx711.h
-module-devkit/examples/bed-sensor/firmware/main/CMakeLists.txt
-module-devkit/examples/bed-sensor/firmware/main/main.c
-module-devkit/examples/bed-sensor/module.cpp
-module-devkit/examples/bed-sensor/qml/ModulePage.qml
-module-devkit/examples/bed-sensor/qml/components/StateBadge.qml
-module-devkit/examples/bed-sensor/tests/bed_logic_test.c
-module-devkit/examples/bed-sensor/tests/bed_module_test.cpp
-module-devkit/examples/blood-pressure/CMakeLists.txt
-module-devkit/examples/blood-pressure/module.cpp
-module-devkit/examples/blood-pressure/qml/ModulePage.qml
-module-devkit/examples/blood-pressure/tests/pressure_module_test.cpp
-module-devkit/examples/planter-fake/CMakeLists.txt
-module-devkit/examples/planter-fake/History.h
-module-devkit/examples/planter-fake/module.cpp
-module-devkit/examples/planter-fake/qml/MetricTile.qml
-module-devkit/examples/planter-fake/qml/ModulePage.qml
-module-devkit/examples/planter-fake/qml/PlantScene.qml
-module-devkit/examples/planter-fake/qml/TrendChart.qml
-module-devkit/examples/smart-planter/CMakeLists.txt
-module-devkit/examples/smart-planter/History.h
-module-devkit/examples/smart-planter/firmware/CMakeLists.txt
-module-devkit/examples/smart-planter/firmware/components/lcd_st7789/CMakeLists.txt
-module-devkit/examples/smart-planter/firmware/components/lcd_st7789/include/lcd_rgb565.h
-module-devkit/examples/smart-planter/firmware/components/lcd_st7789/include/lcd_st7789.h
-module-devkit/examples/smart-planter/firmware/components/lcd_st7789/lcd_st7789.c
-module-devkit/examples/smart-planter/firmware/components/pi_sensor_device/CMakeLists.txt
-module-devkit/examples/smart-planter/firmware/components/pi_sensor_device/include/pi_sensor_device.h
-module-devkit/examples/smart-planter/firmware/components/pi_sensor_device/pi_sensor_device.c
-module-devkit/examples/smart-planter/firmware/components/power_guard/CMakeLists.txt
-module-devkit/examples/smart-planter/firmware/components/power_guard/include/power_guard.h
-module-devkit/examples/smart-planter/firmware/components/power_guard/include/power_policy.h
-module-devkit/examples/smart-planter/firmware/components/power_guard/power_guard.c
-module-devkit/examples/smart-planter/firmware/components/ui_env/CMakeLists.txt
-module-devkit/examples/smart-planter/firmware/components/ui_env/fonts/plant_roboto_24.c
-module-devkit/examples/smart-planter/firmware/components/ui_env/fonts/plant_roboto_36.c
-module-devkit/examples/smart-planter/firmware/components/ui_env/fonts/plant_zh_12.c
-module-devkit/examples/smart-planter/firmware/components/ui_env/fonts/plant_zh_14.c
-module-devkit/examples/smart-planter/firmware/components/ui_env/include/ui_env.h
-module-devkit/examples/smart-planter/firmware/components/ui_env/include/ui_env_view.h
-module-devkit/examples/smart-planter/firmware/components/ui_env/tests/CMakeLists.txt
-module-devkit/examples/smart-planter/firmware/components/ui_env/tests/lcd_view_test.c
-module-devkit/examples/smart-planter/firmware/components/ui_env/ui_env.c
-module-devkit/examples/smart-planter/firmware/components/ui_env/ui_env_view.c
-module-devkit/examples/smart-planter/firmware/main/CMakeLists.txt
-module-devkit/examples/smart-planter/firmware/main/main.c
-module-devkit/examples/smart-planter/module.cpp
-module-devkit/examples/smart-planter/qml/MetricTile.qml
-module-devkit/examples/smart-planter/qml/ModulePage.qml
-module-devkit/examples/smart-planter/qml/PlantScene.qml
-module-devkit/examples/smart-planter/qml/TrendChart.qml
-module-devkit/examples/smart-planter/tests/planter_test.cpp
-module-devkit/examples/smart-planter/tests/preview.cpp
 module-devkit/firmware-build.sh
 module-devkit/mock-device.py
 module-devkit/module_devkit.py
@@ -241,49 +177,137 @@ module-devkit/tools/mock_module.py
 module-devkit/tools/package_tool.py
 ```
 
-### `module-devkit/` 中的 vendored 子树（436 个，按子树汇总）
+### `modules/`（119 个）
 
 ```text
-module-devkit/examples/smart-planter/firmware/components/lvgl/       358 个
-module-devkit/examples/smart-planter/firmware/managed_components/     78 个
+modules/bed-sensor/CMakeLists.txt
+modules/bed-sensor/esp/CMakeLists.txt
+modules/bed-sensor/esp/components/bed_logic/CMakeLists.txt
+modules/bed-sensor/esp/components/bed_logic/bed_logic.c
+modules/bed-sensor/esp/components/bed_logic/include/bed_logic.h
+modules/bed-sensor/esp/components/hx711/CMakeLists.txt
+modules/bed-sensor/esp/components/hx711/hx711.c
+modules/bed-sensor/esp/components/hx711/include/hx711.h
+modules/bed-sensor/esp/main/CMakeLists.txt
+modules/bed-sensor/esp/main/main.c
+modules/bed-sensor/qml/ModulePage.qml
+modules/bed-sensor/qml/components/StateBadge.qml
+modules/bed-sensor/src/module.cpp
+modules/bed-sensor/tests/bed_logic_test.c
+modules/bed-sensor/tests/bed_module_test.cpp
+modules/blood-pressure/CMakeLists.txt
+modules/blood-pressure/qml/DemoPage.qml
+modules/blood-pressure/qml/ModulePage.qml
+modules/blood-pressure/qml/components/StateBadge.qml
+modules/blood-pressure/src/module.cpp
+modules/blood-pressure/tests/pressure_module_test.cpp
+modules/example/CMakeLists.txt
+modules/example/qml/DiagnosticsPage.qml
+modules/example/qml/ExamplePage.qml
+modules/example/qml/MetricCard.qml
+modules/example/src/example_module.cpp
+modules/planter-fake/CMakeLists.txt
+modules/planter-fake/qml/ModulePage.qml
+modules/planter-fake/qml/PlantScene.qml
+modules/planter-fake/qml/components/MetricTile.qml
+modules/planter-fake/qml/components/StateBadge.qml
+modules/planter-fake/qml/components/TrendChart.qml
+modules/planter-fake/src/History.h
+modules/planter-fake/src/module.cpp
+modules/planter-fake/tests/planter_fake_test.cpp
+modules/smart-planter/CMakeLists.txt
+modules/smart-planter/esp/CMakeLists.txt
+modules/smart-planter/esp/components/board_pins/CMakeLists.txt
+modules/smart-planter/esp/components/board_pins/include/board_pins.h
+modules/smart-planter/esp/components/board_pins/include/linkit_pins.h
+modules/smart-planter/esp/components/diagnostics/CMakeLists.txt
+modules/smart-planter/esp/components/diagnostics/diagnostics.c
+modules/smart-planter/esp/components/diagnostics/include/diagnostics.h
+modules/smart-planter/esp/components/lcd_st7789/CMakeLists.txt
+modules/smart-planter/esp/components/lcd_st7789/include/lcd_rgb565.h
+modules/smart-planter/esp/components/lcd_st7789/include/lcd_st7789.h
+modules/smart-planter/esp/components/lcd_st7789/lcd_st7789.c
+modules/smart-planter/esp/components/linkit_sdk/CMakeLists.txt
+modules/smart-planter/esp/components/linkit_sdk/include/board_config.h
+modules/smart-planter/esp/components/linkit_sdk/include/linkit.h
+modules/smart-planter/esp/components/linkit_sdk/include/linkit_common.h
+modules/smart-planter/esp/components/linkit_sdk/include/linkit_config.h
+modules/smart-planter/esp/components/linkit_sdk/include/linkit_crc16.h
+modules/smart-planter/esp/components/linkit_sdk/include/linkit_det.h
+modules/smart-planter/esp/components/linkit_sdk/include/linkit_device.h
+modules/smart-planter/esp/components/linkit_sdk/include/linkit_err.h
+modules/smart-planter/esp/components/linkit_sdk/include/linkit_frame.h
+modules/smart-planter/esp/components/linkit_sdk/include/linkit_handshake.h
+modules/smart-planter/esp/components/linkit_sdk/include/linkit_host.h
+modules/smart-planter/esp/components/linkit_sdk/include/linkit_parser.h
+modules/smart-planter/esp/components/linkit_sdk/include/linkit_protocol.h
+modules/smart-planter/esp/components/linkit_sdk/include/linkit_transport.h
+modules/smart-planter/esp/components/linkit_sdk/include/linkit_types.h
+modules/smart-planter/esp/components/linkit_sdk/src/core/linkit_config.c
+modules/smart-planter/esp/components/linkit_sdk/src/core/linkit_core.c
+modules/smart-planter/esp/components/linkit_sdk/src/core/linkit_core_internal.h
+modules/smart-planter/esp/components/linkit_sdk/src/core/linkit_crc16.c
+modules/smart-planter/esp/components/linkit_sdk/src/core/linkit_frame.c
+modules/smart-planter/esp/components/linkit_sdk/src/core/linkit_handshake.c
+modules/smart-planter/esp/components/linkit_sdk/src/core/linkit_parser.c
+modules/smart-planter/esp/components/linkit_sdk/src/core/linkit_state.c
+modules/smart-planter/esp/components/linkit_sdk/src/hal/linkit_hal_board.c
+modules/smart-planter/esp/components/linkit_sdk/src/hal/linkit_hal_gpio.c
+modules/smart-planter/esp/components/linkit_sdk/src/hal/linkit_hal_time.c
+modules/smart-planter/esp/components/linkit_sdk/src/internal/linkit_hs_internal.h
+modules/smart-planter/esp/components/linkit_sdk/src/roles/linkit_role_device.c
+modules/smart-planter/esp/components/linkit_sdk/src/roles/linkit_role_host.c
+modules/smart-planter/esp/components/linkit_sdk/src/transport/linkit_transport_espnow.c
+modules/smart-planter/esp/components/linkit_sdk/src/transport/linkit_transport_i2c.c
+modules/smart-planter/esp/components/linkit_sdk/src/transport/linkit_transport_spi.c
+modules/smart-planter/esp/components/linkit_sdk/src/transport/linkit_transport_uart.c
+modules/smart-planter/esp/components/power_guard/CMakeLists.txt
+modules/smart-planter/esp/components/power_guard/include/power_guard.h
+modules/smart-planter/esp/components/power_guard/include/power_policy.h
+modules/smart-planter/esp/components/power_guard/power_guard.c
+modules/smart-planter/esp/components/ui_env/CMakeLists.txt
+modules/smart-planter/esp/components/ui_env/fonts/plant_roboto_24.c
+modules/smart-planter/esp/components/ui_env/fonts/plant_roboto_36.c
+modules/smart-planter/esp/components/ui_env/fonts/plant_zh_12.c
+modules/smart-planter/esp/components/ui_env/fonts/plant_zh_14.c
+modules/smart-planter/esp/components/ui_env/include/ui_env.h
+modules/smart-planter/esp/components/ui_env/include/ui_env_view.h
+modules/smart-planter/esp/components/ui_env/tests/CMakeLists.txt
+modules/smart-planter/esp/components/ui_env/tests/lcd_view_test.c
+modules/smart-planter/esp/components/ui_env/ui_env.c
+modules/smart-planter/esp/components/ui_env/ui_env_view.c
+modules/smart-planter/esp/main/CMakeLists.txt
+modules/smart-planter/esp/main/main.c
+modules/smart-planter/qml/ModulePage.qml
+modules/smart-planter/qml/PlantScene.qml
+modules/smart-planter/qml/components/MetricTile.qml
+modules/smart-planter/qml/components/StateBadge.qml
+modules/smart-planter/qml/components/TrendChart.qml
+modules/smart-planter/src/History.h
+modules/smart-planter/src/module.cpp
+modules/smart-planter/tests/planter_test.cpp
+modules/smart-planter/tests/preview.cpp
+modules/test_devices/CMakeLists.txt
+modules/test_devices/camera.qml
+modules/test_devices/counter.qml
+modules/test_devices/environment.qml
+modules/xiaotian/CMakeLists.txt
+modules/xiaotian/qml/ModulePage.qml
+modules/xiaotian/qml/components/ActionButton.qml
+modules/xiaotian/qml/components/BeamScene.qml
+modules/xiaotian/qml/components/MetricTile.qml
+modules/xiaotian/qml/components/StateBadge.qml
+modules/xiaotian/qml/components/TrendChart.qml
+modules/xiaotian/src/module.cpp
 ```
 
-### `pi_terminal/`（554 个）
+### `pi_terminal/`（520 个）
 
 ```text
-pi_terminal/.desktop/blood_pressure/plugin/qml/BloodPressurePage.qml
-pi_terminal/.desktop/camera/plugin/qml/ExamplePage.qml
-pi_terminal/.desktop/counter/plugin/qml/ExamplePage.qml
-pi_terminal/.desktop/environment/plugin/qml/ExamplePage.qml
-pi_terminal/.desktop/plugin/qml/DiagnosticsPage.qml
-pi_terminal/.desktop/plugin/qml/ExamplePage.qml
-pi_terminal/.desktop/plugin/qml/MetricCard.qml
-pi_terminal/.desktop/plugin/qml/MetricTile.qml
-pi_terminal/.desktop/plugin/qml/ModulePage.qml
-pi_terminal/.desktop/plugin/qml/PlantScene.qml
-pi_terminal/.desktop/plugin/qml/TrendChart.qml
 pi_terminal/CMakeLists.txt
 pi_terminal/cmake/OrangePiModuleSDKConfig.cmake
 pi_terminal/cmake/WriteBuildInfo.cmake
 pi_terminal/cmake/toolchain-aarch64.cmake
-pi_terminal/modules/blood_pressure/qml/BloodPressurePage.qml
-pi_terminal/modules/example/CMakeLists.txt
-pi_terminal/modules/example/example_module.cpp
-pi_terminal/modules/example/qml/DiagnosticsPage.qml
-pi_terminal/modules/example/qml/ExamplePage.qml
-pi_terminal/modules/example/qml/MetricCard.qml
-pi_terminal/modules/test_devices/CMakeLists.txt
-pi_terminal/modules/test_devices/camera.qml
-pi_terminal/modules/test_devices/counter.qml
-pi_terminal/modules/test_devices/environment.qml
-pi_terminal/modules/xiaotian/CMakeLists.txt
-pi_terminal/modules/xiaotian/qml/ModulePage.qml
-pi_terminal/modules/xiaotian/qml/components/ActionButton.qml
-pi_terminal/modules/xiaotian/qml/components/BeamScene.qml
-pi_terminal/modules/xiaotian/qml/components/MetricTile.qml
-pi_terminal/modules/xiaotian/qml/components/StateBadge.qml
-pi_terminal/modules/xiaotian/qml/components/TrendChart.qml
-pi_terminal/modules/xiaotian/src/module.cpp
 pi_terminal/music_api/server.cjs
 pi_terminal/packaging/gen-egress-ports.py
 pi_terminal/packaging/install-hypervisord-system.sh
@@ -399,16 +423,12 @@ pi_terminal/qml/onboarding/RecoveryStep.qml
 pi_terminal/qml/onboarding/WelcomeStep.qml
 pi_terminal/qml/user/UserSecurityHome.qml
 pi_terminal/scripts/advice_backend.py
-pi_terminal/scripts/build.sh
 pi_terminal/scripts/check-audio.sh
 pi_terminal/scripts/configure-hotspot.sh
 pi_terminal/scripts/env.sh
 pi_terminal/scripts/install-music-api.sh
 pi_terminal/scripts/run-arkpets-preview.sh
-pi_terminal/scripts/run-desktop-preview.sh
-pi_terminal/scripts/run-desktop.sh
 pi_terminal/scripts/setup-desktop.py
-pi_terminal/scripts/test.sh
 pi_terminal/scripts/trend_model_backend.py
 pi_terminal/src/app/AdminInitializer.cpp
 pi_terminal/src/app/AdminInitializer.h
@@ -778,7 +798,6 @@ pi_terminal/tools/arkpets/pack_sprites.py
 pi_terminal/tools/build_pinyin_dictionary.py
 pi_terminal/tools/build_word.py
 pi_terminal/tools/compare_render_metrics.py
-pi_terminal/tools/demo_dual_module.py
 pi_terminal/tools/desktop_demo.py
 pi_terminal/tools/fetch_material_icons.py
 pi_terminal/tools/kdf_bench.cpp
@@ -807,7 +826,7 @@ pi_terminal/tts/tools/render_units.py
 pi_terminal/tts/tools/synth_edge_voice.py
 ```
 
-### `projects/`（76 个）
+### `projects/`（11 个）
 
 ```text
 projects/native-browser-wheel/CMakeLists.txt
@@ -821,77 +840,6 @@ projects/native-browser-wheel/tests/main.cpp
 projects/native-browser-wheel/tests/page.html
 projects/native-browser-wheel/tests/tst_web.qml
 projects/native-browser-wheel/tests/tst_wheel.qml
-projects/xiaotian-pogo/firmware/CMakeLists.txt
-projects/xiaotian-pogo/firmware/components/board_pins/CMakeLists.txt
-projects/xiaotian-pogo/firmware/components/board_pins/include/board_pins.h
-projects/xiaotian-pogo/firmware/components/board_pins/include/linkit_pins.h
-projects/xiaotian-pogo/firmware/components/diagnostics/CMakeLists.txt
-projects/xiaotian-pogo/firmware/components/diagnostics/diagnostics.c
-projects/xiaotian-pogo/firmware/components/diagnostics/include/diagnostics.h
-projects/xiaotian-pogo/firmware/components/linkit_sdk/CMakeLists.txt
-projects/xiaotian-pogo/firmware/components/linkit_sdk/include/board_config.h
-projects/xiaotian-pogo/firmware/components/linkit_sdk/include/linkit.h
-projects/xiaotian-pogo/firmware/components/linkit_sdk/include/linkit_common.h
-projects/xiaotian-pogo/firmware/components/linkit_sdk/include/linkit_config.h
-projects/xiaotian-pogo/firmware/components/linkit_sdk/include/linkit_crc16.h
-projects/xiaotian-pogo/firmware/components/linkit_sdk/include/linkit_det.h
-projects/xiaotian-pogo/firmware/components/linkit_sdk/include/linkit_device.h
-projects/xiaotian-pogo/firmware/components/linkit_sdk/include/linkit_err.h
-projects/xiaotian-pogo/firmware/components/linkit_sdk/include/linkit_frame.h
-projects/xiaotian-pogo/firmware/components/linkit_sdk/include/linkit_handshake.h
-projects/xiaotian-pogo/firmware/components/linkit_sdk/include/linkit_host.h
-projects/xiaotian-pogo/firmware/components/linkit_sdk/include/linkit_parser.h
-projects/xiaotian-pogo/firmware/components/linkit_sdk/include/linkit_protocol.h
-projects/xiaotian-pogo/firmware/components/linkit_sdk/include/linkit_transport.h
-projects/xiaotian-pogo/firmware/components/linkit_sdk/include/linkit_types.h
-projects/xiaotian-pogo/firmware/components/linkit_sdk/src/core/linkit_config.c
-projects/xiaotian-pogo/firmware/components/linkit_sdk/src/core/linkit_core.c
-projects/xiaotian-pogo/firmware/components/linkit_sdk/src/core/linkit_core_internal.h
-projects/xiaotian-pogo/firmware/components/linkit_sdk/src/core/linkit_crc16.c
-projects/xiaotian-pogo/firmware/components/linkit_sdk/src/core/linkit_frame.c
-projects/xiaotian-pogo/firmware/components/linkit_sdk/src/core/linkit_handshake.c
-projects/xiaotian-pogo/firmware/components/linkit_sdk/src/core/linkit_parser.c
-projects/xiaotian-pogo/firmware/components/linkit_sdk/src/core/linkit_state.c
-projects/xiaotian-pogo/firmware/components/linkit_sdk/src/hal/linkit_hal_board.c
-projects/xiaotian-pogo/firmware/components/linkit_sdk/src/hal/linkit_hal_gpio.c
-projects/xiaotian-pogo/firmware/components/linkit_sdk/src/hal/linkit_hal_time.c
-projects/xiaotian-pogo/firmware/components/linkit_sdk/src/internal/linkit_hs_internal.h
-projects/xiaotian-pogo/firmware/components/linkit_sdk/src/roles/linkit_role_device.c
-projects/xiaotian-pogo/firmware/components/linkit_sdk/src/roles/linkit_role_host.c
-projects/xiaotian-pogo/firmware/components/linkit_sdk/src/transport/linkit_transport_espnow.c
-projects/xiaotian-pogo/firmware/components/linkit_sdk/src/transport/linkit_transport_i2c.c
-projects/xiaotian-pogo/firmware/components/linkit_sdk/src/transport/linkit_transport_spi.c
-projects/xiaotian-pogo/firmware/components/linkit_sdk/src/transport/linkit_transport_uart.c
-projects/xiaotian-pogo/firmware/main/CMakeLists.txt
-projects/xiaotian-pogo/firmware/main/main.c
-projects/xiaotian-pogo/firmware/main/node_main.c
-projects/xiaotian-pogo/firmware/main/node_state.c
-projects/xiaotian-pogo/firmware/main/node_state.h
-projects/xiaotian-pogo/firmware/main/pogo_service.c
-projects/xiaotian-pogo/firmware/main/pogo_service.h
-projects/xiaotian-pogo/firmware/tests/state_test.c
-projects/xiaotian-pogo/pi/CMakeLists.txt
-projects/xiaotian-pogo/pi/controller.cpp
-projects/xiaotian-pogo/pi/controller.h
-projects/xiaotian-pogo/pi/main.cpp
-projects/xiaotian-pogo/pi/qml/Main.qml
-projects/xiaotian-pogo/pi/qml/ModulePage.qml
-projects/xiaotian-pogo/pi/run-pi.sh
-projects/xiaotian-pogo/pi/worker.py
-projects/xiaotian-pogo/tools/flash_node.py
-projects/xiaotian-pogo/tools/make_bridge_patch.py
-projects/xiaotian-pogo/tools/node_client.py
-projects/xiaotian-pogo/tools/package_baseline.py
-projects/xiaotian-pogo/tools/read_port.py
-projects/xiaotian-pogo/tools/test_client.py
-projects/xiaotian-pogo/tools/test_panel_worker.py
-projects/xiaotian-pogo/tools/verify_device.py
-```
-
-### `projects/` 中的 vendored 子树（78 个，按子树汇总）
-
-```text
-projects/xiaotian-pogo/firmware/managed_components/     78 个
 ```
 
 ### `third_party/` 中的 vendored 子树（1496 个，按子树汇总）
@@ -937,7 +885,7 @@ tools/train_shared_student.py
 tools/train_shared_student_large.py
 ```
 
-### `esp/`（144 个）
+### `esp/`（83 个）
 
 ```text
 esp/bridge/S3_PiBridge_LinkIt_Host/CMakeLists.txt
@@ -994,72 +942,11 @@ esp/bridge/S3_PiBridge_LinkIt_Host/main/rfid_service.c
 esp/bridge/S3_PiBridge_LinkIt_Host/main/rfid_service.h
 esp/bridge/S3_PiBridge_LinkIt_Host/main/rfid_tracker.c
 esp/bridge/S3_PiBridge_LinkIt_Host/main/rfid_tracker.h
+esp/bridge/S3_PiBridge_LinkIt_Host/releases/2026-11-21/flash.sh
 esp/bridge/S3_PiBridge_LinkIt_Host/tests/run_host_tests.py
 esp/bridge/S3_PiBridge_LinkIt_Host/tests/test_pbr_sender.c
 esp/bridge/S3_PiBridge_LinkIt_Host/tests/test_rc522.c
 esp/bridge/S3_PiBridge_LinkIt_Host/tools/pbr1_tool.py
-esp/modules/smart-planter/CMakeLists.txt
-esp/modules/smart-planter/components/board_pins/CMakeLists.txt
-esp/modules/smart-planter/components/board_pins/include/board_pins.h
-esp/modules/smart-planter/components/board_pins/include/linkit_pins.h
-esp/modules/smart-planter/components/diagnostics/CMakeLists.txt
-esp/modules/smart-planter/components/diagnostics/diagnostics.c
-esp/modules/smart-planter/components/diagnostics/include/diagnostics.h
-esp/modules/smart-planter/components/lcd_st7789/CMakeLists.txt
-esp/modules/smart-planter/components/lcd_st7789/include/lcd_rgb565.h
-esp/modules/smart-planter/components/lcd_st7789/include/lcd_st7789.h
-esp/modules/smart-planter/components/lcd_st7789/lcd_st7789.c
-esp/modules/smart-planter/components/linkit_sdk/CMakeLists.txt
-esp/modules/smart-planter/components/linkit_sdk/include/board_config.h
-esp/modules/smart-planter/components/linkit_sdk/include/linkit.h
-esp/modules/smart-planter/components/linkit_sdk/include/linkit_common.h
-esp/modules/smart-planter/components/linkit_sdk/include/linkit_config.h
-esp/modules/smart-planter/components/linkit_sdk/include/linkit_crc16.h
-esp/modules/smart-planter/components/linkit_sdk/include/linkit_det.h
-esp/modules/smart-planter/components/linkit_sdk/include/linkit_device.h
-esp/modules/smart-planter/components/linkit_sdk/include/linkit_err.h
-esp/modules/smart-planter/components/linkit_sdk/include/linkit_frame.h
-esp/modules/smart-planter/components/linkit_sdk/include/linkit_handshake.h
-esp/modules/smart-planter/components/linkit_sdk/include/linkit_host.h
-esp/modules/smart-planter/components/linkit_sdk/include/linkit_parser.h
-esp/modules/smart-planter/components/linkit_sdk/include/linkit_protocol.h
-esp/modules/smart-planter/components/linkit_sdk/include/linkit_transport.h
-esp/modules/smart-planter/components/linkit_sdk/include/linkit_types.h
-esp/modules/smart-planter/components/linkit_sdk/src/core/linkit_config.c
-esp/modules/smart-planter/components/linkit_sdk/src/core/linkit_core.c
-esp/modules/smart-planter/components/linkit_sdk/src/core/linkit_core_internal.h
-esp/modules/smart-planter/components/linkit_sdk/src/core/linkit_crc16.c
-esp/modules/smart-planter/components/linkit_sdk/src/core/linkit_frame.c
-esp/modules/smart-planter/components/linkit_sdk/src/core/linkit_handshake.c
-esp/modules/smart-planter/components/linkit_sdk/src/core/linkit_parser.c
-esp/modules/smart-planter/components/linkit_sdk/src/core/linkit_state.c
-esp/modules/smart-planter/components/linkit_sdk/src/hal/linkit_hal_board.c
-esp/modules/smart-planter/components/linkit_sdk/src/hal/linkit_hal_gpio.c
-esp/modules/smart-planter/components/linkit_sdk/src/hal/linkit_hal_time.c
-esp/modules/smart-planter/components/linkit_sdk/src/internal/linkit_hs_internal.h
-esp/modules/smart-planter/components/linkit_sdk/src/roles/linkit_role_device.c
-esp/modules/smart-planter/components/linkit_sdk/src/roles/linkit_role_host.c
-esp/modules/smart-planter/components/linkit_sdk/src/transport/linkit_transport_espnow.c
-esp/modules/smart-planter/components/linkit_sdk/src/transport/linkit_transport_i2c.c
-esp/modules/smart-planter/components/linkit_sdk/src/transport/linkit_transport_spi.c
-esp/modules/smart-planter/components/linkit_sdk/src/transport/linkit_transport_uart.c
-esp/modules/smart-planter/components/power_guard/CMakeLists.txt
-esp/modules/smart-planter/components/power_guard/include/power_guard.h
-esp/modules/smart-planter/components/power_guard/include/power_policy.h
-esp/modules/smart-planter/components/power_guard/power_guard.c
-esp/modules/smart-planter/components/ui_env/CMakeLists.txt
-esp/modules/smart-planter/components/ui_env/fonts/plant_roboto_24.c
-esp/modules/smart-planter/components/ui_env/fonts/plant_roboto_36.c
-esp/modules/smart-planter/components/ui_env/fonts/plant_zh_12.c
-esp/modules/smart-planter/components/ui_env/fonts/plant_zh_14.c
-esp/modules/smart-planter/components/ui_env/include/ui_env.h
-esp/modules/smart-planter/components/ui_env/include/ui_env_view.h
-esp/modules/smart-planter/components/ui_env/tests/CMakeLists.txt
-esp/modules/smart-planter/components/ui_env/tests/lcd_view_test.c
-esp/modules/smart-planter/components/ui_env/ui_env.c
-esp/modules/smart-planter/components/ui_env/ui_env_view.c
-esp/modules/smart-planter/main/CMakeLists.txt
-esp/modules/smart-planter/main/main.c
 esp/shared/module_control_service/CMakeLists.txt
 esp/shared/module_control_service/include/module_control_service.h
 esp/shared/module_control_service/module_control_service.c
@@ -1086,9 +973,8 @@ esp/shared/pi_sensor_device/include/pi_sensor_device.h
 esp/shared/pi_sensor_device/pi_sensor_device.c
 ```
 
-### `esp/` 中的 vendored 子树（436 个，按子树汇总）
+### `esp/` 中的 vendored 子树（358 个，按子树汇总）
 
 ```text
-esp/modules/smart-planter/managed_components/     78 个
-esp/shared/lvgl/                                 358 个
+esp/shared/lvgl/    358 个
 ```

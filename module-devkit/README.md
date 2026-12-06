@@ -43,7 +43,6 @@ Pi 终端，取决于你走哪条链路 —— 三条路径的成熟度**不一�
 | `sdk/esp32/` | 独立 LinkIt、控制面、业务数据面、标准板组件 |
 | `toolchain/module-aarch64.cmake` | aarch64 交叉工具链：自动探测 Qt 6.5.3 SDK，校验基线，关闭 RPATH |
 | `template/` | 新模块工程模板：双端骨架 + 接入新 API 的通用 QML 页面 + 业务逻辑测试 |
-| `examples/smart-planter/` | 完整环境模块：植物图示、日/周温度历史、电量、LCD与供电保护策略 |
 | `tools/` | 自带的签名/验签配包器和模拟协议实现 |
 | `docs/` | AI 分阶段指南、物理验收清单、SDK维护与同步说明 |
 | `artifacts/` | 本机比赛构建产物；2026-12-06 已按授权删除，需要时从 git 历史取 |
@@ -54,10 +53,10 @@ Pi 终端，取决于你走哪条链路 —— 三条路径的成熟度**不一�
 - [物理 Pi 验收清单](docs/PHYSICAL-PI-TEST.md)
 - [SDK 与正式 ESP 源码的维护关系](docs/MAINTENANCE.md)
 - [设备直连模块（自带 HTTPS 数据面）](docs/DEVICE-DIRECT.md)
-- [智能盆栽完整示例](examples/smart-planter/README.md)
-- [智能盆栽已测/未测范围](examples/smart-planter/VALIDATION.md)
-- [简体中文LCD布局与颜色传输](examples/smart-planter/firmware/components/ui_env/LCD-DESIGN.md)
-- [中文字体、许可证及生成方式](examples/smart-planter/firmware/components/ui_env/fonts/README.md)
+- [智能盆栽完整示例](../modules/smart-planter/README.md)（示例工程在主仓库 `modules/`）
+- [智能盆栽已测/未测范围](../modules/smart-planter/VALIDATION.md)
+- [简体中文LCD布局与颜色传输](../modules/smart-planter/esp/components/ui_env/LCD-DESIGN.md)
+- [中文字体、许可证及生成方式](../modules/smart-planter/esp/components/ui_env/fonts/README.md)
 
 ## 从零开始
 
@@ -140,7 +139,7 @@ python3 module_devkit.py schema migrate /path/to/my-module --to 2
 `pin_sha256` 是 **LAN 的必需项**，不是可选项：宿主在 `TransportPolicy` 里用它做首次
 信任登记（TOFU），缺失时 `ConnectionManager` 直接报「LAN 缺少已登记的证书指纹」，
 会话永远起不来。它的值是 **SHA256(证书 DER)**（不是 PEM），由固件在启动时算出来
-—— 照 `examples/smart-planter/firmware/main/main.c` 的 `init_identity*()` 抄。
+—— 照 `modules/smart-planter/esp/main/main.c` 的 `init_identity*()` 抄。
 BLE 可以不带这一项。
 
 `module_instance` 会被桥板搬到 attach 帧顶层；没自报时桥板回退
@@ -164,7 +163,7 @@ BLE 可以不带这一项。
 ## Qt 基线：只有 6.5.3
 
 全项目统一在 **Qt 6.5.3**（目标机与开发机同版本），**6.4.x 已不支持**。模板与所有
-`examples/` 的 `CMakeLists.txt` 都写 `find_package(Qt6 6.5 REQUIRED COMPONENTS Core)`，
+`modules/` 模块的 `CMakeLists.txt` 都写 `find_package(Qt6 6.5 REQUIRED COMPONENTS Core)`，
 低于 6.5 直接配置失败——这是故意的，别为了编过把门槛调低。
 
 **不要用板端系统 Qt 编模块。** Pi 的发行版 Qt 是 6.4.2，用它编出来的 `.so` 会和宿主的

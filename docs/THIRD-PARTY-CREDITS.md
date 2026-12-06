@@ -16,7 +16,7 @@
 | Qt WebEngine（含 Chromium） | 随 Qt 6.5.3 | LGPLv3（Qt 侧）+ Chromium 自带 BSD 等混合 | 内置浏览器 | `pi_terminal/CMakeLists.txt:465-466` |
 | Qt QuickTemplates2 **私有 API** | 6.5.3 | 同 Qt，但私有 API 不承诺 ABI | `QQuickTheme` 字体注入 | `pi_terminal/CMakeLists.txt:51,735`、`src/main.cpp:26` |
 | ESP-IDF | 5.5.4 | 未附文本 | 固件构建框架 | `module-devkit/docs/ESP-TOOLCHAIN.md:11` |
-| FreeRTOS / lwIP / esp_wifi / esp_lcd / NimBLE / cJSON / mbedTLS(固件) | 随 IDF 5.5.4 | 未附文本 | 固件 RTOS、网络、BLE、JSON | `esp/modules/smart-planter/main/CMakeLists.txt:3`、`.../sdkconfig.defaults:7-9` |
+| FreeRTOS / lwIP / esp_wifi / esp_lcd / NimBLE / cJSON / mbedTLS(固件) | 随 IDF 5.5.4 | 未附文本 | 固件 RTOS、网络、BLE、JSON | `modules/smart-planter/esp/main/CMakeLists.txt:3`、`.../sdkconfig.defaults:7-9` |
 | LVGL | 8.4.0 | MIT | 固件 LCD 界面 | `esp/shared/lvgl/LICENCE.txt:1` |
 
 实际链接的 Qt 模块（`ldd` 实测，共 24 个）：
@@ -92,15 +92,15 @@ WebEngineWidgets, Widgets。
 
 | 名称 | 版本 | 许可证 | 用途 | 证据 |
 |---|---|---|---|---|
-| Rime `rime-pinyin-simp` | — | Apache-2.0 | 拼音字表（源自 Android 拼音输入法） | `pi_terminal/assets/pinyin/SOURCES.md`、`AUTHORS` |
+| Rime `rime-pinyin-simp` | — | Apache-2.0 | 拼音字表（源自 Android 拼音输入法） | `resources/pinyin/SOURCES.md`、`AUTHORS` |
 | PyPinyin | 0.55.0 | MIT | 词组表（47,111 条） | 同上 |
-| jieba | — | MIT | 词频排序 | `pi_terminal/assets/pinyin/JIEBA-LICENSE` |
-| mozillazg `pinyin-data` / `phrase-pinyin-data` | — | MIT | TTS 词库读音 | `pi_terminal/assets/tts/README.md` |
+| jieba | — | MIT | 词频排序 | `resources/pinyin/JIEBA-LICENSE` |
+| mozillazg `pinyin-data` / `phrase-pinyin-data` | — | MIT | TTS 词库读音 | `resources/tts/README.md` |
 | ekho | — | GPL-2.0+ | **仅用于核对音节表，产物不含其代码或录音** | 同上 |
 | `@neteaseapireborn/api` | 4.29.7 | 未确认（仓库内无 `node_modules`） | 在线音乐 API 本地服务 | `pi_terminal/music_api/package.json` |
 | Gemma 3 270M（`advice-270m`） | q4_0 | **Gemma Terms of Use** | 端侧中文建议文案 | `pi-stage653/.../models/advice-270m/MODEL-CARD-pruned.md:8,13` |
 | `shared_student` | 0.1.0 | 本项目自训（合成数据） | 21 维特征 → info/watch/alert | `models/manifest.json:6-30` |
-| Ark-Models（阿米娅） | commit `8a3857c2` | **非商业**，鹰角网络版权 | 桌宠图集 | `pi_terminal/assets/arkpets/SOURCES.json`、`NOTICE.md` |
+| Ark-Models（阿米娅） | commit `8a3857c2` | **非商业**，鹰角网络版权 | 桌宠图集 | `resources/arkpets/SOURCES.json`、`NOTICE.md` |
 
 ---
 
@@ -108,8 +108,8 @@ WebEngineWidgets, Widgets。
 
 | 名称 | 版本 | 许可证 | 用途 | 证据 |
 |---|---|---|---|---|
-| Google Sans | — | **OFL 1.1**（含商标条款） | 终端主字体 | `pi_terminal/assets/fonts/SOURCES.json`、`OFL.txt`、`TRADEMARKS.md` |
-| Roboto Regular | — | Apache-2.0 | 固件 LCD 数值字体 | `module-devkit/examples/smart-planter/firmware/components/ui_env/fonts/Roboto-LICENSE.txt` |
+| Google Sans | — | **OFL 1.1**（含商标条款） | 终端主字体 | `resources/fonts/SOURCES.json`、`OFL.txt`、`TRADEMARKS.md` |
+| Roboto Regular | — | Apache-2.0 | 固件 LCD 数值字体 | `modules/smart-planter/esp/components/ui_env/fonts/Roboto-LICENSE.txt` |
 | Noto Sans CJK SC | 2.004 | OFL 1.1 | 固件 LCD 中文子集 | 同目录 `Noto-CJK-COPYRIGHT.txt` |
 | Google Material Icons Round | — | Apache-2.0 | 205 个 UI 图标 | `pi_terminal/qml/icons/material/SOURCES.json`、`LICENSE` |
 
@@ -128,7 +128,7 @@ WebEngineWidgets, Widgets。
 | worldtimeapi.org / timeapi.io | 校时 | `qml/TimeSync.qml:45,46,236,296` | 冗余双源 |
 | 网易云音乐（music.163.com） | 在线音乐，经本地 `MusicService` 代理（`127.0.0.1:3000`） | `MusicService.cpp:90,101` | 第三方内容服务 |
 | `@neteaseapireborn/api` 本地服务 | 音乐 API（`127.0.0.1:3000`） | `music_api/server.cjs:7` | **MIT，npm 上已 deprecated** |
-| best-fan/iptv-sources | 网络电视源（74 条 m3u8） | `pi_terminal/assets/tv/china.json:2`、`SOURCE.md:26-30` | **第三方聚合、非官方授权、仅个人使用** |
+| best-fan/iptv-sources | 网络电视源（74 条 m3u8） | `resources/tv/china.json:2`、`SOURCE.md:26-30` | **第三方聚合、非官方授权、仅个人使用** |
 | gitee / imgur | 台标图片 | `assets/tv/china.json:12,30,47` | 仅显示用途 |
 | raw.githubusercontent.com / api.github.com | 桌宠模型下载 | `character_worker.py:25,48,159` | — |
 | repo.maven.apache.org | Spine 转换器 JAR | `pi_terminal/tools/arkpets/runtime-lock.json` | 哈希锁定 |
@@ -149,8 +149,8 @@ WebEngineWidgets, Widgets。
 |---|---|---|---|
 | Anatomy | MIT © 2026 Ryan | 连接工作台 SVG 几何生成（commit `1482e846`） | `docs/showcase/README.md` |
 | YesPlayMusic 0.4.11 | MIT | **仅算法/交互参考，不构建不部署** | `third_party/YesPlayMusic/LICENSE` |
-| Spine Runtime 3.8.99.1 | 商业授权（Esoteric Software） | 离线导出桌宠图集，**运行时不加载** | `pi_terminal/assets/arkpets/SPINE-RUNTIMES-LICENSE.txt` |
-| libGDX 1.12.1 | Apache-2.0 | 同上，离线导出工具 | `pi_terminal/assets/arkpets/SOURCES.json` |
+| Spine Runtime 3.8.99.1 | 商业授权（Esoteric Software） | 离线导出桌宠图集，**运行时不加载** | `resources/arkpets/SPINE-RUNTIMES-LICENSE.txt` |
+| libGDX 1.12.1 | Apache-2.0 | 同上，离线导出工具 | `resources/arkpets/SOURCES.json` |
 
 ---
 
@@ -158,11 +158,11 @@ WebEngineWidgets, Widgets。
 
 | 素材 | 限制 | 证据 |
 |---|---|---|
-| 语音音色（晓晓/云扬/云希） | 微软 Edge 神经网络语音，受微软服务条款约束 | `pi_terminal/assets/voices/NOTICE.md` |
+| 语音音色（晓晓/云扬/云希） | 微软 Edge 神经网络语音，受微软服务条款约束 | `resources/voices/NOTICE.md` |
 | 语音音色（Kasumi/Arisa/Rimi 等 6 套） | GPT-SoVITS 克隆的第三方角色音色，角色版权不属于本仓库 | 同上 |
-| 桌宠阿米娅 | 明日方舟素材，上游明确禁止商用 | `pi_terminal/assets/arkpets/NOTICE.md`、`ARK-MODELS-NOTICE.md` |
-| 默认铃声 | 《うちゅうのふしぎ》节选，非商业测试素材 | `pi_terminal/assets/ringtones/NOTICE.md` |
-| 网络电视源 | 第三方公开聚合流，非官方授权分发 | `pi_terminal/assets/tv/SOURCE.md` |
+| 桌宠阿米娅 | 明日方舟素材，上游明确禁止商用 | `resources/arkpets/NOTICE.md`、`ARK-MODELS-NOTICE.md` |
+| 默认铃声 | 《うちゅうのふしぎ》节选，非商业测试素材 | `resources/ringtones/NOTICE.md` |
+| 网络电视源 | 第三方公开聚合流，非官方授权分发 | `resources/tv/SOURCE.md` |
 
 ---
 
@@ -205,13 +205,13 @@ WebEngineWidgets, Widgets。
 |---|---|---|
 | `pi_terminal/qml/assets/pastel/` 四个文件 | 仅在打包清单里写作「Pastel O1 品牌资源」，无 URL、无 SOURCES、无 LICENSE | `CMakeLists.txt:715-723` |
 | `pi_terminal/qml/icons/browser-new-tab.svg` | `icons/NOTICE` 未覆盖，但被 `CMakeLists.txt:709` 打进 qrc | 同上 |
-| `pi_terminal/assets/orange_pi_terminal.svg` | 无作者/许可声明 | 仓库内无来源 |
+| `resources/orange_pi_terminal.svg` | 无作者/许可声明 | 仓库内无来源 |
 
 另外 `models/` 是双轨的，致谢页要分开说：
 `models/`（仓库根）只有元数据与 manifest，ONNX 走 GitHub Release `model-v1`；
-`pi_terminal/models/` 下实际存在 84 MB / 249 MB 的 `.gguf` 与 19 MB 的 `.orpi` 包。
+`resources/models/` 下实际存在 84 MB / 249 MB 的 `.gguf` 与 19 MB 的 `.orpi` 包。
 其中 `advice-*.gguf` 的模型卡自述「Gemma Terms，内部基线，未过法务，暂不对外交付」
-（`pi_terminal/models/advice/MODEL-CARD-pruned.md:13`）——**这类模型不适合进致谢页**，
+（`resources/models/advice/MODEL-CARD-pruned.md:13`）——**这类模型不适合进致谢页**，
 应先确认是否随交付物分发。
 
 ---

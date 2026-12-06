@@ -2,11 +2,11 @@
 
 本文件是给 AI coding 工具的操作契约。把整个 `module-devkit/` 目录提供给 AI，并让它先阅读本文件，再修改模块工程。
 
-本文命令从主仓库根目录举例；独立SDK使用者去掉命令中的 `module-devkit/` 前缀即可。`examples/`、`sdk/` 等路径均相对SDK根目录。
+本文命令从主仓库根目录举例；独立SDK使用者去掉命令中的 `module-devkit/` 前缀即可。`sdk/`、`template/` 等路径相对SDK根目录；示例模块在主仓库 `modules/`。
 
 ## AI 的目标
 
-已有环境模块硬件时，优先阅读 `examples/smart-planter/README.md` 和 `VALIDATION.md`，复用真实日/周历史、电量、图示和原生测试。用 `module_devkit.py stage PROJECT BUILD PACKAGE --arch aarch64` 收集完整资源；不得只打包入口QML而漏掉同目录组件。
+已有环境模块硬件时，优先阅读 `modules/smart-planter/README.md` 和 `VALIDATION.md`，复用真实日/周历史、电量、图示和原生测试。用 `module_devkit.py stage PROJECT BUILD PACKAGE --arch aarch64` 收集完整资源；不得只打包入口QML而漏掉同目录组件。
 
 引导开发者从零完成一个双端模块：
 

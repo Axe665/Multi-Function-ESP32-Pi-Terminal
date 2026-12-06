@@ -269,7 +269,7 @@ target_compile_options(terminal_hypervisor PRIVATE -Wall -Wextra -Wpedantic)
 
 # 方案 §11.1：无头核心（不创建 QML 引擎），用于 10 用户轮换验收。
 # 模块插件工程（manifest + 插件 .so + qml/），与 module-devkit 的模块工程同构。
-add_subdirectory(modules/xiaotian)
+add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../modules/xiaotian" "${CMAKE_CURRENT_BINARY_DIR}/modules/xiaotian")
 
 qt_add_executable(orange_pi_terminal_headless src/app/HeadlessMain.cpp)
 target_compile_definitions(orange_pi_terminal_headless PRIVATE ORANGE_PI_VERSION="${PROJECT_VERSION}")
@@ -757,7 +757,7 @@ list(APPEND UI_QML_FILES qml/TaskFinishDialog.qml)
 list(APPEND UI_QML_FILES qml/DeviceModuleSettingsPage.qml)
 # 设备绑定：冲突/访客/审批三处弹窗（_feat-device-binding/设计.md §4.3/§4.4/§6）。
 list(APPEND UI_QML_FILES qml/DeviceBindingDialogs.qml)
-# 注意：啸天围界与血压读数的页面属于**模块包**（module-devkit/examples/*/qml），
+# 注意：啸天围界与血压读数的页面属于**模块包**（modules/*/qml），
 # 不注册进宿主资源，由 ModulePageHost 在独立引擎里从模块包加载。
 list(APPEND UI_QML_FILES qml/BlurCache.qml)
 list(APPEND UI_QML_FILES qml/CachedBlur.qml)
@@ -841,8 +841,8 @@ if(TERMINAL_REPAIR_AUDIT)
     target_link_libraries(orange_pi_terminal PRIVATE Qt6::Test)
     target_compile_definitions(orange_pi_terminal PRIVATE TERMINAL_REPAIR_AUDIT)
 endif()
-add_subdirectory(modules/example)
-add_subdirectory(modules/test_devices)
+add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../modules/example" "${CMAKE_CURRENT_BINARY_DIR}/modules/example")
+add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../modules/test_devices" "${CMAKE_CURRENT_BINARY_DIR}/modules/test_devices")
 if(BUILD_TESTING)
     target_sources(orange_pi_terminal PRIVATE tests/GuiAudit.cpp)
     add_executable(arkpets_preview tests/arkpets_preview.cpp)
@@ -1484,7 +1484,7 @@ if(BUILD_TESTING)
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software" TIMEOUT 30)
     set_tests_properties(startup_splash_lifecycle PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
     target_link_libraries(plugin_scale_test PRIVATE terminal_core Qt6::Test Qt6::Qml Qt6::Quick Qt6::Widgets)
-    target_compile_definitions(plugin_scale_test PRIVATE PLUGIN_QML_PATH="${CMAKE_CURRENT_SOURCE_DIR}/modules/example/qml/ExamplePage.qml")
+    target_compile_definitions(plugin_scale_test PRIVATE PLUGIN_QML_PATH="${CMAKE_CURRENT_SOURCE_DIR}/../modules/example/qml/ExamplePage.qml")
     add_test(NAME plugin_scale_geometry COMMAND plugin_scale_test)
     set_tests_properties(plugin_scale_geometry PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
     find_package(Python3 REQUIRED COMPONENTS Interpreter)

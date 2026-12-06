@@ -1,4 +1,4 @@
-# 端内模型目录（pi_terminal/models）
+# 端内模型目录（resources/models）
 
 本目录放**端侧运行时实际加载**的模型产物，随整包安装；与仓库根
 [`../../models/`](../../models/README.md)（模型发布清单 `model-v1`：shared_student ONNX 的
@@ -6,8 +6,8 @@ GitHub Release 下载通道）职责不同，不要混用：
 
 | 目录 | 用途 | 是否入库 |
 |---|---|---|
-| `pi_terminal/models/advice/` | 文案生成模型（Gemma 3 270M GGUF，full / fast 两档） | **权重不入库**（`.gitignore:96`），清单与模型卡入库 |
-| `pi_terminal/models/shared_student/` | 判断侧 INT8 产物 `.orpi` + 参考输出 | 入库（小文件） |
+| `resources/models/advice/` | 文案生成模型（Gemma 3 270M GGUF，full / fast 两档） | **权重不入库**（`.gitignore:96`），清单与模型卡入库 |
+| `resources/models/shared_student/` | 判断侧 INT8 产物 `.orpi` + 参考输出 | 入库（小文件） |
 | `models/`（仓库根） | 发布元数据（shared_student ONNX 哈希、训练数据、评估报告） | 只入元数据 |
 
 ## advice 模型（附录 G：端侧文案生成）
@@ -45,7 +45,7 @@ GitHub Release 下载通道）职责不同，不要混用：
 - 校验（随包完整性）：
 
   ```sh
-  cd pi_terminal/models/advice
+  cd resources/models/advice
   sha256sum -c <(python3 -c 'import json;d=json.load(open("manifest.json"));[print(f["sha256"]+"  "+f["path"]) for f in d["files"]]')
   ```
 

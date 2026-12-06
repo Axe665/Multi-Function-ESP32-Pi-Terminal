@@ -10,7 +10,7 @@ fi
 PROJECT="${1:?Usage: build_esp32.sh PROJECT [idf.py arguments ...]}"
 shift
 case "$PROJECT" in
-  S3_Pi_Module|S3_PiBridge_LinkIt_Host|modules/smart-planter|bridge/S3_PiBridge_LinkIt_Host) ;;
+  S3_PiBridge_LinkIt_Host|bridge/S3_PiBridge_LinkIt_Host|modules/smart-planter/esp) ;;
   *) echo "Unknown ESP32 project: $PROJECT" >&2; exit 2 ;;
 esac
 command -v idf.py >/dev/null || { echo "ESP-IDF is not exported; source export.sh first." >&2; exit 127; }

@@ -263,13 +263,13 @@ fi
 echo "== 4/6 模块目录 =="
 # worker 用 ProtectSystem=strict + ReadOnlyPaths 挂载，必须是 root 拥有、只读。
 install -d -m 0755 /usr/lib/orange-pi-terminal/modules
-# 血压假数据模块（module_id 201，演示/验收用）：源码在 pi_terminal/modules/blood_pressure，
+# 血压假数据模块（module_id 201，演示/验收用）：源码在 modules/blood-pressure，
 # host 库复用 example。预装到只读模块目录，避免宿主运行期因无权限写 /usr 而安装失败。
-BP_SRC="$ROOT/pi_terminal/modules/blood_pressure"
+BP_SRC="$ROOT/modules/blood-pressure"
 BP_SO="$BUILD/modules/example/libexample_module.so"
 if [ -f "$BP_SRC/manifest.json" ] && [ -f "$BP_SO" ]; then
     install -d -m 0755 "$MOD201_DIR"
-    install -m 0644 "$BP_SRC/manifest.json" "$MOD201_DIR/manifest.json"
+    install -m 0644 "$BP_SRC/manifest.demo-201.json" "$MOD201_DIR/manifest.json"
     install -m 0755 "$BP_SO" "$MOD201_DIR/libexample_module.so"
     rm -rf "${MOD201_DIR:?MOD201_DIR 未定义或为空}/qml"
     cp -r "$BP_SRC/qml" "$MOD201_DIR/qml"

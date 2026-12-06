@@ -1,7 +1,7 @@
 # 啸天红外护栏：从「设备直连」迁回「标准插件」
 
 日期：2026-12-01
-范围：`modules/xiaotian/`、`pi_terminal/modules/xiaotian/`、`MODULES.md`
+范围：`modules/xiaotian/`、`modules/xiaotian/`、`MODULES.md`
 状态：**已实施（2026-12-05，`55b249d`）**。本文保留为当时的迁移方案与取舍记录；
 当前实现与进度看 `docs/xiaotian-migration-progress-2026-12-05.md`。阅读时注意三处已经变了：
 小天现在走**预装包短路**（`profile.preinstalled=true`，不下载验签），不是固件内嵌包下发；
@@ -84,8 +84,8 @@ if (pinned.size() != 32) {
 `16aebdd..5be2927` 之间**只有这一个提交**，涉及 7 个文件：
 
 ```
-esp/modules/smart-planter/main/main.c                                |   7 +-
-esp/modules/smart-planter/sdkconfig.defaults                         |   4 +
+modules/smart-planter/esp/main/main.c                                |   7 +-
+modules/smart-planter/esp/sdkconfig.defaults                         |   4 +
 esp/shared/module_data_service/CMakeLists.txt               |   2 +-
 esp/shared/module_data_service/include/module_data_tls.h    |  35 +++++
 esp/shared/module_data_service/include/module_tls_identity.h|  65 +++++++
@@ -192,7 +192,7 @@ idf_component_register(... EMBED_FILES embedded_package.json embedded_package.ta
 
 用 `module_devkit.py prepare-firmware` 生成这两个文件。**啸天目前没有这一步，需要新增。**
 
-### 4.2 插件侧（`pi_terminal/modules/xiaotian/src/module.cpp`）
+### 4.2 插件侧（`modules/xiaotian/src/module.cpp`）
 
 **a. `on_attach` 简化**
 
@@ -230,7 +230,7 @@ m->host->send_data(m->host->context, m->transport,
 
 现在这个函数是空的。`send_data` 需要 `transport` 编号（BLE=1 / LAN=2）。
 
-### 4.3 manifest（`pi_terminal/modules/xiaotian/manifest.json`）
+### 4.3 manifest（`modules/xiaotian/manifest.json`）
 
 ```diff
 - "data_protocol": "https-json-rpc",
@@ -371,5 +371,5 @@ m->host->send_data(m->host->context, m->transport,
 | 移植来源 | `_esp-old/`（`gggitj/ESP-Modular-Terminal-Service` @ `5be2927`） |
 | 设备直连设计 | `module-devkit/docs/DEVICE-DIRECT.md`、`docs/DEVICE_PAGES.md` |
 | 宿主侧直连实现 | `pi_terminal/src/core/DeviceDirectPolicy.h`、`ConnectionManager.cpp:453-530` |
-| 花盆参照实现 | `module-devkit/examples/smart-planter/`、`esp/modules/smart-planter/main/main.c` |
+| 花盆参照实现 | `modules/smart-planter/`、`modules/smart-planter/esp/main/main.c` |
 | 验收清单 | `module-devkit/docs/PHYSICAL-PI-TEST.md` |

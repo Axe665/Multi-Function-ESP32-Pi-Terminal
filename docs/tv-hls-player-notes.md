@@ -128,10 +128,10 @@ CCTV-1 没有可达的 720p 源，所以把「720P（流畅）/ 1080P（高清�
 `tools/apply_tv_probe.py` 按报告删源、删台、回写 `bitrate`：
 
 ```bash
-scp tools/probe_tv_sources.py pi_terminal/assets/tv/china.json rpi:/tmp/
+scp tools/probe_tv_sources.py resources/tv/china.json rpi:/tmp/
 ssh rpi 'cd /tmp && python3 probe_tv_sources.py --input china.json --output report.json'
 scp rpi:/tmp/report.json /tmp/
-python3 tools/apply_tv_probe.py --channels pi_terminal/assets/tv/china.json --report /tmp/report.json
+python3 tools/apply_tv_probe.py --channels resources/tv/china.json --report /tmp/report.json
 ```
 
 判据分两级（`--shallow` 只做第一级）：
@@ -150,7 +150,7 @@ python3 tools/apply_tv_probe.py --channels pi_terminal/assets/tv/china.json --re
 
 当时最终 **40 个台 / 78 个源**，实测码率写回数据（线路弹窗因此能显示 `1280×720 · 1.6 Mbps`）。
 
-> **注意**：频道数据是会被删减的活数据。截至本次核对，仓库内 `pi_terminal/assets/tv/china.json` 实际为 **37 个台 / 74 个源**（生成于 2026-10-23），以上 40/78 是更早一轮的记录。以文件内容为准，不要引用本文的历史数字。
+> **注意**：频道数据是会被删减的活数据。截至本次核对，仓库内 `resources/tv/china.json` 实际为 **37 个台 / 74 个源**（生成于 2026-10-23），以上 40/78 是更早一轮的记录。以文件内容为准，不要引用本文的历史数字。
 临时变慢的源也会被删，需要时重跑上面的两条命令即可重新探测。
 
 ## 8. 低码率默认线路 + 高码率确认

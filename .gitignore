@@ -61,7 +61,7 @@ build/log/
 resources/tv/.cache/
 
 # 模块构建产物：由 configure_file 从 module_manifest.h.in + manifest.json 生成
-module-devkit/examples/*/module_manifest.h
+modules/*/module_manifest.h
 
 # 构建/打包产物
 /obj-*/
