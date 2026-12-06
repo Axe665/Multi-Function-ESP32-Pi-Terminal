@@ -58,6 +58,7 @@ override_dh_shlibdeps:
 	dh_shlibdeps --dpkg-shlibdeps-params="--ignore-missing-info $(SYSROOT_LIBS) \
 	    -l$(CURDIR)/debian/orange-pi-terminal/opt/orange-pi-terminal/lib \
 	    -l$(CURDIR)/debian/orange-pi-terminal/opt/orange-pi-terminal/lib/orange-pi-terminal \
+	    -l$(CURDIR)/debian/orange-pi-terminal/opt/orange-pi-terminal/libexec/orange-pi-terminal/llama \
 	    -l$(CURDIR)/debian/orange-pi-terminal/opt/orange-pi-terminal/qt/lib"
 
 # 交叉产物被 patchelf 改过 section，dwz 会报 "Allocatable section after

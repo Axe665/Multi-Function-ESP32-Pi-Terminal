@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 
 ROOT = Path(__file__).resolve().parents[1]
-ASSETS = ROOT / "assets/pinyin"
+ASSETS = ROOT.parent / "resources/pinyin"
 PHRASES = ASSETS / "phrases_dict.json"
 CHARACTERS = ASSETS / "pinyin_simp.dict.yaml"
 OUTPUT = ASSETS / "phrases.tsv"

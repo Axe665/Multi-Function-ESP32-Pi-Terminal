@@ -51,8 +51,12 @@ if [ ! -f "$ORPI_STUB" ]; then
 fi
 
 export PYTHONPATH="$REPO_ROOT/tools/pyshim:${PYTHONPATH:-}"
-[ -n "${ORPI_SYSROOT:-}" ] && {
+# 用 if 而不是 `[ ] &&`：后者在变量为空时返回 1，调用方带 set -e 时
+# source 到这里就会直接退出（没有 /opt Qt 的机器踩过）。
+if [ -n "${ORPI_SYSROOT:-}" ]; then
   export PKG_CONFIG_SYSROOT_DIR="$ORPI_SYSROOT"
   export PKG_CONFIG_LIBDIR="$ORPI_SYSROOT/usr/lib/pkgconfig:$ORPI_SYSROOT/usr/share/pkgconfig"
-}
-[ -n "${ORPI_HOST_QT:-}" ] && export PATH="$ORPI_HOST_QT/bin:$PATH"
+fi
+if [ -n "${ORPI_HOST_QT:-}" ]; then
+  export PATH="$ORPI_HOST_QT/bin:$PATH"
+fi

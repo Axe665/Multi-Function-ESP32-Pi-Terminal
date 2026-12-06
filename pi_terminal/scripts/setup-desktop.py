@@ -26,4 +26,4 @@ if any(not (qt / f'lib/cmake/Qt6{module}/Qt6{module}Config.cmake').exists() for 
                     '-O', str(home / 'qt'), '-m', 'qtconnectivity', 'qtserialport',
                     'qtwebengine', 'qtwebchannel', 'qtpositioning', 'qtspeech', 'qtscxml', 'qtshadertools'], check=True)
 print(f'SDK ready: {home}')
-print('Next: bash scripts/build.sh && bash scripts/run-desktop.sh')
+print('Next: bash build_scripts/build_terminal.sh && bash build_scripts/run_terminal.sh')

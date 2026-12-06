@@ -1,8 +1,0 @@
-## 共享数据面组件需要 ESP-IDF 官方 mDNS（`_orpi-module._tcp` 广播），
-## 宿主侧「扫描周边自动连接」依赖它。ESP-IDF 5.5.x 主仓不自带，必须在这里声明。
-## lvgl 不走托管组件：由 `esp/shared/lvgl` 本地提供（SDK 副本里是
-## `module-devkit/examples/smart-planter/firmware/components/lvgl`）。
-dependencies:
-  idf:
-    version: ">=5.0"
-  espressif/mdns: "^1.8.0"

@@ -6,7 +6,7 @@ for project in bridge/S3_PiBridge_LinkIt_Host; do
 done
 if [[ -n "${PI_MODULE_SDKCONFIG:-}" && -n "${PI_MODULE_PACKAGE_DIR:-}" ]]; then
   for mode in BLE LAN; do
-    bash "$ROOT/build_scripts/build_pi_module_variant.sh" "$mode" \
+    bash "$ROOT/build_scripts/build_module_variant.sh" smart-planter "$mode" \
       "$HOME/esp32_workspace/builds/smart-planter-$mode"
   done
 else

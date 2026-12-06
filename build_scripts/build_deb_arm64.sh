@@ -32,6 +32,26 @@ for p in "$ORPI_SYSROOT" "$ORPI_QT_PREFIX" "$ORPI_HOST_QT" "$ORPI_FLITE_ROOT"; d
     }
 done
 
+# dev SDK 只带 include/lib/cmake，配置期 Qt 仍会校验 plugins/qml 里的插件目标；
+# 缺了会在 find_package(Qt6 Gui) 直接失败。从运行时交付包里补上这两块。
+if [ ! -d "$ORPI_QT_PREFIX/plugins" ] || [ ! -d "$ORPI_QT_PREFIX/qml" ]; then
+    RUNTIME="$SDKROOT/artifacts/orpi-qt653-pi3.tar.zst"
+    if [ ! -f "$RUNTIME" ] && ls "$SDKROOT/artifacts"/orpi-qt653-pi3.tar.zst.part00 >/dev/null 2>&1; then
+        cat "$SDKROOT/artifacts"/orpi-qt653-pi3.tar.zst.part* > "$RUNTIME"
+    fi
+    [ -f "$RUNTIME" ] || {
+        echo "缺少 $ORPI_QT_PREFIX/plugins 且找不到运行时包 $RUNTIME" >&2
+        exit 1
+    }
+    TMP_QT="$(mktemp -d)"
+    tar --zstd -xf "$RUNTIME" -C "$TMP_QT"
+    RUNTIME_ROOT="$(find "$TMP_QT" -maxdepth 4 -type d -name qt653-arm64 | head -n1)"
+    for d in plugins qml; do
+        [ -d "$ORPI_QT_PREFIX/$d" ] || cp -a "$RUNTIME_ROOT/$d" "$ORPI_QT_PREFIX/"
+    done
+    rm -rf "$TMP_QT"
+fi
+
 cd "$ROOT"
 echo "交叉构建 arm64 deb（Qt 取 $ORPI_QT_PREFIX，随包安装到 /opt/orange-pi-terminal/qt）"
 exec dpkg-buildpackage -b -aarm64 -us -uc -d "$@"

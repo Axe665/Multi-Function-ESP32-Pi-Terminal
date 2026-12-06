@@ -25,13 +25,13 @@ def main():
     build, work = args.build.resolve(), args.work.resolve()
     binary = build / 'orange_pi_terminal'
     if not binary.is_file():
-        parser.error('Build first: bash scripts/build.sh')
+        parser.error('Build first: bash build_scripts/build_terminal.sh')
     work.mkdir(parents=True, exist_ok=True)
     plugin = work / 'plugin'; plugin.mkdir(exist_ok=True)
-    # 模块 80 的插件源：优先仓库里的盆栽假模块（module-devkit/examples/planter-fake，
+    # 模块 80 的插件源：优先仓库里的盆栽假模块（modules/planter-fake，
     # 它自己有 build/libmodule.so + qml/ModulePage.qml）；没构建过才回退到 example 模块。
     # 不再往 build/modules/example 里铺包 —— 那会污染 signed_package_integration 的载荷。
-    planter = root.parent / 'module-devkit' / 'examples' / 'planter-fake'
+    planter = root.parent / 'modules' / 'planter-fake'
     if (planter / 'manifest.json').is_file() and (planter / 'build' / 'libmodule.so').is_file():
         plugin_source = planter
     else:

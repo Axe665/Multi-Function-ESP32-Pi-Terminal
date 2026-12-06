@@ -29,7 +29,7 @@
 | `docs/` | 全部文档（索引见 §6） |
 | `skills/` | 本仓库内的技能包（如 `pi-settings-ui`），给智能体读的约定 |
 | `third_party/` | 内置依赖（OpenSSL/mbedTLS/SQLCipher、Viper-Browser 等）与补丁 |
-| `archive/`、`projects/`、`training/`、`models/`、`dist/` | 历史归档、独立产品、训练脚本、模型产物、本地构建产物。**通常不用碰** |
+| `projects/`、`training/`、`models/`、`dist/` | 独立产品、训练脚本、模型产物、本地构建产物。**通常不用碰** |
 | `AGENTS.md` | 硬性交付要求（部署、验收、提 PR 前清数据、依赖边界、提交规范） |
 
 ## 2. `pi_terminal/` 结构与关键文件
@@ -59,7 +59,7 @@
 | `core/` | 数据与基础设施：`UserDatabase`（SQLCipher）、`ModuleSummaryModel`（模块徽标）、`RtcClock`、网络状态、路径 |
 | `security/` | 认证、会话、密钥、PIN、锁定 |
 | `hypervisor/` | 与宿主 hypervisor（`/run/mt-hypervisor/hypervisor.sock`）的协议客户端 |
-| `modules/` | 模块运行时/沙箱/插件装载（`pi_terminal/modules/<id>/` 是打包后的模块） |
+| `modules/` | 模块运行时：`QLibrary` 插件装载与沙箱（模块源码在仓库根 `modules/`） |
 | `net/`、`transport/`、`protocol/` | 网络门控（`NetworkGate`）、传输与协议 |
 | `files/` | 文件服务（沙箱取决于部署的 `orange-pi-worker@.service`） |
 | `i18n/` | C++ 侧文案翻译表（`Translations`） |
@@ -80,10 +80,10 @@ network / display / personal / sound / time / weather / browser / user / advice 
 | 路径 | 说明 |
 | :--- | :--- |
 | `pi_terminal/tests/` | 约 100 个 QtTest 源文件（`.cpp`）+ node 纯函数（`.cjs`）+ Python（契约、schema 工具、UI 审计 `run_ui_audit.py`）；ctest 注册数以 `ctest -N` 为准 |
-| `pi_terminal/scripts/` | `env.sh`（**cmake 前必须 source**）、`build.sh`、`install-music-api.sh`、`run-desktop.sh` |
+| `pi_terminal/scripts/` | `env.sh`（**cmake 前必须 source**）与运行期辅助脚本；构建入口统一在 `build_scripts/` |
 | `pi_terminal/music_api/` | 音乐 API 的 Node 服务（`server.cjs`，在线音乐依赖它） |
-| `pi_terminal/modules/` | 模块包（`xiaotian`、`blood_pressure`、`example`…） |
-| `pi_terminal/assets/` | 铃声、字体、图片等运行期资源 |
+| `modules/` | 模块包（`smart-planter`、`bed-sensor`、`blood-pressure`、`xiaotian`…） |
+| `resources/` | 铃声、字体、图片等运行期资源 |
 | `pi_terminal/CMakeLists.txt` | 唯一构建入口（约 1720 行，含全部 target 与测试注册） |
 | `pi_terminal/build-x86/` | **本机开发构建目录**（Qt 6.5.3 在 `/opt/Qt/6.5.3/gcc_64`）；preset 生成的目录是 `build-qt653/` |
 | `pi_terminal/build-pi653/`、`build-pi-new/` | 交叉构建目录（aarch64） |

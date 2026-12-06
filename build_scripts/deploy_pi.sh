@@ -245,7 +245,7 @@ install -Dm644 "$ROOT/pi_terminal/packaging/50-orpi-worker.rules" /etc/polkit-1/
 systemctl daemon-reload
 
 # HyperVisor（方案 §4.1）：socket 组 + 单元 + device-key/analytics 的 state 目录。
-# 用户需要重新登录才进入 orpi-hypervisor 组；见 docs/devdocs/79。
+# 用户需要重新登录才进入 orpi-hypervisor 组；见早期开发日志（已移除）。
 if [ -x "$ROOT/pi_terminal/packaging/install-hypervisord-system.sh" ] && [ -f "$BUILD/mt-hypervisor" ]; then
     echo "== mt-hypervisor（系统级）=="
     sh "$ROOT/pi_terminal/packaging/install-hypervisord-system.sh" "$BUILD/mt-hypervisor" || \
@@ -263,13 +263,13 @@ fi
 echo "== 4/6 模块目录 =="
 # worker 用 ProtectSystem=strict + ReadOnlyPaths 挂载，必须是 root 拥有、只读。
 install -d -m 0755 /usr/lib/orange-pi-terminal/modules
-# 血压假数据模块（module_id 201，演示/验收用）：源码在 pi_terminal/modules/blood_pressure，
+# 血压假数据模块（module_id 201，演示/验收用）：源码在 modules/blood-pressure，
 # host 库复用 example。预装到只读模块目录，避免宿主运行期因无权限写 /usr 而安装失败。
-BP_SRC="$ROOT/pi_terminal/modules/blood_pressure"
+BP_SRC="$ROOT/modules/blood-pressure"
 BP_SO="$BUILD/modules/example/libexample_module.so"
 if [ -f "$BP_SRC/manifest.json" ] && [ -f "$BP_SO" ]; then
     install -d -m 0755 "$MOD201_DIR"
-    install -m 0644 "$BP_SRC/manifest.json" "$MOD201_DIR/manifest.json"
+    install -m 0644 "$BP_SRC/manifest.demo-201.json" "$MOD201_DIR/manifest.json"
     install -m 0755 "$BP_SO" "$MOD201_DIR/libexample_module.so"
     rm -rf "${MOD201_DIR:?MOD201_DIR 未定义或为空}/qml"
     cp -r "$BP_SRC/qml" "$MOD201_DIR/qml"
@@ -303,6 +303,39 @@ install -d -m 0750 -o "$DB_OWNER" -g "$DB_OWNER" /var/lib/orange-pi-terminal/hea
 systemctl daemon-reload
 
 echo "== 5/6 启用服务 =="
+# 开发机常用未装进系统路径的 Qt（SDK / aqtinstall）。net-proxy 与 file-daemon 带
+# ProtectHome=yes，读不到家目录里的 Qt，所以把链接期用到的库复制到安装前缀下，
+# 再用 drop-in 指过去；系统里已有 Qt6 时不写 drop-in。
+SERVICE_QT_LIB=""
+if ! ldconfig -p 2>/dev/null | grep -q 'libQt6Core\.so\.6'; then
+    QT_DIR="$(sed -n 's/^Qt6_DIR:PATH=//p' "$BUILD/CMakeCache.txt" 2>/dev/null | head -n1)"
+    QT_LIB_DIR=""
+    # Qt6_DIR 形如 <prefix>/lib/cmake/Qt6，去掉末尾就到 <prefix>/lib
+    [ -n "$QT_DIR" ] && QT_LIB_DIR="${QT_DIR%/cmake/Qt6}"
+    if [ -d "$QT_LIB_DIR" ]; then
+        SERVICE_QT_LIB="$PREFIX/lib/orange-pi-terminal/qt"
+        install -d "$SERVICE_QT_LIB"
+        for bin in "$PREFIX/bin/network_proxy" "$PREFIX/bin/orange-pi-file-daemon"; do
+            [ -x "$bin" ] || continue
+            LD_LIBRARY_PATH="$QT_LIB_DIR:$PREFIX/lib/orange-pi-terminal" ldd "$bin" 2>/dev/null |
+                awk -v q="$QT_LIB_DIR/" '$3 ~ q {print $1}'
+        done | sort -u | while read -r lib; do
+            install -m 0644 "$QT_LIB_DIR/$lib" "$SERVICE_QT_LIB/$lib"
+        done
+        echo "  服务 Qt 运行库：$SERVICE_QT_LIB（来自 $QT_LIB_DIR）"
+    fi
+fi
+for unit in orange-pi-net-proxy orange-pi-file-daemon; do
+    dropin="/etc/systemd/system/$unit.service.d"
+    if [ -n "$SERVICE_QT_LIB" ]; then
+        install -d "$dropin"
+        printf '[Service]\nEnvironment=LD_LIBRARY_PATH=%s:%s\n' \
+            "$SERVICE_QT_LIB" "$PREFIX/lib/orange-pi-terminal" > "$dropin/10-sdk-qt.conf"
+    else
+        rm -f "$dropin/10-sdk-qt.conf"
+    fi
+done
+systemctl daemon-reload
 # 旧版本曾在缺库/缺 token 时反复重启，systemd 会留下 restart 计数并拒绝再启；
 # 每次部署先 reset-failed，避免“修好了但仍显示 failed”。
 for unit in orange-pi-net-proxy.service orange-pi-file-daemon.service \
