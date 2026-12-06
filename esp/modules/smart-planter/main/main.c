@@ -321,7 +321,7 @@ static esp_err_t init_nvs(void)
  *
  * 这里改成每台首次启动时在 NVS 生成 P-256 密钥对并自签 CN=module_id 证书，
  * 私钥不出设备；指纹经 module_config 的 pin_sha256 上报给 Pi 做首次登记。
- * 与 examples/smart-planter、projects/xiaotian-pogo 同一套做法。
+ * 与 examples/smart-planter、modules/xiaotian 同一套做法。
  *
  * 注意：mbedtls 在 app_main 里生成证书需要更大的主任务栈
  * （CONFIG_ESP_MAIN_TASK_STACK_SIZE，IDF 默认只有 3584，本项目设 8192；

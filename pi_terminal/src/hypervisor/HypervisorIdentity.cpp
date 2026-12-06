@@ -163,7 +163,7 @@ bool DeviceIdentity::writeDeviceKeyFile(QString *error)
     // 0640：宿主（普通用户）要读它来签 hello，必须能被 mt-hypervisor 组读取；
     // 与 packaging/install-hypervisord-system.sh:28 的 root:mt-hypervisor 0640 一致。
     // 方案 §0.1-15 的「密钥不落盘」指用户库密钥；device-key 是 HV 派生身份，
-    // 例外口径见 docs/devdocs/125。
+    // 例外口径见早期开发日志（已移除）。
     QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::WriteOwner
                                     | QFileDevice::ReadGroup);
     // 系统级：交给 mt-hypervisor 组读取（旧 orpi-hypervisor 组兼容）。

@@ -13,7 +13,7 @@ Pi 终端，取决于你走哪条链路 —— 三条路径的成熟度**不一�
 
 - **LAN（可通）**：`module_data_service` 已是 **TLS 1.2+ 服务端**（`module_data_tls.c`），
   自签证书 + 指纹钉扎（`pin_sha256`）+ token；证书 CN 必须等于十进制 `module_id`。
-  `examples/smart-planter` 与 `projects/xiaotian-pogo` 都按这条跑到了 `session_ready`。
+  `modules/smart-planter` 按这条跑到了 `session_ready`。
 - **BLE（走不通）**：宿主强制 **32 字节 session key + `0xB1‖challenge` HMAC 挑战应答**
   （`pi_terminal/src/transport/BleTransport.cpp`），而固件侧只有 GATT 分片与重组
   （`module_data_ble.c` / `module_data_ble_gatt.c`），**没有应用层认证**。
@@ -46,7 +46,7 @@ Pi 终端，取决于你走哪条链路 —— 三条路径的成熟度**不一�
 | `examples/smart-planter/` | 完整环境模块：植物图示、日/周温度历史、电量、LCD与供电保护策略 |
 | `tools/` | 自带的签名/验签配包器和模拟协议实现 |
 | `docs/` | AI 分阶段指南、物理验收清单、SDK维护与同步说明 |
-| `artifacts/` | 本机比赛构建产物。**`.gitignore` 已列出该目录，但已跟踪的文件不受其保护**——当前这些文件仍随仓库分发；含私有 provision 的固件在 B-07 核查与处置完成前不得再分发 |
+| `artifacts/` | 本机比赛构建产物；2026-12-06 已按授权删除，需要时从 git 历史取 |
 
 ### 主要文档
 

@@ -48,12 +48,11 @@
 | `module-devkit/` | 模块开发套件：模板、示例（盆栽/床边/血压）、SDK 组件 | ~18 MB |
 | `hardware/` | 3D 打印外壳、支架、装配图（STL / CAD） | ~16 MB |
 | `docs/` | 文档：部署、网络、设备页、已知问题、代码地图、图片 | ~10 MB |
-| `projects/xiaotian-pogo/` | 独立产品：啸天红外护栏（固件 + Pi 面板 + 工具） | ~1.8 MB |
 | `tools/` | 构建辅助脚本、模块索引测试 | ~192 KB |
 | `build_scripts/` | 依赖检查、部署、验收、出 deb | ~76 KB |
 | `contracts/` | 端-边-云数据契约（`orpi.telemetry.v1`） | ~68 KB |
 | `training/` | 端侧模型的训练脚本与配置 | ~48 KB |
-| `archive/` | 历史快照（2026-10-18 的模块交接包、啸天围界 mock），不参与构建 | ~1.9 MB |
+| `archive/` | 已移除（原为 2026-10-18 的模块交接包、啸天围界 mock 快照） | — |
 | `debian/` | Debian 打包规则与安装后置脚本 | 小 |
 | `toolchain/` `dist/` | 交叉编译 SDK（`dist/sdk` 约 3.1 GB，**不入库**） | — |
 

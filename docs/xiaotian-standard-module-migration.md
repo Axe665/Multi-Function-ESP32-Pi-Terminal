@@ -1,7 +1,7 @@
 # 啸天红外护栏：从「设备直连」迁回「标准插件」
 
 日期：2026-12-01
-范围：`projects/xiaotian-pogo/firmware/`、`pi_terminal/modules/xiaotian/`、`MODULES.md`
+范围：`modules/xiaotian/`、`pi_terminal/modules/xiaotian/`、`MODULES.md`
 状态：**已实施（2026-12-05，`55b249d`）**。本文保留为当时的迁移方案与取舍记录；
 当前实现与进度看 `docs/xiaotian-migration-progress-2026-12-05.md`。阅读时注意三处已经变了：
 小天现在走**预装包短路**（`profile.preinstalled=true`，不下载验签），不是固件内嵌包下发；
@@ -80,7 +80,6 @@ if (pinned.size() != 32) {
 | 主仓固定版本 | `16aebdd`（`sdk/README.md:8`） |
 | 上游下一个提交 | `5be2927` `feat(data-service): LAN 数据面改用 TLS，指纹随 module_config 上报` |
 | 本地 `_esp-old/` 的 HEAD | 正是 `5be2927` |
-| 端到端打通记录 | `docs/devdocs/135-module-end-to-end-2026-11-14.md`，跑的就是这版 |
 
 `16aebdd..5be2927` 之间**只有这一个提交**，涉及 7 个文件：
 
@@ -112,7 +111,7 @@ ctest -R module_devkit_sync_check
 
 ## 四、迁移方案
 
-### 4.1 固件侧（`projects/xiaotian-pogo/firmware/`）
+### 4.1 固件侧（`modules/xiaotian/`）
 
 **a. 用 `module_data_service` 替换 HTTPS 服务**
 
@@ -294,7 +293,7 @@ m->host->send_data(m->host->context, m->transport,
 
 - `pi_terminal/src/core/ConnectionManager.cpp:347-349`：detach 只把 `contact` 置 false，
   状态转 `contact_detached`，注释明确「数据会话继续」；
-- `projects/xiaotian-pogo/HANDOVER.md:39`：pogo 拔开不停止 Wi-Fi、不改变 enabled、
+- 旧独立基线（已移除，原 HANDOVER.md:39）：pogo 拔开不停止 Wi-Fi、不改变 enabled、
   不结束个人会话；验证清单第 3 条也要求「拔开 pogo，监测不中断」；
 - 花盆固件带电池与 Wi-Fi，pogo 只是 LinkIt 控制面，拔开不影响 LAN 业务面。
 
@@ -370,7 +369,6 @@ m->host->send_data(m->host->context, m->transport,
 | 主题 | 文件 |
 |---|---|
 | 移植来源 | `_esp-old/`（`gggitj/ESP-Modular-Terminal-Service` @ `5be2927`） |
-| 端到端打通记录 | `docs/devdocs/135-module-end-to-end-2026-11-14.md` |
 | 设备直连设计 | `module-devkit/docs/DEVICE-DIRECT.md`、`docs/DEVICE_PAGES.md` |
 | 宿主侧直连实现 | `pi_terminal/src/core/DeviceDirectPolicy.h`、`ConnectionManager.cpp:453-530` |
 | 花盆参照实现 | `module-devkit/examples/smart-planter/`、`esp/modules/smart-planter/main/main.c` |

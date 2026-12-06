@@ -4,7 +4,7 @@
 |---|---|
 | 版本 | `pbr-secure-v1`，`proto_ver = 1`，`env_ver = 1`，本文件修订 3 |
 | 状态 | **F 起草并裁决；D 技术签认后即由 D 拥有维护权，F 只审核变更。** |
-| 上游 | `docs/devdocs/04-dev-tasks-f-day1.md` §4；`docs/pbr-secure-v1/00-decisions-for-f.md` §6；`F-REVIEW-2.md` |
+| 上游 | 早期开发日志（已移除）§4；`docs/pbr-secure-v1/00-decisions-for-f.md` §6；`F-REVIEW-2.md` |
 | 向量 | `vectors.json`，由 `gen_vectors.py` 生成，可重跑 |
 | 实现基线 | ESP-IDF 5.5.4（mbedtls 3.6.5）；Pi Qt 6.5.3 + **OpenSSL 3**（HKDF/ChaCha20-Poly1305）+ **mbedTLS 2.28**（仅 ECDSA P-256 签名/验签，`HostIdentity`） |
 | 修订 2 变更 | 握手加**桥板签名**（修订 1 是单向认证，见 §3.3）；`session_id` 与 `nonce_prefix` 拆分；`auth_seq` 单调规则按实际字段重写；`key_id` 统一 2 位 hex；诊断响应移出本规范 |
@@ -243,7 +243,7 @@ age < -2000 或 age > 3000 → EVENT_EXPIRED
 
 `offset` 只接受一次（首条 `hello_ok`），后续帧不得改写，否则攻击者可借伪造时间戳延长事件寿命。
 
-**负偏差容差 −2000 ms 是必需项，不是放宽 TTL**：`offset` 在 `hello_ok` 到达时计算，而桥板的时间戳生成于发送之前，串口/USB 的单向时延（CH343 实测约 34 ms）会被整体算进 `offset`，使之后每条事件的 `age` 稳定为负。若按 `age < 0` 判定，所有事件都会被判过期（现场 `EVENT_EXPIRED` 累计 100+、模块永远不进入会话）。容差远小于 TTL 上限，重放仍由 `auth_seq` 单调性与 `event_id` 去重拦截。正上界保持 3000 ms，不得再放宽（2026-11-10 裁决，见 `devdocs/63-p0-hardening-2026-11-10.md`）。
+**负偏差容差 −2000 ms 是必需项，不是放宽 TTL**：`offset` 在 `hello_ok` 到达时计算，而桥板的时间戳生成于发送之前，串口/USB 的单向时延（CH343 实测约 34 ms）会被整体算进 `offset`，使之后每条事件的 `age` 稳定为负。若按 `age < 0` 判定，所有事件都会被判过期（现场 `EVENT_EXPIRED` 累计 100+、模块永远不进入会话）。容差远小于 TTL 上限，重放仍由 `auth_seq` 单调性与 `event_id` 去重拦截。正上界保持 3000 ms，不得再放宽（2026-11-10 裁决，见早期开发日志 63，已移除）。
 
 **`hello_ok` 是唯一使用 `k_handshake` 的帧。** 之后的业务事件用 `k_pi_to_bridge` / `k_bridge_to_pi`。
 
@@ -556,17 +556,11 @@ cc -I<prefix>/include docs/pbr-secure-v1/mbedtls_check.c \
 
 ## 合并说明（2026-10-29）
 
-> 早期 P0 记录（`docs/devdocs/04`–`11`）未随包保留，下面只给文件名；
-> 历史索引见 [`../devdocs/README.md`](../devdocs/README.md)。
+> 早期 P0 记录（早期开发日志 04–11）已随仓库整理移除，不再保留。
 
 本文所在的 PR 已并入 **`feat/p0-software-complete`**，本 PR 可以安全关闭。
 
-- **更新日志与测试详情**：`docs/devdocs/11-changelog-and-tests.md`
-- **PR 关闭说明与包含关系验证**：`docs/devdocs/10-pr-closure-notes.md`
-- **给 L 的硬件交接清单**：`docs/devdocs/08-handoff-to-L.md`
-- **调试钩子清单**：`docs/devdocs/09-debug-hooks.md`
-
 > 关闭本 PR 不代表验收通过。P0 完成条件见
-> `docs/devdocs/04-dev-tasks.md` §7（早期记录未随包保留），
+> 早期开发日志 04 §7（已移除），
 > 目前六层证据只完成前两层（源码单测、主机模拟），
 > 目标 Pi 构建 / Pi 实机 / ESP 板实机 / 环境实测均为零。

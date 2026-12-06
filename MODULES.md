@@ -32,7 +32,6 @@
 | 目录 | 产品 | `module_id` | 形态 | 说明 |
 |---|---|---|---|---|
 | `pi_terminal/modules/xiaotian/` | 啸天红外护栏 | 81 | 标准插件包 | 已从独立面板迁成标准模块：`manifest.id` = `xiaotian.ir_fence`、`package_version 2.1.0`、`min_host_api: 3`，CMake 里 `add_subdirectory(modules/xiaotian)`。迁移过程见 [`docs/xiaotian-standard-module-migration.md`](docs/xiaotian-standard-module-migration.md) |
-| `projects/xiaotian-pogo/` | 啸天红外护栏 pogo（独立面板基线） | 81 | 独立 HTTPS 设备 | 固件 2.1 + 独立 Pi 面板 + USB/HTTPS 工具，走 `xiaotian_https_v2`。**主仓已改用上面的标准插件包**，这里保留独立面板与固件的原始基线。旧的 `xiaotian.fence` id 82 mock 已移入 `archive/2026-11-21-xiaotian-fence-mock/` |
 
 ## 不是模块
 

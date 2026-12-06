@@ -10,7 +10,7 @@
 （CN=80，`pi_terminal/.desktop/tls/80/`），结果是所有 S3 模块共用同一把私钥——
 拆一台就等于拿到全体身份。
 
-现在改成和 `examples/smart-planter`、`projects/xiaotian-pogo` 一致的做法：
+现在改成和 `examples/smart-planter`、`modules/xiaotian` 一致的做法：
 
 - 首次启动在 NVS（namespace `s3module_id`，键 `cert` / `key`）生成 P-256 密钥对，
   自签 `CN=<十进制 module_id>` 证书，私钥不出设备；

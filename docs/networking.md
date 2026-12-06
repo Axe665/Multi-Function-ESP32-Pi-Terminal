@@ -181,8 +181,7 @@ browser/music/tv/qml/timesync/updates/advice/pet 八项；每项只有
 - 管理员在“设置 → 联网权限 → 第三方应用”按 manifest id 授权，和内置应用一起
   写入 root 策略的 `modules` 对象并需要管理员 PIN；运行期 `NetworkGate` 只保存
   实例判定，缺省拒绝。
-- `file://`/`qrc:` 资源仍由 QML 直接加载；文件 API 见
-  `docs/devdocs/23-file-api-2026-11-01.md`。
+- `file://`/`qrc:` 资源仍由 QML 直接加载；文件 API 细节见早期开发日志（已移除）。
 
 ### 边界
 

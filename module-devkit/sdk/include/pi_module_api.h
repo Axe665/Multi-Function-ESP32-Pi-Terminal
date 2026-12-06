@@ -44,7 +44,7 @@ struct pi_host_services {
     // 生命周期到下一次调用。失败返回 {"ok":false,"error":"..."}。
     // 目标仅限公网；权限由宿主按模块实例判定。
     const char *(*network_request)(void *context, const char *request_json);
-    // v2: 文件 API。request_json 的 op 见 docs/devdocs/22；仅允许家目录只读
+    // v2: 文件 API。request_json 的 op 见早期开发日志；仅允许家目录只读
     // + 本包 app 数据可写，敏感路径由外置 daemon 拒绝。返回 JSON 生命周期
     // 到下一次调用。
     const char *(*file_request)(void *context, const char *request_json);

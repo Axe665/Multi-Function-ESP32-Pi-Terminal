@@ -2,7 +2,7 @@
 
 基线：`origin/main` @ `4aa50a0`（2026-11-23）。本分支从 `ce2e0e6` 分出，累计 426 个提交，
 覆盖 11-14 ～ 12-06 的进度，并按你的仓库规范做了目录归位与清理。
-按「用户可感知 → 工程」排序；提交粒度的过程记录见 `docs/devdocs/`（续编到 136）。
+按「用户可感知 → 工程」排序；提交粒度的过程记录见早期开发日志（已移除，续编到 136）。
 
 ## 1. 用户能感知的变化
 
@@ -30,7 +30,7 @@
   **BLE 只有 GATT 分片**，缺宿主强制的 `0xB1` 挑战应答，业务会话到不了 `session_ready`。
 - **模块下行通道**：`send_data` 曾实现成「发一条上行 sample」，现在走真正的 `reportDownlink`。
 - **xiaotian 迁标准插件**：从独立面板变成 `pi_terminal/modules/xiaotian/`（`xiaotian.ir_fence`），
-  独立面板基线留在 `projects/xiaotian-pogo/`。
+  旧独立基线已移除。
 - 契约新增 `contracts/`：`orpi.telemetry.v1` 补 `label`/`unit`/`table`/`package_id`/`decimals`
   与 `privacy.suppressed`；`data_schema` 的 `kv_keys` 放宽成 `^[A-Za-z0-9_.-]{1,64}$`。
   `k` 的 `minimum: 5` **没动**（`k=1` 只是调试档，四个后果写在 `contracts/README.md`）。
@@ -67,7 +67,7 @@
 
 - `docs/` 新增：`design/`（设置设计系统 v1.3 + Material 3 参考）、`PROJECT-OVERVIEW.md`、
   `THIRD-PARTY-CREDITS.md`、`DEVICE_PAGES.md`、`agent-handover.md`；
-  `devdocs/` 从 53 续编到 136。
+  历史开发日志从 53 续编到 136（该目录已移除）。
 - `skills/` 三个项目技能：`esp32-pogo-debugger`、`deb-packaging`、`pi-settings-ui`。
 - `module-devkit/` 按当前实现重写：能力边界（LAN 可用 / BLE 封锁）、模板固件
   （`main/idf_component.yml`、0x177000 分区、运行期 TLS 身份）、`summary`/`stale_after` 校验。
@@ -76,7 +76,7 @@
 ## 6. 仍与 main 不同的取舍
 
 - 仓库体积：`toolchain/` 的 SDK 走 GitHub Release 分片按需下载，不再随仓跟踪二进制。
-- `sdk/` 已按 `#73` 删除，固件提升为根 `esp/`；`archive/` 同步提到根目录。
+- `sdk/` 已按 `#73` 删除，固件提升为根 `esp/`；`archive/` 曾同步提到根目录，现已移除。
 - `deb-packaging/` 整目录删除（`debian/` 的旧副本已不同步，依赖清单并入 `docs/deb-packaging.md`）。
 - `_learn/`（会话笔记 + 含 PIN/MAC 的真机截图）不入库。
 - 未实现：`trend-mlp.onnx` 产物、BLE 的 `0xB1` 挑战应答、`multiarch`/`-dbgsym` 包。

@@ -73,7 +73,7 @@ WebEngineWidgets, Widgets。
 |---|---|---|---|---|
 | **Viper-Browser** | commit `c1738786` | **GPL-3.0-or-later** | 浏览器内核（请求过滤、书签、历史、下载） | `third_party/Viper-Browser/LICENSE:1-2`、`docs/viper-browser-port.md:4` |
 | CMU Flite | 2.2 | BSD 风格（CMU） | 中文 TTS 音节引擎与英文前端 | `third_party/flite/COPYING:1-8`、`third_party/flite/PROJECT-NOTES.md:6` |
-| llama.cpp（libllama/libggml） | 0.9.0 / 0.29.0 | 未附文本（上游 MIT） | 端侧 GGUF 推理子进程 | `pi-stage653/usr/libexec/orange-pi-terminal/llama/`、`docs/devdocs/128-*.md:10` |
+| llama.cpp（libllama/libggml） | 0.9.0 / 0.29.0 | 未附文本（上游 MIT） | 端侧 GGUF 推理子进程 | `pi-stage653/usr/libexec/orange-pi-terminal/llama/`、早期开发日志（已移除） |
 | SQLite（amalgamation） | 3.50.4 | public domain | 供 Viper 内部使用 | `third_party/sqlite-amalgamation/sqlite3.h:4,149` |
 | SQLCipher | 3.4.1 | public domain + BSD-3（Zetetic crypto） | 加密用户库、审计日志 | `third_party/deps/share/doc/libsqlcipher-dev/copyright:8,15` |
 | OpenSSL（libcrypto） | 3.0.13 | 未附文本（上游 Apache-2.0） | AEAD、PBKDF2/HKDF、HMAC | `third_party/deps/include/openssl/opensslv.h:77` |
@@ -138,7 +138,7 @@ WebEngineWidgets, Widgets。
 | HyperVisor IPC | 本机推理 | `/run/mt-hypervisor/hypervisor.sock` | 本地 Unix socket |
 
 > **运行期没有任何云端 AI 端点**。Qwen3.5-9B / Ollama 只出现在训练文档里
-> （`docs/devdocs/117-*:248`），不要写进运行期依赖。
+> （早期开发日志，已移除），不要写进运行期依赖。
 >
 > 发现一处文档与代码不一致：`qml/Main.qml:3451` 的注释称默认首页已移除，
 > 但 Viper 的设置迁移逻辑仍在写入 `baidu.com`（`Settings.cpp:194,205`）。

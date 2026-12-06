@@ -12,7 +12,7 @@
 | 啸天模块页重做（深色护墙 + 琥珀光束） | 应用页点「红外护栏」正常渲染 |
 | 助手 → 模块入口修通 | 整行可点；走应用页 `openModule` 路径 |
 | TLS 数据面合入主仓 | `module_data_service/module_data_tls.*`；花盆固件编译通过 |
-| 啸天标准 LAN 数据面 | 新增 `projects/xiaotian-pogo/firmware/main/data_lan.c/h`，TLS 服务端监听 **4580**；证书 **CN=81**（NVS `cert81/key81`），指纹 `6873f53b…` |
+| 啸天标准 LAN 数据面 | 新增 `modules/xiaotian/` 的 `data_lan.c/h`，TLS 服务端监听 **4580**；证书 **CN=81**（NVS `cert81/key81`），指纹 `6873f53b…` |
 | 固件配置上报 | `module-transport-v1` 改为 `{transport_mode, package_transport, pin_sha256, module_instance}`，去掉 `business_adapter/https_port` |
 | 插件标准模式 | `pi_module_on_data` 解析推送、`send_data` 下行、manifest 改 `network_api=none` / `transport.hotspot_lan` / `pogo-control-v1` |
 | 宿主预装包短路 | `ConnectionManager::install` 命中 `preinstalled` 时用 `findPreinstalledPackage` 直接加载，不走下载/验签 |

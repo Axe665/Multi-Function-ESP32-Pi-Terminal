@@ -30,7 +30,7 @@
       "label": "完整版（语句更自然）",
       "size_bytes": 249578176,
       "size_mib": 238.0,
-      "size_doc": "239 MB（docs/devdocs/127 口径）",
+      "size_doc": "239 MB（早期开发日志口径）",
       "sha256": "237de084bd416df1f02678159c187ce31eeefce6e073df2f6fae402dbeb388ba",
       "vocab_size": 262144,
       "params_m": 268.1,
@@ -41,7 +41,7 @@
       "label": "词表裁剪版（生成更快）",
       "size_bytes": 84844992,
       "size_mib": 80.9,
-      "size_doc": "81 MB（docs/devdocs/127 口径）",
+      "size_doc": "81 MB（早期开发日志口径）",
       "sha256": "dfba1bb6023e2626c59958df4ed6d5b75fbc20e282a5b291f56f9146776c89c6",
       "vocab_size": 39504,
       "params_m": 125.6,
@@ -67,10 +67,10 @@
     }
   ],
   "provenance": {
-    "size_and_variant_source": "docs/devdocs/127-advice-model-integration-2026-11-13.md（档位/体积/词表/参数量表）",
+    "size_and_variant_source": "早期开发日志 127（已移除；档位/体积/词表/参数量表）",
     "sha256_source": "2026-11-17 对 pi_terminal/models/advice/ 下实际文件执行 sha256sum 实测，与 manifest-full.json / manifest-fast.json 记录值逐位一致",
     "model_card": "pi_terminal/models/advice/MODEL-CARD-pruned.md",
-    "doc_hash_note": "docs/devdocs/127 另记「完整版 sha256 cf66dcf7… 与包内 manifest.json 一致」，该值与本清单的 gguf 哈希不同，且本机已无交付包 tgz 可复核；其指向对象（交付包整体 or 包内另一份权重）已列入不确定清单，未写进 variants。"
+    "doc_hash_note": "早期开发日志 127（已移除）另记「完整版 sha256 cf66dcf7… 与包内 manifest.json 一致」，该值与本清单的 gguf 哈希不同，且本机已无交付包 tgz 可复核；其指向对象（交付包整体 or 包内另一份权重）已列入不确定清单，未写进 variants。"
   },
   "legacy": {
     "files": ["manifest-full.json", "manifest-fast.json"],

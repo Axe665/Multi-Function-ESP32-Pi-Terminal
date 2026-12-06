@@ -29,7 +29,7 @@
 | `docs/` | 全部文档（索引见 §6） |
 | `skills/` | 本仓库内的技能包（如 `pi-settings-ui`），给智能体读的约定 |
 | `third_party/` | 内置依赖（OpenSSL/mbedTLS/SQLCipher、Viper-Browser 等）与补丁 |
-| `archive/`、`projects/`、`training/`、`models/`、`dist/` | 历史归档、独立产品、训练脚本、模型产物、本地构建产物。**通常不用碰** |
+| `projects/`、`training/`、`models/`、`dist/` | 独立产品、训练脚本、模型产物、本地构建产物。**通常不用碰** |
 | `AGENTS.md` | 硬性交付要求（部署、验收、提 PR 前清数据、依赖边界、提交规范） |
 
 ## 2. `pi_terminal/` 结构与关键文件
