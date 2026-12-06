@@ -104,10 +104,9 @@
 主机插件（x86_64 本地验证）：
 
 ```sh
-cd module-devkit
-source ../pi_terminal/scripts/env.sh
-cmake -S examples/bed-sensor -B /tmp/bed-host \
-  -DMODULE_SDK_DIR="$PWD/sdk" -DMODULE_TESTING=ON
+source pi_terminal/scripts/env.sh
+cmake -S modules/bed-sensor -B /tmp/bed-host \
+  -DMODULE_SDK_DIR="$PWD/module-devkit/sdk" -DMODULE_TESTING=ON
 cmake --build /tmp/bed-host --parallel 4
 ctest --test-dir /tmp/bed-host --output-on-failure
 ```
@@ -116,30 +115,29 @@ ctest --test-dir /tmp/bed-host --output-on-failure
 
 ```sh
 gcc -std=c11 -Wall -Wextra \
-  -I examples/bed-sensor/firmware/components/bed_logic/include \
-  examples/bed-sensor/tests/bed_logic_test.c \
-  examples/bed-sensor/firmware/components/bed_logic/bed_logic.c \
+  -I modules/bed-sensor/esp/components/bed_logic/include \
+  modules/bed-sensor/tests/bed_logic_test.c \
+  modules/bed-sensor/esp/components/bed_logic/bed_logic.c \
   -lm -o /tmp/bed_logic_test && /tmp/bed_logic_test
 ```
 
 固件（需要 ESP-IDF 5.5.x）：
 
 ```sh
-cd module-devkit
-export MODULE_SDK_DIR="$PWD/sdk"
+export MODULE_SDK_DIR="$PWD/module-devkit/sdk"
 source ~/esp-idf-5.5.4/export.sh
 # 正常流程由 firmware-build.sh 提供已签名嵌入包：
 export PI_MODULE_SDKCONFIG=/secure/sdkconfig
 export PI_MODULE_PACKAGE_DIR=/path/to/embedded-package
-./firmware-build.sh examples/bed-sensor BLE /tmp/bed-fw
+module-devkit/firmware-build.sh modules/bed-sensor BLE /tmp/bed-fw
 ```
 
 只做编译检查、没有签名包时，可临时放两个空文件：
 
 ```sh
-: > examples/bed-sensor/firmware/embedded_package.json
-: > examples/bed-sensor/firmware/embedded_package.tar.zst
-idf.py -C examples/bed-sensor/firmware -B /tmp/bed-fw build
+: > modules/bed-sensor/esp/embedded_package.json
+: > modules/bed-sensor/esp/embedded_package.tar.zst
+idf.py -C modules/bed-sensor/esp -B /tmp/bed-fw build
 ```
 
 这两个文件已被 `.gitignore` 忽略，正式包必须由平台私钥签名。

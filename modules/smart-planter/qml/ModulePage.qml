@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
+import "components"
 
 // 宿主注入的上下文属性（ModulePageHost 每次加载新建 context，直接用名字）：
 //   appData      本模块数据接口（v3 名称；moduleData 是兼容别名，保留一个版本周期）

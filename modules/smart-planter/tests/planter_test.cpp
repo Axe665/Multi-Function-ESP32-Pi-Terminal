@@ -1,6 +1,6 @@
 #include "History.h"
 #include "pi_module_api.h"
-#include "firmware/components/power_guard/include/power_policy.h"
+#include "esp/components/power_guard/include/power_policy.h"
 #include <QCoreApplication>
 #include <QTemporaryDir>
 #include <QDateTime>

@@ -6,7 +6,7 @@
 
 正式 ESP 代码就在**本仓库**的 `modules/smart-planter/esp/` 与
 `esp/shared/`（独立仓库 `gggitj/ESP-Modular-Terminal-Service` 是同一份
-代码的对外镜像）；本目录的 `firmware/` 保留为可单独分发的 SDK 导出副本。维护关系及
+代码的对外镜像）；本目录的 `esp/` 就是正式固件源码。维护关系及
 一致性检查见 [SDK维护说明](../../docs/MAINTENANCE.md)，不手工维护两个不同版本。
 
 ## 硬件与身份
@@ -14,7 +14,7 @@
 - 适配当前模块板 ESP32-S3 / 16MB Flash，module_id=80；不是所有新 ID 都能绕过 Pi 预配置身份接入。
 - BME280 SDA38/SCL39；BH1750 SDA4/SCL5；MAX17043 软件 I²C SDA6/SCL7。
 - LCD ST7789 240×240，保留参考板 DC8/RES9、1MHz、双初始化及小缓冲。
-- LCD目标语言为简体中文，纯黑背景；Noto Sans CJK SC中文子集搭配Roboto数字字体。设计及测试见 [LCD说明](firmware/components/ui_env/LCD-DESIGN.md)，来源和许可见 [字体说明](firmware/components/ui_env/fonts/README.md)。RGB565字节序只在驱动转换一次。
+- LCD目标语言为简体中文，纯黑背景；Noto Sans CJK SC中文子集搭配Roboto数字字体。设计及测试见 [LCD说明](esp/components/ui_env/LCD-DESIGN.md)，来源和许可见 [字体说明](esp/components/ui_env/fonts/README.md)。RGB565字节序只在驱动转换一次。
 - LinkIt、认证数据面由 SDK 提供；本例保留参考模块的 LinkIt 任务和已验证 DET 重启释放逻辑。
 - **没有土壤湿度或浇水硬件**。页面明确区分空气湿度，不虚构土壤读数和执行器。
 
@@ -80,4 +80,4 @@ QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /path/to/tests/planter_previ
 
 preview 的曲线和数值是**显式测试数据**，不写入产品历史，不作为实机传感器证据。真实日/周历史需要实际运行积累，离屏预览不代表物理触摸验收。
 
-LVGL 8.4.0 运行时源码子集随本例提供，其原始许可证见 `firmware/components/lvgl/LICENCE.txt`。植物插画由本例 Canvas 绘制，非植物健康或土壤状态测量结果。
+LVGL 8.4.0 运行时源码子集随本例提供，其原始许可证见 `esp/components/lvgl/LICENCE.txt`。植物插画由本例 Canvas 绘制，非植物健康或土壤状态测量结果。
