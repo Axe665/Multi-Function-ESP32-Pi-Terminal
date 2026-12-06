@@ -3,7 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import Terminal.Native 1.0
 
-// 免登录网络电视（仅中国）。片源见 assets/tv/SOURCE.md。
+// 免登录网络电视（仅中国）。片源见 resources/tv/SOURCE.md。
 // Pi 3B 约束：单一解码器实例、切台先 stop 再换源、退出即释放、低分辨率优先。
 // 视觉与控件规格对齐 VideoPlayer.qml：48dp 按钮、#d90a111c 控件条、自动隐藏。
 Item {

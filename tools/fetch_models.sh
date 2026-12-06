@@ -65,16 +65,16 @@ for item in data.get("files", []):
 PY
 )
 
-# 端内随包模型（pi_terminal/models/advice/manifest.json，distribution.mode=bundle-only）：
+# 端内随包模型（resources/models/advice/manifest.json，distribution.mode=bundle-only）：
 # 附录 G 规定「随整包发布；不热更、不从网络下载」，所以这里**只校验、不下载**。
 # 文件缺失不算失败——它由整包/交付包提供；校验不符才算失败（说明随包内容被改坏）。
-BUNDLE_MANIFEST="$ROOT/pi_terminal/models/advice/manifest.json"
+BUNDLE_MANIFEST="$ROOT/resources/models/advice/manifest.json"
 if [ -f "$BUNDLE_MANIFEST" ]; then
     BUNDLE_DIR="$(dirname "$BUNDLE_MANIFEST")"
     while IFS=$'\t' read -r path sha size; do
         [ -n "$path" ] || continue
         dest="$BUNDLE_DIR/$path"
-        label="pi_terminal/models/advice/$path"
+        label="resources/models/advice/$path"
         if [ ! -f "$dest" ]; then
             echo "SKIP $label（bundle-only：随整包发布，不从网络下载）" >&2
             continue

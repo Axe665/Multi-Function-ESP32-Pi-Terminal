@@ -27,6 +27,9 @@ if(NOT ORPI_PGO_MODE STREQUAL "off")
     endif()
 endif()
 project(orange_pi_terminal VERSION 1.0 LANGUAGES C CXX)
+
+# 资源与运行期模型在仓库根 resources/；本目录只放终端代码。
+set(ORPI_RESOURCES_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../resources")
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
@@ -612,8 +615,8 @@ if(TARGET flite_vendored)
     add_dependencies(terminal_flite_zh flite_vendored)
 endif()
 install(TARGETS terminal_flite_zh RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT TerminalRuntime)
-install(DIRECTORY assets/voices DESTINATION share/orange-pi-terminal COMPONENT TerminalRuntime)
-install(FILES assets/tts/zh_dict.bin assets/tts/cmu_us_slt.flitevox DESTINATION share/orange-pi-terminal/tts COMPONENT TerminalRuntime)
+install(DIRECTORY ${ORPI_RESOURCES_DIR}/voices DESTINATION share/orange-pi-terminal COMPONENT TerminalRuntime)
+install(FILES ${ORPI_RESOURCES_DIR}/tts/zh_dict.bin ${ORPI_RESOURCES_DIR}/tts/cmu_us_slt.flitevox DESTINATION share/orange-pi-terminal/tts COMPONENT TerminalRuntime)
 install(FILES tts/flite/LICENSE-flite.txt DESTINATION share/orange-pi-terminal/licenses/flite COMPONENT TerminalRuntime)
 install(FILES ../third_party/flite/COPYING ../third_party/flite/ACKNOWLEDGEMENTS
         DESTINATION share/orange-pi-terminal/licenses/flite/upstream COMPONENT TerminalRuntime)
@@ -792,21 +795,21 @@ qt_add_qml_module(terminal_ui URI OrangePiTerminal NO_PLUGIN
 file(GLOB MATERIAL_ICONS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/qml/icons/material/dark/*.svg" "${CMAKE_CURRENT_SOURCE_DIR}/qml/icons/material/light/*.svg")
 # 设置页专用图标（Lucide 线性风格），独立目录 + s_ 前缀，不影响全局 Material 资源。
 file(GLOB SETTINGS_ICONS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/qml/icons/settings/dark/*.svg" "${CMAKE_CURRENT_SOURCE_DIR}/qml/icons/settings/light/*.svg")
-set_source_files_properties(assets/fonts/GoogleSans.ttf PROPERTIES QT_RESOURCE_ALIAS GoogleSans.ttf)
-set_source_files_properties(assets/fonts/OFL.txt PROPERTIES QT_RESOURCE_ALIAS OFL.txt)
-set_source_files_properties(assets/fonts/TRADEMARKS.md PROPERTIES QT_RESOURCE_ALIAS TRADEMARKS.md)
+set_source_files_properties(${ORPI_RESOURCES_DIR}/fonts/GoogleSans.ttf PROPERTIES QT_RESOURCE_ALIAS GoogleSans.ttf)
+set_source_files_properties(${ORPI_RESOURCES_DIR}/fonts/OFL.txt PROPERTIES QT_RESOURCE_ALIAS OFL.txt)
+set_source_files_properties(${ORPI_RESOURCES_DIR}/fonts/TRADEMARKS.md PROPERTIES QT_RESOURCE_ALIAS TRADEMARKS.md)
 qt_add_resources(terminal_ui icons PREFIX /icons BASE qml/icons FILES qml/icons/extension.svg qml/icons/eraser.svg qml/icons/module-default.svg qml/icons/browser-new-tab.svg ${MATERIAL_ICONS})
 qt_add_resources(terminal_ui settings_icons PREFIX /icons BASE qml/icons FILES ${SETTINGS_ICONS})
-qt_add_resources(terminal_ui google_sans PREFIX /fonts FILES assets/fonts/GoogleSans.ttf assets/fonts/OFL.txt assets/fonts/TRADEMARKS.md)
-qt_add_resources(terminal_system pinyin_dictionary PREFIX /pinyin BASE assets/pinyin FILES assets/pinyin/pinyin_simp.dict.yaml assets/pinyin/phrases.tsv assets/pinyin/LICENSE assets/pinyin/AUTHORS assets/pinyin/PYPINYIN-LICENSE assets/pinyin/SOURCES.md)
-qt_add_resources(terminal_system pinyin_frequency PREFIX /pinyin BASE assets/pinyin FILES assets/pinyin/jieba-dict.txt assets/pinyin/JIEBA-LICENSE)
+qt_add_resources(terminal_ui google_sans PREFIX /fonts FILES ${ORPI_RESOURCES_DIR}/fonts/GoogleSans.ttf ${ORPI_RESOURCES_DIR}/fonts/OFL.txt ${ORPI_RESOURCES_DIR}/fonts/TRADEMARKS.md)
+qt_add_resources(terminal_system pinyin_dictionary PREFIX /pinyin BASE ${ORPI_RESOURCES_DIR}/pinyin FILES ${ORPI_RESOURCES_DIR}/pinyin/pinyin_simp.dict.yaml ${ORPI_RESOURCES_DIR}/pinyin/phrases.tsv ${ORPI_RESOURCES_DIR}/pinyin/LICENSE ${ORPI_RESOURCES_DIR}/pinyin/AUTHORS ${ORPI_RESOURCES_DIR}/pinyin/PYPINYIN-LICENSE ${ORPI_RESOURCES_DIR}/pinyin/SOURCES.md)
+qt_add_resources(terminal_system pinyin_frequency PREFIX /pinyin BASE ${ORPI_RESOURCES_DIR}/pinyin FILES ${ORPI_RESOURCES_DIR}/pinyin/jieba-dict.txt ${ORPI_RESOURCES_DIR}/pinyin/JIEBA-LICENSE)
 # 应用图标（2026-11-22 换成正式 logo）：SVG 给窗口/托盘用，256 PNG 给启动期
 # QSplashScreen 用（QML 引擎起来之前只有它可用，SVG 还要依赖 svg 插件，PNG 更稳）。
-set_source_files_properties(assets/icons/pi-terminal-icon.svg PROPERTIES QT_RESOURCE_ALIAS pi-terminal-icon.svg)
-set_source_files_properties(assets/icons/png/pi-terminal-icon-256.png PROPERTIES QT_RESOURCE_ALIAS pi-terminal-icon-256.png)
+set_source_files_properties(${ORPI_RESOURCES_DIR}/icons/pi-terminal-icon.svg PROPERTIES QT_RESOURCE_ALIAS pi-terminal-icon.svg)
+set_source_files_properties(${ORPI_RESOURCES_DIR}/icons/png/pi-terminal-icon-256.png PROPERTIES QT_RESOURCE_ALIAS pi-terminal-icon-256.png)
 qt_add_resources(terminal_ui app_icon PREFIX /icons
-    FILES assets/icons/pi-terminal-icon.svg
-          assets/icons/png/pi-terminal-icon-256.png)
+    FILES ${ORPI_RESOURCES_DIR}/icons/pi-terminal-icon.svg
+          ${ORPI_RESOURCES_DIR}/icons/png/pi-terminal-icon-256.png)
 # Pastel O1 助手品牌资源（带屏机 UI 的助手头像/空状态插图）。
 # 三张图，按尺寸分工：
 # - pastel-icon：应用图标（launcher / 任务栏 / 窗口标题栏）——线宽按 51~75px 显示尺寸
@@ -816,13 +819,13 @@ qt_add_resources(terminal_ui app_icon PREFIX /icons
 qt_add_resources(terminal_ui pastel PREFIX /pastel BASE qml/assets/pastel
     FILES qml/assets/pastel/pastel-logo.png qml/assets/pastel/pastel-badge.png
           qml/assets/pastel/pastel-icon.png qml/assets/pastel/pastel-head.svg)
-qt_add_resources(terminal_ui tv_channels PREFIX /tv BASE assets/tv FILES assets/tv/china.json assets/tv/SOURCE.md)
-qt_add_resources(terminal_ui ringtones PREFIX /ringtones BASE assets/ringtones
-    FILES assets/ringtones/default-ringtone.mp3)
-qt_add_resources(terminal_ui arkpets_sprites PREFIX /arkpets BASE assets/arkpets
-    FILES assets/arkpets/amiya/idle.png assets/arkpets/amiya/walk.png
-          assets/arkpets/amiya/interact.png assets/arkpets/amiya/sit.png
-          assets/arkpets/amiya/sleep.png assets/arkpets/amiya/animations.json)
+qt_add_resources(terminal_ui tv_channels PREFIX /tv BASE ${ORPI_RESOURCES_DIR}/tv FILES ${ORPI_RESOURCES_DIR}/tv/china.json ${ORPI_RESOURCES_DIR}/tv/SOURCE.md)
+qt_add_resources(terminal_ui ringtones PREFIX /ringtones BASE ${ORPI_RESOURCES_DIR}/ringtones
+    FILES ${ORPI_RESOURCES_DIR}/ringtones/default-ringtone.mp3)
+qt_add_resources(terminal_ui arkpets_sprites PREFIX /arkpets BASE ${ORPI_RESOURCES_DIR}/arkpets
+    FILES ${ORPI_RESOURCES_DIR}/arkpets/amiya/idle.png ${ORPI_RESOURCES_DIR}/arkpets/amiya/walk.png
+          ${ORPI_RESOURCES_DIR}/arkpets/amiya/interact.png ${ORPI_RESOURCES_DIR}/arkpets/amiya/sit.png
+          ${ORPI_RESOURCES_DIR}/arkpets/amiya/sleep.png ${ORPI_RESOURCES_DIR}/arkpets/amiya/animations.json)
 qt_add_shaders(terminal_ui cached_blur_shader PREFIX /shaders BASE qml/shaders
     GLSL "100 es,120,150" FILES qml/shaders/cached-blur.frag)
 target_link_libraries(orange_pi_terminal PRIVATE terminal_core terminal_system terminal_ui viper-core Qt6::Widgets Qt6::QuickControls2 Qt6::OpenGL Qt6::WebEngineQuick)
@@ -1070,7 +1073,7 @@ if(BUILD_TESTING)
     add_executable(shared_student_model_test tests/shared_student_model_test.cpp)
     target_link_libraries(shared_student_model_test PRIVATE terminal_hypervisor Qt6::Test)
     target_compile_definitions(shared_student_model_test PRIVATE
-        ORPI_MODELS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/models/shared_student")
+        ORPI_MODELS_DIR="${ORPI_RESOURCES_DIR}/models/shared_student")
     add_test(NAME shared_student_model COMMAND shared_student_model_test)
     set_tests_properties(shared_student_model PROPERTIES LABELS unit)
 
@@ -1573,9 +1576,9 @@ install(TARGETS hypervisord RUNTIME DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/oran
 install(FILES config/hypervisor-rules.default.json
         DESTINATION share/orange-pi-terminal COMPONENT TerminalRuntime)
 # 方案 §4.3 / docs 61：端侧只部署 INT8 shared student（19 MB），FP32 留在模型仓。
-install(FILES models/shared_student/shared_student_int8.orpi
-              models/shared_student/head_generic.orpi
-              models/shared_student/reference.json
+install(FILES ${ORPI_RESOURCES_DIR}/models/shared_student/shared_student_int8.orpi
+              ${ORPI_RESOURCES_DIR}/models/shared_student/head_generic.orpi
+              ${ORPI_RESOURCES_DIR}/models/shared_student/reference.json
         DESTINATION share/orange-pi-terminal/models/shared_student COMPONENT TerminalRuntime)
 install(FILES packaging/mt-hypervisor.socket packaging/mt-hypervisor.service
         DESTINATION share/orange-pi-terminal/systemd COMPONENT TerminalRuntime)
@@ -1622,25 +1625,25 @@ install(PROGRAMS tools/module_install_helper.py DESTINATION libexec/orange-pi-te
 install(FILES tools/arkpets/character_worker.py tools/arkpets/pack_sprites.py
     tools/arkpets/ExportSprites.java tools/arkpets/runtime-lock.json
     DESTINATION libexec/orange-pi-terminal/arkpets COMPONENT TerminalRuntime)
-install(FILES assets/arkpets/NOTICE.md assets/arkpets/ARK-MODELS-NOTICE.md
-    assets/arkpets/SPINE-RUNTIMES-LICENSE.txt assets/arkpets/SOURCES.json
+install(FILES ${ORPI_RESOURCES_DIR}/arkpets/NOTICE.md ${ORPI_RESOURCES_DIR}/arkpets/ARK-MODELS-NOTICE.md
+    ${ORPI_RESOURCES_DIR}/arkpets/SPINE-RUNTIMES-LICENSE.txt ${ORPI_RESOURCES_DIR}/arkpets/SOURCES.json
     DESTINATION share/orange-pi-terminal/licenses/arkpets COMPONENT TerminalRuntime)
 install(FILES config/product.example.json DESTINATION share/orange-pi-terminal RENAME product.example.json)
 install(FILES config/product.ble.example.json config/product.ble-hotspot-package.example.json config/product.lan.example.json DESTINATION share/orange-pi-terminal/examples)
 install(FILES config/environment.example DESTINATION share/orange-pi-terminal)
 # 应用图标：装到 hicolor 主题目录，桌面环境据此在应用列表/任务栏显示。
-# 尺寸取自 assets/icons/png/（16~512），另外装一份 scalable SVG。
+# 尺寸取自 resources/icons/png/（16~512），另外装一份 scalable SVG。
 foreach(_orpi_icon_size 16 24 32 48 64 96 128 256 512)
-    install(FILES assets/icons/png/pi-terminal-icon-${_orpi_icon_size}.png
+    install(FILES ${ORPI_RESOURCES_DIR}/icons/png/pi-terminal-icon-${_orpi_icon_size}.png
         DESTINATION share/icons/hicolor/${_orpi_icon_size}x${_orpi_icon_size}/apps
         RENAME orange-pi-terminal.png
         COMPONENT TerminalRuntime)
 endforeach()
-install(FILES assets/icons/pi-terminal-icon.svg
+install(FILES ${ORPI_RESOURCES_DIR}/icons/pi-terminal-icon.svg
     DESTINATION share/icons/hicolor/scalable/apps
     RENAME orange-pi-terminal.svg
     COMPONENT TerminalRuntime)
-install(FILES assets/icons/README.txt assets/icons/pi-terminal-icon-1024.png
+install(FILES ${ORPI_RESOURCES_DIR}/icons/README.txt ${ORPI_RESOURCES_DIR}/icons/pi-terminal-icon-1024.png
     DESTINATION share/orange-pi-terminal/icons COMPONENT TerminalRuntime)
 install(FILES qml/icons/LICENSE qml/icons/NOTICE DESTINATION share/orange-pi-terminal/licenses/material-icons)
 install(FILES ../third_party/Viper-Browser/LICENSE ../third_party/Viper-Browser/README.md
@@ -1655,9 +1658,9 @@ install(DIRECTORY ../third_party/sqlite-amalgamation/
     DESTINATION share/orange-pi-terminal/third-party/sqlite-amalgamation
     COMPONENT TerminalRuntime FILES_MATCHING PATTERN "sqlite3.c" PATTERN "sqlite3.h")
 install(FILES qml/icons/material/NOTICE qml/icons/material/SOURCES.json DESTINATION share/orange-pi-terminal/licenses/material-icons/round)
-install(FILES assets/ringtones/NOTICE.md DESTINATION share/orange-pi-terminal/licenses/ringtones)
-install(FILES assets/fonts/OFL.txt assets/fonts/TRADEMARKS.md DESTINATION share/orange-pi-terminal/licenses/google-sans)
-install(FILES assets/pinyin/LICENSE assets/pinyin/AUTHORS assets/pinyin/PYPINYIN-LICENSE assets/pinyin/SOURCES.md DESTINATION share/orange-pi-terminal/licenses/pinyin)
+install(FILES ${ORPI_RESOURCES_DIR}/ringtones/NOTICE.md DESTINATION share/orange-pi-terminal/licenses/ringtones)
+install(FILES ${ORPI_RESOURCES_DIR}/fonts/OFL.txt ${ORPI_RESOURCES_DIR}/fonts/TRADEMARKS.md DESTINATION share/orange-pi-terminal/licenses/google-sans)
+install(FILES ${ORPI_RESOURCES_DIR}/pinyin/LICENSE ${ORPI_RESOURCES_DIR}/pinyin/AUTHORS ${ORPI_RESOURCES_DIR}/pinyin/PYPINYIN-LICENSE ${ORPI_RESOURCES_DIR}/pinyin/SOURCES.md DESTINATION share/orange-pi-terminal/licenses/pinyin)
 install(TARGETS pi_module_sdk EXPORT OrangePiModuleSDKTargets)
 install(EXPORT OrangePiModuleSDKTargets NAMESPACE OrangePi:: DESTINATION lib/cmake/OrangePiModuleSDK)
 install(FILES cmake/OrangePiModuleSDKConfig.cmake DESTINATION lib/cmake/OrangePiModuleSDK)
@@ -1709,9 +1712,9 @@ install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/models/trend-mlp.onnx
 # 运行时 advice_backend.py 只认 libexec/orange-pi-terminal/llama/，不关心来源。
 # 不能用宿主机架构判断——交叉编译时 CMAKE_SYSTEM_PROCESSOR 是目标架构，正好。
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64)$")
-    set(ORPI_LLAMA_ENGINE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/llama-aarch64")
+    set(ORPI_LLAMA_ENGINE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/llama-aarch64")
 elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|x64)$")
-    set(ORPI_LLAMA_ENGINE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/llama-x86_64")
+    set(ORPI_LLAMA_ENGINE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/llama-x86_64")
 else()
     # 其它架构（armv7/riscv）暂未提供预编译引擎：留空，模型层自动降级到规则模板。
     set(ORPI_LLAMA_ENGINE_DIR "")

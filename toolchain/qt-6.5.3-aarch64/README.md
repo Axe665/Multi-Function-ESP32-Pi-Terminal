@@ -162,7 +162,7 @@ export ORPI_FLITE_ROOT=$(pwd)/build/flite   # 见下方"项目侧还需要一步
 
 ## 交叉编译 llama.cpp（文案模型常驻后端）
 
-`pi_terminal/third_party/llama-aarch64/` 里的 `llama-server` / `llama-cli`
+`third_party/llama-aarch64/` 里的 `llama-server` / `llama-cli`
 是本机交叉编译产物（llama.cpp 1.0.0-dev）。为什么必须补：`advice_backend.py`
 有两条路径——常驻 `llama-server` 能拿到 token logprob，单次 `llama-cli` 拿不到，
 而宿主对 `verified=false` 一律回退规则模板。**只有 llama-server 存在，270M
@@ -206,7 +206,7 @@ cmake -B /tmp/llama-build -S /tmp/llama.cpp -G Ninja \
   -DCMAKE_BUILD_TYPE=Release
 ninja -C /tmp/llama-build -j12 llama-server llama-cli
 cp /tmp/llama-build/bin/llama-{server,cli} /tmp/llama-build/bin/*.so* \
-   pi_terminal/third_party/llama-aarch64/
+   third_party/llama-aarch64/
 ```
 
 要点：
@@ -219,8 +219,8 @@ cp /tmp/llama-build/bin/llama-{server,cli} /tmp/llama-build/bin/*.so* \
 ### 验证（无真机时用 qemu）
 
 ```bash
-qemu-aarch64 -L "$SYS" -E LD_LIBRARY_PATH=pi_terminal/third_party/llama-aarch64 \
-  pi_terminal/third_party/llama-aarch64/llama-cli \
+qemu-aarch64 -L "$SYS" -E LD_LIBRARY_PATH=third_party/llama-aarch64 \
+  third_party/llama-aarch64/llama-cli \
   -m /usr/share/orange-pi-terminal/models/advice-270m/advice-270m-pruned-q4_0.gguf \
   -p "给出健康建议：" -n 8 --temp 0
 ```

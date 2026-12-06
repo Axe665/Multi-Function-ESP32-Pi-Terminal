@@ -178,7 +178,7 @@ WebEngineWidgets, Widgets。
 
 2. **四类二进制随包但不带许可证文本。**
    - Qt 6.5.3 运行时（`debian/stage-deb.sh:49` 打进 `/opt/orange-pi-terminal/qt`，无 LGPLv3 文本）
-   - `pi_terminal/third_party/llama-aarch64/`（24 MB，无 LICENSE）
+   - `third_party/llama-aarch64/`（24 MB，无 LICENSE）
    - `third_party/gst/`（519 个 `.so` / 51 MB，只有 `MANIFEST.json`，内含 GPL 的 `plugins-ugly` 与 `libav`）
    - `third_party/deps/`（OpenSSL / mbedTLS / SQLCipher，286 个文件，无 LICENSE）
    安装规则里 `install(...)` 只覆盖素材类 7 项，上述全部漏装。

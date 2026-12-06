@@ -21,7 +21,7 @@ dependencies.lock
 # Compiled output
 *.bin
 # 中文语音词典是随包数据，不是固件/编译产物
-!pi_terminal/assets/tts/zh_dict.bin
+!resources/tts/zh_dict.bin
 *.elf
 *.map
 *.o
@@ -58,7 +58,7 @@ build/log/
 *.rar
 
 # 电视频道生成缓存（tools/build_tv_channels.py）
-pi_terminal/assets/tv/.cache/
+resources/tv/.cache/
 
 # 模块构建产物：由 configure_file 从 module_manifest.h.in + manifest.json 生成
 module-devkit/examples/*/module_manifest.h
@@ -99,7 +99,7 @@ toolchain/qt-6.5.3-aarch64/cross-build/build/
 toolchain/qt-6.5.3-aarch64/dist
 
 # 端侧文案模型（部署时放置，不入库）
-pi_terminal/models/advice/*.gguf
+resources/models/advice/*.gguf
 
 # debhelper 构建中间态（生成物，不进版本库）
 /debian/*.debhelper
