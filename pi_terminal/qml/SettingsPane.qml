@@ -115,7 +115,6 @@ Item {
                     width: Theme.icon
                     height: width
                     name: modelData.icon
-                    tint: Theme.categoryAccents[modelData.key] || Theme.onSurfaceVariant
                 }
                 MaterialIcon {
                     visible: pane.collapsed
@@ -123,7 +122,6 @@ Item {
                     width: Theme.icon
                     height: width
                     name: modelData.icon
-                    tint: Theme.categoryAccents[modelData.key] || Theme.onSurfaceVariant
                 }
                 CarText {
                     visible: !pane.collapsed
@@ -150,21 +148,6 @@ Item {
                 Keys.onSpacePressed: pane.categoryActivated(index)
             }
         }
-
-            // 底部渐隐：13 个分类在 1024×600 下放不下，2px 指示条太弱。
-            // 只在还能往下滚时出现，滚到底自动消失。
-            Rectangle {
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.bottom: parent.bottom
-                height: 28
-                visible: list.contentHeight > list.height + 1
-                         && list.contentY < list.contentHeight - list.height - 1
-                gradient: Gradient {
-                    GradientStop { position: 0; color: Qt.rgba(Theme.surface.r, Theme.surface.g, Theme.surface.b, 0) }
-                    GradientStop { position: 1; color: Theme.surface }
-                }
-            }
 
             // 右边缘可滚指示：2px 宽，anchors 覆盖在列表右侧，**不参与** ColumnLayout
             // 的宽度分配。删掉 ScrollBar 后用户仍能看出「下面还有分类」，但不吃一栏宽度。

@@ -34,8 +34,6 @@ QtObject {
     readonly property real fontDisplay: 24 * scaleFactor
     // 轮盘数字：比正文数字再大一档，手指滚动时看得清。
     readonly property real fontWheel: 34 * scaleFactor
-    // 上面 4 档只用于应用页/弹窗；设置界面只用 fontGroup/fontState/fontDesc
-    // （docs/design/settings-design-system.md §3.1），新代码不要交叉引用。
     readonly property real icon: 24 * scaleFactor
     readonly property real shapeSmall: 8 * scaleFactor
     readonly property real shapeMedium: 12 * scaleFactor
@@ -68,7 +66,6 @@ QtObject {
     readonly property string assistantName: "hyper 智能助手"
 
     // ---- M3 补充（2026-12-02 设置页重做）----
-    // 预留档：截至 2026-12 全仓无引用，新菜单/动效直接取这里，不要再写魔法数。
     // 形状：M3 有 extra-small 4，原来缺这一档，菜单与标记只能从 8 起。
     readonly property real shapeExtraSmall: 4 * scaleFactor
     // 动效：统一出处。原来各页散着 180/190/240/260/320，都不在 M3 分档上。

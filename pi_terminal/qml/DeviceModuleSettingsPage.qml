@@ -608,19 +608,19 @@ ColumnLayout {
                         title: modelData.bridgeId
                         value: modelData.fingerprint
 
-                        SettingsRowAction {
+                        IconButton {
                             iconName: "s_unlink"
                             label: I18n.t("撤销")
                             visible: root.pendingAction !== bridgeRow.actionKey
                             onClicked: root.pendingAction = bridgeRow.actionKey
                         }
-                        SettingsRowAction {
+                        IconButton {
                             iconName: "s_check_circle"
                             label: I18n.t("确认撤销")
                             visible: root.pendingAction === bridgeRow.actionKey
                             onClicked: root.confirmAction()
                         }
-                        SettingsRowAction {
+                        IconButton {
                             iconName: "s_close"
                             label: I18n.t("取消")
                             visible: root.pendingAction === bridgeRow.actionKey
@@ -649,19 +649,19 @@ ColumnLayout {
                         showDivider: index > 0
                         title: modelData.label
 
-                        SettingsRowAction {
+                        IconButton {
                             iconName: "s_unlink"
                             label: I18n.t("挂失")
                             visible: root.pendingAction !== cardRow.actionKey
                             onClicked: root.pendingAction = cardRow.actionKey
                         }
-                        SettingsRowAction {
+                        IconButton {
                             iconName: "s_check_circle"
                             label: I18n.t("确认挂失")
                             visible: root.pendingAction === cardRow.actionKey
                             onClicked: root.confirmAction()
                         }
-                        SettingsRowAction {
+                        IconButton {
                             iconName: "s_close"
                             label: I18n.t("取消")
                             visible: root.pendingAction === cardRow.actionKey
@@ -682,19 +682,19 @@ ColumnLayout {
                     danger: true
                     title: I18n.t("全部挂失")
 
-                    SettingsRowAction {
+                    IconButton {
                         iconName: "s_trash"
                         label: I18n.t("全部挂失")
                         visible: root.pendingAction !== "allcards"
                         onClicked: root.pendingAction = "allcards"
                     }
-                    SettingsRowAction {
+                    IconButton {
                         iconName: "s_check_circle"
                         label: I18n.t("确认全部挂失")
                         visible: root.pendingAction === "allcards"
                         onClicked: root.confirmAction()
                     }
-                    SettingsRowAction {
+                    IconButton {
                         iconName: "s_close"
                         label: I18n.t("取消")
                         visible: root.pendingAction === "allcards"
@@ -751,7 +751,7 @@ ColumnLayout {
                     value: root.deviceCount > 0 ? root.deviceCount + " " + I18n.t("台")
                                                 : I18n.t("未绑定")
 
-                    SettingsRowAction {
+                    IconButton {
                         objectName: "deviceBindingsRefresh"
                         iconName: "s_refresh"
                         label: I18n.t("刷新")
@@ -784,19 +784,19 @@ ColumnLayout {
                             onClicked: deviceBindingUi.setDeviceAutoConnect(
                                            modelData.deviceUid, checked)
                         }
-                        SettingsRowAction {
+                        IconButton {
                             iconName: "s_unlink"
                             label: I18n.t("解除绑定")
                             visible: root.pendingAction !== deviceRow.actionKey
                             onClicked: root.pendingAction = deviceRow.actionKey
                         }
-                        SettingsRowAction {
+                        IconButton {
                             iconName: "s_check_circle"
                             label: I18n.t("确认解除")
                             visible: root.pendingAction === deviceRow.actionKey
                             onClicked: root.confirmAction()
                         }
-                        SettingsRowAction {
+                        IconButton {
                             iconName: "s_close"
                             label: I18n.t("取消")
                             visible: root.pendingAction === deviceRow.actionKey
@@ -847,7 +847,7 @@ ColumnLayout {
                     valueColor: !root.hasStatus ? Theme.warning
                                 : (root.trustHealthy ? Theme.foreground : Theme.danger)
 
-                    SettingsRowAction {
+                    IconButton {
                         objectName: "refreshSecurityStatusButton"
                         iconName: "s_refresh"
                         label: I18n.t("刷新")

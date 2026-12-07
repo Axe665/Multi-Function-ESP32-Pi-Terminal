@@ -32,6 +32,6 @@ Item {
               : "第 " + (header.step + 1) + " 步，共 " + header.total + " 步"
         color: Theme.secondary
         opacity: 0.66
-        font.pointSize: Theme.body * 0.78
+        font.pointSize: 14 * Theme.scaleFactor
     }
 }
