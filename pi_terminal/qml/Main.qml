@@ -4155,15 +4155,20 @@ ApplicationWindow {
         // 建议面板展开时，应用让出左半（真全屏除外）：收起宽度让内部页面自己重排，
         // 不做整体缩放，否则字号会跟着减半。最大化状态下同样让位——否则会被面板盖住。
         readonly property bool adviceDodge:adviceWidgetPanel.opened && !videoFullscreen && !webFullscreen
-        readonly property bool fullBleed:videoFullscreen || webFullscreen || !win.appWindowed
+        readonly property bool dodge:adviceDodge && !videoFullscreen && !webFullscreen
+        readonly property bool fullBleed:videoFullscreen || webFullscreen || (!win.appWindowed && !dodge)
         x:fullBleed?0
-          :adviceDodge?adviceWidgetPanel.width
+          :dodge?adviceWidgetPanel.width
           :appMaximized || narrow?0:win.width*0.08
-        y:fullBleed?0:win.contentItem.height*0.06
+        y:fullBleed?0
+          :dodge?0
+          :win.contentItem.height*0.06
         width:fullBleed?win.width
-              :adviceDodge?(win.width-adviceWidgetPanel.width)
+              :dodge?(win.width-adviceWidgetPanel.width)
               :win.width*0.84
-        height:fullBleed?win.contentItem.height:win.contentItem.height*0.84
+        height:fullBleed?win.contentItem.height
+              :dodge?win.contentItem.height
+              :win.contentItem.height*0.84
         visible:section!==0 && !appMinimized;enabled:phase==="open";opacity:openProgress
         // 二级页从 pages 右缘滑入时仍属于 appShell；不裁切会让页面的右半截
         // 在应用窗口外再画一份，随缩放看起来像"上一个菜单闪了一下"。
@@ -4198,9 +4203,9 @@ ApplicationWindow {
                 IconButton {objectName:"closeAppButton";iconName:appWindowed?"close_fullscreen":"fullscreen";label:appWindowed?I18n.t("恢复全屏"):I18n.t("窗口化");onClicked:win.appWindowed=!win.appWindowed}
                 IconButton {visible:win.appWindowed;iconName:"close";label:I18n.t("关闭当前应用");onClicked:{announce(I18n.t("关闭当前应用"));closeApp()}}
                 MouseArea {
-                    // 长按标题栏 = 窗口化/全屏切换；覆盖整条但不吃子按钮。
-                    anchors.fill:parent
-                    z:-1
+                    // 长按标题栏空白处 = 窗口化/全屏切换（按钮区域不覆盖）。
+                    Layout.fillWidth:true
+                    Layout.fillHeight:true
                     pressAndHoldInterval:450
                     onPressAndHold:win.appWindowed=!win.appWindowed
                 }
