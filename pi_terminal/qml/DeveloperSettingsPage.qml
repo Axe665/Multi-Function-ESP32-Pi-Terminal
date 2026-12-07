@@ -10,7 +10,7 @@ import QtQuick.Layouts
 //
 // 2026-12-02 重做：原来是 RightSlidePage 整页滑入 + 13 张自绘卡片；现在改成
 // 右栏分段内容（Runtime / Logs / Safety），每块用 SettingsSection + SettingsRow 承载，
-// 等宽 JSON 仍走 ReadOnlyTextView（高度沿用原值，块内横向/纵向滚动）。
+// 等宽 JSON 仍走 ReadOnlyTextView（高度按内容撑开、块内滚动，不再写死像素高）。
 // 接入点：Main.qml 的 SettingsPage.pageComponents 第 9 项（索引 8）；
 // 返回键与整页滑入动画由设置页外壳负责，本页不再自带标题栏。
 //
@@ -35,6 +35,10 @@ ColumnLayout {
         if (developerProbe.copyText(allText())) statusText = "Copied to clipboard"
     }
     function topExport() { statusText = developerProbe.exportText(allText()) }
+    // 单个 JSON/日志块的高度上限：约 40% 窗高，超出块内滚动。
+    // 窗外高度拿不到时按 1024×600 的 600 算，避免退化成 0 高。
+    readonly property real blockMaxHeight: Math.max(140, Math.round(
+        (root.Window.window ? root.Window.window.height : 600) * 0.4))
     // 性能浮层的位置四档：下拉下标 ↔ 存储值一一对应。
     readonly property var perfCorners: ["tl", "tr", "bl", "br"]
     readonly property int perfCornerIndex:
@@ -301,7 +305,7 @@ ColumnLayout {
             id: block
             required property var modelData
             // 文本按静态 key 绑定到 root 的 xxxText 属性。
-            // 模型里只放静态元数据（title/blockHeight/key），reload() 改文本时
+            // 模型里只放静态元数据（title/key），reload() 改文本时
             // 模型不变 → delegate 不重建；旧实现把可变文本放进 model，
             // 每次进页/刷新都重建 11 个 delegate（含只读文本视图）。
             property string text: root.blockText(block.modelData.key)
@@ -310,17 +314,17 @@ ColumnLayout {
             SettingsRow {
                 title: block.modelData.title
             }
-            Item {
-                width: parent.width
-                height: block.modelData.blockHeight + Theme.gap * 2
-                ReadOnlyTextView {
-                    objectName: "developerTextView"
-                    anchors.fill: parent
-                    anchors.margins: Theme.gap
-                    text: block.text
-                    // 规范 §一：任何文字不小于 14px；原来 11–12px 的等宽字太小。
-                    fontPixelSize: Theme.fontGroup
-                }
+            ReadOnlyTextView {
+                objectName: "developerTextView"
+                // SettingsSection 的 body 是 Column，不会横向拉子项：显式给卡片宽。
+                width: block.width
+                height: implicitHeight
+                text: block.text
+                // 等宽保留，字号回到说明文字一档（14–15px），不再比正文大。
+                fontPixelSize: Math.max(14, Theme.fontDesc)
+                // 长 JSON 行在块内折行，不再必须横向拖动。
+                wrapMode: Text.WrapAnywhere
+                maxHeight: root.blockMaxHeight
             }
         }
     }
@@ -334,6 +338,7 @@ ColumnLayout {
             SettingsSection {
                 Layout.fillWidth: true
                 title: "Performance"
+                iconName: "s_activity"
 
                 SettingsRow {
                     iconName: "s_battery_low"
@@ -440,6 +445,7 @@ ColumnLayout {
             SettingsSection {
                 Layout.fillWidth: true
                 title: "Hypervisor"
+                iconName: "s_cloud"
 
                 SettingsRow {
                     iconName: "s_cloud"
@@ -490,17 +496,17 @@ ColumnLayout {
             Repeater {
                 // 只放静态元数据：text 不进 model，刷新时模型不重建。
                 model: [
-                    { key: "runtime", title: "Runtime state", blockHeight: 190 },
-                    { key: "session", title: "Session", blockHeight: 190 },
-                    { key: "connection", title: "Connection", blockHeight: 220 },
-                    { key: "sandbox", title: "Sandbox & worker", blockHeight: 220 },
-                    { key: "network", title: "Network", blockHeight: 170 },
-                    { key: "interfaces", title: "Interfaces", blockHeight: 220 },
-                    { key: "power", title: "Power", blockHeight: 200 },
-                    { key: "hotspot", title: "Hotspot", blockHeight: 170 },
-                    { key: "cache", title: "Storage & cache", blockHeight: 200 },
-                    { key: "policy", title: "Net policy / helper", blockHeight: 200 },
-                    { key: "health", title: "Hypervisor health", blockHeight: 320 }
+                    { key: "runtime", title: "Runtime state" },
+                    { key: "session", title: "Session" },
+                    { key: "connection", title: "Connection" },
+                    { key: "sandbox", title: "Sandbox & worker" },
+                    { key: "network", title: "Network" },
+                    { key: "interfaces", title: "Interfaces" },
+                    { key: "power", title: "Power" },
+                    { key: "hotspot", title: "Hotspot" },
+                    { key: "cache", title: "Storage & cache" },
+                    { key: "policy", title: "Net policy / helper" },
+                    { key: "health", title: "Hypervisor health" }
                 ]
                 delegate: dumpBlock
             }
@@ -515,7 +521,7 @@ ColumnLayout {
 
             Repeater {
                 model: [
-                    { key: "logs", title: "System logs", blockHeight: 260 }
+                    { key: "logs", title: "System logs" }
                 ]
                 delegate: dumpBlock
             }
@@ -530,7 +536,7 @@ ColumnLayout {
 
             Repeater {
                 model: [
-                    { key: "security", title: "Security context", blockHeight: 240 }
+                    { key: "security", title: "Security context" }
                 ]
                 delegate: dumpBlock
             }
@@ -543,6 +549,7 @@ ColumnLayout {
             SettingsSection {
                 Layout.fillWidth: true
                 title: "Manual bridge pairing"
+                iconName: "s_link"
 
                 // 输入框独占一行：SettingsRow 的右侧槽只给一半宽，两个长 URL 级别的
                 // 输入项必须整行铺开，否则触屏上没法核对 130 位公钥。

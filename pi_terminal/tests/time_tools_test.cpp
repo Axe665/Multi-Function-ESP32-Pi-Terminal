@@ -836,13 +836,18 @@ private slots:
         window.show();
         QMetaObject::invokeMethod(page, "setTab", Q_ARG(QVariant, 3));
         QTest::qWait(200);
+        // 编辑面板已收进弹层：走 FAB 的同一条入口打开新建弹层，片段控件才可见。
+        QVERIFY(QMetaObject::invokeMethod(page, "openAlarmEditor"));
+        QTest::qWait(300);
 
         QCOMPARE(page->property("alarmRingtoneStartMs").toInt(), 0);
         page->setProperty("alarmRingtone", QStringLiteral("Music/alarm.mp3"));
         QTest::qWait(80);
-        auto *forward = findItemByObjectName(page, QStringLiteral("alarmClipForward"));
-        auto *back = findItemByObjectName(page, QStringLiteral("alarmClipBack"));
-        auto *label = findItemByObjectName(page, QStringLiteral("alarmClipStartLabel"));
+        // 控件在弹层里（contentItem 挂在 Overlay 下，不在 page 的可视子树里），
+        // 只能用 QObject 树找，不能走 childItems。
+        auto *forward = page->findChild<QQuickItem *>(QStringLiteral("alarmClipForward"));
+        auto *back = page->findChild<QQuickItem *>(QStringLiteral("alarmClipBack"));
+        auto *label = page->findChild<QQuickItem *>(QStringLiteral("alarmClipStartLabel"));
         QVERIFY(forward && back && label);
         QVERIFY(forward->isVisible());
         QCOMPARE(label->property("text").toString(), QStringLiteral("00:00"));
@@ -1465,10 +1470,11 @@ private slots:
         QVERIFY(flick);
 
         struct Row { int tab; const char *name; const char *left; const char *right; };
+        // 闹钟页已改成「列表 + 右下 FAB + 弹层编辑」，不再有并排的编辑卡，
+        // 所以这里只测前三个标签页的双栏；闹钟列表的占满由 UI 用例覆盖。
         const Row rows[] = {{0, "clock", "clockLocalPane", "clockWorldPane"},
                             {1, "timer", "timerInputPane", "timerRunPane"},
-                            {2, "stopwatch", "stopwatchRunPane", "stopwatchLapPane"},
-                            {3, "alarm", "alarmEditPane", "alarmListPane"}};
+                            {2, "stopwatch", "stopwatchRunPane", "stopwatchLapPane"}};
         for (const Row &row : rows) {
             QMetaObject::invokeMethod(page, "setTab", Q_ARG(QVariant, row.tab));
             QTest::qWait(160);

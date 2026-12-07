@@ -34,7 +34,13 @@ Rectangle {
     signal alarmsRequested()
     signal recentRequested(var entry)
     signal adviceWidgetsRequested()
-    color:"transparent";implicitHeight:Theme.hit+Theme.gap*2
+    color:"transparent"
+    // 底栏不再靠 visible 切换：可见性由高度收放动画表达，内容随高度被裁掉。
+    clip:true
+    implicitHeight:(!dock.host || dock.host.dockShown!==false)?Theme.hit+Theme.gap*2:0
+    opacity:(!dock.host || dock.host.dockShown!==false)?1:0
+    Behavior on implicitHeight { NumberAnimation { duration:180; easing.type:Easing.OutCubic } }
+    Behavior on opacity { NumberAnimation { duration:120 } }
     ShaderEffectSource {
         id:dockSample;parent:dock.backdrop?dock.backdrop.parent:dock;z:-99;width:1;height:1;sourceItem:dock.backdrop;live:true
         sourceRect:{if(!dock.backdrop)return Qt.rect(0,0,1,1);const p=dock.mapToItem(dock.backdrop,0,0);const w=Math.min(dock.width,dock.backdrop.width);const h=Math.min(dock.height,dock.backdrop.height);return Qt.rect(Math.max(0,Math.min(p.x,dock.backdrop.width-w)),Math.max(0,Math.min(p.y,dock.backdrop.height-h)),w,h)}
@@ -43,6 +49,8 @@ Rectangle {
     Rectangle {anchors.fill:parent;color:Theme.surface;opacity:0.68;border.color:Theme.outlineVariant;border.width:1}
     RowLayout {
         z:1;anchors.fill:parent;anchors.margins:Theme.gap;spacing:Theme.gap
+        // 审计按 isVisible() 判断「任务栏只属于主页」：height 收到 0 后才算隐藏。
+        visible:dock.height>1
         // 建议助手入口：放在整个底栏最左（产品要求）。
         // 360dp 级极端窄屏放不下——底栏已有 5 个常驻控件，再加一个会把设备状态
         // 挤出窗口（审计实测越界 3px）；目标屏 1024 下正常显示。

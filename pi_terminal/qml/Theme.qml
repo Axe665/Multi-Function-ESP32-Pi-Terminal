@@ -19,21 +19,25 @@ QtObject {
     // 像素语义的字号 token：CarText/CarButton 的 fontPixelSize 通道按逻辑像素渲染
     // （内部换算成 pt），与上面 pt 语义的 body/title/hero 是两条通道，不要混着写。
     // 时间页的说明文字、城市时间与读数都走这条通道，数值与原字号一一对应。
-    readonly property real fontCaption: 12 * scaleFactor
-    readonly property real fontLabel: 14 * scaleFactor
-    // 设置页字阶（2026-12 定稿）：分组标题 20 DemiBold > 行标题 18 = 状态值 18 > 说明 17。
-    // 分组是“块的名字”，比内容大一档；状态和行标题同级、靠颜色表达好坏；说明低一档但不是小字。
-    readonly property real fontGroup: 20 * scaleFactor
-    readonly property real fontState: 18 * scaleFactor
-    readonly property real fontDesc: 17 * scaleFactor
-    // 建议页/设置页的说明文字：原来 12 与标题差距过大，单独提一档。
-    // 行说明/副标题：17px 在 1024×600（0.75 缩放）下只剩 12.75px，实测偏小，
-    // 提到 21px（渲染约 15.75px），与正文 18pt≈24px 拉开但不再费眼。
-    readonly property real fontNote: 21 * scaleFactor
-    readonly property real fontStrong: 22 * scaleFactor
-    readonly property real fontDisplay: 24 * scaleFactor
+    // 像素语义字阶（2026-12 重定稿）：所有档位都带物理像素下限，
+    // 1024×600（scaleFactor 0.75）下不允许再出现 9~13px 的文字。
+    //   caption/label 14 ｜ desc 14.25 ｜ note 15.75 ｜ state 18 ｜ group 20
+    // 上限随 scaleFactor 增长，大屏不会跟着变小。
+    readonly property real fontCaption: Math.max(14, 12 * scaleFactor)
+    readonly property real fontLabel: Math.max(14, 14 * scaleFactor)
+    // 设置页字阶：分组 20 DemiBold > 行标题/状态 18 > 说明 14。
+    // 分组是“块的名字”，比内容大一档；状态和行标题同级、靠颜色表达好坏。
+    readonly property real fontGroup: Math.max(20, 20 * scaleFactor)
+    readonly property real fontState: Math.max(18, 18 * scaleFactor)
+    readonly property real fontDesc: Math.max(14, 17 * scaleFactor)
+    // 应用页说明/副标题：比正文低一档，但不低于 14。
+    readonly property real fontNote: Math.max(14, 21 * scaleFactor)
+    readonly property real fontStrong: Math.max(18, 22 * scaleFactor)
+    readonly property real fontDisplay: Math.max(20, 24 * scaleFactor)
     // 轮盘数字：比正文数字再大一档，手指滚动时看得清。
     readonly property real fontWheel: 34 * scaleFactor
+    // 上面 4 档只用于应用页/弹窗；设置界面只用 fontGroup/fontState/fontDesc
+    // （docs/design/settings-design-system.md §3.1），新代码不要交叉引用。
     readonly property real icon: 24 * scaleFactor
     readonly property real shapeSmall: 8 * scaleFactor
     readonly property real shapeMedium: 12 * scaleFactor
@@ -66,6 +70,7 @@ QtObject {
     readonly property string assistantName: "hyper 智能助手"
 
     // ---- M3 补充（2026-12-02 设置页重做）----
+    // 预留档：截至 2026-12 全仓无引用，新菜单/动效直接取这里，不要再写魔法数。
     // 形状：M3 有 extra-small 4，原来缺这一档，菜单与标记只能从 8 起。
     readonly property real shapeExtraSmall: 4 * scaleFactor
     // 动效：统一出处。原来各页散着 180/190/240/260/320，都不在 M3 分档上。
@@ -94,4 +99,45 @@ QtObject {
     readonly property color scrim: "#000000"
     readonly property color inverseSurface: "#e6eef6"
     readonly property color inverseOnSurface: "#0b1a29"
+
+    // ---- M3 语义角色别名（2026-12 重做）----
+    // 旧名全部保留，新代码优先用角色名；两者同值，不引入第二套配色。
+    readonly property color primary: accent
+    readonly property color primaryInk: accentInk
+    readonly property color surfaceInk: foreground
+    readonly property color surfaceContainerLowest: "#0b1624"
+    readonly property color surfaceContainerLow: surface
+    readonly property color surfaceContainerHighest: raised
+    readonly property color error: danger
+    readonly property color errorInk: "#08121f"
+    readonly property color errorContainer: dangerContainer
+    readonly property color errorContainerInk: danger
+    // M3 没有 warning 角色，这里给它配成一对，避免裸用浅黄当正文色。
+    readonly property color caution: warning
+    readonly property color cautionInk: "#08121f"
+
+    // 8dp 间距体系：4 / 8 / 12 / 16 / 24 / 32。
+    readonly property real space1: 4 * scaleFactor
+    readonly property real space2: 8 * scaleFactor
+    readonly property real space3: 12 * scaleFactor
+    readonly property real space4: 16 * scaleFactor
+    readonly property real space5: 24 * scaleFactor
+    readonly property real space6: 32 * scaleFactor
+
+    // M3 状态层：按下/悬停用叠层，不再切实色。
+    readonly property real stateHover: 0.08
+    readonly property real statePressed: 0.12
+    readonly property real stateDragged: 0.16
+    function stateLayer(base, opacity) {
+        return Qt.rgba(base.r, base.g, base.b, opacity)
+    }
+    function over(base, layer, opacity) {
+        return blend(layer, base, opacity)
+    }
+
+    // 动效：200/300/450，曲线 emphasized (0.2,0,0,1)。
+    readonly property int motionShort: 200
+    readonly property int motionMedium: 300
+    readonly property int motionLong: 450
+    readonly property var easingEmphasized: [0.2, 0.0, 0.0, 1.0]
 }

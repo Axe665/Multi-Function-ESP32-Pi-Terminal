@@ -14,15 +14,15 @@ Item {
     // desc 是列表模式下每行右侧的摘要（和标题同字号，不是小字）。
     readonly property var defaultCategories: [
         {key:"network",   icon:"s_wifi",             title:I18n.t("网络"),     desc:I18n.t("WiFi、热点与权限")},
-        {key:"display",   icon:"s_display_settings", title:I18n.t("显示"),     desc:I18n.t("语言与声音")},
-        {key:"personal",  icon:"s_palette",          title:I18n.t("个性化"),   desc:I18n.t("布局、字体与壁纸")},
+        {key:"display",   icon:"s_display_settings", title:I18n.t("显示"),     desc:I18n.t("界面比例与大字号")},
+        {key:"personal",  icon:"s_palette",          title:I18n.t("个性化"),   desc:I18n.t("布局、壁纸与语言")},
         {key:"sound",     icon:"s_volume",           title:I18n.t("声音"),     desc:I18n.t("音量、播报与音色")},
         {key:"time",      icon:"s_schedule",         title:I18n.t("时间"),     desc:I18n.t("校时与报时")},
         {key:"weather",   icon:"s_cloud",            title:I18n.t("天气"),     desc:I18n.t("数据源与刷新")},
         {key:"browser",   icon:"s_language",         title:I18n.t("浏览器"),   desc:I18n.t("偏好、过滤与 Cookie")},
-        {key:"user",      icon:"s_manage_accounts",  title:I18n.t("用户"),     desc:I18n.t("账户、PIN 与备份")},
+        {key:"user",      icon:"s_manage_accounts",  title:I18n.t("用户"),     desc:I18n.t("账户、PIN 与数据导出")},
         {key:"advice",    icon:"s_psychology",       title:I18n.t("智能建议"), desc:I18n.t("运行状态与模型")},
-        {key:"security",  icon:"s_shield",           title:I18n.t("安全"),     desc:I18n.t("锁屏、保留与证书")},
+        {key:"security",  icon:"s_shield",           title:I18n.t("安全"),     desc:I18n.t("锁屏、保留与上报")},
         {key:"developer", icon:"s_code",             title:I18n.t("开发者"),   desc:I18n.t("运行时、日志与安全")},
         {key:"devices",   icon:"s_extension",        title:I18n.t("设备与模块"), desc:I18n.t("桥板、模块与配对"),
                                                       shortTitle:I18n.t("设备")},
@@ -185,7 +185,7 @@ Item {
             IconButton {
                 objectName: "settingsListBack"
                 visible: page.listMode && page.listDetailOpen
-                iconName: "s_chevron_left"
+                iconName: "arrow_back"
                 label: I18n.t("返回设置列表")
                 onClicked: page.listDetailOpen = false
             }
@@ -195,7 +195,7 @@ Item {
                 text: (page.listMode && page.listDetailOpen
                        && page.activeCategories.length > page.currentIndex)
                       ? page.activeCategories[page.currentIndex].title : I18n.t("设置")
-                fontPixelSize: Theme.title
+                font.pointSize: Theme.title
                 font.weight: Font.DemiBold
             }
             Repeater {
@@ -214,11 +214,12 @@ Item {
                     width: segText.implicitWidth
                            + (modelData.icon !== undefined && modelData.icon !== "" ? 22 : 0)
                            + Theme.gap * 2
-                    height: 32
+                    height: Math.max(30, 40 * Theme.scaleFactor)
                     radius: Theme.shapeFull
-                    color: picked ? Theme.accent : Theme.surface
-                    border.color: picked ? Theme.accent : Theme.outlineVariant
-                    border.width: 1
+                    // M3 分段按钮：选中用 secondary-container，不再用强调色实心。
+                    color: picked ? Theme.primaryContainer : Theme.surface
+                    border.color: Theme.outlineVariant
+                    border.width: picked ? 0 : 1
                     opacity: unavailable ? 0.38 : 1
 
                     Row {
@@ -231,13 +232,13 @@ Item {
                             width: 16
                             height: width
                             name: modelData.icon
-                            tint: picked ? Theme.accentInk : Theme.onSurfaceVariant
+                            tint: picked ? Theme.surfaceInk : Theme.onSurfaceVariant
                         }
                         CarText {
                             id: segText
                             anchors.verticalCenter: parent.verticalCenter
-                            fontPixelSize: Theme.fontGroup
-                            color: picked ? Theme.accentInk : Theme.foreground
+                            fontPixelSize: Theme.fontState
+                            color: picked ? Theme.surfaceInk : Theme.foreground
                             text: modelData.title
                             maximumLineCount: 1
                             wrapMode: Text.NoWrap
@@ -268,14 +269,9 @@ Item {
                     onClicked: page.runAction(modelData)
                 }
             }
-            IconButton {
-                objectName: "settingsPaneToggle"
-                // 列表模式下没有左栏可收，这两个按钮都不出现。
-                visible: !page.listMode && page.paneMode !== "hidden"
-                iconName: "s_chevron_left"
-                label: page.paneMode === "expanded" ? I18n.t("收起为图标") : I18n.t("收起分类栏")
-                onClicked: page.cyclePane()
-            }
+            // 分类栏的收起/展开由左栏自己的控件负责（SettingsPane.onModeCycleRequested）。
+            // 这里原来还有一个 arrow_back 的「收起分类栏」按钮，和顶部返回键长得一样，
+            // 用户会当成两个返回键 —— 删掉这个重复入口。
             IconButton {
                 objectName: "settingsPaneRestore"
                 visible: !page.listMode && page.paneMode === "hidden"
@@ -469,12 +465,19 @@ Item {
 
     // 可滚指示：2px 覆盖在右边缘，不参与布局宽度。
     // 分栏模式跟 content、列表模式跟 listScroll；高度按可视比例，位置按滚动进度。
+    // 只在滚动时显示：opacity 绑 moving/flicking，停下 700ms 后才淡出（visible 只管溢出）。
     Rectangle {
         visible: content.contentHeight > content.height + 1
         width: 2
         radius: 1
         color: Theme.outline
-        opacity: 0.35
+        opacity: content.moving || content.flicking ? 0.35 : 0
+        Behavior on opacity {
+            SequentialAnimation {
+                PauseAnimation { duration: content.moving || content.flicking ? 0 : 700 }
+                NumberAnimation { duration: 200 }
+            }
+        }
         anchors.right: content.right
         anchors.rightMargin: 1
         height: Math.max(24, content.height * content.height
@@ -488,7 +491,13 @@ Item {
         width: 2
         radius: 1
         color: Theme.outline
-        opacity: 0.35
+        opacity: listScroll.moving || listScroll.flicking ? 0.35 : 0
+        Behavior on opacity {
+            SequentialAnimation {
+                PauseAnimation { duration: listScroll.moving || listScroll.flicking ? 0 : 700 }
+                NumberAnimation { duration: 200 }
+            }
+        }
         // listScroll 在 listOverview 里面，和本条不是兄弟节点，不能写 anchors
         // （否则启动时刷 "Cannot anchor to an item that isn't a parent or sibling"）。
         // 它铺满 listOverview，所以右缘就是 listOverview 的右缘。

@@ -693,7 +693,7 @@ set_target_properties(orange_pi_terminal_headless PROPERTIES
 # start-limit-hit，日志里只有 "error while loading shared libraries"。
 set_target_properties(network_proxy PROPERTIES
     BUILD_RPATH_USE_ORIGIN TRUE INSTALL_RPATH "$ORIGIN/${TERMINAL_LIBRARY_FROM_BIN}")
-set(UI_QML_FILES qml/Main.qml qml/Theme.qml qml/I18n.qml qml/GlassSurface.qml qml/CarText.qml qml/CarButton.qml qml/CarField.qml qml/MaterialIcon.qml qml/IconButton.qml qml/AppIcon.qml qml/PaintToolButton.qml qml/AppLauncher.qml qml/ApplicationDrawer.qml qml/StatusDock.qml qml/SettingsGroup.qml qml/FloatingKeyboard.qml qml/MusicPlayer.qml qml/VideoPlayer.qml)
+set(UI_QML_FILES qml/Main.qml qml/Theme.qml qml/I18n.qml qml/GlassSurface.qml qml/CarText.qml qml/CarButton.qml qml/CarField.qml qml/MaterialIcon.qml qml/IconButton.qml qml/AppIcon.qml qml/AppLauncher.qml qml/ApplicationDrawer.qml qml/StatusDock.qml qml/SettingsGroup.qml qml/FloatingKeyboard.qml qml/MusicPlayer.qml qml/VideoPlayer.qml)
 list(APPEND UI_QML_FILES qml/RightSlidePage.qml)
 # 浏览器内嵌视频播放层：克隆自 VideoPlayer 的播放态，去掉文件库，
 # 挂在 browserFlick 上做覆盖层（不切 section，WebEngineView 不被回收）。
@@ -714,7 +714,8 @@ list(APPEND UI_QML_FILES qml/EdgeCloudSettings.qml)
 list(APPEND UI_QML_FILES qml/PersonalizationSettingsPage.qml)
 list(APPEND UI_QML_FILES qml/BrowserSettingsPage.qml)
 list(APPEND UI_QML_FILES qml/PerformanceOverlay.qml)
-list(APPEND UI_QML_FILES qml/SettingsPreviewChoice.qml qml/SettingsPage.qml qml/SettingsPane.qml qml/SettingsSection.qml qml/SettingsRow.qml qml/SettingsRowAction.qml qml/SettingsPopupSelect.qml qml/SettingsHint.qml qml/SettingsSegmented.qml)
+list(APPEND UI_QML_FILES qml/SettingsPreviewChoice.qml qml/SettingsPage.qml qml/SettingsPane.qml qml/SettingsSection.qml qml/SettingsRow.qml qml/SettingsRowAction.qml qml/ChoiceRow.qml qml/SettingsPopupSelect.qml qml/SettingsHint.qml qml/SettingsSegmented.qml)
+list(APPEND UI_QML_FILES qml/PageHeader.qml qml/PageScaffold.qml qml/SurfaceCard.qml qml/ListRow.qml qml/EmptyState.qml qml/M3Button.qml qml/SegmentedButtons.qml)
 list(APPEND UI_QML_FILES qml/DeveloperSettingsPage.qml)
 list(APPEND UI_QML_FILES qml/DisplaySettingsPage.qml qml/VoiceSettingsPage.qml)
 list(APPEND UI_QML_FILES qml/SecuritySettingsPage.qml)
@@ -767,13 +768,11 @@ list(APPEND UI_QML_FILES qml/AlarmEngine.qml)
 list(APPEND UI_QML_FILES qml/TimePane.qml)
 list(APPEND UI_QML_FILES qml/TimeSync.qml)
 list(APPEND UI_QML_FILES qml/TimeSyncSettings.qml)
-list(APPEND UI_QML_FILES qml/VoiceSettings.qml)
 list(APPEND UI_QML_FILES qml/WeatherTools.qml)
 list(APPEND UI_QML_FILES qml/WeatherEngine.qml)
 list(APPEND UI_QML_FILES qml/WeatherSettings.qml)
 list(APPEND UI_QML_FILES qml/UserSecurityPage.qml qml/NetworkPermissionsSettingsPage.qml)
 # 用户与权限主页：五张分类卡片（子目录文件按 basename 平铺到模块根）。
-list(APPEND UI_QML_FILES qml/user/UserSecurityHome.qml)
 list(APPEND UI_QML_FILES qml/Speech.qml)
 set_source_files_properties(qml/TimeMath.js PROPERTIES QT_RESOURCE_ALIAS TimeMath.js)
 set_source_files_properties(qml/WeatherMath.js PROPERTIES QT_RESOURCE_ALIAS WeatherMath.js)
@@ -781,6 +780,10 @@ list(APPEND UI_QML_FILES qml/DesktopPet.qml)
 list(APPEND UI_QML_FILES qml/PetManager.qml)
 list(APPEND UI_QML_FILES qml/TvPlayer.qml)
 list(APPEND UI_QML_FILES qml/SecurityStatusPage.qml)
+# 分屏准备（2026-12）：模块页从 Main.qml 抽成独立文件，Main 通过 host 注入
+# activeActions / activeSession。默认的 RESOURCE_ALIAS（下面的 foreach）会把
+# 文件平铺到 QML 模块根，所以 Main 里 Loader 的 source 用 "ModulePage.qml"。
+list(APPEND UI_QML_FILES qml/views/ModulePage.qml)
 foreach(qml_file IN LISTS UI_QML_FILES)
     get_filename_component(qml_name "${qml_file}" NAME)
     set_source_files_properties("${qml_file}" PROPERTIES QT_RESOURCE_ALIAS "${qml_name}")
@@ -806,10 +809,16 @@ qt_add_resources(terminal_system pinyin_frequency PREFIX /pinyin BASE ${ORPI_RES
 # 应用图标（2026-11-22 换成正式 logo）：SVG 给窗口/托盘用，256 PNG 给启动期
 # QSplashScreen 用（QML 引擎起来之前只有它可用，SVG 还要依赖 svg 插件，PNG 更稳）。
 set_source_files_properties(${ORPI_RESOURCES_DIR}/icons/pi-terminal-icon.svg PROPERTIES QT_RESOURCE_ALIAS pi-terminal-icon.svg)
-set_source_files_properties(${ORPI_RESOURCES_DIR}/icons/png/pi-terminal-icon-256.png PROPERTIES QT_RESOURCE_ALIAS pi-terminal-icon-256.png)
+# 窗口/任务栏图标用多尺寸 PNG：和启动画面同一张图，也不依赖 svg 图标插件。
+set(_orpi_app_icon_pngs "")
+foreach(_orpi_icon_size 16 24 32 48 64 96 128 256 512)
+    set(_orpi_icon_png ${ORPI_RESOURCES_DIR}/icons/png/pi-terminal-icon-${_orpi_icon_size}.png)
+    set_source_files_properties(${_orpi_icon_png} PROPERTIES
+        QT_RESOURCE_ALIAS pi-terminal-icon-${_orpi_icon_size}.png)
+    list(APPEND _orpi_app_icon_pngs ${_orpi_icon_png})
+endforeach()
 qt_add_resources(terminal_ui app_icon PREFIX /icons
-    FILES ${ORPI_RESOURCES_DIR}/icons/pi-terminal-icon.svg
-          ${ORPI_RESOURCES_DIR}/icons/png/pi-terminal-icon-256.png)
+    FILES ${ORPI_RESOURCES_DIR}/icons/pi-terminal-icon.svg ${_orpi_app_icon_pngs})
 # Pastel O1 助手品牌资源（带屏机 UI 的助手头像/空状态插图）。
 # 三张图，按尺寸分工：
 # - pastel-icon：应用图标（launcher / 任务栏 / 窗口标题栏）——线宽按 51~75px 显示尺寸
@@ -952,7 +961,7 @@ if(BUILD_TESTING)
         qml/UserPicker.qml qml/LoginPage.qml qml/LockScreen.qml
         # 锁屏上的建号入口连带这几个组件，测试模块也要有一份，否则是 unknown type。
         qml/LockCreateUser.qml qml/RecoveryExport.qml qml/UsbDevicePicker.qml
-        qml/RecoveryAckConfirm.qml)
+        qml/RecoveryAckConfirm.qml qml/SurfaceCard.qml qml/M3Button.qml)
     set_source_files_properties(qml/Theme.qml qml/I18n.qml
         PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
     foreach(file IN LISTS login_test_qml)
@@ -1645,6 +1654,12 @@ install(FILES ${ORPI_RESOURCES_DIR}/icons/pi-terminal-icon.svg
     COMPONENT TerminalRuntime)
 install(FILES ${ORPI_RESOURCES_DIR}/icons/README.txt ${ORPI_RESOURCES_DIR}/icons/pi-terminal-icon-1024.png
     DESTINATION share/orange-pi-terminal/icons COMPONENT TerminalRuntime)
+# 桌面入口：之前只有 deb 打包会装它；cmake --install 的机器在应用列表/任务栏里没有入口。
+install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/packaging/orange-pi-terminal.desktop
+    DESTINATION share/applications COMPONENT TerminalRuntime)
+# 图标缓存不刷新时，桌面环境可能仍按旧缓存找不到图标名（表现为占位图）。
+install(CODE "execute_process(COMMAND gtk-update-icon-cache -f -t \"\$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}/share/icons/hicolor\" ERROR_QUIET)")
+install(CODE "execute_process(COMMAND update-desktop-database -q \"\$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}/share/applications\" ERROR_QUIET)")
 install(FILES qml/icons/LICENSE qml/icons/NOTICE DESTINATION share/orange-pi-terminal/licenses/material-icons)
 install(FILES ../third_party/Viper-Browser/LICENSE ../third_party/Viper-Browser/README.md
     DESTINATION share/orange-pi-terminal/licenses/viper-browser COMPONENT TerminalRuntime)

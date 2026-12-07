@@ -24,25 +24,6 @@ SettingsSegmented {
         { key: "text",  title: I18n.t("大字号"),   icon: "format_size", component: textSegment }
     ]
 
-    // ------------------------------------------------------------ 复用件
-
-    // 一排胶囊选项（界面比例）：整行铺开，不挤进 SettingsRow 的右侧槽。
-    component ChoiceRow: Item {
-        id: choiceRow
-        default property alias content: flow.data
-
-        width: parent ? parent.width : 0
-        height: flow.implicitHeight + Theme.gap
-
-        Flow {
-            id: flow
-            x: Theme.gap
-            y: Theme.gap / 2
-            width: Math.max(0, choiceRow.width - Theme.gap * 2)
-            spacing: Theme.gap / 2
-        }
-    }
-
     // ------------------------------------------------------------ 缩放
     Component {
         id: scaleSegment
@@ -52,6 +33,7 @@ SettingsSegmented {
             SettingsSection {
                 Layout.fillWidth: true
                 title: I18n.t("界面比例")
+                iconName: "s_display_settings"
 
                 // 三档是互斥选择，用一排胶囊按钮而不是三段内容，少一次翻页。
                 ChoiceRow {
@@ -93,6 +75,7 @@ SettingsSegmented {
             SettingsSection {
                 Layout.fillWidth: true
                 title: I18n.t("大字号")
+                iconName: "s_type"
 
                 SettingsRow {
                     title: I18n.t("大字号")

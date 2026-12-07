@@ -29,11 +29,6 @@ bool opValid(const QString &op)
         || op == QLatin1String("lt") || op == QLatin1String("lte")
         || op == QLatin1String("range") || op == QLatin1String("outside");
 }
-
-QString ruleText(const QString &locale, const QString &zh, const QString &en)
-{
-    return locale.startsWith(QLatin1String("en"), Qt::CaseInsensitive) ? en : zh;
-}
 }  // namespace
 
 bool RuleEngine::loadFile(const QString &path, QString *error)
@@ -247,7 +242,12 @@ QVector<AdviceItem> RuleEngine::evaluate(const FeatureSnapshot &snapshot, int mo
             + QLatin1Char('|') + rule.id;
         if (streaks_.value(streakKey).count < rule.consecutive) continue;
         AdviceItem item;
-        item.text = formatText(ruleText(locale, rule.textZh, rule.textEn), rule, feature);
+        // 两种语言都按同一份特征格式化：text 按会话 locale 选，textEn 供开发者页
+        // （全英文）直接展示；占位符两边都已经替换掉。
+        const QString zhText = formatText(rule.textZh, rule, feature);
+        const QString enText = formatText(rule.textEn, rule, feature);
+        item.text = locale.startsWith(QLatin1String("en"), Qt::CaseInsensitive) ? enText : zhText;
+        item.textEn = enText;
         if (!disclaimer_.isEmpty() && !item.text.contains(disclaimer_))
             item.text += QLatin1Char('\n') + disclaimer_;
         if (item.text.size() > 500) item.text = item.text.left(500);
@@ -304,11 +304,13 @@ QVector<AdviceItem> RuleEngine::evaluate(const FeatureSnapshot &snapshot, int mo
         if (streak.count < 2) continue;
         if (updateCooldown && nowMs < cooldownUntil_.value(anomalyKey, 0)) continue;
         AdviceItem item;
+        const QString enText = QStringLiteral("%1 deviates %.1fσ from the 7-day baseline; recheck and watch the trend.")
+                                   .arg(metric.metric).arg(deviation);
         item.text = locale == QLatin1String("en")
-            ? QStringLiteral("%1 deviates %.1fσ from the 7-day baseline; recheck and watch the trend.")
-                  .arg(metric.metric).arg(deviation)
+            ? enText
             : QStringLiteral("%1 相对 7 天基线偏离 %2σ，建议复测并关注趋势。")
                   .arg(metric.metric).arg(deviation, 0, 'f', 1);
+        item.textEn = enText;
         if (!disclaimer_.isEmpty() && !item.text.contains(disclaimer_))
             item.text += QLatin1Char('\n') + disclaimer_;
         item.risk = QStringLiteral("alert");

@@ -65,7 +65,7 @@ Item {
     property int titleTapCount: 0
     property double titleTapLastMs: 0
     readonly property int titleTapTarget: 5
-    function registerTitleTap() {
+    function registerTitleTap(section) {
         const now = Date.now()
         if (now - titleTapLastMs > 2000)
             titleTapCount = 0
@@ -74,8 +74,15 @@ Item {
         if (titleTapCount < titleTapTarget)
             return
         titleTapCount = 0
-        if (hostWindow && typeof hostWindow.openPetEasterEggMenu === "function")
-            hostWindow.openPetEasterEggMenu()
+        if (hostWindow && typeof hostWindow.openPetEasterEggMenu === "function") {
+            // 把点击点换算到窗口坐标，让菜单贴着手指出现（NaN = 退回居中）。
+            let px = NaN, py = NaN
+            if (section) {
+                const p = section.mapToItem(null, section.titleClickPoint.x, section.titleClickPoint.y)
+                px = p.x; py = p.y
+            }
+            hostWindow.openPetEasterEggMenu(px, py)
+        }
     }
     // 助手面板的打开动画：slide = 从左侧滑入，zoom = 左下角等比放大。
     // 存 systemTools 设置，宿主 Main 接这个信号同步它的 advicePanelAnimation。
@@ -126,11 +133,13 @@ Item {
             spacing: Theme.gap
 
             SettingsSection {
+                id: styleSection
                 Layout.fillWidth: true
                 title: I18n.t("设置样式")
+                iconName: "s_layout"
                 // 彩蛋入口（桌宠菜单）：连点标题 5 次，见 page.registerTitleTap()。
                 titleClickable: true
-                onTitleClicked: page.registerTitleTap()
+                onTitleClicked: page.registerTitleTap(styleSection)
 
                 // 布局：决定整个设置页是左右分栏还是全屏列表
                 SettingsRow {
@@ -172,27 +181,17 @@ Item {
                 SettingsRow {
                     showDivider: true
                     title: I18n.t("列表项大小")
-                }
-                Row {
-                    width: parent ? parent.width : 0
-                    leftPadding: Theme.gap
-                    topPadding: Theme.gap * 0.5
-                    bottomPadding: Theme.gap
-
-                    ChoiceRow {
-                        CarButton {
-                            objectName: "settingsRowSmall"
-                            compact: true
-                            text: I18n.t("小")
-                            checked: page.settingsShell && page.settingsShell.listRowSize !== "large"
-                            onClicked: if (page.settingsShell) page.settingsShell.listRowSize = "small"
-                        }
-                        CarButton {
-                            objectName: "settingsRowLarge"
-                            compact: true
-                            text: I18n.t("大")
-                            checked: page.settingsShell && page.settingsShell.listRowSize === "large"
-                            onClicked: if (page.settingsShell) page.settingsShell.listRowSize = "large"
+                    SettingsPopupSelect {
+                        objectName: "settingsRowSizeSelect"
+                        label: I18n.t("列表项大小")
+                        options: [
+                            { label: I18n.t("小") },
+                            { label: I18n.t("大") }
+                        ]
+                        currentIndex: page.settingsShell && page.settingsShell.listRowSize === "large" ? 1 : 0
+                        onActivated: function(index) {
+                            if (page.settingsShell)
+                                page.settingsShell.listRowSize = index === 1 ? "large" : "small"
                         }
                     }
                 }
@@ -210,6 +209,7 @@ Item {
             SettingsSection {
                 Layout.fillWidth: true
                 title: I18n.t("桌面壁纸")
+                iconName: "s_image"
 
                 // 动作都在这一行右侧：选图 / 恢复默认，不再另起一行。
                 SettingsRow {
@@ -217,13 +217,13 @@ Item {
                     title: I18n.t("当前壁纸")
                     value: page.wallpaperName !== "" ? page.wallpaperName : I18n.t("默认")
 
-                    IconButton {
+                    SettingsRowAction {
                         objectName: "wallpaperChoose"
                         iconName: "s_folder"
                         label: I18n.t("选择图片")
                         onClicked: page.requestWallpaperPicker()
                     }
-                    IconButton {
+                    SettingsRowAction {
                         objectName: "wallpaperReset"
                         iconName: "s_refresh"
                         label: I18n.t("恢复默认")
@@ -239,7 +239,7 @@ Item {
                     danger: true
                     iconName: "s_warning"
                     title: I18n.t("恢复默认壁纸？")
-                    IconButton {
+                    SettingsRowAction {
                         objectName: "wallpaperResetConfirm"
                         iconName: "s_check"
                         label: I18n.t("确认恢复")
@@ -248,7 +248,7 @@ Item {
                             page.confirmingWallpaperReset = false
                         }
                     }
-                    IconButton {
+                    SettingsRowAction {
                         objectName: "wallpaperResetCancel"
                         iconName: "s_close"
                         label: I18n.t("取消")
@@ -291,8 +291,8 @@ Item {
                     showDivider: true
                     danger: true
                     iconName: "s_warning"
-                    title: I18n.t("两项都改回 65%？")
-                    IconButton {
+                    title: I18n.t("把主页与模块的不透明度都恢复默认？")
+                    SettingsRowAction {
                         objectName: "opacityResetConfirm"
                         iconName: "s_check"
                         label: I18n.t("确认")
@@ -302,7 +302,7 @@ Item {
                             page.confirmingOpacityReset = false
                         }
                     }
-                    IconButton {
+                    SettingsRowAction {
                         objectName: "opacityResetCancel"
                         iconName: "s_close"
                         label: I18n.t("取消")
@@ -322,6 +322,7 @@ Item {
                 SettingsSection {
                     Layout.fillWidth: true
                     title: I18n.t("语言 / Language")
+                    iconName: "s_language"
 
                     ChoiceRow {
                         CarButton {
@@ -341,22 +342,6 @@ Item {
                     }
                 }
             }
-    }
-
-    component ChoiceRow: Item {
-        id: choiceRow
-        default property alias content: flow.data
-
-        width: parent ? parent.width : 0
-        height: flow.implicitHeight + Theme.gap
-
-        Flow {
-            id: flow
-            x: Theme.gap
-            y: Theme.gap / 2
-            width: Math.max(0, choiceRow.width - Theme.gap * 2)
-            spacing: Theme.gap / 2
-        }
     }
 
     component OpacitySlider: Item {
@@ -421,6 +406,7 @@ Item {
             SettingsSection {
                 Layout.fillWidth: true
                 title: I18n.t("界面动效")
+                iconName: "s_sparkles"
 
                 SettingsRow {
                     iconName: "s_sparkles"
@@ -459,6 +445,7 @@ Item {
             SettingsSection {
                 Layout.fillWidth: true
                 title: I18n.t("表盘")
+                iconName: "s_schedule"
 
                 ChoiceRow {
                     CarButton {

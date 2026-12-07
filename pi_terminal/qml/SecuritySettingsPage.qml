@@ -2,13 +2,13 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// 「安全与隐私」设置分类页：锁屏 / 数据与保留 / 出端与证书 三段。
+// 「安全与隐私」设置分类页：锁屏 / 数据与保留 / 上报与证书 三段。
 //
 // 只做呈现层重排，状态仍归各自的后端对象所有：
 // - 锁屏时长：sessionManager.ownLockTimeoutMinutes / setOwnLockTimeout（每账户独立）；
 // - 保留期限：systemTools.retentionDays / setRetentionDays；
 // - 三个隐私开关与恢复默认：privacySettings；
-// - 边证书、续期、删除与导出：hypervisorClient。
+// - 设备证书、续期、删除与导出：hypervisorClient。
 //
 // U 盘导出与全局通知落在宿主窗口上（adviceUsbExportExpanded / exportAdviceToUsb /
 // notify），接入时传 hostWindow: win；为空时本页仍可读写设置，只是不弹全局通知。
@@ -22,7 +22,7 @@ ColumnLayout {
     readonly property var segments: [
             { key: "lock", title: I18n.t("锁屏"), icon: "s_lock", component: lockSegment },
             { key: "data", title: I18n.t("数据与保留"), icon: "s_database", component: dataSegment },
-            { key: "edge", title: I18n.t("出端与证书"), icon: "s_shield", component: edgeSegment }
+            { key: "edge", title: I18n.t("上报与证书"), icon: "s_shield", component: edgeSegment }
     ]
 
     // 宿主窗口（Main）：notify() 与 exportAdviceToUsb() 定义在窗口上。
@@ -168,16 +168,16 @@ ColumnLayout {
                         false, I18n.t("隐私"), "s_shield")
     }
 
-    // ---------------------------------------------------------------- 出端与证书
+    // ---------------------------------------------------------------- 上报与证书
 
     function renewCertificate() {
         const result = hypervisorClient.renewL1OutCertificate()
         if (result.ok)
-            root.notifyUser(I18n.t("续期已提交"), I18n.t("等待边侧签发新证书"),
+            root.notifyUser(I18n.t("续期已提交"), I18n.t("等待设备端签发新证书"),
                             false, I18n.t("证书"), "s_shield")
         else
             root.notifyUser(I18n.t("续期不可用"),
-                            I18n.t("边侧续期接口尚未配置（%1）").arg(String(result.error || "")),
+                            I18n.t("设备端续期接口尚未配置（%1）").arg(String(result.error || "")),
                             true, I18n.t("证书"), "s_shield")
     }
 
@@ -260,6 +260,7 @@ ColumnLayout {
             SettingsSection {
                 Layout.fillWidth: true
                 title: I18n.t("锁屏")
+                iconName: "s_lock"
 
                 // 七档收进一行下拉：胶囊铺开要换两三行，下拉只占一行。
                 SettingsRow {
@@ -283,13 +284,13 @@ ColumnLayout {
                     danger: true
                     title: I18n.t("永不自锁？")
                     description: I18n.t("公共场所不建议")
-                    IconButton {
+                    SettingsRowAction {
                         objectName: "lockNeverConfirm"
                         iconName: "s_check_circle"
                         label: I18n.t("确认")
                         onClicked: root.applyNeverLock()
                     }
-                    IconButton {
+                    SettingsRowAction {
                         objectName: "lockNeverCancel"
                         iconName: "s_close"
                         label: I18n.t("取消")
@@ -319,6 +320,7 @@ ColumnLayout {
             SettingsSection {
                 Layout.fillWidth: true
                 title: I18n.t("数据与保留")
+                iconName: "s_database"
 
                 // 演示模式横幅：数据全部来自 mock，不能让用户误以为是真实记录。
                 SettingsRow {
@@ -378,8 +380,8 @@ ColumnLayout {
 
                 SettingsRow {
                     showDivider: true
-                    title: I18n.t("脱敏趋势出端")
-                    description: I18n.t("关闭后不出端")
+                    title: I18n.t("脱敏趋势上报")
+                    description: I18n.t("关闭后不再上报")
                     Switch {
                         id: l1OutSwitch
                         objectName: "l1OutSwitch"
@@ -405,13 +407,13 @@ ColumnLayout {
                         visible: !root.confirmingReset
                         onClicked: root.confirmingReset = true
                     }
-                    IconButton {
+                    SettingsRowAction {
                         iconName: "s_check_circle"
                         label: I18n.t("确认")
                         visible: root.confirmingReset
                         onClicked: root.resetPrivacy()
                     }
-                    IconButton {
+                    SettingsRowAction {
                         iconName: "s_close"
                         label: I18n.t("取消")
                         visible: root.confirmingReset
@@ -434,14 +436,15 @@ ColumnLayout {
 
             SettingsSection {
                 Layout.fillWidth: true
-                title: I18n.t("出端与证书")
+                title: I18n.t("上报与证书")
+                iconName: "s_shield"
 
                 // 方案 §0.2-12：到期前 30 天告警，剩余天数与续期入口放在同一行。
                 SettingsRow {
                     objectName: "l1outCertificate"
                     visible: root.certConfigured
                     danger: root.certWarning
-                    title: I18n.t("边证书")
+                    title: I18n.t("设备证书")
                     value: root.certificateLine()
                     valueColor: root.certWarning ? Theme.danger
                               : (root.certDaysLeft >= 0 && root.certDaysLeft <= 30
@@ -463,7 +466,7 @@ ColumnLayout {
                     // Column 不参与 Layout，宽度和左右缩进要自己给，才和上下行对齐。
                     x: Theme.gap
                     width: Math.max(1, parent ? parent.width - Theme.gap * 2 : 0)
-                    text: I18n.t("脱敏出端连续失败 %1 次").arg(root.outboundFailures)
+                    text: I18n.t("脱敏数据上报连续失败 %1 次").arg(root.outboundFailures)
                 }
 
                 SettingsHint {
@@ -491,11 +494,13 @@ ColumnLayout {
                     }
                 }
 
-                SettingsHint {
-                    visible: root.usbExpanded && root.usbDevices.length === 0
-                        x: Theme.gap
+                EmptyState {
+                    x: Theme.gap
                     width: Math.max(1, parent ? parent.width - Theme.gap * 2 : 0)
-                    text: I18n.t("没有检测到 U 盘")
+                    height: implicitHeight
+                    visible: root.usbExpanded && root.usbDevices.length === 0
+                    iconName: "s_storage"
+                    title: I18n.t("没有检测到 U 盘")
                 }
 
                 UsbDevicePicker {
@@ -531,14 +536,14 @@ ColumnLayout {
                         enabled: !root.analyticsBusy
                         onClicked: root.confirmingDelete = true
                     }
-                    IconButton {
+                    SettingsRowAction {
                         iconName: "s_check_circle"
                         label: root.analyticsBusy ? I18n.t("删除中…") : I18n.t("确认")
                         visible: root.confirmingDelete
                         enabled: !root.analyticsBusy
                         onClicked: root.deleteMyAnalytics()
                     }
-                    IconButton {
+                    SettingsRowAction {
                         iconName: "s_close"
                         label: I18n.t("取消")
                         visible: root.confirmingDelete
@@ -547,7 +552,7 @@ ColumnLayout {
                 }
 
                 // 导出我的数据（JSON）：旧实现就是「先确认再写文件」，这里把确认收进行内。
-                // 确认/取消和上一行「删除我的分析数据」同样用 IconButton：都是 48 方，
+                // 确认/取消和上一行「删除我的分析数据」同样用 SettingsRowAction：都是 48 方，
                 // 三行按钮排在一条竖线上；包一层 Row 会让这行的控件槽多算一截宽度。
                 SettingsRow {
                     objectName: "exportOwnData"
@@ -560,7 +565,7 @@ ColumnLayout {
                         enabled: !root.exportBusy
                         onClicked: root.confirmingExport = true
                     }
-                    IconButton {
+                    SettingsRowAction {
                         objectName: "exportConfirmOk"
                         iconName: "s_check_circle"
                         label: root.exportBusy ? I18n.t("导出中…") : I18n.t("确认")
@@ -568,7 +573,7 @@ ColumnLayout {
                         enabled: !root.exportBusy
                         onClicked: root.exportOwnData()
                     }
-                    IconButton {
+                    SettingsRowAction {
                         objectName: "exportConfirmCancel"
                         iconName: "s_close"
                         label: I18n.t("取消")

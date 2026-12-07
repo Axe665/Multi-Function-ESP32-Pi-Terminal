@@ -71,13 +71,17 @@ ColumnLayout {
         IconButton {iconName:"save";label:I18n.t("保存文件");onClicked:root.saveRequested()}
         IconButton {iconName:"undo";label:I18n.t("撤销");enabled:root.editor.canUndo;onClicked:root.editor.undo()}
         IconButton {iconName:"redo";label:I18n.t("重做");enabled:root.editor.canRedo;onClicked:root.editor.redo()}
-        Button {visible:!root.compactToolbar;text:I18n.t("剪切");implicitHeight:48;enabled:root.editor.selectedText.length>0;onClicked:root.editor.cut()}
-        Button {visible:!root.compactToolbar;text:I18n.t("复制");implicitHeight:48;enabled:root.editor.selectedText.length>0;onClicked:root.editor.copy()}
-        Button {visible:!root.compactToolbar;text:I18n.t("粘贴");implicitHeight:48;enabled:root.editor.canPaste;onClicked:root.editor.paste()}
+        Rectangle { Layout.preferredWidth:1; Layout.preferredHeight:24; color:Theme.outlineVariant; Layout.leftMargin:2; Layout.rightMargin:2 }
+        // 剪切/复制/粘贴保留文字（图标集里没有这三个字形），改成 M3 文本按钮：
+        // flat 去掉原来的灰色实心胶囊，和画图页的图标按钮是同一套观感。
+        Button {visible:!root.compactToolbar;flat:true;text:I18n.t("剪切");implicitHeight:48;enabled:root.editor.selectedText.length>0;onClicked:root.editor.cut()}
+        Button {visible:!root.compactToolbar;flat:true;text:I18n.t("复制");implicitHeight:48;enabled:root.editor.selectedText.length>0;onClicked:root.editor.copy()}
+        Button {visible:!root.compactToolbar;flat:true;text:I18n.t("粘贴");implicitHeight:48;enabled:root.editor.canPaste;onClicked:root.editor.paste()}
+        Rectangle { Layout.preferredWidth:1; Layout.preferredHeight:24; color:Theme.outlineVariant; Layout.leftMargin:2; Layout.rightMargin:2 }
         Item {Layout.fillWidth:true}
         IconButton {visible:!root.compactToolbar&&root.allowUsbExport;iconName:"storage"
             label:I18n.t("导出到 U 盘");onClicked:root.usbExportRequested()}
-        Button {visible:!root.compactToolbar&&root.allowRichSave;text:I18n.t("另存 HTML");implicitHeight:48;onClicked:root.saveRichRequested()}
+        Button {visible:!root.compactToolbar&&root.allowRichSave;flat:true;text:I18n.t("另存 HTML");implicitHeight:48;onClicked:root.saveRichRequested()}
         IconButton {iconName:"search";label:I18n.t("查找与替换");onClicked:root.searching=!root.searching}
         IconButton {visible:root.compactToolbar;iconName:"more_vert";label:I18n.t("更多编辑操作");onClicked:moreMenu.open()}
     }
@@ -88,11 +92,13 @@ ColumnLayout {
         RowLayout {id:formats;spacing:4
             ComboBox {model:["Sans","Mono"];implicitWidth:110;implicitHeight:48;enabled:root.rich;Accessible.name:I18n.t("字体");onActivated:root.apply("family",currentIndex)}
             ComboBox {model:[12,14,16,18,24,32];currentIndex:2;implicitWidth:80;implicitHeight:48;Accessible.name:I18n.t("字号");enabled:root.rich;onActivated:root.apply("size",Number(currentText))}
+            Rectangle {Layout.preferredWidth:1;Layout.preferredHeight:24;color:Theme.outlineVariant;Layout.leftMargin:2;Layout.rightMargin:2}
             Repeater {model:[{text:"B",name:"粗体",action:"bold"},{text:"I",name:"斜体",action:"italic"},{text:"U",name:"下划线",action:"underline"}]
                 Button {required property var modelData; text:modelData.text;implicitWidth:48;implicitHeight:48;enabled:root.rich;font.bold:modelData.action==="bold";font.italic:modelData.action==="italic";font.underline:modelData.action==="underline";Accessible.name:I18n.t(modelData.name);onClicked:root.apply(modelData.action)}
             }
+            Rectangle {Layout.preferredWidth:1;Layout.preferredHeight:24;color:Theme.outlineVariant;Layout.leftMargin:2;Layout.rightMargin:2}
             ComboBox {model:[I18n.t("左对齐"),I18n.t("居中"),I18n.t("右对齐")];implicitWidth:120;implicitHeight:48;enabled:root.rich;Accessible.name:I18n.t("段落对齐");onActivated:root.apply("align",[1,4,2][currentIndex])}
-            Button {text:"• ≡";implicitHeight:48;implicitWidth:48;enabled:root.rich;Accessible.name:I18n.t("项目符号");onClicked:root.apply("list")}
+            IconButton {iconName:"view_list";label:I18n.t("项目符号");enabled:root.rich;onClicked:root.apply("list")}
             ComboBox {model:[I18n.t("墨色"),I18n.t("红色")];implicitWidth:100;implicitHeight:48;enabled:root.rich;Accessible.name:I18n.t("文字颜色");onActivated:root.apply("color",currentIndex)}
         }
     }

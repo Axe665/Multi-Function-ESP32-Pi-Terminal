@@ -258,7 +258,7 @@ Item {
                         onTapped: { page.revealEditor(); page.keyboardRequested() }
                     }
                 }
-                IconButton {
+                SettingsRowAction {
                     id: cancelNameButton
                     objectName: "aboutDeviceNameCancel"
                     anchors.right: parent.right
@@ -272,7 +272,7 @@ Item {
                     label: I18n.t("取消")
                     onClicked: { page.editing = false; page.keyboardDismissRequested() }
                 }
-                IconButton {
+                SettingsRowAction {
                     id: saveNameButton
                     objectName: "aboutDeviceNameSave"
                     anchors.right: cancelNameButton.left

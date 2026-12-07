@@ -1982,6 +1982,9 @@ QJsonObject HypervisorEngine::adviceFor(const QString &requestId, int moduleId,
     QJsonArray array;
     for (const AdviceItem &item : items) {
         QJsonObject entry{{QStringLiteral("text"), redactText(item.text)},
+                          // 开发者页要求全英文：规则模板的英文版随同一条建议下发，
+                          // 模型改写的条目为空串（端侧模型只按会话语言写一版）。
+                          {QStringLiteral("text_en"), redactText(item.textEn)},
                           {QStringLiteral("risk"), item.risk},
                           {QStringLiteral("confidence"), item.confidence},
                           {QStringLiteral("metric"), item.metric},

@@ -107,6 +107,7 @@ ColumnLayout {
         Layout.fillWidth: true
         visible: settings.syncVisible
         title: I18n.t("校时")
+        iconName: "s_sync"
 
         SettingsRow {
             title: I18n.t("自动设置日期和时间")
@@ -224,6 +225,7 @@ ColumnLayout {
         Layout.fillWidth: true
         visible: settings.syncVisible
         title: I18n.t("本机时间")
+        iconName: "s_schedule"
 
         // 状态值行：调用点写 text，内部即 SettingsRow.value（GUI 审计/测试按 text 读取）。
         StatusRow {
@@ -244,6 +246,7 @@ ColumnLayout {
         Layout.fillWidth: true
         visible: settings.syncVisible
         title: I18n.t("时间格式")
+        iconName: "s_type"
 
         FlowRow {
             CarButton {
@@ -270,6 +273,7 @@ ColumnLayout {
         Layout.fillWidth: true
         visible: settings.chimeVisible
         title: I18n.t("报时")
+        iconName: "s_bell"
 
         SettingsRow {
             iconName: "s_bell"
@@ -308,6 +312,7 @@ ColumnLayout {
         enabled: settings.chimeOn
         opacity: settings.chimeOn ? 1 : 0.38
         title: I18n.t("时段")
+        iconName: "s_timer"
 
         FlowRow {
             HourStepper {
@@ -333,17 +338,17 @@ ColumnLayout {
         }
     }
 
-    // 起晚于止表示跨午夜；整点只在 :00 触发（控件本身已表达，不写）。
+    // 结束时间早于开始时间表示跨过午夜；整点只在 :00 触发（控件本身已表达，不写）。
     SettingsHint {
         Layout.fillWidth: true
         visible: settings.chimeVisible && settings.chimeOn
-        text: I18n.t("起晚于止即跨午夜")
+        text: I18n.t("结束时间早于开始时间时，视为跨过午夜")
     }
     // 与智能建议的联动：夜间收到的建议攒到早上第一次整点再播。
     SettingsHint {
         Layout.fillWidth: true
         visible: settings.chimeVisible && settings.chimeOn
-        text: I18n.t("夜间建议攒到早上播")
+        text: I18n.t("夜间建议会在早上第一次报时时补播")
     }
 
     // 线路失效/校时失败必须看清：失败详情多行且要「知道了」才收，所以仍走弹窗；
@@ -352,15 +357,31 @@ ColumnLayout {
         id: syncAlert
         objectName: "timeSyncAlert"
         parent: Overlay.overlay
-        // 键盘可见时上移，避免弹窗里的内容被挡。
-        x: parent ? (parent.width - width) / 2 : 0
-        y: {
-            const host = parent ? parent.Window.window : null
-            const kb = host ? host.virtualKeyboard : null
-            const centered = parent ? Math.max(0, (parent.height - height) / 2) : 0
-            if (!host || !kb || !kb.visible) return centered
-            return Math.max(0, Math.min(centered, host.height - kb.y - height - Theme.gap))
+        // 位置在弹出前现算：mapToItem 不是响应式的，写成绑定只会在页面尚未排好版时
+        // 求值一次。内容区取最近的可滚动视口（左栏与标题栏之外）居中。
+        readonly property var hostWindow: settings.Window.window
+        readonly property var vk: hostWindow ? hostWindow.virtualKeyboard : null
+        readonly property bool keyboardVisible: vk !== null && vk.visible === true
+        onKeyboardVisibleChanged: if (opened) place()
+        function place() {
+            const ov = Overlay.overlay
+            if (!ov)
+                return
+            let view = settings
+            while (view && view.contentY === undefined)
+                view = view.parent
+            const area = view || settings
+            const origin = area.mapToItem(ov, 0, 0)
+            x = Math.max(Theme.gap, Math.min(ov.width - width - Theme.gap,
+                                             origin.x + (area.width - width) / 2))
+            let bottom = ov.height - height - Theme.gap
+            if (keyboardVisible)
+                bottom = Math.min(bottom,
+                                  hostWindow.height - vk.y - height - Theme.gap)
+            y = Math.max(Theme.gap, Math.min(bottom,
+                                             origin.y + (area.height - height) / 2))
         }
+        onAboutToShow: place()
         modal: true
         dim: true
         closePolicy: Popup.CloseOnEscape

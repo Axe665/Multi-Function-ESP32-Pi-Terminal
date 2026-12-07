@@ -140,6 +140,7 @@ ColumnLayout {
         Layout.fillWidth: true
         visible: settings.activeSection === 0
         title: I18n.t("数据源")
+        iconName: "s_database"
 
         Repeater {
             model: settings.engine ? settings.engine.sources : []
@@ -152,37 +153,33 @@ ColumnLayout {
                 title: WeatherMath.sourceLabel(sourceRow.modelData.id)
                 valueColor: settings.sourceColor(sourceRow.modelData.id)
 
-                // label 同时喂给 IconButton 的 ToolTip；Accessible.name 再显式写一次，
-                // 让无障碍标签在源码里可核对。IconButton 自带 Theme.hit 的触摸热区，
-                // 视觉上只有一枚 Theme.icon 的墨迹（没有上一版那种 36 高的胶囊底）。
-                IconButton {
+                // 行尾动作统一 SettingsRowAction：48×48 热区，禁用自动变灰
+                // （IconButton 禁用没有任何视觉变化）。label 同时是无障碍名。
+                SettingsRowAction {
                     objectName: "weatherMoveUp_" + sourceRow.modelData.id
                     iconName: "arrow_upward"
                     label: I18n.t("上移")
                     Accessible.name: I18n.t("上移")
                     enabled: settings.engine !== null && sourceRow.index > 0
-                    opacity: enabled ? 1 : 0.38
                     onClicked: if (settings.engine)
                                    settings.engine.moveSource(sourceRow.modelData.id, -1)
                 }
-                IconButton {
+                SettingsRowAction {
                     objectName: "weatherMoveDown_" + sourceRow.modelData.id
                     iconName: "arrow_downward"
                     label: I18n.t("下移")
                     Accessible.name: I18n.t("下移")
                     enabled: settings.engine !== null
                              && sourceRow.index < settings.engine.sources.length - 1
-                    opacity: enabled ? 1 : 0.38
                     onClicked: if (settings.engine)
                                    settings.engine.moveSource(sourceRow.modelData.id, 1)
                 }
-                IconButton {
+                SettingsRowAction {
                     objectName: "weatherProbe_" + sourceRow.modelData.id
                     iconName: "s_refresh"
                     label: I18n.t("测试")
                     Accessible.name: I18n.t("测试")
                     enabled: settings.engine !== null && !settings.engine.probing
-                    opacity: enabled ? 1 : 0.38
                     onClicked: if (settings.engine)
                                    settings.engine.probe(sourceRow.modelData.id)
                 }
@@ -205,6 +202,7 @@ ColumnLayout {
         Layout.fillWidth: true
         visible: settings.activeSection === 1
         title: "OpenWeather"
+        iconName: "s_cloud"
 
         SettingsRow {
             iconName: "s_lock"
@@ -214,7 +212,7 @@ ColumnLayout {
             valueColor: settings.engine !== null && settings.engine.openWeatherKey !== ""
                         ? Theme.foreground : Theme.warning
 
-            IconButton {
+            SettingsRowAction {
                 objectName: "weatherOpenWeatherSave"
                 iconName: "s_save"
                 label: I18n.t("保存")
@@ -268,6 +266,7 @@ ColumnLayout {
         Layout.fillWidth: true
         visible: settings.activeSection === 1
         title: I18n.t("自定义 API")
+        iconName: "s_code"
 
         SettingsRow {
             title: I18n.t("天气接口地址")
@@ -276,14 +275,13 @@ ColumnLayout {
             valueColor: settings.engine !== null && settings.engine.customUrl !== ""
                         ? Theme.foreground : Theme.warning
 
-            IconButton {
+            SettingsRowAction {
                 objectName: "weatherCustomProbe"
                 iconName: "s_refresh"
                 label: I18n.t("测试")
                 Accessible.name: I18n.t("测试")
                 enabled: settings.engine !== null && !settings.engine.probing
                          && settings.engine.customUrl !== ""
-                opacity: enabled ? 1 : 0.38
                 onClicked: if (settings.engine) settings.engine.probe("custom")
             }
         }
@@ -307,7 +305,7 @@ ColumnLayout {
             valueColor: settings.engine !== null && settings.engine.customKey !== ""
                         ? Theme.foreground : Theme.warning
 
-            IconButton {
+            SettingsRowAction {
                 objectName: "weatherCustomSave"
                 iconName: "s_save"
                 label: I18n.t("保存")
@@ -347,6 +345,7 @@ ColumnLayout {
         Layout.fillWidth: true
         visible: settings.activeSection === 1 && settings.showMapping
         title: I18n.t("字段映射")
+        iconName: "s_layout"
 
         Repeater {
             model: settings.mappingFields
@@ -369,6 +368,7 @@ ColumnLayout {
         Layout.fillWidth: true
         visible: settings.activeSection === 1
         title: "MET Norway"
+        iconName: "s_cloud"
 
         SettingsRow {
             title: I18n.t("联系邮箱")
@@ -377,7 +377,7 @@ ColumnLayout {
             valueColor: settings.engine !== null && settings.engine.metNoContact !== ""
                         ? Theme.foreground : Theme.warning
 
-            IconButton {
+            SettingsRowAction {
                 objectName: "weatherMetSave"
                 iconName: "s_save"
                 label: I18n.t("保存")
@@ -402,6 +402,7 @@ ColumnLayout {
         Layout.fillWidth: true
         visible: settings.activeSection === 1
         title: I18n.t("自动刷新")
+        iconName: "s_refresh"
 
         // 四档收成一行下拉：一排胶囊在窄屏上要换行，下拉只占一行。
         SettingsRow {
@@ -451,22 +452,6 @@ ColumnLayout {
     }
 
     // ---------------------------------------------------------------- 复用件
-
-    // 一整行铺开的胶囊选项：放不下自动换行，不挤进 SettingsRow 的右侧槽
-    // （槽按规范最多占半行，高缩放下会压到标题）。
-    component ChoiceRow: Item {
-        id: choiceRow
-        default property alias content: flow.data
-        width: parent ? parent.width : 0
-        height: flow.implicitHeight + Theme.gap
-        Flow {
-            id: flow
-            x: Theme.gap
-            y: Theme.gap / 2
-            width: Math.max(1, choiceRow.width - Theme.gap * 2)
-            spacing: Theme.gap / 2
-        }
-    }
 
     // 输入框块：标题行由上面的 SettingsRow 出，这里只放整行输入框。
     component FieldBlock: Item {

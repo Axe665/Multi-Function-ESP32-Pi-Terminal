@@ -64,9 +64,9 @@ ColumnLayout {
         switch (text) {
         case "LOCKED": return I18n.t("尝试次数太多，暂时锁定，请稍后再试")
         case "EXPIRED": return I18n.t("配对已过期，请重新发起配对")
-        case "INVALID_CODE": return I18n.t("配对码不对，请核对边侧显示的数字")
+        case "INVALID_CODE": return I18n.t("配对码不对，请核对设备上显示的数字")
         case "NOT_PAIRING": return I18n.t("还没有发起配对")
-        case "UNREACHABLE": return I18n.t("连不上边，请检查网络")
+        case "UNREACHABLE": return I18n.t("连不上设备，请检查网络")
         case "": return I18n.t("配对失败")
         default: return I18n.t("配对失败：%1").arg(code)
         }
@@ -80,7 +80,7 @@ ColumnLayout {
             page.pairFailed = true
             page.pairStatus = I18n.t("已锁定或正在配对，请稍后重试")
         } else {
-            page.pairStatus = I18n.t("输入边侧给出的 6 位配对码")
+            page.pairStatus = I18n.t("输入对方设备上显示的 6 位配对码")
         }
     }
     function submitPairCode() {
@@ -100,11 +100,11 @@ ColumnLayout {
         if (edgePairing.paired) {
             // 演示环境（宿主同步 confirm）不会发 completed，这里直接收尾。
             page.pairStatus = I18n.t("配对成功")
-            page.notifyRequested(I18n.t("设备配对"), I18n.t("已与边配对成功"), false)
+            page.notifyRequested(I18n.t("设备配对"), I18n.t("已与设备配对成功"), false)
             return
         }
         // 真实兑换是异步的：按钮按 edgePairing.redeeming 置忙，结果等 completed。
-        page.pairStatus = I18n.t("正在向边提交配对码…")
+        page.pairStatus = I18n.t("正在向设备提交配对码…")
     }
     function cancelPairing() {
         edgePairing.cancel()
@@ -122,7 +122,7 @@ ColumnLayout {
             if (ok || edgePairing.paired) {
                 page.pairFailed = false
                 page.pairStatus = I18n.t("配对成功")
-                page.notifyRequested(I18n.t("设备配对"), I18n.t("已与边配对成功"), false)
+                page.notifyRequested(I18n.t("设备配对"), I18n.t("已与设备配对成功"), false)
                 return
             }
             const message = page.pairErrorText(error)
@@ -135,12 +135,12 @@ ColumnLayout {
         page.confirmingUnpair = false
         // unpair() 会发 pairedChanged(false)，上面的状态行会自动变成「未配对」。
         edgePairing.unpair()
-        page.notifyRequested(I18n.t("设备配对"), I18n.t("已断开与边的配对"), false)
+        page.notifyRequested(I18n.t("设备配对"), I18n.t("已断开与设备的配对"), false)
     }
     readonly property string scanStateText: {
         if (edgeDiscovery.scanning) return I18n.t("扫描中…")
-        if (edgeDiscovery.edges.length === 0) return I18n.t("未发现可信边")
-        return I18n.t("发现 %1 个可信边").arg(edgeDiscovery.edges.length)
+        if (edgeDiscovery.edges.length === 0) return I18n.t("未发现可配对设备")
+        return I18n.t("发现 %1 个可配对设备").arg(edgeDiscovery.edges.length)
     }
 
     // ------------------------------------------------------------ 连通性
@@ -164,6 +164,7 @@ ColumnLayout {
     SettingsSection {
         Layout.fillWidth: true
         title: I18n.t("配对")
+        iconName: "s_link"
 
         // WiFi 是「能不能发现边」的前提，留在本分组第一行。
         // 状态进 value；图标只用 s_wifi（s_wifi_off 不在规范允许清单里）。
@@ -194,7 +195,7 @@ ColumnLayout {
             // 原 s_unlink 不在规范允许清单里，常态留空，确认态用 s_warning。
             iconName: page.confirmingUnpair ? "s_warning" : ""
             title: page.confirmingUnpair ? I18n.t("确认断开？")
-                                         : I18n.t("断开当前边")
+                                         : I18n.t("断开当前设备")
             SettingsRowAction {
                 visible: !page.confirmingUnpair
                 objectName: "edgeUnpairButton"
@@ -202,14 +203,14 @@ ColumnLayout {
                 label: I18n.t("断开")
                 onClicked: page.confirmingUnpair = true
             }
-            IconButton {
+            SettingsRowAction {
                 visible: page.confirmingUnpair
                 objectName: "edgeUnpairConfirm"
                 iconName: "s_check_circle"
                 label: I18n.t("确认断开")
                 onClicked: page.confirmUnpair()
             }
-            IconButton {
+            SettingsRowAction {
                 visible: page.confirmingUnpair
                 objectName: "edgeUnpairCancel"
                 iconName: "s_close"
@@ -254,7 +255,7 @@ ColumnLayout {
                         ? Theme.foreground : Theme.warning
             // 动作图标取清单里的 s_refresh（s_search 不在规范 §五 清单内），
             // 按钮文案已经写清是「扫描局域网」。
-            IconButton {
+            SettingsRowAction {
                 objectName: "edgeDiscoverButton"
                 iconName: "s_refresh"
                 label: edgeDiscovery.scanning ? I18n.t("扫描中…") : I18n.t("扫描局域网")
@@ -274,7 +275,7 @@ ColumnLayout {
                 CarButton {
                     objectName: "pairWithEdge"
                     compact: true
-                    text: I18n.t("配对此边")
+                    text: I18n.t("配对此设备")
                     onClicked: page.beginPairing(modelData)
                 }
             }
@@ -287,7 +288,7 @@ ColumnLayout {
             visible: page.pairAddress !== ""
             showDivider: true
             iconName: "s_link"
-            title: I18n.t("配对此边")
+            title: I18n.t("配对此设备")
             value: page.pairAddress
         }
 
@@ -388,6 +389,7 @@ ColumnLayout {
     SettingsSection {
         Layout.fillWidth: true
         title: I18n.t("连通性")
+        iconName: "s_wifi"
 
         SettingsRow {
             // 图标集里没有 s_signal_high/s_signal_zero，原来两个分支都会渲染成

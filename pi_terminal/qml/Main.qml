@@ -161,8 +161,14 @@ ApplicationWindow {
             modulePageHost.setContainer(adviceModuleHost)
             const ok = modulePageHost.load(Qt.url(pageUrl),
                                            connectionManager.pageProvider.model(instance),
-                                           {background:Theme.background, surface:Theme.surface,
-                                            foreground:Theme.foreground, accent:Theme.accent,
+                                           {background:Theme.surface, surface:Theme.surfaceContainerLow,
+                                            surfaceContainerHigh:Theme.surfaceContainerHigh,
+                                            foreground:Theme.surfaceInk, accent:Theme.accent,
+                                            error:Theme.error, radius:Theme.shapeMedium,
+                                            fontState:Theme.fontState, fontDesc:Theme.fontDesc,
+                                            fontGroup:Theme.fontGroup,
+                                            space1:Theme.space1, space2:Theme.space2,
+                                            space3:Theme.space3, space4:Theme.space4,
                                             scale:win.uiScale})
             // load 成功与否、页面自然高度是否为 0，是"面板开了但空白"的两个分叉：
             // 前者是 QML 加载失败，后者是容器/宽度没同步。日志分开记，便于定位。
@@ -183,8 +189,8 @@ ApplicationWindow {
         interval:300;repeat:false
         onTriggered: {
             adviceDemoLoader.active = false
-            if (typeof moduleLoader !== "undefined" && moduleLoader)
-                modulePageHost.setContainer(moduleLoader)
+            if (moduleHostItem)
+                modulePageHost.setContainer(moduleHostItem)
         }
     }
     function debugOpenNumberPad() { openNumberPad(null) }
@@ -799,7 +805,12 @@ ApplicationWindow {
         if(spec.wallpaper)systemTools.setWallpaper(spec.wallpaper)
         if(spec.resetWallpaper)systemTools.setWallpaper("")
         repairBackdropOnly=!!spec.backdrop;repairRawWallpaper=!!spec.raw;repairRawDefault=!!spec.rawDefault;repairRawQuickBlur=!!spec.rawQuickBlur;repairRawAppBlur=!!spec.rawAppBlur
-        if(spec.voiceTest) systemTools.setVoiceTestMode(true)
+        if(spec.voiceTest){
+            systemTools.setVoiceTestMode(true)
+            // 截图回归把测试音色打开后必须复位，否则「彩蛋」会永久留在用户配置里
+            // （默认值是 false，之前每次跑回归都会把它写成 true）。
+            Qt.application.aboutToQuit.connect(function(){systemTools.setVoiceTestMode(false)})
+        }
         if(spec.eggPopup) Qt.callLater(function(){voiceTestConfirm.open()})
         if(spec.page) auditPage(spec.page)
         if(spec.cacheMaximized)appMaximized=true
@@ -825,6 +836,43 @@ ApplicationWindow {
         if(spec.quickPanel)showDevicePanel(false)
         if(spec.volumePanel){showDevicePanel(false);findControl(devicePanel.contentItem,"quickVolumeTile").clicked()}
         if(spec.soundSettings)settingsQuery=systemTools.uiLanguage==="en"?"sound":"声音"
+        // 声音页两段（音量 / 语音与音色）：截图与审计直接落到第 2 段。
+        if(spec.voiceSettings)win.openSettingsCategory(3,1)
+        if(spec.cacheMaximized)appMaximized=true
+        if(spec.cacheLayout)cacheLayoutAuditTimer.start()
+        if(spec.usbScenario){
+            repairUsbDevices=[{id:"fixture1",name:"USB Music",mounted:true,location:"@usb/fixture1"},{id:"fixture2",name:"USB Photos",mounted:false,location:"@usb/fixture2"}]
+            if(spec.usbScenario==="insert"){usbInsertDialog.deviceName="USB Music";usbInsertDialog.deviceId="fixture1";usbInsertDialog.open()}
+        }
+        if(spec.musicScenario) Qt.callLater(function() { findControl(win.contentItem,"musicPlayerPage").auditMusicScenario(spec.musicScenario) })
+        if(spec.wallpaperAfterOpen){
+            if(!spec.page)auditPage(2)
+            Qt.callLater(function(){systemTools.setWallpaper(spec.wallpaperAfterOpen)})
+        }
+        if(spec.resetWallpaperAfterOpen){
+            if(!spec.page)auditPage(2)
+            Qt.callLater(function(){systemTools.setWallpaper("")})
+        }
+        if(spec.picker)findControl(win.contentItem,"wallpaperChoose").clicked()
+        if(spec.pickerNavigate){
+            wallpaperPicker.open()
+            repairPickerNavigationTimer.start()
+        }
+        if(spec.quickPanel)showDevicePanel(false)
+        if(spec.volumePanel){showDevicePanel(false);findControl(devicePanel.contentItem,"quickVolumeTile").clicked()}
+        if(spec.soundSettings)settingsQuery=systemTools.uiLanguage==="en"?"sound":"声音"
+        // 语音音色已并入设置「声音」页（单页铺开，无分段）：截图/审计不再走 route 13。
+        if(spec.voiceSettings){
+            // 声音分类现在只放音量，「语音与音色」是二级子项：截图/审计要点进去。
+            win.openSettingsCategory(3)
+            let voiceTries=0
+            const openVoiceDetail=function(){
+                const entry=findControl(win.contentItem,"voiceDetailOpen")
+                if(entry&&entry.clicked){entry.clicked();return}
+                if(++voiceTries<24)Qt.callLater(openVoiceDetail)
+            }
+            Qt.callLater(openVoiceDetail)
+        }
         if(spec.quickGlass)notices.insert(0,{title:"Preview notification",message:"Position-matched background blur",appName:"Terminal",iconName:"notifications",time:"12:00",read:true,important:false})
         if(spec.quickMedia) {
             auditPage(spec.quickMedia==="video"?10:9)
@@ -1117,6 +1165,16 @@ ApplicationWindow {
     property string appEntryId:""
     property bool appMinimized:false
     property bool appMaximized:false
+    // 默认全屏；长按标题栏切回可拖动窗口。
+    property bool appWindowed:false
+    // 媒体互斥：任一在播就暂停其它两个。
+    function pauseOtherMedia(source) {
+        const players=[musicPage,videoPage,tvPage]
+        for(let i=0;i<players.length;++i) {
+            const p=players[i]
+            if(p && p!==source && typeof p.pauseMedia==="function") p.pauseMedia()
+        }
+    }
     property bool videoFullscreen:false
     // 网页全屏（<video> 请求全屏等）与本地视频播放器的 videoFullscreen 是
     // 两套状态：前者由 WebEngine 的 fullScreenRequested 驱动、退出也由 Chromium
@@ -1160,9 +1218,24 @@ ApplicationWindow {
     property var settingsShellRef: null
     // 新显示页「选择图片」复用现有 wallpaperPicker，screenshot 回归里那条断言依赖它。
     function openWallpaperPicker() { wallpaperPicker.open() }
-    // 桌宠彩蛋菜单的宿主入口：旧「个性化」卡片的标题连点入口随旧设置栈删除，
-    // 现在由 PersonalizationSettingsPage 的「设置样式」分组标题连点 5 次调用。
-    function openPetEasterEggMenu() { petEasterEggMenu.open() }
+    // 桌宠彩蛋菜单的宿主入口：由「设置样式」分组标题连点 5 次调用。
+    // sx/sy 是点击点的窗口坐标；菜单贴着手指弹出，越界自动夹回屏内。
+    function openPetEasterEggMenu(sx, sy) {
+        const mw = petEasterEggMenu.width
+        // Menu 打开前 implicitHeight 还是 0，按两条 48dp 菜单项估个高度。
+        const mh = petEasterEggMenu.implicitHeight > 0 ? petEasterEggMenu.implicitHeight : 120
+        let px = Number(sx), py = Number(sy)
+        if (isFinite(px) && isFinite(py)) {
+            px = px - mw / 2
+            py = py + Theme.gap / 2
+        } else {
+            px = (win.width - mw) / 2
+            py = (win.height - mh) / 2
+        }
+        petEasterEggMenu.x = Math.max(Theme.gap / 2, Math.min(px, win.width - mw - Theme.gap / 2))
+        petEasterEggMenu.y = Math.max(Theme.gap / 2, Math.min(py, win.height - mh - Theme.gap / 2))
+        petEasterEggMenu.open()
+    }
     // 电源显示：桥板 MAX17043 遥测优先，未接电量计时回落到 sysfs。
     // 底栏、设备快捷设置面板、关于本机共用这一份，避免两处对不上。
     readonly property var powerDisplayStatus: {
@@ -1321,6 +1394,9 @@ ApplicationWindow {
     readonly property var timeSyncBackend: timeSync
     readonly property var alarmBackend: alarmEngine
     readonly property bool modulePageLoaded: modulePageHost.hasPage
+    // 模块页在 views/ModulePage.qml 里，这里转出它的页面容器给
+    // adviceShrinkTimer 把模块页挂回去。
+    readonly property Item moduleHostItem: modulePageLoader.item ? modulePageLoader.item.moduleHostItem : null
     property bool bridgeConnectedPromptShown: false
     property string moduleMessage: ""
     property var activeActions: []
@@ -1734,7 +1810,6 @@ ApplicationWindow {
                  10:{entryId:"video",title:I18n.t("视频播放器"),iconName:"play_arrow",accentColor:"#65c9bd",route:10,instance:"",ready:true},
                  11:{entryId:"tv",title:I18n.t("网络电视"),iconName:"tv",accentColor:"#ff7a59",route:11,instance:"",ready:true},
                  12:{entryId:"time",title:I18n.t("时间"),iconName:"schedule",accentColor:"#8f7bff",route:12,instance:"",ready:true},
-                 13:{entryId:"voice",title:I18n.t("语音音色"),iconName:"volume_up",accentColor:"#10b7a8",route:13,instance:"",ready:true},
                  14:{entryId:"weather",title:I18n.t("天气"),iconName:"wb_cloudy",accentColor:"#35a9ff",route:14,instance:"",ready:true}})[page]
         // 临时会话的权限边界：设置、连接管理、用户与权限仍然出现在主界面，
         // 但灰显、点开只弹"无权限"。灰显只是第一层，真正的拒绝在
@@ -1974,17 +2049,17 @@ ApplicationWindow {
         calcHistory = readCalcHistory()
         if (weatherEngineBackend) weatherEngineBackend.load()
     }
-    function saveNote(path) {
+    function saveNote(path, silent) {
         if (typeof systemTools === "undefined" || !systemTools) return false
         // 没给路径 = 存到当前用户的便签文件；给了路径 = 另存为（导出到 home）。
+        // silent = 自动保存：不播报（每 800ms 说一句会吵），状态行由 noteDirty 驱动。
         const exported = path && path.length > 0
         const rich = /\.html?$/i.test(exported ? path : "note.txt")
         const payload = documentFormatter.serialize(noteEditor.textDocument, rich)
         const ok = exported ? systemTools.write(path, payload)
                             : systemTools.userFileWrite("note.txt", payload)
         if (ok) {
-            notesStatus.text = I18n.t("便笺已保存")
-            announce(I18n.t("便笺已保存"))
+            if (!silent) announce(I18n.t("便笺已保存"))
             return true
         }
         notesStatus.text = I18n.t("保存失败：请检查写入权限、文件路径及 64 KiB 文本大小限制。")
@@ -2155,10 +2230,6 @@ ApplicationWindow {
         // 设置对访客放行：里面只保留「设备与模块」，用来断开/重试模块。
         return entry.restricted === true || entry.route === 3 || entry.route === 15
     }
-    function openVoiceSettings() {
-        // 语音音色已从主界面移入设置：从这里进入同一个二级页面（route 13）。
-        launch(builtin(13), width / 2, contentItem.height / 2)
-    }
     function launch(entry,x,y) {
         if(!entry)return false
         if (guestRestricted(entry)) { restrictedNotice.show(entry.title); return false }
@@ -2194,8 +2265,14 @@ ApplicationWindow {
             modulePageHost.setPackageId(connectionManager.modulePackageId(entry.instance))
             modulePageHost.load(Qt.url(connectionManager.pageProvider.page(entry.instance)),
                                 connectionManager.pageProvider.model(entry.instance),
-                                {background:Theme.background, surface:Theme.surface,
-                                 foreground:Theme.foreground, accent:Theme.accent,
+                                {background:Theme.surface, surface:Theme.surfaceContainerLow,
+                                 surfaceContainerHigh:Theme.surfaceContainerHigh,
+                                 foreground:Theme.surfaceInk, accent:Theme.accent,
+                                 error:Theme.error, radius:Theme.shapeMedium,
+                                 fontState:Theme.fontState, fontDesc:Theme.fontDesc,
+                                 fontGroup:Theme.fontGroup,
+                                 space1:Theme.space1, space2:Theme.space2,
+                                 space3:Theme.space3, space4:Theme.space4,
                                  scale:win.uiScale})
         }
         section=entry.route;appTitle=entry.title;appIcon=entry.iconName;appEntryId=entry.entryId
@@ -2829,14 +2906,74 @@ ApplicationWindow {
         for(let i=0;i<tabs.count;++i)savedTabs.push({address:tabs.get(i).address,pageTitle:tabs.get(i).pageTitle,privateMode:tabs.get(i).privateMode})
         viperBrowser.saveSession(savedTabs,browserTabs.currentIndex)
     }
+    // 关闭应用 = 页面回到初次打开：逐页清“临时 UI 状态”。
+    // 便笺正文 / 画布内容 / 计算器历史是按用户落盘的数据，媒体是后台播放，
+    // 都不在这里清（清了就是毁数据或停播）。
+    function resetPageScroll(item) {
+        const seen=[]
+        function visit(object) {
+            if(!object || seen.indexOf(object)>=0) return
+            seen.push(object)
+            // Flickable/ListView 才有 contentX/contentY；其它对象跳过。
+            if(object.contentY!==undefined)object.contentY=0
+            if(object.contentX!==undefined)object.contentX=0
+            const children=object.children
+            if(children)for(let i=0;i<children.length;++i)visit(children[i])
+        }
+        visit(item)
+    }
+    function resetPageState(route) {
+        switch(route) {
+        case 3:
+            folder="";filesRecent=false;fileFilter="";fileSelection=""
+            fileHistory=[""];fileHistoryIndex=0;fileSearchVisible=false
+            resetPageScroll(filesFlick);break
+        case 6:
+            calcScientific=false
+            resetPageScroll(calculatorFlick);break
+        case 7:
+            paintRedo=[];paintColor="#13283d";paintSize=6
+            paintEraser=false;paintRectangle=false
+            resetPageScroll(paintFlick);break
+        case 8:
+            // 正文保留：未保存的输入不静默丢弃；只复位光标、选区与滚动。
+            noteEditor.cursorPosition=0;noteEditor.select(0,0)
+            resetPageScroll(notesFlick);break
+        case 9:
+            musicPage.mode="offline";musicPage.folder="";musicPage.playlistOffset=0
+            musicPage.searchText=""
+            closePopupsUnder(musicPage)
+            resetPageScroll(musicPage);break
+        case 10:
+            videoPage.folder="";videoPage.pageIndex=0
+            videoPage.setFullscreen(false)
+            resetPageScroll(videoPage);break
+        case 11:
+            tvPage.browsing=false;tvPage.searchText=""
+            tvPage.setFullscreen(false)
+            closePopupsUnder(tvPage)
+            resetPageScroll(tvPage);break
+        case 12:
+            timePage.tab=0
+            resetPageScroll(timePage);break
+        case 14:
+            weatherPage.searchText=""
+            // 地点弹层是普通 Item（不是 Popup），closePopupsUnder 关不到它。
+            weatherPage.closePlaceDialog()
+            resetPageScroll(weatherPage);break
+        }
+    }
     function closeApp() {
         if(phase==="home" || phase==="closing")return
+        resetPageState(section)
         closeAuxiliaryPanels(true)
         if(browserVideoOpened || browserVideoSession)endBrowserVideoSession()
         // 关应用先收键盘：否则焦点对象随页面隐藏，键盘还挂着并继续往里打字。
         dismissScreenKeyboard()
         // 关闭 = 彻底停止：电视立即停播并释放解码器，不靠 active 变化兜底。
         if(section===11) tvPage.stopPlayback()
+        // 音乐同理：停播并清掉 source，快捷面板的 MusicCard 才会消失。
+        if(section===9) musicPage.stopMedia()
         saveBrowserSession()
         zoomAnimation.stop();phase="closing";zoomAnimation.to=0;zoomAnimation.duration=200;zoomAnimation.easing.type=Easing.InCubic;zoomAnimation.restart()
     }
@@ -2875,8 +3012,13 @@ ApplicationWindow {
                 modulePageHost.setNetworkInstance(activeSession)
                 modulePageHost.setPackageId(connectionManager.modulePackageId(activeSession))
                 modulePageHost.load(Qt.url(page), model,
-                {background:Theme.background, surface:Theme.surface,
-                 foreground:Theme.foreground, accent:Theme.accent, scale:win.uiScale})
+                {background:Theme.surface, surface:Theme.surfaceContainerLow,
+                 surfaceContainerHigh:Theme.surfaceContainerHigh,
+                 foreground:Theme.surfaceInk, accent:Theme.accent, error:Theme.error,
+                 radius:Theme.shapeMedium, fontState:Theme.fontState,
+                 fontDesc:Theme.fontDesc, fontGroup:Theme.fontGroup,
+                 space1:Theme.space1, space2:Theme.space2,
+                 space3:Theme.space3, space4:Theme.space4, scale:win.uiScale})
             }
             else { activeSession="";activeActions=[];moduleMessage="";section=0;phase="home";updateTaskState();return }
         }
@@ -3000,11 +3142,8 @@ ApplicationWindow {
         if (!trustDialog.opened) return
         connectionManager.trust(trustItem.instance,false); trustDialog.close()
     }
-    function openVoicePage() {
-        launch(builtin(13), width/2, contentItem.height/2)
-    }
-    // 语音播报的输出设备/测试音色确认浮层仍挂在 Main（Overlay 全局层），
-    // 由「语音音色」页通过 hostWindow 调用；设置页不再持有语音播报配置。
+    // 语音播报的输出设备/测试音色确认浮层挂在 Main（Overlay 全局层），
+    // 由设置「声音」页通过 hostWindow 调用。
     function openAudioOutputPopup() {
         audioOutputPopup.open()
     }
@@ -3686,10 +3825,13 @@ ApplicationWindow {
     ListModel { id: homeCards }
     ListModel {id:recentApps}
     ListModel {id:notices}
+    // 模块每条消息都会发 cardsChanged（xiotian 这类流式页面每秒几十次），
+    // 原来每次都全量跑 syncCards()。合并到 120 ms 一次，状态最多晚一帧。
+    Timer { id:cardsCoalesce; interval:120; repeat:false; onTriggered:syncCards() }
     Connections {
         target: connectionManager
         function onCardsChanged() {
-            syncCards()
+            if(!cardsCoalesce.running) cardsCoalesce.start()
             for (let row of connectionManager.cards) if (row.instance===activeSession) moduleMessage=row.message
         }
         function onTrustRequired(instance,title,permissions) { trustQueue.push({instance:instance,title:title,permissions:permissions}); showNextTrust() }
@@ -3871,12 +4013,12 @@ ApplicationWindow {
     // 天气状态同样活在页面之外：切换页面不会丢数据，设置页与天气页共用一份地点/缓存。
     WeatherEngine {id:weatherEngineBackend;objectName:"weatherEngine";active:win.section===14 && win.phase!=="home"}
 
+    // 底栏不再用 visible 切换（那会瞬间消失、没法做动画），改为高度收放。
+    readonly property bool dockShown:!win.repairBackdropOnly && !win.videoFullscreen && !win.webFullscreen && (win.section===0 || win.appMinimized)
     footer:StatusDock {
         id:statusDock
         adviceUnread:(typeof hypervisorClient!=="undefined"&&hypervisorClient)?hypervisorClient.adviceUnreadCount:0
         onAdviceWidgetsRequested:adviceWidgetPanel.opened=!adviceWidgetPanel.opened
-        // 网页全屏时底部状态栏同样让位，否则网页内容区被它压掉一截。
-        visible:!win.repairBackdropOnly && !win.videoFullscreen && !win.webFullscreen
         status:win.powerDisplayStatus
         recentModel:openTasks;unread:unreadNotifications;clock:clockText;appOpen:phase!=="home";activeEntryId:appEntryId
         alarmActive:alarmEngine.hasEnabledAlarms
@@ -3886,6 +4028,9 @@ ApplicationWindow {
         onAlarmsRequested:win.openAlarms()
         onRecentRequested:function(entry){switchTask(entry)}
     }
+    // 底栏现在常驻，只靠高度收放隐藏，它的 visible 不再代表「在桌面上」。
+    // 桌宠原来靠 hostStatusDock.visible 判断是否该出现，这里给一份等价的门控。
+    QtObject { id:petDockGate; property bool visible:win.dockShown }
     Loader {
         id:desktopPetLoader
         objectName:"desktopPetLoader"
@@ -3901,7 +4046,7 @@ ApplicationWindow {
         // ids (notably `win`) resolving inside that component.
         onLoaded: {
             item.hostWindow = win
-            item.hostStatusDock = statusDock
+            item.hostStatusDock = petDockGate
             item.hostPetManager = petManager
             item.hostPetMenu = petEasterEggMenu
             item.hostTrustDialog = trustDialog
@@ -4058,7 +4203,7 @@ ApplicationWindow {
                 x:Theme.margin;y:Theme.margin
                 width:Math.max(240,parent.width-Theme.margin*2)
                 spacing:Theme.gap/2
-                IconButton {objectName:"adviceModuleBack";iconName:"s_chevron_left";label:I18n.t("返回");onClicked:win.closeAdviceModule()}
+                IconButton {objectName:"adviceModuleBack";iconName:"arrow_back";label:I18n.t("返回");onClicked:win.closeAdviceModule()}
                 CarText {Layout.fillWidth:true;fontPixelSize:Theme.fontGroup;font.weight:Font.DemiBold
                          elide:Text.ElideRight;text:adviceModulePanel.moduleTitle}
             }
@@ -4149,14 +4294,20 @@ ApplicationWindow {
         // 建议面板展开时，应用让出左半（真全屏除外）：收起宽度让内部页面自己重排，
         // 不做整体缩放，否则字号会跟着减半。最大化状态下同样让位——否则会被面板盖住。
         readonly property bool adviceDodge:adviceWidgetPanel.opened && !videoFullscreen && !webFullscreen
-        x:videoFullscreen || webFullscreen?0
-          :adviceDodge?adviceWidgetPanel.width
-          :appMaximized || narrow?0:win.width*0.08
-        y:videoFullscreen || webFullscreen || appMaximized || narrow?0:win.contentItem.height*0.06
-        width:videoFullscreen || webFullscreen?win.width
-              :adviceDodge?(win.width-adviceWidgetPanel.width)
-              :appMaximized || narrow?win.width:win.width*0.84
-        height:videoFullscreen || webFullscreen || appMaximized || narrow?win.contentItem.height:win.contentItem.height*0.84
+        readonly property bool dodge:adviceDodge && !videoFullscreen && !webFullscreen
+        readonly property bool fullBleed:videoFullscreen || webFullscreen || (!win.appWindowed && !dodge)
+        x:fullBleed?0
+          :dodge?adviceWidgetPanel.width
+          :narrow?0:win.width*0.08
+        y:fullBleed?0
+          :dodge?0
+          :win.contentItem.height*0.06
+        width:fullBleed?win.width
+              :dodge?(win.width-adviceWidgetPanel.width)
+              :win.width*0.84
+        height:fullBleed?win.contentItem.height
+              :dodge?win.contentItem.height
+              :win.contentItem.height*0.84
         visible:section!==0 && !appMinimized;enabled:phase==="open";opacity:openProgress
         // 二级页从 pages 右缘滑入时仍属于 appShell；不裁切会让页面的右半截
         // 在应用窗口外再画一份，随缩放看起来像"上一个菜单闪了一下"。
@@ -4174,20 +4325,30 @@ ApplicationWindow {
              preblurred:windowBlurCache.ready
              sourceRect:windowBlurCache.ready?Qt.rect(windowBackdrop.sourceRect.x/windowBlurCache.activeTexture.width,windowBackdrop.sourceRect.y/windowBlurCache.activeTexture.height,windowBackdrop.sourceRect.width/windowBlurCache.activeTexture.width,windowBackdrop.sourceRect.height/windowBlurCache.activeTexture.height):Qt.rect(0,0,1,1)
              visible:!repairRawAppBlur;levels:efficientRendering?2:4;resolutionScale:windowBlurCache.ready?windowBlurCache.activeTexture.resolutionScale:efficientRendering?0.25:0.5;strength:2;cornerRadius:Theme.shapeExtraLarge}
-        Rectangle {objectName:"windowTint";anchors.fill:parent;color:Theme.background;opacity:systemTools.moduleOpacity;radius:Theme.shapeExtraLarge}
+        Rectangle {objectName:"windowTint";anchors.fill:parent;color:Theme.background;opacity:systemTools.moduleOpacity;radius:appShell.fullBleed?0:Theme.shapeExtraLarge}
         Item {
              anchors.fill:parent;anchors.margins:videoFullscreen || webFullscreen?0:Math.max(win.edge,Theme.shapeExtraLarge+Theme.gap/2)
              // 网页全屏时连标题栏一起让位：只在 <video> 内容上留出整块视口。
              RowLayout {id:windowTitleBar;objectName:"windowTitleBar"
-                // 浏览器页整条不渲染：省下的 Theme.hit 全部给网页视口。
-                // 关闭/最小化/最大化已挪进浏览器地址栏行（见 browserPage 内）。
+                // 浏览器页整条不渲染（它有自己的地址栏行）；
+                // 其余 section 共用同一条应用栏，页面不再各自带返回按钮。
                 visible:!videoFullscreen && !webFullscreen && win.section!==2
-                anchors.left:parent.left;anchors.right:parent.right;anchors.top:parent.top;height:Theme.hit;spacing:Theme.gap
-                 AppIcon {visible:!narrow;iconName:appIcon;accentColor:({browser:"#4fd4a4",files:"#ffbd54",settings:"#4c9dff",calculator:"#ff9d37",paint:"#ff6584",notes:"#36c8db",music:"#d889e8",video:"#65c9bd"})[appEntryId] || "#85deff";Layout.preferredWidth:36*uiScale;Layout.preferredHeight:36*uiScale}
+                anchors.left:parent.left;anchors.right:parent.right;anchors.top:parent.top;height:Theme.hit;spacing:Theme.space2
+                // M3 顶部应用栏：返回键只在全屏态出现（窗口化时关闭键负责回主页）。
+                IconButton {objectName:"appBackButton";iconName:"arrow_back";label:I18n.t("返回主页");visible:!win.appWindowed;onClicked:{announce(I18n.t("返回主页"));closeApp()}}
+                 AppIcon {visible:!narrow;iconName:appIcon;accentColor:({browser:"#4fd4a4",files:"#ffbd54",settings:"#4c9dff",calculator:"#ff9d37",paint:"#ff6584",notes:"#36c8db",music:"#d889e8",video:"#65c9bd"})[appEntryId] || "#85deff";Layout.preferredWidth:28*uiScale;Layout.preferredHeight:28*uiScale}
                 CarText {text:appTitle;heading:true;Layout.fillWidth:true;maximumLineCount:1;elide:Text.ElideRight}
-                IconButton {visible:!narrow;iconName:"minimize";label:I18n.t("最小化应用窗口");onClicked:minimizeApp()}
-            IconButton {visible:!narrow;iconName:appMaximized?"close_fullscreen":"fullscreen";label:appMaximized?I18n.t("恢复应用窗口"):I18n.t("最大化应用窗口");onClicked:toggleMaximize()}
-                IconButton {objectName:"closeAppButton";iconName:"close";label:I18n.t("关闭当前应用");onClicked:{announce(I18n.t("关闭当前应用"));closeApp()}}
+                IconButton {visible:win.appWindowed && !narrow;iconName:"minimize";label:I18n.t("最小化应用窗口");onClicked:minimizeApp()}
+                IconButton {objectName:"closeAppButton";iconName:appWindowed?"fullscreen":"crop_square";label:appWindowed?I18n.t("恢复全屏"):I18n.t("窗口化");onClicked:win.appWindowed=!win.appWindowed}
+                // 全屏态不显示关闭：返回即关闭，避免两处重复。
+                IconButton {visible:win.appWindowed;iconName:"close";label:I18n.t("关闭当前应用");onClicked:{announce(I18n.t("关闭当前应用"));closeApp()}}
+                MouseArea {
+                    // 长按标题栏空白处 = 窗口化/全屏切换（按钮区域不覆盖）。
+                    Layout.fillWidth:true
+                    Layout.fillHeight:true
+                    pressAndHoldInterval:450
+                    onPressAndHold:win.appWindowed=!win.appWindowed
+                }
             }
             StackLayout {
         id:pages;anchors.left:parent.left;anchors.right:parent.right;anchors.top:videoFullscreen || webFullscreen || win.section===2?parent.top:windowTitleBar.bottom;anchors.bottom:parent.bottom;anchors.topMargin:videoFullscreen || webFullscreen || win.section===2?0:Theme.gap;currentIndex:Math.max(0,win.section-1)
@@ -4419,7 +4580,9 @@ ApplicationWindow {
                         }
                     }
                     IconButton {objectName:"browserMinimize";visible:!narrow;iconName:"minimize";label:I18n.t("最小化应用窗口");onClicked:minimizeApp()}
-                    IconButton {objectName:"browserMaximize";visible:!narrow;iconName:appMaximized?"close_fullscreen":"fullscreen";label:appMaximized?I18n.t("恢复应用窗口"):I18n.t("最大化应用窗口");onClicked:toggleMaximize()}
+                    // 与标题栏共用 appWindowed（false=全屏）：窗口按钮的状态直接
+                    // 跟几何走，不再读 appMaximized，否则切应用后会显示反状态。
+                    IconButton {objectName:"browserMaximize";visible:!narrow;iconName:appWindowed?"close_fullscreen":"fullscreen";label:appWindowed?I18n.t("恢复应用窗口"):I18n.t("最大化应用窗口");onClicked:win.appWindowed=!win.appWindowed}
                     Menu {
                         id:browserMoreMenu;objectName:"browserMoreMenu";parent:Overlay.overlay
                         width:Math.min(320,win.width-24);padding:8;margins:8
@@ -5373,12 +5536,12 @@ ApplicationWindow {
                             return fileScroll.availableHeight
                         }
                         height:measuredContentHeight
-                    GridLayout { id:fileGrid;visible:fileGridView; width:fileScroll.availableWidth; columnSpacing:Theme.gap; rowSpacing:Theme.gap; columns:Math.max(1,Math.floor((width+Theme.gap)/(128*uiScale)))
+                    GridLayout { id:fileGrid;visible:fileGridView; width:fileScroll.availableWidth; columnSpacing:Theme.gap; rowSpacing:Theme.gap; columns:Math.max(1,Math.floor((width+Theme.gap)/(150*uiScale)))
                         Repeater { model:filteredFileRows
-                            Item { required property var modelData; Layout.fillWidth:true; Layout.preferredWidth:112*uiScale; Layout.preferredHeight:136*uiScale
+                            Item { required property var modelData; Layout.fillWidth:true; Layout.preferredWidth:140*uiScale; Layout.preferredHeight:124*uiScale
                                 Column { anchors.fill:parent; spacing:8*uiScale
                                 FileThumbnail { anchors.horizontalCenter:parent.horizontalCenter; entry:modelData; relative:modelData.relative || ((folder?folder+"/":"")+modelData.name); fallback:fileIcon(modelData); width:52*uiScale; height:52*uiScale }
-                                    Text { width:parent.width; text:modelData.name; color:Theme.foreground; font.pointSize:Theme.body; horizontalAlignment:Text.AlignHCenter; wrapMode:Text.Wrap;elide:Text.ElideMiddle; maximumLineCount:2 }
+                                    Text { width:parent.width; text:modelData.name; color:Theme.foreground; font.pointSize:Theme.body; horizontalAlignment:Text.AlignHCenter; wrapMode:Text.NoWrap; elide:Text.ElideMiddle; maximumLineCount:1 }
                                 }
                                 Rectangle { anchors.fill:parent; z:-1; radius:Theme.shapeSmall; color:fileSelection===(modelData.relative||modelData.name)?Theme.raised:"transparent" }
                                 // 选中态不能只靠背景色：z:-1 的那层会被缩略图和文件名压住，
@@ -5679,82 +5842,14 @@ ApplicationWindow {
         }
             }
         }
-        Flickable {
-            id:functionFlick;objectName:"functionPage";clip:true;contentWidth:width;contentHeight:functionColumn.implicitHeight
-            boundsBehavior:Flickable.StopAtBounds;flickableDirection:Flickable.VerticalFlick
-            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
-            ColumnLayout {
-                id:functionColumn;width:functionFlick.width;spacing:Theme.gap
-                Flow {
-                    id:moduleActions;Layout.fillWidth:true;spacing:Theme.gap
-                    visible:activeActions.some(function(action){return ["open","start","stop","request_disconnect","drop_link","stale_data"].indexOf(action)<0})
-                    Repeater {model:activeActions.filter(function(action){return ["start","stop","request_disconnect","drop_link","stale_data"].indexOf(action)<0});IconButton {
-                        required property string modelData
-                        // 模块声明的动作走 GUI 白名单入口（§8.4）：
-                        // 未知动作仍显示原名，但参数范围由模块侧再校验。
-                        // 动作名 → 图标/文案。表里没有的会退回 "extension" 立方体
-                        // 加英文原名（能点，但观感很差），所以新增动作时记得补。
-                        iconName:({frame:"photo_camera",reset:"refresh",increment:"add",
-                                   decrement:"remove",arm:"check",disarm:"link_off",
-                                   mute:"volume_off",unmute:"volume_up",
-                                   enable:"play_arrow",disable:"stop",
-                                   sync:"sync"})[modelData] || "extension"
-                        label:({frame:I18n.t("采集单帧"),reset:I18n.t("复位"),
-                                increment:I18n.t("加一"),decrement:I18n.t("减一"),
-                                arm:I18n.t("布防"),disarm:I18n.t("撤防"),
-                                mute:I18n.t("静音"),unmute:I18n.t("取消静音"),
-                                enable:I18n.t("启用监测"),disable:I18n.t("停用监测"),
-                                sync:I18n.t("立即同步")})[modelData] || modelData
-                        visible:modelData!=="open";onClicked:connectionManager.action(activeSession,modelData)
-                    }}
-                }
-                // §0.7：模块页由 modulePageHost 在独立 QQmlEngine 里创建，
-                // 根对象以子项形式挂进这个容器，宿主对象不在它的 context 里。
-                Item {
-                    id:moduleLoader;objectName:"moduleFunctionLoader"
-                    Layout.fillWidth:true
-                    // 高度只用页面自己声明的自然高度：原来用 childrenRect.height 是
-                    // 循环依赖（容器高度 ← 页面 childrenRect ← 容器 setHeight 给的高度），
-                    // 实测会塌到 ~280，页面下半截（历史/建议）直接看不见。
-                    // 页面没声明时给 400 兜底，外层 Flickable 负责滚动。
-                    Layout.preferredHeight: modulePageHost.pageHeight > 0
-                                            ? modulePageHost.pageHeight
-                                            : Math.max(400, modulePageError.implicitHeight + Theme.gap * 2)
-                    Component.onCompleted:modulePageHost.setContainer(moduleLoader)
-                    Connections {
-                        target:modulePageHost
-                        function onPageChanged() {
-                            if (modulePageHost.page)
-                                modulePageHost.setContainer(moduleLoader)
-                        }
-                    }
-                    // 模块页面加载失败时不能只留白：给出可读错误与出口。
-                    Column {
-                        id:modulePageError
-                        anchors.centerIn: parent
-                        width: Math.min(parent.width - Theme.margin * 2, 560 * Theme.scaleFactor)
-                        spacing: Theme.gap / 2
-                        visible: !modulePageHost.hasPage && modulePageHost.lastError.length > 0
-                        CarText {
-                            width: parent.width
-                            text: I18n.t("模块页面加载失败")
-                            color: Theme.warning
-                            fontPixelSize: Theme.fontLabel
-                            horizontalAlignment: Text.AlignHCenter
-                        }
-                        CarText {
-                            width: parent.width
-                            text: modulePageHost.lastError
-                            color: Theme.outline
-                            fontPixelSize: Theme.fontCaption
-                            wrapMode: Text.WrapAnywhere
-                            maximumLineCount: 6
-                            elide: Text.ElideRight
-                            horizontalAlignment: Text.AlignHCenter
-                        }
-                    }
-                }
-            }
+        Loader {
+            id:modulePageLoader
+            Layout.fillWidth:true
+            Layout.fillHeight:true
+            // 模块页照旧常驻创建：modulePageHost 在启动阶段就要有容器可挂。
+            asynchronous:false
+            source:"ModulePage.qml"
+            onLoaded:item.host=win
         }
         Flickable {
             id:calculatorFlick;objectName:"calculatorPage";clip:true;contentWidth:width
@@ -5769,67 +5864,75 @@ ApplicationWindow {
             readonly property bool calcNarrow: !calcTwoPane && width < 640
             contentHeight: calcNarrow ? calcGrid.implicitHeight : height
             interactive: calcNarrow && contentHeight > height + 1
-            // 窄宽时键盘区的确定高度：44dp 是手指还能稳定点到的下限（与按键的
-            // Layout.minimumHeight 同一个数字）。给死高度是为了让 GridLayout 的
-            // implicitHeight 可信，否则外层 Flickable 算不出该滚多少。
-            readonly property real calcKeyMinHeight: 44 * uiScale
-            readonly property real calcScienceKeyHeight: Math.max(Theme.hit, 48 * uiScale)
-            readonly property real calcKeypadHeight: 5 * calcKeyMinHeight + 4 * (Theme.gap / 4)
+            // 窄宽时键盘区的确定高度：按键高度 = preferredHeight（48/56dp 档），
+            // 给死高度是为了让 GridLayout 的 implicitHeight 可信，否则外层 Flickable 算不出该滚多少。
+            readonly property real calcKeyHeight: Math.max(48, 56 * uiScale)
+            readonly property real calcScienceKeyHeight: Math.max(48, 56 * uiScale)
+            readonly property real calcKeypadHeight: 5 * calcKeyHeight + 4 * (Theme.gap / 4)
                 + (win.calcScientific ? 2 * calcScienceKeyHeight + Theme.gap / 4 + Theme.gap / 2 : 0)
+
+            // 底色铺满可视区：直接放进 Flickable 的内容坐标会跟着滚走，用 contentY 钉住。
+            readonly property color calcBackdrop: "#0f3155"
+            // 不铺不透明蓝：appShell 底下已经是一层预模糊背景，这里只叠 45% 的蓝
+            // 做冷色倾向，外圈就是"模糊底"而不是一块死蓝色。
+            Rectangle { width: calculatorFlick.width; height: calculatorFlick.height; y: calculatorFlick.contentY; color: calculatorFlick.calcBackdrop; opacity: 0.45; z: -1 }
 
             GridLayout {
                 id:calcGrid
-                anchors.left:parent.left
-                anchors.right:parent.right
+                // 整块居中并收窄：上限 960×uiScale（1024×600 下 720），
+                // 键盘占左 60%，右侧一列放显示卡 + 历史卡。
+                width: Math.min(calculatorFlick.width, 960 * uiScale)
+                anchors.horizontalCenter: parent.horizontalCenter
                 anchors.top:parent.top
-                // 双栏：铺满可视区（与原实现一致）；窄宽：按内容高度排，超出交给外层滚。
                 height: calculatorFlick.calcNarrow ? implicitHeight : calculatorFlick.height
                 columns: calculatorFlick.calcTwoPane ? 2 : 1
                 columnSpacing: Theme.gap
                 rowSpacing: Theme.gap
 
-                // ---------------- 显示区：模式切换 + 表达式 / 结果 ----------------
-                ColumnLayout {
+                // ---------------- 显示区：双栏时右列上格 ----------------
+                // 双栏：键盘跨两行占满左 60%，右列上显示卡、下历史卡，同列同宽
+                // 上下对齐。单栏：显示 → 键盘 → 历史，仍可滚动。
+                Rectangle {
                     Layout.fillWidth: true
-                    // 双栏时在第二列第一行；窄宽时排在最上面。
                     Layout.row: 0
                     Layout.column: calculatorFlick.calcTwoPane ? 1 : 0
-                    spacing: Theme.gap
-                    // 模式切换放在显示栏顶部：它属于「看/改模式」而不是键盘的一部分，
-                    // 放在键盘列会直接吃掉两行按键的高度。
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: Theme.gap / 2
-                        CarButton {
-                            objectName: "calcModeBasic"
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: 40 * uiScale
-                            text: I18n.t("常规")
-                            checked: !win.calcScientific
-                            onClicked: win.calcScientific = false
-                        }
-                        CarButton {
-                            objectName: "calcModeScientific"
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: 40 * uiScale
-                            text: I18n.t("科学")
-                            checked: win.calcScientific
-                            onClicked: win.calcScientific = true
-                        }
-                    }
+                    Layout.columnSpan: 1
+                    Layout.preferredHeight: Math.max(110 * uiScale, calcModeRow.implicitHeight + calcResultText.implicitHeight + Theme.gap * 2)
+                    color: Theme.surfaceContainerLow
+                    radius: Theme.shapeLarge
+                    border.width: 1
+                    border.color: Theme.outlineVariant
 
-                    Rectangle {
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: Math.max(120 * uiScale, calcResultText.implicitHeight + Theme.gap * 3)
-                        color: Theme.surface
-                        radius: Theme.shapeLarge
-                        ColumnLayout {
-                            anchors.fill: parent
-                            anchors.margins: Theme.gap * 0.75
-                            spacing: 0
+                    ColumnLayout {
+                        anchors.fill: parent
+                        anchors.margins: Theme.gap * 0.75
+                        spacing: Theme.gap / 4
+
+                        RowLayout {
+                            id: calcModeRow
+                            Layout.fillWidth: true
+                            spacing: Theme.gap / 2
+                            CarButton {
+                                objectName: "calcModeBasic"
+                                Layout.preferredWidth: 88 * uiScale
+                                Layout.preferredHeight: 40
+                                text: I18n.t("常规")
+                                checked: !win.calcScientific
+                                onClicked: win.calcScientific = false
+                            }
+                            CarButton {
+                                objectName: "calcModeScientific"
+                                Layout.preferredWidth: 88 * uiScale
+                                Layout.preferredHeight: 40
+                                text: I18n.t("科学")
+                                checked: win.calcScientific
+                                onClicked: win.calcScientific = true
+                            }
+                            Item { Layout.fillWidth: true }
                             CarText {
                                 id: calcExprText
-                                Layout.fillWidth: true
+                                Layout.alignment: Qt.AlignVCenter
+                                Layout.maximumWidth: parent.width * 0.6
                                 text: calcExpression.length > 0 ? calcExpression : " "
                                 horizontalAlignment: Text.AlignRight
                                 subdued: true
@@ -5837,33 +5940,34 @@ ApplicationWindow {
                                 elide: Text.ElideLeft
                                 maximumLineCount: 1
                             }
-                            Text {
-                                id: calcResultText
-                                Layout.fillWidth: true
-                                Layout.fillHeight: true
-                                text: calcDisplay
-                                color: Theme.foreground
-                                font.pointSize: 34 * uiScale
-                                font.weight: Font.DemiBold
-                                horizontalAlignment: Text.AlignRight
-                                verticalAlignment: Text.AlignVCenter
-                                elide: Text.ElideLeft
-                                maximumLineCount: 1
-                            }
+                        }
+                        Text {
+                            id: calcResultText
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            text: calcDisplay
+                            color: Theme.foreground
+                            // 字号跟卡片宽度走：用高度会和上方 preferredHeight 里的
+                            // implicitHeight 形成绑定循环。
+                            font.pixelSize: Math.max(34, Math.min(64, width * 0.18))
+                            font.weight: Font.DemiBold
+                            horizontalAlignment: Text.AlignRight
+                            verticalAlignment: Text.AlignVCenter
+                            elide: Text.ElideLeft
+                            maximumLineCount: 1
                         }
                     }
                 }
 
                 // ---------------- 键盘区：科学排 + 基础键盘 ----------------
                 ColumnLayout {
-                    // 计算区在左：固定宽度，剩下的给显示区。
+                    // 双栏时跨两行占满左列，高度由 GridLayout 撑满，按键随之放大。
                     Layout.fillWidth: !calculatorFlick.calcTwoPane
-                    // 双栏时跨两行撑满；窄宽时按固定内容高度给，不跟显示区抢高度。
-                    Layout.fillHeight: calculatorFlick.calcTwoPane
+                    Layout.fillHeight: true
                     Layout.row: calculatorFlick.calcTwoPane ? 0 : 1
                     Layout.column: 0
                     Layout.rowSpan: calculatorFlick.calcTwoPane ? 2 : 1
-                    Layout.preferredWidth: calculatorFlick.calcTwoPane ? calculatorFlick.width * 0.55 : -1
+                    Layout.preferredWidth: calculatorFlick.calcTwoPane ? calcGrid.width * 0.60 : -1
                     Layout.preferredHeight: calculatorFlick.calcTwoPane ? -1 : calculatorFlick.calcKeypadHeight
                     spacing: Theme.gap / 2
                     // 科学函数：4×2 大键，只在科学模式出现（常规模式下整块收起，
@@ -5881,7 +5985,7 @@ ApplicationWindow {
                                 id: scienceKey
                                 required property string modelData
                                 Layout.fillWidth: true
-                                Layout.preferredHeight: Math.max(Theme.hit, 48 * uiScale)
+                                Layout.preferredHeight: Math.max(48, 56 * uiScale)
                                 text: modelData
                                 font.pointSize: Theme.body
                                 Accessible.name: I18n.t("计算器 ") + modelData
@@ -5926,8 +6030,12 @@ ApplicationWindow {
                                 Layout.fillHeight: true
                                 Layout.minimumWidth: 44 * uiScale
                                 // 科学模式下要给函数键让地方，但数字键不能被压成一条：
-                                // 44dp 是手指还能稳定点到的下限。
-                                Layout.minimumHeight: 44 * uiScale
+                                // 44dp 是手指还能稳定点到的下限；上限压住"按键过大"，
+                                // 多出来的高度留在键盘区下方，不把键拉满整屏。
+                                // 不再封顶：显示卡通栏后，键盘正好占满剩下的行高，
+                                // 五排键自然等高，和右侧历史卡底边对齐。
+                                Layout.minimumHeight: Math.max(44, 44 * uiScale)
+                                Layout.preferredHeight: Math.max(48, 56 * uiScale)
                                 font.pointSize: Theme.body
                                 onClicked: calcInput(modelData)
                                 background: Rectangle {
@@ -5961,7 +6069,7 @@ ApplicationWindow {
                     Layout.column: calculatorFlick.calcTwoPane ? 1 : 0
                     Layout.row: calculatorFlick.calcTwoPane ? 1 : 2
                     Layout.fillHeight: calculatorFlick.calcTwoPane
-                    Layout.preferredHeight: calculatorFlick.calcTwoPane ? -1 : 150 * uiScale
+                    Layout.preferredHeight: calculatorFlick.calcTwoPane ? -1 : Math.max(150 * uiScale, Theme.hit * 2.4)
                     color: Theme.surface
                     radius: Theme.shapeLarge
                     ColumnLayout {
@@ -5971,10 +6079,10 @@ ApplicationWindow {
                         RowLayout {
                             Layout.fillWidth: true
                             CarText { Layout.fillWidth: true; text: I18n.t("历史"); subdued: true; fontPixelSize: Theme.fontCaption }
-                            CarButton {
+                            IconButton {
                                 objectName: "calcHistoryClear"
-                                text: I18n.t("清空")
-                                fontPixelSize: Theme.fontLabel
+                                iconName: "delete"
+                                label: I18n.t("清空历史记录")
                                 enabled: calcHistory.length > 0
                                 onClicked: win.clearCalcHistory()
                             }
@@ -6046,34 +6154,43 @@ ApplicationWindow {
         Flickable {
             id:paintFlick;objectName:"paintPage";clip:true;contentWidth:width;contentHeight:Math.max(height,paintColumn.implicitHeight);interactive:contentHeight>height
             Column {id:paintColumn;width:paintFlick.width;spacing:Theme.gap/2
-                RowLayout {id:paintHeader;width:paintColumn.width;spacing:Theme.gap/2
-                    CarText {text:I18n.t("画图");heading:true}
-                    CarText {id:paintStatus;text:I18n.t("用手指或鼠标在画布上绘制");subdued:true;Layout.fillWidth:true;elide:Text.ElideRight;maximumLineCount:1}
-                    PaintToolButton {iconName:"undo";accessibleLabel:I18n.t("撤销");enabled:paintStrokes.length>0;uiScale:win.uiScale;onClicked:paintUndo()}
-                    PaintToolButton {iconName:"redo";accessibleLabel:I18n.t("重做");enabled:paintRedo.length>0;uiScale:win.uiScale;onClicked:paintRedoStroke()}
-                    PaintToolButton {iconName:"clear";accessibleLabel:I18n.t("清空画布");uiScale:win.uiScale;onClicked:paintClear()}
-                    PaintToolButton {iconName:"save";accessibleLabel:I18n.t("保存 PNG");uiScale:win.uiScale;onClicked:{const result=systemTools.saveCameraFrame(paintCanvas.toDataURL("image/png"),systemTools.cameraPhotoPath());paintStatus.text=result===""?I18n.t("已保存到图片目录"):result}}
-                    PaintToolButton {iconName:"storage";accessibleLabel:I18n.t("导出到 U 盘");uiScale:win.uiScale;onClicked:win.openUsbExport("paint")}
+                // 三行工具：动作 / 工具+尺寸+状态 / 颜色。行高随 IconButton 走，
+                // 没有状态文字时整行只剩按钮高度，不留大块空白。
+                // 一行到底：左边选工具/笔宽，右边文件与编辑动作 —— 和顶栏同高对齐，
+                // 不再上面一行图标、下面一行工具的两段式。
+                RowLayout {id:paintHeader;width:paintColumn.width;spacing:Theme.gap/4
+                    IconButton {iconName:"brush";label:I18n.t("画笔");selected:!paintEraser&&!paintRectangle;onClicked:{paintEraser=false;paintRectangle=false}}
+                    IconButton {iconName:"crop_square";label:I18n.t("矩形");selected:paintRectangle;onClicked:{paintEraser=false;paintRectangle=true}}
+                    IconButton {iconSource:"qrc:/icons/eraser.svg";label:I18n.t("橡皮擦");selected:paintEraser;onClicked:{paintEraser=true;paintRectangle=false}}
+                    Rectangle {Layout.preferredWidth:1;Layout.preferredHeight:24;Layout.alignment:Qt.AlignVCenter;Layout.leftMargin:4;Layout.rightMargin:4;color:Theme.outlineVariant}
+                    Repeater {model:[2,5,10,18]
+                        Item {required property int modelData;implicitWidth:Math.max(48,Theme.hit);implicitHeight:implicitWidth
+                            Accessible.role:Accessible.Button;Accessible.name:I18n.t("笔刷尺寸 ")+modelData+I18n.t(" 像素")
+                            Rectangle {anchors.centerIn:parent;width:Math.max(8,modelData*uiScale);height:width;radius:width/2;color:paintSize===parent.modelData?Theme.accent:Theme.foreground;opacity:paintSize===parent.modelData?1:0.7}
+                            TapHandler {gesturePolicy:TapHandler.DragThreshold;onTapped:paintSize=parent.modelData}
+                        }
+                    }
+                    Rectangle {Layout.preferredWidth:1;Layout.preferredHeight:24;Layout.alignment:Qt.AlignVCenter;Layout.leftMargin:4;Layout.rightMargin:4;color:Theme.outlineVariant}
+                    CarText {id:paintStatus;text:"";subdued:true;Layout.fillWidth:true;elide:Text.ElideRight;maximumLineCount:1}
+                    Rectangle {Layout.preferredWidth:1;Layout.preferredHeight:24;Layout.alignment:Qt.AlignVCenter;Layout.leftMargin:4;Layout.rightMargin:4;color:Theme.outlineVariant}
+                    IconButton {iconName:"save";label:I18n.t("保存 PNG");onClicked:{const result=systemTools.saveCameraFrame(paintCanvas.toDataURL("image/png"),systemTools.cameraPhotoPath());paintStatus.text=result===""?I18n.t("已保存到图片目录"):result}}
+                    IconButton {iconName:"storage";label:I18n.t("导出 U 盘");onClicked:win.openUsbExport("paint")}
+                    Rectangle {Layout.preferredWidth:1;Layout.preferredHeight:24;Layout.alignment:Qt.AlignVCenter;Layout.leftMargin:4;Layout.rightMargin:4;color:Theme.outlineVariant}
+                    IconButton {iconName:"undo";label:I18n.t("撤销");enabled:paintStrokes.length>0;onClicked:paintUndo()}
+                    IconButton {iconName:"redo";label:I18n.t("重做");enabled:paintRedo.length>0;onClicked:paintRedoStroke()}
+                    IconButton {iconName:"delete";label:I18n.t("清空画布");onClicked:paintClear()}
                 }
-                Item {id:paintToolsContainer;width:paintColumn.width;implicitHeight:paintTools.implicitHeight
-                Flow {id:paintTools;width:parent.width;spacing:Theme.gap/2
+                RowLayout {id:paintColorRow;width:paintColumn.width;spacing:Theme.gap/4
                     Repeater {model:["#13283d","#d83d58","#e7a72f","#269c77","#3478c6","#8d55b6","#ffffff"]
-                        Rectangle {required property string modelData;width:36*uiScale;height:36*uiScale;radius:width/2;color:modelData;border.width:paintColor===modelData&&!paintEraser?3:1;border.color:paintColor===modelData&&!paintEraser?Theme.accent:Theme.outline
+                        Item {required property string modelData;implicitWidth:Math.max(48,Theme.hit);implicitHeight:implicitWidth
+                            Accessible.role:Accessible.Button;Accessible.name:I18n.t("颜色 ")+modelData
+                            Rectangle {anchors.centerIn:parent;width:Math.max(36,36*uiScale);height:width;radius:width/2;color:parent.modelData;border.width:paintColor===parent.modelData&&!paintEraser?3:1;border.color:paintColor===parent.modelData&&!paintEraser?Theme.accent:Theme.outline}
                             TapHandler {gesturePolicy:TapHandler.DragThreshold;onTapped:{paintColor=parent.modelData;paintEraser=false}}
                         }
                     }
-                    PaintToolButton {iconName:"brush";accessibleLabel:I18n.t("画笔");selected:!paintEraser&&!paintRectangle;uiScale:win.uiScale;onClicked:{paintEraser=false;paintRectangle=false}}
-                    PaintToolButton {iconName:"crop_square";accessibleLabel:I18n.t("矩形");selected:paintRectangle;uiScale:win.uiScale;onClicked:{paintEraser=false;paintRectangle=true}}
-                    PaintToolButton {customIcon:"qrc:/icons/eraser.svg";accessibleLabel:I18n.t("橡皮擦");selected:paintEraser;uiScale:win.uiScale;onClicked:{paintEraser=true;paintRectangle=false}}
-                    Repeater {model:[2,5,10,18]
-                        Button {required property int modelData;text:"●";Accessible.name:I18n.t("笔刷尺寸 ")+modelData+I18n.t(" 像素");checked:paintSize===modelData;onClicked:paintSize=modelData
-                            font.pixelSize:modelData*uiScale;Layout.preferredWidth:44*uiScale;Layout.preferredHeight:44*uiScale
-                            background:Rectangle{radius:Theme.shapeFull;color:parent.checked?Theme.accent:Theme.raised;border.color:parent.checked?Theme.accent:Theme.outline}
-                        }
-                    }
+                    Item {Layout.fillWidth:true}
                 }
-                }
-                Rectangle {width:paintColumn.width;height:Math.max(180*uiScale,paintFlick.height-paintHeader.height-paintToolsContainer.height-paintColumn.spacing*2);color:"white";border.color:Theme.outline;border.width:2;radius:Theme.shapeSmall
+                Rectangle {width:paintColumn.width;height:Math.max(Theme.hit*4,paintFlick.height-paintHeader.height-paintColorRow.height-paintColumn.spacing*2);color:"white";border.color:Theme.outlineVariant;border.width:1;radius:Theme.shapeMedium
                     Canvas {id:paintCanvas;objectName:"paintCanvas";anchors.fill:parent;property var currentPoints:[];property real cursorX:0;property real cursorY:0;property bool cursorVisible:false;property int inputSamples:0
                         function redraw(){requestPaint()}
                         function clearCanvas(){paintStrokes=[];paintRedo=[];requestPaint()}
@@ -6108,7 +6225,7 @@ ApplicationWindow {
                              onCentroidChanged:if(active)paintCanvas.sample(centroid.position.x,centroid.position.y)
                          }
                     }
-                    Rectangle {id:paintPreview;enabled:false;visible:paintCanvas.cursorVisible;width:Math.max(8,paintSize*uiScale);height:width;x:paintCanvas.x+paintCanvas.cursorX-width/2;y:paintCanvas.y+paintCanvas.cursorY-height/2;radius:width/2;color:paintEraser?"transparent":paintColor;opacity:paintEraser?1:0.45;border.width:Math.max(1,uiScale);border.color:paintEraser?"#111111":paintColor}
+                    Rectangle {id:paintPreview;enabled:false;visible:paintCanvas.cursorVisible;width:Math.max(8,paintSize*uiScale);height:width;x:paintCanvas.x+paintCanvas.cursorX-width/2;y:paintCanvas.y+paintCanvas.cursorY-height/2;radius:width/2;color:paintEraser?"transparent":paintColor;opacity:paintEraser?1:0.45;border.width:Math.max(1,uiScale);border.color:paintEraser?Theme.surfaceInk:paintColor}
                 }
             }
         }
@@ -6120,33 +6237,43 @@ ApplicationWindow {
             contentHeight:Math.max(height,notesColumn.implicitHeight)
             interactive:contentHeight>height+1
             boundsBehavior:Flickable.StopAtBounds;flickableDirection:Flickable.VerticalFlick
-            ColumnLayout {id:notesColumn;width:notesFlick.width;height:notesFlick.height;spacing:4
-                CarText {text:I18n.t("保存位置：")+systemTools.userFilePath("note.txt");subdued:true;Layout.fillWidth:true;elide:Text.ElideMiddle}
+            ColumnLayout {id:notesColumn;width:notesFlick.width;height:implicitHeight;spacing:Theme.gap/2
+                // 停止输入 800ms 自动落盘：原来只有点保存才写文件，切页/关应用直接丢字。
+                property bool noteDirty:false
+                Timer {id:noteAutosave;interval:800;onTriggered:{if(win.saveNote(undefined,true))notesColumn.noteDirty=false}}
                 EditorToolbar {objectName:"noteEditorToolbar";Layout.fillWidth:true;editor:noteEditor;formatter:documentFormatter;rich:true;allowRichSave:true;onSaveRequested:saveNote();onSaveRichRequested:noteSaveAsDialog.open();allowUsbExport:true;onUsbExportRequested:win.openUsbExport("note");onKeyboardRequested:screenKeyboard.show()}
 
-                ScrollView {id:notesScroll;Layout.fillWidth:true;Layout.fillHeight:true;Layout.minimumHeight:80;clip:true
-                    TextArea {id:noteEditor;text:documentFormatter.richText(noteText,false);textFormat:TextEdit.RichText;selectByMouse:true;persistentSelection:true;wrapMode:Text.Wrap;font.pointSize:Theme.body;color:"#1f1f1f";selectionColor:Theme.accent;selectedTextColor:Theme.accentInk;padding:16;topPadding:16;bottomPadding:16;topInset:0;bottomInset:0
+                // 不再套 ScrollView：内层滚动偏移会和 TextArea 自己的背景错开，首行会
+                // 跑到纸面上方。现在文本区随内容长高，滚动交给外层整页 Flickable。
+                TextArea {id:noteEditor;text:documentFormatter.richText(noteText,false);textFormat:TextEdit.RichText;selectByMouse:true;persistentSelection:true;wrapMode:Text.Wrap;font.pointSize:Theme.body;color:"#1f1f1f";selectionColor:Theme.accent;selectedTextColor:Theme.accentInk;padding:Theme.gap;topPadding:Theme.gap;bottomPadding:Theme.gap;leftPadding:Theme.gap;rightPadding:Theme.gap
+                    Layout.fillWidth:true
+                    Layout.minimumHeight:Math.max(160, Theme.hit*4)
+                    Layout.preferredHeight:Math.max(Theme.hit*4, contentHeight + Theme.gap*2)
+                    onTextChanged:{if(noteEditor.activeFocus){notesColumn.noteDirty=true;noteAutosave.restart()}}
                     TapHandler { onTapped: screenKeyboard.show() }
-                        background:Rectangle {color:"#fffdf8";radius:Theme.shapeSmall}
-                    }
+                    background:Rectangle {color:"#fffdf8";radius:Theme.shapeMedium;border.width:1;border.color:Theme.outlineVariant}
                 }
                 RowLayout {Layout.fillWidth:true
-                    CarText {id:notesStatus;text:I18n.t("纯文本不保留格式，请另存 HTML");subdued:true;Layout.fillWidth:true;maximumLineCount:1;elide:Text.ElideRight}
+                    CarText {id:notesStatus;text:notesColumn.noteDirty?I18n.t("正在编辑…"):I18n.t("已自动保存");subdued:true;Layout.fillWidth:true;maximumLineCount:1;elide:Text.ElideRight}
                     CarText {text:I18n.t("字符数")+": "+noteEditor.getText(0,noteEditor.length).length;subdued:true}
                 }
             }
         }
-        MusicPlayer {id:musicPage;objectName:"musicPlayerPage";active:win.section===9 && win.phase!=="home";uiScale:win.uiScale
-            onMediaPlayingChanged:if(mediaPlaying){devicePanel.preferVideo=false;videoPage.pauseMedia();tvPage.pauseMedia()}}
+        MusicPlayer {id:musicPage;objectName:"musicPlayerPage";active:win.section===9 && win.phase!=="home";uiScale:win.uiScale;onKeyboardRequested:if(!screenKeyboard.visible)screenKeyboard.show()
+            onMediaPlayingChanged:if(mediaPlaying){devicePanel.preferVideo=false;win.pauseOtherMedia(musicPage)}}
         VideoPlayer {id:videoPage;objectName:"videoPlayerPage";active:win.section===10 && win.phase!=="home";uiScale:win.uiScale;hostWindow:win;onFullscreenChanged:win.videoFullscreen=fullscreen
-            onMediaPlayingChanged:if(mediaPlaying){devicePanel.preferVideo=true;musicPage.pauseMedia();tvPage.pauseMedia()}}
+            onMediaPlayingChanged:if(mediaPlaying){devicePanel.preferVideo=true;win.pauseOtherMedia(videoPage)}}
         TvPlayer {id:tvPage;objectName:"tvPlayerPage";active:win.section===11 && win.phase!=="home";uiScale:win.uiScale;hostWindow:win;virtualKeyboard:screenKeyboard;onKeyboardRequested:screenKeyboard.show()
-            onMediaPlayingChanged:if(mediaPlaying){devicePanel.preferVideo=true;musicPage.pauseMedia();videoPage.pauseMedia()}}
+            onMediaPlayingChanged:if(mediaPlaying){devicePanel.preferVideo=true;win.pauseOtherMedia(tvPage)}}
         TimeTools {id:timePage;objectName:"timeToolsPage";active:win.section===12 && win.phase!=="home";uiScale:win.uiScale;alarmEngine:win.alarmBackend;timeSync:win.timeSyncBackend;clockFace:win.clockFace;timeFormat:win.timeFormat
             onNotifyRequested:function(title,message,important){win.notify(title,message,important,I18n.t("时间"),"schedule")}
             onAnnounceRequested:function(text){win.announce(text)}
             onKeyboardRequested:if(!screenKeyboard.visible)screenKeyboard.show()}
-        VoiceSettings {id:voicePage;objectName:"voiceSettingsPage";active:win.section===13 && win.phase!=="home";uiScale:win.uiScale;hostWindow:win}
+        // 语音音色页已并入「设置 → 声音」，这里只留一个占位项：
+        // StackLayout 的索引按 section 编号固定，删掉这一项会让天气页错位。
+        Item {
+        id:voicePageRoot
+        }
         // 播报输出设备：跟随系统（默认）或固定到某个 Qt Multimedia 输出设备。
         Popup {
             id:audioOutputPopup
@@ -6206,10 +6333,10 @@ ApplicationWindow {
             padding:Theme.gap
             width:Math.min(520*Theme.scaleFactor,(parent?parent.width:800)-Theme.gap*4)
             background:Rectangle{radius:Theme.shapeLarge;color:Theme.surface;border.color:Theme.outline;border.width:1}
-            contentItem: Loader {
-                active: voiceTestConfirm.opened
-                sourceComponent: Component {
-                ColumnLayout {
+            // 内容常驻而不是 Loader{active: opened}：首次打开时 Popup 会在 Loader
+            // 还没实例化时就去量 implicitHeight，弹窗先按 0 高排一次，于是首开必定
+            // 错位/文字溢出；后续再开因为组件已建好才偶发正常。常驻后高度一次算对。
+            contentItem: ColumnLayout {
                 spacing:Theme.gap/2
                 CarText {
                     Layout.fillWidth:true;wrapMode:Text.Wrap
@@ -6224,10 +6351,8 @@ ApplicationWindow {
                     Item{Layout.fillWidth:true}
                     CarButton {objectName:"voiceTestCancel";text:I18n.t("取消");onClicked:voiceTestConfirm.close()}
                     CarButton {objectName:"voiceTestConfirmButton";text:I18n.t("确认开启");accent:true
-                        onClicked:{systemTools.setVoiceTestMode(true);voiceTestConfirm.close();if(win.section!==13)win.openVoicePage()}
+                        onClicked:{systemTools.setVoiceTestMode(true);voiceTestConfirm.close()}
                     }
-                }
-                }
                 }
             }
         }
@@ -6704,21 +6829,13 @@ ApplicationWindow {
             CarButton {
                 iconName: "restart_alt"
                 compact: true
-                id:rebootPiButton;text:I18n.t("重启树莓派");Layout.fillWidth:true;enabled:!systemTools.powerActionBusy
-                contentItem:RowLayout {spacing:Theme.gap
-                    MaterialIcon {name:"refresh";Layout.preferredWidth:Theme.icon;Layout.preferredHeight:Theme.icon;light:Theme.textOn(rebootPiButton.buttonColor)==="#ffffff"}
-                    Text {text:rebootPiButton.text;font:rebootPiButton.font;color:rebootPiButton.textColor;Layout.fillWidth:true;horizontalAlignment:Text.AlignLeft;verticalAlignment:Text.AlignVCenter}
-                }
+                text:I18n.t("重启树莓派");Layout.fillWidth:true;enabled:!systemTools.powerActionBusy
                 onClicked:{pendingPowerAction="reboot";systemActionsDialog.close();powerConfirm.open()}
             }
             CarButton {
                 iconName: "power"
                 compact: true
-                id:powerOffPiButton;text:I18n.t("关闭树莓派");Layout.fillWidth:true;enabled:!systemTools.powerActionBusy
-                contentItem:RowLayout {spacing:Theme.gap
-                    MaterialIcon {name:"power";Layout.preferredWidth:Theme.icon;Layout.preferredHeight:Theme.icon;light:Theme.textOn(powerOffPiButton.buttonColor)==="#ffffff"}
-                    Text {text:powerOffPiButton.text;font:powerOffPiButton.font;color:powerOffPiButton.textColor;Layout.fillWidth:true;horizontalAlignment:Text.AlignLeft;verticalAlignment:Text.AlignVCenter}
-                }
+                text:I18n.t("关闭树莓派");Layout.fillWidth:true;enabled:!systemTools.powerActionBusy
                 onClicked:{pendingPowerAction="poweroff";systemActionsDialog.close();powerConfirm.open()}
             }
             CarButton {text:I18n.t("取消");Layout.fillWidth:true;onClicked:systemActionsDialog.close()}
@@ -7260,7 +7377,12 @@ ApplicationWindow {
     Component.onCompleted:{
         observedWallpaperUrl=systemTools.wallpaper.toString()
         observedUiLanguage=systemTools.uiLanguage
-        browserBookmarks=viperBrowser.bookmarks();syncCards()
+        syncCards()
+        // 首帧先出来再读浏览器偏好/书签/上次会话：这三步是同步磁盘 I/O，
+        // 串在启动链里会把开机动画多拖一秒（Pi 3B 上更明显）。
+        startupInterfaceReady=true
+        Qt.callLater(function(){
+        browserBookmarks=viperBrowser.bookmarks()
         const prefs=viperBrowser.preferences
         if(prefs.startupMode===3){
             // C++ 侧是 Q_INVOKABLE QVariantMap savedSession()，不是 Q_PROPERTY。
@@ -7279,8 +7401,8 @@ ApplicationWindow {
         } else if(prefs.startupMode===1)tabs.setProperty(0,"address","about:blank")
         else if(prefs.startupMode===2)tabs.setProperty(0,"address",viperBrowser.newTabUrl())
         else if(prefs.homePage)tabs.setProperty(0,"address",prefs.homePage)
-        startupInterfaceReady=true
         if(connectionManager.bridgeMonitoring && connectionManager.bridgeConnected)
             Qt.callLater(showBridgeConnectedPrompt)
+        })
     }
 }

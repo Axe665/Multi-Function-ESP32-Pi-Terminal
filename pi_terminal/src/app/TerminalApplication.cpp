@@ -1585,7 +1585,13 @@ void TerminalApplication::initializeAutomationHooks(const QCommandLineParser &op
         seedTimer->start();
     }
 
-    engine_.load(QUrl("qrc:/qt/qml/OrangePiTerminal/Main.qml"));
+    {
+        // P4：Main.qml 同步加载是冷启动的大头，单独计时便于回归对比。
+        QElapsedTimer loadTimer;
+        loadTimer.start();
+        engine_.load(QUrl("qrc:/qt/qml/OrangePiTerminal/Main.qml"));
+        qInfo().noquote() << "STARTUP_PHASE qml_load_ms" << loadTimer.elapsed();
+    }
 }
 
 // §4.5：登录后按当前用户库里的绑定记录扫描周边模块。

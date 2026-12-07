@@ -17,6 +17,8 @@
 #include <QPointer>
 #include <QHash>
 #include <QVector>
+#include <atomic>
+#include <thread>
 #include "RemovableStorage.h"
 #include "SystemVolume.h"
 class QSoundEffect;
@@ -243,8 +245,6 @@ public:
     Q_INVOKABLE void keyboardCommit(const QString &text);
     Q_INVOKABLE void keyboardBackspace();
     Q_INVOKABLE void keyboardReturn();
-    Q_INVOKABLE QString pinyinDictionary() const;
-    Q_INVOKABLE QString pinyinPhraseDictionary() const;
     Q_INVOKABLE QStringList pinyinCandidates(const QString &code) const;
     Q_INVOKABLE void recordPinyinSelection(const QString &code, const QString &word);
     bool hotspotBusy() const { return hotspotBusy_; }
@@ -286,14 +286,49 @@ private:
     bool eventFilter(QObject *watched, QEvent *event) override;
     QPointer<QObject> keyboardTarget_;
     struct PinyinCandidate { QString word; int weight = 0; };
+    // 后台线程构建的局部结果，完成后整体回投 GUI 线程 swap 进下面两张表。
+    struct PinyinDictionaries {
+        QHash<QString, QVector<PinyinCandidate>> characters;
+        QHash<QString, QVector<PinyinCandidate>> phrases;
+        // 简拼索引：音节首字母串 -> 词。phrases.tsv 第 4 列（旧文件没有则整张为空）。
+        QHash<QString, QVector<PinyinCandidate>> abbrs;
+    };
     QHash<QString, QVector<PinyinCandidate>> characterPinyin_;
     QHash<QString, QVector<PinyinCandidate>> phrasePinyin_;
+    QHash<QString, QVector<PinyinCandidate>> abbrPinyin_;
+    // 下面几张表只由 GUI 线程读写：解析线程只产出 PinyinDictionaries。
+    // phrasePinyin_ 的有序 key 表（前缀索引）：切不开拼音时用 lower_bound 定位。
+    QVector<QString> phraseKeys_;
+    // 词频/上下文缓存：词典就绪或首次用到时从 QSettings 一次性预读，之后打分只查内存。
+    // imePair 与 lastCommittedWord_ 都要 mutable：ensureImeUsageCache() 是 const
+    // （pinyinCandidates 是 const 查询），回读时得写这两个成员。
+    mutable QHash<QString, int> imeUsageCache_;   // "code/word" -> 次数
+    mutable QHash<QString, int> imePairCache_;    // "上一词/本词" -> 次数
+    mutable bool imeUsageCacheReady_ = false;
+    mutable QString lastCommittedWord_;
+    // 用户自造词（自动学）：code -> 词列表（单 code ≤5），写入顺序用于 2000 个 code 的淘汰。
+    mutable QHash<QString, QStringList> imeUserCache_;
+    mutable QStringList imeUserOrder_;
+    mutable bool imeUserCacheReady_ = false;
+    // 按键结果缓存：同一输入串重复请求直接命中；满 32 条按插入顺序淘汰（FIFO）。
+    mutable QHash<QString, QStringList> candidateCache_;
+    mutable QList<QString> candidateCacheOrder_;
+    void ensureImeUsageCache() const;
+    void ensureImeUserCache() const;
+    void learnUserWord(const QString &code, const QString &word);
+    static QString normalizePinyinCode(const QString &input);
     void loadPinyinDictionaries();
+    static PinyinDictionaries parsePinyinDictionaries(const std::atomic<bool> &abort);
+    void applyPinyinDictionaries(PinyinDictionaries data);
     // 词典是 46 万行（jieba 34.9 万 + pinyin 6.5 万 + phrases 4.7 万），
-    // 同步解析会把主线程占住数秒，首帧渲染不出来。改为事件循环启动后加载，
-    // 并在首次查询时兜底同步加载一次（保证正确性优先于延迟）。
+    // 同步解析会把主线程占住数秒，首帧渲染不出来。已加载直接返回；未加载则
+    // 启动后台任务并立即返回，未就绪期间的查询拿到空列表（不阻塞等待）。
     void ensurePinyinDictionaries() const;
     mutable bool dictionariesLoaded_ = false;
+    mutable bool dictionariesLoading_ = false;
+    // 解析线程只读 qrc、不碰成员；析构时置 abort 再 join，避免退出时等待整轮解析。
+    std::thread pinyinThread_;
+    std::atomic<bool> pinyinAbort_{false};
     QTextToSpeech speech_;
     QProcess speechProcess_;
     QSoundEffect *speechSound_ = nullptr;

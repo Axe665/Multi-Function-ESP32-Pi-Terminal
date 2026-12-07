@@ -5,16 +5,28 @@ import Terminal.Native 1.0
 
 // 免登录网络电视（仅中国）。片源见 resources/tv/SOURCE.md。
 // Pi 3B 约束：单一解码器实例、切台先 stop 再换源、退出即释放、低分辨率优先。
-// 视觉与控件规格对齐 VideoPlayer.qml：48dp 按钮、#d90a111c 控件条、自动隐藏。
+// 视觉与控件规格对齐 VideoPlayer.qml：48dp 按钮、暗色控件条、自动隐藏。
 Item {
     id: root
+    signal backRequested()
     objectName: "tvPlayerPage"
 
     property bool active: false
     property real uiScale: 1
     property var hostWindow: null
 
-    readonly property bool compact: width < 1200 || height < 700
+    // 硬编码色收敛：不安全源角标、控制条底
+    readonly property color insecureBadgeColor: "#d98c1d18"
+    readonly property color controlsBarColor: "#d90a111c"
+
+    // 断点：< 700*uiScale 时侧栏收成抽屉；≥ 时常驻。
+    readonly property bool compact: width < 700 * uiScale
+    property bool sidebarOpen: false
+    readonly property real sidebarWidth: Math.min(300 * uiScale, width * 0.4)
+    readonly property real drawerWidth: Math.min(280 * uiScale, width * 0.8)
+    onCompactChanged: if (!compact) sidebarOpen = false
+
+    Rectangle { anchors.fill: parent; color: Theme.surface; z: -1 }
 
     readonly property bool playing: player.playing
     readonly property bool mediaPlaying: playing
@@ -23,7 +35,7 @@ Item {
     property real volume: 0.8
     // 与 MusicPlayer/VideoPlayer 同一套播报降音：播报期间把管线音量乘 0.2。
     property real announcementGain: systemTools.mediaGain
-    Behavior on announcementGain { NumberAnimation { duration: 120 } }
+    Behavior on announcementGain { NumberAnimation { duration: Theme.motionShort } }
 
     property bool loading: false
     property string statusText: ""
@@ -69,9 +81,6 @@ Item {
             ? currentSources[sourceIndex].height : 0
     readonly property string currentSourceLabel:
         currentSourceHeight > 0 ? currentSourceHeight + "P" : I18n.t("线路")
-
-    // 左列（搜索栏 + 侧栏）宽度：与节目面板一致
-    readonly property real paneWidth: Math.max(236 * uiScale, width * 0.27)
 
     // 侧栏像文件管理器一样逐级进入：一级分类 → 二级节目
     property bool browsing: false
@@ -424,20 +433,59 @@ Item {
     FontMetrics { id: qualityMetrics; font.pointSize: Theme.body }
 
     // 播放内核由视频区域内的 GstVideoItem 实例承载（见下）。
-    RowLayout {
+    Item {
         anchors.fill: parent
         anchors.margins: root.fullscreen ? 0 : Theme.gap * 0.6
-        spacing: root.fullscreen ? 0 : Theme.gap * 0.4
 
-        // 左列：搜索栏 + 侧栏，宽度与节目面板一致；右侧整高留给视频
-        ColumnLayout {
+        // 左列：搜索栏 + 侧栏；窄宽时整列变成可关闭抽屉
+        Item {
+            id: tvLeftPane
             objectName: "tvLeftPane"
-            visible: !root.fullscreen
-            Layout.preferredWidth: root.paneWidth
-            Layout.minimumWidth: root.paneWidth
-            Layout.maximumWidth: root.paneWidth
-            Layout.fillHeight: true
-            spacing: Theme.gap * 0.4
+            x: (root.compact && !root.sidebarOpen) ? -width : 0
+            y: 0
+            width: root.compact ? root.drawerWidth : root.sidebarWidth
+            height: parent.height
+            visible: !root.fullscreen && (root.compact ? x > -width : true)
+            z: root.compact ? 30 : 0
+            Behavior on x { NumberAnimation { duration: Theme.motionMedium; easing.type: Easing.OutCubic } }
+
+            // 抽屉模式下整列共用一张卡片底；常驻模式由内部侧栏自带卡片。
+            Rectangle {
+                anchors.fill: parent
+                visible: root.compact
+                radius: Theme.shapeLarge
+                color: Theme.surfaceContainerLow
+                border.color: Theme.outlineVariant
+                border.width: 1
+            }
+
+            ColumnLayout {
+                anchors.fill: parent
+                anchors.margins: root.compact ? Theme.space3 : 0
+                spacing: Theme.space2
+
+                // 抽屉标题 + 关闭（常驻侧栏不显示）
+                RowLayout {
+                    objectName: "tvDrawerHeader"
+                    visible: root.compact
+                    Layout.fillWidth: true
+                    spacing: Theme.space2
+                    CarText {
+                        Layout.fillWidth: true
+                        text: I18n.t("频道")
+                        heading: true
+                        maximumLineCount: 1
+                        elide: Text.ElideRight
+                    }
+                    IconButton {
+                        objectName: "tvSidebarClose"
+                        iconName: "close"
+                        label: I18n.t("关闭频道列表")
+                        implicitWidth: Theme.hit
+                        implicitHeight: Theme.hit
+                        onClicked: root.sidebarOpen = false
+                    }
+                }
 
             // ── 搜索栏：键盘按钮 + 搜索框（全屏时隐藏）──
         RowLayout {
@@ -480,9 +528,9 @@ Item {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 radius: Theme.shapeLarge
-                color: Theme.surface
+                color: root.compact ? "transparent" : Theme.surfaceContainerLow
                 border.color: Theme.outlineVariant
-                border.width: 1
+                border.width: root.compact ? 0 : 1
                 clip: true
 
                 // 一级菜单：分类
@@ -518,7 +566,7 @@ Item {
                             background: Rectangle {
                                 radius: Theme.shapeSmall
                                 color: index === root.categoryIndex ? Theme.primaryContainer
-                                      : (parent.hovered ? Theme.surfaceContainer : "transparent")
+                                      : (parent.hovered ? Theme.surfaceContainerHigh : "transparent")
                             }
                             contentItem: RowLayout {
                                 spacing: Theme.gap * 0.4
@@ -568,8 +616,8 @@ Item {
                             objectName: "tvBackButton"
                             iconName: "arrow_back"
                             label: I18n.t("返回分类")
-                            implicitWidth: 40 * root.uiScale
-                            implicitHeight: 40 * root.uiScale
+                            implicitWidth: Theme.hit
+                            implicitHeight: Theme.hit
                             onClicked: root.leaveDrilldown()
                         }
                         CarText {
@@ -602,7 +650,7 @@ Item {
                             required property int index
                             objectName: "tvChannelRow"
                             width: channelList.width
-                            implicitHeight: 52 * root.uiScale
+                            implicitHeight: Math.max(Theme.hit, 52 * root.uiScale)
                             padding: 0
                             leftPadding: 12 * root.uiScale
                             rightPadding: 10 * root.uiScale
@@ -614,15 +662,15 @@ Item {
                                 color: (modelData.categoryIndex === root.categoryIndex
                                         && modelData.channelIndex === root.channelIndex)
                                       ? Theme.primaryContainer
-                                      : (hovered ? Theme.surfaceContainer : "transparent")
+                                      : (hovered ? Theme.surfaceContainerHigh : "transparent")
                             }
                             contentItem: RowLayout {
                                 spacing: Theme.gap * 0.4
 
                                 Item {
                                     Layout.alignment: Qt.AlignVCenter
-                                    Layout.preferredWidth: 32 * root.uiScale
-                                    Layout.preferredHeight: 32 * root.uiScale
+                                    Layout.preferredWidth: Math.max(32, 32 * root.uiScale)
+                                    Layout.preferredHeight: Math.max(32, 32 * root.uiScale)
                                     MaterialIcon {
                                         anchors.centerIn: parent
                                         name: "tv"
@@ -680,11 +728,14 @@ Item {
 
         }
 
+        }
+
         // ── 播放区：按源画面比例自适应，消掉黑边 ──
         Item {
             objectName: "tvVideoPane"
-            Layout.fillWidth: true
-            Layout.fillHeight: true
+            x: (!root.compact && !root.fullscreen) ? (tvLeftPane.width + Theme.space3) : 0
+            width: Math.max(0, parent.width - x)
+            height: parent.height
 
             Rectangle {
                 id: videoFrame
@@ -694,7 +745,7 @@ Item {
                 height: Math.round(width / sourceAspect)
                 anchors.centerIn: parent
                 radius: root.fullscreen ? 0 : Theme.shapeLarge
-                color: "#000000"
+                color: Theme.surface
                 clip: true
 
                 GstVideoItem {
@@ -730,13 +781,13 @@ Item {
                     anchors.top: parent.top
                     anchors.margins: 10 * root.uiScale
                     radius: Theme.shapeSmall
-                    color: "#d98c1d18"
+                    color: root.insecureBadgeColor
                     implicitWidth: insecureLabel.implicitWidth + 16 * root.uiScale
                     implicitHeight: insecureLabel.implicitHeight + 8 * root.uiScale
                     CarText {
                         id: insecureLabel
                         anchors.centerIn: parent
-                        color: "#ffffff"
+                        color: Theme.foreground
                         fontPixelSize: Theme.fontCaption
                         text: I18n.t("不安全：HTTP 源")
                     }
@@ -766,7 +817,7 @@ Item {
                         text: root.currentName !== "" ? root.currentName
                               : I18n.t("选择一个频道开始播放")
                         heading: true
-                        color: "#ffffff"
+                        color: Theme.foreground
                         horizontalAlignment: Text.AlignHCenter
                     }
                     CarText {
@@ -787,10 +838,10 @@ Item {
                     anchors.right: parent.right
                     anchors.bottom: parent.bottom
                     height: barRow.implicitHeight + (root.compact ? Theme.gap * 0.5 : Theme.gap)
-                    color: "#d90a111c"
+                    color: root.controlsBarColor
                     opacity: root.controlsVisible ? 1 : 0
                     visible: opacity > 0
-                    Behavior on opacity { NumberAnimation { duration: 180 } }
+                    Behavior on opacity { NumberAnimation { duration: Theme.motionShort } }
                     // 中间留给码率选择器，左右两组各占剩余的一半
                     readonly property real centerSlot:
                         (qualityCombo.visible ? qualityCombo.implicitWidth : 0) + Theme.gap * 0.6
@@ -801,14 +852,14 @@ Item {
                         anchors.leftMargin: root.compact ? Theme.gap * 0.5 : Theme.gap
                         anchors.verticalCenter: parent.verticalCenter
                         width: Math.max(0, (parent.width - parent.centerSlot) / 2 - Theme.gap * 0.5)
-                        spacing: Theme.gap * 0.4
+                        spacing: root.compact ? 2 : Theme.gap * 0.4
 
                         IconButton {
                             objectName: "tvPlayPause"
                             iconName: root.playing ? "pause" : "play_arrow"
                             label: root.playing ? I18n.t("暂停") : I18n.t("继续播放")
-                            implicitWidth: 56 * root.uiScale
-                            implicitHeight: 56 * root.uiScale
+                            implicitWidth: Math.max(Theme.hit, 56 * root.uiScale)
+                            implicitHeight: Math.max(Theme.hit, 56 * root.uiScale)
                             filled: true
                             enabled: root.currentName !== ""
                             onClicked: root.togglePlay()
@@ -817,8 +868,8 @@ Item {
                             objectName: "tvRetry"
                             iconName: "refresh"
                             label: I18n.t("重新连接")
-                            implicitWidth: 56 * root.uiScale
-                            implicitHeight: 56 * root.uiScale
+                            implicitWidth: Math.max(Theme.hit, 56 * root.uiScale)
+                            implicitHeight: Math.max(Theme.hit, 56 * root.uiScale)
                             enabled: root.currentName !== ""
                             onClicked: { root.sourceIndex = root.defaultSourceIndex(root.currentChannels[root.channelIndex]); root.startSource(root.currentChannels[root.channelIndex]) }
                         }
@@ -838,18 +889,19 @@ Item {
                         anchors.rightMargin: root.compact ? Theme.gap * 0.5 : Theme.gap
                         anchors.verticalCenter: parent.verticalCenter
                         width: Math.max(0, (parent.width - parent.centerSlot) / 2 - Theme.gap * 0.5)
-                        spacing: Theme.gap * 0.4
+                        spacing: root.compact ? 2 : Theme.gap * 0.4
 
                         IconButton {
                             iconName: root.muted ? "volume_off" : "volume_up"
                             label: root.muted ? I18n.t("打开声音") : I18n.t("静音")
-                            implicitWidth: 44 * root.uiScale
-                            implicitHeight: 56 * root.uiScale
+                            implicitWidth: Theme.hit
+                            implicitHeight: Math.max(Theme.hit, 56 * root.uiScale)
                             onClicked: root.muted = !root.muted
                         }
                         Slider {
                             Layout.fillWidth: true
                             Layout.minimumWidth: 80 * root.uiScale
+                            implicitHeight: Math.max(24, 24 * root.uiScale)
                             from: 0; to: 1
                             value: root.muted ? 0 : root.volume
                             onMoved: { root.volume = value; if (value > 0) root.muted = false }
@@ -858,8 +910,8 @@ Item {
                             objectName: "tvMinimize"
                             iconName: "minimize"
                             label: I18n.t("最小化并后台播放")
-                            implicitWidth: 56 * root.uiScale
-                            implicitHeight: 56 * root.uiScale
+                            implicitWidth: Math.max(Theme.hit, 56 * root.uiScale)
+                            implicitHeight: Math.max(Theme.hit, 56 * root.uiScale)
                             enabled: root.playing
                             onClicked: root.minimizeToBackground()
                         }
@@ -867,8 +919,8 @@ Item {
                             objectName: "tvFullscreen"
                             iconName: root.fullscreen ? "close_fullscreen" : "fullscreen"
                             label: root.fullscreen ? I18n.t("退出全屏") : I18n.t("全屏播放")
-                            implicitWidth: 56 * root.uiScale
-                            implicitHeight: 56 * root.uiScale
+                            implicitWidth: Math.max(Theme.hit, 56 * root.uiScale)
+                            implicitHeight: Math.max(Theme.hit, 56 * root.uiScale)
                             onClicked: root.setFullscreen(!root.fullscreen)
                         }
                     }
@@ -880,7 +932,7 @@ Item {
                         visible: root.sourceOptions.length > 1
                         anchors.horizontalCenter: parent.horizontalCenter
                         anchors.verticalCenter: parent.verticalCenter
-                        implicitHeight: 44 * root.uiScale
+                        implicitHeight: Math.max(Theme.hit, 44 * root.uiScale)
                         implicitWidth: Math.max(136 * root.uiScale,
                                                 qualityMetrics.advanceWidth(currentText) + 64 * root.uiScale)
                         model: root.sourceOptions
@@ -915,7 +967,7 @@ Item {
                             required property var modelData
                             required property int index
                             width: ListView.view ? ListView.view.width : implicitWidth
-                            implicitHeight: Math.max(48 * root.uiScale,
+                            implicitHeight: Math.max(Theme.hit,
                                                      contentItem.implicitHeight + 16 * root.uiScale)
                             highlighted: qualityCombo.highlightedIndex === index
                             onClicked: qualityCombo.activated(index)
@@ -941,6 +993,31 @@ Item {
                     }
                 }
             }
+        }
+
+        // 窄宽抽屉遮罩：点触关闭
+        Rectangle {
+            anchors.fill: parent
+            z: 29
+            visible: root.compact && root.sidebarOpen && !root.fullscreen
+            color: Theme.stateLayer(Theme.scrim, 0.5)
+            MouseArea { anchors.fill: parent; onClicked: root.sidebarOpen = false }
+        }
+
+        // 抽屉打开按钮（48dp）
+        IconButton {
+            objectName: "tvSidebarToggle"
+            anchors.left: parent.left
+            anchors.top: parent.top
+            anchors.margins: Theme.space2
+            z: 6
+            visible: root.compact && !root.fullscreen && !root.sidebarOpen
+            iconName: "view_list"
+            label: I18n.t("频道列表")
+            filled: true
+            implicitWidth: Theme.hit
+            implicitHeight: Theme.hit
+            onClicked: root.sidebarOpen = true
         }
     }
 

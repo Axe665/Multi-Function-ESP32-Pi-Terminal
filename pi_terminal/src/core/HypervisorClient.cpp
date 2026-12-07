@@ -1278,6 +1278,8 @@ void HypervisorClient::applyAdvicePayload(const QJsonObject &advice)
             const QJsonObject item = value.toObject();
             QVariantMap row;
             row.insert(QStringLiteral("text"), item.value(QStringLiteral("text")).toString());
+            // 规则建议的英文版（text_en）：开发者页全英文，其它页面仍读 text。
+            row.insert(QStringLiteral("textEn"), item.value(QStringLiteral("text_en")).toString());
             row.insert(QStringLiteral("risk"), item.value(QStringLiteral("risk")).toString());
             row.insert(QStringLiteral("confidence"), item.value(QStringLiteral("confidence")).toDouble());
             row.insert(QStringLiteral("metric"), item.value(QStringLiteral("metric")).toString());
@@ -1295,6 +1297,8 @@ void HypervisorClient::applyAdvicePayload(const QJsonObject &advice)
         const QJsonObject item = value.toObject();
         QVariantMap row;
         row.insert(QStringLiteral("text"), item.value(QStringLiteral("text")).toString());
+        // 规则建议的英文版（text_en）：开发者页全英文，其它页面仍读 text。
+        row.insert(QStringLiteral("textEn"), item.value(QStringLiteral("text_en")).toString());
         row.insert(QStringLiteral("risk"), item.value(QStringLiteral("risk")).toString());
         row.insert(QStringLiteral("confidence"), item.value(QStringLiteral("confidence")).toDouble());
         row.insert(QStringLiteral("metric"), item.value(QStringLiteral("metric")).toString());
@@ -1751,6 +1755,7 @@ void HypervisorClient::requestAdvice(int generation)
                 const QJsonObject item = value.toObject();
                 QVariantMap row;
                 row.insert(QStringLiteral("text"), item.value(QStringLiteral("text")).toString());
+                row.insert(QStringLiteral("textEn"), item.value(QStringLiteral("text_en")).toString());
                 row.insert(QStringLiteral("risk"), item.value(QStringLiteral("risk")).toString());
                 row.insert(QStringLiteral("confidence"), item.value(QStringLiteral("confidence")).toDouble());
                 row.insert(QStringLiteral("metric"), item.value(QStringLiteral("metric")).toString());

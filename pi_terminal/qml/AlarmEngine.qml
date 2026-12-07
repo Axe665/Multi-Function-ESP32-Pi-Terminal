@@ -21,6 +21,9 @@ Item {
     signal alarmListChanged()
     // 删掉的是第几条：页面据此决定"正在编辑的那条没了"还是"编号整体前移"。
     signal alarmRemoved(int index)
+    // 整点报时先发这个再发 announceRequested：宿主用它把「早上第一次报时」的
+    // 夜间建议拼进同一条播报（Main.qml 的 onChimeFired 消费）。
+    signal chimeFired(int hour)
 
     readonly property int maxAlarms: 8
     readonly property string defaultRingtone: "qrc:/ringtones/default-ringtone.mp3"
@@ -284,6 +287,7 @@ Item {
         lastChimeHourEpoch = hourEpoch
         if (!chimeHourAllowed(parts.hour)) return
         if (ringing || snoozedAlarm) return          // 闹钟优先，不抢播报
+        chimeFired(parts.hour)
         announceRequested(I18n.t("整点报时") + "，" + parts.hour + I18n.t(" 点整"))
     }
 

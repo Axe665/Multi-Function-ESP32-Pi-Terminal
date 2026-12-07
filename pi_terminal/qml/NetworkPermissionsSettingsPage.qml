@@ -323,7 +323,7 @@ Item {
                 valueColor: page.dirty ? Theme.warning : Theme.foreground
                 enabled: page.isAdmin
 
-                IconButton {
+                SettingsRowAction {
                     objectName: "networkPolicySave"
                     iconName: "s_save"
                     label: page.saving ? I18n.t("保存中…") : I18n.t("保存")
@@ -372,7 +372,7 @@ Item {
                 danger: true
                 iconName: "s_warning"
                 title: I18n.t("正在播放的会停止")
-                IconButton {
+                SettingsRowAction {
                     objectName: "networkOffConfirmAccept"
                     iconName: "s_check"
                     label: I18n.t("确认关闭")
@@ -381,7 +381,7 @@ Item {
                         page.setMaster(false)
                     }
                 }
-                IconButton {
+                SettingsRowAction {
                     objectName: "networkOffCancel"
                     iconName: "s_close"
                     label: I18n.t("取消")
@@ -604,15 +604,31 @@ Item {
         id: adminPinDialog
         objectName: "networkPolicyAdminPinDialog"
         parent: Overlay.overlay
-        x: parent ? (parent.width - width) / 2 : 0
-        // 键盘可见时上移，避免弹窗里的输入框被挡。
-        y: {
-            const host = parent ? parent.Window.window : null
-            const kb = host ? host.virtualKeyboard : null
-            const centered = parent ? Math.max(0, (parent.height - height) / 2) : 0
-            if (!host || !kb || !kb.visible) return centered
-            return Math.max(0, Math.min(centered, host.height - kb.y - height - Theme.gap))
+        // 位置在弹出前现算：mapToItem 不是响应式的，写成绑定只会在页面尚未排好版时
+        // 求值一次。内容区取最近的可滚动视口（左栏与标题栏之外）居中。
+        readonly property var hostWindow: page.Window.window
+        readonly property var vk: hostWindow ? hostWindow.virtualKeyboard : null
+        readonly property bool keyboardVisible: vk !== null && vk.visible === true
+        onKeyboardVisibleChanged: if (opened) place()
+        function place() {
+            const ov = Overlay.overlay
+            if (!ov)
+                return
+            let view = page
+            while (view && view.contentY === undefined)
+                view = view.parent
+            const area = view || page
+            const origin = area.mapToItem(ov, 0, 0)
+            x = Math.max(Theme.gap, Math.min(ov.width - width - Theme.gap,
+                                             origin.x + (area.width - width) / 2))
+            let bottom = ov.height - height - Theme.gap
+            if (keyboardVisible)
+                bottom = Math.min(bottom,
+                                  hostWindow.height - vk.y - height - Theme.gap)
+            y = Math.max(Theme.gap, Math.min(bottom,
+                                             origin.y + (area.height - height) / 2))
         }
+        onAboutToShow: place()
         modal: true
         dim: true
         closePolicy: Popup.CloseOnEscape

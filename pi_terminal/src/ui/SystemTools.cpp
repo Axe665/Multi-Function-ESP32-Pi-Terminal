@@ -28,6 +28,9 @@
 #include <QMediaDevices>
 #include <QAudioDevice>
 #include <QProcessEnvironment>
+#ifdef Q_OS_LINUX
+#include <sys/resource.h>
+#endif
 #include <QInputMethodEvent>
 #include <QKeyEvent>
 #include <QTextStream>
@@ -394,12 +397,9 @@ void SystemTools::setUiLanguage(const QString &language) {
 }
 SystemTools::SystemTools(QObject *p) : QObject(p), speech_(this) {
     qApp->installEventFilter(this);
-    // 不在构造函数里同步解析词典（46 万行，Pi 3B 上 2–6 s），先让首帧出来。
-    // 延后到启动完成之后：singleShot(0) 会落在事件循环第一轮，与启动动画、
-    // 首屏交互、UI 自动化用例的操作窗口重叠，反而把它们卡住。
-    QTimer::singleShot(3000, this, [this] {
-        if (!dictionariesLoaded_) loadPinyinDictionaries();
-    });
+    // 不在构造函数里解析词典（46 万行，Pi 3B 上 2–6 s），也不在首帧窗口里解析。
+    // 启动 3 s 后丢到后台线程，GUI 线程只在完成回调里拿一次结果，首屏不再被占住。
+    QTimer::singleShot(3000, this, [this] { ensurePinyinDictionaries(); });
     settingsSyncTimer_.setSingleShot(true);
     settingsSyncTimer_.setInterval(300);
     connect(&settingsSyncTimer_, &QTimer::timeout, this, [this] { settings_.sync(); });
@@ -649,43 +649,68 @@ void SystemTools::keyboardReturn() {
     QKeyEvent release(QEvent::KeyRelease, Qt::Key_Return, Qt::NoModifier, QStringLiteral("\r"));
     QCoreApplication::sendEvent(target, &release);
 }
-QString SystemTools::pinyinDictionary() const {
-    static const QString contents = [] {
-        QFile file(QStringLiteral(":/pinyin/pinyin_simp.dict.yaml"));
-        if (!file.open(QIODevice::ReadOnly)) return QString{};
-        return QString::fromUtf8(file.readAll());
-    }();
-    return contents;
-}
-QString SystemTools::pinyinPhraseDictionary() const {
-    static const QString contents = [] {
-        QFile file(QStringLiteral(":/pinyin/phrases.tsv"));
-        if (!file.open(QIODevice::ReadOnly)) return QString{};
-        return QString::fromUtf8(file.readAll());
-    }();
-    return contents;
-}
 void SystemTools::ensurePinyinDictionaries() const {
-    if (dictionariesLoaded_) return;
+    if (dictionariesLoaded_ || dictionariesLoading_) return;
     const_cast<SystemTools *>(this)->loadPinyinDictionaries();
 }
 
 void SystemTools::loadPinyinDictionaries() {
+    if (dictionariesLoaded_ || dictionariesLoading_) return;
+    dictionariesLoading_ = true;
+    // 解析线程只读 qrc 资源、不碰成员；结果经队列回投 GUI 线程再 swap。
+    try {
+        pinyinThread_ = std::thread([this] {
+            // 单核 A53 上和启动/首帧抢 CPU 会把开机动画拖慢：解析线程降一档优先级，
+            // 让 GUI 线程先跑完启动链。（Linux 专属；其它平台忽略失败。）
+#ifdef Q_OS_LINUX
+            setpriority(PRIO_PROCESS, 0, 10);
+#endif
+            auto parsed = parsePinyinDictionaries(pinyinAbort_);
+            if (pinyinAbort_) return;
+            QMetaObject::invokeMethod(this, [this, parsed]() mutable {
+                applyPinyinDictionaries(std::move(parsed));
+            }, Qt::QueuedConnection);
+        });
+    } catch (...) {
+        // 起线程失败（资源耗尽）时不留下永久的“加载中”，下次调用再试。
+        dictionariesLoading_ = false;
+    }
+}
+
+void SystemTools::applyPinyinDictionaries(PinyinDictionaries data) {
+    characterPinyin_.swap(data.characters);
+    phrasePinyin_.swap(data.phrases);
+    // 简拼索引同样是解析线程产出、这里一次性 swap，查询期只读。
+    abbrPinyin_.swap(data.abbrs);
+    // 前缀索引只在 GUI 线程建一次：QHash::keys() 无序，排好序 lower_bound 才有意义。
+    phraseKeys_ = phrasePinyin_.keys();
+    std::sort(phraseKeys_.begin(), phraseKeys_.end());
+    candidateCache_.clear();
+    candidateCacheOrder_.clear();
+    dictionariesLoading_ = false;
     dictionariesLoaded_ = true;
+}
+
+SystemTools::PinyinDictionaries SystemTools::parsePinyinDictionaries(const std::atomic<bool> &abort) {
+    PinyinDictionaries result;
     QHash<QString,int> frequencies;
     QFile frequencyFile(QStringLiteral(":/pinyin/jieba-dict.txt"));
     if(frequencyFile.open(QIODevice::ReadOnly|QIODevice::Text)) {
         QTextStream stream(&frequencyFile);
         while(!stream.atEnd()) {
+            if(abort.load(std::memory_order_relaxed))return {};
             const auto fields=stream.readLine().split(QLatin1Char(' '));
             if(fields.size()>1)frequencies.insert(fields[0],fields[1].toInt());
         }
     }
-    auto parse = [](const QString &resource, auto &index, bool phraseTable) {
+    // abbrIndex 为空时（单字词典）不建简拼索引；phrases.tsv 第 4 列缺失时自然也为空。
+    auto parse = [&abort](const QString &resource, auto &index, bool phraseTable,
+                          QHash<QString, QVector<PinyinCandidate>> *abbrIndex) {
         QFile file(resource);
         if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) return;
         QTextStream stream(&file);
         while (!stream.atEnd()) {
+            if(abort.load(std::memory_order_relaxed))return;
             const auto line = stream.readLine();
             if (line.isEmpty() || line.startsWith(QLatin1Char('#')) || line.startsWith(QStringLiteral("---")) || line == QStringLiteral("...")) continue;
             const auto columns = line.split(QLatin1Char('\t'));
@@ -701,72 +726,321 @@ void SystemTools::loadPinyinDictionaries() {
             const int weight = columns.size() > 2 ? columns[2].toInt(&ok) : 0;
             auto &values = index[code];
             values.append({word, ok ? weight : 0});
+            // 第 4 列是逐音节首字母串（可空）：旧 3 列文件没有这一列，整张表就为空。
+            if (abbrIndex && columns.size() > 3) {
+                const auto abbr = columns[3].trimmed().toLower();
+                static const QRegularExpression abbrPattern(QStringLiteral("^[a-z]+$"));
+                if (!abbr.isEmpty() && abbrPattern.match(abbr).hasMatch())
+                    (*abbrIndex)[abbr].append({word, ok ? weight : 0});
+            }
         }
     };
-    parse(QStringLiteral(":/pinyin/pinyin_simp.dict.yaml"), characterPinyin_, false);
-    parse(QStringLiteral(":/pinyin/phrases.tsv"), phrasePinyin_, true);
-    for(auto it=phrasePinyin_.begin();it!=phrasePinyin_.end();++it)
+    parse(QStringLiteral(":/pinyin/pinyin_simp.dict.yaml"), result.characters, false, nullptr);
+    parse(QStringLiteral(":/pinyin/phrases.tsv"), result.phrases, true, &result.abbrs);
+    if(abort.load(std::memory_order_relaxed))return {};
+    for(auto it=result.phrases.begin();it!=result.phrases.end();++it) {
+        if(abort.load(std::memory_order_relaxed))return {};
         for(auto &candidate:it.value())candidate.weight=qMax(1,frequencies.value(candidate.word,1));
-    for(auto it=characterPinyin_.begin();it!=characterPinyin_.end();++it)
+    }
+    // 简拼没有语言模型，纯词频会让「年会」压过「你好」（jieba 里前者更常见）。
+    // 给一小撮日常高频词一个固定先验，等以后接上真正的语言模型再删。
+    static const QSet<QString> abbrPrior = {
+        QStringLiteral("你好"), QStringLiteral("谢谢"), QStringLiteral("我们"), QStringLiteral("你们"),
+        QStringLiteral("他们"), QStringLiteral("什么"), QStringLiteral("怎么"), QStringLiteral("可以"),
+        QStringLiteral("没有"), QStringLiteral("知道"), QStringLiteral("现在"), QStringLiteral("今天"),
+        QStringLiteral("明天"), QStringLiteral("昨天"), QStringLiteral("中国"), QStringLiteral("时候"),
+        QStringLiteral("因为"), QStringLiteral("所以"), QStringLiteral("但是"), QStringLiteral("如果"),
+        QStringLiteral("这个"), QStringLiteral("那个"), QStringLiteral("学校"), QStringLiteral("工作")};
+    for(auto it=result.abbrs.begin();it!=result.abbrs.end();++it) {
+        if(abort.load(std::memory_order_relaxed))return {};
+        for(auto &candidate:it.value()) {
+            candidate.weight=qMax(1,frequencies.value(candidate.word,1));
+            if(abbrPrior.contains(candidate.word))candidate.weight*=6;
+        }
+    }
+    for(auto it=result.characters.begin();it!=result.characters.end();++it) {
+        if(abort.load(std::memory_order_relaxed))return {};
         for(auto &candidate:it.value())if(frequencies.contains(candidate.word))candidate.weight=frequencies.value(candidate.word);
-    for (auto *index : {&characterPinyin_, &phrasePinyin_}) {
+    }
+    // 34.9 万条的词频表到这里已经用完：立刻释放，别让它活到函数返回（峰值 ~25MB）。
+    frequencies.clear();
+    frequencies.squeeze();
+    for (auto *index : {&result.characters, &result.phrases}) {
         for (auto it=index->begin();it!=index->end();++it) {
+            if(abort.load(std::memory_order_relaxed))return {};
             std::stable_sort(it->begin(),it->end(),[](const PinyinCandidate &a,const PinyinCandidate &b){return a.weight>b.weight;});
             if(it->size()>64)it->resize(64);
         }
     }
+    // 简拼每个键最多 24 条：一张 abbr 键能对上几十个同音词，全留会把查询期的内存撑大。
+    for (auto it=result.abbrs.begin();it!=result.abbrs.end();++it) {
+        if(abort.load(std::memory_order_relaxed))return {};
+        std::stable_sort(it->begin(),it->end(),[](const PinyinCandidate &a,const PinyinCandidate &b){return a.weight>b.weight;});
+        if(it->size()>24)it->resize(24);
+    }
+    return result;
 }
+// 输入串与词频 key 共用同一套归一化，否则记录下来的 key 永远命中不了打分。
+QString SystemTools::normalizePinyinCode(const QString &input) {
+    QString code = input.toLower();
+    code.remove(QLatin1Char('\''));
+    code.replace(QChar(0x00fc), QLatin1Char('v'));
+    return code;
+}
+// 模糊音表：只折叠词首声母与词尾韵母，避免把韵尾 n 也变成 l（"an" 不能折成 "al"）。
+// 静态表，进程内只构造一次；7 条固定项，没有上限问题。
+static QString foldFuzzySyllable(const QString &syllable) {
+    static const QHash<QString,QString> fuzzySyllable_{
+        {QStringLiteral("zh"),QStringLiteral("z")},
+        {QStringLiteral("ch"),QStringLiteral("c")},
+        {QStringLiteral("sh"),QStringLiteral("s")},
+        {QStringLiteral("n"),QStringLiteral("l")},
+        {QStringLiteral("ang"),QStringLiteral("an")},
+        {QStringLiteral("eng"),QStringLiteral("en")},
+        {QStringLiteral("ing"),QStringLiteral("in")},
+    };
+    QString out=syllable;
+    for (const auto &initial : {QStringLiteral("zh"),QStringLiteral("ch"),QStringLiteral("sh")}) {
+        if (!out.startsWith(initial)) continue;
+        out.replace(0, 2, fuzzySyllable_.value(initial));
+        break;
+    }
+    if (out.startsWith(QLatin1Char('n'))) out.replace(0, 1, fuzzySyllable_.value(QStringLiteral("n")));
+    for (const auto &final : {QStringLiteral("ang"),QStringLiteral("eng"),QStringLiteral("ing")}) {
+        if (!out.endsWith(final)) continue;
+        out.chop(3);
+        out += fuzzySyllable_.value(final);
+        break;
+    }
+    return out;
+}
+static constexpr int kMaxImeUsageEntries = 20000;
+// imePair/ 回读上限：一张表通常只有几百条，5000 条足够覆盖最近使用；
+// 这是 QHash（无序），超出就是"能读到多少算多少"，截断不影响正确性。
+static constexpr int kMaxImePairEntries = 5000;
+void SystemTools::ensureImeUsageCache() const {
+    if (imeUsageCacheReady_) return;
+    imeUsageCacheReady_ = true;
+    // 一次性预读，之后每键打分不再查 QSettings（原来每个完整候选查一次盘）。
+    static const QString usagePrefix = QStringLiteral("imeUsage/");
+    static const QString pairPrefix = QStringLiteral("imePair/");
+    const auto keys = settings_.allKeys();
+    for (const auto &key : keys) {
+        if (key.startsWith(usagePrefix)) {
+            if (imeUsageCache_.size() < kMaxImeUsageEntries)
+                imeUsageCache_.insert(key.mid(usagePrefix.size()), settings_.value(key).toInt());
+        } else if (key.startsWith(pairPrefix)) {
+            if (imePairCache_.size() < kMaxImePairEntries)
+                imePairCache_.insert(key.mid(pairPrefix.size()), settings_.value(key).toInt());
+        }
+    }
+    // 上一词跨会话恢复：否则重启后前几个词永远拿不到配对加分。
+    lastCommittedWord_ = settings_.value(QStringLiteral("ime/lastWord")).toString();
+}
+static constexpr int kMaxUserWordsPerCode = 5;
+static constexpr int kMaxUserCodes = 2000;
+void SystemTools::ensureImeUserCache() const {
+    if (imeUserCacheReady_) return;
+    imeUserCacheReady_ = true;
+    static const QString prefix = QStringLiteral("imeUser/");
+    for (const auto &key : settings_.allKeys()) {
+        if (!key.startsWith(prefix) || imeUserCache_.size() >= kMaxUserCodes) continue;
+        const auto words = settings_.value(key).toString().split(QLatin1Char(';'), Qt::SkipEmptyParts);
+        if (words.isEmpty()) continue;
+        imeUserCache_.insert(key.mid(prefix.size()), words.mid(0, kMaxUserWordsPerCode));
+    }
+    // 淘汰顺序按持久化的写入顺序恢复；旧版本写入、没有 order 记录的按 key 字典序补在末尾。
+    for (const auto &code : settings_.value(QStringLiteral("imeUserOrder")).toStringList())
+        if (imeUserCache_.contains(code)) imeUserOrder_.append(code);
+    for (auto it = imeUserCache_.constBegin(); it != imeUserCache_.constEnd(); ++it)
+        if (!imeUserOrder_.contains(it.key())) imeUserOrder_.append(it.key());
+}
+void SystemTools::learnUserWord(const QString &code, const QString &word) {
+    if (code.isEmpty() || word.isEmpty()) return;
+    // 词典还没就绪时无法判断"这个词词典里有没有"，宁可不学，避免把词典词抄进用户表。
+    if (!dictionariesLoaded_) return;
+    // 英文/数字原文上屏（word 就是 code）不是词，不记，否则中文模式下打英文会占满用户表。
+    if (word == code) return;
+    ensureImeUserCache();
+    // 同一个 code 的词典候选里已经有这个词，就不必再记一遍。按 code 精确查而
+    // 不是建全量词集合（11 万词会多占几 MB），也能学到"前缀索引才打得出"的词。
+    const auto known = [&code, &word](const QHash<QString, QVector<PinyinCandidate>> &table) {
+        const auto it = table.constFind(code);
+        if (it == table.constEnd()) return false;
+        for (const auto &candidate : it.value())
+            if (candidate.word == word) return true;
+        return false;
+    };
+    if (known(characterPinyin_) || known(phrasePinyin_) || known(abbrPinyin_)) return;
+    auto &words = imeUserCache_[code];
+    if (!words.contains(word)) words.append(word);
+    while (words.size() > kMaxUserWordsPerCode) words.removeFirst();
+    if (!imeUserOrder_.contains(code)) imeUserOrder_.append(code);
+    // 全局上限：按写入顺序淘汰最旧 code（连带删掉它的 QSettings key）。
+    while (imeUserOrder_.size() > kMaxUserCodes) {
+        const QString oldest = imeUserOrder_.takeFirst();
+        imeUserCache_.remove(oldest);
+        settings_.remove(QStringLiteral("imeUser/") + oldest);
+    }
+    settings_.setValue(QStringLiteral("imeUser/") + code, words.join(QLatin1Char(';')));
+    settings_.setValue(QStringLiteral("imeUserOrder"), imeUserOrder_);
+}
+// Pi 3B（单核 A53）的输入法预算：一次请求要压在 ~10ms 内，改大任何一项前先在
+// 目标机上测键入延迟，否则 1024×600 的浮层键盘会掉帧。
+static constexpr int kBeamWidth = 24;          // 每个 offset 保留的路径数（原 48）
+static constexpr int kSyllableCandidates = 16; // 单音节最多展开的候选（原 32）
+static constexpr int kBucketLimit = 4000;      // 单个 offset 桶的硬上限，超出按分数裁剪
+static constexpr int kMaxCandidates = 60;      // 返回给 QML 的候选数（原 120）
+static constexpr int kMaxCandidateCache = 32;  // 候选缓存条数（原 64）
 QStringList SystemTools::pinyinCandidates(const QString &input) const {
-    ensurePinyinDictionaries();
-    QString code=input.toLower();code.remove(QLatin1Char('\''));code.replace(QChar(0x00fc),QLatin1Char('v'));
+    const QString code=normalizePinyinCode(input);
     if (code.isEmpty() || code.size() > 32) return {};
+    // 只缓存词典已就绪的结果：否则会把"加载中"的空表钉死一分钟。
+    if (dictionariesLoaded_) {
+        const auto cached=candidateCache_.constFind(code);
+        if (cached!=candidateCache_.constEnd()) return cached.value();
+    }
+    ensurePinyinDictionaries();
+    ensureImeUsageCache();
+    ensureImeUserCache();
+    const QString usagePrefix=code+QLatin1Char('/');
     struct Path { QString text; double score; };
     QVector<QVector<Path>> lattice(code.size()+1);lattice[0].append({{},0});
     for(int offset=0;offset<code.size();++offset) {
         auto &paths=lattice[offset];
         std::stable_sort(paths.begin(),paths.end(),[](const Path &a,const Path &b){return a.score>b.score;});
-        if(paths.size()>48)paths.resize(48);
+        if(paths.size()>kBeamWidth)paths.resize(kBeamWidth);
         for(int length=1;length<=qMin(24,code.size()-offset);++length) {
             const auto syllable=code.mid(offset,length);
             // A53 是顺序小核：避免为每个音节把整张候选表拷贝进临时
-            // QVector（value() 返回副本，再 += 追加）。这里直接引用两张
-            // 索引表，按原来“词表优先、最多 32 个”的语义遍历。
+            // QVector（value() 返回副本，再 += 追加）。这里只取指针，
+            // 按"词表优先、最多 16 个"的语义遍历。
             const auto phraseIt=phrasePinyin_.constFind(syllable);
             const auto characterIt=characterPinyin_.constFind(syllable);
-            const auto &phraseList=phraseIt!=phrasePinyin_.constEnd()?phraseIt.value():QVector<PinyinCandidate>{};
-            const auto &characterList=characterIt!=characterPinyin_.constEnd()?characterIt.value():QVector<PinyinCandidate>{};
+            const QVector<PinyinCandidate> *phraseList=phraseIt!=phrasePinyin_.constEnd()?&phraseIt.value():nullptr;
+            const QVector<PinyinCandidate> *characterList=characterIt!=characterPinyin_.constEnd()?&characterIt.value():nullptr;
+            if (!phraseList && !characterList) {
+                // 模糊音只做未命中兜底：精确有的音节顺序不受影响，这里再折一次查。
+                const auto folded=foldFuzzySyllable(syllable);
+                if (folded != syllable) {
+                    const auto fuzzyPhrase=phrasePinyin_.constFind(folded);
+                    const auto fuzzyCharacter=characterPinyin_.constFind(folded);
+                    if (fuzzyPhrase!=phrasePinyin_.constEnd())phraseList=&fuzzyPhrase.value();
+                    if (fuzzyCharacter!=characterPinyin_.constEnd())characterList=&fuzzyCharacter.value();
+                }
+            }
+            auto &bucket=lattice[offset+length];
+            // 追加前先裁：24 长度 × 16 候选 × beam 24 路径能把桶撑到几十万条，
+            // 排序就吃掉整个帧预算。
+            if(bucket.size()>kBucketLimit) {
+                std::stable_sort(bucket.begin(),bucket.end(),[](const Path &a,const Path &b){return a.score>b.score;});
+                bucket.resize(kBucketLimit);
+            }
             for(const auto &path:paths) {
                 int taken=0;
-                for(const auto *list:{&phraseList,&characterList}) {
+                for(const auto *list:{phraseList,characterList}) {
+                    if(!list)continue;
                     for(const auto &candidate:*list) {
-                        if(taken>=32)break;
+                        if(taken>=kSyllableCandidates)break;
                         ++taken;
-                        lattice[offset+length].append({path.text+candidate.word,path.score+std::log(double(candidate.weight)+1.0)-std::log(60101967.0)});
+                        bucket.append({path.text+candidate.word,path.score+std::log(double(candidate.weight)+1.0)-std::log(60101967.0)});
                     }
                 }
             }
         }
     }
     auto complete=lattice.last();
-    for(auto &path:complete)path.score+=std::log1p(settings_.value("imeUsage/"+code+"/"+path.text,0).toInt())*2.0;
+    // 轻量上下文启发式，不是语言模型。
+    const bool hasPrevious=!lastCommittedWord_.isEmpty();
+    const QChar previousTail=hasPrevious?lastCommittedWord_.back():QChar();
+    const QString pairPrefix=lastCommittedWord_+QLatin1Char('/');
+    for(auto &path:complete) {
+        path.score+=std::log1p(imeUsageCache_.value(usagePrefix+path.text))*2.0;
+        if(!hasPrevious||path.text.isEmpty())continue;
+        // 配对加分不再要求顶真：正常接续（"今天/天气"）同样有共现计数；
+        // 顶真（候选首字 = 上一词末字）再多给一点。
+        const double boost=path.text.front()==previousTail?1.5:1.0;
+        path.score+=std::log1p(imePairCache_.value(pairPrefix+path.text))*boost;
+    }
     if(complete.isEmpty() && code.size()>1) {
-        for(auto it=phrasePinyin_.constBegin();it!=phrasePinyin_.constEnd();++it)
-            if(it.key().startsWith(code))for(const auto &candidate:it.value())complete.append({candidate.word,std::log(double(candidate.weight)+1)-it.key().size()*0.1});
+        // 前缀索引：lower_bound 定位到第一个 >= code 的 key，顺序扫到不再匹配为止。
+        const auto begin=std::lower_bound(phraseKeys_.constBegin(),phraseKeys_.constEnd(),code);
+        for(auto key=begin;key!=phraseKeys_.constEnd()&&key->startsWith(code);++key) {
+            const auto list=phrasePinyin_.constFind(*key);
+            if(list==phrasePinyin_.constEnd())continue;
+            for(const auto &candidate:list.value())complete.append({candidate.word,std::log(double(candidate.weight)+1)-key->size()*0.1});
+        }
     }
     std::sort(complete.begin(), complete.end(), [](const Path &a, const Path &b) { return a.score > b.score; });
     QStringList result;
     QSet<QString> unique;
+    // 用户自造词排在最前：用户亲手选过的词比词典排序更贴近他的用法。
+    const auto userWords=imeUserCache_.constFind(code);
+    if (userWords!=imeUserCache_.constEnd()) {
+        for (const auto &word : userWords.value()) {
+            if (unique.contains(word)) continue;
+            unique.insert(word); result.append(word);
+            if (result.size() >= kMaxCandidates) break;
+        }
+    }
     for (const auto &path : complete) {
         if (unique.contains(path.text)) continue;
         unique.insert(path.text); result.append(path.text);
-        if (result.size() >= 120) break;
+        if (result.size() >= kMaxCandidates) break;
+    }
+    // 简拼兜底：纯小写字母、精确候选不足 8 条时，拿首字母串的表补在后面
+    // （0.8 的折扣权重：能选中，但排在精确候选之后）。abbr 表内已按词频降序。
+    if (complete.size() < 8 && result.size() < kMaxCandidates) {
+        static const QRegularExpression lettersOnly(QStringLiteral("^[a-z]+$"));
+        if (lettersOnly.match(code).hasMatch()) {
+            const auto abbrIt=abbrPinyin_.constFind(code);
+            if (abbrIt!=abbrPinyin_.constEnd()) {
+                for (const auto &candidate : abbrIt.value()) {
+                    if (unique.contains(candidate.word)) continue;
+                    unique.insert(candidate.word); result.append(candidate.word);
+                    if (result.size() >= kMaxCandidates) break;
+                }
+            }
+        }
+    }
+    // 中文模式下打英文/数字：没有候选就把原文上屏，别显示"无候选"。
+    if (result.isEmpty()) {
+        static const QRegularExpression plainCode(QStringLiteral("^[a-z0-9]+$"));
+        if (plainCode.match(code).hasMatch()) result.append(code);
+    }
+    if (dictionariesLoaded_) {
+        while (!candidateCacheOrder_.isEmpty() && candidateCache_.size() >= kMaxCandidateCache)
+            candidateCache_.remove(candidateCacheOrder_.takeFirst());
+        candidateCache_.insert(code, result);
+        candidateCacheOrder_.append(code);
     }
     return result;
 }
 void SystemTools::recordPinyinSelection(const QString &code,const QString &word) {
     if(code.isEmpty()||word.isEmpty())return;
-    const auto key="imeUsage/"+code.toLower()+"/"+word;
-    settings_.setValue(key,qMin(10000,settings_.value(key,0).toInt()+1));
+    ensureImeUsageCache();
+    const QString normalized=normalizePinyinCode(code);
+    const QString usageKey=normalized+QLatin1Char('/')+word;
+    const int count=qMin(10000,imeUsageCache_.value(usageKey)+1);
+    if (imeUsageCache_.contains(usageKey) || imeUsageCache_.size() < kMaxImeUsageEntries)
+        imeUsageCache_.insert(usageKey, count);
+    settings_.setValue("imeUsage/"+normalized+"/"+word, count);
+    // 轻量上下文启发式，不是语言模型：只累计相邻两词共现次数（接续/顶真靠它加分）。
+    // 启动时由 ensureImeUsageCache() 回读 imePair/*（上限 5000 条）。
+    if (!lastCommittedWord_.isEmpty() && lastCommittedWord_ != word) {
+        const QString pairKey=lastCommittedWord_+QLatin1Char('/')+word;
+        const int pairCount=qMin(10000,imePairCache_.value(pairKey)+1);
+        if (imePairCache_.contains(pairKey) || imePairCache_.size() < kMaxImePairEntries)
+            imePairCache_.insert(pairKey, pairCount);
+        settings_.setValue("imePair/"+lastCommittedWord_+"/"+word, pairCount);
+    }
+    // 词典里没有这个词就自动记住，下次同 code 直接排在候选最前面。
+    learnUserWord(normalized, word);
+    lastCommittedWord_ = word;
+    settings_.setValue(QStringLiteral("ime/lastWord"), word);
+    // 新词频/上下文会改变排序：整体清空比按前缀失效简单，候选表上限也只有 32 串。
+    candidateCache_.clear();
+    candidateCacheOrder_.clear();
     if (!settingsSyncTimer_.isActive()) settingsSyncTimer_.start();
 }
 QString SystemTools::filesRoot() const {
@@ -775,6 +1049,12 @@ QString SystemTools::filesRoot() const {
     return QDir::homePath();
 }
 SystemTools::~SystemTools() {
+    // 选词落盘是 300ms 防抖的：退出时补一次 sync，别丢掉最后一次提交。
+    settingsSyncTimer_.stop();
+    settings_.sync();
+    // 词典解析线程只读 qrc；先置 abort 再 join，退出时不必等满一轮解析（Pi 上数秒）。
+    pinyinAbort_ = true;
+    if (pinyinThread_.joinable()) pinyinThread_.join();
     pendingSpeech_.clear(); speechTimeout_.stop();
     if (speechSound_ != nullptr) speechSound_->stop();
     if (!speechWavePath_.isEmpty()) QFile::remove(speechWavePath_);

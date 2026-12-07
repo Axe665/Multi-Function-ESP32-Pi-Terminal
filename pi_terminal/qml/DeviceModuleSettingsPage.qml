@@ -364,6 +364,7 @@ ColumnLayout {
             SettingsSection {
                 Layout.fillWidth: true
                 title: I18n.t("模块会话")
+                iconName: "s_extension"
 
                 Repeater {
                     model: root.hasConn ? connectionManager.cardModel : 0
@@ -479,6 +480,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 visible: root.demoDebug
                 title: I18n.t("调试")
+                iconName: "s_terminal"
 
                 SettingsRow {
                     title: I18n.t("插入示例")
@@ -567,10 +569,12 @@ ColumnLayout {
                         }
                     }
 
-                    SettingsRow {
+                    EmptyState {
+                        width: parent ? parent.width : 0
+                        height: implicitHeight
                         visible: modelData.caps.length === 0
+                        iconName: "s_lock"
                         title: I18n.t("该模块未声明任何能力请求")
-                        valueColor: Theme.onSurfaceVariant
                     }
                 }
             }
@@ -594,6 +598,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 visible: root.isAdmin
                 title: I18n.t("已配对桥板")
+                iconName: "s_link"
 
                 Repeater {
                     model: root.bridgeRows
@@ -608,19 +613,19 @@ ColumnLayout {
                         title: modelData.bridgeId
                         value: modelData.fingerprint
 
-                        IconButton {
+                        SettingsRowAction {
                             iconName: "s_unlink"
                             label: I18n.t("撤销")
                             visible: root.pendingAction !== bridgeRow.actionKey
                             onClicked: root.pendingAction = bridgeRow.actionKey
                         }
-                        IconButton {
+                        SettingsRowAction {
                             iconName: "s_check_circle"
                             label: I18n.t("确认撤销")
                             visible: root.pendingAction === bridgeRow.actionKey
                             onClicked: root.confirmAction()
                         }
-                        IconButton {
+                        SettingsRowAction {
                             iconName: "s_close"
                             label: I18n.t("取消")
                             visible: root.pendingAction === bridgeRow.actionKey
@@ -629,8 +634,11 @@ ColumnLayout {
                     }
                 }
 
-                SettingsRow {
+                EmptyState {
+                    width: parent ? parent.width : 0
+                    height: implicitHeight
                     visible: root.bridgeRows.length === 0
+                    iconName: "s_link"
                     title: I18n.t("还没有配对任何桥板")
                 }
             }
@@ -649,19 +657,19 @@ ColumnLayout {
                         showDivider: index > 0
                         title: modelData.label
 
-                        IconButton {
+                        SettingsRowAction {
                             iconName: "s_unlink"
                             label: I18n.t("挂失")
                             visible: root.pendingAction !== cardRow.actionKey
                             onClicked: root.pendingAction = cardRow.actionKey
                         }
-                        IconButton {
+                        SettingsRowAction {
                             iconName: "s_check_circle"
                             label: I18n.t("确认挂失")
                             visible: root.pendingAction === cardRow.actionKey
                             onClicked: root.confirmAction()
                         }
-                        IconButton {
+                        SettingsRowAction {
                             iconName: "s_close"
                             label: I18n.t("取消")
                             visible: root.pendingAction === cardRow.actionKey
@@ -670,8 +678,11 @@ ColumnLayout {
                     }
                 }
 
-                SettingsRow {
+                EmptyState {
+                    width: parent ? parent.width : 0
+                    height: implicitHeight
                     visible: root.cardRows.length === 0
+                    iconName: "tag"
                     title: I18n.t("还没有绑定任何卡")
                 }
 
@@ -682,19 +693,19 @@ ColumnLayout {
                     danger: true
                     title: I18n.t("全部挂失")
 
-                    IconButton {
+                    SettingsRowAction {
                         iconName: "s_trash"
                         label: I18n.t("全部挂失")
                         visible: root.pendingAction !== "allcards"
                         onClicked: root.pendingAction = "allcards"
                     }
-                    IconButton {
+                    SettingsRowAction {
                         iconName: "s_check_circle"
                         label: I18n.t("确认全部挂失")
                         visible: root.pendingAction === "allcards"
                         onClicked: root.confirmAction()
                     }
-                    IconButton {
+                    SettingsRowAction {
                         iconName: "s_close"
                         label: I18n.t("取消")
                         visible: root.pendingAction === "allcards"
@@ -751,7 +762,7 @@ ColumnLayout {
                     value: root.deviceCount > 0 ? root.deviceCount + " " + I18n.t("台")
                                                 : I18n.t("未绑定")
 
-                    IconButton {
+                    SettingsRowAction {
                         objectName: "deviceBindingsRefresh"
                         iconName: "s_refresh"
                         label: I18n.t("刷新")
@@ -769,7 +780,7 @@ ColumnLayout {
                         readonly property string actionKey: "unbind:" + modelData.deviceUid
                         showDivider: true
                         title: modelData.displayName
-                        description: I18n.t("型号 %1").arg(modelData.moduleId)
+                        description: I18n.t("模块标识 %1").arg(modelData.moduleId)
                                      + (String(modelData.moduleInstance).length > 0
                                         ? " · " + modelData.moduleInstance : "")
                                      + " · " + (modelData.recent
@@ -784,19 +795,19 @@ ColumnLayout {
                             onClicked: deviceBindingUi.setDeviceAutoConnect(
                                            modelData.deviceUid, checked)
                         }
-                        IconButton {
+                        SettingsRowAction {
                             iconName: "s_unlink"
                             label: I18n.t("解除绑定")
                             visible: root.pendingAction !== deviceRow.actionKey
                             onClicked: root.pendingAction = deviceRow.actionKey
                         }
-                        IconButton {
+                        SettingsRowAction {
                             iconName: "s_check_circle"
                             label: I18n.t("确认解除")
                             visible: root.pendingAction === deviceRow.actionKey
                             onClicked: root.confirmAction()
                         }
-                        IconButton {
+                        SettingsRowAction {
                             iconName: "s_close"
                             label: I18n.t("取消")
                             visible: root.pendingAction === deviceRow.actionKey
@@ -805,9 +816,11 @@ ColumnLayout {
                     }
                 }
 
-                SettingsRow {
+                EmptyState {
+                    width: parent ? parent.width : 0
+                    height: implicitHeight
                     visible: root.deviceCount === 0
-                    showDivider: true
+                    iconName: "s_extension"
                     title: I18n.t("还没有绑定任何模块")
                 }
             }
@@ -837,6 +850,7 @@ ColumnLayout {
             SettingsSection {
                 Layout.fillWidth: true
                 title: I18n.t("安全状态")
+                iconName: "s_shield"
 
                 SettingsRow {
                     objectName: "refreshSecurityStatusRow"
@@ -847,7 +861,7 @@ ColumnLayout {
                     valueColor: !root.hasStatus ? Theme.warning
                                 : (root.trustHealthy ? Theme.foreground : Theme.danger)
 
-                    IconButton {
+                    SettingsRowAction {
                         objectName: "refreshSecurityStatusButton"
                         iconName: "s_refresh"
                         label: I18n.t("刷新")
@@ -884,6 +898,7 @@ ColumnLayout {
             SettingsSection {
                 Layout.fillWidth: true
                 title: I18n.t("最近操作")
+                iconName: "s_history"
 
                 Repeater {
                     model: root.auditRows
@@ -896,8 +911,11 @@ ColumnLayout {
                     }
                 }
 
-                SettingsRow {
+                EmptyState {
+                    width: parent ? parent.width : 0
+                    height: implicitHeight
                     visible: root.auditRows.length === 0
+                    iconName: "s_history"
                     title: I18n.t("暂无记录")
                 }
             }
@@ -911,14 +929,31 @@ ColumnLayout {
         id: bindPinDialog
         objectName: "bindPinDialog"
         parent: Overlay.overlay
-        x: parent ? (parent.width - width) / 2 : 0
-        y: {
-            var host = parent ? parent.Window.window : null
-            var kb = host ? host.virtualKeyboard : null
-            var centered = parent ? Math.max(0, (parent.height - height) / 2) : 0
-            if (!host || !kb || !kb.visible) return centered
-            return Math.max(0, Math.min(centered, host.height - kb.y - height - Theme.gap))
+        // 位置在弹出前现算：mapToItem 不是响应式的，写成绑定只会在页面尚未排好版时
+        // 求值一次。内容区取最近的可滚动视口（左栏与标题栏之外）居中。
+        readonly property var hostWindow: root.Window.window
+        readonly property var vk: hostWindow ? hostWindow.virtualKeyboard : null
+        readonly property bool keyboardVisible: vk !== null && vk.visible === true
+        onKeyboardVisibleChanged: if (opened) place()
+        function place() {
+            const ov = Overlay.overlay
+            if (!ov)
+                return
+            let view = root
+            while (view && view.contentY === undefined)
+                view = view.parent
+            const area = view || root
+            const origin = area.mapToItem(ov, 0, 0)
+            x = Math.max(Theme.gap, Math.min(ov.width - width - Theme.gap,
+                                             origin.x + (area.width - width) / 2))
+            let bottom = ov.height - height - Theme.gap
+            if (keyboardVisible)
+                bottom = Math.min(bottom,
+                                  hostWindow.height - vk.y - height - Theme.gap)
+            y = Math.max(Theme.gap, Math.min(bottom,
+                                             origin.y + (area.height - height) / 2))
         }
+        onAboutToShow: place()
         modal: true
         dim: true
         closePolicy: Popup.CloseOnEscape
@@ -995,8 +1030,22 @@ ColumnLayout {
         id: bindWaitingDialog
         objectName: "bindWaitingDialog"
         parent: Overlay.overlay
-        x: parent ? (parent.width - width) / 2 : 0
-        y: parent ? Math.max(0, (parent.height - height) / 2) : 0
+        // 位置在弹出前现算；内容区取最近的可滚动视口（左栏与标题栏之外）居中。
+        function place() {
+            const ov = Overlay.overlay
+            if (!ov)
+                return
+            let view = root
+            while (view && view.contentY === undefined)
+                view = view.parent
+            const area = view || root
+            const origin = area.mapToItem(ov, 0, 0)
+            x = Math.max(Theme.gap, Math.min(ov.width - width - Theme.gap,
+                                             origin.x + (area.width - width) / 2))
+            y = Math.max(Theme.gap, Math.min(ov.height - height - Theme.gap,
+                                             origin.y + (area.height - height) / 2))
+        }
+        onAboutToShow: place()
         modal: true
         dim: true
         closePolicy: Popup.NoAutoClose

@@ -62,6 +62,10 @@ struct AdviceItem {
     double confidence = 0.0;
     QString metric;
     QString ruleId;    // 内部使用；advice.v1 不输出
+    // 与 text 同次生成的英文文案（规则模板），只给开发者页（全英文）用；
+    // 模型改写的条目没有英文版，这里保持空串。advice.v1 里叫 text_en。
+    // 放在末尾：现有代码用 5 个字段的聚合初始化，插在中间会静默错位。
+    QString textEn;
 };
 
 

@@ -13,6 +13,8 @@ ColumnLayout {
     // 彩蛋入口：允许把「连点标题若干次」接在分组标题上（旧的 SettingsGroup 有，
     // 重写成 SettingsSection 时丢了，声音页测音色那个彩蛋因此点不到）。
     property bool titleClickable: false
+    // 最近一次点击标题的坐标（相对标题行）：彩蛋菜单要弹在手指旁边而不是固定位置。
+    property point titleClickPoint: Qt.point(0, 0)
     signal titleClicked()
     // 标题行右侧的附加信息与动作（例如「可用网络」右边的「N 个网络」+ 刷新图标）。
     // 留空时标题行保持原来的 26 高。
@@ -56,7 +58,7 @@ ColumnLayout {
         MouseArea {
             visible: section.titleClickable
             anchors.fill: parent
-            onClicked: section.titleClicked()
+            onClicked: { section.titleClickPoint = Qt.point(mouse.x, mouse.y); section.titleClicked() }
         }
         Item {
             id: titleTrailing
@@ -105,10 +107,9 @@ ColumnLayout {
     Rectangle {
         Layout.fillWidth: true
         Layout.preferredHeight: Math.max(1, body.implicitHeight)
-        radius: Theme.shapeLarge
-        color: Theme.surface
-        border.color: Theme.outlineVariant
-        border.width: 1
+        radius: Theme.shapeMedium
+        color: Theme.surfaceContainerLow
+        border.width: 0
 
         Column {
             id:body
