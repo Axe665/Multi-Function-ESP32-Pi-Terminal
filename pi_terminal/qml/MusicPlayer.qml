@@ -575,9 +575,8 @@ Item {
         title: root.currentTitle || I18n.t("歌词"); standardButtons: Dialog.NoButton
         footer: Item { implicitHeight: 0 }
         background: Rectangle {
-            color:Theme.background
+            color:Theme.surfaceContainerLow
             radius: 24
-            gradient: Gradient { GradientStop { position: 0; color: "#263e30" } GradientStop { position: 1; color: "#121212" } }
         }
         onOpened: root.updateLyricPosition()
         contentItem: Item {
@@ -758,11 +757,7 @@ Item {
                     Rectangle {
                         width: libraryContents.width
                         implicitHeight: (root.compact ? 64 : 88) * root.uiScale
-                        color:"#18231d"
-                        gradient: Gradient {
-                            GradientStop { position: 0; color: "#253a30" }
-                            GradientStop { position: 1; color: "#18231d" }
-                        }
+                        color: Theme.surfaceContainerLow
                         RowLayout {
                             anchors.fill: parent; anchors.leftMargin: root.compact ? Theme.gap / 2 : Theme.gap; anchors.rightMargin: root.compact ? Theme.gap / 2 : Theme.gap; spacing: root.compact ? 4 : Theme.gap / 2
                             IconButton { iconName: "arrow_back"; label: root.currentPlaylistId ? I18n.t("返回歌单") : I18n.t("返回"); onClicked: root.currentPlaylistId ? root.leavePlaylist() : root.parentFolder(); visible: (root.mode === "offline" && root.folder !== "") || root.currentPlaylistId !== "" }

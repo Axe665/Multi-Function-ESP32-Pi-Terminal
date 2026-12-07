@@ -488,7 +488,7 @@ Item {
                             anchors.leftMargin: Theme.gap / 2
                             anchors.verticalCenter: parent.verticalCenter
                             text: "—"
-                            fontPixelSize: Theme.fontNote
+                            fontPixelSize: Theme.fontDesc
                         }
                         SettingsPopupSelect {
                             id: nightEndBox

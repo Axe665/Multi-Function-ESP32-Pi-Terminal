@@ -94,7 +94,7 @@ Item {
                 height: 56
 
                 // 断开：只在真的连着某个网络时出现，放在名称最左侧。
-                IconButton {
+                SettingsRowAction {
                     id: disconnectButton
                     objectName: "networkWifiDisconnect"
                     // 触摸热区保持 48，不再用 Theme.hit 的 64 撑出 56 的行高。
@@ -105,6 +105,8 @@ Item {
                     anchors.verticalCenter: parent.verticalCenter
                     visible: systemTools.deviceStatus.wifiConnected && root.currentSsid !== ""
                     enabled: !systemTools.wifiConnecting
+                    // 行首与状态图标同为 18，换控件不改视觉。
+                    glyphSize: Theme.icon
                     iconName: "s_close"
                     label: I18n.t("断开连接")
                     onClicked: {

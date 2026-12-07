@@ -4,21 +4,30 @@ import "components"
 
 Rectangle {
     id: page
-    implicitHeight: content.implicitHeight + 2 * gap
-    radius: 18 * uiScale
 
     readonly property var theme: (typeof hostTheme !== "undefined" && hostTheme) ? hostTheme : ({})
     readonly property real uiScale: (theme.scale > 0) ? theme.scale : 1
     readonly property color background: theme.background || "#08121f"
     readonly property color surface: theme.surface || "#102238"
+    readonly property color surfaceHigh: theme.surfaceContainerHigh || surface
     readonly property color foreground: theme.foreground || page.surface
     readonly property color accent: theme.accent || "#85deff"
     readonly property color muted: Qt.rgba(foreground.r, foreground.g, foreground.b, 0.62)
     readonly property color line: Qt.rgba(foreground.r, foreground.g, foreground.b, 0.14)
     readonly property color bedSurface: Qt.rgba(foreground.r, foreground.g, foreground.b, 0.06)
     readonly property color warn: "#fbbf24"
-    readonly property color error: "#f87171"
-    readonly property real gap: 14 * uiScale
+    readonly property color error: theme.error || "#f87171"
+    readonly property real fontState: theme.fontState || 18 * uiScale
+    readonly property real fontDesc: theme.fontDesc || 14 * uiScale
+    readonly property real fontGroup: theme.fontGroup || 20 * uiScale
+    readonly property real space1: theme.space1 || 4 * uiScale
+    readonly property real space2: theme.space2 || 8 * uiScale
+    readonly property real space3: theme.space3 || 12 * uiScale
+    readonly property real space4: theme.space4 || 16 * uiScale
+    readonly property real cardRadius: theme.radius || 12 * uiScale
+    readonly property real gap: space4
+    implicitHeight: content.implicitHeight + 2 * gap
+    radius: cardRadius
 
     readonly property bool hosted: typeof sessionModel !== "undefined" && sessionModel
     readonly property var demo: ({
@@ -187,31 +196,31 @@ Rectangle {
             x: 20
             y: 20
             width: flick.width - 40
-            spacing: 14
+            spacing: page.space4
 
         Row {
             width: parent.width
-            spacing: 12
+            spacing: page.space3
 
             Column {
-                width: parent.width - statusBadge.implicitWidth - 12 * page.uiScale
-                spacing: 6 * page.uiScale
+                width: parent.width - statusBadge.implicitWidth - page.space3
+                spacing: page.space2
                 Text {
                     text: "BED GUARDIAN / 床边守护"
                     color: page.muted
-                    font.pixelSize: 12
+                    font.pixelSize: page.fontDesc
                     font.letterSpacing: 1
                 }
                 Text {
                     text: "四点称重，看得见起身与离床"
                     color: page.foreground
-                    font.pixelSize: 22
+                    font.pixelSize: page.fontGroup
                     font.bold: true
                 }
                 Text {
                     text: "只输出重量、重心和事件；不测睡姿、不装摄像头。"
                     color: page.muted
-                    font.pixelSize: 13
+                    font.pixelSize: page.fontDesc
                 }
             }
 
@@ -228,20 +237,19 @@ Rectangle {
             visible: Number(page.d.fault || 0) !== 0
             text: "有称重通道读数异常，重量和重心可能不准，请检查 HX711 接线。"
             color: page.error
-            font.pixelSize: 12
+            font.pixelSize: page.fontDesc
             wrapMode: Text.Wrap
         }
 
         Row {
             width: parent.width
-            spacing: 14
+            spacing: page.space4
 
             Rectangle {
                 width: 250
                 height: 330
-                radius: 18
+                radius: page.cardRadius
                 color: page.bedSurface
-                border.color: page.line
 
                 property real marginX: page.edgeCm / page.bw * width
                 property real marginY: page.edgeCm / page.bl * height
@@ -268,7 +276,7 @@ Rectangle {
                     y: 8
                     text: "床头"
                     color: page.muted
-                    font.pixelSize: 12
+                    font.pixelSize: page.fontDesc
                 }
                 Text {
                     anchors.horizontalCenter: parent.horizontalCenter
@@ -276,14 +284,14 @@ Rectangle {
                     anchors.bottomMargin: 8
                     text: "床尾"
                     color: page.muted
-                    font.pixelSize: 12
+                    font.pixelSize: page.fontDesc
                 }
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
                     x: 8
                     text: "左"
                     color: page.muted
-                    font.pixelSize: 12
+                    font.pixelSize: page.fontDesc
                 }
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
@@ -291,7 +299,7 @@ Rectangle {
                     anchors.rightMargin: 8
                     text: "右"
                     color: page.muted
-                    font.pixelSize: 12
+                    font.pixelSize: page.fontDesc
                 }
 
                 Rectangle {
@@ -313,29 +321,28 @@ Rectangle {
                     visible: page.weight <= 0.5
                     text: "床上无人"
                     color: page.muted
-                    font.pixelSize: 15
+                    font.pixelSize: page.fontState
                 }
             }
 
             Column {
-                width: parent.width - 264
-                spacing: 10
+                width: parent.width - 250 - page.space4
+                spacing: page.space3
 
                 Row {
                     width: parent.width
-                    spacing: 10
+                    spacing: page.space3
 
                     Rectangle {
-                        width: (parent.width - 10) / 2
+                        width: (parent.width - page.space3) / 2
                         height: 92
-                        radius: 14
+                        radius: page.cardRadius
                         color: page.surface
-                        border.color: page.line
                         Text {
                             x: 14; y: 10
                             text: "床上重量 · kg"
                             color: page.muted
-                            font.pixelSize: 12
+                            font.pixelSize: page.fontDesc
                         }
                         Text {
                             x: 14; y: 30
@@ -347,18 +354,17 @@ Rectangle {
                     }
 
                     Rectangle {
-                        width: (parent.width - 10) / 2
+                        width: (parent.width - page.space3) / 2
                         height: 92
-                        radius: 14
+                        radius: page.cardRadius
                         color: page.st === "out" ? Qt.rgba(0.98, 0.55, 0.25, 0.16)
                              : page.st === "edge" ? Qt.rgba(0.98, 0.75, 0.25, 0.16)
                              : Qt.rgba(0.29, 0.87, 0.50, 0.14)
-                        border.color: page.line
                         Text {
                             x: 14; y: 10
                             text: "状态"
                             color: page.muted
-                            font.pixelSize: 12
+                            font.pixelSize: page.fontDesc
                         }
                         Text {
                             x: 14; y: 34
@@ -372,26 +378,25 @@ Rectangle {
                             text: page.st === "out" ? "离床 " + page.duration(page.d.out_ms)
                                                     : "在床 " + page.duration(page.d.in_ms)
                             color: page.muted
-                            font.pixelSize: 12
+                            font.pixelSize: page.fontDesc
                         }
                     }
                 }
 
                 Row {
                     width: parent.width
-                    spacing: 10
+                    spacing: page.space3
 
                     Rectangle {
-                        width: (parent.width - 10) / 2
+                        width: (parent.width - page.space3) / 2
                         height: 78
-                        radius: 14
+                        radius: page.cardRadius
                         color: page.surface
-                        border.color: page.line
                         Text {
                             x: 14; y: 8
                             text: "重心位置"
                             color: page.muted
-                            font.pixelSize: 12
+                            font.pixelSize: page.fontDesc
                         }
                         Text {
                             x: 14; y: 28
@@ -399,33 +404,32 @@ Rectangle {
                                   ? "左右 " + page.cx.toFixed(0) + " · 头脚 " + page.cy.toFixed(0) + " cm"
                                   : "--"
                             color: page.foreground
-                            font.pixelSize: 15
+                            font.pixelSize: page.fontState
                         }
                         Text {
                             x: 14; y: 52
                             text: "床宽 " + page.bw.toFixed(0) + " × 床长 " + page.bl.toFixed(0) + " cm"
                             color: page.muted
-                            font.pixelSize: 11
+                            font.pixelSize: page.fontDesc
                         }
                     }
 
                     Rectangle {
-                        width: (parent.width - 10) / 2
+                        width: (parent.width - page.space3) / 2
                         height: 78
-                        radius: 14
+                        radius: page.cardRadius
                         color: page.surface
-                        border.color: page.line
                         Text {
                             x: 14; y: 8
                             text: "体动强度"
                             color: page.muted
-                            font.pixelSize: 12
+                            font.pixelSize: page.fontDesc
                         }
                         Text {
                             x: 14; y: 28
                             text: Number(page.d.mov || 0).toFixed(2) + " kg RMS"
                             color: page.foreground
-                            font.pixelSize: 15
+                            font.pixelSize: page.fontState
                         }
                         Rectangle {
                             x: 14; y: 54
@@ -452,11 +456,11 @@ Rectangle {
                                                 : Qt.rgba(0.98, 0.75, 0.25, 0.14)
                     Text {
                         anchors.fill: parent
-                        anchors.margins: 10
+                        anchors.margins: page.space2
                         verticalAlignment: Text.AlignVCenter
                         text: page.calHint(page.cal)
                         color: page.cal === "error" ? page.error : page.warn
-                        font.pixelSize: 13
+                        font.pixelSize: page.fontDesc
                         wrapMode: Text.Wrap
                     }
                 }
@@ -464,22 +468,21 @@ Rectangle {
                 Rectangle {
                     width: parent.width
                     height: 176
-                    radius: 14
+                    radius: page.cardRadius
                     color: page.surface
-                    border.color: page.line
 
                     Text {
                         x: 14; y: 10
                         text: "最近事件"
                         color: page.muted
-                        font.pixelSize: 12
+                        font.pixelSize: page.fontDesc
                     }
                     Text {
                         x: 14; y: 30
                         visible: eventModel.count === 0
                         text: "暂无事件"
                         color: page.muted
-                        font.pixelSize: 14
+                        font.pixelSize: page.fontDesc
                     }
                     Column {
                         x: 14; y: 30
@@ -491,17 +494,17 @@ Rectangle {
                                 required property double at
                                 width: parent.width
                                 height: 24
-                                spacing: 10
+                                spacing: page.space3
                                 Text {
                                     width: 66
                                     text: page.clockText(at)
                                     color: page.muted
-                                    font.pixelSize: 12
+                                    font.pixelSize: page.fontDesc
                                 }
                                 Text {
                                     text: page.eventLabel(name)
                                     color: page.foreground
-                                    font.pixelSize: 13
+                                    font.pixelSize: page.fontDesc
                                 }
                             }
                         }
@@ -513,17 +516,16 @@ Rectangle {
         Rectangle {
             width: parent.width
             height: recordColumn.implicitHeight + 24
-            radius: 14
+            radius: page.cardRadius
             color: page.surface
-            border.color: page.line
 
             Column {
                 id: recordColumn
-                x: 14; y: 12; width: parent.width - 28; spacing: 8
+                x: 14; y: 12; width: parent.width - 28; spacing: page.space2
 
                 Row {
                     width: parent.width
-                    spacing: 8
+                    spacing: page.space2
 
                     Text {
                         width: parent.width - saveButton.width - adviceButton.width - 16
@@ -531,7 +533,7 @@ Rectangle {
                         verticalAlignment: Text.AlignVCenter
                         text: "记录与建议"
                         color: page.foreground
-                        font.pixelSize: 15
+                        font.pixelSize: page.fontState
                         font.bold: true
                         elide: Text.ElideRight
                     }
@@ -547,7 +549,7 @@ Rectangle {
                             anchors.centerIn: parent
                             text: "保存读数"
                             color: page.foreground
-                            font.pixelSize: 13
+                            font.pixelSize: page.fontDesc
                         }
                         MouseArea {
                             anchors.fill: parent
@@ -568,7 +570,7 @@ Rectangle {
                             anchors.centerIn: parent
                             text: page.adviceBusy ? "生成中…" : "提建议"
                             color: page.foreground
-                            font.pixelSize: 13
+                            font.pixelSize: page.fontDesc
                         }
                         MouseArea {
                             anchors.fill: parent
@@ -582,7 +584,7 @@ Rectangle {
                 Text {
                     width: parent.width
                     wrapMode: Text.Wrap
-                    font.pixelSize: 12
+                    font.pixelSize: page.fontDesc
                     color: page.adviceMessage !== "" || page.storeMessage !== "" ? page.foreground : page.muted
                     text: page.adviceMessage !== ""
                           ? page.adviceMessage
@@ -598,7 +600,7 @@ Rectangle {
             width: parent.width
             text: "去皮 / 四点标定 / 复位校准：在功能页的模块动作里点击 tare、calibrate 或 reset。标定时按页面提示依次放砝码；标定和去皮都要求床面空载。"
             color: page.muted
-            font.pixelSize: 11
+            font.pixelSize: page.fontDesc
             wrapMode: Text.Wrap
         }
     }

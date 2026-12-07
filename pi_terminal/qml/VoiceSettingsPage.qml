@@ -189,7 +189,7 @@ Item {
                              : systemTools.systemVolume.muted ? Theme.outline
                              : Theme.onSurfaceVariant
                     }
-                    IconButton {
+                    SettingsRowAction {
                         id: volumeUp
                         objectName: "volumeUpButton"
                         anchors.right: parent.right
@@ -205,7 +205,7 @@ Item {
                         onClicked: systemTools.systemVolume.setVolume(
                                        Math.min(100, systemTools.systemVolume.volume + 5))
                     }
-                    IconButton {
+                    SettingsRowAction {
                         id: volumeDown
                         objectName: "volumeDownButton"
                         anchors.right: volumeUp.left

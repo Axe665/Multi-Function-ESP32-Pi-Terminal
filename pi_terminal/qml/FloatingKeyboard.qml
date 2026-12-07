@@ -192,7 +192,7 @@ Popup {
                     text: ""; Accessible.name: I18n.t("退格")
                     implicitWidth:64;implicitHeight:48;font.pixelSize:16
                     onClicked: keyboard.backspace()
-                    MaterialIcon {anchors.centerIn:parent;width:24;height:24;name:"backspace";tint:Theme.onSurface}
+                    MaterialIcon {anchors.centerIn:parent;width:24;height:24;name:"backspace";tint:Theme.surfaceInk}
                 }
                 KeyboardKey {
                     text:I18n.t("空格");Layout.fillWidth:true;implicitHeight:48;font.pixelSize:16

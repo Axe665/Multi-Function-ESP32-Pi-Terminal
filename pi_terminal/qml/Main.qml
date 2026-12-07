@@ -2911,9 +2911,70 @@ ApplicationWindow {
         for(let i=0;i<tabs.count;++i)savedTabs.push({address:tabs.get(i).address,pageTitle:tabs.get(i).pageTitle,privateMode:tabs.get(i).privateMode})
         viperBrowser.saveSession(savedTabs,browserTabs.currentIndex)
     }
+    // 关闭应用 = 页面回到初次打开：逐页清“临时 UI 状态”。
+    // 便笺正文 / 画布内容 / 计算器历史是按用户落盘的数据，媒体是后台播放，
+    // 都不在这里清（清了就是毁数据或停播）。
+    function resetPageScroll(item) {
+        const seen=[]
+        function visit(object) {
+            if(!object || seen.indexOf(object)>=0) return
+            seen.push(object)
+            // Flickable/ListView 才有 contentX/contentY；其它对象跳过。
+            if(object.contentY!==undefined)object.contentY=0
+            if(object.contentX!==undefined)object.contentX=0
+            const children=object.children
+            if(children)for(let i=0;i<children.length;++i)visit(children[i])
+        }
+        visit(item)
+    }
+    function resetPageState(route) {
+        switch(route) {
+        case 3:
+            folder="";filesRecent=false;fileFilter="";fileSelection=""
+            fileHistory=[""];fileHistoryIndex=0;fileSearchVisible=false
+            resetPageScroll(filesFlick);break
+        case 6:
+            calcScientific=false
+            resetPageScroll(calculatorFlick);break
+        case 7:
+            paintRedo=[];paintColor="#13283d";paintSize=6
+            paintEraser=false;paintRectangle=false
+            resetPageScroll(paintFlick);break
+        case 8:
+            // 正文保留：未保存的输入不静默丢弃；只复位光标、选区与滚动。
+            noteEditor.cursorPosition=0;noteEditor.select(0,0)
+            resetPageScroll(notesFlick);break
+        case 9:
+            musicPage.mode="offline";musicPage.folder="";musicPage.playlistOffset=0
+            musicPage.searchText=""
+            closePopupsUnder(musicPage)
+            resetPageScroll(musicPage);break
+        case 10:
+            videoPage.folder="";videoPage.pageIndex=0
+            videoPage.setFullscreen(false)
+            resetPageScroll(videoPage);break
+        case 11:
+            tvPage.browsing=false;tvPage.searchText=""
+            tvPage.setFullscreen(false)
+            closePopupsUnder(tvPage)
+            resetPageScroll(tvPage);break
+        case 12:
+            timePage.tab=0
+            resetPageScroll(timePage);break
+        case 13:
+            closePopupsUnder(voicePage)
+            resetPageScroll(voicePage);break
+        case 14:
+            weatherPage.searchText=""
+            // 地点弹层是普通 Item（不是 Popup），closePopupsUnder 关不到它。
+            weatherPage.closePlaceDialog()
+            resetPageScroll(weatherPage);break
+        }
+    }
     function closeApp() {
         win.closeSplit()
         if(phase==="home" || phase==="closing")return
+        resetPageState(section)
         closeAuxiliaryPanels(true)
         if(browserVideoOpened || browserVideoSession)endBrowserVideoSession()
         // 关应用先收键盘：否则焦点对象随页面隐藏，键盘还挂着并继续往里打字。
@@ -3965,7 +4026,7 @@ ApplicationWindow {
     WeatherEngine {id:weatherEngineBackend;objectName:"weatherEngine";active:(win.section===14 || (win.splitActive && win.splitRoute===14)) && win.phase!=="home"}
 
     // 底栏不再用 visible 切换（那会瞬间消失、没法做动画），改为高度收放。
-    readonly property bool dockShown:!win.repairBackdropOnly && !win.videoFullscreen && !win.webFullscreen && win.section===0
+    readonly property bool dockShown:!win.repairBackdropOnly && !win.videoFullscreen && !win.webFullscreen && (win.section===0 || win.appMinimized)
     footer:StatusDock {
         id:statusDock
         adviceUnread:(typeof hypervisorClient!=="undefined"&&hypervisorClient)?hypervisorClient.adviceUnreadCount:0
@@ -4249,7 +4310,7 @@ ApplicationWindow {
         readonly property bool fullBleed:videoFullscreen || webFullscreen || (!win.appWindowed && !dodge)
         x:fullBleed?0
           :dodge?adviceWidgetPanel.width
-          :appMaximized || narrow?0:win.width*0.08
+          :narrow?0:win.width*0.08
         y:fullBleed?0
           :dodge?0
           :win.contentItem.height*0.06
@@ -4278,9 +4339,9 @@ ApplicationWindow {
              preblurred:windowBlurCache.ready
              sourceRect:windowBlurCache.ready?Qt.rect(windowBackdrop.sourceRect.x/windowBlurCache.activeTexture.width,windowBackdrop.sourceRect.y/windowBlurCache.activeTexture.height,windowBackdrop.sourceRect.width/windowBlurCache.activeTexture.width,windowBackdrop.sourceRect.height/windowBlurCache.activeTexture.height):Qt.rect(0,0,1,1)
              visible:!repairRawAppBlur;levels:efficientRendering?2:4;resolutionScale:windowBlurCache.ready?windowBlurCache.activeTexture.resolutionScale:efficientRendering?0.25:0.5;strength:2;cornerRadius:Theme.shapeExtraLarge}
-        Rectangle {objectName:"windowTint";anchors.fill:parent;color:Theme.background;opacity:systemTools.moduleOpacity;radius:appShell.fullBleed?0:Theme.shapeExtraLarge}
+        Rectangle {objectName:"windowTint";anchors.fill:parent;color:Theme.background;opacity:systemTools.moduleOpacity;radius:appShell.fullBleed||appShell.splitHalf?0:Theme.shapeExtraLarge}
         Item {
-             anchors.fill:parent;anchors.margins:videoFullscreen || webFullscreen?0:Math.max(win.edge,Theme.shapeExtraLarge+Theme.gap/2)
+             anchors.fill:parent;anchors.margins:videoFullscreen || webFullscreen || appShell.splitHalf?0:Math.max(win.edge,Theme.shapeExtraLarge+Theme.gap/2)
              // 网页全屏时连标题栏一起让位：只在 <video> 内容上留出整块视口。
              RowLayout {id:windowTitleBar;objectName:"windowTitleBar"
                 // 浏览器页整条不渲染（它有自己的地址栏行）；
@@ -4543,7 +4604,9 @@ ApplicationWindow {
                         }
                     }
                     IconButton {objectName:"browserMinimize";visible:!narrow;iconName:"minimize";label:I18n.t("最小化应用窗口");onClicked:minimizeApp()}
-                    IconButton {objectName:"browserMaximize";visible:!narrow;iconName:appMaximized?"close_fullscreen":"fullscreen";label:appMaximized?I18n.t("恢复应用窗口"):I18n.t("最大化应用窗口");onClicked:toggleMaximize()}
+                    // 与标题栏共用 appWindowed（false=全屏）：窗口按钮的状态直接
+                    // 跟几何走，不再读 appMaximized，否则切应用后会显示反状态。
+                    IconButton {objectName:"browserMaximize";visible:!narrow;iconName:appWindowed?"close_fullscreen":"fullscreen";label:appWindowed?I18n.t("恢复应用窗口"):I18n.t("最大化应用窗口");onClicked:win.appWindowed=!win.appWindowed}
                     Menu {
                         id:browserMoreMenu;objectName:"browserMoreMenu";parent:Overlay.overlay
                         width:Math.min(320,win.width-24);padding:8;margins:8

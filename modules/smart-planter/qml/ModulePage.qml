@@ -15,17 +15,29 @@ Rectangle {
     id: page
     // 宿主经 context 注入 hostTheme；没有宿主时退回本模块原来的浅绿配色。
     readonly property var theme: (typeof hostTheme !== "undefined" && hostTheme) ? hostTheme : ({})
+    readonly property real uiScale: (theme.scale > 0) ? theme.scale : 1
     readonly property color background: theme.background || "#edf4ed"
     readonly property color surface: theme.surface || "#ffffff"
+    readonly property color surfaceHigh: theme.surfaceContainerHigh || surface
     readonly property color foreground: theme.foreground || "#193f2e"
+    readonly property color accent: theme.accent || "#4e936c"
     readonly property color muted: Qt.rgba(foreground.r, foreground.g, foreground.b, 0.7)
     readonly property color line: Qt.rgba(foreground.r, foreground.g, foreground.b, 0.14)
-    readonly property color error: theme.background ? "#f87171" : "#a1352b"
-    // 子组件只认 {foreground, accent, scale}；强调色固定为本模块的绿，不跟宿主走。
+    readonly property color error: theme.error || (theme.background ? "#f87171" : "#a1352b")
+    readonly property real fontState: theme.fontState || 18 * uiScale
+    readonly property real fontDesc: theme.fontDesc || 14 * uiScale
+    readonly property real fontGroup: theme.fontGroup || 20 * uiScale
+    readonly property real space1: theme.space1 || 4 * uiScale
+    readonly property real space2: theme.space2 || 8 * uiScale
+    readonly property real space3: theme.space3 || 12 * uiScale
+    readonly property real space4: theme.space4 || 16 * uiScale
+    readonly property real cardRadius: theme.radius || 12 * uiScale
+    // 子组件只认 {foreground, accent, scale}；强调色跟宿主走，无宿主持本模块绿。
     readonly property var componentTheme: ({
         foreground: page.foreground,
+        // 组件强调色固定为模块绿，不跟宿主 accent 走。
         accent: "#4e936c",
-        scale: (theme.scale > 0) ? theme.scale : 1
+        scale: page.uiScale
     })
     property bool weekView: false
     property double clock: Date.now()
@@ -238,10 +250,10 @@ Rectangle {
         onTriggered: if (!page.showAdvice) page.adviceShown = false
     }
     Material.theme: page.theme.background ? Material.Dark : Material.Light
-    Material.accent: "#23734f"
+    Material.accent: page.accent
     implicitHeight: Math.max(content.implicitHeight, adviceContent.implicitHeight) + 40
     color: page.background
-    radius: 20
+    radius: page.cardRadius
     function number(v) { return v === null || v === undefined || typeof v === "boolean" ? NaN : Number(v) }
     function format(v, d) { return isFinite(v) ? v.toFixed(d) : "--" }
     Timer { interval: 1000; running: page.visible; repeat: true; onTriggered: page.clock = Date.now() }
@@ -249,13 +261,13 @@ Rectangle {
     // ===================================================== 首页
     Column {
         id: content
-        x: 20; y: 20; width: parent.width - 40; spacing: 16
+        x: 20; y: 20; width: parent.width - 40; spacing: page.space4
 
         // 调试入口：一进模块页就能点到（之前放在「建议」面板里，用户要先点开
         // 建议才能看见，实际根本点不到）。只在本机开了
         // ORANGE_PI_ALLOW_SAMPLE_INJECT=1 时真正写库，否则返回 NOT_ALLOWED。
         Row {
-            width: parent.width; height: 36; spacing: 8
+            width: parent.width; height: 36; spacing: page.space2
             Item { width: parent.width - 128; height: 1 }
             Rectangle {
                 width: 128; height: 36; radius: 18; color: "#eef4ee"
@@ -263,7 +275,7 @@ Rectangle {
                 Text {
                     anchors.centerIn: parent
                     text: page.injectStatus.length > 0 ? page.injectStatus : "注入测试样本"
-                    color: "#286f49"; font.pixelSize: 13
+                    color: "#286f49"; font.pixelSize: page.fontDesc
                     elide: Text.ElideRight; width: parent.width - 16
                     horizontalAlignment: Text.AlignHCenter
                 }
@@ -291,7 +303,7 @@ Rectangle {
         // 建议入口：放在整页最上面。它本身带一句当前建议摘要，
         // 所以不点进去也能知道植物今天有没有状况。
         Rectangle {
-            width: parent.width; height: 68; radius: 20; color: "#183f31"
+            width: parent.width; height: 68; radius: page.cardRadius; color: "#183f31"
             // 叶子标记：两个错位的圆构成叶片，和 hero 卡里的 PlantScene 同一套形状语言。
             Item {
                 x: 14; y: 14; width: 40; height: 40
@@ -300,12 +312,12 @@ Rectangle {
                 Rectangle { x: 18.5; y: 24; width: 3; height: 14; radius: 1.5; color: "#cfe6d6" }
             }
             Column {
-                x: 68; y: 12; spacing: 3
+                x: 68; y: 12; spacing: page.space1
                 width: parent.width - 68 - badge.width - 44
-                Text { text: "种植建议"; color: "#f0f6dd"; font.pixelSize: 17; font.bold: true }
+                Text { text: "种植建议"; color: "#f0f6dd"; font.pixelSize: page.fontState; font.bold: true }
                 Text {
                     width: parent.width; text: page.summaryLine()
-                    color: "#b3cdba"; font.pixelSize: 13
+                    color: "#b3cdba"; font.pixelSize: page.fontDesc
                     elide: Text.ElideRight; maximumLineCount: 1
                 }
             }
@@ -321,7 +333,7 @@ Rectangle {
                     anchors.centerIn: parent
                     text: page.badgeText()
                     color: page.alertCount() > 0 ? "#ffd9cc" : "#cfe6d6"
-                    font.pixelSize: 13
+                    font.pixelSize: page.fontDesc
                 }
             }
             MouseArea {
@@ -336,35 +348,35 @@ Rectangle {
         }
 
         Row {
-            width: parent.width; spacing: 12
+            width: parent.width; spacing: page.space3
             Column {
-                width: parent.width - 160; spacing: 5
-                Text { text: "PLANT COMPANION / 植物环境助手"; color: page.muted; font.pixelSize: 12; font.letterSpacing: 1 }
-                Text { text: "让每一片叶子，都有好环境"; color: page.foreground; font.pixelSize: 24; font.bold: true; width: parent.width; wrapMode: Text.Wrap }
+                width: parent.width - 160; spacing: page.space1
+                Text { text: "PLANT COMPANION / 植物环境助手"; color: page.muted; font.pixelSize: page.fontDesc; font.letterSpacing: 1 }
+                Text { text: "让每一片叶子，都有好环境"; color: page.foreground; font.pixelSize: page.fontGroup; font.bold: true; width: parent.width; wrapMode: Text.Wrap }
             }
             Rectangle {
                 width: 148; height: 48; radius: 24; color: page.fresh ? "#d1e9da" : "#f5dfbe"
-                Text { anchors.centerIn: parent; text: page.fresh ? "实时监测中" : "等待新数据"; color: "#254c37"; font.pixelSize: 15 }
+                Text { anchors.centerIn: parent; text: page.fresh ? "实时监测中" : "等待新数据"; color: "#254c37"; font.pixelSize: page.fontState }
             }
         }
         Rectangle {
-            width: parent.width; height: width < 600 ? 235 : 212; radius: 22; color: "#183f31"
+            width: parent.width; height: width < 600 ? 235 : 212; radius: page.cardRadius; color: "#183f31"
             PlantScene { width: Math.min(parent.width * 0.32, 210); height: 190; x: 8; y: 10 }
             Column {
-                x: Math.min(parent.width * 0.32, 210) + 16; y: 22; width: parent.width - x - 18; spacing: 9
-                Text { text: "我的植物小站"; font.pixelSize: 23; font.bold: true; color: "#f0f6dd" }
-                Text { text: page.lightText; font.pixelSize: 16; color: "#d8eacb"; width: parent.width; wrapMode: Text.Wrap }
-                Text { text: "环境建议仅供参考，最佳温湿度与光照因植物品种而异。"; font.pixelSize: 13; color: "#b3cdba"; width: parent.width; wrapMode: Text.Wrap }
+                x: Math.min(parent.width * 0.32, 210) + 16; y: 22; width: parent.width - x - 18; spacing: page.space2
+                Text { text: "我的植物小站"; font.pixelSize: page.fontGroup; font.bold: true; color: "#f0f6dd" }
+                Text { text: page.lightText; font.pixelSize: page.fontState; color: "#d8eacb"; width: parent.width; wrapMode: Text.Wrap }
+                Text { text: "环境建议仅供参考，最佳温湿度与光照因植物品种而异。"; font.pixelSize: page.fontDesc; color: "#b3cdba"; width: parent.width; wrapMode: Text.Wrap }
                 Rectangle {
-                    width: parent.width; height: page.width < 600 ? 75 : 53; radius: 12; color: "#2b5141"
-                    Text { anchors.fill: parent; anchors.margins: 10; verticalAlignment: Text.AlignVCenter
-                        text: "BME280 空气温湿度  ·  BH1750 光照\n未接土壤湿度探头，不提供土壤读数或自动浇水"; color: "#e1ecd7"; font.pixelSize: 12; wrapMode: Text.Wrap }
+                    width: parent.width; height: page.width < 600 ? 90 : 74; radius: 12; color: "#2b5141"
+                    Text { anchors.fill: parent; anchors.margins: page.space2; verticalAlignment: Text.AlignVCenter
+                        text: "BME280 空气温湿度  ·  BH1750 光照\n未接土壤湿度探头，不提供土壤读数或自动浇水"; color: "#e1ecd7"; font.pixelSize: page.fontDesc; wrapMode: Text.Wrap }
                 }
             }
         }
         Grid {
             id: metricGrid
-            width: parent.width; columns: width < 600 ? 2 : 4; spacing: 10
+            width: parent.width; columns: width < 600 ? 2 : 4; spacing: page.space3
             Repeater {
                 model: [
                     { label: "空气温度", value: page.format(page.temperature, 1), unit: "°C", note: "观察昼夜温差", kind: "temperature", tint: "#dbeadc" },
@@ -376,32 +388,32 @@ Rectangle {
             }
         }
         Rectangle {
-            width: parent.width; height: 320; radius: 20; color: page.surface; border.color: page.line
+            width: parent.width; height: 320; radius: page.cardRadius; color: page.surface
             Column {
-                x: 16; y: 14; width: parent.width - 32; spacing: 8
+                x: 16; y: 14; width: parent.width - 32; spacing: page.space2
                 Row {
-                    width: parent.width; spacing: 8
-                    Text { width: parent.width - 212; height: 48; verticalAlignment: Text.AlignVCenter; text: "温度生长日记"; color: page.foreground; font.pixelSize: 20; font.bold: true }
+                    width: parent.width; spacing: page.space2
+                    Text { width: parent.width - 212; height: 48; verticalAlignment: Text.AlignVCenter; text: "温度生长日记"; color: page.foreground; font.pixelSize: page.fontGroup; font.bold: true }
                     Button { width: 98; height: 48; text: "一天"; onClicked: page.weekView = false; Accessible.name: "查看最近24小时温度"
-                        contentItem: Text { text: "一天"; color: !page.weekView ? "white" : "#275d3d"; font.pixelSize: 16; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                        contentItem: Text { text: "一天"; color: !page.weekView ? "white" : "#275d3d"; font.pixelSize: page.fontState; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                         background: Rectangle { radius: 24; color: !page.weekView ? "#286f49" : "#e6efe5" }
                     }
                     Button { width: 98; height: 48; text: "一周"; onClicked: page.weekView = true; Accessible.name: "查看最近7天温度"
-                        contentItem: Text { text: "一周"; color: page.weekView ? "white" : "#275d3d"; font.pixelSize: 16; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                        contentItem: Text { text: "一周"; color: page.weekView ? "white" : "#275d3d"; font.pixelSize: page.fontState; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                         background: Rectangle { radius: 24; color: page.weekView ? "#286f49" : "#e6efe5" }
                     }
                 }
                 TrendChart { width: parent.width; height: 186; points: page.points; weekView: page.weekView; endTime: page.number(page.latest.received_at); theme: page.componentTheme }
-                Text { width: parent.width; wrapMode: Text.Wrap; color: page.muted; font.pixelSize: 12
+                Text { width: parent.width; wrapMode: Text.Wrap; color: page.muted; font.pixelSize: page.fontDesc
                     text: page.weekView ? "最近7天 · 每2小时均值 / 淡色带为最低～最高 · 缺测不连线" : "最近24小时 · 每15分钟均值 / 淡色带为最低～最高 · 缺测不连线" }
-                Text { width: parent.width; wrapMode: Text.Wrap; color: page.latest.history_error ? page.error : page.muted; font.pixelSize: 12
+                Text { width: parent.width; wrapMode: Text.Wrap; color: page.latest.history_error ? page.error : page.muted; font.pixelSize: page.fontDesc
                     text: page.latest.history_error || ("已记录 " + page.points.length + " 个时段 · 历史保存在Pi，首次使用不会生成虚假日/周数据") }
             }
         }
         Rectangle {
-            width: parent.width; height: width < 600 ? 176 : 150; radius: 20; color: page.surface; border.color: page.line
+            width: parent.width; height: width < 600 ? 176 : 150; radius: page.cardRadius; color: page.surface
             Column {
-                x: 16; y: 14; width: parent.width - 32; spacing: 9
+                x: 16; y: 14; width: parent.width - 32; spacing: page.space2
                 Row {
                     spacing: 12
                     Rectangle {
@@ -410,13 +422,13 @@ Rectangle {
                     }
                     Text { text: "电量 " + page.format(page.battery, 0) + "%   " + page.format(page.number(page.latest.battery_V), 2) + " V"; font.pixelSize: 20; color: page.foreground; font.bold: true }
                 }
-                Text { text: page.sourceText + (page.latest.charging === true ? " · 充电中" : ""); color: page.muted; font.pixelSize: 15 }
-                Text { width: parent.width; text: "电量计读数与供电来源分别判断；未接供电检测时显示未知，不推断为USB供电。"; wrapMode: Text.Wrap; font.pixelSize: 12; color: page.muted }
-                Text { width: parent.width; text: "低压保护：" + page.protectionText; wrapMode: Text.Wrap; font.pixelSize: 12; color: page.muted }
+                Text { text: page.sourceText + (page.latest.charging === true ? " · 充电中" : ""); color: page.muted; font.pixelSize: page.fontState }
+                Text { width: parent.width; text: "电量计读数与供电来源分别判断；未接供电检测时显示未知，不推断为USB供电。"; wrapMode: Text.Wrap; font.pixelSize: page.fontDesc; color: page.muted }
+                Text { width: parent.width; text: "低压保护：" + page.protectionText; wrapMode: Text.Wrap; font.pixelSize: page.fontDesc; color: page.muted }
             }
         }
         Text {
-            width: parent.width; wrapMode: Text.Wrap; font.pixelSize: 12; color: page.muted
+            width: parent.width; wrapMode: Text.Wrap; font.pixelSize: page.fontDesc; color: page.muted
             text: "最后更新：" + (page.latest.received_at ? new Date(Number(page.latest.received_at)).toLocaleString(Qt.locale("zh_CN"), "MM-dd hh:mm:ss") : "尚未收到数据") + "   ·   本地采集，不依赖天气互联网服务"
         }
     }
@@ -426,7 +438,7 @@ Rectangle {
     Rectangle {
         id: adviceSurface
         width: parent.width; height: parent.height
-        radius: page.radius
+        radius: page.cardRadius
         color: page.background
         visible: page.adviceShown
         x: page.showAdvice ? 0 : page.width
@@ -436,10 +448,10 @@ Rectangle {
 
         Column {
             id: adviceContent
-            x: 20; y: 20; width: parent.width - 40; spacing: 14
+            x: 20; y: 20; width: parent.width - 40; spacing: page.space4
 
         Row {
-            width: parent.width; spacing: 12
+            width: parent.width; spacing: page.space3
             Rectangle {
                 width: 48; height: 48; radius: 24; color: "#e6efe5"
                 Text { anchors.centerIn: parent; text: "‹"; font.pixelSize: 26; color: "#275d3d"; anchors.verticalCenterOffset: -1 }
@@ -448,9 +460,9 @@ Rectangle {
             Column {
                 width: parent.width - 48 - 12 - 118 - 12; height: 48; spacing: 2
                 anchors.verticalCenter: parent.verticalCenter
-                Text { text: "种植建议"; color: page.foreground; font.pixelSize: 24; font.bold: true }
+                Text { text: "种植建议"; color: page.foreground; font.pixelSize: page.fontGroup; font.bold: true }
                 Text {
-                    width: parent.width; color: page.muted; font.pixelSize: 12
+                    width: parent.width; color: page.muted; font.pixelSize: page.fontDesc
                     elide: Text.ElideRight; maximumLineCount: 1
                     text: typeof appAdvice === "undefined" || !appAdvice
                           ? "宿主未连接"
@@ -466,7 +478,7 @@ Rectangle {
                 contentItem: Text {
                     text: page.adviceBusy ? "生成中…" : "提建议"
                     color: adviceButton.enabled ? "white" : "#9db3a4"
-                    font.pixelSize: 16; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
+                    font.pixelSize: page.fontState; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
                 }
                 background: Rectangle {
                     radius: 24
@@ -477,15 +489,15 @@ Rectangle {
 
         // 当前建议：与 hero 卡同一深绿，是整页唯一的强对比块。
         Rectangle {
-            width: parent.width; radius: 22; color: "#183f31"
+            width: parent.width; radius: page.cardRadius; color: "#183f31"
             height: currentInner.height + 36
             Column {
                 id: currentInner
                 x: 18; y: 18; width: parent.width - 36; spacing: 12
                 Row {
-                    width: parent.width; spacing: 10
+                    width: parent.width; spacing: page.space3
                     Text {
-                        text: "当前建议"; color: "#f0f6dd"; font.pixelSize: 20; font.bold: true
+                        text: "当前建议"; color: "#f0f6dd"; font.pixelSize: page.fontGroup; font.bold: true
                         width: parent.width - riskChip.width - 10
                     }
                     Rectangle {
@@ -499,13 +511,13 @@ Rectangle {
                             text: page.riskText(page.riskOf(page.currentAdvice()))
                             color: page.riskOf(page.currentAdvice()) === "alert" ? "#ffd9cc"
                                  : page.riskOf(page.currentAdvice()) === "watch" ? "#f4e4b8" : "#cfe6d6"
-                            font.pixelSize: 13
+                            font.pixelSize: page.fontDesc
                         }
                     }
                 }
                 Text {
                     width: parent.width; wrapMode: Text.Wrap
-                    color: "#e8f3dd"; font.pixelSize: 17; lineHeight: 1.25
+                    color: "#e8f3dd"; font.pixelSize: page.fontState; lineHeight: 1.25
                     text: {
                         if (page.adviceBusy) return "正在根据最近 5 分钟环境数据生成建议…"
                         const current = page.currentAdvice()
@@ -516,14 +528,14 @@ Rectangle {
                     }
                 }
                 Row {
-                    width: parent.width; spacing: 18
+                    width: parent.width; spacing: page.space4
                     visible: page.currentAdvice() !== null
                     Text {
-                        color: "#9dbfa8"; font.pixelSize: 12
+                        color: "#9dbfa8"; font.pixelSize: page.fontDesc
                         text: "置信度 " + page.format(page.number(page.currentAdvice() ? page.currentAdvice().confidence : NaN), 2)
                     }
                     Text {
-                        color: "#9dbfa8"; font.pixelSize: 12
+                        color: "#9dbfa8"; font.pixelSize: page.fontDesc
                         text: "生成于 " + page.formatTime(page.currentAdvice() ? page.currentAdvice().generated_at : 0)
                     }
                 }
@@ -541,7 +553,7 @@ Rectangle {
                         Text {
                             id: otherText
                             x: 14; y: 10; width: parent.width - 26; wrapMode: Text.Wrap
-                            color: "#d8eacb"; font.pixelSize: 14
+                            color: "#d8eacb"; font.pixelSize: page.fontDesc
                             text: modelData.text
                         }
                     }
@@ -551,27 +563,27 @@ Rectangle {
 
         // 历史汇总：先是统计，再是倒序明细。
         Rectangle {
-            width: parent.width; radius: 20; color: page.surface; border.color: page.line
+            width: parent.width; radius: page.cardRadius; color: page.surface
             height: historyInner.height + 28
             Column {
                 id: historyInner
-                x: 16; y: 14; width: parent.width - 32; spacing: 12
+                x: 16; y: 14; width: parent.width - 32; spacing: page.space3
                 Row {
-                    width: parent.width; spacing: 10
-                    Text { text: "历史建议"; color: page.foreground; font.pixelSize: 20; font.bold: true
+                    width: parent.width; spacing: page.space3
+                    Text { text: "历史建议"; color: page.foreground; font.pixelSize: page.fontGroup; font.bold: true
                            width: parent.width - summaryRow.width - 10 }
                     Row {
                         id: summaryRow
-                        spacing: 8
+                        spacing: page.space2
                         Rectangle {
                             height: 28; radius: 14; width: totalLabel.implicitWidth + 22; color: "#eef4ee"
-                            Text { id: totalLabel; anchors.centerIn: parent; color: "#33503f"; font.pixelSize: 12
+                            Text { id: totalLabel; anchors.centerIn: parent; color: "#33503f"; font.pixelSize: page.fontDesc
                                    text: "共 " + page.historyItems.length + " 条" }
                         }
                         Rectangle {
                             height: 28; radius: 14; width: alertLabel.implicitWidth + 22
                             color: page.alertCount() > 0 ? "#f7e4e0" : "#eef4ee"
-                            Text { id: alertLabel; anchors.centerIn: parent; font.pixelSize: 12
+                            Text { id: alertLabel; anchors.centerIn: parent; font.pixelSize: page.fontDesc
                                    color: page.alertCount() > 0 ? "#a1352b" : "#33503f"
                                    text: "需关注 " + page.alertCount() + " 条" }
                         }
@@ -591,7 +603,7 @@ Rectangle {
                         Text {
                             id: lineText
                             x: 14; width: parent.width - 14
-                            wrapMode: Text.Wrap; font.pixelSize: 14; color: page.foreground
+                            wrapMode: Text.Wrap; font.pixelSize: page.fontDesc; color: page.foreground
                             lineHeight: 1.2
                             text: modelData.text
                         }
@@ -602,28 +614,28 @@ Rectangle {
                             Text {
                                 anchors.left: parent.left
                                 text: page.formatTime(modelData.generated_at)
-                                color: page.muted; font.pixelSize: 12
+                                color: page.muted; font.pixelSize: page.fontDesc
                             }
                             Text {
                                 anchors.right: parent.right
                                 text: page.riskText(page.riskOf(modelData))
                                       + (modelData.confidence !== undefined ? "  ·  置信度 " + page.format(page.number(modelData.confidence), 2) : "")
                                 color: page.riskOf(modelData) === "alert" ? page.error : page.muted
-                                font.pixelSize: 12
+                                font.pixelSize: page.fontDesc
                             }
                         }
                     }
                 }
                 Text {
                     width: parent.width; visible: page.historyItems.length === 0
-                    wrapMode: Text.Wrap; font.pixelSize: 13; color: page.muted
+                    wrapMode: Text.Wrap; font.pixelSize: page.fontDesc; color: page.muted
                     text: "还没有历史建议。提建议之后，每一条都会记录在当前用户的加密库里，只在本模块可见。"
                 }
             }
         }
 
         Text {
-            width: parent.width; wrapMode: Text.Wrap; font.pixelSize: 12; color: page.muted
+            width: parent.width; wrapMode: Text.Wrap; font.pixelSize: page.fontDesc; color: page.muted
             text: "建议由端侧规则与本地模型生成，不联网；不同植物品种的最佳温湿度不同，请结合实际情况判断。"
         }
     }

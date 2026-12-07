@@ -781,7 +781,7 @@ Item {
                             Layout.preferredWidth: 150 * Theme.scaleFactor
                             text: Qt.formatDateTime(new Date(modelData.receivedAtMs), "MM-dd HH:mm")
                             color: Theme.outline
-                            fontPixelSize: Theme.fontNote
+                            fontPixelSize: Theme.fontDesc
                         }
                         CarText {
                             Layout.fillWidth: true
@@ -795,7 +795,7 @@ Item {
                             Layout.preferredWidth: 120 * Theme.scaleFactor
                             text: modelData.source === "user.entry" ? I18n.t("手动录入") : I18n.t("设备")
                             color: Theme.outline
-                            fontPixelSize: Theme.fontNote
+                            fontPixelSize: Theme.fontDesc
                             horizontalAlignment: Text.AlignRight
                         }
                     }
@@ -1397,7 +1397,7 @@ Item {
                 Layout.fillWidth: true
                 text: I18n.t("没有恢复码，忘记 PIN 时数据无法恢复。请离线抄录，并核对第 2、5 组。")
                 color: Theme.outline
-                fontPixelSize: Theme.fontNote
+                fontPixelSize: Theme.fontDesc
                 wrapMode: Text.WordWrap
             }
             RowLayout {
@@ -1407,7 +1407,7 @@ Item {
                     Layout.fillWidth: true
                     text: I18n.t("确认前请先抄写或导出")
                     subdued: true
-                    fontPixelSize: Theme.fontNote
+                    fontPixelSize: Theme.fontDesc
                     wrapMode: Text.Wrap
                 }
                 IconButton {
@@ -1490,7 +1490,7 @@ Item {
                 visible: page.resetPinError.length > 0
                 text: page.resetPinError
                 color: Theme.danger
-                fontPixelSize: Theme.fontNote
+                fontPixelSize: Theme.fontDesc
                 wrapMode: Text.WordWrap
             }
             RowLayout {
@@ -2110,7 +2110,7 @@ Item {
                       ? page.backupStageText(securityService.backupStage)
                       : I18n.t("正在处理")
                 subdued: true
-                fontPixelSize: Theme.fontNote
+                fontPixelSize: Theme.fontDesc
                 wrapMode: Text.Wrap
             }
             IconButton {
@@ -2216,7 +2216,7 @@ Item {
                     CarText {
                         Layout.fillWidth: true
                         text: page.pendingDeleteName
-                        fontPixelSize: Theme.fontStrong
+                        fontPixelSize: Theme.fontState
                         color: Theme.foreground
                         wrapMode: Text.WordWrap
                     }
@@ -2367,7 +2367,7 @@ Item {
                       ? systemTools.filesRoot + (page.avatarFolder ? "/" + page.avatarFolder : "")
                       : ""
                 color: Theme.outline
-                fontPixelSize: Theme.fontNote
+                fontPixelSize: Theme.fontDesc
                 elide: Text.ElideMiddle
                 maximumLineCount: 1
             }
@@ -2432,7 +2432,7 @@ Item {
                             width: parent.width
                             text: avatarCell.modelData.name
                             color: Theme.foreground
-                            fontPixelSize: Theme.fontNote
+                            fontPixelSize: Theme.fontState
                             horizontalAlignment: Text.AlignHCenter
                             elide: Text.ElideMiddle
                             maximumLineCount: 1
@@ -2462,7 +2462,7 @@ Item {
                     Layout.fillWidth: true
                     text: page.message
                     color: Theme.warning
-                    fontPixelSize: Theme.fontNote
+                    fontPixelSize: Theme.fontDesc
                     elide: Text.ElideRight
                 }
                 IconButton {
@@ -2525,7 +2525,7 @@ Item {
                 Layout.fillWidth: true
                 text: I18n.t("已导出的备份和 USB 备份不会被删除。")
                 color: Theme.warning
-                fontPixelSize: Theme.fontNote
+                fontPixelSize: Theme.fontDesc
                 wrapMode: Text.WordWrap
             }
             CarText {
@@ -2540,7 +2540,7 @@ Item {
                 visible: page.lastAdmin
                 text: I18n.t("这是终端上的最后一名管理员。删除完成后会直接进入首次开机向导，请在那里创建新的管理员。")
                 color: Theme.warning
-                fontPixelSize: Theme.fontNote
+                fontPixelSize: Theme.fontDesc
                 wrapMode: Text.WordWrap
             }
             CarField {
@@ -2570,7 +2570,7 @@ Item {
                           ? I18n.t("冷静期") + " " + selfDeleteDialog.cooldown + " " + I18n.t("秒")
                           : I18n.t("确认后立即删除")
                     color: selfDeleteDialog.cooldown > 0 ? Theme.warning : Theme.danger
-                    fontPixelSize: Theme.fontNote
+                    fontPixelSize: Theme.fontState
                 }
                 IconButton {
                     onClicked: selfDeleteDialog.close()
@@ -2646,7 +2646,7 @@ Item {
                 Layout.fillWidth: true
                 text: I18n.t("选择要删除的账户；不能删除自己。")
                 color: Theme.outline
-                fontPixelSize: Theme.fontNote
+                fontPixelSize: Theme.fontDesc
                 wrapMode: Text.WordWrap
             }
 
@@ -2758,7 +2758,7 @@ Item {
                 Layout.fillWidth: true
                 text: I18n.t("目标账户：") + page.adminTargetDisplayName
                 color: Theme.danger
-                fontPixelSize: Theme.fontStrong
+                fontPixelSize: Theme.fontState
                 wrapMode: Text.WordWrap
             }
             CarText {
@@ -2774,7 +2774,7 @@ Item {
                 Layout.fillWidth: true
                 text: I18n.t("已导出的备份和 USB 备份不会被删除。")
                 color: Theme.warning
-                fontPixelSize: Theme.fontNote
+                fontPixelSize: Theme.fontDesc
                 wrapMode: Text.WordWrap
             }
             CarField {
@@ -2812,7 +2812,7 @@ Item {
                           ? I18n.t("冷静期") + " " + adminDeleteDialog.cooldown + " " + I18n.t("秒")
                           : I18n.t("确认后立即删除")
                     color: adminDeleteDialog.cooldown > 0 ? Theme.warning : Theme.danger
-                    fontPixelSize: Theme.fontNote
+                    fontPixelSize: Theme.fontState
                 }
                 IconButton {
                     onClicked: adminDeleteDialog.close()
@@ -2873,7 +2873,7 @@ Item {
                 Layout.fillWidth: true
                 text: I18n.t("这个名字会显示在登录页、桌面与用户列表里。")
                 subdued: true
-                fontPixelSize: Theme.fontNote
+                fontPixelSize: Theme.fontDesc
                 wrapMode: Text.Wrap
             }
             CarField {

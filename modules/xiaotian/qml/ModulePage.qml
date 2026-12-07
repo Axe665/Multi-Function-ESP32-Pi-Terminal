@@ -18,7 +18,9 @@ import "components"
 //   appData       当前用户的数据接口（query / append）
 //   appAdvice     建议通道（异步 adviceReady / adviceFailed）
 //   userContext   activeUserId / locked / isAdmin
-//   hostTheme     background / surface / foreground / accent / scale
+//   hostTheme     background / surface / surfaceContainerHigh / foreground /
+//                 accent / error / radius / fontState / fontDesc / fontGroup /
+//                 space1..4 / scale
 //   moduleAction  manifest.actions 的动作入口
 
 Rectangle {
@@ -26,10 +28,26 @@ Rectangle {
 
     // =========================================================== 主题令牌
     readonly property var theme: (typeof hostTheme !== "undefined" && hostTheme) ? hostTheme : ({})
-    readonly property real u: (theme.scale > 0) ? theme.scale : 1
-    readonly property color cBackground: theme.background !== undefined ? theme.background : "#0e1a22"
-    readonly property color cSurface: theme.surface !== undefined ? theme.surface : "#18242e"
-    readonly property color cForeground: theme.foreground !== undefined ? theme.foreground : "#eef3f2"
+    readonly property real uiScale: (theme.scale > 0) ? theme.scale : 1
+    readonly property color background: theme.background !== undefined ? theme.background : "#0e1a22"
+    readonly property color surface: theme.surface !== undefined ? theme.surface : "#18242e"
+    readonly property color surfaceHigh: theme.surfaceContainerHigh || surface
+    readonly property color foreground: theme.foreground !== undefined ? theme.foreground : "#eef3f2"
+    // 强/警示色兜底用本模块的品牌琥珀与告警红，宿主有主题时跟宿主走。
+    readonly property color accent: theme.accent || "#ffb454"
+    readonly property color error: theme.error || "#ff6b5a"
+    readonly property real fontState: theme.fontState || 18 * uiScale
+    readonly property real fontDesc: theme.fontDesc || 14 * uiScale
+    readonly property real fontGroup: theme.fontGroup || 20 * uiScale
+    readonly property real space1: theme.space1 || 4 * uiScale
+    readonly property real space2: theme.space2 || 8 * uiScale
+    readonly property real space3: theme.space3 || 12 * uiScale
+    readonly property real space4: theme.space4 || 16 * uiScale
+    readonly property real cardRadius: theme.radius || 12 * uiScale
+    readonly property real u: uiScale
+    readonly property color cBackground: background
+    readonly property color cSurface: surface
+    readonly property color cForeground: foreground
 
     // 啸天自己的品牌色：深色护墙 + 琥珀红外光束 + 遮挡告警。
     readonly property color wall: "#0e1a22"
@@ -299,13 +317,13 @@ Rectangle {
             x: u * 20
             y: u * 20
             width: scroller.width - u * 40
-            spacing: u * 16
+            spacing: page.space4
 
             // ---- 建议入口：不点进去也能看到一句当前建议 ----
             Rectangle {
                 width: parent.width
                 height: u * 68
-                radius: u * 20
+                radius: page.cardRadius
                 color: page.wall
 
                 // 护栏标记：两端立柱 + 中间光束，与 Hero 的 BeamScene 同一套几何语言。
@@ -325,12 +343,12 @@ Rectangle {
                 Column {
                     x: u * 70
                     y: u * 12
-                    spacing: u * 3
+                    spacing: page.space1
                     width: parent.width - u * 70 - u * 120 - u * 44
                     Text {
                         text: "护栏建议"
                         color: page.warmText
-                        font.pixelSize: u * 17
+                        font.pixelSize: page.fontState
                         font.bold: true
                     }
                     Text {
@@ -340,7 +358,7 @@ Rectangle {
                                 ? page.currentAdvice.text
                                 : (page.online ? page.statusNote : "设备未连接，先检查触点与桥板")
                         color: page.coolText
-                        font.pixelSize: u * 13
+                        font.pixelSize: page.fontDesc
                         elide: Text.ElideRight
                         maximumLineCount: 1
                     }
@@ -362,7 +380,7 @@ Rectangle {
                               : page.adviceItems.length > 0 ? (page.adviceItems.length + " 条建议")
                               : "查看"
                         color: page.warmText
-                        font.pixelSize: u * 13
+                        font.pixelSize: page.fontDesc
                     }
                 }
 
@@ -376,22 +394,22 @@ Rectangle {
             // ---- 标题行：kicker + 大标题 + 在线胶囊 ----
             Row {
                 width: parent.width
-                spacing: u * 12
+                spacing: page.space3
 
                 Column {
                     width: parent.width - u * 168
-                    spacing: u * 5
+                    spacing: page.space1
                     Text {
                         text: "XIAOTIAN / 红外护栏"
                         color: page.amber
-                        font.pixelSize: u * 12
+                        font.pixelSize: page.fontDesc
                         font.letterSpacing: u * 1
                     }
                     Text {
                         width: parent.width
                         text: "守住每一道边界"
                         color: page.cForeground
-                        font.pixelSize: u * 24
+                        font.pixelSize: page.fontGroup
                         font.bold: true
                         wrapMode: Text.Wrap
                     }
@@ -406,7 +424,7 @@ Rectangle {
                         anchors.centerIn: parent
                         text: page.online ? "实时监测中" : "等待新数据"
                         color: page.online ? page.amber : page.veil(0.70)
-                        font.pixelSize: u * 15
+                        font.pixelSize: page.fontState
                     }
                 }
             }
@@ -415,7 +433,7 @@ Rectangle {
             Rectangle {
                 width: parent.width
                 height: parent.width < u * 600 ? u * 238 : u * 214
-                radius: u * 22
+                radius: page.cardRadius
                 color: page.wall
 
                 BeamScene {
@@ -434,12 +452,12 @@ Rectangle {
                     x: Math.min(parent.width * 0.32, u * 210) + u * 16
                     y: u * 20
                     width: parent.width - x - u * 18
-                    spacing: u * 8
+                    spacing: page.space2
 
                     Text {
                         text: page.statusText
                         color: page.statusColor
-                        font.pixelSize: u * 23
+                        font.pixelSize: page.fontGroup
                         font.bold: true
                         width: parent.width
                         wrapMode: Text.Wrap
@@ -447,7 +465,7 @@ Rectangle {
                     Text {
                         text: page.statusNote
                         color: page.coolText
-                        font.pixelSize: u * 14
+                        font.pixelSize: page.fontDesc
                         width: parent.width
                         wrapMode: Text.Wrap
                     }
@@ -459,10 +477,10 @@ Rectangle {
                         Text {
                             id: heroMeta
                             anchors.fill: parent
-                            anchors.margins: u * 10
+                            anchors.margins: page.space2
                             verticalAlignment: Text.AlignVCenter
                             color: "#dce8e4"
-                            font.pixelSize: u * 12
+                            font.pixelSize: page.fontDesc
                             wrapMode: Text.Wrap
                             text: "对射信号：" + (page.gpio >= 0 ? ("GPIO " + page.gpio) : "未上报")
                                   + "   ·   触点：" + (page.wired ? "已吸附" : "已拔开")
@@ -474,7 +492,7 @@ Rectangle {
                         width: parent.width
                         text: "默认只在本地识别；开启「允许建议联网」后仅把统计特征（不含原始读数）发给边推理。"
                         color: Qt.rgba(0.73, 0.78, 0.79, 0.9)
-                        font.pixelSize: u * 12
+                        font.pixelSize: page.fontDesc
                         wrapMode: Text.Wrap
                     }
                 }
@@ -485,7 +503,7 @@ Rectangle {
                 id: metricGrid
                 width: parent.width
                 columns: width < u * 600 ? 2 : 4
-                spacing: u * 10
+                spacing: page.space3
 
                 Repeater {
                     model: page.metrics
@@ -496,10 +514,8 @@ Rectangle {
                                                          : page.amber
                         width: (metricGrid.width - (metricGrid.columns - 1) * metricGrid.spacing) / metricGrid.columns
                         height: u * 96
-                        radius: u * 16
-                        color: page.veil(0.06)
-                        border.width: u * 1
-                        border.color: page.veil(0.09)
+                        radius: page.cardRadius
+                        color: page.surfaceHigh
 
                         Rectangle {
                             x: 0
@@ -513,16 +529,16 @@ Rectangle {
                             x: u * 14
                             y: u * 12
                             width: parent.width - u * 28
-                            spacing: u * 4
+                            spacing: page.space1
                             Text {
                                 text: modelData.label
                                 color: page.veil(0.62)
-                                font.pixelSize: u * 12
+                                font.pixelSize: page.fontDesc
                                 elide: Text.ElideRight
                                 width: parent.width
                             }
                             Row {
-                                spacing: u * 4
+                                spacing: page.space1
                                 Text {
                                     text: modelData.value
                                     color: modelData.tone === "alert" ? page.alert : page.cForeground
@@ -532,7 +548,7 @@ Rectangle {
                                 Text {
                                     text: modelData.unit
                                     color: page.veil(0.55)
-                                    font.pixelSize: u * 11
+                                    font.pixelSize: page.fontDesc
                                     anchors.bottom: parent.bottom
                                     anchors.bottomMargin: u * 4
                                 }
@@ -541,7 +557,7 @@ Rectangle {
                                 width: parent.width
                                 text: modelData.note
                                 color: page.veil(0.50)
-                                font.pixelSize: u * 11
+                                font.pixelSize: page.fontDesc
                                 elide: Text.ElideRight
                                 maximumLineCount: 1
                             }
@@ -553,7 +569,7 @@ Rectangle {
             // ---- 操作条 ----
             Row {
                 width: parent.width
-                spacing: u * 8
+                spacing: page.space2
 
                 ActionButton {
                     theme: page.theme
@@ -579,7 +595,7 @@ Rectangle {
                     width: Math.min(parent.width * 0.30, 240 * u)
                     text: page.storeMessage
                     color: page.veil(0.62)
-                    font.pixelSize: u * 11
+                    font.pixelSize: page.fontDesc
                     elide: Text.ElideRight
                     horizontalAlignment: Text.AlignRight
                 }
@@ -589,27 +605,25 @@ Rectangle {
             Rectangle {
                 width: parent.width
                 height: u * 286
-                radius: u * 20
-                color: page.veil(0.05)
-                border.width: u * 1
-                border.color: page.veil(0.09)
+                radius: page.cardRadius
+                color: page.surfaceHigh
 
                 Column {
                     x: u * 16
                     y: u * 14
                     width: parent.width - u * 32
-                    spacing: u * 8
+                    spacing: page.space2
 
                     Row {
                         width: parent.width
-                        spacing: u * 8
+                        spacing: page.space2
                         Text {
                             width: parent.width - u * 130
                             height: u * 28
                             verticalAlignment: Text.AlignVCenter
                             text: "触发历史"
                             color: page.cForeground
-                            font.pixelSize: u * 18
+                            font.pixelSize: page.fontState
                             font.bold: true
                         }
                         Text {
@@ -619,7 +633,7 @@ Rectangle {
                             horizontalAlignment: Text.AlignRight
                             text: page.history.length + " 条记录"
                             color: page.veil(0.52)
-                            font.pixelSize: u * 12
+                            font.pixelSize: page.fontDesc
                         }
                     }
 
@@ -638,7 +652,7 @@ Rectangle {
                         width: parent.width
                         wrapMode: Text.Wrap
                         color: page.veil(0.50)
-                        font.pixelSize: u * 11
+                        font.pixelSize: page.fontDesc
                         text: page.history.length === 0
                               ? "历史只保存在本机当前用户库里；拔线不会丢，也不会伪造曲线。"
                               : "每条记录含工作模式、触发次数、探头状态与触点状态。"
@@ -651,7 +665,7 @@ Rectangle {
                 width: parent.width
                 wrapMode: Text.Wrap
                 color: page.veil(0.48)
-                font.pixelSize: u * 12
+                font.pixelSize: page.fontDesc
                 text: "最后更新：" + page.lastUpdateText
                       + (page.deviceId !== "" ? ("   ·   设备 " + page.deviceId) : "")
                       + "   ·   本地采集，不依赖互联网服务"
@@ -686,11 +700,11 @@ Rectangle {
                 x: u * 20
                 y: u * 20
                 width: parent.width - u * 40
-                spacing: u * 14
+                spacing: page.space4
 
                 Row {
                     width: parent.width
-                    spacing: u * 12
+                    spacing: page.space3
 
                     Rectangle {
                         width: u * 48
@@ -717,13 +731,13 @@ Rectangle {
                         Text {
                             text: "护栏建议"
                             color: page.cForeground
-                            font.pixelSize: u * 24
+                            font.pixelSize: page.fontGroup
                             font.bold: true
                         }
                         Text {
                             width: parent.width
                             color: page.veil(0.55)
-                            font.pixelSize: u * 12
+                            font.pixelSize: page.fontDesc
                             elide: Text.ElideRight
                             maximumLineCount: 1
                             text: page.adviceAvailable
@@ -746,7 +760,7 @@ Rectangle {
                 Rectangle {
                     width: parent.width
                     height: currentInner.height + u * 36
-                    radius: u * 22
+                    radius: page.cardRadius
                     color: page.wall
 
                     Column {
@@ -754,16 +768,16 @@ Rectangle {
                         x: u * 18
                         y: u * 18
                         width: parent.width - u * 36
-                        spacing: u * 10
+                        spacing: page.space3
 
                         Row {
                             width: parent.width
-                            spacing: u * 10
+                            spacing: page.space3
                             Text {
                                 width: parent.width - riskChip.width - u * 10
                                 text: "当前建议"
                                 color: page.warmText
-                                font.pixelSize: u * 20
+                                font.pixelSize: page.fontGroup
                                 font.bold: true
                             }
                             Rectangle {
@@ -782,7 +796,7 @@ Rectangle {
                                     color: page.riskOf(page.currentAdvice) === "alert" ? "#ffd8cf"
                                          : page.riskOf(page.currentAdvice) === "watch" ? "#f4e4b8"
                                          : "#cfe6d6"
-                                    font.pixelSize: u * 13
+                                    font.pixelSize: page.fontDesc
                                 }
                             }
                         }
@@ -791,7 +805,7 @@ Rectangle {
                             width: parent.width
                             wrapMode: Text.Wrap
                             color: "#e8f3dd"
-                            font.pixelSize: u * 17
+                            font.pixelSize: page.fontState
                             lineHeight: 1.25
                             text: {
                                 if (page.adviceBusy) return "正在根据最近 1 小时数据生成建议…"
@@ -804,17 +818,17 @@ Rectangle {
 
                         Row {
                             width: parent.width
-                            spacing: u * 18
+                            spacing: page.space4
                             visible: page.currentAdvice !== null
                             Text {
                                 color: "#9dbfa8"
-                                font.pixelSize: u * 12
+                                font.pixelSize: page.fontDesc
                                 text: "置信度 " + (page.currentAdvice && page.currentAdvice.confidence !== undefined
                                                   ? Number(page.currentAdvice.confidence).toFixed(2) : "--")
                             }
                             Text {
                                 color: "#9dbfa8"
-                                font.pixelSize: u * 12
+                                font.pixelSize: page.fontDesc
                                 text: "来源 " + (page.currentAdvice && page.currentAdvice.source === "api" ? "云端模型" : "端侧规则/本地模型")
                             }
                         }
@@ -844,7 +858,7 @@ Rectangle {
                                     width: parent.width - u * 26
                                     wrapMode: Text.Wrap
                                     color: "#d8eacb"
-                                    font.pixelSize: u * 14
+                                    font.pixelSize: page.fontDesc
                                     text: modelData.text
                                 }
                             }
@@ -855,10 +869,8 @@ Rectangle {
                 // 历史建议
                 Rectangle {
                     width: parent.width
-                    radius: u * 20
-                    color: page.veil(0.05)
-                    border.width: u * 1
-                    border.color: page.veil(0.09)
+                    radius: page.cardRadius
+                    color: page.surfaceHigh
                     height: historyInner.height + u * 28
 
                     Column {
@@ -866,16 +878,16 @@ Rectangle {
                         x: u * 16
                         y: u * 14
                         width: parent.width - u * 32
-                        spacing: u * 10
+                        spacing: page.space3
 
                         Row {
                             width: parent.width
-                            spacing: u * 10
+                            spacing: page.space3
                             Text {
                                 width: parent.width - u * 130
                                 text: "历史建议"
                                 color: page.cForeground
-                                font.pixelSize: u * 18
+                                font.pixelSize: page.fontState
                                 font.bold: true
                             }
                             Text {
@@ -883,7 +895,7 @@ Rectangle {
                                 horizontalAlignment: Text.AlignRight
                                 text: page.adviceHistory.length + " 条"
                                 color: page.veil(0.52)
-                                font.pixelSize: u * 12
+                                font.pixelSize: page.fontDesc
                             }
                         }
                         Rectangle { width: parent.width; height: u * 1; color: page.veil(0.08) }
@@ -910,7 +922,7 @@ Rectangle {
                                     width: parent.width - u * 14
                                     wrapMode: Text.Wrap
                                     color: page.cForeground
-                                    font.pixelSize: u * 14
+                                    font.pixelSize: page.fontDesc
                                     lineHeight: 1.2
                                     text: modelData.text
                                 }
@@ -926,13 +938,13 @@ Rectangle {
                                               ? new Date(Number(modelData.generated_at)).toLocaleString(Qt.locale("zh_CN"), "MM-dd hh:mm")
                                               : "--"
                                         color: page.veil(0.48)
-                                        font.pixelSize: u * 12
+                                        font.pixelSize: page.fontDesc
                                     }
                                     Text {
                                         anchors.right: parent.right
                                         text: page.riskText(modelData)
                                         color: page.riskOf(modelData) === "alert" ? page.alert : page.veil(0.48)
-                                        font.pixelSize: u * 12
+                                        font.pixelSize: page.fontDesc
                                     }
                                 }
                             }
@@ -943,7 +955,7 @@ Rectangle {
                             visible: page.adviceHistory.length === 0
                             wrapMode: Text.Wrap
                             color: page.veil(0.48)
-                            font.pixelSize: u * 13
+                            font.pixelSize: page.fontDesc
                             text: "还没有历史建议。生成之后，每一条都会记录在当前用户的加密库里，只在本模块可见。"
                         }
                     }
@@ -953,7 +965,7 @@ Rectangle {
                     width: parent.width
                     wrapMode: Text.Wrap
                     color: page.veil(0.45)
-                    font.pixelSize: u * 12
+                    font.pixelSize: page.fontDesc
                     text: "建议由端侧规则与本地模型生成，不联网；红外护栏只做识别，不替代安防设备。"
                 }
             }
