@@ -21,6 +21,7 @@ import QtQuick.Layouts
 // 仍然调宿主已有的 hostWindow.openVoiceTestConfirm()）。
 Item {
     id: root
+    signal backRequested()
     objectName: "voiceSettingsPage"
 
     property bool active: false
@@ -53,6 +54,8 @@ Item {
     readonly property string outputLabel: systemTools.audioOutputDevice === ""
         ? I18n.t("跟随系统") + (systemTools.audioOutputName !== "" ? "（" + systemTools.audioOutputName + "）" : "")
         : systemTools.audioOutputName
+    // 窄宽（分屏到 ~500）：行内说明省略，只留标题，行高从 64 收回 56。
+    readonly property bool compact: width < 600
 
     // 标题五连击的计数：1.8 s 内连点 5 次算一次触发（与旧分组组件标题上的
     // titleTapEnabled 同一套阈值）。触发后仍调宿主已有的确认框。
@@ -67,8 +70,22 @@ Item {
         if (root.hostWindow) root.hostWindow.openVoiceTestConfirm()
     }
 
+    PageHeader {
+        id: header
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        showBack: true
+        onBackClicked: root.backRequested()
+        title: I18n.t("语音音色")
+        subtitle: root.currentName
+    }
+
     Flickable {
-        anchors.fill: parent
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: header.bottom
+        anchors.bottom: parent.bottom
         contentWidth: width
         contentHeight: column.implicitHeight
         clip: true
@@ -258,9 +275,8 @@ Item {
         width: Math.min(520 * Theme.scaleFactor, (parent ? parent.width : 800) - Theme.gap * 4)
         background: Rectangle {
             radius: Theme.shapeLarge
-            color: Theme.surface
-            border.color: Theme.outline
-            border.width: 1
+            color: Theme.surfaceContainerLow
+            border.width: 0
         }
         contentItem: Loader {
             active: disableTestMode.opened
@@ -305,8 +321,9 @@ Item {
         iconName: "s_headphones"
         showDivider: true
         title: rowData ? I18n.t(rowData.name) : ""
-        description: (rowData ? rowData.family : "") === "microsoft"
-                     ? I18n.t("微软语音") : I18n.t("测试音色")
+        description: root.compact ? ""
+                     : (rowData ? rowData.family : "") === "microsoft"
+                       ? I18n.t("微软语音") : I18n.t("测试音色")
 
         SettingsRowAction {
             objectName: "voicePreview-" + (voiceRow.rowData ? voiceRow.rowData.id : "")

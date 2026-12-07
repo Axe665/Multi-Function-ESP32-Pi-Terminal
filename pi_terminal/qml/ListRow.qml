@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Layouts
 
 // M3 列表行：leading 图标 + 标题/说明 + trailing 槽。

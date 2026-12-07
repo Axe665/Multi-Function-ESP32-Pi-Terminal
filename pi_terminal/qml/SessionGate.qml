@@ -187,8 +187,8 @@ Item {
     }
 
     // ---- 登录 / 锁屏内容 ----
-    // 登录页是全屏版式（ChromeOS 式居中头像 + 左下电源/右下更多）；
-    // 锁屏页自带居中列，填满后仍保持视觉居中。
+    // 登录页与锁屏页都是同一套居中卡片（品牌 + PIN 键盘）；
+    // 电源/更多留在窗口右下角，由下面的 loginChrome 负责。
     Loader {
         anchors.fill: gate
         active: gate.blocking
@@ -421,7 +421,7 @@ Item {
                     Layout.fillWidth: true
                     text: I18n.t("树莓派终端 1.0")
                     color: Theme.foreground
-                    fontPixelSize: Theme.body
+                    fontPixelSize: Theme.fontState
                 }
                 CarText {
                     Layout.fillWidth: true
@@ -489,7 +489,7 @@ Item {
                     CarButton {
                         Layout.fillWidth: true
                         text: I18n.t("关机")
-                        accent: true
+                        danger: true
                         onClicked: {
                             loginPowerConfirm.close()
                             systemTools.requestPowerAction("poweroff")

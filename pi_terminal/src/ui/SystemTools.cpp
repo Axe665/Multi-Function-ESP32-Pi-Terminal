@@ -394,12 +394,9 @@ void SystemTools::setUiLanguage(const QString &language) {
 }
 SystemTools::SystemTools(QObject *p) : QObject(p), speech_(this) {
     qApp->installEventFilter(this);
-    // 不在构造函数里同步解析词典（46 万行，Pi 3B 上 2–6 s），先让首帧出来。
-    // 延后到启动完成之后：singleShot(0) 会落在事件循环第一轮，与启动动画、
-    // 首屏交互、UI 自动化用例的操作窗口重叠，反而把它们卡住。
-    QTimer::singleShot(3000, this, [this] {
-        if (!dictionariesLoaded_) loadPinyinDictionaries();
-    });
+    // 不在构造函数里解析词典（46 万行，Pi 3B 上 2–6 s），也不在首帧窗口里解析。
+    // 启动 3 s 后丢到后台线程，GUI 线程只在完成回调里拿一次结果，首屏不再被占住。
+    QTimer::singleShot(3000, this, [this] { ensurePinyinDictionaries(); });
     settingsSyncTimer_.setSingleShot(true);
     settingsSyncTimer_.setInterval(300);
     connect(&settingsSyncTimer_, &QTimer::timeout, this, [this] { settings_.sync(); });
@@ -666,26 +663,53 @@ QString SystemTools::pinyinPhraseDictionary() const {
     return contents;
 }
 void SystemTools::ensurePinyinDictionaries() const {
-    if (dictionariesLoaded_) return;
+    if (dictionariesLoaded_ || dictionariesLoading_) return;
     const_cast<SystemTools *>(this)->loadPinyinDictionaries();
 }
 
 void SystemTools::loadPinyinDictionaries() {
+    if (dictionariesLoaded_ || dictionariesLoading_) return;
+    dictionariesLoading_ = true;
+    // 解析线程只读 qrc 资源、不碰成员；结果经队列回投 GUI 线程再 swap。
+    try {
+        pinyinThread_ = std::thread([this] {
+            auto parsed = parsePinyinDictionaries(pinyinAbort_);
+            if (pinyinAbort_) return;
+            QMetaObject::invokeMethod(this, [this, parsed]() mutable {
+                applyPinyinDictionaries(std::move(parsed));
+            }, Qt::QueuedConnection);
+        });
+    } catch (...) {
+        // 起线程失败（资源耗尽）时不留下永久的“加载中”，下次调用再试。
+        dictionariesLoading_ = false;
+    }
+}
+
+void SystemTools::applyPinyinDictionaries(PinyinDictionaries data) {
+    characterPinyin_.swap(data.characters);
+    phrasePinyin_.swap(data.phrases);
+    dictionariesLoading_ = false;
     dictionariesLoaded_ = true;
+}
+
+SystemTools::PinyinDictionaries SystemTools::parsePinyinDictionaries(const std::atomic<bool> &abort) {
+    PinyinDictionaries result;
     QHash<QString,int> frequencies;
     QFile frequencyFile(QStringLiteral(":/pinyin/jieba-dict.txt"));
     if(frequencyFile.open(QIODevice::ReadOnly|QIODevice::Text)) {
         QTextStream stream(&frequencyFile);
         while(!stream.atEnd()) {
+            if(abort.load(std::memory_order_relaxed))return {};
             const auto fields=stream.readLine().split(QLatin1Char(' '));
             if(fields.size()>1)frequencies.insert(fields[0],fields[1].toInt());
         }
     }
-    auto parse = [](const QString &resource, auto &index, bool phraseTable) {
+    auto parse = [&abort](const QString &resource, auto &index, bool phraseTable) {
         QFile file(resource);
         if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) return;
         QTextStream stream(&file);
         while (!stream.atEnd()) {
+            if(abort.load(std::memory_order_relaxed))return;
             const auto line = stream.readLine();
             if (line.isEmpty() || line.startsWith(QLatin1Char('#')) || line.startsWith(QStringLiteral("---")) || line == QStringLiteral("...")) continue;
             const auto columns = line.split(QLatin1Char('\t'));
@@ -703,18 +727,25 @@ void SystemTools::loadPinyinDictionaries() {
             values.append({word, ok ? weight : 0});
         }
     };
-    parse(QStringLiteral(":/pinyin/pinyin_simp.dict.yaml"), characterPinyin_, false);
-    parse(QStringLiteral(":/pinyin/phrases.tsv"), phrasePinyin_, true);
-    for(auto it=phrasePinyin_.begin();it!=phrasePinyin_.end();++it)
+    parse(QStringLiteral(":/pinyin/pinyin_simp.dict.yaml"), result.characters, false);
+    parse(QStringLiteral(":/pinyin/phrases.tsv"), result.phrases, true);
+    if(abort.load(std::memory_order_relaxed))return {};
+    for(auto it=result.phrases.begin();it!=result.phrases.end();++it) {
+        if(abort.load(std::memory_order_relaxed))return {};
         for(auto &candidate:it.value())candidate.weight=qMax(1,frequencies.value(candidate.word,1));
-    for(auto it=characterPinyin_.begin();it!=characterPinyin_.end();++it)
+    }
+    for(auto it=result.characters.begin();it!=result.characters.end();++it) {
+        if(abort.load(std::memory_order_relaxed))return {};
         for(auto &candidate:it.value())if(frequencies.contains(candidate.word))candidate.weight=frequencies.value(candidate.word);
-    for (auto *index : {&characterPinyin_, &phrasePinyin_}) {
+    }
+    for (auto *index : {&result.characters, &result.phrases}) {
         for (auto it=index->begin();it!=index->end();++it) {
+            if(abort.load(std::memory_order_relaxed))return {};
             std::stable_sort(it->begin(),it->end(),[](const PinyinCandidate &a,const PinyinCandidate &b){return a.weight>b.weight;});
             if(it->size()>64)it->resize(64);
         }
     }
+    return result;
 }
 QStringList SystemTools::pinyinCandidates(const QString &input) const {
     ensurePinyinDictionaries();
@@ -775,6 +806,9 @@ QString SystemTools::filesRoot() const {
     return QDir::homePath();
 }
 SystemTools::~SystemTools() {
+    // 词典解析线程只读 qrc；先置 abort 再 join，退出时不必等满一轮解析（Pi 上数秒）。
+    pinyinAbort_ = true;
+    if (pinyinThread_.joinable()) pinyinThread_.join();
     pendingSpeech_.clear(); speechTimeout_.stop();
     if (speechSound_ != nullptr) speechSound_->stop();
     if (!speechWavePath_.isEmpty()) QFile::remove(speechWavePath_);

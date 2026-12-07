@@ -17,6 +17,7 @@ import "TimeMath.js" as TimeMath
 // - 内置时区表不含夏令时规则，界面用一行说明如实标注，不假装准确。
 Item {
     id: root
+    signal backRequested()
     objectName: "timeToolsPage"
 
     property bool active: false
@@ -51,6 +52,8 @@ Item {
     // 一致，不会出现"缩小时反而更容易变单栏"。真机视口 ≈ 800 @ 0.75 需要 570，是双栏。
     // 不看高度：短屏同样是两栏，正文放不下就在卡片内部滚动。
     readonly property bool twoPane: width >= 760 * uiScale
+    // 窄宽（分屏到 ~500）：世界时钟固定两列，标签段按剩余宽度收窄。
+    readonly property bool compact: width < 600
     // 左栏下限跟着可用宽度走：原先固定 340 的下限在 560px 页面里会把右栏挤到 200px，
     // 右栏内容（管理城市、城市钟）直接被裁。宽屏仍是 clamp(340, 42%, 460)。
     readonly property real leftPaneWidth: Math.max(240 * uiScale, Math.min(460, width * 0.42))
@@ -469,24 +472,32 @@ Item {
             height: root.twoPane ? flick.height : implicitHeight
             spacing: Theme.gap
 
+            // 顶部标题栏 + 分段标签同一行：标题占剩余宽度，段宽封顶，窄屏也不挤压
+            // 卡片高度（365 高的视口上多一行 48 就会把双栏卡片顶出视口）。
             RowLayout {
                 Layout.fillWidth: true
                 spacing: Theme.gap / 2
-                CarButton {
-                    text: I18n.t("时钟"); Layout.fillWidth: true; Layout.preferredHeight: Theme.hit
-                    checked: root.tab === root.tabClock; onClicked: root.setTab(root.tabClock)
+
+                PageHeader {
+                    Layout.fillWidth: true
+                    showBack: true
+                onBackClicked: root.backRequested()
+                    title: I18n.t("时间")
+                    subtitle: root.tab === root.tabClock
+                              ? root.clockDate + " " + root.clockWeekday : ""
                 }
-                CarButton {
-                    text: I18n.t("计时器"); Layout.fillWidth: true; Layout.preferredHeight: Theme.hit
-                    checked: root.tab === root.tabTimer; onClicked: root.setTab(root.tabTimer)
-                }
-                CarButton {
-                    text: I18n.t("秒表"); Layout.fillWidth: true; Layout.preferredHeight: Theme.hit
-                    checked: root.tab === root.tabStopwatch; onClicked: root.setTab(root.tabStopwatch)
-                }
-                CarButton {
-                    text: I18n.t("闹钟"); Layout.fillWidth: true; Layout.preferredHeight: Theme.hit
-                    checked: root.tab === root.tabAlarm; onClicked: root.setTab(root.tabAlarm)
+                SegmentedButtons {
+                    objectName: "timeTabs"
+                    Layout.preferredWidth: Math.min(440 * root.uiScale,
+                                                     root.width * (root.compact ? 0.66 : 0.55))
+                    model: [
+                        { key: "clock", title: I18n.t("时钟") },
+                        { key: "timer", title: I18n.t("计时器") },
+                        { key: "stopwatch", title: I18n.t("秒表") },
+                        { key: "alarm", title: I18n.t("闹钟") }
+                    ]
+                    currentIndex: root.tab
+                    onActivated: function(index) { root.setTab(index) }
                 }
             }
 
@@ -515,6 +526,9 @@ Item {
                     rowSpacing: Theme.gap
 
             TimePane {
+                color: Theme.surfaceContainerLow
+                border.width: 0
+                radius: Theme.shapeMedium
                 objectName: "clockLocalPane"
                 Layout.fillWidth: !root.twoPane
                 Layout.preferredWidth: root.twoPane ? root.leftPaneWidth : -1
@@ -608,6 +622,9 @@ Item {
             }
 
             TimePane {
+                color: Theme.surfaceContainerLow
+                border.width: 0
+                radius: Theme.shapeMedium
                 objectName: "clockWorldPane"
                 Layout.fillWidth: true
                 Layout.fillHeight: root.twoPane
@@ -652,7 +669,7 @@ Item {
                 GridLayout {
                     objectName: "worldClockGrid"
                     Layout.fillWidth: true
-                    columns: (root.worldCardWidth - Theme.gap * 2) < 360 * root.uiScale ? 2 : 3
+                    columns: root.compact || (root.worldCardWidth - Theme.gap * 2) < 360 * root.uiScale ? 2 : 3
                     columnSpacing: Theme.gap / 2
                     rowSpacing: Theme.gap / 2
                     Repeater {
@@ -736,6 +753,9 @@ Item {
                     columnSpacing: Theme.gap
                     rowSpacing: Theme.gap
             TimePane {
+                color: Theme.surfaceContainerLow
+                border.width: 0
+                radius: Theme.shapeMedium
                 Layout.fillWidth: !root.twoPane
                 Layout.preferredWidth: root.twoPane ? root.leftPaneWidth : -1
                 Layout.fillHeight: root.twoPane
@@ -839,6 +859,9 @@ Item {
 
             }
             TimePane {
+                color: Theme.surfaceContainerLow
+                border.width: 0
+                radius: Theme.shapeMedium
                 Layout.fillWidth: true
                 Layout.fillHeight: root.twoPane
                 scrollBody: root.twoPane
@@ -915,6 +938,9 @@ Item {
                     columnSpacing: Theme.gap
                     rowSpacing: Theme.gap
             TimePane {
+                color: Theme.surfaceContainerLow
+                border.width: 0
+                radius: Theme.shapeMedium
                 Layout.fillWidth: !root.twoPane
                 Layout.preferredWidth: root.twoPane ? root.leftPaneWidth : -1
                 Layout.fillHeight: root.twoPane
@@ -972,6 +998,9 @@ Item {
                 }
             }
             TimePane {
+                color: Theme.surfaceContainerLow
+                border.width: 0
+                radius: Theme.shapeMedium
                 Layout.fillWidth: true
                 Layout.fillHeight: root.twoPane
                 scrollBody: root.twoPane
@@ -1082,6 +1111,9 @@ Item {
                     rowSpacing: Theme.gap
 
                     TimePane {
+                        color: Theme.surfaceContainerLow
+                        border.width: 0
+                        radius: Theme.shapeMedium
                         Layout.fillWidth: !root.twoPane
                         Layout.preferredWidth: root.twoPane ? root.leftPaneWidth : -1
                         Layout.fillHeight: root.twoPane
@@ -1304,6 +1336,9 @@ Item {
                     }
 
                     TimePane {
+                        color: Theme.surfaceContainerLow
+                        border.width: 0
+                        radius: Theme.shapeMedium
                         Layout.fillWidth: true
                         Layout.fillHeight: root.twoPane
                         scrollBody: root.twoPane
@@ -1354,9 +1389,9 @@ Item {
                                         implicitHeight: 44 * root.uiScale
                                         radius: Theme.shapeMedium
                                         color: Theme.surfaceContainerHigh
-                                        border.width: 1
-                                        border.color: alarmRow.index === root.editingAlarmIndex
-                                                      ? Theme.accent : Theme.outlineVariant
+                                        // 选中态才描边：未选中的 1px 灰边是旧卡片风格。
+                                        border.width: alarmRow.index === root.editingAlarmIndex ? 1 : 0
+                                        border.color: Theme.accent
                                         CarText {
                                             anchors.centerIn: parent
                                             maximumLineCount: 1
@@ -1407,6 +1442,9 @@ Item {
                     }
 
                     TimePane {
+                        color: Theme.surfaceContainerLow
+                        border.width: 0
+                        radius: Theme.shapeMedium
                         objectName: "alarmUnavailablePane"
                         Layout.fillWidth: true
                         visible: root.alarmEngine === null
@@ -1450,9 +1488,8 @@ Item {
                 width: Math.max(240 * root.uiScale, Math.min(parent.width - Theme.gap * 4, 640 * root.uiScale))
                 height: Math.max(200 * root.uiScale, Math.min(parent.height - Theme.gap * 4, 520 * root.uiScale))
                 radius: Theme.shapeLarge
-                color: Theme.surface
-                border.color: Theme.outline
-                border.width: 1
+                color: Theme.surfaceContainerLow
+                border.width: 0
                 ColumnLayout {
                     // 显式尺寸 + clamp，代替 anchors.margins：负的内框尺寸同样会触发 polish。
                     x: Theme.gap

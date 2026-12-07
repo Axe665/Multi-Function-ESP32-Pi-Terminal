@@ -161,8 +161,14 @@ ApplicationWindow {
             modulePageHost.setContainer(adviceModuleHost)
             const ok = modulePageHost.load(Qt.url(pageUrl),
                                            connectionManager.pageProvider.model(instance),
-                                           {background:Theme.background, surface:Theme.surface,
-                                            foreground:Theme.foreground, accent:Theme.accent,
+                                           {background:Theme.surface, surface:Theme.surfaceContainerLow,
+                                            surfaceContainerHigh:Theme.surfaceContainerHigh,
+                                            foreground:Theme.surfaceInk, accent:Theme.accent,
+                                            error:Theme.error, radius:Theme.shapeMedium,
+                                            fontState:Theme.fontState, fontDesc:Theme.fontDesc,
+                                            fontGroup:Theme.fontGroup,
+                                            space1:Theme.space1, space2:Theme.space2,
+                                            space3:Theme.space3, space4:Theme.space4,
                                             scale:win.uiScale})
             // load 成功与否、页面自然高度是否为 0，是"面板开了但空白"的两个分叉：
             // 前者是 QML 加载失败，后者是容器/宽度没同步。日志分开记，便于定位。
@@ -183,8 +189,8 @@ ApplicationWindow {
         interval:300;repeat:false
         onTriggered: {
             adviceDemoLoader.active = false
-            if (typeof moduleLoader !== "undefined" && moduleLoader)
-                modulePageHost.setContainer(moduleLoader)
+            if (moduleHostItem)
+                modulePageHost.setContainer(moduleHostItem)
         }
     }
     function debugOpenNumberPad() { openNumberPad(null) }
@@ -1117,8 +1123,42 @@ ApplicationWindow {
     property string appEntryId:""
     property bool appMinimized:false
     property bool appMaximized:false
-    // 默认全屏；长按标题栏切回可拖动窗口。分屏是后续阶段。
+    // 默认全屏；长按标题栏切回可拖动窗口。
     property bool appWindowed:false
+    // 分屏：右侧再挂一个独立页面实例（只支持已经独立成文件的页面）。
+    property bool splitActive:false
+    property int splitRoute:0
+    property string splitTitle:""
+    function splitUrl(route) {
+        switch(route) {
+        case 9: return "MusicPlayer.qml"
+        case 10: return "VideoPlayer.qml"
+        case 11: return "TvPlayer.qml"
+        case 12: return "TimeTools.qml"
+        case 13: return "VoiceSettings.qml"
+        case 14: return "WeatherTools.qml"
+        }
+        return ""
+    }
+    function openSplit(route,title) {
+        if(section===route || splitUrl(route)==="") return
+        splitRoute=route; splitTitle=title; splitActive=true
+    }
+    function closeSplit(){ splitActive=false; splitRoute=0; splitTitle="" }
+    function wireSplitPage(item) {
+        if(!item) return
+        item.uiScale=win.uiScale
+        if(splitRoute===10 || splitRoute===11 || splitRoute===13) item.hostWindow=win
+        if(splitRoute===11) item.virtualKeyboard=screenKeyboard
+        if(splitRoute===12) {
+            item.alarmEngine=win.alarmBackend
+            item.timeSync=win.timeSyncBackend
+            item.clockFace=win.clockFace
+            item.timeFormat=win.timeFormat
+        }
+        if(splitRoute===14) item.weatherEngine=weatherEngineBackend
+        item.active=true
+    }
     property bool videoFullscreen:false
     // 网页全屏（<video> 请求全屏等）与本地视频播放器的 videoFullscreen 是
     // 两套状态：前者由 WebEngine 的 fullScreenRequested 驱动、退出也由 Chromium
@@ -1323,6 +1363,9 @@ ApplicationWindow {
     readonly property var timeSyncBackend: timeSync
     readonly property var alarmBackend: alarmEngine
     readonly property bool modulePageLoaded: modulePageHost.hasPage
+    // 模块页在 views/ModulePage.qml 里，这里转出它的页面容器给
+    // adviceShrinkTimer 把模块页挂回去。
+    readonly property Item moduleHostItem: modulePageLoader.item ? modulePageLoader.item.moduleHostItem : null
     property bool bridgeConnectedPromptShown: false
     property string moduleMessage: ""
     property var activeActions: []
@@ -2196,8 +2239,14 @@ ApplicationWindow {
             modulePageHost.setPackageId(connectionManager.modulePackageId(entry.instance))
             modulePageHost.load(Qt.url(connectionManager.pageProvider.page(entry.instance)),
                                 connectionManager.pageProvider.model(entry.instance),
-                                {background:Theme.background, surface:Theme.surface,
-                                 foreground:Theme.foreground, accent:Theme.accent,
+                                {background:Theme.surface, surface:Theme.surfaceContainerLow,
+                                 surfaceContainerHigh:Theme.surfaceContainerHigh,
+                                 foreground:Theme.surfaceInk, accent:Theme.accent,
+                                 error:Theme.error, radius:Theme.shapeMedium,
+                                 fontState:Theme.fontState, fontDesc:Theme.fontDesc,
+                                 fontGroup:Theme.fontGroup,
+                                 space1:Theme.space1, space2:Theme.space2,
+                                 space3:Theme.space3, space4:Theme.space4,
                                  scale:win.uiScale})
         }
         section=entry.route;appTitle=entry.title;appIcon=entry.iconName;appEntryId=entry.entryId
@@ -2832,6 +2881,7 @@ ApplicationWindow {
         viperBrowser.saveSession(savedTabs,browserTabs.currentIndex)
     }
     function closeApp() {
+        win.closeSplit()
         if(phase==="home" || phase==="closing")return
         closeAuxiliaryPanels(true)
         if(browserVideoOpened || browserVideoSession)endBrowserVideoSession()
@@ -2877,8 +2927,13 @@ ApplicationWindow {
                 modulePageHost.setNetworkInstance(activeSession)
                 modulePageHost.setPackageId(connectionManager.modulePackageId(activeSession))
                 modulePageHost.load(Qt.url(page), model,
-                {background:Theme.background, surface:Theme.surface,
-                 foreground:Theme.foreground, accent:Theme.accent, scale:win.uiScale})
+                {background:Theme.surface, surface:Theme.surfaceContainerLow,
+                 surfaceContainerHigh:Theme.surfaceContainerHigh,
+                 foreground:Theme.surfaceInk, accent:Theme.accent, error:Theme.error,
+                 radius:Theme.shapeMedium, fontState:Theme.fontState,
+                 fontDesc:Theme.fontDesc, fontGroup:Theme.fontGroup,
+                 space1:Theme.space1, space2:Theme.space2,
+                 space3:Theme.space3, space4:Theme.space4, scale:win.uiScale})
             }
             else { activeSession="";activeActions=[];moduleMessage="";section=0;phase="home";updateTaskState();return }
         }
@@ -4163,10 +4218,12 @@ ApplicationWindow {
         y:fullBleed?0
           :dodge?0
           :win.contentItem.height*0.06
-        width:fullBleed?win.width
+        readonly property bool splitHalf:win.splitActive && !videoFullscreen && !webFullscreen
+        width:splitHalf?win.width/2
+              :fullBleed?win.width
               :dodge?(win.width-adviceWidgetPanel.width)
               :win.width*0.84
-        height:fullBleed?win.contentItem.height
+        height:fullBleed||splitHalf?win.contentItem.height
               :dodge?win.contentItem.height
               :win.contentItem.height*0.84
         visible:section!==0 && !appMinimized;enabled:phase==="open";opacity:openProgress
@@ -4193,12 +4250,22 @@ ApplicationWindow {
              RowLayout {id:windowTitleBar;objectName:"windowTitleBar"
                 // 浏览器页整条不渲染：省下的 Theme.hit 全部给网页视口。
                 // 关闭/最小化/最大化已挪进浏览器地址栏行（见 browserPage 内）。
-                visible:!videoFullscreen && !webFullscreen && win.section!==2
+                visible:!videoFullscreen && !webFullscreen && win.section!==2 && (win.section<9 || win.section>14)
                 anchors.left:parent.left;anchors.right:parent.right;anchors.top:parent.top;height:Theme.hit;spacing:Theme.space2
                 // M3 顶部应用栏：返回即回主页；全屏时没有最小化/最大化。
                 IconButton {objectName:"appBackButton";iconName:"arrow_back";label:I18n.t("返回主页");onClicked:{announce(I18n.t("返回主页"));closeApp()}}
                  AppIcon {visible:!narrow;iconName:appIcon;accentColor:({browser:"#4fd4a4",files:"#ffbd54",settings:"#4c9dff",calculator:"#ff9d37",paint:"#ff6584",notes:"#36c8db",music:"#d889e8",video:"#65c9bd"})[appEntryId] || "#85deff";Layout.preferredWidth:28*uiScale;Layout.preferredHeight:28*uiScale}
                 CarText {text:appTitle;heading:true;Layout.fillWidth:true;maximumLineCount:1;elide:Text.ElideRight}
+                IconButton {objectName:"appSplitButton";visible:!videoFullscreen&&!webFullscreen;iconName:"s_layout";label:I18n.t("分屏打开另一个应用");onClicked:splitMenu.open()
+                    Menu { id:splitMenu
+                        MenuItem {text:I18n.t("音乐播放器");onTriggered:win.openSplit(9,I18n.t("音乐播放器"))}
+                        MenuItem {text:I18n.t("视频播放器");onTriggered:win.openSplit(10,I18n.t("视频播放器"))}
+                        MenuItem {text:I18n.t("网络电视");onTriggered:win.openSplit(11,I18n.t("网络电视"))}
+                        MenuItem {text:I18n.t("时间");onTriggered:win.openSplit(12,I18n.t("时间"))}
+                        MenuItem {text:I18n.t("语音音色");onTriggered:win.openSplit(13,I18n.t("语音音色"))}
+                        MenuItem {text:I18n.t("天气");onTriggered:win.openSplit(14,I18n.t("天气"))}
+                    }
+                }
                 IconButton {visible:win.appWindowed && !narrow;iconName:"minimize";label:I18n.t("最小化应用窗口");onClicked:minimizeApp()}
                 IconButton {objectName:"closeAppButton";iconName:appWindowed?"close_fullscreen":"fullscreen";label:appWindowed?I18n.t("恢复全屏"):I18n.t("窗口化");onClicked:win.appWindowed=!win.appWindowed}
                 IconButton {visible:win.appWindowed;iconName:"close";label:I18n.t("关闭当前应用");onClicked:{announce(I18n.t("关闭当前应用"));closeApp()}}
@@ -4209,6 +4276,32 @@ ApplicationWindow {
                     pressAndHoldInterval:450
                     onPressAndHold:win.appWindowed=!win.appWindowed
                 }
+            }
+            Item {
+                id:splitPane
+                objectName:"splitPane"
+                visible:win.splitActive
+                anchors.top:parent.top
+                anchors.bottom:parent.bottom
+                anchors.right:parent.right
+                width:win.splitActive?win.width/2:0
+                z:10
+                Rectangle {anchors.fill:parent;color:Theme.background}
+                Item {
+                    id:splitBar
+                    anchors.left:parent.left;anchors.right:parent.right;anchors.top:parent.top
+                    height:Theme.hit
+                    Label {anchors.left:parent.left;anchors.leftMargin:Theme.space2;anchors.verticalCenter:parent.verticalCenter
+                        text:win.splitTitle;color:Theme.surfaceInk;font.pixelSize:Theme.fontState;font.weight:Font.DemiBold}
+                    IconButton {objectName:"splitCloseButton";anchors.right:parent.right;iconName:"close";label:I18n.t("关闭分屏");onClicked:win.closeSplit()}
+                }
+                Loader {
+                    id:splitLoader
+                    anchors.left:parent.left;anchors.right:parent.right;anchors.top:splitBar.bottom;anchors.bottom:parent.bottom
+                    source:win.splitActive?win.splitUrl(win.splitRoute):""
+                    onLoaded:{win.wireSplitPage(item); if(item && item.backRequested) item.backRequested.connect(win.closeSplit)}
+                }
+                Rectangle {anchors.left:parent.left;anchors.top:parent.top;anchors.bottom:parent.bottom;width:1;color:Theme.outlineVariant}
             }
             StackLayout {
         id:pages;anchors.left:parent.left;anchors.right:parent.right;anchors.top:videoFullscreen || webFullscreen || win.section===2?parent.top:windowTitleBar.bottom;anchors.bottom:parent.bottom;anchors.topMargin:videoFullscreen || webFullscreen || win.section===2?0:Theme.gap;currentIndex:Math.max(0,win.section-1)
@@ -5700,82 +5793,14 @@ ApplicationWindow {
         }
             }
         }
-        Flickable {
-            id:functionFlick;objectName:"functionPage";clip:true;contentWidth:width;contentHeight:functionColumn.implicitHeight
-            boundsBehavior:Flickable.StopAtBounds;flickableDirection:Flickable.VerticalFlick
-            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
-            ColumnLayout {
-                id:functionColumn;width:functionFlick.width;spacing:Theme.gap
-                Flow {
-                    id:moduleActions;Layout.fillWidth:true;spacing:Theme.gap
-                    visible:activeActions.some(function(action){return ["open","start","stop","request_disconnect","drop_link","stale_data"].indexOf(action)<0})
-                    Repeater {model:activeActions.filter(function(action){return ["start","stop","request_disconnect","drop_link","stale_data"].indexOf(action)<0});IconButton {
-                        required property string modelData
-                        // 模块声明的动作走 GUI 白名单入口（§8.4）：
-                        // 未知动作仍显示原名，但参数范围由模块侧再校验。
-                        // 动作名 → 图标/文案。表里没有的会退回 "extension" 立方体
-                        // 加英文原名（能点，但观感很差），所以新增动作时记得补。
-                        iconName:({frame:"photo_camera",reset:"refresh",increment:"add",
-                                   decrement:"remove",arm:"check",disarm:"link_off",
-                                   mute:"volume_off",unmute:"volume_up",
-                                   enable:"play_arrow",disable:"stop",
-                                   sync:"sync"})[modelData] || "extension"
-                        label:({frame:I18n.t("采集单帧"),reset:I18n.t("复位"),
-                                increment:I18n.t("加一"),decrement:I18n.t("减一"),
-                                arm:I18n.t("布防"),disarm:I18n.t("撤防"),
-                                mute:I18n.t("静音"),unmute:I18n.t("取消静音"),
-                                enable:I18n.t("启用监测"),disable:I18n.t("停用监测"),
-                                sync:I18n.t("立即同步")})[modelData] || modelData
-                        visible:modelData!=="open";onClicked:connectionManager.action(activeSession,modelData)
-                    }}
-                }
-                // §0.7：模块页由 modulePageHost 在独立 QQmlEngine 里创建，
-                // 根对象以子项形式挂进这个容器，宿主对象不在它的 context 里。
-                Item {
-                    id:moduleLoader;objectName:"moduleFunctionLoader"
-                    Layout.fillWidth:true
-                    // 高度只用页面自己声明的自然高度：原来用 childrenRect.height 是
-                    // 循环依赖（容器高度 ← 页面 childrenRect ← 容器 setHeight 给的高度），
-                    // 实测会塌到 ~280，页面下半截（历史/建议）直接看不见。
-                    // 页面没声明时给 400 兜底，外层 Flickable 负责滚动。
-                    Layout.preferredHeight: modulePageHost.pageHeight > 0
-                                            ? modulePageHost.pageHeight
-                                            : Math.max(400, modulePageError.implicitHeight + Theme.gap * 2)
-                    Component.onCompleted:modulePageHost.setContainer(moduleLoader)
-                    Connections {
-                        target:modulePageHost
-                        function onPageChanged() {
-                            if (modulePageHost.page)
-                                modulePageHost.setContainer(moduleLoader)
-                        }
-                    }
-                    // 模块页面加载失败时不能只留白：给出可读错误与出口。
-                    Column {
-                        id:modulePageError
-                        anchors.centerIn: parent
-                        width: Math.min(parent.width - Theme.margin * 2, 560 * Theme.scaleFactor)
-                        spacing: Theme.gap / 2
-                        visible: !modulePageHost.hasPage && modulePageHost.lastError.length > 0
-                        CarText {
-                            width: parent.width
-                            text: I18n.t("模块页面加载失败")
-                            color: Theme.warning
-                            fontPixelSize: Theme.fontLabel
-                            horizontalAlignment: Text.AlignHCenter
-                        }
-                        CarText {
-                            width: parent.width
-                            text: modulePageHost.lastError
-                            color: Theme.outline
-                            fontPixelSize: Theme.fontCaption
-                            wrapMode: Text.WrapAnywhere
-                            maximumLineCount: 6
-                            elide: Text.ElideRight
-                            horizontalAlignment: Text.AlignHCenter
-                        }
-                    }
-                }
-            }
+        Loader {
+            id:modulePageLoader
+            Layout.fillWidth:true
+            Layout.fillHeight:true
+            // 模块页照旧常驻创建：modulePageHost 在启动阶段就要有容器可挂。
+            asynchronous:false
+            source:"ModulePage.qml"
+            onLoaded:item.host=win
         }
         Flickable {
             id:calculatorFlick;objectName:"calculatorPage";clip:true;contentWidth:width
@@ -6157,17 +6182,17 @@ ApplicationWindow {
                 }
             }
         }
-        MusicPlayer {id:musicPage;objectName:"musicPlayerPage";active:win.section===9 && win.phase!=="home";uiScale:win.uiScale
+        MusicPlayer {id:musicPage;objectName:"musicPlayerPage";active:win.section===9 && win.phase!=="home";uiScale:win.uiScale;onBackRequested:win.closeApp()
             onMediaPlayingChanged:if(mediaPlaying){devicePanel.preferVideo=false;videoPage.pauseMedia();tvPage.pauseMedia()}}
-        VideoPlayer {id:videoPage;objectName:"videoPlayerPage";active:win.section===10 && win.phase!=="home";uiScale:win.uiScale;hostWindow:win;onFullscreenChanged:win.videoFullscreen=fullscreen
+        VideoPlayer {id:videoPage;objectName:"videoPlayerPage";active:win.section===10 && win.phase!=="home";uiScale:win.uiScale;onBackRequested:win.closeApp();hostWindow:win;onFullscreenChanged:win.videoFullscreen=fullscreen
             onMediaPlayingChanged:if(mediaPlaying){devicePanel.preferVideo=true;musicPage.pauseMedia();tvPage.pauseMedia()}}
-        TvPlayer {id:tvPage;objectName:"tvPlayerPage";active:win.section===11 && win.phase!=="home";uiScale:win.uiScale;hostWindow:win;virtualKeyboard:screenKeyboard;onKeyboardRequested:screenKeyboard.show()
+        TvPlayer {id:tvPage;objectName:"tvPlayerPage";active:win.section===11 && win.phase!=="home";uiScale:win.uiScale;onBackRequested:win.closeApp();hostWindow:win;virtualKeyboard:screenKeyboard;onKeyboardRequested:screenKeyboard.show()
             onMediaPlayingChanged:if(mediaPlaying){devicePanel.preferVideo=true;musicPage.pauseMedia();videoPage.pauseMedia()}}
-        TimeTools {id:timePage;objectName:"timeToolsPage";active:win.section===12 && win.phase!=="home";uiScale:win.uiScale;alarmEngine:win.alarmBackend;timeSync:win.timeSyncBackend;clockFace:win.clockFace;timeFormat:win.timeFormat
+        TimeTools {id:timePage;objectName:"timeToolsPage";active:win.section===12 && win.phase!=="home";uiScale:win.uiScale;onBackRequested:win.closeApp();alarmEngine:win.alarmBackend;timeSync:win.timeSyncBackend;clockFace:win.clockFace;timeFormat:win.timeFormat
             onNotifyRequested:function(title,message,important){win.notify(title,message,important,I18n.t("时间"),"schedule")}
             onAnnounceRequested:function(text){win.announce(text)}
             onKeyboardRequested:if(!screenKeyboard.visible)screenKeyboard.show()}
-        VoiceSettings {id:voicePage;objectName:"voiceSettingsPage";active:win.section===13 && win.phase!=="home";uiScale:win.uiScale;hostWindow:win}
+        VoiceSettings {id:voicePage;objectName:"voiceSettingsPage";active:win.section===13 && win.phase!=="home";uiScale:win.uiScale;onBackRequested:win.closeApp();hostWindow:win}
         // 播报输出设备：跟随系统（默认）或固定到某个 Qt Multimedia 输出设备。
         Popup {
             id:audioOutputPopup
@@ -6252,7 +6277,7 @@ ApplicationWindow {
                 }
             }
         }
-        WeatherTools {id:weatherPage;objectName:"weatherToolsPage";active:win.section===14 && win.phase!=="home";uiScale:win.uiScale;weatherEngine:weatherEngineBackend
+        WeatherTools {id:weatherPage;objectName:"weatherToolsPage";active:win.section===14 && win.phase!=="home";uiScale:win.uiScale;onBackRequested:win.closeApp();weatherEngine:weatherEngineBackend
             onKeyboardRequested:if(!screenKeyboard.visible)screenKeyboard.show()
             onAnnounceRequested:function(text){win.announce(text)}}
             }

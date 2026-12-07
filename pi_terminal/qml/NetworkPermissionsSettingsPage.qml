@@ -323,7 +323,7 @@ Item {
                 valueColor: page.dirty ? Theme.warning : Theme.foreground
                 enabled: page.isAdmin
 
-                IconButton {
+                SettingsRowAction {
                     objectName: "networkPolicySave"
                     iconName: "s_save"
                     label: page.saving ? I18n.t("保存中…") : I18n.t("保存")
@@ -372,7 +372,7 @@ Item {
                 danger: true
                 iconName: "s_warning"
                 title: I18n.t("正在播放的会停止")
-                IconButton {
+                SettingsRowAction {
                     objectName: "networkOffConfirmAccept"
                     iconName: "s_check"
                     label: I18n.t("确认关闭")
@@ -381,7 +381,7 @@ Item {
                         page.setMaster(false)
                     }
                 }
-                IconButton {
+                SettingsRowAction {
                     objectName: "networkOffCancel"
                     iconName: "s_close"
                     label: I18n.t("取消")

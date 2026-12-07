@@ -16,6 +16,7 @@ import "WeatherMath.js" as WeatherMath
 
 Item {
     id: root
+    signal backRequested()
     objectName: "weatherToolsPage"
 
     property bool active: false
@@ -63,6 +64,8 @@ Item {
 
     // 与时间页同一断点：760 * uiScale，不看高度。
     readonly property bool twoPane: width >= 760 * uiScale
+    // 窄宽（分屏到 ~500）：卡片单列，标题区让给动作按钮。
+    readonly property bool compact: width < 600
     // 左右栏接近等宽：右栏原来明显更宽，整页视觉重心偏右。
     readonly property real leftPaneWidth: Math.max(240 * uiScale, Math.min(560, width * 0.47))
     // 短屏（800×480 预览）也留得住指标行：字号跟着高度收一档，宽屏不变。
@@ -181,10 +184,21 @@ Item {
             width: flick.width
             spacing: Theme.gap
 
-            // ------------------------------------------------------ 工具栏
-            RowLayout {
+            // ------------------------------------------------------ 顶部标题栏
+            // 页内标题 + 本页动作（地点切换 / 地点列表 / 播报 / 刷新）。
+            PageHeader {
+                id: header
                 Layout.fillWidth: true
-                spacing: Theme.gap / 2
+                showBack: true
+                onBackClicked: root.backRequested()
+                title: root.place ? root.place.name : I18n.t("天气")
+                subtitle: {
+                    if (!root.place) return I18n.t("正在读取地点")
+                    const parts = [WeatherMath.placeLabel(root.place)]
+                    if (root.engine && root.engine.loading) parts.push(I18n.t("更新中…"))
+                    else if (root.updatedLabel() !== "") parts.push(root.updatedLabel())
+                    return parts.join(" ")
+                }
 
                 IconButton {
                     objectName: "weatherPreviousPlace"
@@ -193,33 +207,6 @@ Item {
                     enabled: engine !== null && engine.places.length > 1
                     onClicked: if (engine) engine.shiftPlace(-1)
                 }
-                ColumnLayout {
-                    Layout.fillWidth: false
-                    Layout.maximumWidth: Math.max(160 * root.uiScale, root.width * 0.38)
-                    spacing: 0
-                    CarText {
-                        objectName: "weatherPlaceName"
-                        Layout.fillWidth: true
-                        heading: true
-                        maximumLineCount: 1
-                        elide: Text.ElideRight
-                        text: root.place ? root.place.name : I18n.t("天气")
-                    }
-                    CarText {
-                        Layout.fillWidth: true
-                        subdued: true
-                        fontPixelSize: Theme.fontCaption
-                        maximumLineCount: 1
-                        elide: Text.ElideRight
-                        text: {
-                            if (!root.place) return I18n.t("正在读取地点")
-                            const parts = [WeatherMath.placeLabel(root.place)]
-                            if (root.engine && root.engine.loading) parts.push(I18n.t("更新中…"))
-                            else if (root.updatedLabel() !== "") parts.push(root.updatedLabel())
-                            return parts.join(" ")
-                        }
-                    }
-                }
                 IconButton {
                     objectName: "weatherNextPlace"
                     iconName: "chevron_right"
@@ -227,7 +214,6 @@ Item {
                     enabled: engine !== null && engine.places.length > 1
                     onClicked: if (engine) engine.shiftPlace(1)
                 }
-                Item { Layout.fillWidth: true }
                 IconButton {
                     objectName: "weatherPlaces"
                     iconName: "view_list"
@@ -256,11 +242,14 @@ Item {
                 Layout.fillHeight: root.twoPane
                 // 底部留一格：卡片圆角不能贴着页面边缘被裁掉。
                 Layout.bottomMargin: Theme.gap
-                columns: root.twoPane ? 2 : 1
+                columns: root.twoPane && !root.compact ? 2 : 1
                 columnSpacing: Theme.gap
                 rowSpacing: Theme.gap
 
                 TimePane {
+                    color: Theme.surfaceContainerLow
+                    border.width: 0
+                    radius: Theme.shapeMedium
                     objectName: "weatherCurrentPane"
                     Layout.fillWidth: !root.twoPane
                     Layout.preferredWidth: root.twoPane ? root.leftPaneWidth : -1
@@ -340,9 +329,8 @@ Item {
                                 Layout.fillWidth: true
                                 implicitHeight: metricColumn.implicitHeight + Theme.gap
                                 radius: Theme.shapeMedium
-                                color: Theme.surfaceContainer
-                                border.width: 1
-                                border.color: Theme.outlineVariant
+                                color: Theme.surfaceContainerHigh
+                                border.width: 0
 
                                 ColumnLayout {
                                     id: metricColumn
@@ -419,6 +407,9 @@ Item {
                     spacing: Theme.gap
 
                     TimePane {
+                        color: Theme.surfaceContainerLow
+                        border.width: 0
+                        radius: Theme.shapeMedium
                         objectName: "weatherHourlyPane"
                         Layout.fillWidth: true
                         Layout.preferredHeight: 190 * root.uiScale
@@ -517,6 +508,9 @@ Item {
                     }
 
                     TimePane {
+                        color: Theme.surfaceContainerLow
+                        border.width: 0
+                        radius: Theme.shapeMedium
                         objectName: "weatherDailyPane"
                         Layout.fillWidth: true
                         Layout.fillHeight: root.twoPane
@@ -636,8 +630,8 @@ Item {
                              Math.min(620 * root.uiScale,
                                       dialogBody.implicitHeight + 48 * root.uiScale + Theme.gap * 4))
             radius: Theme.shapeLarge
-            color: Theme.surface
-            border.color: Theme.outlineVariant
+            color: Theme.surfaceContainerLow
+            border.width: 0
             clip: true
 
             ColumnLayout {

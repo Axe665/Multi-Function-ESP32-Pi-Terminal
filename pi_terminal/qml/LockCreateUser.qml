@@ -97,8 +97,8 @@ Item {
         width: Math.min(420 * Theme.scaleFactor, Math.max(240, root.width - Theme.gap * 4))
         height: authColumn.implicitHeight + Theme.gap * 2
         radius: Theme.shapeLarge
-        color: Theme.surface
-        border.color: Theme.outline
+        color: Theme.surfaceContainerLow
+        border.color: Theme.outlineVariant
         border.width: 1
 
         ColumnLayout {
@@ -140,7 +140,7 @@ Item {
                             anchors.leftMargin: Theme.gap / 2
                             anchors.verticalCenter: parent.verticalCenter
                             text: modelData.displayName
-                            fontPixelSize: Theme.body
+                            fontPixelSize: Theme.fontState
                             color: Theme.foreground
                         }
                         MouseArea {
@@ -162,25 +162,24 @@ Item {
             CarText {
                 id: authError
                 Layout.fillWidth: true
-                color: Theme.danger
+                color: Theme.error
                 fontPixelSize: Theme.fontCaption
                 wrapMode: Text.Wrap
             }
             RowLayout {
                 Layout.fillWidth: true
                 spacing: Theme.gap / 2
-                CarButton {
+                M3Button {
                     Layout.fillWidth: true
+                    variant: "text"
                     text: I18n.t("取消")
                     onClicked: root.close()
-                    compact: true
-                    iconName: "close"
                 }
-                CarButton {
+                M3Button {
                     objectName: "lockCreateUserContinue"
                     Layout.fillWidth: true
+                    variant: "filled"
                     text: I18n.t("继续")
-                    accent: true
                     onClicked: {
                         if (!sessionManager.verifyAdminPinFor(root.adminUserId, adminPin.text)) {
                             authError.text = I18n.t("PIN 不正确")
@@ -203,8 +202,8 @@ Item {
         width: Math.min(460 * Theme.scaleFactor, Math.max(240, root.width - Theme.gap * 4))
         height: formColumn.implicitHeight + Theme.gap * 2
         radius: Theme.shapeLarge
-        color: Theme.surface
-        border.color: Theme.outline
+        color: Theme.surfaceContainerLow
+        border.color: Theme.outlineVariant
         border.width: 1
 
         ColumnLayout {
@@ -239,32 +238,30 @@ Item {
             RowLayout {
                 Layout.fillWidth: true
                 spacing: Theme.gap / 2
-                CarText { Layout.fillWidth: true; text: I18n.t("设为管理员"); color: Theme.foreground; fontPixelSize: Theme.body }
+                CarText { Layout.fillWidth: true; text: I18n.t("设为管理员"); color: Theme.foreground; fontPixelSize: Theme.fontState }
                 Switch { id: newAdmin; objectName: "lockCreateUserAdmin"; implicitHeight: Theme.hit }
             }
             CarText {
                 id: formError
                 Layout.fillWidth: true
-                color: Theme.danger
+                color: Theme.error
                 fontPixelSize: Theme.fontCaption
                 wrapMode: Text.Wrap
             }
             RowLayout {
                 Layout.fillWidth: true
                 spacing: Theme.gap / 2
-                CarButton {
+                M3Button {
                     Layout.fillWidth: true
+                    variant: "text"
                     text: I18n.t("取消")
                     onClicked: root.close()
-                    compact: true
-                    iconName: "close"
                 }
-                CarButton {
-                    iconName: "person_add"
-                    compact: true
+                M3Button {
                     objectName: "lockCreateUserSubmit"
+                    Layout.fillWidth: true
+                    variant: "filled"
                     text: I18n.t("创建")
-                    accent: true
                     onClicked: root.submitCreate()
                 }
             }
@@ -279,7 +276,7 @@ Item {
         width: Math.min(560 * Theme.scaleFactor, Math.max(240, root.width - Theme.gap * 4))
         height: codeColumn.implicitHeight + Theme.gap * 2
         radius: Theme.shapeLarge
-        color: Theme.surface
+        color: Theme.surfaceContainerLow
         border.color: Theme.warning
         border.width: 1
 
@@ -302,12 +299,12 @@ Item {
                 columnSpacing: Theme.gap * 1.2
                 Repeater {
                     model: 6
-                    Text {
+                    CarText {
                         required property int index
                         text: root.codeGroup(index)
                         color: Theme.foreground
                         font.family: "monospace"
-                        font.pointSize: 16 * Theme.scaleFactor
+                        fontPixelSize: Theme.fontDisplay
                         font.letterSpacing: 2
                     }
                 }
@@ -324,11 +321,11 @@ Item {
                 recoveryCode: root.createdCode
                 userName: root.createdName
             }
-            CarButton {
+            M3Button {
                 objectName: "lockCreateUserDone"
                 Layout.fillWidth: true
+                variant: "filled"
                 text: I18n.t("我已抄写")
-                accent: true
                 onClicked: recoveryAckConfirm.open()
             }
         }
@@ -358,8 +355,8 @@ Item {
             width: Math.min(460 * Theme.scaleFactor, Math.max(240, recoveryAckConfirm.width - Theme.gap * 4))
             height: ackColumn.implicitHeight + Theme.gap * 2
             radius: Theme.shapeLarge
-            color: Theme.surface
-            border.color: Theme.outline
+            color: Theme.surfaceContainerLow
+            border.color: Theme.outlineVariant
             border.width: 1
 
             ColumnLayout {
@@ -393,16 +390,17 @@ Item {
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: Theme.gap / 2
-                    CarButton {
+                    M3Button {
                         Layout.fillWidth: true
+                        variant: "text"
                         text: I18n.t("返回")
                         onClicked: recoveryAckConfirm.close()
                     }
-                    CarButton {
+                    M3Button {
                         objectName: "lockCreateUserAck"
                         Layout.fillWidth: true
+                        variant: "filled"
                         text: I18n.t("确认已保存")
-                        accent: true
                         enabled: recoveryAckConfirm.cooldown <= 0
                         onClicked: {
                             root.createdCode = ""

@@ -491,11 +491,13 @@ ColumnLayout {
                     }
                 }
 
-                SettingsHint {
-                    visible: root.usbExpanded && root.usbDevices.length === 0
-                        x: Theme.gap
+                EmptyState {
+                    x: Theme.gap
                     width: Math.max(1, parent ? parent.width - Theme.gap * 2 : 0)
-                    text: I18n.t("没有检测到 U 盘")
+                    height: implicitHeight
+                    visible: root.usbExpanded && root.usbDevices.length === 0
+                    iconName: "s_storage"
+                    title: I18n.t("没有检测到 U 盘")
                 }
 
                 UsbDevicePicker {

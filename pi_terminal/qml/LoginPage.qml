@@ -3,7 +3,8 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 // 登录页：选人 → PIN。刷卡只能跳到这里，不能直接登录。
-// 版式参考 ChromeOS 登录：居中头像/姓名，大号数字键盘，左下角电源、右下角更多菜单。
+// 版式：屏幕中央一张卡片（品牌 + 标题 + 用户选择 / PIN 键盘），
+// 窄屏（<600）收边距与内边距，卡片内始终单列。
 // 提示文案不含姓名以外的读数、精确位置（§2）。
 Item {
     id: loginPage
@@ -50,17 +51,18 @@ Item {
     property bool attempted: false
 
     readonly property bool choosing: loginPage.selectedUserId === ""
+    // 窄屏：卡片改用小内边距和小外边距，键盘按 3 列仍放得下。
+    readonly property bool narrow: loginPage.width < 600
     readonly property string selectedAvatar: {
         for (const user of loginPage.users)
             if (user.userId === loginPage.selectedUserId) return user.avatarSource || ""
         return ""
     }
-    readonly property real avatarSize: Math.min(120 * Theme.scaleFactor, height * 0.2)
-    readonly property real keySize: Math.max(Theme.hit, Math.min(64 * Theme.scaleFactor, height * 0.107))
-    // 左右两栏等宽、间距固定：整组几何居中时分栏缝隙正好落在页面中心。
-    // 之前左栏 260、右栏 360，整组虽然居中，但分栏缝偏左约 50px，看起来"左轻右重"。
-    readonly property real columnWidth: 360 * Theme.scaleFactor
-    readonly property real columnGap: Theme.gap * 3
+    // 卡片最大宽 520dp；窄屏按屏幕宽度收，永不横向滚动。
+    readonly property real cardWidth: Math.max(0, Math.min(520 * Theme.scaleFactor,
+        loginPage.width - (loginPage.narrow ? Theme.gap * 2 : Theme.margin * 2)))
+    readonly property real avatarSize: Math.min(96 * Theme.scaleFactor, loginPage.height * 0.22)
+    readonly property real keySize: Math.max(Theme.hit, Math.min(64 * Theme.scaleFactor, loginPage.height * 0.107))
     readonly property string versionText: I18n.t("树莓派终端")
         + (Qt.application.version.length > 0 ? " " + Qt.application.version : "")
 
@@ -129,169 +131,143 @@ Item {
         onKeyboardRequested: loginPage.keyboardRequested()
     }
 
-    // 选择用户阶段的大标题。左右分栏改造时它被连带隐藏过两次，
-    // 现在独立锚在根级、只在 choosing 时出现，与左下角用户列表共存。
-    CarText {
-        id: loginTitle
-        objectName: "loginTitle"
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.verticalCenter: parent.verticalCenter
-        anchors.verticalCenterOffset: -60 * Theme.scaleFactor
-        visible: choosing
-        text: I18n.t("登录")
-        fontPixelSize: Theme.hero
-        color: Theme.foreground
-    }
+    SurfaceCard {
+        id: loginCard
+        anchors.centerIn: parent
+        width: loginPage.cardWidth
+        padding: loginPage.narrow ? Theme.space4 : Theme.space5
 
-    // 选择用户：左下角对齐（Google 文档式的左侧栏），竖向排列。
-    // 不复用中间的 content 栏——那一栏是给密码区用的，两者不同时出现。
-    Item {
-        id: userColumn
-        anchors.left: parent.left
-        anchors.bottom: parent.bottom
-        anchors.leftMargin: Theme.gap * 2
-        anchors.bottomMargin: 88 * Theme.scaleFactor   // 给底部状态栏让位
-        width: Math.min(parent.width - Theme.gap * 4, 320 * Theme.scaleFactor)
-        height: choosing ? picker.implicitHeight : 0
-        visible: choosing
+        Column {
+            id: cardColumn
+            width: parent.width
+            spacing: Theme.space4
 
-        // 访客入口：与用户列表同一条左边线，排在列表下方。
-        // 访客入口：MD 描边按钮（outlined），只有一圈 1dp 边和四个字，不带图标。
-        Rectangle {
-            id: guestFrame
-            objectName: "guestLoginFrame"
-            anchors.left: parent.left
-            anchors.top: picker.bottom
-            anchors.topMargin: Theme.gap
-            width: Math.min(parent.width, 200 * Theme.scaleFactor)
-            height: Theme.hit
-            radius: height / 2
-            color: guestMouse.pressed ? Theme.surfaceContainerHigh : "transparent"
-            border.width: 1
-            border.color: guestMouse.containsMouse ? Theme.accent : Theme.outline
+            // ---- 品牌 + 标题 ----
+            RowLayout {
+                spacing: Theme.space3
 
-            CarText {
-                anchors.centerIn: parent
-                text: I18n.t("访客登录")
-                color: guestMouse.containsMouse ? Theme.accent : Theme.foreground
-                fontPixelSize: Theme.body
-            }
-            MouseArea {
-                id: guestMouse
-                anchors.fill: parent
-                hoverEnabled: true
-                onClicked: loginPage.guestRequested()
-                Accessible.role: Accessible.Button
-                Accessible.name: I18n.t("以访客身份登录")
-            }
-        }
-
-        UserPicker {
-            id: picker
-            anchors.left: parent.left
-            anchors.right: parent.right
-            alignLeft: true
-            users: loginPage.users
-            message: loginPage.attempted ? loginPage.message : ""
-            onUserChosen: function(userId) { loginPage.selectUser(userId) }
-            onRefreshRequested: loginPage.refreshRequested()
-        }
-    }
-
-    // 登录框：左侧身份、右侧整套密码面板，两栏等宽、整体严格居中。
-    RowLayout {
-        id: content
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.verticalCenter: parent.verticalCenter
-        anchors.verticalCenterOffset: -12 * Theme.scaleFactor
-        // 显式给出总宽：等于两栏 preferredWidth 之和加间距，不依赖 implicitWidth
-        // （implicitWidth 取子项内容宽度，会把剩余空间留在右侧，导致整组偏左）。
-        width: loginPage.columnWidth * 2 + loginPage.columnGap
-        spacing: loginPage.columnGap
-        visible: !loginPage.choosing
-
-        // ---- 左：身份 ----
-        ColumnLayout {
-            Layout.alignment: Qt.AlignVCenter
-            Layout.preferredWidth: loginPage.columnWidth
-            spacing: Theme.gap
-
-            Avatar {
-                Layout.alignment: Qt.AlignHCenter
-                Layout.preferredWidth: loginPage.avatarSize
-                Layout.preferredHeight: loginPage.avatarSize
-                size: loginPage.avatarSize
-                source: loginPage.selectedAvatar
-                displayName: loginPage.selectedDisplayName
-            }
-
-            CarText {
-                Layout.fillWidth: true
-                text: loginPage.selectedDisplayName
-                fontPixelSize: Theme.hero
-                color: Theme.foreground
-                horizontalAlignment: Text.AlignHCenter
-                elide: Text.ElideRight
-            }
-        }
-
-        // ---- 右：密码面板 ----
-        ColumnLayout {
-            Layout.alignment: Qt.AlignVCenter
-            Layout.preferredWidth: loginPage.columnWidth
-            spacing: Theme.gap
-
-        CarText {
-            Layout.fillWidth: true
-            visible: loginPage.choosing && loginPage.message.length > 0
-            text: loginPage.message
-            color: Theme.warning
-            fontPixelSize: Theme.fontLabel
-            horizontalAlignment: Text.AlignHCenter
-            wrapMode: Text.WordWrap
-        }
-
-
-        ColumnLayout {
-            Layout.fillWidth: true
-            visible: !loginPage.choosing
-            spacing: Theme.gap / 2
-
-            PinPad {
-                id: pinPad
-                Layout.fillWidth: true
-                keySize: loginPage.keySize
-                showCancel: false
-                busy: loginPage.busy || loginPage.retryAfterMs > 0
-                message: loginPage.attempted ? loginPage.message : ""
-                messageIsError: loginPage.messageIsError
-                onSubmitted: function(pin) {
-                    loginPage.attempted = true
-                    loginPage.pinSubmitted(loginPage.selectedUserId, pin)
+                MaterialIcon {
+                    Layout.preferredWidth: 28 * Theme.scaleFactor
+                    Layout.preferredHeight: 28 * Theme.scaleFactor
+                    Layout.alignment: Qt.AlignVCenter
+                    name: "s_terminal"
+                    tint: Theme.primary
                 }
-                onCancelled: loginPage.clearSelection()
+                CarText {
+                    objectName: "loginTitle"
+                    Layout.fillWidth: true
+                    Layout.alignment: Qt.AlignVCenter
+                    text: I18n.t("登录")
+                    fontPixelSize: Theme.hero
+                    color: Theme.foreground
+                }
             }
 
-            // 限速倒计时：只显示剩余秒数，不透露账号是否存在。
-            CarText {
-                Layout.fillWidth: true
-                visible: loginPage.retryAfterMs > 0
-                text: I18n.t("请等待") + " " + Math.ceil(loginPage.retryAfterMs / 1000) + " " + I18n.t("秒")
-                color: Theme.outline
-                fontPixelSize: Theme.fontLabel
-                horizontalAlignment: Text.AlignHCenter
+            // ---- 选择用户 ----
+            Column {
+                width: parent.width
+                visible: loginPage.choosing
+                spacing: Theme.space3
+
+                UserPicker {
+                    id: picker
+                    width: parent.width
+                    alignLeft: true
+                    users: loginPage.users
+                    message: loginPage.attempted ? loginPage.message : ""
+                    onUserChosen: function(userId) { loginPage.selectUser(userId) }
+                    onRefreshRequested: loginPage.refreshRequested()
+                }
+
+                // 访客入口：MD 描边按钮（outlined），只有一圈 1dp 边和四个字。
+                Rectangle {
+                    id: guestFrame
+                    objectName: "guestLoginFrame"
+                    width: parent.width
+                    height: Theme.hit
+                    radius: Theme.shapeFull
+                    color: guestMouse.pressed ? Theme.surfaceContainerHigh : "transparent"
+                    border.width: 1
+                    border.color: guestMouse.containsMouse ? Theme.primary : Theme.outline
+
+                    CarText {
+                        anchors.centerIn: parent
+                        text: I18n.t("访客登录")
+                        color: guestMouse.containsMouse ? Theme.primary : Theme.foreground
+                        fontPixelSize: Theme.fontState
+                    }
+                    MouseArea {
+                        id: guestMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        onClicked: loginPage.guestRequested()
+                        Accessible.role: Accessible.Button
+                        Accessible.name: I18n.t("以访客身份登录")
+                    }
+                }
             }
 
-            // 恢复码入口：和 PIN 键盘同在右栏，弱化为文字链接。
-            CarText {
-                objectName: "recoveryCodeEntry"
-                Layout.fillWidth: true
-                text: I18n.t("使用恢复码")
-                color: Theme.outline
-                fontPixelSize: Theme.fontLabel
-                horizontalAlignment: Text.AlignHCenter
-                TapHandler {
-                    onTapped: loginPage.recoveryRequested(loginPage.selectedUserId)
+            // ---- 已选人：头像 + 姓名 + PIN 键盘 ----
+            Column {
+                id: pinColumn
+                width: parent.width
+                visible: !loginPage.choosing
+                spacing: Theme.space3
+
+                Avatar {
+                    x: (parent.width - width) / 2
+                    width: loginPage.avatarSize
+                    height: loginPage.avatarSize
+                    size: loginPage.avatarSize
+                    source: loginPage.selectedAvatar
+                    displayName: loginPage.selectedDisplayName
+                }
+
+                CarText {
+                    width: parent.width
+                    text: loginPage.selectedDisplayName
+                    fontPixelSize: Theme.fontDisplay
+                    color: Theme.foreground
+                    horizontalAlignment: Text.AlignHCenter
+                    elide: Text.ElideRight
+                }
+
+                PinPad {
+                    id: pinPad
+                    width: parent.width
+                    keySize: loginPage.keySize
+                    showCancel: false
+                    busy: loginPage.busy || loginPage.retryAfterMs > 0
+                    message: loginPage.attempted ? loginPage.message : ""
+                    messageIsError: loginPage.messageIsError
+                    onSubmitted: function(pin) {
+                        loginPage.attempted = true
+                        loginPage.pinSubmitted(loginPage.selectedUserId, pin)
+                    }
+                    onCancelled: loginPage.clearSelection()
+                }
+
+                // 限速倒计时：只显示剩余秒数，不透露账号是否存在。
+                CarText {
+                    width: parent.width
+                    visible: loginPage.retryAfterMs > 0
+                    text: I18n.t("请等待") + " " + Math.ceil(loginPage.retryAfterMs / 1000) + " " + I18n.t("秒")
+                    color: Theme.onSurfaceVariant
+                    fontPixelSize: Theme.fontLabel
+                    horizontalAlignment: Text.AlignHCenter
+                }
+
+                // 恢复码入口：弱化为文字按钮（次操作）。
+                CarText {
+                    objectName: "recoveryCodeEntry"
+                    width: parent.width
+                    text: I18n.t("使用恢复码")
+                    color: Theme.primary
+                    fontPixelSize: Theme.fontLabel
+                    horizontalAlignment: Text.AlignHCenter
+                    TapHandler {
+                        onTapped: loginPage.recoveryRequested(loginPage.selectedUserId)
+                    }
                 }
             }
         }
@@ -337,7 +313,7 @@ Item {
                         Layout.fillWidth: true
                         text: I18n.t("刷新用户")
                         color: Theme.foreground
-                        fontPixelSize: Theme.body
+                        fontPixelSize: Theme.fontState
                     }
                 }
                 MouseArea {
@@ -370,7 +346,7 @@ Item {
                         Layout.fillWidth: true
                         text: I18n.t("关于")
                         color: Theme.foreground
-                        fontPixelSize: Theme.body
+                        fontPixelSize: Theme.fontState
                     }
                 }
                 MouseArea {
@@ -426,13 +402,15 @@ Item {
                 Layout.fillWidth: true
                 spacing: Theme.gap
                 Item { Layout.fillWidth: true }
-                CarButton {
+                M3Button {
+                    variant: "text"
                     text: I18n.t("取消")
                     onClicked: powerConfirm.close()
                 }
+                // 破坏性操作：error 色文字，不做红色实心大按钮。
                 CarButton {
                     text: I18n.t("确认关机")
-                    accent: true
+                    danger: true
                     onClicked: {
                         powerConfirm.close()
                         loginPage.powerRequested()
@@ -474,19 +452,20 @@ Item {
                 Layout.fillWidth: true
                 text: loginPage.versionText
                 color: Theme.foreground
-                fontPixelSize: Theme.body
+                fontPixelSize: Theme.fontState
             }
             CarText {
                 Layout.fillWidth: true
                 text: I18n.t("PIN 与读数只在本机验证，不上传。")
-                color: Theme.outline
+                color: Theme.onSurfaceVariant
                 fontPixelSize: Theme.fontLabel
                 wrapMode: Text.WordWrap
             }
             RowLayout {
                 Layout.fillWidth: true
                 Item { Layout.fillWidth: true }
-                CarButton {
+                M3Button {
+                    variant: "filled"
                     text: I18n.t("关闭")
                     onClicked: aboutDialog.close()
                 }
@@ -495,5 +474,4 @@ Item {
             }
         }
     }
-        }
 }

@@ -567,10 +567,12 @@ ColumnLayout {
                         }
                     }
 
-                    SettingsRow {
+                    EmptyState {
+                        width: parent ? parent.width : 0
+                        height: implicitHeight
                         visible: modelData.caps.length === 0
+                        iconName: "s_lock"
                         title: I18n.t("该模块未声明任何能力请求")
-                        valueColor: Theme.onSurfaceVariant
                     }
                 }
             }
@@ -629,8 +631,11 @@ ColumnLayout {
                     }
                 }
 
-                SettingsRow {
+                EmptyState {
+                    width: parent ? parent.width : 0
+                    height: implicitHeight
                     visible: root.bridgeRows.length === 0
+                    iconName: "s_link"
                     title: I18n.t("还没有配对任何桥板")
                 }
             }
@@ -670,8 +675,11 @@ ColumnLayout {
                     }
                 }
 
-                SettingsRow {
+                EmptyState {
+                    width: parent ? parent.width : 0
+                    height: implicitHeight
                     visible: root.cardRows.length === 0
+                    iconName: "tag"
                     title: I18n.t("还没有绑定任何卡")
                 }
 
@@ -805,9 +813,11 @@ ColumnLayout {
                     }
                 }
 
-                SettingsRow {
+                EmptyState {
+                    width: parent ? parent.width : 0
+                    height: implicitHeight
                     visible: root.deviceCount === 0
-                    showDivider: true
+                    iconName: "s_extension"
                     title: I18n.t("还没有绑定任何模块")
                 }
             }
@@ -896,8 +906,11 @@ ColumnLayout {
                     }
                 }
 
-                SettingsRow {
+                EmptyState {
+                    width: parent ? parent.width : 0
+                    height: implicitHeight
                     visible: root.auditRows.length === 0
+                    iconName: "s_history"
                     title: I18n.t("暂无记录")
                 }
             }

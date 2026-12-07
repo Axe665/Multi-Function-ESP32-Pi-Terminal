@@ -6,6 +6,8 @@ import QtQuick.Layouts
 // 与旧版的区别：旧版只显示「网络已连接/未连接」+ 重新检测，实际上要用户自己去
 // 桌面设置里连 Wi-Fi。这里改成能直接选 Wi-Fi 并连接、并显示有线网络状态。
 // 仍然允许跳过：隐藏 SSID / 802.1x / 企业证书这类场景不塞进开箱向导。
+//
+// 版式：全部内容排在向导的内容卡片里，字号走 Theme token；列表限高滚动。
 Item {
     id: step
     property var wizard
@@ -139,59 +141,59 @@ Item {
     Column {
         id: contentColumn
         width: parent.width
-        spacing: Theme.gap
+        spacing: Theme.space4
 
-        Text {
+        CarText {
             width: parent.width
             text: I18n.t("连接到网络")
+            heading: true
             color: Theme.foreground
-            font.pointSize: Theme.title
-            font.weight: Font.Medium
+            wrapMode: Text.WordWrap
         }
-        Text {
+        CarText {
             width: parent.width
             text: step.anyLinkUp
                   ? I18n.t("已经连上网。也可以继续修改，或直接进入下一步。")
                   : I18n.t("选择下面的 Wi-Fi 连接；插上网线会自动连好。也可以暂时跳过，进入桌面后在设置里连接。")
-            color: Theme.secondary
-            opacity: 0.78
-            font.pointSize: Theme.body
-            lineHeight: 1.4
+            subdued: true
             wrapMode: Text.WordWrap
         }
 
         // ---- 有线网络状态 ----
         Rectangle {
             width: parent.width
-            height: 56 * Theme.scaleFactor
-            radius: Theme.shapeLarge
-            color: Theme.surfaceContainer
+            height: Math.max(Theme.hit, 56 * Theme.scaleFactor)
+            radius: Theme.shapeMedium
+            color: Theme.surfaceContainerHigh
             border.width: 1
-            border.color: step.ethernetUp ? Theme.accent : Theme.outlineVariant
+            border.color: step.ethernetUp ? Theme.primary : Theme.outlineVariant
 
             RowLayout {
                 anchors.fill: parent
-                anchors.leftMargin: Theme.gap * 1.1
-                anchors.rightMargin: Theme.gap * 1.1
-                spacing: Theme.gap
+                anchors.leftMargin: Theme.space4
+                anchors.rightMargin: Theme.space4
+                spacing: Theme.space3
 
+                // 状态点：放在 RowLayout 里必须走 Layout.preferred*，直接写
+                // width/height 会被布局覆盖成 0。
                 Rectangle {
-                    width: 10; height: 10; radius: 5
-                    color: step.ethernetUp ? Theme.accent : Theme.outline
+                    Layout.preferredWidth: Math.max(8, 10 * Theme.scaleFactor)
+                    Layout.preferredHeight: Layout.preferredWidth
+                    radius: width / 2
+                    color: step.ethernetUp ? Theme.primary : Theme.outline
                 }
-                Text {
+                CarText {
                     Layout.fillWidth: true
                     text: I18n.t("以太网")
                     color: Theme.foreground
-                    font.pointSize: Theme.body
+                    fontPixelSize: Theme.fontState
                     elide: Text.ElideRight
                 }
-                Text {
+                CarText {
                     text: step.ethernetUp ? I18n.t("已连接")
                                           : I18n.t("未连接（插上网线会自动识别）")
-                    color: step.ethernetUp ? Theme.accent : Theme.secondary
-                    opacity: step.ethernetUp ? 1.0 : 0.66
-                    font.pointSize: Theme.body * 0.85
+                    color: step.ethernetUp ? Theme.primary : Theme.onSurfaceVariant
+                    fontPixelSize: Theme.fontDesc
                 }
             }
         }
@@ -201,24 +203,27 @@ Item {
         // 选中网络后视线还在列表上，按钮在右上角不需要滚动就能点到。
         RowLayout {
             width: parent.width
-            spacing: Theme.gap / 2
+            spacing: Theme.space2
 
-            Text {
+            CarText {
                 Layout.fillWidth: true
                 text: I18n.t("Wi-Fi 网络")
                 color: Theme.foreground
-                font.pointSize: Theme.body
-                font.weight: Font.Medium
+                fontPixelSize: Theme.fontState
             }
-            CarButton {
+            // 次操作：刷新。
+            M3Button {
+                variant: "text"
+                iconName: "refresh"
                 text: systemTools.wifiScanning ? I18n.t("扫描中…") : I18n.t("刷新")
                 enabled: !systemTools.wifiScanning && !systemTools.wifiConnecting
                 onClicked: systemTools.scanWifi()
             }
-            CarButton {
+            // 主操作：连接（本页唯一的实心主色按钮）。
+            M3Button {
                 objectName: "oobeWifiConnect"
+                variant: "filled"
                 iconName: "check"
-                accent: true
                 text: systemTools.wifiConnecting ? I18n.t("连接中…") : I18n.t("连接")
                 enabled: step.canConnect
                 onClicked: step.connectSelected()
@@ -229,28 +234,28 @@ Item {
         // 连接按钮在标题行，这里只负责输密码与取消。
         Rectangle {
             width: parent.width
-            height: visible ? passwordColumn.implicitHeight + Theme.gap * 1.5 : 0
+            height: visible ? passwordColumn.implicitHeight + Theme.space4 * 2 : 0
             visible: step.selectedSsid !== ""
-            radius: Theme.shapeLarge
-            color: Theme.surface
+            radius: Theme.shapeMedium
+            color: Theme.surfaceContainerLowest
             border.width: 1
-            border.color: Theme.accent
+            border.color: Theme.primary
 
             Column {
                 id: passwordColumn
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.top: parent.top
-                anchors.margins: Theme.gap
-                spacing: Theme.gap * 0.7
+                anchors.margins: Theme.space4
+                spacing: Theme.space2
 
-                Text {
+                CarText {
                     width: parent.width
                     text: step.selectedSecure
                           ? I18n.t("连接到 %1").arg(step.selectedSsid)
                           : I18n.t("%1 无需密码，点「连接」即可").arg(step.selectedSsid)
                     color: Theme.foreground
-                    font.pointSize: Theme.body
+                    fontPixelSize: Theme.fontState
                     elide: Text.ElideRight
                 }
                 CarField {
@@ -283,11 +288,12 @@ Item {
                 }
                 RowLayout {
                     width: parent.width
-                    spacing: Theme.gap / 2
+                    spacing: Theme.space2
 
                     // 「连接」已移到标题行；这里只保留取消，用于反悔收起密码区。
-                    CarButton {
+                    M3Button {
                         objectName: "oobeWifiCancel"
+                        variant: "text"
                         text: I18n.t("取消")
                         onClicked: step.cancelSelection()
                     }
@@ -298,9 +304,9 @@ Item {
         // ---- Wi-Fi 列表（可滚动，限高）----
         Rectangle {
             width: parent.width
-            height: 196 * Theme.scaleFactor
-            radius: Theme.shapeLarge
-            color: Theme.surfaceContainer
+            height: 196 * Theme.scaleFactor + Theme.space2
+            radius: Theme.shapeMedium
+            color: Theme.surfaceContainerHigh
             border.width: 1
             border.color: Theme.outlineVariant
             clip: true
@@ -320,19 +326,19 @@ Item {
                     // 选中态：accent 半透明底 + 行尾勾。双重标记，不单靠颜色。
                     readonly property bool picked: step.selectedSsid === modelData.ssid
                     width: networkList.width
-                    height: 48 * Theme.scaleFactor
+                    height: Math.max(Theme.hit, 48 * Theme.scaleFactor)
                     color: netRow.picked
-                           ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.22)
-                           : netMouse.containsMouse ? Theme.surfaceContainerHigh
-                                                    : (modelData.connected ? Theme.surface
+                           ? Qt.rgba(Theme.primary.r, Theme.primary.g, Theme.primary.b, 0.22)
+                           : netMouse.containsMouse ? Theme.surfaceContainerHighest
+                                                    : (modelData.connected ? Theme.surfaceContainer
                                                                            : "transparent")
                     border.width: 0
 
                     RowLayout {
                         anchors.fill: parent
-                        anchors.leftMargin: Theme.gap
-                        anchors.rightMargin: Theme.gap
-                        spacing: Theme.gap * 0.6
+                        anchors.leftMargin: Theme.space4
+                        anchors.rightMargin: Theme.space4
+                        spacing: Theme.space3
 
                         MaterialIcon {
                             Layout.preferredWidth: 18 * Theme.scaleFactor
@@ -340,11 +346,11 @@ Item {
                             name: step.signalIcon(Number(modelData.signal || 0))
                             light: true
                         }
-                        Text {
+                        CarText {
                             Layout.fillWidth: true
                             text: modelData.ssid
                             color: Theme.foreground
-                            font.pointSize: Theme.body
+                            fontPixelSize: Theme.fontState
                             elide: Text.ElideRight
                         }
                         // 选中时用勾取代锁：锁的信息价值低于「我给谁输密码」。
@@ -362,11 +368,11 @@ Item {
                             name: "lock"
                             light: true
                         }
-                        Text {
+                        CarText {
                             visible: !!modelData.connected
                             text: I18n.t("已连接")
-                            color: Theme.accent
-                            font.pointSize: Theme.body * 0.82
+                            color: Theme.primary
+                            fontPixelSize: Theme.fontLabel
                         }
                     }
 
@@ -381,27 +387,26 @@ Item {
             }
 
             // 空态 / 扫描中
-            Text {
+            CarText {
                 anchors.centerIn: parent
-                width: parent.width - Theme.gap * 2
+                width: parent.width - Theme.space5 * 2
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.WordWrap
                 visible: networkList.count === 0
                 text: systemTools.wifiScanning ? I18n.t("正在扫描 Wi-Fi…")
                                                : I18n.t("没有找到 Wi-Fi 网络。可以刷新，或用网线连接。")
-                color: Theme.secondary
-                opacity: 0.7
-                font.pointSize: Theme.body * 0.85
+                subdued: true
+                fontPixelSize: Theme.fontDesc
             }
         }
 
         // ---- 结果提示 ----
-        Text {
+        CarText {
             width: parent.width
             visible: step.notice !== ""
             text: step.notice
-            color: step.noticeIsError ? Theme.danger : Theme.accent
-            font.pointSize: Theme.body * 0.85
+            color: step.noticeIsError ? Theme.error : Theme.primary
+            fontPixelSize: Theme.fontDesc
             wrapMode: Text.WordWrap
         }
     }

@@ -3,12 +3,15 @@ import QtQuick.Layouts
 
 // 第 2 步：管理员显示名 + 6 位 PIN（两次输入）。
 // PIN 复用 PinPad；两次不一致时留在本页，错误显示在键盘上方。
+// 版式：宽屏「左字段 + 右键盘」，窄屏键盘落到字段下方（同一套控件，不复制）。
 Item {
     id: step
     property var wizard
     property string primaryLabel: I18n.t("下一步")
     property bool primaryEnabled: step.pinConfirmed && nameField.text.trim().length >= 2
     property bool canGoBack: true
+    // 内容宽度小于这个值时键盘换行，否则两栏会把名字框挤到不可用。
+    readonly property bool narrow: step.width < 520
 
     property int phase: 0          // 0 = 设 PIN，1 = 再输一次
     property string pinFirst: ""
@@ -24,28 +27,28 @@ Item {
         wizard.goTo(2)
     }
 
-    RowLayout {
+    // GridLayout 负责换行：columns 1/2 之间切换，子项与 PinPad 都是同一份实例。
+    GridLayout {
         width: parent.width
-        spacing: Theme.gap * 1.5
+        columns: step.narrow ? 1 : 2
+        columnSpacing: Theme.gap * 1.5
+        rowSpacing: Theme.gap
 
         Column {
             Layout.fillWidth: true
             spacing: Theme.gap
 
-            Text {
+            CarText {
                 width: parent.width
                 text: I18n.t("设置管理员")
+                heading: true
                 color: Theme.foreground
-                font.pointSize: Theme.title
-                font.weight: Font.Medium
+                wrapMode: Text.WordWrap
             }
-            Text {
+            CarText {
                 width: parent.width
                 text: I18n.t("管理员可以添加用户、修改联网权限。")
-                color: Theme.secondary
-                opacity: 0.78
-                font.pointSize: Theme.body
-                lineHeight: 1.4
+                subdued: true
                 wrapMode: Text.WordWrap
             }
 
@@ -58,30 +61,29 @@ Item {
                 onActiveFocusChanged: if (activeFocus) wizard.showKeyboard(true, false)
             }
 
-            Text {
+            CarText {
                 width: parent.width
                 text: step.phase === 0 ? I18n.t("在右侧设置 6 位数字 PIN")
                                         : I18n.t("再输一次 PIN 确认")
-                color: Theme.accent
-                font.pointSize: Theme.body * 0.9
+                color: Theme.primary
+                fontPixelSize: Theme.fontLabel
                 wrapMode: Text.WordWrap
             }
-            Text {
+            CarText {
                 width: parent.width
                 visible: nameField.text.trim().length < 2
                 text: I18n.t("名字至少需要 2 个字符")
-                color: Theme.danger
-                font.pointSize: Theme.body * 0.85
+                color: Theme.error
+                fontPixelSize: Theme.fontLabel
                 wrapMode: Text.WordWrap
             }
         }
 
         PinPad {
             id: pinPad
-            // 跟上 0.75 的界面缩放：登录页会按窗口高度再收一次，这里给向导的
-            // 触屏热区留出与字段同级的分量。
+            // 跟上界面缩放：宽屏两栏、窄屏换行后都保证 48 以上的触屏热区。
             Layout.preferredWidth: pinPad.keySize * 3 + Theme.gap
-            Layout.alignment: Qt.AlignVCenter
+            Layout.alignment: step.narrow ? Qt.AlignHCenter : Qt.AlignVCenter
             keySize: Math.max(Theme.hit, 68 * Theme.scaleFactor)
             showCancel: false
             placeholderText: step.phase === 0 ? I18n.t("输入 6 位数字") : I18n.t("再输一次")

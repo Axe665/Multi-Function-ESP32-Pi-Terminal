@@ -781,6 +781,10 @@ list(APPEND UI_QML_FILES qml/DesktopPet.qml)
 list(APPEND UI_QML_FILES qml/PetManager.qml)
 list(APPEND UI_QML_FILES qml/TvPlayer.qml)
 list(APPEND UI_QML_FILES qml/SecurityStatusPage.qml)
+# 分屏准备（2026-12）：模块页从 Main.qml 抽成独立文件，Main 通过 host 注入
+# activeActions / activeSession。默认的 RESOURCE_ALIAS（下面的 foreach）会把
+# 文件平铺到 QML 模块根，所以 Main 里 Loader 的 source 用 "ModulePage.qml"。
+list(APPEND UI_QML_FILES qml/views/ModulePage.qml)
 foreach(qml_file IN LISTS UI_QML_FILES)
     get_filename_component(qml_name "${qml_file}" NAME)
     set_source_files_properties("${qml_file}" PROPERTIES QT_RESOURCE_ALIAS "${qml_name}")

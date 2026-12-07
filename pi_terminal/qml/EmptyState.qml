@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Layouts
 
 // 空状态：图标 + 一句主文案 + 一句说明 + 可选动作。

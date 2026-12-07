@@ -202,14 +202,14 @@ ColumnLayout {
                 label: I18n.t("断开")
                 onClicked: page.confirmingUnpair = true
             }
-            IconButton {
+            SettingsRowAction {
                 visible: page.confirmingUnpair
                 objectName: "edgeUnpairConfirm"
                 iconName: "s_check_circle"
                 label: I18n.t("确认断开")
                 onClicked: page.confirmUnpair()
             }
-            IconButton {
+            SettingsRowAction {
                 visible: page.confirmingUnpair
                 objectName: "edgeUnpairCancel"
                 iconName: "s_close"
@@ -254,7 +254,7 @@ ColumnLayout {
                         ? Theme.foreground : Theme.warning
             // 动作图标取清单里的 s_refresh（s_search 不在规范 §五 清单内），
             // 按钮文案已经写清是「扫描局域网」。
-            IconButton {
+            SettingsRowAction {
                 objectName: "edgeDiscoverButton"
                 iconName: "s_refresh"
                 label: edgeDiscovery.scanning ? I18n.t("扫描中…") : I18n.t("扫描局域网")

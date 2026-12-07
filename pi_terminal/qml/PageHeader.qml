@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Layouts
 
 // M3 顶部应用栏：返回 + 标题/副标题 + 行内动作。

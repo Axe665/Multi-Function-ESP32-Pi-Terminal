@@ -17,6 +17,8 @@
 #include <QPointer>
 #include <QHash>
 #include <QVector>
+#include <atomic>
+#include <thread>
 #include "RemovableStorage.h"
 #include "SystemVolume.h"
 class QSoundEffect;
@@ -286,14 +288,25 @@ private:
     bool eventFilter(QObject *watched, QEvent *event) override;
     QPointer<QObject> keyboardTarget_;
     struct PinyinCandidate { QString word; int weight = 0; };
+    // 后台线程构建的局部结果，完成后整体回投 GUI 线程 swap 进下面两张表。
+    struct PinyinDictionaries {
+        QHash<QString, QVector<PinyinCandidate>> characters;
+        QHash<QString, QVector<PinyinCandidate>> phrases;
+    };
     QHash<QString, QVector<PinyinCandidate>> characterPinyin_;
     QHash<QString, QVector<PinyinCandidate>> phrasePinyin_;
     void loadPinyinDictionaries();
+    static PinyinDictionaries parsePinyinDictionaries(const std::atomic<bool> &abort);
+    void applyPinyinDictionaries(PinyinDictionaries data);
     // 词典是 46 万行（jieba 34.9 万 + pinyin 6.5 万 + phrases 4.7 万），
-    // 同步解析会把主线程占住数秒，首帧渲染不出来。改为事件循环启动后加载，
-    // 并在首次查询时兜底同步加载一次（保证正确性优先于延迟）。
+    // 同步解析会把主线程占住数秒，首帧渲染不出来。已加载直接返回；未加载则
+    // 启动后台任务并立即返回，未就绪期间的查询拿到空列表（不阻塞等待）。
     void ensurePinyinDictionaries() const;
     mutable bool dictionariesLoaded_ = false;
+    mutable bool dictionariesLoading_ = false;
+    // 解析线程只读 qrc、不碰成员；析构时置 abort 再 join，避免退出时等待整轮解析。
+    std::thread pinyinThread_;
+    std::atomic<bool> pinyinAbort_{false};
     QTextToSpeech speech_;
     QProcess speechProcess_;
     QSoundEffect *speechSound_ = nullptr;

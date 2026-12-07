@@ -6,12 +6,13 @@ import QtMultimedia
 
 Item {
     id: root
+    signal backRequested()
     objectName: "musicPlayerPage"
     Material.theme:Material.Dark
     Material.accent:"#1ed760"
     Material.foreground:Theme.foreground
-    Material.background:Theme.background
-    Rectangle {id:musicPageBackground;anchors.fill:parent;color:Theme.background;z:-1}
+    Material.background:Theme.surface
+    Rectangle {id:musicPageBackground;anchors.fill:parent;color:Theme.surface;z:-1}
     property bool active: false
     // Inactive StackLayout pages can have a zero size. Keep their last valid
     // visual geometry without unloading the controls or the media player.
@@ -48,7 +49,7 @@ Item {
     property real volume: 0.8
     property real announcementGain: systemTools.mediaGain
     Behavior on announcementGain { NumberAnimation { duration: 120 } }
-    property bool compact: width < 1200 || height < 700
+    readonly property bool compact: width < 600
     property string currentPlaylistId: ""
     property string currentPlaylistName: ""
     property string playlistScope: "created"
@@ -529,10 +530,10 @@ Item {
         title: I18n.t("播放队列"); standardButtons: Dialog.NoButton
         header:MusicText {
             text:queueDialog.title;heading:true;leftPadding:20;rightPadding:20;topPadding:16;bottomPadding:16
-            background:Rectangle {color:Theme.surfaceContainer;radius:16}
+            background:Rectangle {color:Theme.surfaceContainerHigh;radius:16}
         }
         footer: Item { implicitHeight: 52; IconButton { anchors.right: parent.right; iconName: "close"; label: I18n.t("关闭"); onClicked: queueDialog.close() } }
-        background: Rectangle { radius: 24; color: Theme.surface; border.color: Theme.outlineVariant }
+        background: Rectangle { radius: 24; color: Theme.surfaceContainerHigh; border.color: Theme.outlineVariant }
         contentItem: ListView {
             id: queueList; clip: true; model: root.playingQueue
             implicitWidth: 0; implicitHeight: 0
@@ -543,7 +544,7 @@ Item {
                 width: queueList.width; height: Math.max(64, 80 * root.uiScale, Theme.hit)
                 Accessible.name: modelData.name
                 onClicked: root.playQueueIndex(index)
-                background: Rectangle { radius: 8; color: index === root.playingIndex ? "#25362b" : parent.down ? Theme.pressed : parent.hovered ? Theme.surfaceContainer : "transparent" }
+                background: Rectangle { radius: 8; color: index === root.playingIndex ? Theme.primaryContainer : parent.down ? Theme.pressed : parent.hovered ? Theme.surfaceContainer : "transparent" }
                 contentItem: RowLayout {
                     MusicText { text: index + 1; subdued: true; Layout.preferredWidth: 32 }
                                  ColumnLayout {
@@ -659,7 +660,33 @@ Item {
     ColumnLayout {
         id: playerLayout
         x:0;y:0;width:root.contentViewport.width;height:root.contentViewport.height
-        spacing: root.compact ? 4 * root.uiScale : 0
+        spacing: root.compact ? 4 * root.uiScale : Theme.space2
+
+        // 页内标题行：不再依赖宿主应用栏。窄宽时把资料库模式切换收进右侧动作。
+        PageHeader {
+            Layout.fillWidth: true
+            title: I18n.t("音乐")
+            showBack: true
+        onBackClicked: root.backRequested()
+            subtitle: root.compact ? "" : (root.mode === "offline" ? root.folderLabel() : I18n.t("网易云音乐"))
+            IconButton {
+                visible: root.compact
+                iconName: root.mode === "offline" ? "cloud" : "folder"
+                label: root.mode === "offline" ? I18n.t("切换到在线音乐") : I18n.t("切换到离线音乐")
+                soft: true
+                onClicked: {
+                    root.autoNetworkMode = false
+                    root.mode = root.mode === "offline" ? "online" : "offline"
+                    if (root.mode === "offline") root.refresh()
+                }
+            }
+            IconButton {
+                visible: root.compact && root.mode === "online" && !!musicService.account
+                iconName: "playlist_play"
+                label: I18n.t("我创建的歌单")
+                onClicked: root.showMyPlaylists("created")
+            }
+        }
 
         // Spotify-inspired library navigation and content surface.
         RowLayout {
@@ -669,10 +696,11 @@ Item {
 
             Rectangle {
                 id: musicSidebar
+                visible: !root.compact
                 Layout.preferredWidth: Math.min((root.compact ? 240 : 300) * root.uiScale, playerLayout.width * (root.compact ? 0.26 : 0.28))
                 Layout.fillHeight: true
                 radius: Theme.shapeLarge
-                color: Theme.background
+                color: Theme.surfaceContainerLow
                 Column {
                     id: sidebarContents
                     x: root.compact ? Theme.gap / 2 : Theme.gap
@@ -698,8 +726,8 @@ Item {
                                 onClicked: { root.autoNetworkMode = false; root.mode = modelData.id }
                                 implicitHeight: 48 * root.uiScale
                                 Accessible.name: text
-                                background: Rectangle { radius: Theme.shapeFull; color: parent.down ? Theme.pressed : root.mode === modelData.id ? "#1ed760" : Theme.surfaceContainer; border.width: parent.activeFocus ? 2 : 0; border.color: Theme.foreground }
-                                contentItem: Text { text: parent.text; color: root.mode === modelData.id ? "#07120b" : Theme.foreground; font: parent.font; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                                background: Rectangle { radius: Theme.shapeFull; color: parent.down ? Theme.pressed : root.mode === modelData.id ? Theme.primaryContainer : Theme.surfaceContainer; border.width: parent.activeFocus ? 2 : 0; border.color: Theme.foreground }
+                                contentItem: Text { text: parent.text; color: root.mode === modelData.id ? Theme.surfaceInk : Theme.foreground; font: parent.font; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                             }
                         }
                     }
@@ -710,7 +738,7 @@ Item {
                         height: 78 * root.uiScale
                         sourceComponent: Rectangle {
                         radius: Theme.shapeMedium
-                        color: Theme.surface
+                        color: Theme.surfaceContainerHigh
                         RowLayout {
                             anchors.fill: parent; anchors.margins: Theme.gap / 2; spacing: Theme.gap / 2
                             Rectangle {
@@ -746,7 +774,7 @@ Item {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 radius: Theme.shapeLarge
-                color: Theme.background
+                color: Theme.surfaceContainerLow
                 clip: true
 
                 Column {
@@ -831,7 +859,7 @@ Item {
                                 } else root.playFromEntry(modelData)
                             }
                             Accessible.name: modelData.name
-                            background: Rectangle { color: parent.down ? Theme.pressed : currentRelative === ((root.folder ? root.folder + "/" : "") + modelData.name) ? "#25362b" : parent.hovered ? Theme.surfaceContainer : "transparent"; radius: 8 * root.uiScale; border.width: parent.activeFocus ? 2 : 0; border.color: "#1ed760" }
+                            background: Rectangle { color: parent.down ? Theme.pressed : currentRelative === ((root.folder ? root.folder + "/" : "") + modelData.name) ? Theme.primaryContainer : parent.hovered ? Theme.surfaceContainer : "transparent"; radius: 8 * root.uiScale; border.width: parent.activeFocus ? 2 : 0; border.color: "#1ed760" }
                             contentItem: Item {
                                 id: localTrackContent
                                 MusicText { text: index + 1; subdued: true; width:32*root.uiScale; anchors.verticalCenter:parent.verticalCenter; horizontalAlignment:Text.AlignHCenter }
@@ -866,7 +894,7 @@ Item {
                     Rectangle {
                         visible: root.mode === "online"
                         width:libraryContents.width; height:Math.max(0,libraryContents.height-y)
-                        color: Theme.background
+                        color: Theme.surfaceContainerLow
                         ColumnLayout {
                             anchors.fill: parent
                             anchors.margins: root.compact ? Theme.gap / 2 : Theme.gap
@@ -902,7 +930,7 @@ Item {
                                         root.playOnlineTrack(modelData)
                                     }
                                     Accessible.name: modelData.name + " " + modelData.artist
-                                    background: Rectangle { radius: 8 * root.uiScale; color: parent.down ? Theme.pressed : root.pendingOnlineId === String(modelData.originalId) ? "#25362b" : parent.hovered ? Theme.surfaceContainer : "transparent"; border.width: parent.activeFocus ? 2 : 0; border.color: "#1ed760" }
+                                    background: Rectangle { radius: 8 * root.uiScale; color: parent.down ? Theme.pressed : root.pendingOnlineId === String(modelData.originalId) ? Theme.primaryContainer : parent.hovered ? Theme.surfaceContainer : "transparent"; border.width: parent.activeFocus ? 2 : 0; border.color: "#1ed760" }
                                     contentItem: RowLayout {
                                         spacing: Theme.gap / 2
                                         MusicText { text: modelData.index || ""; color: root.pendingOnlineId === String(modelData.originalId) ? "#1ed760" : Theme.onSurfaceVariant; Layout.preferredWidth: 32 * root.uiScale; horizontalAlignment: Text.AlignHCenter }
@@ -938,7 +966,7 @@ Item {
             Layout.fillWidth: true
             // The two-row transport (buttons + progress/seek) must remain inside the bar on 600px-tall screens.
             implicitHeight: (root.compact ? 120 : 116) * root.uiScale
-            color: Theme.background
+            color: Theme.surfaceContainerLow
             Item {
                 id: playbackBarContents
                 anchors.fill: parent
@@ -1005,12 +1033,14 @@ Item {
                     id: soundControls
                     anchors.right:parent.right;anchors.verticalCenter:parent.verticalCenter
                     spacing:5
-                    width:Math.max((root.compact ? 160 : 200) * root.uiScale,queueButton.width+volumeIcon.width+musicVolumeSlider.width+spacing*3)
+                    // 窄宽下只保留队列按钮：音量滑杆与播放控件挤在一行会重叠。
+                    width: root.compact ? queueButton.width
+                                        : Math.max(200 * root.uiScale, queueButton.width + volumeIcon.width + musicVolumeSlider.width + spacing * 3)
                     IconButton { id:queueButton; anchors.verticalCenter:parent.verticalCenter; iconName: "view_list"; label: I18n.t("播放队列"); onClicked: queueDialog.open() }
                     Item { width:Math.max(0,soundControls.width-queueButton.width-volumeIcon.width-musicVolumeSlider.width-soundControls.spacing*3);height:1 }
-                    MaterialIcon { id:volumeIcon; anchors.verticalCenter:parent.verticalCenter; name: "volume_up"; width: 24 * root.uiScale; height: width }
+                    MaterialIcon { id:volumeIcon; visible: !root.compact; anchors.verticalCenter:parent.verticalCenter; name: "volume_up"; width: 24 * root.uiScale; height: width }
                     Slider {
-                        id:musicVolumeSlider; anchors.verticalCenter:parent.verticalCenter
+                        id:musicVolumeSlider; visible: !root.compact; anchors.verticalCenter:parent.verticalCenter
                         width: (root.compact ? 72 : 120) * root.uiScale; from: 0; to: 1
                         value: root.volume
                         enabled: true

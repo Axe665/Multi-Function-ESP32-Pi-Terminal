@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls
 
 // M3 分段按钮：整组一个胶囊，选中段用 secondary-container。
 // model: [{ key, title }]，1024×600 下每段高 32px、整组热区 48。

@@ -1,5 +1,4 @@
 import QtQuick
-import QtQuick.Layouts
 
 // 第 5 步：完成。创建管理员是最后一个动作——在此之前没有任何文件落盘。
 // 创建成功后按钮变成“进入桌面”，由用户自己决定何时切换（不自动跳）。
@@ -31,17 +30,16 @@ Item {
 
     Column {
         width: parent.width
-        spacing: Theme.gap * 1.15
+        spacing: Theme.space4
 
-        Text {
+        CarText {
             width: parent.width
             text: onboarding.ready ? I18n.t("设置完成") : I18n.t("准备好了")
+            hero: true
             color: Theme.foreground
-            font.pointSize: Theme.hero
-            font.weight: Font.Medium
             wrapMode: Text.WordWrap
         }
-        Text {
+        CarText {
             width: parent.width
             text: I18n.english
                   ? (onboarding.ready
@@ -50,28 +48,24 @@ Item {
                   : (onboarding.ready
                      ? "管理员「" + wizard.displayName + "」已创建，PIN 与恢复码都已生效。"
                      : "管理员「" + wizard.displayName + "」将在这台终端上创建。PIN 与恢复码都已就绪。")
-            color: Theme.secondary
-            opacity: 0.78
-            font.pointSize: Theme.body
-            lineHeight: 1.4
+            subdued: true
             wrapMode: Text.WordWrap
         }
 
-        Text {
+        CarText {
             width: parent.width
             text: I18n.t("恢复码只显示这一次，请与设备分开保管。")
-            color: Theme.secondary
-            opacity: 0.66
-            font.pointSize: Theme.body * 0.85
+            subdued: true
+            fontPixelSize: Theme.fontDesc
             wrapMode: Text.WordWrap
         }
 
-        Text {
+        CarText {
             width: parent.width
             visible: step.errorText().length > 0
             text: step.errorText()
-            color: Theme.danger
-            font.pointSize: Theme.body * 0.9
+            color: Theme.error
+            fontPixelSize: Theme.fontLabel
             wrapMode: Text.WordWrap
         }
     }

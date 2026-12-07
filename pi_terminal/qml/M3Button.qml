@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls
 
 // M3 按钮四形：filled / tonal / outlined / text。
 // 高度 40dp（1024×600 下 30px），外层热区仍由容器保证不小于 48。

@@ -217,13 +217,13 @@ Item {
                     title: I18n.t("当前壁纸")
                     value: page.wallpaperName !== "" ? page.wallpaperName : I18n.t("默认")
 
-                    IconButton {
+                    SettingsRowAction {
                         objectName: "wallpaperChoose"
                         iconName: "s_folder"
                         label: I18n.t("选择图片")
                         onClicked: page.requestWallpaperPicker()
                     }
-                    IconButton {
+                    SettingsRowAction {
                         objectName: "wallpaperReset"
                         iconName: "s_refresh"
                         label: I18n.t("恢复默认")
@@ -239,7 +239,7 @@ Item {
                     danger: true
                     iconName: "s_warning"
                     title: I18n.t("恢复默认壁纸？")
-                    IconButton {
+                    SettingsRowAction {
                         objectName: "wallpaperResetConfirm"
                         iconName: "s_check"
                         label: I18n.t("确认恢复")
@@ -248,7 +248,7 @@ Item {
                             page.confirmingWallpaperReset = false
                         }
                     }
-                    IconButton {
+                    SettingsRowAction {
                         objectName: "wallpaperResetCancel"
                         iconName: "s_close"
                         label: I18n.t("取消")
@@ -292,7 +292,7 @@ Item {
                     danger: true
                     iconName: "s_warning"
                     title: I18n.t("两项都改回 65%？")
-                    IconButton {
+                    SettingsRowAction {
                         objectName: "opacityResetConfirm"
                         iconName: "s_check"
                         label: I18n.t("确认")
@@ -302,7 +302,7 @@ Item {
                             page.confirmingOpacityReset = false
                         }
                     }
-                    IconButton {
+                    SettingsRowAction {
                         objectName: "opacityResetCancel"
                         iconName: "s_close"
                         label: I18n.t("取消")

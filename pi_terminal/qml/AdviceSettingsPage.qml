@@ -374,41 +374,29 @@ Item {
                     title: I18n.t("推理超时")
                     enabled: systemTools.adviceTextEnabled
                     opacity: systemTools.adviceTextEnabled ? 1.0 : 0.45
-                    CarButton {
-                        objectName: "adviceTimeout15"
-                        compact: true
-                        text: I18n.t("15 秒")
+                    // 四档超过 3 个选项：收成下拉（设计系统 §6.4），不再平铺四个胶囊。
+                    // adviceTimeoutMs 是 Q_PROPERTY，WRITE 函数不是 Q_INVOKABLE：
+                    // 调 systemTools.setAdviceTimeoutMs(...) 在 QML 里是静默失败
+                    // （旧版一直这么写，所以三个档位从来点不动）。给属性赋值才会
+                    // 走 WRITE setAdviceTimeoutMs，NOTIFY 再回来刷新当前项。
+                    SettingsPopupSelect {
+                        objectName: "adviceTimeout"
+                        label: I18n.t("推理超时")
                         enabled: systemTools.adviceTextEnabled
-                        checked: systemTools.adviceTimeoutMs === 15000
-                        // adviceTimeoutMs 是 Q_PROPERTY，WRITE 函数不是 Q_INVOKABLE：
-                        // 调 systemTools.setAdviceTimeoutMs(...) 在 QML 里是静默失败
-                        // （旧版一直这么写，所以三个档位从来点不动）。给属性赋值才会
-                        // 走 WRITE setAdviceTimeoutMs，NOTIFY 再回来刷新 checked。
-                        onClicked: systemTools.adviceTimeoutMs = 15000
-                    }
-                    CarButton {
-                        objectName: "adviceTimeout30"
-                        compact: true
-                        text: I18n.t("30 秒")
-                        enabled: systemTools.adviceTextEnabled
-                        checked: systemTools.adviceTimeoutMs === 30000
-                        onClicked: systemTools.adviceTimeoutMs = 30000
-                    }
-                    CarButton {
-                        objectName: "adviceTimeout60"
-                        compact: true
-                        text: I18n.t("60 秒")
-                        enabled: systemTools.adviceTextEnabled
-                        checked: systemTools.adviceTimeoutMs === 60000
-                        onClicked: systemTools.adviceTimeoutMs = 60000
-                    }
-                    CarButton {
-                        objectName: "adviceTimeout120"
-                        compact: true
-                        text: I18n.t("120 秒")
-                        enabled: systemTools.adviceTextEnabled
-                        checked: systemTools.adviceTimeoutMs === 120000
-                        onClicked: systemTools.adviceTimeoutMs = 120000
+                        options: [
+                            { label: I18n.t("15 秒"), ms: 15000 },
+                            { label: I18n.t("30 秒"), ms: 30000 },
+                            { label: I18n.t("60 秒"), ms: 60000 },
+                            { label: I18n.t("120 秒"), ms: 120000 }
+                        ]
+                        currentIndex: {
+                            for (let i = 0; i < options.length; ++i)
+                                if (options[i].ms === systemTools.adviceTimeoutMs) return i
+                            return 0
+                        }
+                        onActivated: function(index) {
+                            systemTools.adviceTimeoutMs = options[index].ms
+                        }
                     }
                 }
 

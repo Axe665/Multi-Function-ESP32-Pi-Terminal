@@ -331,7 +331,7 @@ Item {
                             }
                         }
                     }
-                    IconButton {
+                    SettingsRowAction {
                         objectName: "renameOwnAccount"
                         iconName: "s_pencil"
                         label: I18n.t("改名")
@@ -348,7 +348,7 @@ Item {
                     title: I18n.t("头像")
                     value: sessionManager.ownAvatarSource !== "" ? I18n.t("已设置") : I18n.t("默认")
                     // 与上面的「改名」同一枚编辑图标。
-                    IconButton {
+                    SettingsRowAction {
                         objectName: "changeAvatarButton"
                         iconName: "s_pencil"
                         label: I18n.t("更换头像")
@@ -358,7 +358,7 @@ Item {
                             avatarPicker.open()
                         }
                     }
-                    IconButton {
+                    SettingsRowAction {
                         objectName: "removeAvatarButton"
                         iconName: "s_trash"
                         label: I18n.t("移除头像")
@@ -511,9 +511,11 @@ Item {
                     }
                 }
 
-                SettingsRow {
-                    showDivider: true
+                EmptyState {
+                    width: parent ? parent.width : 0
+                    height: implicitHeight
                     visible: page.users.length === 0
+                    iconName: "s_manage_accounts"
                     title: I18n.t("还没有用户")
                 }
             }
@@ -1619,26 +1621,13 @@ Item {
             }
             // 没插 U 盘：只留一个空盘提示，密码、文件与开始按钮都收起来；
             // 插上盘后 removableDevices 自动刷新，完整表单随即出现。
-            ColumnLayout {
+            EmptyState {
                 Layout.fillWidth: true
                 Layout.topMargin: Theme.gap
                 Layout.bottomMargin: Theme.gap
-                spacing: Theme.gap / 2
                 visible: page.usbDevices.length === 0
-                MaterialIcon {
-                    Layout.preferredWidth: 40 * Theme.scaleFactor
-                    Layout.preferredHeight: Layout.preferredWidth
-                    Layout.alignment: Qt.AlignHCenter
-                    name: "s_storage"
-                    tint: Theme.onSurfaceVariant
-                }
-                CarText {
-                    Layout.fillWidth: true
-                    text: I18n.t("没有检测到 U 盘")
-                    fontPixelSize: Theme.fontState
-                    color: Theme.foreground
-                    horizontalAlignment: Text.AlignHCenter
-                }
+                iconName: "s_storage"
+                title: I18n.t("没有检测到 U 盘")
             }
             UsbDevicePicker {
                 objectName: "exportDevicePicker"
@@ -1721,26 +1710,13 @@ Item {
             }
             // 没插 U 盘：只留一个空盘提示，密码、文件与开始按钮都收起来；
             // 插上盘后 removableDevices 自动刷新，完整表单随即出现。
-            ColumnLayout {
+            EmptyState {
                 Layout.fillWidth: true
                 Layout.topMargin: Theme.gap
                 Layout.bottomMargin: Theme.gap
-                spacing: Theme.gap / 2
                 visible: page.usbDevices.length === 0
-                MaterialIcon {
-                    Layout.preferredWidth: 40 * Theme.scaleFactor
-                    Layout.preferredHeight: Layout.preferredWidth
-                    Layout.alignment: Qt.AlignHCenter
-                    name: "s_storage"
-                    tint: Theme.onSurfaceVariant
-                }
-                CarText {
-                    Layout.fillWidth: true
-                    text: I18n.t("没有检测到 U 盘")
-                    fontPixelSize: Theme.fontState
-                    color: Theme.foreground
-                    horizontalAlignment: Text.AlignHCenter
-                }
+                iconName: "s_storage"
+                title: I18n.t("没有检测到 U 盘")
             }
             UsbDevicePicker {
                 objectName: "backupDevicePicker"
@@ -1822,26 +1798,13 @@ Item {
             }
             // 没插 U 盘：只留一个空盘提示，密码、文件与开始按钮都收起来；
             // 插上盘后 removableDevices 自动刷新，完整表单随即出现。
-            ColumnLayout {
+            EmptyState {
                 Layout.fillWidth: true
                 Layout.topMargin: Theme.gap
                 Layout.bottomMargin: Theme.gap
-                spacing: Theme.gap / 2
                 visible: page.usbDevices.length === 0
-                MaterialIcon {
-                    Layout.preferredWidth: 40 * Theme.scaleFactor
-                    Layout.preferredHeight: Layout.preferredWidth
-                    Layout.alignment: Qt.AlignHCenter
-                    name: "s_storage"
-                    tint: Theme.onSurfaceVariant
-                }
-                CarText {
-                    Layout.fillWidth: true
-                    text: I18n.t("没有检测到 U 盘")
-                    fontPixelSize: Theme.fontState
-                    color: Theme.foreground
-                    horizontalAlignment: Text.AlignHCenter
-                }
+                iconName: "s_storage"
+                title: I18n.t("没有检测到 U 盘")
             }
             UsbDevicePicker {
                 objectName: "restoreDevicePicker"
@@ -1876,7 +1839,7 @@ Item {
                 Column {
                     id: restoreFileColumn
                     width: restoreFileScroll.width
-                    spacing: 2 * Theme.scaleFactor
+                    spacing: Theme.space1
 
                     Repeater {
                         model: page.restoreFiles
@@ -1915,14 +1878,12 @@ Item {
                     }
                 }
             }
-            CarText {
+            EmptyState {
                 Layout.fillWidth: true
                 visible: page.usbDevices.length > 0 && page.restoreUsbId !== ""
                          && page.restoreFiles.length === 0
-                text: I18n.t("这个 U 盘上没有备份文件")
-                color: Theme.onSurfaceVariant
-                fontPixelSize: Theme.fontDesc
-                wrapMode: Text.Wrap
+                iconName: "s_storage"
+                title: I18n.t("这个 U 盘上没有备份文件")
             }
             CarField {
                 id: restorePassword
@@ -2457,7 +2418,7 @@ Item {
                     Column {
                         anchors.fill: parent
                         anchors.margins: 8 * Theme.scaleFactor
-                        spacing: 4 * Theme.scaleFactor
+                        spacing: Theme.space1
 
                         FileThumbnail {
                             width: 72 * Theme.scaleFactor
@@ -2488,13 +2449,11 @@ Item {
                 }
             }
 
-            CarText {
+            EmptyState {
                 Layout.fillWidth: true
                 visible: avatarGrid.count === 0
-                text: I18n.t("没有图片")
-                color: Theme.outline
-                fontPixelSize: Theme.fontGroup
-                horizontalAlignment: Text.AlignHCenter
+                iconName: "s_image"
+                title: I18n.t("没有图片")
             }
 
             RowLayout {
@@ -2704,7 +2663,7 @@ Item {
                 Column {
                     id: accountList
                     width: accountListFlick.width
-                    spacing: 2 * Theme.scaleFactor
+                    spacing: Theme.space1
                     Repeater {
                         // 弹层关闭后把模型清空：否则删除账户时（用户列表变化）
                         // 关闭中的 Repeater 也会重建，触发页面布局卡死。
@@ -2743,15 +2702,13 @@ Item {
                 }
             }
 
-            CarText {
+            EmptyState {
                 Layout.fillWidth: true
                 visible: accountManager.opened && page.users.filter(function(user) {
                     return user.userId !== sessionManager.activeUserId
                 }).length === 0
-                text: I18n.t("没有其他账户")
-                color: Theme.outline
-                fontPixelSize: Theme.fontGroup
-                horizontalAlignment: Text.AlignHCenter
+                iconName: "s_manage_accounts"
+                title: I18n.t("没有其他账户")
             }
 
             RowLayout {

@@ -152,37 +152,33 @@ ColumnLayout {
                 title: WeatherMath.sourceLabel(sourceRow.modelData.id)
                 valueColor: settings.sourceColor(sourceRow.modelData.id)
 
-                // label 同时喂给 IconButton 的 ToolTip；Accessible.name 再显式写一次，
-                // 让无障碍标签在源码里可核对。IconButton 自带 Theme.hit 的触摸热区，
-                // 视觉上只有一枚 Theme.icon 的墨迹（没有上一版那种 36 高的胶囊底）。
-                IconButton {
+                // 行尾动作统一 SettingsRowAction：48×48 热区，禁用自动变灰
+                // （IconButton 禁用没有任何视觉变化）。label 同时是无障碍名。
+                SettingsRowAction {
                     objectName: "weatherMoveUp_" + sourceRow.modelData.id
                     iconName: "arrow_upward"
                     label: I18n.t("上移")
                     Accessible.name: I18n.t("上移")
                     enabled: settings.engine !== null && sourceRow.index > 0
-                    opacity: enabled ? 1 : 0.38
                     onClicked: if (settings.engine)
                                    settings.engine.moveSource(sourceRow.modelData.id, -1)
                 }
-                IconButton {
+                SettingsRowAction {
                     objectName: "weatherMoveDown_" + sourceRow.modelData.id
                     iconName: "arrow_downward"
                     label: I18n.t("下移")
                     Accessible.name: I18n.t("下移")
                     enabled: settings.engine !== null
                              && sourceRow.index < settings.engine.sources.length - 1
-                    opacity: enabled ? 1 : 0.38
                     onClicked: if (settings.engine)
                                    settings.engine.moveSource(sourceRow.modelData.id, 1)
                 }
-                IconButton {
+                SettingsRowAction {
                     objectName: "weatherProbe_" + sourceRow.modelData.id
                     iconName: "s_refresh"
                     label: I18n.t("测试")
                     Accessible.name: I18n.t("测试")
                     enabled: settings.engine !== null && !settings.engine.probing
-                    opacity: enabled ? 1 : 0.38
                     onClicked: if (settings.engine)
                                    settings.engine.probe(sourceRow.modelData.id)
                 }
@@ -214,7 +210,7 @@ ColumnLayout {
             valueColor: settings.engine !== null && settings.engine.openWeatherKey !== ""
                         ? Theme.foreground : Theme.warning
 
-            IconButton {
+            SettingsRowAction {
                 objectName: "weatherOpenWeatherSave"
                 iconName: "s_save"
                 label: I18n.t("保存")
@@ -276,14 +272,13 @@ ColumnLayout {
             valueColor: settings.engine !== null && settings.engine.customUrl !== ""
                         ? Theme.foreground : Theme.warning
 
-            IconButton {
+            SettingsRowAction {
                 objectName: "weatherCustomProbe"
                 iconName: "s_refresh"
                 label: I18n.t("测试")
                 Accessible.name: I18n.t("测试")
                 enabled: settings.engine !== null && !settings.engine.probing
                          && settings.engine.customUrl !== ""
-                opacity: enabled ? 1 : 0.38
                 onClicked: if (settings.engine) settings.engine.probe("custom")
             }
         }
@@ -307,7 +302,7 @@ ColumnLayout {
             valueColor: settings.engine !== null && settings.engine.customKey !== ""
                         ? Theme.foreground : Theme.warning
 
-            IconButton {
+            SettingsRowAction {
                 objectName: "weatherCustomSave"
                 iconName: "s_save"
                 label: I18n.t("保存")
@@ -377,7 +372,7 @@ ColumnLayout {
             valueColor: settings.engine !== null && settings.engine.metNoContact !== ""
                         ? Theme.foreground : Theme.warning
 
-            IconButton {
+            SettingsRowAction {
                 objectName: "weatherMetSave"
                 iconName: "s_save"
                 label: I18n.t("保存")

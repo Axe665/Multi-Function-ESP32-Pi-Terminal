@@ -8,13 +8,15 @@ import Terminal.Native 1.0
 // 视觉与控件规格对齐 VideoPlayer.qml：48dp 按钮、#d90a111c 控件条、自动隐藏。
 Item {
     id: root
+    signal backRequested()
     objectName: "tvPlayerPage"
 
     property bool active: false
     property real uiScale: 1
     property var hostWindow: null
 
-    readonly property bool compact: width < 1200 || height < 700
+    readonly property bool compact: width < 600
+    Rectangle { anchors.fill: parent; color: Theme.surface; z: -1 }
 
     readonly property bool playing: player.playing
     readonly property bool mediaPlaying: playing
@@ -424,10 +426,31 @@ Item {
     FontMetrics { id: qualityMetrics; font.pointSize: Theme.body }
 
     // 播放内核由视频区域内的 GstVideoItem 实例承载（见下）。
-    RowLayout {
+    ColumnLayout {
         anchors.fill: parent
         anchors.margins: root.fullscreen ? 0 : Theme.gap * 0.6
         spacing: root.fullscreen ? 0 : Theme.gap * 0.4
+
+        // 页内标题行：全屏时让位给画面；返回仍由宿主应用栏负责。
+        PageHeader {
+            visible: !root.fullscreen
+            Layout.fillWidth: true
+            title: I18n.t("网络电视")
+            showBack: true
+        onBackClicked: root.backRequested()
+            subtitle: root.compact ? "" : (root.currentName !== "" ? root.currentName : root.drilldownTitle)
+            IconButton { iconName: "keyboard_tv"; label: I18n.t("打开屏幕键盘"); onClicked: root.toggleKeyboard() }
+            IconButton {
+                iconName: root.fullscreen ? "close_fullscreen" : "fullscreen"
+                label: root.fullscreen ? I18n.t("退出全屏") : I18n.t("全屏播放")
+                onClicked: root.setFullscreen(!root.fullscreen)
+            }
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            spacing: root.fullscreen ? 0 : Theme.gap * 0.4
 
         // 左列：搜索栏 + 侧栏，宽度与节目面板一致；右侧整高留给视频
         ColumnLayout {
@@ -480,7 +503,7 @@ Item {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 radius: Theme.shapeLarge
-                color: Theme.surface
+                color: Theme.surfaceContainerLow
                 border.color: Theme.outlineVariant
                 border.width: 1
                 clip: true
@@ -518,7 +541,7 @@ Item {
                             background: Rectangle {
                                 radius: Theme.shapeSmall
                                 color: index === root.categoryIndex ? Theme.primaryContainer
-                                      : (parent.hovered ? Theme.surfaceContainer : "transparent")
+                                      : (parent.hovered ? Theme.surfaceContainerHigh : "transparent")
                             }
                             contentItem: RowLayout {
                                 spacing: Theme.gap * 0.4
@@ -614,7 +637,7 @@ Item {
                                 color: (modelData.categoryIndex === root.categoryIndex
                                         && modelData.channelIndex === root.channelIndex)
                                       ? Theme.primaryContainer
-                                      : (hovered ? Theme.surfaceContainer : "transparent")
+                                      : (hovered ? Theme.surfaceContainerHigh : "transparent")
                             }
                             contentItem: RowLayout {
                                 spacing: Theme.gap * 0.4
@@ -694,7 +717,7 @@ Item {
                 height: Math.round(width / sourceAspect)
                 anchors.centerIn: parent
                 radius: root.fullscreen ? 0 : Theme.shapeLarge
-                color: Theme.background
+                color: Theme.surface
                 clip: true
 
                 GstVideoItem {
@@ -801,7 +824,7 @@ Item {
                         anchors.leftMargin: root.compact ? Theme.gap * 0.5 : Theme.gap
                         anchors.verticalCenter: parent.verticalCenter
                         width: Math.max(0, (parent.width - parent.centerSlot) / 2 - Theme.gap * 0.5)
-                        spacing: Theme.gap * 0.4
+                        spacing: root.compact ? 2 : Theme.gap * 0.4
 
                         IconButton {
                             objectName: "tvPlayPause"
@@ -838,7 +861,7 @@ Item {
                         anchors.rightMargin: root.compact ? Theme.gap * 0.5 : Theme.gap
                         anchors.verticalCenter: parent.verticalCenter
                         width: Math.max(0, (parent.width - parent.centerSlot) / 2 - Theme.gap * 0.5)
-                        spacing: Theme.gap * 0.4
+                        spacing: root.compact ? 2 : Theme.gap * 0.4
 
                         IconButton {
                             iconName: root.muted ? "volume_off" : "volume_up"
@@ -942,6 +965,7 @@ Item {
                 }
             }
         }
+    }
     }
 
     // 高码率切换确认框：提示可能卡顿，确认后才真正切
