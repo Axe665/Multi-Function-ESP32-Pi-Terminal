@@ -6,12 +6,12 @@ import QtQuick.Layouts
 //
 // 打开方式不动：zoom 从左上角等比放大 / slide 从左侧滑入，由 Main.qml 的
 // advicePanelAnimation 决定；面板占屏幕左半边，主界面让位逻辑也在 Main。
-// 本文件只负责面板内部的排版与视觉（2026-12 按设置页规范整体重做）：
-//   - 字号统一到设置页字阶：分组 20 DemiBold / 正文 18 / 说明 17，不再有 9px 小字；
-//   - 图标全部换 s_ 新图标（展开箭头用 s_chevron_right 旋转，不再用不存在的
-//     expand_less / expand_more 拼图）；
-//   - 顶部分段与设置页顶栏同款 pill（32 高视觉、48 热区、选中 accent 底）；
-//   - 设置入口只留顶栏一个，删掉原来每页末尾重复的四张卡。
+// 本文件只负责面板内部的排版与视觉：
+//   - 顶栏只有四件：标题 + 主操作「提建议」+ 设置 + 关闭；
+//   - 分段用系统组件 SegmentedButtons（M3 规格、热区 48），当前页直接绑 pageIndex；
+//   - 三页各自一张主卡：当前建议（含其余建议）/ 历史 / 模块，不再有卡外散行；
+//   - 字号与卡片外壳一律走 Theme token 与 SettingsSection / SettingsRow / ListRow /
+//     EmptyState，面板自己不再维护一套私有的 pill、空态行与两行式模块行。
 //
 // 内容三页（信息架构未变）：建议 / 历史 / 模块；夜间建议是从右侧滑入的二级页。
 // 「建议链路 / 本地模型」两块只读状态已搬进「设置 → 智能建议 → 运行状态」，
@@ -224,6 +224,23 @@ Item {
             return demoModuleNames[entry.moduleId]
         if (entry.name) return entry.name
         return entry.moduleId > 0 ? I18n.t("模块 %1").arg(entry.moduleId) : I18n.t("未知模块")
+    }
+    // 已连接模块行的第二行：值 + 单位用「 · 」连接；过期补采集时间。
+    // 没有数据时显示状态词（已断开 / 暂无数据 / 已连接）。
+    function moduleDetailText(summary) {
+        if (!summary) return ""
+        const parts = []
+        const badges = summary.badges || []
+        for (let i = 0; i < badges.length; ++i)
+            parts.push(String(badges[i].text))
+        if (parts.length === 0) {
+            if (!summary.connected) parts.push(I18n.t("已断开"))
+            else if (summary.declared) parts.push(I18n.t("暂无数据"))
+            else parts.push(I18n.t("已连接"))
+        } else if (summary.stale && summary.timeText !== "") {
+            parts.push(summary.timeText)
+        }
+        return parts.join(" · ")
     }
     function rowsForModule(moduleId) {
         const rows = panel.visibleAdvice
@@ -440,48 +457,6 @@ Item {
     }
 
     // ------------------------------------------------------------ 通用小件
-    // 分段按钮：与设置页顶栏同款（32 高视觉、48 热区、选中 accent 底 + 深色字）。
-    component PagePill: Rectangle {
-        id: pill
-        property string label: ""
-        property string iconName: ""
-        property bool selected: false
-        implicitWidth: pillRow.width + Theme.gap * 1.5
-        implicitHeight: 32
-        radius: Theme.shapeFull
-        color: pill.selected ? Theme.accent : Theme.surface
-        border.width: 1
-        border.color: pill.selected ? Theme.accent : Theme.outlineVariant
-
-        // Row/Column 会按 Positioner 的规则纵向顶对齐，图标要自己居中，
-        // 所以这里用 Item + 锚点，而不是 Row。
-        Item {
-            id: pillRow
-            anchors.centerIn: parent
-            width: pillIcon.width + 6 + pillLabel.implicitWidth
-            height: Math.max(pillIcon.height, pillLabel.implicitHeight)
-            MaterialIcon {
-                id: pillIcon
-                anchors.left: parent.left
-                anchors.verticalCenter: parent.verticalCenter
-                width: 16
-                height: width
-                name: pill.iconName
-                tint: pill.selected ? Theme.accentInk : Theme.onSurfaceVariant
-            }
-            CarText {
-                id: pillLabel
-                anchors.left: pillIcon.right
-                anchors.leftMargin: 6
-                anchors.verticalCenter: parent.verticalCenter
-                text: pill.label
-                fontPixelSize: Theme.fontGroup
-                color: pill.selected ? Theme.accentInk : Theme.foreground
-            }
-        }
-        Accessible.name: pill.label
-    }
-
     // 一条建议：左侧风险色条 + 正文 18 + 副行 17。
     component AdviceLine: Item {
         id: line
@@ -539,20 +514,24 @@ Item {
         }
     }
 
-    // 空态行：不用 SettingsHint——它放在分组卡的 Column 里不参与高度计算，
-    // 卡片会塌成一条线（设置页踩过同样的坑）。
-    component EmptyLine: Item {
-        id: empty
-        property string text: ""
+    // 空态行统一走系统 EmptyState：这里只留一个宽度/高度适配器（放在 SettingsSection
+    // 的裸 Column 里时，ColumnLayout 的量高需要显式给 width/height）。
+    component PanelEmpty: Item {
+        id: emptyBox
+        property string iconName: "s_warning"
+        property string title: ""
+        property string description: ""
         width: parent ? parent.width : 0
-        implicitHeight: 56
-        CarText {
+        implicitHeight: emptyState.implicitHeight + Theme.gap * 1.5
+
+        EmptyState {
+            id: emptyState
             x: Theme.gap
-            anchors.verticalCenter: parent.verticalCenter
-            width: empty.width - Theme.gap * 2
-            text: empty.text
-            color: Theme.onSurfaceVariant
-            elide: Text.ElideRight
+            y: Theme.gap * 0.75
+            width: emptyBox.width - Theme.gap * 2
+            iconName: emptyBox.iconName
+            title: emptyBox.title
+            description: emptyBox.description
         }
     }
 
@@ -583,13 +562,11 @@ Item {
                     elide: Text.ElideRight
                 }
                 // 主操作固定在顶栏：面板再长也不用滚到底才能提建议。
-                // compact 形态的底色优先级高于 accent，主操作要强调就显式给底色。
-                CarButton {
+                M3Button {
                     objectName: "adviceWidgetsGenerate"
-                    compact: true
-                    buttonColor: panel.busy ? Theme.surfaceContainerHigh : Theme.accent
-                    textColor: panel.busy ? Theme.disabledText : Theme.accentInk
+                    Layout.alignment: Qt.AlignVCenter
                     text: panel.busy ? I18n.t("生成中…") : I18n.t("提建议")
+                    iconName: "s_sparkles"
                     enabled: !panel.busy
                     onClicked: panel.requestAdvice()
                 }
@@ -605,58 +582,18 @@ Item {
                     label: I18n.t("关闭助手面板")
                     onClicked: panel.closeRequested()
                 }
-                // pastel 彩蛋：解锁后才出现的小徽章，没有任何入口文字提示。
-                Image {
-                    objectName: "adviceWidgetPastelBadge"
-                    visible: (typeof hypervisorClient !== "undefined" && hypervisorClient)
-                             && hypervisorClient.pastelEggUnlocked
-                    source: "qrc:/pastel/pastel-badge.png"
-                    Layout.preferredWidth: 26 * panel.uiScale
-                    Layout.preferredHeight: Layout.preferredWidth
-                    fillMode: Image.PreserveAspectFit
-                    smooth: true
-                    Layout.alignment: Qt.AlignVCenter
-                }
             }
 
-            // ---------------- 分段（与设置页顶栏同款）----------------
-            Item {
+            // ---------------- 分段（系统分段按钮，M3 规格）----------------
+            SegmentedButtons {
                 Layout.fillWidth: true
-                Layout.preferredHeight: Theme.hit
-                Row {
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: Theme.gap / 2
-                    PagePill {
-                        label: I18n.t("建议")
-                        iconName: "s_sparkles"
-                        selected: panel.pageIndex === 0
-                        MouseArea {
-                            anchors.fill: parent
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: panel.goPage(0)
-                        }
-                    }
-                    PagePill {
-                        label: I18n.t("历史")
-                        iconName: "s_history"
-                        selected: panel.pageIndex === 1
-                        MouseArea {
-                            anchors.fill: parent
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: panel.goPage(1)
-                        }
-                    }
-                    PagePill {
-                        label: I18n.t("模块")
-                        iconName: "s_extension"
-                        selected: panel.pageIndex === 2
-                        MouseArea {
-                            anchors.fill: parent
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: panel.goPage(2)
-                        }
-                    }
-                }
+                model: [
+                    { key: "advice", title: I18n.t("建议") },
+                    { key: "history", title: I18n.t("历史") },
+                    { key: "modules", title: I18n.t("模块") }
+                ]
+                currentIndex: panel.pageIndex
+                onActivated: function(index) { panel.goPage(index) }
             }
 
             // ---------------- 三页内容 + 夜间二级页 ----------------
@@ -692,35 +629,49 @@ Item {
                                 width: personalScroll.width
                                 spacing: Theme.gap
 
-                                // ---- 当前建议 ----
+                                // ---- 当前建议：一条主建议 + 其余建议同一张卡 ----
+                                // 卡内顺序固定：风险色条（左侧竖条）→ 风险胶囊 → 正文 →
+                                // 来源 → 「提建议」；其余建议直接接在后面，右侧一个忽略键。
                                 SettingsSection {
+                                    objectName: "adviceWidgetCurrent"
                                     Layout.fillWidth: true
                                     title: I18n.t("当前建议")
+                                    // 模块范围原来是卡内工具栏按钮，现在收进标题行右侧：
+                                    // 标题就是「当前建议」，范围只是它的限定词。
+                                    trailingText: panel.selectedModuleId === 0
+                                                  ? I18n.t("全部模块")
+                                                  : panel.moduleNameFor(panel.selectedModuleId)
+                                    trailingIcon: "s_filter"
+                                    onTrailingClicked: moduleFilterPopup.open()
 
-                                    // 工具栏：筛选 + 风险徽标靠左，刷新靠右。
                                     Item {
-                                        objectName: "adviceWidgetCurrent"
                                         width: parent.width
-                                        height: Theme.hit
+                                        visible: panel.busy || panel.filteredAdvice.length > 0
+                                        implicitHeight: currentColumn.implicitHeight
+                                                        + Theme.gap * 1.5
 
-                                        Row {
-                                            anchors.left: parent.left
-                                            anchors.leftMargin: Theme.gap
-                                            anchors.verticalCenter: parent.verticalCenter
+                                        Rectangle {
+                                            visible: panel.filteredAdvice.length > 0
+                                            x: Theme.gap
+                                            y: Theme.gap * 0.75
+                                            width: 4
+                                            height: currentColumn.height
+                                            radius: 2
+                                            color: panel.riskColor(panel.currentItem)
+                                        }
+
+                                        Column {
+                                            id: currentColumn
+                                            x: Theme.gap * 1.75
+                                            y: Theme.gap * 0.75
+                                            width: parent.width - Theme.gap * 2.75
                                             spacing: Theme.gap / 2
 
-                                            CarButton {
-                                                objectName: "adviceWidgetModuleFilter"
-                                                compact: true
-                                                text: panel.selectedModuleId === 0
-                                                      ? I18n.t("全部模块")
-                                                      : panel.moduleNameFor(panel.selectedModuleId)
-                                                onClicked: moduleFilterPopup.open()
-                                            }
+                                            // 风险胶囊：颜色跟着这一条的风险走。
                                             Rectangle {
                                                 visible: panel.filteredAdvice.length > 0
-                                                anchors.verticalCenter: parent.verticalCenter
-                                                implicitWidth: riskLabel.implicitWidth + Theme.gap * 1.5
+                                                implicitWidth: riskPillText.implicitWidth
+                                                               + Theme.gap * 1.5
                                                 implicitHeight: 26
                                                 radius: Theme.shapeFull
                                                 color: Qt.rgba(panel.riskColor(panel.currentItem).r,
@@ -729,80 +680,51 @@ Item {
                                                 border.width: 1
                                                 border.color: panel.riskColor(panel.currentItem)
                                                 CarText {
-                                                    id: riskLabel
+                                                    id: riskPillText
                                                     anchors.centerIn: parent
-                                                    text: panel.filteredAdvice.length > 0
-                                                          ? panel.riskText(panel.currentItem) : ""
+                                                    text: panel.riskText(panel.currentItem)
                                                     fontPixelSize: Theme.fontDesc
                                                     color: panel.riskColor(panel.currentItem)
                                                 }
                                             }
-                                        }
-                                        IconButton {
-                                            objectName: "adviceWidgetRefresh"
-                                            anchors.right: parent.right
-                                            anchors.rightMargin: Theme.gap / 2
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            iconName: "s_refresh"
-                                            label: panel.busy ? I18n.t("正在生成")
-                                                              : I18n.t("重新生成建议")
-                                            enabled: typeof hypervisorClient !== "undefined"
-                                                     && hypervisorClient && !panel.busy
-                                            onClicked: panel.requestAdvice()
-                                        }
-                                    }
 
-                                    // 正文：建议本身，18px 换行。
-                                    Item {
-                                        width: parent.width
-                                        implicitHeight: currentBody.implicitHeight + Theme.gap
+                                            CarText {
+                                                width: parent.width
+                                                text: panel.busy
+                                                      ? I18n.t("正在生成建议…")
+                                                      : (panel.currentItem ? panel.currentItem.text : "")
+                                                wrapMode: Text.Wrap
+                                                maximumLineCount: 6
+                                                elide: Text.ElideRight
+                                            }
 
-                                        CarText {
-                                            id: currentBody
-                                            x: Theme.gap
-                                            y: Theme.gap * 0.5
-                                            width: parent.width - Theme.gap * 2
-                                            text: panel.busy ? I18n.t("正在生成建议…")
-                                                : panel.filteredAdvice.length > 0
-                                                  ? (panel.currentItem ? panel.currentItem.text : "")
-                                                  : panel.selectedModuleId > 0
-                                                    ? I18n.t("这个模块还没有建议")
-                                                    : I18n.t("还没有建议")
-                                            wrapMode: Text.Wrap
-                                            maximumLineCount: 6
-                                            elide: Text.ElideRight
-                                        }
-                                    }
+                                            CarText {
+                                                width: parent.width
+                                                visible: panel.filteredAdvice.length > 0
+                                                text: panel.sourceLabel()
+                                                      + (typeof hypervisorClient !== "undefined" && hypervisorClient
+                                                         && hypervisorClient.cloudFallbackNotice
+                                                         ? " · " + hypervisorClient.cloudFallbackNotice : "")
+                                                fontPixelSize: Theme.fontDesc
+                                                subdued: true
+                                                elide: Text.ElideRight
+                                                maximumLineCount: 2
+                                                wrapMode: Text.Wrap
+                                            }
 
-                                    // 来源与降级说明。
-                                    Item {
-                                        width: parent.width
-                                        visible: panel.filteredAdvice.length > 0
-                                        implicitHeight: currentSource.implicitHeight + Theme.gap * 0.75
-
-                                        CarText {
-                                            id: currentSource
-                                            x: Theme.gap
-                                            width: parent.width - Theme.gap * 2
-                                            text: panel.sourceLabel()
-                                                  + (typeof hypervisorClient !== "undefined" && hypervisorClient
-                                                     && hypervisorClient.cloudFallbackNotice
-                                                     ? " · " + hypervisorClient.cloudFallbackNotice : "")
-                                            fontPixelSize: Theme.fontDesc
-                                            subdued: true
-                                            elide: Text.ElideRight
-                                            maximumLineCount: 2
-                                            wrapMode: Text.Wrap
+                                            // 主操作在卡内也放一个：面板滚在这里时不用抬手回顶栏。
+                                            M3Button {
+                                                objectName: "adviceWidgetRefresh"
+                                                variant: "tonal"
+                                                text: panel.busy ? I18n.t("生成中…") : I18n.t("提建议")
+                                                iconName: "s_sparkles"
+                                                enabled: !panel.busy
+                                                onClicked: panel.requestAdvice()
+                                            }
                                         }
                                     }
-                                }
 
-                                // ---- 其余建议 ----
-                                SettingsSection {
-                                    Layout.fillWidth: true
-                                    visible: panel.filteredAdvice.length > 1
-                                    title: I18n.t("其余建议")
-
+                                    // 其余建议：同一张卡的后续行，右侧 s_eye_off 忽略。
                                     Repeater {
                                         model: panel.filteredAdvice.length > 1
                                                ? panel.filteredAdvice.slice(1) : []
@@ -815,7 +737,7 @@ Item {
 
                                             AdviceLine {
                                                 id: moreLine
-                                                width: parent.width
+                                                width: parent.width - Theme.hit
                                                 index: moreItem.index
                                                 showDivider: moreItem.index < panel.filteredAdvice.length - 2
                                                 rowData: moreItem.modelData
@@ -826,14 +748,34 @@ Item {
                                                            .arg(Math.round(moreItem.modelData.confidence * 100))
                                                          : "")
                                             }
+                                            IconButton {
+                                                objectName: "adviceWidgetIgnoreButton"
+                                                anchors.right: parent.right
+                                                anchors.rightMargin: Theme.gap / 2
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                iconName: "s_eye_off"
+                                                label: I18n.t("忽略")
+                                                onClicked: panel.ignoreRow(moreItem.modelData)
+                                            }
                                         }
+                                    }
+
+                                    PanelEmpty {
+                                        visible: !panel.busy && panel.filteredAdvice.length === 0
+                                        iconName: "s_warning"
+                                        title: panel.selectedModuleId > 0
+                                               ? I18n.t("这个模块还没有建议")
+                                               : I18n.t("还没有建议")
+                                        description: panel.selectedModuleId > 0
+                                                     ? I18n.t("等这个模块有新数据再试")
+                                                     : I18n.t("等设备有数据后点「提建议」")
                                     }
                                 }
 
-                                // ---- 夜间建议入口 ----
+                                // ---- 夜间建议：一个正式分组，一行入口 ----
                                 SettingsSection {
                                     Layout.fillWidth: true
-                                    title: ""
+                                    title: I18n.t("夜间检查")
 
                                     // 整行可点：SettingsRow 的附加子项都会进右侧控件槽，
                                     // 想在整行上接点击只能在外面包一层，热区放在下层，
@@ -884,6 +826,7 @@ Item {
                                 width: historyScroll.width
                                 spacing: Theme.gap
 
+                                // 一页一张卡：记录行 + 列表 + 读取中/失败都在同一张卡里。
                                 SettingsSection {
                                     Layout.fillWidth: true
                                     title: I18n.t("历史建议")
@@ -900,6 +843,31 @@ Item {
                                             label: I18n.t("读取历史建议")
                                             enabled: panel.connected && !panel.historyLoading
                                             onClicked: panel.loadHistory(true)
+                                        }
+                                    }
+
+                                    SettingsRow {
+                                        visible: panel.historyLoading
+                                        showDivider: true
+                                        iconName: "s_history"
+                                        title: I18n.t("正在读取历史…")
+                                    }
+
+                                    // 失败提示要换行，SettingsRow 的标题是单行省略，所以包一层
+                                    // Item 让卡片高度把它算进去（SettingsHint 是普通 Item）。
+                                    Item {
+                                        width: parent.width
+                                        visible: !panel.historyLoading && panel.historyError !== ""
+                                        implicitHeight: historyErrorHint.implicitHeight + Theme.gap
+
+                                        SettingsHint {
+                                            id: historyErrorHint
+                                            x: Theme.gap
+                                            y: Theme.gap / 2
+                                            width: parent.width - Theme.gap * 2
+                                            warning: true
+                                            iconName: "s_warning"
+                                            text: I18n.t("历史读取失败：%1").arg(panel.historyError)
                                         }
                                     }
 
@@ -927,25 +895,13 @@ Item {
                                         }
                                     }
 
-                                    EmptyLine {
+                                    PanelEmpty {
                                         visible: !panel.historyLoading && panel.historyError === ""
                                                  && panel.historyRows.length === 0
-                                        text: panel.connected ? I18n.t("还没有历史建议")
-                                                              : I18n.t("连接后可读取历史建议")
+                                        iconName: "s_history"
+                                        title: panel.connected ? I18n.t("还没有历史建议")
+                                                               : I18n.t("连接后可读取历史建议")
                                     }
-                                }
-
-                                SettingsRow {
-                                    visible: panel.historyLoading
-                                    title: I18n.t("正在读取历史…")
-                                }
-
-                                SettingsHint {
-                                    Layout.fillWidth: true
-                                    visible: !panel.historyLoading && panel.historyError !== ""
-                                    warning: true
-                                    iconName: "s_warning"
-                                    text: I18n.t("历史读取失败：%1").arg(panel.historyError)
                                 }
                             }
                         }
@@ -968,9 +924,9 @@ Item {
                                 width: mgmtScroll.width
                                 spacing: Theme.gap
 
-                                // ---- 已连接模块：点开整屏显示模块页面 ----
-                                // 行右侧是数据胶囊（最多 3 个），值来自 module_records
-                                // 里该模块最新一条记录，按 manifest 的 summary 声明渲染。
+                                // ---- 已连接模块：两行式统一走 ListRow ----
+                                // 行高/字号由 ListRow 统一（两行 72dp、标题 fontState、
+                                // 说明 fontDesc），整行可点，右侧统一 chevron。
                                 // 断连的模块保留 24 小时：设备刚拔掉时用户最需要看到
                                 // 「已断开」，行不能跟着消失。
                                 SettingsSection {
@@ -979,137 +935,24 @@ Item {
 
                                     Repeater {
                                         model: panel.connectedModuleSummaries
-                                        // 两行式自定义行：上行「模块名 + 打开按钮」，下行数据胶囊。
-                                        // 不用 SettingsRow 的右侧槽：槽宽是遍历子项 width 累加出来的，
-                                        // 对 Repeater 生成的动态内容会在子项建好之前算成 0，槽就贴到
-                                        // 行右缘、整排胶囊溢出到卡片外（实测反复出现）。
-                                        // 两行式自定义行：上行「模块名 + 打开按钮」，下行一行数据文字。
-                                        // 不用 SettingsRow 的右侧槽：槽宽是遍历子项 width 累加出来的，
-                                        // 对 Repeater 生成的动态内容会在子项建好之前算成 0，槽就贴到
-                                        // 行右缘、内容溢出到卡片外（实测反复出现）。
-                                        //
-                                        // 数据区刻意不用胶囊（底色+边框）：一行 2～3 个胶囊在 480px
-                                        // 宽的面板里显得很臃肿，纯文字「128/82 mmHg · 64 次/分」
-                                        // 信息密度更高，也和下面「模块建议」的排版一致。
-                                        delegate: Item {
+                                        delegate: ListRow {
                                             id: moduleSummaryRow
                                             required property var modelData
-                                            required property int index
                                             width: parent ? parent.width : 0
-                                            // 两行：标题 18px + 数据 17px，上下各 4px。
-                                            // 60 足够放下两行，又比带底色的胶囊版（72）紧凑。
-                                            implicitHeight: 60
-
-                                            // 整行可点：以前只有右侧箭头是热区，用户点模块名
-                                            // 或数据胶囊没有任何反应，看起来像「打不开」。
-                                            // MouseArea 放在最底层，右侧 IconButton 仍在上层
-                                            // 接收自己的点击，不抢它的触摸。
-                                            MouseArea {
-                                                anchors.fill: parent
-                                                cursorShape: Qt.PointingHandCursor
-                                                onClicked: panel.modulePageRequested(moduleSummaryRow.modelData.instance)
-                                            }
-
-                                            // 数据行：值 + 单位用「 · 」连接；过期补采集时间。
-                                            // 没有数据时显示状态词（已断开 / 暂无数据 / 已连接）。
-                                            readonly property string detailText: {
-                                                const parts = []
-                                                const badges = moduleSummaryRow.modelData.badges || []
-                                                for (let i = 0; i < badges.length; ++i)
-                                                    parts.push(String(badges[i].text))
-                                                if (parts.length === 0) {
-                                                    if (!moduleSummaryRow.modelData.connected)
-                                                        parts.push(I18n.t("已断开"))
-                                                    else if (moduleSummaryRow.modelData.declared)
-                                                        parts.push(I18n.t("暂无数据"))
-                                                    else
-                                                        parts.push(I18n.t("已连接"))
-                                                } else if (moduleSummaryRow.modelData.stale
-                                                           && moduleSummaryRow.modelData.timeText !== "") {
-                                                    parts.push(moduleSummaryRow.modelData.timeText)
-                                                }
-                                                return parts.join(" · ")
-                                            }
-
-                                            Rectangle {
-                                                visible: index > 0
-                                                anchors.left: parent.left
-                                                anchors.right: parent.right
-                                                anchors.top: parent.top
-                                                anchors.leftMargin: Theme.gap
-                                                anchors.rightMargin: Theme.gap
-                                                height: 1
-                                                color: Theme.outlineVariant
-                                                opacity: 0.6
-                                            }
-
-                                            MaterialIcon {
-                                                id: moduleIcon
-                                                anchors.left: parent.left
-                                                anchors.leftMargin: Theme.gap
-                                                // 与标题行对齐：两行式里行中心落在数据行上，
-                                                // 居中会显得图标偏低。
-                                                anchors.verticalCenter: moduleTitle.verticalCenter
-                                                width: 18
-                                                height: 18
-                                                name: "s_extension"
-                                                tint: Theme.onSurfaceVariant
-                                            }
-
-                                            IconButton {
-                                                id: moduleOpenButton
-                                                objectName: "adviceModuleOpen_" + moduleSummaryRow.modelData.instance
-                                                anchors.right: parent.right
-                                                // 图标离卡片右缘留一个完整 gap：原来贴着边框，
-                                                // 48px 触摸热区看起来和卡片边框压在一起。
-                                                anchors.rightMargin: Theme.gap
-                                                anchors.verticalCenter: parent.verticalCenter
-                                                glyphSize: 18
-                                                iconName: "s_chevron_right"
-                                                label: I18n.t("打开模块页面")
-                                                onClicked: panel.modulePageRequested(moduleSummaryRow.modelData.instance)
-                                            }
-
-                                            CarText {
-                                                id: moduleTitle
-                                                anchors.left: moduleIcon.right
-                                                anchors.leftMargin: Theme.gap
-                                                anchors.right: moduleOpenButton.left
-                                                anchors.rightMargin: Theme.gap
-                                                anchors.top: parent.top
-                                                anchors.topMargin: 4
-                                                text: moduleSummaryRow.modelData.title
-                                                      || moduleSummaryRow.modelData.instance
-                                                fontPixelSize: Theme.fontState
-                                                elide: Text.ElideRight
-                                                maximumLineCount: 1
-                                            }
-
-                                            CarText {
-                                                id: moduleDetail
-                                                anchors.left: moduleIcon.right
-                                                anchors.leftMargin: Theme.gap
-                                                anchors.right: moduleOpenButton.left
-                                                anchors.rightMargin: Theme.gap
-                                                anchors.bottom: parent.bottom
-                                                anchors.bottomMargin: 4
-                                                text: moduleSummaryRow.detailText
-                                                // 比标题低一档（18 → 17）：1024×600 下约 12.75px，
-                                                // 仍然读得清；靠颜色（onSurfaceVariant）弱化，
-                                                // 不再靠缩小字号，避免小屏上糊成一片。
-                                                fontPixelSize: Theme.fontDesc
-                                                // 过期整行变灰：值仍然可读，但一眼能看出不是刚采的。
-                                                color: moduleSummaryRow.modelData.stale
-                                                       ? Theme.outline : Theme.onSurfaceVariant
-                                                elide: Text.ElideRight
-                                                maximumLineCount: 1
-                                            }
+                                            objectName: "adviceModuleOpen_" + modelData.instance
+                                            iconName: "s_extension"
+                                            title: modelData.title || modelData.instance
+                                            description: panel.moduleDetailText(modelData)
+                                            showChevron: true
+                                            onClicked: panel.modulePageRequested(modelData.instance)
                                         }
                                     }
 
-                                    EmptyLine {
+                                    PanelEmpty {
                                         visible: panel.connectedModuleSummaries.length === 0
-                                        text: I18n.t("还没有接入模块")
+                                        iconName: "s_extension"
+                                        title: I18n.t("还没有接入模块")
+                                        description: I18n.t("接上模块后这里会显示它的最新读数")
                                     }
                                 }
 
@@ -1180,17 +1023,20 @@ Item {
                                                 }
                                             }
 
-                                            EmptyLine {
+                                            PanelEmpty {
                                                 visible: panel.expandedModuleId === moduleGroup.modelData.moduleId
                                                          && moduleGroup.modelData.rows.length === 0
-                                                text: I18n.t("这个模块没有建议")
+                                                iconName: "s_warning"
+                                                title: I18n.t("这个模块没有建议")
                                             }
                                         }
                                     }
 
-                                    EmptyLine {
+                                    PanelEmpty {
                                         visible: panel.moduleSummaries.length === 0
-                                        text: I18n.t("还没有模块建议")
+                                        iconName: "s_extension"
+                                        title: I18n.t("还没有模块建议")
+                                        description: I18n.t("模块上报数据后，建议会按模块分组出现")
                                     }
                                 }
 
@@ -1218,9 +1064,10 @@ Item {
                                         }
                                     }
 
-                                    EmptyLine {
+                                    PanelEmpty {
                                         visible: panel.ignoredRules.length === 0
-                                        text: I18n.t("没有忽略任何建议")
+                                        iconName: "s_eye"
+                                        title: I18n.t("没有忽略任何建议")
                                     }
                                 }
                             }
@@ -1256,7 +1103,7 @@ Item {
                             spacing: Theme.gap / 2
                             IconButton {
                                 objectName: "adviceWidgetNightBack"
-                                iconName: "s_chevron_left"
+                                iconName: "arrow_back"
                                 label: I18n.t("返回建议")
                                 onClicked: panel.nightOpen = false
                             }
@@ -1291,7 +1138,7 @@ Item {
 
                                 SettingsSection {
                                     Layout.fillWidth: true
-                                    title: ""
+                                    title: I18n.t("夜间自动生成")
 
                                     Repeater {
                                         model: panel.nightRows
@@ -1309,17 +1156,18 @@ Item {
                                                 showDivider: nightItem.index < panel.nightRows.length - 1
                                                 rowData: nightItem.modelData
                                                 body: nightItem.modelData.text || ""
-                                                meta: I18n.t("夜里自动生成")
-                                                      + (nightItem.modelData.generated_at
-                                                         ? " · " + panel.reformatTime(nightItem.modelData.generated_at)
-                                                         : "")
+                                                meta: nightItem.modelData.generated_at
+                                                      ? panel.reformatTime(nightItem.modelData.generated_at)
+                                                      : ""
                                             }
                                         }
                                     }
 
-                                    EmptyLine {
+                                    PanelEmpty {
                                         visible: panel.nightRows.length === 0
-                                        text: I18n.t("还没有夜间建议")
+                                        iconName: "s_moon"
+                                        title: I18n.t("还没有夜间建议")
+                                        description: I18n.t("夜间检查跑完后结果会出现在这里")
                                     }
                                 }
                             }
@@ -1390,11 +1238,11 @@ Item {
         modal: false
         padding: Theme.gap
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-        background: Rectangle {
+        background: SurfaceCard {
+            padding: 0
+            outlined: true
             radius: Theme.shapeLarge
-            color: Theme.surfaceContainerHigh
-            border.width: 1
-            border.color: Theme.outline
+            containerColor: Theme.surfaceContainerHigh
         }
         contentItem: ColumnLayout {
             spacing: Theme.gap / 2
@@ -1455,11 +1303,12 @@ Item {
         visible: panel.adviceDialogOpen
         closePolicy: Popup.NoAutoClose
         padding: Theme.gap
-        background: Rectangle {
+        // 弹层统一 SurfaceCard 底 + shapeLarge，和设置页的下拉弹层同一套皮肤。
+        background: SurfaceCard {
+            padding: 0
+            outlined: true
             radius: Theme.shapeLarge
-            color: Theme.surfaceContainerHigh
-            border.width: 1
-            border.color: Theme.outline
+            containerColor: Theme.surfaceContainerHigh
         }
         contentItem: ColumnLayout {
             spacing: Theme.gap / 2
@@ -1507,7 +1356,7 @@ Item {
         width: Math.min(parent.width - Theme.gap * 3,
                         toastLabel.implicitWidth + Theme.gap * 2)
         height: toastLabel.implicitHeight + Theme.gap
-        radius: height / 2
+        radius: Theme.shapeFull
         color: Theme.surfaceContainerHigh
         border.width: 1
         border.color: Theme.outline

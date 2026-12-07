@@ -492,6 +492,7 @@ ApplicationWindow {
     // phase/section，于是 A 开着的窗口和桌宠在 B 登录后原样还在。
     // 只清「跟人走」的状态；字号、时钟表情、壁纸这类系统设置不动。
     function resetUserScopedUiState() {
+        win.closeSplit()
         win.phase = "home"
         win.section = 0
         win.appMinimized = false
@@ -539,6 +540,7 @@ ApplicationWindow {
         target: sessionManager
         function onLockStateChanged() {
             if (sessionManager.locked) {
+                win.closeSplit()
                 modulePageHost.unload()
                 activeSession=""
                 activeActions=[]
@@ -1141,22 +1143,51 @@ ApplicationWindow {
         return ""
     }
     function openSplit(route,title) {
-        if(section===route || splitUrl(route)==="") return
+        if(phase!=="open" || section===route || splitUrl(route)==="") return
         splitRoute=route; splitTitle=title; splitActive=true
     }
-    function closeSplit(){ splitActive=false; splitRoute=0; splitTitle="" }
+    function closeSplit(){
+        win.videoFullscreen=false
+        // webFullscreen 是 readonly 绑定（跟着 Chromium 的全屏状态），只能让网页自己退。
+        if(win.webFullscreen && win.activeBrowser)
+            win.activeBrowser.runJavaScript("if(document.fullscreenElement)document.exitFullscreen()",function(){})
+        const item=(typeof splitLoader!=="undefined" && splitLoader)?splitLoader.item:null
+        if(item) {
+            // VideoPlayer 的全屏会切原生窗口全屏，只置 active=false 收不回来。
+            if(item.fullscreen && item.setFullscreen) item.setFullscreen(false)
+            if(item.active!==undefined) item.active=false
+        }
+        splitActive=false; splitRoute=0; splitTitle=""
+    }
+    // 分屏实例与主实例共用一套媒体通道：任一在播就暂停其它三个。
+    function pauseOtherMedia(source) {
+        const players=[musicPage,videoPage,tvPage,
+                       (typeof splitLoader!=="undefined" && splitLoader)?splitLoader.item:null]
+        for(let i=0;i<players.length;++i) {
+            const p=players[i]
+            if(p && p!==source && typeof p.pauseMedia==="function") p.pauseMedia()
+        }
+    }
     function wireSplitPage(item) {
         if(!item) return
-        item.uiScale=win.uiScale
+        item.uiScale=Qt.binding(function(){ return win.uiScale })
         if(splitRoute===10 || splitRoute===11 || splitRoute===13) item.hostWindow=win
-        if(splitRoute===11) item.virtualKeyboard=screenKeyboard
+        // 11 声明了 virtualKeyboard；12/13 没有该属性，跳过赋值（12 走 keyboardRequested）。
+        if((splitRoute===11 || splitRoute===12 || splitRoute===13)
+                && item.virtualKeyboard!==undefined) item.virtualKeyboard=screenKeyboard
         if(splitRoute===12) {
             item.alarmEngine=win.alarmBackend
             item.timeSync=win.timeSyncBackend
-            item.clockFace=win.clockFace
-            item.timeFormat=win.timeFormat
+            item.clockFace=Qt.binding(function(){ return win.clockFace })
+            item.timeFormat=Qt.binding(function(){ return win.timeFormat })
+            item.keyboardRequested.connect(function(){ if(!screenKeyboard.visible) screenKeyboard.show() })
         }
         if(splitRoute===14) item.weatherEngine=weatherEngineBackend
+        // 分屏里的视频/电视全屏时整个窗口让给播放器（appShell 切 fullBleed）。
+        if(splitRoute===10 || splitRoute===11)
+            item.fullscreenChanged.connect(function(){ win.videoFullscreen=win.splitActive && item.fullscreen })
+        if(splitRoute===9 || splitRoute===10 || splitRoute===11)
+            item.mediaPlayingChanged.connect(function(){ if(item.mediaPlaying) win.pauseOtherMedia(item) })
         item.active=true
     }
     property bool videoFullscreen:false
@@ -2894,6 +2925,7 @@ ApplicationWindow {
     }
     function minimizeApp() {
         if(phase!=="open") return
+        win.closeSplit()
         closeAuxiliaryPanels(true)
         if(browserVideoOpened || browserVideoSession)endBrowserVideoSession()
         // 最小化同关闭：键盘跟着页面一起收，避免它盖在桌面上继续往旧页面打字。
@@ -2946,6 +2978,7 @@ ApplicationWindow {
     }
     function toggleMaximize() { if(phase!=="open") return;appMaximized=!appMaximized;updateTaskState() }
     function switchTask(entry) {
+        win.closeSplit()
         const existing=taskRow(entry.entryId)
         if (existing && appEntryId===entry.entryId) {
             if (appMinimized || phase!=="open") { existing.minimized=false; restoreApp() }
@@ -3929,15 +3962,14 @@ ApplicationWindow {
     // 校时状态活在页面之外：设置页分区与时间页看到的是同一份城市/线路状态。
     TimeSync {id:timeSync;objectName:"timeSync"}
     // 天气状态同样活在页面之外：切换页面不会丢数据，设置页与天气页共用一份地点/缓存。
-    WeatherEngine {id:weatherEngineBackend;objectName:"weatherEngine";active:win.section===14 && win.phase!=="home"}
+    WeatherEngine {id:weatherEngineBackend;objectName:"weatherEngine";active:(win.section===14 || (win.splitActive && win.splitRoute===14)) && win.phase!=="home"}
 
+    // 底栏不再用 visible 切换（那会瞬间消失、没法做动画），改为高度收放。
+    readonly property bool dockShown:!win.repairBackdropOnly && !win.videoFullscreen && !win.webFullscreen && win.section===0
     footer:StatusDock {
         id:statusDock
         adviceUnread:(typeof hypervisorClient!=="undefined"&&hypervisorClient)?hypervisorClient.adviceUnreadCount:0
         onAdviceWidgetsRequested:adviceWidgetPanel.opened=!adviceWidgetPanel.opened
-        // 网页全屏时底部状态栏同样让位，否则网页内容区被它压掉一截。
-        // 应用页全屏后把 72px 还给内容；状态信息由应用栏承担。
-        visible:!win.repairBackdropOnly && !win.videoFullscreen && !win.webFullscreen && win.section===0
         status:win.powerDisplayStatus
         recentModel:openTasks;unread:unreadNotifications;clock:clockText;appOpen:phase!=="home";activeEntryId:appEntryId
         alarmActive:alarmEngine.hasEnabledAlarms
@@ -3947,6 +3979,9 @@ ApplicationWindow {
         onAlarmsRequested:win.openAlarms()
         onRecentRequested:function(entry){switchTask(entry)}
     }
+    // 底栏现在常驻，只靠高度收放隐藏，它的 visible 不再代表「在桌面上」。
+    // 桌宠原来靠 hostStatusDock.visible 判断是否该出现，这里给一份等价的门控。
+    QtObject { id:petDockGate; property bool visible:win.dockShown }
     Loader {
         id:desktopPetLoader
         objectName:"desktopPetLoader"
@@ -3962,7 +3997,7 @@ ApplicationWindow {
         // ids (notably `win`) resolving inside that component.
         onLoaded: {
             item.hostWindow = win
-            item.hostStatusDock = statusDock
+            item.hostStatusDock = petDockGate
             item.hostPetManager = petManager
             item.hostPetMenu = petEasterEggMenu
             item.hostTrustDialog = trustDialog
@@ -4119,7 +4154,7 @@ ApplicationWindow {
                 x:Theme.margin;y:Theme.margin
                 width:Math.max(240,parent.width-Theme.margin*2)
                 spacing:Theme.gap/2
-                IconButton {objectName:"adviceModuleBack";iconName:"s_chevron_left";label:I18n.t("返回");onClicked:win.closeAdviceModule()}
+                IconButton {objectName:"adviceModuleBack";iconName:"arrow_back";label:I18n.t("返回");onClicked:win.closeAdviceModule()}
                 CarText {Layout.fillWidth:true;fontPixelSize:Theme.fontGroup;font.weight:Font.DemiBold
                          elide:Text.ElideRight;text:adviceModulePanel.moduleTitle}
             }
@@ -4248,15 +4283,15 @@ ApplicationWindow {
              anchors.fill:parent;anchors.margins:videoFullscreen || webFullscreen?0:Math.max(win.edge,Theme.shapeExtraLarge+Theme.gap/2)
              // 网页全屏时连标题栏一起让位：只在 <video> 内容上留出整块视口。
              RowLayout {id:windowTitleBar;objectName:"windowTitleBar"
-                // 浏览器页整条不渲染：省下的 Theme.hit 全部给网页视口。
-                // 关闭/最小化/最大化已挪进浏览器地址栏行（见 browserPage 内）。
-                visible:!videoFullscreen && !webFullscreen && win.section!==2 && (win.section<9 || win.section>14)
+                // 浏览器页整条不渲染（它有自己的地址栏行）；
+                // 其余 section 共用同一条应用栏，页面不再各自带返回按钮。
+                visible:!videoFullscreen && !webFullscreen && win.section!==2
                 anchors.left:parent.left;anchors.right:parent.right;anchors.top:parent.top;height:Theme.hit;spacing:Theme.space2
-                // M3 顶部应用栏：返回即回主页；全屏时没有最小化/最大化。
+                // M3 顶部应用栏：返回即关闭当前应用；全屏态只多一个「窗口化」。
                 IconButton {objectName:"appBackButton";iconName:"arrow_back";label:I18n.t("返回主页");onClicked:{announce(I18n.t("返回主页"));closeApp()}}
                  AppIcon {visible:!narrow;iconName:appIcon;accentColor:({browser:"#4fd4a4",files:"#ffbd54",settings:"#4c9dff",calculator:"#ff9d37",paint:"#ff6584",notes:"#36c8db",music:"#d889e8",video:"#65c9bd"})[appEntryId] || "#85deff";Layout.preferredWidth:28*uiScale;Layout.preferredHeight:28*uiScale}
                 CarText {text:appTitle;heading:true;Layout.fillWidth:true;maximumLineCount:1;elide:Text.ElideRight}
-                IconButton {objectName:"appSplitButton";visible:!videoFullscreen&&!webFullscreen;iconName:"s_layout";label:I18n.t("分屏打开另一个应用");onClicked:splitMenu.open()
+                IconButton {objectName:"appSplitButton";iconName:"s_layout";label:I18n.t("分屏打开另一个应用");onClicked:splitMenu.open()
                     Menu { id:splitMenu
                         MenuItem {text:I18n.t("音乐播放器");onTriggered:win.openSplit(9,I18n.t("音乐播放器"))}
                         MenuItem {text:I18n.t("视频播放器");onTriggered:win.openSplit(10,I18n.t("视频播放器"))}
@@ -4267,7 +4302,8 @@ ApplicationWindow {
                     }
                 }
                 IconButton {visible:win.appWindowed && !narrow;iconName:"minimize";label:I18n.t("最小化应用窗口");onClicked:minimizeApp()}
-                IconButton {objectName:"closeAppButton";iconName:appWindowed?"close_fullscreen":"fullscreen";label:appWindowed?I18n.t("恢复全屏"):I18n.t("窗口化");onClicked:win.appWindowed=!win.appWindowed}
+                IconButton {objectName:"closeAppButton";iconName:appWindowed?"fullscreen":"crop_square";label:appWindowed?I18n.t("恢复全屏"):I18n.t("窗口化");onClicked:win.appWindowed=!win.appWindowed}
+                // 全屏态不显示关闭：返回即关闭，避免两处重复。
                 IconButton {visible:win.appWindowed;iconName:"close";label:I18n.t("关闭当前应用");onClicked:{announce(I18n.t("关闭当前应用"));closeApp()}}
                 MouseArea {
                     // 长按标题栏空白处 = 窗口化/全屏切换（按钮区域不覆盖）。
@@ -4276,32 +4312,6 @@ ApplicationWindow {
                     pressAndHoldInterval:450
                     onPressAndHold:win.appWindowed=!win.appWindowed
                 }
-            }
-            Item {
-                id:splitPane
-                objectName:"splitPane"
-                visible:win.splitActive
-                anchors.top:parent.top
-                anchors.bottom:parent.bottom
-                anchors.right:parent.right
-                width:win.splitActive?win.width/2:0
-                z:10
-                Rectangle {anchors.fill:parent;color:Theme.background}
-                Item {
-                    id:splitBar
-                    anchors.left:parent.left;anchors.right:parent.right;anchors.top:parent.top
-                    height:Theme.hit
-                    Label {anchors.left:parent.left;anchors.leftMargin:Theme.space2;anchors.verticalCenter:parent.verticalCenter
-                        text:win.splitTitle;color:Theme.surfaceInk;font.pixelSize:Theme.fontState;font.weight:Font.DemiBold}
-                    IconButton {objectName:"splitCloseButton";anchors.right:parent.right;iconName:"close";label:I18n.t("关闭分屏");onClicked:win.closeSplit()}
-                }
-                Loader {
-                    id:splitLoader
-                    anchors.left:parent.left;anchors.right:parent.right;anchors.top:splitBar.bottom;anchors.bottom:parent.bottom
-                    source:win.splitActive?win.splitUrl(win.splitRoute):""
-                    onLoaded:{win.wireSplitPage(item); if(item && item.backRequested) item.backRequested.connect(win.closeSplit)}
-                }
-                Rectangle {anchors.left:parent.left;anchors.top:parent.top;anchors.bottom:parent.bottom;width:1;color:Theme.outlineVariant}
             }
             StackLayout {
         id:pages;anchors.left:parent.left;anchors.right:parent.right;anchors.top:videoFullscreen || webFullscreen || win.section===2?parent.top:windowTitleBar.bottom;anchors.bottom:parent.bottom;anchors.topMargin:videoFullscreen || webFullscreen || win.section===2?0:Theme.gap;currentIndex:Math.max(0,win.section-1)
@@ -6182,17 +6192,17 @@ ApplicationWindow {
                 }
             }
         }
-        MusicPlayer {id:musicPage;objectName:"musicPlayerPage";active:win.section===9 && win.phase!=="home";uiScale:win.uiScale;onBackRequested:win.closeApp()
-            onMediaPlayingChanged:if(mediaPlaying){devicePanel.preferVideo=false;videoPage.pauseMedia();tvPage.pauseMedia()}}
-        VideoPlayer {id:videoPage;objectName:"videoPlayerPage";active:win.section===10 && win.phase!=="home";uiScale:win.uiScale;onBackRequested:win.closeApp();hostWindow:win;onFullscreenChanged:win.videoFullscreen=fullscreen
-            onMediaPlayingChanged:if(mediaPlaying){devicePanel.preferVideo=true;musicPage.pauseMedia();tvPage.pauseMedia()}}
-        TvPlayer {id:tvPage;objectName:"tvPlayerPage";active:win.section===11 && win.phase!=="home";uiScale:win.uiScale;onBackRequested:win.closeApp();hostWindow:win;virtualKeyboard:screenKeyboard;onKeyboardRequested:screenKeyboard.show()
-            onMediaPlayingChanged:if(mediaPlaying){devicePanel.preferVideo=true;musicPage.pauseMedia();videoPage.pauseMedia()}}
-        TimeTools {id:timePage;objectName:"timeToolsPage";active:win.section===12 && win.phase!=="home";uiScale:win.uiScale;onBackRequested:win.closeApp();alarmEngine:win.alarmBackend;timeSync:win.timeSyncBackend;clockFace:win.clockFace;timeFormat:win.timeFormat
+        MusicPlayer {id:musicPage;objectName:"musicPlayerPage";active:win.section===9 && win.phase!=="home";uiScale:win.uiScale
+            onMediaPlayingChanged:if(mediaPlaying){devicePanel.preferVideo=false;win.pauseOtherMedia(musicPage)}}
+        VideoPlayer {id:videoPage;objectName:"videoPlayerPage";active:win.section===10 && win.phase!=="home";uiScale:win.uiScale;hostWindow:win;onFullscreenChanged:win.videoFullscreen=fullscreen
+            onMediaPlayingChanged:if(mediaPlaying){devicePanel.preferVideo=true;win.pauseOtherMedia(videoPage)}}
+        TvPlayer {id:tvPage;objectName:"tvPlayerPage";active:win.section===11 && win.phase!=="home";uiScale:win.uiScale;hostWindow:win;virtualKeyboard:screenKeyboard;onKeyboardRequested:screenKeyboard.show()
+            onMediaPlayingChanged:if(mediaPlaying){devicePanel.preferVideo=true;win.pauseOtherMedia(tvPage)}}
+        TimeTools {id:timePage;objectName:"timeToolsPage";active:win.section===12 && win.phase!=="home";uiScale:win.uiScale;alarmEngine:win.alarmBackend;timeSync:win.timeSyncBackend;clockFace:win.clockFace;timeFormat:win.timeFormat
             onNotifyRequested:function(title,message,important){win.notify(title,message,important,I18n.t("时间"),"schedule")}
             onAnnounceRequested:function(text){win.announce(text)}
             onKeyboardRequested:if(!screenKeyboard.visible)screenKeyboard.show()}
-        VoiceSettings {id:voicePage;objectName:"voiceSettingsPage";active:win.section===13 && win.phase!=="home";uiScale:win.uiScale;onBackRequested:win.closeApp();hostWindow:win}
+        VoiceSettings {id:voicePage;objectName:"voiceSettingsPage";active:win.section===13 && win.phase!=="home";uiScale:win.uiScale;hostWindow:win}
         // 播报输出设备：跟随系统（默认）或固定到某个 Qt Multimedia 输出设备。
         Popup {
             id:audioOutputPopup
@@ -6277,7 +6287,7 @@ ApplicationWindow {
                 }
             }
         }
-        WeatherTools {id:weatherPage;objectName:"weatherToolsPage";active:win.section===14 && win.phase!=="home";uiScale:win.uiScale;onBackRequested:win.closeApp();weatherEngine:weatherEngineBackend
+        WeatherTools {id:weatherPage;objectName:"weatherToolsPage";active:win.section===14 && win.phase!=="home";uiScale:win.uiScale;weatherEngine:weatherEngineBackend
             onKeyboardRequested:if(!screenKeyboard.visible)screenKeyboard.show()
             onAnnounceRequested:function(text){win.announce(text)}}
             }
@@ -6353,6 +6363,34 @@ ApplicationWindow {
                 }
             }
         }
+    }
+    // 分屏：右侧独立页面实例。挂在窗口层（与 appShell 同级），不受应用窗口的
+    // 窗口化内边距影响，永远贴右半屏；z 高于 appShell、低于 Overlay 里的弹窗。
+    Item {
+        id:splitPane
+        objectName:"splitPane"
+        visible:win.splitActive && !win.videoFullscreen && !win.webFullscreen
+        anchors.top:parent.top
+        anchors.bottom:parent.bottom
+        anchors.right:parent.right
+        width:win.width/2
+        z:50
+        Rectangle {anchors.fill:parent;color:Theme.background}
+        Item {
+            id:splitBar
+            anchors.left:parent.left;anchors.right:parent.right;anchors.top:parent.top
+            height:Theme.hit
+            Label {anchors.left:parent.left;anchors.leftMargin:Theme.space2;anchors.verticalCenter:parent.verticalCenter
+                text:win.splitTitle;color:Theme.surfaceInk;font.pixelSize:Theme.fontState;font.weight:Font.DemiBold}
+            IconButton {objectName:"splitCloseButton";anchors.right:parent.right;iconName:"close";label:I18n.t("关闭分屏");onClicked:win.closeSplit()}
+        }
+        Loader {
+            id:splitLoader
+            anchors.left:parent.left;anchors.right:parent.right;anchors.top:splitBar.bottom;anchors.bottom:parent.bottom
+            source:win.splitActive?win.splitUrl(win.splitRoute):""
+            onLoaded:{win.wireSplitPage(item); if(item && item.backRequested) item.backRequested.connect(win.closeSplit)}
+        }
+        Rectangle {anchors.left:parent.left;anchors.top:parent.top;anchors.bottom:parent.bottom;width:1;color:Theme.outlineVariant}
     }
     WebEngineProfile {
         id:terminalViperProfile;objectName:"terminalViperProfile"

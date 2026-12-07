@@ -231,10 +231,10 @@ Item {
                                 anchors.fill:parent
                                 radius:Theme.shapeExtraLarge
                                 // M3：靠 tonal 分层，不再给每张卡描边；只在当前页保留焦点描边。
-                                property int outlineWidth:0
+                                property int outlineWidth:1
                               color:efficientRendering?Theme.surfaceContainerLow:Qt.rgba(Theme.surfaceContainerLow.r,Theme.surfaceContainerLow.g,Theme.surfaceContainerLow.b,0.9)
                                 border.width:outlineWidth
-                                border.color:Theme.accent
+                                border.color:Theme.outlineVariant
                             }
                             BlurItem {
                                 objectName:"launcherCardBlur"

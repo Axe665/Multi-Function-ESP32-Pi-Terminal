@@ -70,22 +70,8 @@ Item {
         if (root.hostWindow) root.hostWindow.openVoiceTestConfirm()
     }
 
-    PageHeader {
-        id: header
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.top: parent.top
-        showBack: true
-        onBackClicked: root.backRequested()
-        title: I18n.t("语音音色")
-        subtitle: root.currentName
-    }
-
     Flickable {
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.top: header.bottom
-        anchors.bottom: parent.bottom
+        anchors.fill: parent
         contentWidth: width
         contentHeight: column.implicitHeight
         clip: true

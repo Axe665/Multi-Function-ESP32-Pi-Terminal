@@ -606,9 +606,9 @@ Item {
                     RowLayout {
                         objectName:"lyricsPlaybackControls"
                         Layout.alignment: Qt.AlignHCenter
-                        IconButton { iconName: "arrow_back"; label: I18n.t("上一首"); onClicked: root.navigatePlayback(-1, false) }
+                        IconButton { iconName: "skip_previous"; label: I18n.t("上一首"); onClicked: root.navigatePlayback(-1, false) }
                         IconButton { iconName: audioPlayer.playbackState === MediaPlayer.PlayingState ? "pause" : "play_arrow"; filled: true; accentColor: "#1ed760"; label: I18n.t("播放/暂停"); enabled: !root.onlineLoading && !root.seekCacheSourceSwap && audioPlayer.source.toString() !== ""; onClicked: audioPlayer.playbackState === MediaPlayer.PlayingState ? audioPlayer.pause() : audioPlayer.play() }
-                        IconButton { iconName: "arrow_forward"; label: I18n.t("下一首"); onClicked: root.navigatePlayback(1, false) }
+                        IconButton { iconName: "skip_next"; label: I18n.t("下一首"); onClicked: root.navigatePlayback(1, false) }
                     }
                 }
                 ListView {
@@ -661,32 +661,6 @@ Item {
         id: playerLayout
         x:0;y:0;width:root.contentViewport.width;height:root.contentViewport.height
         spacing: root.compact ? 4 * root.uiScale : Theme.space2
-
-        // 页内标题行：不再依赖宿主应用栏。窄宽时把资料库模式切换收进右侧动作。
-        PageHeader {
-            Layout.fillWidth: true
-            title: I18n.t("音乐")
-            showBack: true
-        onBackClicked: root.backRequested()
-            subtitle: root.compact ? "" : (root.mode === "offline" ? root.folderLabel() : I18n.t("网易云音乐"))
-            IconButton {
-                visible: root.compact
-                iconName: root.mode === "offline" ? "cloud" : "folder"
-                label: root.mode === "offline" ? I18n.t("切换到在线音乐") : I18n.t("切换到离线音乐")
-                soft: true
-                onClicked: {
-                    root.autoNetworkMode = false
-                    root.mode = root.mode === "offline" ? "online" : "offline"
-                    if (root.mode === "offline") root.refresh()
-                }
-            }
-            IconButton {
-                visible: root.compact && root.mode === "online" && !!musicService.account
-                iconName: "playlist_play"
-                label: I18n.t("我创建的歌单")
-                onClicked: root.showMyPlaylists("created")
-            }
-        }
 
         // Spotify-inspired library navigation and content surface.
         RowLayout {
@@ -795,6 +769,24 @@ Item {
                             ColumnLayout {
                                 Layout.fillWidth: true; spacing: 2
                                 MusicText { text: root.mode === "offline" ? root.folderLabel() : (root.currentPlaylistName || I18n.t("网易云音乐")); hero: !root.compact; heading: root.compact; Layout.fillWidth: true; maximumLineCount: 1; elide: Text.ElideRight }
+                            }
+                            // 窄宽没有侧栏，模式切换与「我创建的歌单」并入这一行，不再单占 48px。
+                            IconButton {
+                                visible: root.compact
+                                iconName: root.mode === "offline" ? "cloud" : "folder"
+                                label: root.mode === "offline" ? I18n.t("切换到在线音乐") : I18n.t("切换到离线音乐")
+                                soft: true
+                                onClicked: {
+                                    root.autoNetworkMode = false
+                                    root.mode = root.mode === "offline" ? "online" : "offline"
+                                    if (root.mode === "offline") root.refresh()
+                                }
+                            }
+                            IconButton {
+                                visible: root.compact && root.mode === "online" && !!musicService.account
+                                iconName: "playlist_play"
+                                label: I18n.t("我创建的歌单")
+                                onClicked: root.showMyPlaylists("created")
                             }
                             TextField {
                                 visible: root.mode === "offline"
@@ -1002,9 +994,9 @@ Item {
                     anchors.verticalCenter:parent.verticalCenter;spacing:0
                     RowLayout {
                         Layout.alignment: Qt.AlignHCenter
-                        IconButton { iconName: "arrow_back"; label: I18n.t("上一首"); enabled: root.playingQueue.length > 0; onClicked: root.navigatePlayback(-1, false) }
+                        IconButton { iconName: "skip_previous"; label: I18n.t("上一首"); enabled: root.playingQueue.length > 0; onClicked: root.navigatePlayback(-1, false) }
                          IconButton { iconName: audioPlayer.playbackState === MediaPlayer.PlayingState ? "pause" : "play_arrow"; label: root.onlinePaused ? I18n.t("继续播放") : I18n.t("暂停"); filled: true; accentColor: "#1ed760"; enabled: !root.onlineLoading && !root.seekCacheSourceSwap && audioPlayer.source.toString() !== ""; onClicked: audioPlayer.playbackState === MediaPlayer.PlayingState ? audioPlayer.pause() : audioPlayer.play() }
-                        IconButton { iconName: "arrow_forward"; label: I18n.t("下一首"); enabled: root.playingQueue.length > 0; onClicked: root.navigatePlayback(1, false) }
+                        IconButton { iconName: "skip_next"; label: I18n.t("下一首"); enabled: root.playingQueue.length > 0; onClicked: root.navigatePlayback(1, false) }
                     }
                     ProgressBar {
                         visible: root.onlineLoading

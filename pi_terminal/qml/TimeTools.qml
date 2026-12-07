@@ -472,33 +472,18 @@ Item {
             height: root.twoPane ? flick.height : implicitHeight
             spacing: Theme.gap
 
-            // 顶部标题栏 + 分段标签同一行：标题占剩余宽度，段宽封顶，窄屏也不挤压
-            // 卡片高度（365 高的视口上多一行 48 就会把双栏卡片顶出视口）。
-            RowLayout {
+            // 顶部分段标签独占一行，宽度用满；标题由宿主应用栏负责。
+            SegmentedButtons {
+                objectName: "timeTabs"
                 Layout.fillWidth: true
-                spacing: Theme.gap / 2
-
-                PageHeader {
-                    Layout.fillWidth: true
-                    showBack: true
-                onBackClicked: root.backRequested()
-                    title: I18n.t("时间")
-                    subtitle: root.tab === root.tabClock
-                              ? root.clockDate + " " + root.clockWeekday : ""
-                }
-                SegmentedButtons {
-                    objectName: "timeTabs"
-                    Layout.preferredWidth: Math.min(440 * root.uiScale,
-                                                     root.width * (root.compact ? 0.66 : 0.55))
-                    model: [
-                        { key: "clock", title: I18n.t("时钟") },
-                        { key: "timer", title: I18n.t("计时器") },
-                        { key: "stopwatch", title: I18n.t("秒表") },
-                        { key: "alarm", title: I18n.t("闹钟") }
-                    ]
-                    currentIndex: root.tab
-                    onActivated: function(index) { root.setTab(index) }
-                }
+                model: [
+                    { key: "clock", title: I18n.t("时钟") },
+                    { key: "timer", title: I18n.t("计时器") },
+                    { key: "stopwatch", title: I18n.t("秒表") },
+                    { key: "alarm", title: I18n.t("闹钟") }
+                ]
+                currentIndex: root.tab
+                onActivated: function(index) { root.setTab(index) }
             }
 
             // 只实例化当前标签页：Loader 的隐式高度紧跟 item，

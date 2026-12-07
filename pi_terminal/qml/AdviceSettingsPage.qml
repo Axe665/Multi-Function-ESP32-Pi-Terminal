@@ -13,10 +13,9 @@ import QtQuick.Layouts
 // 「网络 → 边与云/连通性」段（EdgeCloudSettings.qml）。配对相关的派生属性与
 // edgePairing / edgeDiscovery 引用随内容一起搬走，本页不再引用这两个上下文属性。
 //
-// 刻意保留的旧接口（删了外部赋值/连接会报 non-existent，现在没有视觉作用）：
-// 1) pickedSection：旧版分类卡字段，新外壳只写 currentIndex；这里只做 <0 归零。
-// 2) open / slidingOut：外部翻 open，页面维持滑出状态位。
-// 3) closeRequested / panelAnimationPicked：留待宿主接入。
+// 页面只对外提供 SettingsPage 顶栏要的三件套：segments / currentIndex /
+// segmentActivated；旧版分类卡的 pickedSection、滑入外壳的 open / slidingOut
+// 都已删掉（面板打开动画仍由 panelAnimationPicked 冒泡给 Main）。
 //
 // 图标：规范 §五禁掉 s_circuit_board / s_psychology / s_settings / s_sync 之后，
 // 本页凡是「图标不说明任何事」的行一律不配图标（iconName 留空）；分段药丸也只留文字。
@@ -26,60 +25,25 @@ Item {
     id: pageRoot
     objectName: "adviceSettingsPage"
 
-    property bool open: false
     property real uiScale: 1
-    // 当前分段（0 运行状态 / 1 本地 AI / 2 网络与接入 / 3 来源说明）。
-    // 名字沿用旧版分类卡字段，实际驱动内容的是 currentIndex。
-    property int pickedSection: 0
-    onPickedSectionChanged: if (pickedSection < 0) pickedSection = 0
-
-    // 顶栏分段按钮的数据源：SettingsPage 顶栏按这个数组渲染药丸。
-    // 药丸只写文字，不再带图标——s_activity / s_psychology / s_info 这几个符号
-    // 用户反馈「完全意义不明」（规范 §五）。
-    // 原第 3 段「网络与接入」已搬到网络分类的「边与云/连通性」段，这里只剩 3 段。
-    readonly property var segments: [
-        { key: "status", title: I18n.t("运行状态"), icon: "s_activity" },
-        { key: "local",  title: I18n.t("本地 AI"),  icon: "s_cpu" },
-        { key: "source", title: I18n.t("来源说明"), icon: "s_link" }
-    ]
     // SettingsPage.pickSegment() 写这里切段。
     property alias currentIndex: segmented.currentIndex
+    // 顶栏分段按钮的数据源：SettingsPage 按这个数组渲染药丸。
+    // 唯一一份定义在 SettingsSegmented 里（分段 + 内容一起），这里只把它透出去，
+    // 不再另写一份只给顶栏用的 segments。
+    readonly property var segments: segmented.segments
     signal segmentActivated(int index)
 
     // 嵌在设置页右栏里：高度由内容决定，外层 Flickable 才能滚到底。
     implicitHeight: segmented.implicitHeight
-    // 关闭时保留一小段滑出动画：visible 由这个显式状态控制，不从 x 推导。
-    property bool slidingOut: false
 
     // keyboardRequested / notifyRequested 两个信号原来只被配对码输入框与配对结果
     // 用到，已随内容搬到 EdgeCloudSettings.qml；本页不再保留，免得出现
     // 「声明了没人发、也没人接」的死接口。
     // 切换了助手面板动画，往上冒泡到 Main（它持有实际生效的属性）。
     signal panelAnimationPicked(string style)
-    // 外层关闭入口：当前没有连接方，保留是为了外部赋值/连接不报 non-existent。
+    // 外层关闭入口：Main 连接了它（窗口级关闭走同一条路径），别删。
     signal closeRequested()
-
-    readonly property int slideMs: 240
-
-    onOpenChanged: {
-        if (open) {
-            slidingOut = false
-        } else if (width > 1) {
-            // 只有确实滑出去过才需要补滑出动画；宽度异常时直接收掉，不要卡在可见态。
-            slidingOut = true
-        }
-    }
-    Timer {
-        id: slideOutTimer
-        interval: pageRoot.slideMs + 40
-        onTriggered: pageRoot.slidingOut = false
-    }
-    Connections {
-        target: pageRoot
-        function onSlidingOutChanged() {
-            if (pageRoot.slidingOut) slideOutTimer.restart()
-        }
-    }
 
     // ------------------------------------------------------------ 运行状态
     readonly property bool linkReady: typeof hypervisorClient !== "undefined"
@@ -626,21 +590,22 @@ Item {
                     title: I18n.t("同步间隔")
                     value: pageRoot.lastSyncText
                     enabled: hypervisorClient.cloudAdviceAvailable
-                    ComboBox {
-                        id: cloudIntervalBox
+                    // 统一走设置页的下拉（SettingsPopupSelect），不再用裸 ComboBox：
+                    // 弹层皮肤、选中打勾、滚动都在组件里，和静默时段一致。
+                    SettingsPopupSelect {
                         objectName: "adviceCloudIntervalBox"
                         width: 132 * pageRoot.uiScale
-                        height: Theme.hit
-                        model: pageRoot.cloudIntervalLabels
+                        label: I18n.t("同步间隔")
+                        options: pageRoot.cloudIntervalLabels.map(function(text) {
+                            return { label: text }
+                        })
                         // 自动同步关掉时这个值没有意义，只禁下拉，行标题保持可读。
                         enabled: pageRoot.cloudUsable && hypervisorClient.cloudAdviceAuto
-                        onActivated: hypervisorClient.cloudAdviceIntervalMin =
-                                     pageRoot.cloudIntervalOptions[currentIndex]
-                        Binding {
-                            target: cloudIntervalBox
-                            property: "currentIndex"
-                            value: pageRoot.cloudIntervalIndex(hypervisorClient.cloudAdviceIntervalMin)
-                            restoreMode: Binding.RestoreNone
+                        // 档位之外的当前值由 cloudIntervalIndex 落回 30 分钟档。
+                        currentIndex: pageRoot.cloudIntervalIndex(hypervisorClient.cloudAdviceIntervalMin)
+                        onActivated: function(index) {
+                            hypervisorClient.cloudAdviceIntervalMin =
+                                pageRoot.cloudIntervalOptions[index]
                         }
                     }
                 }

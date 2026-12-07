@@ -92,7 +92,7 @@ ColumnLayout {
                 Button {required property var modelData; text:modelData.text;implicitWidth:48;implicitHeight:48;enabled:root.rich;font.bold:modelData.action==="bold";font.italic:modelData.action==="italic";font.underline:modelData.action==="underline";Accessible.name:I18n.t(modelData.name);onClicked:root.apply(modelData.action)}
             }
             ComboBox {model:[I18n.t("左对齐"),I18n.t("居中"),I18n.t("右对齐")];implicitWidth:120;implicitHeight:48;enabled:root.rich;Accessible.name:I18n.t("段落对齐");onActivated:root.apply("align",[1,4,2][currentIndex])}
-            Button {text:"• ≡";implicitHeight:48;implicitWidth:48;enabled:root.rich;Accessible.name:I18n.t("项目符号");onClicked:root.apply("list")}
+            IconButton {iconName:"view_list";label:I18n.t("项目符号");enabled:root.rich;onClicked:root.apply("list")}
             ComboBox {model:[I18n.t("墨色"),I18n.t("红色")];implicitWidth:100;implicitHeight:48;enabled:root.rich;Accessible.name:I18n.t("文字颜色");onActivated:root.apply("color",currentIndex)}
         }
     }

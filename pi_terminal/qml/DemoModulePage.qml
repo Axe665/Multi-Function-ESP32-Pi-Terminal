@@ -31,7 +31,8 @@ Item {
                 Layout.preferredWidth: 12 * Theme.scaleFactor
                 Layout.preferredHeight: width
                 radius: width / 2
-                color: "#4fd4a4"
+                // 已连接状态点：走 pastel 语义色，不再写死 #4fd4a4。
+                color: Theme.pastel
             }
             CarText {
                 Layout.fillWidth: true

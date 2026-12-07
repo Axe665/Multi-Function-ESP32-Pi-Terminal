@@ -10,8 +10,9 @@ import QtQuick.Layouts
 // 所有“是否需要向导 / 恢复码 / 创建结果 / 自动登录”都在 OnboardingController，
 // 本文件只做步骤编排与视觉。
 //
-// 版式：≥900 宽时左栏「品牌 + 步骤号」固定，右侧内容卡片；窄屏收成单列，
-// 步骤号并到顶部进度条里。
+// 版式：≥900*scaleFactor 时左栏「品牌 + 五个带名字的步骤」固定，右侧一张
+// 按内容自适应高度的卡片（按钮行在卡片底部）；窄屏收成单列，进度由顶部
+// ProgressHeader 承担。电源入口固定在右上角，不压卡片也不压按钮。
 Item {
     id: wizard
     objectName: "onboardingWizard"
@@ -24,33 +25,67 @@ Item {
     // 同一套语义——向导以前没接这个信号，按钮点了既不关避让、图标也不变。
     property bool keyboardAvoidEnabled: true
 
-    // 两栏判定：左栏固定宽度，右栏内容有上限，窄屏才退回单列。
-    readonly property bool wide: wizard.width >= 900
+    // 两栏判定要乘缩放：1024×600（0.75）下断点是 675，仍走两栏；
+    // 原来写死 900，缩放一开就把 1024 判成窄屏。
+    readonly property bool wide: wizard.width >= 900 * Theme.scaleFactor
     readonly property real railWidth: 250 * Theme.scaleFactor
+    // 左栏圆点直径与行高：圆点里的数字/勾用 fontLabel，行高按 fontState 撑开。
+    readonly property real railDot: Math.max(24, 30 * Theme.scaleFactor)
+    readonly property real railRowHeight: Math.max(wizard.railDot + Theme.space2, Theme.fontState * 1.5)
     readonly property real cardPadding: wizard.wide ? Theme.space5 : Theme.space4
-    readonly property real contentWidth: Math.max(0, wizard.wide
-        ? Math.min(760, wizard.width - wizard.railWidth - Theme.margin * 3)
-        : wizard.width - Theme.margin * 2)
+    // 卡片宽度：两栏时先给左栏（含它右侧的分栏间距）和两侧边距留位，再封顶 760。
+    readonly property real contentWidth: Math.max(0, Math.min(760, wizard.width
+        - (wizard.wide ? wizard.railWidth + Theme.space5 : 0) - Theme.margin * 2))
+    // 两栏时「栏 + 间距 + 卡片」整块居中：两侧外边距因此永远相等
+    // （1024 下各 29.25，单列时就是 Theme.margin）。
     readonly property real contentX: wizard.wide
-        ? Theme.margin * 2 + wizard.railWidth
+        ? (wizard.width - wizard.railWidth - Theme.space5 - wizard.contentWidth) / 2
+          + wizard.railWidth + Theme.space5
         : (wizard.width - wizard.contentWidth) / 2
 
     readonly property var stepFiles: [
         "WelcomeStep.qml", "AdminStep.qml", "RecoveryStep.qml", "NetworkStep.qml", "DoneStep.qml"
     ]
+    function stepTitle(index) {
+        switch (index) {
+        case 0: return I18n.t("欢迎")
+        case 1: return I18n.t("管理员")
+        case 2: return I18n.t("恢复码")
+        case 3: return I18n.t("网络")
+        default: return I18n.t("完成")
+        }
+    }
 
+    // 纵向刻度（1024×600 / 0.75）：headerY 18，顶部一条 48（宽屏只有电源按钮，
+    // 窄屏是 ProgressHeader），contentTop 78，contentBottom 582，可用高 504。
     // 全屏向导按屏幕高度定位，不乘界面缩放：缩放只影响字号与热区，
     // 若纵向坐标也乘 0.75，底部按钮会被顶到软键盘（y≈256-524）里。
-    readonly property real headerY: wizard.wide ? Theme.margin : Theme.space4
-    readonly property real contentTop: wizard.headerY + header.implicitHeight + Theme.space4
-    // 底部按钮占一条 48 高的带子，卡片与它之间留 Theme.margin。
-    readonly property real contentBottom: wizard.height - Theme.hit - Theme.margin * 2
+    readonly property real headerY: Theme.margin
+    readonly property real headerHeight: wizard.wide ? Theme.hit : header.implicitHeight
+    readonly property real headerBottom: wizard.headerY + wizard.headerHeight
+    readonly property real contentTop: wizard.headerBottom + Theme.space4
+    readonly property real contentBottom: wizard.height - Theme.margin
+    // 步骤内容实际高度：多数步骤根 Item 没写 implicitHeight（只有 NetworkStep 写了），
+    // 没写就退回子项包围盒，卡片才能真正按内容长。
+    readonly property real stepContentHeight: {
+        const it = stepLoader.item
+        if (!it) return 0
+        return it.implicitHeight > 0 ? it.implicitHeight : it.childrenRect.height
+    }
+    // 卡片 = 内容 + 上下内边距 + 按钮行，最多占满可用高度；再多就在卡片里滚动。
+    readonly property real cardHeight: Math.min(
+        wizard.stepContentHeight + wizard.cardPadding * 2 + Theme.space4 + Theme.hit,
+        Math.max(0, wizard.contentBottom - wizard.contentTop))
+    // 卡片在可用区里垂直居中；内容撑满时自然贴顶。
+    readonly property real cardY: wizard.contentTop + Math.max(0,
+        (wizard.contentBottom - wizard.contentTop - wizard.cardHeight) / 2)
     readonly property real keyboardTopY: onboardKeyboard.visible ? onboardKeyboard.y : 1e9
-    // 键盘上沿压到卡片底部时整块内容上移，最多移到标题下面。
+    // 键盘上沿压到卡片底部时整块内容上移，但卡片顶不许越过标题底边：
+    // 上限就是卡片到 headerBottom 的距离（卡片撑满时 = contentTop - headerHeight）。
     readonly property real contentShift: {
         if (wizard.keyboardTopY >= 1e9 || !wizard.keyboardAvoidEnabled) return 0
-        const overlap = wizard.contentBottom - wizard.keyboardTopY + 12
-        return Math.max(0, Math.min(wizard.contentTop, overlap))
+        const overlap = wizard.cardY + wizard.cardHeight - wizard.keyboardTopY + Theme.space3
+        return Math.max(0, Math.min(Math.max(0, wizard.cardY - wizard.headerBottom), overlap))
     }
 
     function goTo(index) {
@@ -84,14 +119,15 @@ Item {
         onWheel: function(wheel) { wheel.accepted = true }
     }
 
-    // 左栏：品牌 + 步骤号。窄屏隐藏，步骤进度由顶部 ProgressHeader 承担。
+    // 左栏：品牌 + 五个带名字的步骤。窄屏隐藏，进度由顶部 ProgressHeader 承担。
+    // 步骤只做状态展示，不可点（切换仍只走各步自己的主按钮）。
     Item {
         id: rail
         visible: wizard.wide
         x: Theme.margin
-        y: wizard.contentTop
+        y: wizard.headerY
         width: wizard.railWidth
-        height: Math.max(0, wizard.contentBottom - wizard.contentTop)
+        height: Math.max(0, wizard.contentBottom - wizard.headerY)
 
         Column {
             width: parent.width
@@ -99,6 +135,7 @@ Item {
 
             RowLayout {
                 width: parent.width
+                height: Theme.hit
                 spacing: Theme.space3
 
                 MaterialIcon {
@@ -118,53 +155,75 @@ Item {
                 }
             }
 
-            // 步骤号：一圈一个数字，当前实心、已完成描边、未开始灰底。
+            // 步骤列表：圆点 + 名字。当前步实心高亮，已完成用勾，未开始灰底。
             Item {
                 id: stepList
                 width: parent.width
-                implicitHeight: stepRows.implicitHeight
-                height: implicitHeight
+                height: stepRows.height
 
+                // 竖向连接线：从第一个圆点到最后一个圆点，压在所有圆点下面。
                 Rectangle {
-                    x: 14 * Theme.scaleFactor - width / 2
-                    y: 14 * Theme.scaleFactor
+                    x: wizard.railDot / 2 - 1
+                    y: wizard.railDot / 2
                     width: 2
-                    height: Math.max(0, stepList.height - 28 * Theme.scaleFactor)
+                    height: Math.max(0, stepList.height - wizard.railDot)
                     color: Theme.outlineVariant
                 }
 
                 Column {
                     id: stepRows
                     width: parent.width
-                    spacing: Theme.space4
+                    spacing: Theme.space3
 
                     Repeater {
                         model: wizard.stepFiles.length
-                        delegate: Row {
+                        delegate: Item {
                             id: stepRow
                             required property int index
                             readonly property bool current: stepRow.index === wizard.step
                             readonly property bool done: stepRow.index < wizard.step
-                            spacing: Theme.space3
+                            width: stepRows.width
+                            height: wizard.railRowHeight
 
                             Rectangle {
-                                width: 28 * Theme.scaleFactor
+                                id: stepDot
+                                width: wizard.railDot
                                 height: width
                                 radius: width / 2
+                                anchors.verticalCenter: parent.verticalCenter
                                 color: stepRow.current ? Theme.primary
                                      : stepRow.done ? Theme.primaryContainer
                                                     : Theme.surfaceContainerHigh
                                 border.width: stepRow.done ? 1 : 0
                                 border.color: Theme.primary
 
+                                MaterialIcon {
+                                    anchors.centerIn: parent
+                                    width: parent.width * 0.6
+                                    height: width
+                                    visible: stepRow.done
+                                    name: "check"
+                                    tint: Theme.primary
+                                }
                                 CarText {
                                     anchors.centerIn: parent
+                                    visible: !stepRow.done
                                     text: String(stepRow.index + 1)
                                     fontPixelSize: Theme.fontLabel
-                                    color: stepRow.current ? Theme.primaryInk
-                                         : stepRow.done ? Theme.primary
-                                                        : Theme.onSurfaceVariant
+                                    color: stepRow.current ? Theme.primaryInk : Theme.onSurfaceVariant
                                 }
+                            }
+
+                            CarText {
+                                anchors.left: stepDot.right
+                                anchors.leftMargin: Theme.space3
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: wizard.stepTitle(stepRow.index)
+                                fontPixelSize: Theme.fontState
+                                color: stepRow.current ? Theme.foreground : Theme.onSurfaceVariant
+                                font.weight: stepRow.current ? Font.DemiBold : Font.Normal
+                                elide: Text.ElideRight
                             }
                         }
                     }
@@ -173,11 +232,14 @@ Item {
         }
     }
 
+    // 顶部进度条只在窄屏出现：宽屏由左栏的五个步骤承担，两处都画就是重复。
     ProgressHeader {
         id: header
+        visible: !wizard.wide
         x: wizard.contentX
         y: wizard.headerY
-        width: wizard.contentWidth
+        // 右上角要留给电源按钮，进度条不能压到它。
+        width: Math.max(0, wizard.contentWidth - Theme.hit - Theme.space3)
         step: wizard.step
         total: wizard.stepFiles.length
     }
@@ -212,14 +274,14 @@ Item {
         }
     }
 
-    // 内容区：一张 SurfaceCard 托底，里面是可滚动步骤页。
-    // NetworkStep 这类步骤的内容本来就超过可视高度，没有 clip 会画到外面压住按钮。
+    // 内容区：一张按内容自适应高度的 SurfaceCard，步骤页可滚动，按钮行在卡片底部。
+    // NetworkStep 这类步骤的内容本来就超过可用高度，没有 clip 会画到卡片外面。
     Item {
         id: contentArea
         x: wizard.contentX
-        y: wizard.contentTop - wizard.contentShift
+        y: wizard.cardY - wizard.contentShift
         width: wizard.contentWidth
-        height: Math.max(240, wizard.contentBottom - wizard.contentTop)
+        height: wizard.cardHeight
 
         SurfaceCard {
             anchors.fill: parent
@@ -228,8 +290,13 @@ Item {
 
         Flickable {
             id: stepScroll
-            anchors.fill: parent
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
             anchors.margins: wizard.cardPadding
+            // 高度 = 卡片 − 上下内边距 − 按钮行 − 按钮行上方的间距。
+            height: Math.max(0, wizard.cardHeight - wizard.cardPadding * 2
+                                - Theme.hit - Theme.space4)
             clip: true
             contentWidth: width
             contentHeight: stepLoader.height
@@ -240,45 +307,49 @@ Item {
                 id: stepLoader
                 width: stepScroll.width
                 // 步骤内容多高就多高，最少撑满可视区。
-                height: Math.max(stepScroll.height, item && item.implicitHeight ? item.implicitHeight : 0)
+                height: Math.max(stepScroll.height, wizard.stepContentHeight)
                 source: wizard.stepFiles[wizard.step]
                 onLoaded: {
                     if (item) item.wizard = wizard
                 }
             }
         }
-    }
 
-    RowLayout {
-        x: wizard.contentX
-        y: wizard.height - Theme.hit - Theme.margin
-        width: wizard.contentWidth
-        height: Theme.hit
-        spacing: Theme.gap
+        // 按钮行：返回在左，主操作贴右。进卡片底部，不再和电源按钮抢同一条边。
+        RowLayout {
+            id: cardFooter
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            anchors.leftMargin: wizard.cardPadding
+            anchors.rightMargin: wizard.cardPadding
+            anchors.bottomMargin: wizard.cardPadding
+            height: Theme.hit
+            spacing: Theme.space3
 
-        M3Button {
-            variant: "text"
-            text: I18n.t("返回")
-            visible: stepLoader.item ? stepLoader.item.canGoBack : false
-            onClicked: wizard.goTo(wizard.step - 1)
-        }
-        Item { Layout.fillWidth: true }
-        // 主操作：唯一的 filled 按钮。
-        M3Button {
-            variant: "filled"
-            text: stepLoader.item ? stepLoader.item.primaryLabel : ""
-            enabled: stepLoader.item ? stepLoader.item.primaryEnabled : false
-            onClicked: {
-                if (stepLoader.item) stepLoader.item.primaryAction()
+            M3Button {
+                variant: "text"
+                text: I18n.t("返回")
+                visible: stepLoader.item ? stepLoader.item.canGoBack : false
+                onClicked: wizard.goTo(wizard.step - 1)
+            }
+            Item { Layout.fillWidth: true }
+            // 主操作：唯一的 filled 按钮。
+            M3Button {
+                variant: "filled"
+                text: stepLoader.item ? stepLoader.item.primaryLabel : ""
+                enabled: stepLoader.item ? stepLoader.item.primaryEnabled : false
+                onClicked: {
+                    if (stepLoader.item) stepLoader.item.primaryAction()
+                }
             }
         }
     }
 
-    // 电源入口：破坏性操作，二次确认；不打断当前步骤。
+    // 电源入口：破坏性操作，二次确认；固定在右上角，与顶部同高。
     IconButton {
-        anchors.right: parent.right
-        anchors.bottom: parent.bottom
-        anchors.margins: Theme.margin
+        x: wizard.contentX + wizard.contentWidth - width
+        y: wizard.headerY
         iconName: "power"
         label: I18n.t("电源")
         onClicked: powerDialog.open()

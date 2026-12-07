@@ -236,23 +236,25 @@ Item {
         // Library: choose first, then enter a dedicated playback surface.
         ColumnLayout {
             spacing: root.compact ? 4 * root.uiScale : Theme.gap / 2
-            PageHeader {
-                Layout.fillWidth: true
-                Layout.leftMargin: root.compact ? Theme.gap / 2 : Theme.gap
-                Layout.rightMargin: root.compact ? Theme.gap / 2 : Theme.gap
-                title: root.compact && root.folder ? root.folder.split("/").pop() : I18n.t("视频库")
-                showBack: true
-                onBackClicked: root.backRequested()
-                subtitle: root.compact ? "" : (root.folder || I18n.t("选择要播放的视频"))
-                IconButton { iconName: "arrow_back"; label: I18n.t("上一级"); enabled: root.folder !== ""; onClicked: root.parentFolder() }
-                IconButton { iconName: "refresh"; label: I18n.t("刷新视频列表"); onClicked: root.refresh() }
-            }
             Rectangle {
                 Layout.fillWidth: true; Layout.fillHeight: true
                 Layout.leftMargin: root.compact ? Theme.gap / 2 : Theme.gap; Layout.rightMargin: root.compact ? Theme.gap / 2 : Theme.gap; Layout.bottomMargin: root.compact ? Theme.gap / 2 : Theme.gap
                 radius: Theme.shapeExtraLarge; color: Theme.surfaceContainerLow; clip: true
                 ColumnLayout {
                     anchors.fill: parent; anchors.margins: root.compact ? Theme.gap / 2 : Theme.gap; spacing: root.compact ? 4 * root.uiScale : Theme.gap / 2
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: Theme.hit
+                        spacing: Theme.gap / 2
+                        CarText {
+                            text: root.folder || I18n.t("视频库")
+                            heading: true
+                            Layout.fillWidth: true; Layout.minimumWidth: 0
+                            maximumLineCount: 1; elide: Text.ElideMiddle
+                        }
+                        IconButton { iconName: "arrow_back"; label: I18n.t("上一级"); enabled: root.folder !== ""; onClicked: root.parentFolder() }
+                        IconButton { iconName: "refresh"; label: I18n.t("刷新视频列表"); onClicked: root.refresh() }
+                    }
                     ListView {
                         id: videoList
                         objectName: "videoFileList"

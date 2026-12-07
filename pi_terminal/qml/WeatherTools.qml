@@ -184,20 +184,26 @@ Item {
             width: flick.width
             spacing: Theme.gap
 
-            // ------------------------------------------------------ 顶部标题栏
-            // 页内标题 + 本页动作（地点切换 / 地点列表 / 播报 / 刷新）。
-            PageHeader {
-                id: header
+            // ------------------------------------------------------ 顶部状态栏
+            // 地点名 + 更新时间/状态与 5 个动作同一行；窄宽时略去状态文字。
+            RowLayout {
                 Layout.fillWidth: true
-                showBack: true
-                onBackClicked: root.backRequested()
-                title: root.place ? root.place.name : I18n.t("天气")
-                subtitle: {
-                    if (!root.place) return I18n.t("正在读取地点")
-                    const parts = [WeatherMath.placeLabel(root.place)]
-                    if (root.engine && root.engine.loading) parts.push(I18n.t("更新中…"))
-                    else if (root.updatedLabel() !== "") parts.push(root.updatedLabel())
-                    return parts.join(" ")
+                spacing: Theme.gap / 2
+
+                CarText {
+                    text: root.place ? root.place.name : I18n.t("天气")
+                    fontPixelSize: Theme.fontState
+                    Layout.fillWidth: true; Layout.minimumWidth: 0
+                    maximumLineCount: 1; elide: Text.ElideRight
+                }
+                CarText {
+                    visible: !root.compact && text !== ""
+                    text: root.place
+                          ? (root.engine && root.engine.loading ? I18n.t("更新中…") : root.updatedLabel())
+                          : I18n.t("正在读取地点")
+                    subdued: true
+                    Layout.fillWidth: !root.compact; Layout.minimumWidth: 0
+                    maximumLineCount: 1; elide: Text.ElideRight
                 }
 
                 IconButton {

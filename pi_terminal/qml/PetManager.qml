@@ -128,12 +128,12 @@ Dialog {
             Layout.leftMargin: root.compact ? 12 : 24
             Layout.rightMargin: 12
             Layout.preferredHeight: root.shortScreen ? 48 : 64
-            ToolButton {
+            IconButton {
                 objectName: "petManagerBack"
                 visible: root.compact && root.showModels
                 implicitWidth: 48; implicitHeight: 48
-                icon.source: "qrc:/icons/material/light/arrow_back.svg"
-                Accessible.name: root.t("返回角色列表")
+                iconName: "arrow_back"
+                label: root.t("返回角色列表")
                 onClicked: root.showModels=false
             }
             ColumnLayout {
@@ -145,20 +145,20 @@ Dialog {
                     color: root.secondaryInk; font.pixelSize: root.fsCaption
                 }
             }
-            ToolButton {
+            IconButton {
                 objectName:"petManagerMaximize"
                 visible:!root.compact
                 implicitWidth:48;implicitHeight:48
-                icon.source:root.maximized?"qrc:/icons/material/light/close_fullscreen.svg":"qrc:/icons/material/light/fullscreen.svg"
-                Accessible.name:root.t("最大化/恢复窗口")
+                iconName:root.maximized?"close_fullscreen":"fullscreen"
+                label:root.t("最大化/恢复窗口")
                 onClicked:root.maximized=!root.maximized
             }
-            ToolButton {
+            IconButton {
                 objectName:"petManagerCompactFilters"
                 visible:root.shortScreen
                 implicitWidth:48;implicitHeight:48
-                icon.source:"qrc:/icons/material/light/tune.svg"
-                Accessible.name:root.t("模型下载状态筛选")
+                iconName:"tune"
+                label:root.t("模型下载状态筛选")
                 onClicked:compactFilters.open()
                 Menu {
                     id:compactFilters;objectName:"petDownloadStatusMenu"
@@ -176,19 +176,20 @@ Dialog {
                     }
                 }
             }
-            ToolButton {
+            IconButton {
                 objectName:"petManagerSize"
                 implicitWidth:48;implicitHeight:48
-                icon.source:"qrc:/icons/material/light/zoom_in.svg"
+                iconName:"zoom_in"
+                // label 即 ToolTip 文案；Accessible.name 沿用原可读标签
+                label:root.t("角色大小")+"，"+Math.round(library.sizeMultiplier*100)+"%"
                 Accessible.name:root.t("大小与画质")
-                ToolTip.visible:hovered;ToolTip.text:root.t("角色大小")+"，"+Math.round(library.sizeMultiplier*100)+"%"
                 onClicked:sizeDialog.open()
             }
-            ToolButton {
+            IconButton {
                 objectName: "petManagerClose"
                 implicitWidth: 48; implicitHeight: 48
-                icon.source: "qrc:/icons/material/light/close.svg"
-                Accessible.name: root.t("关闭")
+                iconName: "close"
+                label: root.t("关闭")
                 onClicked: root.close()
             }
         }
@@ -213,17 +214,18 @@ Dialog {
                     color: root.secondaryInk; font: search.font; elide: Text.ElideRight; z: 1
                 }
                 Image { x:16; anchors.verticalCenter:parent.verticalCenter; width:24;height:24;source:"qrc:/icons/material/light/search.svg" }
-                ToolButton {
+                IconButton {
                     anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
-                    width:48;height:48;visible:search.text!=="";icon.source:"qrc:/icons/material/light/close.svg"
-                    Accessible.name: root.t("清除搜索");onClicked: search.clear()
+                    width:48;height:48;visible:search.text!==""
+                    iconName:"close"
+                    label: root.t("清除搜索");onClicked: search.clear()
                 }
             }
-            ToolButton {
+            IconButton {
                 objectName:"petManagerKeyboard"
                 implicitWidth:48;implicitHeight:48;focusPolicy:Qt.NoFocus
-                icon.source:"qrc:/icons/material/light/keyboard.svg"
-                Accessible.name:root.t("打开屏幕键盘")
+                iconName:"keyboard"
+                label:root.t("打开屏幕键盘")
                 onClicked:{search.forceActiveFocus();root.keyboardRequested()}
             }
             ToolButton {

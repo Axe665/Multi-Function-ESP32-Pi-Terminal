@@ -2382,7 +2382,7 @@ Item {
                     onClicked: page.avatarFolder = ""
                 }
                 IconButton {
-                    iconName: "s_chevron_left"
+                    iconName: "arrow_back"
                     label: I18n.t("上一级")
                     enabled: page.avatarFolder !== ""
                     onClicked: {

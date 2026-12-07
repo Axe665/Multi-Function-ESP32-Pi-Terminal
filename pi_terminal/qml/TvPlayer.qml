@@ -431,22 +431,6 @@ Item {
         anchors.margins: root.fullscreen ? 0 : Theme.gap * 0.6
         spacing: root.fullscreen ? 0 : Theme.gap * 0.4
 
-        // 页内标题行：全屏时让位给画面；返回仍由宿主应用栏负责。
-        PageHeader {
-            visible: !root.fullscreen
-            Layout.fillWidth: true
-            title: I18n.t("网络电视")
-            showBack: true
-        onBackClicked: root.backRequested()
-            subtitle: root.compact ? "" : (root.currentName !== "" ? root.currentName : root.drilldownTitle)
-            IconButton { iconName: "keyboard_tv"; label: I18n.t("打开屏幕键盘"); onClicked: root.toggleKeyboard() }
-            IconButton {
-                iconName: root.fullscreen ? "close_fullscreen" : "fullscreen"
-                label: root.fullscreen ? I18n.t("退出全屏") : I18n.t("全屏播放")
-                onClicked: root.setFullscreen(!root.fullscreen)
-            }
-        }
-
         RowLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true

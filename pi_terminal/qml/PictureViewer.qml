@@ -35,7 +35,7 @@ Dialog {
             IconButton { iconName: "arrow_forward"; label: I18n.t("下一张"); enabled: root.pictures.length > 1; onClicked: root.step(1) }
             IconButton { iconName: "zoom_out"; label: I18n.t("缩小"); onClicked: root.zoom = Math.max(0.25, root.zoom / 1.25) }
             IconButton { iconName: "zoom_in"; label: I18n.t("放大"); onClicked: root.zoom = Math.min(8, root.zoom * 1.25) }
-            IconButton { iconName: "fullscreen"; label: I18n.t("适应窗口"); onClicked: root.resetView() }
+            IconButton { iconName: "crop_square"; label: I18n.t("适应窗口"); onClicked: root.resetView() }
             IconButton { iconName: "refresh"; label: I18n.t("旋转"); onClicked: root.angle = (root.angle + 90) % 360 }
             CarText { text: Math.round(root.zoom * 100) + "%"; Layout.fillWidth: true }
         }

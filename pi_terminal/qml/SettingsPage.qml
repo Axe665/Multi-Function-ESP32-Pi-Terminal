@@ -185,7 +185,7 @@ Item {
             IconButton {
                 objectName: "settingsListBack"
                 visible: page.listMode && page.listDetailOpen
-                iconName: "s_chevron_left"
+                iconName: "arrow_back"
                 label: I18n.t("返回设置列表")
                 onClicked: page.listDetailOpen = false
             }
@@ -273,7 +273,7 @@ Item {
                 objectName: "settingsPaneToggle"
                 // 列表模式下没有左栏可收，这两个按钮都不出现。
                 visible: !page.listMode && page.paneMode !== "hidden"
-                iconName: "s_chevron_left"
+                iconName: "arrow_back"
                 label: page.paneMode === "expanded" ? I18n.t("收起为图标") : I18n.t("收起分类栏")
                 onClicked: page.cyclePane()
             }

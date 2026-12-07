@@ -189,9 +189,10 @@ Popup {
                     onClicked: { keyboard.finishComposition(); keyboard.chineseMode = !keyboard.chineseMode }
                 }
                 KeyboardKey {
-                    text: "⌫"; Accessible.name: I18n.t("退格")
+                    text: ""; Accessible.name: I18n.t("退格")
                     implicitWidth:64;implicitHeight:48;font.pixelSize:16
                     onClicked: keyboard.backspace()
+                    MaterialIcon {anchors.centerIn:parent;width:24;height:24;name:"backspace";tint:Theme.onSurface}
                 }
                 KeyboardKey {
                     text:I18n.t("空格");Layout.fillWidth:true;implicitHeight:48;font.pixelSize:16
