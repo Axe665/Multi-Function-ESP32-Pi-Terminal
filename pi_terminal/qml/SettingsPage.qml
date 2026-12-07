@@ -217,7 +217,7 @@ Item {
                     height: Math.max(30, 40 * Theme.scaleFactor)
                     radius: Theme.shapeFull
                     // M3 分段按钮：选中用 secondary-container，不再用强调色实心。
-                    color: picked ? Theme.secondaryContainer : Theme.surface
+                    color: picked ? Theme.primaryContainer : Theme.surface
                     border.color: Theme.outlineVariant
                     border.width: picked ? 0 : 1
                     opacity: unavailable ? 0.38 : 1
