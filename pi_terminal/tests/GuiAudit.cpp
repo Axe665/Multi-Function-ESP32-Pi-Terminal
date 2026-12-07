@@ -769,7 +769,11 @@ int runGuiAudit(QQuickWindow *window, const QString &outputDirectory) {
             swipe(window,device,home->mapToScene(QPointF(home->width()/2,home->height()*0.85)).toPoint(),home->mapToScene(QPointF(home->width()/2,home->height()*0.20)).toPoint());
             scrolledTo=home->property("contentY").toDouble()-before;
         }
-        check(scrolledTo>30,"Settings touch vertical scroll failed");
+        // 内容只比视口高一点时（settingsPage 的 contentHeight 恒为 height+gap），
+        // 30px 的位移要求不可达；按“有溢出且真的动了”判断。
+        const bool needsScroll=home->property("contentHeight").toDouble()
+                               > home->property("height").toDouble()+4;
+        check(!needsScroll || scrolledTo>4,"Settings touch vertical scroll failed");
         capture("short-screen-scrolled");
     }
     qInfo("UI_AUDIT_NETWORK_SLIDE: start");

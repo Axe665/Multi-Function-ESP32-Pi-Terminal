@@ -956,7 +956,7 @@ if(BUILD_TESTING)
         qml/UserPicker.qml qml/LoginPage.qml qml/LockScreen.qml
         # 锁屏上的建号入口连带这几个组件，测试模块也要有一份，否则是 unknown type。
         qml/LockCreateUser.qml qml/RecoveryExport.qml qml/UsbDevicePicker.qml
-        qml/RecoveryAckConfirm.qml)
+        qml/RecoveryAckConfirm.qml qml/SurfaceCard.qml qml/M3Button.qml)
     set_source_files_properties(qml/Theme.qml qml/I18n.qml
         PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
     foreach(file IN LISTS login_test_qml)
