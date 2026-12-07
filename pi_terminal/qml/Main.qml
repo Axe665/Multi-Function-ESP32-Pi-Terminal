@@ -3686,10 +3686,13 @@ ApplicationWindow {
     ListModel { id: homeCards }
     ListModel {id:recentApps}
     ListModel {id:notices}
+    // 模块每条消息都会发 cardsChanged（xiotian 这类流式页面每秒几十次），
+    // 原来每次都全量跑 syncCards()。合并到 120 ms 一次，状态最多晚一帧。
+    Timer { id:cardsCoalesce; interval:120; repeat:false; onTriggered:syncCards() }
     Connections {
         target: connectionManager
         function onCardsChanged() {
-            syncCards()
+            if(!cardsCoalesce.running) cardsCoalesce.start()
             for (let row of connectionManager.cards) if (row.instance===activeSession) moduleMessage=row.message
         }
         function onTrustRequired(instance,title,permissions) { trustQueue.push({instance:instance,title:title,permissions:permissions}); showNextTrust() }

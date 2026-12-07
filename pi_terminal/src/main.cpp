@@ -285,7 +285,12 @@ void applyControlFontFamily(const QFont &applicationFont)
 
 }  // namespace
 
+// 启动分段计时（P4）：冷启动只能看到一条 STARTUP_READY，卡在哪一段无法定位。
+// 只打时间戳，不做任何业务改动；发版时可整体删除。
+static QElapsedTimer gBootClock;
+
 int main(int argc, char **argv) {
+    gBootClock.start();
     // 平台兜底：QQuickWidget 在 Wayland 下会偶发卡帧。
     // Viper 的浏览器界面用 QQuickWidget 渲染到 FBO、再由 QWidget 合成，
     // Wayland 的 frame 回调一旦丢失，主线程就长时间停在 poll 等合成器——
@@ -459,6 +464,7 @@ int main(int argc, char **argv) {
     QQuickStyle::setStyle("Material");
     SchemeRegistry::registerSchemes();
     QtWebEngineQuick::initialize();
+    qInfo().noquote() << "STARTUP_PHASE webengine_init_ms" << gBootClock.elapsed();
 
     QApplication application(argc, argv);
     // PGO：正常退出时把 .gcda 落盘（非 instrumented 构建里符号为 weak/null）。
@@ -469,6 +475,7 @@ int main(int argc, char **argv) {
     std::signal(SIGINT, [](int) { QCoreApplication::quit(); });
     application.setApplicationVersion(QStringLiteral(ORANGE_PI_VERSION));
     initializeTerminalUi();
+    qInfo().noquote() << "STARTUP_PHASE ui_types_ms" << gBootClock.elapsed();
     const int googleSansId=QFontDatabase::addApplicationFont(QStringLiteral(":/fonts/GoogleSans.ttf"));
     if(googleSansId>=0) {
         const auto families=QFontDatabase::applicationFontFamilies(googleSansId);
@@ -526,6 +533,7 @@ int main(int argc, char **argv) {
     });
     splashWatcher.start(200);
 
+    qInfo().noquote() << "STARTUP_PHASE pre_runtime_ms" << gBootClock.elapsed();
     TerminalRuntime runtime(application, options);
     return runtime.run();
 }

@@ -283,13 +283,13 @@ ColumnLayout {
                     danger: true
                     title: I18n.t("永不自锁？")
                     description: I18n.t("公共场所不建议")
-                    IconButton {
+                    SettingsRowAction {
                         objectName: "lockNeverConfirm"
                         iconName: "s_check_circle"
                         label: I18n.t("确认")
                         onClicked: root.applyNeverLock()
                     }
-                    IconButton {
+                    SettingsRowAction {
                         objectName: "lockNeverCancel"
                         iconName: "s_close"
                         label: I18n.t("取消")
@@ -405,13 +405,13 @@ ColumnLayout {
                         visible: !root.confirmingReset
                         onClicked: root.confirmingReset = true
                     }
-                    IconButton {
+                    SettingsRowAction {
                         iconName: "s_check_circle"
                         label: I18n.t("确认")
                         visible: root.confirmingReset
                         onClicked: root.resetPrivacy()
                     }
-                    IconButton {
+                    SettingsRowAction {
                         iconName: "s_close"
                         label: I18n.t("取消")
                         visible: root.confirmingReset
@@ -531,14 +531,14 @@ ColumnLayout {
                         enabled: !root.analyticsBusy
                         onClicked: root.confirmingDelete = true
                     }
-                    IconButton {
+                    SettingsRowAction {
                         iconName: "s_check_circle"
                         label: root.analyticsBusy ? I18n.t("删除中…") : I18n.t("确认")
                         visible: root.confirmingDelete
                         enabled: !root.analyticsBusy
                         onClicked: root.deleteMyAnalytics()
                     }
-                    IconButton {
+                    SettingsRowAction {
                         iconName: "s_close"
                         label: I18n.t("取消")
                         visible: root.confirmingDelete
@@ -547,7 +547,7 @@ ColumnLayout {
                 }
 
                 // 导出我的数据（JSON）：旧实现就是「先确认再写文件」，这里把确认收进行内。
-                // 确认/取消和上一行「删除我的分析数据」同样用 IconButton：都是 48 方，
+                // 确认/取消和上一行「删除我的分析数据」同样用 SettingsRowAction：都是 48 方，
                 // 三行按钮排在一条竖线上；包一层 Row 会让这行的控件槽多算一截宽度。
                 SettingsRow {
                     objectName: "exportOwnData"
@@ -560,7 +560,7 @@ ColumnLayout {
                         enabled: !root.exportBusy
                         onClicked: root.confirmingExport = true
                     }
-                    IconButton {
+                    SettingsRowAction {
                         objectName: "exportConfirmOk"
                         iconName: "s_check_circle"
                         label: root.exportBusy ? I18n.t("导出中…") : I18n.t("确认")
@@ -568,7 +568,7 @@ ColumnLayout {
                         enabled: !root.exportBusy
                         onClicked: root.exportOwnData()
                     }
-                    IconButton {
+                    SettingsRowAction {
                         objectName: "exportConfirmCancel"
                         iconName: "s_close"
                         label: I18n.t("取消")

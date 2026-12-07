@@ -694,7 +694,7 @@ Item {
                 height: Math.round(width / sourceAspect)
                 anchors.centerIn: parent
                 radius: root.fullscreen ? 0 : Theme.shapeLarge
-                color: "#000000"
+                color: Theme.background
                 clip: true
 
                 GstVideoItem {
@@ -736,7 +736,7 @@ Item {
                     CarText {
                         id: insecureLabel
                         anchors.centerIn: parent
-                        color: "#ffffff"
+                        color: Theme.foreground
                         fontPixelSize: Theme.fontCaption
                         text: I18n.t("不安全：HTTP 源")
                     }
@@ -766,7 +766,7 @@ Item {
                         text: root.currentName !== "" ? root.currentName
                               : I18n.t("选择一个频道开始播放")
                         heading: true
-                        color: "#ffffff"
+                        color: Theme.foreground
                         horizontalAlignment: Text.AlignHCenter
                     }
                     CarText {

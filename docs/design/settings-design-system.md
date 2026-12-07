@@ -113,6 +113,9 @@ signal segmentActivated(int index)
 | 说明文字 | `Theme.fontDesc` | 17 | Normal | `onSurfaceVariant` |
 
 - **任何小于 14px 的设置界面文字都不允许**，包括 `fontCaption`(12)、`fontLabel`(14)。
+- 这四档只约束设置界面。应用页（音乐/时间/天气/视频等）继续用
+  `fontLabel / fontNote / fontStrong / fontDisplay / fontWheel`；两套 token
+  不要交叉引用，新增页面先判断归属。
 - 分组标题用 `SettingsSection { title }` 自动套；行标题用 `SettingsRow { title }`，
   不要自己设 `fontPixelSize`。
 - `Theme.scaleFactor` 在 1024×600 上等效 0.75：`gap` 实为 12、`hit` 实为 48。

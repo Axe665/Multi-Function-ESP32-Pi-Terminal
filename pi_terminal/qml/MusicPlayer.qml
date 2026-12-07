@@ -9,9 +9,9 @@ Item {
     objectName: "musicPlayerPage"
     Material.theme:Material.Dark
     Material.accent:"#1ed760"
-    Material.foreground:"#ffffff"
-    Material.background:"#181818"
-    Rectangle {id:musicPageBackground;anchors.fill:parent;color:"#121212";z:-1}
+    Material.foreground:Theme.foreground
+    Material.background:Theme.background
+    Rectangle {id:musicPageBackground;anchors.fill:parent;color:Theme.background;z:-1}
     property bool active: false
     // Inactive StackLayout pages can have a zero size. Keep their last valid
     // visual geometry without unloading the controls or the media player.
@@ -529,10 +529,10 @@ Item {
         title: I18n.t("播放队列"); standardButtons: Dialog.NoButton
         header:MusicText {
             text:queueDialog.title;heading:true;leftPadding:20;rightPadding:20;topPadding:16;bottomPadding:16
-            background:Rectangle {color:"#202020";radius:16}
+            background:Rectangle {color:Theme.surfaceContainer;radius:16}
         }
         footer: Item { implicitHeight: 52; IconButton { anchors.right: parent.right; iconName: "close"; label: I18n.t("关闭"); onClicked: queueDialog.close() } }
-        background: Rectangle { radius: 24; color: "#181818"; border.color: "#383838" }
+        background: Rectangle { radius: 24; color: Theme.surface; border.color: Theme.outlineVariant }
         contentItem: ListView {
             id: queueList; clip: true; model: root.playingQueue
             implicitWidth: 0; implicitHeight: 0
@@ -543,12 +543,12 @@ Item {
                 width: queueList.width; height: Math.max(64, 80 * root.uiScale, Theme.hit)
                 Accessible.name: modelData.name
                 onClicked: root.playQueueIndex(index)
-                background: Rectangle { radius: 8; color: index === root.playingIndex ? "#25362b" : parent.down ? "#383838" : parent.hovered ? "#282828" : "transparent" }
+                background: Rectangle { radius: 8; color: index === root.playingIndex ? "#25362b" : parent.down ? Theme.pressed : parent.hovered ? Theme.surfaceContainer : "transparent" }
                 contentItem: RowLayout {
                     MusicText { text: index + 1; subdued: true; Layout.preferredWidth: 32 }
                                  ColumnLayout {
                                      Layout.fillWidth: true; Layout.minimumWidth:0; Layout.preferredWidth:0; spacing: 2
-                        MusicText { text: modelData.name; fontPixelSize: root.trackTextSize; color: index === root.playingIndex ? "#1ed760" : "#ffffff"; Layout.fillWidth: true; elide: Text.ElideRight; maximumLineCount: 1 }
+                        MusicText { text: modelData.name; fontPixelSize: root.trackTextSize; color: index === root.playingIndex ? "#1ed760" : Theme.foreground; Layout.fillWidth: true; elide: Text.ElideRight; maximumLineCount: 1 }
                         MusicText { text: modelData.artist || ""; fontPixelSize: root.secondaryTextSize; subdued: true; Layout.fillWidth: true; elide: Text.ElideRight; maximumLineCount: 1 }
                     }
                     MaterialIcon { name: "volume_up"; visible: index === root.playingIndex; width: 24; height: 24 }
@@ -562,7 +562,7 @@ Item {
         Material.theme:Material.Dark
         Overlay.modal: Rectangle { color: "#b3000000" }
         header: Label {
-            text: lyricsDialog.title; color: "#ffffff"; font.pixelSize: root.trackTextSize; font.bold: true
+            text: lyricsDialog.title; color: Theme.foreground; font.pixelSize: root.trackTextSize; font.bold: true
             padding: 16; rightPadding: 2*Theme.hit+8; elide: Text.ElideRight; maximumLineCount: 1; clip: true
             IconButton { objectName:"lyricsTranslationButton";anchors.right: closeLyrics.left; anchors.verticalCenter: parent.verticalCenter; iconName: "language"; label: I18n.t("翻译歌词"); filled: root.showTranslation; accentColor: "#1ed760"; onClicked: root.showTranslation = !root.showTranslation }
             IconButton { id: closeLyrics;objectName:"lyricsCloseButton"; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; iconName: "close"; label: I18n.t("关闭"); onClicked: lyricsDialog.close() }
@@ -574,7 +574,7 @@ Item {
         title: root.currentTitle || I18n.t("歌词"); standardButtons: Dialog.NoButton
         footer: Item { implicitHeight: 0 }
         background: Rectangle {
-            color:"#121212"
+            color:Theme.background
             radius: 24
             gradient: Gradient { GradientStop { position: 0; color: "#263e30" } GradientStop { position: 1; color: "#121212" } }
         }
@@ -627,7 +627,7 @@ Item {
                         background: Rectangle { radius: 8; color: parent.down ? "#38483d" : "transparent" }
                         contentItem: ColumnLayout {
                             id: lyricContent; spacing: 4
-                            MusicText { text: modelData.text || "♪"; font.pointSize: Theme.body; font.bold: true; color: index === root.lyricIndex ? "#1ed760" : "#b3b3b3"; Layout.fillWidth: true; wrapMode: Text.Wrap }
+                            MusicText { text: modelData.text || "♪"; font.pointSize: Theme.body; font.bold: true; color: index === root.lyricIndex ? "#1ed760" : Theme.onSurfaceVariant; Layout.fillWidth: true; wrapMode: Text.Wrap }
                             MusicText { text: modelData.translation; visible: root.showTranslation && text !== ""; subdued: true; Layout.fillWidth: true; wrapMode: Text.Wrap }
                         }
                     }
@@ -672,7 +672,7 @@ Item {
                 Layout.preferredWidth: Math.min((root.compact ? 240 : 300) * root.uiScale, playerLayout.width * (root.compact ? 0.26 : 0.28))
                 Layout.fillHeight: true
                 radius: Theme.shapeLarge
-                color: "#121212"
+                color: Theme.background
                 Column {
                     id: sidebarContents
                     x: root.compact ? Theme.gap / 2 : Theme.gap
@@ -698,7 +698,7 @@ Item {
                                 onClicked: { root.autoNetworkMode = false; root.mode = modelData.id }
                                 implicitHeight: 48 * root.uiScale
                                 Accessible.name: text
-                                background: Rectangle { radius: Theme.shapeFull; color: parent.down ? "#3a3a3a" : root.mode === modelData.id ? "#1ed760" : "#282828"; border.width: parent.activeFocus ? 2 : 0; border.color: "#ffffff" }
+                                background: Rectangle { radius: Theme.shapeFull; color: parent.down ? Theme.pressed : root.mode === modelData.id ? "#1ed760" : Theme.surfaceContainer; border.width: parent.activeFocus ? 2 : 0; border.color: Theme.foreground }
                                 contentItem: Text { text: parent.text; color: root.mode === modelData.id ? "#07120b" : Theme.foreground; font: parent.font; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                             }
                         }
@@ -710,7 +710,7 @@ Item {
                         height: 78 * root.uiScale
                         sourceComponent: Rectangle {
                         radius: Theme.shapeMedium
-                        color: "#1c292f"
+                        color: Theme.surface
                         RowLayout {
                             anchors.fill: parent; anchors.margins: Theme.gap / 2; spacing: Theme.gap / 2
                             Rectangle {
@@ -727,7 +727,7 @@ Item {
                         TapHandler { onTapped: root.mode = "offline" }
                         }
                     }
-                    Rectangle { width: sidebarContents.width; height: 1; color: "#29353b" }
+                    Rectangle { width: sidebarContents.width; height: 1; color: Theme.outlineVariant }
                     MusicText { visible: !root.compact; text: root.mode === "offline" ? I18n.t("文件夹") : I18n.t("我的歌单"); subdued: true; width: sidebarContents.width }
                     Button {
                         width: sidebarContents.width
@@ -737,8 +737,8 @@ Item {
                         onClicked: root.parentFolder()
                         background: Rectangle { radius: Theme.shapeMedium; color: parent.down ? Theme.pressed : "transparent" }
                     }
-                    CarButton { visible: root.mode === "online"; text: I18n.t("我创建的歌单"); buttonColor: down ? "#383838" : hovered ? "#282828" : "#181818"; textColor: enabled ? "#ffffff" : "#b3b3b3"; width: sidebarContents.width; enabled: !!musicService.account && !musicService.busy; onClicked: root.showMyPlaylists("created") }
-                    CarButton { visible: root.mode === "online"; text: I18n.t("我收藏的歌单"); buttonColor: down ? "#383838" : hovered ? "#282828" : "#181818"; textColor: enabled ? "#ffffff" : "#b3b3b3"; width: sidebarContents.width; enabled: !!musicService.account && !musicService.busy; onClicked: root.showMyPlaylists("collected") }
+                    CarButton { visible: root.mode === "online"; text: I18n.t("我创建的歌单"); buttonColor: down ? Theme.pressed : hovered ? Theme.surfaceContainer : Theme.surface; textColor: enabled ? Theme.foreground : Theme.onSurfaceVariant; width: sidebarContents.width; enabled: !!musicService.account && !musicService.busy; onClicked: root.showMyPlaylists("created") }
+                    CarButton { visible: root.mode === "online"; text: I18n.t("我收藏的歌单"); buttonColor: down ? Theme.pressed : hovered ? Theme.surfaceContainer : Theme.surface; textColor: enabled ? Theme.foreground : Theme.onSurfaceVariant; width: sidebarContents.width; enabled: !!musicService.account && !musicService.busy; onClicked: root.showMyPlaylists("collected") }
                 }
             }
 
@@ -746,7 +746,7 @@ Item {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 radius: Theme.shapeLarge
-                color: "#121212"
+                color: Theme.background
                 clip: true
 
                 Column {
@@ -774,12 +774,12 @@ Item {
                                 Layout.preferredHeight: root.compact ? 48 * root.uiScale : implicitHeight
                                 placeholderText: root.compact ? I18n.t("搜索") : I18n.t("搜索本机歌曲")
                                 onTextChanged: root.searchText = text
-                                color:"#ffffff";placeholderTextColor:"transparent";selectionColor:"#1ed760";selectedTextColor:"#07120b"
+                                color:Theme.foreground;placeholderTextColor:"transparent";selectionColor:"#1ed760";selectedTextColor:"#07120b"
                                 leftPadding: 16 * root.uiScale
                                 Accessible.name: placeholderText
-                                background: Rectangle { radius: Theme.shapeFull; color: "#242424"; border.width: parent.activeFocus ? 2 : 0; border.color: "#ffffff" }
+                                background: Rectangle { radius: Theme.shapeFull; color: Theme.surfaceContainer; border.width: parent.activeFocus ? 2 : 0; border.color: Theme.foreground }
                                 Text { anchors.left:parent.left; anchors.leftMargin:parent.leftPadding; anchors.verticalCenter:parent.verticalCenter
-                                       text:parent.length===0?parent.placeholderText:""; color:"#b3b3b3"; font:parent.font; elide:Text.ElideRight; z:1 }
+                                       text:parent.length===0?parent.placeholderText:""; color:Theme.onSurfaceVariant; font:parent.font; elide:Text.ElideRight; z:1 }
                             }
                             TextField {
                                 visible: root.mode === "online" && root.currentPlaylistId === ""
@@ -787,16 +787,16 @@ Item {
                                 Layout.preferredWidth: Math.min((root.compact ? 180 : 220) * root.uiScale, root.width * 0.25)
                                 Layout.preferredHeight: root.compact ? 48 * root.uiScale : implicitHeight
                                 placeholderText: root.compact ? I18n.t("搜索") : I18n.t("搜索网易云歌曲")
-                                color:"#ffffff";placeholderTextColor:"transparent";selectionColor:"#1ed760";selectedTextColor:"#07120b"
+                                color:Theme.foreground;placeholderTextColor:"transparent";selectionColor:"#1ed760";selectedTextColor:"#07120b"
                                 onAccepted: {
                                     root.currentPlaylistId = ""; root.currentPlaylistName = ""; root.playlistBrowserRows = []
                                      musicService.search(text, false)
                                 }
                                 leftPadding: 16 * root.uiScale
                                 Accessible.name: placeholderText
-                                background: Rectangle { radius: Theme.shapeFull; color: "#242424"; border.width: parent.activeFocus ? 2 : 0; border.color: "#ffffff" }
+                                background: Rectangle { radius: Theme.shapeFull; color: Theme.surfaceContainer; border.width: parent.activeFocus ? 2 : 0; border.color: Theme.foreground }
                                 Text { anchors.left:parent.left; anchors.leftMargin:parent.leftPadding; anchors.verticalCenter:parent.verticalCenter
-                                       text:parent.length===0?parent.placeholderText:""; color:"#b3b3b3"; font:parent.font; elide:Text.ElideRight; z:1 }
+                                       text:parent.length===0?parent.placeholderText:""; color:Theme.onSurfaceVariant; font:parent.font; elide:Text.ElideRight; z:1 }
                             }
                              IconButton { visible: root.mode === "online" && !!musicService.account && !root.currentPlaylistId; iconName: "history"; label: I18n.t("每日推荐"); onClicked: musicService.recommendations() }
                              IconButton { visible: root.mode === "online" && !!musicService.account; enabled: !musicService.busy; iconName: "link_off"; label: I18n.t("退出帐号"); onClicked: { musicService.logout(); audioPlayer.stop(); audioPlayer.source = ""; root.onlineLoading = false; onlineStartupTimer.stop(); root.pendingOnlineId = ""; root.onlineQueue = []; root.onlineQueueIndex = -1; root.currentTitle = ""; root.currentArtist = ""; root.currentCover = ""; root.currentPlaylistId = "" } }
@@ -810,7 +810,7 @@ Item {
                         MusicText { id:tableHeading; text:I18n.t("标题"); subdued:true; x:32*root.uiScale+5; anchors.verticalCenter:parent.verticalCenter }
                         MaterialIcon { name:"history"; anchors.right:parent.right; anchors.rightMargin:12*root.uiScale; anchors.verticalCenter:parent.verticalCenter; width:20*root.uiScale; height:width }
                     }
-                    Rectangle { x:Theme.gap; width:Math.max(0,libraryContents.width-Theme.gap*2); height: 1; color: "#29353b" }
+                    Rectangle { x:Theme.gap; width:Math.max(0,libraryContents.width-Theme.gap*2); height: 1; color: Theme.outlineVariant }
                     ListView {
                         id: trackList
                         objectName: "musicFileList"
@@ -831,7 +831,7 @@ Item {
                                 } else root.playFromEntry(modelData)
                             }
                             Accessible.name: modelData.name
-                            background: Rectangle { color: parent.down ? "#383838" : currentRelative === ((root.folder ? root.folder + "/" : "") + modelData.name) ? "#25362b" : parent.hovered ? "#282828" : "transparent"; radius: 8 * root.uiScale; border.width: parent.activeFocus ? 2 : 0; border.color: "#1ed760" }
+                            background: Rectangle { color: parent.down ? Theme.pressed : currentRelative === ((root.folder ? root.folder + "/" : "") + modelData.name) ? "#25362b" : parent.hovered ? Theme.surfaceContainer : "transparent"; radius: 8 * root.uiScale; border.width: parent.activeFocus ? 2 : 0; border.color: "#1ed760" }
                             contentItem: Item {
                                 id: localTrackContent
                                 MusicText { text: index + 1; subdued: true; width:32*root.uiScale; anchors.verticalCenter:parent.verticalCenter; horizontalAlignment:Text.AlignHCenter }
@@ -849,7 +849,7 @@ Item {
                                     x:localTrackCover.x+localTrackCover.width+Theme.gap/2
                                     width:Math.max(0,localTrackContent.width-x-(modelData.directory?0:25*root.uiScale+Theme.gap/2))
                                     anchors.verticalCenter:parent.verticalCenter;spacing:2
-                                      MusicText { text: modelData.directory ? modelData.name : (modelData.title || modelData.name); fontPixelSize: root.trackTextSize; color: currentRelative === ((root.folder ? root.folder + "/" : "") + modelData.name) ? "#1ed760" : "#ffffff"; heading: true; width:parent.width; maximumLineCount: 1; elide: Text.ElideMiddle }
+                                      MusicText { text: modelData.directory ? modelData.name : (modelData.title || modelData.name); fontPixelSize: root.trackTextSize; color: currentRelative === ((root.folder ? root.folder + "/" : "") + modelData.name) ? "#1ed760" : Theme.foreground; heading: true; width:parent.width; maximumLineCount: 1; elide: Text.ElideMiddle }
                                       MusicText { text: modelData.directory ? I18n.t("文件夹") : ((modelData.artist || "") + (modelData.album ? "，" + modelData.album : "")); fontPixelSize: root.secondaryTextSize; subdued: true; width:parent.width; maximumLineCount: 1; elide: Text.ElideRight }
                                 }
                                 MaterialIcon { name: "play_arrow"; anchors.right:parent.right; anchors.verticalCenter:parent.verticalCenter; width: 25 * root.uiScale; height: width; visible: !modelData.directory }
@@ -866,7 +866,7 @@ Item {
                     Rectangle {
                         visible: root.mode === "online"
                         width:libraryContents.width; height:Math.max(0,libraryContents.height-y)
-                        color: "#121212"
+                        color: Theme.background
                         ColumnLayout {
                             anchors.fill: parent
                             anchors.margins: root.compact ? Theme.gap / 2 : Theme.gap
@@ -874,7 +874,7 @@ Item {
                             RowLayout {
                                 Layout.fillWidth: true
                                  visible: !musicService.account
-                                 CarButton { text: I18n.t("配置 API"); buttonColor: down ? "#383838" : "#242424"; textColor: "#ffffff"; Layout.fillWidth: true; onClicked: apiEndpointDialog.open() }
+                                 CarButton { text: I18n.t("配置 API"); buttonColor: down ? Theme.pressed : Theme.surfaceContainer; textColor: Theme.foreground; Layout.fillWidth: true; onClicked: apiEndpointDialog.open() }
                                  CarButton { text: I18n.t("扫码登录"); buttonColor: down ? "#16b84d" : "#1ed760"; textColor: "#07120b"; enabled: !musicService.busy; Layout.fillWidth: true; onClicked: { musicService.login(); loginDialog.open() } }
                             }
                              BusyIndicator { running: musicService.busy; visible: running; Layout.alignment: Qt.AlignHCenter; Layout.preferredWidth: 36 * root.uiScale; Layout.preferredHeight: 36 * root.uiScale }
@@ -902,10 +902,10 @@ Item {
                                         root.playOnlineTrack(modelData)
                                     }
                                     Accessible.name: modelData.name + " " + modelData.artist
-                                    background: Rectangle { radius: 8 * root.uiScale; color: parent.down ? "#383838" : root.pendingOnlineId === String(modelData.originalId) ? "#25362b" : parent.hovered ? "#282828" : "transparent"; border.width: parent.activeFocus ? 2 : 0; border.color: "#1ed760" }
+                                    background: Rectangle { radius: 8 * root.uiScale; color: parent.down ? Theme.pressed : root.pendingOnlineId === String(modelData.originalId) ? "#25362b" : parent.hovered ? Theme.surfaceContainer : "transparent"; border.width: parent.activeFocus ? 2 : 0; border.color: "#1ed760" }
                                     contentItem: RowLayout {
                                         spacing: Theme.gap / 2
-                                        MusicText { text: modelData.index || ""; color: root.pendingOnlineId === String(modelData.originalId) ? "#1ed760" : "#b3b3b3"; Layout.preferredWidth: 32 * root.uiScale; horizontalAlignment: Text.AlignHCenter }
+                                        MusicText { text: modelData.index || ""; color: root.pendingOnlineId === String(modelData.originalId) ? "#1ed760" : Theme.onSurfaceVariant; Layout.preferredWidth: 32 * root.uiScale; horizontalAlignment: Text.AlignHCenter }
                                         Rectangle {
                                             Layout.preferredWidth: (root.compact ? 40 : 46) * root.uiScale; Layout.preferredHeight: (root.compact ? 40 : 46) * root.uiScale
                                             radius: Theme.shapeSmall; color: "#263a30"
@@ -915,7 +915,7 @@ Item {
                                         }
                                         ColumnLayout {
                                             Layout.fillWidth: true; spacing: 2
-                                             MusicText { text: modelData.name; fontPixelSize: root.trackTextSize; color: root.pendingOnlineId === String(modelData.originalId) ? "#1ed760" : "#ffffff"; heading: true; Layout.fillWidth: true; maximumLineCount: 1; elide: Text.ElideRight }
+                                             MusicText { text: modelData.name; fontPixelSize: root.trackTextSize; color: root.pendingOnlineId === String(modelData.originalId) ? "#1ed760" : Theme.foreground; heading: true; Layout.fillWidth: true; maximumLineCount: 1; elide: Text.ElideRight }
                                              MusicText { text: modelData.artist + (modelData.album ? "，" + modelData.album : ""); fontPixelSize: root.secondaryTextSize; subdued: true; Layout.fillWidth: true; maximumLineCount: 1; elide: Text.ElideRight }
                                         }
                                         MusicText { text: modelData.type === "song" ? root.formatTime(modelData.duration) : ""; subdued: true }
@@ -938,7 +938,7 @@ Item {
             Layout.fillWidth: true
             // The two-row transport (buttons + progress/seek) must remain inside the bar on 600px-tall screens.
             implicitHeight: (root.compact ? 120 : 116) * root.uiScale
-            color: "#000000"
+            color: Theme.background
             Item {
                 id: playbackBarContents
                 anchors.fill: parent
@@ -962,7 +962,7 @@ Item {
                              Layout.fillWidth: true; implicitHeight: Math.max(32 * root.uiScale, titleLabel.implicitHeight); leftPadding: 0; rightPadding: 0
                              enabled: root.currentTitle !== ""; Accessible.name: root.currentTitle + " " + I18n.t("歌词")
                              onClicked: lyricsDialog.open()
-                             background: Rectangle { radius: 8; color: parent.down || parent.hovered ? "#282828" : "transparent"; border.width: parent.activeFocus ? 2 : 0; border.color: "#1ed760" }
+                             background: Rectangle { radius: 8; color: parent.down || parent.hovered ? Theme.surfaceContainer : "transparent"; border.width: parent.activeFocus ? 2 : 0; border.color: "#1ed760" }
                               contentItem: MusicText { id: titleLabel; objectName: "musicNowPlayingTitle"; text: root.currentTitle || I18n.t("尚未播放歌曲"); fontPixelSize: root.trackTextSize; heading: true; horizontalAlignment: Text.AlignLeft; verticalAlignment: Text.AlignVCenter; maximumLineCount: 1; elide: Text.ElideRight }
                          }
                           MusicText { objectName: "musicNowPlayingArtist"; text: root.currentArtist + (root.currentAlbum ? "，" + root.currentAlbum : ""); subdued: true; Layout.fillWidth: true; horizontalAlignment: Text.AlignLeft; maximumLineCount: 1; elide: Text.ElideRight }
