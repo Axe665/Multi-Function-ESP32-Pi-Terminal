@@ -217,3 +217,22 @@ dmesg | grep -i undervoltage | tail
   按 `third_party/gst/<arch>/plugins` 补齐（仓库内没有 `third_party/gst/README.md`；
   插件用 `tools/fetch_gst_plugins.sh` 获取）。
 - 顺序核上继续做微优化的边际收益已经很低，下一步应优先解决供电与插件完整性。
+
+## 9. 启动分段与 x86 基线（2026-12）
+
+冷启动现在会打四条阶段日志，真机上先看它们定位卡点，再谈优化：
+
+```sh
+QT_QUICK_BACKEND=software ./orange_pi_terminal --no-login 2>&1 | grep STARTUP_PHASE
+# webengine_init_ms / ui_types_ms / qml_load_ms / pre_runtime_ms
+```
+
+x86 开发机（Release，1024×600，`--demo --render-benchmark --quit-after 20000`）的参考值：
+
+| 后端 | 中位帧间隔 | p95 | >50 ms 帧 | RSS |
+|---|---|---|---|---|
+| software | 5.19 ms | 16.31 ms | 0 | 525 MB |
+| opengl (llvmpipe) | 15.97 ms | 17.42 ms | 0 | 692 MB |
+
+这些数字只用于同机前后对比，不能外推到 Pi 3B；真机必须在
+`vcgencmd get_throttled = 0x0` 下重新采集，并记录 SD 卡型号。

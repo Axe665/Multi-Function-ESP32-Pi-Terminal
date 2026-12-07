@@ -343,22 +343,6 @@ Item {
             }
     }
 
-    component ChoiceRow: Item {
-        id: choiceRow
-        default property alias content: flow.data
-
-        width: parent ? parent.width : 0
-        height: flow.implicitHeight + Theme.gap
-
-        Flow {
-            id: flow
-            x: Theme.gap
-            y: Theme.gap / 2
-            width: Math.max(0, choiceRow.width - Theme.gap * 2)
-            spacing: Theme.gap / 2
-        }
-    }
-
     component OpacitySlider: Item {
         id: block
         property string title: ""
