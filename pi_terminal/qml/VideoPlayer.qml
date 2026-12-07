@@ -407,7 +407,9 @@ Item {
                 visible: !root.fullscreen
                 ColumnLayout {
                     id: controlsColumn
-                    anchors.fill: parent; anchors.leftMargin: root.compact ? Theme.gap / 2 : Theme.gap * 1.5; anchors.rightMargin: root.compact ? Theme.gap / 2 : Theme.gap * 1.5
+                    // 只锚上/左/右：高度用自身 implicitHeight，避免和父卡的 implicitHeight 互相反馈。
+                    anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                    anchors.leftMargin: root.compact ? Theme.gap / 2 : Theme.gap * 1.5; anchors.rightMargin: root.compact ? Theme.gap / 2 : Theme.gap * 1.5
                     anchors.topMargin: root.compact ? Theme.gap / 2 : Theme.gap; anchors.bottomMargin: root.compact ? Theme.gap / 2 : Theme.gap; spacing: root.compact ? 2 : Theme.gap / 2
                     RowLayout {
                         Layout.fillWidth: true; spacing: root.compact ? 2 : Theme.gap / 2
