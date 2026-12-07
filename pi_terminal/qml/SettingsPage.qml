@@ -195,7 +195,7 @@ Item {
                 text: (page.listMode && page.listDetailOpen
                        && page.activeCategories.length > page.currentIndex)
                       ? page.activeCategories[page.currentIndex].title : I18n.t("设置")
-                fontPixelSize: Theme.title
+                font.pointSize: Theme.title
                 font.weight: Font.DemiBold
             }
             Repeater {
@@ -214,11 +214,12 @@ Item {
                     width: segText.implicitWidth
                            + (modelData.icon !== undefined && modelData.icon !== "" ? 22 : 0)
                            + Theme.gap * 2
-                    height: 32
+                    height: Math.max(30, 40 * Theme.scaleFactor)
                     radius: Theme.shapeFull
-                    color: picked ? Theme.accent : Theme.surface
-                    border.color: picked ? Theme.accent : Theme.outlineVariant
-                    border.width: 1
+                    // M3 分段按钮：选中用 secondary-container，不再用强调色实心。
+                    color: picked ? Theme.secondaryContainer : Theme.surface
+                    border.color: Theme.outlineVariant
+                    border.width: picked ? 0 : 1
                     opacity: unavailable ? 0.38 : 1
 
                     Row {
@@ -231,13 +232,13 @@ Item {
                             width: 16
                             height: width
                             name: modelData.icon
-                            tint: picked ? Theme.accentInk : Theme.onSurfaceVariant
+                            tint: picked ? Theme.surfaceInk : Theme.onSurfaceVariant
                         }
                         CarText {
                             id: segText
                             anchors.verticalCenter: parent.verticalCenter
-                            fontPixelSize: Theme.fontGroup
-                            color: picked ? Theme.accentInk : Theme.foreground
+                            fontPixelSize: Theme.fontState
+                            color: picked ? Theme.surfaceInk : Theme.foreground
                             text: modelData.title
                             maximumLineCount: 1
                             wrapMode: Text.NoWrap

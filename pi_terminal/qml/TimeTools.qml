@@ -878,8 +878,7 @@ Item {
                     implicitHeight: Math.max(84 * root.uiScale, timerRemaining.implicitHeight + Theme.gap)
                     radius: Theme.shapeLarge
                     color: Theme.surfaceContainerHigh
-                    border.width: 1
-                    border.color: Theme.outlineVariant
+                    border.width: 0
                     CarText {
                         id: timerRemaining
                         objectName: "timerRemaining"
@@ -932,8 +931,7 @@ Item {
                     implicitHeight: Math.max(84 * root.uiScale, root.stopwatchFontPx * 1.6)
                     radius: Theme.shapeLarge
                     color: Theme.surfaceContainerHigh
-                    border.width: 1
-                    border.color: Theme.outlineVariant
+                    border.width: 0
                     RowLayout {
                         anchors.centerIn: parent
                         spacing: 0
@@ -998,8 +996,7 @@ Item {
                     implicitHeight: lapColumn.implicitHeight + Theme.gap
                     radius: Theme.shapeLarge
                     color: Theme.surfaceContainerHigh
-                    border.width: 1
-                    border.color: Theme.outlineVariant
+                    border.width: 0
                     ColumnLayout {
                         id: lapColumn
                         x: Theme.gap
@@ -1575,8 +1572,7 @@ Item {
         implicitWidth: stepperRow.implicitWidth + 8 * root.uiScale
         radius: Theme.shapeLarge
         color: Theme.surfaceContainerHigh
-        border.width: 1
-        border.color: Theme.outlineVariant
+        border.width: 0
         RowLayout {
             id: stepperRow
             anchors.centerIn: parent

@@ -105,10 +105,9 @@ ColumnLayout {
     Rectangle {
         Layout.fillWidth: true
         Layout.preferredHeight: Math.max(1, body.implicitHeight)
-        radius: Theme.shapeLarge
-        color: Theme.surface
-        border.color: Theme.outlineVariant
-        border.width: 1
+        radius: Theme.shapeMedium
+        color: Theme.surfaceContainerLow
+        border.width: 0
 
         Column {
             id:body

@@ -15,7 +15,7 @@ Item {
     // 六个应用正好铺满右侧，不出现滚动条。非 compact 时完全走原逻辑。
     property bool compact:false
     readonly property real cardUnit:(compact?132:170)*Theme.scaleFactor
-    readonly property int columns:compact?2:Math.max(2,Math.min(3,Math.floor(width/(260*Theme.scaleFactor))))
+    readonly property int columns:compact?2:Math.max(2,Math.min(4,Math.floor(width/(220*Theme.scaleFactor))))
     readonly property int rows:compact?3:Math.max(1,Math.min(2,Math.floor((height-24*Theme.scaleFactor)/(170*Theme.scaleFactor))))
     readonly property int capacity:columns*rows
     readonly property int pageCount:Math.max(1,Math.ceil((model?model.count:0)/capacity))
@@ -230,10 +230,11 @@ Item {
                                 objectName:"launcherCardSurface"
                                 anchors.fill:parent
                                 radius:Theme.shapeExtraLarge
-                                property int outlineWidth:page.index===view.currentIndex?2:1
-                              color:efficientRendering?Theme.surfaceContainer:Qt.rgba(Theme.surfaceContainer.r,Theme.surfaceContainer.g,Theme.surfaceContainer.b,0.72)
+                                // M3：靠 tonal 分层，不再给每张卡描边；只在当前页保留焦点描边。
+                                property int outlineWidth:0
+                              color:efficientRendering?Theme.surfaceContainerLow:Qt.rgba(Theme.surfaceContainerLow.r,Theme.surfaceContainerLow.g,Theme.surfaceContainerLow.b,0.9)
                                 border.width:outlineWidth
-                                border.color:page.index===view.currentIndex?Theme.accent:Theme.outlineVariant
+                                border.color:Theme.accent
                             }
                             BlurItem {
                                 objectName:"launcherCardBlur"

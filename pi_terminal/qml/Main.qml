@@ -1117,6 +1117,8 @@ ApplicationWindow {
     property string appEntryId:""
     property bool appMinimized:false
     property bool appMaximized:false
+    // 默认全屏；长按标题栏切回可拖动窗口。分屏是后续阶段。
+    property bool appWindowed:false
     property bool videoFullscreen:false
     // 网页全屏（<video> 请求全屏等）与本地视频播放器的 videoFullscreen 是
     // 两套状态：前者由 WebEngine 的 fullScreenRequested 驱动、退出也由 Chromium
@@ -3879,7 +3881,8 @@ ApplicationWindow {
         adviceUnread:(typeof hypervisorClient!=="undefined"&&hypervisorClient)?hypervisorClient.adviceUnreadCount:0
         onAdviceWidgetsRequested:adviceWidgetPanel.opened=!adviceWidgetPanel.opened
         // 网页全屏时底部状态栏同样让位，否则网页内容区被它压掉一截。
-        visible:!win.repairBackdropOnly && !win.videoFullscreen && !win.webFullscreen
+        // 应用页全屏后把 72px 还给内容；状态信息由应用栏承担。
+        visible:!win.repairBackdropOnly && !win.videoFullscreen && !win.webFullscreen && win.section===0
         status:win.powerDisplayStatus
         recentModel:openTasks;unread:unreadNotifications;clock:clockText;appOpen:phase!=="home";activeEntryId:appEntryId
         alarmActive:alarmEngine.hasEnabledAlarms
@@ -4152,14 +4155,15 @@ ApplicationWindow {
         // 建议面板展开时，应用让出左半（真全屏除外）：收起宽度让内部页面自己重排，
         // 不做整体缩放，否则字号会跟着减半。最大化状态下同样让位——否则会被面板盖住。
         readonly property bool adviceDodge:adviceWidgetPanel.opened && !videoFullscreen && !webFullscreen
-        x:videoFullscreen || webFullscreen?0
+        readonly property bool fullBleed:videoFullscreen || webFullscreen || !win.appWindowed
+        x:fullBleed?0
           :adviceDodge?adviceWidgetPanel.width
           :appMaximized || narrow?0:win.width*0.08
-        y:videoFullscreen || webFullscreen || appMaximized || narrow?0:win.contentItem.height*0.06
-        width:videoFullscreen || webFullscreen?win.width
+        y:fullBleed?0:win.contentItem.height*0.06
+        width:fullBleed?win.width
               :adviceDodge?(win.width-adviceWidgetPanel.width)
-              :appMaximized || narrow?win.width:win.width*0.84
-        height:videoFullscreen || webFullscreen || appMaximized || narrow?win.contentItem.height:win.contentItem.height*0.84
+              :win.width*0.84
+        height:fullBleed?win.contentItem.height:win.contentItem.height*0.84
         visible:section!==0 && !appMinimized;enabled:phase==="open";opacity:openProgress
         // 二级页从 pages 右缘滑入时仍属于 appShell；不裁切会让页面的右半截
         // 在应用窗口外再画一份，随缩放看起来像"上一个菜单闪了一下"。
@@ -4177,7 +4181,7 @@ ApplicationWindow {
              preblurred:windowBlurCache.ready
              sourceRect:windowBlurCache.ready?Qt.rect(windowBackdrop.sourceRect.x/windowBlurCache.activeTexture.width,windowBackdrop.sourceRect.y/windowBlurCache.activeTexture.height,windowBackdrop.sourceRect.width/windowBlurCache.activeTexture.width,windowBackdrop.sourceRect.height/windowBlurCache.activeTexture.height):Qt.rect(0,0,1,1)
              visible:!repairRawAppBlur;levels:efficientRendering?2:4;resolutionScale:windowBlurCache.ready?windowBlurCache.activeTexture.resolutionScale:efficientRendering?0.25:0.5;strength:2;cornerRadius:Theme.shapeExtraLarge}
-        Rectangle {objectName:"windowTint";anchors.fill:parent;color:Theme.background;opacity:systemTools.moduleOpacity;radius:Theme.shapeExtraLarge}
+        Rectangle {objectName:"windowTint";anchors.fill:parent;color:Theme.background;opacity:systemTools.moduleOpacity;radius:appShell.fullBleed?0:Theme.shapeExtraLarge}
         Item {
              anchors.fill:parent;anchors.margins:videoFullscreen || webFullscreen?0:Math.max(win.edge,Theme.shapeExtraLarge+Theme.gap/2)
              // 网页全屏时连标题栏一起让位：只在 <video> 内容上留出整块视口。
@@ -4185,12 +4189,21 @@ ApplicationWindow {
                 // 浏览器页整条不渲染：省下的 Theme.hit 全部给网页视口。
                 // 关闭/最小化/最大化已挪进浏览器地址栏行（见 browserPage 内）。
                 visible:!videoFullscreen && !webFullscreen && win.section!==2
-                anchors.left:parent.left;anchors.right:parent.right;anchors.top:parent.top;height:Theme.hit;spacing:Theme.gap
-                 AppIcon {visible:!narrow;iconName:appIcon;accentColor:({browser:"#4fd4a4",files:"#ffbd54",settings:"#4c9dff",calculator:"#ff9d37",paint:"#ff6584",notes:"#36c8db",music:"#d889e8",video:"#65c9bd"})[appEntryId] || "#85deff";Layout.preferredWidth:36*uiScale;Layout.preferredHeight:36*uiScale}
+                anchors.left:parent.left;anchors.right:parent.right;anchors.top:parent.top;height:Theme.hit;spacing:Theme.space2
+                // M3 顶部应用栏：返回即回主页；全屏时没有最小化/最大化。
+                IconButton {objectName:"appBackButton";iconName:"arrow_back";label:I18n.t("返回主页");onClicked:{announce(I18n.t("返回主页"));closeApp()}}
+                 AppIcon {visible:!narrow;iconName:appIcon;accentColor:({browser:"#4fd4a4",files:"#ffbd54",settings:"#4c9dff",calculator:"#ff9d37",paint:"#ff6584",notes:"#36c8db",music:"#d889e8",video:"#65c9bd"})[appEntryId] || "#85deff";Layout.preferredWidth:28*uiScale;Layout.preferredHeight:28*uiScale}
                 CarText {text:appTitle;heading:true;Layout.fillWidth:true;maximumLineCount:1;elide:Text.ElideRight}
-                IconButton {visible:!narrow;iconName:"minimize";label:I18n.t("最小化应用窗口");onClicked:minimizeApp()}
-            IconButton {visible:!narrow;iconName:appMaximized?"close_fullscreen":"fullscreen";label:appMaximized?I18n.t("恢复应用窗口"):I18n.t("最大化应用窗口");onClicked:toggleMaximize()}
-                IconButton {objectName:"closeAppButton";iconName:"close";label:I18n.t("关闭当前应用");onClicked:{announce(I18n.t("关闭当前应用"));closeApp()}}
+                IconButton {visible:win.appWindowed && !narrow;iconName:"minimize";label:I18n.t("最小化应用窗口");onClicked:minimizeApp()}
+                IconButton {objectName:"closeAppButton";iconName:appWindowed?"close_fullscreen":"fullscreen";label:appWindowed?I18n.t("恢复全屏"):I18n.t("窗口化");onClicked:win.appWindowed=!win.appWindowed}
+                IconButton {visible:win.appWindowed;iconName:"close";label:I18n.t("关闭当前应用");onClicked:{announce(I18n.t("关闭当前应用"));closeApp()}}
+                MouseArea {
+                    // 长按标题栏 = 窗口化/全屏切换；覆盖整条但不吃子按钮。
+                    anchors.fill:parent
+                    z:-1
+                    pressAndHoldInterval:450
+                    onPressAndHold:win.appWindowed=!win.appWindowed
+                }
             }
             StackLayout {
         id:pages;anchors.left:parent.left;anchors.right:parent.right;anchors.top:videoFullscreen || webFullscreen || win.section===2?parent.top:windowTitleBar.bottom;anchors.bottom:parent.bottom;anchors.topMargin:videoFullscreen || webFullscreen || win.section===2?0:Theme.gap;currentIndex:Math.max(0,win.section-1)
@@ -5376,12 +5389,12 @@ ApplicationWindow {
                             return fileScroll.availableHeight
                         }
                         height:measuredContentHeight
-                    GridLayout { id:fileGrid;visible:fileGridView; width:fileScroll.availableWidth; columnSpacing:Theme.gap; rowSpacing:Theme.gap; columns:Math.max(1,Math.floor((width+Theme.gap)/(128*uiScale)))
+                    GridLayout { id:fileGrid;visible:fileGridView; width:fileScroll.availableWidth; columnSpacing:Theme.gap; rowSpacing:Theme.gap; columns:Math.max(1,Math.floor((width+Theme.gap)/(150*uiScale)))
                         Repeater { model:filteredFileRows
-                            Item { required property var modelData; Layout.fillWidth:true; Layout.preferredWidth:112*uiScale; Layout.preferredHeight:136*uiScale
+                            Item { required property var modelData; Layout.fillWidth:true; Layout.preferredWidth:140*uiScale; Layout.preferredHeight:124*uiScale
                                 Column { anchors.fill:parent; spacing:8*uiScale
                                 FileThumbnail { anchors.horizontalCenter:parent.horizontalCenter; entry:modelData; relative:modelData.relative || ((folder?folder+"/":"")+modelData.name); fallback:fileIcon(modelData); width:52*uiScale; height:52*uiScale }
-                                    Text { width:parent.width; text:modelData.name; color:Theme.foreground; font.pointSize:Theme.body; horizontalAlignment:Text.AlignHCenter; wrapMode:Text.Wrap;elide:Text.ElideMiddle; maximumLineCount:2 }
+                                    Text { width:parent.width; text:modelData.name; color:Theme.foreground; font.pointSize:Theme.body; horizontalAlignment:Text.AlignHCenter; wrapMode:Text.NoWrap; elide:Text.ElideMiddle; maximumLineCount:1 }
                                 }
                                 Rectangle { anchors.fill:parent; z:-1; radius:Theme.shapeSmall; color:fileSelection===(modelData.relative||modelData.name)?Theme.raised:"transparent" }
                                 // 选中态不能只靠背景色：z:-1 的那层会被缩略图和文件名压住，
