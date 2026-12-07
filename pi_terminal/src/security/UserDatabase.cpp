@@ -124,10 +124,6 @@ CREATE INDEX IF NOT EXISTS module_records_scope
 CREATE INDEX IF NOT EXISTS module_records_time ON module_records(recorded_at);
 CREATE INDEX IF NOT EXISTS module_records_instance
     ON module_records(module_id, instance, record, recorded_at DESC);
--- 摘要查询按 (module_id, instance, record) 取 MAX(id)；这条索引让 SQLite 直接
--- 反向扫索引取每组最大 id，不再全表扫 + 临时分组。
-CREATE INDEX IF NOT EXISTS module_records_latest
-    ON module_records(module_id, instance, record, id);
 -- 模块页的键值存储（报告 §6.1）：QML 拿不到 DB，只能通过 ModuleStore 门面
 -- 读写自己这一格。作用域 = module_id + instance，随用户库加密。
 CREATE TABLE IF NOT EXISTS module_kv(

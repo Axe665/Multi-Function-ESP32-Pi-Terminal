@@ -61,7 +61,7 @@ Item {
                         color: Theme.foreground
                         font.family: "monospace"
                         // 24 而不是 27：软键盘从 y≈256 弹出，27 会把第二行压到键盘下。
-                        font.pointSize: Theme.title
+                        font.pointSize: 24 * Theme.scaleFactor
                         font.letterSpacing: 3
                     }
                 }

@@ -452,6 +452,22 @@ ColumnLayout {
 
     // ---------------------------------------------------------------- 复用件
 
+    // 一整行铺开的胶囊选项：放不下自动换行，不挤进 SettingsRow 的右侧槽
+    // （槽按规范最多占半行，高缩放下会压到标题）。
+    component ChoiceRow: Item {
+        id: choiceRow
+        default property alias content: flow.data
+        width: parent ? parent.width : 0
+        height: flow.implicitHeight + Theme.gap
+        Flow {
+            id: flow
+            x: Theme.gap
+            y: Theme.gap / 2
+            width: Math.max(1, choiceRow.width - Theme.gap * 2)
+            spacing: Theme.gap / 2
+        }
+    }
+
     // 输入框块：标题行由上面的 SettingsRow 出，这里只放整行输入框。
     component FieldBlock: Item {
         id: fieldBlock

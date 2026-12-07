@@ -59,7 +59,7 @@ Item {
             CarText {
                 text: view.statusText()
                 color: Theme.outline
-                fontPixelSize: Theme.fontDesc
+                fontPixelSize: Theme.fontCaption
             }
         }
 
@@ -68,7 +68,7 @@ Item {
             Layout.fillWidth: true
             text: "Computed by the local HyperVisor from the last 24 hours. Reference only, not a diagnosis."
             color: Theme.outline
-            fontPixelSize: Theme.fontDesc
+            fontPixelSize: Theme.fontCaption
             wrapMode: Text.Wrap
         }
 
@@ -101,7 +101,7 @@ Item {
             visible: view.lastError !== ""
             text: view.lastError
             color: Theme.danger
-            fontPixelSize: Theme.fontDesc
+            fontPixelSize: Theme.fontCaption
             wrapMode: Text.Wrap
         }
 
@@ -111,7 +111,7 @@ Item {
             visible: view.busy
             text: "Reading records and computing advice…"
             color: Theme.outline
-            fontPixelSize: Theme.fontDesc
+            fontPixelSize: Theme.fontCaption
         }
 
         Repeater {
@@ -150,7 +150,7 @@ Item {
                         CarText {
                             text: Math.round((modelData.confidence || 0) * 100) + "%"
                             color: Theme.outline
-                            fontPixelSize: Theme.fontDesc
+                            fontPixelSize: Theme.fontCaption
                         }
                     }
                     CarText {
@@ -164,7 +164,7 @@ Item {
                         Layout.fillWidth: true
                         text: modelData.metric || ""
                         color: Theme.outline
-                        fontPixelSize: Theme.fontDesc
+                        fontPixelSize: Theme.fontCaption
                         elide: Text.ElideRight
                     }
                 }
@@ -177,7 +177,7 @@ Item {
             visible: view.available && !view.busy && view.items.length === 0
             text: "No advice yet. Hit Refresh to read the latest records."
             color: Theme.outline
-            fontPixelSize: Theme.fontDesc
+            fontPixelSize: Theme.fontCaption
             wrapMode: Text.Wrap
         }
     }

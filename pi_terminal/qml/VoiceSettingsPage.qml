@@ -386,7 +386,7 @@ Item {
                 danger: true
                 iconName: "s_warning"
                 title: I18n.t("关闭后会切回晓晓")
-                SettingsRowAction {
+                IconButton {
                     objectName: "voiceTestDisableConfirm"
                     iconName: "s_check"
                     label: I18n.t("确认关闭")
@@ -395,7 +395,7 @@ Item {
                         root.confirmingTestDisable = false
                     }
                 }
-                SettingsRowAction {
+                IconButton {
                     objectName: "voiceTestDisableCancel"
                     iconName: "s_close"
                     label: I18n.t("取消")

@@ -324,14 +324,14 @@ Item {
                         title: modelData.name
                         value: modelData.query
                         // 行尾只留图标：一列引擎里每行都拖两个文字按钮太吵。
-                        SettingsRowAction {
+                        IconButton {
                             objectName: "searchEngineDefault" + index
                             iconName: "s_check"
                             label: I18n.t("设为默认")
                             visible: !modelData.default
                             onClicked: viperBrowser.setDefaultSearchEngine(modelData.name)
                         }
-                        SettingsRowAction {
+                        IconButton {
                             objectName: "searchEngineRemove" + index
                             iconName: "s_trash"
                             label: I18n.t("删除")
@@ -427,7 +427,7 @@ Item {
                             Accessible.name: I18n.t("启用订阅")
                             onClicked: viperBrowser.toggleSubscription(index)
                         }
-                        SettingsRowAction {
+                        IconButton {
                             objectName: "subscriptionRemove" + index
                             iconName: "s_trash"
                             label: I18n.t("删除")
@@ -543,7 +543,7 @@ Item {
                         iconName: "s_cookie"
                         title: modelData.name
                         value: page.cookieLabel(modelData)
-                        SettingsRowAction {
+                        IconButton {
                             objectName: "cookieRemove" + index
                             iconName: "s_trash"
                             label: I18n.t("删除")

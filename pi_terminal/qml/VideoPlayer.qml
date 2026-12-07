@@ -300,7 +300,7 @@ Item {
             spacing: 0
             Rectangle {
                 Layout.fillWidth: true; Layout.fillHeight: true
-                color: Theme.background
+                color: "#080a0e"
                 VlcVideoItem {
                     id: mediaPlayer
                     objectName: "vlcVideoOutput"
