@@ -494,6 +494,7 @@ ApplicationWindow {
     function resetUserScopedUiState() {
         win.phase = "home"
         win.section = 0
+        win.dockPeeked = false
         win.appMinimized = false
         win.appMaximized = false
         win.videoFullscreen = false
@@ -1136,7 +1137,7 @@ ApplicationWindow {
             appBackdropRefreshCount:appBackdropRefreshCount,
             launcherCardSamples:launcherCardSamples,
             launcherCardBlur:findControl(win.contentItem,"launcherBackdropBlur")?findControl(win.contentItem,"launcherBackdropBlur").visible:false,
-            statusDockBlur:win.footer && findControl(win.footer,"statusDockBlur")?findControl(win.footer,"statusDockBlur").visible:false,
+            statusDockBlur:findControl(statusDock,"statusDockBlur")?findControl(statusDock,"statusDockBlur").visible:false,
             quickCardBlur:findControl(devicePanel.contentItem,"quickHotspotBlur")?findControl(devicePanel.contentItem,"quickHotspotBlur").blurEnabled:false,
             quickBackdropAttached:findControl(devicePanel.contentItem,"quickHotspotBlur")?findControl(devicePanel.contentItem,"quickHotspotBlur").backdrop!==null:false,
             quickGlass:quickGlass,
@@ -1151,9 +1152,9 @@ ApplicationWindow {
             quickTileSize:{width:findControl(devicePanel.contentItem,"quickHotspotTile").width,height:findControl(devicePanel.contentItem,"quickHotspotTile").height,statusWidth:(quickStatusGrid.width-quickStatusGrid.columnSpacing*(quickStatusGrid.columns-1))/quickStatusGrid.columns,statusHeight:88*uiScale},
             mediaCard:{visible:findControl(devicePanel.contentItem,"quickMediaCard").visible,video:devicePanel.mediaVideo,playing:devicePanel.media.mediaPlaying,position:devicePanel.media.mediaPosition,duration:devicePanel.media.mediaDuration,musicPlaying:musicPage.mediaPlaying,videoPlaying:videoPage.mediaPlaying,background:!devicePanel.media.active},
             editorMetrics:{height:noteEditor.height,y:noteEditor.y,topPadding:noteEditor.topPadding,cursor:noteEditor.positionToRectangle(0),scrollY:notesScroll.contentItem.contentY,viewportHeight:notesScroll.height},
-            powerMode:systemTools.deviceStatus.powerMode||"other",powerIcon:win.footer?findControl(win.footer,"statusPowerIcon").name:"",
-            powerText:win.footer?findControl(win.footer,"statusPowerText").text:"",
-            powerIconCases:win.footer?({battery:win.footer.powerIconFor({powerMode:"battery",batteryState:"Discharging",batteryPercent:54}),charging:win.footer.powerIconFor({powerMode:"battery",batteryState:"Charging",batteryPercent:54}),external:win.footer.powerIconFor({powerMode:"external",batteryPercent:-1}),other:win.footer.powerIconFor({powerMode:"other",batteryPercent:-1})}):({}),
+            powerMode:systemTools.deviceStatus.powerMode||"other",powerIcon:findControl(statusDock,"statusPowerIcon")?findControl(statusDock,"statusPowerIcon").name:"",
+            powerText:findControl(statusDock,"statusPowerText")?findControl(statusDock,"statusPowerText").text:"",
+            powerIconCases:statusDock?({battery:statusDock.powerIconFor({powerMode:"battery",batteryState:"Discharging",batteryPercent:54}),charging:statusDock.powerIconFor({powerMode:"battery",batteryState:"Charging",batteryPercent:54}),external:statusDock.powerIconFor({powerMode:"external",batteryPercent:-1}),other:statusDock.powerIconFor({powerMode:"other",batteryPercent:-1})}):({}),
             backdropLevels:findControl(win.contentItem,"backgroundGpuBlur").levels,
             windowOpacity:appShell.opacity,tintOpacity:findControl(win.contentItem,"windowTint").opacity,
             maximized:appMaximized,page:section,picker:wallpaperPicker.visible,wallpaperFolder:wallpaperFolder,quickDate:localizedLongDate,
@@ -2491,6 +2492,7 @@ ApplicationWindow {
     }
     function launch(entry,x,y) {
         if(!entry)return false
+        dockPeeked=false
         if (guestRestricted(entry)) { restrictedNotice.show(entry.title); return false }
         if (appMinimized && appEntryId===entry.entryId) {
             restoreApp();return true
@@ -3238,6 +3240,7 @@ ApplicationWindow {
     }
     function minimizeApp() {
         if(phase!=="open") return
+        dockPeeked=false
         closeAuxiliaryPanels(true)
         if(browserVideoOpened || browserVideoSession)endBrowserVideoSession()
         // 最小化同关闭：键盘跟着页面一起收，避免它盖在桌面上继续往旧页面打字。
@@ -3259,6 +3262,7 @@ ApplicationWindow {
     function restoreApp() {
         minimizeAnimation.stop()
         restoreAnimation.stop()
+        dockPeeked=false
         appMinimized=false
         // 最小化超过回收宽限期时浏览器视图已被销毁；恢复时重建（标签数据仍在
         // tabs 模型里，地址也已回写，重建后按各标签当前地址重新加载）。
@@ -4284,6 +4288,9 @@ ApplicationWindow {
     readonly property bool dockPeekAllowed:!win.repairBackdropOnly && !win.videoFullscreen && !win.webFullscreen
                                              && win.phase==="open" && !win.appMinimized
     property bool dockPeeked:false
+    // 呼出态只在「应用已打开」期间有意义：一旦离开 open 就复位。否则在应用里呼出
+    // 底栏后切到另一个应用，新应用会带着残留的 dockPeeked 自己冒出底栏、5 秒后再消失。
+    onPhaseChanged: if (phase !== "open") { win.dockPeeked = false; dockPeekTimer.stop() }
     // 应用打开时底栏高度归 0（应用占满全屏）；上滑呼出时临时占回高度。
     readonly property bool dockShown:dockBaseShown
     readonly property bool dockVisible:dockBaseShown || (dockPeeked && dockPeekAllowed)

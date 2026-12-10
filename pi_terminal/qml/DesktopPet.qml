@@ -21,7 +21,10 @@ Item {
                           && !hostPetManager.opened && !hostPetMenu.visible
     property bool roaming: true
     property bool reducedMotion: false
-    property real floorY: hostWindow ? hostWindow.contentItem.height : height
+    // 底栏已从 window.footer 改成 contentItem 里的悬浮覆盖层，contentItem 不再
+    // 自动扣掉底栏高度。宿主用 dockReserve 暴露「该让出的高度」，这里与 homePane
+    // 同源相减，脚底才重新落回底栏上沿。
+    property real floorY: hostWindow ? Math.max(0, hostWindow.contentItem.height - (hostWindow.dockReserve || 0)) : height
     property real petScale: hostWindow && hostPetManager
                             ? Math.min(1.0, Math.max(0.5, hostWindow.width / 1365))*hostPetManager.library.sizeMultiplier
                             : 0.75
