@@ -85,6 +85,37 @@ typedef struct {
 } linkit_mode_cfg_t;
 
 /* -------------------------------------------------------------------------- */
+/* 多槽上下文（一块桥板带两个模块槽时用）                                      */
+/* -------------------------------------------------------------------------- */
+
+/** LinkIt 运行上下文：一个模块槽一份。结构定义在 SDK 内部的 linkit_ctx.h。 */
+struct linkit_ctx;
+typedef struct linkit_ctx linkit_ctx_t;
+
+/** 新建一个独立上下文；config 为 NULL 时用默认配置（UART1 / 17/18/21）。 */
+linkit_ctx_t *linkit_ctx_create(const linkit_host_config_t *config);
+/** 销毁上下文（不自动卸载，先 linkit_ctx_uninstall）。 */
+void linkit_ctx_destroy(linkit_ctx_t *ctx);
+/** 用指定配置安装该上下文，等价于"这个槽的 linkit_host_install"。 */
+esp_err_t linkit_ctx_install(linkit_ctx_t *ctx, const linkit_host_config_t *config);
+/** 卸载该上下文。 */
+esp_err_t linkit_ctx_uninstall(linkit_ctx_t *ctx);
+/** 推进该上下文的状态机。 */
+esp_err_t linkit_ctx_poll(linkit_ctx_t *ctx, TickType_t ticks_to_wait);
+/** 读取该上下文解析出的帧。 */
+esp_err_t linkit_ctx_read_frame(linkit_ctx_t *ctx, linkit_rx_frame_t *out,
+                                TickType_t ticks_to_wait);
+/** 向该上下文的对端发帧。 */
+esp_err_t linkit_ctx_write_frame(linkit_ctx_t *ctx, const linkit_frame_t *frame,
+                                 TickType_t ticks_to_wait);
+/** 查询该上下文状态。 */
+linkit_state_t linkit_ctx_get_state(linkit_ctx_t *ctx);
+/** 查询该上下文的链路状态。 */
+esp_err_t linkit_ctx_get_link_status(linkit_ctx_t *ctx, linkit_link_status_t *out);
+/** 该上下文是否已安装。 */
+bool linkit_ctx_installed(const linkit_ctx_t *ctx);
+
+/* -------------------------------------------------------------------------- */
 /* 生命周期 API                                                               */
 /* -------------------------------------------------------------------------- */
 

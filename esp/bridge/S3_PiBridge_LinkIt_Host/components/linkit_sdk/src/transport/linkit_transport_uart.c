@@ -13,15 +13,22 @@
  * 该层对上层逻辑屏蔽了底层驱动细节，确保握手和帧解析逻辑仅关注协议本身。
  */
 
+
+/* 每个模块槽一份串口：端口/引脚/在线标志都从当前上下文取，
+ * 不再硬编码 POGO_* 宏（默认上下文仍落在 UART1 + 17/18/21）。 */
+#define UART_PORT          (linkit_ctx_current()->config.uart.uart_port)
+#define UART_TX_GPIO       (linkit_ctx_current()->config.uart.tx_gpio)
+#define UART_RX_GPIO       (linkit_ctx_current()->config.uart.rx_gpio)
+#define UART_ONLINE        (linkit_ctx_current()->uart_online)
 #include "linkit_transport.h"
 #include "linkit_pins.h"
 
 #include "driver/gpio.h"
 #include "driver/uart.h"
 #include "esp_log.h"
+#include "linkit_ctx.h"
 
 /* 仅维护 UART 传输层自己的在线状态。 */
-static bool s_uart_online = false;
 static const char *TAG = "LINKIT_UART";
 
 /**
@@ -32,7 +39,7 @@ static const char *TAG = "LINKIT_UART";
  */
 int linkit_uart_open(uint32_t baud)
 {
-    if (s_uart_online) {
+    if (UART_ONLINE) {
         return linkit_uart_set_baud(baud);
     }
 
@@ -45,32 +52,32 @@ int linkit_uart_open(uint32_t baud)
         .source_clk = UART_SCLK_DEFAULT,
     };
 
-    esp_err_t err = uart_driver_install(POGO_UART_NUM, 8192, 2048, 0, NULL, 0);
+    esp_err_t err = uart_driver_install(UART_PORT, 8192, 2048, 0, NULL, 0);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "driver install failed: port=%d err=%s",
-                 POGO_UART_NUM, esp_err_to_name(err));
+                 UART_PORT, esp_err_to_name(err));
         return (int)err;
     }
 
-    err = uart_param_config(POGO_UART_NUM, &uart_config);
+    err = uart_param_config(UART_PORT, &uart_config);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "param config failed: port=%d baud=%lu err=%s",
-                 POGO_UART_NUM, (unsigned long)baud, esp_err_to_name(err));
-        uart_driver_delete(POGO_UART_NUM);
+                 UART_PORT, (unsigned long)baud, esp_err_to_name(err));
+        uart_driver_delete(UART_PORT);
         return (int)err;
     }
 
-    err = uart_set_pin(POGO_UART_NUM, POGO_PIN_TX, POGO_PIN_RX, -1, -1);
+    err = uart_set_pin(UART_PORT, UART_TX_GPIO, UART_RX_GPIO, -1, -1);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "set pin failed: port=%d tx=%d rx=%d err=%s",
-                 POGO_UART_NUM, POGO_PIN_TX, POGO_PIN_RX, esp_err_to_name(err));
-        uart_driver_delete(POGO_UART_NUM);
+                 UART_PORT, UART_TX_GPIO, UART_RX_GPIO, esp_err_to_name(err));
+        uart_driver_delete(UART_PORT);
         return (int)err;
     }
 
-    s_uart_online = true;
+    UART_ONLINE = true;
     ESP_LOGI(TAG, "open: port=%d tx=GPIO%d rx=GPIO%d baud=%lu",
-             POGO_UART_NUM, POGO_PIN_TX, POGO_PIN_RX, (unsigned long)baud);
+             UART_PORT, UART_TX_GPIO, UART_RX_GPIO, (unsigned long)baud);
     return 0;
 }
 
@@ -80,23 +87,23 @@ int linkit_uart_open(uint32_t baud)
  */
 void linkit_uart_close(void)
 {
-    if (!s_uart_online) {
+    if (!UART_ONLINE) {
         return;
     }
 
-    uart_flush_input(POGO_UART_NUM);
-    uart_disable_rx_intr(POGO_UART_NUM);
-    uart_driver_delete(POGO_UART_NUM);
+    uart_flush_input(UART_PORT);
+    uart_disable_rx_intr(UART_PORT);
+    uart_driver_delete(UART_PORT);
 
     /* 关闭驱动后把引脚恢复成输入，避免残留外设占用。 */
-    gpio_reset_pin(POGO_PIN_RX);
-    gpio_set_direction(POGO_PIN_RX, GPIO_MODE_INPUT);
-    gpio_set_pull_mode(POGO_PIN_RX, GPIO_PULLDOWN_ONLY);
+    gpio_reset_pin(UART_RX_GPIO);
+    gpio_set_direction(UART_RX_GPIO, GPIO_MODE_INPUT);
+    gpio_set_pull_mode(UART_RX_GPIO, GPIO_PULLDOWN_ONLY);
 
-    gpio_reset_pin(POGO_PIN_TX);
-    gpio_set_direction(POGO_PIN_TX, GPIO_MODE_INPUT);
+    gpio_reset_pin(UART_TX_GPIO);
+    gpio_set_direction(UART_TX_GPIO, GPIO_MODE_INPUT);
 
-    s_uart_online = false;
+    UART_ONLINE = false;
 }
 
 /**
@@ -107,10 +114,10 @@ void linkit_uart_close(void)
  */
 int linkit_uart_set_baud(uint32_t baud)
 {
-    if (!s_uart_online) {
+    if (!UART_ONLINE) {
         return linkit_uart_open(baud);
     }
-    return (int)uart_set_baudrate(POGO_UART_NUM, (int)baud);
+    return (int)uart_set_baudrate(UART_PORT, (int)baud);
 }
 
 /* 用于握手包等固定长度数据的阻塞式读取。 */
@@ -128,7 +135,7 @@ int linkit_uart_read_exact(void *buf, size_t len, TickType_t ticks_to_wait)
     uint8_t *p = (uint8_t *)buf;
 
     while (total_read < len) {
-        int read = uart_read_bytes(POGO_UART_NUM, p + total_read, len - total_read, ticks_to_wait);
+        int read = uart_read_bytes(UART_PORT, p + total_read, len - total_read, ticks_to_wait);
         if (read <= 0) {
             break;
         }
@@ -148,14 +155,14 @@ int linkit_uart_read_exact(void *buf, size_t len, TickType_t ticks_to_wait)
  */
 int linkit_uart_read_bytes(void *buf, size_t len, TickType_t ticks_to_wait)
 {
-    return uart_read_bytes(POGO_UART_NUM, buf, len, ticks_to_wait);
+    return uart_read_bytes(UART_PORT, buf, len, ticks_to_wait);
 }
 
 /* 诊断用：返回当前 UART 接收缓冲区中已缓存（未取走）的字节数。 */
 int linkit_uart_rx_backlog(void)
 {
     size_t n = 0;
-    if (uart_get_buffered_data_len(POGO_UART_NUM, &n) != ESP_OK) {
+    if (uart_get_buffered_data_len(UART_PORT, &n) != ESP_OK) {
         return -1;
     }
     return (int)n;
@@ -169,7 +176,7 @@ int linkit_uart_rx_backlog(void)
  */
 int linkit_uart_write_bytes(const void *buf, size_t len)
 {
-    return uart_write_bytes(POGO_UART_NUM, buf, len);
+    return uart_write_bytes(UART_PORT, buf, len);
 }
 
 /**
@@ -178,8 +185,8 @@ int linkit_uart_write_bytes(const void *buf, size_t len)
  */
 void linkit_uart_flush_input(void)
 {
-    if (s_uart_online) {
-        uart_flush_input(POGO_UART_NUM);
+    if (UART_ONLINE) {
+        uart_flush_input(UART_PORT);
     }
 }
 
@@ -189,5 +196,5 @@ void linkit_uart_flush_input(void)
  */
 bool linkit_uart_is_online(void)
 {
-    return s_uart_online;
+    return UART_ONLINE;
 }

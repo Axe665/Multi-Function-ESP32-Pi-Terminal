@@ -23,6 +23,7 @@
 #include "freertos/task.h"
 
 #include <string.h>
+#include "linkit_ctx.h"
 
 static const char *TAG = "LINKIT_HS_HOST";
 
@@ -104,7 +105,7 @@ bool linkit_try_handshake_once(uint8_t out_peer_mac[6], char out_module_type[LIN
     esp_read_mac(ack.host_mac, ESP_MAC_WIFI_STA);
 
     linkit_uart_write_bytes(&ack, sizeof(ack));
-    uart_wait_tx_done(POGO_UART_NUM, pdMS_TO_TICKS(120));
+    uart_wait_tx_done(linkit_ctx_current()->config.uart.uart_port, pdMS_TO_TICKS(120));
     ESP_LOGI(TAG, "ACK 已发送，主机 MAC=%02X:%02X:%02X:%02X:%02X:%02X",
              ack.host_mac[0], ack.host_mac[1], ack.host_mac[2],
              ack.host_mac[3], ack.host_mac[4], ack.host_mac[5]);
