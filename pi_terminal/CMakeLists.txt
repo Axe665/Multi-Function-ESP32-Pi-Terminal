@@ -1042,6 +1042,10 @@ if(BUILD_TESTING)
     add_executable(recovery_code_test tests/recovery_code_test.cpp)
     target_link_libraries(recovery_code_test PRIVATE terminal_security Qt6::Test)
     add_test(NAME recovery_code_path COMMAND recovery_code_test)
+    # 全量往返自检：灌假数据 → 备份 → 新库恢复 → 逐项比对。
+    add_executable(backup_roundtrip_check tests/backup_roundtrip_check.cpp)
+    target_link_libraries(backup_roundtrip_check PRIVATE terminal_security)
+    add_test(NAME backup_full_snapshot_roundtrip COMMAND backup_roundtrip_check)
     add_executable(backup_test tests/backup_test.cpp)
     target_compile_definitions(backup_test PRIVATE
         TEST_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/backup")
