@@ -25,6 +25,7 @@
 #define GAUGE_ADDR7        0x36
 #define REG_VCELL          0x02
 #define REG_SOC            0x04
+#define REG_CRATE          0x16
 #define REG_MODE           0x06
 #define MODE_QUICK_START   0x4000
 #define GAUGE_TIMEOUT_MS   50
@@ -75,6 +76,21 @@ static bool read_gauge(max17043_sample_t *out)
     if (percent < 0) percent = 0;
     if (percent > 100) percent = 100;
     if (volts > 4.5f) return false;
+
+    /* CRATE 读失败不影响电量本身：它是附加信号，读不到就报 unknown，
+     * 让 Pi 侧退回"看电压趋势推断"的老办法。 */
+    uint16_t crate_raw = 0;
+    if (gauge_read(REG_CRATE, &crate_raw)) {
+        /* MSB 是 2 的补码整数部分（1 %/hr 每 LSB），
+         * LSB 是小数部分（0.208 %/hr 每 LSB）。 */
+        const int8_t whole = (int8_t)(crate_raw >> 8);
+        const uint8_t frac = (uint8_t)(crate_raw & 0xFF);
+        out->crate = (float)whole + (float)frac * 0.208f;
+        out->crate_valid = isfinite(out->crate);
+    } else {
+        out->crate = 0.0f;
+        out->crate_valid = false;
+    }
 
     out->valid = true;
     out->volts = volts;
@@ -189,9 +205,17 @@ const char *max17043_json(char *buffer, size_t capacity)
         snprintf(buffer, capacity, "{\"valid\":false}");
         return buffer;
     }
-    snprintf(buffer, capacity,
-             "{\"valid\":true,\"volts\":%.2f,\"percent\":%d,\"source\":\"%s\"}",
-             sample.volts, sample.percent,
-             sample.volts < 3.40f ? "battery_low" : "battery");
+    if (sample.crate_valid) {
+        /* crate 让 Pi 侧能直接判充/放电方向，不必再靠电压趋势去猜。 */
+        snprintf(buffer, capacity,
+                 "{\"valid\":true,\"volts\":%.2f,\"percent\":%d,\"crate\":%.2f,\"source\":\"%s\"}",
+                 sample.volts, sample.percent, sample.crate,
+                 sample.volts < 3.40f ? "battery_low" : "battery");
+    } else {
+        snprintf(buffer, capacity,
+                 "{\"valid\":true,\"volts\":%.2f,\"percent\":%d,\"source\":\"%s\"}",
+                 sample.volts, sample.percent,
+                 sample.volts < 3.40f ? "battery_low" : "battery");
+    }
     return buffer;
 }

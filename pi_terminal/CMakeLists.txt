@@ -719,6 +719,9 @@ list(APPEND UI_QML_FILES qml/PageHeader.qml qml/PageScaffold.qml qml/SurfaceCard
 list(APPEND UI_QML_FILES qml/DeveloperSettingsPage.qml)
 list(APPEND UI_QML_FILES qml/DisplaySettingsPage.qml qml/VoiceSettingsPage.qml)
 list(APPEND UI_QML_FILES qml/SecuritySettingsPage.qml)
+# v2.3：「数据」分类页与它的用户数据子组件（从 UserSecurityPage 裁剪而来）。
+list(APPEND UI_QML_FILES qml/DataSettingsPage.qml
+    qml/BatterySettingsPage.qml qml/DataUserSection.qml)
 list(APPEND UI_QML_FILES qml/AdviceWidgetsPanel.qml qml/AdviceSettingsPage.qml)
 list(APPEND UI_QML_FILES qml/TestModePanel.qml)
 set_source_files_properties(qml/BrowserScroll.js PROPERTIES QT_RESOURCE_ALIAS BrowserScroll.js)

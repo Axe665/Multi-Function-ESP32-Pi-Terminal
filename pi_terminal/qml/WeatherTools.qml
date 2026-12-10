@@ -26,6 +26,10 @@ Item {
     signal keyboardRequested()
     // 走宿主的 announce()：新主线的 TTS 引擎（flite 单文件声库）按设置里的音色播报。
     signal announceRequested(string text)
+    // v2.3：天气自动播报，跟随整点报时（整点报时关着时设置里置灰）。
+    // 持久化在 QSettings，宿主的整点报时回调会读它决定要不要念天气。
+    readonly property bool autoAnnounceEnabled:
+        systemTools.weatherAutoAnnounce === true
 
     readonly property var engine: weatherEngine
     readonly property var place: engine ? engine.place : null
@@ -542,7 +546,7 @@ Item {
                                     Layout.preferredWidth: 92 * root.uiScale
                                     maximumLineCount: 1
                                     elide: Text.ElideRight
-                                    text: WeatherMath.formatDayLabel(modelData.t, root.offsetSeconds, Date.now())
+                                    text: I18n.t(WeatherMath.formatDayLabel(modelData.t, root.offsetSeconds, Date.now()))
                                 }
                                 CarText {
                                     Layout.preferredWidth: 44 * root.uiScale

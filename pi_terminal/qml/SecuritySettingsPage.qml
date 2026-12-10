@@ -21,9 +21,15 @@ ColumnLayout {
     // 分段数据交给 SettingsPage 的顶部固定栏渲染，这里只负责按 currentIndex 装载内容。
     readonly property var segments: [
             { key: "lock", title: I18n.t("锁屏"), icon: "s_lock", component: lockSegment },
-            { key: "data", title: I18n.t("数据与保留"), icon: "s_database", component: dataSegment },
-            { key: "edge", title: I18n.t("上报与证书"), icon: "s_shield", component: edgeSegment }
+            // v2.3：联网权限从「网络」分类移到这里（与出端/证书同属访问控制）。
+            // 「数据与保留」整段移到新的「数据」分类。
+            { key: "permission", title: I18n.t("联网权限"), icon: "s_lan", component: permissionSegment }
     ]
+
+    // 联网权限段要把「管理」与键盘交给宿主：这些能力在 Main 里。
+    signal networkPermissionsManageRequested()
+    signal keyboardRequested()
+    signal keyboardDismissed()
 
     // 宿主窗口（Main）：notify() 与 exportAdviceToUsb() 定义在窗口上。
     property var hostWindow: null
@@ -277,6 +283,66 @@ ColumnLayout {
                     }
                 }
 
+                // 锁屏前 15 秒提醒。默认开：提醒本身只是一条横幅，不打扰。
+                // 语音行是它的下游：提醒关着时收起来（与「夜里自动检查」那套
+                // 折叠规则一致：开关关掉 → 折叠它控制的行，摘要进 value）。
+                SettingsRow {
+                    showDivider: true
+                    iconName: "s_bell"
+                    title: I18n.t("锁屏前提醒")
+                    // 提前量放在同一行的右侧：开关在槽里，下拉在它左边。
+                    //
+                    // 这里以前绑的是 systemTools.lockReminderEnabled —— 拿它自己的
+                    // 开关状态去 disable 它自己所在的行，开关一关就再也点不开，
+                    // 永远回不来（用户实测）。正确条件只跟「自动锁屏」有关：
+                    // 选「永不」时提醒没有意义才置灰，改回来就恢复。
+                    enabled: sessionManager.autoLockSeconds > 0
+                    SettingsPopupSelect {
+                        objectName: "lockReminderLeadSelect"
+                        label: I18n.t("提前多久提醒")
+                        enabled: systemTools.lockReminderEnabled
+                        options: [
+                            { label: I18n.t("15 秒") },
+                            { label: I18n.t("30 秒") },
+                            { label: I18n.t("60 秒") }
+                        ]
+                        currentIndex: systemTools.lockReminderSeconds === 30 ? 1
+                                    : systemTools.lockReminderSeconds === 60 ? 2 : 0
+                        onActivated: function(index) {
+                            systemTools.setLockReminderSeconds(index === 1 ? 30
+                                                              : index === 2 ? 60 : 15)
+                        }
+                    }
+                    Switch {
+                        objectName: "lockReminderSwitch"
+                        checked: systemTools.lockReminderEnabled
+                        Binding on checked {
+                            value: systemTools.lockReminderEnabled
+                            restoreMode: Binding.RestoreNone
+                        }
+                        onToggled: systemTools.setLockReminderEnabled(checked)
+                        implicitHeight: Theme.hit
+                    }
+                }
+
+                SettingsRow {
+                    showDivider: true
+                    iconName: "s_volume"
+                    title: I18n.t("提醒语音")
+                    visible: systemTools.lockReminderEnabled
+                    enabled: sessionManager.autoLockSeconds > 0 && systemTools.speechEnabled
+                    Switch {
+                        objectName: "lockReminderSpeechSwitch"
+                        checked: systemTools.lockReminderSpeech
+                        Binding on checked {
+                            value: systemTools.lockReminderSpeech
+                            restoreMode: Binding.RestoreNone
+                        }
+                        onToggled: systemTools.setLockReminderSpeech(checked)
+                        implicitHeight: Theme.hit
+                    }
+                }
+
                 // 「永不」的二次确认：原地展开，点确认才真正落盘。
                 SettingsRow {
                     visible: root.confirmingNever
@@ -312,281 +378,19 @@ ColumnLayout {
         }
     }
 
+
+    // ---- 联网权限（原「网络 → 权限」）----
     Component {
-        id: dataSegment
+        id: permissionSegment
         ColumnLayout {
             spacing: Theme.gap
-
-            SettingsSection {
+            NetworkPermissionsSettingsPage {
                 Layout.fillWidth: true
-                title: I18n.t("数据与保留")
-                iconName: "s_database"
-
-                // 演示模式横幅：数据全部来自 mock，不能让用户误以为是真实记录。
-                SettingsRow {
-                    objectName: "settingsDemoBanner"
-                    visible: demoMode.active
-                    title: I18n.t("演示模式")
-                    value: I18n.t("数据来自 mock")
-                    valueColor: Theme.warning
-                }
-
-                // 五档同样收进下拉。
-                SettingsRow {
-                    iconName: "s_database"
-                    title: I18n.t("保留期限")
-                    SettingsPopupSelect {
-                        objectName: "retentionSelect"
-                        label: I18n.t("保留期限")
-                        options: root.retentionSelectOptions
-                        currentIndex: root.retentionOptionIndex
-                        onActivated: function(index) {
-                            root.selectRetention(root.retentionOptions[index].days)
-                        }
-                    }
-                }
-
-                SettingsRow {
-                    showDivider: true
-                    title: I18n.t("个性化分析")
-                    Switch {
-                        id: personalizationSwitch
-                        objectName: "personalizationSwitch"
-                        Binding {
-                            target: personalizationSwitch
-                            property: "checked"
-                            value: privacySettings.personalizationEnabled
-                        }
-                        onClicked: privacySettings.personalizationEnabled =
-                                   !privacySettings.personalizationEnabled
-                    }
-                }
-
-                SettingsRow {
-                    showDivider: true
-                    title: I18n.t("群体匿名分析")
-                    Switch {
-                        id: groupAnalyticsSwitch
-                        objectName: "groupAnalyticsSwitch"
-                        Binding {
-                            target: groupAnalyticsSwitch
-                            property: "checked"
-                            value: privacySettings.groupAnalyticsEnabled
-                        }
-                        onClicked: privacySettings.groupAnalyticsEnabled =
-                                   !privacySettings.groupAnalyticsEnabled
-                    }
-                }
-
-                SettingsRow {
-                    showDivider: true
-                    title: I18n.t("脱敏趋势上报")
-                    description: I18n.t("关闭后不再上报")
-                    Switch {
-                        id: l1OutSwitch
-                        objectName: "l1OutSwitch"
-                        Binding {
-                            target: l1OutSwitch
-                            property: "checked"
-                            value: privacySettings.l1OutEnabled
-                        }
-                        onClicked: privacySettings.l1OutEnabled =
-                                   !privacySettings.l1OutEnabled
-                    }
-                }
-
-                // 恢复默认：改的是三个隐私开关，属于「可一键改回去但要先问一句」的操作。
-                SettingsRow {
-                    showDivider: true
-                    danger: true
-                    title: I18n.t("恢复默认")
-                    SettingsRowAction {
-                        objectName: "privacyResetDefaults"
-                        iconName: "s_refresh"
-                        label: I18n.t("重置")
-                        visible: !root.confirmingReset
-                        onClicked: root.confirmingReset = true
-                    }
-                    SettingsRowAction {
-                        iconName: "s_check_circle"
-                        label: I18n.t("确认")
-                        visible: root.confirmingReset
-                        onClicked: root.resetPrivacy()
-                    }
-                    SettingsRowAction {
-                        iconName: "s_close"
-                        label: I18n.t("取消")
-                        visible: root.confirmingReset
-                        onClicked: root.confirmingReset = false
-                    }
-                }
-            }
-
-            SettingsHint {
-                visible: true
-                text: I18n.t("超期记录下次登录时清理")
-            }
-        }
-    }
-
-    Component {
-        id: edgeSegment
-        ColumnLayout {
-            spacing: Theme.gap
-
-            SettingsSection {
-                Layout.fillWidth: true
-                title: I18n.t("上报与证书")
-                iconName: "s_shield"
-
-                // 方案 §0.2-12：到期前 30 天告警，剩余天数与续期入口放在同一行。
-                SettingsRow {
-                    objectName: "l1outCertificate"
-                    visible: root.certConfigured
-                    danger: root.certWarning
-                    title: I18n.t("设备证书")
-                    value: root.certificateLine()
-                    valueColor: root.certWarning ? Theme.danger
-                              : (root.certDaysLeft >= 0 && root.certDaysLeft <= 30
-                                 ? Theme.warning : Theme.foreground)
-                    SettingsRowAction {
-                        objectName: "renewL1outCertificate"
-                        iconName: "s_refresh"
-                        label: I18n.t("请求续期")
-                        onClicked: root.renewCertificate()
-                    }
-                }
-
-                // 方案 §11.1：连续失败要可见，否则用户只会看到「没有建议」。
-                SettingsHint {
-                    objectName: "l1outFailure"
-                    visible: root.outboundFailures > 0
-                    warning: true
-                    iconName: "s_warning"
-                    // Column 不参与 Layout，宽度和左右缩进要自己给，才和上下行对齐。
-                    x: Theme.gap
-                    width: Math.max(1, parent ? parent.width - Theme.gap * 2 : 0)
-                    text: I18n.t("脱敏数据上报连续失败 %1 次").arg(root.outboundFailures)
-                }
-
-                SettingsHint {
-                    objectName: "l1outRenewalStatus"
-                    visible: root.renewalState === "ok" || root.renewalState === "failed"
-                    warning: root.renewalState === "failed"
-                    iconName: root.renewalState === "ok" ? "s_check_circle" : "s_warning"
-                    x: Theme.gap
-                    width: Math.max(1, parent ? parent.width - Theme.gap * 2 : 0)
-                    text: root.renewalState === "ok"
-                          ? I18n.t("新证书已保存（重启后生效）")
-                          : I18n.t("续期失败：%1").arg(String(root.l1outStatus.renewal_error || ""))
-                }
-
-                // 导出建议报告：展开后就地列 U 盘，选盘即导出（不再有整屏跳转）。
-                SettingsRow {
-                    objectName: "exportAdviceReport"
-                    showDivider: true
-                    title: I18n.t("导出建议报告")
-                    SettingsRowAction {
-                        iconName: "s_chevron_right"
-                        glyphRotation: root.usbExpanded ? -90 : 90
-                        label: root.usbExpanded ? I18n.t("收起") : I18n.t("选择 U 盘")
-                        onClicked: root.usbExpanded = !root.usbExpanded
-                    }
-                }
-
-                EmptyState {
-                    x: Theme.gap
-                    width: Math.max(1, parent ? parent.width - Theme.gap * 2 : 0)
-                    height: implicitHeight
-                    visible: root.usbExpanded && root.usbDevices.length === 0
-                    iconName: "s_storage"
-                    title: I18n.t("没有检测到 U 盘")
-                }
-
-                UsbDevicePicker {
-                    visible: root.usbExpanded && root.usbDevices.length > 0
-                    x: Theme.gap
-                    width: Math.max(1, parent ? parent.width - Theme.gap * 2 : 0)
-                    devices: root.usbDevices
-                    storage: root.storage
-                    writableOnly: true
-                    caption: I18n.t("导出到")
-                    onPicked: function(id) { root.exportToUsb(id) }
-                }
-
-                SettingsHint {
-                    visible: root.usbExportResult !== ""
-                    warning: !root.usbExportOk
-                    iconName: root.usbExportOk ? "s_check_circle" : "s_warning"
-                    x: Theme.gap
-                    width: Math.max(1, parent ? parent.width - Theme.gap * 2 : 0)
-                    text: root.usbExportResult
-                }
-
-                // 删除我的分析数据：删的是服务端按假名聚合的贡献，删了回不来。
-                SettingsRow {
-                    objectName: "deleteMyAnalytics"
-                    showDivider: true
-                    danger: true
-                    title: I18n.t("删除我的分析数据")
-                    SettingsRowAction {
-                        iconName: "s_trash"
-                        label: I18n.t("删除")
-                        visible: !root.confirmingDelete
-                        enabled: !root.analyticsBusy
-                        onClicked: root.confirmingDelete = true
-                    }
-                    SettingsRowAction {
-                        iconName: "s_check_circle"
-                        label: root.analyticsBusy ? I18n.t("删除中…") : I18n.t("确认")
-                        visible: root.confirmingDelete
-                        enabled: !root.analyticsBusy
-                        onClicked: root.deleteMyAnalytics()
-                    }
-                    SettingsRowAction {
-                        iconName: "s_close"
-                        label: I18n.t("取消")
-                        visible: root.confirmingDelete
-                        onClicked: root.confirmingDelete = false
-                    }
-                }
-
-                // 导出我的数据（JSON）：旧实现就是「先确认再写文件」，这里把确认收进行内。
-                // 确认/取消和上一行「删除我的分析数据」同样用 SettingsRowAction：都是 48 方，
-                // 三行按钮排在一条竖线上；包一层 Row 会让这行的控件槽多算一截宽度。
-                SettingsRow {
-                    objectName: "exportOwnData"
-                    showDivider: true
-                    title: I18n.t("导出我的数据")
-                    SettingsRowAction {
-                        iconName: "s_download"
-                        label: I18n.t("导出")
-                        visible: !root.confirmingExport
-                        enabled: !root.exportBusy
-                        onClicked: root.confirmingExport = true
-                    }
-                    SettingsRowAction {
-                        objectName: "exportConfirmOk"
-                        iconName: "s_check_circle"
-                        label: root.exportBusy ? I18n.t("导出中…") : I18n.t("确认")
-                        visible: root.confirmingExport
-                        enabled: !root.exportBusy
-                        onClicked: root.exportOwnData()
-                    }
-                    SettingsRowAction {
-                        objectName: "exportConfirmCancel"
-                        iconName: "s_close"
-                        label: I18n.t("取消")
-                        visible: root.confirmingExport
-                        onClicked: root.confirmingExport = false
-                    }
-                }
-            }
-
-            SettingsHint {
-                objectName: "exportConfirmHint"
-                visible: root.confirmingExport
-                text: I18n.t("将导出到本机导出目录")
+                headerVisible: false
+                petEnabled: root.hostWindow ? root.hostWindow.petEasterEggEnabled === true : false
+                onManageRequested: root.networkPermissionsManageRequested()
+                onKeyboardRequested: root.keyboardRequested()
+                onKeyboardDismissed: root.keyboardDismissed()
             }
         }
     }

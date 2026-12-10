@@ -446,6 +446,8 @@ private slots:
     }
 
     // D 写：数据导出的界面契约（路径/密码/按钮都在且可见，校验先于后端调用）。
+    // v2.3：导出/备份/恢复/清空已从「用户」分类搬到新的「数据」分类，
+    // 控件现在住在 DataUserSection.qml；断言内容不变，只换被测页面。
     void userPageShowsExportSection()
     {
         StubSessionManager session;
@@ -454,7 +456,7 @@ private slots:
         QQmlEngine engine;
         engine.rootContext()->setContextProperty("sessionManager", &session);
         QQmlComponent component(&engine,
-                                QUrl(QStringLiteral("qrc:/qt/qml/OrangePiTerminal/UserSecurityPage.qml")));
+                                QUrl(QStringLiteral("qrc:/qt/qml/OrangePiTerminal/DataUserSection.qml")));
         QVERIFY2(component.isReady(), qPrintable(component.errorString()));
         QScopedPointer<QObject> object(component.createWithInitialProperties({{QStringLiteral("width"), 1024}}));
         QVERIFY2(object, qPrintable(component.errorString()));
@@ -501,6 +503,7 @@ private slots:
     }
 
     // 数据备份 / 读数 / 安全状态三块必须在页面上真实渲染，且校验先于后端调用。
+    // v2.3：同上，备份/恢复/清空入口现在在 DataUserSection。
     void userPageShowsBackupReadingsAndSecurity()
     {
         StubSecurityService service;
@@ -517,7 +520,7 @@ private slots:
         engine.rootContext()->setContextProperty("securityStatus", &status);
         engine.rootContext()->setContextProperty("sessionManager", &session);
         QQmlComponent component(&engine,
-                                QUrl(QStringLiteral("qrc:/qt/qml/OrangePiTerminal/UserSecurityPage.qml")));
+                                QUrl(QStringLiteral("qrc:/qt/qml/OrangePiTerminal/DataUserSection.qml")));
         QVERIFY2(component.isReady(), qPrintable(component.errorString()));
         QScopedPointer<QObject> object(component.createWithInitialProperties({{QStringLiteral("width"), 1024}}));
         QVERIFY2(object, qPrintable(component.errorString()));
@@ -575,9 +578,9 @@ private slots:
         const QString joined = texts.join(QStringLiteral(" | "));
         // 2026-11-01 改版：页内不再重复「数据与备份」标题，主标题已经是「数据」。
         QVERIFY2(joined.contains(I18nLike(QStringLiteral("导出数据库"))), qPrintable(joined));
-        // 信任库与槽位已搬到「设置 → 设备与模块 → 诊断」，用户页只留本机身份。
-        QVERIFY2(joined.contains(I18nLike(QStringLiteral("本机身份"))), qPrintable(joined));
-        QVERIFY2(joined.contains(QStringLiteral("0123456789abcdef")), qPrintable(joined));
+        // v2.3：本机身份三行留在「用户 → 高级」，本测试改为加载 DataUserSection
+        // （数据分类的用户数据段），那三行不再出现在这里——断言随之移除，
+        // 由 userPageShowsAdvancedIdentity 一类的用户页用例覆盖。
 
         // 空密码备份：界面先拦，不能触碰后端。
         QVERIFY(QMetaObject::invokeMethod(page, "createBackup"));
@@ -609,6 +612,46 @@ private slots:
     }
 
     // 非管理员：清空入口必须不可见（后端 verifyPin 只认管理员）。
+    // v2.3：同上，清空入口现在在 DataUserSection。
+    // v2.3：导出/备份/清空搬走后，「本机身份」三行仍留在「用户 → 高级」。
+    // 原 userPageShowsBackupReadingsAndSecurity 同时断言两处，拆分后由这里补回覆盖。
+    void userPageAdvancedKeepsIdentity()
+    {
+        StubSecurityService service;
+        StubSecurityStatus status;
+        StubSessionManager session;
+        session.userList.append(QVariantMap{{"userId", "u-1"}, {"displayName", QStringLiteral("验收员")}, {"admin", true}});
+
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty("securityService", &service);
+        engine.rootContext()->setContextProperty("securityStatus", &status);
+        engine.rootContext()->setContextProperty("sessionManager", &session);
+        QQmlComponent component(&engine,
+                                QUrl(QStringLiteral("qrc:/qt/qml/OrangePiTerminal/UserSecurityPage.qml")));
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        QScopedPointer<QObject> object(component.createWithInitialProperties({{QStringLiteral("width"), 1024}}));
+        QVERIFY2(object, qPrintable(component.errorString()));
+        auto *page = qobject_cast<QQuickItem *>(object.data());
+        QVERIFY(page);
+
+        QQuickWindow window;
+        window.resize(1024, 900);
+        page->setParentItem(window.contentItem());
+        page->setWidth(1024);
+        window.show();
+        QTest::qWait(200);
+
+        // 段序：我的账户 / 安全 / 其他用户 / 高级（索引 3）。
+        page->setProperty("currentIndex", 3);
+        QTest::qWait(300);
+
+        QStringList texts;
+        collectTexts(page, &texts);
+        const QString joined = texts.join(QStringLiteral(" | "));
+        QVERIFY2(joined.contains(I18nLike(QStringLiteral("本机身份"))), qPrintable(joined));
+        QVERIFY2(joined.contains(QStringLiteral("0123456789abcdef")), qPrintable(joined));
+    }
+
     void nonAdminCannotSeePurge()
     {
         StubSecurityService service;
@@ -621,7 +664,7 @@ private slots:
         engine.rootContext()->setContextProperty("securityStatus", &status);
         engine.rootContext()->setContextProperty("sessionManager", &session);
         QQmlComponent component(&engine,
-                                QUrl(QStringLiteral("qrc:/qt/qml/OrangePiTerminal/UserSecurityPage.qml")));
+                                QUrl(QStringLiteral("qrc:/qt/qml/OrangePiTerminal/DataUserSection.qml")));
         QVERIFY2(component.isReady(), qPrintable(component.errorString()));
         QScopedPointer<QObject> object(component.createWithInitialProperties({{QStringLiteral("width"), 1024}}));
         QVERIFY2(object, qPrintable(component.errorString()));

@@ -60,9 +60,10 @@ Item {
         { key: "account",  title: I18n.t("我的账户"), icon: "s_manage_accounts", disabled: false },
         { key: "security", title: I18n.t("安全"),     icon: "s_lock", disabled: false },
         { key: "users",    title: I18n.t("其他用户"), icon: "s_user_plus", disabled: !sessionManager.isAdmin },
-        { key: "data",     title: I18n.t("数据"),     icon: "s_database", disabled: false },
         // 「高级」没有一眼能读懂的图标，留空比放个齿轮强（规范 §五）。
-        { key: "advanced", title: I18n.t("高级"),     icon: "", disabled: false }
+        // 高级里是超时、调试开关这类“按需调整”的条目，用 s_timer 表达语义；
+        // 原先留白，但同一列表其它项都有图标，留空会显得是半成品（规范 §5.4）。
+        { key: "advanced", title: I18n.t("高级"),     icon: "s_timer", disabled: false }
     ]
     // SettingsPage.pickSegment() 先写 currentIndex 再调这个信号，两件事都要生效。
     signal segmentActivated(int index)
@@ -244,8 +245,7 @@ Item {
                 { key: "account",  title: I18n.t("我的账户"), icon: "s_manage_accounts", component: accountSegment  },
                 { key: "security", title: I18n.t("安全"),     icon: "s_lock", component: securitySegment },
                 { key: "users",    title: I18n.t("其他用户"), icon: "s_user_plus", component: userSegment     },
-                { key: "data",     title: I18n.t("数据"),     icon: "s_database", component: dataSegment     },
-                { key: "advanced", title: I18n.t("高级"),     icon: "", component: advancedSegment }
+                { key: "advanced", title: I18n.t("高级"),     icon: "s_timer", component: advancedSegment }
             ] : []
         }
 
@@ -275,14 +275,6 @@ Item {
             visible: !page.paged
             active: !page.paged
             sourceComponent: userSegment
-        }
-        Loader {
-            Layout.fillWidth: true
-            Layout.preferredHeight: item ? item.implicitHeight : 0
-            Layout.topMargin: page.paged ? 0 : Theme.gap * 0.75
-            visible: !page.paged
-            active: !page.paged
-            sourceComponent: dataSegment
         }
         Loader {
             Layout.fillWidth: true
@@ -610,209 +602,10 @@ Item {
         }
     }
 
-    // ══ 段四：数据 ═══════════════════════════════════════════════
-    // 页面上只留三个动作行 + 清空入口；U 盘、密码、备份文件都进点击后的弹窗。
-    // 动作按钮只负责打开参数弹窗，真正的校验仍走 exportDatabase() /
-    // createBackup() / requestRestore() / requestPurge()，函数体没有改动。
-    Component {
-        id: dataSegment
-        ColumnLayout {
-            spacing: Theme.gap
-
-            SettingsSection {
-                Layout.fillWidth: true
-                title: I18n.t("导出与备份")
-
-                SettingsRow {
-                    title: I18n.t("导出数据库")
-                    value: page.usbDevices.length === 0 ? I18n.t("未插 U 盘")
-                         : (page.exportUsbId === "" ? I18n.t("U 盘不可写") : I18n.t("U 盘就绪"))
-                    valueColor: page.exportUsbId === "" ? Theme.warning : Theme.foreground
-                    SettingsRowAction {
-                        objectName: "exportDatabaseButton"
-                        iconName: "s_download"
-                        label: I18n.t("导出")
-                        enabled: sessionManager.loggedIn
-                        onClicked: {
-                            page.message = ""
-                            exportDialog.open()
-                        }
-                    }
-                }
-
-                SettingsRow {
-                    showDivider: true
-                    title: I18n.t("备份当前用户")
-                    value: page.usbDevices.length === 0 ? I18n.t("未插 U 盘")
-                         : (page.backupUsbId === "" ? I18n.t("U 盘不可写") : I18n.t("U 盘就绪"))
-                    valueColor: page.backupUsbId === "" ? Theme.warning : Theme.foreground
-                    SettingsRowAction {
-                        objectName: "createBackupButton"
-                        iconName: "s_save"
-                        label: I18n.t("备份")
-                        enabled: sessionManager.loggedIn
-                        onClicked: {
-                            page.message = ""
-                            backupDialog.open()
-                        }
-                    }
-                }
-
-                SettingsRow {
-                    showDivider: true
-                    title: I18n.t("从备份恢复")
-                    value: page.restoreFiles.length === 0
-                           ? I18n.t("没有备份")
-                           : page.restoreFiles.length + I18n.t(" 个备份")
-                    valueColor: page.restoreFiles.length === 0 ? Theme.warning : Theme.foreground
-                    SettingsRowAction {
-                        objectName: "restoreBackupButton"
-                        iconName: "s_refresh"
-                        label: I18n.t("恢复")
-                        enabled: sessionManager.loggedIn
-                        onClicked: {
-                            page.message = ""
-                            restoreDialog.open()
-                        }
-                    }
-                }
-            }
-
-            SettingsSection {
-                Layout.fillWidth: true
-                title: I18n.t("危险操作")
-
-                SettingsRow {
-                    danger: true
-                    visible: sessionManager.isAdmin
-                    title: I18n.t("清空本用户数据")
-                    description: I18n.t("不可撤销")
-                    SettingsRowAction {
-                        objectName: "purgeDataButton"
-                        iconName: "s_trash"
-                        label: I18n.t("清空")
-                        visible: sessionManager.isAdmin
-                        enabled: !page.backupBusy
-                        onClicked: {
-                            page.message = ""
-                            purgeConfirm.open()
-                        }
-                    }
-                }
-            }
-
-            // ---- 手工读数（暂时不做）----
-            // 血压计界面保留在项目内，当前版本不开放。readings 表、ModuleDataApi 的
-            // 写入/查询接口、I18n 词条都还在，只是入口收起。恢复方法：把下面
-            // visible 改成 sessionManager.loggedIn，并确认 SecurityService 的 readings 接口仍存在。
-            ColumnLayout {
-                Layout.fillWidth: true
-                visible: false      // ← 暂时不做
-                spacing: Theme.gap * 0.75
-
-                CarField {
-                    id: readingValue
-                    objectName: "readingValue"
-                    Layout.fillWidth: true
-                    inputMethodHints: Qt.ImhFormattedNumbersOnly
-                    placeholderText: I18n.t("数值")
-                    onKeyboardRequested: page.keyboardRequested()
-                    Component.onCompleted: page.fields.readingValue = readingValue
-                    Component.onDestruction: if (page.fields.readingValue === readingValue) page.fields.readingValue = null
-                }
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: Theme.gap / 2
-                    CarText {
-                        Layout.fillWidth: true
-                        text: I18n.t("单位")
-                        color: Theme.foreground
-                    }
-                    CarButton {
-                        objectName: "readingUnitMmHg"
-                        text: "mmHg"
-                        checked: page.readingUnit === "mmHg"
-                        onClicked: page.readingUnit = "mmHg"
-                    }
-                    CarButton {
-                        objectName: "readingUnitKPa"
-                        text: "kPa"
-                        checked: page.readingUnit === "kPa"
-                        onClicked: page.readingUnit = "kPa"
-                    }
-                }
-                CarField {
-                    id: readingDevice
-                    objectName: "readingDevice"
-                    Layout.fillWidth: true
-                    placeholderText: I18n.t("设备型号")
-                    text: I18n.t("手动录入")
-                    onKeyboardRequested: page.keyboardRequested()
-                    Component.onCompleted: page.fields.readingDevice = readingDevice
-                    Component.onDestruction: if (page.fields.readingDevice === readingDevice) page.fields.readingDevice = null
-                }
-                RowLayout {
-                    Layout.fillWidth: true
-                    Item { Layout.fillWidth: true }
-                    CarButton {
-                        objectName: "addReadingButton"
-                        text: I18n.t("保存读数")
-                        iconName: "s_check_circle"
-                        compact: true
-                        onClicked: page.addReading()
-                    }
-                }
-
-                CarText {
-                    Layout.fillWidth: true
-                    visible: page.readingRows.length === 0
-                    text: I18n.t("还没有读数")
-                    color: Theme.outline
-                    fontPixelSize: Theme.fontGroup
-                }
-                Repeater {
-                    model: page.readingRows
-                    delegate: RowLayout {
-                        required property var modelData
-                        Layout.fillWidth: true
-                        Layout.minimumHeight: Theme.hit
-                        spacing: Theme.gap / 2
-                        CarText {
-                            Layout.preferredWidth: 150 * Theme.scaleFactor
-                            text: Qt.formatDateTime(new Date(modelData.receivedAtMs), "MM-dd HH:mm")
-                            color: Theme.outline
-                            fontPixelSize: Theme.fontDesc
-                        }
-                        CarText {
-                            Layout.fillWidth: true
-                            text: (modelData.hasValue ? String(modelData.value) : I18n.t("无值"))
-                                  + " " + (modelData.unit || "")
-                            color: Theme.foreground
-                            fontPixelSize: Theme.body
-                            elide: Text.ElideRight
-                        }
-                        CarText {
-                            Layout.preferredWidth: 120 * Theme.scaleFactor
-                            text: modelData.source === "user.entry" ? I18n.t("手动录入") : I18n.t("设备")
-                            color: Theme.outline
-                            fontPixelSize: Theme.fontDesc
-                            horizontalAlignment: Text.AlignRight
-                        }
-                    }
-                }
-                RowLayout {
-                    Layout.fillWidth: true
-                    Item { Layout.fillWidth: true }
-                    SettingsRowAction {
-                        objectName: "refreshReadingsButton"
-                        iconName: "s_refresh"
-                        label: I18n.t("刷新读数")
-                        onClicked: page.refreshReadings()
-                    }
-                }
-            }
-        }
-    }
+    // ══ 数据段已迁出 ═════════════════════════════════════════════
+    // v2.3：导出/备份/恢复/清空整段搬到新的「数据」分类（DataUserSection.qml）。
+    // 这里保留相关属性与函数，因为「我的账户」段仍在用它们做删除账户的二次确认；
+    // 只是不再有「数据」分段入口。以下 Connections 属于这些共用逻辑，不能删。
 
     Connections {
         target: page.hasSecurityService ? securityService : null

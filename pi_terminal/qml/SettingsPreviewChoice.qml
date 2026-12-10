@@ -8,6 +8,7 @@ import QtQuick.Layouts
 //   kind 决定画哪种示意：
 //     split       左侧窄栏 + 右侧内容行（左右分栏）
 //     list        一列通栏行（列表模式）
+//     card        两列小卡片、每行两块（分类导航的卡片模式）
 //     pane-text   侧栏展开、每项有文字
 //     pane-icons  侧栏只留图标
 // 选中项：缩略图描边用 accent，圆点变实心。
@@ -196,6 +197,43 @@ Item {
                                     height: 10
                                     radius: 3
                                     color: Theme.outlineVariant
+                                }
+                            }
+                        }
+                    }
+
+                    // 卡片：两列小卡片，每行两块（分类导航的第三种布局）
+                    Item {
+                        visible: modelData.kind === "card"
+                        anchors.fill: parent
+                        anchors.margins: Theme.gap / 2
+
+                        Grid {
+                            anchors.fill: parent
+                            columns: 2
+                            columnSpacing: 6
+                            rowSpacing: 6
+
+                            Repeater {
+                                model: 6
+                                delegate: Rectangle {
+                                    width: (parent.width - 6) / 2
+                                    height: (parent.height - 12) / 3
+                                    radius: 4
+                                    color: Theme.surfaceContainerHigh
+
+                                    Row {
+                                        anchors.centerIn: parent
+                                        spacing: 4
+                                        Rectangle {
+                                            width: 6; height: 6; radius: 1
+                                            color: Theme.outlineVariant
+                                        }
+                                        Rectangle {
+                                            width: 16; height: 5; radius: 1
+                                            color: Theme.outlineVariant
+                                        }
+                                    }
                                 }
                             }
                         }

@@ -98,7 +98,9 @@ Item {
         height: authColumn.implicitHeight + Theme.gap * 2
         radius: Theme.shapeLarge
         color: Theme.surface
-        border.color: Theme.outline
+        // 三张卡片统一容器描边，不再各自一套（恢复码原来用黄色描边强调，
+        // 与「强调靠颜色与字重，不靠描边围边」冲突，改为统一淡描边 + 黄字标题）。
+        border.color: Theme.outlineVariant
         border.width: 1
 
         ColumnLayout {
@@ -111,14 +113,14 @@ Item {
             CarText {
                 Layout.fillWidth: true
                 text: I18n.t("创建新用户")
-                fontPixelSize: Theme.title
+                fontPixelSize: Theme.fontGroup
                 color: Theme.foreground
             }
             CarText {
                 Layout.fillWidth: true
                 text: I18n.t("需要先验证当前管理员 PIN")
                 subdued: true
-                fontPixelSize: Theme.fontCaption
+                fontPixelSize: Theme.fontDesc
                 wrapMode: Text.Wrap
             }
             Column {
@@ -130,20 +132,39 @@ Item {
                         required property var modelData
                         readonly property bool picked: root.adminUserId === modelData.userId
                         width: parent.width
-                        height: 44 * Theme.scaleFactor
+                        height: Math.max(Theme.hit, 56 * Theme.scaleFactor)
                         radius: Theme.shapeMedium
-                        color: picked ? Theme.surfaceContainerHigh : Theme.surfaceContainer
-                        border.width: 1
-                        border.color: picked ? Theme.accent : Theme.outlineVariant
+                        // 不再用整块高亮底表达选中：左侧一道强调竖线 + 右侧勾。
+                        color: rowPress.pressed ? Theme.pressed : "transparent"
+                        Rectangle {
+                            visible: parent.picked
+                            anchors.left: parent.left
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 3
+                            height: parent.height * 0.55
+                            radius: 1.5
+                            color: Theme.accent
+                        }
                         CarText {
                             anchors.left: parent.left
-                            anchors.leftMargin: Theme.gap / 2
+                            anchors.leftMargin: Theme.space3
                             anchors.verticalCenter: parent.verticalCenter
                             text: modelData.displayName
-                            fontPixelSize: Theme.body
+                            fontPixelSize: Theme.fontState
                             color: Theme.foreground
                         }
+                        MaterialIcon {
+                            anchors.right: parent.right
+                            anchors.rightMargin: Theme.space3
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 22
+                            height: 22
+                            name: "s_check"
+                            visible: parent.picked
+                            tint: Theme.accent
+                        }
                         MouseArea {
+                            id: rowPress
                             anchors.fill: parent
                             onClicked: root.adminUserId = modelData.userId
                         }
@@ -163,7 +184,7 @@ Item {
                 id: authError
                 Layout.fillWidth: true
                 color: Theme.danger
-                fontPixelSize: Theme.fontCaption
+                fontPixelSize: Theme.fontDesc
                 wrapMode: Text.Wrap
             }
             RowLayout {
@@ -204,7 +225,7 @@ Item {
         height: formColumn.implicitHeight + Theme.gap * 2
         radius: Theme.shapeLarge
         color: Theme.surface
-        border.color: Theme.outline
+        border.color: Theme.outlineVariant
         border.width: 1
 
         ColumnLayout {
@@ -217,7 +238,7 @@ Item {
             CarText {
                 Layout.fillWidth: true
                 text: I18n.t("新用户")
-                fontPixelSize: Theme.title
+                fontPixelSize: Theme.fontGroup
                 color: Theme.foreground
             }
             CarField {
@@ -246,7 +267,7 @@ Item {
                 id: formError
                 Layout.fillWidth: true
                 color: Theme.danger
-                fontPixelSize: Theme.fontCaption
+                fontPixelSize: Theme.fontDesc
                 wrapMode: Text.Wrap
             }
             RowLayout {
@@ -280,7 +301,9 @@ Item {
         height: codeColumn.implicitHeight + Theme.gap * 2
         radius: Theme.shapeLarge
         color: Theme.surface
-        border.color: Theme.warning
+        // 恢复码原来用黄色描边围一圈强调，用户要求去掉描边：保留黄色标题，
+        // 容器与另外两张卡一致，靠标题颜色提示「一次性重要信息」。
+        border.color: Theme.outlineVariant
         border.width: 1
 
         ColumnLayout {
@@ -293,7 +316,7 @@ Item {
             CarText {
                 Layout.fillWidth: true
                 text: I18n.t("恢复码（只显示一次）")
-                fontPixelSize: Theme.title
+                fontPixelSize: Theme.fontGroup
                 color: Theme.warning
             }
             Grid {
@@ -316,7 +339,7 @@ Item {
                 Layout.fillWidth: true
                 text: I18n.t("交给新用户保管：忘记 PIN 时，这是唯一能找回数据的方式。")
                 subdued: true
-                fontPixelSize: Theme.fontCaption
+                fontPixelSize: Theme.fontDesc
                 wrapMode: Text.Wrap
             }
             RecoveryExport {
@@ -359,7 +382,7 @@ Item {
             height: ackColumn.implicitHeight + Theme.gap * 2
             radius: Theme.shapeLarge
             color: Theme.surface
-            border.color: Theme.outline
+            border.color: Theme.outlineVariant
             border.width: 1
 
             ColumnLayout {
@@ -372,14 +395,14 @@ Item {
                 CarText {
                     Layout.fillWidth: true
                     text: I18n.t("确认已保存恢复码？")
-                    fontPixelSize: Theme.title
+                    fontPixelSize: Theme.fontGroup
                     color: Theme.foreground
                 }
                 CarText {
                     Layout.fillWidth: true
                     text: I18n.t("关闭后恢复码不会再次显示。请确认已经抄写，或已经导出到 U 盘。")
                     color: Theme.warning
-                    fontPixelSize: Theme.fontLabel
+                    fontPixelSize: Theme.fontDesc
                     wrapMode: Text.WordWrap
                 }
                 CarText {
@@ -388,7 +411,7 @@ Item {
                           ? I18n.t("冷静期") + " " + recoveryAckConfirm.cooldown + " " + I18n.t("秒")
                           : I18n.t("可以确认了")
                     color: recoveryAckConfirm.cooldown > 0 ? Theme.warning : Theme.outline
-                    fontPixelSize: Theme.fontCaption
+                    fontPixelSize: Theme.fontDesc
                 }
                 RowLayout {
                     Layout.fillWidth: true

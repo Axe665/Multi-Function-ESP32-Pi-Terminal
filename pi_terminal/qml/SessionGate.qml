@@ -39,40 +39,18 @@ Item {
         opacity: 0.97
     }
 
-    // ---- 无交互自动锁（每用户可设；0 表示永不）----
-    // 任何输入都重置。只在已登录且未锁屏时计时。
+    // ---- 无交互自动锁 ----
+    // 2026-12：这里原来还有一套自己的 QML 计时（1 秒 Timer + idleElapsed），
+    // 已删除。它是「操作中仍然被锁」的直接原因：
+    //   · 它只靠 Main.qml 的 TapHandler.onPressedChanged 重置，
+    //     所以**触屏滑动、鼠标移动、键盘输入都不会重置它**；
+    //   · 于是用户连续滑动浏览 5 分钟，它照样到点调 lockNow()；
+    //   · 同时 C++ 侧 SessionManager 也有一套计时，两套并存、谁先到谁锁。
+    // 现在只有 C++ 一套：它挂在 QCoreApplication 的事件过滤器上，覆盖
+    // TouchBegin/TouchUpdate/MouseMove/KeyPress/Wheel，是唯一权威。
     readonly property int autoLockSeconds: sessionManager.autoLockSeconds
-    property int idleElapsed: 0
-
-    Timer {
-        id: idleTicker
-        interval: 1000
-        repeat: true
-        running: gate.enabledGate && sessionManager.loggedIn && !sessionManager.locked
-                 && gate.autoLockSeconds > 0
-        onTriggered: {
-            gate.idleElapsed += 1
-            if (gate.autoLockSeconds > 0 && gate.idleElapsed >= gate.autoLockSeconds) {
-                gate.idleElapsed = 0
-                sessionManager.lockNow()
-            }
-        }
-    }
-
-    Connections {
-        target: gate.inputSource
-        function onActiveFocusItemChanged() { gate.idleElapsed = 0 }
-    }
-
-    // 用户刚改完锁屏时长，从这一刻重新计时；否则旧的 idleElapsed 可能让新值立刻触发。
-    Connections {
-        target: sessionManager
-        function onLockTimeoutChanged() { gate.idleElapsed = 0 }
-    }
-
-    // 窗口级输入事件都会经过这里；用 TapHandler 覆盖全窗口不现实，
-    // 因此改为监听根窗口的 signal（由 Main.qml 转发 clicked/keyed）。
-    function noteInput() { gate.idleElapsed = 0 }
+    // 保留给 Main.qml 的调用点：现在什么都不做，只是别让旧调用点报错。
+    function noteInput() {}
 
     // 有未完成任务时切用户会被服务端拒绝（login 返回 BUSY），
     // 这里给出可操作的出口，而不是让用户卡住。
@@ -178,7 +156,6 @@ Item {
                 gate.unlockingUi = false
                 gate.verifying = false
                 if (code === "") {
-                    gate.idleElapsed = 0
                     gate.preSelectedUserId = ""
                     gate.preSelectedName = ""
                 }
@@ -265,7 +242,6 @@ Item {
             gate.pendingPin = ""
             gate.pendingUser = ""
             if (error !== "") return
-            gate.idleElapsed = 0
             gate.preSelectedUserId = ""
             gate.preSelectedName = ""
         }
@@ -275,7 +251,6 @@ Item {
             gate.pendingPin = ""
             gate.pendingUser = ""
             if (error !== "") return
-            gate.idleElapsed = 0
             gate.cardNotice = ""
             gate.cardNoticeIsError = false
         }

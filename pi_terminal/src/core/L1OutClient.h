@@ -50,10 +50,14 @@ public:
     static QJsonObject buildPayload(const QJsonArray &metrics, const QString &locale,
                                     const QString &requestId = {});
 
-    // 方案 §0.2/§4.5：个性化关闭后只给本地建议，L1-out 也不出端。
-    static bool allowed(bool configured, bool l1OutEnabled, bool personalizationEnabled)
+    // v2.3：出网授权收敛成一个开关（安全 →「脱敏趋势上报」）。
+    // 原实现还要求 personalizationEnabled，它与本开关是同一扇门上的两把锁——
+    // 关任一个效果完全一样，只多了一层说不清的置灰。个性化概念对 daemon
+    // 也不产生行为（HypervisorEngine::setPrivacy 只对 group_analytics 生效），
+    // 所以这里不再看它。
+    static bool allowed(bool configured, bool l1OutEnabled)
     {
-        return configured && l1OutEnabled && personalizationEnabled;
+        return configured && l1OutEnabled;
     }
 
     // 方案 §4.5 出端节流：相同指标不重复出端；否则至少间隔 minIntervalMs。

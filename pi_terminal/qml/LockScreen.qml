@@ -49,11 +49,16 @@ Rectangle {
         width: Math.min(parent.width - Theme.margin * 2, 420 * Theme.scaleFactor)
         spacing: Theme.gap
 
+        // 锁屏状态图标。原来是 name:"backspace" —— 那是退格键，Material 里
+        // 它就是个「标签里一个叉」，摆在「已锁定」上方像图挂了（真正的用处是
+        // FloatingKeyboard 的退格键）。40 比 Theme.hit(48) 小一档，视觉重心
+        // 让给「已锁定」和密码框；颜色也用 onSurfaceVariant 压暗一档。
         MaterialIcon {
             Layout.alignment: Qt.AlignHCenter
-            Layout.preferredWidth: Theme.hit
-            Layout.preferredHeight: Theme.hit
-            name: "backspace"
+            Layout.preferredWidth: 40
+            Layout.preferredHeight: 40
+            name: "lock"
+            tint: Theme.onSurfaceVariant
         }
 
         CarText {

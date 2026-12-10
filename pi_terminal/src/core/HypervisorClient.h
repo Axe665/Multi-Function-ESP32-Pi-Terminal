@@ -93,10 +93,12 @@ class HypervisorClient : public QObject {
     Q_PROPERTY(int cloudAdviceIntervalMin READ cloudAdviceIntervalMin
                WRITE setCloudAdviceIntervalMin NOTIFY cloudAdviceIntervalChanged)
     // 边是否可用：驱动 QML 的置灰。不可用时 reason 说明原因。
-    // 「允许建议联网」总开关：默认关。关着时即使边可用也不出端，
-    // 建议完全由本机规则/小模型/文案模型生成；开着且边在线时才用云端替代本地。
-    Q_PROPERTY(bool networkAdviceAllowed READ networkAdviceAllowed
-               WRITE setNetworkAdviceAllowed NOTIFY networkAdviceAllowedChanged)
+    // v2.3：建议出网的唯一授权口径。原「允许建议联网」开关已删除——
+    // 它与安全页的「脱敏趋势上报」表达同一件事，却拦在不同层（前者只拦
+    // 「要不要等云端」，后者才真正拦发不发），导致关掉主开关后模块页手动
+    // 请求仍会出网。现在统一由下面这组条件判定，设置页据此置灰。
+    Q_PROPERTY(bool adviceEgressAllowed READ adviceEgressAllowed
+               NOTIFY cloudAdviceStateChanged)
     Q_PROPERTY(bool cloudAdviceAvailable READ cloudAdviceAvailable NOTIFY cloudAdviceStateChanged)
     Q_PROPERTY(QString cloudAdviceUnavailableReason READ cloudAdviceUnavailableReason
                NOTIFY cloudAdviceStateChanged)
@@ -133,8 +135,7 @@ class HypervisorClient : public QObject {
     void setCloudAdviceAuto(bool on);
     int cloudAdviceIntervalMin() const { return cloudAdviceIntervalMin_; }
     void setCloudAdviceIntervalMin(int minutes);
-    bool networkAdviceAllowed() const { return networkAdviceAllowed_; }
-    void setNetworkAdviceAllowed(bool on);
+    bool adviceEgressAllowed() const;
     bool cloudAdviceAvailable() const;
     QString cloudAdviceUnavailableReason() const;
     int cloudAdviceLastRunAgoSec() const;
@@ -161,6 +162,11 @@ class HypervisorClient : public QObject {
     // 夜间自动推理（未登录也生效）：开关 + 静默时段。
     Q_PROPERTY(QVariantList nightAdvice READ nightAdvice NOTIFY nightAdviceChanged)
     Q_PROPERTY(bool nightAdviceEnabled READ nightAdviceEnabled NOTIFY nightAdviceSettingsChanged)
+    // v2.3：夜间推理覆盖用户数（1–5，最近登录优先）。
+    // v2.3：管理员可指定参与夜间推理的用户（userId 列表）。
+    // 空列表 = 不指定，守护进程回退为「最近登录用户」。
+    Q_PROPERTY(QStringList nightUserIds READ nightUserIds WRITE setNightUserIds
+               NOTIFY nightAdviceSettingsChanged)
     // 方案 §11.4/§4.3：daemon health（数据质量、模型可用性、磁盘水位、RTC）。
     Q_PROPERTY(QVariantMap health READ health NOTIFY healthChanged)
 
@@ -218,9 +224,17 @@ public:
     // 夜间设置：enabled + 静默时段（分钟数，允许跨零点）。
     Q_INVOKABLE QVariantMap nightAdviceSettings() const;
     Q_INVOKABLE void setNightAdviceSettings(bool enabled, int startMin, int endMin);
+    QStringList nightUserIds() const { return nightUserIds_; }
+    void setNightUserIds(const QStringList &ids);
+    // 勾选/取消一个用户（弹层里每行的开关用）。
+    Q_INVOKABLE void toggleNightUser(const QString &userId, bool selected);
     QVariantMap health() const { return health_; }
     // 用户点「提建议」：只在无网/按需时调用，HV 侧跑规则 + 本地模型。
     Q_INVOKABLE QVariantMap requestLocalAdvice(bool userInitiated = true);
+    // v2.3：模块页手动出网前逐次征询同意（不记住选择）。
+    // maybeRequestL1Out 需要出网时先发 cloudConsentRequested，等这里回报。
+    Q_INVOKABLE void respondCloudConsent(bool allow);
+    bool cloudConsentPending() const { return consentPending_; }
     // 打开建议页时回显当前用户的历史建议。
     Q_INVOKABLE QVariantMap requestAdviceHistory();
     // 方案 §11.4：拉一次 daemon health（开发者面板/诊断用）。
@@ -275,7 +289,6 @@ signals:
     void adviceModelVariantChanged();
     void showPastelLogoChanged();
     void cloudAdviceAutoChanged();
-    void networkAdviceAllowedChanged();
     void cloudAdviceIntervalChanged();
     void cloudAdviceStateChanged();
     void nightAdviceStateChanged();
@@ -293,12 +306,17 @@ signals:
     void nightAdviceChanged();
     void nightAdviceSettingsChanged();
     // 未登录也弹通知：daemon 的广播建议（含静默时段的自动推理结果）。
-    void nightAdviceReady(const QString &text, const QString &risk, bool edgeReachable);
+    // v2.3：带上 module_id，宿主据此把模块中文名拼进播报文本
+    // （夜间推理只取「所有模块里第一条命中的规则」，不说是哪个模块等于没说）。
+    void nightAdviceReady(const QString &text, const QString &risk, bool edgeReachable,
+                          int moduleId);
     void healthChanged();
     // advise 请求完成（成功或 NO_ADVICE/错误）；供模块页 appAdvice 使用。
     // source：local（规则/回退）| api（L1-out 边/云模型，方案 §4.5）。
     void adviceCompleted(int moduleId, const QVariantList &items, const QString &source,
                          const QString &errorCode);
+    // v2.3：模块页手动出网前的逐次征询。QML 弹窗确认后调 respondCloudConsent()。
+    void cloudConsentRequested(int moduleId);
     // 方案 §4.1 report.now 的异步结果（字段与旧同步返回值一致：
     // ok / flushed / written / pruned / error）。失败含超时（error="TIMEOUT"）。
     void reportNowFinished(const QVariantMap &result);
@@ -408,6 +426,12 @@ private:
     // 这里记住待匹配的 request_id。
     QString pendingAdviceRequestId_;
     void applyAdvicePayload(const QJsonObject &advice);
+    // v2.3：建议历史以用户库为唯一权威。宿主在拿到建议后写库（10 分钟同规则/指标去重）。
+    void persistAdviceRows(const QVariantList &rows, const QString &source);
+    // 登录后把夜间暂存（advice.staging）取走写进用户库，再清空暂存。
+    void persistNightStaging();
+    // record 响应里带出的规则建议（设备库已停写）写进用户库。
+    void persistRecordAdvice(const QJsonObject &result);
     QString socketPath_;
     QString userId_;
     QString status_ = QStringLiteral("stopped");
@@ -418,11 +442,24 @@ private:
     bool showPastelLogo_ = true;
     // 云推理自动上报：默认开启（产品需求），间隔按分钟，默认 30 min。
     bool cloudAdviceAuto_ = true;
-    bool networkAdviceAllowed_ = false;   // 默认不出端
     // 早上第一次报时后补报整晚数据（QSettings advice/cloud/morningBatch）。
     bool morningCloudBatch_ = true;
     // 夜间推理语音播报，默认关（QSettings advice/night/speech）。
     bool nightAdviceSpeech_ = false;
+    // v2.3：管理员指定的夜间推理用户（明文 userId，只存本机设置）。
+    // 下发给守护进程时换算成假名，由守护进程负责。
+    QStringList nightUserIds_;
+    // 云端失败后补跑本地文案：跳过本轮出端，避免递归请求云端。
+    bool skipCloudOnce_ = false;
+    // v2.3：模块页手动出网的逐次确认状态。
+    bool consentPending_ = false;
+    // 等待确认的那次出端的签名与指标（用户同意后原样发出）。
+    QByteArray consentSignature_;
+    QJsonArray consentMetrics_;
+    int consentGeneration_ = -1;
+    int consentModuleId_ = 0;
+    // 最近一次用户主动点建议的时间：自动定时器据此跳过刚跑过的那一轮。
+    qint64 lastUserInitiatedMs_ = 0;
     // 当天是否已经补报过（按本地日期去重，进程内状态即可）。
     QDate lastMorningBatchDay_;
     int cloudAdviceIntervalMin_ = 30;

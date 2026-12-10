@@ -46,6 +46,10 @@ class SessionManager : public QObject {
     Q_PROPERTY(int retryAfterMs READ retryAfterMs NOTIFY messageChanged)
     // 无操作自动锁屏：0 表示永不；未设置时默认 5 分钟。按当前登录用户取值。
     Q_PROPERTY(int autoLockSeconds READ autoLockSeconds NOTIFY changed)
+    // 锁屏前提醒的提前量（秒）。由 QML 从 SystemTools 同步进来 —— 计时层
+    // 不直接依赖设置层，避免为一个提示把两层绑死。
+    Q_PROPERTY(int lockReminderSeconds READ lockReminderSeconds
+               WRITE setLockReminderSeconds NOTIFY lockReminderSecondsChanged)
     Q_PROPERTY(int ownLockTimeoutMinutes READ ownLockTimeoutMinutes NOTIFY changed)
     // 异步登录/解锁：KDF（PBKDF2 600k）与开库都在后台线程，UI 显示「正在解锁」。
     Q_PROPERTY(bool unlocking READ unlocking NOTIFY unlockingChanged)
@@ -211,6 +215,8 @@ public:
     QString message() const { return message_; }
     int retryAfterMs() const { return retryAfterMs_; }
     int autoLockSeconds() const;
+    int lockReminderSeconds() const { return lockReminderSeconds_; }
+    void setLockReminderSeconds(int seconds);
     int ownLockTimeoutMinutes() const;
 
     // 只有当前 token 能通过；旧 token 一律拒绝。
@@ -254,6 +260,11 @@ signals:
     void pinReauthFinished(bool ok, const QString &error);
     // 当前用户的自动锁屏时长被修改：SessionGate 重置空闲计时。
     void lockTimeoutChanged();
+    void lockReminderSecondsChanged();
+    // 距离自动锁屏还剩 reminderSeconds 秒（每个空闲周期只发一次）。
+    // 是否真的提示、是否出声由 QML 侧按用户开关决定，这里只管时机：
+    // 开关存 SystemTools，C++ 不为一个提示去依赖设置层。
+    void lockReminderDue();
 
 private:
     // 只能在 unlockWithPin() 成功之后内部调用：本函数不验 PIN。
@@ -283,8 +294,20 @@ protected:
     UserService *usersService_ = nullptr;
     AuthService *authService_ = nullptr;
 
-    // 无操作自动锁屏：单次触发，任何输入都会 restart。
-    QTimer idleTimer_;
+    // 无操作自动锁屏：不再用「单次 QTimer + 每次输入 restart」。
+    // 那条路有两个实测问题：① CoarseTimer 允许 ±5% 误差，5 分钟档能差 15 秒；
+    // ② 频繁 start() 在事件过滤器里每次都要重建定时器，滑动时开销叠在一起。
+    // 现在每秒检查一次「距上次活动多久」，只更新时间戳，精度到秒。
+    QTimer idleTick_;
+    // 上次用户活动的单调时刻（std::chrono::steady_clock 毫秒）。
+    qint64 lastActivityMs_ = 0;
+    // 本轮空闲是否已经发过「即将锁屏」提醒，用户一操作就清掉。
+    bool lockReminderSent_ = false;
+    // 提醒提前量，默认 15 秒；范围 5..120。
+    int lockReminderSeconds_ = 15;
+
+    void checkIdle();
+    static qint64 monotonicMs();
 
     QString activeUserId_;
     QString activeDisplayName_;

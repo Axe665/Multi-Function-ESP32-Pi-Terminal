@@ -737,6 +737,79 @@ private slots:
         sqlite3_close(check);
     }
 
+    // v2.3：建议历史以用户库为唯一权威（设备库 advice 表停写）。
+    // 这里验证写入、按时间倒序读回、去重判据、保留期清理与跨用户隔离。
+    void adviceHistoryIsStoredPerUser()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+
+        UserDatabase db(dir.path());
+        QVERIFY(db.openForSession(QStringLiteral("adviceA"), keyOf('a')));
+        UserDatabase::AdviceRow row;
+        row.moduleId = 83;
+        row.instance = QStringLiteral("bp-1");
+        row.text = QStringLiteral("收缩压偏高，请静坐后复测。");
+        row.risk = QStringLiteral("watch");
+        row.confidence = 0.6;
+        row.createdAt = now - 1000;
+        row.source = QStringLiteral("rule");
+        row.ruleId = QStringLiteral("bp-systolic-watch");
+        row.metric = QStringLiteral("measurement.blood_pressure.systolic");
+        qint64 firstId = 0;
+        QVERIFY(db.appendAdvice(row, &firstId));
+        QVERIFY(firstId > 0);
+
+        // 时间更晚的一条应排在最前（历史页按时间倒序）。
+        UserDatabase::AdviceRow later = row;
+        later.text = QStringLiteral("脉搏明显偏快，若伴随不适请及时就医。");
+        later.risk = QStringLiteral("alert");
+        later.ruleId = QStringLiteral("bp-pulse-alert");
+        later.metric = QStringLiteral("measurement.blood_pressure.pulse");
+        later.createdAt = now;
+        QVERIFY(db.appendAdvice(later));
+
+        const auto rows = db.queryRecentAdvice(10);
+        QCOMPARE(rows.size(), 2);
+        QCOMPARE(rows.first().ruleId, QStringLiteral("bp-pulse-alert"));
+        QCOMPARE(rows.first().risk, QStringLiteral("alert"));
+        QCOMPARE(rows.first().moduleId, 83);
+        QCOMPARE(rows.first().source, QStringLiteral("rule"));
+        QVERIFY(rows.first().confidence > 0.5);
+
+        // 10 分钟去重判据：同规则 + 同指标在窗口内已有记录。
+        QVERIFY(db.hasRecentAdvice(QStringLiteral("bp-systolic-watch"),
+                                   QStringLiteral("measurement.blood_pressure.systolic"),
+                                   now - 10LL * 60 * 1000));
+        // 换指标或换规则就不算重复。
+        QVERIFY(!db.hasRecentAdvice(QStringLiteral("bp-systolic-watch"),
+                                    QStringLiteral("measurement.blood_pressure.diastolic"),
+                                    now - 10LL * 60 * 1000));
+        // 窗口收窄到最近 500 ms，更早那条不算重复。
+        QVERIFY(!db.hasRecentAdvice(QStringLiteral("bp-systolic-watch"),
+                                    QStringLiteral("measurement.blood_pressure.systolic"),
+                                    now - 500));
+
+        // 保留期清理：默认 365 天，超期行被删。
+        QCOMPARE(db.pruneAdvice(now + 366LL * 24 * 60 * 60 * 1000), 2);
+        QCOMPARE(db.queryRecentAdvice(10).size(), 0);
+        db.close();
+
+        // 跨用户隔离：另一个用户看不到 A 的建议。
+        UserDatabase other(dir.path());
+        QVERIFY(other.openForSession(QStringLiteral("adviceB"), keyOf('b')));
+        QCOMPARE(other.queryRecentAdvice(10).size(), 0);
+        QVERIFY(other.appendAdvice(row));
+        QCOMPARE(other.queryRecentAdvice(10).size(), 1);
+        other.close();
+
+        // A 的数据不受 B 影响。
+        UserDatabase again(dir.path());
+        QVERIFY(again.openForSession(QStringLiteral("adviceA"), keyOf('a')));
+        QCOMPARE(again.queryRecentAdvice(10).size(), 0);
+    }
+
 };
 
 QTEST_GUILESS_MAIN(UserDatabaseTest)

@@ -351,7 +351,7 @@ ColumnLayout {
             model: settings.mappingFields
             delegate: FieldRow {
                 required property var modelData
-                label: modelData.label
+                label: I18n.t(modelData.label)
                 hint: modelData.hint
                 text: settings.engine !== null && settings.engine.customMapping[modelData.key]
                       ? settings.engine.customMapping[modelData.key] : ""
@@ -422,6 +422,29 @@ ColumnLayout {
                     if (settings.engine)
                         settings.engine.setRefreshMinutes(settings.refreshOptions[index])
                 }
+            }
+        }
+
+        // v2.3：天气语音播报。手动「播报天气」按钮一直在天气页；
+        // 这一项只控制「整点报时后自动念一遍」。整点报时关着时置灰不可点，
+        // 不额外加一句说明（与设置页「前级关则后级灰」的统一口径一致）。
+        SettingsRow {
+            showDivider: true
+            iconName: "s_volume"
+            title: I18n.t("自动播报天气")
+            // 前级是「声音 → 整点报时」与语音总开关：任一没开就整行置灰。
+            enabled: (typeof alarmEngine !== "undefined" && alarmEngine
+                      && alarmEngine.chimeEnabled === true)
+                     && systemTools.speechEnabled
+            Switch {
+                objectName: "weatherAutoAnnounceSwitch"
+                checked: systemTools.weatherAutoAnnounce
+                Binding on checked {
+                    value: systemTools.weatherAutoAnnounce
+                    restoreMode: Binding.RestoreNone
+                }
+                onToggled: systemTools.setWeatherAutoAnnounce(checked)
+                implicitHeight: Theme.hit
             }
         }
     }

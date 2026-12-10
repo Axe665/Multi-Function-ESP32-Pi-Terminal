@@ -250,7 +250,9 @@ const QStringList &pageSettingPrefixes() {
     static const QStringList prefixes{QStringLiteral("time/"), QStringLiteral("weather/"),
                                       QStringLiteral("layout/"), QStringLiteral("about/"),
                                       QStringLiteral("calc/"), QStringLiteral("music/"),
-                                      QStringLiteral("advice/")};
+                                      QStringLiteral("advice/"),
+                                      // notes/：便签的导出偏好（U 盘导出格式）。
+                                      QStringLiteral("notes/")};
     return prefixes;
 }
 constexpr int kPageSettingMaxKey = 96;
@@ -1501,20 +1503,21 @@ void SystemTools::previewVoice(const QString &id) {
 }
 bool SystemTools::speechReady() const { return fliteReady(voiceId()); }
 
-void SystemTools::speak(const QString &s) {
-    if (!settings_.value("speech",true).toBool() || s.trimmed().isEmpty()) return;
+bool SystemTools::speak(const QString &s) {
+    if (!settings_.value("speech",true).toBool() || s.trimmed().isEmpty()) return false;
     const QString text = truncateForSpeech(s);
     if ((containsHan(text) || !englishVoiceFile().isEmpty()) && fliteReady(voiceId())) {
-        pendingSpeech_ = text; startPendingSpeech(); return;
+        pendingSpeech_ = text; startPendingSpeech(); return true;
     }
-    if (!speechProgram_.isEmpty()) { pendingSpeech_ = text; startPendingSpeech(); return; }
+    if (!speechProgram_.isEmpty()) { pendingSpeech_ = text; startPendingSpeech(); return true; }
     if (qtChineseVoice_) {
         setSpeechActive(true);
         speech_.say(text);
         if (speech_.state() == QTextToSpeech::Error || speech_.state() == QTextToSpeech::Ready) setSpeechActive(false);
-        return;
+        return true;
     }
     log(i18n::t(QStringLiteral("中文语音引擎不可用：缺少 flite 音色或 espeak-ng")));
+    return false;
 }
 void SystemTools::playSpeechWave(const QString &path) {
     if (speechSound_ == nullptr) {
@@ -1640,6 +1643,98 @@ void SystemTools::setSpeechNotifyEnabled(bool enabled) {
 
 void SystemTools::setSpeechAdviceEnabled(bool enabled) {
     settings_.setValue("speechAdvice", enabled);
+    settings_.sync();
+    emit changed();
+}
+
+void SystemTools::setAutoAdviceSpeechEnabled(bool enabled) {
+    settings_.setValue("speechAutoAdvice", enabled);
+    settings_.sync();
+    emit changed();
+}
+
+void SystemTools::setAutoAdviceIntervalMin(int minutes) {
+    settings_.setValue("speechAutoAdviceIntervalMin", qBound(1, minutes, 240));
+    settings_.sync();
+    emit changed();
+}
+
+void SystemTools::setAutoAdviceRisk(const QString &risk) {
+    const QString bounded = (risk == QLatin1String("watch") || risk == QLatin1String("all"))
+                                ? risk : QStringLiteral("alert");
+    settings_.setValue("speechAutoAdviceRisk", bounded);
+    settings_.sync();
+    emit changed();
+}
+
+void SystemTools::setMorningDigestEnabled(bool enabled) {
+    settings_.setValue("speechMorningDigest", enabled);
+    settings_.sync();
+    emit changed();
+}
+
+void SystemTools::setCloudNightAdviceEnabled(bool enabled) {
+    settings_.setValue("cloudNightAdvice", enabled);
+    settings_.sync();
+    emit changed();
+}
+
+void SystemTools::setLockReminderSeconds(int seconds) {
+    settings_.setValue("lockReminderSeconds", qBound(5, seconds, 120));
+    settings_.sync();
+    emit changed();
+}
+
+void SystemTools::setLockReminderEnabled(bool enabled) {
+    settings_.setValue("lockReminder", enabled);
+    settings_.sync();
+    emit changed();
+}
+
+void SystemTools::setLockReminderSpeech(bool enabled) {
+    settings_.setValue("lockReminderSpeech", enabled);
+    settings_.sync();
+    emit changed();
+}
+
+void SystemTools::setBatteryLowNotify(bool enabled) {
+    settings_.setValue("batteryLowNotify", enabled);
+    settings_.sync();
+    emit changed();
+}
+
+void SystemTools::setBatteryLowSpeech(bool enabled) {
+    settings_.setValue("batteryLowSpeech", enabled);
+    settings_.sync();
+    emit changed();
+}
+
+void SystemTools::setChargeDetectMode(const QString &mode) {
+    settings_.setValue("chargeDetectMode",
+                       mode == QLatin1String("crate") ? QStringLiteral("crate")
+                                                      : QStringLiteral("trend"));
+    settings_.sync();
+    emit changed();
+}
+
+void SystemTools::setSpeechQuietHours(int startMin, int endMin) {
+    settings_.setValue("speech/quietStartMin", qBound(0, startMin, 24 * 60 - 1));
+    settings_.setValue("speech/quietEndMin", qBound(0, endMin, 24 * 60 - 1));
+    settings_.sync();
+    emit changed();
+}
+
+bool SystemTools::inSpeechQuietHours(int nowMinute) const {
+    const int start = speechQuietStartMin();
+    const int end = speechQuietEndMin();
+    if (start == end) return false;          // 起止相同 = 不启用静音
+    const int minute = qBound(0, nowMinute, 24 * 60 - 1);
+    if (start < end) return minute >= start && minute < end;
+    return minute >= start || minute < end;  // 跨零点
+}
+
+void SystemTools::setWeatherAutoAnnounce(bool enabled) {
+    settings_.setValue("weather/autoAnnounce", enabled);
     settings_.sync();
     emit changed();
 }

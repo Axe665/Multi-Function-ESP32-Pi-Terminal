@@ -16,6 +16,11 @@ typedef struct {
     bool valid;
     float volts;
     int percent;
+    /* CRATE（0x16，电流变化率，单位 %/hr）：正=充电、负=放电、0=静置。
+     * 桥板没有 PG/VBUS 引脚，拿不到"正在充电"的硬信号；这个寄存器是
+     * 唯一能区分充放电方向的来源。crate_valid=false 表示这次没读到。 */
+    float crate;
+    bool crate_valid;
     int64_t sample_time_us;
 } max17043_sample_t;
 

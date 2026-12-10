@@ -115,11 +115,11 @@ private slots:
     // 方案 §0.2/§4.5：个性化关闭后即使 L1-out 开关为开也不出端。
     void l1OutRequiresBothSwitches()
     {
-        QVERIFY(L1OutClient::allowed(true, true, true));
-        QVERIFY(!L1OutClient::allowed(false, true, true));
-        QVERIFY(!L1OutClient::allowed(true, false, true));
-        QVERIFY(!L1OutClient::allowed(true, true, false));
-        QVERIFY(!L1OutClient::allowed(true, false, false));
+        // v2.3：出网授权只剩「端点已配置 + 脱敏趋势上报」两项。
+        QVERIFY(L1OutClient::allowed(true, true));
+        QVERIFY(!L1OutClient::allowed(false, true));
+        QVERIFY(!L1OutClient::allowed(true, false));
+        QVERIFY(!L1OutClient::allowed(false, false));
     }
 
     // 方案 §0.2-12：续期请求的端侧契约与失败路径。
@@ -225,15 +225,14 @@ private slots:
     // 真正的"没有发出 IPC"需要 HypervisorClient 的 IPC 夹具（不在本文件范围）。
     void allowedFalseBlocksRequest()
     {
-        QVERIFY(!L1OutClient::allowed(false, true, true));   // 未配置边
-        QVERIFY(!L1OutClient::allowed(true, false, true));   // L1-out 关闭
-        QVERIFY(!L1OutClient::allowed(true, true, false));   // 个性化关闭
-        QVERIFY(L1OutClient::allowed(true, true, true));     // 三者全开才放行
+        QVERIFY(!L1OutClient::allowed(false, true));   // 未配置边
+        QVERIFY(!L1OutClient::allowed(true, false));   // L1-out 关闭
+        QVERIFY(L1OutClient::allowed(true, true));     // 两者全开才放行
 
         // 闸门为 false 时调用方走本地兜底：未配置的 client 只会同步回
         // completed(空, error)，不会尝试任何网络请求。
         L1OutClient client;
-        QVERIFY(!L1OutClient::allowed(client.configured(), true, true));
+        QVERIFY(!L1OutClient::allowed(client.configured(), true));
         QSignalSpy spy(&client, &L1OutClient::completed);
         client.request({}, QStringLiteral("zh-CN"));
         QCOMPARE(spy.count(), 1);

@@ -134,22 +134,23 @@ private slots:
         }
     }
 
-    // 方案 §4.5/§8.3：L1-out 开关（以及个性化总开关）关闭 → 客户端不许出端。
+    // 方案 §4.5/§8.3：L1-out 开关关闭 → 客户端不许出端。
     // 直接用 PrivacySettings + L1OutClient::allowed() 断言，避免跨类依赖。
+    //
+    // v2.3：出网授权收敛为单一开关。「个性化分析」不再是第二把锁——
+    // 它与本开关是同一扇门的两把钥匙，关任一个效果完全一样，只多一层
+    // 说不清的置灰；daemon 侧对它也没有行为（只回显）。
     void l1OutDisabledMakesClientDisallowed()
     {
         PrivacySettings privacy;
         privacy.setActiveUserId(QStringLiteral("usera"));
-        QVERIFY(L1OutClient::allowed(true, privacy.l1OutEnabled(),
-                                     privacy.personalizationEnabled()));
+        QVERIFY(L1OutClient::allowed(true, privacy.l1OutEnabled()));
         privacy.setL1OutEnabled(false);
-        QVERIFY(!L1OutClient::allowed(true, privacy.l1OutEnabled(),
-                                      privacy.personalizationEnabled()));
-        // 重新打开 L1-out，但个性化关闭：仍然不许出端。
+        QVERIFY(!L1OutClient::allowed(true, privacy.l1OutEnabled()));
+        // 重新打开即可放行：不再有个性化这一层额外拦截。
         privacy.setL1OutEnabled(true);
         privacy.setPersonalizationEnabled(false);
-        QVERIFY(!L1OutClient::allowed(true, privacy.l1OutEnabled(),
-                                      privacy.personalizationEnabled()));
+        QVERIFY(L1OutClient::allowed(true, privacy.l1OutEnabled()));
     }
 };
 

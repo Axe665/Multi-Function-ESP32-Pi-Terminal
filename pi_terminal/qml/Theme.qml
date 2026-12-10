@@ -83,13 +83,19 @@ QtObject {
     readonly property var categoryAccents: ({
         network:   "#61ade5",
         display:   "#e6a663",
+        // 补齐原来漏掉的四个分类：它们从没被登记过，左栏一直回落到
+        // onSurfaceVariant 的灰蓝，和旁边彩色图标并排时像没加载完。
+        personal:  "#cf9bd9",
+        sound:     "#e79aa8",
         time:      "#76aae9",
         weather:   "#e9bb77",
         browser:   "#6ec6a6",
         user:      "#ada1f0",
         advice:    "#79c0a5",
         security:  "#4fa88f",
+        data:      "#6fc0c9",
         developer: "#aadef1",
+        devices:   "#d3b58e",
         about:     "#8fb8e8"
     })
     // M3 角色补充：原来 secondary 直接等于白色，tertiary/scrim/inverse 整套缺失。
