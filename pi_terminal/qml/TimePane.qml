@@ -24,6 +24,8 @@ Rectangle {
     // 卡片底部固定操作条（计时器的开始/重置）。放在正文 Flickable 之外，
     // 正文再长也不会被裁掉，也不会被滚动的手势吞掉点击。
     property Component footerAction: null
+    // 整卡覆盖层（世界时钟的「管理城市」子页）：同底色、覆盖头部与正文，默认无。
+    property Component overlay: null
     readonly property real footerHeight: footerLoader.item ? footerLoader.item.implicitHeight : 0
     readonly property real headerActionWidth: headerActionLoader.active && headerActionLoader.item
         ? headerActionLoader.item.implicitWidth + Theme.gap / 2 : 0
@@ -215,5 +217,15 @@ Rectangle {
         color: Theme.outline
         opacity: scroll.moving || scroll.flicking ? 0.95 : 0.6
         Behavior on opacity { NumberAnimation { duration: 120 } }
+    }
+
+    // 可选覆盖层（「管理城市」子页）：盖住头部与正文，底色自备。
+    Loader {
+        id: overlayLoader
+        objectName: card.objectName + "Overlay"
+        anchors.fill: parent
+        z: 60
+        active: card.overlay !== null
+        sourceComponent: card.overlay
     }
 }

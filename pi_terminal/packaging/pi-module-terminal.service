@@ -30,14 +30,13 @@ RestartSec=5
 # src/main.cpp 强制覆盖，terminal.env 改不动它们。
 EnvironmentFile=-/etc/orange-pi-terminal/terminal.env
 
-# P2-4：Pi 3B 保留软件渲染后端。它与 src/main.cpp 里的
-# QQuickWindow::setGraphicsApi(OpenGL) 互斥 —— 那边已改成「检测到 software
-# 就不设 OpenGL」，所以这里可以放心保留 software。
-# 写固定值而不是 ${QT_QUICK_BACKEND:-software}：见上面的第 2 条，
-# Environment= 不展开变量，那样写会把字面量传给 Qt。
-# 有 GPU 的板子可在 terminal.env 里覆盖成 opengl（EnvironmentFile 优先），
-# 不必改单元文件。
-Environment=QT_QUICK_BACKEND=software
+# P2-4：默认走 GPU（Pi 3B 的 X11 + VC4 有 GLES2，Qt Quick 用默认 RHI 即可）。
+# 之前这里固定 QT_QUICK_BACKEND=software，白白放弃 GPU，还和 Chromium 的 GPU
+# 进程抢不到同一个上下文。现在由 src/main.cpp 在 QApplication 之后做一次 GL
+# 上下文探测：创建失败才回退 software，成功则走 OpenGL；探测最多一次、不重试。
+# 不要写成 ${QT_QUICK_BACKEND:-software}：Environment= 不展开变量（见上面第 2 条）。
+# 用户要强制某个后端，在 terminal.env 里写 QT_QUICK_BACKEND=software|opengl；
+# 进程只在未设置时才探测，不会覆盖显式值。
 
 [Install]
 WantedBy=graphical-session.target

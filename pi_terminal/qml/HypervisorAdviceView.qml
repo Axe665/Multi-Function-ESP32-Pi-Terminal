@@ -3,6 +3,8 @@ import QtQuick.Layouts
 
 // HyperVisor user-side 建议展示。只读 HypervisorClient 的投影，
 // 不接触数据库/用户 ID；刷新时由客户端从当前用户库取最近记录。
+// 用在开发者页的「健康建议」分组里：本页不参与 i18n，文案一律英文字面量
+// （中文界面下这里也保持英文）。字号只用 Theme token（fontGroup / fontState / fontDesc）。
 Item {
     id: view
     signal keyboardRequested()
@@ -21,16 +23,16 @@ Item {
     function statusText() {
         if (!available) return "HyperVisor not configured"
         switch (hypervisorClient.status) {
-        case "ready": return "HyperVisor connected"
-        case "starting": return "Starting HyperVisor"
-        case "connecting": return "Connecting to HyperVisor"
-        case "waiting_login": return "Sign in to use"
+        case "ready": return "Connected"
+        case "starting": return "Starting"
+        case "connecting": return "Connecting"
+        case "waiting_login": return "Sign in to view"
         case "refreshing": return "Computing advice"
-        case "no_advice": return "No rule-based advice"
+        case "no_advice": return "No rule advice"
         case "unavailable": return "HyperVisor unavailable"
         case "not_ready": return "HyperVisor not ready"
         case "error": return "HyperVisor error"
-        case "disconnected": return "HyperVisor disconnected"
+        case "disconnected": return "Disconnected"
         default: return "HyperVisor stopped"
         }
     }
@@ -53,22 +55,23 @@ Item {
             CarText {
                 Layout.fillWidth: true
                 text: "Health advice"
-                fontPixelSize: Theme.fontStrong
+                fontPixelSize: Theme.fontGroup
+                font.weight: Font.DemiBold
                 color: Theme.foreground
             }
             CarText {
                 text: view.statusText()
                 color: Theme.outline
-                fontPixelSize: Theme.fontCaption
+                fontPixelSize: Theme.fontDesc
             }
         }
 
         CarText {
             width: parent.width
             Layout.fillWidth: true
-            text: "Computed by the local HyperVisor from the last 24 hours. Reference only, not a diagnosis."
+            text: "Computed on-device by HyperVisor from the last 24 hours of records. Reference only, not a diagnosis."
             color: Theme.outline
-            fontPixelSize: Theme.fontCaption
+            fontPixelSize: Theme.fontDesc
             wrapMode: Text.Wrap
         }
 
@@ -83,10 +86,13 @@ Item {
                 inputMethodHints: Qt.ImhFormattedNumbersOnly
                 placeholderText: "Module ID"
             }
-            CarButton {
-                Layout.preferredWidth: 180 * Theme.scaleFactor
+            IconButton {
+                objectName: "adviceRefreshButton"
+                iconName: "refresh"
+                label: "Refresh"
+                filled: true
+                Layout.preferredWidth: Theme.hit
                 Layout.preferredHeight: Theme.hit
-                text: "Refresh"
                 enabled: view.available && view.connected && !view.busy
                 onClicked: {
                     const id = parseInt(moduleField.text, 10)
@@ -101,7 +107,7 @@ Item {
             visible: view.lastError !== ""
             text: view.lastError
             color: Theme.danger
-            fontPixelSize: Theme.fontCaption
+            fontPixelSize: Theme.fontDesc
             wrapMode: Text.Wrap
         }
 
@@ -111,7 +117,7 @@ Item {
             visible: view.busy
             text: "Reading records and computing advice…"
             color: Theme.outline
-            fontPixelSize: Theme.fontCaption
+            fontPixelSize: Theme.fontDesc
         }
 
         Repeater {
@@ -141,30 +147,32 @@ Item {
                         Layout.fillWidth: true
                         CarText {
                             Layout.fillWidth: true
-                            text: modelData.risk === "alert" ? "Needs attention"
-                                : (modelData.risk === "watch" ? "Watch" : "Info")
+                            text: modelData.risk === "alert" ? "Alert"
+                                : (modelData.risk === "watch" ? "Watch" : "Normal")
                             color: modelData.risk === "alert" ? Theme.danger
                                  : (modelData.risk === "watch" ? Theme.warning : Theme.accent)
-                            fontPixelSize: Theme.fontGroup
+                            fontPixelSize: Theme.fontState
                         }
                         CarText {
                             text: Math.round((modelData.confidence || 0) * 100) + "%"
                             color: Theme.outline
-                            fontPixelSize: Theme.fontCaption
+                            fontPixelSize: Theme.fontDesc
                         }
                     }
                     CarText {
                         Layout.fillWidth: true
-                        text: modelData.text || ""
+                        // 规则引擎生成时保留英文模板（textEn）；模型改写的条目没有英文版，
+                        // 退回原文（中文界面下本来也是中文）。
+                        text: modelData.textEn || modelData.text || ""
                         color: Theme.foreground
-                        fontPixelSize: Theme.body
+                        fontPixelSize: Theme.fontState
                         wrapMode: Text.Wrap
                     }
                     CarText {
                         Layout.fillWidth: true
                         text: modelData.metric || ""
                         color: Theme.outline
-                        fontPixelSize: Theme.fontCaption
+                        fontPixelSize: Theme.fontDesc
                         elide: Text.ElideRight
                     }
                 }
@@ -175,9 +183,9 @@ Item {
             width: parent.width
             Layout.fillWidth: true
             visible: view.available && !view.busy && view.items.length === 0
-            text: "No advice yet. Hit Refresh to read the latest records."
+            text: "No advice yet. Tap Refresh to read recent records."
             color: Theme.outline
-            fontPixelSize: Theme.fontCaption
+            fontPixelSize: Theme.fontDesc
             wrapMode: Text.Wrap
         }
     }

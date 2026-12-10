@@ -37,6 +37,15 @@ Dialog {
     readonly property color outline: Theme.outlineVariant
     readonly property bool compact: width < 680
     readonly property bool shortScreen: height < 430
+    // 绝对像素字阶：这些值本身就是 1024×600 下的物理字号，不参与
+    // Theme.scaleFactor 的 0.75 缩放（那样会整体变小）。说明文字下限 14，
+    // 正文保持 16/18；只统一字号，不动布局尺寸。
+    readonly property int fsCaption: 14
+    readonly property int fsBody: 16
+    readonly property int fsAvatar: 18
+    readonly property int fsHeading: 20
+    readonly property int fsDialogTitle: 22
+    readonly property int fsDisplay: 24
     property bool showModels: false
     property bool showDownloadedCharacters: true
     property bool showNotDownloadedCharacters: true
@@ -119,37 +128,37 @@ Dialog {
             Layout.leftMargin: root.compact ? 12 : 24
             Layout.rightMargin: 12
             Layout.preferredHeight: root.shortScreen ? 48 : 64
-            ToolButton {
+            IconButton {
                 objectName: "petManagerBack"
                 visible: root.compact && root.showModels
                 implicitWidth: 48; implicitHeight: 48
-                icon.source: "qrc:/icons/material/light/arrow_back.svg"
-                Accessible.name: root.t("返回角色列表")
+                iconName: "arrow_back"
+                label: root.t("返回角色列表")
                 onClicked: root.showModels=false
             }
             ColumnLayout {
                 spacing: 2; Layout.fillWidth: true
-                Label { text: root.compact&&root.showModels?root.selectedCharacter:root.t("桌宠角色管理"); color: root.ink; font.pixelSize: root.compact?20:Theme.title; Layout.fillWidth:true; elide:Text.ElideRight }
+                Label { text: root.compact&&root.showModels?root.selectedCharacter:root.t("桌宠角色管理"); color: root.ink; font.pixelSize: root.compact?root.fsHeading:Theme.title; Layout.fillWidth:true; elide:Text.ElideRight }
                 Label {
                     visible: !root.shortScreen
                     text: root.characters.length+root.t(" 位角色")+"，"+root.modelCount+root.t(" 款模型")
-                    color: root.secondaryInk; font.pixelSize: 12
+                    color: root.secondaryInk; font.pixelSize: root.fsCaption
                 }
             }
-            ToolButton {
+            IconButton {
                 objectName:"petManagerMaximize"
                 visible:!root.compact
                 implicitWidth:48;implicitHeight:48
-                icon.source:root.maximized?"qrc:/icons/material/light/close_fullscreen.svg":"qrc:/icons/material/light/fullscreen.svg"
-                Accessible.name:root.t("最大化/恢复窗口")
+                iconName:root.maximized?"close_fullscreen":"fullscreen"
+                label:root.t("最大化/恢复窗口")
                 onClicked:root.maximized=!root.maximized
             }
-            ToolButton {
+            IconButton {
                 objectName:"petManagerCompactFilters"
                 visible:root.shortScreen
                 implicitWidth:48;implicitHeight:48
-                icon.source:"qrc:/icons/material/light/tune.svg"
-                Accessible.name:root.t("模型下载状态筛选")
+                iconName:"tune"
+                label:root.t("模型下载状态筛选")
                 onClicked:compactFilters.open()
                 Menu {
                     id:compactFilters;objectName:"petDownloadStatusMenu"
@@ -167,19 +176,20 @@ Dialog {
                     }
                 }
             }
-            ToolButton {
+            IconButton {
                 objectName:"petManagerSize"
                 implicitWidth:48;implicitHeight:48
-                icon.source:"qrc:/icons/material/light/zoom_in.svg"
+                iconName:"zoom_in"
+                // label 即 ToolTip 文案；Accessible.name 沿用原可读标签
+                label:root.t("角色大小")+"，"+Math.round(library.sizeMultiplier*100)+"%"
                 Accessible.name:root.t("大小与画质")
-                ToolTip.visible:hovered;ToolTip.text:root.t("角色大小")+"，"+Math.round(library.sizeMultiplier*100)+"%"
                 onClicked:sizeDialog.open()
             }
-            ToolButton {
+            IconButton {
                 objectName: "petManagerClose"
                 implicitWidth: 48; implicitHeight: 48
-                icon.source: "qrc:/icons/material/light/close.svg"
-                Accessible.name: root.t("关闭")
+                iconName: "close"
+                label: root.t("关闭")
                 onClicked: root.close()
             }
         }
@@ -194,7 +204,7 @@ Dialog {
                 placeholderText: root.t("搜索角色、服装或模型 ID")
                 placeholderTextColor: "transparent"
                 leftPadding: 48; rightPadding: 40
-                color: root.ink; font.pixelSize: 14
+                color: root.ink; font.pixelSize: root.fsCaption
                 background: Rectangle { radius: 24; color: root.surfaceHigh; border.width: search.activeFocus?2:0; border.color: root.primary }
                 Text {
                     anchors.left: parent.left; anchors.leftMargin: parent.leftPadding
@@ -204,17 +214,18 @@ Dialog {
                     color: root.secondaryInk; font: search.font; elide: Text.ElideRight; z: 1
                 }
                 Image { x:16; anchors.verticalCenter:parent.verticalCenter; width:24;height:24;source:"qrc:/icons/material/light/search.svg" }
-                ToolButton {
+                IconButton {
                     anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
-                    width:48;height:48;visible:search.text!=="";icon.source:"qrc:/icons/material/light/close.svg"
-                    Accessible.name: root.t("清除搜索");onClicked: search.clear()
+                    width:48;height:48;visible:search.text!==""
+                    iconName:"close"
+                    label: root.t("清除搜索");onClicked: search.clear()
                 }
             }
-            ToolButton {
+            IconButton {
                 objectName:"petManagerKeyboard"
                 implicitWidth:48;implicitHeight:48;focusPolicy:Qt.NoFocus
-                icon.source:"qrc:/icons/material/light/keyboard.svg"
-                Accessible.name:root.t("打开屏幕键盘")
+                iconName:"keyboard"
+                label:root.t("打开屏幕键盘")
                 onClicked:{search.forceActiveFocus();root.keyboardRequested()}
             }
             ToolButton {
@@ -243,13 +254,13 @@ Dialog {
         Material.theme:Material.Dark;Material.accent:root.primary
         Material.foreground:root.ink
         background:Rectangle {color:root.surface;radius:Theme.shapeExtraLarge;border.color:root.outline}
-        header:Label {text:root.t("大小与画质");color:root.ink;font.pixelSize:22;padding:24;bottomPadding:8}
+        header:Label {text:root.t("大小与画质");color:root.ink;font.pixelSize: root.fsDialogTitle;padding:24;bottomPadding:8}
         contentItem:ScrollView {
             id:appearanceScroll;clip:true;contentWidth:availableWidth
             ColumnLayout {
             width:appearanceScroll.availableWidth
             spacing:8
-            Label {text:Math.round(library.sizeMultiplier*100)+"%";color:root.primary;font.pixelSize:24;Layout.alignment:Qt.AlignHCenter}
+            Label {text:Math.round(library.sizeMultiplier*100)+"%";color:root.primary;font.pixelSize: root.fsDisplay;Layout.alignment:Qt.AlignHCenter}
             Slider {
                 id:sizeSlider;objectName:"petSizeSlider"
                 Layout.fillWidth:true;Layout.minimumHeight:48
@@ -263,7 +274,7 @@ Dialog {
                 Item {Layout.fillWidth:true}
                 Label {text:"200%";color:root.secondaryInk}
             }
-            Label {text:root.t("渲染质量");color:root.ink;font.pixelSize:16}
+            Label {text:root.t("渲染质量");color:root.ink;font.pixelSize: root.fsBody}
             ComboBox {
                 id:qualitySelector;objectName:"petQualitySelector"
                 Layout.fillWidth:true;Layout.minimumHeight:48
@@ -274,7 +285,7 @@ Dialog {
             }
             Label {
                 text:root.t("质量影响重新转换的纹理，不是简单放大。选择后在模型列表点击更新；完成前保留当前角色。长动作会降低采样帧率以限制内存。")
-                color:root.secondaryInk;wrapMode:Text.Wrap;Layout.fillWidth:true;font.pixelSize:12
+                color:root.secondaryInk;wrapMode:Text.Wrap;Layout.fillWidth:true;font.pixelSize: root.fsCaption
             }
             }
         }
@@ -300,7 +311,7 @@ Dialog {
             color:root.surfaceLow;radius:16
             ColumnLayout {
                 anchors.fill:parent;anchors.margins:8;spacing:4
-                Label { visible:!root.shortScreen;text:root.t("角色");color:root.secondaryInk;font.pixelSize:12;Layout.leftMargin:16;Layout.preferredHeight:28;verticalAlignment:Text.AlignVCenter }
+                Label { visible:!root.shortScreen;text:root.t("角色");color:root.secondaryInk;font.pixelSize: root.fsCaption;Layout.leftMargin:16;Layout.preferredHeight:28;verticalAlignment:Text.AlignVCenter }
                 RowLayout {
                     objectName:"petCharacterDownloadFilters"
                     visible:!root.shortScreen
@@ -309,14 +320,14 @@ Dialog {
                         id:downloadedRoleFilter;objectName:"petDownloadedRoleFilter"
                         Layout.fillWidth:true;Layout.minimumWidth:0;Layout.minimumHeight:48
                         text:root.t("已下载");checked:root.showDownloadedCharacters;enabled:root.showNotDownloadedCharacters
-                        font.pixelSize:12
+                        font.pixelSize: root.fsCaption
                         onToggled:root.showDownloadedCharacters=checked
                     }
                     CheckBox {
                         id:notDownloadedRoleFilter;objectName:"petNotDownloadedRoleFilter"
                         Layout.fillWidth:true;Layout.minimumWidth:0;Layout.minimumHeight:48
                         text:root.t("未下载");checked:root.showNotDownloadedCharacters;enabled:root.showDownloadedCharacters
-                        font.pixelSize:12
+                        font.pixelSize: root.fsCaption
                         onToggled:root.showNotDownloadedCharacters=checked
                     }
                 }
@@ -337,12 +348,12 @@ Dialog {
                             Rectangle {
                                 Layout.preferredWidth:40;Layout.preferredHeight:40;radius:20
                                 color:root.surfaceHigh
-                                Label {anchors.centerIn:parent;text:modelData.name.charAt(0);color:root.primary;font.pixelSize:18}
+                                Label {anchors.centerIn:parent;text:modelData.name.charAt(0);color:root.primary;font.pixelSize: root.fsAvatar}
                             }
                             ColumnLayout {
                                 Layout.fillWidth:true;spacing:4
-                                Label {text:modelData.name;color:root.ink;font.pixelSize:16;Layout.fillWidth:true;elide:Text.ElideRight}
-                                Label {text:modelData.count+root.t(" 款模型")+(modelData.installed?"，"+modelData.installed+root.t(" 已下载"):"");color:root.secondaryInk;font.pixelSize:12;Layout.fillWidth:true;elide:Text.ElideRight}
+                                Label {text:modelData.name;color:root.ink;font.pixelSize: root.fsBody;Layout.fillWidth:true;elide:Text.ElideRight}
+                                Label {text:modelData.count+root.t(" 款模型")+(modelData.installed?"，"+modelData.installed+root.t(" 已下载"):"");color:root.secondaryInk;font.pixelSize: root.fsCaption;Layout.fillWidth:true;elide:Text.ElideRight}
                             }
                             Image {Layout.preferredWidth:24;Layout.preferredHeight:24;source:"qrc:/icons/material/light/chevron_right.svg";opacity:0.7}
                         }
@@ -361,8 +372,8 @@ Dialog {
             RowLayout {
                 visible:!root.shortScreen
                 Layout.fillWidth:true;Layout.preferredHeight:root.shortScreen?32:40
-                Label {text:root.selectedCharacter||root.t("选择角色");color:root.ink;font.pixelSize:20;Layout.fillWidth:true;elide:Text.ElideRight}
-                Label {text:root.models.length+root.t(" 款模型");color:root.secondaryInk;font.pixelSize:12}
+                Label {text:root.selectedCharacter||root.t("选择角色");color:root.ink;font.pixelSize: root.fsHeading;Layout.fillWidth:true;elide:Text.ElideRight}
+                Label {text:root.models.length+root.t(" 款模型");color:root.secondaryInk;font.pixelSize: root.fsCaption}
             }
             TabBar {
                 id:category;objectName:"petModelCategory"
@@ -387,9 +398,9 @@ Dialog {
                     }
                     ColumnLayout {
                         Layout.fillWidth:true;spacing:6
-                        Label {text:root.selectedModel?(root.selectedModel.modelName||root.selectedModel.name):"";color:root.ink;font.pixelSize:16;Layout.fillWidth:true;elide:Text.ElideRight}
-                        Label {text:root.selectedModel?root.selectedModel.id:"";color:root.secondaryInk;font.pixelSize:12;Layout.fillWidth:true;elide:Text.ElideMiddle}
-                        Label {text:root.t("已下载模型预览，待机动作图集");color:root.primary;font.pixelSize:12;wrapMode:Text.Wrap;Layout.fillWidth:true}
+                        Label {text:root.selectedModel?(root.selectedModel.modelName||root.selectedModel.name):"";color:root.ink;font.pixelSize: root.fsBody;Layout.fillWidth:true;elide:Text.ElideRight}
+                        Label {text:root.selectedModel?root.selectedModel.id:"";color:root.secondaryInk;font.pixelSize: root.fsCaption;Layout.fillWidth:true;elide:Text.ElideMiddle}
+                        Label {text:root.t("已下载模型预览，待机动作图集");color:root.primary;font.pixelSize: root.fsCaption;wrapMode:Text.Wrap;Layout.fillWidth:true}
                     }
                 }
             }
@@ -417,12 +428,12 @@ Dialog {
                         }
                         ColumnLayout {
                             Layout.fillWidth:true;spacing:4
-                            Label {text:modelData.modelName||modelData.name;Layout.fillWidth:true;elide:Text.ElideRight;font.pixelSize:16;color:root.ink}
-                            Label {text:(modelData.category==="default"?root.t("默认模型"):modelData.category==="illustration"?root.t("动态立绘"):root.t("服装模型"))+"，"+modelData.id;Layout.fillWidth:true;elide:Text.ElideMiddle;font.pixelSize:12;color:root.secondaryInk}
+                            Label {text:modelData.modelName||modelData.name;Layout.fillWidth:true;elide:Text.ElideRight;font.pixelSize: root.fsBody;color:root.ink}
+                            Label {text:(modelData.category==="default"?root.t("默认模型"):modelData.category==="illustration"?root.t("动态立绘"):root.t("服装模型"))+"，"+modelData.id;Layout.fillWidth:true;elide:Text.ElideMiddle;font.pixelSize: root.fsCaption;color:root.secondaryInk}
                         }
                         Label {
                             text:modelData.needsUpgrade?root.t("可升级动作"):modelData.current?root.t("使用中"):modelData.installed?root.t("已下载"):root.t("未下载")
-                            color:modelData.current?root.primary:root.secondaryInk;font.pixelSize:12
+                            color:modelData.current?root.primary:root.secondaryInk;font.pixelSize: root.fsCaption
                             Layout.rightMargin:8
                         }
                     }
@@ -443,7 +454,7 @@ Dialog {
                 Layout.fillWidth:true;Layout.maximumHeight:root.shortScreen?36:52
                 text:library.status ? root.t(library.status) : (root.selectedModel ? root.selectedCharacter+"，"+(root.selectedModel.modelName||root.selectedModel.name) : root.t("选择角色后查看模型"))
                 wrapMode:Text.Wrap;maximumLineCount:2;elide:Text.ElideRight
-                color:root.secondaryInk;font.pixelSize:12
+                color:root.secondaryInk;font.pixelSize: root.fsCaption
             }
             Button {
                 id:applyAction
@@ -456,7 +467,7 @@ Dialog {
                 contentItem:Label {
                     text:applyAction.text;color:applyAction.enabled?Theme.accentInk:root.secondaryInk
                     opacity:applyAction.enabled?1:0.38
-                    font.pixelSize:14;font.weight:Font.Medium
+                    font.pixelSize: root.fsCaption;font.weight:Font.Medium
                     horizontalAlignment:Text.AlignHCenter;verticalAlignment:Text.AlignVCenter
                 }
                 onClicked:root.applySelection()
@@ -476,7 +487,7 @@ Dialog {
         height:Math.min(490,parent?parent.height-24:490)
         title:root.t("下载与本机转换")
         header:Label {
-            text:consentDialog.title;color:root.ink;font.pixelSize:22;wrapMode:Text.Wrap
+            text:consentDialog.title;color:root.ink;font.pixelSize: root.fsDialogTitle;wrapMode:Text.Wrap
             leftPadding:24;rightPadding:24;topPadding:24;bottomPadding:16
         }
         contentItem:ScrollView {
@@ -506,7 +517,7 @@ Dialog {
                 id:confirmDownload
                 text:root.t("开始下载");implicitHeight:48;enabled:consent.checked;highlighted:true;Material.foreground:Theme.accentInk
                 DialogButtonBox.buttonRole:DialogButtonBox.AcceptRole
-                contentItem:Label {text:confirmDownload.text;color:confirmDownload.enabled?Theme.accentInk:root.secondaryInk;opacity:confirmDownload.enabled?1:0.38;font.pixelSize:14;font.weight:Font.Medium;horizontalAlignment:Text.AlignHCenter;verticalAlignment:Text.AlignVCenter}
+                contentItem:Label {text:confirmDownload.text;color:confirmDownload.enabled?Theme.accentInk:root.secondaryInk;opacity:confirmDownload.enabled?1:0.38;font.pixelSize: root.fsCaption;font.weight:Font.Medium;horizontalAlignment:Text.AlignHCenter;verticalAlignment:Text.AlignVCenter}
             }
             onAccepted:{root.licenseAccepted=true;consentDialog.close();library.download(root.selectedModelId,true)}
             onRejected:consentDialog.close()

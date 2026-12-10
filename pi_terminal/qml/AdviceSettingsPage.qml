@@ -13,10 +13,9 @@ import QtQuick.Layouts
 // 「网络 → 边与云/连通性」段（EdgeCloudSettings.qml）。配对相关的派生属性与
 // edgePairing / edgeDiscovery 引用随内容一起搬走，本页不再引用这两个上下文属性。
 //
-// 刻意保留的旧接口（删了外部赋值/连接会报 non-existent，现在没有视觉作用）：
-// 1) pickedSection：旧版分类卡字段，新外壳只写 currentIndex；这里只做 <0 归零。
-// 2) open / slidingOut：外部翻 open，页面维持滑出状态位。
-// 3) closeRequested / panelAnimationPicked：留待宿主接入。
+// 页面只对外提供 SettingsPage 顶栏要的三件套：segments / currentIndex /
+// segmentActivated；旧版分类卡的 pickedSection、滑入外壳的 open / slidingOut
+// 都已删掉（面板打开动画仍由 panelAnimationPicked 冒泡给 Main）。
 //
 // 图标：规范 §五禁掉 s_circuit_board / s_psychology / s_settings / s_sync 之后，
 // 本页凡是「图标不说明任何事」的行一律不配图标（iconName 留空）；分段药丸也只留文字。
@@ -26,60 +25,25 @@ Item {
     id: pageRoot
     objectName: "adviceSettingsPage"
 
-    property bool open: false
     property real uiScale: 1
-    // 当前分段（0 运行状态 / 1 本地 AI / 2 网络与接入 / 3 来源说明）。
-    // 名字沿用旧版分类卡字段，实际驱动内容的是 currentIndex。
-    property int pickedSection: 0
-    onPickedSectionChanged: if (pickedSection < 0) pickedSection = 0
-
-    // 顶栏分段按钮的数据源：SettingsPage 顶栏按这个数组渲染药丸。
-    // 药丸只写文字，不再带图标——s_activity / s_psychology / s_info 这几个符号
-    // 用户反馈「完全意义不明」（规范 §五）。
-    // 原第 3 段「网络与接入」已搬到网络分类的「边与云/连通性」段，这里只剩 3 段。
-    readonly property var segments: [
-        { key: "status", title: I18n.t("运行状态"), icon: "s_activity" },
-        { key: "local",  title: I18n.t("本地 AI"),  icon: "s_cpu" },
-        { key: "source", title: I18n.t("来源说明"), icon: "s_link" }
-    ]
     // SettingsPage.pickSegment() 写这里切段。
     property alias currentIndex: segmented.currentIndex
+    // 顶栏分段按钮的数据源：SettingsPage 按这个数组渲染药丸。
+    // 唯一一份定义在 SettingsSegmented 里（分段 + 内容一起），这里只把它透出去，
+    // 不再另写一份只给顶栏用的 segments。
+    readonly property var segments: segmented.segments
     signal segmentActivated(int index)
 
     // 嵌在设置页右栏里：高度由内容决定，外层 Flickable 才能滚到底。
     implicitHeight: segmented.implicitHeight
-    // 关闭时保留一小段滑出动画：visible 由这个显式状态控制，不从 x 推导。
-    property bool slidingOut: false
 
     // keyboardRequested / notifyRequested 两个信号原来只被配对码输入框与配对结果
     // 用到，已随内容搬到 EdgeCloudSettings.qml；本页不再保留，免得出现
     // 「声明了没人发、也没人接」的死接口。
     // 切换了助手面板动画，往上冒泡到 Main（它持有实际生效的属性）。
     signal panelAnimationPicked(string style)
-    // 外层关闭入口：当前没有连接方，保留是为了外部赋值/连接不报 non-existent。
+    // 外层关闭入口：Main 连接了它（窗口级关闭走同一条路径），别删。
     signal closeRequested()
-
-    readonly property int slideMs: 240
-
-    onOpenChanged: {
-        if (open) {
-            slidingOut = false
-        } else if (width > 1) {
-            // 只有确实滑出去过才需要补滑出动画；宽度异常时直接收掉，不要卡在可见态。
-            slidingOut = true
-        }
-    }
-    Timer {
-        id: slideOutTimer
-        interval: pageRoot.slideMs + 40
-        onTriggered: pageRoot.slidingOut = false
-    }
-    Connections {
-        target: pageRoot
-        function onSlidingOutChanged() {
-            if (pageRoot.slidingOut) slideOutTimer.restart()
-        }
-    }
 
     // ------------------------------------------------------------ 运行状态
     readonly property bool linkReady: typeof hypervisorClient !== "undefined"
@@ -209,7 +173,7 @@ Item {
     readonly property string cloudUnavailableHint: {
         const reason = hypervisorClient.cloudAdviceUnavailableReason
         if (reason !== "") return reason
-        return hypervisorClient.cloudAdviceAvailable ? "" : I18n.t("边不可用，暂时只能本地推理")
+        return hypervisorClient.cloudAdviceAvailable ? "" : I18n.t("设备不可用，暂时只能本地推理")
     }
     readonly property var cloudIntervalOptions: [1, 5, 15, 30, 60, 120, 240]
     readonly property var cloudIntervalLabels: pageRoot.cloudIntervalOptions.map(function(minutes) {
@@ -226,9 +190,9 @@ Item {
         if (sec < 60) return I18n.t("%1 秒前同步过").arg(sec)
         return I18n.t("%1 分钟前同步过").arg(Math.floor(sec / 60))
     }
-    // 语音播报建议依赖「声音与语音」的总开关；总开关关着时本项置灰并说明原因。
+    // 语音播报建议依赖「声音」页的语音播报开关；关着时本项置灰并说明原因。
     readonly property string speechHint: systemTools.speechEnabled
-                                         ? "" : I18n.t("先开「声音与语音」总开关")
+                                         ? "" : I18n.t("先打开「声音」页的语音播报开关")
 
     // 边配对与扫描相关的一整块（pairAddress / pairCode / pairStatus /
     // confirmingUnpair / nowTick / pairLocked / pairLockedText / scanStateText
@@ -269,6 +233,7 @@ Item {
             SettingsSection {
                 Layout.fillWidth: true
                 title: I18n.t("运行状态")
+                iconName: "s_activity"
 
                 // 状态一律靠右进 value（规范 §二），不再塞成标题下面的灰小字；
                 // 原来行首的 s_circuit_board / s_psychology 与行尾的对勾纯属装饰，
@@ -336,6 +301,7 @@ Item {
             SettingsSection {
                 Layout.fillWidth: true
                 title: I18n.t("本地 AI")
+                iconName: "s_cpu"
 
                 // 方案 §11.2 的预算是 p95 ≤ 15 s，档位从 15 s 起，不再提供「放宽到 2 分钟」。
                 // 当前档位由按钮的选中态表达，不再另写一份 value —— 两者重复，
@@ -374,41 +340,29 @@ Item {
                     title: I18n.t("推理超时")
                     enabled: systemTools.adviceTextEnabled
                     opacity: systemTools.adviceTextEnabled ? 1.0 : 0.45
-                    CarButton {
-                        objectName: "adviceTimeout15"
-                        compact: true
-                        text: I18n.t("15 秒")
+                    // 四档超过 3 个选项：收成下拉（设计系统 §6.4），不再平铺四个胶囊。
+                    // adviceTimeoutMs 是 Q_PROPERTY，WRITE 函数不是 Q_INVOKABLE：
+                    // 调 systemTools.setAdviceTimeoutMs(...) 在 QML 里是静默失败
+                    // （旧版一直这么写，所以三个档位从来点不动）。给属性赋值才会
+                    // 走 WRITE setAdviceTimeoutMs，NOTIFY 再回来刷新当前项。
+                    SettingsPopupSelect {
+                        objectName: "adviceTimeout"
+                        label: I18n.t("推理超时")
                         enabled: systemTools.adviceTextEnabled
-                        checked: systemTools.adviceTimeoutMs === 15000
-                        // adviceTimeoutMs 是 Q_PROPERTY，WRITE 函数不是 Q_INVOKABLE：
-                        // 调 systemTools.setAdviceTimeoutMs(...) 在 QML 里是静默失败
-                        // （旧版一直这么写，所以三个档位从来点不动）。给属性赋值才会
-                        // 走 WRITE setAdviceTimeoutMs，NOTIFY 再回来刷新 checked。
-                        onClicked: systemTools.adviceTimeoutMs = 15000
-                    }
-                    CarButton {
-                        objectName: "adviceTimeout30"
-                        compact: true
-                        text: I18n.t("30 秒")
-                        enabled: systemTools.adviceTextEnabled
-                        checked: systemTools.adviceTimeoutMs === 30000
-                        onClicked: systemTools.adviceTimeoutMs = 30000
-                    }
-                    CarButton {
-                        objectName: "adviceTimeout60"
-                        compact: true
-                        text: I18n.t("60 秒")
-                        enabled: systemTools.adviceTextEnabled
-                        checked: systemTools.adviceTimeoutMs === 60000
-                        onClicked: systemTools.adviceTimeoutMs = 60000
-                    }
-                    CarButton {
-                        objectName: "adviceTimeout120"
-                        compact: true
-                        text: I18n.t("120 秒")
-                        enabled: systemTools.adviceTextEnabled
-                        checked: systemTools.adviceTimeoutMs === 120000
-                        onClicked: systemTools.adviceTimeoutMs = 120000
+                        options: [
+                            { label: I18n.t("15 秒"), ms: 15000 },
+                            { label: I18n.t("30 秒"), ms: 30000 },
+                            { label: I18n.t("60 秒"), ms: 60000 },
+                            { label: I18n.t("120 秒"), ms: 120000 }
+                        ]
+                        currentIndex: {
+                            for (let i = 0; i < options.length; ++i)
+                                if (options[i].ms === systemTools.adviceTimeoutMs) return i
+                            return 0
+                        }
+                        onActivated: function(index) {
+                            systemTools.adviceTimeoutMs = options[index].ms
+                        }
                     }
                 }
 
@@ -436,7 +390,7 @@ Item {
                 }
 
                 // 建议播报：手动「提建议」与夜间自动推理的结果都读出来。
-                // 总开关（「声音与语音」）关着时整行置灰，原因由下面的提示给出。
+                // 语音播报开关（「声音」页）关着时整行置灰，原因由下面的提示给出。
                 SettingsRow {
                     showDivider: true
                     iconName: "s_volume"
@@ -535,8 +489,8 @@ Item {
                             anchors.left: nightStartBox.right
                             anchors.leftMargin: Theme.gap / 2
                             anchors.verticalCenter: parent.verticalCenter
-                            text: "—"
-                            fontPixelSize: Theme.fontNote
+                            text: I18n.t("至")
+                            fontPixelSize: Theme.fontDesc
                         }
                         SettingsPopupSelect {
                             id: nightEndBox
@@ -586,19 +540,20 @@ Item {
                 text: pageRoot.nightUnavailableHint
             }
 
-            // 云推理（经边）：边存在时默认把脱敏趋势自动上报给边做云推理，用户可关。
+            // 云推理（经设备）：设备存在时默认把脱敏趋势自动上报给设备做云推理，用户可关。
             SettingsSection {
                 Layout.fillWidth: true
                 title: I18n.t("云端 AI")
+                iconName: "s_cloud"
 
-                // 「允许建议联网」是硬门：关着时即使边可用也不出端，
+                // 「允许建议联网」是硬门：关着时即使设备可用也不再上报，
                 // 建议完全由本机生成。它是用户对「数据会不会离开本机」的显式授权，
                 // 不能藏在「自动用云端 AI」下面（那个只管频率）。
                 SettingsRow {
                     iconName: "s_lan"
                     title: I18n.t("允许建议联网")
                     description: hypervisorClient.networkAdviceAllowed
-                                 ? I18n.t("边在线时用云端生成建议")
+                                 ? I18n.t("设备在线时用云端生成建议")
                                  : I18n.t("只用本机推理，不出网")
                     Switch {
                         objectName: "adviceNetworkSwitch"
@@ -638,28 +593,29 @@ Item {
                     title: I18n.t("同步间隔")
                     value: pageRoot.lastSyncText
                     enabled: hypervisorClient.cloudAdviceAvailable
-                    ComboBox {
-                        id: cloudIntervalBox
+                    // 统一走设置页的下拉（SettingsPopupSelect），不再用裸 ComboBox：
+                    // 弹层皮肤、选中打勾、滚动都在组件里，和静默时段一致。
+                    SettingsPopupSelect {
                         objectName: "adviceCloudIntervalBox"
                         width: 132 * pageRoot.uiScale
-                        height: Theme.hit
-                        model: pageRoot.cloudIntervalLabels
+                        label: I18n.t("同步间隔")
+                        options: pageRoot.cloudIntervalLabels.map(function(text) {
+                            return { label: text }
+                        })
                         // 自动同步关掉时这个值没有意义，只禁下拉，行标题保持可读。
                         enabled: pageRoot.cloudUsable && hypervisorClient.cloudAdviceAuto
-                        onActivated: hypervisorClient.cloudAdviceIntervalMin =
-                                     pageRoot.cloudIntervalOptions[currentIndex]
-                        Binding {
-                            target: cloudIntervalBox
-                            property: "currentIndex"
-                            value: pageRoot.cloudIntervalIndex(hypervisorClient.cloudAdviceIntervalMin)
-                            restoreMode: Binding.RestoreNone
+                        // 档位之外的当前值由 cloudIntervalIndex 落回 30 分钟档。
+                        currentIndex: pageRoot.cloudIntervalIndex(hypervisorClient.cloudAdviceIntervalMin)
+                        onActivated: function(index) {
+                            hypervisorClient.cloudAdviceIntervalMin =
+                                pageRoot.cloudIntervalOptions[index]
                         }
                     }
                 }
 
                 // 早上补报：夜间推理没在跑（云在用的状态）时，整晚的趋势没人管；
-                // 早上第一次整点报时后把 24h 窗口一并送去边/云。整点报时总开关在
-                // 「设置 → 声音与语音」。
+                // 早上第一次整点报时后把 24h 窗口一并送去设备/云端。整点报时总开关在
+                // 「设置 → 声音」。
                 SettingsRow {
                     showDivider: true
                     iconName: "s_sunrise"
@@ -709,7 +665,7 @@ Item {
                 }
 
                 // 来源判定压成三行，不再写整段说明：
-                // 规则常驻 → 有网走边/云 → 断网且用户点「提建议」才在本机推理。
+                // 规则常驻 → 有网走设备/云端 → 断网且用户点「提建议」才在本机推理。
                 SettingsRow {
                     showDivider: true
                     title: I18n.t("规则")
@@ -717,7 +673,7 @@ Item {
                 }
                 SettingsRow {
                     showDivider: true
-                    title: I18n.t("边 / 云")
+                    title: I18n.t("设备 / 云端")
                     value: I18n.t("有网时送脱敏趋势")
                 }
                 SettingsRow {

@@ -13,6 +13,9 @@
 #include <QTimer>
 #include <QWindow>
 #include <QQuickWindow>
+#include <QOffscreenSurface>
+#include <QOpenGLContext>
+#include <QOpenGLFunctions>
 #include <QScreen>
 #include <QSysInfo>
 #include <QElapsedTimer>
@@ -285,7 +288,12 @@ void applyControlFontFamily(const QFont &applicationFont)
 
 }  // namespace
 
+// 启动分段计时（P4）：冷启动只能看到一条 STARTUP_READY，卡在哪一段无法定位。
+// 只打时间戳，不做任何业务改动；发版时可整体删除。
+static QElapsedTimer gBootClock;
+
 int main(int argc, char **argv) {
+    gBootClock.start();
     // 平台兜底：QQuickWidget 在 Wayland 下会偶发卡帧。
     // Viper 的浏览器界面用 QQuickWidget 渲染到 FBO、再由 QWidget 合成，
     // Wayland 的 frame 回调一旦丢失，主线程就长时间停在 poll 等合成器——
@@ -436,29 +444,13 @@ int main(int argc, char **argv) {
     if (!chromiumFlags.isEmpty())
         qputenv("QTWEBENGINE_CHROMIUM_FLAGS", joinChromiumFlags(chromiumFlags));
 
-    // P2-4：QT_QUICK_BACKEND=software 与 setGraphicsApi(OpenGL) 自相矛盾。
-    // 环境变量要求 Qt Quick 走软件光栅，setGraphicsApi 又把 scenegraph 后端换回
-    // OpenGL；两者同时存在时以 setGraphicsApi 为准，结果是既没有硬件加速，
-    // 还多出一个 GL 上下文，与 Chromium 的 GPU 进程抢上下文（Pi 3B 上尤其明显）。
-    //
-    // 二选一：产品在 packaging/pi-module-terminal.service 里给 Pi 3B 保留
-    // QT_QUICK_BACKEND=software（避免 Chromium GPU 进程与 Qt GL 抢上下文），
-    // 所以这里只在「没要求软件后端」时才设 OpenGL。有 GPU 的板子/开发机不设
-    // 该变量，行为与过去完全一致。
-    if (headlessPlatform) {
-        // offscreen/minimal 没有 GL 上下文，强制 OpenGL 后端只会多一个必然失败的
-        // 初始化；保持后端默认（软件光栅）即可。
-        qInfo().noquote() << "render: headless platform" << qpaPlatform
-                          << ", keeping the default scenegraph backend";
-    } else if (!softwareRendering) {
-        QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
-    } else {
-        qInfo().noquote() << "render: QT_QUICK_BACKEND=software, keeping the software "
-                             "scenegraph backend (setGraphicsApi(OpenGL) skipped)";
-    }
+    // P2-4：scenegraph 后端改到 QApplication 之后决定（GL 探测需要
+    // QGuiApplication），见下面的 render-probe。unit 不再固定
+    // QT_QUICK_BACKEND=software；环境里已显式设置时仍然以它为准。
     QQuickStyle::setStyle("Material");
     SchemeRegistry::registerSchemes();
     QtWebEngineQuick::initialize();
+    qInfo().noquote() << "STARTUP_PHASE webengine_init_ms" << gBootClock.elapsed();
 
     QApplication application(argc, argv);
     // PGO：正常退出时把 .gcda 落盘（非 instrumented 构建里符号为 weak/null）。
@@ -467,8 +459,67 @@ int main(int argc, char **argv) {
     });
     std::signal(SIGTERM, [](int) { QCoreApplication::quit(); });
     std::signal(SIGINT, [](int) { QCoreApplication::quit(); });
+
+    // P2-4：默认走 GPU。只有环境里没有显式设置 QT_QUICK_BACKEND 时才探测一次
+    // GL 上下文；创建失败才回退软件光栅（Pi 3B 缺 GL 驱动时不至于黑屏）。
+    // 探测必须晚于 QApplication（QOpenGLContext 需要 QGuiApplication），且只跑
+    // 一次：create() 失败立即返回，不重试，避免了无 X11 环境里卡住。
+    bool glProbeOk = false;
+    if (!headlessPlatform && qEnvironmentVariableIsEmpty("QT_QUICK_BACKEND")) {
+        QOpenGLContext probe;
+        glProbeOk = probe.create();
+        if (glProbeOk) {
+            // 只为读 GL_RENDERER/GL_VERSION；offscreen surface 建不出来不影响结论。
+            QOffscreenSurface probeSurface;
+            probeSurface.setFormat(probe.format());
+            probeSurface.create();
+            if (probeSurface.isValid() && probe.makeCurrent(&probeSurface)) {
+                auto *gl = probe.functions();
+                const char *renderer =
+                    reinterpret_cast<const char *>(gl->glGetString(GL_RENDERER));
+                const char *version =
+                    reinterpret_cast<const char *>(gl->glGetString(GL_VERSION));
+                qInfo().noquote() << "RENDER_PROBE ok GL_RENDERER"
+                                  << (renderer ? renderer : "unknown")
+                                  << "GL_VERSION" << (version ? version : "unknown");
+                probe.doneCurrent();
+            } else {
+                qInfo().noquote() << "RENDER_PROBE ok (no offscreen surface, did not query GL strings)";
+            }
+        } else {
+            // 静默回退：只改后端，不弹窗、不退出。
+            qputenv("QT_QUICK_BACKEND", QByteArrayLiteral("software"));
+            qInfo().noquote() << "RENDER_PROBE failed, falling back to QT_QUICK_BACKEND=software";
+        }
+    } else if (!headlessPlatform) {
+        qInfo().noquote() << "RENDER_PROBE skipped: QT_QUICK_BACKEND already set to"
+                          << qEnvironmentVariable("QT_QUICK_BACKEND");
+    }
+
+    // scenegraph 后端：探测失败时上面已把 QT_QUICK_BACKEND 置为 software。
+    // headless 与显式 software 都保持默认软件后端；其余情况仍钉 OpenGL（与改动
+    // 前对显式 opengl / 有 GPU 机器的行为一致）。
+    const QString effectiveBackend =
+        QString::fromLocal8Bit(qgetenv("QT_QUICK_BACKEND")).trimmed().toLower();
+    if (headlessPlatform) {
+        qInfo().noquote() << "render: headless platform" << qpaPlatform
+                          << ", keeping the default scenegraph backend";
+    } else if (effectiveBackend != QLatin1String("software")) {
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
+        // 渲染线程与 GUI 线程分开：Pi 3B 上 GUI 线程忙（点击、绑定求值）时动画
+        // 不会整帧卡住。只在 OpenGL 后端下有效；想回单线程用 QSG_RENDER_LOOP=basic。
+        if (qEnvironmentVariableIsEmpty("QSG_RENDER_LOOP")) {
+            qputenv("QSG_RENDER_LOOP", QByteArrayLiteral("threaded"));
+            qInfo().noquote() << "render: QSG_RENDER_LOOP=threaded";
+        }
+    } else {
+        qInfo().noquote() << "render: software scenegraph backend "
+                             "(setGraphicsApi(OpenGL) skipped)";
+    }
+
     application.setApplicationVersion(QStringLiteral(ORANGE_PI_VERSION));
     initializeTerminalUi();
+    qInfo().noquote() << "STARTUP_PHASE ui_types_ms" << gBootClock.elapsed();
     const int googleSansId=QFontDatabase::addApplicationFont(QStringLiteral(":/fonts/GoogleSans.ttf"));
     if(googleSansId>=0) {
         const auto families=QFontDatabase::applicationFontFamilies(googleSansId);
@@ -480,7 +531,19 @@ int main(int argc, char **argv) {
             qInfo().noquote() << "UI_FONT_FAMILY:" << families.first();
         }
     } else qWarning() << "Google Sans resource unavailable; using system fallback font";
-    application.setWindowIcon(QIcon(QStringLiteral(":/icons/pi-terminal-icon.svg")));
+    // 任务栏/dock 图标与启动画面用同一套多尺寸 PNG：SVG 图标依赖 svg 插件，
+    // 缺插件时 QIcon 为空，dock 会退到图标主题的占位图。
+    QIcon appIcon;
+    for (int size : {16, 24, 32, 48, 64, 96, 128, 256, 512}) {
+        const QString path = QStringLiteral(":/icons/pi-terminal-icon-%1.png").arg(size);
+        if (QFile::exists(path))
+            appIcon.addFile(path, QSize(size, size));
+    }
+    if (appIcon.isNull())
+        appIcon = QIcon(QStringLiteral(":/icons/pi-terminal-icon-256.png"));
+    application.setWindowIcon(appIcon);
+    // 让桌面把窗口关联到 .desktop（Wayland/GNOME 按应用 id 取图标）。
+    QGuiApplication::setDesktopFileName(QStringLiteral("orange-pi-terminal"));
     application.setOrganizationName("ModularTerminal");
     application.setApplicationName("OrangePiTerminal");
     // 语言要早于界面与日志生效：这里先按设置读一次；TerminalApplication 里
@@ -526,6 +589,28 @@ int main(int argc, char **argv) {
     });
     splashWatcher.start(200);
 
+    // 主窗口由 TerminalRuntime 创建，main 里拿不到指针，所以事件循环转起来后
+    // 轮询顶层窗口补挂一次 sceneGraphError。只记日志：Qt 不支持运行中切换
+    // scenegraph 后端，热切换只会让状态更糟。
+    // shortcut: 窗口在 exec 之前（showFullScreen 内）初始化 scenegraph 失败时
+    // 挂不上；要覆盖那种时序得改 TerminalRuntime。
+    QTimer sceneGraphWatcher;
+    QObject::connect(&sceneGraphWatcher, &QTimer::timeout, &sceneGraphWatcher, [&sceneGraphWatcher] {
+        for (QWindow *w : QGuiApplication::topLevelWindows()) {
+            if (auto *quickWindow = qobject_cast<QQuickWindow *>(w)) {
+                QObject::connect(quickWindow, &QQuickWindow::sceneGraphError, quickWindow,
+                                 [](QQuickWindow::SceneGraphError error, const QString &message) {
+                                     qWarning().noquote() << "SCENE_GRAPH_ERROR" << int(error)
+                                                          << message;
+                                 });
+                sceneGraphWatcher.stop();
+                return;
+            }
+        }
+    });
+    sceneGraphWatcher.start(50);
+
+    qInfo().noquote() << "STARTUP_PHASE pre_runtime_ms" << gBootClock.elapsed();
     TerminalRuntime runtime(application, options);
     return runtime.run();
 }

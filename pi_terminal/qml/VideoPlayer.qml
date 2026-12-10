@@ -6,10 +6,12 @@ import Terminal.Native 1.0
 
 Item {
     id: root
+    signal backRequested()
     objectName: "videoPlayerPage"
     property bool active: false
     property real uiScale: 1
-    readonly property bool compact: width < 1200 || height < 700
+    readonly property bool compact: width < 600
+    Rectangle { anchors.fill: parent; color: Theme.surface; z: -1 }
     property var hostWindow: null
     property string folder: ""
     property var videoRows: []
@@ -234,24 +236,25 @@ Item {
         // Library: choose first, then enter a dedicated playback surface.
         ColumnLayout {
             spacing: root.compact ? 4 * root.uiScale : Theme.gap / 2
-            RowLayout {
-                Layout.fillWidth: true
-                Layout.leftMargin: root.compact ? Theme.gap / 2 : Theme.gap; Layout.rightMargin: root.compact ? Theme.gap / 2 : Theme.gap
-                Layout.topMargin: root.compact ? 2 : Theme.gap / 2
-                IconButton { iconName: "arrow_back"; label: I18n.t("上一级"); implicitWidth: root.compact ? 48 * root.uiScale : Theme.hit; implicitHeight: root.compact ? 48 * root.uiScale : Theme.hit; enabled: root.folder !== ""; onClicked: root.parentFolder() }
-                ColumnLayout {
-                    Layout.fillWidth: true; spacing: 2 * root.uiScale
-                    CarText { text: root.compact && root.folder ? root.folder.split("/").pop() : I18n.t("视频库"); heading: true; Layout.fillWidth: true; maximumLineCount: 1; elide: Text.ElideMiddle }
-                    CarText { visible: !root.compact; text: root.folder || I18n.t("选择要播放的视频"); subdued: true; Layout.fillWidth: true; maximumLineCount: 1; elide: Text.ElideMiddle }
-                }
-                IconButton { iconName: "refresh"; label: I18n.t("刷新视频列表"); implicitWidth: root.compact ? 48 * root.uiScale : Theme.hit; implicitHeight: root.compact ? 48 * root.uiScale : Theme.hit; onClicked: root.refresh() }
-            }
             Rectangle {
                 Layout.fillWidth: true; Layout.fillHeight: true
                 Layout.leftMargin: root.compact ? Theme.gap / 2 : Theme.gap; Layout.rightMargin: root.compact ? Theme.gap / 2 : Theme.gap; Layout.bottomMargin: root.compact ? Theme.gap / 2 : Theme.gap
-                radius: Theme.shapeExtraLarge; color: Theme.surfaceContainer; clip: true
+                radius: Theme.shapeExtraLarge; color: Theme.surfaceContainerLow; clip: true
                 ColumnLayout {
                     anchors.fill: parent; anchors.margins: root.compact ? Theme.gap / 2 : Theme.gap; spacing: root.compact ? 4 * root.uiScale : Theme.gap / 2
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: Theme.hit
+                        spacing: Theme.gap / 2
+                        CarText {
+                            text: root.folder || I18n.t("视频库")
+                            heading: true
+                            Layout.fillWidth: true; Layout.minimumWidth: 0
+                            maximumLineCount: 1; elide: Text.ElideMiddle
+                        }
+                        IconButton { iconName: "arrow_back"; label: I18n.t("上一级"); enabled: root.folder !== ""; onClicked: root.parentFolder() }
+                        IconButton { iconName: "refresh"; label: I18n.t("刷新视频列表"); onClicked: root.refresh() }
+                    }
                     ListView {
                         id: videoList
                         objectName: "videoFileList"
@@ -270,7 +273,7 @@ Item {
                             }
                             background: Rectangle {
                                 radius: Theme.shapeLarge
-                                color: parent.down ? Theme.pressed : parent.hovered ? Theme.surfaceContainerHigh : Theme.surface
+                                color: parent.down ? Theme.pressed : parent.hovered ? Theme.surfaceContainerHigh : "transparent"
                                 border.color: parent.activeFocus ? Theme.accent : Theme.outlineVariant
                                 border.width: parent.activeFocus ? 2 : 1
                             }
@@ -300,7 +303,7 @@ Item {
             spacing: 0
             Rectangle {
                 Layout.fillWidth: true; Layout.fillHeight: true
-                color: "#080a0e"
+                color: Theme.surface
                 VlcVideoItem {
                     id: mediaPlayer
                     objectName: "vlcVideoOutput"
@@ -344,7 +347,7 @@ Item {
                         width: Math.max(0, parent.width - 2 * x)
                         height: implicitHeight
                         spacing: root.compact ? 2 : Theme.gap / 2
-                        CarText { text: root.selectedFile; heading: true; Layout.fillWidth: true; maximumLineCount: 1; elide: Text.ElideMiddle }
+                        CarText { text: root.selectedFile; heading: true; Layout.fillWidth: true; maximumLineCount: 1; elide: root.compact ? Text.ElideRight : Text.ElideMiddle }
                         ComboBox {
                             id: outputFormatComboFullscreen
                             objectName: "videoOutputFormatSelectorFullscreen"
@@ -400,18 +403,20 @@ Item {
             Rectangle {
                 Layout.fillWidth: true
                 implicitHeight: controlsColumn.implicitHeight + (root.compact ? Theme.gap : Theme.gap * 1.5)
-                color: Theme.surfaceContainer
+                color: Theme.surfaceContainerLow
                 visible: !root.fullscreen
                 ColumnLayout {
                     id: controlsColumn
-                    anchors.fill: parent; anchors.leftMargin: root.compact ? Theme.gap / 2 : Theme.gap * 1.5; anchors.rightMargin: root.compact ? Theme.gap / 2 : Theme.gap * 1.5
+                    // 只锚上/左/右：高度用自身 implicitHeight，避免和父卡的 implicitHeight 互相反馈。
+                    anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                    anchors.leftMargin: root.compact ? Theme.gap / 2 : Theme.gap * 1.5; anchors.rightMargin: root.compact ? Theme.gap / 2 : Theme.gap * 1.5
                     anchors.topMargin: root.compact ? Theme.gap / 2 : Theme.gap; anchors.bottomMargin: root.compact ? Theme.gap / 2 : Theme.gap; spacing: root.compact ? 2 : Theme.gap / 2
                     RowLayout {
                         Layout.fillWidth: true; spacing: root.compact ? 2 : Theme.gap / 2
                         IconButton { iconName: "arrow_back"; label: I18n.t("返回视频库"); implicitWidth: root.compact ? 48 * root.uiScale : Theme.hit; implicitHeight: root.compact ? 48 * root.uiScale : Theme.hit; onClicked: root.showLibrary() }
                         ColumnLayout {
                             Layout.fillWidth: true; spacing: 2 * root.uiScale
-                            CarText { text: root.selectedFile; heading: true; Layout.fillWidth: true; maximumLineCount: 1; elide: Text.ElideMiddle }
+                            CarText { text: root.selectedFile; heading: true; Layout.fillWidth: true; maximumLineCount: 1; elide: root.compact ? Text.ElideRight : Text.ElideMiddle }
                             CarText { text: root.playing ? I18n.t("正在播放") : I18n.t("已暂停"); subdued: true; Layout.fillWidth: true }
                         }
                         ComboBox {
@@ -499,7 +504,7 @@ Item {
             height: Math.max(148 * root.uiScale, transitionCardContent.implicitHeight + Theme.gap * 3)
             anchors.centerIn: parent
             radius: Theme.shapeExtraLarge
-            color: Theme.surfaceContainer
+            color: Theme.surfaceContainerHigh
             border.color: Theme.outlineVariant; border.width: 1
             RowLayout {
                 id: transitionCardContent

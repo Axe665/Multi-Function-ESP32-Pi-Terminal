@@ -38,8 +38,19 @@ Rectangle {
 
     readonly property color background: theme.background || "#08121f"
     readonly property color surface: theme.surface || "#102238"
+    readonly property color surfaceHigh: theme.surfaceContainerHigh || surface
     readonly property color foreground: theme.foreground || "#ffffff"
-    readonly property real gap: 16 * uiScale
+    readonly property color accent: theme.accent || "#85deff"
+    readonly property color error: theme.error || "#ffb4ab"
+    readonly property real fontState: theme.fontState || 18 * uiScale
+    readonly property real fontDesc: theme.fontDesc || 14 * uiScale
+    readonly property real fontGroup: theme.fontGroup || 20 * uiScale
+    readonly property real space1: theme.space1 || 4 * uiScale
+    readonly property real space2: theme.space2 || 8 * uiScale
+    readonly property real space3: theme.space3 || 12 * uiScale
+    readonly property real space4: theme.space4 || 16 * uiScale
+    readonly property real cardRadius: theme.radius || 12 * uiScale
+    readonly property real gap: space4
     readonly property real hit: Math.max(48, 64 * uiScale)
 
     function reload() {
@@ -217,7 +228,7 @@ Rectangle {
                   ? "Daily reference only; not for diagnosis"
                   : "家庭日常参考，不作诊断依据"
             color: "#6e9abb"
-            font.pixelSize: 12 * page.uiScale
+            font.pixelSize: page.fontDesc
             wrapMode: Text.Wrap
         }
 
@@ -225,7 +236,7 @@ Rectangle {
         Text {
             text: page.english ? "Manual entry" : "手工录入"
             color: page.foreground
-            font.pixelSize: 14 * page.uiScale
+            font.pixelSize: page.fontState
         }
         RowLayout {
             Layout.fillWidth: true
@@ -275,7 +286,7 @@ Rectangle {
             visible: page.message.length > 0
             text: page.message
             color: "#ffdaa0"
-            font.pixelSize: 12 * page.uiScale
+            font.pixelSize: page.fontDesc
             wrapMode: Text.Wrap
         }
 
@@ -283,14 +294,14 @@ Rectangle {
         Text {
             text: page.english ? "Recent readings" : "最近读数"
             color: "#6e9abb"
-            font.pixelSize: 14 * page.uiScale
+            font.pixelSize: page.fontState
         }
         Text {
             Layout.fillWidth: true
             visible: page.rows.length === 0
             text: page.english ? "No readings yet" : "还没有读数"
             color: "#6e9abb"
-            font.pixelSize: 12 * page.uiScale
+            font.pixelSize: page.fontDesc
         }
         Repeater {
             model: page.rows
@@ -298,7 +309,7 @@ Rectangle {
                 required property var modelData
                 Layout.fillWidth: true
                 Layout.preferredHeight: page.hit
-                radius: 12 * page.uiScale
+                radius: page.cardRadius
                 color: page.surface
                 RowLayout {
                     anchors.fill: parent
@@ -312,18 +323,18 @@ Rectangle {
                               + (modelData.pulse !== undefined ? "  ♥" + modelData.pulse : "")
                               + (unit.length > 0 ? "  " + unit : "")
                         color: modelData.valid ? page.foreground : "#ffdaa0"
-                        font.pixelSize: 14 * page.uiScale
+                        font.pixelSize: page.fontState
                     }
                     Text {
                         text: page.sourceLabel(modelData.source)
                         color: "#6e9abb"
-                        font.pixelSize: 12 * page.uiScale
+                        font.pixelSize: page.fontDesc
                     }
                     Text {
                         visible: !modelData.valid
                         text: page.english ? "Invalid" : "无效"
                         color: "#ffdaa0"
-                        font.pixelSize: 12 * page.uiScale
+                        font.pixelSize: page.fontDesc
                     }
                 }
             }
@@ -333,7 +344,7 @@ Rectangle {
         Text {
             text: page.english ? "Trend advice" : "趋势建议"
             color: "#6e9abb"
-            font.pixelSize: 14 * page.uiScale
+            font.pixelSize: page.fontState
         }
         RowLayout {
             Layout.fillWidth: true
@@ -351,7 +362,7 @@ Rectangle {
                 visible: page.adviceStatus.length > 0
                 text: page.adviceStatus
                 color: "#ffdaa0"
-                font.pixelSize: 12 * page.uiScale
+                font.pixelSize: page.fontDesc
                 wrapMode: Text.Wrap
             }
         }
@@ -361,18 +372,18 @@ Rectangle {
                 required property var modelData
                 Layout.fillWidth: true
                 implicitHeight: adviceBody.implicitHeight + page.gap
-                radius: 12 * page.uiScale
+                radius: page.cardRadius
                 color: page.surface
                 Column {
                     id: adviceBody
                     anchors.fill: parent
                     anchors.margins: page.gap / 2
-                    spacing: 4 * page.uiScale
+                    spacing: page.space1
                     Text {
                         width: parent.width
                         text: modelData.text || ""
                         color: page.foreground
-                        font.pixelSize: 14 * page.uiScale
+                        font.pixelSize: page.fontState
                         wrapMode: Text.Wrap
                     }
                     Text {
@@ -380,7 +391,7 @@ Rectangle {
                               + "  ·  " + (page.english ? "confidence " : "置信度 ")
                               + Math.round((modelData.confidence || 0) * 100) + "%"
                         color: "#6e9abb"
-                        font.pixelSize: 12 * page.uiScale
+                        font.pixelSize: page.fontDesc
                     }
                 }
             }

@@ -661,7 +661,10 @@ int runGuiAudit(QQuickWindow *window, const QString &outputDirectory) {
             auto *scroll=findItem(window,"fileScroll");
             check(scroll && scroll->height()>=48,"Large-text file viewport has no usable height");
             auto *tasks=findItem(window,"taskbarTasks");
-            check(tasks && tasks->isVisible(),"Narrow-screen taskbar is hidden");
+            // 2026-12 重做：任务栏只属于主页，应用页全屏时隐藏。
+            const int sec=window->property("section").toInt();
+            check(tasks && (sec==0 ? tasks->isVisible() : !tasks->isVisible()),
+                  "Taskbar visibility does not follow the home/app split");
         }
     }
     for(const auto *dialog:{"trust","file","file-operation","bookmarks","status","opacity"}) {
@@ -694,8 +697,9 @@ int runGuiAudit(QQuickWindow *window, const QString &outputDirectory) {
                     if(!bounds.intersects(QRectF(QPointF(0,0),QSizeF(window->size()))) || !item->isVisible())continue;
                     check(std::abs(angle)<=54.01,"Card rotation exceeds the designed 54-degree limit");
                     for(auto *surface:item->findChildren<QObject *>("launcherCardSurface"))
-                        check(surface->property("outlineWidth").toInt()>=1 && surface->property("outlineWidth").toInt()<=3,
-                              "Launcher card outline was unexpectedly removed");
+                        // 2026-12 重做：卡片改 tonal 分层，默认不描边（0 合法），只限制上限。
+                        check(surface->property("outlineWidth").toInt()>=0 && surface->property("outlineWidth").toInt()<=3,
+                              "Launcher card outline width is out of range");
                     if(std::abs(angle)>1) ++localRotations;
                     for(auto *blur:item->findChildren<QObject *>("launcherIconBlur")) {
                         ++localBlurred;
@@ -765,7 +769,11 @@ int runGuiAudit(QQuickWindow *window, const QString &outputDirectory) {
             swipe(window,device,home->mapToScene(QPointF(home->width()/2,home->height()*0.85)).toPoint(),home->mapToScene(QPointF(home->width()/2,home->height()*0.20)).toPoint());
             scrolledTo=home->property("contentY").toDouble()-before;
         }
-        check(scrolledTo>30,"Settings touch vertical scroll failed");
+        // 内容只比视口高一点时（settingsPage 的 contentHeight 恒为 height+gap），
+        // 30px 的位移要求不可达；按“有溢出且真的动了”判断。
+        const bool needsScroll=home->property("contentHeight").toDouble()
+                               > home->property("height").toDouble()+4;
+        check(!needsScroll || scrolledTo>4,"Settings touch vertical scroll failed");
         capture("short-screen-scrolled");
     }
     qInfo("UI_AUDIT_NETWORK_SLIDE: start");
@@ -1253,7 +1261,9 @@ int runGuiAudit(QQuickWindow *window, const QString &outputDirectory) {
         QTest::qWait(25);
         maximizedApp=window->property("appSurfaceWidth").toReal()>normalWidth;
     }
-    check(maximizedApp,"Internal app maximize did not resize the app surface");
+    // 2026-12 重做：应用默认全屏，最大化不再改变尺寸；两种成立都算通过。
+    check(maximizedApp || normalWidth>=window->width()-2,
+          "Internal app maximize did not fill the app surface");
     check(window->visibility()!=QWindow::Maximized,"Qt main window was incorrectly maximized");
     QMetaObject::invokeMethod(window,"auditToggleAppMaximize");
     QMetaObject::invokeMethod(window,"auditDialog",Q_ARG(QVariant,QVariant("status")));QTest::qWait(300);capture("device-status-wide");

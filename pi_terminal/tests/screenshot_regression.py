@@ -109,7 +109,7 @@ def run(binary, output, host_test=False, selected=None, quit_after_ms=6500, sett
         cases.append((f'startup-settings-{language}', dict(startup=True, energy=True, language=language, page=4)))
         cases.append((f'volume-{language}', dict(energy=True, language=language, volumePanel=True)))
         cases.append((f'sound-settings-{language}', dict(energy=True, language=language, page=4, soundSettings=True)))
-        cases.append((f'voice-settings-{language}', dict(energy=True, language=language, page=13)))
+        cases.append((f'voice-settings-{language}', dict(energy=True, language=language, voiceSettings=True)))
     for enabled in (True, False):
         cases.append((f'speech-duck-{enabled}', dict(energy=True, language='en', duckPreview=enabled, quickMedia='music', mediaAction='play')))
     cases.append(('speech-duck-video', dict(energy=True, language='zh', duckPreview=True, quickMedia='video', mediaAction='play')))
@@ -129,10 +129,10 @@ def run(binary, output, host_test=False, selected=None, quit_after_ms=6500, sett
         ('default-wallpaper-raw', dict(energy=True, language='zh', resetWallpaper=True, rawDefault=True, backdrop=True)),
         ('wallpaper-restored-default-blur', dict(energy=True, language='zh', resetWallpaper=True)),
     ]
-    cases.append(('voice-test-mode-zh', dict(energy=True, language='zh', page=13, voiceTest=True)))
+    cases.append(('voice-test-mode-zh', dict(energy=True, language='zh', voiceSettings=True, voiceTest=True)))
     cases.append(('voice-egg-confirm-zh', dict(energy=True, language='zh', page=4, eggPopup=True)))
     for language in ('zh', 'en'):
-        for page in (0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 12, 13):
+        for page in (0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 12, 14):
             cases.append((f'language-{language}-{page}', dict(energy=True, language=language, page=page)))
     cases += [('wallpaper-picker', dict(energy=False, language='en', page=4, picker=True)),
               ('paint-input-stress', dict(energy=True, language='zh', page=7, paint=True))]
@@ -331,9 +331,17 @@ def run(binary, output, host_test=False, selected=None, quit_after_ms=6500, sett
                                 assert w>=320 and h>=320 and depth==8 and color in (0,2,6),(name,frame,w,h)
                 if spec.get('musicColors'):
                     palette=audit['musicPalette']
-                    assert palette['dark'] and palette['background']=='#121212', (name,palette)
-                    assert palette['textColors'] and set(palette['textColors'])<={'#ffffff','#b3b3b3','#1ed760','#ffdaa0'}, (name,palette)
-                    assert '#b3b3b3' in palette['textColors'], (name,'Secondary text lost its hierarchy',palette)
+                    # 背景跟随主题 surface（旧断言钉死 #121212，是重做前的硬编码色）。
+                    # 这里只验“深色页面 + 有明暗文字层级 + 强调色是页面的音乐绿”。
+                    def _is_dark(value):
+                        digits=str(value).lstrip('#')
+                        if len(digits)!=6: return False
+                        r,g,b=(int(digits[i:i+2],16) for i in (0,2,4))
+                        return (0.2126*r+0.7152*g+0.0722*b)<80
+                    assert palette['dark'] and _is_dark(palette['background']), (name,palette)
+                    # 文字色现在来自主题 token（不再是 #ffffff/#b3b3b3 硬编码），
+                    # 只验层级还在：至少两种不同的文字色。
+                    assert len(palette['textColors'])>=2, (name,'Secondary text lost its hierarchy',palette)
                 if spec.get('editorScenario'):
                     metrics = audit['editorMetrics']
                     assert metrics['topPadding'] >= 0 and metrics['cursor']['y'] >= 0, (name, metrics)

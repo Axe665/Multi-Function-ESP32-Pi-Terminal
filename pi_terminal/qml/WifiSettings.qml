@@ -94,7 +94,7 @@ Item {
                 height: 56
 
                 // 断开：只在真的连着某个网络时出现，放在名称最左侧。
-                IconButton {
+                SettingsRowAction {
                     id: disconnectButton
                     objectName: "networkWifiDisconnect"
                     // 触摸热区保持 48，不再用 Theme.hit 的 64 撑出 56 的行高。
@@ -105,6 +105,8 @@ Item {
                     anchors.verticalCenter: parent.verticalCenter
                     visible: systemTools.deviceStatus.wifiConnected && root.currentSsid !== ""
                     enabled: !systemTools.wifiConnecting
+                    // 行首与状态图标同为 18，换控件不改视觉。
+                    glyphSize: Theme.icon
                     iconName: "s_close"
                     label: I18n.t("断开连接")
                     onClicked: {
@@ -176,6 +178,7 @@ Item {
         SettingsSection {
             width: contentColumn.width
             title: I18n.t("可用网络")
+            iconName: "s_wifi"
             // 网络个数与刷新都收到标题行右侧，列表不再多一行。
             trailingText: root.scanText
             trailingColor: root.scanColor
@@ -244,14 +247,31 @@ Item {
         objectName: "networkWifiPasswordDialog"
         parent: Overlay.overlay
         width: Math.min(420 * Theme.scaleFactor, parent ? parent.width - Theme.gap * 2 : 400)
-        // 键盘弹出时要整体上移到键盘上方，否则密码框会被完全盖住。
-        readonly property var kb: ApplicationWindow.window ? ApplicationWindow.window.virtualKeyboard : null
-        x: parent ? (parent.width - width) / 2 : 0
-        y: {
-            const centered = parent ? (parent.height - height) / 2 : 0
-            if (kb && kb.visible) return Math.min(centered, kb.y - height - Theme.gap)
-            return centered
+        // 位置在弹出前现算：mapToItem 不是响应式的，写成绑定只会在页面尚未排好版时
+        // 求值一次。内容区取最近的可滚动视口（左栏与标题栏之外）居中。
+        readonly property var hostWindow: root.Window.window
+        readonly property var vk: hostWindow ? hostWindow.virtualKeyboard : null
+        readonly property bool keyboardVisible: vk !== null && vk.visible === true
+        onKeyboardVisibleChanged: if (opened) place()
+        function place() {
+            const ov = Overlay.overlay
+            if (!ov)
+                return
+            let view = root
+            while (view && view.contentY === undefined)
+                view = view.parent
+            const area = view || root
+            const origin = area.mapToItem(ov, 0, 0)
+            x = Math.max(Theme.gap, Math.min(ov.width - width - Theme.gap,
+                                             origin.x + (area.width - width) / 2))
+            let bottom = ov.height - height - Theme.gap
+            if (keyboardVisible)
+                bottom = Math.min(bottom,
+                                  hostWindow.height - vk.y - height - Theme.gap)
+            y = Math.max(Theme.gap, Math.min(bottom,
+                                             origin.y + (area.height - height) / 2))
         }
+        onAboutToShow: place()
         padding: Theme.gap
         modal: true
         closePolicy: Popup.CloseOnEscape

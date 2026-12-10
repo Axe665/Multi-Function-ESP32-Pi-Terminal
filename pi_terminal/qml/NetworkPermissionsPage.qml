@@ -786,7 +786,7 @@ RightSlidePage {
                             x: Theme.gap
                             width: Math.max(1, parent ? parent.width - Theme.gap * 2 : 0)
                             iconName: "s_shield"
-                            text: I18n.t("开启后允许访问公网、局域网与链路本地地址（模块链路、边/云模型都走这条）；其余目标一律拒绝。")
+                            text: I18n.t("开启后允许访问公网、局域网与链路本地地址（模块链路、设备/云端模型都走这条）；其余目标一律拒绝。")
                         }
 
                         RowLayout {

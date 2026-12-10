@@ -50,7 +50,8 @@ Item {
                     width: wait.dotSize
                     height: wait.dotSize
                     radius: width / 2
-                    color: Theme.foreground
+                    // 圆环用主色：这一层是品牌可见的最后一块屏，别用纯白抢内容。
+                    color: Theme.primary
                     opacity: wait.dimOpacity
                     x: (ring.width - width) / 2 + Math.cos(angle) * wait.ringRadius
                     y: (ring.height - height) / 2 + Math.sin(angle) * wait.ringRadius

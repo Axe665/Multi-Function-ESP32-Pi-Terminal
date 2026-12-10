@@ -1,11 +1,11 @@
 import QtQuick
-import QtQuick.Controls
 import QtQuick.Layouts
 
 // 低敏用户选择：只显示显示名与头像，不显示任何健康数据。
 // 选人之后必须再输 PIN，刷卡也不能跳过 PIN。
+// 版式：一行一个 tonal 胶囊行（48dp 起热区），放在登录卡片里。
 Item {
-    // true：行内容左对齐（登录页左下角那种排法）；false：保持居中的 ChromeOS 排法。
+    // true：行内容左对齐；false：整行内容居中（ChromeOS 账户选择）。
     property bool alignLeft: false
     id: picker
     // [{userId, displayName, admin, avatarSource}] —— 不含 salt/verifier/DB key
@@ -21,7 +21,7 @@ Item {
     ColumnLayout {
         id: column
         width: parent.width
-        spacing: Theme.gap / 2
+        spacing: Theme.space2
 
         CarText {
             Layout.fillWidth: true
@@ -47,7 +47,7 @@ Item {
             Column {
                 id: listColumn
                 width: listFlick.width
-                spacing: 2 * Theme.scaleFactor
+                spacing: Theme.space1
 
                 Repeater {
                     model: picker.users
@@ -56,44 +56,38 @@ Item {
                         required property var modelData
                         width: listColumn.width
                         height: Math.max(Theme.hit, 56 * Theme.scaleFactor)
-                        color: "transparent"
+                        radius: Theme.shapeMedium
+                        // 触屏没有 hover：常态就给一层 tonal 底，否则看不出可点。
+                        color: rowMouse.pressed ? Theme.pressed
+                               : rowMouse.containsMouse ? Theme.surfaceContainerHighest
+                                                       : Theme.surfaceContainerHigh
                         activeFocusOnTab: true
                         Accessible.role: Accessible.Button
                         Accessible.name: modelData.displayName
                         Accessible.onPressAction: picker.userChosen(modelData.userId)
                         Keys.onReturnPressed: picker.userChosen(modelData.userId)
 
-                        // 头像 + 姓名作为一组居中，多用户时像 ChromeOS 账户选择。
-                        Rectangle {
-                            anchors.verticalCenter: parent.verticalCenter
-                            anchors.left: picker.alignLeft ? parent.left : undefined
-                            anchors.horizontalCenter: picker.alignLeft ? undefined : parent.horizontalCenter
-                            width: rowContent.implicitWidth + Theme.gap * 1.5
-                            height: row.height
-                            radius: width / 2
-                            color: rowMouse.containsMouse ? Theme.surfaceContainerHigh : "transparent"
-                        }
-
                         RowLayout {
                             id: rowContent
                             anchors.verticalCenter: parent.verticalCenter
-                            anchors.left: picker.alignLeft ? parent.left : undefined
-                            anchors.horizontalCenter: picker.alignLeft ? undefined : parent.horizontalCenter
-                            x: picker.alignLeft ? Theme.gap / 2 : 0
-                            spacing: Theme.gap / 2
+                            x: picker.alignLeft ? Theme.space3
+                                                : Math.max(Theme.space3, (parent.width - width) / 2)
+                            width: Math.min(implicitWidth, parent.width - Theme.space3 * 2)
+                            spacing: Theme.space3
 
                             Avatar {
-                                Layout.preferredWidth: 56 * Theme.scaleFactor
-                                Layout.preferredHeight: 56 * Theme.scaleFactor
-                                size: 56 * Theme.scaleFactor
+                                Layout.preferredWidth: Math.max(Theme.hit, 48 * Theme.scaleFactor)
+                                Layout.preferredHeight: Math.max(Theme.hit, 48 * Theme.scaleFactor)
+                                size: Math.max(Theme.hit, 48 * Theme.scaleFactor)
                                 source: modelData.avatarSource || ""
                                 displayName: modelData.displayName
                             }
 
                             CarText {
+                                Layout.fillWidth: true
                                 text: modelData.displayName
                                 color: Theme.foreground
-                                fontPixelSize: Theme.title
+                                fontPixelSize: Theme.fontState
                                 elide: Text.ElideRight
                             }
                         }
@@ -114,7 +108,7 @@ Item {
             Layout.fillWidth: true
             visible: picker.users.length === 0
             text: I18n.t("没有可选用户")
-            color: Theme.outline
+            color: Theme.onSurfaceVariant
             fontPixelSize: Theme.fontLabel
             horizontalAlignment: Text.AlignHCenter
         }
@@ -123,16 +117,19 @@ Item {
             Layout.fillWidth: true
             visible: picker.users.length === 0
             text: I18n.t("没有用户，请先在终端执行 --init-admin 创建管理员")
-            color: Theme.outline
+            color: Theme.onSurfaceVariant
             fontPixelSize: Theme.fontLabel
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.WordWrap
         }
 
-        CarButton {
+        // 没有用户时唯一可做的事：重新读取名单（次操作）。
+        M3Button {
             Layout.alignment: Qt.AlignHCenter
             Layout.preferredHeight: Theme.hit
             visible: picker.users.length === 0
+            variant: "outlined"
+            iconName: "refresh"
             text: I18n.t("刷新")
             onClicked: picker.refreshRequested()
         }

@@ -91,6 +91,7 @@ Item {
             SettingsSection {
                 Layout.fillWidth: true
                 title: I18n.t("主页")
+                iconName: "s_language"
 
                 // 保存动作收到标题行右端：原来它单独占一行，光「保存」两个字就吃掉 48px。
                 SettingsRow {
@@ -140,6 +141,7 @@ Item {
             SettingsSection {
                 Layout.fillWidth: true
                 title: I18n.t("启动与浏览")
+                iconName: "s_play"
 
                 // 四档原来平铺成一排按钮；现在收成一行下拉，点开才展开。
                 SettingsRow {
@@ -263,6 +265,7 @@ Item {
             SettingsSection {
                 Layout.fillWidth: true
                 title: I18n.t("搜索引擎")
+                iconName: "s_search"
 
                 // 「新增引擎」不再单独占一行按钮：＋ 收到标题行右端，输入框紧随其后。
                 SettingsRow {
@@ -324,14 +327,14 @@ Item {
                         title: modelData.name
                         value: modelData.query
                         // 行尾只留图标：一列引擎里每行都拖两个文字按钮太吵。
-                        IconButton {
+                        SettingsRowAction {
                             objectName: "searchEngineDefault" + index
                             iconName: "s_check"
                             label: I18n.t("设为默认")
                             visible: !modelData.default
                             onClicked: viperBrowser.setDefaultSearchEngine(modelData.name)
                         }
-                        IconButton {
+                        SettingsRowAction {
                             objectName: "searchEngineRemove" + index
                             iconName: "s_trash"
                             label: I18n.t("删除")
@@ -358,6 +361,7 @@ Item {
             SettingsSection {
                 Layout.fillWidth: true
                 title: I18n.t("订阅规则")
+                iconName: "s_filter"
 
                 SettingsRow {
                     iconName: "s_link"
@@ -427,7 +431,7 @@ Item {
                             Accessible.name: I18n.t("启用订阅")
                             onClicked: viperBrowser.toggleSubscription(index)
                         }
-                        IconButton {
+                        SettingsRowAction {
                             objectName: "subscriptionRemove" + index
                             iconName: "s_trash"
                             label: I18n.t("删除")
@@ -448,6 +452,7 @@ Item {
             SettingsSection {
                 Layout.fillWidth: true
                 title: I18n.t("手动添加")
+                iconName: "s_add"
 
                 SettingsRow {
                     iconName: "s_cookie"
@@ -494,6 +499,7 @@ Item {
             SettingsSection {
                 Layout.fillWidth: true
                 title: I18n.t("站点 Cookie")
+                iconName: "s_cookie"
 
                 SettingsRow {
                     objectName: "cookieSummary"
@@ -543,7 +549,7 @@ Item {
                         iconName: "s_cookie"
                         title: modelData.name
                         value: page.cookieLabel(modelData)
-                        IconButton {
+                        SettingsRowAction {
                             objectName: "cookieRemove" + index
                             iconName: "s_trash"
                             label: I18n.t("删除")

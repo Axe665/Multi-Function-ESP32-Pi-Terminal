@@ -29,6 +29,7 @@ Item {
         SettingsSection {
             width: contentColumn.width
             title: I18n.t("热点")
+            iconName: "s_wifi_tethering"
 
             SettingsRow {
                 iconName: "s_wifi_tethering"

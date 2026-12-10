@@ -217,3 +217,37 @@ dmesg | grep -i undervoltage | tail
   按 `third_party/gst/<arch>/plugins` 补齐（仓库内没有 `third_party/gst/README.md`；
   插件用 `tools/fetch_gst_plugins.sh` 获取）。
 - 顺序核上继续做微优化的边际收益已经很低，下一步应优先解决供电与插件完整性。
+
+## 9. 启动分段与 x86 基线（2026-12）
+
+冷启动现在会打四条阶段日志，真机上先看它们定位卡点，再谈优化：
+
+```sh
+QT_QUICK_BACKEND=software ./orange_pi_terminal --no-login 2>&1 | grep STARTUP_PHASE
+# webengine_init_ms / ui_types_ms / qml_load_ms / pre_runtime_ms
+```
+
+x86 开发机（Release，1024×600，`--demo --render-benchmark --quit-after 20000`）的参考值：
+
+| 后端 | 中位帧间隔 | p95 | >50 ms 帧 | RSS |
+|---|---|---|---|---|
+| software | 5.19 ms | 16.31 ms | 0 | 525 MB |
+| opengl (llvmpipe) | 15.97 ms | 17.42 ms | 0 | 692 MB |
+
+这些数字只用于同机前后对比，不能外推到 Pi 3B；真机必须在
+`vcgencmd get_throttled = 0x0` 下重新采集，并记录 SD 卡型号。
+
+## 10. 渲染后端（2026-12 起的默认值）
+
+- deb 的 `pi-module-terminal.service` **不再**写死 `QT_QUICK_BACKEND=software`；
+  默认走 GPU（X11 + VC4 的 GLES2）。
+- `src/main.cpp` 在 `QApplication` 之后、建窗之前做一次 `QOpenGLContext` 探测：
+  创建失败才 `qputenv("QT_QUICK_BACKEND","software")`。日志关键字：
+  `RENDER_PROBE ok … GL_RENDERER …` 或 `RENDER_PROBE failed, falling back …`。
+- 探测成功时同时设 `QSG_RENDER_LOOP=threaded`（渲染线程与 GUI 线程分开，
+  GUI 忙时动画不整帧卡）。想回单线程：`QSG_RENDER_LOOP=basic`。
+- 显式值优先：`QT_QUICK_BACKEND` / `QSG_RENDER_LOOP` 已经设置过就不再覆盖。
+  deb 路径写在 `/etc/orange-pi-terminal/terminal.env`（systemd `EnvironmentFile`
+  在启动前注入，能生效）；手动启动则用 shell `export`（应用内那个 env 加载器
+  晚于 `QApplication`，改不了后端）。
+- `sceneGraphError` 只记日志：Qt 不支持运行时热切后端，真要降级只能重启进程。
