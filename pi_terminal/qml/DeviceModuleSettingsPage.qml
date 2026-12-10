@@ -639,6 +639,7 @@ ColumnLayout {
                     height: implicitHeight
                     visible: root.bridgeRows.length === 0
                     iconName: "s_link"
+                    verticalPadding: Theme.gap * 1.5
                     title: I18n.t("还没有配对任何桥板")
                 }
             }
@@ -683,6 +684,7 @@ ColumnLayout {
                     height: implicitHeight
                     visible: root.cardRows.length === 0
                     iconName: "tag"
+                    verticalPadding: Theme.gap * 1.5
                     title: I18n.t("还没有绑定任何卡")
                 }
 
@@ -821,6 +823,7 @@ ColumnLayout {
                     height: implicitHeight
                     visible: root.deviceCount === 0
                     iconName: "s_extension"
+                    verticalPadding: Theme.gap * 1.5
                     title: I18n.t("还没有绑定任何模块")
                 }
             }

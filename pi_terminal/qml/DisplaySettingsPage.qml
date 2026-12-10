@@ -20,8 +20,10 @@ SettingsSegmented {
     property real uiScale: 1
 
     segments: [
-        { key: "scale", title: I18n.t("界面比例"), icon: "zoom_in",   component: scaleSegment },
-        { key: "text",  title: I18n.t("大字号"),   icon: "format_size", component: textSegment }
+        { key: "scale", title: I18n.t("界面比例"), icon: "zoom_in",     component: scaleSegment },
+        { key: "text",  title: I18n.t("大字号"),   icon: "format_size", component: textSegment },
+        // 语言从「个性化」移来：它影响的是界面排版与字形，与显示更近。
+        { key: "lang",  title: I18n.t("语言"),     icon: "s_language",  component: languageSegment }
     ]
 
     // ------------------------------------------------------------ 缩放
@@ -91,6 +93,37 @@ SettingsSegmented {
 
             SettingsHint {
                 text: I18n.t("在界面比例之上再放大一档")
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ 语言（原「个性化 → 语言」）
+    Component {
+        id: languageSegment
+        ColumnLayout {
+            spacing: Theme.gap
+
+            SettingsSection {
+                Layout.fillWidth: true
+                title: I18n.t("语言 / Language")
+                iconName: "s_language"
+
+                ChoiceRow {
+                    CarButton {
+                        objectName: "chineseChoose"
+                        text: I18n.t("简体中文")
+                        checked: systemTools.uiLanguage === "zh"
+                        compact: true
+                        onClicked: systemTools.setUiLanguage("zh")
+                    }
+                    CarButton {
+                        objectName: "englishChoose"
+                        text: "English"
+                        checked: systemTools.uiLanguage === "en"
+                        compact: true
+                        onClicked: systemTools.setUiLanguage("en")
+                    }
+                }
             }
         }
     }

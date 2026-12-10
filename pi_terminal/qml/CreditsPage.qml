@@ -54,7 +54,7 @@ RightSlidePage {
                 { name: "NimBLE", version: "IDF", license: "Apache-2.0", note: I18n.t("模块蓝牙业务面") },
                 { name: "LVGL", version: "8.4.0", license: "MIT", note: I18n.t("模块屏幕界面") },
                 { name: "cJSON", version: "IDF", license: "MIT", note: I18n.t("模块 JSON 编解码") },
-                { name: "mbedTLS", version: "固件侧", license: "Apache-2.0", note: I18n.t("模块 TLS 与协议向量") }
+                { name: "mbedTLS", version: I18n.t("固件侧"), license: "Apache-2.0", note: I18n.t("模块 TLS 与协议向量") }
             ]
         },
         {
@@ -99,11 +99,11 @@ RightSlidePage {
                 { name: "Open-Meteo", version: "—", license: "CC BY 4.0", note: I18n.t("天气数据（默认）") },
                 { name: "MET Norway", version: "—", license: "CC BY 4.0", note: I18n.t("天气数据（默认备选）") },
                 { name: "OpenWeatherMap", version: "—", license: "CC BY-SA 4.0", note: I18n.t("天气数据（可选，需密钥）") },
-                { name: "百度", version: "—", license: I18n.t("服务条款"), note: I18n.t("浏览器默认首页与搜索") },
+                { name: I18n.t("百度"), version: "—", license: I18n.t("服务条款"), note: I18n.t("浏览器默认首页与搜索") },
                 { name: "timeapi.io", version: "—", license: I18n.t("公开服务"), note: I18n.t("网络校时") },
                 { name: "Cloudflare", version: "—", license: I18n.t("服务条款"), note: I18n.t("网络校时备选") },
                 { name: "best-fan/iptv-sources", version: "—", license: I18n.t("第三方聚合"), note: I18n.t("网络电视源（非官方授权，仅个人使用）") },
-                { name: "网易云音乐", version: "—", license: I18n.t("服务条款"), note: I18n.t("在线音乐内容") }
+                { name: I18n.t("网易云音乐"), version: "—", license: I18n.t("服务条款"), note: I18n.t("在线音乐内容") }
             ]
         },
         {

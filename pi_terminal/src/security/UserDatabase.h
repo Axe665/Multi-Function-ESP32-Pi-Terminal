@@ -174,6 +174,28 @@ public:
         bool valid = true;
     };
 
+    // ---- 建议历史（v2.3 起用户库为唯一权威；设备聚合库 advice 表停写）----
+    // 建议文本属于个人健康内容，放在随用户加密的用户库里，而不是设备级聚合库。
+    // 去重口径由调用方决定（宿主按「同规则/同指标 + 10 分钟」判重）。
+    struct AdviceRow {
+        qint64 id = 0;
+        int moduleId = 0;
+        QString instance;
+        QString text;
+        QString risk;
+        double confidence = 0.0;
+        qint64 createdAt = 0;
+        QString source;   // rule / model / api
+        QString ruleId;
+        QString metric;
+    };
+    bool appendAdvice(const AdviceRow &row, qint64 *idOut = nullptr);
+    QVector<AdviceRow> queryRecentAdvice(int limit = 50) const;
+    // 宿主写库前去重：同规则/同指标在 sinceMs 之后是否已有记录。
+    bool hasRecentAdvice(const QString &ruleId, const QString &metric, qint64 sinceMs) const;
+    // 建议历史保留期（默认 365 天）；返回删除行数。
+    int pruneAdvice(qint64 nowMs, int retentionDays = 365) const;
+
     // 方案 §4.2：db.grant 前把 WAL 落主库，HV 以 immutable=1 只读打开。
     bool checkpoint();
     // 授权窗口内关闭自动 checkpoint，避免改主库破坏 HV 的 immutable 读。

@@ -35,7 +35,7 @@ Item {
             spacing: 16
 
             Text {
-                text: qsTr("安全状态")
+                text: I18n.t("安全状态")
                 color: page.textColor
                 font.pixelSize: 26
                 font.bold: true
@@ -57,7 +57,7 @@ Item {
                     RowLayout {
                         Layout.fillWidth: true
                         Text {
-                            text: qsTr("已配对桥板")
+                            text: I18n.t("已配对桥板")
                             color: page.textColor
                             font.pixelSize: 17
                             font.bold: true
@@ -65,8 +65,8 @@ Item {
                         Item { Layout.fillWidth: true }
                         Text {
                             text: securityStatus.trustStoreHealthy
-                                  ? qsTr("%1 条").arg(securityStatus.trustRecords.length)
-                                  : qsTr("信任库损坏")
+                                  ? I18n.t("%1 条").arg(securityStatus.trustRecords.length)
+                                  : I18n.t("信任库损坏")
                             color: securityStatus.trustStoreHealthy ? page.mutedColor : page.badColor
                             font.pixelSize: 14
                         }
@@ -76,7 +76,7 @@ Item {
                         visible: !securityStatus.trustStoreHealthy
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
-                        text: qsTr("信任库无法解析，所有桥板都会被拒绝。这不是「还没有配对」——请检查文件或重新配对。")
+                        text: I18n.t("信任库无法解析，所有桥板都会被拒绝。这不是「还没有配对」——请检查文件或重新配对。")
                         color: page.badColor
                         font.pixelSize: 13
                     }
@@ -86,7 +86,7 @@ Item {
                                  && securityStatus.trustRecords.length === 0
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
-                        text: qsTr("还没有配对过的桥板。")
+                        text: I18n.t("还没有配对过的桥板。")
                         color: page.mutedColor
                         font.pixelSize: 13
                     }
@@ -97,13 +97,13 @@ Item {
                             Layout.fillWidth: true
                             spacing: 2
                             Text {
-                                text: modelData.bridgeId + (modelData.active ? "" : qsTr("（已撤销）"))
+                                text: modelData.bridgeId + (modelData.active ? "" : I18n.t("（已撤销）"))
                                 color: modelData.active ? page.textColor : page.mutedColor
                                 font.pixelSize: 15
                             }
                             Text {
                                 Layout.fillWidth: true
-                                text: qsTr("指纹 %1…  key_id %2")
+                                text: I18n.t("指纹 %1…  key_id %2")
                                       .arg(modelData.fingerprintHex.substring(0, 16))
                                       .arg(modelData.keyIdText)
                                 color: page.mutedColor
@@ -139,7 +139,7 @@ Item {
                     spacing: 6
 
                     Text {
-                        text: qsTr("本机身份（ECDSA P-256）")
+                        text: I18n.t("本机身份（ECDSA P-256）")
                         color: page.textColor
                         font.pixelSize: 17
                         font.bold: true
@@ -151,15 +151,15 @@ Item {
                         text: {
                             switch (securityStatus.identityState) {
                             case "ready":
-                                return qsTr("指纹 %1…  key_id %2")
+                                return I18n.t("指纹 %1…  key_id %2")
                                         .arg(securityStatus.identityFingerprint.substring(0, 16))
                                         .arg(securityStatus.identityKeyId)
                             case "missing":
-                                return qsTr("尚未生成。首次配对前需要生成，生成后所有桥板都要重新配对。")
+                                return I18n.t("尚未生成。首次配对前需要生成，生成后所有桥板都要重新配对。")
                             case "corrupt":
-                                return qsTr("身份文件损坏，无法签名。这不是「未生成」——请检查文件。")
+                                return I18n.t("身份文件损坏，无法签名。这不是「未生成」——请检查文件。")
                             default:
-                                return qsTr("本次构建未启用 mbedtls，身份功能不可用。")
+                                return I18n.t("本次构建未启用 mbedtls，身份功能不可用。")
                             }
                         }
                         color: {
@@ -199,7 +199,7 @@ Item {
                     spacing: 6
 
                     Text {
-                        text: qsTr("物理槽位")
+                        text: I18n.t("物理槽位")
                         color: page.textColor
                         font.pixelSize: 17
                         font.bold: true
@@ -211,12 +211,12 @@ Item {
                             Layout.fillWidth: true
                             wrapMode: Text.WordWrap
                             text: modelData.bound
-                                  ? qsTr("槽 %1：%2，设备 %3，代次 %4…")
+                                  ? I18n.t("槽 %1：%2，设备 %3，代次 %4…")
                                         .arg(modelData.slot)
                                         .arg(modelData.bridgeId)
                                         .arg(modelData.deviceId)
                                         .arg(modelData.generation.substring(0, 8))
-                                  : qsTr("槽 %1：未绑定").arg(modelData.slot)
+                                  : I18n.t("槽 %1：未绑定").arg(modelData.slot)
                             color: modelData.bound ? page.textColor : page.mutedColor
                             font.pixelSize: 14
                         }
@@ -225,7 +225,7 @@ Item {
                     Text {
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
-                        text: qsTr("槽位只表示位置，不表示身份；拔出后业务会话可继续。")
+                        text: I18n.t("槽位只表示位置，不表示身份；拔出后业务会话可继续。")
                         color: page.mutedColor
                         font.pixelSize: 11
                     }
@@ -237,9 +237,9 @@ Item {
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
                         text: stats.rejected > 0
-                              ? qsTr("槽位判定：接受 %1 次，拒绝 %2 次（最近原因 %3）")
+                              ? I18n.t("槽位判定：接受 %1 次，拒绝 %2 次（最近原因 %3）")
                                     .arg(stats.accepted).arg(stats.rejected).arg(stats.lastRejection)
-                              : qsTr("槽位判定：接受 %1 次，无拒绝").arg(stats.accepted)
+                              : I18n.t("槽位判定：接受 %1 次，无拒绝").arg(stats.accepted)
                         color: stats.rejected > 0 ? page.warnColor : page.mutedColor
                         font.pixelSize: 12
                     }
@@ -260,7 +260,7 @@ Item {
                     spacing: 6
 
                     Text {
-                        text: qsTr("UID 索引密钥")
+                        text: I18n.t("UID 索引密钥")
                         color: page.textColor
                         font.pixelSize: 17
                         font.bold: true
@@ -270,8 +270,8 @@ Item {
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
                         text: securityStatus.uidKeyReady
-                              ? qsTr("已就绪：刷卡可派生索引并匹配用户。")
-                              : qsTr("未就绪：所有刷卡都不会命中用户。这不是「没有这个用户」——说明密钥还没下发。")
+                              ? I18n.t("已就绪：刷卡可派生索引并匹配用户。")
+                              : I18n.t("未就绪：所有刷卡都不会命中用户。这不是「没有这个用户」——说明密钥还没下发。")
                         color: securityStatus.uidKeyReady ? page.okColor : page.warnColor
                         font.pixelSize: 14
                     }

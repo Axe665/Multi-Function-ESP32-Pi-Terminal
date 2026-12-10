@@ -1235,7 +1235,9 @@ private slots:
         QVERIFY2(analytics.value(QStringLiteral("agg")).toInt() >= 15,
                  qPrintable(QJsonDocument(analytics).toJson(QJsonDocument::Compact)));
         // 每个 subject 第 3 条记录才凑满 5m 窗口，命中 3 条规则。
-        QCOMPARE(analytics.value(QStringLiteral("advice")).toInt(), 15);
+        // v2.3：建议历史迁用户库后设备库 advice 表停写，这里必须是 0；
+        // 建议内容由宿主写进当前用户的用户库（见 user_database_test 的建议用例）。
+        QCOMPARE(analytics.value(QStringLiteral("advice")).toInt(), 0);
         QVERIFY(analytics.value(QStringLiteral("outbox")).toInt() >= 1);
     }
 
@@ -1336,8 +1338,9 @@ private slots:
         QVERIFY(!DeviceAdvertiser::detectModel().isEmpty());
     }
 
-    // 方案 §4.5：advice.history 回显当前 subject 的历史建议，并且不串用户。
-    void adviceHistoryIsPerSubject()
+    // v2.3：建议历史迁用户库后，设备库 advice 表停写；advice.history 只回显
+    // 设备侧暂存（夜间未登录产生，宿主登录后取走）。这里验证停写与鉴权边界。
+    void adviceHistoryOnlyServesStaging()
     {
         HypervisorEngine engine;
         engine.setRequireHelloSignature(false);  // 进程内直调，无 socket 层签名
@@ -1362,7 +1365,7 @@ private slots:
 
         HypervisorEngine::Session alice;
         QVERIFY(bind(QStringLiteral("alice"), &alice));
-        // 3 条高读数凑满 5 min 窗口，规则命中后写进 analytics.advice。
+        // 3 条高读数凑满 5 min 窗口并命中规则。
         for (int i = 0; i < 3; ++i) {
             const QJsonObject recorded = engine.handle(
                 request(QStringLiteral("record"), recordParams(83, kNow - i * 60000)), &alice, kNow);
@@ -1370,20 +1373,15 @@ private slots:
                      qPrintable(QJsonDocument(recorded).toJson(QJsonDocument::Compact)));
         }
 
+        // 设备库不再积累建议：历史接口返回空，权威内容在用户库（宿主负责）。
         const QJsonObject aliceHistory = engine.handle(
             request(QStringLiteral("advice.history"), {{QStringLiteral("limit"), 50}}), &alice, kNow);
         QVERIFY2(aliceHistory.value(QStringLiteral("ok")).toBool(),
                  qPrintable(QJsonDocument(aliceHistory).toJson(QJsonDocument::Compact)));
-        const QJsonArray aliceItems = aliceHistory.value(QStringLiteral("result")).toObject()
-                                          .value(QStringLiteral("items")).toArray();
-        QVERIFY2(!aliceItems.isEmpty(), "advice.history should return the rules that just fired");
-        const QJsonObject first = aliceItems.first().toObject();
-        QVERIFY(!first.value(QStringLiteral("text")).toString().isEmpty());
-        QCOMPARE(first.value(QStringLiteral("module_id")).toInt(), 83);
-        QVERIFY(!first.value(QStringLiteral("risk")).toString().isEmpty());
-        QVERIFY(first.value(QStringLiteral("generated_at")).toDouble() > 0);
+        QCOMPARE(aliceHistory.value(QStringLiteral("result")).toObject()
+                     .value(QStringLiteral("items")).toArray().size(), 0);
 
-        // 另一个 subject 看不到别人的历史。
+        // 另一个 subject 同样为空，不串数据。
         HypervisorEngine::Session bob;
         QVERIFY(bind(QStringLiteral("bob"), &bob));
         const QJsonObject bobHistory = engine.handle(
@@ -1392,16 +1390,27 @@ private slots:
         QCOMPARE(bobHistory.value(QStringLiteral("result")).toObject()
                      .value(QStringLiteral("items")).toArray().size(), 0);
 
-        // limit 只做裁剪：0 被抬到 1，越界值被压到 200。
+        // limit 越界仍被夹到合法范围（0 → 1，超上限 → 200）。
         const QJsonObject clamped = engine.handle(
             request(QStringLiteral("advice.history"), {{QStringLiteral("limit"), 0}}), &alice, kNow);
         QCOMPARE(clamped.value(QStringLiteral("result")).toObject()
-                     .value(QStringLiteral("items")).toArray().size(), 1);
-        QCOMPARE(clamped.value(QStringLiteral("result")).toObject()
                      .value(QStringLiteral("limit")).toInt(), 1);
 
-        // 没有绑定的会话：拒绝，且不泄露任何历史。
+        // 暂存通道：未绑定的会话拒绝，不泄露任何内容。
         HypervisorEngine::Session anonymous;
+        const QJsonObject deniedStaging = engine.handle(
+            request(QStringLiteral("advice.staging"), QJsonObject{}), &anonymous, kNow);
+        QVERIFY(!deniedStaging.value(QStringLiteral("ok")).toBool());
+
+        // 绑定会话可以读暂存（此刻为空，因为还没跑过夜间推理）。
+        const QJsonObject staging = engine.handle(
+            request(QStringLiteral("advice.staging"), QJsonObject{}), &alice, kNow);
+        QVERIFY2(staging.value(QStringLiteral("ok")).toBool(),
+                 qPrintable(QJsonDocument(staging).toJson(QJsonDocument::Compact)));
+        QCOMPARE(staging.value(QStringLiteral("result")).toObject()
+                     .value(QStringLiteral("items")).toArray().size(), 0);
+
+        // 没有绑定的会话：拒绝，且不泄露任何历史。
         const QJsonObject denied = engine.handle(
             request(QStringLiteral("advice.history"), QJsonObject{}), &anonymous, kNow);
         QVERIFY(!denied.value(QStringLiteral("ok")).toBool());

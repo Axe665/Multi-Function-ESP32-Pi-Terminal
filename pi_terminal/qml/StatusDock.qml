@@ -37,8 +37,12 @@ Rectangle {
     color:"transparent"
     // 底栏不再靠 visible 切换：可见性由高度收放动画表达，内容随高度被裁掉。
     clip:true
-    implicitHeight:(!dock.host || dock.host.dockShown!==false)?Theme.hit+Theme.gap*2:0
-    opacity:(!dock.host || dock.host.dockShown!==false)?1:0
+    // 常驻高度（主页/应用最小化）。呼出模式下由 dockVisible 控制收放。
+    readonly property real implicitDockHeight:Theme.hit+Theme.gap*2
+    // dockVisible 由宿主算好：主页常驻、应用打开时上滑呼出、全屏一律不显示。
+    readonly property bool shown:!dock.host || dock.host.dockVisible!==false
+    implicitHeight:shown?implicitDockHeight:0
+    opacity:shown?1:0
     Behavior on implicitHeight { NumberAnimation { duration:180; easing.type:Easing.OutCubic } }
     Behavior on opacity { NumberAnimation { duration:120 } }
     ShaderEffectSource {

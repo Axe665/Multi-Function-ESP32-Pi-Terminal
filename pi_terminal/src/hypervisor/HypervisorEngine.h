@@ -18,6 +18,7 @@
 #include <QObject>
 #include <QPair>
 #include <QString>
+#include <QStringList>
 #include <QVector>
 
 class QThread;
@@ -108,10 +109,21 @@ public:
     // 方案（夜间自动推理）：不依赖登录会话，按静默时段自动跑一轮本地推理，
     // 结果广播给所有连接（含登录页），由宿主弹通知。
     void setNightAdvice(bool enabled, int startMinute, int endMinute);
+    // v2.3：夜间推理覆盖的用户数（1–5）。多于 1 时按最近登录顺序逐用户跑。
+    void setNightUsers(int users);
+    int nightUsers() const { return nightUsers_; }
+    // v2.3：管理员可指定参与夜间推理的用户。宿主下发明文 userId，
+    // 这里只用 identity_.subjectFor() 换算成假名后保存，**不落盘 userId**。
+    // 传空列表表示「不指定」，回退为最近登录用户。
+    void setNightUserKeys(const QStringList &userIds);
     bool nightAdviceEnabled() const { return nightEnabled_; }
     // 由 daemon 定时器每分钟调用；不在静默时段内或未到节流间隔时直接返回。
     void tickNightAdvice(qint64 nowMs);
     bool inQuietWindow(qint64 nowMs) const;
+    // v2.3：建议历史迁用户库后，夜间未登录产生的建议暂存在设备库。
+    // 宿主登录时取走（写用户库），再调用 clear 清空。
+    QJsonObject adviceStaging(const QJsonObject &params, Session *session);
+    QJsonObject clearAdviceStaging(const QJsonObject &params, Session *session);
 
 signals:
     void adviceResultReady(const QString &userKey, const QJsonObject &message);
@@ -217,6 +229,9 @@ private:
         int moduleId = 0;
         QVector<AdviceItem> items;
         qint64 requestedAtMs = 0;
+        // v2.3：本次请求下发的文案预算（毫秒）。清理超时 = 预算 + 宽限，
+        // 不再用写死的 15 秒——否则设置页调到 30/60/120 秒时结果先被丢掉。
+        int timeoutMs = 0;
         QString origin;
     };
     QString adviceExecutable_;
@@ -245,10 +260,20 @@ private:
     bool nightEnabled_ = true;
     int nightStartMinute_ = 23 * 60;
     int nightEndMinute_ = 7 * 60;
+    // v2.3：夜间覆盖用户数（1–5）。默认 1 = 只服务最近登录用户。
+    int nightUsers_ = 1;
     qint64 lastNightRunMs_ = 0;
-    qint64 lastNightResultMs_ = 0;
-    QString lastNightText_;
+    // 按用户记录节流与去重（多用户夜间推理各算各的）。
+    QHash<QString, qint64> lastNightResultMsByUser_;
+    QHash<QString, QString> lastNightTextByUser_;
     QString lastUserKey_;
+    // 最近登录用户假名（最近优先，最多 5 个），持久化到 state-dir/night_users.json。
+    // 只存假名，不存明文 userId；重启后夜间推理仍能继续。
+    QStringList nightUserKeys_;
+    QString nightUsersPath() const;
+    void loadNightUsers();
+    void saveNightUsers();
+    void rememberNightUser(const QString &userKey);
 
     FeatureStore store_;
     RuleEngine rules_;

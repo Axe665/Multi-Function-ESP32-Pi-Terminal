@@ -126,6 +126,8 @@
 | `module_records` 第三索引 | `scope` / `time` 之外再加 `module_records_instance(module_id, instance, record, recorded_at DESC)` | `src/security/UserDatabase.cpp:122-125` |
 | 时间窗校验 | `advice` 请求的 `window_ms` 只接受 `0..604800000`，超出返回 `INVALID_ARGUMENT` | `src/hypervisor/HypervisorEngine.cpp:1151` |
 | series / 补读自保护 | 补读查询硬上限 5000 行；建议历史 `limit` 裁剪到 200 条 | `HypervisorReadStore.h:32-34`、`HypervisorEngine.cpp:1109` |
+| 建议历史（v2.3） | 建议文本存**用户库** `advice` 表（随用户加密），设备库 `advice` 停写；`advice_staging` 只存夜间未登录暂存，登录后由宿主迁入用户库 | `src/security/UserDatabase.cpp`（`appendAdvice`）、`src/hypervisor/HypervisorAnalyticsStore.cpp`（`insertStagingAdvice`）、`src/core/HypervisorClient.cpp`（`persistAdviceRows`） |
+| 夜间多用户（v2.3） | 夜间推理覆盖 1/3/5 个最近登录用户（假名持久化在 `state-dir/night_users.json`），默认 1 | `src/hypervisor/HypervisorEngine.cpp`（`tickNightAdvice`） |
 | 磁盘水位 | 可用空间低于阈值（默认 100 MiB，`ORPI_STORAGE_MIN_BYTES` 可覆盖）拒绝普通写入，并在设置页可见 | `src/security/UserDatabase.h:182-185`、`src/ui/SystemTools.h:86` |
 | L2 聚合节流 | 5 min 节流窗，`force` 仅供测试/手动刷新 | `src/hypervisor/ServerSideAggregator.h:48` |
 | 夜间自动推理 | 夜间窗口（起止分钟，`start == end` 视为关闭）内自动跑建议 | `src/hypervisor/HypervisorEngine.cpp:1004-1024` |

@@ -23,18 +23,24 @@ Button {
     topInset:0;bottomInset:0;leftInset:0;rightInset:0
     focusPolicy:Qt.StrongFocus
     Accessible.name:label
-    ToolTip.text:label;ToolTip.visible:(hovered || down) && label!=="";ToolTip.delay:down?0:800
+    ToolTip.text:label;ToolTip.visible:(hovered || down) && label!=="" && button.enabled;ToolTip.delay:down?0:800
+    // v2.3：禁用态必须有视觉变化。原来 enabled=false 只拦住点击，像素完全不变，
+    // 用户看到的是一个「活着的」按钮，点了没反应就以为按钮坏了（天气播报按钮
+    // 实测就是这个问题：无数据时 enabled=false，但看起来和可点一样）。
+    // 做法是整体降到 40% 不透明度，与设置页的置灰口径一致。
+    opacity: enabled ? 1.0 : 0.4
     background:Rectangle {
         anchors.centerIn:parent
         width:Math.max(0,button.width-button.backgroundInset*2)
         height:Math.max(0,button.height-button.backgroundInset*2)
         radius:Theme.shapeFull
-        color:button.down?Theme.pressed
+        color:!button.enabled?"transparent"
+             :button.down?Theme.pressed
              :button.selected?Theme.primaryContainer
              :button.filled?button.accentColor
              :button.soft?Theme.surfaceContainerHigh
              :"transparent"
-        border.width:button.activeFocus?2:0;border.color:Theme.accent
+        border.width:button.activeFocus&&button.enabled?2:0;border.color:Theme.accent
     }
     contentItem:Item {
         Image {visible:button.iconSource.toString()!=="";anchors.centerIn:parent;width:button.glyphSize;height:width;source:button.iconSource;sourceSize.width:width*2;sourceSize.height:height*2;fillMode:Image.PreserveAspectFit;smooth:true}

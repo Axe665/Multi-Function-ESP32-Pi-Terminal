@@ -31,6 +31,12 @@ public:
                          int moduleId, const WindowFeature &feature, qint64 nowMs);
     bool insertAdvice(const QString &subject, int moduleId, const AdviceItem &item,
                       const QString &source, qint64 nowMs);
+    // v2.3：设备库 advice 表停写，建议历史迁用户库。夜间未登录时暂存到这里，
+    // 宿主登录后取走写入用户库并调用 clearStagingAdvice() 清空。
+    bool insertStagingAdvice(const QString &subject, int moduleId, const AdviceItem &item,
+                             const QString &source, qint64 nowMs);
+    QVector<QVariantMap> stagingAdvice(const QString &subject, int limit = 50) const;
+    int clearStagingAdvice(const QString &subject);
     // §4.5：打开建议页时回显该用户历史上已产生的建议（最多 limit 条）。
     QVector<QVariantMap> recentAdvice(const QString &subject, int limit = 50) const;
     bool enqueueOutbox(const QString &kind, const QJsonObject &payload, qint64 nowMs);

@@ -32,6 +32,34 @@ class SystemTools : public QObject {
     Q_PROPERTY(bool speechEnabled READ speechEnabled NOTIFY changed)
     Q_PROPERTY(bool speechNotifyEnabled READ speechNotifyEnabled NOTIFY changed)
     Q_PROPERTY(bool speechAdviceEnabled READ speechAdviceEnabled NOTIFY changed)
+    // v2.3：建议播报拆项后的四个属性，QML 直接绑定（缺 Q_PROPERTY 时
+    // QML 读到的是 undefined，绑定会打印 "Unable to assign [undefined] to bool"）。
+    Q_PROPERTY(bool autoAdviceSpeechEnabled READ autoAdviceSpeechEnabled NOTIFY changed)
+    Q_PROPERTY(int autoAdviceIntervalMin READ autoAdviceIntervalMin NOTIFY changed)
+    Q_PROPERTY(QString autoAdviceRisk READ autoAdviceRisk NOTIFY changed)
+    Q_PROPERTY(bool morningDigestEnabled READ morningDigestEnabled NOTIFY changed)
+    // 自动锁屏前 15 秒的提醒（只弹横幅）与它的语音。语音默认关：
+    // 提醒本身不打扰，出声会打断安静环境。
+    Q_PROPERTY(bool lockReminderEnabled READ lockReminderEnabled NOTIFY changed)
+    Q_PROPERTY(bool lockReminderSpeech READ lockReminderSpeech NOTIFY changed)
+    // 锁屏前提醒提前多少秒（可选 15/30/60）。是「提前量」不是总时长，
+    // 总时长仍归「自动锁屏」管。
+    Q_PROPERTY(int lockReminderSeconds READ lockReminderSeconds NOTIFY changed)
+    // 云端建议是否算「夜间建议」：开着时，云端自动推理在推理时段内给出的建议
+    // 会走「夜间语音 / 早晨聚合」那套；关着时云端建议一律不出声（只弹通知，
+    // 连「自动播报」也跳过它）。默认关：不改变云用户原有的安静体验。
+    Q_PROPERTY(bool cloudNightAdviceEnabled READ cloudNightAdviceEnabled NOTIFY changed)
+    // 低电量提醒（20% / 10% 各一次）与它的语音。默认都开：
+    // 电量掉到 20% 而不出声，用户可能真的一路用到关机。
+    Q_PROPERTY(bool batteryLowNotify READ batteryLowNotify NOTIFY changed)
+    Q_PROPERTY(bool batteryLowSpeech READ batteryLowSpeech NOTIFY changed)
+    // 充电检测方式："trend"（默认，看电压趋势）或 "crate"（读桥板 MAX17043 的
+    // CRATE 寄存器，需要固件支持）。只有接了桥板、且机器没有标准 ACPI 电池时
+    // 才有意义 —— 笔记本直接用内核给的 status，不需要这一项。
+    Q_PROPERTY(QString chargeDetectMode READ chargeDetectMode NOTIFY changed)
+    Q_PROPERTY(bool weatherAutoAnnounce READ weatherAutoAnnounce NOTIFY changed)
+    Q_PROPERTY(int speechQuietStartMin READ speechQuietStartMin NOTIFY changed)
+    Q_PROPERTY(int speechQuietEndMin READ speechQuietEndMin NOTIFY changed)
     Q_PROPERTY(SystemVolume* systemVolume READ systemVolume CONSTANT)
     Q_PROPERTY(QString voiceId READ voiceId NOTIFY voiceChanged)
     Q_PROPERTY(QString voiceName READ voiceName NOTIFY voiceChanged)
@@ -186,6 +214,69 @@ public:
     bool speechAdviceEnabled() const { return settings_.value("speechAdvice", true).toBool(); }
     Q_INVOKABLE void setSpeechNotifyEnabled(bool enabled);
     Q_INVOKABLE void setSpeechAdviceEnabled(bool enabled);
+    // v2.3：建议播报拆成三件独立的事——
+    //   speechAdvice  = 手动点「提建议」后播报（原开关，默认开）
+    //   autoAdvice    = 自动播报：按间隔检查，达到风险门槛就播（默认开、60 分钟、仅严重）
+    //   morningDigest = 早晨聚合播报：夜间建议攒到静默时段结束一次性播（默认关）
+    // autoAdviceRisk 取值："alert"（仅严重）/ "watch"（严重与关注）/ "all"（全部）。
+    bool autoAdviceSpeechEnabled() const
+    { return settings_.value("speechAutoAdvice", true).toBool(); }
+    Q_INVOKABLE void setAutoAdviceSpeechEnabled(bool enabled);
+    int autoAdviceIntervalMin() const
+    { return qBound(1, settings_.value("speechAutoAdviceIntervalMin", 60).toInt(), 240); }
+    Q_INVOKABLE void setAutoAdviceIntervalMin(int minutes);
+    QString autoAdviceRisk() const
+    {
+        const QString value = settings_.value("speechAutoAdviceRisk",
+                                              QStringLiteral("alert")).toString();
+        return (value == QLatin1String("watch") || value == QLatin1String("all"))
+                   ? value : QStringLiteral("alert");
+    }
+    Q_INVOKABLE void setAutoAdviceRisk(const QString &risk);
+    bool morningDigestEnabled() const
+    { return settings_.value("speechMorningDigest", false).toBool(); }
+    Q_INVOKABLE void setMorningDigestEnabled(bool enabled);
+    // 锁屏前提醒：默认开。由 SessionManager 在剩余 15 秒时发 lockReminderDue，
+    // 是否真的提示由这两个开关决定（C++ 的计时层不依赖设置层）。
+    bool lockReminderEnabled() const
+    { return settings_.value("lockReminder", true).toBool(); }
+    Q_INVOKABLE void setLockReminderEnabled(bool enabled);
+    bool lockReminderSpeech() const
+    { return settings_.value("lockReminderSpeech", false).toBool(); }
+    Q_INVOKABLE void setLockReminderSpeech(bool enabled);
+    int lockReminderSeconds() const
+    { return qBound(5, settings_.value("lockReminderSeconds", 15).toInt(), 120); }
+    Q_INVOKABLE void setLockReminderSeconds(int seconds);
+    bool cloudNightAdviceEnabled() const
+    { return settings_.value("cloudNightAdvice", false).toBool(); }
+    Q_INVOKABLE void setCloudNightAdviceEnabled(bool enabled);
+    bool batteryLowNotify() const
+    { return settings_.value("batteryLowNotify", true).toBool(); }
+    Q_INVOKABLE void setBatteryLowNotify(bool enabled);
+    bool batteryLowSpeech() const
+    { return settings_.value("batteryLowSpeech", true).toBool(); }
+    Q_INVOKABLE void setBatteryLowSpeech(bool enabled);
+    QString chargeDetectMode() const
+    {
+        const QString v = settings_.value("chargeDetectMode", QStringLiteral("trend")).toString();
+        return v == QLatin1String("crate") ? v : QStringLiteral("trend");
+    }
+    Q_INVOKABLE void setChargeDetectMode(const QString &mode);
+    // v2.3：播报静音时段（只影响“要不要发声”，不影响夜间推理何时跑）。
+    // 原「静默时段」一个设置同时管了推理时间窗与播报安静，两者被耦合在一个
+    // 选项里；拆开后推理时段仍归守护进程（advice.night 的 start/end），
+    // 这里只管播报。默认与推理时段一致（23:00–07:00）。
+    int speechQuietStartMin() const
+    { return qBound(0, settings_.value("speech/quietStartMin", 23 * 60).toInt(), 24 * 60 - 1); }
+    int speechQuietEndMin() const
+    { return qBound(0, settings_.value("speech/quietEndMin", 7 * 60).toInt(), 24 * 60 - 1); }
+    Q_INVOKABLE void setSpeechQuietHours(int startMin, int endMin);
+    // 当前是否处在播报静音时段内（start == end 视为“全天不禁音”）。
+    Q_INVOKABLE bool inSpeechQuietHours(int nowMinute) const;
+    // v2.3：天气自动播报，跟随整点报时（报时关着时设置页置灰不可点）。
+    bool weatherAutoAnnounce() const
+    { return settings_.value("weather/autoAnnounce", false).toBool(); }
+    Q_INVOKABLE void setWeatherAutoAnnounce(bool enabled);
     SystemVolume *systemVolume() { return &systemVolume_; }
     bool duckMediaForSpeech() const { return settings_.value("duckMediaForSpeech", true).toBool(); }
     bool speechActive() const { return speechActive_; }
@@ -215,7 +306,10 @@ public:
     QVariantMap deviceStatus() const { return deviceStatus_; }
     Q_INVOKABLE void refreshStatus();
     Q_INVOKABLE void setBluetoothEnabled(bool enabled);
-    Q_INVOKABLE void speak(const QString &text);
+    // v2.3：返回 true 表示「已接受播报」（含异步排队），false 表示静默早退
+    // （总开关关、空文本、引擎缺失）。Speech 的播放队列据此判断要不要占住队列，
+    // 否则一次静默失败会让后续播报一直等到看门狗超时。
+    Q_INVOKABLE bool speak(const QString &text);
     Q_INVOKABLE void remember(const QString &url);
     Q_INVOKABLE void removeBookmark(const QString &url);
     Q_INVOKABLE QStringList bookmarks() const;

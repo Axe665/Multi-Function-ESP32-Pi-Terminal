@@ -2,6 +2,7 @@
 
 #include "core/HypervisorClient.h"
 
+#include <QSettings>
 #include <QUuid>
 
 ModuleAdviceApi::ModuleAdviceApi(HypervisorClient *client, QObject *parent)
@@ -77,6 +78,13 @@ void ModuleAdviceApi::request(const QVariantMap &options)
     }
 
     pending_ = true;
+    // v2.3：页面兜底与设置页「推理超时」对齐。内部清理用「预算 + 5 秒」，
+    // 页面还要覆盖「重放历史记录 + 规则 + 文案」整条链，所以取 45 秒与
+    // 「预算 + 15 秒」中较大者（30 秒档 → 45 秒；120 秒档 → 135 秒）。
+    QSettings adviceSettings;
+    const int budgetMs = qBound(15000,
+        adviceSettings.value(QStringLiteral("advice/timeoutMs"), 30000).toInt(), 120000);
+    requestTimeout_.setInterval(qBound(45000, budgetMs + 15000, 135000));
     requestTimeout_.start();
     qInfo().noquote() << "advice page: request module=" << moduleId_
                       << "record=" << pendingRecord_ << "window="

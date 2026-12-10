@@ -140,7 +140,12 @@ public:
     // 一个现成的包直接加载，走标准 ModuleManager（manifest 校验 + worker 隔离
     // + 页面注入），而不是由宿主手写页面装配。
     // 返回空表示没有预装包，调用方退回到 directModuleProvider 的兜底路径。
+    mutable QHash<int, QPair<QString, QString>> manifestLabelCache_;
     QString findPreinstalledPackage(int moduleId) const;
+    // 按 module_id 在模块根目录里找 manifest 的 name/icon，与「是否已加载」无关。
+    // 用在 cards() 的标题兜底：直连设备不一定会走到 ModuleManager::load()
+    // （无包直连、架构不符、加载被拒都会跳过），那时标题就会退化成「模块 81」。
+    QPair<QString, QString> manifestLabelForModuleId(int moduleId) const;
 
     // 模块页热更新：包版本变化后重新加载模块与页面，不重启终端。
     // 返回 true 表示已按新版本重建（旧 worker 先停、旧页面先卸）。
@@ -174,7 +179,12 @@ signals:
     void bridgeUnavailable();
     // 桥板电量遥测（MAX17043）。valid=false 表示缺电池或电量计无应答，
     // 此时 percent=-1，调用方必须保持"未知"，不能显示 0 %。
-    void batteryReported(int percent, bool valid, QString source);
+    // volts 是桥板报的电池电压（V），拿不到时传 -1。端侧以前只取 percent
+    // 和 source，把固件已经上报的 volts 丢了 —— 「电池」页要显示它。
+    // volts: 电池电压（V），-1 未知。
+    // crate: MAX17043 的电流变化率（%/hr，正=充电），新固件才带，缺省 -999。
+    void batteryReported(int percent, bool valid, QString source,
+                         double volts, double crate);
 public slots:
     void hotspotLeaseReady(const QString &instance, bool ready);
 private:

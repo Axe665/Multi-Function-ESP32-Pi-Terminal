@@ -29,6 +29,8 @@
 
 #include <QRandomGenerator>
 
+#include <chrono>
+
 namespace security {
 
 
@@ -38,10 +40,13 @@ SessionManager::SessionManager(UserService *users, AuthService *auth, QObject *p
         + QStringLiteral("/last_user.json");
     // 自动锁屏的权威计时在 C++：QML 侧的 TapHandler 在模块页（独立 QQmlEngine、
     // 自带 Flickable/按钮）里会被子项抢走事件，实测「一直在操作还是被锁」。
-    idleTimer_.setSingleShot(true);
-    connect(&idleTimer_, &QTimer::timeout, this, [this] {
-        if (loggedIn() && !locked_) lock();
-    });
+    //
+    // 2026-12 改法：不再靠「单次 QTimer + 每次输入 restart」。那条路精度受
+    // CoarseTimer 影响（±5%），且把「还剩多久」这个状态藏在 QTimer 的内部
+    // 剩余时间里、外面看不见。现在周期 1 秒，读的是自己记的时间戳。
+    idleTick_.setInterval(1000);
+    idleTick_.setSingleShot(false);
+    connect(&idleTick_, &QTimer::timeout, this, &SessionManager::checkIdle);
     if (auto *app = QCoreApplication::instance()) app->installEventFilter(this);
     refreshUsers();
 }
@@ -51,14 +56,55 @@ SessionManager::~SessionManager() {
     clear();
 }
 
+qint64 SessionManager::monotonicMs() {
+    // 单调时钟：系统改时间（校时页会真的改）不该让空闲计时倒退或跳进。
+    using namespace std::chrono;
+    return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
+}
+
 void SessionManager::restartIdleTimer() {
-    if (!loggedIn() || locked_) { idleTimer_.stop(); return; }
+    if (!loggedIn() || locked_) { idleTick_.stop(); return; }
     const int seconds = autoLockSeconds();
-    if (seconds <= 0) { idleTimer_.stop(); return; }   // 0 = 永不自动锁
-    idleTimer_.start(seconds * 1000);
+    if (seconds <= 0) { idleTick_.stop(); return; }   // 0 = 永不自动锁
+    // 只有真正「用户活动」才推进时间戳；登录/解锁/改设置进来是为了让计时
+    // 从此刻重新开始，同样算一次活动。
+    lastActivityMs_ = monotonicMs();
+    lockReminderSent_ = false;
+    if (!idleTick_.isActive()) idleTick_.start();
 }
 
 void SessionManager::noteUserActivity() { restartIdleTimer(); }
+
+void SessionManager::setLockReminderSeconds(int seconds) {
+    const int bounded = qBound(5, seconds, 120);
+    if (bounded == lockReminderSeconds_) return;
+    lockReminderSeconds_ = bounded;
+    emit lockReminderSecondsChanged();
+}
+
+void SessionManager::checkIdle() {
+    if (!loggedIn() || locked_) { idleTick_.stop(); return; }
+    const int seconds = autoLockSeconds();
+    if (seconds <= 0) { idleTick_.stop(); return; }
+    if (lastActivityMs_ <= 0) { lastActivityMs_ = monotonicMs(); return; }
+    const qint64 idleSec = (monotonicMs() - lastActivityMs_) / 1000;
+    if (idleSec >= seconds) {
+        // 留痕：排查「操作中也被锁」时，日志里至少要能看到锁屏那一刻
+        // 实际闲了多久 —— 之前 lock() 完全静默，只能靠猜。
+        qInfo("session: auto-lock after %lld s idle (timeout %d s)", idleSec, seconds);
+        idleTick_.stop();
+        lock();
+        return;
+    }
+    // 提前量可配（设置里 15/30/60 秒）。空闲时长不够这个提前量的档位
+    // 直接跳过提醒，免得刚登录就弹。
+    const qint64 reminderSeconds = qBound(5, lockReminderSeconds_, 120);
+    if (!lockReminderSent_ && seconds > reminderSeconds
+        && idleSec >= seconds - reminderSeconds) {
+        lockReminderSent_ = true;
+        emit lockReminderDue();
+    }
+}
 
 bool SessionManager::eventFilter(QObject *watched, QEvent *event) {
     switch (event->type()) {
@@ -70,6 +116,9 @@ bool SessionManager::eventFilter(QObject *watched, QEvent *event) {
     case QEvent::TouchUpdate:
     case QEvent::TabletPress:
     case QEvent::TabletMove:
+    // 拖动/滑动只发 Move 不发 Press：漏掉它的话「按住一直拖」不算操作，
+    // 拖动查看长列表时会被锁（实测反馈「操作中也锁屏」）。
+    case QEvent::MouseMove:
         // 只在已登录未锁屏时重置；锁屏界面上的输入不该延长下一次锁定。
         restartIdleTimer();
         break;
@@ -109,7 +158,7 @@ void SessionManager::lock() {
     if (activeUserId_.isEmpty() || locked_) return;
     // 前台能力立即失效；任务能力保留（仍可向原用户追加）。
     locked_ = true;
-    idleTimer_.stop();
+    idleTick_.stop();
     emit changed();
     emit lockStateChanged();
 }
@@ -1448,7 +1497,7 @@ void SessionManager::clear() {
     ++loginGeneration_;
     ++authAttempt_;
     // 会话结束就停表：登出/切用户后没有可锁的对象，留着只会误触发。
-    idleTimer_.stop();
+    idleTick_.stop();
     if (database_) {
         database_->close();
         delete database_;
