@@ -45,7 +45,10 @@
 #include "freertos/task.h"
 
 #include <stdbool.h>
+#include <stdlib.h>
 #include <string.h>
+
+#include "linkit_ctx.h"
 
 static const char *TAG = "LINKIT_SDK";
 
@@ -53,66 +56,167 @@ int linkit_deinit(void);
 void linkit_process(void);
 void linkit_force_rollback_to_handshake(void);
 
-static linkit_state_t g_state = LINKIT_STATE_DISCONNECTED;
-static linkit_data_t g_last_data = {0};
-static bool g_has_new_data = false;
-static linkit_role_t g_role = LINKIT_ROLE_HOST;
-static linkit_mode_cfg_t g_mode_cfg = { .mode = LINKIT_MODE_AUTO, .ctrl = LINKIT_CTRL_SOFT, .speed = 0 };
-
+/* SPI 是桥板级共享资源（RC522 也在用），不进 per-slot 上下文。 */
 static spi_device_handle_t g_spi_dev = NULL;
 static bool g_spi_bus_owner = false;
 static SemaphoreHandle_t g_spi_bus_mux = NULL;
 static uint32_t g_spi_last_poll_ms = 0;
-static bool g_handshake_done = false;
-static bool g_installed = false;
-/* 只有 ownership=OWNED_BY_SDK 时，SDK 才初始化和操作 ESP-NOW。 */
-static bool g_espnow_enabled = false;
-static linkit_parser_t g_v21_parser;
-static bool g_v21_parser_ready = false;
-static linkit_rx_frame_t g_v21_rx_frame;
-static bool g_v21_has_rx_frame = false;
-/* 每次解出合法 v2.1 帧（含 keepalive）自增，供 feed_rx_bytes 判断本次是否有合法帧。 */
-static uint32_t g_v21_rx_frame_count = 0;
-static uint16_t g_v21_tx_seq = 0;
-static uint8_t g_local_module_id = LINKIT_MOD_ENV_LEGACY;
-/* 人工断联后启用“再次吸附门控”：未经历 det 拔出->插入，不允许自动握手。 */
-static bool g_manual_wait_reattach = false;
-/* 再次吸附门控的第一阶段标志：是否已观测到 det 拔出。 */
-static bool g_manual_det_removed_seen = false;
-/* fallback 握手（DET 未检测到但 Host 主动试探）成功后置位；置位期间跳过 DET 拔出兜底，
- * 避免 DET 线未接时刚建好的 WIRED 被立刻拆掉。WIRED 的拆除改由 wired RX watchdog 负责。 */
-static bool g_detless_wired = false;
-/* 当前版本在“尝试重回有线”期间保留无线收包，
- * 这样握手偶发超时不会让 UI 中间断流。 */
 
-/* --------------------------------------------------------------------------
- * 专利流程映射说明（五引脚双模冗余通信）
- *
- * 1) 接入探测与去抖动
- *    - 输入信号：POGO_PIN_DET（经 linkit_det_get_stable_inserted 去抖）
- *    - 目的：以“稳定吸附状态”作为链路切换与重新握手依据
- *
- * 2) 双模冗余状态机
- *    - 常规路径：DISCONNECTED -> HANDSHAKING -> WIRED
- *    - 断开兜底：DET_REMOVE 触发 WIRED -> WIRELESS
- *    - 重插恢复：DET_INSERT_STABLE 触发 WIRELESS -> DISCONNECTED(握手入口)
- *
- * 3) 人工断联保护策略（UI_FORCE_ROLLBACK）
- *    - 触发后回滚至 UART 115200 握手底座，并打开 g_manual_wait_reattach
- *    - 门控要求必须经历：
- *        WAIT_REATTACH_BLOCK（仍吸附，禁止握手）
- *        -> DET_REMOVE_ARMED（观测到拔出）
- *        -> REATTACH_OK（再次吸附，解锁握手）
- *    - 目标：防止“人工断联后原地自动重连”，确保再次吸附后才恢复有线
- *
- * 4) 可观测性
- *    - diagnostics_log_link_fsm 输出 [FSM] 日志，可追踪状态迁移原因与路径
- * -------------------------------------------------------------------------- */
+/* 默认上下文：旧 linkit_* API 的状态落在这里，行为与改造前一致。
+ * 双槽时由 linkit_ctx_* 入口切到各自的上下文。 */
+static linkit_ctx_t g_default_ctx = {
+    .role = LINKIT_ROLE_HOST,
+    .state = LINKIT_STATE_DISCONNECTED,
+    .local_module_id = LINKIT_MOD_ENV_LEGACY,
+    .mode_cfg = { .mode = LINKIT_MODE_AUTO, .ctrl = LINKIT_CTRL_SOFT, .speed = 0 },
+    .slot_id = 0,
+};
+static linkit_ctx_t *g_ctx = &g_default_ctx;
 
-/* 握手阶段记录对端 MAC，供 ESPNOW 传输层做过滤与 peer 注册。 */
-static uint8_t g_peer_mac[6] = {0};
-/* 握手阶段记录模块类型，供上层 UI 选择对应页面。 */
-static char g_peer_module_type[LINKIT_MODULE_TYPE_LEN] = {0};
+/* ---- 多槽上下文实现 -------------------------------------------------- */
+
+linkit_ctx_t *linkit_ctx_current(void) { return g_ctx; }
+linkit_ctx_t *linkit_ctx_default(void) { return &g_default_ctx; }
+void linkit_ctx_select(linkit_ctx_t *ctx) { g_ctx = ctx ? ctx : &g_default_ctx; }
+
+void linkit_ctx_apply_defaults(linkit_ctx_t *ctx, const linkit_host_config_t *config)
+{
+    if (ctx == NULL) return;
+    memset(ctx, 0, sizeof(*ctx));
+    ctx->role = LINKIT_ROLE_HOST;
+    ctx->state = LINKIT_STATE_DISCONNECTED;
+    ctx->local_module_id = LINKIT_MOD_ENV_LEGACY;
+    ctx->mode_cfg.mode = LINKIT_MODE_AUTO;
+    ctx->mode_cfg.ctrl = LINKIT_CTRL_SOFT;
+    ctx->mode_cfg.speed = 0;
+    if (config != NULL) {
+        ctx->config = *config;
+    } else {
+        linkit_host_config_t defaults = LINKIT_HOST_CONFIG_DEFAULT();
+        ctx->config = defaults;
+    }
+    if (ctx->config.uart.tx_gpio < 0) ctx->config.uart.tx_gpio = POGO_PIN_TX;
+    if (ctx->config.uart.rx_gpio < 0) ctx->config.uart.rx_gpio = POGO_PIN_RX;
+    if (ctx->config.det.gpio_num < 0) ctx->config.det.gpio_num = POGO_PIN_DET;
+}
+
+linkit_ctx_t *linkit_ctx_create(const linkit_host_config_t *config)
+{
+    linkit_ctx_t *ctx = (linkit_ctx_t *)calloc(1, sizeof(*ctx));
+    if (ctx == NULL) return NULL;
+    linkit_ctx_apply_defaults(ctx, config);
+    return ctx;
+}
+
+void linkit_ctx_destroy(linkit_ctx_t *ctx)
+{
+    if (ctx == NULL || ctx == &g_default_ctx) return;
+    free(ctx);
+}
+
+bool linkit_ctx_installed(const linkit_ctx_t *ctx)
+{
+    return ctx != NULL && ctx->installed;
+}
+
+esp_err_t linkit_ctx_install(linkit_ctx_t *ctx, const linkit_host_config_t *config)
+{
+    if (ctx == NULL) return ESP_ERR_INVALID_ARG;
+    linkit_ctx_t *prev = g_ctx;
+    g_ctx = ctx;
+    if (config != NULL) {
+        ctx->config = *config;
+        if (ctx->config.uart.tx_gpio < 0) ctx->config.uart.tx_gpio = POGO_PIN_TX;
+        if (ctx->config.uart.rx_gpio < 0) ctx->config.uart.rx_gpio = POGO_PIN_RX;
+        if (ctx->config.det.gpio_num < 0) ctx->config.det.gpio_num = POGO_PIN_DET;
+    }
+    esp_err_t rc = linkit_host_install(&ctx->config);
+    g_ctx = prev;
+    return rc;
+}
+
+esp_err_t linkit_ctx_uninstall(linkit_ctx_t *ctx)
+{
+    if (ctx == NULL) return ESP_ERR_INVALID_ARG;
+    linkit_ctx_t *prev = g_ctx;
+    g_ctx = ctx;
+    esp_err_t rc = linkit_uninstall();
+    g_ctx = prev;
+    return rc;
+}
+
+esp_err_t linkit_ctx_poll(linkit_ctx_t *ctx, TickType_t ticks_to_wait)
+{
+    if (ctx == NULL) return ESP_ERR_INVALID_ARG;
+    linkit_ctx_t *prev = g_ctx;
+    g_ctx = ctx;
+    esp_err_t rc = linkit_poll(ticks_to_wait);
+    g_ctx = prev;
+    return rc;
+}
+
+esp_err_t linkit_ctx_read_frame(linkit_ctx_t *ctx, linkit_rx_frame_t *out, TickType_t ticks_to_wait)
+{
+    if (ctx == NULL) return ESP_ERR_INVALID_ARG;
+    linkit_ctx_t *prev = g_ctx;
+    g_ctx = ctx;
+    esp_err_t rc = linkit_read_frame(out, ticks_to_wait);
+    g_ctx = prev;
+    return rc;
+}
+
+esp_err_t linkit_ctx_write_frame(linkit_ctx_t *ctx, const linkit_frame_t *frame, TickType_t ticks_to_wait)
+{
+    if (ctx == NULL) return ESP_ERR_INVALID_ARG;
+    linkit_ctx_t *prev = g_ctx;
+    g_ctx = ctx;
+    esp_err_t rc = linkit_write_frame(frame, ticks_to_wait);
+    g_ctx = prev;
+    return rc;
+}
+
+linkit_state_t linkit_ctx_get_state(linkit_ctx_t *ctx)
+{
+    if (ctx == NULL) return LINKIT_STATE_DISCONNECTED;
+    linkit_ctx_t *prev = g_ctx;
+    g_ctx = ctx;
+    linkit_state_t state = linkit_get_state();
+    g_ctx = prev;
+    return state;
+}
+
+esp_err_t linkit_ctx_get_link_status(linkit_ctx_t *ctx, linkit_link_status_t *out)
+{
+    if (ctx == NULL) return ESP_ERR_INVALID_ARG;
+    linkit_ctx_t *prev = g_ctx;
+    g_ctx = ctx;
+    esp_err_t rc = linkit_get_link_status(out);
+    g_ctx = prev;
+    return rc;
+}
+
+
+/* per-slot 状态统一走 g_ctx；宏让原有函数体不必逐个改写。 */
+#define g_state                   (g_ctx->state)
+#define g_last_data               (g_ctx->last_data)
+#define g_has_new_data            (g_ctx->has_new_data)
+#define g_role                    (g_ctx->role)
+#define g_mode_cfg                (g_ctx->mode_cfg)
+#define g_handshake_done          (g_ctx->handshake_done)
+#define g_installed               (g_ctx->installed)
+#define g_espnow_enabled          (g_ctx->espnow_enabled)
+#define g_v21_parser              (g_ctx->v21_parser)
+#define g_v21_parser_ready        (g_ctx->v21_parser_ready)
+#define g_v21_rx_frame            (g_ctx->v21_rx_frame)
+#define g_v21_has_rx_frame        (g_ctx->v21_has_rx_frame)
+#define g_v21_rx_frame_count      (g_ctx->v21_rx_frame_count)
+#define g_v21_tx_seq              (g_ctx->v21_tx_seq)
+#define g_local_module_id         (g_ctx->local_module_id)
+#define g_manual_wait_reattach    (g_ctx->manual_wait_reattach)
+#define g_manual_det_removed_seen (g_ctx->manual_det_removed_seen)
+#define g_detless_wired           (g_ctx->detless_wired)
+#define g_peer_mac                (g_ctx->peer_mac)
+#define g_peer_module_type        (g_ctx->peer_module_type)
 
 
 static inline uint32_t now_ms(void) {
@@ -355,7 +459,7 @@ static int linkit_spi_poll_frame(unsigned int timeout_ms) {
 /* Host 侧默认入口：先准备 DET 检测和 UART 115200 握手通道。 */
 void linkit_host_init(void) {
     gpio_config_t det_cfg = {
-        .pin_bit_mask = 1ULL << POGO_PIN_DET,
+        .pin_bit_mask = 1ULL << (uint32_t)g_ctx->config.det.gpio_num,
         .mode = GPIO_MODE_INPUT,
         .pull_up_en = GPIO_PULLUP_ENABLE,
         .pull_down_en = GPIO_PULLDOWN_DISABLE,
@@ -473,10 +577,10 @@ esp_err_t linkit_host_install(const linkit_host_config_t *config)
     if (config->det.enable_runtime_reuse || config->enable_spi3w_reserved) {
         return ESP_ERR_NOT_SUPPORTED;
     }
-    if (config->uart.tx_gpio >= 0 || config->uart.rx_gpio >= 0 || config->det.gpio_num >= 0) {
-        ESP_LOGW(TAG, "uart/det gpio override in config is not applied yet; pins come from linkit_pins.h (POGO_*). Edit linkit_pins.h to change pins.");
-    }
-
+    g_ctx->config = *config;
+    if (g_ctx->config.uart.tx_gpio < 0) g_ctx->config.uart.tx_gpio = POGO_PIN_TX;
+    if (g_ctx->config.uart.rx_gpio < 0) g_ctx->config.uart.rx_gpio = POGO_PIN_RX;
+    if (g_ctx->config.det.gpio_num < 0) g_ctx->config.det.gpio_num = POGO_PIN_DET;
     g_role = LINKIT_ROLE_HOST;
     g_espnow_enabled = (config->espnow.ownership == LINKIT_ESPNOW_OWNED_BY_SDK);
     linkit_host_init();
@@ -749,7 +853,7 @@ void linkit_process(void) {
         return;
     }
 
-    bool det_raw_inserted = (gpio_get_level(POGO_PIN_DET) == 0);
+    bool det_raw_inserted = (gpio_get_level((gpio_num_t)g_ctx->config.det.gpio_num) == 0);
     /* core 只取稳定态，不再持有 DET 去抖细节。 */
     bool det_stable_inserted = linkit_det_get_stable_inserted(det_raw_inserted, now);
 

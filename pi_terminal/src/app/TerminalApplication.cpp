@@ -972,7 +972,7 @@ void TerminalApplication::initializePagesAndContext() {
     // §13 供电状态：默认 unknown；桥板 MAX17043 遥测到位后才填真实值。
     engine_.rootContext()->setContextProperty("powerStatus", &powerStatus_);
     QObject::connect(&connection_, &ConnectionManager::batteryReported, &powerStatus_,
-                     [this](int percent, bool valid, const QString &source) {
+                     [this](int percent, bool valid, const QString &source, double volts, double crate) {
         Power::Status next;
         if (valid && percent >= 0 && percent <= 100) {
             // 桥板只有电量计、没有 PG/VBUS：能确定的只有"电池在放电"，
@@ -984,6 +984,16 @@ void TerminalApplication::initializePagesAndContext() {
             // 标定后再显示（见 Power::calibratePercent 的说明）。
             next.hasPercent = true;
             next.percent = Power::calibratePercent(percent);
+            // 电压不参与标定：它本来就是真实读数，标定只针对 SOC 的 87% 满电偏移。
+            if (volts > 0.0) {
+                next.hasVoltage = true;
+                next.voltage = volts;
+            }
+            // -999 是"固件没带 crate"的哨兵；真值才填，包含 0（静置）。
+            if (crate > -900.0) {
+                next.hasCrate = true;
+                next.crate = crate;
+            }
         }
         powerStatus_.update(next);
         // 设备通道的页面要显示整机电量（模块自己不报电量）。所有通道共用同一份

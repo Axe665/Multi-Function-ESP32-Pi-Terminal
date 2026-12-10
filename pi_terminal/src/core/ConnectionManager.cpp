@@ -238,20 +238,35 @@ QVariantMap ConnectionManager::slotStats() const {
 QVariantList ConnectionManager::cards() const {
     QVariantList list;
     for (auto s : sessions_) {
-        // 设备直连模块没有 manifest，标题/图标/页面都在装配时由宿主给出。
         const bool direct = s->direct;
+        // 标题回退链（2026-12）：直连设备不一定会进 ModuleManager（无包直连 /
+        // 架构不符 / 加载被拒都会跳过），只看 modules_.manifest 就会退化成
+        // 「模块 81」。这里依次用：会话标题 → 已验签 manifest → 按 module_id
+        // 扫盘找到的 manifest → 已加载 manifest → 最后才是「模块 N」。
+        QString cardTitle = s->title;
+        if (cardTitle.isEmpty())
+            cardTitle = s->verifiedManifest.value(QStringLiteral("name")).toString();
+        if (cardTitle.isEmpty())
+            cardTitle = manifestLabelForModuleId(s->id).first;
+        if (cardTitle.isEmpty())
+            cardTitle = modules_.manifest(s->instance).value(QStringLiteral("name")).toString();
+        if (cardTitle.isEmpty())
+            cardTitle = QStringLiteral("模块 %1").arg(s->id);
+        QString cardIcon = s->icon;
+        if (cardIcon.isEmpty())
+            cardIcon = s->verifiedManifest.value(QStringLiteral("icon")).toString();
+        if (cardIcon.isEmpty())
+            cardIcon = manifestLabelForModuleId(s->id).second;
+        if (cardIcon.isEmpty())
+            cardIcon = modules_.manifest(s->instance).value(QStringLiteral("icon")).toString();
         list.append(QVariantMap{{"instance", s->instance}, {"moduleId", s->id}, {"state", s->state},
             {"deviceUid", s->deviceUid},
             {"message", s->message}, {"progress", s->progress}, {"contact", s->contact},
             {"ready", s->ready && s->loaded && !s->stopping},
             {"page", direct ? s->pageUrl : modules_.page(s->instance)},
             {"direct", direct},
-            {"title", direct && !s->title.isEmpty()
-                 ? s->title
-                 : modules_.manifest(s->instance).value("name").toString(QString("模块 %1").arg(s->id))},
-            {"icon", direct && !s->icon.isEmpty()
-                 ? s->icon
-                 : modules_.manifest(s->instance).value("icon").toString()},
+            {"title", cardTitle},
+            {"icon", cardIcon},
             {"packageId", modules_.manifest(s->instance).value("id").toString()},
             {"networkApi", modules_.manifest(s->instance).value("network_api").toString()},
             {"fileApi", modules_.manifest(s->instance).value("file_api").toString(QStringLiteral("none"))},
@@ -502,6 +517,13 @@ void ConnectionManager::attach(const QJsonObject &e) {
                     QFile f(packageDir + QStringLiteral("/manifest.json"));
                     return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
                 }()).object();
+            // 名称与图标在 manifest 里，别等 ModuleManager 加载完再取：
+            // 加载是异步的，失败（架构不符/被拒）时 instances_ 里没有条目，
+            // 卡片标题就会退化成「模块 81」。这里先落到会话上。
+            if (s->title.isEmpty())
+                s->title = s->verifiedManifest.value(QStringLiteral("name")).toString();
+            if (s->icon.isEmpty())
+                s->icon = s->verifiedManifest.value(QStringLiteral("icon")).toString();
             QFile key(config_.value("public_key").toString());
             key.open(QIODevice::ReadOnly);
             s->trustKey = QString::fromLatin1(QCryptographicHash::hash(
@@ -526,8 +548,15 @@ void ConnectionManager::attach(const QJsonObject &e) {
             if (!parts.pageUrl.isEmpty()) pages_.registerPage(instance, parts.pageUrl);
             pages_.registerExternalModel(instance, parts.model);
         }
-        if (s->pageUrl.isEmpty())
-            qInfo().noquote() << "device-direct module has no page (data lane only):" << instance;
+        if (s->pageUrl.isEmpty()) {
+            // 既没有预装插件包、宿主也没有内置页（pages/ 机制已废弃）：
+            // 这种会话没有任何界面可展示，报「已连接」是不诚实的 ——
+            // 用户会看到「已连接 + 模块 81 且点不开」。
+            qWarning().noquote() << "device-direct module has no package and no page:" << instance;
+            state(s, "error", i18n::t(QStringLiteral("未找到插件包（module_id=%1）")).arg(s->id));
+            emit cardsChanged();
+            return;
+        }
         state(s, "ready", "模块已就绪（设备直连）");
         qInfo().noquote() << "Device-direct module ready:" << instance << "id=" << s->id
                           << "adapter=" << s->profile.value("business_adapter").toString();
@@ -688,13 +717,19 @@ void ConnectionManager::handleBatteryEvent(const QJsonObject &event) {
     if (battery.isEmpty()) return;
     const bool valid = battery.value(QStringLiteral("valid")).toBool(false);
     const int percent = battery.value(QStringLiteral("percent")).toInt(-1);
+    // 固件会带 volts（MAX17043 的 VCELL），此前被忽略。缺字段时按 -1 透传，
+    // 由 PowerStatus 决定不显示，而不是编一个 0 V。
+    const double volts = battery.value(QStringLiteral("volts")).toDouble(-1.0);
+    // 只有新固件会带 crate；缺省用一个不可能的哨兵值，避免把 0 当成"静置"。
+    const bool hasCrate = battery.contains(QStringLiteral("crate"));
+    const double crate = hasCrate ? battery.value(QStringLiteral("crate")).toDouble(0.0) : -999.0;
     if (!valid || percent < 0 || percent > 100) {
         // 缺电池/电量计无应答：发"未知"，不伪造 0 %。
-        emit batteryReported(-1, false, QStringLiteral("unknown"));
+        emit batteryReported(-1, false, QStringLiteral("unknown"), -1.0, -999.0);
         return;
     }
     const QString source = battery.value(QStringLiteral("source")).toString(QStringLiteral("battery"));
-    emit batteryReported(percent, true, source);
+    emit batteryReported(percent, true, source, volts, crate);
 }
 
 void ConnectionManager::setActiveUserId(const QString &userId) {
@@ -1467,6 +1502,31 @@ QString ConnectionManager::findPreinstalledPackage(int moduleId) const
         return dir;
     }
     return {};
+}
+
+QPair<QString, QString> ConnectionManager::manifestLabelForModuleId(int moduleId) const
+{
+    if (moduleId <= 0) return {};
+    const auto cached = manifestLabelCache_.constFind(moduleId);
+    if (cached != manifestLabelCache_.constEnd()) return cached.value();
+    QPair<QString, QString> out;
+    const QDir root(moduleRoot());
+    if (root.exists()) {
+        const auto entries = root.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+        for (const QString &name : entries) {
+            QFile manifest(root.filePath(name) + QStringLiteral("/manifest.json"));
+            if (!manifest.open(QIODevice::ReadOnly)) continue;
+            const QJsonObject m = QJsonDocument::fromJson(manifest.readAll()).object();
+            manifest.close();
+            if (int(m.value(QStringLiteral("module_id")).toDouble(-1)) != moduleId) continue;
+            out.first = m.value(QStringLiteral("name")).toString();
+            out.second = m.value(QStringLiteral("icon")).toString();
+            break;
+        }
+    }
+    // 只缓存命中结果：包可能是后装的，空结果缓存住就永远补不上。
+    if (!out.first.isEmpty()) manifestLabelCache_.insert(moduleId, out);
+    return out;
 }
 
 QString ConnectionManager::moduleStagingRoot() const

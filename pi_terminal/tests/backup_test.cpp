@@ -235,7 +235,7 @@ private slots:
             QCOMPARE(Backup::create(source, path, QStringLiteral("backup password")),
                      Backup::Result::Ok);
         }
-        QCOMPARE(Backup::peekVersion(path), 3);
+        QCOMPARE(Backup::peekVersion(path), Backup::kFormatVersion);
 
         UserDatabase target(dir.filePath("v3-target"));
         QVERIFY(target.openForSession(QStringLiteral("userA"), keyOf('o')));
@@ -283,12 +283,12 @@ private slots:
     // 版本高于当前程序：读文件头就能识别，恢复阶段拒绝且不写库。
     void newerBackupVersionIsRejected()
     {
-        const QString path = QStringLiteral(TEST_FIXTURE_DIR "/backup-v4.optbk");
+        const QString path = QStringLiteral(TEST_FIXTURE_DIR "/backup-v6.optbk");
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
-        UserDatabase db(dir.filePath("v4"));
+        UserDatabase db(dir.filePath("v6"));
         QVERIFY(db.openForSession(QStringLiteral("userA"), keyOf('r')));
-        QCOMPARE(Backup::peekVersion(path), 4);
+        QCOMPARE(Backup::peekVersion(path), Backup::kFormatVersion + 1);
         QCOMPARE(Backup::restore(&db, path, QStringLiteral("v1 fixture password"),
                                  QStringLiteral("userA")),
                  Backup::Result::UnsupportedVersion);

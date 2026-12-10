@@ -44,10 +44,15 @@ ColumnLayout {
     readonly property int perfCornerIndex:
         Math.max(0, perfCorners.indexOf(performanceMonitor.corner))
 
+    // 五段：性能开关 / 诊断动作 / 状态转储 / 日志 / 安全。
+    // 拆开的原因：原来 Runtime 段里塞了 11 个默认展开的状态块（约 3000px），
+    // 「设置」和「看数据」混在一起，找任何一个开关都要先滚过一堆 JSON。
     readonly property var segments: [
-            { key: "runtime",  title: "Runtime", icon: "s_terminal",    component: runtimeSection },
-            { key: "logs",     title: "Logs",    icon: "s_scroll_text", component: logsSection },
-            { key: "security", title: "Safety",  icon: "s_shield",      component: securitySection }
+            { key: "performance", title: "Performance", icon: "s_activity",    component: performanceSection },
+            { key: "diagnostics", title: "Diagnostics", icon: "s_terminal",    component: diagnosticsSection },
+            { key: "state",       title: "State",       icon: "s_database",    component: stateSection },
+            { key: "logs",        title: "Logs",        icon: "s_scroll_text", component: logsSection },
+            { key: "safety",      title: "Safety",      icon: "s_shield",      component: safetySection }
     ]
     spacing: Theme.gap
 
@@ -299,6 +304,18 @@ ColumnLayout {
     // ------------------------------------------------------------ 只读快照块
     // 13 块 JSON 原来各是一张自绘卡片；现在统一成「SettingsRow 块头 + 只读文本」。
     // 块头就是导出文本里的段名（Runtime / Session / …），不再另写一条副标题复述。
+    // 折叠摘要：取第一行有内容的行，跳过 JSON 的括号壳。
+    function firstLine(text) {
+        if (!text) return ""
+        const rows = String(text).split("\n")
+        for (let i = 0; i < rows.length; ++i) {
+            const t = rows[i].trim()
+            if (t === "" || t === "{" || t === "}" || t === "[" || t === "]") continue
+            return t.length > 46 ? t.substring(0, 46) + "…" : t
+        }
+        return ""
+    }
+
     Component {
         id: dumpBlock
         SettingsSection {
@@ -306,21 +323,57 @@ ColumnLayout {
             required property var modelData
             // 文本按静态 key 绑定到 root 的 xxxText 属性。
             // 模型里只放静态元数据（title/key），reload() 改文本时
-            // 模型不变 → delegate 不重建；旧实现把可变文本放进 model，
-            // 每次进页/刷新都重建 11 个 delegate（含只读文本视图）。
+            // 模型不变 → delegate 不重建。
             property string text: root.blockText(block.modelData.key)
+            // 默认折叠：11 个块全展开约 3000px，一屏只看得到一个半。
+            property bool expanded: false
+            // 只有日志块给「复制 / 清屏」动作，其它块只要展开箭头。
+            readonly property bool logActions: block.modelData.logActions === true
+            // 折叠时标题右侧显示首行：通常就是最关键那行。
+            readonly property string summary: root.firstLine(block.text)
             Layout.fillWidth: true
 
             SettingsRow {
                 title: block.modelData.title
+                value: block.expanded ? "" : block.summary
+                SettingsRowAction {
+                    visible: block.logActions
+                    objectName: "developerLogCopy"
+                    iconName: "s_copy"
+                    label: "Copy"
+                    onClicked: {
+                        if (developerProbe.copyText(block.text))
+                            root.statusText = "Copied to clipboard"
+                    }
+                }
+                SettingsRowAction {
+                    visible: block.logActions
+                    objectName: "developerLogClear"
+                    iconName: "s_trash"
+                    label: "Clear"
+                    onClicked: {
+                        // 只清当前显示：下次刷新（进页/Refresh）会重新拉回。
+                        // 真清日志文件不可恢复，排障线索不能一键删掉。
+                        root.logsText = ""
+                        root.statusText = "Display cleared"
+                    }
+                }
+                SettingsRowAction {
+                    objectName: "developerDumpToggle"
+                    iconName: "s_chevron_right"
+                    glyphRotation: block.expanded ? 90 : 0
+                    label: block.expanded ? "Collapse" : "Expand"
+                    onClicked: block.expanded = !block.expanded
+                }
             }
             ReadOnlyTextView {
                 objectName: "developerTextView"
+                visible: block.expanded
                 // SettingsSection 的 body 是 Column，不会横向拉子项：显式给卡片宽。
                 width: block.width
                 height: implicitHeight
                 text: block.text
-                // 等宽保留，字号回到说明文字一档（14–15px），不再比正文大。
+                // 等宽保留，字号回到说明文字一档（14–15px）。
                 fontPixelSize: Math.max(14, Theme.fontDesc)
                 // 长 JSON 行在块内折行，不再必须横向拖动。
                 wrapMode: Text.WrapAnywhere
@@ -329,9 +382,8 @@ ColumnLayout {
         }
     }
 
-    // ------------------------------------------------------------ 运行时段
     Component {
-        id: runtimeSection
+        id: performanceSection
         ColumnLayout {
             spacing: Theme.gap
 
@@ -351,6 +403,29 @@ ColumnLayout {
                         implicitHeight: Theme.hit
                         checked: systemTools.energySaving
                         onClicked: systemTools.setEnergySaving(!systemTools.energySaving)
+                    }
+                }
+                // 充电检测方式：桥板没有 PG/VBUS，默认只能看电压趋势；
+                // 固件支持后可以切到 MAX17043 的 CRATE 寄存器（直接给充/放方向）。
+                // 笔记本直接用内核 ACPI 的 status，两者都不需要 → 整行置灰。
+                SettingsRow {
+                    showDivider: true
+                    iconName: "s_battery_low"
+                    title: "Charge detection"
+                    description: "Voltage trend or gauge CRATE"
+                    enabled: powerStatus.bridgePresent && !powerStatus.acpiAvailable
+                    SettingsPopupSelect {
+                        objectName: "chargeDetectModeSelect"
+                        label: "Charge detection"
+                        enabled: powerStatus.bridgePresent && !powerStatus.acpiAvailable
+                        options: [
+                            { label: "Voltage trend" },
+                            { label: "Gauge CRATE" }
+                        ]
+                        currentIndex: systemTools.chargeDetectMode === "crate" ? 1 : 0
+                        onActivated: function(index) {
+                            systemTools.setChargeDetectMode(index === 1 ? "crate" : "trend")
+                        }
                     }
                 }
                 // 极轻量 HUD：关闭时 C++ 侧连定时器都不启动，开销为零。
@@ -407,18 +482,17 @@ ColumnLayout {
                     }
                 }
             }
+        }
+    }
 
-            // 健康建议：由本机 HyperVisor 根据最近 24 小时记录计算。
-            // 组件 HypervisorAdviceView 已按「开发者页全英文」要求改成英文字面量。
-            // 卡片自己第一行就是 "Health advice" + 状态值，外层不再重复一个分组标题。
-            SettingsSection {
-                Layout.fillWidth: true
+    // ------------------------------------------------------------ 诊断段
+    // 动作与只读指标（Test mode / Report now / Health / Outbox ACK），
+    // 外加手动桥板配对：配对码属于「要你动手」的一类，不是状态快照。
 
-                // 根是 Item（不自带宽度），在 Column 里 Layout 不起作用，必须显式给宽。
-                HypervisorAdviceView {
-                    width: parent ? parent.width : 0
-                }
-            }
+    Component {
+        id: diagnosticsSection
+        ColumnLayout {
+            spacing: Theme.gap
 
             SettingsSection {
                 Layout.fillWidth: true
@@ -441,7 +515,6 @@ ColumnLayout {
                 }
             }
 
-            // 方案 §4.1 report.now：手动触发一次 5 min 批次上报。
             SettingsSection {
                 Layout.fillWidth: true
                 title: "Hypervisor"
@@ -493,57 +566,16 @@ ColumnLayout {
                 }
             }
 
-            Repeater {
-                // 只放静态元数据：text 不进 model，刷新时模型不重建。
-                model: [
-                    { key: "runtime", title: "Runtime state" },
-                    { key: "session", title: "Session" },
-                    { key: "connection", title: "Connection" },
-                    { key: "sandbox", title: "Sandbox & worker" },
-                    { key: "network", title: "Network" },
-                    { key: "interfaces", title: "Interfaces" },
-                    { key: "power", title: "Power" },
-                    { key: "hotspot", title: "Hotspot" },
-                    { key: "cache", title: "Storage & cache" },
-                    { key: "policy", title: "Net policy / helper" },
-                    { key: "health", title: "Hypervisor health" }
-                ]
-                delegate: dumpBlock
-            }
-        }
-    }
+            // 健康建议：由本机 HyperVisor 根据最近 24 小时记录计算。
+            // 组件 HypervisorAdviceView 已按「开发者页全英文」要求改成英文字面量。
+            // 卡片自己第一行就是 "Health advice" + 状态值，外层不再重复一个分组标题。
+            SettingsSection {
+                Layout.fillWidth: true
 
-    // ------------------------------------------------------------ 日志段
-    Component {
-        id: logsSection
-        ColumnLayout {
-            spacing: Theme.gap
-
-            Repeater {
-                model: [
-                    { key: "logs", title: "System logs" }
-                ]
-                delegate: dumpBlock
-            }
-        }
-    }
-
-    // ------------------------------------------------------------ 安全段
-    Component {
-        id: securitySection
-        ColumnLayout {
-            spacing: Theme.gap
-
-            Repeater {
-                model: [
-                    { key: "security", title: "Security context" }
-                ]
-                delegate: dumpBlock
-            }
-
-            SettingsHint {
-                iconName: "s_lock"
-                text: "Public key is 130 hex chars"
+                // 根是 Item（不自带宽度），在 Column 里 Layout 不起作用，必须显式给宽。
+                HypervisorAdviceView {
+                    width: parent ? parent.width : 0
+                }
             }
 
             SettingsSection {
@@ -606,6 +638,71 @@ ColumnLayout {
             }
         }
     }
+
+    // ------------------------------------------------------------ 状态段
+    // 11 个只读快照，全部默认折叠。
+
+    Component {
+        id: stateSection
+        ColumnLayout {
+            spacing: Theme.gap
+
+            Repeater {
+                // 只放静态元数据：text 不进 model，刷新时模型不重建。
+                model: [
+                    { key: "runtime", title: "Runtime state" },
+                    { key: "session", title: "Session" },
+                    { key: "connection", title: "Connection" },
+                    { key: "sandbox", title: "Sandbox & worker" },
+                    { key: "network", title: "Network" },
+                    { key: "interfaces", title: "Interfaces" },
+                    { key: "power", title: "Power" },
+                    { key: "hotspot", title: "Hotspot" },
+                    { key: "cache", title: "Storage & cache" },
+                    { key: "policy", title: "Net policy / helper" },
+                    { key: "health", title: "Hypervisor health" }
+                ]
+                delegate: dumpBlock
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ 日志段
+    Component {
+        id: logsSection
+        ColumnLayout {
+            spacing: Theme.gap
+
+            Repeater {
+                model: [
+                    { key: "logs", title: "System logs", logActions: true }
+                ]
+                delegate: dumpBlock
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ 安全段
+
+    Component {
+        id: safetySection
+        ColumnLayout {
+            spacing: Theme.gap
+
+            Repeater {
+                model: [
+                    { key: "security", title: "Security context" }
+                ]
+                delegate: dumpBlock
+            }
+
+            SettingsHint {
+                iconName: "s_lock"
+                text: "Public key is 130 hex chars"
+            }
+        }
+    }
+
 
     // health 是异步回调：属性变化时把结果落到面板文本里。
     Connections {

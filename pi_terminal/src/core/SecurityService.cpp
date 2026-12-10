@@ -14,10 +14,12 @@
 #include <cmath>
 
 #include <QDateTime>
+#include <QDir>
 #include <QFile>
 #include <QJsonArray>
 #include <QRandomGenerator>
 #include <QSaveFile>
+#include <QStandardPaths>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QCryptographicHash>
@@ -71,6 +73,7 @@ SecurityService::SecurityService(QObject *parent) : QObject(parent) {
                                            static_cast<security::Backup::Result>(result)));
         emit backupStateChanged();
         emit backupProgressChanged();
+        if (ok && restore) writeBackupFiles(backupJob_->restoredFiles());
         emit backupFinished(ok, version, historyCount, recordCount, restore);
         emit changed();
         if (ok && restore) emit backupRestored();
@@ -623,6 +626,48 @@ bool SecurityService::exportEncrypted(const QString &path, const QString &passwo
     return true;
 }
 
+QString SecurityService::userFilesDir() const
+{
+    const QString user = activeUserId();
+    if (user.isEmpty()) return {};
+    // 与 SystemTools::userFilePath 保持同一布局：AppLocalData/users/<id>/files。
+    return QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)
+           + QStringLiteral("/users/") + user + QStringLiteral("/files");
+}
+
+QMap<QString, QString> SecurityService::collectBackupFiles() const
+{
+    static const char *kNames[] = {"note.txt", "paint.json"};
+    QMap<QString, QString> files;
+    const QString dir = userFilesDir();
+    if (dir.isEmpty()) return files;
+    for (const char *name : kNames) {
+        QFile file(dir + QLatin1Char('/') + QLatin1String(name));
+        if (!file.open(QIODevice::ReadOnly)) continue;
+        if (file.size() > 1024 * 1024) { file.close(); continue; }
+        files.insert(QString::fromLatin1(name), QString::fromUtf8(file.readAll()));
+        file.close();
+    }
+    return files;
+}
+
+void SecurityService::writeBackupFiles(const QMap<QString, QString> &files)
+{
+    static const char *kNames[] = {"note.txt", "paint.json"};
+    const QString dir = userFilesDir();
+    if (dir.isEmpty() || files.isEmpty()) return;
+    if (!QDir().mkpath(dir)) return;
+    for (const char *name : kNames) {
+        const QString key = QString::fromLatin1(name);
+        if (!files.contains(key)) continue;
+        QSaveFile file(dir + QLatin1Char('/') + key);
+        if (!file.open(QIODevice::WriteOnly)) continue;
+        file.setPermissions(QFile::ReadOwner | QFile::WriteOwner);
+        file.write(files.value(key).toUtf8());
+        (void)file.commit();
+    }
+}
+
 bool SecurityService::createBackup(const QString &path, const QString &password) {
     if (backupJob_ && backupJob_->busy()) {
         lastBackupError_ = QStringLiteral("BUSY");
@@ -630,7 +675,8 @@ bool SecurityService::createBackup(const QString &path, const QString &password)
         return false;
     }
     if (!requireUser(QString::fromLatin1(security::AuditAction::BackupData))) return false;
-    const auto result = security::Backup::create(*database_, path, password);
+    const auto result = security::Backup::create(*database_, path, password,
+                                                collectBackupFiles());
     const bool ok = result == security::Backup::Result::Ok;
     audit(QString::fromLatin1(security::AuditAction::BackupData), QStringLiteral("own"),
           ok ? QString::fromLatin1(security::AuditResult::Ok)
@@ -649,7 +695,10 @@ bool SecurityService::restoreBackup(const QString &path, const QString &password
         return false;
     }
     if (!requireUser(QString::fromLatin1(security::AuditAction::RestoreData))) return false;
-    const auto result = security::Backup::restore(database_, path, password, activeUserId());
+    QMap<QString, QString> restoredFiles;
+    const auto result = security::Backup::restore(database_, path, password, activeUserId(),
+                                                  &restoredFiles);
+    if (result == security::Backup::Result::Ok) writeBackupFiles(restoredFiles);
     const bool ok = result == security::Backup::Result::Ok;
     audit(QString::fromLatin1(security::AuditAction::RestoreData), QStringLiteral("own"),
           ok ? QString::fromLatin1(security::AuditResult::Ok)
@@ -674,7 +723,7 @@ bool SecurityService::startBackup(const QString &path, const QString &password) 
         emit backupStateChanged();
         return false;
     }
-    if (!backupJob_->startBackup(path, password)) {
+    if (!backupJob_->startBackup(path, password, collectBackupFiles())) {
         lastBackupError_ = QStringLiteral("INVALID_ARGUMENT");
         emit backupStateChanged();
         return false;

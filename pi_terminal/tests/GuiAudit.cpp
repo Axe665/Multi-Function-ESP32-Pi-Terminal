@@ -572,13 +572,13 @@ int runGuiAudit(QQuickWindow *window, const QString &outputDirectory) {
         // （文件顶部 QQmlEngine::warnings 的 connect）照常生效：遍历期间出现的告警
         // 会自动进 errors 并落进 layout-report.json 的 errors 数组。
         if(size==QSize(1024,600)) {
-            // 分类 key 只用于日志/报告标注；取不到时按 13 个分类继续遍历
-            // （Main.qml 的 settingsCategoryKeys 目前就是 13 项）。
+            // 分类数量直接跟着 Main.qml 的 settingsCategoryKeys 走，不再硬编码。
+            // 硬编码 13 的代价是：加「数据」「电池」两个分类后，审计在这里直接
+            // 报错，而它本来只是一条「记得同步」的提醒。
             const QVariantList categoryKeys = window->property("settingsCategoryKeys").toList();
-            const int categoryCount = categoryKeys.isEmpty() ? 13 : categoryKeys.size();
-            check(categoryCount==13,
-                  QStringLiteral("设置分类数量不是 13（当前 %1），QML 增删分类后请同步审计遍历")
-                      .arg(categoryCount));
+            const int categoryCount = categoryKeys.size();
+            check(categoryCount>0,
+                  QStringLiteral("settingsCategoryKeys 为空，无法遍历设置分类"));
             const auto categoryLabel=[&](int index) {
                 return index < categoryKeys.size() ? categoryKeys.at(index).toString()
                                                    : QString::number(index);

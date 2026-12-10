@@ -174,6 +174,32 @@ public:
         bool valid = true;
     };
 
+    // ---- 建议历史（v2.3 起用户库为唯一权威；设备聚合库 advice 表停写）----
+    // 建议文本属于个人健康内容，放在随用户加密的用户库里，而不是设备级聚合库。
+    // 去重口径由调用方决定（宿主按「同规则/同指标 + 10 分钟」判重）。
+    struct AdviceRow {
+        qint64 id = 0;
+        int moduleId = 0;
+        QString instance;
+        QString text;
+        QString risk;
+        double confidence = 0.0;
+        qint64 createdAt = 0;
+        QString source;   // rule / model / api
+        QString ruleId;
+        QString metric;
+    };
+    bool appendAdvice(const AdviceRow &row, qint64 *idOut = nullptr);
+    QVector<AdviceRow> queryRecentAdvice(int limit = 50) const;
+    // 宿主写库前去重：同规则/同指标在 sinceMs 之后是否已有记录。
+    bool hasRecentAdvice(const QString &ruleId, const QString &metric, qint64 sinceMs) const;
+    // 全量建议（备份导出用）。按时间升序，恢复后顺序稳定。
+    QVector<AdviceRow> allAdvice() const;
+    // 清空建议历史（备份恢复 v4 覆盖前调用）；返回是否执行成功。
+    bool clearAdvice();
+    // 建议历史保留期（默认 365 天）；返回删除行数。
+    int pruneAdvice(qint64 nowMs, int retentionDays = 365) const;
+
     // 方案 §4.2：db.grant 前把 WAL 落主库，HV 以 immutable=1 只读打开。
     bool checkpoint();
     // 授权窗口内关闭自动 checkpoint，避免改主库破坏 HV 的 immutable 读。
@@ -252,6 +278,8 @@ public:
     QVector<ModuleRecord> latestModuleRecords() const;
     bool clearModuleRecords();
     bool restoreModuleRecord(const ModuleRecord &record);
+    // 备份恢复 v4：建议历史的全量写回（事务内调用）。
+    bool restoreAdvice(const AdviceRow &row);
     // 备份恢复：同一事务内清空并写回，失败整体回滚。
     bool replaceModuleRecords(const QVector<ModuleRecord> &records);
 
@@ -269,6 +297,8 @@ public:
     bool replaceModuleRecordsInTransaction(const QVector<ModuleRecord> &records);
     bool clearModuleRecordsInTransaction();
     bool clearHistoryInTransaction();
+    bool clearAdviceInTransaction();
+    bool clearBoundDevicesInTransaction();
 
     // 清空当前用户的全部时序数据：module_history、module_records、旧三表与 audit。
     // 账户、密钥、模块 kv 保留；供“清空本用户数据”使用，单事务提交。
@@ -292,6 +322,8 @@ public:
     };
     // 幂等：已存在则更新 module_id/label/last_seen/auto_connect，不动 bound_at
     // 与 first_bound_by（首位绑定时间不允许被重连改写）。
+    // 备份恢复 v4：绑定设备的全量写回（事务内调用）。
+    bool restoreBoundDevice(const BoundDevice &device);
     bool upsertBoundDevice(const BoundDevice &device);
     QVector<BoundDevice> boundDevices() const;
     bool boundDevice(const QString &deviceUid, BoundDevice *out) const;

@@ -23,6 +23,15 @@ const char kSchema[] =
     " id INTEGER PRIMARY KEY, subject TEXT, module_id INTEGER, text TEXT, risk TEXT,"
     " confidence REAL, created_at INTEGER, source TEXT);"
     "CREATE INDEX IF NOT EXISTS advice_by_time ON advice(created_at);"
+    // v2.3：建议历史迁用户库后，advice 表停写（保留给旧版本回滚兼容）。
+    // 夜间推理在未登录时无法访问用户库，先把结果暂存在设备侧；宿主登录后
+    // 取走写进该用户的库并清空。只存假名 subject，不存明文用户身份。
+    "CREATE TABLE IF NOT EXISTS advice_staging("
+    " id INTEGER PRIMARY KEY AUTOINCREMENT, subject TEXT NOT NULL, module_id INTEGER NOT NULL,"
+    " text TEXT NOT NULL, risk TEXT NOT NULL, confidence REAL NOT NULL,"
+    " created_at INTEGER NOT NULL, source TEXT NOT NULL DEFAULT 'rule',"
+    " rule_id TEXT NOT NULL DEFAULT '', metric TEXT NOT NULL DEFAULT '');"
+    "CREATE INDEX IF NOT EXISTS advice_staging_subject ON advice_staging(subject, created_at);"
     "CREATE TABLE IF NOT EXISTS outbox("
     " id INTEGER PRIMARY KEY, kind TEXT, payload TEXT, created_at INTEGER,"
     " tries INTEGER DEFAULT 0, next_at INTEGER, sent_at INTEGER);"
@@ -192,6 +201,79 @@ bool AnalyticsStore::commitBatch()
 {
     if (!db_) return false;
     return sqlite3_exec(db_, "COMMIT", nullptr, nullptr, nullptr) == SQLITE_OK;
+}
+
+bool AnalyticsStore::insertStagingAdvice(const QString &subject, int moduleId,
+                                         const AdviceItem &item, const QString &source,
+                                         qint64 nowMs)
+{
+    if (!db_ || subject.isEmpty() || item.text.isEmpty()) return false;
+    static const char kSql[] =
+        "INSERT INTO advice_staging(subject, module_id, text, risk, confidence,"
+        " created_at, source, rule_id, metric) VALUES(?,?,?,?,?,?,?,?,?)";
+    sqlite3_stmt *statement = nullptr;
+    if (sqlite3_prepare_v2(db_, kSql, -1, &statement, nullptr) != SQLITE_OK) {
+        lastError_ = QString::fromUtf8(sqlite3_errmsg(db_));
+        return false;
+    }
+    sqlite3_bind_text(statement, 1, subject.toUtf8().constData(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int(statement, 2, moduleId);
+    sqlite3_bind_text(statement, 3, item.text.toUtf8().constData(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(statement, 4, item.risk.toUtf8().constData(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_double(statement, 5, item.confidence);
+    sqlite3_bind_int64(statement, 6, nowMs);
+    sqlite3_bind_text(statement, 7, source.toUtf8().constData(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(statement, 8, item.ruleId.toUtf8().constData(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(statement, 9, item.metric.toUtf8().constData(), -1, SQLITE_TRANSIENT);
+    const bool ok = sqlite3_step(statement) == SQLITE_DONE;
+    if (!ok) lastError_ = QString::fromUtf8(sqlite3_errmsg(db_));
+    sqlite3_finalize(statement);
+    return ok;
+}
+
+QVector<QVariantMap> AnalyticsStore::stagingAdvice(const QString &subject, int limit) const
+{
+    QVector<QVariantMap> out;
+    if (!db_ || subject.isEmpty() || limit <= 0) return out;
+    static const char kSql[] =
+        "SELECT module_id, text, risk, confidence, created_at, source, rule_id, metric"
+        " FROM advice_staging WHERE subject = ? ORDER BY created_at DESC LIMIT ?";
+    sqlite3_stmt *statement = nullptr;
+    if (sqlite3_prepare_v2(db_, kSql, -1, &statement, nullptr) != SQLITE_OK) return out;
+    sqlite3_bind_text(statement, 1, subject.toUtf8().constData(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int(statement, 2, limit > 200 ? 200 : limit);
+    while (sqlite3_step(statement) == SQLITE_ROW) {
+        QVariantMap row;
+        row.insert(QStringLiteral("module_id"), sqlite3_column_int(statement, 0));
+        row.insert(QStringLiteral("text"), QString::fromUtf8(reinterpret_cast<const char *>(
+                                                sqlite3_column_text(statement, 1))));
+        row.insert(QStringLiteral("risk"), QString::fromUtf8(reinterpret_cast<const char *>(
+                                                sqlite3_column_text(statement, 2))));
+        row.insert(QStringLiteral("confidence"), sqlite3_column_double(statement, 3));
+        row.insert(QStringLiteral("generated_at"),
+                   static_cast<double>(sqlite3_column_int64(statement, 4)));
+        row.insert(QStringLiteral("source"), QString::fromUtf8(reinterpret_cast<const char *>(
+                                                sqlite3_column_text(statement, 5))));
+        row.insert(QStringLiteral("rule_id"), QString::fromUtf8(reinterpret_cast<const char *>(
+                                                sqlite3_column_text(statement, 6))));
+        row.insert(QStringLiteral("metric"), QString::fromUtf8(reinterpret_cast<const char *>(
+                                                sqlite3_column_text(statement, 7))));
+        out.append(row);
+    }
+    sqlite3_finalize(statement);
+    return out;
+}
+
+int AnalyticsStore::clearStagingAdvice(const QString &subject)
+{
+    if (!db_ || subject.isEmpty()) return 0;
+    static const char kSql[] = "DELETE FROM advice_staging WHERE subject = ?";
+    sqlite3_stmt *statement = nullptr;
+    if (sqlite3_prepare_v2(db_, kSql, -1, &statement, nullptr) != SQLITE_OK) return 0;
+    sqlite3_bind_text(statement, 1, subject.toUtf8().constData(), -1, SQLITE_TRANSIENT);
+    const bool ok = sqlite3_step(statement) == SQLITE_DONE;
+    sqlite3_finalize(statement);
+    return ok ? sqlite3_changes(db_) : 0;
 }
 
 bool AnalyticsStore::enqueueOutbox(const QString &kind, const QJsonObject &payload, qint64 nowMs)

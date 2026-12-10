@@ -5,6 +5,7 @@
 #include <QFutureWatcher>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QMap>
 #include <QObject>
 #include <QString>
 
@@ -30,7 +31,8 @@ public:
 
     void setDatabase(UserDatabase *database);
 
-    bool startBackup(const QString &path, const QString &password);
+    bool startBackup(const QString &path, const QString &password,
+                     const QMap<QString, QString> &files = {});
     bool startRestore(const QString &path, const QString &password, const QString &userId);
     void cancel();
 
@@ -41,6 +43,10 @@ public:
     int version() const { return version_; }
     int historyCount() const { return historyCount_; }
     int recordCount() const { return recordCount_; }
+    int adviceCount() const { return adviceCount_; }
+    // 恢复完成后取回 v5 文件段（便签、画图草稿），由调用方写回用户目录。
+    const QMap<QString, QString> &restoredFiles() const { return snapshot_.files; }
+    int boundCount() const { return boundCount_; }
 
     static constexpr int kCancelled = -1;
 
@@ -77,15 +83,23 @@ private:
     int version_ = 0;
     int historyCount_ = 0;
     int recordCount_ = 0;
+    int adviceCount_ = 0;
+    int boundCount_ = 0;
 
     QJsonObject body_;
     QJsonArray historyRows_;
     QJsonArray recordRows_;
+    QJsonArray adviceRows_;
+    QJsonArray boundRows_;
+    QMap<QString, QString> filesForExport_;
     Backup::Snapshot snapshot_;
     int historyOffset_ = 0;
     int recordOffset_ = 0;
     int appliedHistory_ = 0;
     int appliedRecords_ = 0;
+    int appliedAdvice_ = 0;
+    int appliedBoundDevices_ = 0;
+    bool extrasExported_ = false;
     int totalItems_ = 0;
 
     bool snapshotOpen_ = false;

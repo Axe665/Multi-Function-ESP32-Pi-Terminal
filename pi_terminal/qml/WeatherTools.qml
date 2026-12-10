@@ -26,6 +26,10 @@ Item {
     signal keyboardRequested()
     // 走宿主的 announce()：新主线的 TTS 引擎（flite 单文件声库）按设置里的音色播报。
     signal announceRequested(string text)
+    // v2.3：天气自动播报，跟随整点报时（整点报时关着时设置里置灰）。
+    // 持久化在 QSettings，宿主的整点报时回调会读它决定要不要念天气。
+    readonly property bool autoAnnounceEnabled:
+        systemTools.weatherAutoAnnounce === true
 
     readonly property var engine: weatherEngine
     readonly property var place: engine ? engine.place : null
@@ -418,8 +422,12 @@ Item {
                         radius: Theme.shapeMedium
                         objectName: "weatherHourlyPane"
                         Layout.fillWidth: true
-                        Layout.preferredHeight: 190 * root.uiScale
-                        Layout.minimumHeight: 180 * root.uiScale
+                        // 与下方「未来 7 天」同高：两栏模式都 fill，剩余空间均分。
+                        // 下限按内容算（scrollBody=false 时 TimePane 的 implicitHeight），
+                        // 不能写死数字——写死会在窄高视口里把横向条底部裁掉。
+                        Layout.fillHeight: root.twoPane
+                        Layout.preferredHeight: 240 * root.uiScale
+                        Layout.minimumHeight: implicitHeight
                         scrollBody: false
                         iconName: "wb_cloudy"
                         accentColor: "#4fd4a4"
@@ -445,8 +453,11 @@ Item {
                         }
                         // 24 小时横向条：时间 / 图标 / 温度 / 降水概率
                         Item {
+                            // 高度跟着横向条内容走：写死 92 时，四行（时间/图标/温度/
+                            // 降水概率）在小字号缩放下会超出，被正文 Flickable 的 clip
+                            // 裁掉最后一行。
                             Layout.fillWidth: true
-                            Layout.preferredHeight: 92 * root.uiScale
+                            Layout.preferredHeight: hourlyRow.implicitHeight
                             visible: root.hasData
                         Flickable {
                             id: hourlyStrip
@@ -459,37 +470,37 @@ Item {
                             flickableDirection: Flickable.HorizontalFlick
                             Row {
                                 id: hourlyRow
-                                height: parent.height
+                                height: implicitHeight
                                 spacing: Theme.gap / 2
                                 Repeater {
                                     model: root.hourly
                                     delegate: Column {
                                         required property var modelData
                                         required property int index
-                                        width: 56 * root.uiScale
-                                        spacing: 2
+                                        width: 72 * root.uiScale
+                                        spacing: 4
                                         CarText {
                                             anchors.horizontalCenter: parent.horizontalCenter
-                                            fontPixelSize: Theme.fontCaption
+                                            fontPixelSize: Theme.fontState
                                             subdued: true
                                             text: index === 0 ? I18n.t("现在")
                                                               : WeatherMath.formatHm(modelData.t, root.offsetSeconds)
                                         }
                                         MaterialIcon {
                                             anchors.horizontalCenter: parent.horizontalCenter
-                                            width: 24 * root.uiScale
+                                            width: 30 * root.uiScale
                                             height: width
                                             name: WeatherMath.wmoIcon(modelData.code, true)
                                             light: true
                                         }
                                         CarText {
                                             anchors.horizontalCenter: parent.horizontalCenter
-                                            fontPixelSize: Theme.fontLabel
+                                            fontPixelSize: Theme.fontGroup
                                             text: WeatherMath.tempText(modelData.temp, root.sourceMeta.units)
                                         }
                                         CarText {
                                             anchors.horizontalCenter: parent.horizontalCenter
-                                            fontPixelSize: Theme.fontCaption
+                                            fontPixelSize: Theme.fontLabel
                                             subdued: true
                                             text: modelData.pop >= 0 ? Math.round(modelData.pop) + "%" : " "
                                         }
@@ -521,9 +532,9 @@ Item {
                         Layout.fillWidth: true
                         Layout.fillHeight: root.twoPane
                         Layout.preferredHeight: 240 * root.uiScale
-                        // 抬高下限：双栏内容高于视口，整页才有可滚的空间；
-                        // 卡片内部仍然自己滚动（swallowVScroll 吃掉垂直手势）。
-                        Layout.minimumHeight: 220 * root.uiScale
+                        // 正文可在卡片内滚动，下限交给 TimePane（scrollBody 时为 0）；
+                        // 写死数字会反过来挤压上面那张不可滚动的卡片。
+                        Layout.minimumHeight: scrollBody ? 0 : implicitHeight
                         scrollBody: root.twoPane
                         // 只吃垂直拖动：这块区域滑动只滚 7 天列表，不带动整页。
                         swallowVScroll: true
@@ -542,7 +553,7 @@ Item {
                                     Layout.preferredWidth: 92 * root.uiScale
                                     maximumLineCount: 1
                                     elide: Text.ElideRight
-                                    text: WeatherMath.formatDayLabel(modelData.t, root.offsetSeconds, Date.now())
+                                    text: I18n.t(WeatherMath.formatDayLabel(modelData.t, root.offsetSeconds, Date.now()))
                                 }
                                 CarText {
                                     Layout.preferredWidth: 44 * root.uiScale

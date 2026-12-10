@@ -105,12 +105,17 @@ Item {
         (page.hostWindow && page.hostWindow.settingsShellRef)
         ? page.hostWindow.settingsShellRef : null
     // 列表模式下没有左栏 → 「左栏默认」置灰。「列表项大小」始终可改（默认小）。
-    readonly property bool shellPaneAvailable: settingsShell !== null && settingsShell.layoutMode !== "list"
+    // 左栏只在「左右分栏」下存在；列表与卡片都是整屏总览，没有左栏可调。
+    readonly property bool shellPaneAvailable: settingsShell !== null
+                                               && settingsShell.layoutMode === "split"
+    // 列表项大小只影响列表模式的行高；分栏与卡片都不吃这个值。
+    // 以前它一直可点，切到左右分栏也点得动、但没有效果，等于误导。
+    readonly property bool shellRowSizeAvailable: settingsShell !== null
+                                                  && settingsShell.layoutMode === "list"
 
     readonly property var segments: [
         { key: "nav",  title: I18n.t("导航"),         icon: "s_layout",           component: navSegment  },
         { key: "wall", title: I18n.t("壁纸与不透明度"), icon: "s_image",          component: wallSegment },
-        { key: "lang", title: I18n.t("语言"),         icon: "s_language",        component: languageSegment },
         { key: "anim", title: I18n.t("动画"),         icon: "s_sparkles",        component: animSegment },
         { key: "color", title: I18n.t("颜色"),        icon: "s_palette",         component: colorSegment }
     ]
@@ -150,7 +155,8 @@ Item {
                     width: parent ? parent.width : 0
                     options: [
                         { key: "split", label: I18n.t("左右分栏"), kind: "split" },
-                        { key: "list",  label: I18n.t("列表"),     kind: "list"  }
+                        { key: "list",  label: I18n.t("列表"),     kind: "list"  },
+                        { key: "card",  label: I18n.t("卡片"),     kind: "card"  }
                     ]
                     currentKey: page.settingsShell ? page.settingsShell.layoutMode : ""
                     onPicked: function(key) {
@@ -177,13 +183,15 @@ Item {
                     }
                 }
 
-                // 列表项大小：只影响列表模式 → 左右分栏下置灰
+                // 列表项大小：只影响列表模式 → 分栏与卡片下都置灰
                 SettingsRow {
                     showDivider: true
                     title: I18n.t("列表项大小")
+                    enabled: page.shellRowSizeAvailable
                     SettingsPopupSelect {
                         objectName: "settingsRowSizeSelect"
                         label: I18n.t("列表项大小")
+                        enabled: page.shellRowSizeAvailable
                         options: [
                             { label: I18n.t("小") },
                             { label: I18n.t("大") }
@@ -311,37 +319,6 @@ Item {
                 }
             }
         }
-    }
-    // ---------- 段三：语言 ----------
-    Component {
-        id: languageSegment
-
-            ColumnLayout {
-                spacing: Theme.gap
-
-                SettingsSection {
-                    Layout.fillWidth: true
-                    title: I18n.t("语言 / Language")
-                    iconName: "s_language"
-
-                    ChoiceRow {
-                        CarButton {
-                            objectName: "chineseChoose"
-                            text: I18n.t("简体中文")
-                            checked: systemTools.uiLanguage === "zh"
-                            compact: true
-                            onClicked: systemTools.setUiLanguage("zh")
-                        }
-                        CarButton {
-                            objectName: "englishChoose"
-                            text: "English"
-                            checked: systemTools.uiLanguage === "en"
-                            compact: true
-                            onClicked: systemTools.setUiLanguage("en")
-                        }
-                    }
-                }
-            }
     }
 
     component OpacitySlider: Item {

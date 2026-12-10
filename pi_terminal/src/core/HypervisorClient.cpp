@@ -61,13 +61,21 @@ HypervisorClient::HypervisorClient(QObject *parent) : QObject(parent)
                                                           : QStringLiteral("full");
     showPastelLogo_ = settings.value(QStringLiteral("advice/showPastelLogo"), true).toBool();
     cloudAdviceAuto_ = settings.value(QStringLiteral("advice/cloud/autoEnabled"), true).toBool();
-    // 「允许建议联网」默认关：不开就不出端，避免用户没授权就把特征发到边。
-    networkAdviceAllowed_ = settings.value(QStringLiteral("advice/networkAllowed"), false).toBool();
     morningCloudBatch_ =
         settings.value(QStringLiteral("advice/cloud/morningBatch"), true).toBool();
     // 夜间语音播报默认关：夜里出建议只弹通知，不发声。
     nightAdviceSpeech_ =
         settings.value(QStringLiteral("advice/night/speech"), false).toBool();
+    // v2.3：夜间推理覆盖用户数（1–5），默认只服务最近登录用户。
+    // v2.3：管理员指定的夜间推理用户（QVariantList → QStringList）。
+    {
+        const QVariantList saved = settings.value(QStringLiteral("advice/night/userIds")).toList();
+        nightUserIds_.clear();
+        for (const QVariant &v : saved) {
+            const QString id = v.toString().trimmed();
+            if (!id.isEmpty() && !nightUserIds_.contains(id)) nightUserIds_.append(id);
+        }
+    }
     cloudAdviceIntervalMin_ =
         qBound(1, settings.value(QStringLiteral("advice/cloud/intervalMin"), 30).toInt(), 1440);
     // 每分钟检查一次是否到点（间隔本身是分钟级，tick 粒度 60 s 足够）。
@@ -110,9 +118,16 @@ HypervisorClient::HypervisorClient(QObject *parent) : QObject(parent)
                 if (!deferredLocalAdvice_.isEmpty()) {
                     advice_ = deferredLocalAdvice_;
                     adviceSource_ = QStringLiteral("local");
+                    persistAdviceRows(advice_, QStringLiteral("rule"));
                     emit adviceChanged();
                     qInfo("advice: cloud fallback, showing %d deferred local items",
                           static_cast<int>(advice_.size()));
+                }
+                // v2.3：云端失败后补跑本地文案（只本地、不再出端）。
+                // 此前 defer 时故意跳过文案子进程，云端失败后这里补一次。
+                if (!localInference_) {
+                    skipCloudOnce_ = true;
+                    requestLocalAdvice(true);
                 }
             }
             emit stateChanged();
@@ -145,6 +160,8 @@ HypervisorClient::HypervisorClient(QObject *parent) : QObject(parent)
         // 顺序：先写 advice_ 再发信号，避免 QML 在同一次 stateChanged 里
         // 读到上一批（历史上有过同类 bug）。
         advice_ = items;
+        // v2.3：云端结果统一写用户库（来源 api，10 分钟同规则去重）。
+        persistAdviceRows(items, QStringLiteral("api"));
         emit adviceChanged();
         // 必须在 adviceChanged 之后才复位：QML 收到 pending=false 时要去读
         // advice_，先复位会让它读到上一批（空），云端建议被判成"没拿到"。
@@ -517,6 +534,8 @@ void HypervisorClient::sendHello()
             pushAdviceModelVariant();
             // 夜间自动推理开关/时段同样在 host 侧持久化，hello 后补发。
             pushNightAdvice();
+            // v2.3：登录后把夜间未登录时暂存在设备库的建议补写进用户库。
+            persistNightStaging();
         } else {
             const QString message = response.value(QStringLiteral("error")).toObject()
                                         .value(QStringLiteral("message")).toString();
@@ -773,14 +792,23 @@ void HypervisorClient::onReadyRead()
                 row.insert(QStringLiteral("risk"), item.value(QStringLiteral("risk")).toString());
                 row.insert(QStringLiteral("confidence"), item.value(QStringLiteral("confidence")).toDouble());
                 row.insert(QStringLiteral("generated_at"), item.value(QStringLiteral("generated_at")).toDouble());
+                row.insert(QStringLiteral("ruleId"), item.value(QStringLiteral("rule_id")).toString());
+                row.insert(QStringLiteral("metric"), item.value(QStringLiteral("metric")).toString());
+                row.insert(QStringLiteral("module_id"),
+                           advice.value(QStringLiteral("module_id")).toInt());
                 items.append(row);
             }
             nightAdvice_ = items;
+            // v2.3：夜间建议同样进用户库（设备库只做未登录暂存）。
+            persistAdviceRows(items, QStringLiteral("rule"));
+            // 已进库：清掉该用户暂存，避免登录后 persistNightStaging 重复写入。
+            sendRequest(QStringLiteral("advice.staging.clear"), {}, nullptr);
             qInfo("night advice received: items=%lld", static_cast<long long>(items.size()));
             emit nightAdviceChanged();
             if (!firstText.isEmpty()) {
                 emit nightAdviceReady(firstText, firstRisk,
-                                      pushResult.value(QStringLiteral("edge_reachable")).toBool());
+                                      pushResult.value(QStringLiteral("edge_reachable")).toBool(),
+                                      advice.value(QStringLiteral("module_id")).toInt());
             }
             continue;
         }
@@ -805,6 +833,12 @@ void HypervisorClient::onReadyRead()
 
 void HypervisorClient::maybeRequestL1Out(int generation)
 {
+    // v2.3：云端失败后补跑本地文案的那一轮不再出端（否则会再打一次云端）。
+    if (skipCloudOnce_) {
+        skipCloudOnce_ = false;
+        qInfo("l1out: skip (local-text fallback after cloud failure)");
+        return;
+    }
     // 出端这条路上每个 return 都必须留痕：历史上「点了提建议但没有云端文案」
     // 排查了整条链路，最后发现是 NO_ADVICE 分支根本没调用这里。没有日志时
     // 只能靠边/云日志反推，成本极高。
@@ -813,11 +847,9 @@ void HypervisorClient::maybeRequestL1Out(int generation)
         return;
     }
     // 方案 §0.2/§4.5：个性化关闭后只给本地建议，L1-out 也不出端。
-    if (!L1OutClient::allowed(l1out_->configured(), privacy_->l1OutEnabled(),
-                              privacy_->personalizationEnabled())) {
-        qInfo("l1out: skip (configured=%d l1Out=%d personalization=%d)",
-              l1out_->configured() ? 1 : 0, privacy_->l1OutEnabled() ? 1 : 0,
-              privacy_->personalizationEnabled() ? 1 : 0);
+    if (!L1OutClient::allowed(l1out_->configured(), privacy_->l1OutEnabled())) {
+        qInfo("l1out: skip (configured=%d l1Out=%d)",
+              l1out_->configured() ? 1 : 0, privacy_->l1OutEnabled() ? 1 : 0);
         return;
     }
     if (!gate_ || !gate_->allow(QStringLiteral("advice"))) {
@@ -873,11 +905,52 @@ void HypervisorClient::maybeRequestL1Out(int generation)
         // 只记录签名用于去重；时间戳等请求真正成功后再推进 —— 否则一次网络
         // 抖动会白占 5 min 窗口，用户在这段时间里点建议不会补发。
         lastL1OutSignature_ = signature;
+        // v2.3：手动出网逐次征询（不记住选择）。用户点了「提建议」才问，
+        // 自动云推理/夜间/清晨补报不打扰用户。同意后原样发出这批指标。
+        if (adviceRequestByUser_) {
+            consentPending_ = true;
+            consentSignature_ = signature;
+            consentMetrics_ = metrics;
+            consentGeneration_ = generation;
+            consentModuleId_ = lastModuleId_;
+            if (l1outPending_) { l1outPending_ = false; emit l1outPendingChanged(); }
+            emit cloudConsentRequested(lastModuleId_);
+            qInfo("l1out: awaiting user consent (module=%d)", lastModuleId_);
+            return;
+        }
         // 带上当前模块：边/云返回的建议行需要 module_id 才能被 QML 的
         // 忽略规则与未读计数正确处理（否则恒为 0，忽略按钮对该行无效）。
         l1out_->request(metrics, QStringLiteral("zh-CN"), QString::number(generation),
                         lastModuleId_);
     });
+}
+
+void HypervisorClient::respondCloudConsent(bool allow)
+{
+    if (!consentPending_) return;
+    consentPending_ = false;
+    const int generation = consentGeneration_;
+    const QJsonArray metrics = consentMetrics_;
+    const QByteArray signature = consentSignature_;
+    const int moduleId = consentModuleId_;
+    consentGeneration_ = -1;
+    consentModuleId_ = 0;
+    consentMetrics_ = QJsonArray();
+    consentSignature_.clear();
+    if (!allow) {
+        qInfo("l1out: user declined egress (module=%d), staying local", moduleId);
+        emit cloudAdviceStateChanged();
+        return;
+    }
+    if (!l1out_ || generation != generation_) {
+        qInfo("l1out: consent granted but request is stale, dropping");
+        return;
+    }
+    lastL1OutSignature_ = signature;
+    if (!l1outPending_) { l1outPending_ = true; emit l1outPendingChanged(); }
+    qInfo("l1out: user consented, sending %d metrics (module=%d)",
+          static_cast<int>(metrics.size()), moduleId);
+    l1out_->request(metrics, QStringLiteral("zh-CN"), QString::number(generation), moduleId);
 }
 
 void HypervisorClient::setStatus(const QString &status, const QString &error)
@@ -993,46 +1066,33 @@ QVariantList HypervisorClient::ignoredAdviceRules() const
 
 QVariantMap HypervisorClient::requestAdviceHistory()
 {
-    if (!helloDone_ || !connected_) {
-        adviceHistoryError_ = QStringLiteral("not connected");
+    // v2.3：建议历史迁到用户库后，历史页直接读本机用户库，不再经 daemon 转发。
+    // 用户库是唯一权威：设备聚合库 advice 表停写，只保留夜间未登录暂存。
+    if (!database_ || !database_->isOpen()) {
+        adviceHistoryError_ = QStringLiteral("no user database");
         emit adviceHistoryChanged();
-        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("not connected")}};
+        return {{QStringLiteral("ok"), false},
+                {QStringLiteral("error"), QStringLiteral("no user database")}};
     }
     adviceHistoryLoading_ = true;
     adviceHistoryError_.clear();
     emit adviceHistoryChanged();
-    sendRequest(QStringLiteral("advice.history"), {{QStringLiteral("limit"), 100}},
-                [this](const QJsonObject &response) {
-        adviceHistoryLoading_ = false;
-        if (!response.value(QStringLiteral("ok")).toBool()) {
-            const QJsonObject error = response.value(QStringLiteral("error")).toObject();
-            adviceHistoryError_ = error.value(QStringLiteral("code")).toString();
-            if (adviceHistoryError_.isEmpty())
-                adviceHistoryError_ = response.value(QStringLiteral("error")).toString();
-            if (adviceHistoryError_.isEmpty()) adviceHistoryError_ = QStringLiteral("FAILED");
-            emit adviceHistoryChanged();
-            return;
-        }
-        adviceHistoryError_.clear();
-        const QJsonObject advice = response.value(QStringLiteral("result")).toObject();
-        QVariantList items;
-        for (const QJsonValue &value : advice.value(QStringLiteral("items")).toArray()) {
-            const QJsonObject item = value.toObject();
-            QVariantMap row;
-            row.insert(QStringLiteral("text"), item.value(QStringLiteral("text")).toString());
-            row.insert(QStringLiteral("risk"), item.value(QStringLiteral("risk")).toString());
-            row.insert(QStringLiteral("confidence"), item.value(QStringLiteral("confidence")).toDouble());
-            row.insert(QStringLiteral("module_id"), item.value(QStringLiteral("module_id")).toInt());
-            // advice 表没有 rule_id 列，daemon 也不返回它——原来读出来永远是空串，
-            // 反而让来源标签依赖一个不存在的字段。历史行只用 source（rule/model）。
-            row.insert(QStringLiteral("source"), item.value(QStringLiteral("source")).toString());
-            row.insert(QStringLiteral("generated_at"), item.value(QStringLiteral("generated_at")).toDouble());
-            items.append(row);
-        }
-        // 历史与当前建议流分开存：历史页只读，不能覆盖「提建议」出来的结果。
-        adviceHistory_ = items;
-        emit adviceHistoryChanged();
-    });
+    QVariantList items;
+    for (const security::UserDatabase::AdviceRow &row : database_->queryRecentAdvice(200)) {
+        QVariantMap out;
+        out.insert(QStringLiteral("text"), row.text);
+        out.insert(QStringLiteral("risk"), row.risk);
+        out.insert(QStringLiteral("confidence"), row.confidence);
+        out.insert(QStringLiteral("module_id"), row.moduleId);
+        out.insert(QStringLiteral("source"), row.source);
+        out.insert(QStringLiteral("ruleId"), row.ruleId);
+        out.insert(QStringLiteral("metric"), row.metric);
+        out.insert(QStringLiteral("generated_at"), static_cast<double>(row.createdAt));
+        items.append(out);
+    }
+    adviceHistoryLoading_ = false;
+    adviceHistory_ = items;
+    emit adviceHistoryChanged();
     return {{QStringLiteral("ok"), true}};
 }
 
@@ -1059,11 +1119,12 @@ QVariantMap HypervisorClient::requestLocalAdvice(bool userInitiated)
     // 云端优先（§4.3：有网走云端，超时才回端上模型）：边可能可用时，
     // 本地结果先暂存不显示，等云端回来再决定显示哪一批。否则用户会先看到
     // 本地文案、1.5 s 后被云端替换，观感就是「闪了一下」。
-    // 「允许建议联网」关着时一律不出端：这是硬门，比「边可用」优先。
-    deferLocalAdvice_ = networkAdviceAllowed_ && userInitiated && l1out_ && l1out_->configured()
-                        && edgeProbablyOnline()
-                        && privacy_ && privacy_->l1OutEnabled()
-                        && gate_ && gate_->allow(QStringLiteral("advice"));
+    // v2.3：出网授权统一由 adviceEgressAllowed() 判定（脱敏趋势上报 +
+    // 个性化 + 通道授权 + 端点）。关掉任一项就纯本地，不再有第二个"主开关"。
+    deferLocalAdvice_ = !skipCloudOnce_ && userInitiated
+                        && adviceEgressAllowed() && edgeProbablyOnline();
+    // 用户主动点了建议：记下时间，让自动定时器跳过刚跑过的这一轮。
+    if (userInitiated) lastUserInitiatedMs_ = QDateTime::currentMSecsSinceEpoch();
     deferredLocalAdvice_.clear();
     // 用户主动点击必须真的出端一次：清掉「同签名 5 分钟」去重，否则连点第二次
     // 会被节流吞掉，云端一次没问，界面上却只剩本地结论（实测就是这个症状）。
@@ -1105,7 +1166,11 @@ QVariantMap HypervisorClient::requestLocalAdvice(bool userInitiated)
     const int textBudgetMs = qBound(5000,
         budgetSettings.value(QStringLiteral("advice/timeoutMs"), 30000).toInt(), 120000);
     // 设置页的「文案模型：自动/关闭」开关：关掉时连子进程都不该启动。
-    const bool rewriteText = budgetSettings.value(QStringLiteral("advice/textEnabled"), true).toBool();
+    // v2.3：云端可用（deferLocalAdvice_）时本地只跑判断、跳过文案子进程，
+    // 云端失败后再补一次本地文案（l1out 失败回调里 requestLocalAdvice(true)）。
+    const bool rewriteTextWanted =
+        budgetSettings.value(QStringLiteral("advice/textEnabled"), true).toBool();
+    const bool rewriteText = rewriteTextWanted && !deferLocalAdvice_;
     QJsonObject params{{QStringLiteral("module_id"), moduleId},
                        {QStringLiteral("window_ms"), lastWindowMs_ > 0 ? lastWindowMs_ : 300000},
                        {QStringLiteral("request_id"), requestId},
@@ -1218,6 +1283,37 @@ void HypervisorClient::setNightAdviceSettings(bool enabled, int startMin, int en
     pushNightAdvice();
 }
 
+void HypervisorClient::setNightUserIds(const QStringList &ids)
+{
+    QStringList next;
+    for (const QString &raw : ids) {
+        const QString id = raw.trimmed();
+        if (!id.isEmpty() && !next.contains(id)) next.append(id);
+    }
+    if (nightUserIds_ == next) return;
+    nightUserIds_ = next;
+    QSettings settings;
+    QVariantList saved;
+    for (const QString &id : nightUserIds_) saved.append(id);
+    settings.setValue(QStringLiteral("advice/night/userIds"), saved);
+    settings.sync();
+    emit nightAdviceSettingsChanged();
+    pushNightAdvice();
+}
+
+void HypervisorClient::toggleNightUser(const QString &userId, bool selected)
+{
+    const QString id = userId.trimmed();
+    if (id.isEmpty()) return;
+    QStringList next = nightUserIds_;
+    if (selected) {
+        if (!next.contains(id)) next.append(id);
+    } else {
+        next.removeAll(id);
+    }
+    setNightUserIds(next);
+}
+
 void HypervisorClient::pushNightAdvice()
 {
     if (!helloDone_ || !connected_) return;
@@ -1231,7 +1327,8 @@ void HypervisorClient::pushNightAdvice()
     sendRequest(QStringLiteral("advice.night"),
                 {{QStringLiteral("enabled"), effective},
                  {QStringLiteral("start_min"), config.value(QStringLiteral("start_min")).toInt()},
-                 {QStringLiteral("end_min"), config.value(QStringLiteral("end_min")).toInt()}},
+                 {QStringLiteral("end_min"), config.value(QStringLiteral("end_min")).toInt()},
+                 {QStringLiteral("user_ids"), QJsonArray::fromStringList(nightUserIds_)}},
                 [this](const QJsonObject &response) {
         // 记录 daemon 实际生效值：云端在用时它会比用户偏好更保守（enabled=false）。
         if (!response.value(QStringLiteral("ok")).toBool()) return;
@@ -1317,7 +1414,105 @@ void HypervisorClient::applyAdvicePayload(const QJsonObject &advice)
     const QString source = advice.value(QStringLiteral("source")).toString();
     if (!source.isEmpty() && adviceSource_ != source) { adviceSource_ = source; stateDirty = true; }
     if (stateDirty) emit stateChanged();
+    // v2.3：所有建议请求统一写用户库。本地结果标规则/模型，云端结果标 api；
+    // 10 分钟同规则去重（自动云推理与手动连点都不会刷爆历史）。
+    const QString persistSource =
+        source == QLatin1String("api")
+            ? QStringLiteral("api")
+            : (origin.isEmpty() ? QStringLiteral("rule") : origin);
+    persistAdviceRows(items, persistSource);
     emit adviceChanged();
+}
+
+void HypervisorClient::persistAdviceRows(const QVariantList &rows, const QString &source)
+{
+    if (!database_ || !database_->isOpen() || rows.isEmpty()) return;
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    const qint64 dedupSince = now - 10LL * 60 * 1000;
+    int written = 0;
+    for (const QVariant &value : rows) {
+        const QVariantMap row = value.toMap();
+        const QString text = row.value(QStringLiteral("text")).toString();
+        const QString risk = row.value(QStringLiteral("risk")).toString();
+        if (text.isEmpty() || risk.isEmpty()) continue;
+        const QString ruleId = row.value(QStringLiteral("ruleId")).toString();
+        const QString metric = row.value(QStringLiteral("metric")).toString();
+        // 10 分钟去重：自动云推理每 30 分钟一轮、手动连点也归并到同一规则，
+        // 避免历史被同一句建议刷屏。ruleId 为空（云端自由文本）时不去重。
+        if (!ruleId.isEmpty() && database_->hasRecentAdvice(ruleId, metric, dedupSince))
+            continue;
+        security::UserDatabase::AdviceRow advice;
+        advice.moduleId = row.value(QStringLiteral("module_id")).toInt();
+        advice.text = text;
+        advice.risk = risk;
+        advice.confidence = row.value(QStringLiteral("confidence")).toDouble();
+        advice.createdAt =
+            static_cast<qint64>(row.value(QStringLiteral("generated_at")).toDouble());
+        if (advice.createdAt <= 0) advice.createdAt = now;
+        advice.source = source.isEmpty() ? QStringLiteral("rule") : source;
+        advice.ruleId = ruleId;
+        advice.metric = metric;
+        if (database_->appendAdvice(advice)) ++written;
+    }
+    if (written > 0)
+        qInfo("advice: persisted %d row(s) to user database (source=%s)", written,
+              qPrintable(source));
+}
+
+void HypervisorClient::persistNightStaging()
+{
+    if (!database_ || !database_->isOpen() || !helloDone_ || !connected_) return;
+    sendRequest(QStringLiteral("advice.staging"), {{QStringLiteral("limit"), 100}},
+                [this](const QJsonObject &response) {
+        if (!response.value(QStringLiteral("ok")).toBool()) return;
+        const QJsonObject result = response.value(QStringLiteral("result")).toObject();
+        QVariantList rows;
+        for (const QJsonValue &value : result.value(QStringLiteral("items")).toArray()) {
+            const QJsonObject item = value.toObject();
+            QVariantMap row;
+            row.insert(QStringLiteral("text"), item.value(QStringLiteral("text")).toString());
+            row.insert(QStringLiteral("risk"), item.value(QStringLiteral("risk")).toString());
+            row.insert(QStringLiteral("confidence"),
+                       item.value(QStringLiteral("confidence")).toDouble());
+            row.insert(QStringLiteral("module_id"),
+                       item.value(QStringLiteral("module_id")).toInt());
+            row.insert(QStringLiteral("ruleId"),
+                       item.value(QStringLiteral("rule_id")).toString());
+            row.insert(QStringLiteral("metric"), item.value(QStringLiteral("metric")).toString());
+            row.insert(QStringLiteral("generated_at"),
+                       item.value(QStringLiteral("generated_at")).toDouble());
+            rows.append(row);
+        }
+        if (!rows.isEmpty()) persistAdviceRows(rows, QStringLiteral("rule"));
+        // 取走即清空，避免下次登录重复写入。
+        sendRequest(QStringLiteral("advice.staging.clear"), {}, nullptr);
+    });
+}
+
+void HypervisorClient::persistRecordAdvice(const QJsonObject &result)
+{
+    const QJsonObject advice = result.value(QStringLiteral("advice")).toObject();
+    if (advice.isEmpty()) return;
+    const int moduleId = advice.value(QStringLiteral("module_id")).toInt();
+    QVariantList rows;
+    for (const QJsonValue &value : advice.value(QStringLiteral("items")).toArray()) {
+        const QJsonObject item = value.toObject();
+        const QString text = item.value(QStringLiteral("text")).toString();
+        const QString risk = item.value(QStringLiteral("risk")).toString();
+        if (text.isEmpty() || risk.isEmpty()) continue;
+        QVariantMap row;
+        row.insert(QStringLiteral("text"), text);
+        row.insert(QStringLiteral("risk"), risk);
+        row.insert(QStringLiteral("confidence"),
+                   item.value(QStringLiteral("confidence")).toDouble());
+        row.insert(QStringLiteral("metric"), item.value(QStringLiteral("metric")).toString());
+        row.insert(QStringLiteral("ruleId"), item.value(QStringLiteral("rule_id")).toString());
+        row.insert(QStringLiteral("module_id"), moduleId);
+        row.insert(QStringLiteral("generated_at"),
+                   item.value(QStringLiteral("generated_at")).toDouble());
+        rows.append(row);
+    }
+    persistAdviceRows(rows, QStringLiteral("rule"));
 }
 
 QString HypervisorClient::modelStatus() const
@@ -1631,7 +1826,11 @@ void HypervisorClient::forwardRecord(const QVariantMap &row)
         if (pendingRecords_.size() < 256) pendingRecords_.append(params);
         return;
     }
-    sendRequest(QStringLiteral("record"), params, nullptr);
+    sendRequest(QStringLiteral("record"), params, [this](const QJsonObject &response) {
+        // v2.3：record 命中的规则建议由宿主写进用户库（设备库已停写）。
+        if (response.value(QStringLiteral("ok")).toBool())
+            persistRecordAdvice(response.value(QStringLiteral("result")).toObject());
+    });
 }
 
 void HypervisorClient::flushPendingRecords()
@@ -1642,11 +1841,14 @@ void HypervisorClient::flushPendingRecords()
     qInfo().noquote() << "flushPendingRecords:" << pending.size();
     for (const QJsonObject &params : pending) {
         const QString record = params.value(QStringLiteral("record")).toString();
-        sendRequest(QStringLiteral("record"), params, [record](const QJsonObject &response) {
-            if (!response.value(QStringLiteral("ok")).toBool())
+        sendRequest(QStringLiteral("record"), params, [this, record](const QJsonObject &response) {
+            if (!response.value(QStringLiteral("ok")).toBool()) {
                 qWarning().noquote() << "flush record" << record << "rejected:"
                                      << response.value(QStringLiteral("error")).toObject()
                                             .value(QStringLiteral("code")).toString();
+                return;
+            }
+            persistRecordAdvice(response.value(QStringLiteral("result")).toObject());
         });
     }
 }
@@ -1697,6 +1899,9 @@ void HypervisorClient::refreshNext(int generation, int index, const QVariantList
                                    .value(QStringLiteral("code")).toString();
                 if (recordError_.isEmpty()) recordError_ = QStringLiteral("RECORD_REJECTED");
             }
+        } else {
+            // v2.3：重放的历史记录命中规则时，建议同样写进用户库。
+            persistRecordAdvice(response.value(QStringLiteral("result")).toObject());
         }
         QTimer::singleShot(0, this, [this, generation, index, rows] {
             refreshNext(generation, index + 1, rows);
@@ -1773,6 +1978,9 @@ void HypervisorClient::requestAdvice(int generation)
                 adviceOrigin_ = origin;
                 emit stateChanged();
             }
+            // v2.3：refresh/重放路径产生的建议同样写用户库（10 分钟去重）。
+            persistAdviceRows(items,
+                              origin.isEmpty() ? QStringLiteral("rule") : origin);
             setStatus(QStringLiteral("ready"));
             emit adviceChanged();
             emit adviceCompleted(lastModuleId_, items, QStringLiteral("local"), QString());
@@ -1832,8 +2040,10 @@ QString HypervisorClient::cloudAdviceUnavailableReason() const
     // 通道未授权时云推理同样跑不起来（§4.7 的门控）。
     if (!gate_ || !gate_->allow(QStringLiteral("advice")))
         return i18n::t(QStringLiteral("联网权限未开放「智能建议」通道"));
-    if (privacy_ && !privacy_->personalizationEnabled())
-        return i18n::t(QStringLiteral("个性化分析已关闭"));
+    // v2.3：出网只看「脱敏趋势上报」。原来这里检查的是个性化分析，
+    // 于是关掉脱敏趋势上报后界面置灰却没有任何原因说明（真 bug）。
+    if (privacy_ && !privacy_->l1OutEnabled())
+        return i18n::t(QStringLiteral("已关闭脱敏趋势上报"));
     return QString();
 }
 
@@ -1869,18 +2079,16 @@ void HypervisorClient::setCloudAdviceIntervalMin(int minutes)
     emit cloudAdviceStateChanged();
 }
 
-void HypervisorClient::setNetworkAdviceAllowed(bool on)
+bool HypervisorClient::adviceEgressAllowed() const
 {
-    if (networkAdviceAllowed_ == on) return;
-    networkAdviceAllowed_ = on;
-    QSettings settings;
-    settings.setValue(QStringLiteral("advice/networkAllowed"), on);
-    settings.sync();
-    qInfo("advice: network allowed = %d", int(on));
-    emit networkAdviceAllowedChanged();
-    // 开关关掉时，下一次请求立刻回到纯本地；开关打开时也让「云是否在用」重新评估。
-    emit cloudAdviceStateChanged();
-    emit nightAdviceStateChanged();
+    // v2.3：建议出网的唯一口径。原来拆成「允许建议联网」（智能建议页）与
+    // 「脱敏趋势上报」（安全页）两个开关，前者只拦「要不要等云端」、后者才
+    // 真正拦发不发，于是关掉主开关后模块页手动请求照样出网。现在统一到这里：
+    //   脱敏趋势上报 + 个性化 + 建议通道授权 + 端点已配置，四者全开才允许出网。
+    if (!privacy_) return false;
+    if (!privacy_->l1OutEnabled()) return false;
+    if (!gate_ || !gate_->allow(QStringLiteral("advice"))) return false;
+    return l1out_ && l1out_->configured();
 }
 
 void HypervisorClient::tickAutoAdvice()
@@ -1906,6 +2114,16 @@ void HypervisorClient::tickAutoAdvice()
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
     const qint64 intervalMs = static_cast<qint64>(cloudAdviceIntervalMin_) * 60 * 1000;
     if (lastAutoAdviceMs_ > 0 && now - lastAutoAdviceMs_ < intervalMs) return;
+    // v2.3：用户刚手动跑过一轮就跳过这次自动推理——手动会强制清掉 5 分钟
+    // 节流，若自动这边再来一次，云端会收到两批相同统计量（重复但不冲突，
+    // 纯属浪费带宽与云端算力）。手动永远优先。
+    if (lastUserInitiatedMs_ > 0 && now - lastUserInitiatedMs_ < intervalMs) {
+        qInfo("cloud advice: skip auto run (user ran %llds ago)",
+              static_cast<long long>((now - lastUserInitiatedMs_) / 1000));
+        return;
+    }
+    // 用户正在回答「是否允许本次出网」的弹窗时不叠加。
+    if (consentPending_) return;
 
     lastAutoAdviceMs_ = now;
     qInfo("cloud advice: auto run module=%d interval=%dmin",
@@ -1935,11 +2153,10 @@ bool HypervisorClient::edgeProbablyOnline() const
 
 bool HypervisorClient::cloudAdviceInUse() const
 {
-    if (!networkAdviceAllowed_) return false;             // 没授权联网，一律本地
+    // v2.3：出网授权统一走 adviceEgressAllowed()（含脱敏趋势上报/个性化/通道/端点）。
+    if (!adviceEgressAllowed()) return false;
     if (!cloudAdviceAuto_) return false;                 // 用户手动选了本地
-    if (!l1out_ || !l1out_->configured()) return false;   // 没有边
     if (!edgeOnline()) return false;                      // 边不在线
-    if (!cloudAdviceUnavailableReason().isEmpty()) return false;  // 通道/个性化没开
     return true;
 }
 

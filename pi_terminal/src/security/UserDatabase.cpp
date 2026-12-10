@@ -177,6 +177,23 @@ CREATE INDEX IF NOT EXISTS bound_devices_seen ON bound_devices(last_seen_ms);
 -- 只在本表存在 scope='delete' 行时放行。宿主自己的「删除我的数据」/保留期清理
 -- 在**自己的事务内**插入该行，提交或回滚后行即消失，不会留下持久后门。
 CREATE TABLE IF NOT EXISTS legacy_maintenance(scope TEXT PRIMARY KEY);
+-- 建议历史（v2.3）：用户库是唯一权威库。设备聚合库的 advice 表停写，
+-- 只为「夜间未登录」保留暂存；宿主登录后把暂存迁到这里。
+-- source 是 rule/model/api；rule_id/metric 供宿主 10 分钟去重与 QML 展示。
+CREATE TABLE IF NOT EXISTS advice(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    module_id INTEGER NOT NULL,
+    instance TEXT NOT NULL DEFAULT '',
+    text TEXT NOT NULL,
+    risk TEXT NOT NULL,
+    confidence REAL NOT NULL,
+    created_at INTEGER NOT NULL,
+    source TEXT NOT NULL DEFAULT 'rule',
+    rule_id TEXT NOT NULL DEFAULT '',
+    metric TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS advice_by_time ON advice(created_at);
+CREATE INDEX IF NOT EXISTS advice_dedup ON advice(rule_id, metric, created_at);
 )SQL";
 
 }  // namespace
@@ -1278,6 +1295,130 @@ bool UserDatabase::appendModuleRecord(int moduleId, const QString &instance,
     return ok;
 }
 
+bool UserDatabase::appendAdvice(const AdviceRow &row, qint64 *idOut)
+{
+    if (!isOpen() || externalWritesBlocked_ || storageLow()) return false;
+    if (row.text.isEmpty() || row.risk.isEmpty()) return false;
+    const qint64 created = row.createdAt > 0 ? row.createdAt : QDateTime::currentMSecsSinceEpoch();
+    void *stmt = nullptr;
+    if (!store_->prepare(QStringLiteral(
+            "INSERT INTO advice(module_id, instance, text, risk, confidence, created_at,"
+            " source, rule_id, metric) VALUES(?,?,?,?,?,?,?,?,?)"), &stmt)) {
+        return false;
+    }
+    store_->bindInt(stmt, 1, row.moduleId);
+    store_->bindText(stmt, 2, row.instance);
+    store_->bindText(stmt, 3, row.text);
+    store_->bindText(stmt, 4, row.risk);
+    store_->bindDouble(stmt, 5, row.confidence);
+    store_->bindInt(stmt, 6, created);
+    store_->bindText(stmt, 7, row.source.isEmpty() ? QStringLiteral("rule") : row.source);
+    store_->bindText(stmt, 8, row.ruleId);
+    store_->bindText(stmt, 9, row.metric);
+    const bool ok = !store_->step(stmt) && store_->lastSqliteCode() == 101;
+    store_->finalize(stmt);
+    if (ok && idOut) *idOut = store_->lastInsertId();
+    return ok;
+}
+
+QVector<UserDatabase::AdviceRow> UserDatabase::queryRecentAdvice(int limit) const
+{
+    QVector<AdviceRow> rows;
+    if (!isOpen()) return rows;
+    void *stmt = nullptr;
+    if (!store_->prepare(QStringLiteral(
+            "SELECT id, module_id, instance, text, risk, confidence, created_at, source,"
+            " rule_id, metric FROM advice ORDER BY created_at DESC LIMIT ?"), &stmt)) {
+        return rows;
+    }
+    store_->bindInt(stmt, 1, qBound(1, limit, 500));
+    while (store_->step(stmt)) {
+        AdviceRow row;
+        row.id = store_->columnInt(stmt, 0);
+        row.moduleId = static_cast<int>(store_->columnInt(stmt, 1));
+        row.instance = store_->columnText(stmt, 2);
+        row.text = store_->columnText(stmt, 3);
+        row.risk = store_->columnText(stmt, 4);
+        row.confidence = store_->columnDouble(stmt, 5);
+        row.createdAt = store_->columnInt(stmt, 6);
+        row.source = store_->columnText(stmt, 7);
+        row.ruleId = store_->columnText(stmt, 8);
+        row.metric = store_->columnText(stmt, 9);
+        rows.append(row);
+    }
+    store_->finalize(stmt);
+    return rows;
+}
+
+QVector<UserDatabase::AdviceRow> UserDatabase::allAdvice() const
+{
+    QVector<AdviceRow> rows;
+    if (!isOpen()) return rows;
+    void *stmt = nullptr;
+    if (!store_->prepare(QStringLiteral(
+            "SELECT id, module_id, instance, text, risk, confidence, created_at, source,"
+            " rule_id, metric FROM advice ORDER BY created_at ASC, id ASC"), &stmt)) {
+        return rows;
+    }
+    while (store_->step(stmt)) {
+        AdviceRow row;
+        row.id = store_->columnInt(stmt, 0);
+        row.moduleId = static_cast<int>(store_->columnInt(stmt, 1));
+        row.instance = store_->columnText(stmt, 2);
+        row.text = store_->columnText(stmt, 3);
+        row.risk = store_->columnText(stmt, 4);
+        row.confidence = store_->columnDouble(stmt, 5);
+        row.createdAt = store_->columnInt(stmt, 6);
+        row.source = store_->columnText(stmt, 7);
+        row.ruleId = store_->columnText(stmt, 8);
+        row.metric = store_->columnText(stmt, 9);
+        rows.append(row);
+    }
+    store_->finalize(stmt);
+    return rows;
+}
+
+bool UserDatabase::clearAdvice()
+{
+    if (!isOpen() || externalWritesBlocked_) return false;
+    void *stmt = nullptr;
+    if (!store_->prepare(QStringLiteral("DELETE FROM advice"), &stmt)) return false;
+    const bool ok = !store_->step(stmt);
+    store_->finalize(stmt);
+    return ok;
+}
+
+bool UserDatabase::hasRecentAdvice(const QString &ruleId, const QString &metric,
+                                   qint64 sinceMs) const
+{
+    if (!isOpen() || ruleId.isEmpty()) return false;
+    void *stmt = nullptr;
+    if (!store_->prepare(QStringLiteral(
+            "SELECT 1 FROM advice WHERE rule_id = ? AND metric = ? AND created_at >= ?"
+            " LIMIT 1"), &stmt)) {
+        return false;
+    }
+    store_->bindText(stmt, 1, ruleId);
+    store_->bindText(stmt, 2, metric);
+    store_->bindInt(stmt, 3, sinceMs);
+    const bool found = store_->step(stmt);
+    store_->finalize(stmt);
+    return found;
+}
+
+int UserDatabase::pruneAdvice(qint64 nowMs, int retentionDays) const
+{
+    if (!isOpen() || retentionDays <= 0) return 0;
+    void *stmt = nullptr;
+    if (!store_->prepare(QStringLiteral("DELETE FROM advice WHERE created_at < ?"), &stmt)) {
+        return 0;
+    }
+    store_->bindInt(stmt, 1, nowMs - static_cast<qint64>(retentionDays) * 86400000LL);
+    const bool ok = !store_->step(stmt);
+    store_->finalize(stmt);
+    return ok ? store_->changes() : 0;
+}
+
 QVector<UserDatabase::ModuleRecord> UserDatabase::queryModuleRecords(
     int moduleId, const QString &instance, const QString &record,
     qint64 fromMs, qint64 toMs, int limit) const
@@ -1533,6 +1674,64 @@ bool UserDatabase::clearModuleRecordsInTransaction()
 bool UserDatabase::clearHistoryInTransaction()
 {
     return isOpen() && store_->exec(QStringLiteral("DELETE FROM module_history"));
+}
+
+bool UserDatabase::clearAdviceInTransaction()
+{
+    return isOpen() && store_->exec(QStringLiteral("DELETE FROM advice"));
+}
+
+bool UserDatabase::clearBoundDevicesInTransaction()
+{
+    return isOpen() && store_->exec(QStringLiteral("DELETE FROM bound_devices"));
+}
+
+bool UserDatabase::restoreAdvice(const AdviceRow &row)
+{
+    // 事务已冻结外部写入，这里不做 storageLow/blocked 检查，只负责写。
+    if (!isOpen() || row.text.isEmpty() || row.risk.isEmpty()) return false;
+    void *stmt = nullptr;
+    if (!store_->prepare(QStringLiteral(
+            "INSERT INTO advice(module_id, instance, text, risk, confidence, created_at,"
+            " source, rule_id, metric) VALUES(?,?,?,?,?,?,?,?,?)"), &stmt)) {
+        return false;
+    }
+    store_->bindInt(stmt, 1, row.moduleId);
+    store_->bindText(stmt, 2, row.instance);
+    store_->bindText(stmt, 3, row.text);
+    store_->bindText(stmt, 4, row.risk);
+    store_->bindDouble(stmt, 5, row.confidence);
+    store_->bindInt(stmt, 6, row.createdAt > 0 ? row.createdAt
+                                               : QDateTime::currentMSecsSinceEpoch());
+    store_->bindText(stmt, 7, row.source.isEmpty() ? QStringLiteral("rule") : row.source);
+    store_->bindText(stmt, 8, row.ruleId);
+    store_->bindText(stmt, 9, row.metric);
+    const bool ok = !store_->step(stmt) && store_->lastSqliteCode() == 101;
+    store_->finalize(stmt);
+    return ok;
+}
+
+bool UserDatabase::restoreBoundDevice(const BoundDevice &device)
+{
+    if (!isOpen() || device.deviceUid.isEmpty()) return false;
+    void *stmt = nullptr;
+    if (!store_->prepare(QStringLiteral(
+            "INSERT OR REPLACE INTO bound_devices(device_uid, module_id, module_instance, label,"
+            " first_bound_by, bound_at_ms, last_seen_ms, auto_connect)"
+            " VALUES(?,?,?,?,?,?,?,?)"), &stmt)) {
+        return false;
+    }
+    store_->bindText(stmt, 1, device.deviceUid);
+    store_->bindInt(stmt, 2, device.moduleId);
+    store_->bindText(stmt, 3, device.moduleInstance);
+    store_->bindText(stmt, 4, device.label);
+    store_->bindText(stmt, 5, device.firstBoundBy);
+    store_->bindInt(stmt, 6, device.boundAtMs);
+    store_->bindInt(stmt, 7, device.lastSeenMs);
+    store_->bindInt(stmt, 8, device.autoConnect ? 1 : 0);
+    const bool ok = !store_->step(stmt);
+    store_->finalize(stmt);
+    return ok;
 }
 
 bool UserDatabase::purgeUserData()

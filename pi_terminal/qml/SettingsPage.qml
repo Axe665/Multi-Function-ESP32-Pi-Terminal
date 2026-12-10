@@ -12,21 +12,28 @@ Item {
     clip: true
     // 十三个一级分类，名称控制在四字以内，左栏才能收窄；五个字以上要给 shortTitle。
     // desc 是列表模式下每行右侧的摘要（和标题同字号，不是小字）。
+    // descShort 是卡片模式（两列）专用的短摘要，4–6 字：卡片文本区只有约 380px，
+    // desc 那样带顿号的长句会被截。两种摘要分开维护，别拿一个去兼另一个。
     readonly property var defaultCategories: [
-        {key:"network",   icon:"s_wifi",             title:I18n.t("网络"),     desc:I18n.t("WiFi、热点与权限")},
-        {key:"display",   icon:"s_display_settings", title:I18n.t("显示"),     desc:I18n.t("界面比例与大字号")},
-        {key:"personal",  icon:"s_palette",          title:I18n.t("个性化"),   desc:I18n.t("布局、壁纸与语言")},
-        {key:"sound",     icon:"s_volume",           title:I18n.t("声音"),     desc:I18n.t("音量、播报与音色")},
-        {key:"time",      icon:"s_schedule",         title:I18n.t("时间"),     desc:I18n.t("校时与报时")},
-        {key:"weather",   icon:"s_cloud",            title:I18n.t("天气"),     desc:I18n.t("数据源与刷新")},
-        {key:"browser",   icon:"s_language",         title:I18n.t("浏览器"),   desc:I18n.t("偏好、过滤与 Cookie")},
-        {key:"user",      icon:"s_manage_accounts",  title:I18n.t("用户"),     desc:I18n.t("账户、PIN 与数据导出")},
-        {key:"advice",    icon:"s_psychology",       title:I18n.t("智能建议"), desc:I18n.t("运行状态与模型")},
-        {key:"security",  icon:"s_shield",           title:I18n.t("安全"),     desc:I18n.t("锁屏、保留与上报")},
-        {key:"developer", icon:"s_code",             title:I18n.t("开发者"),   desc:I18n.t("运行时、日志与安全")},
-        {key:"devices",   icon:"s_extension",        title:I18n.t("设备与模块"), desc:I18n.t("桥板、模块与配对"),
+        {key:"network",   icon:"s_wifi",             title:I18n.t("网络"),     desc:I18n.t("WiFi、热点与连通性"), descShort:I18n.t("WiFi 与热点")},
+        {key:"display",   icon:"s_display_settings", title:I18n.t("显示"),     desc:I18n.t("比例、字号与语言"),   descShort:I18n.t("比例与字号")},
+        {key:"personal",  icon:"s_palette",          title:I18n.t("个性化"),   desc:I18n.t("布局、壁纸与动画"),   descShort:I18n.t("壁纸与动画")},
+        {key:"sound",     icon:"s_volume",           title:I18n.t("声音"),     desc:I18n.t("音量、播报与音色"),   descShort:I18n.t("音量与播报")},
+        {key:"time",      icon:"s_schedule",         title:I18n.t("时间"),     desc:I18n.t("校时与报时"),         descShort:I18n.t("校时与报时")},
+        {key:"weather",   icon:"s_cloud",            title:I18n.t("天气"),     desc:I18n.t("数据源与刷新"),       descShort:I18n.t("数据源")},
+        {key:"browser",   icon:"s_language",         title:I18n.t("浏览器"),   desc:I18n.t("偏好、过滤与 Cookie"), descShort:I18n.t("偏好与过滤")},
+        {key:"user",      icon:"s_manage_accounts",  title:I18n.t("用户"),     desc:I18n.t("账户与 PIN"),         descShort:I18n.t("账户与 PIN")},
+        {key:"advice",    icon:"s_psychology",       title:I18n.t("智能建议"), desc:I18n.t("运行状态、模型与数据"), descShort:I18n.t("模型与状态")},
+        {key:"security",  icon:"s_shield",           title:I18n.t("安全"),     desc:I18n.t("锁屏与权限"),         descShort:I18n.t("锁屏与权限")},
+        // v2.3：数据相关项从安全/用户/智能建议三处集中到这一个分类。
+        {key:"data",      icon:"s_database",         title:I18n.t("数据"),     desc:I18n.t("保留、导出与删除"),   descShort:I18n.t("保留与导出")},
+        {key:"developer", icon:"s_code",             title:I18n.t("开发者"),   desc:I18n.t("运行时、日志与安全"), descShort:I18n.t("运行时与日志")},
+        // 2026-12：电源相关的用户项集中到这一页（低电量提醒/语音/电压只读）。
+        // 「充电检测方式」这种调试项仍留在开发者页，这里只展示结果。
+        {key:"battery",   icon:"s_battery_low",      title:I18n.t("电池"),     desc:I18n.t("电量、电压与提醒"), descShort:I18n.t("电量与提醒")},
+        {key:"devices",   icon:"s_extension",        title:I18n.t("设备与模块"), desc:I18n.t("桥板、模块与配对"), descShort:I18n.t("模块与配对"),
                                                       shortTitle:I18n.t("设备")},
-        {key:"about",     icon:"s_info",             title:I18n.t("关于本机"), desc:I18n.t("设备信息与致谢")}
+        {key:"about",     icon:"s_info",             title:I18n.t("关于本机"), desc:I18n.t("设备信息与致谢"),     descShort:I18n.t("设备信息")}
     ]
     property var categories: defaultCategories
     // 访客会话只放行「设备与模块」：主页「连接管理」已下线，访客要断开/重试模块
@@ -47,7 +54,7 @@ Item {
 
     // ---- 两套导航外观（开关在「显示」分类里）----
     // 初值从用户设置读回；改动即写回，切用户/重启都保持。
-    // layoutMode: split 左右分栏 / list 全屏列表 → 全屏内容
+    // layoutMode: split 左右分栏 / list 全屏列表 / card 两列卡片 —— 后两者都是全屏总览
     property string layoutMode: page.readSetting("layout/settings-mode", "split")
     // listRowSize: 列表模式下列表项的高度档位 small 56 / large 72
     property string listRowSize: page.readSetting("layout/settings-row", "small")
@@ -64,13 +71,24 @@ Item {
                               systemTools.settingsWrite("layout/settings-row", listRowSize)
     onDefaultPaneChanged: if (typeof systemTools !== "undefined" && systemTools)
                               systemTools.settingsWrite("layout/settings-pane", defaultPane)
-    // 列表模式下是否已经点进某个分类（内容页滑入后为 true）
+    // 是否已经点进某个分类（内容页滑入后为 true）。列表与卡片两种总览共用。
     property bool listDetailOpen: false
 
     readonly property bool listMode: layoutMode === "list"
+    // 卡片模式：分类以两列卡片展示，每行两块。
+    // 它与列表模式共享同一套「总览 → 滑入详情」结构，只换总览那一层的排布。
+    // 所以判断「现在是不是在总览层」一律看 overviewMode，不要再拿 listMode
+    // 当同义词用——加第三种布局时那两个分支就漏了。
+    readonly property bool cardMode: layoutMode === "card"
+    readonly property bool overviewMode: listMode || cardMode
     // 左栏是否占位：只由模式决定，不看 visible —— visible 走 suppressed，切换时会晚一拍。
-    readonly property bool paneShown: !listMode && pane.mode !== "hidden"
+    readonly property bool paneShown: !overviewMode && pane.mode !== "hidden"
     readonly property real listRowHeight: listRowSize === "large" ? 72 : 56
+    // 卡片总览的卡片高。104 逻辑像素：600 高减去顶栏 48 后约 552，
+    // 再减去两圈 gap 与行距，正好看得到 4 行（8 个分类）。
+    // 注意别在这里乘 Theme.scaleFactor —— 1024 下它是 0.75，乘完只剩 78，
+    // 跟列表的 listRowHeight(56/72) 不同量纲，卡片会缩水。
+    readonly property real cardRowHeight: 104
 
     readonly property real breakpointExpanded: 880 * Theme.scaleFactor
     readonly property string autoMode: width >= breakpointExpanded ? "expanded" : "icons"
@@ -153,7 +171,7 @@ Item {
 
     SettingsPane {
         id:pane
-        suppressed: page.listMode
+        suppressed: page.overviewMode
         width: implicitWidth
         anchors.top: parent.top
         anchors.bottom: parent.bottom
@@ -171,36 +189,49 @@ Item {
         id:topBar
         anchors.top: parent.top
         anchors.left: page.paneShown ? pane.right : parent.left
-        anchors.leftMargin: page.paneShown ? Theme.gap : 0
+        // 顶栏左边缘必须和内容左边缘落在同一条线上：
+        //   split + 左栏可见 → 内容从 pane.right + gap 起，这里同样 gap；
+        //   list / card 总览   → 内容（listColumn / cardGrid）从 Theme.gap 起，
+        //                        这里原来写 0，于是标题比卡片靠左 12px；
+        //   split + 左栏收起   → 内容贴 0，这里也 0。
+        anchors.leftMargin: (page.overviewMode || page.paneShown) ? Theme.gap : 0
         anchors.right: parent.right
         height: Theme.hit
         z: 10
 
-        // 左：列表模式的返回键 + 标题，或当前分类的分段按钮
-        Row {
+        // 左：列表模式的返回键 + 标题，或当前分类的分段按钮。
+        //
+        // 必须用 RowLayout 而不是 Row：Row 是定位器，**子项不能用 anchors**，
+        // 原来这里给标题写了 anchors.verticalCenter:parent.verticalCenter，
+        // 会被定位器直接忽略（QML 明确不允许），标题于是从顶部起排；
+        // 而药丸按自己的高度排 —— 结果两者视觉上永远差半个字。
+        // RowLayout 用 Layout.alignment 才能真的垂直居中。
+        RowLayout {
             anchors.left: parent.left
             anchors.verticalCenter: parent.verticalCenter
             spacing: Theme.gap / 2
 
             IconButton {
                 objectName: "settingsListBack"
-                visible: page.listMode && page.listDetailOpen
+                Layout.alignment: Qt.AlignVCenter
+                visible: page.overviewMode && page.listDetailOpen
                 iconName: "arrow_back"
                 label: I18n.t("返回设置列表")
                 onClicked: page.listDetailOpen = false
             }
             CarText {
-                visible: page.listMode
-                anchors.verticalCenter: parent.verticalCenter
-                text: (page.listMode && page.listDetailOpen
+                Layout.alignment: Qt.AlignVCenter
+                visible: page.overviewMode
+                text: (page.overviewMode && page.listDetailOpen
                        && page.activeCategories.length > page.currentIndex)
                       ? page.activeCategories[page.currentIndex].title : I18n.t("设置")
                 font.pointSize: Theme.title
                 font.weight: Font.DemiBold
             }
             Repeater {
-                model: page.listMode && !page.listDetailOpen ? [] : page.segmentModel
+                model: page.overviewMode && !page.listDetailOpen ? [] : page.segmentModel
                 delegate: Rectangle {
+                    Layout.alignment: Qt.AlignVCenter
                     required property var modelData
                     required property int index
                     readonly property bool picked: pageLoader.item
@@ -274,7 +305,7 @@ Item {
             // 用户会当成两个返回键 —— 删掉这个重复入口。
             IconButton {
                 objectName: "settingsPaneRestore"
-                visible: !page.listMode && page.paneMode === "hidden"
+                visible: !page.overviewMode && page.paneMode === "hidden"
                 iconName: "s_chevron_right"
                 label: I18n.t("展开分类")
                 onClicked: page.manualMode = "expanded"
@@ -333,7 +364,10 @@ Item {
                             width: 28
                             height: width
                             name: modelData.icon
-                            tint: Theme.onSurfaceVariant
+                            // 与左栏（SettingsPane）用同一份分类色：列表/卡片原先写死
+                            // onSurfaceVariant，切过去就全变成一色白，看着像丢了状态。
+                            tint: Theme.categoryAccents[modelData.key]
+                                  || Theme.onSurfaceVariant
                         }
                         CarText {
                             anchors.left: listItemIcon.right
@@ -384,6 +418,110 @@ Item {
         }
     }
 
+    // ---- 卡片总览：两列分类卡片，每行两块（layoutMode = card）----
+    // 和列表总览是同一层的两种排布：都占用整屏、点进去都走 listDetailOpen 滑入。
+    // 卡片高度固定（page.cardRowHeight），宽度由 GridLayout 两列均分 —— 分类数量
+    // 是奇数时最后一行左边一张、右边留白，不拉伸（尺寸一致比填满重要）。
+    // 摘要用 descShort（4–6 字），列表模式的 desc 太长，两列下会被截。
+    Item {
+        id: cardOverview
+        objectName: "settingsCardOverview"
+        anchors.top: topBar.bottom
+        anchors.bottom: parent.bottom
+        anchors.left: parent.left
+        anchors.right: parent.right
+        visible: page.cardMode && !page.listDetailOpen
+
+        Flickable {
+            id: cardScroll
+            anchors.fill: parent
+            contentWidth: width
+            contentHeight: cardGrid.implicitHeight + Theme.gap * 2
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            flickableDirection: Flickable.VerticalFlick
+            ScrollBar.vertical: null
+
+            GridLayout {
+                id: cardGrid
+                x: Theme.gap
+                y: Theme.gap
+                width: Math.max(1, cardScroll.width - Theme.gap * 2)
+                columns: 2
+                columnSpacing: Theme.gap
+                rowSpacing: Theme.gap
+
+                Repeater {
+                    model: page.activeCategories
+                    delegate: Rectangle {
+                        required property var modelData
+                        required property int index
+
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: page.cardRowHeight
+                        radius: Theme.shapeLarge
+                        color: cardMouse.containsMouse ? Theme.surfaceContainerHigh
+                                                       : Theme.surface
+                        border.color: Theme.outlineVariant
+                        border.width: 1
+
+                        // 图标 32：列表模式的分类图标是 28，卡片更高、面积更大，
+                        // 28 在 104 高的卡片里显小，32 是折中值。
+                        MaterialIcon {
+                            id: cardIcon
+                            anchors.left: parent.left
+                            anchors.leftMargin: Theme.gap * 1.5
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 32
+                            height: width
+                            name: modelData.icon
+                            tint: Theme.categoryAccents[modelData.key]
+                                  || Theme.onSurfaceVariant
+                        }
+                        Column {
+                            anchors.left: cardIcon.right
+                            anchors.leftMargin: Theme.gap * 1.5
+                            anchors.right: parent.right
+                            anchors.rightMargin: Theme.gap
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: Theme.gap / 4
+
+                            CarText {
+                                width: parent.width
+                                text: modelData.title
+                                maximumLineCount: 1
+                                elide: Text.ElideRight
+                            }
+                            // 摘要按规范走 fontDesc（说明文字），不用与标题同字号：
+                            // 卡片里标题和摘要在同一块小面积里，同字号会糊成一片。
+                            CarText {
+                                width: parent.width
+                                text: modelData.descShort !== undefined
+                                      ? modelData.descShort : modelData.desc
+                                fontPixelSize: Theme.fontDesc
+                                color: Theme.onSurfaceVariant
+                                maximumLineCount: 1
+                                elide: Text.ElideRight
+                            }
+                        }
+                        MouseArea {
+                            id: cardMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            // 与列表模式同样的写法：只发信号，由宿主写回
+                            // settingsCategory 再驱动 currentIndex，不直接赋值。
+                            onClicked: {
+                                page.categorySelected(index)
+                                page.listDetailOpen = true
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     Flickable {
         id:content
         objectName: "settingsPage"
@@ -392,8 +530,8 @@ Item {
         height: parent.height - topBar.height
         readonly property real splitX: page.paneShown ? pane.width + Theme.gap : 0
         readonly property real splitWidth: parent.width - splitX
-        x: (page.listMode && !page.listDetailOpen) ? parent.width : splitX
-        width: page.listMode ? parent.width : splitWidth
+        x: (page.overviewMode && !page.listDetailOpen) ? parent.width : splitX
+        width: page.overviewMode ? parent.width : splitWidth
         Behavior on x { NumberAnimation { duration: 240; easing.type: Easing.OutCubic } }
         // 内容高度在装载过程中会变几次；过渡窗口内一律回顶，避免 clamp 出半空位置。
         onContentHeightChanged: if (page.scrollResetPending) contentY = 0

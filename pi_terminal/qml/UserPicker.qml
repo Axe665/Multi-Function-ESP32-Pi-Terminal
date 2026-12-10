@@ -57,10 +57,23 @@ Item {
                         width: listColumn.width
                         height: Math.max(Theme.hit, 56 * Theme.scaleFactor)
                         radius: Theme.shapeMedium
-                        // 触屏没有 hover：常态就给一层 tonal 底，否则看不出可点。
-                        color: rowMouse.pressed ? Theme.pressed
-                               : rowMouse.containsMouse ? Theme.surfaceContainerHighest
-                                                       : Theme.surfaceContainerHigh
+                        // 常态不给底色：整列铺 tonal 底会变成一排亮块，与
+                        // 「深色海面 + 半透明玻璃」的语言冲突（设计系统 §1）。
+                        // 可点性只靠按下反馈（按下才淡底），不加任何装饰图标；
+                        // 选中态由调用方用 selectedUserId 传入，走「左侧强调竖线」
+                        // 而不是大底。
+                        color: rowMouse.pressed ? Theme.pressed : "transparent"
+                        // 选中态：左侧一道强调色竖线（无底色）。
+                        Rectangle {
+                            visible: picker.selectedUserId !== ""
+                                     && row.modelData.userId === picker.selectedUserId
+                            anchors.left: parent.left
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 3
+                            height: parent.height * 0.55
+                            radius: 1.5
+                            color: Theme.accent
+                        }
                         activeFocusOnTab: true
                         Accessible.role: Accessible.Button
                         Accessible.name: modelData.displayName

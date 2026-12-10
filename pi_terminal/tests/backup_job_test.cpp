@@ -71,7 +71,7 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(restoreSpy.count() == 1, 15000);
         const QList<QVariant> finished = restoreSpy.takeFirst();
         QCOMPARE(finished.at(0).toInt(), static_cast<int>(Backup::Result::Ok));
-        QCOMPARE(finished.at(1).toInt(), 3);
+        QCOMPARE(finished.at(1).toInt(), Backup::kFormatVersion);
         QCOMPARE(finished.at(2).toInt(), 2);
         QCOMPARE(finished.at(3).toInt(), 1);
         QVERIFY(finished.at(4).toBool());

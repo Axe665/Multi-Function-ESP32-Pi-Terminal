@@ -494,6 +494,7 @@ ApplicationWindow {
     function resetUserScopedUiState() {
         win.phase = "home"
         win.section = 0
+        win.dockPeeked = false
         win.appMinimized = false
         win.appMaximized = false
         win.videoFullscreen = false
@@ -544,6 +545,15 @@ ApplicationWindow {
                 activeActions=[]
             }
         }
+        // 自动锁屏前 15 秒：C++ 只发时机，弹不弹、出不出声由用户开关决定。
+        // important=true 让横幅停 10 秒（比普通通知久，够你抬手点一下）；
+        // allowSpeech 单独传，别用 important 兼职控制语音。
+        function onLockReminderDue() {
+            if (!systemTools.lockReminderEnabled) return
+            notify(I18n.t("即将自动锁屏"),
+                   I18n.t("点一下屏幕即可继续使用"), true, I18n.t("系统"), "s_lock",
+                   systemTools.lockReminderSpeech)
+        }
         function onSessionInvalidated() {
             // 退出登录 / 删掉最后一个账户：先回到桌面首页。删号后向导会
             // 重新接管（onboarding.rearm），否则向导关掉时会停在已删账户的
@@ -573,10 +583,14 @@ ApplicationWindow {
         target: networkPolicy
         function onChanged() { win.applyModulePermissions() }
     }
-    // 夜间推理结果播报策略：报时开启时先攒着，在早上（5–11 点）第一次整点报时
-    // 后接着读；报时关闭时退回「收到就播」。12 h 未播则丢弃，避免播隔夜旧建议。
-    property string pendingMorningAdvice: ""
-    property double pendingMorningAdviceAt: 0
+    // v2.3 播报策略（与整点报时解耦，各管各的）：
+    //   · 夜间建议语音播报开 → 夜里收到就排队播；
+    //   · 夜间播报关 + 早晨聚合播报开 → 攒到静默时段结束后一次性播；
+    //   · 两者都关 → 只弹通知；
+    //   · 自动播报按自己的间隔与风险门槛独立跑，静默时段内暂停。
+    // 聚合队列放数组而不是单值：一夜可能有多条，单值会互相覆盖只剩最后一条。
+    property var morningDigestQueue: []
+    property double morningDigestAt: 0
     // 「早上补报」原本只挂在整点报时上，而 chimeEnabled 默认关闭——
     // 于是补报在默认配置下永远不触发。改成独立定时器：窗口（夜间结束后 3 h）
     // 与当天去重都在 C++ 的 reportMorningBatch() 里判，这里只负责按时敲门。
@@ -590,36 +604,136 @@ ApplicationWindow {
             hypervisorClient.reportMorningBatch(new Date().getHours())
         }
     }
-    property string chimeExtra: ""
-    // 全量检查发现的断线：AlarmEngine/TimeTools/WeatherTools 都声明了
-    // announceRequested，但主界面从来没接，整点报时、天气播报、计时器提示
-    // 实际一声不出。统一接到 announce()（走 Speech 单例与总开关）。
+    // 整点报时：不再拼夜间建议（v2.3 解耦）。撞车时由 Speech 队列定先后——
+    // 报时走 sayUrgent 插队，因为「现在几点」过了这一分钟就没意义，
+    // 建议晚几秒无妨。
     Connections {
         target: alarmEngine
-        // 整点报时前先准备附加文本：早上第一次报时把夜间建议拼进同一条播报，
-        // 避免两次 Speech.say 互相覆盖（单槽合并）。
         function onChimeFired(hour) {
-            chimeExtra = ""
             // 早上第一次报时一并把整晚数据送去边/云推理（夜间推理没在跑时才需要）。
-            // 窗口、当天去重、云是否在用都在 C++ 的 reportMorningBatch() 里判，
-            // 这里只把报时的小时递过去；开关在「建议设置 → 云推理」。
+            // 窗口、当天去重、云是否在用都在 C++ 的 reportMorningBatch() 里判。
             if (typeof hypervisorClient !== "undefined")
                 hypervisorClient.reportMorningBatch(hour)
-            if (hour < 5 || hour > 11) return
-            if (!pendingMorningAdvice) return
-            if (pendingMorningAdviceAt > 0
-                && Date.now() - pendingMorningAdviceAt > 12 * 3600 * 1000) {
-                pendingMorningAdvice = ""
-                return
+            // 天气自动播报跟随整点报时（开关在天气设置；关闭时该项置灰）。
+            if (typeof weatherPage !== "undefined" && weatherPage
+                && weatherPage.autoAnnounceEnabled) {
+                weatherPage.announceWeather()
             }
-            chimeExtra = pendingMorningAdvice
-            pendingMorningAdvice = ""
-            pendingMorningAdviceAt = 0
         }
         function onAnnounceRequested(text) {
-            const extra = chimeExtra
-            chimeExtra = ""
-            win.announce(extra ? text + "。" + extra : text)
+            // 整点报时是时间敏感的，插队到队首。
+            if (text) Speech.sayUrgent(text)
+        }
+    }
+    // 早晨聚合播报：静默时段一结束就把夜里攒下的建议一次播出去。
+    // 每 30 秒看一眼本地时间是否越过结束点，当天只播一次。
+    property string morningDigestDay: ""
+    Timer {
+        interval: 30 * 1000
+        running: true
+        repeat: true
+        onTriggered: {
+            if (typeof hypervisorClient === "undefined") return
+            if (morningDigestQueue.length === 0) return
+            // 聚合播报的“早上”= 播报静音时段结束的那一刻（与推理时段解耦）。
+            const endMin = Number(systemTools.speechQuietEndMin)
+            const now = new Date()
+            const nowMin = now.getHours() * 60 + now.getMinutes()
+            if (nowMin < endMin) return          // 还在静默时段里
+            if (nowMin > endMin + 180) {         // 错过太久就不补了
+                morningDigestQueue = []
+                return
+            }
+            const day = now.toDateString()
+            if (morningDigestDay === day) return
+            morningDigestDay = day
+            const lines = morningDigestQueue
+            morningDigestQueue = []
+            // 多条合成一句，避免早上被连环念贴。
+            Speech.say(lines.join("。"))
+        }
+    }
+    // 夜间建议的统一出口：本地 daemon 推来的、云端自动推理生成的，都走这里。
+    // 以前只有 daemon 那一条（onNightAdviceReady）。云模式下 daemon 不跑夜间推理，
+    // 于是「夜间播报」两个开关既置灰、又永远没有触发源。
+    property string lastCloudNightKey: ""
+    function dispatchNightAdvice(text, risk, edgeReachable, moduleId) {
+        if (!text || !text.trim() || !win.startupComplete) return
+        const title = edgeReachable ? I18n.t("夜间提醒") : I18n.t("夜间提醒 · 云端未连接")
+        // 第 6 个参数 false：不要让 important 通知的语音旁路绕过夜间播报开关，
+        // 语音统一由下面的分支决定。
+        win.notify(title, text, risk === "alert",
+                   I18n.t("智能建议助手"), "notifications", false)
+        // 夜间推理只取「所有模块里第一条命中的规则」，不说是哪个模块等于没说。
+        const moduleTitle = win.moduleTitleOf(moduleId)
+        const spoken = moduleTitle
+            ? I18n.t("%1：%2").arg(moduleTitle).arg(text)
+            : (moduleId > 0 ? I18n.t("模块 %1：%2").arg(moduleId).arg(text) : text)
+        // 立即播 vs 早晨聚合：两者互斥（设置页已保证），这里各走一条。
+        if (hypervisorClient.nightAdviceSpeech) {
+            Speech.say(spoken)
+        } else if (systemTools.morningDigestEnabled) {
+            if (morningDigestQueue.length < 8) morningDigestQueue.push(spoken)
+            morningDigestAt = Date.now()
+        }
+    }
+    // 此刻是否落在「端侧本地 AI 推理时段」内（支持跨午夜）。
+    // 云端建议没有 daemon 的夜间标记，只能靠这个时段判断它算不算「夜间建议」。
+    function withinNightWindow(nowMin) {
+        const cfg = hypervisorClient.nightAdviceSettings()
+        const start = Number(cfg.start_min)
+        const end = Number(cfg.end_min)
+        if (!isFinite(start) || !isFinite(end) || start === end) return false
+        return start < end ? (nowMin >= start && nowMin < end)
+                           : (nowMin >= start || nowMin < end)
+    }
+
+    // 自动播报：按用户设的间隔检查，达到风险门槛就念。静默时段内暂停，
+    // 夜里交给「夜间建议语音播报」或「早晨聚合播报」，避免两套逻辑重复打扰。
+    // 定时器每分钟敲门，真正的间隔判断在这里做（低频，不需要精确定时器）。
+    property double lastAutoSpeechAt: 0
+    property string autoSpeechSeen: ""
+    Timer {
+        interval: 60 * 1000
+        running: true
+        repeat: true
+        triggeredOnStart: true
+        onTriggered: {
+            if (typeof hypervisorClient === "undefined") return
+            if (!systemTools.speechEnabled) return
+            if (!systemTools.autoAdviceSpeechEnabled) return
+            // v2.3：静音判断改用「播报静音时段」，不再借夜间推理时段——
+            // 两者已经拆开，一个管推理何时跑，一个管何时不发声。
+            {
+                const nowMin = new Date().getHours() * 60 + new Date().getMinutes()
+                if (systemTools.inSpeechQuietHours(nowMin)) return
+            }
+            const intervalMs = Number(systemTools.autoAdviceIntervalMin) * 60 * 1000
+            if (lastAutoSpeechAt > 0 && Date.now() - lastAutoSpeechAt < intervalMs) return
+            // 云端建议的「出声权」归「云端建议夜间播报」开关：关着时连自动播报
+            // 也不念它，只弹通知。manual 路径（用户点「提建议」）不受此限。
+            // advice_ 整批来自同一次请求，所以用批级 adviceSource 判断来源是准的。
+            if (!systemTools.cloudNightAdviceEnabled
+                && String(hypervisorClient.adviceSource) === "api") return
+            const items = hypervisorClient.advice || []
+            const rank = { alert: 3, watch: 2, info: 1 }
+            const threshold = systemTools.autoAdviceRisk === "all" ? 1
+                            : systemTools.autoAdviceRisk === "watch" ? 2 : 3
+            let picked = null
+            for (let i = 0; i < items.length; ++i) {
+                const risk = String(items[i].risk || "")
+                if ((rank[risk] || 0) < threshold) continue
+                if (!picked || (rank[risk] || 0) > (rank[picked.risk] || 0)) picked = items[i]
+            }
+            if (!picked) return
+            const text = String(picked.text || "")
+            if (!text) return
+            // 同一条不重复念（内容没变就不开口），避免每小时把同一句念一遍。
+            const key = text + "|" + String(picked.generated_at || "")
+            if (key === autoSpeechSeen) return
+            autoSpeechSeen = key
+            lastAutoSpeechAt = Date.now()
+            Speech.say(text)
         }
     }
     Connections {
@@ -636,6 +750,27 @@ ApplicationWindow {
         // onNightAdviceReady 里播。开关在「智能建议助手 → 本地推理」。
         function onAdviceCompleted(moduleId, items, source, error) {
             if (error || !items || items.length === 0) return
+            // 云模式的夜间建议（2026-12）：云端自动推理给的建议没有 daemon 的
+            // advice.night 事件，以前这条路完全不存在 —— 设置里的「夜间语音播报 /
+            // 早晨聚合」在云模式下既置灰、也不会响。现在只要建议落在「端侧本地 AI
+            // 推理时段」内，就按夜间建议走同一套分发。
+            // 去重键用「文本 + 生成时间」：同一条不重复念，新的一条才念。
+            if (!hypervisorClient.adviceRequestByUser
+                && !hypervisorClient.nightAdviceAvailable
+                && systemTools.cloudNightAdviceEnabled) {
+                const now = new Date()
+                const nowMin = now.getHours() * 60 + now.getMinutes()
+                if (win.withinNightWindow(nowMin)) {
+                    const first = items[0]
+                    const firstText = String(first.text || "")
+                    const key = firstText + "|" + String(first.generated_at || "")
+                    if (firstText && key !== win.lastCloudNightKey) {
+                        win.lastCloudNightKey = key
+                        win.dispatchNightAdvice(firstText, String(first.risk || ""),
+                                                true, moduleId)
+                    }
+                }
+            }
             if (!systemTools.speechAdviceEnabled) return
             // 自动云推理（定时/早上补报）也会走一次 advice.req，用户没点任何按钮，
             // 不该突然开口说话。
@@ -647,24 +782,8 @@ ApplicationWindow {
         // （HypervisorServer.cpp 有意按隐私收窄：夜间建议含个人健康趋势，
         // 未登录页与其他用户都不该看到）。锁屏但会话未过期时仍可收到。
         // 边不可达时标题带标注，说明这是纯本地推理的结果。
-        function onNightAdviceReady(text, risk, edgeReachable) {
-            if (!text || !text.trim() || !win.startupComplete) return
-            const title = edgeReachable ? I18n.t("夜间提醒") : I18n.t("夜间提醒 · 云端未连接")
-            // 第 6 个参数 false：不要让 important 通知的语音旁路绕过 nightAdviceSpeech，
-            // 语音统一由下面的分支按「默认关 / 攒到早上」策略决定。
-            win.notify(title, text, risk === "alert",
-                       I18n.t("智能建议助手"), "notifications", false)
-            // 夜间语音播报默认关：夜里自动跑出来的建议只弹通知，不发声。
-            // 打开后按原设计走——整点报时开着就攒到早上第一次报时一起读，
-            // 没开报时才即时出声。
-            if (hypervisorClient.nightAdviceSpeech && systemTools.speechAdviceEnabled) {
-                if (alarmEngine && alarmEngine.chimeEnabled) {
-                    pendingMorningAdvice = text
-                    pendingMorningAdviceAt = Date.now()
-                } else {
-                    Speech.say(text)
-                }
-            }
+        function onNightAdviceReady(text, risk, edgeReachable, moduleId) {
+            win.dispatchNightAdvice(text, risk, edgeReachable, moduleId)
         }
     }
     Connections {
@@ -672,6 +791,65 @@ ApplicationWindow {
         function onFileWriteAccessRequested(instance, packageId) {
             win.pendingWriteInstance = instance
             writeScopeDialog.open()
+        }
+    }
+    // v2.3：模块页手动「获取建议」若要出网，逐次征询同意（不记住选择）。
+    // 出网内容只有脱敏趋势（每个指标 7 个统计量），不含原始读数。
+    Connections {
+        target: typeof hypervisorClient !== "undefined" ? hypervisorClient : null
+        function onCloudConsentRequested(moduleId) {
+            cloudConsentDialog.pendingModuleId = moduleId
+            cloudConsentDialog.open()
+        }
+    }
+    Dialog {
+        id: cloudConsentDialog
+        objectName: "cloudConsentDialog"
+        modal: true
+        closePolicy: Popup.NoAutoClose
+        x: (win.width - width) / 2
+        y: (win.height - height) / 2
+        width: Math.min(520 * Theme.scaleFactor, win.width - Theme.gap * 4)
+        padding: Theme.gap
+        property int pendingModuleId: 0
+        background: GlassSurface { color: Theme.surface; radius: Theme.shapeLarge; borderColor: Theme.outline; borderWidth: 1 }
+        contentItem: ColumnLayout {
+            spacing: Theme.gap
+            CarText {
+                Layout.fillWidth: true
+                heading: true
+                text: I18n.t("要把脱敏趋势发给云端吗")
+            }
+            CarText {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                fontPixelSize: Theme.fontCaption
+                subdued: true
+                text: I18n.t("只发每个指标的平均值、变化趋势和偏离程度，不含原始读数或账号信息。本次选择只对这一次请求有效。")
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: Theme.gap / 2
+                Item { Layout.fillWidth: true }
+                CarButton {
+                    objectName: "cloudConsentDeny"
+                    text: I18n.t("只用本机")
+                    onClicked: {
+                        if (typeof hypervisorClient !== "undefined")
+                            hypervisorClient.respondCloudConsent(false)
+                        cloudConsentDialog.close()
+                    }
+                }
+                CarButton {
+                    objectName: "cloudConsentAllow"
+                    text: I18n.t("允许本次")
+                    onClicked: {
+                        if (typeof hypervisorClient !== "undefined")
+                            hypervisorClient.respondCloudConsent(true)
+                        cloudConsentDialog.close()
+                    }
+                }
+            }
         }
     }
     Dialog {
@@ -959,7 +1137,7 @@ ApplicationWindow {
             appBackdropRefreshCount:appBackdropRefreshCount,
             launcherCardSamples:launcherCardSamples,
             launcherCardBlur:findControl(win.contentItem,"launcherBackdropBlur")?findControl(win.contentItem,"launcherBackdropBlur").visible:false,
-            statusDockBlur:win.footer && findControl(win.footer,"statusDockBlur")?findControl(win.footer,"statusDockBlur").visible:false,
+            statusDockBlur:findControl(statusDock,"statusDockBlur")?findControl(statusDock,"statusDockBlur").visible:false,
             quickCardBlur:findControl(devicePanel.contentItem,"quickHotspotBlur")?findControl(devicePanel.contentItem,"quickHotspotBlur").blurEnabled:false,
             quickBackdropAttached:findControl(devicePanel.contentItem,"quickHotspotBlur")?findControl(devicePanel.contentItem,"quickHotspotBlur").backdrop!==null:false,
             quickGlass:quickGlass,
@@ -974,9 +1152,9 @@ ApplicationWindow {
             quickTileSize:{width:findControl(devicePanel.contentItem,"quickHotspotTile").width,height:findControl(devicePanel.contentItem,"quickHotspotTile").height,statusWidth:(quickStatusGrid.width-quickStatusGrid.columnSpacing*(quickStatusGrid.columns-1))/quickStatusGrid.columns,statusHeight:88*uiScale},
             mediaCard:{visible:findControl(devicePanel.contentItem,"quickMediaCard").visible,video:devicePanel.mediaVideo,playing:devicePanel.media.mediaPlaying,position:devicePanel.media.mediaPosition,duration:devicePanel.media.mediaDuration,musicPlaying:musicPage.mediaPlaying,videoPlaying:videoPage.mediaPlaying,background:!devicePanel.media.active},
             editorMetrics:{height:noteEditor.height,y:noteEditor.y,topPadding:noteEditor.topPadding,cursor:noteEditor.positionToRectangle(0),scrollY:notesScroll.contentItem.contentY,viewportHeight:notesScroll.height},
-            powerMode:systemTools.deviceStatus.powerMode||"other",powerIcon:win.footer?findControl(win.footer,"statusPowerIcon").name:"",
-            powerText:win.footer?findControl(win.footer,"statusPowerText").text:"",
-            powerIconCases:win.footer?({battery:win.footer.powerIconFor({powerMode:"battery",batteryState:"Discharging",batteryPercent:54}),charging:win.footer.powerIconFor({powerMode:"battery",batteryState:"Charging",batteryPercent:54}),external:win.footer.powerIconFor({powerMode:"external",batteryPercent:-1}),other:win.footer.powerIconFor({powerMode:"other",batteryPercent:-1})}):({}),
+            powerMode:systemTools.deviceStatus.powerMode||"other",powerIcon:findControl(statusDock,"statusPowerIcon")?findControl(statusDock,"statusPowerIcon").name:"",
+            powerText:findControl(statusDock,"statusPowerText")?findControl(statusDock,"statusPowerText").text:"",
+            powerIconCases:statusDock?({battery:statusDock.powerIconFor({powerMode:"battery",batteryState:"Discharging",batteryPercent:54}),charging:statusDock.powerIconFor({powerMode:"battery",batteryState:"Charging",batteryPercent:54}),external:statusDock.powerIconFor({powerMode:"external",batteryPercent:-1}),other:statusDock.powerIconFor({powerMode:"other",batteryPercent:-1})}):({}),
             backdropLevels:findControl(win.contentItem,"backgroundGpuBlur").levels,
             windowOpacity:appShell.opacity,tintOpacity:findControl(win.contentItem,"windowTint").opacity,
             maximized:appMaximized,page:section,picker:wallpaperPicker.visible,wallpaperFolder:wallpaperFolder,quickDate:localizedLongDate,
@@ -1043,6 +1221,15 @@ ApplicationWindow {
     readonly property bool compactBrowserToolbar: width < 520 * uiScale
     readonly property real edge: width < 600 ? Theme.gap : Theme.margin
     font.pointSize: Theme.body
+    // 提醒提前量由设置层驱动计时层：SessionManager 不直接读 QSettings，
+    // 启动时同步一次，之后跟着 SystemTools 的 changed 广播走。
+    Connections {
+        target: (typeof systemTools !== "undefined") ? systemTools : null
+        function onChanged() {
+            if (sessionManager.lockReminderSeconds !== systemTools.lockReminderSeconds)
+                sessionManager.lockReminderSeconds = systemTools.lockReminderSeconds
+        }
+    }
     // 有输入就重置锁屏计时（5 分钟无交互自动锁）。
     onActiveChanged: if(sessionGate) sessionGate.noteInput()
     // 触摸/滑动不改变 activeFocusItem，原来只有窗口激活和焦点变化会重置，
@@ -1209,9 +1396,13 @@ ApplicationWindow {
     property int settingsCategory:0
     // 13 分类的 key 顺序必须与 SettingsPage.defaultCategories 一致：审计入口按 key
     // 找下标，不写死数字；改分类顺序时这两处要一起改。
+    // 必须与 SettingsPage.defaultCategories 一一对应、同序：
+    // 审计/预览入口按 key 反查下标（settingsCategoryIndex），少一项后面全错位。
+    // 之前漏过 "data"，又漏过 "battery"，导致 --preview-panel settings-sub-xxx
+    // 解析到隔壁分类。
     readonly property var settingsCategoryKeys:["network","display","personal","sound","time",
                                                  "weather","browser","user","advice","security",
-                                                 "developer","devices","about"]
+                                                 "data","developer","battery","devices","about"]
     // 设置页实例：显示分类的「样式」设置需要读写它的布局模式。
     // id 不是属性，外部组件拿不到，这里显式暴露一份；
     // 赋值放在 SettingsPage 的 onCompleted 里——构造函数阶段它还不存在。
@@ -1243,8 +1434,11 @@ ApplicationWindow {
         if(typeof powerStatus!=="undefined"&&powerStatus&&powerStatus.known&&powerStatus.percent>=0)
             return Object.assign({},base,{powerMode:powerStatus.source,batteryPresent:true,
                 batteryPercent:powerStatus.percent,
+                // 推断不出来时如实给 Unknown：以前默认写 "Discharging"，
+                // 等于把一个不知道的状态说成「放电中」。
                 batteryState:powerStatus.charge==="charging"?"Charging"
-                            :powerStatus.charge==="full"?"Full":"Discharging"})
+                            :powerStatus.charge==="full"?"Full"
+                            :powerStatus.charge==="discharging"?"Discharging":"Unknown"})
         return base
     }
     // 电源状态文案：batteryState 保持英文 token（StatusDock 的图标判定依赖
@@ -1319,6 +1513,55 @@ ApplicationWindow {
         if(important && speechAllowed && systemTools.speechNotifyEnabled && message)
             Speech.say((title?title+"，" : "")+message)
     }
+    // ---- 低电量提醒（20% / 10% 各一次）----
+    // 硬件没有充电检测，PowerStatus 用电压趋势推出 charge；推断不出来时按
+    // 「没在充电」处理（宁可响一次，也别让电一路掉到关机）。
+    // 充上电或电量回到 25% 以上就重新计档，这样拔电后还能再提醒。
+    property int lowBatteryStage: 0
+    function checkLowBattery() {
+        if (typeof powerStatus === "undefined" || !powerStatus) return
+        if (!systemTools.batteryLowNotify) return
+        if (!powerStatus.hasBattery) return
+        const pct = powerStatus.percent
+        if (pct < 0) return
+        const charge = String(powerStatus.charge)
+        const charging = charge === "charging" || charge === "full"
+        if (charging || pct > 25) lowBatteryStage = 0
+        if (charging) return
+        let title = "", message = ""
+        if (pct <= 10 && lowBatteryStage < 2) {
+            lowBatteryStage = 2
+            title = I18n.t("电量极低")
+            message = I18n.t("仅剩 %1%，请马上充电").arg(pct)
+        } else if (pct <= 20 && lowBatteryStage < 1) {
+            lowBatteryStage = 1
+            title = I18n.t("电量偏低")
+            message = I18n.t("剩余 %1%，记得充电").arg(pct)
+        } else {
+            return
+        }
+        // 尊重「播报静音时段」：夜里只弹横幅，不出声。
+        const d = new Date()
+        const quiet = systemTools.inSpeechQuietHours(d.getHours() * 60 + d.getMinutes())
+        notify(title, message, true, I18n.t("电池"), "s_battery_low",
+               systemTools.batteryLowSpeech && !quiet && systemTools.speechEnabled)
+    }
+    Connections {
+        target: (typeof powerStatus !== "undefined") ? powerStatus : null
+        function onChanged() { win.checkLowBattery() }
+    }
+
+    // ---- 便签导出到 U 盘的格式 ----
+    // 只有便签需要选格式（绘图固定 JSON）。默认纯文本，与改造前一致；
+    // 用户选过就记住（notes/usbFormat），下次导出还是那个格式。
+    property string noteUsbFormat: (typeof systemTools !== "undefined" && systemTools)
+                                   ? systemTools.settingsRead("notes/usbFormat", "txt") : "txt"
+    function setNoteUsbFormat(fmt) {
+        win.noteUsbFormat = (fmt === "html") ? "html" : "txt"
+        if (typeof systemTools !== "undefined" && systemTools)
+            systemTools.settingsWrite("notes/usbFormat", win.noteUsbFormat)
+    }
+
     // 建议报告导出到 U 盘：内容与 HypervisorClient 的导出同一 schema，
     // 只是落点改成用户选的盘（systemTools.writeRemovableText 走 removableStorage）。
     function adviceExportJson() {
@@ -1360,9 +1603,11 @@ ApplicationWindow {
         let name = ""
         let payload = ""
         if (kind === "note") {
-            // 导出成纯文本：U 盘多半要拿到别的机器上看，不带 HTML 更省事。
-            name = "note-" + adviceExportStamp() + ".txt"
-            payload = documentFormatter.serialize(noteEditor.textDocument, false)
+            // 格式由用户在对话框里选：HTML 保留粗体/字号/对齐，纯文本到哪都能开。
+            // 注意 serialize 的 rich 参数就是 toHtml/toPlainText 的开关。
+            const rich = win.noteUsbFormat === "html"
+            name = "note-" + adviceExportStamp() + (rich ? ".html" : ".txt")
+            payload = documentFormatter.serialize(noteEditor.textDocument, rich)
         } else if (kind === "paint") {
             // 绘图存成同一份 JSON，和本机用户目录里的 paint.json 完全一致，
             // 拿回来可以直接替换。
@@ -1925,6 +2170,21 @@ ApplicationWindow {
         }
     }
     function announce(text) { if(systemTools.speechEnabled) Speech.say(text) }
+    // v2.3：模块编号 → 中文名（夜间/自动播报要说清是哪一类模块）。
+    // connectionManager.cards 是模块连接的权威清单；拿不到就返回空串，
+    // 调用方退回「模块 N」而不是编一个名字。
+    function moduleTitleOf(moduleId) {
+        const id = Number(moduleId)
+        if (!id || typeof connectionManager === "undefined" || !connectionManager) return ""
+        const cards = connectionManager.cards || []
+        for (let i = 0; i < cards.length; ++i) {
+            if (Number(cards[i].moduleId) === id) {
+                const title = String(cards[i].title || "")
+                if (title) return title
+            }
+        }
+        return ""
+    }
     // 指定音色播报（后续功能用）；同样受总开关/300 字/降音约束。
     function announceWithVoice(text, voiceId) { if(systemTools.speechEnabled) systemTools.speakWithVoice(text, voiceId) }
     function refreshFiles() {
@@ -2151,7 +2411,7 @@ ApplicationWindow {
         //   · 数字、小数点、π、括号 → 当作新表达式的开头
         if (calcFresh) {
             const continues = ["+","-","×","÷","√","x²","1/x","sin","cos","±"].indexOf(value) >= 0
-            calcExpression = continues && calcDisplay !== "错误" ? calcDisplay : ""
+            calcExpression = continues && calcDisplay !== I18n.t("错误") ? calcDisplay : ""
             calcFresh = false
         }
         if(value==="π"){calcExpression+=String(Math.PI);calcDisplay=calcExpression;calcFresh=false;return}
@@ -2198,10 +2458,10 @@ ApplicationWindow {
     function calcEquals() {
         if(calcExpression.length===0)return
         const result=calcEvaluate(calcExpression)
-        const shown=isNaN(result)?"错误":String(Math.round(result*100000000)/100000000)
+        const shown=isNaN(result)?I18n.t("错误"):String(Math.round(result*100000000)/100000000)
         calcHistory=([{expr:calcExpression+" =",result:shown}].concat(calcHistory)).slice(0,20)
         saveCalcHistory()
-        calcExpression=shown==="错误"?calcExpression:calcExpression+" ="
+        calcExpression=shown===I18n.t("错误")?calcExpression:calcExpression+" ="
         calcDisplay=shown
         calcFresh=true
     }
@@ -2232,6 +2492,7 @@ ApplicationWindow {
     }
     function launch(entry,x,y) {
         if(!entry)return false
+        dockPeeked=false
         if (guestRestricted(entry)) { restrictedNotice.show(entry.title); return false }
         if (appMinimized && appEntryId===entry.entryId) {
             restoreApp();return true
@@ -2979,6 +3240,7 @@ ApplicationWindow {
     }
     function minimizeApp() {
         if(phase!=="open") return
+        dockPeeked=false
         closeAuxiliaryPanels(true)
         if(browserVideoOpened || browserVideoSession)endBrowserVideoSession()
         // 最小化同关闭：键盘跟着页面一起收，避免它盖在桌面上继续往旧页面打字。
@@ -3000,6 +3262,7 @@ ApplicationWindow {
     function restoreApp() {
         minimizeAnimation.stop()
         restoreAnimation.stop()
+        dockPeeked=false
         appMinimized=false
         // 最小化超过回收宽限期时浏览器视图已被销毁；恢复时重建（标签数据仍在
         // tabs 模型里，地址也已回写，重建后按各标签当前地址重新加载）。
@@ -4006,7 +4269,8 @@ ApplicationWindow {
     AlarmEngine {
         id:alarmEngine
         onNotifyRequested:function(title,message,important){win.notify(title,message,important,I18n.t("时间"),"alarm")}
-        onAnnounceRequested:function(text){win.announce(text)}
+        // announceRequested 由上面的 Connections 接（要走 sayUrgent 插队）；
+        // 这里不再挂 handler，否则整点报时会念两遍。
     }
     // 校时状态活在页面之外：设置页分区与时间页看到的是同一份城市/线路状态。
     TimeSync {id:timeSync;objectName:"timeSync"}
@@ -4014,23 +4278,144 @@ ApplicationWindow {
     WeatherEngine {id:weatherEngineBackend;objectName:"weatherEngine";active:win.section===14 && win.phase!=="home"}
 
     // 底栏不再用 visible 切换（那会瞬间消失、没法做动画），改为高度收放。
-    readonly property bool dockShown:!win.repairBackdropOnly && !win.videoFullscreen && !win.webFullscreen && (win.section===0 || win.appMinimized)
-    footer:StatusDock {
-        id:statusDock
-        adviceUnread:(typeof hypervisorClient!=="undefined"&&hypervisorClient)?hypervisorClient.adviceUnreadCount:0
-        onAdviceWidgetsRequested:adviceWidgetPanel.opened=!adviceWidgetPanel.opened
-        status:win.powerDisplayStatus
-        recentModel:openTasks;unread:unreadNotifications;clock:clockText;appOpen:phase!=="home";activeEntryId:appEntryId
-        alarmActive:alarmEngine.hasEnabledAlarms
-        onAppDrawerRequested:appDrawer.open()
-        onStatusRequested:showDevicePanel(false)
-        onNotificationsRequested:showDevicePanel(true)
-        onAlarmsRequested:win.openAlarms()
-        onRecentRequested:function(entry){switchTask(entry)}
+    // v2.3：底栏不再挂在 window.footer 上。
+    // footer 会从 contentItem 里扣掉自己的高度，做得到「常驻但挤压」，
+    // 做不到「悬浮覆盖应用」——应用打开时上滑呼出的任务栏必须浮在应用之上、
+    // 且不改变应用尺寸。所以改成 contentItem 里的一个覆盖层，
+    // 主页由 homePane 自己在底部留出同样高度，视觉等价。
+    readonly property bool dockBaseShown:!win.repairBackdropOnly && !win.videoFullscreen && !win.webFullscreen && (win.section===0 || win.appMinimized)
+    // 应用打开时上滑呼出的临时显示：只在「非主页、非全屏」时有效。
+    readonly property bool dockPeekAllowed:!win.repairBackdropOnly && !win.videoFullscreen && !win.webFullscreen
+                                             && win.phase==="open" && !win.appMinimized
+    property bool dockPeeked:false
+    // 呼出态只在「应用已打开」期间有意义：一旦离开 open 就复位。否则在应用里呼出
+    // 底栏后切到另一个应用，新应用会带着残留的 dockPeeked 自己冒出底栏、5 秒后再消失。
+    onPhaseChanged: if (phase !== "open") { win.dockPeeked = false; dockPeekTimer.stop() }
+    // 应用打开时底栏高度归 0（应用占满全屏）；上滑呼出时临时占回高度。
+    readonly property bool dockShown:dockBaseShown
+    readonly property bool dockVisible:dockBaseShown || (dockPeeked && dockPeekAllowed)
+    // 主页要让出底栏高度，否则主页内容会被悬浮的任务栏盖住。
+    readonly property real dockReserve:dockBaseShown ? statusDock.implicitDockHeight : 0
+    Timer {
+        id:dockPeekTimer
+        interval:5000
+        repeat:false
+        onTriggered:win.dockPeeked=false
+    }
+    function peekDock() {
+        if (!dockPeekAllowed) return
+        dockPeeked=!dockPeeked
+        console.info("dock: peek ->", dockPeeked, "phase=", phase, "section=", section)
+        if (dockPeeked) dockPeekTimer.restart()
+        else dockPeekTimer.stop()
+    }
+    // 呼出期间任何触摸都重新计时，避免手刚伸过去就收起。
+    onDockPeekedChanged: if(dockPeeked) dockPeekTimer.restart()
+
+    Item {
+        id:dockHost
+        parent:win.contentItem
+        anchors.left:parent?parent.left:undefined
+        anchors.right:parent?parent.right:undefined
+        anchors.bottom:parent?parent.bottom:undefined
+        // 高度用 StatusDock 的**常驻高度**，不能读 statusDock.height：
+        // 子项 anchors.fill 会把 statusDock.height 绑回本项，形成循环依赖，
+        // 结果 dockHost 停在旧值、子控件按 implicitHeight 溢出窗口（审计报 clipped）。
+        height:win.dockVisible ? statusDock.implicitDockHeight : 0
+        z:60
+        Behavior on height { NumberAnimation { duration:180; easing.type:Easing.OutCubic } }
+        StatusDock {
+            id:statusDock
+            anchors.fill:parent
+            adviceUnread:(typeof hypervisorClient!=="undefined"&&hypervisorClient)?hypervisorClient.adviceUnreadCount:0
+            onAdviceWidgetsRequested:adviceWidgetPanel.opened=!adviceWidgetPanel.opened
+            status:win.powerDisplayStatus
+            recentModel:openTasks;unread:unreadNotifications;clock:clockText;appOpen:phase!=="home";activeEntryId:appEntryId
+            alarmActive:alarmEngine.hasEnabledAlarms
+            onAppDrawerRequested:appDrawer.open()
+            onStatusRequested:showDevicePanel(false)
+            onNotificationsRequested:showDevicePanel(true)
+            onAlarmsRequested:win.openAlarms()
+            onRecentRequested:function(entry){switchTask(entry)}
+        }
+        // 呼出期间任何触摸都重新计时（「无触摸 5 秒」而不是「出现 5 秒」）。
+        // 用 accepted=false 主动放弃事件，点按仍然落到下层的按钮/图标上。
+        MouseArea {
+            anchors.fill:parent
+            acceptedButtons:Qt.LeftButton
+            onPressed:function(mouse){
+                if(win.dockPeeked) dockPeekTimer.restart()
+                mouse.accepted=false
+            }
+        }
+        // 在任务栏本体上向下滑 = 主动收起。用 DragHandler 而不是 MouseArea：
+        // 它只在超过拖拽阈值后才 grab，点图标不受影响（上面那个 MouseArea
+        // 一旦 grab 就没法再跟位移，两者分工不同）。
+        DragHandler {
+            id:dockHideDrag
+            target:null
+            // 向下超过 32px 立即收起，不等到松手——手感更跟手。
+            onTranslationChanged:{
+                if(!win.dockPeeked) return
+                if(translation.y>32){
+                    win.dockPeeked=false
+                    dockPeekTimer.stop()
+                    console.info("dock: hide by swipe-down")
+                }
+            }
+        }
+    }
+    // 底部 24px 上滑手势带：只在应用打开且非全屏时生效。
+    // 用窄带而不是整屏上滑——浏览器与列表的上滑是滚动，抢过来会互相打架。
+    Item {
+        id:dockPeekZone
+        parent:win.contentItem
+        anchors.left:parent?parent.left:undefined
+        anchors.right:parent?parent.right:undefined
+        anchors.bottom:parent?parent.bottom:undefined
+        // 20px：够鼠标与手指命中，又不至于吃掉应用底部太多可点区域。
+        // 注意这条窄带会消费按下事件（MouseArea 需要 grab 才能跟踪拖拽），
+        // 应用贴底的可点元素在这 20px 内点不到——这是手势区的既有代价。
+        height:20*Theme.scaleFactor
+        z:61
+        visible:win.dockPeekAllowed
+        property real pressY:0
+        property bool pulled:false
+        MouseArea {
+            anchors.fill:parent
+            // 触屏与鼠标都走这条。原来用 DragHandler：鼠标下 active 的判定
+            // 要先超过 dragThreshold，失活后 centroid 已失效拿不到终点位移，
+            // 于是「拖不出来」。MouseArea 按下后会保持 grab，移出窄带也能跟踪。
+            onPressed:function(mouse){ dockPeekZone.pressY=mouse.y; dockPeekZone.pulled=false }
+            onPositionChanged:function(mouse){
+                // 只用来给视觉反馈：向上超过 16px 视为一次上滑。
+                if (mouse.y-dockPeekZone.pressY < -16) dockPeekZone.pulled=true
+            }
+            onReleased:{
+                // 点一下 = 切换呼出；上滑 = 同样切换。两种都收成一次动作，
+                // 避免「上滑触发一次、clicked 又触发一次」把状态翻回去。
+                win.peekDock()
+                dockPeekZone.pulled=false
+            }
+        }
+        // 平时完全不可见（原来那个常驻半透明块会被当成无意义的框）；
+        // 只在按住上滑的过程中给一根细指示线。
+        Rectangle {
+            anchors.horizontalCenter:parent.horizontalCenter
+            anchors.bottom:parent.bottom
+            anchors.bottomMargin:3
+            width:dockPeekZone.pulled?parent.width*0.16:0
+            height:2
+            radius:1
+            color:Theme.accent
+            opacity:dockPeekZone.pulled?0.9:0
+            Behavior on width { NumberAnimation { duration:120 } }
+            Behavior on opacity { NumberAnimation { duration:120 } }
+        }
     }
     // 底栏现在常驻，只靠高度收放隐藏，它的 visible 不再代表「在桌面上」。
     // 桌宠原来靠 hostStatusDock.visible 判断是否该出现，这里给一份等价的门控。
-    QtObject { id:petDockGate; property bool visible:win.dockShown }
+    QtObject { id:petDockGate; property bool visible:win.dockBaseShown }
     Loader {
         id:desktopPetLoader
         objectName:"desktopPetLoader"
@@ -4127,7 +4512,9 @@ ApplicationWindow {
         x:adviceWidgetPanel.opened?adviceWidgetPanel.width:win.edge
         y:win.edge
         width:win.width-x-win.edge
-        height:parent.height-win.edge*2
+        // 底栏从 footer 改成悬浮层后，主页要自己让出底栏高度，
+        // 否则最后一行图标会被浮在上面的任务栏盖住。
+        height:parent.height-win.edge*2-win.dockReserve
         Behavior on x { NumberAnimation { duration:190; easing.type:Easing.OutCubic } }
         Behavior on width { NumberAnimation { duration:190; easing.type:Easing.OutCubic } }
             RowLayout {id:homeHeader;anchors.left:parent.left;anchors.right:parent.right;anchors.top:parent.top;height:Theme.hit;spacing:Theme.gap
@@ -5684,7 +6071,7 @@ ApplicationWindow {
                 id:networkSettingsPage
                 SettingsSegmented { segments:[
                     {key:"wifi",title:I18n.t("WiFi"),icon:"wifi",component:networkWifiPage},
-                    {key:"permission",title:I18n.t("权限"),icon:"policy",component:networkPermissionPage},
+                    // 「权限」已移到「安全 → 联网权限」（与出端/证书同属访问控制）。
                     {key:"hotspot",title:I18n.t("热点"),icon:"s_wifi_tethering",component:networkHotspotPage},
                     {key:"edge",title:I18n.t("边与云/连通性"),icon:"s_link",component:edgeCloudSettingsPage}
                 ] }
@@ -5745,10 +6132,30 @@ ApplicationWindow {
                     onCloseRequested: win.closeApp()
                 }
             }
+  
+            Component {
+                id:dataSettingsPage
+                DataSettingsPage {
+                    hostWindow: win
+                    onKeyboardRequested: if (!screenKeyboard.visible) screenKeyboard.show()
+                    onKeyboardDismissed: screenKeyboard.hide()
+                }
+            }
+            Component {
+                id:batterySettingsPage
+                BatterySettingsPage {}
+            }
             Component {
                 id:securitySettingsPage
                 SecuritySettingsPage {
                     hostWindow: win
+                    // v2.3：联网权限段从「网络」分类移入本页，宿主能力仍由 Main 提供。
+                    onNetworkPermissionsManageRequested: {
+                        win.aboutDeviceOpen = false
+                        win.networkPermissionsOpen = true
+                    }
+                    onKeyboardRequested: if (!screenKeyboard.visible) screenKeyboard.show()
+                    onKeyboardDismissed: screenKeyboard.hide()
                 }
             }
             Component {
@@ -5836,8 +6243,9 @@ ApplicationWindow {
                                    soundSettingsPage,
                                    timeSettingsPage, weatherSettingsPage,
                                    browserSettingsPage, userSettingsPage, adviceSettingsPage,
-                                   securitySettingsPage,
-                                   developerSettingsPage, deviceModuleSettingsPage, aboutSettingsPage]
+                                   securitySettingsPage, dataSettingsPage,
+                                   developerSettingsPage, batterySettingsPage,
+                                   deviceModuleSettingsPage, aboutSettingsPage]
             }
         }
             }
@@ -6267,7 +6675,6 @@ ApplicationWindow {
             onMediaPlayingChanged:if(mediaPlaying){devicePanel.preferVideo=true;win.pauseOtherMedia(tvPage)}}
         TimeTools {id:timePage;objectName:"timeToolsPage";active:win.section===12 && win.phase!=="home";uiScale:win.uiScale;alarmEngine:win.alarmBackend;timeSync:win.timeSyncBackend;clockFace:win.clockFace;timeFormat:win.timeFormat
             onNotifyRequested:function(title,message,important){win.notify(title,message,important,I18n.t("时间"),"schedule")}
-            onAnnounceRequested:function(text){win.announce(text)}
             onKeyboardRequested:if(!screenKeyboard.visible)screenKeyboard.show()}
         // 语音音色页已并入「设置 → 声音」，这里只留一个占位项：
         // StackLayout 的索引按 section 编号固定，删掉这一项会让天气页错位。
@@ -6356,9 +6763,10 @@ ApplicationWindow {
                 }
             }
         }
+        // v2.3：只在这里保留 onKeyboardRequested；announceRequested 统一由上面的
+        // Connections 接（原来实例上再挂一个 handler，会把同一次播报念两遍）。
         WeatherTools {id:weatherPage;objectName:"weatherToolsPage";active:win.section===14 && win.phase!=="home";uiScale:win.uiScale;weatherEngine:weatherEngineBackend
-            onKeyboardRequested:if(!screenKeyboard.visible)screenKeyboard.show()
-            onAnnounceRequested:function(text){win.announce(text)}}
+            onKeyboardRequested:if(!screenKeyboard.visible)screenKeyboard.show()}
             }
             // 「各功能联网权限」二级页：与关于本机同一层、同一套滑入动画。
             // 权限页很重（Repeater + SettingsGroup）；只在首次打开时创建，
@@ -6901,6 +7309,32 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
                 }
+                // 只有便签给格式选择；绘图导出是 JSON，没得选。
+                RowLayout {
+                    Layout.fillWidth: true
+                    visible: win.usbExportKind === "note"
+                    spacing: Theme.gap / 2
+                    CarText {
+                        Layout.fillWidth: true
+                        text: I18n.t("导出格式")
+                        subdued: true
+                    }
+                    CarButton {
+                        objectName: "noteUsbFormatHtml"
+                        compact: true
+                        text: "HTML"
+                        checked: win.noteUsbFormat === "html"
+                        onClicked: win.setNoteUsbFormat("html")
+                    }
+                    CarButton {
+                        objectName: "noteUsbFormatTxt"
+                        compact: true
+                        text: I18n.t("纯文本")
+                        checked: win.noteUsbFormat === "txt"
+                        onClicked: win.setNoteUsbFormat("txt")
+                    }
+                }
+
                 UsbDevicePicker {
                     Layout.fillWidth: true
                     visible: (typeof systemTools !== "undefined" && systemTools)
@@ -7377,6 +7811,9 @@ ApplicationWindow {
     Component.onCompleted:{
         observedWallpaperUrl=systemTools.wallpaper.toString()
         observedUiLanguage=systemTools.uiLanguage
+        // 锁屏提醒提前量：默认在 C++ 里是 15 秒，用户改过就要在启动时同步一次，
+        // 否则重启后回到 15 秒、和设置里显示的 30/60 不一致。
+        sessionManager.lockReminderSeconds=systemTools.lockReminderSeconds
         syncCards()
         // 首帧先出来再读浏览器偏好/书签/上次会话：这三步是同步磁盘 I/O，
         // 串在启动链里会把开机动画多拖一秒（Pi 3B 上更明显）。

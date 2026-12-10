@@ -22,6 +22,11 @@ ColumnLayout {
     property color trailingColor: Theme.foreground
     property string trailingIcon: ""
     property bool trailingEnabled: true
+    // 标题行右侧图标的旋转角。折叠用的统一是 s_chevron_right：
+    // 收起时 0（指向右），展开时 90（指向下）。规范 §6.3 里
+    // SettingsRowAction 早就有 glyphRotation，分组标题行这个槽位之前没有，
+    // 两边现在用同一个约定。
+    property real trailingIconRotation: 0
     signal trailingClicked()
     default property alias content: body.data
 
@@ -91,6 +96,7 @@ ColumnLayout {
                     width: 20
                     height: width
                     name: section.trailingIcon
+                    rotation: section.trailingIconRotation
                     tint: section.trailingEnabled ? Theme.onSurfaceVariant
                                                   : Theme.outlineVariant
                 }

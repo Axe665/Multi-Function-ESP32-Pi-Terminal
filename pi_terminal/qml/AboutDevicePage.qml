@@ -40,8 +40,8 @@ Item {
     signal keyboardRequested()
     signal keyboardDismissRequested()
 
-    readonly property string defaultName: "模块化终端（第一代）"
-    readonly property string modelName: "模块化终端（第一代）"
+    readonly property string defaultName: I18n.t("模块化终端（第一代）")
+    readonly property string modelName: I18n.t("模块化终端（第一代）")
 
     property string deviceName: ""
     property var info: ({})

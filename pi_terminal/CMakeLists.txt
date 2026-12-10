@@ -719,6 +719,9 @@ list(APPEND UI_QML_FILES qml/PageHeader.qml qml/PageScaffold.qml qml/SurfaceCard
 list(APPEND UI_QML_FILES qml/DeveloperSettingsPage.qml)
 list(APPEND UI_QML_FILES qml/DisplaySettingsPage.qml qml/VoiceSettingsPage.qml)
 list(APPEND UI_QML_FILES qml/SecuritySettingsPage.qml)
+# v2.3：「数据」分类页与它的用户数据子组件（从 UserSecurityPage 裁剪而来）。
+list(APPEND UI_QML_FILES qml/DataSettingsPage.qml
+    qml/BatterySettingsPage.qml qml/DataUserSection.qml)
 list(APPEND UI_QML_FILES qml/AdviceWidgetsPanel.qml qml/AdviceSettingsPage.qml)
 list(APPEND UI_QML_FILES qml/TestModePanel.qml)
 set_source_files_properties(qml/BrowserScroll.js PROPERTIES QT_RESOURCE_ALIAS BrowserScroll.js)
@@ -912,6 +915,11 @@ if(BUILD_TESTING)
         target_compile_definitions(security_status_test PRIVATE TERMINAL_HAVE_MBEDTLS=1)
     endif()
     add_test(NAME pbr_security_status COMMAND security_status_test)
+    # 双槽可行性模拟：一桥两槽时端侧的会话/路由回归。
+    add_executable(two_slot_sim tests/two_slot_sim.cpp)
+    target_link_libraries(two_slot_sim PRIVATE terminal_core)
+    add_test(NAME two_slot_sim COMMAND two_slot_sim)
+    set_tests_properties(two_slot_sim PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     add_executable(trust_store_test tests/trust_store_test.cpp)
     target_link_libraries(trust_store_test PRIVATE terminal_security)
     add_test(NAME pbr_trust_store COMMAND trust_store_test)
@@ -1034,6 +1042,10 @@ if(BUILD_TESTING)
     add_executable(recovery_code_test tests/recovery_code_test.cpp)
     target_link_libraries(recovery_code_test PRIVATE terminal_security Qt6::Test)
     add_test(NAME recovery_code_path COMMAND recovery_code_test)
+    # 全量往返自检：灌假数据 → 备份 → 新库恢复 → 逐项比对。
+    add_executable(backup_roundtrip_check tests/backup_roundtrip_check.cpp)
+    target_link_libraries(backup_roundtrip_check PRIVATE terminal_security)
+    add_test(NAME backup_full_snapshot_roundtrip COMMAND backup_roundtrip_check)
     add_executable(backup_test tests/backup_test.cpp)
     target_compile_definitions(backup_test PRIVATE
         TEST_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/backup")

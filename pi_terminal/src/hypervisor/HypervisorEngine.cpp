@@ -305,11 +305,17 @@ void HypervisorEngine::tickOutbox(qint64 nowMs)
     // 否则「开→入队→关」后残留批次会无限期驻留。
     drainMemoryOutbox(nowMs);
     // 方案 §4.3：清理超时未回的待写文案请求（worker 崩溃/信号丢失时不会自己回）。
+    // v2.3：超时按「本次请求下发的预算 + 宽限」判，而不是写死 15 秒——
+    // 设置页可以调到 30/60/120 秒，写死会让长预算请求先被丢掉、worker 白算。
     if (!pendingAdvice_.isEmpty()) {
-        const qint64 deadline =
-            nowMs - (AdviceTextWriter::kDefaultTimeoutMs + kPendingAdviceGraceMs);
         for (auto it = pendingAdvice_.begin(); it != pendingAdvice_.end();) {
-            if (it->requestedAtMs > deadline) { ++it; continue; }
+            const int budget = it->timeoutMs > 0 ? it->timeoutMs
+                                                 : AdviceTextWriter::kDefaultTimeoutMs;
+            if (nowMs - it->requestedAtMs
+                <= static_cast<qint64>(budget) + kPendingAdviceGraceMs) {
+                ++it;
+                continue;
+            }
             qWarning("advice: pending request %s timed out (metric pending, user=%s)",
                      qPrintable(it.key()), qPrintable(it->userKey.left(8)));
             emit adviceResultReady(it->userKey, ipc::failure(
@@ -321,6 +327,10 @@ void HypervisorEngine::tickOutbox(qint64 nowMs)
     // 方案 §5.2：status/cmd/ack 三条主题与群体分析开关无关，先保证 MQTT 在线。
     outboxSender_.tick(nowMs);
     if (!groupAnalyticsEnabled_) return;
+    // v2.3：5 分钟结算不能只靠 record 到达触发。模块停报时最后一批桶原先会一直
+    // 压在内存里，等不到新数据就永远出不了端；这里在 60 秒节拍里补一次到期结算
+    // （flush 内部仍按 flushDue 做 5 分钟节流）。
+    if (serverSide_.enabled()) serverSide_.flush(store_, nowMs, false);
     outboxSender_.flush(analytics_, nowMs);
 }
 
@@ -511,6 +521,8 @@ bool HypervisorEngine::configureIdentity(const QString &stateDir, QString *error
         qWarning("hypervisor: device-key unavailable: %s", qPrintable(keyError));
     // 方案 §4.2：analytics.db 的密钥派生自 device_salt，salt 变了必须重开。
     openAnalytics(stateDir);
+    // v2.3：夜间推理的最近登录用户假名持久化在 state-dir；重启后继续。
+    loadNightUsers();
     // 方案 §4.3：模型层可选；缺模型只告警，不影响规则路径。
     const QString modelsDir = qEnvironmentVariable("ORPI_HV_MODELS_DIR").trimmed().isEmpty()
         ? QStringLiteral("/usr/share/orange-pi-terminal/models/shared_student")
@@ -827,6 +839,8 @@ QJsonObject HypervisorEngine::hello(const QJsonObject &params, Session *session,
     session->userKey = identity_.subjectFor(userId);
     // 夜间自动推理在没有新会话时沿用最近一次登录的 subject（只存假名，不存明文 userId）。
     lastUserKey_ = session->userKey;
+    // v2.3：把最近登录用户假名持久化，重启后夜间推理仍能继续（多用户按最近优先）。
+    rememberNightUser(session->userKey);
     // 方案 §11.4「subject 碰撞 0（64-bit）」：每次会话绑定登记一次，检测前缀冲突。
     registerSubject(session->userKey, userId);
     session->locale = localeOf(params.value(QStringLiteral("locale")));
@@ -978,11 +992,9 @@ QJsonObject HypervisorEngine::record(const QJsonObject &params, Session *session
     if (!items.isEmpty()) {
         result.insert(QStringLiteral("advice"),
                       adviceFor(QString(), input.moduleId, items, nowMs, QStringLiteral("rule")));
-        // 方案 §4.2/§8.1：建议文本进 analytics.advice（L3，365 天保留）。
-        for (const AdviceItem &item : items)
-            analytics_.insertAdvice(session->userKey, input.moduleId, item,
-                                    item.ruleId == QLatin1String("model.shared_student")
-                                        ? QStringLiteral("model") : QStringLiteral("rule"), nowMs);
+        // v2.3：建议历史迁用户库后，设备库 advice 表停写。record 命中的规则建议
+        // 由宿主在 record 响应里写进当前用户的用户库（去重口径在宿主侧）。
+        // 设备库只保留「夜间未登录」的暂存（insertStagingAdvice）。
     }
     if (groupAnalyticsEnabled_ && serverSide_.enabled()) serverSide_.flush(store_, nowMs, false);
     return ipc::success(QString(), withAck(result));
@@ -1046,7 +1058,78 @@ void HypervisorEngine::setNightAdvice(bool enabled, int startMinute, int endMinu
     nightEndMinute_ = qBound(0, endMinute, 24 * 60 - 1);
     // 配置变化立即生效：清掉上一次的 30 min 节流窗口，用户打开开关马上能测到。
     lastNightRunMs_ = 0;
-    lastNightResultMs_ = 0;
+    lastNightResultMsByUser_.clear();
+    lastNightTextByUser_.clear();
+}
+
+void HypervisorEngine::setNightUsers(int users)
+{
+    nightUsers_ = qBound(1, users, 5);
+}
+
+void HypervisorEngine::setNightUserKeys(const QStringList &userIds)
+{
+    nightUserKeys_.clear();
+    if (!identity_.valid()) {
+        // 没有 device-salt 就无法做假名，不下发也不猜：保持空 = 回退最近登录。
+        saveNightUsers();
+        return;
+    }
+    for (const QString &userId : userIds) {
+        const QString key = identity_.subjectFor(userId);
+        if (key.isEmpty() || nightUserKeys_.contains(key)) continue;
+        nightUserKeys_.append(key);
+        if (nightUserKeys_.size() >= 32) break;   // 防御上限
+    }
+    saveNightUsers();
+}
+
+QString HypervisorEngine::nightUsersPath() const
+{
+    if (!identity_.valid()) return {};
+    return QFileInfo(identity_.saltPath()).absolutePath()
+           + QStringLiteral("/night_users.json");
+}
+
+void HypervisorEngine::loadNightUsers()
+{
+    const QString path = nightUsersPath();
+    if (path.isEmpty()) return;
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) return;
+    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
+    nightUserKeys_.clear();
+    for (const QJsonValue &value :
+         doc.object().value(QStringLiteral("users")).toArray()) {
+        const QString key = value.toString();
+        if (key.isEmpty() || nightUserKeys_.contains(key)) continue;
+        if (nightUserKeys_.size() >= 5) break;
+        nightUserKeys_.append(key);
+    }
+}
+
+void HypervisorEngine::saveNightUsers()
+{
+    const QString path = nightUsersPath();
+    if (path.isEmpty()) return;
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QJsonArray array;
+    for (const QString &key : nightUserKeys_) array.append(key);
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) return;
+    file.write(QJsonDocument(QJsonObject{{QStringLiteral("users"), array}})
+                   .toJson(QJsonDocument::Compact));
+    file.close();
+    QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+}
+
+void HypervisorEngine::rememberNightUser(const QString &userKey)
+{
+    if (userKey.isEmpty()) return;
+    nightUserKeys_.removeAll(userKey);
+    nightUserKeys_.prepend(userKey);
+    while (nightUserKeys_.size() > 5) nightUserKeys_.removeLast();
+    saveNightUsers();
 }
 
 bool HypervisorEngine::inQuietWindow(qint64 nowMs) const
@@ -1068,76 +1151,128 @@ void HypervisorEngine::tickNightAdvice(qint64 nowMs)
     if (!nightEnabled_) return;
     if (!inQuietWindow(nowMs)) return;
 
-    QString text;
-    QString risk = QStringLiteral("info");
-    int moduleId = 0;
-    QString source = QStringLiteral("local");
-    if (!lastUserKey_.isEmpty()) {
-        const FeatureSnapshot snapshot = store_.snapshotForModule(lastUserKey_, 0, nowMs);
+    // v2.3：默认只服务最近登录用户；设置页可放宽到 3/5 个（按最近登录顺序）。
+    // 没有持久化记录时退回 lastUserKey_（兼容旧行为）。
+    const int limit = qBound(1, nightUsers_,
+                             nightUserKeys_.isEmpty() ? 1 : nightUserKeys_.size());
+    QStringList targets;
+    if (nightUserKeys_.isEmpty()) {
+        if (lastUserKey_.isEmpty()) return;
+        targets.append(lastUserKey_);
+    } else {
+        for (int i = 0; i < nightUserKeys_.size() && targets.size() < limit; ++i)
+            targets.append(nightUserKeys_.at(i));
+    }
+    if (targets.isEmpty()) return;
+
+    // 静默时段内全局 30 min 一次：足够发现趋势，又不会把库刷满/反复弹通知。
+    if (lastNightRunMs_ > 0 && nowMs - lastNightRunMs_ < 30LL * 60 * 1000) return;
+
+    bool produced = false;
+    for (const QString &userKey : targets) {
+        const FeatureSnapshot snapshot = store_.snapshotForModule(userKey, 0, nowMs);
         const QVector<AdviceItem> items =
             rules_.evaluate(snapshot, 0, nowMs, QStringLiteral("zh"), false, {});
-        if (!items.isEmpty()) {
-            text = items.first().text;
-            risk = items.first().risk;
-            moduleId = snapshot.metrics.isEmpty() ? 0 : snapshot.metrics.first().moduleId;
+        if (items.isEmpty()) continue;
+        const QString text = items.first().text;
+        const QString risk = items.first().risk;
+        const int moduleId =
+            snapshot.metrics.isEmpty() ? 0 : snapshot.metrics.first().moduleId;
+        // 同一条文案对同一用户 6 小时内不重复（夜里反复打扰）。
+        const qint64 lastResult = lastNightResultMsByUser_.value(userKey, 0);
+        if (text == lastNightTextByUser_.value(userKey) && lastResult > 0
+            && nowMs - lastResult < 6LL * 60 * 60 * 1000) {
+            continue;
         }
-    }
-    // v2.3 §2.2/§4.6：server-side 的产物只上行给边，端侧不缓存回显；
-    // 没有会话数据就是没有数据，不拿别处文案顶替（原来这里读设备级建议库）。
-    if (text.isEmpty()) {
-        qInfo("night advice: no data yet (user=%s)", lastUserKey_.isEmpty() ? "-" : "known");
-        return;   // 没有数据就不假装有建议，也不占用节流窗口
-    }
-    // 静默时段内 30 min 一次：足够发现趋势，又不会把库刷满/反复弹通知。
-    // 必须放在「确认有结果」之后：否则启动早期无数据的那次 tick 会把窗口占满。
-    if (lastNightRunMs_ > 0 && nowMs - lastNightRunMs_ < 30LL * 60 * 1000) return;
-    lastNightRunMs_ = nowMs;
-    // 同一条文案不重复弹（用户可能在夜里被反复打扰）。
-    if (text == lastNightText_ && lastNightResultMs_ > 0
-        && nowMs - lastNightResultMs_ < 6LL * 60 * 60 * 1000)
-        return;
-    lastNightText_ = text;
-    lastNightResultMs_ = nowMs;
+        lastNightTextByUser_.insert(userKey, text);
+        lastNightResultMsByUser_.insert(userKey, nowMs);
 
-    QJsonArray items;
-    items.append(QJsonObject{
-        {QStringLiteral("text"), text},
-        {QStringLiteral("risk"), risk},
-        {QStringLiteral("confidence"), 0.6},
-        {QStringLiteral("metric"), QString()},
-        {QStringLiteral("rule_id"), QStringLiteral("night.auto")},
-        {QStringLiteral("generated_at"), static_cast<double>(nowMs)},
-    });
-    // 方案 §4.2/§8.1：夜间建议也是 L3 建议文本，应与个人建议一样落 analytics.advice，
-    // 否则它只存在于广播帧里——重启即失、历史页永远查不到（原来就是这样）。
-    // subject 用 lastUserKey_：夜间推理是「该用户」的本地兜底，不是设备级。
-    if (!lastUserKey_.isEmpty() && analytics_.isOpen()) {
+        // v2.3：建议历史迁用户库后，设备库 advice 表停写。夜间推理在未登录时
+        // 无法访问用户库，先写暂存；宿主登录后取走（advice.staging）写进用户库。
         AdviceItem stored;
         stored.text = text;
         stored.risk = risk;
         stored.confidence = 0.6;
         stored.ruleId = QStringLiteral("night.auto");
-        analytics_.insertAdvice(lastUserKey_, moduleId, stored, QStringLiteral("rule"), nowMs);
-    }
-    const QJsonObject advice{
-        {QStringLiteral("schema"), QStringLiteral("orpi.advice.v1")},
-        {QStringLiteral("module_id"), moduleId},
-        {QStringLiteral("request_id"), ipc::newId()},
-        {QStringLiteral("items"), items},
-        {QStringLiteral("source"), source},
-        {QStringLiteral("origin"), QStringLiteral("night")},
-        {QStringLiteral("night"), true},
-        {QStringLiteral("generated_at"), static_cast<double>(nowMs)},
-    };
-    qInfo("night advice: broadcast module=%d risk=%s", moduleId, qPrintable(risk));
-    emit adviceBroadcast(lastUserKey_, ipc::success(
-        ipc::newId(),
-        withAck(QJsonObject{
-            {QStringLiteral("status"), QStringLiteral("ok")},
+        if (analytics_.isOpen())
+            analytics_.insertStagingAdvice(userKey, moduleId, stored,
+                                           QStringLiteral("rule"), nowMs);
+
+        QJsonArray adviceItems;
+        adviceItems.append(QJsonObject{
+            {QStringLiteral("text"), text},
+            {QStringLiteral("risk"), risk},
+            {QStringLiteral("confidence"), 0.6},
+            {QStringLiteral("metric"), QString()},
+            {QStringLiteral("rule_id"), QStringLiteral("night.auto")},
+            {QStringLiteral("generated_at"), static_cast<double>(nowMs)},
+        });
+        const QJsonObject advice{
+            {QStringLiteral("schema"), QStringLiteral("orpi.advice.v1")},
+            {QStringLiteral("module_id"), moduleId},
+            {QStringLiteral("request_id"), ipc::newId()},
+            {QStringLiteral("items"), adviceItems},
+            {QStringLiteral("source"), QStringLiteral("local")},
+            {QStringLiteral("origin"), QStringLiteral("night")},
             {QStringLiteral("night"), true},
-            {QStringLiteral("advice"), advice},
-            {QStringLiteral("edge_reachable"), outboxSender_.mqttSubscribed()},
-        })));
+            {QStringLiteral("generated_at"), static_cast<double>(nowMs)},
+        };
+        qInfo("night advice: broadcast module=%d risk=%s user=%s", moduleId,
+              qPrintable(risk), qPrintable(userKey.left(8)));
+        emit adviceBroadcast(userKey, ipc::success(
+            ipc::newId(),
+            withAck(QJsonObject{
+                {QStringLiteral("status"), QStringLiteral("ok")},
+                {QStringLiteral("night"), true},
+                {QStringLiteral("advice"), advice},
+                {QStringLiteral("edge_reachable"), outboxSender_.mqttSubscribed()},
+            })));
+        produced = true;
+    }
+    // 必须放在「确认有结果」之后：否则启动早期无数据的那次 tick 会把窗口占满。
+    if (produced) lastNightRunMs_ = nowMs;
+}
+
+QJsonObject HypervisorEngine::adviceStaging(const QJsonObject &params, Session *session)
+{
+    if (!session || !session->bound)
+        return ipc::failure(QString(), QStringLiteral("NO_SESSION"),
+                            QStringLiteral("hello required"));
+    const int limit = qBound(1, params.value(QStringLiteral("limit")).toInt(50), 200);
+    QJsonArray items;
+    if (analytics_.isOpen()) {
+        for (const QVariantMap &row : analytics_.stagingAdvice(session->userKey, limit)) {
+            items.append(QJsonObject{
+                {QStringLiteral("module_id"),
+                 row.value(QStringLiteral("module_id")).toInt()},
+                {QStringLiteral("text"), row.value(QStringLiteral("text")).toString()},
+                {QStringLiteral("risk"), row.value(QStringLiteral("risk")).toString()},
+                {QStringLiteral("confidence"),
+                 row.value(QStringLiteral("confidence")).toDouble()},
+                {QStringLiteral("generated_at"),
+                 row.value(QStringLiteral("generated_at")).toDouble()},
+                {QStringLiteral("source"),
+                 row.value(QStringLiteral("source"), QStringLiteral("rule")).toString()},
+                {QStringLiteral("rule_id"), row.value(QStringLiteral("rule_id")).toString()},
+                {QStringLiteral("metric"), row.value(QStringLiteral("metric")).toString()},
+            });
+        }
+    }
+    return ipc::success(QString(), QJsonObject{
+        {QStringLiteral("schema"), QStringLiteral("orpi.advice.v1")},
+        {QStringLiteral("items"), items},
+    });
+}
+
+QJsonObject HypervisorEngine::clearAdviceStaging(const QJsonObject &params, Session *session)
+{
+    Q_UNUSED(params);
+    if (!session || !session->bound)
+        return ipc::failure(QString(), QStringLiteral("NO_SESSION"),
+                            QStringLiteral("hello required"));
+    const int removed =
+        analytics_.isOpen() ? analytics_.clearStagingAdvice(session->userKey) : 0;
+    return ipc::success(QString(), QJsonObject{{QStringLiteral("removed"), removed}});
 }
 
 QJsonObject HypervisorEngine::adviceHistory(const QJsonObject &params, Session *session)
@@ -1273,6 +1408,7 @@ QJsonObject HypervisorEngine::advise(const QJsonObject &params, Session *session
         pending.moduleId = moduleId;
         pending.items = items;
         pending.requestedAtMs = nowMs;
+        pending.timeoutMs = textTimeoutMs;
         pending.origin = origin;
         pendingAdvice_.insert(requestId, pending);
         emit adviceGenerationRequested(requestId, session->userKey, deferred,
@@ -2052,13 +2188,28 @@ QJsonObject HypervisorEngine::handle(const QJsonObject &request, Session *sessio
             const bool enabled = params.value(QStringLiteral("enabled")).toBool();
             const int startMin = params.value(QStringLiteral("start_min")).toInt(23 * 60);
             const int endMin = params.value(QStringLiteral("end_min")).toInt(7 * 60);
+            const int users = params.value(QStringLiteral("users")).toInt(1);
             setNightAdvice(enabled, startMin, endMin);
+            setNightUsers(users);
+            // v2.3：管理员指定的用户列表（明文 userId，只在本次调用内换算成假名）。
+            // 字段存在但为空数组 = 显式“不指定”，要清回最近登录回退。
+            if (params.contains(QStringLiteral("user_ids"))) {
+                QStringList ids;
+                for (const QJsonValue &v : params.value(QStringLiteral("user_ids")).toArray())
+                    ids.append(v.toString());
+                setNightUserKeys(ids);
+            }
             response = ipc::success(QString(), QJsonObject{
                 {QStringLiteral("enabled"), nightAdviceEnabled()},
                 {QStringLiteral("start_min"), startMin},
                 {QStringLiteral("end_min"), endMin},
+                {QStringLiteral("users"), nightUsers()},
             });
         }
+    } else if (method == QLatin1String("advice.staging")) {
+        response = adviceStaging(params, session);
+    } else if (method == QLatin1String("advice.staging.clear")) {
+        response = clearAdviceStaging(params, session);
     } else if (method == QLatin1String("advice.history")) {
         response = adviceHistory(params, session);
     } else if (method == QLatin1String("report.now")) {

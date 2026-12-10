@@ -299,6 +299,16 @@ const QHash<QString, QString> &dictionary()
             // ---- src/core/HostEventDetector.h ----
             {"PBR event: p0-control-v1 校验拒绝", "PBR event: p0-control-v1 validation rejected"},
             {"PBR event: 按 instance 的序号窗口拒绝", "PBR event: rejected by the per-instance sequence window"},
+            // ---- 2026-12 漏译补齐：调用点已存在、词表一直缺的 9 条 ----
+            {"开", "On"},
+            {"关", "Off"},
+            {"是", "Yes"},
+            {"否", "No"},
+            {"昨天", "Yesterday"},
+            {"已关闭脱敏趋势上报", "De-identified trend reporting is off"},
+            {"边在线且已开启自动云推理，夜间建议由边/云端生成；", "Edge is online with automatic cloud inference on, so nightly advice comes from the edge/cloud; "},
+            {"不能连接本机热点 %1：连上后模块与边链路都会断", "Cannot join the local hotspot %1: connecting would drop modules and the edge link"},
+            {"这是本机自己广播的热点", "This is the hotspot broadcast by this device"},
         };
         QHash<QString, QString> words;
         words.reserve(int(sizeof(kEntries) / sizeof(kEntries[0])));

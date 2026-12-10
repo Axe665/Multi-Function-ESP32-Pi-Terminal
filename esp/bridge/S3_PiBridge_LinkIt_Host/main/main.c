@@ -18,6 +18,7 @@
 
 #include "linkit.h"
 #include "linkit_pins.h"
+#include "linkit_ctx.h"
 #include "bridge_pins.h"
 #include "rfid_service.h"
 #include "max17043.h"
@@ -65,12 +66,67 @@ static size_t s_control_rx_length;
 static int64_t s_control_partial_since;
 static uint32_t s_control_sequence;
 static bool s_have_control_sequence;
-static bool s_contact_attached;
-static bool s_module_config_valid;
+/* 一个模块槽的全部运行状态。桥板带两个槽时，这里一份变两份；
+ * 与 linkit 上下文一一对应（ctx 管链路，slot 管桥板上报）。 */
+typedef struct {
+    int slot_id;
+    linkit_ctx_t *ctx;
+
+    bool contact_attached;
+    bool module_config_valid;
+    uint8_t peer_module_id;
+    char module_instance[65];
+    bool module_has_instance;
+    char module_adapter[32];
+    bool module_has_adapter;
+    int  module_https_port;
+    bool module_has_package_available;
+    bool module_package_available;
+    char module_transport_mode[32];
+    char module_package_transport[24];
+    char module_pin_sha256[65];
+    uint8_t module_mac[6];
+    char module_type[LINKIT_MODULE_TYPE_LEN];
+    bool module_identity_valid;
+
+    /* pump 循环里的状态 */
+    bool pbr_attached;
+    bool last_authenticated;
+    uint8_t pbr_module_id;
+    TickType_t last_pbr_announce_tick;
+    TickType_t removal_since;
+    TickType_t last_hb_tick;
+    TickType_t last_log_tick;
+    linkit_state_t last_linkit_state;
+    linkit_flow_state_t last_wired;
+    bool logged_wired;
+} bridge_slot_t;
+
+#define BRIDGE_SLOT_COUNT 2
+static bridge_slot_t g_slots[BRIDGE_SLOT_COUNT];
+/* 单任务顺序轮询两个槽：pump 开始时切到对应槽，所有 s_* 宏随之生效。 */
+static bridge_slot_t *g_active;
+
+#define s_contact_attached      (g_active->contact_attached)
+#define s_module_config_valid   (g_active->module_config_valid)
+#define s_peer_module_id        (g_active->peer_module_id)
+#define s_module_instance       (g_active->module_instance)
+#define s_module_has_instance   (g_active->module_has_instance)
+#define s_module_adapter        (g_active->module_adapter)
+#define s_module_has_adapter    (g_active->module_has_adapter)
+#define s_module_https_port     (g_active->module_https_port)
+#define s_module_has_package_available (g_active->module_has_package_available)
+#define s_module_package_available     (g_active->module_package_available)
+#define s_module_transport_mode (g_active->module_transport_mode)
+#define s_module_package_transport (g_active->module_package_transport)
+#define s_module_pin_sha256     (g_active->module_pin_sha256)
+#define s_module_mac            (g_active->module_mac)
+#define s_module_type           (g_active->module_type)
+#define s_module_identity_valid (g_active->module_identity_valid)
+
 /* 最近一次链路帧里对端自报的 product_id。桥板不写死产品号：模块在 LNK1
  * 帧里带自己的 ID（花盘 0x50 / 啸天 0x51），透传即可 —— 接新模块只要它自报
  * ID，就不用改桥板固件。报通用类型 1 的旧模块仍回退编译期配置。 */
-static uint8_t s_peer_module_id;
 
 /* 桥板是通用链路层，不认识任何具体产品：模块在 module-transport-v1 里自报
  * 什么，桥板就原样透传什么。下面这些只是透传缓冲区，不参与取值判断，
@@ -80,13 +136,6 @@ static uint8_t s_peer_module_id;
  * transport_mode / package_transport / pin_sha256 三项；business_adapter /
  * https_port / package_available 目前 Pi 侧不读，但照透传——将来 Pi 要支持
  * 时桥板仍然不用改。 */
-static char s_module_instance[65];
-static bool s_module_has_instance;
-static char s_module_adapter[32];
-static bool s_module_has_adapter;
-static int  s_module_https_port;              /* 0 = 模块未提供 */
-static bool s_module_has_package_available;
-static bool s_module_package_available;
 
 /* 只做结构性校验（非空、长度、可打印、无 JSON 转义字符），**不校验前缀或取值**。
  * 前缀是产品约定，属于模块自己和 Pi 的事，不该由桥板规定——一旦桥板认前缀，
@@ -102,18 +151,12 @@ static bool valid_module_ident(const char *s, size_t max_len) {
     }
     return true;
 }
-static char s_module_transport_mode[32];
-static char s_module_package_transport[24];
 // 模块公钥指纹（SHA256，64 个 hex）。LAN 数据面改成 TLS 后，Pi 端靠它做
 // 证书固定；桥板只负责透传，不解析也不校验它的内容。
-static char s_module_pin_sha256[65];
 
 // 模块设备绑定用的物理指纹原料（设计 §3.1）。来源是 linkit 握手：
 // peer_mac = 模块报的 ESP_MAC_WIFI_STA，module_type = 握手包里的 16 字节定长字段。
 // 只有握手成功且 MAC 非全零时才有效；否则 attach 不带 module_uid（宁缺勿造零值）。
-static uint8_t s_module_mac[6];
-static char s_module_type[LINKIT_MODULE_TYPE_LEN];
-static bool s_module_identity_valid;
 
 /* 模块指纹：module_uid = SHA256(module_mac ‖ module_type)[0:16] → 32 hex。
  *
@@ -215,8 +258,14 @@ static bool pbr_send_frame(uint8_t kind, const char *json)
     if (pbr_secure_authenticated() && bridge_id && bridge_id[0] && json[0] == '{') {
         char boot_id[33];
         char session_id[33];
+        char generation[33];
         pbr_secure_boot_id_hex32(boot_id);
         pbr_secure_session_id_hex(session_id);
+        /* 每槽独立代次：用桥板 boot_id，但最后一位换成槽号。两槽同代次会让
+         * Pi 的 SlotRouter 判成「同一代次声称两台设备」→ Conflict 全拒。 */
+        strlcpy(generation, boot_id, sizeof(generation));
+        generation[31] = (char)('0' + ((g_active ? g_active->slot_id : 0) & 0xF));
+        const int tx_slot = g_active ? g_active->slot_id : 0;
         // p0-control-v1 §4.2：schema / key_id / boot_id / session_id / slot_id /
         // binding_generation 都是 attach/detach/status 的必需字段。
         // 只注入 bridge_id + boot_id4 时，Pi 侧 PbrControl::validate 会判
@@ -231,17 +280,17 @@ static bool pbr_send_frame(uint8_t kind, const char *json)
                                "{\"schema\":\"p0-control-v1\",\"bridge_id\":\"%s\","
                                "\"key_id\":\"%02x\",\"boot_id\":\"%s\","
                                "\"session_id\":\"%s\",\"binding_generation\":\"%s\","
-                               "\"slot_id\":0,\"ttl_ms\":3000,%s",
+                               "\"slot_id\":%d,\"ttl_ms\":3000,%s",
                                bridge_id, (unsigned)pbr_secure_key_id(), boot_id,
-                               session_id, boot_id, json + 1);
+                               session_id, generation, tx_slot, json + 1);
         } else {
             written = snprintf(with_id, sizeof(with_id),
                                "{\"schema\":\"p0-control-v1\",\"bridge_id\":\"%s\","
                                "\"key_id\":\"%02x\",\"boot_id\":\"%s\","
                                "\"session_id\":\"%s\",\"binding_generation\":\"%s\","
-                               "\"slot_id\":0,\"ttl_ms\":3000,\"uptime_ms\":%lld,%s",
+                               "\"slot_id\":%d,\"ttl_ms\":3000,\"uptime_ms\":%lld,%s",
                                bridge_id, (unsigned)pbr_secure_key_id(), boot_id,
-                               session_id, boot_id,
+                               session_id, generation, tx_slot,
                                (long long)(esp_timer_get_time() / 1000), json + 1);
         }
         if (written <= 0 || (size_t)written >= sizeof(with_id)) return false;
@@ -304,13 +353,24 @@ static bool pbr_send_link_event(bool attached, uint8_t module_id)
                                      ? (unsigned)s_peer_module_id
                                      : (unsigned)module_id;
         const char *instance = s_module_has_instance ? s_module_instance : PBRIDGE_INSTANCE;
+        /* Pi 的槽位路由要求 attach 带 device_id：同一槽换设备靠它区分。
+         * 优先用模块指纹（module_uid），旧模块没有指纹时退回实例名。 */
+        char device_id[65];
+        device_id[0] = '\0';
+        if (s_module_identity_valid) {
+            char uid[33];
+            if (pbridge_module_uid(s_module_mac, s_module_type, uid)) {
+                strlcpy(device_id, uid, sizeof(device_id));
+            }
+        }
+        if (!device_id[0]) strlcpy(device_id, instance, sizeof(device_id));
         size_t used = 0;
         bool ok = pbr_json_append(json, sizeof(json), &used,
                     "{\"event_id\":%lu,\"event\":\"attach\",\"module_id\":%u,"
-                    "\"module_instance\":\"%s\",\"module_config\":{"
+                    "\"module_instance\":\"%s\",\"device_id\":\"%s\",\"module_config\":{"
                     "\"schema\":\"module-transport-v1\",\"transport_mode\":\"%s\","
                     "\"package_transport\":\"%s\"",
-                    (unsigned long)s_link_event_seq, peer_id, instance,
+                    (unsigned long)s_link_event_seq, peer_id, instance, device_id,
                     s_module_transport_mode, s_module_package_transport);
         if (ok && s_module_has_adapter)
             ok = pbr_json_append(json, sizeof(json), &used,
@@ -504,161 +564,245 @@ static const char *flow_state_label(linkit_flow_state_t s)
     }
 }
 
+/* 单个模块槽的泵：握手推进、收帧、配置透传、接入/拔出上报。
+ * 调用前由外层设置 g_active，所有 s_* 宏都指向该槽。 */
+static void pump_slot(bridge_slot_t *slot)
+{
+    if (slot == NULL || slot->ctx == NULL) return;
+    g_active = slot;
+    linkit_ctx_t *ctx = slot->ctx;
+
+    ESP_ERROR_CHECK_WITHOUT_ABORT(linkit_ctx_poll(ctx, 0));
+
+    linkit_rx_frame_t rx;
+    esp_err_t read_rc;
+    while ((read_rc = linkit_ctx_read_frame(ctx, &rx, 0)) == ESP_OK) {
+        ESP_LOGI(TAG, "slot%d rx frame module=0x%02X msg=%u flags=0x%02X cmd=0x%02X len=%u",
+                 slot->slot_id, rx.frame.module_id, rx.frame.msg_type, rx.frame.flags,
+                 rx.frame.cmd_id, rx.frame.payload_len);
+        if (rx.frame.module_id > 1) s_peer_module_id = rx.frame.module_id;
+        if (rx.frame.cmd_id == POGO_CMD_MODULE_CONFIG &&
+            rx.frame.payload_len > 0 && rx.frame.payload_len < 256 &&
+            !memchr(rx.payload, '\0', rx.frame.payload_len)) {
+            char config_text[256];
+            memcpy(config_text, rx.payload, rx.frame.payload_len);
+            config_text[rx.frame.payload_len] = '\0';
+            cJSON *config = cJSON_ParseWithLength(config_text, rx.frame.payload_len);
+            const cJSON *schema = cJSON_GetObjectItemCaseSensitive(config, "schema");
+            const cJSON *mode = cJSON_GetObjectItemCaseSensitive(config, "transport_mode");
+            const cJSON *package = cJSON_GetObjectItemCaseSensitive(config, "package_transport");
+            const cJSON *pin = cJSON_GetObjectItemCaseSensitive(config, "pin_sha256");
+            const bool valid = cJSON_IsObject(config) && cJSON_IsString(schema) &&
+                strcmp(schema->valuestring, "module-transport-v1") == 0 &&
+                cJSON_IsString(mode) &&
+                (!strcmp(mode->valuestring, "fixed_ble") || !strcmp(mode->valuestring, "fixed_hotspot_lan")) &&
+                cJSON_IsString(package) &&
+                (!strcmp(package->valuestring, "data") ||
+                 !strcmp(package->valuestring, "hotspot_lan") ||
+                 !strcmp(package->valuestring, "http"));
+            const cJSON *adapter = cJSON_GetObjectItemCaseSensitive(config, "business_adapter");
+            const cJSON *cfg_instance = cJSON_GetObjectItemCaseSensitive(config, "module_instance");
+            const cJSON *https_port = cJSON_GetObjectItemCaseSensitive(config, "https_port");
+            const cJSON *pkg_available = cJSON_GetObjectItemCaseSensitive(config, "package_available");
+            const bool adapter_ok = !adapter
+                || (cJSON_IsString(adapter)
+                    && valid_module_ident(adapter->valuestring, sizeof(s_module_adapter)));
+            const bool instance_ok = !cfg_instance
+                || (cJSON_IsString(cfg_instance)
+                    && valid_module_ident(cfg_instance->valuestring, sizeof(s_module_instance)));
+            bool port_ok = true;
+            int port_value = 0;
+            if (https_port) {
+                port_ok = cJSON_IsNumber(https_port)
+                    && https_port->valuedouble >= 1.0 && https_port->valuedouble <= 65535.0
+                    && https_port->valuedouble == (double)(int)https_port->valuedouble;
+                if (port_ok) port_value = (int)https_port->valuedouble;
+            }
+            const bool pkg_available_ok = !pkg_available || cJSON_IsBool(pkg_available);
+            if (valid && adapter_ok && instance_ok && port_ok && pkg_available_ok) {
+                s_module_has_adapter = adapter != NULL;
+                if (s_module_has_adapter)
+                    strlcpy(s_module_adapter, adapter->valuestring, sizeof(s_module_adapter));
+                s_module_has_instance = cfg_instance != NULL;
+                if (s_module_has_instance)
+                    strlcpy(s_module_instance, cfg_instance->valuestring,
+                            sizeof(s_module_instance));
+                s_module_https_port = port_value;
+                s_module_has_package_available = pkg_available != NULL;
+                s_module_package_available = cJSON_IsTrue(pkg_available);
+                strlcpy(s_module_transport_mode, mode->valuestring, sizeof(s_module_transport_mode));
+                strlcpy(s_module_package_transport, package->valuestring, sizeof(s_module_package_transport));
+                if (cJSON_IsString(pin) && strlen(pin->valuestring) == 64) {
+                    strlcpy(s_module_pin_sha256, pin->valuestring, sizeof(s_module_pin_sha256));
+                } else {
+                    s_module_pin_sha256[0] = '\0';
+                }
+                s_module_config_valid = true;
+                ESP_LOGI(TAG, "slot%d module transport config accepted mode=%s package=%s pin=%s adapter=%s port=%d instance=%s",
+                         slot->slot_id, s_module_transport_mode, s_module_package_transport,
+                         s_module_pin_sha256[0] ? s_module_pin_sha256 : "(none)",
+                         s_module_has_adapter ? s_module_adapter : "(none)",
+                         s_module_https_port,
+                         s_module_has_instance ? s_module_instance : "(none)");
+            } else {
+                s_module_config_valid = false;
+                s_module_pin_sha256[0] = '\0';
+                s_module_has_adapter = false;
+                s_module_adapter[0] = '\0';
+                s_module_has_instance = false;
+                s_module_instance[0] = '\0';
+                s_module_https_port = 0;
+                s_module_has_package_available = false;
+                s_module_package_available = false;
+                ESP_LOGW(TAG, "slot%d reject invalid module transport configuration frame", slot->slot_id);
+                (void)pbr_send_frame(3, "invalid module transport configuration");
+            }
+            cJSON_Delete(config);
+        }
+    }
+    if (read_rc != ESP_ERR_TIMEOUT && read_rc != ESP_ERR_LINKIT_NO_DATA) {
+        ESP_LOGW(TAG, "slot%d linkit_read_frame rc=%s", slot->slot_id, esp_err_to_name(read_rc));
+    }
+
+    const linkit_state_t linkit_state = linkit_ctx_get_state(ctx);
+    if (linkit_state != slot->last_linkit_state) {
+        if (linkit_state != LINKIT_STATE_WIRED && s_module_config_valid) {
+            ESP_LOGI(TAG, "slot%d LinkIt left wired state; discard cached module transport config", slot->slot_id);
+            s_module_config_valid = false;
+            s_module_pin_sha256[0] = '\0';
+        }
+        slot->last_linkit_state = linkit_state;
+    }
+
+    if (linkit_state == LINKIT_STATE_WIRED) {
+        TickType_t now = xTaskGetTickCount();
+        if ((now - slot->last_hb_tick) >= pdMS_TO_TICKS(POGO_HEARTBEAT_MS)) {
+            slot->last_hb_tick = now;
+            linkit_frame_t hb = {
+                .module_id   = POGO_HOST_MODULE_ID,
+                .msg_type    = LINKIT_MSG_STREAM,
+                .flags       = LINKIT_FLAG_NONE,
+                .cmd_id      = POGO_CMD_KEEPALIVE,
+                .seq         = 0,
+                .payload     = NULL,
+                .payload_len = 0,
+            };
+            (void)linkit_ctx_write_frame(ctx, &hb, 0);
+        }
+    }
+
+    linkit_link_status_t status = {0};
+    const bool status_valid = linkit_ctx_get_link_status(ctx, &status) == ESP_OK;
+    const bool linkit_wired = status_valid
+        && status.wired_state == LINKIT_FLOW_S4_DUAL_MODE_RUNTIME;
+    const bool det_low = gpio_get_level((gpio_num_t)ctx->config.det.gpio_num) == 0;
+    const bool contact_present = det_low || linkit_wired;
+    if (status_valid) {
+        bool mac_nonzero = false;
+        for (size_t i = 0; i < sizeof(s_module_mac); ++i)
+            if (status.peer_mac[i]) { mac_nonzero = true; break; }
+        if (mac_nonzero) {
+            memcpy(s_module_mac, status.peer_mac, sizeof(s_module_mac));
+            memset(s_module_type, 0, sizeof(s_module_type));
+            strncpy(s_module_type, status.module_type, sizeof(s_module_type) - 1);
+            s_module_identity_valid = true;
+        } else {
+            s_module_identity_valid = false;
+        }
+    }
+    const bool attached = contact_present && (slot->pbr_attached || linkit_wired);
+    const TickType_t pbr_now = xTaskGetTickCount();
+    if (contact_present) slot->removal_since = 0;
+    else if (!slot->removal_since) slot->removal_since = pbr_now;
+    if (!contact_present) {
+        s_module_config_valid = false;
+        s_module_pin_sha256[0] = '\0';
+        s_module_identity_valid = false;
+    }
+    const bool auth_now = pbr_secure_authenticated();
+    if (auth_now && !slot->last_authenticated && contact_present) {
+        if (pbr_send_link_event(true, PBRIDGE_MODULE_ID)) {
+            slot->pbr_attached = true; s_contact_attached = true;
+            slot->last_pbr_announce_tick = pbr_now;
+            ESP_LOGI(TAG, "slot%d re-announce attach after handshake", slot->slot_id);
+        }
+    }
+    slot->last_authenticated = auth_now;
+    if (attached && (!slot->pbr_attached ||
+        (pbr_now - slot->last_pbr_announce_tick) >= pdMS_TO_TICKS(PBRIDGE_ANNOUNCE_MS))) {
+        slot->pbr_module_id = (s_peer_module_id > 1) ? s_peer_module_id : PBRIDGE_MODULE_ID;
+        if (pbr_send_link_event(true, slot->pbr_module_id)) {
+            slot->pbr_attached = true; s_contact_attached = true;
+            slot->last_pbr_announce_tick = pbr_now;
+        }
+    } else if (!contact_present && slot->pbr_attached &&
+               (pbr_now - slot->removal_since) >= pdMS_TO_TICKS(100)) {
+        if (pbr_send_link_event(false, slot->pbr_module_id)) {
+            slot->pbr_attached = false; s_contact_attached = false;
+        }
+    }
+
+    TickType_t now_tick = xTaskGetTickCount();
+    if ((now_tick - slot->last_log_tick) < pdMS_TO_TICKS(2000)) return;
+    slot->last_log_tick = now_tick;
+
+    ESP_LOGI(TAG, "slot%d state: DET=%d contact=%d attached=%d config_valid=%d auth=%d",
+             slot->slot_id, (int)gpio_get_level((gpio_num_t)ctx->config.det.gpio_num),
+             (int)contact_present, (int)slot->pbr_attached, (int)s_module_config_valid,
+             (int)pbr_secure_authenticated());
+    linkit_link_status_t st = {0};
+    if (linkit_ctx_get_link_status(ctx, &st) != ESP_OK) {
+        ESP_LOGW(TAG, "slot%d [LINK] status unavailable", slot->slot_id);
+        return;
+    }
+    if (st.wired_state == LINKIT_FLOW_S4_DUAL_MODE_RUNTIME) {
+        if (!slot->logged_wired) {
+            ESP_LOGI(TAG, "slot%d ==== HANDSHAKE OK -> WIRED ====", slot->slot_id);
+            slot->logged_wired = true;
+        }
+        ESP_LOGI(TAG, "slot%d [LINK] %s peer=%02X:%02X:%02X:%02X:%02X:%02X type=%s id=0x%02X mtu=%u",
+                 slot->slot_id, flow_state_label(st.wired_state),
+                 st.peer_mac[0], st.peer_mac[1], st.peer_mac[2],
+                 st.peer_mac[3], st.peer_mac[4], st.peer_mac[5],
+                 st.module_type, st.module_id, st.active_mtu);
+    } else if (st.wired_state != slot->last_wired) {
+        ESP_LOGW(TAG, "slot%d [LINK] %s -> %s  waiting for handshake", slot->slot_id,
+                 flow_state_label(slot->last_wired), flow_state_label(st.wired_state));
+        slot->logged_wired = false;
+    }
+    slot->last_wired = st.wired_state;
+}
+
 static void linkit_task(void *arg)
 {
     (void)arg;
-    linkit_flow_state_t last_wired = (linkit_flow_state_t)-1;
-    bool logged_wired = false;
-    TickType_t last_log_tick = 0;
-    TickType_t last_hb_tick = 0;
-    linkit_rx_frame_t rx;
-    bool pbr_attached = false;
-    linkit_state_t last_linkit_state = LINKIT_STATE_DISCONNECTED;
-    TickType_t last_pbr_announce_tick = 0;
     TickType_t last_battery_tick = 0;
-    TickType_t removal_since = 0;
-    uint8_t pbr_module_id = PBRIDGE_MODULE_ID;
+    TickType_t last_det_tick = 0;
+    int last_det[BRIDGE_SLOT_COUNT];
+    for (int i = 0; i < BRIDGE_SLOT_COUNT; ++i) last_det[i] = -1;
 
-    ESP_LOGI(TAG, "LinkIt host pump started, DET pulled-up: waiting for module attach...");
+    ESP_LOGI(TAG, "LinkIt host pump started for %d slots", BRIDGE_SLOT_COUNT);
 
     while (true) {
         pbr_poll_control();
-        ESP_ERROR_CHECK_WITHOUT_ABORT(linkit_poll(0));
 
-        esp_err_t read_rc;
-        while ((read_rc = linkit_read_frame(&rx, 0)) == ESP_OK) {
-            ESP_LOGI(TAG, "rx frame module=0x%02X msg=%u flags=0x%02X cmd=0x%02X len=%u",
-                     rx.frame.module_id, rx.frame.msg_type, rx.frame.flags,
-                     rx.frame.cmd_id, rx.frame.payload_len);
-            if (rx.frame.module_id > 1) s_peer_module_id = rx.frame.module_id;
-            if (rx.frame.cmd_id == POGO_CMD_MODULE_CONFIG &&
-                rx.frame.payload_len > 0 && rx.frame.payload_len < 256 &&
-                !memchr(rx.payload, '\0', rx.frame.payload_len)) {
-                char config_text[256];
-                memcpy(config_text, rx.payload, rx.frame.payload_len);
-                config_text[rx.frame.payload_len] = '\0';
-                cJSON *config = cJSON_ParseWithLength(config_text, rx.frame.payload_len);
-                const cJSON *schema = cJSON_GetObjectItemCaseSensitive(config, "schema");
-                const cJSON *mode = cJSON_GetObjectItemCaseSensitive(config, "transport_mode");
-                const cJSON *package = cJSON_GetObjectItemCaseSensitive(config, "package_transport");
-                const cJSON *pin = cJSON_GetObjectItemCaseSensitive(config, "pin_sha256");
-                /* 取值集合必须与 Pi 侧 TransportPolicy::applyModuleConfig 完全一致，
-                 * 否则会出现「桥板拒了 Pi 本可以接受的配置」——那正是接新模块还得
-                 * 改桥板的原因。两处任一改动都要同步另一处：
-                 *   transport_mode   : fixed_ble | fixed_hotspot_lan
-                 *   package_transport: data | hotspot_lan | http
-                 * 另外 Pi 侧明确允许 2 种业务 lane × 3 种包通道的**全部六种组合**，
-                 * 因此桥板不再加额外的组合限制（旧的 combo_valid 会把
-                 * fixed_hotspot_lan + hotspot_lan 这种合法组合拒掉）。 */
-                const bool valid = cJSON_IsObject(config) && cJSON_IsString(schema) &&
-                    strcmp(schema->valuestring, "module-transport-v1") == 0 &&
-                    cJSON_IsString(mode) &&
-                    (!strcmp(mode->valuestring, "fixed_ble") || !strcmp(mode->valuestring, "fixed_hotspot_lan")) &&
-                    cJSON_IsString(package) &&
-                    (!strcmp(package->valuestring, "data") ||
-                     !strcmp(package->valuestring, "hotspot_lan") ||
-                     !strcmp(package->valuestring, "http"));
-                const cJSON *adapter = cJSON_GetObjectItemCaseSensitive(config, "business_adapter");
-                const cJSON *cfg_instance = cJSON_GetObjectItemCaseSensitive(config, "module_instance");
-                const cJSON *https_port = cJSON_GetObjectItemCaseSensitive(config, "https_port");
-                const cJSON *pkg_available = cJSON_GetObjectItemCaseSensitive(config, "package_available");
-                /* 透传字段只做结构性校验，**不认取值**：桥板不认识具体产品，
-                 * 所以 adapter 叫什么、端口多少、instance 用什么前缀都不影响
-                 * 接受与否。任一透传字段格式非法就整帧拒绝，不把半截配置传给 Pi。 */
-                const bool adapter_ok = !adapter
-                    || (cJSON_IsString(adapter)
-                        && valid_module_ident(adapter->valuestring, sizeof(s_module_adapter)));
-                const bool instance_ok = !cfg_instance
-                    || (cJSON_IsString(cfg_instance)
-                        && valid_module_ident(cfg_instance->valuestring, sizeof(s_module_instance)));
-                bool port_ok = true;
-                int port_value = 0;
-                if (https_port) {
-                    port_ok = cJSON_IsNumber(https_port)
-                        && https_port->valuedouble >= 1.0 && https_port->valuedouble <= 65535.0
-                        && https_port->valuedouble == (double)(int)https_port->valuedouble;
-                    if (port_ok) port_value = (int)https_port->valuedouble;
+        const TickType_t det_now = xTaskGetTickCount();
+        if (det_now - last_det_tick >= pdMS_TO_TICKS(1000)) {
+            last_det_tick = det_now;
+            for (int i = 0; i < BRIDGE_SLOT_COUNT; ++i) {
+                if (g_slots[i].ctx == NULL) continue;
+                const int det = gpio_get_level((gpio_num_t)g_slots[i].ctx->config.det.gpio_num);
+                if (det != last_det[i]) {
+                    last_det[i] = det;
+                    ESP_LOGI(TAG, "slot%d DET: GPIO%d level=%d (%s)", i,
+                             g_slots[i].ctx->config.det.gpio_num, det,
+                             det == 0 ? "模块已插入" : "未插入");
                 }
-                const bool pkg_available_ok = !pkg_available || cJSON_IsBool(pkg_available);
-                if (valid && adapter_ok && instance_ok && port_ok && pkg_available_ok) {
-                    s_module_has_adapter = adapter != NULL;
-                    if (s_module_has_adapter)
-                        strlcpy(s_module_adapter, adapter->valuestring, sizeof(s_module_adapter));
-                    s_module_has_instance = cfg_instance != NULL;
-                    if (s_module_has_instance)
-                        strlcpy(s_module_instance, cfg_instance->valuestring,
-                                sizeof(s_module_instance));
-                    s_module_https_port = port_value;
-                    s_module_has_package_available = pkg_available != NULL;
-                    s_module_package_available = cJSON_IsTrue(pkg_available);
-                    strlcpy(s_module_transport_mode, mode->valuestring, sizeof(s_module_transport_mode));
-                    strlcpy(s_module_package_transport, package->valuestring, sizeof(s_module_package_transport));
-                    // 指纹缺失时清空而不是沿用上一块模块的：Pi 侧会把空值
-                    // 当成「未登记」去拒绝 LAN 会话，比拿错指纹去连安全。
-                    if (cJSON_IsString(pin) && strlen(pin->valuestring) == 64) {
-                        strlcpy(s_module_pin_sha256, pin->valuestring, sizeof(s_module_pin_sha256));
-                    } else {
-                        s_module_pin_sha256[0] = '\0';
-                    }
-                    s_module_config_valid = true;
-                    ESP_LOGI(TAG, "module transport config accepted mode=%s package=%s pin=%s adapter=%s port=%d instance=%s",
-                             s_module_transport_mode, s_module_package_transport,
-                             s_module_pin_sha256[0] ? s_module_pin_sha256 : "(none)",
-                             s_module_has_adapter ? s_module_adapter : "(none)",
-                             s_module_https_port,
-                             s_module_has_instance ? s_module_instance : "(none)");
-                } else {
-                    s_module_config_valid = false;
-                    s_module_pin_sha256[0] = '\0';
-                    // 换模块时不能沿用上一块的透传值，否则会拿旧身份去 attach。
-                    s_module_has_adapter = false;
-                    s_module_adapter[0] = '\0';
-                    s_module_has_instance = false;
-                    s_module_instance[0] = '\0';
-                    s_module_https_port = 0;
-                    s_module_has_package_available = false;
-                    s_module_package_available = false;
-                    ESP_LOGW(TAG, "reject invalid module transport configuration frame");
-                    (void)pbr_send_frame(3, "invalid module transport configuration");
-                }
-                cJSON_Delete(config);
-            }
-        }
-        /* 诊断：read_frame 既非 TIMEOUT 也非 NO_DATA，才说明收到了字节但解析失败
-         * （CRC/长度/状态机）。NO_DATA 是 ticks_to_wait=0 时的正常空转返回。 */
-        if (read_rc != ESP_ERR_TIMEOUT && read_rc != ESP_ERR_LINKIT_NO_DATA) {
-            ESP_LOGW(TAG, "linkit_read_frame rc=%s", esp_err_to_name(read_rc));
-        }
-
-        const linkit_state_t linkit_state = linkit_get_state();
-        if (linkit_state != last_linkit_state) {
-            if (linkit_state != LINKIT_STATE_WIRED && s_module_config_valid) {
-                ESP_LOGI(TAG, "LinkIt left wired state; discard cached module transport config");
-                s_module_config_valid = false;
-                s_module_pin_sha256[0] = '\0';
-            }
-            last_linkit_state = linkit_state;
-        }
-
-        if (linkit_get_state() == LINKIT_STATE_WIRED) {
-            TickType_t now = xTaskGetTickCount();
-            if ((now - last_hb_tick) >= pdMS_TO_TICKS(POGO_HEARTBEAT_MS)) {
-                last_hb_tick = now;
-                linkit_frame_t hb = {
-                    .module_id   = POGO_HOST_MODULE_ID,
-                    .msg_type    = LINKIT_MSG_STREAM,
-                    .flags       = LINKIT_FLAG_NONE,
-                    .cmd_id      = POGO_CMD_KEEPALIVE,
-                    .seq         = 0,
-                    .payload     = NULL,
-                    .payload_len = 0,
-                };
-                (void)linkit_write_frame(&hb, 0);
             }
         }
 
-        /* Battery telemetry is independent of module presence: the pack powers
-         * the whole terminal, not just the plug-in module. */
+        for (int i = 0; i < BRIDGE_SLOT_COUNT; ++i) pump_slot(&g_slots[i]);
+
         const TickType_t battery_now = xTaskGetTickCount();
         if ((battery_now - last_battery_tick) >= pdMS_TO_TICKS(PBRIDGE_BATTERY_MS)) {
             last_battery_tick = battery_now;
@@ -668,111 +812,13 @@ static void linkit_task(void *arg)
             const int battery_len = snprintf(battery_event, sizeof(battery_event),
                 "{\"event\":\"battery\",\"uptime_ms\":%lld,\"battery\":%s}",
                 (long long)(esp_timer_get_time() / 1000), battery);
-            if (battery_len > 0 && (size_t)battery_len < sizeof(battery_event))
+            if (battery_len > 0 && (size_t)battery_len < sizeof(battery_event)) {
+                g_active = &g_slots[0];
                 (void)pbr_send_frame(1, battery_event);
-        }
-
-        linkit_link_status_t pbr_status = {0};
-        const bool status_valid = linkit_get_link_status(&pbr_status) == ESP_OK;
-        const bool linkit_wired = status_valid
-            && pbr_status.wired_state == LINKIT_FLOW_S4_DUAL_MODE_RUNTIME;
-        // DET 只是辅助信号：单根检测线在实机上会抖（杜邦线/触点接触电阻），
-        // 一抖就清掉 module_config 并补发 detach，Pi 侧会话被反复打成
-        // contact_detached。LinkIt 明确处于 wired 运行态时模块一定在位，
-        // 此时以链路状态为准；真拔出会让 LinkIt 掉线，wired 也随之消失。
-        const bool det_low = gpio_get_level(POGO_PIN_DET) == 0;
-        const bool contact_present = det_low || linkit_wired;
-        // 模块指纹原料只在握手拿得到 MAC 时有效；MAC 全零说明对端没报身份，
-        // 此时必须当作"无指纹"，而不是拿零 MAC 去算出一个看似合法的 uid。
-        if (status_valid) {
-            bool mac_nonzero = false;
-            for (size_t i = 0; i < sizeof(s_module_mac); ++i)
-                if (pbr_status.peer_mac[i]) { mac_nonzero = true; break; }
-            if (mac_nonzero) {
-                memcpy(s_module_mac, pbr_status.peer_mac, sizeof(s_module_mac));
-                memset(s_module_type, 0, sizeof(s_module_type));
-                strncpy(s_module_type, pbr_status.module_type, sizeof(s_module_type) - 1);
-                s_module_identity_valid = true;
-            } else {
-                s_module_identity_valid = false;
-            }
-        }
-        // Once a module has been identified, a LinkIt recovery/temporary status
-        // failure is not a physical eject. Report detach from debounced DET.
-        const bool attached = contact_present && (pbr_attached || linkit_wired);
-        const TickType_t pbr_now = xTaskGetTickCount();
-        if (contact_present) removal_since = 0;
-        else if (!removal_since) removal_since = pbr_now;
-        if (!contact_present) {
-            s_module_config_valid = false;
-            s_module_pin_sha256[0] = '\0';
-            // 下一块模块可能不同，不能沿用上一块的指纹。
-            s_module_identity_valid = false;
-        }
-        /* 模块通常先于 PBR 握手接入：那时 attach 只能是明文，Pi 端会丢弃。
-         * 握手完成后补发一次加密 attach，否则 Pi 永远不知道模块在位。 */
-        static bool s_last_authenticated;
-        const bool auth_now = pbr_secure_authenticated();
-        if (auth_now && !s_last_authenticated && contact_present) {
-            if (pbr_send_link_event(true, PBRIDGE_MODULE_ID)) {
-                pbr_attached = true; s_contact_attached = true;
-                last_pbr_announce_tick = pbr_now;
-                ESP_LOGI(TAG, "re-announce attach after handshake");
-            }
-        }
-        s_last_authenticated = auth_now;
-        if (attached && (!pbr_attached ||
-            (pbr_now - last_pbr_announce_tick) >= pdMS_TO_TICKS(PBRIDGE_ANNOUNCE_MS))) {
-            /* LinkIt status.module_id is the peer's generic LinkIt type (1),
-             * not the Pi product/profile ID. Map this tested module explicitly. */
-            /* 透传模块自报的 product_id；只有通用类型(1)才回退编译期配置。
-             * 这样适配新模块不再需要改桥板固件。 */
-            pbr_module_id = (s_peer_module_id > 1) ? s_peer_module_id : PBRIDGE_MODULE_ID;
-            if (pbr_send_link_event(true, pbr_module_id)) {
-                pbr_attached = true; s_contact_attached = true;
-                last_pbr_announce_tick = pbr_now;
-            }
-        } else if (!contact_present && pbr_attached &&
-                   (pbr_now - removal_since) >= pdMS_TO_TICKS(100)) {
-            if (pbr_send_link_event(false, pbr_module_id)) {
-                pbr_attached = false; s_contact_attached = false;
             }
         }
 
         vTaskDelay(pdMS_TO_TICKS(10));
-
-        TickType_t now_tick = xTaskGetTickCount();
-        if ((now_tick - last_log_tick) < pdMS_TO_TICKS(2000)) {
-            continue;
-        }
-        last_log_tick = now_tick;
-
-        ESP_LOGI(TAG, "state: DET=%d contact=%d attached=%d config_valid=%d auth=%d",
-                 (int)gpio_get_level(POGO_PIN_DET), (int)contact_present,
-                 (int)pbr_attached, (int)s_module_config_valid,
-                 (int)pbr_secure_authenticated());
-        linkit_link_status_t st = {0};
-        if (linkit_get_link_status(&st) != ESP_OK) {
-            ESP_LOGW(TAG, "[LINK] status unavailable");
-            continue;
-        }
-
-        if (st.wired_state == LINKIT_FLOW_S4_DUAL_MODE_RUNTIME) {
-            if (!logged_wired) {
-                ESP_LOGI(TAG, "==== HANDSHAKE OK -> WIRED ====");
-                logged_wired = true;
-            }
-            ESP_LOGI(TAG, "[LINK] %s peer=%02X:%02X:%02X:%02X:%02X:%02X type=%s id=0x%02X mtu=%u",
-                     flow_state_label(st.wired_state),
-                     st.peer_mac[0], st.peer_mac[1], st.peer_mac[2],
-                     st.peer_mac[3], st.peer_mac[4], st.peer_mac[5],
-                     st.module_type, st.module_id, st.active_mtu);
-        } else if (st.wired_state != last_wired) {
-            ESP_LOGW(TAG, "[LINK] %s -> %s  waiting for handshake",
-                     flow_state_label(last_wired), flow_state_label(st.wired_state));
-            logged_wired = false;
-        }
-        last_wired = st.wired_state;
     }
 }
 
@@ -786,8 +832,28 @@ void app_main(void)
     pbr_init();
     ESP_ERROR_CHECK(init_nvs());
 
-    linkit_host_config_t config = LINKIT_HOST_CONFIG_DEFAULT();
-    ESP_ERROR_CHECK(linkit_host_install(&config));
+    /* 两个模块槽：各自独立的 linkit 上下文、串口、DET 引脚。 */
+    for (int i = 0; i < BRIDGE_SLOT_COUNT; ++i) {
+        g_slots[i].slot_id = i;
+        g_slots[i].pbr_module_id = PBRIDGE_MODULE_ID;
+        linkit_host_config_t cfg = LINKIT_HOST_CONFIG_DEFAULT();
+        if (i == 0) {
+            cfg.uart.uart_port = POGO_UART_NUM;
+            cfg.uart.tx_gpio = POGO_PIN_TX;
+            cfg.uart.rx_gpio = POGO_PIN_RX;
+            cfg.det.gpio_num = POGO_PIN_DET;
+        } else {
+            cfg.uart.uart_port = POGO2_UART_NUM;
+            cfg.uart.tx_gpio = POGO2_PIN_TX;
+            cfg.uart.rx_gpio = POGO2_PIN_RX;
+            cfg.det.gpio_num = POGO2_PIN_DET;
+        }
+        g_slots[i].ctx = linkit_ctx_create(&cfg);
+        if (g_slots[i].ctx == NULL) abort();
+        ESP_ERROR_CHECK(linkit_ctx_install(g_slots[i].ctx, &cfg));
+        ESP_LOGI(TAG, "slot%d ready: uart%d TX=GPIO%d RX=GPIO%d DET=GPIO%d", i,
+                 (int)cfg.uart.uart_port, cfg.uart.tx_gpio, cfg.uart.rx_gpio, cfg.det.gpio_num);
+    }
 
     BaseType_t ok = xTaskCreate(linkit_task, "linkit_service",
                                 LINKIT_TASK_STACK_BYTES, NULL,
@@ -797,8 +863,9 @@ void app_main(void)
         return;
     }
 
-    ESP_LOGI(TAG, "pogo host ready: TX=GPIO%d RX=GPIO%d DET=GPIO%d",
-             POGO_PIN_TX, POGO_PIN_RX, POGO_PIN_DET);
+    ESP_LOGI(TAG, "pogo host ready: slot0 TX=GPIO%d RX=GPIO%d DET=GPIO%d | slot1 TX=GPIO%d RX=GPIO%d DET=GPIO%d",
+             POGO_PIN_TX, POGO_PIN_RX, POGO_PIN_DET,
+             POGO2_PIN_TX, POGO2_PIN_RX, POGO2_PIN_DET);
     /* The fuel gauge is optional: an unpopulated part must not stop the bridge. */
     ESP_ERROR_CHECK_WITHOUT_ABORT(max17043_start());
     /* PBR secure v1：测试身份；Pi 侧配对公钥后才可能握手成功。 */

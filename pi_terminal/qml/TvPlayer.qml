@@ -257,6 +257,13 @@ Item {
         if (virtualKeyboard.visible) virtualKeyboard.hide()
         else { searchField.forceActiveFocus(); keyboardRequested() }
     }
+    // 点输入框时用：只负责「让它出现」，不切换。原来那个键盘按钮是切换语义，
+    // 点输入框时如果键盘已经开着会被关掉，体验很怪。
+    function showKeyboard() {
+        if (!virtualKeyboard) return
+        searchField.forceActiveFocus()
+        if (!virtualKeyboard.visible) keyboardRequested()
+    }
 
     function buildChannelModel() {
         const query = searchText.trim().toLowerCase()
@@ -487,28 +494,25 @@ Item {
                     }
                 }
 
-            // ── 搜索栏：键盘按钮 + 搜索框（全屏时隐藏）──
+            // ── 搜索栏：搜索框（全屏时隐藏）──
+            // 左侧原来有一个专门的键盘按钮；现在与项目其它输入框统一：
+            // 点输入框本身弹键盘（CarField.keyboardRequested），那个按钮删掉，
+            // 腾出来的位置直接给输入框。
         RowLayout {
             objectName: "tvSearchBar"
             visible: !root.fullscreen
             Layout.fillWidth: true
             spacing: Theme.gap * 0.5
 
-            // 本模块专用键盘图标（不影响 DOCK 栏用的全局 keyboard 图标）
-            IconButton {
-                objectName: "tvKeyboardButton"
-                iconName: "keyboard_tv"
-                label: I18n.t("打开屏幕键盘")
-                implicitWidth: Theme.hit
-                implicitHeight: Theme.hit
-                onClicked: root.toggleKeyboard()
-            }
             CarField {
                 id: searchField
                 objectName: "tvSearchField"
                 Layout.fillWidth: true
                 placeholderText: I18n.t("搜索节目")
                 onTextChanged: root.searchText = text
+                // 点输入框就出键盘，与设置页等处的输入框行为一致。
+                // 不用 activeFocusChanged：那种写法在失去焦点时也会触发。
+                onKeyboardRequested: root.showKeyboard()
             }
             IconButton {
                 objectName: "tvSearchClear"

@@ -36,7 +36,7 @@ Rectangle {
     border.color: "#aab5c4"
     border.width: 1
     Accessible.role: Accessible.Pane
-    Accessible.name: qsTr("网页滚动摇杆：拖动以滚动当前网页区域")
+    Accessible.name: I18n.t("网页滚动摇杆：拖动以滚动当前网页区域")
 
     function reset() {
         held = false; axisX = 0; axisY = 0

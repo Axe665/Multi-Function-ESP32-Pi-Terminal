@@ -2,7 +2,7 @@
 
 > 2026-12-04 审计后修订：见文末变更记录
 
-**版本 1.3 · 2026-12-04**
+**版本 1.5 · 2026-12-09**
 
 本文档取代此前的 `settings-density-spec.md` 与 `settings-ui-spec.md`。两份旧文档已删除，
 其中的数值（15/16px 字阶、24px 行图标、72px 带描述行高）与现在的实现不符。
@@ -51,34 +51,62 @@ SettingsPage                      ← 分类导航（左栏）+ 顶栏分段 + �
        └─ SettingsHint            ← 卡片外的一句后果说明
 ```
 
-### 2.1 13 个分类
+### 2.1 15 个分类
+
+> **顺序即索引**：`SettingsPage.defaultCategories`、`Main.settingsCategoryKeys`、
+> 审计入口的 `--preview-panel settings-sub-<key>` 三处必须同序同长。
+> 这个坑踩过两次（漏 `data`、漏 `battery`），错一位后面全部落到隔壁分类。
 
 | # | 分类 | key | 图标 | 分段 |
 |---|---|---|---|---|
 | 0 | 网络 | network | `s_wifi` | WiFi / 联网权限 / 热点 / 边与云 |
-| 1 | 显示 | display | `s_display_settings` | 界面比例 / 大字号 |
-| 2 | 个性化 | personal | `s_palette` | 导航 / 壁纸与不透明度 / 语言 / 动画 / **颜色** |
+| 1 | 显示 | display | `s_display_settings` | 界面比例 / 大字号 / 语言 |
+| 2 | 个性化 | personal | `s_palette` | 导航 / 壁纸与不透明度 / 动画 / **颜色** |
 | 3 | 声音 | sound | `s_volume` | 音量 / 语音播报 / 音色 |
 | 4 | 时间 | time | `s_schedule` | 校时 / 报时 |
 | 5 | 天气 | weather | `s_cloud` | 数据源 / 接口 |
 | 6 | 浏览器 | browser | `s_language` | 偏好 / 过滤 / Cookie |
-| 7 | 用户 | user | `s_manage_accounts` | 我的账户 / 安全 / 其他用户 / 数据 / 高级 |
-| 8 | 智能建议 | advice | `s_psychology` | 运行状态 / 本地 AI / 来源说明 |
-| 9 | 安全 | security | `s_shield` | 锁屏 / 数据与保留 / 出端与证书 |
-| 10 | 开发者 | developer | `s_code` | Runtime / Logs / Safety |
-| 11 | 设备与模块 | devices | `s_extension` | 模块 / 配对 / 绑定 / 诊断 |
-| 12 | 关于本机 | about | `s_info` | 本机 / 设备信息 / 软件与更新 |
+| 7 | 用户 | user | `s_manage_accounts` | 我的账户 / 安全 / 其他用户 / 高级 |
+| 8 | 智能建议 | advice | `s_psychology` | 模型 / 播报 / 出网 / 云端 / 运行状态 |
+| 9 | 安全 | security | `s_shield` | 锁屏 / 联网权限 |
+| 10 | 数据 | data | `s_database` | 保留期限 / 用户数据 / 建议数据 |
+| 11 | 开发者 | developer | `s_code` | Performance / Diagnostics / State / Logs / Safety |
+| 12 | 电池 | battery | `s_battery_low` | 概览 / 提醒 |
+| 13 | 设备与模块 | devices | `s_extension` | 模块 / 配对 / 绑定 / 诊断 |
+| 14 | 关于本机 | about | `s_info` | 本机 / 设备信息 / 软件与更新 |
 
 访客（guest）只看到「设备与模块」一个分类。该分类在左栏显示短名「设备」（`shortTitle`），
 其余分类用完整 title。
 
-### 2.2 双导航模式
+### 2.2 三套导航模式
 
-`split`（左栏 + 右栏）与 `list`（全屏列表）。持久化键：
+| 模式 | 形态 | 持久化值 |
+|---|---|---|
+| `split` | 左栏分类 + 右栏内容 | `split` |
+| `list` | 全屏一列分类行，点进滑入内容 | `list` |
+| `card` | 全屏两列分类卡片，每行两块 | `card` |
 
-- `layout/settings-mode`
-- `layout/settings-row`
-- `layout/settings-pane`
+后两者是同一层的两种总览排布，共用「总览 → 滑入详情」那套结构（`overviewMode`），
+只是排布不同。代码里判断「现在是不是总览层」一律用 `overviewMode`，
+不要再拿 `listMode` 当同义词——加第三种布局时那两个分支就会漏掉。
+
+**卡片总览规格**（`layoutMode === "card"`）：
+
+| 项 | 值 | 说明 |
+|---|---|---|
+| 列数 | 2 | 固定，不随宽度变；1024 下每卡约 490 宽 |
+| 卡片高 | 104（`cardRowHeight`） | 一屏看得到 4 行 8 个分类 |
+| 圆角 | `shapeLarge` 16 | 卡片级容器，不用行级的 `shapeMedium` |
+| 图标 | 32 | 列表模式的分类图标是 28；104 高的卡里 28 显小，32 是折中 |
+| 标题 | `body` 18 | 与列表模式一致 |
+| 摘要 | `fontDesc` 17 + `descShort` | 卡片专用短摘要（4–6 字）。列表模式仍用 `desc`，两套文案分开维护 |
+| 奇数张 | 保持半宽，右边留白 | 卡片尺寸一致比填满重要；访客只有 1 个分类也是半宽 |
+
+持久化键：
+
+- `layout/settings-mode`（`split` / `list` / `card`）
+- `layout/settings-row`（只影响 `list`；`split` 与 `card` 下置灰）
+- `layout/settings-pane`（只影响 `split`；`list` 与 `card` 下置灰）
 
 导航模式归「个性化 → 导航」管。
 
@@ -224,6 +252,7 @@ SettingsSection {
     trailingText: ""                   // 标题行右侧文字
     trailingColor: Theme.foreground
     trailingIcon: ""                   // 标题行右侧图标（40×40 热区）
+    trailingIconRotation: 0            // 折叠箭头：0 收起（指向右）/ 90 展开（指向下）
     trailingEnabled: true
     onTrailingClicked: {}
 }
@@ -377,6 +406,13 @@ CPU 由 3.6–3.7% 升到 3.9–4.0%（**+0.3%**）；RSS 差值落在启动抖�
 9. **行尾动作统一 48×48**，与上下行排成一条竖线。
 10. **弹层位置**：下拉贴触发控件下方右对齐；模态选择器居中 + dim。
 11. **页内不出现文字按钮**：这是终态目标——除表单提交外，设置页不应再有 `CarButton`。
+12. **折叠只收下游**（2026-12-09）：开关关掉后收起它控制的子项；**并列开关不得被埋**——
+    「自动播报」关掉只收「间隔」「级别」，不能把不依赖它的「手动提建议后播报」一起折进去。
+    折叠态必须留摘要，且摘要走 `value`（§1：状态是数据不是句子），不许写成标题下的灰小字。
+    手动折叠状态持久化；拨对应开关把它重置回派生值（开→展开，关→收起），之后仍可手改。
+13. **折叠箭头的位置**：行级折叠用 `SettingsRowAction` + `glyphRotation`（图标 `s_chevron_right`，
+    收起 0° / 展开 90°）；卡片级折叠用 `SettingsSection.trailingIcon` + `trailingIconRotation`。
+    卡片标题行一旦有 trailing 就固定 48 高，展开时也保留箭头，不要让它随折叠态忽高忽低。
 
 ---
 
@@ -389,6 +425,26 @@ CPU 由 3.6–3.7% 升到 3.9–4.0%（**+0.3%**）；RSS 差值落在启动抖�
 4. 数值带单位（`65%`、`15 分钟`、`365 天`）。
 5. 开发者分类**全部英文**（分段名、行标题、状态值、按钮、提示）；其余分类中文。
 6. 英文模式下缺翻译键会回落中文，新增文案必须同时补 `I18n.qml`。
+
+### 8.7 英文模式自查
+
+改完文案先跑扫描，别靠肉眼：
+
+```bash
+python3 /tmp/scan_qml.py qml/*.qml        # 输出 {missing:[], hard:[]}
+```
+
+- `missing`：走了 `I18n.t` 但字典缺键 —— **必须为 0**
+- `hard`：硬编码中文 —— 逐条判断，正则/协议字段/演示数据/用户数据不算漏译
+
+两条硬规则：
+
+1. **整句优先**。`t()` 在精确命中之后还有一层「长度降序子串替换」兜底，
+   它会拿词表里的短词去替换句子内部，所以整句没词条时不会干净地露出中文，
+   而是变成「已选 2 people」这种混排 —— 比纯中文更难读。新文案一律补整句。
+2. **不要用 `qsTr()`**。项目没有 lrelease / `.qm` 流程，`qsTr()` 在英文模式下
+   永远返回中文。界面文案只有 `I18n.t()` 一条路，C++ 侧对应 `i18n::t()`
+   （词表在 `src/i18n/Translations.cpp`，与 QML 措辞必须一致）。
 
 ---
 
@@ -486,7 +542,9 @@ M3 的落地差异见 `material-design-3-reference.md`。
 | 下拉弹在左上角 | `mapToItem` 写成了属性绑定 | 改到 `aboutToShow` 里现算 |
 | 下拉文字被省略 | 隐式宽度少算内边距 | `implicitWidth` 里带上左右 margin + 箭头宽 |
 | 图标变成拼图 | 新图标没登记 `available` | 补 `MaterialIcon.available` + 双份 svg |
-| 中文文案在英文模式显示中文 | 没补 `I18n.words` | 补词条 |
+| 中文文案在英文模式显示中文 | 没补 `I18n.words` | 补词条（见 §8.7 的扫描脚本） |
+| 英文模式「一半英文一半中文」 | 整句没进字典，`t()` 的**子串替换兜底**把句子拆着替换了（如「已选 2 人」→「已选 2 people」） | 补整句词条，别依赖替换 |
+| 某页英文模式下永远是中文 | 用了 `qsTr()`，但项目没有 lrelease 流程、没有 `.qm` 文件 | 一律改 `I18n.t()` |
 | 新页面里发信号后宿主毫无反应、日志无报错 | 宿主实例上没写 `onXxx`（页面有 `signal xxxRequested`，但 `Main.qml`/上级页只实例化没接线） | 在宿主实例上补 `onXxxRequested: …`；搬页/改名后立刻点一遍。真实案例：关于本机改名、开发者页桥板输入框 |
 | 打开某个设置分类就报 `binding loop` | `SettingsPage.qml:360-362` 的 Loader 用 `item.implicitHeight` 绑高度，页面又反向依赖 Loader/父高度（填充型页面最易触发） | 页面根不要绑定 `parent.height`；填充型页面让 `implicitHeight` 为 0，由 Loader 的 `Math.max(content.height, Theme.hit * 4)` 兜底 |
 
@@ -500,3 +558,5 @@ M3 的落地差异见 `material-design-3-reference.md`。
 | 1.1 | 2026-12-04 | 新增 §6.6 性能监控浮层：位置四档/两档尺寸、GPU 双平台探测与降频策略、触摸穿透、关闭零定时器 |
 | 1.2 | 2026-12-04 | 按实现校正：显示分段为「界面比例 / 大字号」，声音分段为「音量 / 语音播报 / 音色」；§10 改写为当前两个 UI 测试 FAILED 的事实（不再写「1 个已知错误」）；§11.2/§12 补「宿主没接 `onXxx`」与 Loader 高度 `binding loop` 两条真实踩坑 |
 | 1.3 | 2026-12-04 | 补两套分组组件的边界说明 |
+| 1.4 | 2026-12-09 | 新增折叠能力：`SettingsSection.trailingIconRotation`；§7 补第 12 条（折叠只收下游、并列开关不许埋、摘要进 value、手动态持久化并在拨开关时重置）与第 13 条（行级用 `SettingsRowAction.glyphRotation`、卡片级用 `trailingIcon`，标题行固定 48 高） |
+| 1.5 | 2026-12-09 | §2.2 改为三套导航模式（`split` / `list` / `card` 两列卡片），补卡片总览规格表（列数、卡高 104、图标 32、`descShort` 短摘要、奇数张保持半宽）；分类图标统一取 `Theme.categoryAccents`，并把漏登记的 personal / sound / data / devices 四色补齐 |

@@ -62,9 +62,9 @@ Item {
         failureCount++
         if (failureCount >= maxRetries) {
             faulted = true
-            // 直接用 Strings.t：root.translate 是 var 属性，qmllint 会把它
+            // 直接用 I18n.t：root.translate 是 var 属性，qmllint 会把它
             // 当成「可能是方法」的可变属性告警；这里只是取文案，没必要绕。
-            errorText = Strings.t("网页滚动不可用：注入脚本无响应，点此重试或刷新页面", root.language)
+            errorText = I18n.t("网页滚动不可用：注入脚本无响应，点此重试或刷新页面")
             stop()
         } else {
             retryTimer.interval = 350 * failureCount
