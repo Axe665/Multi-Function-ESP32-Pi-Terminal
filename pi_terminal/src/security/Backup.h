@@ -3,6 +3,7 @@
 #include "security/UserDatabase.h"
 
 #include <QJsonObject>
+#include <QMap>
 #include <QString>
 #include <QVector>
 
@@ -36,7 +37,9 @@ constexpr int kMinPassword = 8;
 // v1：只有 365 天聚合 history。
 // v2：增加 module_records，history 仍是 365 天聚合。
 // v3：history 改为全部原始分钟桶，恢复时是完整快照。
-constexpr int kFormatVersion = 3;
+// v4：增加建议历史与绑定设备。
+// v5：增加用户目录下的明文数据文件（便签、画图草稿），恢复时写回原路径。
+constexpr int kFormatVersion = 5;
 
 enum class Result {
     Ok,
@@ -49,6 +52,8 @@ enum class Result {
 };
 
 QString describe(Result result);
+// 备份文件里记录 schema 标识；后台任务拼 JSON 时要用同一个。
+QString schemaFor(int version);
 // 稳定错误码：QML 用它做本地化，不依赖 describe() 的英文。
 QString code(Result result);
 
@@ -60,15 +65,22 @@ struct Snapshot {
     QString userId;
     QVector<UserDatabase::HistoryBucket> history;
     QVector<UserDatabase::ModuleRecord> records;
+    QVector<UserDatabase::AdviceRow> advice;              // v4
+    QVector<UserDatabase::BoundDevice> boundDevices;      // v4
+    // v5：用户目录 files/ 下的数据文件（文件名 → 文本内容），恢复时由调用方写回。
+    QMap<QString, QString> files;
 };
 
 // 备份当前打开的用户库到 path。password 由用户提供，不落盘。
-Result create(const UserDatabase &database, const QString &path, const QString &password);
+// files 是用户目录下要一并备份的文本文件（便签、画图草稿），v5 起写入备份。
+Result create(const UserDatabase &database, const QString &path, const QString &password,
+              const QMap<QString, QString> &files = {});
 
 // 从 path 恢复进当前打开的用户库。
 // 恢复前会校验备份里的 userId 与当前会话一致，防止串档。
+// filesOut 非空时，把备份里的 v5 文件段交给调用方写回用户目录。
 Result restore(UserDatabase *database, const QString &path, const QString &password,
-               const QString &expectedUserId);
+               const QString &expectedUserId, QMap<QString, QString> *filesOut = nullptr);
 
 // ---- 后台任务使用的低层原语 ----
 // seal/open 不碰数据库，可以放到 worker 线程。
@@ -84,6 +96,8 @@ Result apply(UserDatabase *database, const Snapshot &snapshot);
 // JSON 行转换：后台任务分块导出和同步 create 共用。
 QJsonObject historyToJson(const UserDatabase::HistoryBucket &bucket);
 QJsonObject recordToJson(const UserDatabase::ModuleRecord &record);
+QJsonObject adviceToJson(const UserDatabase::AdviceRow &row);
+QJsonObject boundDeviceToJson(const UserDatabase::BoundDevice &device);
 
 }  // namespace Backup
 

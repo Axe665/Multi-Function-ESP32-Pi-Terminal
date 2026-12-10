@@ -193,6 +193,10 @@ public:
     QVector<AdviceRow> queryRecentAdvice(int limit = 50) const;
     // 宿主写库前去重：同规则/同指标在 sinceMs 之后是否已有记录。
     bool hasRecentAdvice(const QString &ruleId, const QString &metric, qint64 sinceMs) const;
+    // 全量建议（备份导出用）。按时间升序，恢复后顺序稳定。
+    QVector<AdviceRow> allAdvice() const;
+    // 清空建议历史（备份恢复 v4 覆盖前调用）；返回是否执行成功。
+    bool clearAdvice();
     // 建议历史保留期（默认 365 天）；返回删除行数。
     int pruneAdvice(qint64 nowMs, int retentionDays = 365) const;
 
@@ -274,6 +278,8 @@ public:
     QVector<ModuleRecord> latestModuleRecords() const;
     bool clearModuleRecords();
     bool restoreModuleRecord(const ModuleRecord &record);
+    // 备份恢复 v4：建议历史的全量写回（事务内调用）。
+    bool restoreAdvice(const AdviceRow &row);
     // 备份恢复：同一事务内清空并写回，失败整体回滚。
     bool replaceModuleRecords(const QVector<ModuleRecord> &records);
 
@@ -291,6 +297,8 @@ public:
     bool replaceModuleRecordsInTransaction(const QVector<ModuleRecord> &records);
     bool clearModuleRecordsInTransaction();
     bool clearHistoryInTransaction();
+    bool clearAdviceInTransaction();
+    bool clearBoundDevicesInTransaction();
 
     // 清空当前用户的全部时序数据：module_history、module_records、旧三表与 audit。
     // 账户、密钥、模块 kv 保留；供“清空本用户数据”使用，单事务提交。
@@ -314,6 +322,8 @@ public:
     };
     // 幂等：已存在则更新 module_id/label/last_seen/auto_connect，不动 bound_at
     // 与 first_bound_by（首位绑定时间不允许被重连改写）。
+    // 备份恢复 v4：绑定设备的全量写回（事务内调用）。
+    bool restoreBoundDevice(const BoundDevice &device);
     bool upsertBoundDevice(const BoundDevice &device);
     QVector<BoundDevice> boundDevices() const;
     bool boundDevice(const QString &deviceUid, BoundDevice *out) const;

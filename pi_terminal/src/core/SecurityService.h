@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QHash>
+#include <QMap>
 #include <QPair>
 #include <QVector>
 
@@ -174,6 +175,11 @@ private:
     bool bridgeAvailable_ = false;
     QString lastMessage_;
     security::BackupJob *backupJob_ = nullptr;
+
+    // 备份 v5：用户目录 files/ 下的数据文件（便签、画图草稿）随备份一起走。
+    QString userFilesDir() const;
+    QMap<QString, QString> collectBackupFiles() const;
+    void writeBackupFiles(const QMap<QString, QString> &files);
     QString lastBackupError_;
     // 绑卡窗口开启时刻（epoch ms）；-1 表示未开启。
     qint64 cardBindingOpenedAtMs_ = -1;

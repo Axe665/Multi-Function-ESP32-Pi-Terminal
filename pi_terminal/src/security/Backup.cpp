@@ -94,14 +94,16 @@ QByteArray openPayload(const QByteArray &body, const QByteArray &key, const QByt
     return QByteArray(reinterpret_cast<const char *>(plain.data()), written + finalLen);
 }
 
+}  // namespace
+
 QString schemaFor(int version) {
     if (version == 1) return QStringLiteral("orange-pi-backup-v1");
     if (version == 2) return QStringLiteral("orange-pi-backup-v2");
     if (version == 3) return QStringLiteral("orange-pi-backup-v3");
+    if (version == 4) return QStringLiteral("orange-pi-backup-v4");
+    if (version == 5) return QStringLiteral("orange-pi-backup-v5");
     return {};
 }
-
-}  // namespace
 
 QString describe(Result result) {
     switch (result) {
@@ -161,6 +163,31 @@ QJsonObject recordToJson(const UserDatabase::ModuleRecord &record) {
         {QStringLiteral("source"), record.source},
         {QStringLiteral("payload"), record.payload},
         {QStringLiteral("valid"), record.valid}};
+}
+
+QJsonObject adviceToJson(const UserDatabase::AdviceRow &row) {
+    return QJsonObject{
+        {QStringLiteral("module_id"), row.moduleId},
+        {QStringLiteral("instance"), row.instance},
+        {QStringLiteral("text"), row.text},
+        {QStringLiteral("risk"), row.risk},
+        {QStringLiteral("confidence"), row.confidence},
+        {QStringLiteral("created_at"), double(row.createdAt)},
+        {QStringLiteral("source"), row.source},
+        {QStringLiteral("rule_id"), row.ruleId},
+        {QStringLiteral("metric"), row.metric}};
+}
+
+QJsonObject boundDeviceToJson(const UserDatabase::BoundDevice &device) {
+    return QJsonObject{
+        {QStringLiteral("device_uid"), device.deviceUid},
+        {QStringLiteral("module_id"), device.moduleId},
+        {QStringLiteral("module_instance"), device.moduleInstance},
+        {QStringLiteral("label"), device.label},
+        {QStringLiteral("first_bound_by"), device.firstBoundBy},
+        {QStringLiteral("bound_at_ms"), double(device.boundAtMs)},
+        {QStringLiteral("last_seen_ms"), double(device.lastSeenMs)},
+        {QStringLiteral("auto_connect"), device.autoConnect}};
 }
 
 Result seal(const QJsonObject &body, const QString &path, const QString &password) {
@@ -288,6 +315,58 @@ Result parse(const QJsonObject &body, int version, Snapshot *snapshot) {
         }
     }
 
+    if (version >= 4) {
+        if (!body.value(QStringLiteral("advice")).isArray()) return Result::CorruptFile;
+        const QJsonArray advice = body.value(QStringLiteral("advice")).toArray();
+        parsed.advice.reserve(advice.size());
+        for (const QJsonValue &value : advice) {
+            if (!value.isObject()) return Result::CorruptFile;
+            const QJsonObject row = value.toObject();
+            UserDatabase::AdviceRow adviceRow;
+            adviceRow.moduleId = row.value(QStringLiteral("module_id")).toInt();
+            adviceRow.instance = row.value(QStringLiteral("instance")).toString();
+            adviceRow.text = row.value(QStringLiteral("text")).toString();
+            adviceRow.risk = row.value(QStringLiteral("risk")).toString();
+            adviceRow.confidence = row.value(QStringLiteral("confidence")).toDouble();
+            adviceRow.createdAt = qint64(row.value(QStringLiteral("created_at")).toDouble());
+            adviceRow.source = row.value(QStringLiteral("source")).toString();
+            adviceRow.ruleId = row.value(QStringLiteral("rule_id")).toString();
+            adviceRow.metric = row.value(QStringLiteral("metric")).toString();
+            if (adviceRow.text.isEmpty() || adviceRow.risk.isEmpty())
+                return Result::CorruptFile;
+            parsed.advice.append(adviceRow);
+        }
+
+        if (!body.value(QStringLiteral("bound_devices")).isArray()) return Result::CorruptFile;
+        const QJsonArray devices = body.value(QStringLiteral("bound_devices")).toArray();
+        parsed.boundDevices.reserve(devices.size());
+        for (const QJsonValue &value : devices) {
+            if (!value.isObject()) return Result::CorruptFile;
+            const QJsonObject row = value.toObject();
+            UserDatabase::BoundDevice device;
+            device.deviceUid = row.value(QStringLiteral("device_uid")).toString();
+            device.moduleId = row.value(QStringLiteral("module_id")).toInt();
+            device.moduleInstance = row.value(QStringLiteral("module_instance")).toString();
+            device.label = row.value(QStringLiteral("label")).toString();
+            device.firstBoundBy = row.value(QStringLiteral("first_bound_by")).toString();
+            device.boundAtMs = qint64(row.value(QStringLiteral("bound_at_ms")).toDouble());
+            device.lastSeenMs = qint64(row.value(QStringLiteral("last_seen_ms")).toDouble());
+            device.autoConnect = row.value(QStringLiteral("auto_connect")).toBool(true);
+            if (device.deviceUid.isEmpty()) return Result::CorruptFile;
+            parsed.boundDevices.append(device);
+        }
+    }
+
+    if (version >= 5) {
+        const QJsonValue filesValue = body.value(QStringLiteral("files"));
+        if (!filesValue.isObject()) return Result::CorruptFile;
+        const QJsonObject files = filesValue.toObject();
+        for (auto it = files.constBegin(); it != files.constEnd(); ++it) {
+            if (!it.value().isString() || it.key().isEmpty()) return Result::CorruptFile;
+            parsed.files.insert(it.key(), it.value().toString());
+        }
+    }
+
     *snapshot = parsed;
     return Result::Ok;
 }
@@ -310,6 +389,13 @@ Result apply(UserDatabase *database, const Snapshot &snapshot) {
             return Result::StorageUnavailable;
         }
     }
+    if (snapshot.version >= 4) {
+        if (!database->clearAdviceInTransaction()
+            || !database->clearBoundDevicesInTransaction()) {
+            database->rollbackRestoreTransaction();
+            return Result::StorageUnavailable;
+        }
+    }
     for (const auto &bucket : snapshot.history) {
         if (!database->restoreHistoryBucket(bucket)) {
             database->rollbackRestoreTransaction();
@@ -324,6 +410,20 @@ Result apply(UserDatabase *database, const Snapshot &snapshot) {
             }
         }
     }
+    if (snapshot.version >= 4) {
+        for (const auto &row : snapshot.advice) {
+            if (!database->restoreAdvice(row)) {
+                database->rollbackRestoreTransaction();
+                return Result::StorageUnavailable;
+            }
+        }
+        for (const auto &device : snapshot.boundDevices) {
+            if (!database->restoreBoundDevice(device)) {
+                database->rollbackRestoreTransaction();
+                return Result::StorageUnavailable;
+            }
+        }
+    }
     if (!database->commitRestoreTransaction()) {
         database->rollbackRestoreTransaction();
         return Result::StorageUnavailable;
@@ -331,7 +431,8 @@ Result apply(UserDatabase *database, const Snapshot &snapshot) {
     return Result::Ok;
 }
 
-Result create(const UserDatabase &database, const QString &path, const QString &password) {
+Result create(const UserDatabase &database, const QString &path, const QString &password,
+              const QMap<QString, QString> &files) {
     if (!database.isOpen()) return Result::StorageUnavailable;
     if (path.isEmpty() || password.size() < kMinPassword) return Result::InvalidArgument;
 
@@ -343,17 +444,32 @@ Result create(const UserDatabase &database, const QString &path, const QString &
     for (const auto &record : database.allModuleRecords())
         records.append(recordToJson(record));
 
+    QJsonArray advice;
+    for (const auto &row : database.allAdvice())
+        advice.append(adviceToJson(row));
+
+    QJsonArray boundDevices;
+    for (const auto &device : database.boundDevices())
+        boundDevices.append(boundDeviceToJson(device));
+
+    QJsonObject fileObject;
+    for (auto it = files.constBegin(); it != files.constEnd(); ++it)
+        fileObject.insert(it.key(), it.value());
+
     const QJsonObject body{
         {QStringLiteral("schema"), schemaFor(kFormatVersion)},
         {QStringLiteral("user_id"), database.openUserId()},
         {QStringLiteral("exported_at"), double(QDateTime::currentMSecsSinceEpoch())},
         {QStringLiteral("history"), history},
-        {QStringLiteral("records"), records}};
+        {QStringLiteral("records"), records},
+        {QStringLiteral("advice"), advice},
+        {QStringLiteral("bound_devices"), boundDevices},
+        {QStringLiteral("files"), fileObject}};
     return seal(body, path, password);
 }
 
 Result restore(UserDatabase *database, const QString &path, const QString &password,
-               const QString &expectedUserId) {
+               const QString &expectedUserId, QMap<QString, QString> *filesOut) {
     if (!database || !database->isOpen()) return Result::StorageUnavailable;
     if (path.isEmpty() || password.size() < kMinPassword) return Result::InvalidArgument;
     if (expectedUserId.isEmpty()) return Result::InvalidArgument;
@@ -369,7 +485,9 @@ Result restore(UserDatabase *database, const QString &path, const QString &passw
 
     // 归属校验：不一致即拒绝，不做"尽力恢复"——那会把别人的数据写进你的库。
     if (snapshot.userId != expectedUserId) return Result::WrongUser;
-    return apply(database, snapshot);
+    const Result applied = apply(database, snapshot);
+    if (applied == Result::Ok && filesOut) *filesOut = snapshot.files;
+    return applied;
 }
 
 }  // namespace Backup

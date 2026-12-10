@@ -71,13 +71,27 @@ BackupJob::BackupJob(QObject *parent)
         }
         historyCount_ = snapshot_.history.size();
         recordCount_ = snapshot_.records.size();
-        totalItems_ = historyCount_ + recordCount_;
+        adviceCount_ = snapshot_.advice.size();
+        boundCount_ = snapshot_.boundDevices.size();
+        totalItems_ = historyCount_ + recordCount_ + adviceCount_ + boundCount_;
         if (!database_->beginRestoreTransaction()) {
             failAndFinish(Backup::Result::StorageUnavailable);
             return;
         }
         // v3 完整快照：history 和 records 都先清空；v2 只替换 records。
         if (snapshot_.version >= 3 && !database_->clearHistoryInTransaction()) {
+            database_->rollbackRestoreTransaction();
+            failAndFinish(Backup::Result::StorageUnavailable);
+            return;
+        }
+        if (snapshot_.version >= 4
+            && !database_->clearAdviceInTransaction()) {
+            database_->rollbackRestoreTransaction();
+            failAndFinish(Backup::Result::StorageUnavailable);
+            return;
+        }
+        if (snapshot_.version >= 4
+            && !database_->clearBoundDevicesInTransaction()) {
             database_->rollbackRestoreTransaction();
             failAndFinish(Backup::Result::StorageUnavailable);
             return;
@@ -120,7 +134,8 @@ void BackupJob::setDatabase(UserDatabase *database)
     database_ = database;
 }
 
-bool BackupJob::startBackup(const QString &path, const QString &password)
+bool BackupJob::startBackup(const QString &path, const QString &password,
+                            const QMap<QString, QString> &files)
 {
     if (busy() || !database_ || !database_->isOpen() || path.isEmpty()
         || password.size() < Backup::kMinPassword) {
@@ -138,6 +153,12 @@ bool BackupJob::startBackup(const QString &path, const QString &password)
     stage_ = QStringLiteral("export_history");
     historyRows_ = QJsonArray{};
     recordRows_ = QJsonArray{};
+    adviceRows_ = QJsonArray{};
+    boundRows_ = QJsonArray{};
+    adviceCount_ = 0;
+    boundCount_ = 0;
+    extrasExported_ = false;
+    filesForExport_ = files;
     historyOffset_ = 0;
     recordOffset_ = 0;
     cancelled_.store(false);
@@ -158,7 +179,7 @@ bool BackupJob::startBackup(const QString &path, const QString &password)
         return false;
     }
     body_ = QJsonObject{
-        {QStringLiteral("schema"), QStringLiteral("orange-pi-backup-v3")},
+        {QStringLiteral("schema"), Backup::schemaFor(Backup::kFormatVersion)},
         {QStringLiteral("user_id"), database_->openUserId()},
         {QStringLiteral("exported_at"), double(QDateTime::currentMSecsSinceEpoch())}};
     emit progressChanged(progress_, stage_);
@@ -256,6 +277,23 @@ void BackupJob::step()
         return;
     }
 
+    if (!extrasExported_) {
+        stage_ = QStringLiteral("export_extras");
+        adviceRows_ = QJsonArray{};
+        for (const auto &row : database_->allAdvice())
+            adviceRows_.append(Backup::adviceToJson(row));
+        boundRows_ = QJsonArray{};
+        for (const auto &device : database_->boundDevices())
+            boundRows_.append(Backup::boundDeviceToJson(device));
+        adviceCount_ = adviceRows_.size();
+        boundCount_ = boundRows_.size();
+        extrasExported_ = true;
+        progress_ = 80;
+        emit progressChanged(progress_, stage_);
+        QTimer::singleShot(0, this, &BackupJob::step);
+        return;
+    }
+
     if (snapshotOpen_) {
         if (!database_->endSnapshotRead(true)) {
             snapshotOpen_ = false;
@@ -266,6 +304,12 @@ void BackupJob::step()
     }
     body_.insert(QStringLiteral("history"), historyRows_);
     body_.insert(QStringLiteral("records"), recordRows_);
+    body_.insert(QStringLiteral("advice"), adviceRows_);
+    body_.insert(QStringLiteral("bound_devices"), boundRows_);
+    QJsonObject fileObject;
+    for (auto it = filesForExport_.constBegin(); it != filesForExport_.constEnd(); ++it)
+        fileObject.insert(it.key(), it.value());
+    body_.insert(QStringLiteral("files"), fileObject);
     startWorkerSeal();
 }
 
@@ -321,6 +365,43 @@ void BackupJob::applyRestoreChunk()
         return;
     }
 
+    if (snapshot_.version >= 4 && appliedAdvice_ < snapshot_.advice.size()) {
+        stage_ = QStringLiteral("apply_advice");
+        const int end = qMin(appliedAdvice_ + kApplyChunk, snapshot_.advice.size());
+        for (; appliedAdvice_ < end; ++appliedAdvice_) {
+            if (!database_->restoreAdvice(snapshot_.advice.at(appliedAdvice_))) {
+                database_->rollbackRestoreTransaction();
+                failAndFinish(Backup::Result::StorageUnavailable);
+                return;
+            }
+        }
+        progress_ = totalItems_ <= 0
+                        ? 100
+                        : (appliedHistory_ + appliedRecords_ + appliedAdvice_) * 100 / totalItems_;
+        emit progressChanged(progress_, stage_);
+        QTimer::singleShot(0, this, &BackupJob::step);
+        return;
+    }
+
+    if (snapshot_.version >= 4 && appliedBoundDevices_ < snapshot_.boundDevices.size()) {
+        stage_ = QStringLiteral("apply_bound_devices");
+        const int end = qMin(appliedBoundDevices_ + kApplyChunk, snapshot_.boundDevices.size());
+        for (; appliedBoundDevices_ < end; ++appliedBoundDevices_) {
+            if (!database_->restoreBoundDevice(snapshot_.boundDevices.at(appliedBoundDevices_))) {
+                database_->rollbackRestoreTransaction();
+                failAndFinish(Backup::Result::StorageUnavailable);
+                return;
+            }
+        }
+        progress_ = totalItems_ <= 0
+                        ? 100
+                        : (appliedHistory_ + appliedRecords_ + appliedAdvice_
+                           + appliedBoundDevices_) * 100 / totalItems_;
+        emit progressChanged(progress_, stage_);
+        QTimer::singleShot(0, this, &BackupJob::step);
+        return;
+    }
+
     stage_ = QStringLiteral("commit");
     if (!database_->commitRestoreTransaction()) {
         database_->rollbackRestoreTransaction();
@@ -352,6 +433,8 @@ void BackupJob::finishResult(int resultCode)
     const bool restore = mode_ == Mode::Restore;
     const int history = restore ? snapshot_.history.size() : historyRows_.size();
     const int records = restore ? snapshot_.records.size() : recordRows_.size();
+    const int extras = restore ? (snapshot_.advice.size() + snapshot_.boundDevices.size())
+                               : (adviceRows_.size() + boundRows_.size());
     releaseDatabase();
     mode_ = Mode::None;
     if (pendingDatabase_) {
@@ -365,7 +448,9 @@ void BackupJob::finishResult(int resultCode)
     body_ = QJsonObject{};
     historyRows_ = QJsonArray{};
     recordRows_ = QJsonArray{};
-    emit finished(resultCode, version_, history, records, restore);
+    adviceRows_ = QJsonArray{};
+    boundRows_ = QJsonArray{};
+    emit finished(resultCode, version_, history, records + extras, restore);
 }
 
 void BackupJob::releaseDatabase()
