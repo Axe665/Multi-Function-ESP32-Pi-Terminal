@@ -1,0 +1,8 @@
+# 模块固件的托管组件依赖。
+# espressif/mdns 用于 `_orpi-module._tcp` 广播（主机侧「扫描周边自动连接」依赖它）；
+# ESP-IDF 5.5.x 主仓不自带 mdns，必须在这里声明，否则 module_data_service 的
+# PRIV_REQUIRES mdns 会让构建直接失败（有意 fail-fast，静默不广播更难排查）。
+# lvgl 不走托管组件：由 esp/shared/lvgl 本地提供。
+dependencies:
+  idf: ">=5.0"
+  espressif/mdns: "^1.8.0"
