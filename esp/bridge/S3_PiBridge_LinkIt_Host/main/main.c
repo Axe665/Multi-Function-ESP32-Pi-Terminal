@@ -422,11 +422,11 @@ static bool pbr_send_link_event(bool attached, uint8_t module_id)
         if (!ok) return false;
         ESP_LOGI(TAG, "link event attach module=0x%02X instance=%s len=%u authenticated=%d",
                  peer_id, instance, (unsigned)used, (int)pbr_secure_authenticated());
-        /* 每次 attach 都换新代次：Pi 端 release() 会把断链时的代次 retire 掉，
-         * 而桥板无法可靠知道它何时 release（数据面 data_lost 也会触发）。
-         * 每次换新代次可以保证永不命中 retired 列表；实测重复 Accepted 是幂等的，
-         * 不会重建 session。 */
-        if (g_active) g_active->gen_seq++;
+        /* 代次只在「真正重新建立连接」时递增（WIRED 上升沿、DET 拔插、30 s 兜底），
+         * 见 pump_slot。这里不再每次 attach 都换代次：周期性 announce 每 3 秒一轮，
+         * 若每轮都换代次，Pi 端会以为是一个全新会话，lane gate 每 3 秒失效一次，
+         * 业务数据被反复判「target lane not re-authenticated」，
+         * 表现为 TRANSPORT_SECURITY_REQUIRED 刷屏。 */
         return pbr_send_frame(1, json);
     }
 
