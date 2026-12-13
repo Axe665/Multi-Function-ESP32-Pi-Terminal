@@ -100,6 +100,16 @@ typedef struct {
     linkit_state_t last_linkit_state;
     linkit_flow_state_t last_wired;
     bool logged_wired;
+    /* 绑定代次计数器：每次 detach 之后 +1。
+     * Pi 的 SlotRouter::release() 会把当前代次 retire 掉；如果重新 attach 还用
+     * 同一个 generation，就会被 isRetired() 判成 STALE_GENERATION，模块永远连不回来
+     * （只能重启桥板换 boot_id）。只有换代次才能重新绑定。 */
+    uint32_t gen_seq;
+    /* 数据面断开（data_lost）不会引起 DET 变化，但 Pi 端 session 会 release
+     * 掉当前代次。这里每 30 秒强制换一次代次兜底，保证最坏半分钟内一定能
+     * 重新绑定，而不是永久卡在 STALE_GENERATION。 */
+    TickType_t last_gen_bump_tick;
+    bool det_prev_low;
 } bridge_slot_t;
 
 #define BRIDGE_SLOT_COUNT 2
@@ -263,9 +273,17 @@ static bool pbr_send_frame(uint8_t kind, const char *json)
         pbr_secure_session_id_hex(session_id);
         /* 每槽独立代次：用桥板 boot_id，但最后一位换成槽号。两槽同代次会让
          * Pi 的 SlotRouter 判成「同一代次声称两台设备」→ Conflict 全拒。 */
-        strlcpy(generation, boot_id, sizeof(generation));
-        generation[31] = (char)('0' + ((g_active ? g_active->slot_id : 0) & 0xF));
+        /* generation = boot_id 前 8 位 + 槽号(6 hex) + 代次计数器(17 hex)，共 31 位 hex。
+         * 前 8 位必须等于 boot_id4（Pi 侧逐字节比对）；后段带槽号和代次，
+         * 保证 detach 之后重新 attach 一定换新代次 —— 否则 Pi 的 SlotRouter
+         * 会把已 retire 的旧代次判成 STALE_GENERATION，模块再也连不回来。 */
         const int tx_slot = g_active ? g_active->slot_id : 0;
+        memcpy(generation, boot_id, 8);
+        snprintf(generation + 8, sizeof(generation) - 8, "%06x%018lx",
+                 (unsigned)(tx_slot & 0xFF),
+                 (unsigned long)(g_active ? g_active->gen_seq : 0));
+        /* 8 + 24 = 32 位 hex，snprintf 已把 NUL 写在 generation[32]；
+         * 不要再覆盖 generation[31]，否则又变成 31 位，Pi 的 hex128 会整条拒收。 */
         // p0-control-v1 §4.2：schema / key_id / boot_id / session_id / slot_id /
         // binding_generation 都是 attach/detach/status 的必需字段。
         // 只注入 bridge_id + boot_id4 时，Pi 侧 PbrControl::validate 会判
@@ -294,6 +312,11 @@ static bool pbr_send_frame(uint8_t kind, const char *json)
                                (long long)(esp_timer_get_time() / 1000), json + 1);
         }
         if (written <= 0 || (size_t)written >= sizeof(with_id)) return false;
+        if (strstr(json, "\"event\":\"attach\"") != NULL) {
+            ESP_LOGI(TAG, "attach tx generation=%s slot=%d gen_seq=%lu",
+                     generation, tx_slot,
+                     (unsigned long)(g_active ? g_active->gen_seq : 0));
+        }
         payload_json = with_id;
     }
     uint8_t wrapped[PBRIDGE_MAX_PAYLOAD];
@@ -320,6 +343,10 @@ static bool pbr_json_append(char *json, size_t cap, size_t *used, const char *fm
 
 static bool pbr_send_link_event(bool attached, uint8_t module_id)
 {
+    /* 未完成 PBR 安全握手前不要往串口塞业务帧：桥板重启后 Pi 端要重新 hello，
+     * 每 3 秒一条未加密 attach 会挤占控制通道，实测把 PBR 握手拖到超时
+     * （Pi 端日志：PBR handshake failed: timeout）。 */
+    if (!pbr_secure_authenticated()) return false;
     // 768：attach 载荷带 module_config 与可选透传字段，留足余量。
     char json[768];
     // Pi 端要求 event_id（1..2^32-1）用于去重与 ACK；旧固件没带，事件会被
@@ -352,7 +379,14 @@ static bool pbr_send_link_event(bool attached, uint8_t module_id)
         const unsigned peer_id = (unsigned)s_peer_module_id > 1
                                      ? (unsigned)s_peer_module_id
                                      : (unsigned)module_id;
+        /* 实例名必须是模块自报的原值，不能加槽号后缀。
+         * Pi 会把 module_instance 原样写进 session_open 帧，而模块固件用 strcmp
+         * 逐字校验它（module_data_service.c 的 "reject ... protocol identity" 分支）。
+         * 带后缀时模块静默丢弃 session_open，表现为 TLS 握手成功、TCP 被模块关掉、
+         * Pi 永远等不到 session_ready —— 也就是界面上卡在「正在连接」。
+         * 槽位区分改用独立字段 slot，由 Pi 端自行决定如何消歧。 */
         const char *instance = s_module_has_instance ? s_module_instance : PBRIDGE_INSTANCE;
+        const unsigned slot_id = g_active ? (unsigned)g_active->slot_id : 0u;
         /* Pi 的槽位路由要求 attach 带 device_id：同一槽换设备靠它区分。
          * 优先用模块指纹（module_uid），旧模块没有指纹时退回实例名。 */
         char device_id[65];
@@ -367,10 +401,11 @@ static bool pbr_send_link_event(bool attached, uint8_t module_id)
         size_t used = 0;
         bool ok = pbr_json_append(json, sizeof(json), &used,
                     "{\"event_id\":%lu,\"event\":\"attach\",\"module_id\":%u,"
-                    "\"module_instance\":\"%s\",\"device_id\":\"%s\",\"module_config\":{"
+                    "\"module_instance\":\"%s\",\"device_id\":\"%s\",\"slot\":%u,"
+                    "\"module_config\":{"
                     "\"schema\":\"module-transport-v1\",\"transport_mode\":\"%s\","
                     "\"package_transport\":\"%s\"",
-                    (unsigned long)s_link_event_seq, peer_id, instance, device_id,
+                    (unsigned long)s_link_event_seq, peer_id, instance, device_id, slot_id,
                     s_module_transport_mode, s_module_package_transport);
         if (ok && s_module_has_adapter)
             ok = pbr_json_append(json, sizeof(json), &used,
@@ -387,6 +422,11 @@ static bool pbr_send_link_event(bool attached, uint8_t module_id)
         if (!ok) return false;
         ESP_LOGI(TAG, "link event attach module=0x%02X instance=%s len=%u authenticated=%d",
                  peer_id, instance, (unsigned)used, (int)pbr_secure_authenticated());
+        /* 每次 attach 都换新代次：Pi 端 release() 会把断链时的代次 retire 掉，
+         * 而桥板无法可靠知道它何时 release（数据面 data_lost 也会触发）。
+         * 每次换新代次可以保证永不命中 retired 列表；实测重复 Accepted 是幂等的，
+         * 不会重建 session。 */
+        if (g_active) g_active->gen_seq++;
         return pbr_send_frame(1, json);
     }
 
@@ -394,17 +434,33 @@ static bool pbr_send_link_event(bool attached, uint8_t module_id)
         const unsigned peer_id = (unsigned)s_peer_module_id > 1
                                      ? (unsigned)s_peer_module_id
                                      : (unsigned)module_id;
+        /* detach 的实例名必须与 attach 完全一致，否则 Pi 端找不到要关闭的会话。 */
         const char *instance = s_module_has_instance ? s_module_instance : PBRIDGE_INSTANCE;
+        const unsigned slot_id = g_active ? (unsigned)g_active->slot_id : 0u;
         const int n = snprintf(json, sizeof(json),
-            "{\"event_id\":%lu,\"event\":\"detach\",\"module_id\":%u,\"module_instance\":\"%s\"}",
-            (unsigned long)s_link_event_seq, peer_id, instance);
+            "{\"event_id\":%lu,\"event\":\"detach\",\"module_id\":%u,"
+            "\"module_instance\":\"%s\",\"slot\":%u}",
+            (unsigned long)s_link_event_seq, peer_id, instance, slot_id);
         if (n <= 0 || (size_t)n >= sizeof(json)) return false;
         ESP_LOGI(TAG, "link event detach module=0x%02X instance=%s len=%d authenticated=%d",
                  peer_id, instance, n, (int)pbr_secure_authenticated());
+        /* 代次由"WIRED 建立"边沿递增（见 pump_slot），不在这里加：
+         * detach 帧可能因为认证未就绪或串口忙而发不出去，那样计数器就不前进。 */
         return pbr_send_frame(1, json);
     }
 }
 #pragma GCC diagnostic pop
+
+/* 控制面命令在主循环 pump 之前处理，此时 g_active 可能是 NULL（刚启动）或
+ * 上一轮残留的槽 1。直接读 s_contact_attached 会踩空指针，也会永远回报槽 1 的状态。
+ * 这里按"任一槽有接触"聚合回答。 */
+static bool bridge_any_slot_attached(void)
+{
+    for (int i = 0; i < BRIDGE_SLOT_COUNT; ++i) {
+        if (g_slots[i].contact_attached) return true;
+    }
+    return false;
+}
 
 static void pbr_handle_command(const uint8_t *payload, size_t length, uint32_t sequence)
 {
@@ -446,7 +502,7 @@ static void pbr_handle_command(const uint8_t *payload, size_t length, uint32_t s
                  "\"rfid\":{\"enabled\":%s,\"online\":%s,\"version\":%u,\"reports\":%lu,"
                  "\"read_errors\":%lu,\"tx_failures\":%lu,\"last_error\":%d}}",
                  ping ? "pong" : "bridge_status", (unsigned long)sequence,
-                 s_contact_attached ? "true" : "false", PBRIDGE_MODULE_ID,
+                 bridge_any_slot_attached() ? "true" : "false", PBRIDGE_MODULE_ID,
                  battery,
                  rfid.enabled ? "true" : "false", rfid.online ? "true" : "false",
                  rfid.version, (unsigned long)rfid.reports, (unsigned long)rfid.read_errors,
@@ -666,6 +722,16 @@ static void pump_slot(bridge_slot_t *slot)
 
     const linkit_state_t linkit_state = linkit_ctx_get_state(ctx);
     if (linkit_state != slot->last_linkit_state) {
+        if (linkit_state == LINKIT_STATE_WIRED && slot->last_linkit_state != LINKIT_STATE_WIRED) {
+            /* 每次链路真正建立都换一个绑定代次。
+             * Pi 的 SlotRouter::release() 会把 detach 时的代次 retire 掉，
+             * 重连还用旧代次就会被判 STALE_GENERATION 永远连不回来。
+             * 用 WIRED 边沿递增而不是"detach 发送成功"，是因为 detach 帧可能
+             * 因为认证未就绪/串口忙而发不出去，那样计数器就不会前进 —— 实测踩到过。 */
+            slot->gen_seq++;
+            ESP_LOGI(TAG, "slot%d wired established, binding gen_seq=%lu",
+                     slot->slot_id, (unsigned long)slot->gen_seq);
+        }
         if (linkit_state != LINKIT_STATE_WIRED && s_module_config_valid) {
             ESP_LOGI(TAG, "slot%d LinkIt left wired state; discard cached module transport config", slot->slot_id);
             s_module_config_valid = false;
@@ -696,7 +762,20 @@ static void pump_slot(bridge_slot_t *slot)
     const bool linkit_wired = status_valid
         && status.wired_state == LINKIT_FLOW_S4_DUAL_MODE_RUNTIME;
     const bool det_low = gpio_get_level((gpio_num_t)ctx->config.det.gpio_num) == 0;
-    const bool contact_present = det_low || linkit_wired;
+    /* DET 拔出边沿立刻换代次：拔插是最常见的重连场景，不能等 30 秒兜底。
+     * 注意这里不依赖 detach 帧是否发送成功 —— 认证未就绪时 detach 会被丢弃。 */
+    if (slot->det_prev_low && !det_low) {
+        slot->gen_seq++;
+        ESP_LOGI(TAG, "slot%d det removed, binding gen_seq=%lu",
+                 slot->slot_id, (unsigned long)slot->gen_seq);
+    }
+    slot->det_prev_low = det_low;
+    /* 接触判定以 DET 为唯一权威：DET 配了内部上拉，模块拔掉必然读高。
+     * 原来写的是 det_low || linkit_wired，两个条件互相支撑 —— WIRED 状态不退，
+     * contact_present 就恒为 true，下面 detach 分支的 !contact_present 永远不成立，
+     * Pi 端因此一直显示"已连接"。linkit_wired 现在只给"DET 线没接/接触不良
+     * （从未读到过低电平）"的板子兜底，避免那类板子彻底无法识别模块。 */
+    const bool contact_present = det_low || (linkit_wired && !ctx->det_ever_low);
     if (status_valid) {
         bool mac_nonzero = false;
         for (size_t i = 0; i < sizeof(s_module_mac); ++i)
@@ -712,6 +791,12 @@ static void pump_slot(bridge_slot_t *slot)
     }
     const bool attached = contact_present && (slot->pbr_attached || linkit_wired);
     const TickType_t pbr_now = xTaskGetTickCount();
+    /* 兜底：数据面断开（data_lost）不会改变 DET，但 Pi 端会 release 掉当前代次，
+     * 之后同代次的 attach 全被判 STALE_GENERATION。每 30 秒换一次代次。 */
+    if ((pbr_now - slot->last_gen_bump_tick) >= pdMS_TO_TICKS(30000)) {
+        slot->last_gen_bump_tick = pbr_now;
+        slot->gen_seq++;
+    }
     if (contact_present) slot->removal_since = 0;
     else if (!slot->removal_since) slot->removal_since = pbr_now;
     if (!contact_present) {
@@ -720,15 +805,19 @@ static void pump_slot(bridge_slot_t *slot)
         s_module_identity_valid = false;
     }
     const bool auth_now = pbr_secure_authenticated();
-    if (auth_now && !slot->last_authenticated && contact_present) {
-        if (pbr_send_link_event(true, PBRIDGE_MODULE_ID)) {
+    /* 必须等模块身份就绪再发 attach：attach 的 device_id 优先用模块指纹，
+     * 指纹没就绪时会退回 instance。若先用 instance 发一条、握手完成后再用指纹发一条，
+     * 同一槽同一 generation 的 device_id 变了，Pi 的 SlotRouter 会把旧代次 retire 掉，
+     * 之后所有 attach 都被判 STALE_GENERATION 全拒（实测日志确认）。 */
+    if (auth_now && !slot->last_authenticated && contact_present && s_module_identity_valid) {
+        if (pbr_send_link_event(true, slot->pbr_module_id)) {
             slot->pbr_attached = true; s_contact_attached = true;
             slot->last_pbr_announce_tick = pbr_now;
             ESP_LOGI(TAG, "slot%d re-announce attach after handshake", slot->slot_id);
         }
     }
     slot->last_authenticated = auth_now;
-    if (attached && (!slot->pbr_attached ||
+    if (attached && s_module_identity_valid && (!slot->pbr_attached ||
         (pbr_now - slot->last_pbr_announce_tick) >= pdMS_TO_TICKS(PBRIDGE_ANNOUNCE_MS))) {
         slot->pbr_module_id = (s_peer_module_id > 1) ? s_peer_module_id : PBRIDGE_MODULE_ID;
         if (pbr_send_link_event(true, slot->pbr_module_id)) {
@@ -812,7 +901,8 @@ static void linkit_task(void *arg)
             const int battery_len = snprintf(battery_event, sizeof(battery_event),
                 "{\"event\":\"battery\",\"uptime_ms\":%lld,\"battery\":%s}",
                 (long long)(esp_timer_get_time() / 1000), battery);
-            if (battery_len > 0 && (size_t)battery_len < sizeof(battery_event)) {
+            if (battery_len > 0 && (size_t)battery_len < sizeof(battery_event) &&
+                pbr_secure_authenticated()) {
                 g_active = &g_slots[0];
                 (void)pbr_send_frame(1, battery_event);
             }

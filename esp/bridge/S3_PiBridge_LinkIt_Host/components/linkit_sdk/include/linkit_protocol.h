@@ -71,9 +71,11 @@ extern "C" {
 #define LINKIT_MODULE_TYPE_LEN 16
 
 /* DET 非对称去抖策略：
- * - 复杂供电/浮地环境下，短暂跌落不应立刻把链路判死
- * - 插入确认仍保持较短，保证重连体感 */
-#define LINKIT_DET_REMOVE_DEBOUNCE_MS 1000U
+ * - 插入确认保持较短，保证重连体感
+ * - 拔出原来用 1000ms，太长：快速拔插时状态机根本看不到"拔出"边沿，
+ *   UART 一直停在 2 Mbps，重新插上的模块在 115200 等 WHO? 永远等不到，
+ *   只能重启桥板。400ms 足够滤掉触点抖动，又能让拔出在人的感知时间内生效。 */
+#define LINKIT_DET_REMOVE_DEBOUNCE_MS 400U
 #define LINKIT_DET_INSERT_DEBOUNCE_MS 60U
 
 /* 设备在 115200 握手阶段返回的基础信息。 */

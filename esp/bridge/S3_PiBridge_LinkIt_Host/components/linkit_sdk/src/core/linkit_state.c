@@ -1,4 +1,4 @@
-﻿/**
+/**
  * @file linkit_state.c
  * @brief LinkIt 状态与帧解析核心逻辑
  *
@@ -14,6 +14,7 @@
  */
 
 #include "linkit_core_internal.h"
+#include "linkit_ctx.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -28,26 +29,28 @@
  */
 bool linkit_det_get_stable_inserted(bool raw_inserted, uint32_t now_ms)
 {
-    static uint32_t det_last_change_ms = 0;
-    static bool det_stable_inserted = false;
-    static bool det_prev_raw = false;
-    static bool det_inited = false;
+    linkit_ctx_t *ctx = linkit_ctx_current();
+    if (ctx == NULL) return raw_inserted;
 
-    if (!det_inited) {
-        det_inited = true;
-        det_prev_raw = raw_inserted;
-        det_stable_inserted = raw_inserted;
-        det_last_change_ms = now_ms;
+    if (!ctx->det_inited) {
+        ctx->det_inited = true;
+        ctx->det_prev_raw = raw_inserted;
+        ctx->det_stable_inserted = raw_inserted;
+        ctx->det_last_change_ms = now_ms;
     }
 
-    if (raw_inserted != det_prev_raw) {
-        det_prev_raw = raw_inserted;
-        det_last_change_ms = now_ms;
+    if (raw_inserted) {
+        ctx->det_ever_low = true;
+    }
+
+    if (raw_inserted != ctx->det_prev_raw) {
+        ctx->det_prev_raw = raw_inserted;
+        ctx->det_last_change_ms = now_ms;
 
         /* 拔出立即切断，避免悬空阶段继续误收数据。 */
         if (!raw_inserted && LINKIT_DET_REMOVE_DEBOUNCE_MS == 0U) {
-            det_stable_inserted = false;
-            return det_stable_inserted;
+            ctx->det_stable_inserted = false;
+            return ctx->det_stable_inserted;
         }
     }
 
@@ -56,29 +59,20 @@ bool linkit_det_get_stable_inserted(bool raw_inserted, uint32_t now_ms)
          * Use the preprocessor branch so the 0 ms case does not leave behind
          * a noisy unsigned-comparison warning in open-source builds. */
 #if LINKIT_DET_REMOVE_DEBOUNCE_MS == 0U
-        det_stable_inserted = false;
+        ctx->det_stable_inserted = false;
 #else
-        if ((now_ms - det_last_change_ms) >= LINKIT_DET_REMOVE_DEBOUNCE_MS) {
-            det_stable_inserted = false;
+        if ((now_ms - ctx->det_last_change_ms) >= LINKIT_DET_REMOVE_DEBOUNCE_MS) {
+            ctx->det_stable_inserted = false;
         }
 #endif
     } else {
-        if ((now_ms - det_last_change_ms) >= LINKIT_DET_INSERT_DEBOUNCE_MS) {
-            det_stable_inserted = true;
+        if ((now_ms - ctx->det_last_change_ms) >= LINKIT_DET_INSERT_DEBOUNCE_MS) {
+            ctx->det_stable_inserted = true;
         }
     }
 
-    return det_stable_inserted;
+    return ctx->det_stable_inserted;
 }
-
-typedef struct {
-    uint8_t buf[sizeof(linkit_data_t)];
-    uint8_t pos;
-    bool in_frame;
-    uint32_t last_byte_ms;
-} linkit_rx_parser_t;
-
-static linkit_rx_parser_t s_rx = {0};
 
 /* 对业务帧做轻量范围检查，避免把噪声当成合法数据。 */
 /**
@@ -108,9 +102,11 @@ bool linkit_frame_data_sane(const linkit_data_t *d)
  */
 void linkit_frame_parser_reset(void)
 {
-    s_rx.pos = 0;
-    s_rx.in_frame = false;
-    s_rx.last_byte_ms = 0;
+    linkit_ctx_t *ctx = linkit_ctx_current();
+    if (ctx == NULL) return;
+    ctx->rx_parser.pos = 0;
+    ctx->rx_parser.in_frame = false;
+    ctx->rx_parser.last_byte_ms = 0;
 }
 
 /**
@@ -131,34 +127,47 @@ bool linkit_frame_parser_feed(const uint8_t *in, size_t n, uint32_t now_ms, link
         return false;
     }
 
-    if (s_rx.in_frame && (now_ms - s_rx.last_byte_ms > LINKIT_FRAME_GAP_TIMEOUT_MS)) {
-        linkit_frame_parser_reset();
+    linkit_ctx_t *ctx = linkit_ctx_current();
+    if (ctx == NULL) {
+        return false;
+    }
+    /* 每槽独立解析器：共用一份时两槽字节流交错，帧边界错位。 */
+    linkit_rx_parser_t *rx = &ctx->rx_parser;
+
+    if (rx->in_frame && (now_ms - rx->last_byte_ms > LINKIT_FRAME_GAP_TIMEOUT_MS)) {
+        rx->pos = 0;
+        rx->in_frame = false;
+        rx->last_byte_ms = 0;
     }
 
     for (size_t i = 0; i < n; ++i) {
         uint8_t b = in[i];
-        s_rx.last_byte_ms = now_ms;
+        rx->last_byte_ms = now_ms;
 
-        if (!s_rx.in_frame) {
+        if (!rx->in_frame) {
             if (b == LINKIT_FRAME_HEADER) {
-                s_rx.in_frame = true;
-                s_rx.pos = 0;
-                s_rx.buf[s_rx.pos++] = b;
+                rx->in_frame = true;
+                rx->pos = 0;
+                rx->buf[rx->pos++] = b;
             }
             continue;
         }
 
-        s_rx.buf[s_rx.pos++] = b;
+        rx->buf[rx->pos++] = b;
 
-        if (s_rx.pos == sizeof(linkit_data_t)) {
-            memcpy(out, s_rx.buf, sizeof(linkit_data_t));
-            linkit_frame_parser_reset();
+        if (rx->pos == sizeof(linkit_data_t)) {
+            memcpy(out, rx->buf, sizeof(linkit_data_t));
+            rx->pos = 0;
+            rx->in_frame = false;
+            rx->last_byte_ms = 0;
             if (linkit_frame_data_sane(out)) return true;
             continue;
         }
 
-        if (s_rx.pos > sizeof(linkit_data_t)) {
-            linkit_frame_parser_reset();
+        if (rx->pos > sizeof(linkit_data_t)) {
+            rx->pos = 0;
+            rx->in_frame = false;
+            rx->last_byte_ms = 0;
         }
     }
 

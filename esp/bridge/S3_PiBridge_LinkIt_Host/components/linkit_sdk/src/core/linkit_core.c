@@ -271,6 +271,8 @@ static void linkit_v21_on_frame(const linkit_frame_t *frame, void *user)
     }
 
     g_v21_rx_frame_count++;
+    /* 解出合法帧才算链路活着 —— WIRED 看门狗的唯一续命来源。 */
+    g_ctx->last_valid_data_ms = now_ms();
 
     if (frame->msg_type == LINKIT_MSG_EVT && frame->cmd_id == LINKIT_CMD_KEEPALIVE) {
         /* keepalive 仅用于刷新链路活跃判定（上面的帧计数），SDK 内部消费，
@@ -832,12 +834,6 @@ void linkit_process(void) {
         return;
     }
 
-    static uint32_t last_poll_time = 0;
-    static uint32_t last_valid_data_time = 0;
-    static uint32_t last_wired_enter_time = 0;
-    static uint32_t last_wait_log_ms = 0;
-    static uint32_t last_fallback_poll_ms = 0;
-    static bool wired_stream_confirmed = false;
 
     uint32_t now = now_ms();
 
@@ -874,8 +870,8 @@ void linkit_process(void) {
                                          "manual rollback observed detach");
             }
         } else if (!g_manual_det_removed_seen) {
-            if ((uint32_t)(now - last_wait_log_ms) >= 1000U) {
-                last_wait_log_ms = now;
+            if ((uint32_t)(now - g_ctx->last_wait_log_ms) >= 1000U) {
+                g_ctx->last_wait_log_ms = now;
                 diagnostics_log_link_fsm(TAG,
                                          state_name(g_state),
                                          "WAIT_REATTACH_BLOCK",
@@ -895,9 +891,13 @@ void linkit_process(void) {
     }
 
     if (!g_manual_wait_reattach && !det_stable_inserted && g_state != LINKIT_STATE_WIRELESS &&
-        !g_detless_wired) {
+        (!g_detless_wired || g_ctx->det_ever_low)) {
         /* 物理 DET 拔出时，立即转无线兜底并恢复 ESP-NOW 接收。
-         * g_detless_wired 期间跳过：fallback 建立的 WIRED 不依赖 DET，由 wired RX watchdog 拆。 */
+         * g_detless_wired 是"本次 WIRED 没有靠 DET 建立"的标记，原先整段跳过，
+         * 结果只要走过一次 fallback，DET 拔出就再也拆不掉 WIRED，只能等那个
+         * 被悬空噪声喂饱的 RX 看门狗 —— 这就是"拔了还显示已连接"的闭环。
+         * 现在只在"DET 从未读到过低电平（线没接/接触不良）"时才继续跳过；
+         * 只要 DET 曾经正常读到过插入，拔出仍然立即生效。 */
         linkit_state_t old_state = g_state;
         linkit_uart_close();
         linkit_spi_stop();
@@ -928,8 +928,8 @@ void linkit_process(void) {
          * DET 正常时不会走到这里（DET 检测到插入会先走 DISCONNECTED 握手分支）。
          * 探测节奏比正常握手冷却慢一倍，避免无对端时频繁 open/close UART。 */
         if (!g_manual_wait_reattach &&
-            (uint32_t)(now - last_fallback_poll_ms) >= (LINKIT_HANDSHAKE_RETRY_COOLDOWN_MS * 2U)) {
-            last_fallback_poll_ms = now;
+            (uint32_t)(now - g_ctx->last_fallback_poll_ms) >= (LINKIT_HANDSHAKE_RETRY_COOLDOWN_MS * 2U)) {
+            g_ctx->last_fallback_poll_ms = now;
             linkit_uart_open(LINKIT_BAUD_LOW);
             linkit_espnow_set_rx_enabled(true);
             if (linkit_try_handshake_once(g_peer_mac, g_peer_module_type)) {
@@ -949,9 +949,9 @@ void linkit_process(void) {
                 linkit_v21_parser_ensure_ready();
                 linkit_parser_reset(&g_v21_parser);
                 g_v21_has_rx_frame = false;
-                last_valid_data_time = now;
-                last_wired_enter_time = now;
-                wired_stream_confirmed = false;
+                g_ctx->last_valid_data_ms = now;
+                g_ctx->last_wired_enter_ms = now;
+                g_ctx->wired_stream_confirmed = false;
                 log_fsm(old_state, "FALLBACK_HANDSHAKE_OK", g_state,
                         "det-less probing succeeded, switch to uart high speed");
                 ESP_LOGI(TAG, "Handshake OK (fallback) -> wired UART high-speed: %lu",
@@ -980,9 +980,22 @@ void linkit_process(void) {
                 break;
             }
             /* 低速探测阶段：主机定期发送 WHO?，等待模块返回握手包。 */
-            if (det_stable_inserted && (now - last_poll_time > LINKIT_HANDSHAKE_RETRY_COOLDOWN_MS)) {
-                last_poll_time = now;
-                if (linkit_try_handshake_once(g_peer_mac, g_peer_module_type)) {
+            if (det_stable_inserted && (now - g_ctx->last_poll_ms > LINKIT_HANDSHAKE_RETRY_COOLDOWN_MS)) {
+                g_ctx->last_poll_ms = now;
+                /* 模块热插拔后没断电，会停在握手后的 2 Mbps；此时 115200 的 WHO?
+                 * 它听不懂，只能等它静默 800ms 自己回落 —— 实测要 15~46 s。
+                 * 每 3 轮改用高速波特率探一次：命中就立刻握手，不中再退回 115200。 */
+                const bool high_probe = ((++g_ctx->hs_retry_count) % 3U) == 0U;
+                if (high_probe) {
+                    linkit_uart_set_baud(linkit_get_uart_high_baud());
+                    linkit_uart_flush_input();
+                }
+                const bool hs_ok = linkit_try_handshake_once(g_peer_mac, g_peer_module_type);
+                if (!hs_ok && high_probe) {
+                    linkit_uart_set_baud(LINKIT_BAUD_LOW);
+                    linkit_uart_flush_input();
+                }
+                if (hs_ok) {
                     g_handshake_done = true;
                     g_detless_wired = false;  /* DET 驱动的正常握手，恢复 DET 拔出兜底 */
                     if (g_espnow_enabled) {
@@ -1022,9 +1035,9 @@ void linkit_process(void) {
                         linkit_v21_parser_ensure_ready();
                         linkit_parser_reset(&g_v21_parser);
                         g_v21_has_rx_frame = false;
-                        last_valid_data_time = now;
-                        last_wired_enter_time = now;
-                        wired_stream_confirmed = false;
+                        g_ctx->last_valid_data_ms = now;
+                        g_ctx->last_wired_enter_ms = now;
+                        g_ctx->wired_stream_confirmed = false;
                         log_fsm(old_state, "HANDSHAKE_OK", g_state, "switch to uart high speed");
                         ESP_LOGI(TAG, "Handshake OK -> wired UART high-speed: %lu",
                                  (unsigned long)linkit_get_uart_high_baud());
@@ -1035,9 +1048,11 @@ void linkit_process(void) {
 
         case LINKIT_STATE_WIRED: {
             /* 有线保活：周期下发 keepalive 帧，模块侧以此做确定性拔出检测兜底。 */
-            static uint32_t last_ka_ms;
-            if ((uint32_t)(now - last_ka_ms) >= LINKIT_WIRED_KEEPALIVE_PERIOD_MS) {
-                last_ka_ms = now;
+            /* 必须 per-slot：两槽共用一份 last_ka_ms 时，先轮询的槽把时间戳刷掉，
+             * 后轮询的槽永远判不到"到期"，一个 keepalive 都发不出去；
+             * 模块侧 800ms 收不到帧就自己回落到 115200，而桥板还停在 2 Mbps WIRED。 */
+            if ((uint32_t)(now - g_ctx->last_ka_ms) >= LINKIT_WIRED_KEEPALIVE_PERIOD_MS) {
+                g_ctx->last_ka_ms = now;
                 linkit_frame_t ka = {
                     .module_id   = LINKIT_MOD_CORE,
                     .msg_type    = LINKIT_MSG_EVT,
@@ -1063,17 +1078,18 @@ void linkit_process(void) {
             while (drained < 8192U &&
                    (r = linkit_uart_read_bytes(chunk, sizeof(chunk), 0)) > 0) {
                 drained += (size_t)r;
-                /*
-                 * 高速 UART 收到任意字节都说明有线链路仍有活动。
-                 * 在完整帧解析成功前先刷新看门狗，避免分段到达的帧触发误回退。
-                 */
-                last_valid_data_time = now;
+                /* 字节活动只记诊断时间戳，不给看门狗续命。
+                 * 模块拔掉后 RX 悬空，2 Mbps 采样下几乎必然产生随机字节；
+                 * 若用"任意字节"刷新 last_valid_data_ms，WIRED 永不超时，
+                 * detach 事件永远发不出去（表现为"拔了还显示已连接"）。 */
+                g_ctx->last_rx_byte_ms = now;
                 linkit_data_t frame;
                 if (linkit_frame_parser_feed(chunk, (size_t)r, now, &frame)) {
                     g_last_data = frame;
                     g_has_new_data = true;
-                    if (!wired_stream_confirmed) {
-                        wired_stream_confirmed = true;
+                    g_ctx->last_valid_data_ms = now;
+                    if (!g_ctx->wired_stream_confirmed) {
+                        g_ctx->wired_stream_confirmed = true;
                         linkit_espnow_set_rx_enabled(false);
                     }
                 }
@@ -1090,8 +1106,8 @@ void linkit_process(void) {
                 linkit_parser_tick(&g_v21_parser, now);
             }
 
-            if ((now - last_valid_data_time > LINKIT_WIRED_RX_TIMEOUT_MS) &&
-                (now - last_wired_enter_time > LINKIT_WIRED_RX_TIMEOUT_MS)) {
+            if ((now - g_ctx->last_valid_data_ms > LINKIT_WIRED_RX_TIMEOUT_MS) &&
+                (now - g_ctx->last_wired_enter_ms > LINKIT_WIRED_RX_TIMEOUT_MS)) {
                 /* 有线高速流中断时，不直接把业务层“掐死”，而是恢复到
                  * 115200 握手入口并重新打开无线接收，让数据面尽快平滑兜住。 */
                 linkit_state_t old_state = g_state;
@@ -1100,8 +1116,8 @@ void linkit_process(void) {
                 linkit_frame_parser_reset();
                 g_detless_wired = false;  /* 退出 WIRED，恢复正常 DET 优先状态机 */
                 g_state = LINKIT_STATE_DISCONNECTED;
-                last_wired_enter_time = 0;
-                wired_stream_confirmed = false;
+                g_ctx->last_wired_enter_ms = 0;
+                g_ctx->wired_stream_confirmed = false;
                 log_fsm(old_state, "WIRED_RX_TIMEOUT", g_state, "rollback uart=115200");
                 ESP_LOGW(TAG, "Wired stream timeout, rollback 115200");
             }
