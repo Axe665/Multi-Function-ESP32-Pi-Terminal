@@ -4,6 +4,7 @@
 set(MTCLI_SOURCES
     src/main.cpp
     src/demo.cpp
+    src/edge.cpp
 )
 
 qt_add_executable(mtcli ${MTCLI_SOURCES})

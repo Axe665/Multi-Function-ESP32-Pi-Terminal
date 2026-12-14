@@ -118,9 +118,8 @@ QList<DemoModule> loadModules(QString *error)
             }
             DemoModule m;
             m.moduleId = moduleId;
-            m.instance = manifest.value(QStringLiteral("name")).toString();
-            if (m.instance.isEmpty())
-                m.instance = QStringLiteral("demo-%1").arg(moduleId);
+            // instance 必须是 daemon 能校验的 ASCII 标识；显示名可能是中文。
+            m.instance = QStringLiteral("demo-%1").arg(moduleId);
             m.schema = schema;
             modules.append(m);
         }

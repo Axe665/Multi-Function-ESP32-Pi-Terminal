@@ -39,6 +39,7 @@
 #include "security/UserService.h"
 #include <termios.h>
 #include "demo.h"
+#include "edge.h"
 
 namespace {
 
@@ -998,6 +999,36 @@ int cmdModule(const QStringList &args)
     return 2;
 }
 
+int cmdEdge(const QStringList &args)
+{
+    mtcli::EdgeOptions options;
+    QString verb = QStringLiteral("status");
+    for (int i = 0; i < args.size(); ++i) {
+        const QString a = args.at(i);
+        if (a == QLatin1String("--edge") && i + 1 < args.size()) {
+            QString value = args.at(++i);
+            if (!value.contains(QStringLiteral("://")))
+                value.prepend(QStringLiteral("https://"));
+            options.endpoint = value;
+            continue;
+        }
+        if (a == QLatin1String("--id") && i + 1 < args.size()) { options.deviceId = args.at(++i); continue; }
+        if (a == QLatin1String("--ca") && i + 1 < args.size()) { options.caPath = args.at(++i); continue; }
+        if (a == QLatin1String("--force")) { options.force = true; continue; }
+        if (!a.startsWith(QLatin1String("--")))
+            verb = a;
+    }
+    if (verb == QLatin1String("autopair"))
+        return mtcli::edgeAutopair(options);
+    if (verb == QLatin1String("renew"))
+        return mtcli::edgeRenew(options);
+    if (verb == QLatin1String("status"))
+        return mtcli::edgeStatus();
+    err << tr_("用法：mtcli edge status|autopair|renew [--edge host:port] [--id DEVICE] [--ca FILE] [--force]",
+               "usage: mtcli edge status|autopair|renew [--edge host:port] [--id DEVICE] [--ca FILE] [--force]") << '\n';
+    return 2;
+}
+
 int cmdDemo(const QStringList &args)
 {
     mtcli::DemoOptions options;
@@ -1538,6 +1569,8 @@ int dispatch(QStringList args)
         return cmdUser(args);
     if (domain == QLatin1String("demo"))
         return cmdDemo(args);
+    if (domain == QLatin1String("edge"))
+        return cmdEdge(args);
     if (domain == QLatin1String("data"))
         return cmdData(args);
     if (domain == QLatin1String("advice"))
