@@ -56,14 +56,26 @@
 
 ## 4. 验证结果
 
-- 端 → 边：两台 daemon 均通过 MQTT TLS1.3 发布 `orpi/v1/<device>/telemetry`，
-  载荷含 13 个指标、`k=5`、`n_subjects=5`、`n_samples=6`，窗口 5 分钟。
-- 边侧入库：edge-api 的 MQTT 消费此前拒收，原因是端 telemetry 的 `edge_id` 为默认
-  `local-edge`，边要求 `edge-lab-01`（`EDGE_MISMATCH`）。daemon 启动参数需带
-  `--edge-id edge-lab-01`。
-- 已知未闭环：Qt 6.5.3 在 glibc ≥2.38 的 QJson 崩溃（已用 chroot 绕过）；
-  板子 `mtcli module inject` 的 PIN 与 demo 用户不一致（用户库 PIN 需对齐）；
-  `orpi-demo.service` 尚未装到板子（当前手工启动）。
+- **一号机（rock64-01）已打通**：daemon 通过 MQTT TLS1.3 发布
+  `orpi/v1/rock64-01/telemetry`，载荷 13 个指标、`k=5`、`n_subjects=5`、`n_samples=6`；
+  边 `/api/v1/batches` 出现 `rock64-01 / 7abbd50a9455307f / 13`，`mqtt.received` 递增。
+- **二号机（pine64-01）已打通**：配对成功（证书剩余 364 天）、daemon 稳定、
+  MQTT TLS 建链成功；`/api/v1/batches` 出现 `pine64-01 / a6f72b2768caa6e9 / 13`。
+  首个窗口因 `k_too_small` 被抑制，第二个窗口正常出端。
+- 踩坑记录：
+  1. 端 telemetry 的 `edge_id` 默认是 `local-edge`，边要求 `edge-lab-01`，
+     否则 `INGEST: EDGE_MISMATCH`。daemon 必须带 `--edge-id edge-lab-01`。
+  2. 模块 manifest 要装到板子 `/usr/lib/orange-pi-terminal/modules/`；
+     chroot 里还要 `mount --bind` 这个目录，否则 `mtcli demo` 报“找不到模块 manifest”。
+  3. Qt 6.5.3 在 glibc ≥2.38 的 QJson 解析崩溃（`QArrayData reallocate` → malloc corruption），
+     用 Debian 12 chroot（glibc 2.36）绕过。
+  4. 实验室 AP 客户端隔离：板子→本机 TCP 全拒，用反向 SSH 隧道（`ssh -R`）打通。
+  5. `HypervisorServer::readClient` 的 use-after-free：socket `errorOccurred` 同步删除
+     Client 后继续读 `client.buffer`；已改为 `Qt::QueuedConnection` + 幂等 drop + send 后校验。
+- 已知未闭环：`mtcli module inject` 的 PIN 与板子用户库不一致；
+  `orpi-demo.service` 尚未装到板子（当前手工启动）；headless deb 已拆分但未在本机构建验证。
+- 边侧最新批次（验证时间约 19:04）：
+  `pine64-01 a6f72b2768caa6e9 13`、`rock64-01 a2192e47e0e4390e 13`、`rock64-01 7abbd50a9455307f 13`。
 
 ## 5. 运维命令
 
