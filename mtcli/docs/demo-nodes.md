@@ -77,6 +77,27 @@
 - 边侧最新批次（验证时间约 19:04）：
   `pine64-01 a6f72b2768caa6e9 13`、`rock64-01 a2192e47e0e4390e 13`、`rock64-01 7abbd50a9455307f 13`。
 
+## 4.5 开机自启（已配置）
+
+- 板子：`/etc/systemd/system/orpi-demo.service`（oneshot，`WantedBy=multi-user.target`，已 enable）。
+  `ExecStart=/usr/local/sbin/orpi-demo-start.sh`：挂载 Debian 12 chroot、证书缺失/快过期时
+  自动 `mtcli edge autopair --force`，再拉起 `mt-hypervisor` 与 `mtcli demo serve --pace real`。
+  设备身份读 `/etc/orpi-demo/device-id`（`rock64-01` / `pine64-01`），边 ID 读 `/etc/orpi-demo/edge-id`。
+- 本机：`~/.config/systemd/user/orpi-tunnel-{rock64,pine64}.service`（已 enable --now）：
+  免密 SSH 反向隧道 `-R 8001/8443/8444/18883`，`Restart=always`。
+- 节奏：默认 `--pace real`（30 s/record、5 用户轮换）；要快速演示把 unit 里的
+  `--pace real` 改成 `--pace fast` 后 `systemctl restart orpi-demo`。
+
+## 4.6 边的状态语义（本次修复）
+
+- `online`：最近 15 分钟有数据；`connected`：最近 30 分钟有心跳但无数据；`offline`：连心跳都没有。
+- 数据过期告警不再把 `connected` 算成掉线（`edge/store.py` 的 `alert_feed` 跳过 connected），
+  页面用「已连接 · 暂无数据」展示；只有真正 `offline` 才产生掉线告警。
+- 接入页「发现的设备」补了 `link_state/online`（`edge/api.py` 的 `/discovery`），
+  状态列显示 已配对 + 在线/已连接·暂无数据/离线，链路列不再把 `link=offline` 当链路类型。
+- 左侧「待处理 / 最近建议」改为卡片内滚动（`web/src/views/Overview.vue` 的 `.list-scroll`）。
+- 提交：`edge-repo` 本地 `883597f`（未推送）。
+
 ## 5. 运维命令
 
 ```bash
