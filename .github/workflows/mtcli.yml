@@ -1,0 +1,32 @@
+name: mtcli
+
+on:
+  push:
+    branches: ["pr/mtcli"]
+    paths: ["mtcli/**", "pi_terminal/CMakeLists.txt", ".github/workflows/mtcli.yml"]
+  pull_request:
+    paths: ["mtcli/**", "pi_terminal/CMakeLists.txt", ".github/workflows/mtcli.yml"]
+
+jobs:
+  build-and-smoke:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Qt 6.5.3
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.5.3"
+          modules: "qtconnectivity qtserialport"
+
+      - name: Configure (no GUI)
+        run: |
+          cmake -S pi_terminal -B build-cli \
+            -DTERMINAL_BUILD_GUI=OFF \
+            -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR"
+
+      - name: Build mtcli
+        run: cmake --build build-cli --target mtcli -j4
+
+      - name: Smoke test
+        run: bash mtcli/tests/smoke.sh build-cli/mtcli/mtcli
