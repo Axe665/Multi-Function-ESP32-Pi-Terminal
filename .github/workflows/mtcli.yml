@@ -17,7 +17,9 @@ jobs:
         uses: jurplel/install-qt-action@v4
         with:
           version: "6.5.3"
-          modules: "qtconnectivity qtserialport"
+          # Qt6StateMachine（SessionStateMachine 用）在 addons 的 qtscxml 模块里，
+          # 不装它 find_package(Qt6 ... StateMachine) 会失败；与 build-test.yml 对齐。
+          modules: "qtconnectivity qtserialport qtscxml"
 
       - name: Configure (no GUI)
         run: |
