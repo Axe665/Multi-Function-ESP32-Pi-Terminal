@@ -13,6 +13,7 @@
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
+#include <QProcess>
 #include <QSet>
 #include <QMetaObject>
 #include <QStorageInfo>
@@ -545,7 +546,11 @@ void HypervisorEngine::setEdgeConfig(const QUrl &endpoint, const QString &caFile
                                      const QString &certFile, const QString &keyFile,
                                      const QString &certificatePin)
 {
-    OutboxSender::Config config;
+    // 从现有配置出发：setEdgeMqttConfig() 可能已经设好了 MQTT broker，这里
+    // 只补 HTTPS 兜底端点。旧实现 new 一个空的 Config 再 setConfig，会把
+    // mqttHost / 主题 / 证书整组抹掉——/etc/orange-pi-terminal/edge.json 存在时
+    // main 会走这个分支，实测就是 hypervisor 起来后 MQTT 永远不连。
+    OutboxSender::Config config = outboxSender_.config();
     config.endpoint = endpoint;
     config.caFile = caFile;
     config.certFile = certFile;
@@ -564,6 +569,8 @@ void HypervisorEngine::setEdgeMqttConfig(const QString &host, quint16 port, cons
                                          const QString &ackTopic)
 {
     OutboxSender::Config config = outboxSender_.config();
+    // linkState() 要按「到边的实际出口」判链路，记住 broker 地址。
+    edgeMqttHost_ = host;
     config.mqttHost = host;
     config.mqttPort = port == 0 ? 8883 : port;
     config.mqttTopic = topic.isEmpty() ? QStringLiteral("orpi/ingest") : topic;
@@ -584,18 +591,45 @@ void HypervisorEngine::setEdgeMqttConfig(const QString &host, quint16 port, cons
 
 QString HypervisorEngine::linkState() const
 {
-    // 边按 link ∈ {wifi, ethernet, offline} 显示链路；端只看 operstate。
+    // 边按 link ∈ {wifi, ethernet, offline} 显示链路。
+    // 先看「到边的流量实际走哪个接口」：真 Pi 上 wlan0 是本地热点（operstate 恒为
+    // up），到边却走 eth0——旧实现按 wlan0 优先，把有线直连误报成 wifi。
     const auto carrier = [](const QString &ifname) {
         QFile file(QStringLiteral("/sys/class/net/%1/operstate").arg(ifname));
         if (!file.open(QIODevice::ReadOnly)) return false;
         return QString::fromLatin1(file.readAll()).trimmed() == QLatin1String("up");
     };
+    const auto kindOf = [](const QString &ifname) {
+        if (ifname.startsWith(QLatin1String("wl"))) return QStringLiteral("wifi");
+        if (ifname.startsWith(QLatin1String("en")) || ifname.startsWith(QLatin1String("eth")))
+            return QStringLiteral("ethernet");
+        if (QFileInfo::exists(QStringLiteral("/sys/class/net/%1/wireless").arg(ifname)))
+            return QStringLiteral("wifi");
+        return QStringLiteral("ethernet");
+    };
+    if (!edgeMqttHost_.isEmpty()) {
+        QProcess ip;
+        ip.start(QStringLiteral("ip"),
+                 {QStringLiteral("-o"), QStringLiteral("route"), QStringLiteral("get"),
+                  edgeMqttHost_});
+        if (ip.waitForFinished(300)) {
+            // 输出形如 "192.168.77.2 dev eth0 src 192.168.77.1 uid 1000"
+            const QString out = QString::fromUtf8(ip.readAllStandardOutput());
+            const QRegularExpressionMatch match =
+                QRegularExpression(QStringLiteral("\\bdev\\s+(\\S+)")).match(out);
+            if (match.hasMatch()) {
+                const QString ifname = match.captured(1);
+                if (carrier(ifname)) return kindOf(ifname);
+            }
+        }
+    }
+    // 兜底：路由查不到（无 ip 命令 / 边地址是域名）时，按默认路由的两张网卡判。
     const QString wifi = qEnvironmentVariable("ORPI_HV_LINK_WIFI_IF",
                                               QStringLiteral("wlan0"));
     const QString eth = qEnvironmentVariable("ORPI_HV_LINK_ETH_IF",
                                              QStringLiteral("eth0"));
-    if (carrier(wifi)) return QStringLiteral("wifi");
     if (carrier(eth)) return QStringLiteral("ethernet");
+    if (carrier(wifi)) return QStringLiteral("wifi");
     return QStringLiteral("offline");
 }
 
@@ -629,6 +663,18 @@ QByteArray HypervisorEngine::statusPayload(bool online)
         {QStringLiteral("link"), linkState()},
         {QStringLiteral("modules"), modules},
         {QStringLiteral("queue_depth"), queueDepth},
+        // 聚合器状态：让边解释「连上了但暂无数据」到底是聚合关闭、k 不足、
+        // 样本不足还是根本没数据；只放计数与原因枚举，不含任何用户数据。
+        // enabled 要连群体分析总开关一起看：outbox 路径存在不代表正在出数据。
+        {QStringLiteral("agg"), QJsonObject{
+            {QStringLiteral("enabled"), groupAnalyticsEnabled_ && serverSide_.enabled()},
+            {QStringLiteral("k"), serverSide_.anonymityK()},
+            {QStringLiteral("emitted"), serverSide_.emittedBatches()},
+            {QStringLiteral("suppressed"), serverSide_.suppressedBuckets()},
+            {QStringLiteral("reason"), groupAnalyticsEnabled_ && serverSide_.enabled()
+                 ? serverSide_.lastSuppressedReason()
+                 : QStringLiteral("disabled")},
+        }},
         {QStringLiteral("uptime_s"),
          static_cast<double>((nowMs - (startedAtMs_ > 0 ? startedAtMs_ : nowMs)) / 1000)},
         {QStringLiteral("ts_ms"), static_cast<double>(nowMs)},
@@ -2221,6 +2267,11 @@ QJsonObject HypervisorEngine::handle(const QJsonObject &request, Session *sessio
             response = ipc::failure(QString(), QStringLiteral("NO_SESSION"), QStringLiteral("session expired"));
         else
             response = reportNow(reason, nowMs);
+    } else if (method == QLatin1String("edge.reconnect")) {
+        // 配对拿到新证书后由 GUI 触发：立刻用新证书重连 MQTT 并补一条 status，
+        // 不等下一次 60 s 心跳；不重启 hypervisor（那会打断模块会话）。
+        outboxSender_.reconnectMqtt();
+        response = ipc::success(responseId, QJsonObject{{QStringLiteral("ok"), true}});
     } else if (method == QLatin1String("privacy.delete")) {
         response = deleteAnalytics(session, nowMs);
     } else if (method == QLatin1String("privacy.set")) {

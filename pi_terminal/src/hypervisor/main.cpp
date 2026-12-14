@@ -262,9 +262,11 @@ int main(int argc, char **argv)
                 if (envEndpoint.isEmpty()) {
                     const QString address = edge.value(QStringLiteral("address")).toString();
                     if (!address.isEmpty()) {
-                        envEndpoint = QStringLiteral("https://%1:%2")
-                                          .arg(address)
-                                          .arg(edge.value(QStringLiteral("port")).toInt(8443));
+                        // edge.json 里的 port 是 MQTT 端口（这是 CLI/发现约定的
+                        // 语义），拼 HTTPS 兜底必须用 api_port；缺省才用 port。
+                        const int apiPort = edge.value(QStringLiteral("api_port"))
+                                                .toInt(edge.value(QStringLiteral("port")).toInt(8443));
+                        envEndpoint = QStringLiteral("https://%1:%2").arg(address).arg(apiPort);
                     }
                 }
             }

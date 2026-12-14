@@ -6,6 +6,10 @@
 set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # 默认本机 /usr 布局；树莓派用 deb 风格 /opt 布局，传 PREFIX=/opt/orange-pi-terminal 即可。
+HEADLESS="${HEADLESS:-0}"
+for arg in "$@"; do
+    [ "$arg" = "--headless" ] && HEADLESS=1
+done
 PREFIX="${PREFIX:-/usr}"
 fail=0
 ok()   { printf '  [ OK ] %s\n' "$1"; }
@@ -14,6 +18,12 @@ skip() { printf '  [skip] %s\n' "$1"; }
 has()  { "$@" >/dev/null 2>&1; }
 
 echo "== 1. 产物 =="
+if [ "$HEADLESS" = "1" ]; then
+    for f in "$PREFIX/bin/orange_pi_terminal_headless" "$PREFIX/bin/mtcli" \
+             "$PREFIX/libexec/orange-pi-terminal/mt-hypervisor"; do
+        if has test -e "$f"; then ok "$f"; else bad "$f 不存在"; fi
+    done
+else
 for f in "$PREFIX/bin/orange_pi_terminal" "$PREFIX/bin/network_proxy" \
          "$PREFIX/bin/terminal_kdf_worker" "$PREFIX/bin/orange-pi-file-daemon" \
          "$PREFIX/libexec/orange-pi-terminal/module_worker" \
@@ -22,6 +32,7 @@ for f in "$PREFIX/bin/orange_pi_terminal" "$PREFIX/bin/network_proxy" \
          "$PREFIX/share/orange-pi-terminal/voices"; do
     if has test -e "$f"; then ok "$f"; else bad "$f 不存在"; fi
 done
+fi
 
 echo "== 2. systemd 单元 =="
 for unit in orange-pi-worker@.service orange-pi-net-proxy.service orange-pi-file-daemon.service; do

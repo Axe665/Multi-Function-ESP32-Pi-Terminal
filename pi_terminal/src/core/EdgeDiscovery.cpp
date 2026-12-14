@@ -1,5 +1,6 @@
 #include "core/EdgeDiscovery.h"
 
+#include <QDebug>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -153,6 +154,12 @@ void EdgeDiscovery::consumeLine(const QString &line)
     // 方案 §4.7：CA 指纹必须与预置信任根一致，假边计入 rejected、不加入列表。
     if (!fingerprintMatches(trusted_, parsed->caFingerprint)) {
         ++rejected_;
+        // 现场界面只显示「未发现可见边」时，分不清是没广播、TXT 解析失败还是
+        // CA 指纹被拒；把被拒条目的广播指纹与信任根打进日志便于排查。
+        qWarning().noquote() << "EdgeDiscovery: rejected edge" << parsed->name
+                             << "at" << parsed->address
+                             << "advertised ca_fp=" << parsed->caFingerprint
+                             << "trusted=" << trusted_;
         emit changed();
         return;
     }
@@ -238,6 +245,13 @@ void EdgeDiscovery::loadStaticEndpoints()
 
 void EdgeDiscovery::finish()
 {
+    // 发现结束打一行诊断：列表为空或被拒时留下原因，现场排查不用重跑 GUI。
+    if (edges_.isEmpty() || rejected_ > 0) {
+        qWarning().noquote() << "EdgeDiscovery: finished edges=" << edges_.size()
+                             << "rejected=" << rejected_
+                             << "trusted=" << trusted_
+                             << "error=" << lastError_;
+    }
     if (process_) {
         process_->deleteLater();
         process_ = nullptr;

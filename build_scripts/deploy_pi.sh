@@ -22,6 +22,19 @@ fi
 #       ORPI_ENABLE_EGRESS=0/1 可强制跳过/启用出口白名单。
 set -euo pipefail
 
+# --headless 等价于 ORPI_ENABLE_HEADLESS=1；两种写法都支持。
+for arg in "$@"; do
+    if [ "$arg" = "--headless" ]; then
+        ORPI_ENABLE_HEADLESS=1
+        export ORPI_ENABLE_HEADLESS
+    fi
+done
+ARGS=()
+for arg in "$@"; do
+    [ "$arg" = "--headless" ] || ARGS+=("$arg")
+done
+set -- "${ARGS[@]}"
+
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # 构建目录：显式传参优先；不传时自动探测。AGENTS.md 写的是 pi_terminal/build
 # （cmake -B build），实际开发机常用 build-x86，写死一个必然踩空。
@@ -389,7 +402,13 @@ chk_any() {
     echo "  [缺]   $desc"
     ok=1
 }
-chk "主程序"           test -x "$PREFIX/bin/orange_pi_terminal"
+if [ "${ORPI_ENABLE_HEADLESS:-0}" = "1" ]; then
+    chk "headless 主程序"   test -x "$PREFIX/bin/orange_pi_terminal_headless"
+    chk "mtcli"             test -x "$PREFIX/bin/mtcli"
+    chk "mt-hypervisor"     test -x "$PREFIX/libexec/orange-pi-terminal/mt-hypervisor"
+else
+    chk "主程序"           test -x "$PREFIX/bin/orange_pi_terminal"
+fi
 chk "module_worker"    test -x "$PREFIX/libexec/orange-pi-terminal/module_worker"
 chk "net-policy-helper" test -x "$PREFIX/libexec/orange-pi-terminal/net-policy-helper"
 chk "network_proxy"    test -x "$PREFIX/bin/network_proxy"

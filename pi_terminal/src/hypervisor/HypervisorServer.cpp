@@ -134,8 +134,14 @@ void HypervisorServer::acceptConnection()
         }
         clients_.insert(socket, Client{});
         connect(socket, &QLocalSocket::readyRead, this, [this, socket] { readClient(socket); });
-        connect(socket, &QLocalSocket::disconnected, this, [this, socket] { drop(socket); });
-        connect(socket, &QLocalSocket::errorOccurred, this, [this, socket](auto) { drop(socket); });
+        // 队列连接：errorOccurred 常常在 send()/write() 内部同步发出。若在
+        // readClient 栈内直接 drop，Client 节点会被 QHash::remove 释放，
+        // 而 readClient 还持有它的引用，随后读写 client.buffer 就是 UAF
+        //（aarch64 + glibc 上表现为 malloc(): corrupted double-linked list）。
+        connect(socket, &QLocalSocket::disconnected, this, [this, socket] { drop(socket); },
+                Qt::QueuedConnection);
+        connect(socket, &QLocalSocket::errorOccurred, this, [this, socket](auto) { drop(socket); },
+                Qt::QueuedConnection);
     }
 }
 
@@ -173,6 +179,10 @@ void HypervisorServer::readClient(QLocalSocket *socket)
         const QJsonObject response = engine_->handle(request, &client.session,
                                                       engine_->currentTimeMs());
         send(socket, response);
+        // send 可能同步触发 errorOccurred（已改为队列连接，但这里再兜一层）；
+        // socket 已不在表里时立刻停止，避免访问已释放的 client 引用。
+        if (!clients_.contains(socket))
+            return;
     }
 }
 
@@ -210,6 +220,7 @@ void HypervisorServer::send(QLocalSocket *socket, const QJsonObject &response)
 void HypervisorServer::drop(QLocalSocket *socket)
 {
     if (!socket) return;
+    if (!clients_.contains(socket)) return;
     clients_.remove(socket);
     socket->disconnect(this);
     socket->deleteLater();

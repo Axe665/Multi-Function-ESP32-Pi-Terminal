@@ -315,6 +315,8 @@ private:
     int backfilledRows_ = 0;
     QString auditPath_;
     QString modulesDir_ = QStringLiteral("/usr/lib/orange-pi-terminal/modules");
+    // 边的 MQTT 地址：status 报 link 时按到它的实际出口接口判定。
+    QString edgeMqttHost_;
     // module_id → (manifest mtime, schema)；模块升级后 mtime 变化会重新解析。
     QHash<int, QPair<qint64, DataSchema>> schemaCache_;
     // 签名包按 <sha256>/ 布局安装，manifest 不在 <moduleId>/ 下；

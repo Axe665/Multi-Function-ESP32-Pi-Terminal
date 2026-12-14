@@ -32,6 +32,10 @@ project(orange_pi_terminal VERSION 1.0 LANGUAGES C CXX)
 set(ORPI_RESOURCES_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../resources")
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+# 是否构建 Qt Quick GUI（桌面/内置应用/QML 模块）。纯 server 构建用 -DTERMINAL_BUILD_GUI=OFF。
+option(TERMINAL_BUILD_GUI "构建 Qt Quick GUI（桌面与内置应用）" ON)
+option(TERMINAL_BUILD_CLI "构建 mtcli 命令行工具" ON)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 include(CTest)
@@ -42,8 +46,11 @@ add_library(OrangePi::ModuleSDK ALIAS pi_module_sdk)
 set_target_properties(pi_module_sdk PROPERTIES EXPORT_NAME ModuleSDK)
 target_include_directories(pi_module_sdk INTERFACE $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/modules/api> $<INSTALL_INTERFACE:include/orange-pi-terminal>)
 target_compile_features(pi_module_sdk INTERFACE cxx_std_17)
-find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Widgets Network Bluetooth Qml Quick QuickControls2 SerialPort OpenGL WebEngineQuick WebEngineWidgets WebEngineCore QuickWidgets WebChannel Concurrent Svg PrintSupport Multimedia TextToSpeech StateMachine)
-find_package(Qt6 6.5 REQUIRED COMPONENTS ShaderTools)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Network Concurrent StateMachine Bluetooth SerialPort)
+if(TERMINAL_BUILD_GUI)
+    find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Qml Quick QuickControls2 OpenGL WebEngineQuick WebEngineWidgets WebEngineCore QuickWidgets WebChannel Svg PrintSupport Multimedia TextToSpeech)
+    find_package(Qt6 6.5 REQUIRED COMPONENTS ShaderTools)
+endif()
 # QQuickTheme 的私有接口只在带私有头的 Qt 安装里可用：官方/aqt SDK 自带，
 # Debian/Ubuntu 拆成 qt6-declarative-private-dev（Qt 6.4.2 系统包默认不带）。
 # 三个判定来源都要用上，缺一个就会误判：
@@ -53,6 +60,7 @@ find_package(Qt6 6.5 REQUIRED COMPONENTS ShaderTools)
 #   3) 本机系统 Qt（发行版未装 private-dev）：target 存在但路径不存在 → FALSE。
 find_package(Qt6 6.5 QUIET COMPONENTS QuickTemplates2Private)
 # 诊断开关：强制走“无私有头”的回退路径，用来隔离 Qt 6.4 上的布局问题。
+if(TERMINAL_BUILD_GUI)
 option(TERMINAL_DISABLE_QUICKTHEME_PRIVATE
        "Force-disable QQuickTheme private font overrides (diagnostics)" OFF)
 set(TERMINAL_HAVE_QUICKTHEME_PRIVATE FALSE)
@@ -81,6 +89,7 @@ if(TERMINAL_DISABLE_QUICKTHEME_PRIVATE)
 elseif(TERMINAL_HAVE_QUICKTHEME_PRIVATE)
     message(STATUS "QQuickTheme 私有头：可用（控件字体可逐 Scope 覆盖）")
 else()
+endif()  # TERMINAL_BUILD_GUI（QQuickTheme 私有头）
     message(STATUS "QQuickTheme 私有头：缺失（控件字体退回样式默认，安装 qt6-declarative-private-dev 可恢复）")
 endif()
 # 内置依赖前缀：third_party/deps（OpenSSL / mbedTLS / SQLCipher）。
@@ -103,11 +112,13 @@ endif()
 
 # PBR AEAD（T-07）与 PIN/DB key 封装都用 OpenSSL，早期就要找到。
 find_package(OpenSSL REQUIRED COMPONENTS Crypto)
+if(TERMINAL_BUILD_GUI)
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../third_party/vlc
                  ${CMAKE_CURRENT_BINARY_DIR}/third_party/vlc)
 set(VIPER_EMBEDDED ON CACHE BOOL "Build the Viper browser engine as embedded terminal components" FORCE)
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../third_party/Viper-Browser
                  ${CMAKE_CURRENT_BINARY_DIR}/third_party/Viper-Browser)
+endif()  # TERMINAL_BUILD_GUI（VLC/Viper）
 if(BUILD_TESTING)
     find_package(Qt6 6.5 REQUIRED COMPONENTS Test)
 endif()
@@ -269,7 +280,9 @@ target_compile_options(terminal_hypervisor PRIVATE -Wall -Wextra -Wpedantic)
 
 # 方案 §11.1：无头核心（不创建 QML 引擎），用于 10 用户轮换验收。
 # 模块插件工程（manifest + 插件 .so + qml/），与 module-devkit 的模块工程同构。
+if(TERMINAL_BUILD_GUI)
 add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../modules/xiaotian" "${CMAKE_CURRENT_BINARY_DIR}/modules/xiaotian")
+endif()  # TERMINAL_BUILD_GUI（modules/xiaotian）
 
 qt_add_executable(orange_pi_terminal_headless src/app/HeadlessMain.cpp)
 target_compile_definitions(orange_pi_terminal_headless PRIVATE ORANGE_PI_VERSION="${PROJECT_VERSION}")
@@ -377,6 +390,7 @@ if(TERMINAL_SECURITY_HAVE_MBEDTLS)
     target_compile_definitions(terminal_core_base PRIVATE TERMINAL_HAVE_MBEDTLS=1)
 endif()
 
+if(TERMINAL_BUILD_GUI)
 add_library(terminal_core STATIC
     src/core/ModulePageHost.cpp src/core/ModulePageHost.h
     src/core/AppNetworkApi.cpp src/core/AppNetworkApi.h)
@@ -384,10 +398,11 @@ target_link_libraries(terminal_core PUBLIC terminal_core_base Qt6::Qml Qt6::Quic
 target_compile_options(terminal_core PRIVATE -Wall -Wextra -Wpedantic)
 
 # 方案 §0.2-7：无头核心只链 base（不引入 QtQuick/Qml）。
+endif()  # TERMINAL_BUILD_GUI（terminal_core）
 target_link_libraries(orange_pi_terminal_headless PRIVATE terminal_core_base)
 # 界面接点需要在没有 mbedtls 的构建里也能编译：身份那一块按此宏降级为
 # "unavailable"，而不是让整个 terminal_core 依赖 mbedtls。
-if(TERMINAL_SECURITY_HAVE_MBEDTLS)
+if(TERMINAL_BUILD_GUI AND TERMINAL_SECURITY_HAVE_MBEDTLS)
     target_compile_definitions(terminal_core PRIVATE TERMINAL_HAVE_MBEDTLS=1)
 endif()
 # 安全状态页的独立预览程序（开发工具，不随产品安装）。
@@ -398,6 +413,11 @@ add_executable(network_proxy src/net/proxy_main.cpp src/net/ProxyServer.cpp src/
     src/net/PublicNetwork.cpp src/net/PublicNetwork.h
     src/net/NetworkPolicy.cpp src/net/NetworkPolicy.h)
 target_include_directories(network_proxy PRIVATE src)
+if(TERMINAL_BUILD_CLI)
+    add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../mtcli ${CMAKE_CURRENT_BINARY_DIR}/mtcli)
+endif()
+# 测试模块的 manifest/.so 不依赖 QML，CLI 构建也要生成，demo 才能覆盖 129/130/131。
+add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../modules/test_devices" "${CMAKE_CURRENT_BINARY_DIR}/modules/test_devices")
 target_link_libraries(network_proxy PRIVATE Qt6::Core Qt6::Network terminal_i18n)
 target_compile_options(network_proxy PRIVATE -Wall -Wextra -Wpedantic)
 
@@ -429,11 +449,14 @@ if(BUILD_TESTING)
     target_compile_definitions(net_policy_helper PRIVATE PI_NET_POLICY_HELPER_ALLOW_POLICY_PATH)
 endif()
 
+    if(TERMINAL_BUILD_GUI)
 add_executable(security_preview tools/security_preview/main.cpp)
 target_link_libraries(security_preview PRIVATE terminal_core Qt6::Quick)
 target_compile_definitions(security_preview PRIVATE
     PREVIEW_PAGE="${CMAKE_CURRENT_SOURCE_DIR}/qml/SecurityStatusPage.qml")
 
+    endif()  # TERMINAL_BUILD_GUI（security_preview）
+if(TERMINAL_BUILD_GUI)
 add_library(terminal_music SHARED
     src/ui/MusicService.cpp src/ui/MusicService.h)
 target_include_directories(terminal_music PUBLIC src)
@@ -495,7 +518,9 @@ target_link_libraries(terminal_system PUBLIC terminal_music Qt6::Gui Qt6::Blueto
 target_link_options(terminal_system PRIVATE "LINKER:--exclude-libs,libviper-sqlite3.a")
 # 语音引擎数据目录：构建树内直接可用；安装后优先读 share/orange-pi-terminal。
 target_compile_definitions(terminal_system PRIVATE TERMINAL_TTS_ASSET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
+endif()  # TERMINAL_BUILD_GUI（terminal_music/system）
 
+if(TERMINAL_BUILD_GUI)
 qt_add_library(terminal_ui SHARED
     src/ui/TerminalUi.cpp src/ui/TerminalUi.h
     src/ui/BlurItem.cpp src/ui/BlurItem.h src/ui/TextFormatter.h
@@ -607,6 +632,8 @@ else()
         VERBATIM)
     add_custom_target(flite_vendored DEPENDS "${FLITE_LIBRARY}")
 endif()
+endif()  # TERMINAL_BUILD_GUI（terminal_ui）
+if(TERMINAL_BUILD_GUI)
 add_executable(terminal_flite_zh tts/flite/zh_engine.c tts/flite/zh_main.c)
 target_include_directories(terminal_flite_zh PRIVATE "${FLITE_INCLUDE_DIR}")
 # 英文前端（cmulex + usenglish）只在有 slt flitevox 时用得到，但一起链进来最简单
@@ -649,6 +676,7 @@ target_link_libraries(terminal_ui PRIVATE gstreamer-1.0 gstapp-1.0 gstvideo-1.0 
 
 # 最小视频探针（开发/性能测试用，不参与安装）
 # 模块 worker 入口（T-11）：独立进程加载模块 .so，由 systemd unit 约束沙箱。
+endif()  # TERMINAL_BUILD_GUI（flite）
 qt_add_executable(module_worker src/core/module_worker_main.cpp src/core/WorkerIpc.cpp)
 target_include_directories(module_worker PRIVATE src)
 target_link_libraries(module_worker PRIVATE Qt6::Core Qt6::Network)
@@ -657,10 +685,13 @@ target_compile_options(module_worker PRIVATE -Wall -Wextra -Wpedantic)
 qt_add_executable(kdf_bench tools/kdf_bench.cpp)
 target_link_libraries(kdf_bench PRIVATE terminal_security Qt6::Core)
 
+if(TERMINAL_BUILD_GUI)
 qt_add_executable(tv_probe tools/tv_probe.cpp)
 target_link_libraries(tv_probe PRIVATE terminal_ui Qt6::Quick)
 
 
+endif()  # TERMINAL_BUILD_GUI（tv_probe）
+if(TERMINAL_BUILD_GUI)
 qt_add_executable(orange_pi_terminal
     src/main.cpp src/app/TerminalApplication.cpp src/app/TerminalApplication.h
     src/app/TerminalOptions.cpp src/app/TerminalOptions.h
@@ -794,6 +825,8 @@ endforeach()
 set_source_files_properties(qml/Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 set_source_files_properties(qml/I18n.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 set_source_files_properties(qml/Speech.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+endif()  # TERMINAL_BUILD_GUI（主程序）
+if(TERMINAL_BUILD_GUI)
 qt_add_qml_module(terminal_ui URI OrangePiTerminal NO_PLUGIN
     OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/OrangePiTerminal"
     RESOURCE_PREFIX /qt/qml VERSION 1.0 QML_FILES ${UI_QML_FILES}
@@ -854,7 +887,9 @@ if(TERMINAL_REPAIR_AUDIT)
     target_compile_definitions(orange_pi_terminal PRIVATE TERMINAL_REPAIR_AUDIT)
 endif()
 add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../modules/example" "${CMAKE_CURRENT_BINARY_DIR}/modules/example")
-add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../modules/test_devices" "${CMAKE_CURRENT_BINARY_DIR}/modules/test_devices")
+
+endif()  # TERMINAL_BUILD_GUI（QML 模块安装）
+if(TERMINAL_BUILD_GUI)
 if(BUILD_TESTING)
     target_sources(orange_pi_terminal PRIVATE tests/GuiAudit.cpp)
     add_executable(arkpets_preview tests/arkpets_preview.cpp)
@@ -1578,6 +1613,7 @@ if(BUILD_TESTING)
     endif()
 endif()
 # KDF 子进程：把 600k 次 PBKDF2 挪出主线程（进程隔离，避免 SQLite/OpenSSL
+endif()  # TERMINAL_BUILD_GUI（GUI 测试）
 # 的进程级全局状态跨线程自锁）。主进程用 applicationDirPath()/terminal_kdf_worker 找它。
 add_executable(terminal_kdf_worker src/security/kdf_worker_main.cpp)
 target_link_libraries(terminal_kdf_worker PRIVATE terminal_security)
@@ -1589,7 +1625,10 @@ set_target_properties(terminal_kdf_worker PROPERTIES
     INSTALL_RPATH "$ORIGIN/${TERMINAL_LIBRARY_FROM_BIN}"
     INSTALL_RPATH_USE_LINK_PATH TRUE)
 
+if(TERMINAL_BUILD_GUI)
 install(TARGETS orange_pi_terminal RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT TerminalRuntime)
+endif()  # TERMINAL_BUILD_GUI（主程序安装）
+# headless 与 mtcli 不依赖 GUI：GUI=OFF 的构建也要安装。
 install(TARGETS orange_pi_terminal_headless RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
         COMPONENT TerminalRuntime)
 install(TARGETS hypervisord RUNTIME DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/orange-pi-terminal
@@ -1635,20 +1674,24 @@ install(TARGETS net_policy_helper RUNTIME DESTINATION ${CMAKE_INSTALL_LIBEXECDIR
         COMPONENT TerminalRuntime)
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/com.orangepi.terminal.network-policy.policy"
         DESTINATION share/polkit-1/actions COMPONENT TerminalRuntime)
+if(TERMINAL_BUILD_GUI)
 install(TARGETS terminal_music terminal_system terminal_ui terminal_i18n LIBRARY DESTINATION ${TERMINAL_LIBRARY_DIR} COMPONENT TerminalRuntime)
 install(FILES music_api/server.cjs music_api/package.json music_api/package-lock.json DESTINATION libexec/orange-pi-terminal/music-api)
 install(DIRECTORY music_api/node_modules/ DESTINATION libexec/orange-pi-terminal/music-api/node_modules OPTIONAL)
+endif()  # TERMINAL_BUILD_GUI（GUI 库/音乐 API 安装）
 install(FILES tools/package_tool.py DESTINATION libexec/orange-pi-terminal)
 # 啸天红外模块的接收器脚本：宿主用 QProcess 拉起，走 HTTPS 8443 拉数据
 # （标准模块插件的 worker 沙箱 PrivateNetwork=yes，没有网络，所以不能走插件）。
 # 设备直连模块的配对文件格式见 docs/DEVICE_PAGES.md；不再安装设备侧脚本。
 install(PROGRAMS tools/module_install_helper.py DESTINATION libexec/orange-pi-terminal)
+if(TERMINAL_BUILD_GUI)
 install(FILES tools/arkpets/character_worker.py tools/arkpets/pack_sprites.py
     tools/arkpets/ExportSprites.java tools/arkpets/runtime-lock.json
     DESTINATION libexec/orange-pi-terminal/arkpets COMPONENT TerminalRuntime)
 install(FILES ${ORPI_RESOURCES_DIR}/arkpets/NOTICE.md ${ORPI_RESOURCES_DIR}/arkpets/ARK-MODELS-NOTICE.md
     ${ORPI_RESOURCES_DIR}/arkpets/SPINE-RUNTIMES-LICENSE.txt ${ORPI_RESOURCES_DIR}/arkpets/SOURCES.json
     DESTINATION share/orange-pi-terminal/licenses/arkpets COMPONENT TerminalRuntime)
+endif()  # TERMINAL_BUILD_GUI（桌宠资源安装）
 install(FILES config/product.example.json DESTINATION share/orange-pi-terminal RENAME product.example.json)
 install(FILES config/product.ble.example.json config/product.ble-hotspot-package.example.json config/product.lan.example.json DESTINATION share/orange-pi-terminal/examples)
 install(FILES config/environment.example DESTINATION share/orange-pi-terminal)

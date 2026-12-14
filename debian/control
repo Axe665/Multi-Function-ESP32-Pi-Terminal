@@ -44,6 +44,25 @@ Description: Modular terminal for Raspberry Pi with ESP32 module support
  The package bundles its own Qt 6.5.3 runtime under /opt/orange-pi-terminal
  so the target image does not need a matching system Qt.
 
+Package: orange-pi-terminal-headless
+Architecture: any
+Depends: ${shlibs:Depends}, ${misc:Depends},
+ libc6, libstdc++6, libgcc-s1, libssl3,
+ libsqlcipher0, libmbedcrypto7, libmbedx509-1,
+ python3, nftables, polkitd, pkexec,
+ libglib2.0-0, libdbus-1-3, libfontconfig1, libfreetype6,
+ libicu72, libpcre2-16-0, libzstd1,
+ libegl1, libgles2, libglvnd0, libxkbcommon0
+Recommends: sqlcipher
+Suggests: sqlcipher
+Description: Headless (CLI only) nodes for orange-pi-terminal
+ mtcli plus mt-hypervisor for servers without a GUI stack: no Qt Quick,
+ no QML, no WebEngine, no VLC/GStreamer. Ships its own Qt 6.5.3 runtime
+ under /opt/orange-pi-headless so it can run on a plain server image.
+ .
+ Also ships the demo fake-module data source (orpi-demo.service) used on
+ the lab demo machines.
+
 Package: orange-pi-terminal-dev
 Architecture: any
 Depends: orange-pi-terminal (= ${binary:Version}), ${misc:Depends}

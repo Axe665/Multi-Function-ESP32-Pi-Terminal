@@ -1,0 +1,16 @@
+[Unit]
+Description=mtcli demo fake-module data source (no GUI server)
+Documentation=file:/usr/share/doc/orange-pi-terminal/mtcli.md
+After=network.target mt-hypervisor.socket
+Wants=mt-hypervisor.socket
+
+[Service]
+Type=simple
+# 真实节奏：30 s/record，5 用户轮换；需要更快演示时改 --pace fast。
+ExecStart=/usr/bin/mtcli demo serve --pace real --users 5
+Environment=MTCLI_DEMO_ROOT=/var/lib/orpi-demo
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target

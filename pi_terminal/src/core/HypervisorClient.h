@@ -273,6 +273,8 @@ public:
     // 信号驱动：结果经 reportNowFinished 回来；`flushed`/`written`/`pruned`
     // 与旧同步返回值字段一致，QML 迁过去不用改解析。
     Q_INVOKABLE void requestReportNow();
+    // 配对拿到新证书后让 daemon 立刻重连 MQTT 并补发 status（不等 60 s 心跳）。
+    Q_INVOKABLE void reconnectEdge();
     // 最近一次 requestExportL0 是否触顶（UserDatabase::exportL0 的 5000 行上限）。
     // exportFinished 只有 (ok, pathOrError)，QML 需要它区分「导出完整」与「只导了前 N 条」。
     Q_INVOKABLE bool exportTruncated() const;

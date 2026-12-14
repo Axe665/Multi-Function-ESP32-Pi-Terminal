@@ -55,6 +55,9 @@ public:
         return !config_.mqttHost.isEmpty()
             || (config_.endpoint.isValid() && !config_.endpoint.isEmpty());
     }
+    // 配对拿到新证书（或人工替换证书）后立即用新证书重连 MQTT 并补发一条
+    // status；不等 60 s 心跳，也不重启 hypervisor（会打断模块会话）。
+    void reconnectMqtt();
     Config config() const { return config_; }
     // 方案 §4.6/§4.8：health 暴露 MQTT 通道状态，便于部署排查“为什么不出端”。
     bool mqttConfigured() const { return !config_.mqttHost.isEmpty(); }

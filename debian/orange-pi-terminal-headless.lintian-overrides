@@ -1,0 +1,2 @@
+orange-pi-terminal-headless: embedded-library * opt/orange-pi-headless/qt/*
+orange-pi-terminal-headless: package-contains-vcs-control-file *
