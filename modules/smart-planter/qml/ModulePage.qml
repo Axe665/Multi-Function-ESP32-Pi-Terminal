@@ -58,6 +58,9 @@ Rectangle {
     property var adviceItems: []
     property var historyItems: []
     property string adviceStatus: ""
+    // 方案 §4.5：来源必须从载荷直接读出，不能靠置信度反推
+    // （云端那条的置信度往往比端侧还低）。取值 local / api。
+    property string adviceSource: ""
     property bool adviceBusy: false
     property string injectStatus: ""
 
@@ -173,6 +176,7 @@ Rectangle {
         function onAdviceReady(requestId, payload) {
             page.adviceBusy = false
             page.adviceItems = (payload && payload.items) ? payload.items : []
+            page.adviceSource = (payload && payload.source) ? payload.source : ""
             page.adviceStatus = page.adviceItems.length > 0 ? "ready" : "NO_ADVICE"
         }
         function onAdviceFailed(requestId, code) {
@@ -467,7 +471,9 @@ Rectangle {
                     text: typeof appAdvice === "undefined" || !appAdvice
                           ? "宿主未连接"
                           : !appAdvice.ready ? "登录后可用"
-                          : "依据最近 5 分钟数据 · 端侧规则 + 本地模型"
+                          : (page.adviceSource === "api"
+                             ? "依据最近 5 分钟数据 · 云端模型"
+                             : "依据最近 5 分钟数据 · 端侧规则 + 本地模型")
                 }
             }
             Button {
@@ -636,7 +642,9 @@ Rectangle {
 
         Text {
             width: parent.width; wrapMode: Text.Wrap; font.pixelSize: page.fontDesc; color: page.muted
-            text: "建议由端侧规则与本地模型生成，不联网；不同植物品种的最佳温湿度不同，请结合实际情况判断。"
+            text: page.adviceSource === "api"
+                  ? "本批建议由云端模型依据脱敏趋势生成（已按一次一授权发送）；不同植物品种的最佳温湿度不同，请结合实际情况判断。"
+                  : "建议由端侧规则与本地模型生成，不联网；不同植物品种的最佳温湿度不同，请结合实际情况判断。"
         }
     }
     }
