@@ -40,6 +40,19 @@
       }
     },
     {
+      "name": "aarch64-clang",
+      "displayName": "Pi 3B · aarch64 交叉（clang + lld；宿主 GCC 比目标新时用这条）",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build-aarch64-clang",
+      "toolchainFile": "${sourceDir}/cmake/toolchain-aarch64-clang.cmake",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+        "ORPI_TARGET_CPU": "cortex-a53",
+        "CMAKE_INSTALL_PREFIX": "/usr"
+      }
+    },
+    {
       "name": "aarch64-lto",
       "displayName": "Pi 3B · aarch64 + LTO",
       "inherits": "aarch64-cross",
@@ -84,6 +97,11 @@
     {
       "name": "aarch64-cross",
       "configurePreset": "aarch64-cross",
+      "jobs": 8
+    },
+    {
+      "name": "aarch64-clang",
+      "configurePreset": "aarch64-clang",
       "jobs": 8
     },
     {

@@ -91,7 +91,11 @@ private slots:
         const QByteArray sealed = PbrAead::seal(plaintext, key, noncePrefix, 5, 0x09, 1, 0);
         QVERIFY(!sealed.isEmpty());
 
-        for (const int index : QList<int>{1, 2, 6, sealed.size() - 20, sealed.size() - 1}) {
+        // sealed.size() 是 qsizetype（long long）；列表初始化里 narrowing 到 int
+        // 在 clang 上是硬错误（-Wc++11-narrowing），这里显式转换。
+        for (const int index : QList<int>{1, 2, 6,
+                                          static_cast<int>(sealed.size() - 20),
+                                          static_cast<int>(sealed.size() - 1)}) {
             QByteArray tampered = sealed;
             tampered[index] = char(tampered[index] ^ 0x01);
             PbrAead::Result result = PbrAead::Result::Ok;
