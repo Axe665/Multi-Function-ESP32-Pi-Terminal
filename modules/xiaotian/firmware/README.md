@@ -63,6 +63,10 @@ esptool.py --chip esp32s3 -p /dev/ttyACM0 -b 460800 \
 ## 已知限制（截至 2026-12-14）
 
 1. **尚未在真机验证**：Pi 与模块当前都不在线（`enp2s0` DOWN），只做到交叉/本地编译与镜像内容核对。
+2. **设备上很可能有一版比仓库 v2.1.0 更新的固件**（那份源码已被删除、从未入库）。
+   设备连上后先按 [`docs/REVERSE-ENGINEER-FROM-DEVICE.md`](docs/REVERSE-ENGINEER-FROM-DEVICE.md)
+   读回整片、解析 `esp_app_desc` 与关键字符串、反汇编核对 GPIO/去抖/周期/字段，
+   再把本工程按设备行为校准——**不要**把本工程当前值当成设备真相。
 2. **插件包签名私钥不在仓库**：`module-devkit/README.md` 明确 SDK 不自带私钥、不能由公钥反推。本工程的内嵌包必须用发布私钥签；在拿到私钥前，`package_get` 链路无法在现网 Pi 上跑通。
 3. **Pi 侧还需两步才算完整标准下发**（设备在线后做）：
    - 给 `module_install_helper` 补 polkit 策略（当前 `pi_terminal/packaging/` 只有 network-policy 与 worker 规则）；
