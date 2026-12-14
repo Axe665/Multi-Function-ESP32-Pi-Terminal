@@ -100,13 +100,15 @@ int ServerSideAggregator::flush(const FeatureStore &store, qint64 nowMs, bool fo
     // 方案 §11.2：一次 flush 的 agg/outbox 写入合到一个事务，避免 SQLCipher 每行提交。
     const bool batching = analytics_ && analytics_->isOpen() && analytics_->beginBatch();
     QJsonArray aggregates;
+    const int suppressedAtStart = suppressedBuckets_;
+    QString pendingReason;
     for (auto it = buckets_.begin(); it != buckets_.end(); ++it) {
         HourBucket &bucket = it.value();
         if (bucket.hourMs != hourBucket) continue;
         const int totalSubjects = bucket.subjects.size();
         if (totalSubjects < anonymityK_) {
             ++suppressedBuckets_;
-            lastSuppressedReason_ = QStringLiteral("k_too_small");
+            pendingReason = QStringLiteral("k_too_small");
             continue;
         }
         // 方案 §0.1-20：每 5 min 只要本 1h 桶里有新的 ≥k 个 subject，就再发一批；
@@ -132,8 +134,8 @@ int ServerSideAggregator::flush(const FeatureStore &store, qint64 nowMs, bool fo
         }
         // 整桶够 k 但本批新增不足：等后续 subject，不能把已发过的再算一遍。
         if (pending.size() < anonymityK_ || samples < anonymityK_) {
-            lastSuppressedReason_ = samples < anonymityK_ ? QStringLiteral("samples_too_small")
-                                                         : QStringLiteral("pending_too_small");
+            pendingReason = samples < anonymityK_ ? QStringLiteral("samples_too_small")
+                                                  : QStringLiteral("pending_too_small");
             continue;
         }
         pending.sort();
@@ -194,6 +196,15 @@ int ServerSideAggregator::flush(const FeatureStore &store, qint64 nowMs, bool fo
         // 方案 §11.4：记录本次出端批次的 k 值，供 health 报「k 值分布」。
         ++emittedBatches_;
         ++kHistogram_[nSubjects];
+    }
+    // 最近一次结算的结论：status 的 agg.reason 给边解释「暂无数据」。
+    // 有出端批次 = ok；无批次但被抑制 = 抑制原因；完全没有数据 = no_samples。
+    if (aggregates.isEmpty()) {
+        if (pendingReason.isEmpty() && suppressedBuckets_ == suppressedAtStart)
+            pendingReason = QStringLiteral("no_samples");
+        if (!pendingReason.isEmpty()) lastSuppressedReason_ = pendingReason;
+    } else {
+        lastSuppressedReason_ = QStringLiteral("ok");
     }
     lastFlushMs_ = nowMs;
     if (aggregates.isEmpty()) {

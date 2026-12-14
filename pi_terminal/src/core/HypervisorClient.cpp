@@ -1559,6 +1559,14 @@ QString HypervisorClient::adviceTextDegradedReason() const
 // 5 s 超时后 loop 退出、栈帧销毁，而回调仍留在表里 —— 迟到的响应就是一次
 // 写已析构栈内存的 UAF。现在回调只捕获 this，结果直接 emit；请求本身带
 // deadline，超时后响应整帧丢弃（见 HypervisorRequestTable / onReadyRead）。
+void HypervisorClient::reconnectEdge()
+{
+    // 配对完成时可能还没 hello（密码验证前的配对不会），静默忽略；下次连接
+    // ready 时 daemon 自己会用新证书建 MQTT 并发布 status。
+    if (!helloDone_ || !connected_) return;
+    sendRequest(QStringLiteral("edge.reconnect"), {}, nullptr);
+}
+
 void HypervisorClient::requestReportNow()
 {
     if (!helloDone_ || !connected_) {

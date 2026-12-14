@@ -181,6 +181,19 @@ OutboxSender::OutboxSender(QObject *parent) : QObject(parent)
     });
 }
 
+void OutboxSender::reconnectMqtt()
+{
+    if (config_.mqttHost.isEmpty()) return;
+    // setConfig 会重下配置并清 revoked_；connectToBroker 每次都会重新读 CA/证书/
+    // 私钥文件，所以这里走一遍就能让新配对证书生效。连接 ready 时会自动发 status。
+    const Config saved = config_;
+    qInfo("outbox: reconnecting mqtt after pairing (cert=%s)",
+          qPrintable(saved.mqttCertFile));
+    setConfig(saved);
+    mqtt_->disconnectFromBroker();
+    mqtt_->connectToBroker();
+}
+
 void OutboxSender::setConfig(const Config &config)
 {
     config_ = config;

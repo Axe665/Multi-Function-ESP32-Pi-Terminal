@@ -1185,7 +1185,13 @@ void TerminalApplication::initializeEdgeAndHypervisor(const QCommandLineParser &
               qPrintable(config.keyFile));
     };
     QObject::connect(&edgePairing_, &EdgePairing::pairedChanged, &edgePairing_,
-                     [applyPairedEdge](bool paired) { if (paired) applyPairedEdge(); });
+                     [this, applyPairedEdge](bool paired) {
+                         if (!paired) return;
+                         applyPairedEdge();
+                         // 新证书要立刻生效：让 daemon 重连 MQTT，否则它继续用旧连接，
+                         // 边在等下一次 60 s 心跳期间只能显示「离线」。
+                         hypervisorClient_.reconnectEdge();
+                     });
     applyPairedEdge();
     engine_.rootContext()->setContextProperty("hypervisorClient", &hypervisorClient_);
     hypervisorClient_.start();
