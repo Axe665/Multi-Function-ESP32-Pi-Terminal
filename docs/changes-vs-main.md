@@ -30,7 +30,8 @@
   **BLE 只有 GATT 分片**，缺宿主强制的 `0xB1` 挑战应答，业务会话到不了 `session_ready`。
 - **模块下行通道**：`send_data` 曾实现成「发一条上行 sample」，现在走真正的 `reportDownlink`。
 - **xiaotian 迁标准插件**：从独立面板变成 `modules/xiaotian/`（`xiaotian.ir_fence`），
-  旧独立基线已移除。
+  固件源码在 `modules/xiaotian/esp/`（过渡版：HTTPS 8443 保留 + 标准 LAN 4580）；
+  旧独立基线 `projects/xiaotian-pogo/` 已删除。
 - 契约新增 `contracts/`：`orpi.telemetry.v1` 补 `label`/`unit`/`table`/`package_id`/`decimals`
   与 `privacy.suppressed`；`data_schema` 的 `kv_keys` 放宽成 `^[A-Za-z0-9_.-]{1,64}$`。
   `k` 的 `minimum: 5` **没动**（`k=1` 只是调试档，四个后果写在 `contracts/README.md`）。

@@ -3,6 +3,10 @@
 > 当前状态：**迁移已打通到「标准插件 LAN 会话 ready」**；数据和绑定页还需要
 > 一个登录用户才能最终验证（LaneGate 按设计拒绝未登录业务数据）。
 > 隧道/固件/插件/manifest/宿主已全部改完并烧录。
+>
+> **固件源码位置**：`modules/xiaotian/esp/`（2026-12-14 从 PR #75 的
+> `projects/xiaotian-pogo/firmware/` 整理进来；旧的 `projects/xiaotian-pogo/`
+> 已删除）。形态是过渡版：HTTPS 8443 保留 + 标准 LAN 4580。
 
 ## 1. 已完成
 
@@ -12,7 +16,7 @@
 | 啸天模块页重做（深色护墙 + 琥珀光束） | 应用页点「红外护栏」正常渲染 |
 | 助手 → 模块入口修通 | 整行可点；走应用页 `openModule` 路径 |
 | TLS 数据面合入主仓 | `module_data_service/module_data_tls.*`；花盆固件编译通过 |
-| 啸天标准 LAN 数据面 | 新增 `modules/xiaotian/` 的 `data_lan.c/h`，TLS 服务端监听 **4580**；证书 **CN=81**（NVS `cert81/key81`），指纹 `6873f53b…` |
+| 啸天标准 LAN 数据面 | 用共享组件 `esp/shared/module_data_service`（**没有**自研 `data_lan.c/h`），TLS 服务端监听 **4580**；证书 **CN=81**（NVS `cert81/key81`）；源码见 `modules/xiaotian/esp/main/node_main.c` 的 `init_identity81()` |
 | 固件配置上报 | `module-transport-v1` 改为 `{transport_mode, package_transport, pin_sha256, module_instance}`，去掉 `business_adapter/https_port` |
 | 插件标准模式 | `pi_module_on_data` 解析推送、`send_data` 下行、manifest 改 `network_api=none` / `transport.hotspot_lan` / `pogo-control-v1` |
 | 宿主预装包短路 | `ConnectionManager::install` 命中 `preinstalled` 时用 `findPreinstalledPackage` 直接加载，不走下载/验签 |
@@ -38,12 +42,15 @@
 ## 4. 回滚
 
 - 终端：`~/orpi-pi-backup-20261205/`（旧 `/opt`、`/usr/bin`、用户库、systemd）。
-- 固件：`/tmp/xiaotian-flash-backup-20261205.bin`（16 MB，sha256 `f1cfcf65…`），
-  写回 `esptool write_flash 0 备份.bin`。
+- 固件：**旧的 `/tmp/xiaotian-flash-backup-20261205.bin` 已不存在**（/tmp 被清）。
+  现在回滚用源码重建：`cd modules/xiaotian/esp && idf.py -B build build`，
+  再 `esptool write_flash 0x10000 build/xiaotian_io4_probe.bin`。
 - 热点/配置文件备份：`product-…json.bak-20261205-mig`、`xiaotian-device.json.bak-20261205`。
 
 ## 5. 已知未做
 
 - 桥板固件未升级，`module_uid` 仍由宿主派生（桥板升级后自动切回真实指纹）。
-- 标准数据面暂未实现 `package_get`（宿主已改预装包优先，不需要）。
+- `package_get/package_chunk` **已在固件里实现**（`embedded_package.*` 内嵌真实签名包）；
+  Pi 侧目前仍靠 `preinstalled=true` 短路，要切标准下发需改 profile 并补
+  `module_install_helper` 的 polkit 策略。
 - HTTPS 8443 保留为过渡回退；确认稳定后再删 `business_adapter` 相关死代码。

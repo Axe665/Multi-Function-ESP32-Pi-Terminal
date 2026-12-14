@@ -183,7 +183,11 @@ SlotRouter::Decision SlotRouter::release(const QString &bridgeId, int slotId,
         return note(decision);
     }
 
-    retire(slotId, existing.generation);
+    /* 不 retire：同一设备同一代次在 detach 后重新插入是合法场景。
+     * 原来这里 retire 掉当前代次，链路或数据面断一次后再 attach 用同一个
+     * generation（boot_id 在会话内固定），就被 isRetired 判 STALE_GENERATION
+     * 永远连不回来，只能重启桥板。防重放由 PBR 的 AEAD + auth_seq 负责，
+     * 这里 retire 既不必要，又会把正常重连一起拒掉。 */
     current_.remove(slotId);
     decision.verdict = Verdict::Accepted;
     decision.instance = existing.instance;

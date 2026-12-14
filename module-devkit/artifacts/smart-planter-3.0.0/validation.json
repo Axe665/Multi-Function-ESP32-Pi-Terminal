@@ -24,9 +24,13 @@
     "hardware_power_latch_not_installed",
     "physical_touch_endurance"
   ],
+  "firmware_removed": {
+    "date": "2026-12-14",
+    "reason": "API v2 时代产物，带本机私有 provision，且与当前 API v3 / Qt 6.5.3 宿主不兼容；保留会被误当成最新固件。",
+    "build_here_instead": "modules/smart-planter/esp/",
+    "rollback_image": "firmware-backups/planter-7c4fad1cc074-20261214/full-flash-16MB.bin"
+  },
   "files": {
-    "firmware/partition-table.bin": "5295e8c42d6fb5f95e4e8a185932c6191d27cfc5078322475347e40e71af815a",
-    "firmware/module_firmware.bin": "dd6f8de19129e8603da60f3f2214335181c652eb7bfec507eeefbd4153e9979d",
     "signed-package/package.json": "8da4a10d235c1c921361b74fb07b65436de85de0a81335ad36fbab8752798b7d",
     "signed-package/package.tar.zst": "2f3dd52c6cc31901ab972f47aac2ccd50101813afc655155d062b532086d5276"
   },

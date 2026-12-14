@@ -53,6 +53,8 @@ Rectangle {
     property var adviceItems: []
     property var historyItems: []
     property string adviceStatus: ""
+    // 方案 §4.5：来源自载荷顶层读出，取值 local / api。
+    property string adviceSource: ""
     property bool adviceBusy: false
     function requestAdviceNow() {
         if (typeof appAdvice === "undefined" || !appAdvice) return
@@ -71,6 +73,7 @@ Rectangle {
         function onAdviceReady(requestId, payload) {
             page.adviceBusy = false
             page.adviceItems = (payload && payload.items) ? payload.items : []
+            page.adviceSource = (payload && payload.source) ? payload.source : ""
             page.adviceStatus = page.adviceItems.length > 0 ? "ready" : "NO_ADVICE"
         }
         function onAdviceFailed(requestId, code) {
@@ -352,7 +355,9 @@ Rectangle {
                           : (page.adviceStatus === "refreshing" ? "正在根据最近 5 分钟数据生成建议…"
                              : page.adviceStatus === "NO_ADVICE" ? "当前数据没有命中建议规则，继续保持观察"
                              : page.adviceStatus === "error" ? "生成失败：" + appAdvice.lastError
-                             : "依据最近 5 分钟环境数据，由端侧规则与本地模型生成")
+                             : (page.adviceSource === "api"
+                                ? "依据最近 5 分钟环境数据，由云端模型生成"
+                                : "依据最近 5 分钟环境数据，由端侧规则与本地模型生成"))
                 }
                 Repeater {
                     model: page.adviceItems

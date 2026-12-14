@@ -22,9 +22,17 @@ if(DEFINED ENV{ORPI_SYSROOT})
     endif()
     # 链接器必须优先在 sysroot 里找 libm/libc，否则会捡到宿主 aarch64 交叉包的
     # glibc（Ubuntu 24.04 = 2.39），产物在 Debian 12（2.36）上报 GLIBC_2.38 缺失。
+    #
+    # -rpath-link 不能省：-L 只影响 -l 的名字搜索，不参与「被依赖的 NEEDED 库」解析。
+    # sysroot 的 libEGL.so 间接依赖 libGLdispatch.so.0，只给 -L 时 Qt 的
+    # HAVE_EGL/HAVE_GLESv2 try_compile 会报 undefined reference，进而把 Qt6Gui
+    # 判成 NOT FOUND，configure 停在 CMakeLists.txt 的 find_package(Qt6 ... Gui)。
+    # 仓库自带的 toolchain/qt-6.5.3-aarch64/cross-build/toolchain-pi653.cmake 一直有这段。
     foreach(_kind EXE SHARED MODULE)
         string(APPEND CMAKE_${_kind}_LINKER_FLAGS_INIT
-               " -L$ENV{ORPI_SYSROOT}/usr/lib/aarch64-linux-gnu -L$ENV{ORPI_SYSROOT}/lib/aarch64-linux-gnu")
+               " -L$ENV{ORPI_SYSROOT}/usr/lib/aarch64-linux-gnu -L$ENV{ORPI_SYSROOT}/lib/aarch64-linux-gnu"
+               " -Wl,-rpath-link,$ENV{ORPI_SYSROOT}/usr/lib/aarch64-linux-gnu"
+               " -Wl,-rpath-link,$ENV{ORPI_SYSROOT}/lib/aarch64-linux-gnu")
     endforeach()
     if(DEFINED ENV{ORPI_STUB})
         string(APPEND CMAKE_EXE_LINKER_FLAGS_INIT " $ENV{ORPI_STUB}")

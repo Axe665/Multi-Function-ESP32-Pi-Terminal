@@ -2,7 +2,7 @@
 
 > 模块：智能盆栽 · 环境看板 ｜ id 80 ｜ 形态：完整双端（ESP + 主机 + QML）
 
-本工程已合并 `modules/smart-planter/esp/` 中完成并实测的模块业务代码，是仓库内正式维护入口。
+本工程已合并 `module-devkit/examples/smart-planter/firmware/`（该目录已随 2026-12 仓库整理移除）中完成并实测的模块业务代码，是仓库内正式维护入口。
 
 ## 数据面身份（2026-12-05 变更，未实机验证）
 
@@ -10,7 +10,7 @@
 （CN=80，`pi_terminal/.desktop/tls/80/`），结果是所有 S3 模块共用同一把私钥——
 拆一台就等于拿到全体身份。
 
-现在改成和 `modules/smart-planter`、`modules/xiaotian` 一致的做法：
+现在改成和 `examples/smart-planter`、`projects/xiaotian-pogo` 一致的做法：
 
 - 首次启动在 NVS（namespace `s3module_id`，键 `cert` / `key`）生成 P-256 密钥对，
   自签 `CN=<十进制 module_id>` 证书，私钥不出设备；
@@ -35,7 +35,7 @@
 - `../shared/pi_sensor_device/`：传感器和电量计。
 - `../shared/lvgl/`：LVGL运行库。
 
-主机插件/QML 保留在 `modules/smart-planter/`，不混入 ESP 执行代码。配包工具仍使用独立 SDK，签名包经 `PI_MODULE_PACKAGE_DIR` 输入本工程。
+主机插件/QML 保留在 `module-devkit/examples/smart-planter/`，不混入 ESP 执行代码。配包工具仍使用独立 SDK，签名包经 `PI_MODULE_PACKAGE_DIR` 输入本工程。
 
 构建与安全边界见 `../README.md`。中文LCD布局、RGB565传输约定及回归入口见 [LCD设计说明](components/ui_env/LCD-DESIGN.md)，字体许可与再生成说明见 [字体说明](components/ui_env/fonts/README.md)。
 

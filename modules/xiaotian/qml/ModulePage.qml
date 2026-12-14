@@ -297,6 +297,9 @@ Rectangle {
     property var adviceHistory: []
     property bool adviceBusy: false
     property string adviceStatus: ""
+    // 方案 §4.5：来源在载荷顶层（payload.source），条目里不带这个字段，
+    // 所以不能读 currentAdvice.source。取值 local / api。
+    property string adviceSource: ""
     readonly property var currentAdvice: adviceItems.length > 0 ? adviceItems[0] : null
     readonly property bool adviceAvailable: typeof appAdvice !== "undefined" && appAdvice
                                             && appAdvice.ready !== undefined ? appAdvice.ready : false
@@ -355,6 +358,7 @@ Rectangle {
             const items = (payload && payload.items) ? payload.items : []
             page.adviceItems = items
             page.adviceBusy = false
+            page.adviceSource = (payload && payload.source) ? payload.source : ""
             page.adviceStatus = items.length > 0 ? "" : "暂无建议"
         }
         function onAdviceFailed(requestId, errorCode) {
@@ -927,7 +931,9 @@ Rectangle {
                             elide: Text.ElideRight
                             maximumLineCount: 1
                             text: page.adviceAvailable
-                                  ? "依据最近 1 小时触点数据，端侧规则与本地模型"
+                                  ? (page.adviceSource === "api"
+                                     ? "依据最近 1 小时触点数据，云端模型"
+                                     : "依据最近 1 小时触点数据，端侧规则与本地模型")
                                   : "登录后可查看端侧生成的建议"
                         }
                     }
@@ -1018,7 +1024,7 @@ Rectangle {
                             Text {
                                 color: page.coolText
                                 font.pixelSize: page.fontDesc
-                                text: "来源 " + (page.currentAdvice && page.currentAdvice.source === "api" ? "云端模型" : "端侧规则/本地模型")
+                                text: "来源 " + (page.adviceSource === "api" ? "云端模型" : "端侧规则/本地模型")
                             }
                         }
 
@@ -1155,7 +1161,9 @@ Rectangle {
                     wrapMode: Text.Wrap
                     color: page.coolText
                     font.pixelSize: page.fontDesc
-                    text: "建议由端侧规则与本地模型生成，不联网；红外护栏只做识别，不替代安防设备。"
+                    text: page.adviceSource === "api"
+                          ? "本批建议由云端模型依据脱敏趋势生成（已按一次一授权发送）；红外护栏只做识别，不替代安防设备。"
+                          : "建议由端侧规则与本地模型生成，不联网；红外护栏只做识别，不替代安防设备。"
                 }
             }
         }
