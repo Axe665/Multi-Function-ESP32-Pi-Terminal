@@ -21,6 +21,7 @@
 | `smart-planter` | 智能盆栽 · 环境看板 | `planter.environment` | 80 | 完整双端（ESP + 主机 + QML） | 固定 Pi 热点 LAN | `modules/smart-planter/`（固件 `esp/`） |
 | `bed-sensor` | 床边守护 | `bed.guardian` | 84 | 完整双端（ESP + 主机 + QML） | BLE | `modules/bed-sensor/`（固件 `esp/`） |
 | `blood-pressure` | 血压读数 | `health.pressure` | 83 | 仅主机（无 ESP 固件） | 固定 Pi 热点 LAN | `modules/blood-pressure/` |
+| `xiaotian` | 啸天红外护栏 | `xiaotian.ir_fence` | 81 | 完整双端（ESP + 主机 + QML） | 固定 Pi 热点 LAN | `modules/xiaotian/`（固件 `esp/`） |
 
 ## 演示工程
 
@@ -30,9 +31,8 @@
 
 ## 独立产品（不是模块包）
 
-| 目录 | 产品 | `module_id` | 形态 | 说明 |
-|---|---|---|---|---|
-| `modules/xiaotian/` | 啸天红外护栏 | 81 | 标准插件包 | 已从独立面板迁成标准模块：`manifest.id` = `xiaotian.ir_fence`、`package_version 2.1.0`、`min_host_api: 3`，CMake 里 `add_subdirectory(../modules/xiaotian)`。迁移过程见 [`docs/xiaotian-standard-module-migration.md`](docs/xiaotian-standard-module-migration.md) |
+> 2026-12-14：啸天红外护栏已从「独立产品」迁成标准模块（见上表 `xiaotian`），
+> 固件源码整理在 `modules/xiaotian/esp/`（来源 PR #75）。当前没有登记在案的独立产品。
 
 ## 不是模块
 

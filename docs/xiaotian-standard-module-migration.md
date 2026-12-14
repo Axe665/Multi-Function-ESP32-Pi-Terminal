@@ -1,12 +1,20 @@
 # 啸天红外护栏：从「设备直连」迁回「标准插件」
 
 日期：2026-12-01
-范围：`modules/xiaotian/`、`modules/xiaotian/`、`MODULES.md`
-状态：**已实施（2026-12-05，`55b249d`）**。本文保留为当时的迁移方案与取舍记录；
-当前实现与进度看 `docs/xiaotian-migration-progress-2026-12-05.md`。阅读时注意三处已经变了：
-小天现在走**预装包短路**（`profile.preinstalled=true`，不下载验签），不是固件内嵌包下发；
-`module_config` 实报 5 个键（含 `module_instance`）；`module_data_tls` 已合入
-`esp/shared/module_data_service`。
+范围：`modules/xiaotian/`（主机插件 + `esp/` 固件）、`MODULES.md`
+状态：**已实施（2026-12-05，`55b249d`；固件在 PR #75 `fa18569f`）**。本文保留为当时的
+迁移方案与取舍记录；当前实现与进度看 `docs/xiaotian-migration-progress-2026-12-05.md`。
+
+**2026-12-14 核对后的实际状态**（与下文方案有几处不同）：
+
+- 固件源码在 **`modules/xiaotian/esp/`**（从 PR #75 的 `projects/xiaotian-pogo/firmware/`
+  整理进来；旧 `projects/xiaotian-pogo/` 已删除）。
+- 固件是**过渡版**：`module_data_service` LAN 4580 已接，但 HTTPS 8443 仍保留为回退。
+- 内嵌包与 `package_get` **已实现**（`embedded_package.*` 是真实签名包）；Pi 侧目前仍靠
+  `profile.preinstalled=true` 短路，没走下载验签。
+- `module_config` 实报 4 个键：`transport_mode`、`package_transport`、`pin_sha256`、
+  `module_instance`（`business_adapter` / `https_port` 已删）。
+- `module_data_tls` 已合入 `esp/shared/module_data_service`。
 
 ---
 
@@ -111,7 +119,7 @@ ctest -R module_devkit_sync_check
 
 ## 四、迁移方案
 
-### 4.1 固件侧（`modules/xiaotian/`）
+### 4.1 固件侧（`modules/xiaotian/esp/`）
 
 **a. 用 `module_data_service` 替换 HTTPS 服务**
 
@@ -174,13 +182,17 @@ static bool xiaotian_command_cb(const char *event, const char *json, void *ctx)
 **d. `module_config` 去掉两个字段**
 
 ```c
-// 现在（pogo_service.c:64-66）——会命中设备直连
+// 当时（pogo_service.c）——会命中设备直连；2026-12-05 已删，见下
 "\"business_adapter\":\"xiaotian_https_v2\",\"https_port\":8443,"
 
 // 改成——只报 3 个字段 + 指纹
 "{\"schema\":\"module-transport-v1\",\"transport_mode\":\"fixed_hotspot_lan\","
 "\"package_transport\":\"data\",\"pin_sha256\":\"" MODULE_TLS_PIN_SHA256 "\"}"
 ```
+
+**已实施**：`modules/xiaotian/esp/main/pogo_service.c` 现在的 `transport_config` 是
+`{schema, transport_mode, package_transport, pin_sha256, module_instance}`，
+不再有 `business_adapter` / `https_port`。
 
 **e. 内嵌插件包**
 
@@ -190,7 +202,9 @@ static bool xiaotian_command_cb(const char *event, const char *json, void *ctx)
 idf_component_register(... EMBED_FILES embedded_package.json embedded_package.tar.zst)
 ```
 
-用 `module_devkit.py prepare-firmware` 生成这两个文件。**啸天目前没有这一步，需要新增。**
+用 `module_devkit.py prepare-firmware` 生成这两个文件。**已实现**：固件根目录已有
+`embedded_package.json` / `embedded_package.tar.zst`（`xiaotian.ir_fence 2.1.0`，
+真实 Ed25519 签名，8 个文件，35,925 B）。
 
 ### 4.2 插件侧（`modules/xiaotian/src/module.cpp`）
 

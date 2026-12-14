@@ -14,6 +14,6 @@
 那两份固件 bin（`module_firmware.bin` / `partition-table.bin`）属于 API v2 时代、
 带本机私有 provision，且不能装到 v3 宿主。留着它反复被误当成"最新固件"。
 
-**要构建模块固件，唯一受支持的入口是 `modules/smart-planter/firmware/`。**
+**要构建模块固件，唯一受支持的入口是 `modules/smart-planter/esp/`。**
 需要回滚设备时用仓库外的 `firmware-backups/planter-7c4fad1cc074-20261214/`。
 本目录只保留 `signed-package/`（Pi 公钥可验证的插件包）与 `validation.json`。

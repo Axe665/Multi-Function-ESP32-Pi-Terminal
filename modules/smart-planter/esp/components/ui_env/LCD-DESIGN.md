@@ -32,11 +32,11 @@ LVGL使用 `LV_COLOR_DEPTH=16`、`LV_COLOR_16_SWAP=0`。ESP小端内存中的RGB
 ## 回归入口
 
 ```sh
-cmake -S modules/smart-planter/esp/components/ui_env/tests -B /tmp/opencode/lcd-view-tests
+cmake -S esp/modules/smart-planter/components/ui_env/tests -B /tmp/opencode/lcd-view-tests
 cmake --build /tmp/opencode/lcd-view-tests --parallel 4
 ctest --test-dir /tmp/opencode/lcd-view-tests --output-on-failure
 ```
 
-运行时可给CMake传 `-DLVGL_ROOT=/path/to/repo/esp/shared/lvgl`。
+SDK副本内运行时可给CMake传 `-DLVGL_ROOT=/path/to/sdk-example/firmware/components/lvgl`。
 
 测试真实LVGL视图：正常/缺测/极值，所有文字边界、纯黑边缘、字体颜色和RGB565传输字节；输出PPM到测试构建目录用于像素预览。预览不是物理LCD照片，不代表已确认实屏颜色。
