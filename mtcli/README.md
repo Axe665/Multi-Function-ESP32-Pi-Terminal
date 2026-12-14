@@ -75,12 +75,26 @@ bash mtcli/tests/smoke.sh build-cli/mtcli/mtcli
 
 CI：`.github/workflows/mtcli.yml`（无 GUI job）。
 
-## 当前状态与下一批
+## 命令参考
 
-已实现：`system status|doctor|version`、`module list|show`、`advice show|history`、
-`user list`、`privacy get|set|delete`、`network permissions`、`report status|now`、
-`settings list|get|set`、`diag ping|ipc`、`shell`。
+完整命令表见 [COMMANDS.md](COMMANDS.md)。当前已覆盖：
 
-下一批：`user add/remove/disable/rename`（需要 PIN 解封与管理员会话）、
-`module readings|watch|inject|action`、`advice request|night|model|cloud`、
-`data export|prune`、完整的仪表/块图输出与双语覆盖。
+- `system status|doctor|version`
+- `module list|show|readings|watch|inject|export|action`
+- `advice show|history|request|night|model|cloud`
+- `user list|add|remove|disable|enable|rename|login|guest`
+- `privacy get|set|delete`
+- `network permissions|permissions set`
+- `report status|now|outbox retry`
+- `settings list|get|set`
+- `data export|prune`
+- `diag ping|ipc|logs`
+- `demo serve|status|start|stop`
+- `shell`
+
+## 已知限制
+
+- `module action` 需要真实模块连接，server 无硬件时返回 6。
+- `module watch` 只在 TTY 下循环刷新。
+- `user enable` 暂无接口（`UserService` 没有 enable），返回 6 并提示用 GUI。
+- `advice history` 读 daemon 聚合库，与 GUI 的「本机建议历史」口径不同。

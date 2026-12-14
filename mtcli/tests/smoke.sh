@@ -13,7 +13,7 @@ trap 'rm -rf "$tmp"' EXIT
 cfg="$tmp/cfg/ModularTerminal/OrangePiTerminal"
 mkdir -p "$cfg"
 cat > "$cfg/users.json" <<'JSON'
-{"users":[{"userId":"u1","displayName":"测试用户","admin":true,"disabled":false}]}
+{"schema":"p0-users-v1","users":[{"user_id":"u1","display_name":"测试用户","admin":true,"disabled":false}]}
 JSON
 
 XDG_CONFIG_HOME="$tmp/cfg" "$MTCLI" user list | grep -q "u1"

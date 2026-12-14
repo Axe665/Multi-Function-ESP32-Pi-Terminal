@@ -11,6 +11,7 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QDirIterator>
 #include <QFile>
 #include <QDateTime>
 #include <QFileInfo>
@@ -21,6 +22,7 @@
 #include <QSettings>
 #include <QStandardPaths>
 #include <QTextStream>
+#include <QThread>
 #include <QProcess>
 #include <QRegularExpression>
 #include <QHash>
@@ -30,6 +32,12 @@
 
 #include "hypervisor/HypervisorIpc.h"
 #include "hypervisor/HypervisorIdentity.h"
+#include "core/DataSchema.h"
+#include "core/ModuleDataApi.h"
+#include "security/AuthService.h"
+#include "security/SessionManager.h"
+#include "security/UserService.h"
+#include <termios.h>
 #include "demo.h"
 
 namespace {
@@ -113,8 +121,102 @@ QString currentUserId()
     for (const QJsonValue &v : users) {
         const QJsonObject u = v.toObject();
         if (!u.value(QStringLiteral("disabled")).toBool())
-            return u.value(QStringLiteral("userId")).toString();
+            return u.value(QStringLiteral("user_id")).toString();
     }
+    return {};
+}
+
+// ---------- PIN 与会话 ----------
+QString readPinFromArgs(const QStringList &args)
+{
+    for (int i = 0; i < args.size(); ++i) {
+        if (args.at(i) == QLatin1String("--pin-file") && i + 1 < args.size()) {
+            QFile f(args.at(i + 1));
+            if (f.open(QIODevice::ReadOnly))
+                return QString::fromUtf8(f.readAll()).trimmed();
+            return {};
+        }
+    }
+    return {};
+}
+
+QString readHiddenPin()
+{
+    if (!isatty(STDIN_FILENO))
+        return {};
+    err << tr_("PIN: ", "PIN: ");
+    err.flush();
+    struct termios old {};
+    if (tcgetattr(STDIN_FILENO, &old) != 0)
+        return {};
+    struct termios noecho = old;
+    noecho.c_lflag &= ~static_cast<tcflag_t>(ECHO);
+    tcsetattr(STDIN_FILENO, TCSANOW, &noecho);
+    QByteArray line;
+    int c;
+    while ((c = std::getchar()) != '\n' && c != EOF)
+        line.append(static_cast<char>(c));
+    tcsetattr(STDIN_FILENO, TCSANOW, &old);
+    err << '\n';
+    return QString::fromUtf8(line).trimmed();
+}
+
+QString requestPin(const QStringList &args)
+{
+    QString pin = readPinFromArgs(args);
+    if (!pin.isEmpty())
+        return pin;
+    return readHiddenPin();
+}
+
+struct CliSession {
+    security::UserService users;
+    security::AuthService auth;
+    security::SessionManager session;
+
+    CliSession()
+        : users(configDir() + QStringLiteral("/users.json")), auth(users), session(&users, &auth) {}
+
+    bool login(const QString &userId, const QString &pin, QString *error)
+    {
+        const QString rc = session.login(userId, pin);
+        if (!rc.isEmpty()) {
+            if (error)
+                *error = rc;
+            return false;
+        }
+        return true;
+    }
+};
+
+QJsonObject findManifest(int moduleId, QString *error)
+{
+    const QByteArray env = qgetenv("MTCLI_MODULES_DIR");
+    QStringList roots;
+    if (!env.isEmpty())
+        roots.append(QString::fromUtf8(env));
+#ifdef MTCLI_MODULES_DIR
+    roots.append(QString::fromUtf8(MTCLI_MODULES_DIR));
+#endif
+    roots.append(QStringLiteral("/usr/lib/orange-pi-terminal/modules"));
+    roots.append(QDir::currentPath() + QStringLiteral("/modules"));
+    for (const QString &root : roots) {
+        QDirIterator it(root, {QStringLiteral("manifest.json")}, QDir::Files,
+                        QDirIterator::Subdirectories);
+        while (it.hasNext()) {
+            QFile f(it.next());
+            if (!f.open(QIODevice::ReadOnly))
+                continue;
+            const QJsonObject manifest = QJsonDocument::fromJson(f.readAll()).object();
+            int id = manifest.value(QStringLiteral("module_id")).toInt();
+            if (id == 0)
+                id = manifest.value(QStringLiteral("id")).toInt();
+            if (id == moduleId)
+                return manifest;
+        }
+    }
+    if (error)
+        *error = tr_("找不到模块 manifest：", "manifest not found: ") + QString::number(moduleId);
     return {};
 }
 
@@ -511,7 +613,7 @@ int cmdPrivacy(const QStringList &args)
             for (const QJsonValue &v : users) {
                 const QJsonObject u = v.toObject();
                 if (!u.value(QStringLiteral("disabled")).toBool()) {
-                    userId = u.value(QStringLiteral("userId")).toString();
+                    userId = u.value(QStringLiteral("user_id")).toString();
                     break;
                 }
             }
@@ -672,7 +774,227 @@ int cmdModule(const QStringList &args)
         err << tr_("没有这个模块：", "no such module: ") << id << '\n';
         return 6;
     }
-    err << tr_("用法：mtcli module list|show <id>", "usage: mtcli module list|show <id>") << '\n';
+    if (args.first() == QLatin1String("readings") || args.first() == QLatin1String("watch")) {
+        const int id = args.size() > 1 ? args.at(1).toInt() : 0;
+        QString manifestError;
+        const QJsonObject manifest = findManifest(id, &manifestError);
+        if (manifest.isEmpty()) {
+            err << manifestError << '\n';
+            return 6;
+        }
+        DataSchema schema = DataSchema::parseManifest(manifest);
+        if (!schema.isValid()) {
+            err << tr_("manifest data_schema 无效：", "invalid data_schema: ") << schema.errorString() << '\n';
+            return 6;
+        }
+        const QString userId = currentUserId();
+        const QString pin = requestPin(args);
+        if (pin.isEmpty()) {
+            err << tr_("需要 PIN（--pin-file / --pin-stdin / TTY 输入）",
+                       "PIN required (--pin-file / --pin-stdin / TTY)") << '\n';
+            return 5;
+        }
+        CliSession session;
+        QString loginError;
+        if (!session.login(userId, pin, &loginError)) {
+            err << tr_("登录失败：", "login failed: ") << loginError << '\n';
+            return 5;
+        }
+        ModuleDataApi api(id, manifest.value(QStringLiteral("name")).toString());
+        api.setDataSchema(schema);
+        api.setDatabase(session.session.database());
+        QString record;
+        for (int i = 0; i < args.size(); ++i)
+            if (args.at(i) == QLatin1String("--record") && i + 1 < args.size())
+                record = args.at(i + 1);
+        if (record.isEmpty())
+            record = schema.recordNames().value(0);
+        if (record.isEmpty()) {
+            err << tr_("模块没有声明 record", "module declares no record") << '\n';
+            return 6;
+        }
+        const bool watch = args.first() == QLatin1String("watch");
+        int limit = 20;
+        for (int i = 0; i < args.size(); ++i)
+            if (args.at(i) == QLatin1String("--limit") && i + 1 < args.size())
+                limit = args.at(i + 1).toInt();
+        const bool wantSpark = args.contains(QStringLiteral("--sparkline"));
+        const std::optional<DataSchema::Record> rec = schema.record(record);
+        QStringList fields;
+        if (rec)
+            for (auto it = rec->fields.begin(); it != rec->fields.end(); ++it)
+                fields.append(it.key());
+        do {
+            const QVariantList rows = api.query(record, QVariantMap{{QStringLiteral("limit"), limit}});
+            if (gJson) {
+                QJsonArray array;
+                for (const QVariant &v : rows)
+                    array.append(QJsonObject::fromVariantMap(v.toMap()));
+                emitJson(QStringLiteral("module.readings"),
+                         QJsonObject{{QStringLiteral("module_id"), id},
+                                     {QStringLiteral("record"), record},
+                                     {QStringLiteral("rows"), array}});
+            } else {
+                QStringList headers{tr_("时间", "time")};
+                headers.append(fields);
+                QList<QStringList> table;
+                for (const QVariant &v : rows) {
+                    const QVariantMap row = v.toMap();
+                    QStringList line;
+                    line.append(QDateTime::fromMSecsSinceEpoch(
+                                    static_cast<qint64>(row.value(QStringLiteral("recorded_at")).toDouble()))
+                                    .toString(QStringLiteral("MM-dd HH:mm:ss")));
+                    for (const QString &f : fields)
+                        line.append(row.value(f).toString());
+                    table.append(line);
+                }
+                emitTable(headers, table);
+                if (wantSpark && !rows.isEmpty()) {
+                    QList<double> values;
+                    for (const QVariant &v : rows) {
+                        const QVariantMap row = v.toMap();
+                        for (const QString &f : fields) {
+                            bool ok = false;
+                            const double d = row.value(f).toDouble(&ok);
+                            if (ok) {
+                                values.append(d);
+                                break;
+                            }
+                        }
+                    }
+                    if (!values.isEmpty()) {
+                        out << QStringLiteral("▁▂▃▄▅▆▇█ ") << sparkline(values) << '\n';
+                        out.flush();
+                    }
+                }
+            }
+            if (!watch)
+                break;
+            QThread::msleep(static_cast<unsigned long>(3000));
+        } while (isTty(stdout));
+        return 0;
+    }
+    if (args.first() == QLatin1String("inject")) {
+        const int id = args.size() > 1 ? args.at(1).toInt() : 0;
+        QString manifestError;
+        const QJsonObject manifest = findManifest(id, &manifestError);
+        if (manifest.isEmpty()) {
+            err << manifestError << '\n';
+            return 6;
+        }
+        DataSchema schema = DataSchema::parseManifest(manifest);
+        const QString userId = currentUserId();
+        const QString pin = requestPin(args);
+        if (pin.isEmpty()) {
+            err << tr_("需要 PIN（--pin-file / --pin-stdin / TTY 输入）", "PIN required") << '\n';
+            return 5;
+        }
+        CliSession session;
+        QString loginError;
+        if (!session.login(userId, pin, &loginError)) {
+            err << loginError << '\n';
+            return 5;
+        }
+        ModuleDataApi api(id, manifest.value(QStringLiteral("name")).toString());
+        api.setDataSchema(schema);
+        api.setDatabase(session.session.database());
+        QString record;
+        for (int i = 0; i < args.size(); ++i)
+            if (args.at(i) == QLatin1String("--record") && i + 1 < args.size())
+                record = args.at(i + 1);
+        if (record.isEmpty())
+            record = schema.recordNames().value(0);
+        int count = 12;
+        for (int i = 0; i < args.size(); ++i)
+            if (args.at(i) == QLatin1String("--count") && i + 1 < args.size())
+                count = args.at(i + 1).toInt();
+        const QVariantMap result = api.injectTestSamples(record, count);
+        if (gJson) {
+            emitJson(QStringLiteral("module.inject"), QJsonObject::fromVariantMap(result));
+        } else if (result.value(QStringLiteral("ok")).toBool()) {
+            out << tr_("已注入 ", "injected ") << result.value(QStringLiteral("inserted")).toInt()
+                << tr_(" 条", " rows") << '\n';
+        } else {
+            err << tr_("注入失败：", "inject failed: ") << result.value(QStringLiteral("error")).toString() << '\n';
+        }
+        out.flush();
+        return result.value(QStringLiteral("ok")).toBool() ? 0 : 6;
+    }
+    if (args.first() == QLatin1String("export")) {
+        const int id = args.size() > 1 ? args.at(1).toInt() : 0;
+        QString manifestError;
+        const QJsonObject manifest = findManifest(id, &manifestError);
+        if (manifest.isEmpty()) {
+            err << manifestError << '\n';
+            return 6;
+        }
+        DataSchema schema = DataSchema::parseManifest(manifest);
+        const QString userId = currentUserId();
+        const QString pin = requestPin(args);
+        if (pin.isEmpty()) {
+            err << tr_("需要 PIN（--pin-file / --pin-stdin / TTY 输入）", "PIN required") << '\n';
+            return 5;
+        }
+        CliSession session;
+        QString loginError;
+        if (!session.login(userId, pin, &loginError)) {
+            err << loginError << '\n';
+            return 5;
+        }
+        ModuleDataApi api(id, manifest.value(QStringLiteral("name")).toString());
+        api.setDataSchema(schema);
+        api.setDatabase(session.session.database());
+        QString format = QStringLiteral("jsonl");
+        QString outPath;
+        for (int i = 0; i < args.size(); ++i) {
+            if (args.at(i) == QLatin1String("--format") && i + 1 < args.size())
+                format = args.at(i + 1);
+            if (args.at(i) == QLatin1String("--out") && i + 1 < args.size())
+                outPath = args.at(i + 1);
+        }
+        QFile file;
+        QTextStream *stream = &out;
+        if (!outPath.isEmpty()) {
+            file.setFileName(outPath);
+            if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+                err << tr_("无法写文件：", "cannot write: ") << outPath << '\n';
+                return 7;
+            }
+            stream = new QTextStream(&file);
+        }
+        const QVariantList rows = api.query(schema.recordNames().value(0),
+                                            QVariantMap{{QStringLiteral("limit"), 10000}});
+        for (const QVariant &v : rows) {
+            const QVariantMap row = v.toMap();
+            if (format == QLatin1String("csv")) {
+                bool first = true;
+                for (auto it = row.begin(); it != row.end(); ++it) {
+                    if (!first)
+                        *stream << ',';
+                    *stream << it.key() << '=';
+                    first = false;
+                }
+                *stream << '\n';
+            } else {
+                *stream << QString::fromUtf8(QJsonDocument(QJsonObject::fromVariantMap(row))
+                                                 .toJson(QJsonDocument::Compact))
+                        << '\n';
+            }
+        }
+        if (stream != &out) {
+            file.close();
+            delete stream;
+        }
+        out.flush();
+        return 0;
+    }
+    if (args.first() == QLatin1String("action")) {
+        err << tr_("module action 需要真实模块连接；server 无硬件时不可用",
+                   "module action needs a real module session; unavailable without hardware") << '\n';
+        return 6;
+    }
+    err << tr_("用法：mtcli module list|show <id>|readings <id>|watch <id>|inject <id>|export <id>|action <id> <act>",
+               "usage: mtcli module list|show|readings|watch|inject|export|action") << '\n';
     return 2;
 }
 
@@ -730,8 +1052,8 @@ int cmdUser(const QStringList &args)
         for (const QJsonValue &v : users) {
             const QJsonObject u = v.toObject();
             rows.append({
-                u.value(QStringLiteral("userId")).toString(),
-                u.value(QStringLiteral("displayName")).toString(),
+                u.value(QStringLiteral("user_id")).toString(),
+                u.value(QStringLiteral("display_name")).toString(),
                 u.value(QStringLiteral("admin")).toBool() ? tr_("是", "yes") : tr_("否", "no"),
                 u.value(QStringLiteral("disabled")).toBool() ? tr_("已禁用", "disabled") : tr_("可用", "active"),
             });
@@ -739,15 +1061,161 @@ int cmdUser(const QStringList &args)
         emitTable(headers, rows);
         return 0;
     }
-    if (args.first() == QLatin1String("add") || args.first() == QLatin1String("remove")
-        || args.first() == QLatin1String("disable") || args.first() == QLatin1String("enable")
-        || args.first() == QLatin1String("rename")) {
-        err << tr_("该操作需要 PIN 与管理员会话，本版本先请用 GUI 或 "
-                   "orange_pi_terminal --init-admin；user add/remove 在下一批接入。",
-                   "this operation needs a PIN/admin session; use the GUI or "
-                   "orange_pi_terminal --init-admin for now (user add/remove lands next).")
-            << '\n';
-        return 5;
+    auto findUserField = [&](const QString &uid, const char *key) -> QString {
+        for (const QJsonValue &v : users) {
+            const QJsonObject u = v.toObject();
+            if (u.value(QStringLiteral("user_id")).toString() == uid)
+                return u.value(QString::fromLatin1(key)).toString();
+        }
+        return {};
+    };
+    auto firstAdmin = [&]() -> QString {
+        for (const QJsonValue &v : users) {
+            const QJsonObject u = v.toObject();
+            if (u.value(QStringLiteral("admin")).toBool() && !u.value(QStringLiteral("disabled")).toBool())
+                return u.value(QStringLiteral("user_id")).toString();
+        }
+        return {};
+    };
+    QString actor;
+    for (int i = 0; i < args.size(); ++i)
+        if (args.at(i) == QLatin1String("--actor") && i + 1 < args.size())
+            actor = args.at(i + 1);
+    if (args.first() == QLatin1String("add")) {
+        const QString name = args.size() > 1 ? args.at(1) : QString();
+        if (name.isEmpty()) {
+            err << tr_("缺用户名", "missing name") << '\n';
+            return 2;
+        }
+        if (actor.isEmpty())
+            actor = firstAdmin();
+        const QString pin = requestPin(args);
+        if (pin.isEmpty()) {
+            err << tr_("需要 PIN（--pin-file / --pin-stdin / TTY 输入）", "PIN required") << '\n';
+            return 5;
+        }
+        CliSession session;
+        if (!session.session.verifyAdminPinFor(actor, pin)) {
+            err << tr_("管理员 PIN 校验失败", "admin PIN rejected") << '\n';
+            return 5;
+        }
+        const QVariantMap created = session.session.createUserAs(
+            actor, name, pin, args.contains(QStringLiteral("--admin")));
+        if (created.isEmpty()) {
+            err << tr_("创建用户失败", "create user failed") << '\n';
+            return 5;
+        }
+        if (gJson) {
+            emitJson(QStringLiteral("user.add"), QJsonObject::fromVariantMap(created));
+        } else {
+            out << tr_("已创建：", "created: ") << created.value(QStringLiteral("userId")).toString() << '\n';
+            out << tr_("一次性恢复码：", "one-time recovery code: ")
+                << created.value(QStringLiteral("recoveryCode")).toString() << '\n';
+        }
+        out.flush();
+        return 0;
+    }
+    if (args.first() == QLatin1String("remove")) {
+        const QString uid = args.size() > 1 ? args.at(1) : QString();
+        QString name;
+        for (int i = 0; i < args.size(); ++i)
+            if (args.at(i) == QLatin1String("--name") && i + 1 < args.size())
+                name = args.at(i + 1);
+        if (name.isEmpty())
+            name = findUserField(uid, "display_name");
+        const QString pin = requestPin(args);
+        if (pin.isEmpty()) {
+            err << tr_("需要 PIN", "PIN required") << '\n';
+            return 5;
+        }
+        CliSession session;
+        const QString rc = session.session.deleteUser(pin, uid, name);
+        if (!rc.isEmpty()) {
+            err << rc << '\n';
+            return 5;
+        }
+        if (!gJson)
+            out << tr_("已删除", "removed") << '\n';
+        out.flush();
+        return 0;
+    }
+    if (args.first() == QLatin1String("disable")) {
+        const QString uid = args.size() > 1 ? args.at(1) : QString();
+        if (actor.isEmpty())
+            actor = firstAdmin();
+        const QString pin = requestPin(args);
+        if (pin.isEmpty()) {
+            err << tr_("需要 PIN", "PIN required") << '\n';
+            return 5;
+        }
+        CliSession session;
+        if (!session.session.verifyAdminPinFor(actor, pin)) {
+            err << tr_("管理员 PIN 校验失败", "admin PIN rejected") << '\n';
+            return 5;
+        }
+        if (!session.users.disableUser(actor, uid)) {
+            err << tr_("禁用失败", "disable failed") << '\n';
+            return 5;
+        }
+        if (!gJson)
+            out << tr_("已禁用", "disabled") << '\n';
+        out.flush();
+        return 0;
+    }
+    if (args.first() == QLatin1String("enable")) {
+        err << tr_("当前 UserService 没有启用接口；请在 GUI 里启用或删除后重建",
+                   "UserService has no enable API; use the GUI or recreate the user") << '\n';
+        return 6;
+    }
+    if (args.first() == QLatin1String("rename")) {
+        const QString uid = args.size() > 1 ? args.at(1) : QString();
+        const QString name = args.size() > 2 ? args.at(2) : QString();
+        const QString pin = requestPin(args);
+        if (pin.isEmpty()) {
+            err << tr_("需要 PIN", "PIN required") << '\n';
+            return 5;
+        }
+        CliSession session;
+        QString loginError;
+        if (!session.login(uid, pin, &loginError)) {
+            err << loginError << '\n';
+            return 5;
+        }
+        const QString rc = session.session.changeOwnDisplayName(name);
+        if (!rc.isEmpty()) {
+            err << rc << '\n';
+            return 5;
+        }
+        if (!gJson)
+            out << tr_("已改名", "renamed") << '\n';
+        out.flush();
+        return 0;
+    }
+    if (args.first() == QLatin1String("login")) {
+        const QString uid = args.size() > 1 ? args.at(1) : QString();
+        const QString pin = requestPin(args);
+        CliSession session;
+        QString loginError;
+        if (!session.login(uid, pin, &loginError)) {
+            err << loginError << '\n';
+            return 5;
+        }
+        if (!gJson)
+            out << tr_("登录成功", "login ok") << '\n';
+        out.flush();
+        return 0;
+    }
+    if (args.first() == QLatin1String("guest")) {
+        CliSession session;
+        const QString rc = session.session.startGuestSession();
+        if (!rc.isEmpty()) {
+            err << rc << '\n';
+            return 5;
+        }
+        if (!gJson)
+            out << tr_("访客会话已建立", "guest session started") << '\n';
+        out.flush();
+        return 0;
     }
     err << tr_("用法：mtcli user list|add|remove|disable|enable|rename",
                "usage: mtcli user list|add|remove|disable|enable|rename") << '\n';
@@ -824,8 +1292,99 @@ int cmdAdvice(const QStringList &args)
         }
         return 0;
     }
-    err << tr_("用法：mtcli advice show|history [limit]|request",
-               "usage: mtcli advice show|history [limit]|request") << '\n';
+    if (verb == QLatin1String("night")) {
+        QJsonObject params;
+        const bool disable = args.contains(QStringLiteral("--disable"));
+        params.insert(QStringLiteral("enabled"), !disable);
+        QString start = QStringLiteral("23:00"), end = QStringLiteral("07:00");
+        for (int i = 0; i < args.size(); ++i) {
+            if (args.at(i) == QLatin1String("--start") && i + 1 < args.size())
+                start = args.at(i + 1);
+            if (args.at(i) == QLatin1String("--end") && i + 1 < args.size())
+                end = args.at(i + 1);
+            if (args.at(i) == QLatin1String("--users") && i + 1 < args.size())
+                params.insert(QStringLiteral("users"), args.at(i + 1).toInt());
+        }
+        auto toMin = [](const QString &hhmm, int fallback) {
+            const QStringList parts = hhmm.split(':');
+            if (parts.size() != 2)
+                return fallback;
+            return parts.at(0).toInt() * 60 + parts.at(1).toInt();
+        };
+        params.insert(QStringLiteral("start_min"), toMin(start, 23 * 60));
+        params.insert(QStringLiteral("end_min"), toMin(end, 7 * 60));
+        const IpcReply reply = callWithSession(QStringLiteral("advice.night"), params);
+        if (!reply.ok) {
+            err << reply.message << '\n';
+            return 5;
+        }
+        if (gJson) {
+            emitJson(QStringLiteral("advice.night"), reply.result);
+        } else {
+            emitKeyValues({
+                {tr_("开关", "enabled"), reply.result.value(QStringLiteral("enabled")).toBool() ? tr_("开", "on") : tr_("关", "off")},
+                {tr_("起点", "start"), QString::number(reply.result.value(QStringLiteral("start_min")).toInt() / 60).rightJustified(2, '0') + QStringLiteral(":") + QString::number(reply.result.value(QStringLiteral("start_min")).toInt() % 60).rightJustified(2, '0')},
+                {tr_("终点", "end"), QString::number(reply.result.value(QStringLiteral("end_min")).toInt() / 60).rightJustified(2, '0') + QStringLiteral(":") + QString::number(reply.result.value(QStringLiteral("end_min")).toInt() % 60).rightJustified(2, '0')},
+            });
+        }
+        return 0;
+    }
+    if (verb == QLatin1String("model")) {
+        QJsonObject params;
+        QString variant;
+        for (int i = 0; i < args.size(); ++i)
+            if (args.at(i) == QLatin1String("--set") && i + 1 < args.size())
+                variant = args.at(i + 1);
+        if (!variant.isEmpty())
+            params.insert(QStringLiteral("variant"), variant);
+        const IpcReply reply = callWithSession(QStringLiteral("advice.set_model"), params);
+        if (!reply.ok) {
+            err << reply.message << '\n';
+            return 5;
+        }
+        if (gJson) {
+            emitJson(QStringLiteral("advice.model"), reply.result);
+        } else {
+            emitKeyValues({
+                {tr_("当前档位", "variant"), reply.result.value(QStringLiteral("variant")).toString()},
+                {tr_("文案可用", "text available"), reply.result.value(QStringLiteral("available")).toBool() ? tr_("是", "yes") : tr_("否", "no")},
+            });
+        }
+        return 0;
+    }
+    if (verb == QLatin1String("cloud")) {
+        QSettings settings(settingsPath(), QSettings::IniFormat);
+        bool changed = false;
+        for (int i = 0; i < args.size(); ++i) {
+            if (args.at(i) == QLatin1String("--enable")) {
+                settings.setValue(QStringLiteral("advice/cloud/autoEnabled"), true);
+                changed = true;
+            } else if (args.at(i) == QLatin1String("--disable")) {
+                settings.setValue(QStringLiteral("advice/cloud/autoEnabled"), false);
+                changed = true;
+            } else if (args.at(i) == QLatin1String("--interval") && i + 1 < args.size()) {
+                settings.setValue(QStringLiteral("advice/cloud/intervalMin"), args.at(i + 1).toInt());
+                changed = true;
+            }
+        }
+        if (changed)
+            settings.sync();
+        const bool enabled = settings.value(QStringLiteral("advice/cloud/autoEnabled"), false).toBool();
+        const int interval = settings.value(QStringLiteral("advice/cloud/intervalMin"), 30).toInt();
+        if (gJson) {
+            emitJson(QStringLiteral("advice.cloud"),
+                     QJsonObject{{QStringLiteral("auto_enabled"), enabled},
+                                 {QStringLiteral("interval_min"), interval}});
+        } else {
+            emitKeyValues({
+                {tr_("自动用云端", "auto cloud"), enabled ? tr_("开", "on") : tr_("关", "off")},
+                {tr_("间隔（分钟）", "interval (min)"), QString::number(interval)},
+            });
+        }
+        return 0;
+    }
+    err << tr_("用法：mtcli advice show|history [limit]|request|night|model|cloud",
+               "usage: mtcli advice show|history [limit]|request|night|model|cloud") << '\n';
     return 2;
 }
 
@@ -868,6 +1427,92 @@ int cmdReport(const QStringList &args)
     return 2;
 }
 
+int cmdData(const QStringList &args)
+{
+    const QString userId = currentUserId();
+    const QString pin = requestPin(args);
+    if (pin.isEmpty()) {
+        err << tr_("需要 PIN（--pin-file / --pin-stdin / TTY 输入）", "PIN required") << '\n';
+        return 5;
+    }
+    CliSession session;
+    QString loginError;
+    if (!session.login(userId, pin, &loginError)) {
+        err << tr_("登录失败：", "login failed: ") << loginError << '\n';
+        return 5;
+    }
+    const QString verb = args.isEmpty() ? QStringLiteral("export") : args.first();
+    if (verb == QLatin1String("prune")) {
+        int days = 30;
+        for (int i = 0; i < args.size(); ++i)
+            if (args.at(i) == QLatin1String("--days") && i + 1 < args.size())
+                days = args.at(i + 1).toInt();
+        if (!gYes) {
+            err << tr_("会删除超过保留期的数据，确认请加 --yes", "this prunes old data; pass --yes") << '\n';
+            return 2;
+        }
+        if (!session.session.applyRetention(days)) {
+            err << tr_("清理失败", "prune failed") << '\n';
+            return 7;
+        }
+        if (!gJson)
+            out << tr_("已清理，保留 ", "pruned, keeping ") << days << tr_(" 天", " days") << '\n';
+        out.flush();
+        return 0;
+    }
+    if (verb == QLatin1String("export")) {
+        QString outPath;
+        for (int i = 0; i < args.size(); ++i)
+            if (args.at(i) == QLatin1String("--out") && i + 1 < args.size())
+                outPath = args.at(i + 1);
+        QFile file;
+        QTextStream *stream = &out;
+        if (!outPath.isEmpty()) {
+            file.setFileName(outPath);
+            if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+                err << tr_("无法写文件：", "cannot write: ") << outPath << '\n';
+                return 7;
+            }
+            stream = new QTextStream(&file);
+        }
+        int exported = 0;
+        for (int id : {80, 83, 81, 131, 130}) {
+            QString manifestError;
+            const QJsonObject manifest = findManifest(id, &manifestError);
+            if (manifest.isEmpty())
+                continue;
+            DataSchema schema = DataSchema::parseManifest(manifest);
+            if (!schema.isValid())
+                continue;
+            ModuleDataApi api(id, manifest.value(QStringLiteral("name")).toString());
+            api.setDataSchema(schema);
+            api.setDatabase(session.session.database());
+            for (const QString &record : schema.recordNames()) {
+                const QVariantList rows = api.query(record, QVariantMap{{QStringLiteral("limit"), 10000}});
+                for (const QVariant &v : rows) {
+                    const QVariantMap row = v.toMap();
+                    *stream << QString::fromUtf8(
+                        QJsonDocument(QJsonObject::fromVariantMap(row)).toJson(QJsonDocument::Compact))
+                            << '\n';
+                    ++exported;
+                }
+            }
+        }
+        if (stream != &out) {
+            file.close();
+            delete stream;
+        }
+        out.flush();
+        if (!gJson)
+            out << tr_("已导出 ", "exported ") << exported << tr_(" 条", " rows") << '\n';
+        out.flush();
+        return 0;
+    }
+    err << tr_("用法：mtcli data export [--out FILE]|prune --days N --yes",
+               "usage: mtcli data export [--out FILE]|prune --days N --yes") << '\n';
+    return 2;
+}
+
 int cmdShell(QStringList args);
 
 int dispatch(QStringList args)
@@ -893,6 +1538,8 @@ int dispatch(QStringList args)
         return cmdUser(args);
     if (domain == QLatin1String("demo"))
         return cmdDemo(args);
+    if (domain == QLatin1String("data"))
+        return cmdData(args);
     if (domain == QLatin1String("advice"))
         return cmdAdvice(args);
     if (domain == QLatin1String("report"))
@@ -1018,7 +1665,11 @@ int main(int argc, char **argv)
         if (a.startsWith(QLatin1String("--lang="))) { gLang = a.mid(7); continue; }
         if (a == QLatin1String("--socket") && i + 1 < argc) { gSocketOverride = QString::fromLocal8Bit(argv[++i]); continue; }
         if (a.startsWith(QLatin1String("--socket="))) { gSocketOverride = a.mid(9); continue; }
-        if (a == QLatin1String("--data-root") && i + 1 < argc) { gDataRoot = QString::fromLocal8Bit(argv[++i]); continue; }
+        if (a == QLatin1String("--data-root") && i + 1 < argc) {
+            gDataRoot = QString::fromLocal8Bit(argv[++i]);
+            qputenv("ORANGE_PI_USER_DB_ROOT", (gDataRoot + QStringLiteral("/users")).toUtf8());
+            continue;
+        }
         if (a == QLatin1String("--state-dir") && i + 1 < argc) { gStateDir = QString::fromLocal8Bit(argv[++i]); continue; }
         if (a.startsWith(QLatin1String("--state-dir="))) { gStateDir = a.mid(12); continue; }
         if (a.startsWith(QLatin1String("--data-root="))) { gDataRoot = a.mid(12); continue; }
