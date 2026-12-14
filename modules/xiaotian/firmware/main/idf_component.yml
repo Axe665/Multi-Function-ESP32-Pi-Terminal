@@ -1,0 +1,5 @@
+# module_data_service 的 CMakeLists 把 mdns 列为 PRIV_REQUIRES，
+# 而 ESP-IDF 5.5 主仓不带 mdns 组件；不在这里声明会 fail-fast。
+dependencies:
+  idf: ">=5.0"
+  espressif/mdns: "^1.8.0"

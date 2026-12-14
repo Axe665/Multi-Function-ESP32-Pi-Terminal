@@ -1,0 +1,10 @@
+build/
+sdkconfig
+sdkconfig.old
+managed_components/
+dependencies.lock
+.flash_args
+.bin_timestamp
+# 内嵌签名包由 firmware-build.sh / prepare-firmware 生成，不入库
+embedded_package.json
+embedded_package.tar.zst
