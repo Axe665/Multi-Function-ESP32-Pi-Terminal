@@ -116,3 +116,67 @@ ssh root@192.168.31.106 'chroot /opt/debian12 /bin/bash -c \
 
 - 自动取码依赖边当前 `admin_token=open`，**仅适用于内网演示机**；生产必须给边加 token。
 - 板子 root 口令为演示用固定口令，交付时应改。
+
+## 7. 真 Pi（mt-3b-01）接入与发现修复
+
+> 演示用固定口令/ PIN，交付前必须改。
+
+| 项 | 值 |
+|---|---|
+| 主机名 | `raspberrypi` |
+| 地址 | `192.168.77.1/24`（eth0 直连边 `192.168.77.2`） |
+| 型号 | Raspberry Pi 3 Model B Rev 1.2 |
+| 系统 | Debian 12 bookworm（aarch64，glibc 2.36） |
+| 登录 | `raspberrypi` / `1145141919810` |
+| 管理员 PIN | `111111`（演示用 6 位） |
+| 设备 ID / 证书 CN | `mt-3b-01` |
+| 端布局 | deb `/opt/orange-pi-terminal`，GUI 进程 `pi-module-terminal.service`（`systemd --user`） |
+| MQTT daemon | `mt-hypervisor.service`（`systemd --user`），socket `/run/user/1000/mt-hypervisor/hypervisor.sock`，启动参数带 `--mqtt-host 192.168.77.2 --mqtt-port 18883 --mqtt-cert ~/pi_debug/.../edge-device.crt --mqtt-key ...` |
+| 静态边兜底 | `/etc/orange-pi-terminal/edge.json`（`name=edge-lab-01`、`address=192.168.77.2`、`port=18883`、`api_port=8443`、`ca=dc2b4705269bda8e`） |
+
+### 7.1 发现修复（旧 GUI 提示“未发现可见边”）
+
+- 边广播正常：`avahi-browse -rpt _orpi-edge._tcp` 在 Pi 上能看到
+  `edge-lab-01`（`192.168.77.2:8001`，TXT `ca_fp=dc2b4705269bda8e`）。
+- 部署最新端（`BUILD_TESTING=OFF` 交叉编译）后，端侧 `EdgeDiscovery` 加诊断日志：
+  被拒广播打印 `advertised ca_fp` 与 `trusted`；发现结束打印 `edges/rejected/trusted/error`。
+- 验证：以管理员 PIN 登录 → 设置 → 网络 → 「边与云/连通性」→ 扫描局域网，
+  显示「发现 1 个可配对设备」`edge-lab-01 192.168.77.2:18883`；点「配对此设备」输入边侧
+  生成的配对码后 redeem 成功（`paired edge applied`，证书写入 `~/pi_debug/.../edge-device.crt/.key`）。
+- 注意静态 `edge.json` 的 `port` 是 **MQTT** 端口，GUI 配对/HTTPS 用 `api_port`。
+
+### 7.2 本次踩到的真坑：HTTPS 兜底把 MQTT 配置覆盖掉
+
+- 写完 `/etc/orange-pi-terminal/edge.json` 后，新 `mt-hypervisor` 启动却一直不连 MQTT
+  （日志 `outbox tick: host=`；`ss` 看不到 18883 连接），边只显示 broker 保留的旧 status。
+- 根因：`main.cpp` 读到 `edge.json` 后调用 `setEdgeConfig()` 走 HTTPS 兜底，而
+  `HypervisorEngine::setEdgeConfig()` 旧实现 `new` 一个空的 `OutboxSender::Config`
+  再 `setConfig()`，把刚由 `setEdgeMqttConfig()` 设好的 `mqttHost`/主题/证书整组清空。
+- 修复：`setEdgeConfig()` 从 `outboxSender_.config()` 出发只补 HTTPS 字段；
+  `edge.json` 拼 HTTPS 兜底改用 `api_port`（`port` 是 MQTT 端口）。
+- 验证：`mqtt connect: host=192.168.77.2 port=18883 tls=1` →
+  `mqtt tls established: TLS1.3 mqtt.edge.local`，`/devices` 的 `status` 每 60 s 刷新。
+
+### 7.3 状态语义（四态）与配对空窗
+
+- `online`：15 分钟内有数据且心跳正常；`connected`：5 分钟内收到过心跳但无数据；
+  `awaiting`：刚配对，既没心跳也没数据（显示「等待心跳」，**不是离线**）；
+  `offline`：收到过心跳/数据但已超过 5 分钟没有心跳（只有它触发数据过期告警）。
+- `link` 由端按「到边地址的实际出口」判定（`ip route get <mqtt-host>`）：真 Pi 实际走
+  `eth0`，现在报 `ethernet`；旧实现按 `wlan0` 优先把热点误报成 `wifi`。
+- 配对成功后 GUI 立即发 `edge.reconnect` → daemon 用新证书重连 MQTT 并补发 status，
+  避免 60 s 心跳空窗期间显示离线。
+- `status.agg`（enabled / k / emitted / suppressed / reason）解释“暂无数据”：
+  `disabled` 聚合关闭、`k_too_small` 人数不足、`samples_too_small` 样本不足、
+  `pending_too_small` 新增不足、`no_samples` 无样本、`ok` 正常出端。
+- 真 Pi 当前：`mt-3b-01` 已配对、`connected`；`agg.enabled=true, k=1, reason=no_samples`
+  （模块暂无样本）。`mt-hypervisor.service.d/98-agg-k.conf` 把 k 调成了 1（调试档），
+  生产/演示正式跑建议删除该 drop-in 恢复 k=5。
+
+### 7.4 运维提醒
+
+- 若 `mt-hypervisor.service` 没在跑，GUI 的 `HypervisorClient` 会自己拉起一个**不带
+  `--mqtt-*` 参数**的 hypervisor，导致 MQTT 不连；先 `systemctl --user restart mt-hypervisor.service`
+  再重启 GUI，或保证 `mt-hypervisor.service` 常驻（它 `Restart=on-failure`）。
+- 边性能：`overview` 冷启动从约 12.5 s 降到 0.13 s（批量 finding + 线程内 SQLCipher 连接复用 +
+  告警缓存 key 修复），见 `edge-repo` 提交 `5e56ac6`。
