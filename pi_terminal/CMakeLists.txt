@@ -1627,9 +1627,10 @@ set_target_properties(terminal_kdf_worker PROPERTIES
 
 if(TERMINAL_BUILD_GUI)
 install(TARGETS orange_pi_terminal RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT TerminalRuntime)
+endif()  # TERMINAL_BUILD_GUI（主程序安装）
+# headless 与 mtcli 不依赖 GUI：GUI=OFF 的构建也要安装。
 install(TARGETS orange_pi_terminal_headless RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
         COMPONENT TerminalRuntime)
-endif()  # TERMINAL_BUILD_GUI（主程序安装）
 install(TARGETS hypervisord RUNTIME DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/orange-pi-terminal
         COMPONENT TerminalRuntime)
 install(FILES config/hypervisor-rules.default.json

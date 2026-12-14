@@ -1,0 +1,5 @@
+#!/bin/sh
+set -e
+systemctl enable mt-hypervisor.socket >/dev/null 2>&1 || true
+systemctl enable orpi-demo.service >/dev/null 2>&1 || true
+#DEBHELPER#

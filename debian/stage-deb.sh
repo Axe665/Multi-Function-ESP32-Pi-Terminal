@@ -155,6 +155,47 @@ fi
 install -d "$PKG/usr/share/lintian/overrides"
 install -m644 "$ROOT/debian/orange-pi-terminal.lintian-overrides" "$PKG/usr/share/lintian/overrides/orange-pi-terminal"
 
+# 5.9) headless 包：独立前缀 /opt/orange-pi-headless，不与 GUI 包共享路径
+HEADLESS="$ROOT/debian/orange-pi-terminal-headless"
+HB="$HEADLESS/opt/orange-pi-headless"
+install -d "$HEADLESS/usr/bin" "$HEADLESS/usr/lib/systemd/system" "$HEADLESS/usr/libexec/orange-pi-terminal" \
+          "$HB/bin" "$HB/lib" "$HB/share/orange-pi-terminal/modules" "$HEADLESS/var/lib/orpi-demo" "$HEADLESS/etc/orpi-demo"
+for f in "$PKG$PREFIX/bin/orange_pi_terminal_headless" "$PKG$PREFIX/bin/mtcli" \
+         "$PKG$PREFIX/libexec/orange-pi-terminal/mt-hypervisor"; do
+    [ -e "$f" ] && mv "$f" "$HB/bin/"
+done
+for f in "$PKG$PREFIX"/lib/orange-pi-terminal/*; do
+    [ -e "$f" ] && cp -a "$f" "$HB/lib/"
+done
+cp -a "$PKG$PREFIX/share/orange-pi-terminal/modules" "$HB/share/orange-pi-terminal/" 2>/dev/null || true
+cp -a "$PKG$PREFIX/share/orange-pi-terminal/models" "$HB/share/orange-pi-terminal/" 2>/dev/null || true
+cp -a "$PKG$PREFIX/share/orange-pi-terminal/hypervisor-rules.default.json" "$HB/share/orange-pi-terminal/" 2>/dev/null || true
+cp -a "$PKG$PREFIX/qt" "$HB/qt"
+for f in "$HB"/bin/*; do
+    [ -f "$f" ] && elf_fix "$f" "\$ORIGIN/../lib:\$ORIGIN/../qt/lib"
+done
+for f in "$HB"/lib/*.so*; do
+    [ -f "$f" ] && [ ! -L "$f" ] && elf_fix "$f" "\$ORIGIN:\$ORIGIN/../qt/lib"
+done
+cat > "$HEADLESS/usr/bin/mtcli" <<EOF
+#!/bin/sh
+export QT_PLUGIN_PATH=/opt/orange-pi-headless/qt/plugins
+export LD_LIBRARY_PATH=/opt/orange-pi-headless/lib:/opt/orange-pi-headless/qt/lib\${LD_LIBRARY_PATH:+:\$LD_LIBRARY_PATH}
+exec /opt/orange-pi-headless/bin/mtcli "\$@"
+EOF
+chmod 755 "$HEADLESS/usr/bin/mtcli"
+cat > "$HEADLESS/usr/bin/mt-hypervisor" <<EOF
+#!/bin/sh
+export LD_LIBRARY_PATH=/opt/orange-pi-headless/lib:/opt/orange-pi-headless/qt/lib\${LD_LIBRARY_PATH:+:\$LD_LIBRARY_PATH}
+exec /opt/orange-pi-headless/bin/mt-hypervisor "\$@"
+EOF
+chmod 755 "$HEADLESS/usr/bin/mt-hypervisor"
+for u in mt-hypervisor.service mt-hypervisor.socket orpi-demo.service; do
+    src="$ROOT/pi_terminal/packaging/$u"
+    [ -f "$src" ] || src="$ROOT/mtcli/packaging/$u"
+    [ -f "$src" ] && install -m644 "$src" "$HEADLESS/usr/lib/systemd/system/$u"
+done
+
 # 6) 清掉空目录，避免 dh 报 uninstalled
 find "$PKG$PREFIX" -type d -empty -delete 2>/dev/null || true
 echo "stage 完成：$(du -sh "$PKG" | cut -f1) 运行时 / $(du -sh "$DEV" | cut -f1) dev"

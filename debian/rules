@@ -39,7 +39,7 @@ override_dh_auto_build:
 	cmake --build $(BUILDDIR) --parallel
 
 override_dh_auto_install:
-	rm -rf debian/tmp debian/orange-pi-terminal debian/orange-pi-terminal-dev
+	rm -rf debian/tmp debian/orange-pi-terminal debian/orange-pi-terminal-dev debian/orange-pi-terminal-headless
 	DESTDIR=$(CURDIR)/debian/tmp cmake --install $(BUILDDIR)
 	QT_BUNDLE_SRC="$(QT_BUNDLE_SRC)" bash debian/stage-deb.sh "$(CURDIR)" "$(CURDIR)/debian/tmp" "$(PREFIX)"
 
@@ -59,7 +59,9 @@ override_dh_shlibdeps:
 	    -l$(CURDIR)/debian/orange-pi-terminal/opt/orange-pi-terminal/lib \
 	    -l$(CURDIR)/debian/orange-pi-terminal/opt/orange-pi-terminal/lib/orange-pi-terminal \
 	    -l$(CURDIR)/debian/orange-pi-terminal/opt/orange-pi-terminal/libexec/orange-pi-terminal/llama \
-	    -l$(CURDIR)/debian/orange-pi-terminal/opt/orange-pi-terminal/qt/lib"
+	    -l$(CURDIR)/debian/orange-pi-terminal/opt/orange-pi-terminal/qt/lib \
+	    -l$(CURDIR)/debian/orange-pi-terminal-headless/opt/orange-pi-headless/lib \
+	    -l$(CURDIR)/debian/orange-pi-terminal-headless/opt/orange-pi-headless/qt/lib"
 
 # 交叉产物被 patchelf 改过 section，dwz 会报 "Allocatable section after
 # non-allocatable ones" 并中止；本包不需要 dwz 去重调试信息。
