@@ -416,6 +416,8 @@ target_include_directories(network_proxy PRIVATE src)
 if(TERMINAL_BUILD_CLI)
     add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../mtcli ${CMAKE_CURRENT_BINARY_DIR}/mtcli)
 endif()
+# 测试模块的 manifest/.so 不依赖 QML，CLI 构建也要生成，demo 才能覆盖 129/130/131。
+add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../modules/test_devices" "${CMAKE_CURRENT_BINARY_DIR}/modules/test_devices")
 target_link_libraries(network_proxy PRIVATE Qt6::Core Qt6::Network terminal_i18n)
 target_compile_options(network_proxy PRIVATE -Wall -Wextra -Wpedantic)
 
@@ -885,7 +887,7 @@ if(TERMINAL_REPAIR_AUDIT)
     target_compile_definitions(orange_pi_terminal PRIVATE TERMINAL_REPAIR_AUDIT)
 endif()
 add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../modules/example" "${CMAKE_CURRENT_BINARY_DIR}/modules/example")
-add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../modules/test_devices" "${CMAKE_CURRENT_BINARY_DIR}/modules/test_devices")
+
 endif()  # TERMINAL_BUILD_GUI（QML 模块安装）
 if(TERMINAL_BUILD_GUI)
 if(BUILD_TESTING)

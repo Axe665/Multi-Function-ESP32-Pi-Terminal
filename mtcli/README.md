@@ -51,6 +51,22 @@ mtcli shell                   # 交互式 REPL（仅 TTY）
 - `--offline` 时不连 daemon，只读本地文件。
 - 会话由 `device-key` 与 `hello` 签名建立；设备密钥文件权限 0640（组 `mt-hypervisor`）。
 
+## 假模块与假数据（server 无硬件）
+
+`mtcli demo serve` 不接 PTY 假桥、不跑 mock_module：按各模块 manifest 的
+`data_schema` 直接往当前用户加密库写记录，并转发给 mt-hypervisor。
+
+```bash
+mtcli demo serve --pace real --users 5   # 真机节奏：30 s/record，5 用户轮换
+mtcli demo serve --pace fast --users 5   # 演示：1 s/record
+mtcli demo status                        # 读 /run/mtcli-demo/state.json
+mtcli demo start|stop                    # 控制 orpi-demo.service
+```
+
+- 覆盖模块：80 花盆、83 血压、81 围界、131 相机、130 计数器；缺 manifest 的模块会跳过。
+- 检测到真实模块（`ORANGE_PI_CONTROL_DEVICE` 或 `/dev/ttyACM*`）时自动退让，`--force` 可强制。
+- 开机默认：安装 `mtcli/packaging/orpi-demo.service` 后 `systemctl enable --now orpi-demo.service`。
+
 ## 测试
 
 ```bash

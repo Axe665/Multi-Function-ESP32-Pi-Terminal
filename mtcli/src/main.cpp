@@ -21,6 +21,7 @@
 #include <QSettings>
 #include <QStandardPaths>
 #include <QTextStream>
+#include <QProcess>
 #include <QRegularExpression>
 #include <QHash>
 #include <cstdio>
@@ -29,6 +30,7 @@
 
 #include "hypervisor/HypervisorIpc.h"
 #include "hypervisor/HypervisorIdentity.h"
+#include "demo.h"
 
 namespace {
 
@@ -674,6 +676,41 @@ int cmdModule(const QStringList &args)
     return 2;
 }
 
+int cmdDemo(const QStringList &args)
+{
+    mtcli::DemoOptions options;
+    QString verb = QStringLiteral("status");
+    for (int i = 0; i < args.size(); ++i) {
+        const QString a = args.at(i);
+        if (a == QLatin1String("--pace") && i + 1 < args.size()) { options.pace = args.at(++i); continue; }
+        if (a == QLatin1String("--users") && i + 1 < args.size()) { options.users = args.at(++i).toInt(); continue; }
+        if (a == QLatin1String("--pin") && i + 1 < args.size()) { options.pin = args.at(++i); continue; }
+        if (a == QLatin1String("--force")) { options.force = true; continue; }
+        if (!a.startsWith(QLatin1String("--")))
+            verb = a;
+    }
+    if (verb == QLatin1String("serve"))
+        return mtcli::demoServe(options);
+    if (verb == QLatin1String("status"))
+        return mtcli::demoStatus();
+    if (verb == QLatin1String("start")) {
+        const int rc = QProcess::execute(QStringLiteral("systemctl"),
+                                         {QStringLiteral("start"), QStringLiteral("orpi-demo.service")});
+        if (rc != 0)
+            err << tr_("启动失败：先安装 orpi-demo.service（见 mtcli/README.md）",
+                       "start failed: install orpi-demo.service first (see mtcli/README.md)") << '\n';
+        return rc == 0 ? 0 : 7;
+    }
+    if (verb == QLatin1String("stop")) {
+        const int rc = QProcess::execute(QStringLiteral("systemctl"),
+                                         {QStringLiteral("stop"), QStringLiteral("orpi-demo.service")});
+        return rc == 0 ? 0 : 7;
+    }
+    err << tr_("用法：mtcli demo serve|status|start|stop [--pace real|fast] [--users N] [--pin PIN] [--force]",
+               "usage: mtcli demo serve|status|start|stop [--pace real|fast] [--users N] [--pin PIN] [--force]") << '\n';
+    return 2;
+}
+
 int cmdUser(const QStringList &args)
 {
     QFile f(configDir() + QStringLiteral("/users.json"));
@@ -854,6 +891,8 @@ int dispatch(QStringList args)
         return cmdModule(args);
     if (domain == QLatin1String("user"))
         return cmdUser(args);
+    if (domain == QLatin1String("demo"))
+        return cmdDemo(args);
     if (domain == QLatin1String("advice"))
         return cmdAdvice(args);
     if (domain == QLatin1String("report"))
