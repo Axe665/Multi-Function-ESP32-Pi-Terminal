@@ -22,6 +22,9 @@ dependencies.lock
 *.bin
 # 中文语音词典是随包数据，不是固件/编译产物
 !resources/tts/zh_dict.bin
+# firmware-backups/ 是刻意的固件归档（设备读回或发布镜像），不是构建产物；
+# 目的是防止“仓库里没有可回滚镜像、只剩别处的临时副本”。
+!firmware-backups/**/*.bin
 *.elf
 *.map
 *.o

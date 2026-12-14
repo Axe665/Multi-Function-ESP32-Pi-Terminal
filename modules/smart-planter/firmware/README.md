@@ -51,3 +51,19 @@ factory 0x10000/0x177000），所以不需要重刷分区表。
   的 800 ms，链路存活完全依赖 Host 每 200 ms 的 keepalive；Host 节奏一变就会掉线。
 - 模块侧不读 DET，只被动等 `WHO?`；Host 不主动握手时模块永远停在 WIRELESS。
 - ESP-NOW 兜底在本固件里是死代码（`ownership` 恒为 `DISABLED`）。
+
+## 设备当前运行的固件不在本仓库（2026-12-14 核对）
+
+仓库里**没有**设备上正在跑的那一版可烧镜像：`module-devkit/artifacts/smart-planter-3.0.0/firmware/`
+已于 2026-12-14 删除，现存名为 `module_firmware.bin` 的副本其实是 `s3_pogo_device`
+（Oct 19 构建）的旧形态。
+
+设备固件是 `Dec  5 2026 19:28:00` 构建的 `module_firmware`
+（version `pre-touch-fix-2026-11-24-122-g5`，IDF v5.5），已从 flash 整片读回并归档：
+
+- `firmware-backups/planter-module_firmware-2026-12-05/`（app / bootloader / 分区表 + SHA256SUMS）
+
+**从当前源码无法精确复现它**：该版本串指向 tag `pre-touch-fix-2026-11-24`，只存在于
+回收站的 `Multi-Function-ESP32-Pi-Terminal-2026-11-27.bundle`，当前仓库历史被重写过。
+需要源码级复现时，先从 bundle 恢复该 tag 再构建；不要拿本目录的新构建冒充设备版。
+
