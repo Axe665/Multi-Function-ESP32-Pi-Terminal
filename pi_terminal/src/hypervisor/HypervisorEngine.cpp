@@ -1217,63 +1217,86 @@ void HypervisorEngine::tickNightAdvice(qint64 nowMs)
     bool produced = false;
     for (const QString &userKey : targets) {
         const FeatureSnapshot snapshot = store_.snapshotForModule(userKey, 0, nowMs);
-        const QVector<AdviceItem> items =
+        QVector<AdviceItem> items =
             rules_.evaluate(snapshot, 0, nowMs, QStringLiteral("zh"), false, {});
+        // 夜间也跑本地小模型判定（shared_student / trend-mlp），
+        // 不再只有规则；模型可用时 result.risk/confidence 来自模型。
+        const QVector<AdviceItem> modelItems = modelAdvice(snapshot, 0, nowMs, items, nullptr);
+        items += modelItems;
         if (items.isEmpty()) continue;
-        const QString text = items.first().text;
-        const QString risk = items.first().risk;
-        const int moduleId =
-            snapshot.metrics.isEmpty() ? 0 : snapshot.metrics.first().moduleId;
-        // 同一条文案对同一用户 6 小时内不重复（夜里反复打扰）。
-        const qint64 lastResult = lastNightResultMsByUser_.value(userKey, 0);
-        if (text == lastNightTextByUser_.value(userKey) && lastResult > 0
-            && nowMs - lastResult < 6LL * 60 * 60 * 1000) {
-            continue;
+
+        // 一个用户可能同时命中多个模块（盆栽 80 / 护栏 81）。旧实现只发
+        // items.first()，双模块夜里永远只看到一条；这里每个模块各取第一条。
+        QMap<int, AdviceItem> perModule;
+        for (const AdviceItem &item : items) {
+            int itemModuleId = 0;
+            for (const MetricFeature &metric : snapshot.metrics) {
+                if (metric.metric == item.metric) { itemModuleId = metric.moduleId; break; }
+            }
+            if (itemModuleId <= 0) continue;
+            if (!perModule.contains(itemModuleId))
+                perModule.insert(itemModuleId, item);
         }
-        lastNightTextByUser_.insert(userKey, text);
-        lastNightResultMsByUser_.insert(userKey, nowMs);
+        if (perModule.isEmpty()) continue;
 
-        // v2.3：建议历史迁用户库后，设备库 advice 表停写。夜间推理在未登录时
-        // 无法访问用户库，先写暂存；宿主登录后取走（advice.staging）写进用户库。
-        AdviceItem stored;
-        stored.text = text;
-        stored.risk = risk;
-        stored.confidence = 0.6;
-        stored.ruleId = QStringLiteral("night.auto");
-        if (analytics_.isOpen())
-            analytics_.insertStagingAdvice(userKey, moduleId, stored,
-                                           QStringLiteral("rule"), nowMs);
+        for (auto it = perModule.constBegin(); it != perModule.constEnd(); ++it) {
+            const int moduleId = it.key();
+            const AdviceItem &item = it.value();
+            const QString dedupeKey = userKey + QLatin1Char('|') + QString::number(moduleId);
+            const qint64 lastResult = lastNightResultMsByUser_.value(dedupeKey, 0);
+            if (item.text == lastNightTextByUser_.value(dedupeKey) && lastResult > 0
+                && nowMs - lastResult < 6LL * 60 * 60 * 1000) {
+                continue;
+            }
+            lastNightTextByUser_.insert(dedupeKey, item.text);
+            lastNightResultMsByUser_.insert(dedupeKey, nowMs);
 
-        QJsonArray adviceItems;
-        adviceItems.append(QJsonObject{
-            {QStringLiteral("text"), text},
-            {QStringLiteral("risk"), risk},
-            {QStringLiteral("confidence"), 0.6},
-            {QStringLiteral("metric"), QString()},
-            {QStringLiteral("rule_id"), QStringLiteral("night.auto")},
-            {QStringLiteral("generated_at"), static_cast<double>(nowMs)},
-        });
-        const QJsonObject advice{
-            {QStringLiteral("schema"), QStringLiteral("orpi.advice.v1")},
-            {QStringLiteral("module_id"), moduleId},
-            {QStringLiteral("request_id"), ipc::newId()},
-            {QStringLiteral("items"), adviceItems},
-            {QStringLiteral("source"), QStringLiteral("local")},
-            {QStringLiteral("origin"), QStringLiteral("night")},
-            {QStringLiteral("night"), true},
-            {QStringLiteral("generated_at"), static_cast<double>(nowMs)},
-        };
-        qInfo("night advice: broadcast module=%d risk=%s user=%s", moduleId,
-              qPrintable(risk), qPrintable(userKey.left(8)));
-        emit adviceBroadcast(userKey, ipc::success(
-            ipc::newId(),
-            withAck(QJsonObject{
-                {QStringLiteral("status"), QStringLiteral("ok")},
+            const double confidence = item.confidence > 0.0 ? item.confidence : 0.6;
+            const QString ruleId = item.ruleId.isEmpty()
+                ? QStringLiteral("night.auto") : item.ruleId;
+            // 夜间推理在未登录时无法访问用户库，先写暂存；宿主登录后取走写用户库。
+            AdviceItem stored;
+            stored.text = item.text;
+            stored.risk = item.risk;
+            stored.confidence = confidence;
+            stored.ruleId = ruleId;
+            stored.metric = item.metric;
+            if (analytics_.isOpen())
+                analytics_.insertStagingAdvice(userKey, moduleId, stored,
+                                               QStringLiteral("rule"), nowMs);
+
+            QJsonArray adviceItems;
+            adviceItems.append(QJsonObject{
+                {QStringLiteral("text"), item.text},
+                {QStringLiteral("risk"), item.risk},
+                {QStringLiteral("confidence"), confidence},
+                {QStringLiteral("metric"), item.metric},
+                {QStringLiteral("rule_id"), ruleId},
+                {QStringLiteral("generated_at"), static_cast<double>(nowMs)},
+            });
+            const QJsonObject advice{
+                {QStringLiteral("schema"), QStringLiteral("orpi.advice.v1")},
+                {QStringLiteral("module_id"), moduleId},
+                {QStringLiteral("request_id"), ipc::newId()},
+                {QStringLiteral("items"), adviceItems},
+                {QStringLiteral("source"), QStringLiteral("local")},
+                {QStringLiteral("origin"), QStringLiteral("night")},
                 {QStringLiteral("night"), true},
-                {QStringLiteral("advice"), advice},
-                {QStringLiteral("edge_reachable"), outboxSender_.mqttSubscribed()},
-            })));
-        produced = true;
+                {QStringLiteral("generated_at"), static_cast<double>(nowMs)},
+            };
+            qInfo("night advice: broadcast module=%d risk=%s user=%s rule=%s",
+                  moduleId, qPrintable(item.risk), qPrintable(userKey.left(8)),
+                  qPrintable(ruleId));
+            emit adviceBroadcast(userKey, ipc::success(
+                ipc::newId(),
+                withAck(QJsonObject{
+                    {QStringLiteral("status"), QStringLiteral("ok")},
+                    {QStringLiteral("night"), true},
+                    {QStringLiteral("advice"), advice},
+                    {QStringLiteral("edge_reachable"), outboxSender_.mqttSubscribed()},
+                })));
+            produced = true;
+        }
     }
     // 必须放在「确认有结果」之后：否则启动早期无数据的那次 tick 会把窗口占满。
     if (produced) lastNightRunMs_ = nowMs;
@@ -2234,17 +2257,21 @@ QJsonObject HypervisorEngine::handle(const QJsonObject &request, Session *sessio
             const bool enabled = params.value(QStringLiteral("enabled")).toBool();
             const int startMin = params.value(QStringLiteral("start_min")).toInt(23 * 60);
             const int endMin = params.value(QStringLiteral("end_min")).toInt(7 * 60);
-            const int users = params.value(QStringLiteral("users")).toInt(1);
-            setNightAdvice(enabled, startMin, endMin);
-            setNightUsers(users);
+            int users = params.value(QStringLiteral("users")).toInt(1);
             // v2.3：管理员指定的用户列表（明文 userId，只在本次调用内换算成假名）。
             // 字段存在但为空数组 = 显式“不指定”，要清回最近登录回退。
-            if (params.contains(QStringLiteral("user_ids"))) {
-                QStringList ids;
+            const bool hasIds = params.contains(QStringLiteral("user_ids"));
+            QStringList ids;
+            if (hasIds) {
                 for (const QJsonValue &v : params.value(QStringLiteral("user_ids")).toArray())
                     ids.append(v.toString());
-                setNightUserKeys(ids);
+                // 兼容只传 user_ids 的旧客户端：勾选了几个人就处理几个人，
+                // 不再因为 users 缺省=1 而只跑第一个。
+                users = qMax(users, static_cast<int>(ids.size()));
             }
+            setNightAdvice(enabled, startMin, endMin);
+            setNightUsers(users);
+            if (hasIds) setNightUserKeys(ids);
             response = ipc::success(QString(), QJsonObject{
                 {QStringLiteral("enabled"), nightAdviceEnabled()},
                 {QStringLiteral("start_min"), startMin},

@@ -127,6 +127,81 @@
         "en": "Systolic pressure is trending down (about {value}/hour). Keep observing if you feel well."
       },
       "cooldown_ms": 600000
+    },
+    {
+      "id": "env-temperature-high",
+      "metric": "sample.environment.temperature_c",
+      "window_ms": 300000,
+      "op": "gte",
+      "threshold": 30.0,
+      "min_samples": 3,
+      "risk": "watch",
+      "confidence": 0.55,
+      "text": {
+        "zh": "环境温度偏高（{value}℃），建议开窗或开风扇。",
+        "en": "Ambient temperature is high ({value} C); consider ventilation."
+      },
+      "cooldown_ms": 600000
+    },
+    {
+      "id": "env-humidity-low",
+      "metric": "sample.environment.humidity_rh",
+      "window_ms": 300000,
+      "op": "lte",
+      "threshold": 30.0,
+      "min_samples": 3,
+      "risk": "watch",
+      "confidence": 0.5,
+      "text": {
+        "zh": "空气偏干（{value}%RH），植物和人都会不舒服，建议加湿。",
+        "en": "Humidity is low ({value}%RH); consider humidifying."
+      },
+      "cooldown_ms": 600000
+    },
+    {
+      "id": "env-light-low",
+      "metric": "sample.environment.light_lux",
+      "window_ms": 300000,
+      "op": "lte",
+      "threshold": 100.0,
+      "min_samples": 3,
+      "risk": "info",
+      "confidence": 0.45,
+      "text": {
+        "zh": "光照偏弱（{value} lx），如果这是白天，盆栽可能被遮住了。",
+        "en": "Light level is low ({value} lx); the plant may be shaded."
+      },
+      "cooldown_ms": 600000
+    },
+    {
+      "id": "ir-fence-changes",
+      "metric": "sample.ir_fence.changes",
+      "window_ms": 300000,
+      "op": "gte",
+      "threshold": 3.0,
+      "min_samples": 1,
+      "risk": "watch",
+      "confidence": 0.55,
+      "text": {
+        "zh": "护栏近 5 分钟记录到 {value} 次遮挡，建议确认是人员通行还是环境干扰。",
+        "en": "The fence recorded {value} triggers in the last 5 minutes; check traffic versus interference."
+      },
+      "cooldown_ms": 600000
+    },
+    {
+      "id": "ir-fence-changes-1h",
+      "metric": "sample.ir_fence.changes",
+      "window_ms": 3600000,
+      "op": "gte",
+      "threshold": 3.0,
+      "min_samples": 1,
+      "risk": "watch",
+      "confidence": 0.55,
+      "text": {
+        "zh": "护栏近 1 小时记录到 {value} 次遮挡，建议确认是人员通行还是环境干扰。",
+        "en": "The fence recorded {value} triggers in the last hour; check traffic versus interference."
+      },
+      "cooldown_ms": 600000
     }
   ]
 }

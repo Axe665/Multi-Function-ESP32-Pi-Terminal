@@ -180,9 +180,15 @@ int main(int argc, char **argv)
         engine.setAuditLogPath(parser.isSet(auditOption) ? parser.value(auditOption)
                                                          : stateDir + QStringLiteral("/audit.jsonl"));
     }
-    if (parser.isSet(stateOption)) {
+    {
+        // 即使用户 unit 没显式传 --state-dir，也要用默认状态目录完成身份/模型/
+        // 夜间用户的加载；否则 shared_student 永远 ready=false、night_users.json
+        // 在重启后丢失（GUI 传的 user_ids 也无法持久生效）。
+        const QString stateDir = parser.isSet(stateOption)
+            ? parser.value(stateOption)
+            : hypervisor::DeviceIdentity::defaultStateDir();
         QString identityError;
-        if (!engine.configureIdentity(parser.value(stateOption), &identityError))
+        if (!engine.configureIdentity(stateDir, &identityError))
             qWarning("mt-hypervisor: state dir unusable: %s", qPrintable(identityError));
     }
     if (parser.isSet(allowUnsignedOption)) engine.setRequireHelloSignature(false);
