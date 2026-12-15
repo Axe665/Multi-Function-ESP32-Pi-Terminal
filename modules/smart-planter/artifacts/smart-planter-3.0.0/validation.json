@@ -24,12 +24,6 @@
     "hardware_power_latch_not_installed",
     "physical_touch_endurance"
   ],
-  "firmware_removed": {
-    "date": "2026-12-14",
-    "reason": "API v2 时代产物，带本机私有 provision，且与当前 API v3 / Qt 6.5.3 宿主不兼容；保留会被误当成最新固件。",
-    "build_here_instead": "modules/smart-planter/esp/",
-    "rollback_image": "firmware-backups/planter-7c4fad1cc074-20261214/full-flash-16MB.bin"
-  },
   "files": {
     "signed-package/package.json": "bd16a10b242511b1619645ad772d878b03355c216bdbf48f6f0c401ea2e19dd4",
     "signed-package/package.tar.zst": "639c0ad5fab8bd6e36f8f27e16e46495cd39db00451fe363f8635d909bf88e2b"
@@ -50,7 +44,7 @@
       "aarch64 交叉构建",
       "签名包内 manifest 字段检查",
       "花盆固件内嵌新包后 Pi 完成下载/验签并进入 awaiting_trust",
-      "桥板 attach/module_uid 与本轮 event_id 连续性检查"
+      "桥板 attach/module_uid 与 event_id 连续性检查"
     ],
     "pending": [
       "用户在 Pi 上确认模块权限",
@@ -63,7 +57,7 @@
     "background": "#000000",
     "font": "Noto Sans CJK SC 12/14 + Roboto numeric 24/36, 4bpp grayscale",
     "wire_format": "RGB565 big-endian",
-    "canonical_project": "esp/modules/smart-planter",
+    "canonical_project": "modules/smart-planter/esp",
     "native_pixel_tests": "passed",
     "firmware_compile": "passed",
     "flash": "verified by esptool",
