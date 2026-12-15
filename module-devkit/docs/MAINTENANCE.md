@@ -26,6 +26,7 @@ python3 tools/sync_module_devkit.py --write
   `esp/shared/`（`module_data_service`、`module_control_service`、`module_device_https`、
   `pi_sensor_device`、`lvgl`）、`pi_terminal/src/modules/api/pi_module_api.h`、
   `pi_terminal/tools/{package_tool.py,mock_module.py}`。
+- 其中 `module_control_service` 和 `module_device_https` 是过时组件，随源码保留和同步，不对新模块开放；清单见 [legacy-module-paths.md](../../docs/legacy-module-paths.md)。
 - 目标：`module-devkit/sdk/`（SDK 组件与头文件）。
 - 清单：`module-devkit/sdk/SOURCE-MANIFEST.json`，逐文件记录源路径与 SHA256。
 - `ctest -R module_devkit_sync_check` 已接入同一检查。

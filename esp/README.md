@@ -10,6 +10,13 @@
 | `shared/pi_sensor_device/` | BME280、BH1750、MAX17043（含采样时间和有效标记） |
 | `shared/lvgl/` | LVGL 8.4.0 运行时子集，保留原许可证 |
 
+## 历史组件（不得用于新模块）
+
+以下组件按保留要求不删除源码，但不再由当前花盆或啸天模块使用。设备直连和宿主预装包已从生产实现移除；原因与清单见 [legacy-module-paths.md](../docs/legacy-module-paths.md)。
+
+- [shared/module_device_https/](shared/module_device_https/README.md)：设备直连数据面，宿主已不支持。
+- [shared/module_control_service/](shared/module_control_service/README.md)：旧模块控制面，仅有旧演示模块引用。
+
 目录布局与上游 `#73` 之后的结构一致：`bridge/<桥板工程>/`、`modules/<模块名>/`、`shared/`。
 正式模块源码以 `modules/smart-planter/` 为维护入口。`modules/smart-planter/esp/` 是供外部开发者独立使用的导出副本，不依赖主仓库。
 
@@ -34,7 +41,7 @@ build_scripts/build_pi_module_variant.sh LAN /path/to/module-lan-build
 
 ## 历史参考包
 
-2026-10-18 的历史交接包已移至仓库顶层 [`archive/20261018-env-module-handover/`](../archive/README.md)，包含当时的完整源码、配置和镜像。**不是当前正式构建入口**，仅作追溯，也不再更新。最新模块业务、保护逻辑和页面开发说明以当前工程及 SDK 示例为准。
+2026-10-18 的历史交接包已移至归档目录 [`docs/archive/`](../docs/archive/README.md)，包含当时的完整源码、配置和镜像。**不是当前正式构建入口**，仅作追溯，也不再更新。最新模块业务、保护逻辑和页面开发说明以当前工程及 SDK 示例为准。
 
 ## 电源保护边界
 

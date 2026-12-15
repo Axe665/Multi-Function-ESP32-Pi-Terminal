@@ -286,6 +286,8 @@ bash build_scripts/run_terminal.sh
 
 ### 3. 编写自己的模块
 
+当前模块实现的参考是 [`modules/smart-planter`](modules/smart-planter/README.md) 和 [`modules/xiaotian`](modules/xiaotian/esp/README.md)。`module-devkit` 的 `template/` 只保留 ABI、QML 和打包骨架，固件控制面仍用旧组件，不要把它当作通信实现模板。模块包与安装口径见 [`docs/module-package-model.md`](docs/module-package-model.md)。
+
 ```sh
 cd module-devkit
 python3 module_devkit.py doctor

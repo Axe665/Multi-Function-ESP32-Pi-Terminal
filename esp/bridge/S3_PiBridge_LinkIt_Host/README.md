@@ -2,6 +2,8 @@
 
 > 角色：控制桥 ｜ 不是模块 ｜ 目录：`esp/bridge/S3_PiBridge_LinkIt_Host/`
 
+> **兼容说明**：`business_adapter` 和 `https_port` 是旧设备直连字段。桥板按旧协议继续透传，但当前宿主生产实现已移除设备直连支持，新模块不得上报这两个字段。模块包口径见 [module-package-model.md](../../../docs/module-package-model.md)。
+
 本工程是 ESP32-S3 桥板固件:通过板载 CH343 USB-UART 以 PBR1 二进制帧与电脑/树莓派通信,通过 UART1 承载 LinkIt 模块通道。本轮在原有固件上加入 RC522 ISO14443A 读 UID 功能并实机验证;只修改 ESP32 固件,树莓派端程序未修改。
 
 ## 2026-11-21 通用透传
@@ -100,15 +102,15 @@ CRC16/CCITT-FALSE:多项式 `0x1021`,初值 `0xFFFF`,输入输出均不反射,�
 | `package_transport` | 必需 | `data` / `hotspot_lan` / `http` |
 | `pin_sha256` | 可选 | 64 hex 才采用,否则清空(不沿用上一块模块的值) |
 | `module_instance` | 可选 | 1–64 可见 ASCII,原样透传,**不校验前缀** |
-| `business_adapter` | 可选 | 1–31 可见 ASCII,原样透传,**不认具体名字** |
-| `https_port` | 可选 | 1–65535 整数,原样透传 |
+| `business_adapter` | 旧兼容 | 旧设备直连字段，仅原样透传；宿主生产已不支持，新模块不得上报 |
+| `https_port` | 旧兼容 | 旧设备直连字段，仅原样透传；宿主生产已不支持，新模块不得上报 |
 | `package_available` | 可选 | 布尔,原样透传 |
 | `module_uid` | 由 LinkIt 握手产生 | 有则带上,缺失不发全零或占位值 |
 
 `module_instance` / `business_adapter` 只做字符集校验(排除空白、控制字符、引号、反斜杠),因为这两个值
 会被拼进 JSON 转发给树莓派,校验目的只是**防注入**,不是限定产品。任何**出现但格式非法**的可选字段
 都会让整帧被拒(`s_module_config_valid=false`),不会把半截配置传给树莓派;换模块时透传缓冲区全部清空,
-不会沿用上一块的 adapter / 端口 / instance。
+不会沿用上一块的旧直连字段、端口或 instance。
 
 身份兜底规则:
 

@@ -1,5 +1,7 @@
 # 啸天红外护栏：从「设备直连」迁回「标准插件」
 
+> **历史文档，不代表当前实现。** 当前生产已移除设备直连和预装包，文中“设备直连”“预装包”“Pi 仍 preinstalled”等描述只记录当时状态。当前口径见 [module-package-model.md](module-package-model.md)。
+
 日期：2026-12-01
 范围：`modules/xiaotian/`（主机插件 + `esp/` 固件）、`MODULES.md`
 状态：**已实施（2026-12-05，`55b249d`；固件在 PR #75 `fa18569f`）**。本文保留为当时的

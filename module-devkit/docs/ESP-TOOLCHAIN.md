@@ -44,7 +44,7 @@ export PI_MODULE_SDKCONFIG=$PWD/sdkconfig.private     # 私有配置，不入库
 ./build_scripts/build_esp32.sh S3_PiBridge_LinkIt_Host
 ```
 
-示例/模板固件（`modules/<名>/esp/`、`module-devkit/template/firmware/`）需要显式指向组件 SDK：
+示例/旧模板固件（`modules/<名>/esp/`、`module-devkit/template/firmware/`）需要显式指向组件 SDK：
 
 ```sh
 . ~/esp/esp-idf/export.sh

@@ -29,5 +29,5 @@
 文件无效，因此它们仍随仓库分发（即 B-07 发布阻塞项）。在受控核查与必要凭据轮换
 完成前不得再分发。SDK 示例源码不含这些私有配置。
 
-完整功能与未接线的供电检测限制见 `../../examples/smart-planter/README.md` 和
+完整功能与未接线的供电检测限制见 [智能盆栽说明](../../../modules/smart-planter/README.md) 和
 `VALIDATION.md`。软件休眠不是物理断电。

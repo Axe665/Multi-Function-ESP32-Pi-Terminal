@@ -229,6 +229,10 @@
       "source": "esp/shared/module_control_service/CMakeLists.txt",
       "sha256": "9af9f898f1da702154b88a45dfe496398095d24b6513332e742e3598e59f85c9"
     },
+    "sdk/esp32/components/module_control_service/README.md": {
+      "source": "esp/shared/module_control_service/README.md",
+      "sha256": "c2411cba067392c844a9615f86a18b29b4aec5e940e05007a017220ca791692d"
+    },
     "sdk/esp32/components/module_control_service/include/module_control_service.h": {
       "source": "esp/shared/module_control_service/include/module_control_service.h",
       "sha256": "c541715f3ab7ca84374e25910de6024e53120f517f2a13a5d657d2c4c8bafa02"
@@ -243,7 +247,7 @@
     },
     "sdk/esp32/components/module_device_https/README.md": {
       "source": "esp/shared/module_device_https/README.md",
-      "sha256": "4017607b67d6d435f65986167d44d3b90271df7f12042085ce1d5dc327d39d65"
+      "sha256": "4dd3cbfd5c2329045416e442478541d0f9882e1bb0049e35e24c9fcd4236371d"
     },
     "sdk/esp32/components/module_device_https/include/module_device_https.h": {
       "source": "esp/shared/module_device_https/include/module_device_https.h",

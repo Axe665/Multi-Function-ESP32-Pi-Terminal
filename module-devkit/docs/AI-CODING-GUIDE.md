@@ -1,5 +1,7 @@
 # AI 模块开发引导组件
 
+> **当前模块实现口径**：参考 `modules/smart-planter` 和 `modules/xiaotian`。设备直连和宿主预装包已从生产实现移除；`template/` 只是旧骨架，固件控制面仍使用过时的 `module_control_service`，不要照抄。当前规则见 `docs/module-package-model.md`。
+
 本文件是给 AI coding 工具的操作契约。把整个 `module-devkit/` 目录提供给 AI，并让它先阅读本文件，再修改模块工程。
 
 本文命令从主仓库根目录举例；独立SDK使用者去掉命令中的 `module-devkit/` 前缀即可。`sdk/`、`template/` 等路径相对SDK根目录；示例模块在主仓库 `modules/`。
@@ -13,7 +15,7 @@
 1. 明确模块功能、硬件、模块 ID、传输模式和数据格式；
 2. 生成主机插件、QML 页面和 manifest；
 3. 生成 ESP32-S3 固件业务逻辑；
-4. 使用 SDK 内置的 LinkIt 控制面和 module data service；
+4. 使用 LinkIt SDK 与 `module_data_service`；不要使用已过时的 `module_control_service`；
 5. 构建主机 ARM64 插件和 BLE/LAN 固件；
 6. 使用平台现有签名私钥生成可信包；
 7. 运行模拟测试；

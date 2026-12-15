@@ -456,7 +456,6 @@ pi_terminal/src/core/DemoMode.cpp
 pi_terminal/src/core/DemoMode.h
 pi_terminal/src/core/DeveloperProbe.cpp
 pi_terminal/src/core/DeveloperProbe.h
-pi_terminal/src/core/DeviceDirectPolicy.h
 pi_terminal/src/core/EdgeDiscovery.cpp
 pi_terminal/src/core/EdgeDiscovery.h
 pi_terminal/src/core/EdgePairing.cpp

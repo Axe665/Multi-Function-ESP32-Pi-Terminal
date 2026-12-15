@@ -13,7 +13,7 @@
 | [`archive/`](archive/) | 已归档 | 旧部署快照，仅存档 |
 | [`agent-handover.md`](agent-handover.md) | **仓库地图** | 接手时先读：目录职责、当前状态、坑；操作步骤看 [`handover.md`](handover.md) |
 
-> 一句话：**当前实现以 `architecture/README.md` + 代码为准。**
+> 一句话：**当前实现以 `architecture/README.md` + 代码为准；模块包和安装口径以 [module-package-model.md](module-package-model.md) 为准。**
 
 
 ## 1. 入门
@@ -32,6 +32,8 @@
 |---|---|
 | [build-from-scratch.md](build-from-scratch.md) | 从零编译：依赖、Qt 6.5.3 基线、交叉工具链 |
 | [DEPLOY.md](DEPLOY.md) | 部署引导（给下一台电脑的 AI / 运维） |
+| [module-package-model.md](module-package-model.md) | **模块包与安装模型的唯一口径**：标准签名包、测试专用预装、已移除的直连路径 |
+| [legacy-module-paths.md](legacy-module-paths.md) | 过时但按保留要求不删的旧组件与文档清单（不要用于新模块） |
 | [handover.md](handover.md) | **交接指南**：新机器从零到编译/部署/出 deb |
 | [deb-packaging.md](deb-packaging.md) | DEB 打包：两个包、/opt 布局、构建与校验 |
 | [known-issues.md](known-issues.md) | **已知问题与修复**：GLIBC、worker 路径、代理冲突、fake-IP |

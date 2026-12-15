@@ -19,10 +19,10 @@ Pi 终端，取决于你走哪条链路 —— 三条路径的成熟度**不一�
   （`module_data_ble.c` / `module_data_ble_gatt.c`），**没有应用层认证**。
   BLE 会话当前到不了 `session_ready`；验收时按 `BLOCKED` 记，不要留成“待复验”，
   否则每轮验收都要重新发现一次。
-- **`template/` 生成的工程（半成品）**：控制面走 `module_control_service`，它发的
-  `module_config` 没有 `pin_sha256` 也没有 `module_instance`，宿主会直接报
-  「LAN 缺少已登记的证书指纹（pin_sha256）」。要用本模板做 LAN 模块，先把控制面
-  换成 LinkIt 0x03 帧上报（见下文「接入新模块不需要改桥板固件」）。
+- **`template/` 生成的工程（旧模板，不是新模块的通信参考）**：控制面仍用已过时的
+  `module_control_service`，上报的 `module_config` 缺少 `pin_sha256` 与 `module_instance`。
+  新模块不要照抄模板的固件控制面；参考 `modules/smart-planter` 与 `modules/xiaotian`。
+  模板只保留 ABI、QML 和打包骨架，通信实现未对齐当前标准。
 
 因此请把本文的“离线包验证”与“业务面联调”分开验收；不要因为包签名验过，
 就认为业务链路已经通了。
@@ -42,7 +42,7 @@ Pi 终端，取决于你走哪条链路 —— 三条路径的成熟度**不一�
 | `sdk/include/` | 稳定主机 C ABI 和 C++ 辅助头文件 |
 | `sdk/esp32/` | 独立 LinkIt、控制面、业务数据面、标准板组件 |
 | `toolchain/module-aarch64.cmake` | aarch64 交叉工具链：自动探测 Qt 6.5.3 SDK，校验基线，关闭 RPATH |
-| `template/` | 新模块工程模板：双端骨架 + 接入新 API 的通用 QML 页面 + 业务逻辑测试 |
+| `template/` | 旧模板骨架：ABI、通用 QML 页面、测试和打包；固件通信实现未对齐当前标准，不要用于新模块的通信参考 |
 | `tools/` | 自带的签名/验签配包器和模拟协议实现 |
 | `docs/` | AI 分阶段指南、物理验收清单、SDK维护与同步说明 |
 | `artifacts/` | 本机比赛构建产物。**`.gitignore` 已列出该目录，但已跟踪的文件不受其保护**——当前这些文件仍随仓库分发；含私有 provision 的固件在 B-07 核查与处置完成前不得再分发 |
@@ -52,7 +52,7 @@ Pi 终端，取决于你走哪条链路 —— 三条路径的成熟度**不一�
 - [AI coding 引导](docs/AI-CODING-GUIDE.md)
 - [物理 Pi 验收清单](docs/PHYSICAL-PI-TEST.md)
 - [SDK 与正式 ESP 源码的维护关系](docs/MAINTENANCE.md)
-- [设备直连模块（自带 HTTPS 数据面）](docs/DEVICE-DIRECT.md)
+- [设备直连模块（已过时，仅历史参考）](docs/DEVICE-DIRECT.md)
 - [智能盆栽完整示例](../modules/smart-planter/README.md)（示例工程在主仓库 `modules/`）
 - [智能盆栽已测/未测范围](../modules/smart-planter/VALIDATION.md)
 - [简体中文LCD布局与颜色传输](../modules/smart-planter/esp/components/ui_env/LCD-DESIGN.md)
@@ -119,7 +119,7 @@ python3 module_devkit.py schema migrate /path/to/my-module --to 2
 **上行 ≠ 落库。** 宿主收到模块的 `sample` 事件后只更新 `sessionModel.data`
 供页面显示，**不会**自动写进 `module_records`。真正入库的是模块页里的
 `appData.append(record, fields)`；页面不写，曲线、建议、端→边遥测就永远是空的，
-而且不会报任何错。模板与所有示例都自带 30 s 自动采样，新模块照抄这一段即可。
+而且不会报任何错。所有示例的 QML 和旧模板页面都自带 30 s 自动采样，新模块照抄 QML 这一段即可。
 
 ## 接入新模块不需要改桥板固件
 
@@ -131,8 +131,7 @@ python3 module_devkit.py schema migrate /path/to/my-module --to 2
 
 ```json
 {"schema":"module-transport-v1","transport_mode":"fixed_hotspot_lan",
- "package_transport":"data","business_adapter":"<你的适配器名>",
- "https_port":8443,"module_instance":"<你的实例名>",
+ "package_transport":"data","module_instance":"<你的实例名>",
  "pin_sha256":"<64 位 hex>"}
 ```
 
@@ -149,11 +148,11 @@ BLE 可以不带这一项。
 `token` 不在这帧里：它只在宿主 profile 与固件 Kconfig 两处手工对齐，不一致时
 固件同样静默丢弃 `session_open`。
 
-桥板对 `business_adapter`、`https_port`、`module_instance`、`package_available` **只做结构性校验
-（类型、长度、字符集），不校验取值**——所以适配器名字、端口号、实例前缀随便你定，都不需要改桥板。
-只有 `transport_mode` 与 `package_transport` 是协议级枚举，必须与树莓派侧
-`TransportPolicy::applyModuleConfig()` 一致（`fixed_ble`/`fixed_hotspot_lan` ×
-`data`/`hotspot_lan`/`http`，六种组合全合法）。
+`business_adapter` 与 `https_port` 是已移除的设备直连字段，新模块不得上报。桥板对
+`module_instance`、`package_available` 等仍做结构性校验（类型、长度、字符集），不校验取值；
+实例前缀可以自定，但 `module_instance` 必须与数据面逐字一致。只有 `transport_mode` 与
+`package_transport` 是协议级枚举，必须与树莓派侧 `TransportPolicy::applyModuleConfig()` 一致
+（`fixed_ble`/`fixed_hotspot_lan` × `data`/`hotspot_lan`/`http`）。
 
 模块没自报的字段桥板会兜底：`module_id` 回退编译期配置、`module_instance` 回退
 `CONFIG_PBRIDGE_INSTANCE`；任何**出现但格式非法**的可选字段会让整帧被拒，不会把半截配置传下去。

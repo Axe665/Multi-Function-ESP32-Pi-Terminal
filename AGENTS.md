@@ -97,3 +97,12 @@ cd Multi-Function-ESP32-Pi-Terminal && ./tools/fetch_artifacts.sh      # 需要�
   （2026-12-05 起这两条是绿基线：64 个布局用例、0 error、0 skip，截图 45 / 48 张；
   改完 QML 跑完如实记录结果，红了就查，不要跳过、也不要写成绿。）
 - 提交信息用 `type(scope): 中文描述`。
+
+## 六、模块包与安装硬规则
+
+模块包和安装路径以 [`docs/module-package-model.md`](docs/module-package-model.md) 为唯一口径，接手时先读它。
+
+- 新模块只按标准签名包链路实现：模块固件内嵌 `embedded_package.*`，Pi 通过 `package_get` 下载并验签。参考实现是 `modules/smart-planter` 和 `modules/xiaotian`。
+- 不要恢复或新增设备直连模块（`business_adapter`、`https_port`、`DeviceDirectPolicy`），也不要恢复宿主 `profile.preinstalled` 快捷路径。生产构建不得传入 `-DORANGE_PI_TEST_PREINSTALLED=ON`。
+- `ORANGE_PI_TEST_PREINSTALLED` 只用于演示和离线测试，通过 `./build_scripts/build_terminal.sh --test-preinstalled` 构建。它不是模块能力，不能写进 manifest，不能作为交付路径。
+- 不再兼容没有内嵌签名包的老模块固件。旧组件只保留源码和过时横幅，不改功能；清单见 [`docs/legacy-module-paths.md`](docs/legacy-module-paths.md)。

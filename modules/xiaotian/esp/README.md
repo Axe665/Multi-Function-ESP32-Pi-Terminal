@@ -64,11 +64,11 @@ esptool.py --chip esp32s3 -p /dev/ttyACM0 -b 460800 \
 | `module_config` | 带 `business_adapter=xiaotian_https_v2`、`https_port=8443` | 标准四字段 + `pin_sha256` |
 | TLS 身份 | 一份 `cert/key`，CN=`xiaotian-<mac>` | 独立的 `cert81/key81`，CN=81 |
 | 数据面 | 只有 HTTPS 8443 | HTTPS 8443 + LAN TLS 4580 |
-| 插件包 | 无（预装） | 内嵌签名包 + `package_get` |
+| 插件包 | 无（旧直连的预装包，已废弃） | 内嵌签名包 + `package_get` |
 | 主循环 | 每秒打印 status | 每秒打印 + 每秒 publish 精简 status（删 11 键，保留 `boot_id`/`revision`） |
 
 ## 未验证
 
 - 未在真机烧录（本机无串口、Pi 离线）；只做了代码与构建核对。
-- HTTPS 8443 与 4580 同时开着，Pi 侧按 `module_config` 选标准 LAN；确认稳定后再删 8443 分支。
+- HTTPS 8443 分支在固件中保留作历史回退，但宿主生产已不支持设备直连；正常路径只走标准 LAN 4580。
 - `embedded_package.*` 用的是当初发布私钥签的名；若 Pi 的 `public_key` 已更换，需重签。

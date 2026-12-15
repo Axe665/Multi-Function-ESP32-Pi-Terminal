@@ -1,13 +1,14 @@
 # @MODULE_NAME@
 
-> 模块：@MODULE_NAME@ ｜ id @MODULE_ID@ ｜ 形态：完整双端（ESP + 主机 + QML）
+> **旧模板提醒**：本模板只保留 ABI、QML 和打包骨架；固件控制面使用已过时的 `module_control_service`，不是当前模块实现。新模块不要照抄通信代码，参考 `modules/smart-planter` 和 `modules/xiaotian`。当前口径见仓库 `docs/module-package-model.md`。
 
-由 `module_devkit.py init` 生成的最小完整模块。能离线完成：主机插件构建、ABI/manifest/
+> 模块：@MODULE_NAME@ ｜ id @MODULE_ID@ ｜ 形态：旧双端骨架（ESP + 主机 + QML）
+
+由 `module_devkit.py init` 生成的最小工程骨架。能离线完成：主机插件构建、ABI/manifest/
 data_schema 测试、QML 离屏加载、固件编译、签名打包和 mock 联调；实机烧录与 Pi 会话验收
 仍需硬件。
 
-目标宿主是 **API v3 / Qt 6.5.3**。仓库里 `pi_terminal` 源码仍在开发中（v2），要等最新终端
-软件同步后才能在本仓库宿主里加载本模块。
+目标宿主是 **API v3 / Qt 6.5.3**。当前 `pi_terminal` 已支持该宿主 API，但本模板的固件控制面仍是旧骨架，不能作为新模块的通信实现。
 
 ## 目录
 

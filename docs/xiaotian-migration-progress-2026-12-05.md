@@ -1,5 +1,7 @@
 # 啸天迁移进度（2026-12-05）
 
+> **历史文档，不代表当前实现。** 当前生产已移除设备直连和预装包，文中 `preinstalled=true` 等描述只记录当时状态。当前口径见 [module-package-model.md](module-package-model.md)。
+
 > 当前状态：**迁移已打通到「标准插件 LAN 会话 ready」**；数据和绑定页还需要
 > 一个登录用户才能最终验证（LaneGate 按设计拒绝未登录业务数据）。
 > 隧道/固件/插件/manifest/宿主已全部改完并烧录。

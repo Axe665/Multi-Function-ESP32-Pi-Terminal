@@ -1,5 +1,7 @@
 # module_device_https：设备直连数据面
 
+> **过时组件，仅历史保留。** 宿主的设备直连路径已移除，本组件不再被当前花盆或啸天模块使用。不要在新模块中引用。清单与原因见仓库根目录 `docs/legacy-module-paths.md`。
+
 模块自己起一个 HTTPS 服务（自签 ECDSA P-256 证书 + 32 字节 token），Pi 端作为
 客户端拉数据。**这是「设备直连模块」形态的标准实现**，和 `module_data_service`
 （裸 TCP，无 TLS/HMAC）不是同一条路——后者在要求 TLS + 指纹钉扎的 Pi 上会在

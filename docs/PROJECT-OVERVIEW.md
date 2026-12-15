@@ -126,19 +126,18 @@
 ```
 模块固件 ──UART(LinkIt v2.1)──► 桥板 MCU ──PBR1──► Pi 宿主
                                                 │
-                                         控制面：module_config
-                                         （business_adapter / https_port）
+                                          控制面：module_config
+                                          （标准传输字段与证书指纹）
                                                 │
-                                     设备直连模块：HTTPS 8443
-                                     （自签证书 + 指纹钉扎 + Bearer token）
+                                          数据面：BLE / LAN 业务会话
+                                                │
+                                          插件包：package_get → 验签 → 安装 → 加载
 ```
 
-- **控制面**：桥板透传模块自报的 `module_config`，宿主据此判定「设备直连」，
-  不认 `module_id`，换模块不用改桥板固件。
-- **数据面**：直连模块走自己的 HTTPS，由宿主的 `network_request` 代发
-  （插件跑在 `PrivateNetwork=yes` 的沙箱里，物理上没有网络）。
-- **会话状态机**：`attached → ready` 这条边只对直连会话开放；普通插件仍要
-  下载、校验、加载。
+- **控制面**：桥板透传模块自报的标准 `module_config`；宿主按 `TransportPolicy` 选择 BLE、热点 LAN 等传输策略。设备直连字段已从宿主移除。
+- **数据面**：模块走标准 PBR 业务通道；插件跑在 `PrivateNetwork=yes` 的 worker 沙箱里。
+- **会话状态机**：标准链路依次经过下载、校验、安装、加载，没有 `attached → ready` 的直连旁路。
+- **插件包**：模块固件内嵌签名包，Pi 通过 `package_get` 下载并验签后加载。参考实现是花盆和啸天，口径见 [module-package-model.md](module-package-model.md)。
 
 ---
 
@@ -188,12 +187,14 @@ ctest --test-dir build-x86 -R "ui_responsive_touch|ui_highdpi_touch"   # 每个 
 | [`README.md`](../README.md) | 项目介绍、交互式装配预览、仓库导航 |
 | [`AGENTS.md`](../AGENTS.md) | 给接手的 AI/开发者的硬性要求（部署、验收、依赖边界） |
 | [`DEPLOY.md`](DEPLOY.md) | 部署步骤与症状对照表 |
-| [`DEVICE_PAGES.md`](DEVICE_PAGES.md) | 设备直连模块的宿主侧实现说明 |
+| [`module-package-model.md`](module-package-model.md) | **模块包与安装模型的唯一口径** |
+| [`legacy-module-paths.md`](legacy-module-paths.md) | 过时旧组件与文档清单 |
+| [`DEVICE_PAGES.md`](DEVICE_PAGES.md) | 设备直连模块宿主侧说明（**历史**，宿主支持已移除） |
 | [`networking.md`](networking.md) | 联网权限、代理、fake-IP 共存 |
 | [`known-issues.md`](known-issues.md) | 已知问题的现象/根因/修法/验证 |
 | [`project-code-map.md`](project-code-map.md) | 自动生成的文件级代码地图（**注意：停在 11-07，偏旧**） |
 | [`architecture/README.md`](architecture/README.md) | 端-边-云架构与实现核对（**表格部分偏旧**） |
-| [`module-devkit/docs/DEVICE-DIRECT.md`](../module-devkit/docs/DEVICE-DIRECT.md) | 模块侧如何实现设备直连 HTTPS |
+| [`module-devkit/docs/DEVICE-DIRECT.md`](../module-devkit/docs/DEVICE-DIRECT.md) | 设备直连模块开发说明（**历史**，不要用于新模块） |
 | [`hardware/`](../hardware/) | 外壳与支架的 STL/CAD 与装配说明 |
 | [`docs/showcase/index.html`](showcase/index.html) | WebGL 3D 模型浏览页（克隆后本地打开） |
 
@@ -215,9 +216,8 @@ ctest --test-dir build-x86 -R "ui_responsive_touch|ui_highdpi_touch"   # 每个 
 2. 充电态恒 `Unknown`，界面永远显示「放电中」
 3. 设备注册表 JSON→SQLite 无迁移，升级后旧归属失效
 4. 账号 A→B 直切时模块数据被打成 `error`，要拔插恢复
-5. 预装插件包缺失时「卡片就绪 + 空白页」
-6. 设置主页首帧有 2 条既有 QML 布局告警；UI 门禁抓不到（700 ms 后才挂监听）
-7. `docs/architecture/README.md` 的「端侧实现状态」表已于 2026-12-04 按代码重写；如再发现冲突，以源码为准
+5. 设置主页首帧有 2 条既有 QML 布局告警；UI 门禁抓不到（700 ms 后才挂监听）
+6. `docs/architecture/README.md` 的「端侧实现状态」表已于 2026-12-04 按代码重写；如再发现冲突，以源码为准
 
 ### 树莓派
 

@@ -1,9 +1,11 @@
 # 啸天红外护栏 pogo 基线
 
+> **历史上游基线文档，不代表当前实现。** 宿主已移除设备直连和预装包；当前实现看 [README.md](README.md) 与 [模块包模型](../../../docs/module-package-model.md)。
+
 > 产品：啸天红外护栏 pogo ｜ module_id 81 ｜ 形态：独立 HTTPS 设备（非模块包；本目录是独立面板基线）
 >
 > **主仓已改用标准插件包**：`pi_terminal/modules/xiaotian/`（`xiaotian.ir_fence`，`min_host_api: 3`），
-> 迁移过程见 [`docs/xiaotian-standard-module-migration.md`](../../docs/xiaotian-standard-module-migration.md)。
+> 迁移过程见 [`docs/xiaotian-standard-module-migration.md`](../../../docs/xiaotian-standard-module-migration.md)。
 > 本目录保留固件 2.1.0 + 独立 Pi 面板 + USB/HTTPS 工具的原始基线。
 
 2026-11-18 的啸天红外栏杆联调基线：固件 2.1.0 + 独立 Pi 面板 0.1.0 + USB/HTTPS 工具。
@@ -38,8 +40,7 @@ bash pi/run-pi.sh --serial /dev/ttyUSB0
 firmware/build.ps1 -StageDirectory <esp-workdir>
 ```
 
-烧录、配对、Wi-Fi 和逐项验收见 [`HANDOVER.md`](HANDOVER.md) 与
-[`pi/INTEGRATION.md`](pi/INTEGRATION.md)。
+烧录、配对、Wi-Fi 和逐项验收见 [UPSTREAM-HANDOVER.md](UPSTREAM-HANDOVER.md)；上游原有的 `pi/INTEGRATION.md` 不在本仓库。
 
 ## 边界
 

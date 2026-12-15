@@ -1,5 +1,7 @@
 # 设备直连模块（宿主侧实现说明）
 
+> **已废弃，仅供历史参考。** 宿主的设备直连路径已移除，本文中的页面发现、配对文件和 `DeviceDirectPolicy` 都不再存在。当前模块只使用标准签名包，口径见 [module-package-model.md](module-package-model.md)，保留原因见 [legacy-module-paths.md](legacy-module-paths.md)。
+
 本文档描述**终端侧**如何接入「自带 HTTPS 数据面的模块」。模块侧怎么写看
 [`module-devkit/docs/DEVICE-DIRECT.md`](../module-devkit/docs/DEVICE-DIRECT.md)。
 
