@@ -1,5 +1,5 @@
-# 端–边–云验收工具链 —— 当前实验环境配置
-# 这个文件只保存环境变量名，不保存任何口令/TOTP/令牌值。
+# 端–边–云验收工具链 —— 可提交配置模板
+# 使用前按现场替换占位符；这个文件只保存环境变量名，不保存任何口令/TOTP/令牌值。
 
 [acceptance]
 name = "端–边–云系统验收"
@@ -13,7 +13,7 @@ default_suites = ["end", "local_advice", "cloud_advice", "edge", "cloud", "night
 # env_file = "acceptance.env"
 
 [known_gaps]
-# 这些是当前部署的已知条件，不算通过；从列表删掉会改成硬失败。
+# 项目已声明的已知条件，不算通过；删除某项会让对应检查变成硬失败。
 allow = [
   "xiaotian_page_auto_sample",
   "xiaotian_cloud_source_label",
@@ -28,26 +28,26 @@ allow = [
 ]
 
 [pi]
-ssh = "raspberrypi@192.168.77.1"
+ssh = "user@pi.example"
 ssh_port = 22
 ssh_extra_args = []
-socket = "/run/user/1000/mt-hypervisor/hypervisor.sock"
-state_dir = "/home/raspberrypi/.local/state/orange-pi-terminal"
+socket = "/run/user/REPLACE_WITH_UID/mt-hypervisor/hypervisor.sock"
+state_dir = "/home/pi/.local/state/orange-pi-terminal"
 helper_path = "/tmp/orpi_acceptance_helper.py"
 expected_services = ["mt-hypervisor", "pi-module-terminal"]
 expected_modules = [80, 81]
-# 本地规则/本地文案测试使用的账户（当前管理员）
-test_uid = "63ff34f70f29801d6b8e4a37e14bbd67"
+# 本地规则/本地文案测试使用的账户；填写现场管理员 UID。
+test_uid = "REPLACE_WITH_ADMIN_UID"
 daemon_log_command = "journalctl --user -u mt-hypervisor -n 1500 --no-pager"
 gui_log_command = "journalctl --user -u pi-module-terminal -n 1500 --no-pager"
 # 备份：配置路径供恢复/取证。QSettings 仅供备份 + 人工恢复，避免运行中的 GUI 写回覆盖。
 backup_files = [
-  "/home/raspberrypi/.local/state/orange-pi-terminal/night_users.json",
-  "/home/raspberrypi/pi_debug/complex_qml_20261009/xdg/ModularTerminal/OrangePiTerminal.conf",
+  "/home/pi/.local/state/orange-pi-terminal/night_users.json",
+  "/home/pi/.config/ModularTerminal/OrangePiTerminal.conf",
 ]
 # 自动恢复列表：只放工具会改动、或改动后可靠回写的 daemon 文件。
 restore_files = [
-  "/home/raspberrypi/.local/state/orange-pi-terminal/night_users.json",
+  "/home/pi/.local/state/orange-pi-terminal/night_users.json",
 ]
 
 [thresholds]
@@ -72,7 +72,7 @@ light_lux = 2.5
 [payloads.guardrail]
 module_id = 81
 record = "sample.ir_fence"
-instance = "xiaotian-d885acddb3b8"
+instance = "guardrail-acceptance"
 frames = 1
 spacing_ms = 0
 
@@ -96,11 +96,11 @@ auto_wait_sec = 120
 poll_interval_sec = 5
 
 [edge]
-base_url = "http://127.0.0.1:8001"
+base_url = "http://edge.example:8001"
 admin_token_env = "ORPI_EDGE_ADMIN_TOKEN"
-expected_devices = ["mt-3b-01", "rock64-01", "pine64-01"]
-primary_device = "mt-3b-01"
-demo_devices = ["rock64-01", "pine64-01"]
+expected_devices = ["edge-device-1", "edge-device-2", "edge-device-3"]
+primary_device = "edge-device-1"
+demo_devices = ["demo-device-1", "demo-device-2"]
 trend_metric = "sample.environment.humidity_rh"
 short_metric = "humidity_rh"
 trend_hours = 24
@@ -108,8 +108,8 @@ poll_interval_sec = 3
 fresh_k5_wait_sec = 60
 
 [cloud]
-base_url = "https://yuanzingo-b660.local:8443"
-ca_file = "/home/yuanzingo/文档/deepseek-harness/default-workspace/cloud-live/docker/certs/cloud-ca.crt"
+base_url = "https://cloud.example:8443"
+ca_file = "/path/to/cloud-ca.crt"
 verify_tls = true
 admin_token_env = "ORPI_CLOUD_ADMIN_TOKEN"
 admin_password_env = "ORPI_CLOUD_ADMIN_PASSWORD"
@@ -117,18 +117,18 @@ admin_totp_env = "ORPI_CLOUD_ADMIN_TOTP"
 model = "qwen3.5:9b"
 expected_min_devices = 3
 expected_min_edges = 1
-stale_devices = ["test-rock64"]
+stale_devices = []
 report_poll_interval_sec = 5
 report_poll_wait_sec = 180
 
 [night]
-# 当前 GUI 原值为 23:00–07:00、admin + lab01..lab04；见 logs/pi-settings-final.txt。
+# 管理员 + 4 个测试账户；人员 ID 必须与 thresholds.night_users 一致且不重复。
 participants = [
-  "63ff34f70f29801d6b8e4a37e14bbd67",
-  "lab01",
-  "lab02",
-  "lab03",
-  "lab04",
+  "REPLACE_WITH_ADMIN_UID",
+  "user-1",
+  "user-2",
+  "user-3",
+  "user-4",
 ]
 start_min = 1380
 end_min = 420
