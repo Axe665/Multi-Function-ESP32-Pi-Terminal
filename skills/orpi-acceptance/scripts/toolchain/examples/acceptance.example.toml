@@ -1,0 +1,113 @@
+# 通用端–边–云验收配置模板。复制后按你的部署修改。
+# 本文件只写环境变量名，不写口令/TOTP/token 值。
+
+[acceptance]
+name = "端–边–云系统验收"
+run_root = "runs"
+ssh_timeout_sec = 10
+http_timeout_sec = 20
+cloud_report_timeout_sec = 180
+default_suites = ["end", "local_advice", "cloud_advice", "edge", "cloud", "night", "demo"]
+
+[known_gaps]
+# 只有确认当前部署存在相应边界时才加入 ID；可用 ID 见工具链 workflow.py。
+allow = []
+
+[pi]
+ssh = "user@pi.example"
+ssh_port = 22
+ssh_extra_args = []
+socket = "/run/user/1000/mt-hypervisor/hypervisor.sock"
+state_dir = "/home/raspberrypi/.local/state/orange-pi-terminal"
+helper_path = "/tmp/orpi_acceptance_helper.py"
+expected_services = ["mt-hypervisor", "pi-module-terminal"]
+expected_modules = [80, 81]
+test_uid = "REPLACE_WITH_ADMIN_UID"
+daemon_log_command = "journalctl --user -u mt-hypervisor -n 1500 --no-pager"
+gui_log_command = "journalctl --user -u pi-module-terminal -n 1500 --no-pager"
+# 按你的 Pi 部署路径填写；不存在的路径会被记为 missing，不会中断备份。
+backup_files = [
+  "/home/raspberrypi/.local/state/orange-pi-terminal/night_users.json",
+  "/home/raspberrypi/.config/ModularTerminal/OrangePiTerminal.conf",
+]
+restore_files = [
+  "/home/raspberrypi/.local/state/orange-pi-terminal/night_users.json",
+]
+
+[thresholds]
+k_min = 5
+night_users = 5
+planter_window_ms = 300000
+guardrail_window_ms = 3600000
+
+[payloads.planter]
+module_id = 80
+record = "sample.environment"
+instance = "planter-acceptance"
+frames = 3
+spacing_ms = 1000
+
+[payloads.planter.values]
+temperature_c = 23.47
+humidity_rh = 53.83
+pressure_hpa = 1019.38
+light_lux = 2.5
+
+[payloads.guardrail]
+module_id = 81
+record = "sample.ir_fence"
+instance = "xiaotian-acceptance"
+frames = 1
+spacing_ms = 0
+
+[payloads.guardrail.values]
+enabled = true
+mode = "monitor"
+changes = 6
+device_state = "blocked"
+wired = true
+battery_percent = 0
+
+[local_advice]
+advice_timeout_ms = 30000
+text_timeout_ms = 120000
+text_slow_ms = 135000
+
+[cloud_advice]
+auto_wait_sec = 120
+poll_interval_sec = 5
+
+[edge]
+base_url = "http://127.0.0.1:8001"
+admin_token_env = "ORPI_EDGE_ADMIN_TOKEN"
+expected_devices = ["mt-3b-01", "rock64-01", "pine64-01"]
+primary_device = "mt-3b-01"
+demo_devices = ["rock64-01", "pine64-01"]
+trend_metric = "sample.environment.humidity_rh"
+short_metric = "humidity_rh"
+trend_hours = 24
+poll_interval_sec = 3
+fresh_k5_wait_sec = 60
+
+[cloud]
+base_url = "https://cloud.example:8443"
+ca_file = ""
+verify_tls = true
+admin_token_env = "ORPI_CLOUD_ADMIN_TOKEN"
+admin_password_env = "ORPI_CLOUD_ADMIN_PASSWORD"
+admin_totp_env = "ORPI_CLOUD_ADMIN_TOTP"
+model = "qwen3.5:9b"
+expected_min_devices = 3
+expected_min_edges = 1
+stale_devices = []
+report_poll_interval_sec = 5
+report_poll_wait_sec = 180
+
+[night]
+participants = ["REPLACE_ADMIN_UID", "lab01", "lab02", "lab03", "lab04"]
+start_min = 1380
+end_min = 420
+simulate_clock = true
+simulate_at = "02:00"
+wait_sec = 120
+poll_interval_sec = 5

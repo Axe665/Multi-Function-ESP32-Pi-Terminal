@@ -9,6 +9,7 @@
 | [`esp32-pogo-debugger/references/build-test.md`](esp32-pogo-debugger/references/build-test.md) | aarch64 交叉构建、RUNPATH、树莓派全量部署、沙箱/安全/联网三连证、测试套件、出 deb（原 `build-release/` 目录已不存在） |
 | [`deb-packaging/`](deb-packaging/SKILL.md) | 两个 deb 的拆分、/opt 布局、Qt 裁剪、lintian 与安装校验 |
 | [`pi-settings-ui/`](pi-settings-ui/SKILL.md) | 设置页 13 分类、字阶与间距硬规则、`Settings*` 组件用法、UI 回归 |
+| [`orpi-acceptance/`](orpi-acceptance/SKILL.md) | 端–边–云验收：Pi 双模块、本地建议、云端建议与边 k=5、AI 报告、夜间锁屏、演示机，含 plan/preflight/apply 与证据回滚 |
 
 ## 本轮用到的通用技能（DSH 技能目录，不在本仓）
 
@@ -22,5 +23,5 @@ Qt/QML 类：`qt-cmake-project`、`qt-qml`、`qt-qml-review`、`qt-cpp-review`�
 工程类：`clean-code`、`refactoring-patterns`、`technical-writing`、
 `documenting-legacy-codebases`、`working-with-legacy-code`。
 
-需要时在 DSH 会话里显式加载；本仓只保留与项目强绑定的三个技能，避免把通用技能
+需要时在 DSH 会话里显式加载；本仓只保留与项目强绑定的四个技能，避免把通用技能
 正文复制进来造成版本漂移。

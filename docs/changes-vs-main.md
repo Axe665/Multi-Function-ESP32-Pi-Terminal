@@ -70,7 +70,7 @@
 - `docs/` 新增：`design/`（设置设计系统 v1.3 + Material 3 参考）、`PROJECT-OVERVIEW.md`、
   `THIRD-PARTY-CREDITS.md`、`DEVICE_PAGES.md`、`agent-handover.md`；
   历史开发日志从 53 续编到 136（该目录已移除）。
-- `skills/` 三个项目技能：`esp32-pogo-debugger`、`deb-packaging`、`pi-settings-ui`。
+- `skills/` 四个项目技能：`esp32-pogo-debugger`、`deb-packaging`、`pi-settings-ui`、`orpi-acceptance`（端–边–云验收工具链）。
 - `module-devkit/` 按当前实现重写：能力边界（LAN 可用 / BLE 封锁）、模板固件
   （`main/idf_component.yml`、0x177000 分区、运行期 TLS 身份）、`summary`/`stale_after` 校验。
 - `models/` 与 `training/` 入库（影子学生模型与训练脚本）；`.orpi` 产物入库、`.onnx` 走 Release。
