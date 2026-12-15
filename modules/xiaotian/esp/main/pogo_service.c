@@ -62,8 +62,8 @@ static void pump(void *arg) {
 esp_err_t xt_pogo_start(void) {
     uint8_t mac[6];
     esp_err_t result=esp_read_mac(mac,ESP_MAC_WIFI_STA); if(result!=ESP_OK)return result;
-    // 迁标准插件：不再自报 business_adapter/https_port，否则 Pi 会继续走
-    // 设备直连（DeviceDirectPolicy）。pin_sha256 是标准 LAN 会话的信任锚。
+    // 标准模块只上报标准传输字段；旧的直连字段已从宿主生产实现移除。
+    // pin_sha256 是标准 LAN 会话的信任锚。
     int length=snprintf(transport_config,sizeof(transport_config),
         "{\"schema\":\"module-transport-v1\",\"transport_mode\":\"fixed_hotspot_lan\","
         "\"package_transport\":\"data\",\"pin_sha256\":\"%s\","

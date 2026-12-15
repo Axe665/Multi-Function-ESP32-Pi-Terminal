@@ -1,12 +1,11 @@
 # 红外护栏模块（module_id 81）主机插件。
 #
 # 与 module-devkit 的模块工程同构：manifest.json + 插件 .so + qml/ 页面。
-# 差别只在数据面——这个模块的固件自带 HTTPS 服务，插件经宿主 network_request
-# 代发（宿主按「模块自有设备」白名单放行），而不是走 PBR 的 BLE/LAN 数据帧。
+# 数据面走标准 LAN 业务通道：宿主推送 status，插件通过 send_data 下发命令。
+# 设备直连和宿主预装包路径已移除。
 #
-# 构建产物直接 install 到 <libdir>/orange-pi-terminal/modules/xiaotian-81/，
-# 由 ConnectionManager 在设备直连会话里当作预装包加载（不走联网下载与验签，
-# 因为它随宿主一起发布，属于同一个信任边界）。
+# 构建产物用于签名打包和本地测试，不再安装到宿主模块目录作为预装包。
+# 生产交付由 modules/xiaotian/esp 内嵌签名包，经 package_get 下载并验签。
 
 # manifest.json 原样嵌入 .so：ModuleManager 会比对 pi_module_manifest_json()
 # 与安装目录里的 manifest.json 解析出的对象是否一致。
@@ -33,7 +32,3 @@ add_custom_command(TARGET xiaotian_module POST_BUILD
             "${CMAKE_CURRENT_SOURCE_DIR}/qml"
             "${CMAKE_CURRENT_BINARY_DIR}/package/qml"
     COMMENT "准备红外护栏插件包")
-
-install(DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/package/"
-        DESTINATION "${CMAKE_INSTALL_LIBDIR}/orange-pi-terminal/modules/xiaotian-81"
-        COMPONENT TerminalRuntime)

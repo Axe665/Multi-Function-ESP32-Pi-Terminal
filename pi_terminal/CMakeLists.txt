@@ -36,6 +36,10 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # 是否构建 Qt Quick GUI（桌面/内置应用/QML 模块）。纯 server 构建用 -DTERMINAL_BUILD_GUI=OFF。
 option(TERMINAL_BUILD_GUI "构建 Qt Quick GUI（桌面与内置应用）" ON)
 option(TERMINAL_BUILD_CLI "构建 mtcli 命令行工具" ON)
+option(ORANGE_PI_TEST_PREINSTALLED "测试/离线演示专用：允许读取 profile.preinstalled 从宿主模块目录加载包；生产构建必须 OFF" OFF)
+if(ORANGE_PI_TEST_PREINSTALLED)
+    message(WARNING "ORANGE_PI_TEST_PREINSTALLED=ON：预装包旁路只用于演示/离线测试，禁止用于生产构建")
+endif()
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 include(CTest)
@@ -383,6 +387,9 @@ endif()
 target_compile_definitions(terminal_core_base PRIVATE
     ORANGE_PI_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
     ORANGE_PI_TEST_BUILD_DIR="${CMAKE_CURRENT_BINARY_DIR}")
+if(ORANGE_PI_TEST_PREINSTALLED)
+    target_compile_definitions(terminal_core_base PRIVATE ORANGE_PI_TEST_PREINSTALLED=1)
+endif()
 target_compile_options(terminal_core_base PRIVATE -Wall -Wextra -Wpedantic)
 # 界面接点需要在没有 mbedtls 的构建里也能编译：身份那一块按此宏降级为
 # "unavailable"，而不是让整个 core 依赖 mbedtls。
@@ -526,11 +533,7 @@ qt_add_library(terminal_ui SHARED
     src/ui/BlurItem.cpp src/ui/BlurItem.h src/ui/TextFormatter.h
     src/ui/PetSpriteItem.cpp src/ui/PetSpriteItem.h
     src/ui/PetLibrary.cpp src/ui/PetLibrary.h
-    src/ui/GstVideoItem.cpp src/ui/GstVideoItem.h
-    src/ui/xiaotian/controller.cpp src/ui/xiaotian/controller.h
-    # 设备自有 HTTPS 服务的客户端：QSslSocket + 证书指纹钉扎，与
-    # HotspotLanTransport 同一套信任模型（应用层换成 HTTP JSON-RPC）。
-    src/net/HttpDeviceClient.cpp src/net/HttpDeviceClient.h)
+    src/ui/GstVideoItem.cpp src/ui/GstVideoItem.h)
 target_compile_definitions(terminal_ui PRIVATE ARKPETS_CONVERTER_SOURCE="${CMAKE_CURRENT_SOURCE_DIR}/tools/arkpets")
 target_include_directories(terminal_ui PUBLIC src)
 target_link_libraries(terminal_ui PUBLIC Qt6::Quick Qt6::Qml PRIVATE terminal_vlc Qt6::QuickControls2 Qt6::OpenGL Qt6::Network terminal_i18n)

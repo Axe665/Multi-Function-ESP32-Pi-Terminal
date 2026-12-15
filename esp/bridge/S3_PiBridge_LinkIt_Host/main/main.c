@@ -144,8 +144,8 @@ static bridge_slot_t *g_active;
  *
  * 与 Pi 侧 TransportPolicy::applyModuleConfig 对齐：真正被消费的是
  * transport_mode / package_transport / pin_sha256 三项；business_adapter /
- * https_port / package_available 目前 Pi 侧不读，但照透传——将来 Pi 要支持
- * 时桥板仍然不用改。 */
+ * https_port / package_available 只做旧协议透传，宿主生产已不支持设备直连，
+ * 新模块不得上报。 */
 
 /* 只做结构性校验（非空、长度、可打印、无 JSON 转义字符），**不校验前缀或取值**。
  * 前缀是产品约定，属于模块自己和 Pi 的事，不该由桥板规定——一旦桥板认前缀，

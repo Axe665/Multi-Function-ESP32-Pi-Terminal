@@ -4,7 +4,6 @@
 #include "core/NetworkGate.h"
 #include "security/UserDatabase.h"
 #include "LaneGate.h"
-#include "DeviceDirectPolicy.h"
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <QFile>
@@ -138,26 +137,10 @@ ConnectionManager::ConnectionManager(QObject *parent) : QObject(parent), modules
         if (sent && seq) *seq = quint16(bridgeSequence);
         return sent;
     };
-    // 设备直连模块的数据轮询：插件的 network_request 是同步 IPC，只能由宿主在
-    // 自己的线程里驱动，所以节奏放在这里（插件不自己起线程/定时器）。
-    QTimer *directPoll = new QTimer(this);
-    directPoll->setInterval(1000);
-    connect(directPoll, &QTimer::timeout, this, [this] {
-        for (auto s : sessions_) {
-            if (!s->direct || !s->loaded || s->stopping) continue;
-            if (!s->packagePath.isEmpty()) modules_.action(s->instance, QStringLiteral("sync"));
-        }
-    });
-    directPoll->start();
-
     tick_.setInterval(1000);
     connect(&tick_, &QTimer::timeout, this, [this] {
         for (auto s : sessions_) {
             if (s->stopping) continue;
-            // 设备直连会话的数据面在模块自己的 HTTPS 服务上，PBR 只承载控制面。
-            // 这里没有 lastSeen 可看，判超时会把稳定可用的模块打成「正在重连」，
-            // 还会连带关掉已打开的页面。在线状态由设备通道自己维护。
-            if (s->direct) continue;
             if (s->ready) {
                 if (s->closePending && now() >= s->closeDeadline) {
                     if (s->awaitingPeerClose) { stop(s, "等待模块关闭确认超时，已安全关闭本地会话"); continue; }
@@ -238,11 +221,9 @@ QVariantMap ConnectionManager::slotStats() const {
 QVariantList ConnectionManager::cards() const {
     QVariantList list;
     for (auto s : sessions_) {
-        const bool direct = s->direct;
-        // 标题回退链（2026-12）：直连设备不一定会进 ModuleManager（无包直连 /
-        // 架构不符 / 加载被拒都会跳过），只看 modules_.manifest 就会退化成
-        // 「模块 81」。这里依次用：会话标题 → 已验签 manifest → 按 module_id
-        // 扫盘找到的 manifest → 已加载 manifest → 最后才是「模块 N」。
+        // 标题回退链：会话标题 → 已验签 manifest → 按 module_id 扫盘找到的
+        // manifest → 已加载 manifest → 最后才是「模块 N」。加载尚未完成时也
+        // 要让卡片保持可识别，避免标题退化成「模块 N」。
         QString cardTitle = s->title;
         if (cardTitle.isEmpty())
             cardTitle = s->verifiedManifest.value(QStringLiteral("name")).toString();
@@ -263,8 +244,7 @@ QVariantList ConnectionManager::cards() const {
             {"deviceUid", s->deviceUid},
             {"message", s->message}, {"progress", s->progress}, {"contact", s->contact},
             {"ready", s->ready && s->loaded && !s->stopping},
-            {"page", direct ? s->pageUrl : modules_.page(s->instance)},
-            {"direct", direct},
+            {"page", modules_.page(s->instance)},
             {"title", cardTitle},
             {"icon", cardIcon},
             {"packageId", modules_.manifest(s->instance).value("id").toString()},
@@ -386,20 +366,6 @@ void ConnectionManager::attach(const QJsonObject &e) {
     if (sessions_.contains(instance)) {
         auto s = sessions_[instance];
         if (s->id != int(numericId) || s->stopping) return;
-        // 设备直连模块靠每帧 attach 报活，重复上报必须幂等：下面那段是按
-        // transport_mode 判断「模块传输配置变了要重建」，而直连会话的
-        // transport_mode 是宿主填的 device_https，与模块自报的 fixed_hotspot_lan
-        // 天然不同，会每帧都判成「配置已更新」→ 拆会话 → 页面被关。
-        if (s->direct) {
-            s->contact = true;
-            s->lastSeen = now();
-            // 触点曾拔开的话，重新吸附时把卡片从「触点已断开」拉回可用：
-            // 无线数据会话本来就没断，直连模块的页面不受触点影响。
-            if (s->state == QLatin1String("contact_detached"))
-                state(s, "ready", "模块已就绪（设备直连）");
-            emit cardsChanged();
-            return;
-        }
         QJsonObject updatedProfile = s->profile;
         if (TransportPolicy::applyModuleConfig(&updatedProfile, e.value("module_config").toObject()) &&
             (updatedProfile.value("transport_mode") != s->profile.value("transport_mode") ||
@@ -451,6 +417,8 @@ void ConnectionManager::attach(const QJsonObject &e) {
                              << moduleUid.left(8) << "...";
     }
     const auto moduleConfig = e.value("module_config").toObject();
+    const bool legacyDirectConfig = moduleConfig.contains(QStringLiteral("business_adapter"))
+        || moduleConfig.contains(QStringLiteral("https_port"));
     qInfo().noquote() << "Module attach identity:" << instance
                       << "module_id=" << int(e.value("module_id").toDouble(-1))
                       << "module_uid=" << (e.value("module_uid").toString().isEmpty()
@@ -467,10 +435,7 @@ void ConnectionManager::attach(const QJsonObject &e) {
         auto session = sessions_.value(instance);
         if (session && !session->stopping) emit deviceAttached(instance, session->id);
     });
-    // 直连判定要在建状态机之前拿到：attached→ready 这条边只对直连会话开放，
-    // 插件模块仍需经过下载/校验/加载（见 SessionStateMachine 的说明）。
-    s->direct = DeviceDirectPolicy::declared(moduleConfig);
-    s->machine = new SessionStateMachine(this, s->direct);
+    s->machine = new SessionStateMachine(this);
     connect(s->machine, &SessionStateMachine::changed, this, [this, instance](const QString &value, const QString &text) {
         auto session = sessions_.value(instance); if (!session) return;
         session->state = value; session->message = text; status_ = text;
@@ -481,86 +446,10 @@ void ConnectionManager::attach(const QJsonObject &e) {
         } else if (value == "closed" && session->releasing) finishRelease(session);
     });
     state(s, "attached", "检测到模块，Host 已完成唤醒确认");
-    // 设备直连（DeviceDirectPolicy）：模块自带业务服务端，数据面不属于 PBR。
-    // 这类模块没有 profile、没有插件包、没有 manifest，因此不走下面的
-    // 「认证信息 → 传输策略 → 建连接」流程，直接进入 ready。
-    // 判定只看 module_config 的取值（business_adapter + https_port），不认
-    // module_id —— 新模块只要这样自描述就能接进来，宿主代码不用改。
-    if (s->direct) {
-        s->profile["transport_mode"] = QStringLiteral("device_https");
-        s->profile["business_adapter"] = DeviceDirectPolicy::adapter(moduleConfig);
-        // 优先走**标准插件路径**：模块根目录里若有这个 module_id 的预装包，
-        // 就按 ModuleManager 加载（manifest 校验、worker 隔离、页面注入都与
-        // 插件模块一致），数据由插件经 network_request 拉、emit_event 上行。
-        // 没有预装包时退回宿主内置页面（directModuleProvider），保证旧形态可用。
-        const QString packageDir = findPreinstalledPackage(s->id);
-        if (!packageDir.isEmpty()) {
-            // 设备四要素放进 profile：插件在 on_attach 的 transport_json 里读它们。
-            // 来源是配对文件，宿主持有，插件不落盘。
-            QFile pairing(QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation)
-                          + QStringLiteral("/xiaotian-device.json"));
-            if (pairing.open(QIODevice::ReadOnly)) {
-                const QJsonObject device = QJsonDocument::fromJson(pairing.readAll()).object();
-                pairing.close();
-                s->profile["device_host"] = device.value(QStringLiteral("host")).toString();
-                s->profile["device_port"] = device.value(QStringLiteral("port")).toInt(8443);
-                s->profile["pin_sha256"] = device.value(QStringLiteral("pin_sha256")).toString();
-                s->profile["token"] = device.value(QStringLiteral("token")).toString();
-            }
-            // 设备直连模块的「在线」不靠 transport：模块就在网段里，数据由插件
-            // 经 network_request 拉。ready 必须在加载前就置上，否则 loadVerified
-            // 会把「没有数据连接」当成 data_lost（那会让卡片一直显示正在重连）。
-            s->ready = true;
-            s->packagePath = packageDir;
-            s->verifiedManifest =
-                QJsonDocument::fromJson([&packageDir] {
-                    QFile f(packageDir + QStringLiteral("/manifest.json"));
-                    return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
-                }()).object();
-            // 名称与图标在 manifest 里，别等 ModuleManager 加载完再取：
-            // 加载是异步的，失败（架构不符/被拒）时 instances_ 里没有条目，
-            // 卡片标题就会退化成「模块 81」。这里先落到会话上。
-            if (s->title.isEmpty())
-                s->title = s->verifiedManifest.value(QStringLiteral("name")).toString();
-            if (s->icon.isEmpty())
-                s->icon = s->verifiedManifest.value(QStringLiteral("icon")).toString();
-            QFile key(config_.value("public_key").toString());
-            key.open(QIODevice::ReadOnly);
-            s->trustKey = QString::fromLatin1(QCryptographicHash::hash(
-                key.readAll() + QJsonDocument(s->verifiedManifest).toJson(QJsonDocument::Compact),
-                QCryptographicHash::Sha256).toHex());
-            qInfo().noquote() << "device-direct transport keys:" << s->profile.keys()
-                              << "host=" << s->profile.value("device_host").toString()
-                              << "port=" << s->profile.value("device_port").toInt();
-            loadVerified(s);
-            qInfo().noquote() << "device-direct module loaded via preinstalled package:"
-                              << instance << packageDir;
-            emit cardsChanged();
-            return;
-        }
-        s->loaded = true;
-        s->ready = true;
-        if (directModuleProvider) {
-            const auto parts = directModuleProvider(instance, s->id, moduleConfig);
-            s->title = parts.title;
-            s->icon = parts.icon;
-            s->pageUrl = parts.pageUrl;
-            if (!parts.pageUrl.isEmpty()) pages_.registerPage(instance, parts.pageUrl);
-            pages_.registerExternalModel(instance, parts.model);
-        }
-        if (s->pageUrl.isEmpty()) {
-            // 既没有预装插件包、宿主也没有内置页（pages/ 机制已废弃）：
-            // 这种会话没有任何界面可展示，报「已连接」是不诚实的 ——
-            // 用户会看到「已连接 + 模块 81 且点不开」。
-            qWarning().noquote() << "device-direct module has no package and no page:" << instance;
-            state(s, "error", i18n::t(QStringLiteral("未找到插件包（module_id=%1）")).arg(s->id));
-            emit cardsChanged();
-            return;
-        }
-        state(s, "ready", "模块已就绪（设备直连）");
-        qInfo().noquote() << "Device-direct module ready:" << instance << "id=" << s->id
-                          << "adapter=" << s->profile.value("business_adapter").toString();
-        emit cardsChanged();
+    // 设备直连模板已从宿主移除。旧模块的 module_config 仍可能带这两个字段，
+    // 这里明确报错，避免按标准传输配置解析后给出含混的“配置无效”。
+    if (legacyDirectConfig) {
+        state(s, "error", QStringLiteral("设备直连模块已不再支持，请改用内嵌签名包的标准模块"));
         return;
     }
     if (!moduleConfigValid) {
@@ -1058,12 +947,11 @@ void ConnectionManager::receive(const QString &instance, quint8 t, const QByteAr
 }
 void ConnectionManager::install(const QSharedPointer<Session> &s) {
     if (s->installer) return;
-    // 预装包（product.json 的 profile.preinstalled=true）：随宿主发布的包已经在
-    // <moduleRoot>/<id>/，不需要向固件要 package_get。标准插件路径在
-    // downloading_package 阶段会卡住（旧固件没有内嵌包），所以在这里短路。
+#ifdef ORANGE_PI_TEST_PREINSTALLED
+    // 仅测试/离线演示构建：从宿主模块目录加载现成包，跳过 package_get 和签名校验。
+    // 目录名不一定等于 module_id（xiaotian 是 xiaotian-81），按 manifest 里的
+    // module_id 扫描。
     if (s->profile.value(QStringLiteral("preinstalled")).toBool()) {
-        // 目录名不一定等于 module_id（xiaotian 是 xiaotian-81），按 manifest
-        // 里的 module_id 扫描，和直连分支用同一套查找。
         const QString dir = findPreinstalledPackage(s->id);
         if (!dir.isEmpty()) {
             s->progress = 100;
@@ -1073,6 +961,11 @@ void ConnectionManager::install(const QSharedPointer<Session> &s) {
         state(s, "error", QStringLiteral("预装插件包缺失（module_id=%1）").arg(s->id));
         return;
     }
+#else
+    if (s->profile.value(QStringLiteral("preinstalled")).toBool()) {
+        qWarning().noquote() << "profile.preinstalled 只在测试构建生效；当前构建走标准签名包流程";
+    }
+#endif
     const auto policy = TransportPolicy::fromProfile(s->profile);
     if (!policy.valid()) { state(s, "error", "未知传输方式或包传输配置"); return; }
     if (!policy.packageUsesDataLane() && s->profile.value("package_url").toString().isEmpty()) {
@@ -1138,11 +1031,13 @@ void ConnectionManager::install(const QSharedPointer<Session> &s) {
             if (TransportPolicy::fromProfile(s->profile).packageNeedsHotspot()) releaseHotspot(s);
             return;
         }
-        // 测试/预装：模块包已由部署脚本放到只读模块目录，跳过安装 helper。
+#ifdef ORANGE_PI_TEST_PREINSTALLED
+        // 仅测试构建：模块包已由测试部署放到只读模块目录，跳过安装 helper。
         if (s->profile.value("preinstalled").toBool()) {
             finishInstall(s, QStringLiteral("/usr/lib/orange-pi-terminal/modules/%1").arg(s->id));
             return;
         }
+#endif
         // 磁盘上已是同一 package_id + version 的包：不再走 helper（避免每次
         // 重启都弹 root 认证，也防止 demo/旧包覆盖回去）。
         {
@@ -1264,11 +1159,7 @@ void ConnectionManager::loadVerified(const QSharedPointer<Session> &s) {
     if (pending) return;
     pages_.registerPage(s->instance, modules_.page(s->instance));
     s->loaded = true; s->progress = 100;
-    // 设备直连模块没有 PBR 业务数据通道：ready 由「插件是否加载成功」决定，
-    // 不能用 s->ready（那个标志本该由 transport 置位）。
-    if (s->direct) {
-        state(s, "ready", "模块已就绪（设备直连）");
-    } else if (s->ready) {
+    if (s->ready) {
         modules_.connected(s->instance, s->activeTransport ? s->activeTransport : (s->lanConnected ? 2 : 1));
         state(s, "ready", "模块已连接");
     } else {
@@ -1301,10 +1192,7 @@ void ConnectionManager::finishModuleLoad(const QString &instance, bool ok,
         qInfo().noquote() << "module refreshed:" << instance << version;
         emit moduleRefreshed(instance, version);
     }
-    if (s->direct) {
-        // 设备直连：没有 transport 可连，插件加载完就算就绪。
-        state(s, s->contact ? "ready" : "contact_detached", "模块已就绪（设备直连）");
-    } else if (s->ready) {
+    if (s->ready) {
         modules_.connected(instance, s->activeTransport ? s->activeTransport
                                                         : (s->lanConnected ? 2 : 1));
         state(s, s->contact ? "ready" : "contact_detached", "模块已连接");
@@ -1481,6 +1369,7 @@ QString ConnectionManager::moduleRoot() const
     return root;
 }
 
+#ifdef ORANGE_PI_TEST_PREINSTALLED
 QString ConnectionManager::findPreinstalledPackage(int moduleId) const
 {
     if (moduleId <= 0) return {};
@@ -1503,6 +1392,7 @@ QString ConnectionManager::findPreinstalledPackage(int moduleId) const
     }
     return {};
 }
+#endif
 
 QPair<QString, QString> ConnectionManager::manifestLabelForModuleId(int moduleId) const
 {

@@ -9,7 +9,8 @@
 
 class HttpDeviceClient;
 
-// 「模块自有 HTTPS 服务」的会话通道（当前用于红外护栏 module_id 81）。
+// 历史遗留：设备直连时代的红外护栏独立面板控制器。当前终端生产不再加载，
+// 只保留给旧测试与历史参考；标准模块页面见 modules/xiaotian/qml/ModulePage.qml。
 //
 // 传输层是 HttpDeviceClient：进程内 QSslSocket + 证书指纹钉扎，和
 // HotspotLanTransport 用同一套信任模型，只是应用层换成 HTTP JSON-RPC。

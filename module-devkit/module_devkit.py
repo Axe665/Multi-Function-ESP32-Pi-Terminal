@@ -1239,6 +1239,7 @@ def init_project(destination, module_id, name):
         ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     (firmware / "embedded_package.tar.zst").write_bytes(b"")
     print(f"created {destination}")
+    print("注意：当前 template 只保留 ABI/QML/打包骨架，固件控制面使用过时组件；新模块参考 modules/smart-planter 与 modules/xiaotian")
 
 def stage_project(project, build, destination, arch):
     """Prepare an unsigned package; signing may stay on a separate machine."""

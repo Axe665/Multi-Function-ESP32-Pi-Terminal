@@ -1,5 +1,6 @@
 # 插件包内嵌：包由 module-devkit/tools/package_tool.py 签名生成后拷到 firmware/。
-# 数据面走 package_get/package_chunk（与花盆同一套），宿主不再依赖预装目录。
+# 数据面与插件包都走标准链路 package_get/package_chunk（与花盆同一套）；
+# 宿主生产构建不读取预装包，也不支持设备直连。
 set(MODULE_EMBED_DIR "${CMAKE_CURRENT_LIST_DIR}/..")
 foreach(package_file embedded_package.json embedded_package.tar.zst)
     if(NOT EXISTS "${MODULE_EMBED_DIR}/${package_file}")

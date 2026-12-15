@@ -121,30 +121,14 @@ public:
     // SecurityService::noteRequestedCapabilities。
     std::function<void(int moduleId, const QStringList &capabilities)> requestedCapabilitiesSink;
 
-    // 设备直连模块（DeviceDirectPolicy::declared）的装配入口。
-    //
-    // 这类模块的业务面是它自己监听的 HTTPS 服务，不走 PBR 业务数据通道，
-    // 也没有插件包与 manifest。宿主在这里一次性问清楚三件事：卡片标题、
-    // 页面位置、会话模型（页面里读 sessionModel 得到实时状态）。返回空页面
-    // 表示「宿主还没准备好这个模块的页面」，会话仍然 ready（数据通道可以
-    // 先跑起来），只是打不开界面。
-    struct DirectModuleParts {
-        QString title;    // 卡片标题，空则用「模块 N」
-        QString icon;     // 卡片图标名
-        QString pageUrl;  // 本地文件 URL（与标准模块页同一加载方式）
-        QObject *model = nullptr;  // 宿主持有的会话模型，生命期覆盖本次会话
-    };
-    std::function<DirectModuleParts(const QString &instance, int moduleId,
-                                    const QJsonObject &moduleConfig)> directModuleProvider;
-    // 预装插件包：设备直连模块（无包下载流程）从模块根目录里按 module_id 找
-    // 一个现成的包直接加载，走标准 ModuleManager（manifest 校验 + worker 隔离
-    // + 页面注入），而不是由宿主手写页面装配。
-    // 返回空表示没有预装包，调用方退回到 directModuleProvider 的兜底路径。
     mutable QHash<int, QPair<QString, QString>> manifestLabelCache_;
+#ifdef ORANGE_PI_TEST_PREINSTALLED
+    // 仅测试/离线演示构建可用：从宿主模块目录直接取包，跳过下载和签名校验。
+    // 生产构建不声明此入口，避免常规模块误走旁路。
     QString findPreinstalledPackage(int moduleId) const;
+#endif
     // 按 module_id 在模块根目录里找 manifest 的 name/icon，与「是否已加载」无关。
-    // 用在 cards() 的标题兜底：直连设备不一定会走到 ModuleManager::load()
-    // （无包直连、架构不符、加载被拒都会跳过），那时标题就会退化成「模块 81」。
+    // 用在 cards() 的标题兜底：加载未完成或卡片缺少 manifest 时保持标题可读。
     QPair<QString, QString> manifestLabelForModuleId(int moduleId) const;
 
     // 模块页热更新：包版本变化后重新加载模块与页面，不重启终端。
@@ -211,10 +195,7 @@ private:
         qint64 lastSeen = 0, lostAt = 0, retryAt = 0;
         int progress = 0;
         bool contact = true, ready = false, loaded = false, stopping = false, bleConnected = false, lanConnected = false;
-        // 设备直连模块：没有 manifest，卡片标题/图标由宿主装配时给出，
-        // pageUrl 由 pages_ 登记（走与标准模块页相同的本地文件加载路径）。
-        bool direct = false;
-        QString title, icon, pageUrl;
+        QString title, icon;
         // 模块页数据接口：每实例一个，生命周期随会话。
         QObject *moduleDataApi = nullptr;
         bool hotspotPending = false, hotspotLease = false, packageNeedsHotspot = false;

@@ -2506,10 +2506,8 @@ ApplicationWindow {
         closeAuxiliaryPanels(true)
         if(!entry.instance) clearForegroundModulePage()
         if(entry.instance) {
-            // 所有模块页走同一扇门：卡片给页面 URL（插件包里的，或设备页目录里
-            // 的本地文件），PageProvider 给会话模型（插件模型，或宿主拉起的设备
-            // 通道）。宿主不再为某个模块在界面层留分支——新模块只要按
-            // business_adapter 自描述，并且 pages/<目录>/ 有页面，就能打开。
+            // 所有模块页走同一扇门：卡片给插件包里的页面 URL，PageProvider
+            // 给插件模型。宿主不在界面层为某个模块留分支。
             let session=null
             for(let card of connectionManager.cards)if(card.instance===entry.instance)session=card
             if(!session || !session.ready){
@@ -3394,8 +3392,7 @@ ApplicationWindow {
         for(let i=recentApps.count-1;i>=0;--i)if(recentApps.get(i).instance && !entries.some(function(e){return e.entryId===recentApps.get(i).entryId}))recentApps.remove(i)
         homeRevision++
         // 卡片的网络/文件授权必须**在卡片出现时**就同步，不能等用户点开页面：
-        // 设备直连模块的插件在本机线程里按秒轮询设备，等打开页面才授权的话，
-        // 从模块接入到用户点开这段时间内所有请求都会被 broker 拒掉。
+        // 模块接入后可能立刻发起请求，等打开页面才授权会被 broker 拒掉。
         applyModulePermissions()
     }
     function showNextTrust() {

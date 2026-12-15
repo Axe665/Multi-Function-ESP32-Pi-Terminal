@@ -276,11 +276,12 @@ fi
 echo "== 4/6 模块目录 =="
 # worker 用 ProtectSystem=strict + ReadOnlyPaths 挂载，必须是 root 拥有、只读。
 install -d -m 0755 /usr/lib/orange-pi-terminal/modules
-# 血压假数据模块（module_id 201，演示/验收用）：源码在 modules/blood-pressure，
-# host 库复用 example。预装到只读模块目录，避免宿主运行期因无权限写 /usr 而安装失败。
+# 血压假数据模块（module_id 201，仅演示/验收）：源码在 modules/blood-pressure，
+# host 库复用 example。默认不安装；需要显式 ORANGE_PI_DEPLOY_DEMO_MODULES=1，
+# 并配合测试构建使用，生产构建不加载预装包。
 BP_SRC="$ROOT/modules/blood-pressure"
 BP_SO="$BUILD/modules/example/libexample_module.so"
-if [ -f "$BP_SRC/manifest.json" ] && [ -f "$BP_SO" ]; then
+if [ "${ORANGE_PI_DEPLOY_DEMO_MODULES:-0}" = "1" ] && [ -f "$BP_SRC/manifest.json" ] && [ -f "$BP_SO" ]; then
     install -d -m 0755 "$MOD201_DIR"
     install -m 0644 "$BP_SRC/manifest.demo-201.json" "$MOD201_DIR/manifest.json"
     install -m 0755 "$BP_SO" "$MOD201_DIR/libexample_module.so"

@@ -33,9 +33,6 @@ class PageProvider : public QObject {
 public:
     explicit PageProvider(QObject *parent = nullptr) : QObject(parent) {}
     void registerPage(const QString &instance, const QString &url);
-    // 设备直连模块（自带业务服务端）的会话模型由宿主提供，不由本类创建：
-    // 数据来源是宿主拉起的设备通道，生命周期跟着宿主，这里只登记引用。
-    void registerExternalModel(const QString &instance, QObject *model);
     void update(const QString &instance, const QVariantMap &data);
     void remove(const QString &instance);
     Q_INVOKABLE QString page(const QString &instance) const { return urls_.value(instance); }

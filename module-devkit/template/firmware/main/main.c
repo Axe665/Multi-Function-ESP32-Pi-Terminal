@@ -1,3 +1,5 @@
+// 旧模板骨架：控制面仍使用已过时的 module_control_service。
+// 新模块参考 modules/smart-planter 与 modules/xiaotian，不要照抄本文件的通信实现。
 #include "module_data_service.h"
 #include "module_control_service.h"
 #include "esp_log.h"
@@ -87,7 +89,7 @@ void app_main(void) {
          * 本模板没有自带 TLS 身份（用的是共享组件里的默认身份 module 80），与新
          * module_id 不匹配，所以这里留 NULL —— 宿主会报「LAN 缺少已登记的证书
          * 指纹（pin_sha256）」，LAN 会话起不来。要跑通 LAN，照
-         * examples/smart-planter/firmware/main/main.c 的 init_identity80() 在
+         * modules/smart-planter/esp/main/main.c 的 init_identity() 在
          * NVS 里生成自己的 P-256 自签证书、算 pin，然后：
          *   1) 把 pin 填到这里；
          *   2) 在 module_data_service_start() 之前调 module_data_tls_set_identity()。
