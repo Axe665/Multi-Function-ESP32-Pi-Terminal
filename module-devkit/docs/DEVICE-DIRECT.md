@@ -75,7 +75,7 @@ attach 时在 `module_config` 里自报：
 
 ```c
 const char *reply = host->network_request(host->context,
-    "{\"method\":\"POST\",\"url\":\"https://192.168.31.166:8443/v1/rpc\","
+    "{\"method\":\"POST\",\"url\":\"https://192.0.2.10:8443/v1/rpc\","
     "\"headers\":{\"Authorization\":\"Bearer <token>\"},"
     "\"bodyBase64\":\"...\",\"timeoutMs\":5000}");
 ```

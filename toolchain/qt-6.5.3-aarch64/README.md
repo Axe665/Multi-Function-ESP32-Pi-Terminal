@@ -136,7 +136,7 @@ export ORPI_FLITE_ROOT=$(pwd)/build/flite   # 见下方"项目侧还需要一步
 作为本工具链的端到端验证样例：Qt/QML 桌面、模块 SDK、ESP32 控制桥与可打印外壳。
 它用来证明「交叉编译产物在真实设备上跑得起来」，仓库主体仍是 Qt 构建与交付。
 
-项目本身的介绍、模块体系与开发方式见 [`src/README.md`](src/README.md)。
+项目本身的介绍、模块体系与开发方式见 [项目 README](../../README.md)。
 
 ## 关键坑
 

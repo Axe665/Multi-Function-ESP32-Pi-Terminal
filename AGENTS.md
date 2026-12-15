@@ -1,108 +1,68 @@
 # AGENTS.md — 给接手机器的 AI
 
-你在一个 Linux 触屏终端项目里工作（C++17 / Qt 6 / QML + ESP32 固件）。
-下面几条是**硬性要求**，不是建议。
+这是一个 Linux 触屏终端项目：主机侧 C++17 / Qt 6.5.3 / QML，设备侧 ESP32-S3 固件。先核对当前仓库、构建脚本和设备状态，再行动；下面只写容易做错的约束，实现细节以代码、脚本和链接文档为准。
 
-## 一、部署必须真的做
+## 想了解什么，从哪里开始
 
-```bash
-./build_scripts/check_deps.sh                       # 1. 缺什么装什么
-cd pi_terminal && source scripts/env.sh
-cmake -S . -B build-x86 -DCMAKE_BUILD_TYPE=Release
-cmake --build build-x86 --parallel 8              # 2. 到退出码 0（构建目录以 ls 为准）
-cd .. && ./build_scripts/deploy_pi.sh                      # 3. 必须执行（脚本自己申请 root）
+| 想了解什么 | 从哪里开始 |
+| :--- | :--- |
+| 全部代码结构与入口 | [源码地图](docs/project-code-map.md) |
+| 原生共享库与运行时边界 | [运行时设计](docs/native-runtime-modules.md) · [架构与实现状态](docs/architecture/README.md) |
+| 模块开发、签名与物理验收 | [SDK](module-devkit/README.md) · [AI 开发指南](module-devkit/docs/AI-CODING-GUIDE.md) |
+| 模块包契约与旧路径边界 | [模块包与安装模型](docs/module-package-model.md) · [过时模块路径](docs/legacy-module-paths.md) |
+| 真实环境模块与测试边界 | [智能盆栽](modules/smart-planter/README.md) · [验证记录](modules/smart-planter/VALIDATION.md) |
+| 构建、部署与验收 | [部署与验收](docs/DEPLOY.md) · `build_scripts/` |
+| 网络、安全与已知问题 | [联网与权限](docs/networking.md) · [已知问题](docs/known-issues.md) · [PBR 协议](docs/pbr-secure-v1/pbr-secure-v1.md) |
+| 外壳文件、打印与装配 | [CAD 总览](hardware/enclosure/README.md) |
+| 界面、设置、媒体与浏览器 | [UI 回归](docs/pi-ui-regression.md) · [设置规范](docs/design/settings-design-system.md) · [音乐](docs/native-music.md) · [电视](docs/tv-hls-player-notes.md) · [浏览器](docs/viper-browser-port.md) |
+| 打包、第三方合规与维护技能 | [DEB 打包](docs/deb-packaging.md) · [第三方说明](docs/THIRD-PARTY-CREDITS.md) · [skills](skills/README.md) |
+
+文档记录的是特定时间的事实。发生冲突时，优先核对当前源代码、目标构建配置、脚本和对应版本的验证记录；不要用旧记录推断当前设备状态。
+
+## 构建、部署与验收
+
+```sh
+./build_scripts/check_deps.sh
+bash build_scripts/build_terminal.sh
+bash build_scripts/test_terminal.sh
 ```
 
-构建目录名以 `ls pi_terminal/` 为准：当前实际存在的是 `build-x86`（本机开发）与
-`build-pi653`、`build-pi-new`（交叉）；仓库根也可能有 `build/`，不要凭本文猜。
+- 主机侧基线是 **Qt 6.5.3、C++17、CMake 3.21+**；目标机与开发机同版本，6.4.x 已不支持。构建目录、工具链和部署路径以当前 `ls` 与脚本为准，不要凭空猜。
+- x86 构建、ARM64 交叉构建、Pi 部署是不同任务。需要上机的改动必须真的部署并运行 `./build_scripts/verify_install.sh`；任何 `[FAIL]` 都要如实报告。没有目标机或权限时，明确说明只完成到哪一层，不能用“编译通过”代替上机验收。
+- 部署或升级前确认目标、授权和回滚方式；不要擅自刷写设备、重启服务或切换版本。细节见 [部署与验收](docs/DEPLOY.md)。
+- 改 QML 后按 [UI 回归](docs/pi-ui-regression.md) 跑对应检查；空库启动应进入首次设置向导。提交前清理本机测试账户与 profile 残留，避免别人直接进入锁屏。
+- 不把预编译 deb、SDK 分卷、Flash 备份、构建产物、私有 profile 或含凭据的固件提交进仓库；大文件由 CI 拦截。SDK 交叉包按 `tools/artifacts.manifest` 与 `tools/fetch_artifacts.sh` 按需获取。
 
-第 3 步**必须执行，没有替代路径**。脚本会自己 `exec sudo` 申请提权，终端弹出密码提示后输密码即可。
-不要只编译不安装，不要跳过部署，权限申请失败就停下报告。
+详情见 [部署与验收](docs/DEPLOY.md) 和 [已知问题](docs/known-issues.md)。
 
-## 一·半、编译完成 ≠ 完成
+## 模块包与设备边界
 
-部署之后**必须**跑验收，且必须全绿：
+- 模块只走标准签名包链路：模块固件内嵌签名包，Pi 通过 `package_get` 下载并验签。参考 `modules/smart-planter` 与 `modules/xiaotian`；唯一口径是 [模块包与安装模型](docs/module-package-model.md)。
+- 不恢复或新增设备直连模块（`business_adapter`、`https_port`、`DeviceDirectPolicy`），也不恢复宿主 `profile.preinstalled` 快捷路径。生产构建不得传入 `-DORANGE_PI_TEST_PREINSTALLED=ON`；测试预装只用于演示和离线测试。
+- 业务会话固定 BLE-only 或 LAN-only，失败时不静默切换模式；串口/TCP 打开不等于会话就绪。不要兼容没有内嵌签名包的老模块固件。
+- 内置共享库与外接插件是不同生命周期：内置库随主程序启动并同版发布；外接模块用 C ABI + `QLibrary` 加载。上下文见 [运行时设计](docs/native-runtime-modules.md)。
+- 旧组件只保留源码，不改功能、不作为新模块依赖；`module_control_service` 仍被演示模块引用，不要删除。清单见 [过时模块路径](docs/legacy-module-paths.md)。
 
-```bash
-./build_scripts/verify_install.sh
+## 安全、清理与提交
+
+- 不在仓库、日志、提交、技能或对话中写入口令、token、TOTP、私钥、Wi-Fi 密码、个人主机名/私网地址、账号、真实 UID、设备序列号或 CA 绝对路径。需要这些值时从用户现场配置或环境变量读取，只使用占位符和变量名。
+- 未经当前任务授权，不连接设备、不刷写、不重启远端服务、不切换版本、不推送；同步资料用明确路径和校验，不用宽泛的 `rsync --delete`。清理前先分类，保留许可证、设计源文件、长期测试源码和必要素材，不按扩展名批量删除。
+- 最小化改动，功能独立成文件；文案用中文，标识符和协议字段保持英文。提交信息用 `type(scope): 中文描述`。不要覆盖或回退用户未提交的改动，提交前看 `git diff` 与 `git diff --check`。
+- 不要私自把凭据、私有配置、设备备份或本机环境信息写进文档和技能。
+
+## 维护技能
+
+仓库在 `skills/` 下提供四个通用技能，并各自带一个简短的项目适配文件：
+
+- `debian-packaging` — Debian 打包、包内容与 RUNPATH 检查
+- `embedded-device-debugging` — 设备调试、烧录、部署与验收流程
+- `qml-settings-ui` — QML 设置页改动与验证
+- `acceptance-toolchain` — plan → preflight → apply 验收工具链
+
+在支持 Agent Skills 的客户端中使用前，先把技能安装到该客户端读取的技能目录（可用 `--target` 或环境变量 `AGENT_SKILLS_DIR` 指定）：
+
+```sh
+./skills/install-skill.sh <skill-name> --target <agent-skills-dir>
 ```
 
-它检查的不是"文件在不在"，而是能力是否真的可用：
-
-- `orange-pi-worker@.service` 的沙箱属性：`DynamicUser=yes`、`PrivateNetwork=yes`、
-  `ProtectHome=yes`、`ProtectSystem=strict`、`NoNewPrivileges=yes`；
-- `orange-pi-net-proxy` 与 `orange-pi-file-daemon` 处于 active；
-- polkit 策略存在（`net-policy-helper` 的授权前提）；
-- net-proxy 的 runtime 目录存在。
-
-**任何一项 `[FAIL]` 都意味着模块沙箱或网络策略不完整**，此时不允许说"编译好了"。
-
-第 3 步跳过会出现：`net-policy-helper` 不存在、模块沙箱不生效（沙箱由
-`orange-pi-worker@.service` 提供，不是应用代码）、网络策略不生效、helper 缺失。
-应用照样能启动，所以很容易被误判成"程序有 bug"。
-
-细节与症状对照表见 [`docs/DEPLOY.md`](docs/DEPLOY.md)。
-
-## 二、验收必须看结果
-
-```bash
-./build_scripts/verify_install.sh        # 沙箱 + 网络策略 + 服务，必须全绿
-systemctl status orange-pi-net-proxy --no-pager
-systemctl status orange-pi-file-daemon --no-pager
-
-# 空库启动必须进开机向导（第 1 步：开始使用）
-XDG_CONFIG_HOME=$(mktemp -d) XDG_DATA_HOME=$(mktemp -d) \
-  build-x86/orange_pi_terminal --window-size 1024x600
-```
-
-日志里应当出现 `onboarding: no users, starting first-run setup`
-或 `onboarding: no administrator left, …`。
-
-## 三、提 PR 之前清数据残留
-
-```bash
-rm -rf ~/.config/ModularTerminal/OrangePiTerminal
-rm -rf ~/.local/share/ModularTerminal/OrangePiTerminal
-```
-
-不清的话，别人拉到分支一跑会直接进锁屏而不是向导，看起来像 OOBE 坏了。
-
-## 四、依赖边界
-
-- **已内置**：OpenSSL / mbedTLS / SQLCipher 在 `third_party/deps`，不要另装；
-- **必须外部**：Qt **6.5.3**（全项目唯一基线，目标机与开发机同版本；最低 6.5，6.4.x 已不支持）、GStreamer、X11/OpenGL；
-- **功能级**：`nft`、`python3`、`espeak-ng`；
-- **不要**把构建产物塞进仓库：SDK 交叉包走 GitHub Release（tag `sdk-v1`），
-  仓库只留 `tools/artifacts.manifest` + `tools/fetch_artifacts.sh`（按需下载并校验 SHA256）。
-  **预编译 deb 不发布**，需要时用 `./build_scripts/build_deb.sh` 现打。
-  CI 会拦下 PR 里新增的 >20 MB 文件（`.github/workflows/large-files.yml`，语音模型白名单除外）。
-
-## 四·半、历史已重写：本地仓库必须重新 clone
-
-2026-11 删掉了 `dist/` 下的预编译 deb、`toolchain/.../artifacts/` 分卷和 `toolchain/.../src/`（旧快照），
-并把那 1.7 GB 分卷从**历史**里一并剔除。**所有提交号都变了，旧 clone 不能 `git pull`**：
-
-```bash
-git clone git@github.com:Axe665/Multi-Function-ESP32-Pi-Terminal.git   # 约 630 MB
-cd Multi-Function-ESP32-Pi-Terminal && ./tools/fetch_artifacts.sh      # 需要交叉编译时
-```
-
-旧仓库里有未推送提交的，先 `git format-patch` 出来再打到新仓库上。
-完整历史备份在 `~/repo-backups/mfet-backup-2026-11-08.git`（旧提交号，仅供追溯）。
-
-## 五、改动风格
-
-- 文案用中文；标识符、协议字段保持英文。
-- 改 QML 后跑 `ui_responsive_touch` 与 `ui_highdpi_touch`，1024×600 下不允许有布局告警。
-  （2026-12-05 起这两条是绿基线：64 个布局用例、0 error、0 skip，截图 45 / 48 张；
-  改完 QML 跑完如实记录结果，红了就查，不要跳过、也不要写成绿。）
-- 提交信息用 `type(scope): 中文描述`。
-
-## 六、模块包与安装硬规则
-
-模块包和安装路径以 [`docs/module-package-model.md`](docs/module-package-model.md) 为唯一口径，接手时先读它。
-
-- 新模块只按标准签名包链路实现：模块固件内嵌 `embedded_package.*`，Pi 通过 `package_get` 下载并验签。参考实现是 `modules/smart-planter` 和 `modules/xiaotian`。
-- 不要恢复或新增设备直连模块（`business_adapter`、`https_port`、`DeviceDirectPolicy`），也不要恢复宿主 `profile.preinstalled` 快捷路径。生产构建不得传入 `-DORANGE_PI_TEST_PREINSTALLED=ON`。
-- `ORANGE_PI_TEST_PREINSTALLED` 只用于演示和离线测试，通过 `./build_scripts/build_terminal.sh --test-preinstalled` 构建。它不是模块能力，不能写进 manifest，不能作为交付路径。
-- 不再兼容没有内嵌签名包的老模块固件。旧组件只保留源码和过时横幅，不改功能；清单见 [`docs/legacy-module-paths.md`](docs/legacy-module-paths.md)。
+技能索引、用法和验证方式见 [skills/README.md](skills/README.md)。技能里的流程是通用方法；处理本项目时先读对应技能 `references/project-*.md`。不要让技能依赖某个人的本机路径、主机、账号或一次性实验记录。

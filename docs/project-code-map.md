@@ -1,7 +1,7 @@
 # 项目代码结构图（QML / 源码总览）
 
 > 自动生成。重新盘点并更新本文：`python3 tools/generate_project_code_map.py`。
-> 生成时间：2026-12-06 16:12（本地时区）。
+> 生成时间：2026-12-16 00:52（本地时区）。
 > 文件清单包含仓库内维护的代码/构建脚本，排除 `.git`、`node_modules`、`__pycache__`、构建输出及非代码素材/配置。
 > `third_party/`、`archive/`、ESP-IDF `managed_components/` 与 LVGL 运行时按子目录汇总；其余目录逐文件列出。
 > ESP32 固件就在本仓库的根目录 `esp/`（上游 `#73` 起不再有 `sdk/` 快照目录），下一节按固件工程列出。
@@ -51,7 +51,7 @@ flowchart LR
 
 ## 所有代码文件
 
-共 **2733 个**代码/构建脚本文件（不含依赖目录 `node_modules`）。下列清单按仓库目录列出，vendored 子树按目录汇总：
+共 **2880 个**代码/构建脚本文件（不含依赖目录 `node_modules`）。下列清单按仓库目录列出，vendored 子树按目录汇总：
 
 ### `build_scripts/`（14 个）
 
@@ -72,11 +72,9 @@ build_scripts/test_terminal.sh
 build_scripts/verify_install.sh
 ```
 
-### `docs/`（7 个）
+### `docs/`（5 个）
 
 ```text
-docs/architecture/端边云架构图-v2.3.html
-docs/build_technical_word.py
 docs/pbr-secure-v1/build_mbedtls_host.sh
 docs/pbr-secure-v1/gen_vectors.py
 docs/pbr-secure-v1/mbedtls_check.c
@@ -90,7 +88,7 @@ docs/showcase/index.html
 hardware/enclosure/scripts/build_v32.py
 ```
 
-### `module-devkit/`（82 个）
+### `module-devkit/`（79 个）
 
 ```text
 module-devkit/ai_guide.py
@@ -174,7 +172,7 @@ module-devkit/tools/mock_module.py
 module-devkit/tools/package_tool.py
 ```
 
-### `modules/`（119 个）
+### `modules/`（168 个）
 
 ```text
 modules/bed-sensor/CMakeLists.txt
@@ -289,6 +287,55 @@ modules/test_devices/camera.qml
 modules/test_devices/counter.qml
 modules/test_devices/environment.qml
 modules/xiaotian/CMakeLists.txt
+modules/xiaotian/esp/CMakeLists.txt
+modules/xiaotian/esp/components/board_pins/CMakeLists.txt
+modules/xiaotian/esp/components/board_pins/include/board_pins.h
+modules/xiaotian/esp/components/board_pins/include/linkit_pins.h
+modules/xiaotian/esp/components/diagnostics/CMakeLists.txt
+modules/xiaotian/esp/components/diagnostics/diagnostics.c
+modules/xiaotian/esp/components/diagnostics/include/diagnostics.h
+modules/xiaotian/esp/components/linkit_sdk/CMakeLists.txt
+modules/xiaotian/esp/components/linkit_sdk/include/board_config.h
+modules/xiaotian/esp/components/linkit_sdk/include/linkit.h
+modules/xiaotian/esp/components/linkit_sdk/include/linkit_common.h
+modules/xiaotian/esp/components/linkit_sdk/include/linkit_config.h
+modules/xiaotian/esp/components/linkit_sdk/include/linkit_crc16.h
+modules/xiaotian/esp/components/linkit_sdk/include/linkit_det.h
+modules/xiaotian/esp/components/linkit_sdk/include/linkit_device.h
+modules/xiaotian/esp/components/linkit_sdk/include/linkit_err.h
+modules/xiaotian/esp/components/linkit_sdk/include/linkit_frame.h
+modules/xiaotian/esp/components/linkit_sdk/include/linkit_handshake.h
+modules/xiaotian/esp/components/linkit_sdk/include/linkit_host.h
+modules/xiaotian/esp/components/linkit_sdk/include/linkit_parser.h
+modules/xiaotian/esp/components/linkit_sdk/include/linkit_protocol.h
+modules/xiaotian/esp/components/linkit_sdk/include/linkit_transport.h
+modules/xiaotian/esp/components/linkit_sdk/include/linkit_types.h
+modules/xiaotian/esp/components/linkit_sdk/src/core/linkit_config.c
+modules/xiaotian/esp/components/linkit_sdk/src/core/linkit_core.c
+modules/xiaotian/esp/components/linkit_sdk/src/core/linkit_core_internal.h
+modules/xiaotian/esp/components/linkit_sdk/src/core/linkit_crc16.c
+modules/xiaotian/esp/components/linkit_sdk/src/core/linkit_frame.c
+modules/xiaotian/esp/components/linkit_sdk/src/core/linkit_handshake.c
+modules/xiaotian/esp/components/linkit_sdk/src/core/linkit_parser.c
+modules/xiaotian/esp/components/linkit_sdk/src/core/linkit_state.c
+modules/xiaotian/esp/components/linkit_sdk/src/hal/linkit_hal_board.c
+modules/xiaotian/esp/components/linkit_sdk/src/hal/linkit_hal_gpio.c
+modules/xiaotian/esp/components/linkit_sdk/src/hal/linkit_hal_time.c
+modules/xiaotian/esp/components/linkit_sdk/src/internal/linkit_hs_internal.h
+modules/xiaotian/esp/components/linkit_sdk/src/roles/linkit_role_device.c
+modules/xiaotian/esp/components/linkit_sdk/src/roles/linkit_role_host.c
+modules/xiaotian/esp/components/linkit_sdk/src/transport/linkit_transport_espnow.c
+modules/xiaotian/esp/components/linkit_sdk/src/transport/linkit_transport_i2c.c
+modules/xiaotian/esp/components/linkit_sdk/src/transport/linkit_transport_spi.c
+modules/xiaotian/esp/components/linkit_sdk/src/transport/linkit_transport_uart.c
+modules/xiaotian/esp/main/CMakeLists.txt
+modules/xiaotian/esp/main/main.c
+modules/xiaotian/esp/main/node_main.c
+modules/xiaotian/esp/main/node_state.c
+modules/xiaotian/esp/main/node_state.h
+modules/xiaotian/esp/main/pogo_service.c
+modules/xiaotian/esp/main/pogo_service.h
+modules/xiaotian/esp/tests/state_test.c
 modules/xiaotian/qml/ModulePage.qml
 modules/xiaotian/qml/components/ActionButton.qml
 modules/xiaotian/qml/components/BeamScene.qml
@@ -298,20 +345,30 @@ modules/xiaotian/qml/components/TrendChart.qml
 modules/xiaotian/src/module.cpp
 ```
 
-### `pi_terminal/`（520 个）
+### `modules/` 中的 vendored 子树（78 个，按子树汇总）
+
+```text
+modules/xiaotian/esp/managed_components/     78 个
+```
+
+### `pi_terminal/`（526 个）
 
 ```text
 pi_terminal/CMakeLists.txt
 pi_terminal/cmake/OrangePiModuleSDKConfig.cmake
 pi_terminal/cmake/WriteBuildInfo.cmake
+pi_terminal/cmake/toolchain-aarch64-clang.cmake
 pi_terminal/cmake/toolchain-aarch64.cmake
 pi_terminal/music_api/server.cjs
 pi_terminal/packaging/gen-egress-ports.py
 pi_terminal/packaging/install-hypervisord-system.sh
 pi_terminal/packaging/net-egress.sh
+pi_terminal/packaging/net-proxy-prepare.sh
 pi_terminal/packaging/orange-pi-terminal.sh
+pi_terminal/packaging/orpi-egress-start.sh
 pi_terminal/packaging/orpi-headless-mock-bridge.py
 pi_terminal/packaging/orpi-headless-mock.sh
+pi_terminal/packaging/orpi-terminal-user.sh
 pi_terminal/packaging/orpi-wifi-failover.sh
 pi_terminal/qml/AboutDevicePage.qml
 pi_terminal/qml/AdminDeleteWait.qml
@@ -322,6 +379,7 @@ pi_terminal/qml/AppIcon.qml
 pi_terminal/qml/AppLauncher.qml
 pi_terminal/qml/ApplicationDrawer.qml
 pi_terminal/qml/Avatar.qml
+pi_terminal/qml/BatterySettingsPage.qml
 pi_terminal/qml/BlurCache.qml
 pi_terminal/qml/BrowserJoystick.qml
 pi_terminal/qml/BrowserScroll.js
@@ -332,9 +390,12 @@ pi_terminal/qml/CachedBlur.qml
 pi_terminal/qml/CarButton.qml
 pi_terminal/qml/CarField.qml
 pi_terminal/qml/CarText.qml
+pi_terminal/qml/ChoiceRow.qml
 pi_terminal/qml/ContextScroll.js
 pi_terminal/qml/CreditsBreakout.qml
 pi_terminal/qml/CreditsPage.qml
+pi_terminal/qml/DataSettingsPage.qml
+pi_terminal/qml/DataUserSection.qml
 pi_terminal/qml/DemoModulePage.qml
 pi_terminal/qml/DesktopPet.qml
 pi_terminal/qml/DeveloperSettingsPage.qml
@@ -344,6 +405,7 @@ pi_terminal/qml/DirectionWheel.qml
 pi_terminal/qml/DisplaySettingsPage.qml
 pi_terminal/qml/EdgeCloudSettings.qml
 pi_terminal/qml/EditorToolbar.qml
+pi_terminal/qml/EmptyState.qml
 pi_terminal/qml/FileThumbnail.qml
 pi_terminal/qml/FloatingKeyboard.qml
 pi_terminal/qml/GlassSurface.qml
@@ -353,9 +415,11 @@ pi_terminal/qml/I18n.qml
 pi_terminal/qml/IconButton.qml
 pi_terminal/qml/KeyboardAvoid.qml
 pi_terminal/qml/KeyboardKey.qml
+pi_terminal/qml/ListRow.qml
 pi_terminal/qml/LockCreateUser.qml
 pi_terminal/qml/LockScreen.qml
 pi_terminal/qml/LoginPage.qml
+pi_terminal/qml/M3Button.qml
 pi_terminal/qml/Main.qml
 pi_terminal/qml/MaterialIcon.qml
 pi_terminal/qml/MusicPlayer.qml
@@ -363,7 +427,8 @@ pi_terminal/qml/MusicText.qml
 pi_terminal/qml/NetworkPermissionsPage.qml
 pi_terminal/qml/NetworkPermissionsSettingsPage.qml
 pi_terminal/qml/NumberPad.qml
-pi_terminal/qml/PaintToolButton.qml
+pi_terminal/qml/PageHeader.qml
+pi_terminal/qml/PageScaffold.qml
 pi_terminal/qml/PerformanceOverlay.qml
 pi_terminal/qml/PersonalizationSettingsPage.qml
 pi_terminal/qml/PetManager.qml
@@ -376,6 +441,7 @@ pi_terminal/qml/RecoveryExport.qml
 pi_terminal/qml/RightSlidePage.qml
 pi_terminal/qml/SecuritySettingsPage.qml
 pi_terminal/qml/SecurityStatusPage.qml
+pi_terminal/qml/SegmentedButtons.qml
 pi_terminal/qml/SessionGate.qml
 pi_terminal/qml/SettingsGroup.qml
 pi_terminal/qml/SettingsHint.qml
@@ -390,6 +456,7 @@ pi_terminal/qml/SettingsSegmented.qml
 pi_terminal/qml/Speech.qml
 pi_terminal/qml/StartupSplash.qml
 pi_terminal/qml/StatusDock.qml
+pi_terminal/qml/SurfaceCard.qml
 pi_terminal/qml/TaskFinishDialog.qml
 pi_terminal/qml/TestModePanel.qml
 pi_terminal/qml/Theme.qml
@@ -403,7 +470,6 @@ pi_terminal/qml/UsbDevicePicker.qml
 pi_terminal/qml/UserPicker.qml
 pi_terminal/qml/UserSecurityPage.qml
 pi_terminal/qml/VideoPlayer.qml
-pi_terminal/qml/VoiceSettings.qml
 pi_terminal/qml/VoiceSettingsPage.qml
 pi_terminal/qml/WeatherEngine.qml
 pi_terminal/qml/WeatherMath.js
@@ -418,7 +484,7 @@ pi_terminal/qml/onboarding/OnboardingWizard.qml
 pi_terminal/qml/onboarding/ProgressHeader.qml
 pi_terminal/qml/onboarding/RecoveryStep.qml
 pi_terminal/qml/onboarding/WelcomeStep.qml
-pi_terminal/qml/user/UserSecurityHome.qml
+pi_terminal/qml/views/ModulePage.qml
 pi_terminal/scripts/advice_backend.py
 pi_terminal/scripts/check-audio.sh
 pi_terminal/scripts/configure-hotspot.sh
@@ -677,6 +743,7 @@ pi_terminal/tests/arkpets_preview.cpp
 pi_terminal/tests/arkpets_preview.qml
 pi_terminal/tests/auth_service_test.cpp
 pi_terminal/tests/backup_job_test.cpp
+pi_terminal/tests/backup_roundtrip_check.cpp
 pi_terminal/tests/backup_test.cpp
 pi_terminal/tests/bridge_battery_test.cpp
 pi_terminal/tests/browser_video_player_ui_test.cpp
@@ -772,6 +839,7 @@ pi_terminal/tests/tls_revocation_test.cpp
 pi_terminal/tests/trend_model_client_test.cpp
 pi_terminal/tests/trust_store_test.cpp
 pi_terminal/tests/tv_player_ui_test.cpp
+pi_terminal/tests/two_slot_sim.cpp
 pi_terminal/tests/uid_index_default_key_test.cpp
 pi_terminal/tests/uid_index_key_test.cpp
 pi_terminal/tests/uid_index_test.cpp
@@ -873,7 +941,7 @@ tools/train_shared_student.py
 tools/train_shared_student_large.py
 ```
 
-### `esp/`（83 个）
+### `esp/`（81 个）
 
 ```text
 esp/bridge/S3_PiBridge_LinkIt_Host/CMakeLists.txt
@@ -889,6 +957,7 @@ esp/bridge/S3_PiBridge_LinkIt_Host/components/linkit_sdk/include/linkit.h
 esp/bridge/S3_PiBridge_LinkIt_Host/components/linkit_sdk/include/linkit_common.h
 esp/bridge/S3_PiBridge_LinkIt_Host/components/linkit_sdk/include/linkit_config.h
 esp/bridge/S3_PiBridge_LinkIt_Host/components/linkit_sdk/include/linkit_crc16.h
+esp/bridge/S3_PiBridge_LinkIt_Host/components/linkit_sdk/include/linkit_ctx.h
 esp/bridge/S3_PiBridge_LinkIt_Host/components/linkit_sdk/include/linkit_det.h
 esp/bridge/S3_PiBridge_LinkIt_Host/components/linkit_sdk/include/linkit_device.h
 esp/bridge/S3_PiBridge_LinkIt_Host/components/linkit_sdk/include/linkit_err.h

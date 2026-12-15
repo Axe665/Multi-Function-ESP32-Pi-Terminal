@@ -5,7 +5,7 @@
 > 产品：啸天红外护栏 pogo ｜ module_id 81 ｜ 形态：独立 HTTPS 设备（非模块包；本目录是独立面板基线）
 >
 > **主仓已改用标准插件包**：`pi_terminal/modules/xiaotian/`（`xiaotian.ir_fence`，`min_host_api: 3`），
-> 迁移过程见 [`docs/xiaotian-standard-module-migration.md`](../../../docs/xiaotian-standard-module-migration.md)。
+> 迁移过程记录已移出当前文档树；需要追溯时从 git 历史查。
 > 本目录保留固件 2.1.0 + 独立 Pi 面板 + USB/HTTPS 工具的原始基线。
 
 2026-11-18 的啸天红外栏杆联调基线：固件 2.1.0 + 独立 Pi 面板 0.1.0 + USB/HTTPS 工具。

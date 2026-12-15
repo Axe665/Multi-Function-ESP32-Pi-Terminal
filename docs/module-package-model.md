@@ -55,6 +55,5 @@ python3 pi_terminal/tools/desktop_demo.py --build pi_terminal/build-test-preinst
 ## 相关文档
 
 - 工具链与 SDK 入口：[module-devkit README](../module-devkit/README.md)。其中 `template/` 是旧骨架，固件控制面仍使用过时的 `module_control_service`，不要作为新模块的通信实现参考。
-- 历史迁移记录：[啸天标准迁移方案](xiaotian-standard-module-migration.md)、[啸天迁移进度](xiaotian-migration-progress-2026-12-05.md)。两份文档保留原文，只记录当时状态，不代表当前实现。
-- 旧组件清单：[legacy-module-paths.md](legacy-module-paths.md)。
+- 旧组件清单：[legacy-module-paths.md](legacy-module-paths.md)。早期迁移记录已移出当前文档树，需要追溯时从 git 历史查。
 - 真机验收清单：[PHYSICAL-PI-TEST.md](../module-devkit/docs/PHYSICAL-PI-TEST.md)。

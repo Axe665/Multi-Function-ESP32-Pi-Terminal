@@ -7,7 +7,7 @@
 正式 ESP 代码就在**本仓库**的 `modules/smart-planter/esp/` 与
 `esp/shared/`（独立仓库 `gggitj/ESP-Modular-Terminal-Service` 是同一份
 代码的对外镜像）；本目录的 `esp/` 就是正式固件源码。维护关系及
-一致性检查见 [SDK维护说明](../../docs/MAINTENANCE.md)，不手工维护两个不同版本。
+一致性检查见 [SDK维护说明](../../module-devkit/docs/MAINTENANCE.md)，不手工维护两个不同版本。
 
 ## 硬件与身份
 
