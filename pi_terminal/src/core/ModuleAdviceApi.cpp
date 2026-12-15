@@ -19,23 +19,17 @@ ModuleAdviceApi::ModuleAdviceApi(HypervisorClient *client, QObject *parent)
     if (client_) {
         connect(client_, &HypervisorClient::adviceCompleted, this,
                 &ModuleAdviceApi::onAdviceCompleted);
-        connect(client_, &HypervisorClient::adviceHistoryChanged, this, [this] {
-            QVariantList filtered;
-            for (const QVariant &row : client_->adviceHistory()) {
-                const QVariantMap item = row.toMap();
-                if (moduleId_ > 0 && item.value(QStringLiteral("module_id")).toInt() != moduleId_)
-                    continue;
-                filtered.append(item);
-            }
-            history_ = filtered;
-            emit historyChanged();
-        });
+        connect(client_, &HypervisorClient::adviceHistoryChanged, this,
+                [this] { refreshHistoryFromClient(); });
         connect(client_, &HypervisorClient::stateChanged, this, [this] {
             const bool ready = sessionReady_ && moduleId_ > 0 && client_ && client_->connected();
             if (ready_ != ready) {
                 ready_ = ready;
                 if (!ready_ && status_ == QLatin1String("ready")) status_ = QStringLiteral("unavailable");
                 emit stateChanged();
+                // 页面可能先于 Hypervisor 连接打开；连接就绪后才补拉历史。
+                // 以前的页面只有手动点「生成建议」或恰好发生其它刷新时才看得到历史。
+                if (ready_) loadHistory();
             }
         });
         // 云端结果可能晚于本地结果到达：HypervisorClient 在“本地已发过 adviceCompleted”
@@ -64,7 +58,10 @@ void ModuleAdviceApi::setModuleId(int moduleId)
     if (moduleId_ == moduleId) return;
     moduleId_ = moduleId;
     ready_ = sessionReady_ && moduleId_ > 0 && client_ && client_->connected();
+    refreshHistoryFromClient();
     emit stateChanged();
+    // 打开模块页时立刻取一次本模块历史，不再依赖用户先点「生成建议」。
+    if (ready_) loadHistory();
 }
 
 void ModuleAdviceApi::setSessionReady(bool ready)
@@ -75,6 +72,7 @@ void ModuleAdviceApi::setSessionReady(bool ready)
     if (ready_ != nowReady) {
         ready_ = nowReady;
         emit stateChanged();
+        if (ready_) loadHistory();
     }
 }
 
@@ -124,6 +122,21 @@ void ModuleAdviceApi::request(const QVariantMap &options)
         pendingRequestId_.clear();
         pendingRecord_.clear();
     }
+}
+
+void ModuleAdviceApi::refreshHistoryFromClient()
+{
+    QVariantList filtered;
+    if (client_) {
+        for (const QVariant &row : client_->adviceHistory()) {
+            const QVariantMap item = row.toMap();
+            if (moduleId_ > 0 && item.value(QStringLiteral("module_id")).toInt() != moduleId_)
+                continue;
+            filtered.append(item);
+        }
+    }
+    history_ = filtered;
+    emit historyChanged();
 }
 
 void ModuleAdviceApi::loadHistory()

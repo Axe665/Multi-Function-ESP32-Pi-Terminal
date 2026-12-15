@@ -60,6 +60,7 @@ private:
     void onAdviceCompleted(int moduleId, const QVariantList &items, const QString &source,
                            const QString &errorCode);
     void finishPending(const QString &requestId, const QString &errorCode);
+    void refreshHistoryFromClient();
     void setState(const QString &status, const QString &error = {});
 
     HypervisorClient *client_ = nullptr;

@@ -235,6 +235,10 @@ void HypervisorClient::setDatabase(security::UserDatabase *database)
 {
     database_ = database;
     if (helloDone_ && connected_) sendDbGrant();
+    // 用户库可能晚于 socket/hello 就绪（登录后才打开）；历史只从本机用户库读，
+    // 库一就绪就回显，不依赖用户先点「生成建议」。
+    if (helloDone_ && connected_ && database_ && database_->isOpen() && !userId_.isEmpty())
+        requestAdviceHistory();
 }
 
 void HypervisorClient::syncSession()
@@ -527,6 +531,9 @@ void HypervisorClient::sendHello()
             startHelloRefresh();
             flushPendingRecords();
             sendDbGrant();
+            // 登录/重连成功后立刻回显当前用户的历史建议；否则助手里历史为空，
+            // 必须等用户点一次「生成建议」或手动刷新才发现数据还在。
+            if (database_ && database_->isOpen()) requestAdviceHistory();
             // 开关状态只在宿主持久化；每次 hello 后补发一次给 daemon。
             pushPrivacy();
             // 模型档位同样在 host 侧持久化：daemon 重启后 UI 显示 fast 而 daemon 是 full，
@@ -1092,6 +1099,7 @@ QVariantMap HypervisorClient::requestAdviceHistory()
     }
     adviceHistoryLoading_ = false;
     adviceHistory_ = items;
+    qInfo().noquote() << "advice history: loaded" << items.size() << "row(s)";
     emit adviceHistoryChanged();
     return {{QStringLiteral("ok"), true}};
 }
@@ -1457,9 +1465,13 @@ void HypervisorClient::persistAdviceRows(const QVariantList &rows, const QString
         advice.metric = metric;
         if (database_->appendAdvice(advice)) ++written;
     }
-    if (written > 0)
+    if (written > 0) {
         qInfo("advice: persisted %d row(s) to user database (source=%s)", written,
               qPrintable(source));
+        // 新建议落库后同步刷新历史，避免模块页/助手的历史页仍显示旧列表，
+        // 直到用户再打开一次或点「生成建议」才看到刚生成的条目。
+        if (database_ && database_->isOpen()) requestAdviceHistory();
+    }
 }
 
 void HypervisorClient::persistNightStaging()
