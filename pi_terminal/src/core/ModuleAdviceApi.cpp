@@ -38,6 +38,24 @@ ModuleAdviceApi::ModuleAdviceApi(HypervisorClient *client, QObject *parent)
                 emit stateChanged();
             }
         });
+        // 云端结果可能晚于本地结果到达：HypervisorClient 在“本地已发过 adviceCompleted”
+        // 时不会再发第二个完成事件，模块页若只靠 adviceCompleted 永远只显示本地文案。
+        // 这里监听 adviceChanged，当来源翻成 api 且模块匹配时，把云端条目更新到页面。
+        connect(client_, &HypervisorClient::adviceChanged, this, [this] {
+            if (!sessionReady_ || moduleId_ <= 0 || !client_) return;
+            if (client_->adviceSource() != QLatin1String("api")) return;
+            if (client_->lastModuleId() != moduleId_) return;
+            const QVariantList items = client_->advice();
+            if (items.isEmpty()) return;
+            pending_ = false;
+            requestTimeout_.stop();
+            pendingRequestId_.clear();
+            pendingRecord_.clear();
+            setState(QStringLiteral("ready"));
+            qInfo().noquote() << "advice page: cloud update module=" << moduleId_
+                              << "items=" << items.size();
+            emit adviceReady(QString(), advicePayload(items, QStringLiteral("api")));
+        });
     }
 }
 

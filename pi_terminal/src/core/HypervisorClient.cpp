@@ -1328,6 +1328,9 @@ void HypervisorClient::pushNightAdvice()
                 {{QStringLiteral("enabled"), effective},
                  {QStringLiteral("start_min"), config.value(QStringLiteral("start_min")).toInt()},
                  {QStringLiteral("end_min"), config.value(QStringLiteral("end_min")).toInt()},
+                 // 旧实现只发 user_ids，daemon 的 users 默认 1 → 勾选多人也只跑第一个。
+                 {QStringLiteral("users"),
+                  qMax(1, static_cast<int>(nightUserIds_.size()))},
                  {QStringLiteral("user_ids"), QJsonArray::fromStringList(nightUserIds_)}},
                 [this](const QJsonObject &response) {
         // 记录 daemon 实际生效值：云端在用时它会比用户偏好更保守（enabled=false）。
@@ -1927,6 +1930,16 @@ void HypervisorClient::requestAdvice(int generation)
     QJsonObject params{{QStringLiteral("module_id"), moduleId},
                        {QStringLiteral("window_ms"), lastWindowMs_ > 0 ? lastWindowMs_ : 300000},
                        {QStringLiteral("request_id"), requestId}};
+    // 模块页（refresh/record 路径）此前不带 timeout/rewrite，设置页的 120 秒和
+    // “文案模型关闭”只对助手页生效；这里与 requestLocalAdvice 对齐。
+    {
+        QSettings adviceSettings;
+        const int budget = qBound(5000,
+            adviceSettings.value(QStringLiteral("advice/timeoutMs"), 30000).toInt(), 300000);
+        params.insert(QStringLiteral("timeout_ms"), budget);
+        params.insert(QStringLiteral("rewrite"),
+                      adviceSettings.value(QStringLiteral("advice/textEnabled"), true).toBool());
+    }
     if (!lastRecord_.isEmpty()) params.insert(QStringLiteral("record"), lastRecord_);
     sendRequest(QStringLiteral("advice.req"), params,
                 [this, generation, requestId, moduleId](const QJsonObject &response) {
