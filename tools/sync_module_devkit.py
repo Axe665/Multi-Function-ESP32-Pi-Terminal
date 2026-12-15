@@ -21,7 +21,7 @@ def mappings():
     for name in ("linkit_sdk", "board_pins", "diagnostics"):
         pairs.append((ROOT / "modules/smart-planter/esp/components" / name,
                       KIT / "sdk/esp32/components" / name))
-    for name in ("module_data_service", "module_control_service", "module_device_https"):
+    for name in ("module_data_service", "module_control_service"):
         pairs.append((ESP_ROOT / "shared" / name, KIT / "sdk/esp32/components" / name))
     pairs.append((ROOT / "pi_terminal/src/modules/api/pi_module_api.h", KIT / "sdk/include/pi_module_api.h"))
     for name in ("package_tool.py", "mock_module.py"):

@@ -1,6 +1,6 @@
 # 设备直连模块（自带 HTTPS 数据面）
 
-> **已过时，仅供历史参考。** 当前终端生产实现不支持设备直连，本文中的宿主接口已移除。新模块只使用标准签名包，参考 `modules/smart-planter` 与 `modules/xiaotian`。当前口径见 [module-package-model.md](../../docs/module-package-model.md)。
+> **已过时，仅供历史参考。** 当前终端生产实现不支持设备直连；`module_device_https` 组件及其 SDK 副本、宿主 `HttpDeviceClient` 和旧控制器均已删除，本文中的代码和宿主接口不再存在。新模块只使用标准签名包，参考 `modules/smart-planter` 与 `modules/xiaotian`。当前口径见 [module-package-model.md](../../docs/module-package-model.md)。
 
 适用于「模块自己开一个局域网 HTTPS 服务，Pi 作为客户端拉数据」的形态。
 红外护栏（module_id 0x51）就是按这条路径接进来的。

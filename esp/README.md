@@ -12,9 +12,8 @@
 
 ## 历史组件（不得用于新模块）
 
-以下组件按保留要求不删除源码，但不再由当前花盆或啸天模块使用。设备直连和宿主预装包已从生产实现移除；原因与清单见 [legacy-module-paths.md](../docs/legacy-module-paths.md)。
+以下组件按保留要求保留源码，但不再由当前花盆或啸天模块使用。设备直连数据面、宿主旧直连客户端和相关测试已删除；设备直连和宿主预装包不再属于生产实现。原因与清单见 [legacy-module-paths.md](../docs/legacy-module-paths.md)。
 
-- [shared/module_device_https/](shared/module_device_https/README.md)：设备直连数据面，宿主已不支持。
 - [shared/module_control_service/](shared/module_control_service/README.md)：旧模块控制面，仅有旧演示模块引用。
 
 目录布局与上游 `#73` 之后的结构一致：`bridge/<桥板工程>/`、`modules/<模块名>/`、`shared/`。

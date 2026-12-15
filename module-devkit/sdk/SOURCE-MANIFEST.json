@@ -241,22 +241,6 @@
       "source": "esp/shared/module_control_service/module_control_service.c",
       "sha256": "23074b59897e3011ae5de903ad5848b62162b44bf45585f4a53cca687fa57065"
     },
-    "sdk/esp32/components/module_device_https/CMakeLists.txt": {
-      "source": "esp/shared/module_device_https/CMakeLists.txt",
-      "sha256": "0ff496efc5b6dbc182abd0230efb97d10c9cdd444e188ee6cbfe27ea6d556844"
-    },
-    "sdk/esp32/components/module_device_https/README.md": {
-      "source": "esp/shared/module_device_https/README.md",
-      "sha256": "4dd3cbfd5c2329045416e442478541d0f9882e1bb0049e35e24c9fcd4236371d"
-    },
-    "sdk/esp32/components/module_device_https/include/module_device_https.h": {
-      "source": "esp/shared/module_device_https/include/module_device_https.h",
-      "sha256": "0547310c8bbb2d8c2860e4779915d6ad16669e0076eaab87fb8c476a19e4a03b"
-    },
-    "sdk/esp32/components/module_device_https/module_device_https.c": {
-      "source": "esp/shared/module_device_https/module_device_https.c",
-      "sha256": "14e04d2e318226a91cd3bad12ca75b7b6e7121b902cf878a95041faa916db01e"
-    },
     "sdk/include/pi_module_api.h": {
       "source": "pi_terminal/src/modules/api/pi_module_api.h",
       "sha256": "c1743a6580ecdc23d6bdc5c7e7a6f270a560e08c6b50ffd6388445018bbc374b"

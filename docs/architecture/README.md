@@ -108,7 +108,7 @@
 |---|---|---|---|
 | HyperVisor 网络隔离 | 独立 netns（`PrivateNetwork=yes`） | `IPAddressDeny=any` + `IPAddressAllow` 白名单（localhost / 私网 / 链路本地） | `PrivateNetwork=yes` 会连 `127.0.0.1` 一起隔离，HV 就连不上宿主代理了；`packaging/mt-hypervisor.service:29-41`。模块 worker 仍用 `PrivateNetwork=yes`（`packaging/orange-pi-worker@.service:17`） |
 | 「短时只读密钥」 | 宿主下发短时只读密钥 | 传的是用户库**主密钥**，靠 60–600 s TTL + `mode=ro` + `immutable=1` 约束 | `HypervisorClient.cpp:653`（`session_->databaseKey()`）、`:661`（`ttl_ms = 300000`）；daemon 只校验 32 字节并只读打开 `HypervisorEngine.cpp:1607,1623`。密钥本身仍是主密钥，泄了就能解密整库 |
-| TLS 版本 | 未逐处写明 | 统一 `QSsl::TlsV1_2OrLater` | Pi 上 TLS 1.3 与旧 broker 有过 `decrypt error`（`MqttClient.cpp:224-225`、`HypervisorOutboxSender.cpp:386-387`、`L1OutClient.cpp:184-185`、`HotspotLanTransport.cpp:15`、`HttpDeviceClient.cpp:51`） |
+| TLS 版本 | 未逐处写明 | 统一 `QSsl::TlsV1_2OrLater` | Pi 上 TLS 1.3 与旧 broker 有过 `decrypt error`（`MqttClient.cpp:224-225`、`HypervisorOutboxSender.cpp:386-387`、`L1OutClient.cpp:184-185`、`HotspotLanTransport.cpp:15`） |
 | advice 通道默认状态 | §4.7「默认关闭」 | **默认放行**，其余六通道默认拒绝 | 产品决策：边存在即自动上报云推理；`NetworkGate.h:181`（`adviceAllowed_ = true`）、`NetworkPolicy.cpp:85-88`（`initialPolicy()`）。用户仍可在联网权限页单独关闭（走 root 策略文件，见 [`../networking.md`](../networking.md)） |
 | 证书存放位置 | `/etc` 下的设备证书 | 存 `AppConfigLocation`（用户配置目录），随用户/备份走 | `HostIdentity.h:26`、`TrustStore.cpp:24`、`uid_index_key.cpp:18`；不再要求 root 写 `/etc` |
 | `cloud.json` | §5.9 静态地址兜底（完整云配置） | **只实现 `endpoint` / `cloud_endpoint` 两个键**，其余忽略 | `TerminalApplication.cpp:1032-1040`；端不直连云，证书/CA 仍来自部署环境变量 |

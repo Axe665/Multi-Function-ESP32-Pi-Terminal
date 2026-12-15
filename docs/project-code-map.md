@@ -155,9 +155,6 @@ module-devkit/sdk/esp32/components/module_data_service/module_data_package.c
 module-devkit/sdk/esp32/components/module_data_service/module_data_service.c
 module-devkit/sdk/esp32/components/module_data_service/module_data_tls.c
 module-devkit/sdk/esp32/components/module_data_service/module_data_wifi.c
-module-devkit/sdk/esp32/components/module_device_https/CMakeLists.txt
-module-devkit/sdk/esp32/components/module_device_https/include/module_device_https.h
-module-devkit/sdk/esp32/components/module_device_https/module_device_https.c
 module-devkit/sdk/esp32/include/module_sdk.h
 module-devkit/sdk/include/pi_module_api.h
 module-devkit/sdk/include/pi_module_sdk.h
@@ -566,10 +563,6 @@ pi_terminal/src/i18n/Translations.cpp
 pi_terminal/src/i18n/Translations.h
 pi_terminal/src/main.cpp
 pi_terminal/src/modules/api/pi_module_api.h
-pi_terminal/src/net/DevicePinPolicy.h
-pi_terminal/src/net/HttpDeviceClient.cpp
-pi_terminal/src/net/HttpDeviceClient.h
-pi_terminal/src/net/HttpResponseParser.h
 pi_terminal/src/net/ModuleDiscovery.cpp
 pi_terminal/src/net/ModuleDiscovery.h
 pi_terminal/src/net/NetChannels.h
@@ -672,8 +665,6 @@ pi_terminal/src/ui/TimeSyncClient.cpp
 pi_terminal/src/ui/TimeSyncClient.h
 pi_terminal/src/ui/ViperBrowserController.cpp
 pi_terminal/src/ui/ViperBrowserController.h
-pi_terminal/src/ui/xiaotian/controller.cpp
-pi_terminal/src/ui/xiaotian/controller.h
 pi_terminal/tests/GuiAudit.cpp
 pi_terminal/tests/GuiAudit.h
 pi_terminal/tests/about_ui_test.cpp
@@ -708,7 +699,6 @@ pi_terminal/tests/file_daemon_test.cpp
 pi_terminal/tests/fixtures/backup/make_fixture.py
 pi_terminal/tests/headless_rotation_test.cpp
 pi_terminal/tests/host_identity_test.cpp
-pi_terminal/tests/http_device_client_test.cpp
 pi_terminal/tests/hypervisor_integration_test.cpp
 pi_terminal/tests/hypervisor_perf_test.cpp
 pi_terminal/tests/hypervisor_quality_test.cpp
@@ -791,7 +781,6 @@ pi_terminal/tests/weather_math_test.cjs
 pi_terminal/tests/weather_tools_test.cpp
 pi_terminal/tests/wifi_failover_test.py
 pi_terminal/tests/worker_isolation_test.cpp
-pi_terminal/tests/xiaotian_controller_test.cpp
 pi_terminal/tools/arkpets/character_worker.py
 pi_terminal/tools/arkpets/pack_sprites.py
 pi_terminal/tools/build_pinyin_dictionary.py
@@ -964,9 +953,6 @@ esp/shared/module_data_service/module_data_package.c
 esp/shared/module_data_service/module_data_service.c
 esp/shared/module_data_service/module_data_tls.c
 esp/shared/module_data_service/module_data_wifi.c
-esp/shared/module_device_https/CMakeLists.txt
-esp/shared/module_device_https/include/module_device_https.h
-esp/shared/module_device_https/module_device_https.c
 esp/shared/pi_sensor_device/CMakeLists.txt
 esp/shared/pi_sensor_device/include/pi_sensor_device.h
 esp/shared/pi_sensor_device/pi_sensor_device.c

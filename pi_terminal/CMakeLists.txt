@@ -1354,14 +1354,6 @@ if(BUILD_TESTING)
     add_test(NAME task_capability COMMAND task_capability_test)
     set_tests_properties(task_capability PROPERTIES LABELS unit TIMEOUT 60)
 
-    # 模块自有设备 HTTPS 客户端的信任模型：空/长度不对的 pin 必须失败关闭
-    # （PIN_REQUIRED），以及 pin = SHA-256(证书 DER) 的 32 字节约定。
-    add_executable(http_device_client_test tests/http_device_client_test.cpp
-        src/net/HttpDeviceClient.cpp src/net/HttpDeviceClient.h)
-    target_include_directories(http_device_client_test PRIVATE src)
-    target_link_libraries(http_device_client_test PRIVATE Qt6::Network Qt6::Test terminal_i18n)
-    add_test(NAME http_device_client_pinning COMMAND http_device_client_test)
-    set_tests_properties(http_device_client_pinning PROPERTIES LABELS unit TIMEOUT 60)
 
     # 补测试：此前零测试的 6 个源文件（DiagnosticRunner 强依赖 QQuickWindow，
     # 且唯一不建窗口的分支直接 std::exit，无法在测试进程内断言，暂不测）。
@@ -1399,13 +1391,6 @@ if(BUILD_TESTING)
     add_test(NAME developer_probe_export COMMAND developer_probe_test)
     set_tests_properties(developer_probe_export PROPERTIES LABELS unit TIMEOUT 30)
 
-    add_executable(xiaotian_controller_test tests/xiaotian_controller_test.cpp
-        src/ui/xiaotian/controller.cpp src/ui/xiaotian/controller.h
-        src/net/HttpDeviceClient.cpp src/net/HttpDeviceClient.h)
-    target_include_directories(xiaotian_controller_test PRIVATE src)
-    target_link_libraries(xiaotian_controller_test PRIVATE Qt6::Network Qt6::Test terminal_i18n)
-    add_test(NAME xiaotian_controller_channel COMMAND xiaotian_controller_test)
-    set_tests_properties(xiaotian_controller_channel PROPERTIES LABELS unit TIMEOUT 60)
     add_executable(business_security_test tests/business_security_test.cpp)
     target_link_libraries(business_security_test PRIVATE
         terminal_transports terminal_protocol Qt6::Test Qt6::Network Qt6::Bluetooth)
@@ -1695,9 +1680,7 @@ install(FILES music_api/server.cjs music_api/package.json music_api/package-lock
 install(DIRECTORY music_api/node_modules/ DESTINATION libexec/orange-pi-terminal/music-api/node_modules OPTIONAL)
 endif()  # TERMINAL_BUILD_GUI（GUI 库/音乐 API 安装）
 install(FILES tools/package_tool.py DESTINATION libexec/orange-pi-terminal)
-# 啸天红外模块的接收器脚本：宿主用 QProcess 拉起，走 HTTPS 8443 拉数据
-# （标准模块插件的 worker 沙箱 PrivateNetwork=yes，没有网络，所以不能走插件）。
-# 设备直连模块的配对文件格式见 docs/DEVICE_PAGES.md；不再安装设备侧脚本。
+# 模块安装 helper：宿主验证签名包后通过 pkexec 调用，写入系统只读模块根。
 install(PROGRAMS tools/module_install_helper.py DESTINATION libexec/orange-pi-terminal)
 if(TERMINAL_BUILD_GUI)
 install(FILES tools/arkpets/character_worker.py tools/arkpets/pack_sprites.py

@@ -51,7 +51,7 @@ Pi 终端，取决于你走哪条链路 —— 三条路径的成熟度**不一�
 - [AI coding 引导](docs/AI-CODING-GUIDE.md)
 - [物理 Pi 验收清单](docs/PHYSICAL-PI-TEST.md)
 - [SDK 与正式 ESP 源码的维护关系](docs/MAINTENANCE.md)
-- [设备直连模块（已过时，仅历史参考）](docs/DEVICE-DIRECT.md)
+- [设备直连模块（历史文档，组件已删除）](docs/DEVICE-DIRECT.md)
 - [智能盆栽完整示例](../modules/smart-planter/README.md)（示例工程在主仓库 `modules/`）
 - [智能盆栽已测/未测范围](../modules/smart-planter/VALIDATION.md)
 - [简体中文LCD布局与颜色传输](../modules/smart-planter/esp/components/ui_env/LCD-DESIGN.md)
