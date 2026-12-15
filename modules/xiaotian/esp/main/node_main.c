@@ -30,7 +30,7 @@
 #include "module_data_tls.h"
 #include "mbedtls/base64.h"
 
-#define VERSION "2.1.0"
+#define VERSION "2.1.2"
 #define RPC_PORT 8443
 static xt_state_t state;
 static SemaphoreHandle_t lock;
@@ -155,6 +155,45 @@ static void init_identity81(void) {
     ESP_LOGI("XT_DATA","CN=%u pin=%s",(unsigned)XT_POGO_MODULE_ID,data_pin);
 }
 static cJSON *rpc(const cJSON *j, bool local);
+// 数据通道单条业务 payload 上限 512 字节（§0.8.4）。USB/HTTPS 的完整 status
+// 不受影响；数据通道只保留页面与入库实际消费的字段。动作响应（enable/disable/
+// status/sync/record_*）以前直接回完整 status，600+ 字节会被宿主按
+// INVALID_MESSAGE 丢弃，表现为页面点启用后弹「INVALID_MESSAGE」。
+static void compact_status_for_data(cJSON *j) {
+    // boot_id / revision 必须保留：插件的 enable/disable 用它做乐观并发校验。
+    static const char *const kDropKeys[]={"app","ok","device_id","ip","port",
+        "wifi_up","wifi_mode","record_epoch","lease_remaining_ms","seq",
+        "business_transport"};
+    for(size_t i=0;i<sizeof(kDropKeys)/sizeof(kDropKeys[0]);++i)
+        cJSON_DeleteItemFromObject(j,kDropKeys[i]);
+}
+static void compact_data_result(cJSON *j) {
+    if (!cJSON_IsObject(j)) return;
+    const cJSON *ok = cJSON_GetObjectItemCaseSensitive(j, "ok");
+    if (cJSON_IsBool(ok) && !cJSON_IsTrue(ok)) return;  // 错误对象本来就小，保留 ok=false。
+    compact_status_for_data(j);
+    char *text = cJSON_PrintUnformatted(j);
+    bool dropped = false;
+    while (text && strlen(text) > 460) {
+        cJSON *events = cJSON_GetObjectItemCaseSensitive(j, "events");
+        if (!cJSON_IsArray(events) || cJSON_GetArraySize(events) == 0) break;
+        cJSON_DeleteItemFromArray(events, 0);
+        dropped = true;
+        free(text);
+        text = cJSON_PrintUnformatted(j);
+    }
+    if (dropped) {
+        cJSON_AddBoolToObject(j, "truncated", true);
+        free(text);
+        text = cJSON_PrintUnformatted(j);
+    }
+    if (text && strlen(text) > 512) {
+        cJSON_DeleteItemFromObject(j, "events");
+        free(text);
+        text = cJSON_PrintUnformatted(j);
+    }
+    free(text);
+}
 // 共享数据面（module_data_service）把整条 data 事件交给这里，
 // payload 是 base64 的 {"op":"status"|"enable"|"disable"}。解出来后交给
 // rpc()，结果再作为一条 data 事件发回宿主——与自研 data_lan 的行为一致。
@@ -175,6 +214,7 @@ static bool on_data_command(const char *event, const char *json, void *context) 
         if (cJSON_IsObject(command)) result = rpc(command, false);
         cJSON_Delete(command);
         if (!result) result = cJSON_CreateObject();
+        compact_data_result(result);
         char *text = cJSON_PrintUnformatted(result);
         cJSON_Delete(result);
         if (text) {
@@ -421,16 +461,7 @@ void app_main(void) {
         {
             xSemaphoreTake(lock,portMAX_DELAY);
             cJSON *s=status();
-            // 标准数据面单条业务 payload 上限 512 字节（§0.8.4）。完整 status
-            // 有 600+ 字节，会被宿主按 INVALID_MESSAGE 丢弃；这里只保留页面
-            // 与入库实际消费的字段，USB/HTTPS 的完整 status 不受影响。
-            // boot_id / revision 必须保留：插件的 enable/disable 用它做乐观并发
-            // 校验，删掉后固件会以 stale_revision_or_boot 拒绝所有动作。
-            static const char *const kDropKeys[]={"app","ok","device_id","ip","port",
-                "wifi_up","wifi_mode","record_epoch","lease_remaining_ms","seq",
-                "business_transport"};
-            for(size_t i=0;i<sizeof(kDropKeys)/sizeof(kDropKeys[0]);++i)
-                cJSON_DeleteItemFromObject(s,kDropKeys[i]);
+            compact_status_for_data(s);
             char *text=cJSON_PrintUnformatted(s); cJSON_Delete(s);
             xSemaphoreGive(lock);
             if(text) {

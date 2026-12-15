@@ -22,7 +22,7 @@
 | `main/node_state.c/h` | 红外状态机：20 ms 去抖、变更计数、记录租约、64 条环形事件 |
 | `main/main.c` | 遗留探针（GPIO4 心跳），**不在 SRCS 里**，不参与构建 |
 | `components/` | 自带 `linkit_sdk`（含 0x51 ↔ XIAOTIAN 映射）、`board_pins`、`diagnostics` |
-| `embedded_package.json` / `.tar.zst` | 签名包：`xiaotian.ir_fence 2.1.0`，8 文件（`.so` + manifest + 5 QML），35,925 B |
+| `embedded_package.json` / `.tar.zst` | 签名包：`xiaotian.ir_fence 2.1.1`，8 文件（`.so` + manifest + 5 QML），31,654 B |
 | `verification/` | 2026-11-18 的 `v21-usb.json` 与 `RESULTS.md`（历史验证记录） |
 | `tests/state_test.c` | 状态机单测 |
 
@@ -67,8 +67,12 @@ esptool.py --chip esp32s3 -p /dev/ttyACM0 -b 460800 \
 | 插件包 | 无（旧直连的预装包，已废弃） | 内嵌签名包 + `package_get` |
 | 主循环 | 每秒打印 status | 每秒打印 + 每秒 publish 精简 status（删 11 键，保留 `boot_id`/`revision`） |
 
-## 未验证
+## 真机验证（2026-12-15）
 
-- 未在真机烧录（本机无串口、Pi 离线）；只做了代码与构建核对。
+- ESP32-S3（MAC `d8:85:ac:dd:b3:b8`）只写 `0x10000` 烧录 app，NVS 保留；启动日志为 `NODE_READY version 2.1.2`。宿主确认 `固件 2.1.2`。
+- 2.1.1 签名包在 Pi 内用现有发布私钥签名，公钥验签通过；宿主通过 `package_get` 接收并安装到 `/usr/lib/orange-pi-terminal/modules/961c8ce9…`。
+- 页面自动采样已入库（`module data append ok record=sample.ir_fence`），2.1.1 QML 的 `adviceSource` 读取 `payload.source`，不再读不存在的 `currentAdvice.source`。
+- 2.1.2 修复数据通道动作响应回完整 status 超过 512 字节的问题；启用/刷新后不再出现 `INVALID_MESSAGE`。
+- 云端建议当前为 `L1OUT_FALLBACK`（`source=rule`），来源标签显示端侧规则/本地模型；云端主机 `192.168.31.184` 未响应时无法验证“云端模型”标签。
 - HTTPS 8443 分支在固件中保留作历史回退，但宿主生产已不支持设备直连；正常路径只走标准 LAN 4580。
-- `embedded_package.*` 用的是当初发布私钥签的名；若 Pi 的 `public_key` 已更换，需重签。
+- `embedded_package.*` 用的是平台发布私钥签的名；若 Pi 的 `public_key` 已更换，需重签。
