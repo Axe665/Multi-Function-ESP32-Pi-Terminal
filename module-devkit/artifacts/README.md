@@ -1,5 +1,8 @@
 # artifacts（v2 历史产物）
 
+> **2026-12-15 例外：**`smart-planter-3.0.0/signed-package/` 已按当前 v3 源码重新构建并用现有私钥签名，
+> 不再是 v2 包。其余历史产物仍按下面的 v2 说明处理。
+
 本目录保留 2026-11 之前的 **API v2** 签名包和比赛构建产物，只用于追溯：
 
 - 当前 devkit 已升级到 **API v3 / Qt 6.5.3**（`platform_api=2`、`min_host_api=3`、

@@ -347,9 +347,11 @@ static bool pbr_send_link_event(bool attached, uint8_t module_id)
     // Pi 端要求 event_id（1..2^32-1）用于去重与 ACK；旧固件没带，事件会被
     // validateControlEvent 直接拒掉。
     static uint32_t s_link_event_seq;
-    if (++s_link_event_seq == 0) s_link_event_seq = 1;
     if (attached) {
+        /* 配置帧未生效时不产生 attach 事件，也不消耗 event_id；否则空转的
+         * 未发送事件会在 Pi 日志里制造 event_id 空洞，像无线丢帧一样难查。 */
         if (!s_module_config_valid) return false;
+        if (++s_link_event_seq == 0) s_link_event_seq = 1;
         // 指纹随 module_config 透传给 Pi：LAN 走 TLS 后它靠这个值做证书固定。
         // 模块没给（旧固件）时留空，Pi 侧按「未登记」拒绝，不伪造。
         char pin_field[96];
@@ -412,8 +414,11 @@ static bool pbr_send_link_event(bool attached, uint8_t module_id)
             ok = pbr_json_append(json, sizeof(json), &used,
                                  ",\"package_available\":%s",
                                  s_module_package_available ? "true" : "false");
+        /* pin_sha256 属于 module_config；module_uid 是事件顶层字段（Pi 只在顶层
+         * 读取并校验 32 hex）。旧写法把 uid_field 也拼进 module_config，导致 Pi
+         * 一直报 module_uid missing，设备绑定退化成按实例名派生。 */
         if (ok)
-            ok = pbr_json_append(json, sizeof(json), &used, "%s%s}}", pin_field, uid_field);
+            ok = pbr_json_append(json, sizeof(json), &used, "%s}%s}", pin_field, uid_field);
         if (!ok) return false;
         ESP_LOGI(TAG, "link event attach module=0x%02X instance=%s len=%u authenticated=%d",
                  peer_id, instance, (unsigned)used, (int)pbr_secure_authenticated());
@@ -426,6 +431,7 @@ static bool pbr_send_link_event(bool attached, uint8_t module_id)
     }
 
     {
+        if (++s_link_event_seq == 0) s_link_event_seq = 1;
         const unsigned peer_id = (unsigned)s_peer_module_id > 1
                                      ? (unsigned)s_peer_module_id
                                      : (unsigned)module_id;

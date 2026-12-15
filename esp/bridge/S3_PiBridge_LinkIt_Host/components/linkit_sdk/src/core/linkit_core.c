@@ -207,8 +207,11 @@ esp_err_t linkit_ctx_get_link_status(linkit_ctx_t *ctx, linkit_link_status_t *ou
 #define g_espnow_enabled          (g_ctx->espnow_enabled)
 #define g_v21_parser              (g_ctx->v21_parser)
 #define g_v21_parser_ready        (g_ctx->v21_parser_ready)
-#define g_v21_rx_frame            (g_ctx->v21_rx_frame)
-#define g_v21_has_rx_frame        (g_ctx->v21_has_rx_frame)
+#define g_v21_rx_queue            (g_ctx->v21_rx_queue)
+#define g_v21_rx_head             (g_ctx->v21_rx_head)
+#define g_v21_rx_tail             (g_ctx->v21_rx_tail)
+#define g_v21_rx_count            (g_ctx->v21_rx_count)
+#define g_v21_rx_dropped          (g_ctx->v21_rx_dropped)
 #define g_v21_rx_frame_count      (g_ctx->v21_rx_frame_count)
 #define g_v21_tx_seq              (g_ctx->v21_tx_seq)
 #define g_local_module_id         (g_ctx->local_module_id)
@@ -263,6 +266,13 @@ static bool linkit_is_runtime_linked(void)
     return linkit_get_state() == LINKIT_STATE_WIRED;
 }
 
+static void linkit_v21_rx_queue_clear(void)
+{
+    g_v21_rx_head = 0;
+    g_v21_rx_tail = 0;
+    g_v21_rx_count = 0;
+}
+
 static void linkit_v21_on_frame(const linkit_frame_t *frame, void *user)
 {
     (void)user;
@@ -282,22 +292,32 @@ static void linkit_v21_on_frame(const linkit_frame_t *frame, void *user)
 
     /*
      * parser 回调中的 payload 指针只在回调期间有效，因此必须复制到
-     * SDK 自己持有的接收槽中，供应用稍后通过 read_frame/read_bytes 取走。
+     * SDK 自己持有的接收队列中，供应用稍后通过 read_frame/read_bytes 取走。
+     * 不能用单个接收槽：一次 poll 可能连收 0x03 配置帧 + 0x7E 心跳，
+     * 后到帧会把前到的配置帧覆盖掉。
      */
-    g_v21_rx_frame.frame = *frame;
+    if (g_v21_rx_count >= LINKIT_V21_RX_QUEUE_LEN) {
+        /* 队列满时丢最旧一帧，保证最新数据/配置不被早期突发永久挡住。 */
+        g_v21_rx_dropped++;
+        g_v21_rx_head = (uint8_t)((g_v21_rx_head + 1U) % LINKIT_V21_RX_QUEUE_LEN);
+        g_v21_rx_count--;
+    }
+    linkit_rx_frame_t *slot = &g_v21_rx_queue[g_v21_rx_tail];
+    slot->frame = *frame;
     if (frame->payload != NULL && frame->payload_len > 0U) {
         uint16_t len = frame->payload_len;
         if (len > LINKIT_FRAME_MAX_PAYLOAD) {
             len = LINKIT_FRAME_MAX_PAYLOAD;
         }
-        memcpy(g_v21_rx_frame.payload, frame->payload, len);
-        g_v21_rx_frame.frame.payload = g_v21_rx_frame.payload;
-        g_v21_rx_frame.frame.payload_len = len;
+        memcpy(slot->payload, frame->payload, len);
+        slot->frame.payload = slot->payload;
+        slot->frame.payload_len = len;
     } else {
-        g_v21_rx_frame.frame.payload = NULL;
-        g_v21_rx_frame.frame.payload_len = 0;
+        slot->frame.payload = NULL;
+        slot->frame.payload_len = 0;
     }
-    g_v21_has_rx_frame = true;
+    g_v21_rx_tail = (uint8_t)((g_v21_rx_tail + 1U) % LINKIT_V21_RX_QUEUE_LEN);
+    g_v21_rx_count++;
 }
 
 static void linkit_v21_parser_ensure_ready(void)
@@ -713,10 +733,11 @@ esp_err_t linkit_read_frame(linkit_rx_frame_t *out, TickType_t ticks_to_wait)
          */
         linkit_process();
 
-        if (g_v21_has_rx_frame) {
-            *out = g_v21_rx_frame;
+        if (g_v21_rx_count > 0U) {
+            *out = g_v21_rx_queue[g_v21_rx_head];
             out->frame.payload = out->payload;
-            g_v21_has_rx_frame = false;
+            g_v21_rx_head = (uint8_t)((g_v21_rx_head + 1U) % LINKIT_V21_RX_QUEUE_LEN);
+            g_v21_rx_count--;
             return ESP_OK;
         }
 
@@ -948,7 +969,7 @@ void linkit_process(void) {
                 linkit_frame_parser_reset();
                 linkit_v21_parser_ensure_ready();
                 linkit_parser_reset(&g_v21_parser);
-                g_v21_has_rx_frame = false;
+                linkit_v21_rx_queue_clear();
                 g_ctx->last_valid_data_ms = now;
                 g_ctx->last_wired_enter_ms = now;
                 g_ctx->wired_stream_confirmed = false;
@@ -1034,7 +1055,7 @@ void linkit_process(void) {
                         linkit_frame_parser_reset();
                         linkit_v21_parser_ensure_ready();
                         linkit_parser_reset(&g_v21_parser);
-                        g_v21_has_rx_frame = false;
+                        linkit_v21_rx_queue_clear();
                         g_ctx->last_valid_data_ms = now;
                         g_ctx->last_wired_enter_ms = now;
                         g_ctx->wired_stream_confirmed = false;

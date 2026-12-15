@@ -400,20 +400,19 @@ static void init_identity(void)
 /* Module side drives DET low so the host's pulled-up DET reads "attached". */
 static esp_err_t init_device_det(void)
 {
-    const gpio_config_t config = {
+    /* 先作为输入释放 DET，释放时间必须长于桥板 400ms 的移除去抖；
+     * 旧代码只拉高 250ms，桥板看不到 detach 边沿。 */
+    const gpio_config_t input = {
         .pin_bit_mask  = 1ULL << POGO_PIN_DET,
-        .mode          = GPIO_MODE_OUTPUT,
+        .mode          = GPIO_MODE_INPUT,
         .pull_up_en    = GPIO_PULLUP_DISABLE,
         .pull_down_en  = GPIO_PULLDOWN_DISABLE,
         .intr_type     = GPIO_INTR_DISABLE,
     };
-    ESP_RETURN_ON_ERROR(gpio_config(&config), TAG, "configure DET failed");
-    // A firmware reboot must release the previous physical session before
-    // announcing this instance again. Periodic config frames intentionally
-    // cannot override a host-side closed session without a detach edge.
-    ESP_RETURN_ON_ERROR(gpio_set_level(POGO_PIN_DET, 1), TAG, "release DET failed");
-    vTaskDelay(pdMS_TO_TICKS(250));
-    return gpio_set_level(POGO_PIN_DET, 0);
+    ESP_RETURN_ON_ERROR(gpio_config(&input), TAG, "configure DET input failed");
+    vTaskDelay(pdMS_TO_TICKS(1200));
+    ESP_RETURN_ON_ERROR(gpio_set_level(POGO_PIN_DET, 0), TAG, "drive DET low failed");
+    return gpio_set_direction(POGO_PIN_DET, GPIO_MODE_OUTPUT);
 }
 
 static const char *flow_state_label(linkit_flow_state_t s)
@@ -435,7 +434,6 @@ static void linkit_task(void *arg)
     linkit_flow_state_t last_wired = (linkit_flow_state_t)-1;
     bool logged_wired = false;
     TickType_t last_log_tick = 0;
-    TickType_t last_hb_tick = 0;
     TickType_t last_config_tick = 0;
     bool config_send_failure_logged = false;
     bool config_task_logged = false;
@@ -460,7 +458,12 @@ static void linkit_task(void *arg)
                      (int)linkit_get_state());
             config_task_logged = true;
         }
-        if (!last_config_tick || (config_now - last_config_tick) >= pdMS_TO_TICKS(POGO_MODULE_CONFIG_INTERVAL_MS)) {
+        if (linkit_get_state() != LINKIT_STATE_WIRED) {
+            /* 只在 WIRED 后发配置帧，并且配置帧后留 80ms 间隔；旧代码每 1 秒
+             * 无条件发配置，并在 WIRED 时紧邻再发自带的 0x7E 心跳，后到帧会
+             * 覆盖桥板单接收槽里的配置帧，attach 永远发不出来。 */
+            last_config_tick = 0;
+        } else if (!last_config_tick || (config_now - last_config_tick) >= pdMS_TO_TICKS(POGO_MODULE_CONFIG_INTERVAL_MS)) {
             last_config_tick = config_now;
             linkit_frame_t config_frame = {
                 .module_id = POGO_MODULE_ID,
@@ -488,23 +491,8 @@ static void linkit_task(void *arg)
                 ESP_LOGW(TAG, "module transport config send failed result=%s", esp_err_to_name(config_send_err));
                 config_send_failure_logged = true;
             }
-        }
-
-        if (linkit_get_state() == LINKIT_STATE_WIRED) {
-            TickType_t now = xTaskGetTickCount();
-            if ((now - last_hb_tick) >= pdMS_TO_TICKS(POGO_HEARTBEAT_MS)) {
-                last_hb_tick = now;
-                linkit_frame_t hb = {
-                    .module_id   = POGO_MODULE_ID,
-                    .msg_type    = LINKIT_MSG_STREAM,
-                    .flags       = LINKIT_FLAG_NONE,
-                    .cmd_id      = POGO_CMD_KEEPALIVE,
-                    .seq         = 0,
-                    .payload     = NULL,
-                    .payload_len = 0,
-                };
-                (void)linkit_write_frame(&hb, 0);
-            }
+            /* SDK device 侧自带 keepalive，这里不再额外发 0x7E。 */
+            vTaskDelay(pdMS_TO_TICKS(80));
         }
 
         vTaskDelay(pdMS_TO_TICKS(10));
