@@ -1,5 +1,6 @@
 #!/bin/sh
 set -e
-systemctl disable orpi-demo.service >/dev/null 2>&1 || true
-systemctl disable mt-hypervisor.socket >/dev/null 2>&1 || true
-#DEBHELPER#
+if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+    systemctl daemon-reload >/dev/null 2>&1 || true
+fi
+exit 0

@@ -12,7 +12,7 @@
 bash pi_terminal/scripts/install-music-api.sh
 ```
 
-安装 Node.js 18+ / npm 后执行一次上述脚本，依赖集中在 `pi_terminal/music_api`，版本由 package-lock.json 固定。CMake install 将该库和依赖打包进 `libexec/orange-pi-terminal/music-api`。发布包需先执行依赖安装脚本；Node.js 是目标机器的系统运行依赖（不能将开发机 x86 Node 二进制复制给 ARM）。进入在线功能首次请求时自动启动，监听本机 127.0.0.1:3000，终端退出时停止自己启动的服务；不会停止外部已有服务。日志和匿名 token 位于应用数据目录 music-api，离线播放不启动服务。
+安装 Node.js 18+ / npm 后执行一次上述脚本，依赖集中在 `pi_terminal/music_api`，版本由 package-lock.json 固定。CMake install 将该库和依赖打包进 `libexec/orange-pi-terminal/music-api`。`build_deb.sh`、`build_deb_arm64.sh` 与 `deploy_pi.sh` 都会检查这个目录，缺失时自动调用上述脚本（构建机需要有 Node/npm），不再静默打出没有在线音乐的包；Node.js 是目标机器的系统运行依赖（不能将开发机 x86 Node 二进制复制给 ARM）。进入在线功能首次请求时自动启动，监听本机 127.0.0.1:3000，终端退出时停止自己启动的服务；不会停止外部已有服务。首次启动 Node 要加载两百多个模块，Pi 3B 上可能需要十秒以上（欠压降频时实测约 11 s），应用等待上限为 30 s；超过上限才报“启动超时”。日志和匿名 token 位于应用数据目录 music-api，离线播放不启动服务。
 
 这里的“自动启动”是按需拉起，不是独立的开机自启 systemd 服务：`MusicService` 构造只读取已保存会话，首次在线请求才探测本机端口，未就绪时启动自己的 Node 子进程。配置远端 API 时不拉起本机服务；已存在的本机服务仅复用、不接管。不能为此重复添加开机服务，或把“终端已启动”当作音乐 API 已就绪。
 

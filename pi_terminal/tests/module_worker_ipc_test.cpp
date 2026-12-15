@@ -25,7 +25,7 @@ private:
         // 优先用构建树里的 worker（ctest 的工作目录就是 build 根）。
         const QString local = QCoreApplication::applicationDirPath() + QStringLiteral("/module_worker");
         if (QFile::exists(local)) return local;
-        return QStringLiteral("/usr/libexec/orange-pi-terminal/module_worker");
+        return QStringLiteral("/opt/orange-pi-terminal/libexec/orange-pi-terminal/module_worker");
     }
 
 private slots:

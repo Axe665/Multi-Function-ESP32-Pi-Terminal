@@ -1,29 +1,58 @@
 # DEB 打包
 
-仓库提供标准 `debian/`（debhelper 13），产两个包：
+仓库提供标准 `debian/`（debhelper 13），产三个包：
 
 | 包 | 内容 | 谁装 |
 |---|---|---|
-| `orange-pi-terminal` | 运行时：主程序、`libterminal_*`、`network_proxy`、`kdf_worker`、file-daemon、flite、模块 worker/helper、语音与图标资源、**自带 Qt 6.5.3 运行时**、systemd 单元、polkit、desktop | 目标机 |
+| `orange-pi-terminal` | 运行时：主程序、`libterminal_*`、`network_proxy`、`kdf_worker`、file-daemon、flite、`module_worker`、`net-policy-helper`、`mt-hypervisor`、egress/启动脚本、Arkpets 转换脚本与模型工具、语音与图标资源、**自带 Qt 6.5.3 运行时**、systemd 单元、polkit、desktop、sysusers | 目标机 |
+| `orange-pi-terminal-headless` | `mtcli` + 无 GUI 运行时（不含 Qt Quick/QML/WebEngine/VLC），自带 Qt 运行时；不再带 mt-hypervisor | 无头节点 |
 | `orange-pi-terminal-dev` | `pi_module_api.h`（只装 C ABI 头）、`OrangePiModuleSDKConfig.cmake`、`libpi_module_sdk` | 模块开发者 |
 
-## 安装布局
+## 安装布局（统一 `/opt`）
 
 ```text
 /opt/orange-pi-terminal/
-├── bin/            orange_pi_terminal 及配套可执行
-├── lib/            libterminal_*.so、其余共享库
-├── libexec/        module_worker、net-policy-helper、music-api、arkpets
+├── bin/            orange_pi_terminal、network_proxy、orange-pi-file-daemon、terminal_kdf_worker、flite
+├── lib/orange-pi-terminal/
+│   ├── libterminal_*.so
+│   └── modules/    ← 模块安装根（worker ReadOnlyPaths、宿主默认根、HyperVisor --modules-dir）
+├── libexec/orange-pi-terminal/
+│   ├── module_worker、net-policy-helper、mt-hypervisor
+│   ├── net-egress.sh、net-proxy-prepare.sh、orpi-egress-start.sh、orpi-terminal-user.sh
+│   ├── orpi-wifi-failover.sh、orpi-gen-egress-ports.py
+│   ├── package_tool.py、module_install_helper.py、advice-270m、trend-mlp
+│   ├── arkpets/{character_worker.py,pack_sprites.py,ExportSprites.java,runtime-lock.json}
+│   ├── music-api/、llama/
 ├── qt/             Qt 6.5.3 运行时（裁剪：去掉 include/lib/cmake/bin/mkspecs）
-└── share/          voices、tts、licenses、示例配置
+└── share/          voices、tts、licenses、示例配置、systemd 单元模板、模型、redact-dict.txt
 
-/usr/bin/orange-pi-terminal               wrapper（设 LD_LIBRARY_PATH/QT_PLUGIN_PATH 后 exec）
-/usr/lib/systemd/system/                  worker@、net-proxy、file-daemon、egress
-/usr/lib/systemd/user/pi-module-terminal.service
+/usr/bin/orange-pi-terminal              唯一入口 wrapper（设置库/QML 环境后 exec /opt）
+/usr/lib/systemd/system/                  worker@、net-proxy、orpi-egress、mt-hypervisor{.service,.socket}
+/usr/lib/systemd/system/                  orpi-wifi-failover.{service,.timer}（只装不启用）
+/usr/lib/systemd/user/                    pi-module-terminal.service、orange-pi-file-daemon.service
+/usr/lib/sysusers.d/mt-hypervisor.conf
 /etc/polkit-1/rules.d/50-orpi-worker.rules
 /usr/share/polkit-1/actions/com.orangepi.terminal.network-policy.policy
-/usr/share/applications/orange-pi-terminal.desktop
+/usr/share/applications/orange-pi-terminal.desktop + hicolor 图标
 ```
+
+要点：
+
+- **不再有** `/usr/libexec/orange-pi-terminal` 兼容链接，也**不再有** `10-deb-paths.conf`、
+  `10-policy-bootstrap.conf` drop-in。单元本身直接写 `/opt` 路径，deploy_pi.sh 使用同一份文件。
+- **file-daemon 只有用户级单元**：`ExecStart=/opt/.../orange-pi-file-daemon --socket=%t/orange-pi-file.sock --token-file=%t/orange-pi-file.token`，
+  与宿主 `FileApiBroker` 实际查找的 `$XDG_RUNTIME_DIR` 一致。之前装系统级实例既连不上（SO_PEERCRED
+  按 UID 拒绝），又会因 `%t`/`/run/user/<uid>` 产生 226/NAMESPACE；新包不再安装系统级 file-daemon，
+  postinst 会停用旧实例。
+- **net-proxy 是系统级唯一代理**：`orange-pi-net-proxy.service` 随包启用并常驻，不再“deb 安装后不要 enable”。
+  应用探测到 34001 已监听就不再自己拉代理，策略统一写 `/run/orpi-net-proxy/policy.json`。
+- **mt-hypervisor 留在 GUI 包**：二进制、`mt-hypervisor.service`、`mt-hypervisor.socket`、sysusers 都在
+  `orange-pi-terminal`，postinst 建组并启用 socket/service。
+- **egress 两种架构都启用**：`orpi-egress.service` 的 ExecStart 调
+  `/opt/.../libexec/orange-pi-terminal/orpi-egress-start.sh`，按
+  `/etc/orange-pi-terminal/terminal-user` 解析实际 UID 生成 cgroup，不写死 `user-1000`。
+- **wifi-failover 只装不启用**：终端日常不用 eth0（eth0 只给 SSH 调试），不能把切有线当主要联网方案；
+  模块网络不得经 Pi 转发上公网。
 
 ## 构建
 
@@ -34,121 +63,85 @@ export ORPI_QT_PREFIX=/path/to/qt653-arm64
 export ORPI_HOST_QT=/opt/Qt/6.5.3/gcc_64
 export ORPI_FLITE_ROOT=/path/to/flite-aarch64
 
-# 交叉 arm64（树莓派用）
+# Debian 12 arm64（树莓派用）：建议在 Debian 12 环境（原生 arm64 或 Debian 12 chroot）执行
 ./build_scripts/build_deb_arm64.sh
-# 本机架构（开发机 x86_64 上验证打包流程用）
+# Ubuntu 24.04 x86_64（开发机本机）：在 Ubuntu 24.04 执行
 ./build_scripts/build_deb.sh
 ```
 
-`build_deb_arm64.sh` 内部就是 `dpkg-buildpackage -b -aarm64 -us -uc -d`，
-`build_deb.sh` 不带 `-a`，出本机架构的包。`-d` 跳过 Build-Depends 检查
-（debhelper 已装；Qt 由 SDK 提供，不进 Build-Depends）。
-**注意**：本机交叉编译，必须在 arm64 上验证安装；x86 上只能做 `dpkg-deb -c` 与 `lintian`。
+`build_deb_arm64.sh` 内部是 `dpkg-buildpackage -b -aarm64 -us -uc -d`，`build_deb.sh` 不带 `-a`。
+`-d` 跳过 Build-Depends 检查（Qt 由 SDK 提供，不进 Build-Depends）。
+
+**为什么按发行版构建**：`Depends` 中的库包名由 `dpkg-shlibdeps` 按构建环境的 shlibs/符号信息生成。
+Debian 12 与 Ubuntu 24.04 的包名不同（如 `libicu72`/`libicu74`、`libasound2`/`libasound2t64`、
+`libsqlcipher0`/`libsqlcipher1`），跨发行版不能复用同一份自动依赖结果。Debian 12 arm64 包应在
+Debian 12 的 dpkg 数据下生成依赖；在其它宿主交叉构建时请使用 Debian 12 sysroot/chroot，避免把
+宿主包名写进 arm64 包。
+
+## 依赖声明
+
+`debian/control` 的原则：
+
+1. **ELF 库依赖交给 `${shlibs:Depends}`**，不在 control 里硬编码 Debian 12 版本化的库名；
+2. 对已知跨发行版改名、且随包/随系统二选一的库补 `A | B` 备选：
+   `libssl3 | libssl3t64`、`libglib2.0-0 | libglib2.0-0t64`、
+   `libasound2 | libasound2t64`、`libicu72 | libicu74`、
+   `libsqlcipher0 | libsqlcipher1`、`libmbedcrypto7 | libmbedcrypto7t64`、
+   `libmbedx509-1 | libmbedx509-1t64`；
+3. **dlopen/子进程/运行时工具**必须显式列出（shlibdeps 看不到）：
+   - 系统集成：`nftables`、`polkitd`、`pkexec`、`python3`、`python3-cryptography`、`python3-pil`；
+   - GStreamer/VLC：`gstreamer1.0-plugins-{base,good,bad,ugly}`、`gstreamer1.0-libav`、
+     `libvlc5`、`vlc-plugin-base`、`ffmpeg`、`pulseaudio-utils`；
+   - 桌宠转换（Arkpets）：`openjdk-17-jdk-headless`（`java`/`javac`）、`xvfb`、`ffmpeg`、
+     `python3-pil`（`from PIL import Image`）；转换脚本本体在
+     `/opt/orange-pi-terminal/libexec/orange-pi-terminal/arkpets/`，由 CMake 安装；
+   - 其它：`nodejs`（在线音乐 API）、`espeak-ng`、`avahi-utils`、`udisks2`、
+     `network-manager`、`fonts-noto-cjk`。
+4. `Recommends: sqlcipher` 只是命令行排障工具，不影响运行。
+
+Qt 6.5.3 运行时随包封装在 `/opt/orange-pi-terminal/qt/`，因此不依赖发行版 Qt 版本；
+Arkpets 运行时下载的 Spine 转换 JAR 与角色模型仍需要目标机能联网（走 pet 通道 34008），
+不是安装依赖。
+
+## 随包内置 / 不进包
+
+- 随包：Qt 6.5.3 运行时；x86_64 的 SQLCipher/mbedTLS/OpenSSL 副本；
+  `music_api/node_modules`；模型、语音、Arkpets 转换脚本。
+- 不进包：`pi_terminal/tests/media/*.mp4`（CMake 无 install，stage 另有 `find -name '*.mp4' -delete`）。
+- `pi_terminal/music_api/node_modules` 会随运行时包安装；`build_deb.sh`、`build_deb_arm64.sh` 和 `deploy_pi.sh` 发现它缺失时会自动调用 `pi_terminal/scripts/install-music-api.sh`（构建机需有 Node/npm）。也可以事先手动执行：
+
+```sh
+./build_scripts/check_deps.sh
+bash pi_terminal/scripts/install-music-api.sh
+```
+
+  `npm` 已列为 `Build-Depends`；目标机只需 `nodejs`，npm 不需要装到目标机。
+
+## 升级、卸载与清理
+
+- 升级：`sudo apt install ./orange-pi-terminal_*.deb`；dpkg 负责替换 `/opt` 文件，postinst 清理旧
+  drop-in、`/usr/libexec` 兼容链接与旧 deploy 残留，重建模块根。
+- `apt remove`：停服务、删 nft 表 `inet orpi_egress`、清 `/run/orpi-net-proxy` 与 HyperVisor 组，
+  **保留** `/etc/orange-pi-terminal`、`/var/lib/orange-pi-terminal` 与用户 home 数据；
+- `apt purge`：再删 `/etc/orange-pi-terminal`、`/var/lib/orange-pi-terminal`（`/var/lib` 下含系统级
+  用户库与导出，属系统状态）；用户 home 数据从不删除。
+- postinst/prerm/postrm 都幂等；服务/组/nft/临时目录在 remove 后不残留。
 
 ## 校验
 
 ```sh
 dpkg-deb -c ../orange-pi-terminal_1.0.0_arm64.deb | head
 lintian ../orange-pi-terminal_1.0.0_arm64.deb
+# 确认没有 /usr 第二套可执行文件与旧兼容链接：
+dpkg-deb -c ../orange-pi-terminal_*.deb | grep -E 'usr/(libexec|bin/orange_pi_terminal|bin/network_proxy)'
+# 确认 unit 的 ExecStart 指向 /opt：
+dpkg-deb --fsys-tarfile ../orange-pi-terminal_*.deb | tar -xO --wildcards ./usr/lib/systemd/system/*.service | grep ExecStart
 ```
 
-常见 lintian 提示与取舍：
+已知 lintian 提示：`embedded-library`（Qt 自带库在 `/opt`）、`dir-or-file-in-opt`、
+`no-manual-page`、`package-contains-vcs-control-file`（stage 已排除 `.git`）。
 
-- `embedded-library`：Qt 自带库在 `/opt`，属预期，可 override；
-- `no-manual-page`：kiosk 应用无 man page，可 override；
-- `package-contains-vcs-control-file`：确认没有 `.git` 打进包（stage 已排除）。
+## 打包脚本边界
 
-## deb 专属路径修正（重要）
-
-unit 文件里的默认 `ExecStart` 是 `/usr/bin/*`，deb 把二进制放在 `/opt/orange-pi-terminal/bin/`。
-包内已经带两个 drop-in：
-
-```
-/usr/lib/systemd/system/orange-pi-net-proxy.service.d/10-deb-paths.conf
-/usr/lib/systemd/system/orange-pi-file-daemon.service.d/10-deb-paths.conf
-```
-
-worker 走 `/usr/libexec/orange-pi-terminal/module_worker` 兼容链接，无需 drop-in。
-
-### 代理不要开机自启
-
-`sudo systemctl disable --now orange-pi-net-proxy`。原因见
-[known-issues.md](known-issues.md) #4：system 代理与“应用自拉代理”用不同策略文件，
-system 那份是空的，会全拒；应用自己拉的那份才有实时策略。
-
-## 升级与卸载
-
-- 升级：直接装新包，`/opt/orange-pi-terminal` 覆盖；用户数据在
-  `~/.config/ModularTerminal/` 与 `~/.local/share/ModularTerminal/`，不随包删除；
-- 卸载：`apt remove orange-pi-terminal` 会停用用户单元，但保留用户数据；
-  `purge` 也不删用户数据（避免误删加密库）。
-
-## 已知限制
-
-- Qt 裁剪按运行所需模块保留（Core/Gui/Quick/Controls2/Network/Sql/WebEngine/
-  Multimedia/TextToSpeech/SerialPort/Bluetooth/Svg/Concurrent/DBus/Positioning/
-  PrintSupport/OpenGL/Widgets/Qml/QuickWidgets + 常用插件），QML 模块全量保留；
-- 实测包体积 **243 MB**，安装后约 600 MB；`lintian` 0 error；
-- 尚未做 `multiarch`、`debug symbols` 包；后续可按需加 `-dbgsym`。
-
-## 运行依赖：apt 装 / 随包带 / 运行时下载
-
-分三类。改依赖时 `debian/control`、`debian/stage-deb.sh`、`build_scripts/check_deps.sh`
-三处必须一起改，本文跟着同步。
-
-### 1. 系统包（写进 `Depends`，`apt install ./xxx.deb` 自动装）
-
-| 类别 | 依赖 | 缺了会怎样 |
-|---|---|---|
-| 基础运行时 | `libc6` `libstdc++6` `libgcc-s1` `libssl3` | 起不来 |
-| 加密与数据库 | `libsqlcipher0` `libmbedcrypto7` `libmbedx509-1` | 开库失败 / PBR 握手失败 |
-| Qt 底层 | `libfontconfig1` `libfreetype6` `libpng16-16` `libicu72` `libpcre2-16-0` `libglib2.0-0` `libgobject-2.0-0` `libdbus-1-3` | `libQt6*.so` 加载失败，程序起不来 |
-| X11 / xcb | `libx11-6` `libx11-xcb1` `libxcb1` `libxcb-cursor0` `libxcb-icccm4` `libxcb-image0` `libxcb-keysyms1` `libxcb-randr0` `libxcb-render0` `libxcb-render-util0` `libxcb-shape0` `libxcb-shm0` `libxcb-sync1` `libxcb-xfixes0` `libxcb-xkb1` `libxkbcommon0` `libxkbcommon-x11-0` `libsm6` `libice6`；`libegl1` `libgles2` | 建不出窗口（`xcb` 插件加载失败） |
-| WebEngine 内核 | `libnss3` `libnspr4` `libevent-2.1-7` `libjpeg62-turbo` `libopus0` `libvpx7` `libwebp7` `libwebpdemux2` `libwebpmux3` `libexpat1` `libre2-9` `libsnappy1v5` `libminizip1` `libxml2` `libxslt1.1` `libpulse0` `libudev1` `libtiff6` | 浏览器页白屏 |
-| 媒体 | `libgstreamer1.0-0` `libgstreamer-plugins-base1.0-0` `gstreamer1.0-plugins-{base,good,bad,ugly}` `gstreamer1.0-libav` `libvlc5` `vlc-plugin-base` `ffmpeg` `libasound2` `pulseaudio-utils` | 视频黑屏 / 本地音乐没有标题封面 / 无声 |
-| 系统集成 | `nftables` `polkitd` `pkexec` `avahi-utils` `udisks2` `network-manager` `fonts-noto-cjk` `espeak-ng` `nodejs` `python3` `python3-pil` `python3-cryptography` | 出站白名单失效 / 改不了网络策略 / 中文变方框 / 语音无声 / 在线音乐不可用 |
-| 桌宠 | `openjdk-17-jdk-headless` `ffmpeg` `xvfb` | 桌宠“缺依赖，无法下载/切换模型” |
-| `Recommends` | `sqlcipher`（命令行工具，排障用） | 不影响运行 |
-
-`pkexec` 要单独说：Debian 12 把它从 `polkitd` 里拆出去了，只装 `polkitd` 时
-`net-policy-helper` 的两条提权链路 100% 失败，表现为“保存网络策略没反应”。
-
-### 2. 随包内置（源里没有，或版本必须固定）
-
-| 内容 | 位置 | 原因 |
-|---|---|---|
-| Qt 6.5.3 运行时 | `/opt/orange-pi-terminal/qt/` | Debian 12 只有 Qt 6.4，本项目基线是 6.5.3 |
-| `libsqlcipher`（amd64） | `lib/orange-pi-terminal/` | Ubuntu 没有 `libsqlcipher0` 包 |
-| `@neteaseapireborn/api` + 依赖 | `libexec/orange-pi-terminal/music-api/node_modules/` | npm 包不在 Debian 源 |
-| 终端自身二进制/库/资源/语音 | `/opt/orange-pi-terminal/` | 项目本体 |
-
-打包前必须存在 `pi_terminal/music_api/node_modules`（否则 `stage-deb.sh` 直接报错退出）：
-
-```sh
-./build_scripts/check_deps.sh              # 缺什么按提示补
-bash pi_terminal/scripts/install-music-api.sh
-```
-
-**不进包**：`pi_terminal/tests/media/*.mp4`（两个 1080p 回归素材，约 18 MB）。
-CMake 没给 `tests/` 写 install 规则，`stage-deb.sh` 另有一道 `find -name '*.mp4' -delete` 兜底。
-
-### 3. 运行时联网下载（不打包，目标机需能上网）
-
-| 内容 | 来源 | 说明 |
-|---|---|---|
-| 桌宠模型（`.atlas/.skel/.png`） | `raw.githubusercontent.com`（优先）；`api.github.com` 仅作提交查询回退 | 只下载所选角色，不下载整库；走 `pet` 通道 34008 |
-| Spine 转换 JAR（lwjgl / gdx / spine-libgdx） | `repo.maven.apache.org` | 哈希锁定在 `pi_terminal/tools/arkpets/runtime-lock.json` |
-
-两个 GitHub 域名都不通时桌宠下载会失败，但已下载的模型与内置角色不受影响。
-
-### 4. 打包前自检
-
-```sh
-./build_scripts/check_deps.sh                                      # 逐项 [ok]/[缺]
-dpkg-deb -c orange-pi-terminal_*.deb | grep -c '\.mp4$'            # 必须是 0
-dpkg-deb -c orange-pi-terminal_*.deb | grep node_modules | head    # 必须非空
-dpkg-deb -f orange-pi-terminal_*.deb Depends | tr ',' '\n' | grep -E 'vlc-plugin-base|pkexec|openjdk-17|ffmpeg'
-```
-
-`lintian` 对内置 Qt/私有库会报 `embedded-library` / `dir-or-file-in-opt`，
-已在 `debian/orange-pi-terminal.lintian-overrides` 里说明。
+`build_scripts/package_build.sh` 只生成 `~/orpi-builds/` 下的**本机调试目录**，故意不包含 Qt 运行时、
+systemd 单元、helper、Arkpets 脚本与 HyperVisor；它不能当作可分发成品。正式产物只有 `debian/` 打出的 deb。

@@ -526,7 +526,7 @@ bool HypervisorEngine::configureIdentity(const QString &stateDir, QString *error
     loadNightUsers();
     // 方案 §4.3：模型层可选；缺模型只告警，不影响规则路径。
     const QString modelsDir = qEnvironmentVariable("ORPI_HV_MODELS_DIR").trimmed().isEmpty()
-        ? QStringLiteral("/usr/share/orange-pi-terminal/models/shared_student")
+        ? QStringLiteral("/opt/orange-pi-terminal/share/orange-pi-terminal/models/shared_student")
         : qEnvironmentVariable("ORPI_HV_MODELS_DIR").trimmed();
     QString modelError;
     if (model_.load(modelsDir + QStringLiteral("/shared_student_int8.orpi"),

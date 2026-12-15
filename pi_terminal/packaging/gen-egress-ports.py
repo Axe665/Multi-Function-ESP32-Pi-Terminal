@@ -9,7 +9,10 @@
 import json, re, sys
 from pathlib import Path
 
-cfg = Path(sys.argv[1] if len(sys.argv) > 1 else "/home/raspberrypi/pi_debug/complex_qml_20261009/product-ble-hotspot-live-20261012.json")
+if len(sys.argv) < 2:
+    print("用法: orpi-gen-egress-ports.py <product.json> [输出文件]", file=sys.stderr)
+    raise SystemExit(2)
+cfg = Path(sys.argv[1])
 ports = set()
 try:
     data = json.loads(cfg.read_text())

@@ -374,12 +374,12 @@ target_link_libraries(terminal_core_base PUBLIC terminal_gate terminal_transport
 target_compile_definitions(terminal_core_base PRIVATE PI_PACKAGE_TOOL="${CMAKE_INSTALL_PREFIX}/libexec/orange-pi-terminal/package_tool.py")
 target_compile_definitions(terminal_core_base PRIVATE PI_MODULE_INSTALL_HELPER="${CMAKE_INSTALL_PREFIX}/libexec/orange-pi-terminal/module_install_helper.py")
 # helper / package_tool 的绝对路径在**配置期**就烘焙进二进制，polkit 策略同理。
-# deploy.sh 只用 --prefix /usr 安装、不改配置，两者不一致时 helper 会指向
-# /usr/local/...（历史事故：装到 /usr 后 polkit 找不到 helper，网络策略失效）。
-if(NOT CMAKE_INSTALL_PREFIX STREQUAL "/usr")
+# 安装前缀统一为 /opt/orange-pi-terminal（deb 是正式产物，deploy_pi.sh 同口径）。
+# deploy_pi.sh 不再用 --prefix 重定位到别的路径，避免 helper 路径对不上。
+if(NOT CMAKE_INSTALL_PREFIX STREQUAL "/opt/orange-pi-terminal")
     message(WARNING "CMAKE_INSTALL_PREFIX=${CMAKE_INSTALL_PREFIX}：net-policy-helper 与 "
-                    "package_tool 的路径会按此前缀烘焙；部署到 /usr 的构建必须配置 "
-                    "-DCMAKE_INSTALL_PREFIX=/usr，否则 helper 路径对不上。")
+                    "package_tool 的路径会按此前缀烘焙；正式构建/部署请配置 "
+                    "-DCMAKE_INSTALL_PREFIX=/opt/orange-pi-terminal，否则 helper 路径对不上。")
 endif()
 # 开发者选项 → 测试模式：把构建目录与源码根烘焙进二进制。
 # 部署后应用在 /usr/bin 下找不到 CTestTestfile.cmake，测试列表会空/只剩脚本；
@@ -1671,8 +1671,20 @@ install(FILES packaging/orange-pi-net-proxy.service
         DESTINATION share/orange-pi-terminal/systemd COMPONENT TerminalRuntime)
 # net-egress.sh 是要被 root 直接执行的脚本：install(FILES) 会把它装成 0644，
 # 文档里的 `sudo …/net-egress.sh install <cgroup>` 就会 Permission denied。
+# 统一落在 /opt/orange-pi-terminal/libexec/orange-pi-terminal，与 systemd
+# 单元/ExecStart 引用的是同一路径（旧的 share/.../systemd 落点不再使用）。
+# 终端用户解析、net-proxy 目录准备与 egress 启动包装脚本也一并安装。
 install(PROGRAMS packaging/net-egress.sh
-        DESTINATION share/orange-pi-terminal/systemd COMPONENT TerminalRuntime)
+        packaging/orpi-terminal-user.sh
+        packaging/net-proxy-prepare.sh
+        packaging/orpi-egress-start.sh
+        packaging/orpi-wifi-failover.sh
+        DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/orange-pi-terminal COMPONENT TerminalRuntime)
+install(PROGRAMS packaging/gen-egress-ports.py
+        DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/orange-pi-terminal
+        RENAME orpi-gen-egress-ports.py COMPONENT TerminalRuntime)
+install(FILES packaging/redact-dict.txt
+        DESTINATION share/orange-pi-terminal COMPONENT TerminalRuntime)
 install(TARGETS net_policy_helper RUNTIME DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/orange-pi-terminal
         COMPONENT TerminalRuntime)
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/com.orangepi.terminal.network-policy.policy"

@@ -96,7 +96,7 @@ cmake --build --preset aarch64-pgo-use
 patchelf --set-rpath '$ORIGIN/../lib/orange-pi-terminal:/opt/qt653-arm64/lib' orange_pi_terminal
 patchelf --set-rpath '$ORIGIN:/opt/qt653-arm64/lib' lib/orange-pi-terminal/libterminal_*.so.1.0
 patchelf --set-rpath '$ORIGIN/../../lib/orange-pi-terminal:/opt/qt653-arm64/lib' \
-    /usr/libexec/orange-pi-terminal/module_worker
+    /opt/orange-pi-terminal/libexec/orange-pi-terminal/module_worker
 ```
 
 漏掉任一共享库都会出现 `symbol lookup error ... Qt_6_PRIVATE_API`（两套 Qt 混载）。

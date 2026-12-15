@@ -11,6 +11,8 @@
       免密边界与星火应用商店一致（store.spark-app.ssinstall.policy 那套）：
       安装时把本 action 装进 /usr/share/polkit-1/actions/，之后 pkexec 只对
       exec.path 指定的 helper 免密，也就是「只在安装时要一次 root」。
+      helper 本体在 /opt/orange-pi-terminal/libexec/orange-pi-terminal/，
+      exec.path 由 CMake 按安装前缀生成，统一落到 /opt。
 
       收紧的三条仍然都在：
         - allow_any=no      远程/任意会话一律拒绝；

@@ -37,9 +37,11 @@ StateDirectoryMode=0700
 
 # 模块库只读挂载；不挂 DB、不挂宿主配置文件。
 # 注意：DynamicUser 每次 UID 不同，因此这里不能用固定属主。
-ReadOnlyPaths=/usr/lib/orange-pi-terminal/modules /usr/local/lib/orange-pi-terminal/modules
+# 模块根统一为 /opt/orange-pi-terminal/lib/orange-pi-terminal/modules，
+# 与 CMake 安装目录、宿主 ConnectionManager 默认值、mt-hypervisor --modules-dir 一致。
+ReadOnlyPaths=/opt/orange-pi-terminal/lib/orange-pi-terminal/modules
 
-ExecStart=/usr/libexec/orange-pi-terminal/module_worker
+ExecStart=/opt/orange-pi-terminal/libexec/orange-pi-terminal/module_worker
 
 [Install]
 WantedBy=multi-user.target

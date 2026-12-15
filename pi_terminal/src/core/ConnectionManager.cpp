@@ -4,6 +4,7 @@
 #include "core/NetworkGate.h"
 #include "security/UserDatabase.h"
 #include "LaneGate.h"
+#include <QCoreApplication>
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <QFile>
@@ -18,6 +19,18 @@
 static qint64 now() { return QDateTime::currentMSecsSinceEpoch(); }
 
 namespace {
+// 安装树统一为 /opt/orange-pi-terminal：bin/ 与 libexec/orange-pi-terminal/
+// 的相对位置固定。编译期烘焙的绝对路径在构建前缀不一致时会失效，这里优先
+// 用相对可执行文件的 libexec，再回退到编译期路径。
+QString resolveLibexecTool(const QString &configured, const char *name)
+{
+    if (QFileInfo(configured).isExecutable()) return configured;
+    const QString relative = QCoreApplication::applicationDirPath()
+        + QStringLiteral("/../libexec/orange-pi-terminal/") + QLatin1String(name);
+    if (QFileInfo(relative).isExecutable()) return relative;
+    return configured;
+}
+
 // §E-12：超时集中在这里，改平台/链路不必全局搜数字。
 // 安装 helper（pkexec 复制 + 校验）是本地文件操作，30 s 远大于实测（<2 s），
 // 超时只用于兜底"pkexec 卡在授权对话框"，避免会话永久停在 installing_package。
@@ -1039,7 +1052,10 @@ void ConnectionManager::install(const QSharedPointer<Session> &s) {
             auto s = sessions_.value(id); if (s) { s->receiver = nullptr; state(s, "error", message); } receiver->deleteLater();
         });
         connect(receiver, &PackageReceiver::finished, this, [this, id](const QString &folder) { auto s = sessions_.value(id); if (s && !s->stopping) { s->incoming = folder; install(s); } });
-        receiver->start(config_.value("python").toString("python3"), config_.value("package_tool").toString(PI_PACKAGE_TOOL), config_.value("public_key").toString(), s->id);
+        receiver->start(config_.value("python").toString("python3"),
+                        resolveLibexecTool(config_.value("package_tool").toString(PI_PACKAGE_TOOL),
+                                           "package_tool.py"),
+                        config_.value("public_key").toString(), s->id);
         return;
     }
     s->progress = 10; state(s, "downloading_package", "正在下载并验证模块功能");
@@ -1076,7 +1092,9 @@ void ConnectionManager::install(const QSharedPointer<Session> &s) {
             finishInstall(s, verifiedPath);
             return;
         }
-        const QString helper = config_.value("module_install_helper").toString(PI_MODULE_INSTALL_HELPER);
+        const QString helper = resolveLibexecTool(
+            config_.value("module_install_helper").toString(PI_MODULE_INSTALL_HELPER),
+            "module_install_helper.py");
         if (!QFileInfo(helper).isExecutable()) {
             state(s, "error", "模块安装 helper 缺失或不可执行: " + helper);
             if (TransportPolicy::fromProfile(s->profile).packageNeedsHotspot()) releaseHotspot(s);
@@ -1085,14 +1103,14 @@ void ConnectionManager::install(const QSharedPointer<Session> &s) {
 #ifdef ORANGE_PI_TEST_PREINSTALLED
         // 仅测试构建：模块包已由测试部署放到只读模块目录，跳过安装 helper。
         if (s->profile.value("preinstalled").toBool()) {
-            finishInstall(s, QStringLiteral("/usr/lib/orange-pi-terminal/modules/%1").arg(s->id));
+            finishInstall(s, moduleRoot() + QStringLiteral("/%1").arg(s->id));
             return;
         }
 #endif
         // 磁盘上已是同一 package_id + version 的包：不再走 helper（避免每次
         // 重启都弹 root 认证，也防止 demo/旧包覆盖回去）。
         {
-            const QString installedDir = QStringLiteral("/usr/lib/orange-pi-terminal/modules/%1").arg(s->id);
+            const QString installedDir = moduleRoot() + QStringLiteral("/%1").arg(s->id);
             QFile installedFile(installedDir + QStringLiteral("/manifest.json"));
             QFile servedFile(verifiedPath + QStringLiteral("/manifest.json"));
             if (installedFile.open(QIODevice::ReadOnly) && servedFile.open(QIODevice::ReadOnly)) {
@@ -1143,7 +1161,9 @@ void ConnectionManager::install(const QSharedPointer<Session> &s) {
             "--module", QString::number(s->id),
             "--arch", QSysInfo::currentCpuArchitecture()});
     });
-    process->start(config_.value("python").toString("python3"), {config_.value("package_tool").toString(PI_PACKAGE_TOOL),
+    process->start(config_.value("python").toString("python3"),
+        {resolveLibexecTool(config_.value("package_tool").toString(PI_PACKAGE_TOOL),
+                            "package_tool.py"),
         s->incoming.isEmpty() ? "install" : "install-local", s->incoming.isEmpty() ? s->profile.value("package_url").toString() : s->incoming, config_.value("public_key").toString(),
         targetRoot,
         QString::number(s->id), QSysInfo::currentCpuArchitecture()});
@@ -1408,14 +1428,14 @@ QString ConnectionManager::moduleRoot() const
     QString root = config_.value("cache").toString();
     if (root.isEmpty())
         root = qEnvironmentVariable("ORANGE_PI_MODULE_ROOT",
-                                    QStringLiteral("/usr/lib/orange-pi-terminal/modules"));
+                                    QStringLiteral("/opt/orange-pi-terminal/lib/orange-pi-terminal/modules"));
     // ProtectHome=yes 下 worker 看不到用户 home；配置误指向 home 时
     // 静默回落到系统目录，避免“签名通过但永远 LIBRARY_UNAVAILABLE”。
     const QString home = QFileInfo(QDir::homePath()).canonicalFilePath();
     if (!home.isEmpty() && root.startsWith(home + QLatin1Char('/'))
         && qEnvironmentVariableIntValue("ORANGE_PI_MODULE_INSTALL_LOCAL") != 1) {
         qWarning().noquote() << "module cache points into HOME; using system module root";
-        root = QStringLiteral("/usr/lib/orange-pi-terminal/modules");
+        root = QStringLiteral("/opt/orange-pi-terminal/lib/orange-pi-terminal/modules");
     }
     return root;
 }

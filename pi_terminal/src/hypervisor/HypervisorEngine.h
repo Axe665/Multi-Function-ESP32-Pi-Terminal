@@ -314,7 +314,7 @@ private:
     int clockJumps_ = 0;
     int backfilledRows_ = 0;
     QString auditPath_;
-    QString modulesDir_ = QStringLiteral("/usr/lib/orange-pi-terminal/modules");
+    QString modulesDir_ = QStringLiteral("/opt/orange-pi-terminal/lib/orange-pi-terminal/modules");
     // 边的 MQTT 地址：status 报 link 时按到它的实际出口接口判定。
     QString edgeMqttHost_;
     // module_id → (manifest mtime, schema)；模块升级后 mtime 变化会重新解析。

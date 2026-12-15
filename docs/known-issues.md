@@ -1,4 +1,4 @@
-# 已知问题与修复记录（2026-11-07，2026-12-04 增补）
+# 已知问题与修复记录（2026-11-07，2026-12-04 / 2026-12-15 增补）
 
 > 2026-12-04 审计后修订：编号 12 改为 8（1–8 连续），并补齐本次审计确认的未修项（9–15）。
 
@@ -23,26 +23,31 @@
 ## 3. worker 沙箱起不来（deb /opt 布局）
 
 - **现象**：`status=203/EXEC`，或应用静默降级为普通 QProcess（无隔离）。
-- **根因**：unit 固化了 `ExecStart=/usr/libexec/orange-pi-terminal/module_worker`，而 deb 把
-  worker 装在 `/opt/orange-pi-terminal/libexec/`；另外 polkit 规则只匹配 `raspberrypi`。
-- **修法**：deb 增加 `/usr/libexec/orange-pi-terminal/module_worker` 兼容链接；polkit 规则改为
-  “单位名 + 动作”限制下放行 `subject.local && subject.active`。
-- **验证**：普通用户 `systemctl start orange-pi-worker@proof` 成功，worker uid 61689、
-  `CapEff=0`、`NoNewPrivs=1`、`Seccomp=2`、netns 仅 lo、`AF_INET` 拒绝。
+- **根因**：旧 unit 固化 `ExecStart=/usr/libexec/orange-pi-terminal/module_worker`，而 deb
+  把 worker 装在 `/opt/orange-pi-terminal/libexec/`；README 旧方案还临时加过
+  `/usr/libexec` 兼容链接，造成 `/opt` 与 `/usr` 两套混装。polkit 规则旧版也写死了用户名。
+- **修法（2026-12-15）**：统一 `/opt`；unit 改为
+  `ExecStart=/opt/orange-pi-terminal/libexec/orange-pi-terminal/module_worker`、
+  `ReadOnlyPaths=/opt/orange-pi-terminal/lib/orange-pi-terminal/modules`，删除 `/usr/libexec`
+  兼容链接；polkit 规则只按 unit 名与动作限制，放行 `subject.local && subject.active`，
+  不匹配固定用户名；`verify_install.sh` 检查真实 `ExecStart`、`ReadOnlyPaths` 与沙箱属性。
+- **验证**：`verify_install.sh` 的 `orange-pi-worker@.service` 属性检查；实机另可用
+  `systemctl start orange-pi-worker@proof` 观察 uid、netns 与 `AF_INET` 拒绝。
 
-## 4. 系统代理与应用自带代理冲突（升级遗留）
+## 4. 系统代理与应用自带代理冲突（已修，2026-12-15 口径）
 
-- **现象**：`/opt/.../network_proxy` 由 system unit 启动时，所有通道返回 `403 channel-off`。
-- **根因**：两条路径用**不同的策略文件**：
-  - system unit：`--policy /run/orpi-net-proxy/policy.json`（开机由主单元 `ExecStartPre` 写入的空策略，默认拒绝）；
-  - 应用自拉：`--policy /tmp/runtime-<user>/orange-pi-net-policy.json`（应用实时写入）。
+- **旧现象**：`/opt/.../network_proxy` 由 system unit 启动时，所有通道返回 `403 channel-off`。
+- **旧根因**：两条路径用**不同的策略文件**：system unit 用 `/run/orpi-net-proxy/policy.json`
+  （开机空策略），应用自拉用 `/tmp/runtime-<user>/orange-pi-net-policy.json`（实时写入）。
   应用检测到端口已占用后不再写 system 那份策略，于是 system 代理一直“全关”。
-- **修法（当前）**：deb 安装后**不要 enable** `orange-pi-net-proxy`，让应用自己拉代理；
-  从旧部署升级时执行 `sudo systemctl disable --now orange-pi-net-proxy`。
-- **待办**：若确实需要“代理先于应用启动”（无头场景），应让应用在检测到外部代理时把策略
-  推给它（例如写文件 + `SIGHUP`），而不是另起一个。
-- **验证**：禁用 system unit 后，`/opt` 代理带 `/tmp/runtime-...` 策略启动，
-  `34001→1.1.1.1 = 502`（放行、上游不可达）、`34002 = 403`（通道关闭）、私网/回环 403。
+- **现修法**：**系统级 net-proxy 保留常驻并作为唯一代理**。应用统一写
+  `/run/orpi-net-proxy/policy.json`（目录属主是实际终端用户，由 `net-proxy-prepare.sh`
+  在 `ExecStartPre` 以 root 创建，不用 RuntimeDirectory=）；应用启动探测 34001 已有代理
+  就不再自己拉第二个。deb postinst 与 `deploy_pi.sh` 都启用它，不再有
+  “deb 安装后不要 enable net-proxy”的建议。
+- **验证**：`systemctl is-active orange-pi-net-proxy`；`verify_install.sh` 检查
+  `/run/orpi-net-proxy` 的属主/权限（不是 world-writable）与运行时策略；旧文档的
+  `systemctl disable --now orange-pi-net-proxy` 已废弃。
 
 ## 5. 天气/时钟在 fake-IP 网络下 403
 
@@ -172,3 +177,30 @@
 - **状态**：**未修**；2026-12-06 只把注释改成与当前命令、当前测试状态一致的事实描述
   （UI 两条已改为绿基线表述），**没有改 CI 策略**。
 - **验证**：`grep -n -A6 '构建' .github/workflows/build-test.yml`。
+
+## 16. WiFi→有线故障切换默认禁用（2026-12-15）
+
+- **现象**：旧部署默认启用 `orpi-wifi-failover.service/timer`，WiFi 劣化时把上网切到 eth0。
+- **根因/口径**：终端日常不使用 eth0，eth0 只给 SSH 调试；把 eth0 当作正常联网路径与产品
+  语义冲突。模块网络也不得经 Pi 转发上公网，不能靠打开 AP 的 shared/NAT 来解决 Pi 上网。
+- **修法**：deb 仍随包安装 `orpi-wifi-failover.{service,timer}` 与脚本，但 **默认不 enable**；
+  postinst 明确 `disable` timer；`deploy_pi.sh` 也不再启用并会停用旧 timer；文档改为仅运维
+  显式启用才运行。AP/网络转发语义本次未改。
+- **验证**：`systemctl is-enabled orpi-wifi-failover.timer` 应为 disabled/static（取决于是否
+  曾被手工 enable）；`verify_install.sh` 不把它当作必须 active 的服务。
+
+## 17. Pi 3B 卡顿先看欠压降频（2026-12-15）
+
+- **现象**：界面整体卡顿，性能 HUD 显示 GPU 250 MHz、CPU 600 MHz。
+- **环境**：Raspberry Pi 3 Model B Rev 1.2；`/boot/firmware/config.txt` 已开 `dtoverlay=vc4-kms-v3d`，
+  `arm_freq=1200` / `core_freq=400` / `gpu_freq=300`。
+- **现场检查**：`vcgencmd get_throttled` 返回 `0x50005`（当前欠压 + 当前降频；同时有历史欠压/降频位），
+  `vcgencmd measure_clock arm` 只有 `600 MHz`，`dmesg` 有 `Undervoltage detected!`；温度约 51 °C，
+  不是过热降频。
+- **渲染状态**：`RENDER_PROBE ok GL_RENDERER VC4 V3D 2.1 GL_VERSION OpenGL ES 2.0 Mesa …`，
+  日志有 `render: QSG_RENDER_LOOP=threaded`；进程环境没有 `QT_QUICK_BACKEND=software`。
+  因此 Qt Quick 本身已走硬件 OpenGL ES 2.0，不是软件回退。WebEngine 的 `--disable-gpu`
+  只关 Chromium/浏览器的 GPU 进程，不影响 Qt Quick。
+- **处理**：换 5 V 2.5 A 以上的电源和足够粗的供电线，避免 USB 集线器/主机口供电；确认
+  `vcgencmd get_throttled` 回到 `0x0` 后再评估性能。不要通过改代码把 Qt Quick 切回 software 来「修」卡顿。
+- **验证**：`vcgencmd get_throttled`、`vcgencmd measure_clock arm`、`grep RENDER_PROBE`。

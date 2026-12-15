@@ -1,36 +1,143 @@
 #!/bin/sh
-# 安装后要做两件事：建运行期目录、启用需要开机自启的单元。
-# 干净机器上没有这些目录，而宿主与 worker 单元都写死了预期路径，缺了会直接失败。
+# 安装后：建目录、解析终端用户、创建 HyperVisor socket 组、启用系统级常驻单元。
+# 幂等；用户数据（/etc/orange-pi-terminal、/var/lib/orange-pi-terminal）不在这里删除。
 set -e
 
-# 模块安装根目录：宿主 ConnectionManager 与 worker 的 ReadOnlyPaths 都用这个路径。
-# 以前只有 deploy_pi.sh 会建，deb 装完是缺的 → 模块装不进、worker 起不来。
-install -d -m 755 /usr/lib/orange-pi-terminal/modules
-# 每个用户的数据根：导出报告、headless 运行、hypervisor 状态都落在这里。
-install -d -m 755 /var/lib/orange-pi-terminal
-install -d -m 700 /var/lib/orange-pi-terminal/users
-install -d -m 755 /var/lib/orange-pi-terminal/exports
-# 系统级配置目录（terminal.env、network-policy.json 的落点）。
-install -d -m 755 /etc/orange-pi-terminal
+PREFIX=/opt/orange-pi-terminal
+CONFIG_DIR=/etc/orange-pi-terminal
+STATE_DIR=/var/lib/orange-pi-terminal
+USER_HELPER="$PREFIX/libexec/orange-pi-terminal/orpi-terminal-user.sh"
 
-# 出站白名单脚本：orpi-egress.service 的 ExecStart 指向这个绝对路径。
-# 缺了它一旦 enable 服务就会失败，nft 兜底规则永远不生效。
-if [ -f /opt/orange-pi-terminal/libexec/orange-pi-terminal/net-egress.sh ]; then
-    install -D -m 755 /opt/orange-pi-terminal/libexec/orange-pi-terminal/net-egress.sh \
-        /usr/local/sbin/orpi-net-egress.sh
+# 清掉旧 deploy_pi.sh / 旧 deb 留在 /usr 的副本（只删无人管理的路径）。
+cleanup_legacy_file() {
+    _path=$1
+    [ -e "$_path" ] || [ -L "$_path" ] || return 0
+    if command -v dpkg-query >/dev/null 2>&1 && dpkg-query -S "$_path" >/dev/null 2>&1; then
+        return 0
+    fi
+    rm -f -- "$_path"
+}
+cleanup_legacy_dir() {
+    _dir=$1
+    [ -d "$_dir" ] || return 0
+    if command -v dpkg-query >/dev/null 2>&1; then
+        # 目录里还有 dpkg 管理的文件时交给 dpkg，不强行删除。
+        _owned=$(find "$_dir" \( -type f -o -type l \) -print0 2>/dev/null \
+            | xargs -0 -r dpkg-query -S 2>/dev/null | head -n 1 || true)
+        [ -z "$_owned" ] || return 0
+    fi
+    rm -rf -- "$_dir"
+}
+cleanup_stale_unit() {
+    _unit=$1
+    [ -f "$_unit" ] || return 0
+    if command -v dpkg-query >/dev/null 2>&1 && dpkg-query -S "$_unit" >/dev/null 2>&1; then
+        return 0
+    fi
+    # 只删内容仍指向旧 /usr 布局的部署副本，避免误删管理员的新覆盖。
+    if grep -qE '/usr/libexec/orange-pi-terminal|/usr/lib/orange-pi-terminal|/usr/local/sbin/orpi-|ExecStart=/usr/(bin|sbin)/' "$_unit" 2>/dev/null; then
+        rm -f -- "$_unit"
+    fi
+}
+
+# 先停掉旧系统级 file-daemon（新版只提供用户级单元），否则会留下 226/NAMESPACE。
+if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+    systemctl disable --now orange-pi-file-daemon.service >/dev/null 2>&1 || true
+fi
+
+# 旧 drop-in（10-policy-bootstrap.conf / 10-deb-paths.conf）在 /usr/lib 与 /etc 都可能残留，
+# 必须清掉，否则会覆盖新单元里的 ExecStartPre/ExecStart。
+for _dir in /usr/lib/systemd/system/orange-pi-net-proxy.service.d \
+            /usr/lib/systemd/system/orange-pi-file-daemon.service.d \
+            /etc/systemd/system/orange-pi-net-proxy.service.d \
+            /etc/systemd/system/orange-pi-file-daemon.service.d; do
+    rm -f "$_dir/10-policy-bootstrap.conf" "$_dir/10-deb-paths.conf" "$_dir/10-sdk-qt.conf"
+    rmdir "$_dir" 2>/dev/null || true
+done
+
+# 旧 deploy_pi.sh 装在 /usr 的可执行文件与目录。
+for _f in /usr/bin/orange_pi_terminal /usr/bin/network_proxy /usr/bin/orange-pi-file-daemon \
+           /usr/bin/terminal_kdf_worker /usr/bin/terminal_flite_zh \
+           /usr/bin/orange_pi_terminal_headless /usr/bin/mt-hypervisor \
+           /usr/libexec/orange-pi-terminal/module_worker /usr/libexec/orange-pi-terminal/hypervisord \
+           /usr/libexec/orange-pi-terminal/mt-hypervisor /usr/libexec/orange-pi-terminal/net-policy-helper \
+           /usr/local/sbin/orpi-net-egress.sh /usr/local/sbin/orpi-gen-egress-ports.py \
+           /usr/local/sbin/orpi-wifi-failover.sh /usr/local/sbin/orpi-headless-mock.sh; do
+    cleanup_legacy_file "$_f"
+done
+cleanup_legacy_file /usr/bin/mtcli
+cleanup_legacy_dir /usr/lib/orange-pi-terminal
+# 目标机不一定装 dpkg-dev（dpkg-architecture）；直接覆盖常见 multiarch 路径。
+for _ma in aarch64-linux-gnu x86_64-linux-gnu arm-linux-gnueabihf arm-linux-gnueabi riscv64-linux-gnu; do
+    cleanup_legacy_dir "/usr/lib/$_ma/orange-pi-terminal"
+done
+cleanup_legacy_dir /usr/libexec/orange-pi-terminal
+cleanup_legacy_dir /usr/share/orange-pi-terminal
+
+# 旧 deploy 把系统单元装在 /etc/systemd/system；新包统一放 /usr/lib/systemd/system。
+for _u in orange-pi-worker@.service orange-pi-net-proxy.service orange-pi-file-daemon.service \
+          orpi-egress.service orpi-wifi-failover.service orpi-wifi-failover.timer \
+          mt-hypervisor.service mt-hypervisor.socket orpi-headless.service; do
+    cleanup_stale_unit "/etc/systemd/system/$_u"
+done
+cleanup_legacy_file /etc/sysusers.d/mt-hypervisor.conf
+cleanup_legacy_file /etc/sysusers.d/hypervisord.conf
+
+# 目录与权限
+install -d -m 0755 "$PREFIX/lib/orange-pi-terminal/modules"
+install -d -m 0755 "$STATE_DIR"
+install -d -m 0700 "$STATE_DIR/users"
+install -d -m 0750 "$STATE_DIR/exports"
+install -d -m 0755 "$CONFIG_DIR"
+
+TERMINAL_USER=""
+if [ -r "$USER_HELPER" ]; then
+    # shellcheck disable=SC1090
+    . "$USER_HELPER"
+    TERMINAL_USER="$(orpi_terminal_user 2>/dev/null || true)"
+fi
+if [ -n "$TERMINAL_USER" ] && [ ! -s "$CONFIG_DIR/terminal-user" ]; then
+    printf '%s\n' "$TERMINAL_USER" > "$CONFIG_DIR/terminal-user"
+    chmod 0644 "$CONFIG_DIR/terminal-user"
+fi
+if [ -n "$TERMINAL_USER" ]; then
+    TERMINAL_GROUP="$(id -gn "$TERMINAL_USER" 2>/dev/null || echo "$TERMINAL_USER")"
+    chown "$TERMINAL_USER:$TERMINAL_GROUP" "$STATE_DIR/users" "$STATE_DIR/exports" 2>/dev/null || true
+fi
+
+# HyperVisor 的 socket 组（mt-hypervisor）与 terminal user 的组成员关系。
+if command -v systemd-sysusers >/dev/null 2>&1; then
+    systemd-sysusers /usr/lib/sysusers.d/mt-hypervisor.conf >/dev/null 2>&1 || true
+fi
+getent group mt-hypervisor >/dev/null 2>&1 || groupadd --system mt-hypervisor || true
+if [ -n "$TERMINAL_USER" ] && getent group mt-hypervisor >/dev/null 2>&1; then
+    usermod -aG mt-hypervisor "$TERMINAL_USER" >/dev/null 2>&1 || true
+fi
+if [ -f "$STATE_DIR/device-key" ]; then
+    chown root:mt-hypervisor "$STATE_DIR/device-key" 2>/dev/null || true
+    chmod 0640 "$STATE_DIR/device-key" 2>/dev/null || true
 fi
 
 if command -v systemctl >/dev/null 2>&1; then
-    # 用户态主程序：随图形会话启动。
-    systemctl --global enable pi-module-terminal.service >/dev/null 2>&1 || true
+    # 用户级：图形会话入口与 per-user file daemon。
+    systemctl --global enable pi-module-terminal.service orange-pi-file-daemon.service >/dev/null 2>&1 || true
+    # 系统级：net-proxy 是唯一代理；worker 是模板；HyperVisor socket；egress 两种架构都启用。
+    # wifi-failover 只保留文件，默认不 enable（eth0 只给 SSH 调试）。
+    for _u in orange-pi-net-proxy.service orpi-egress.service mt-hypervisor.socket mt-hypervisor.service; do
+        systemctl enable "$_u" >/dev/null 2>&1 || true
+    done
+    systemctl disable orpi-wifi-failover.timer >/dev/null 2>&1 || true
 
-    # 文件守护进程是常驻服务，装完就要能起来。
-    systemctl enable orange-pi-file-daemon.service >/dev/null 2>&1 || true
-
-    # net-proxy 与 orpi-egress 故意不 enable：策略为空时它们把所有出站流量拒光，
-    # 由用户在设置里显式开启联网权限后，再由 lower-level helper 拉起
-    # （见 docs/known-issues.md 与 verify_install.sh 的口径）。
-    systemctl daemon-reload >/dev/null 2>&1 || true
+    if [ -d /run/systemd/system ]; then
+        systemctl daemon-reload >/dev/null 2>&1 || true
+        for _u in orange-pi-net-proxy.service orpi-egress.service mt-hypervisor.socket mt-hypervisor.service; do
+            systemctl reset-failed "$_u" >/dev/null 2>&1 || true
+        done
+        systemctl restart orange-pi-net-proxy.service >/dev/null 2>&1 || true
+        systemctl restart orpi-egress.service >/dev/null 2>&1 || true
+        systemctl restart mt-hypervisor.socket >/dev/null 2>&1 || true
+        systemctl restart mt-hypervisor.service >/dev/null 2>&1 || true
+    fi
 fi
 
 exit 0

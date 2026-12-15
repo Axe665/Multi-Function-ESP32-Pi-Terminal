@@ -5,16 +5,18 @@
 // 默认 polkit 会要求交互式认证，无人值守的触屏终端无法弹认证框，导致
 // 模块加载报 WORKER_UNAVAILABLE / Interactive authentication required。
 //
-// 只放行这一个模板单元的 start/stop/restart，且只对该 kiosk 用户生效；
-// 不放行任意 unit，也不放行 enable/disable。
+// 只放行这一个模板单元的 start/stop/restart，不写死任何用户名：终端用户
+// 由 /etc/orange-pi-terminal/terminal-user 决定，Pi 与开发机可能不同。
+// 仍要求本地活动会话（subject.local && subject.active），不放行任意 unit，
+// 也不放行 enable/disable。
 //
-// 注意：不要加 subject.local / subject.active —— 从 ssh 或 sudo 出来的会话
-// 两者都可能为 false，规则会静默不生效（实测踩过）。
+// 注意：不要加 subject.local / subject.active 的等价条件之外的额外限制——
+// 从 ssh 或 sudo 出来的会话两者都可能为 false，规则会静默不生效（实测踩过）。
 polkit.addRule(function(action, subject) {
     if (action.id !== "org.freedesktop.systemd1.manage-units") return;
     var unit = action.lookup("unit");
     var verb = action.lookup("verb");
     if (!unit || unit.indexOf("orange-pi-worker@") !== 0) return;
     if (verb !== "start" && verb !== "stop" && verb !== "restart") return;
-    if (subject.user === "raspberrypi" || (subject.local && subject.active)) return polkit.Result.YES;
+    if (subject.local && subject.active) return polkit.Result.YES;
 });

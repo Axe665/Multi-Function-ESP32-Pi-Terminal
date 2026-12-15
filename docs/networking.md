@@ -59,7 +59,7 @@ gate 不会读写真实配置。
   把 action 的 `allow_active` 设成 `yes`（`allow_any`/`allow_inactive` 仍是 `no`），
   和星火应用商店 `store.spark-app.ssinstall.policy` 用的是同一套办法——安装时把策略文件
   装进 `/usr/share/polkit-1/actions/`，之后 `pkexec` 只对
-  `/usr/libexec/orange-pi-terminal/net-policy-helper` 免密。**root 只在安装那一次需要**。
+  `/opt/orange-pi-terminal/libexec/orange-pi-terminal/net-policy-helper` 免密。**root 只在安装那一次需要**。
   免密的能力上限被 helper 钉死：生产编译不接受 `--policy`（任意路径只存在于测试构建），
   入参 ≤64 KiB、必须是 JSON 对象、过 `NetworkPolicy::parse` 结构校验，只能写
   `/etc/orange-pi-terminal/network-policy.json` 这一个固定路径，不执行任何命令。
@@ -105,7 +105,7 @@ GStreamer ────┘
 | 通道 | 端口 | 接法 |
 | :--- | ---: | :--- |
 | `browser` | 34001 | Chromium 参数 `--proxy-server=http://127.0.0.1:34001`（`QQuickWebEngineProfile` 没有 proxy API，只能在 `main.cpp` 里启动前设）+ `--disable-quic` |
-| `music` | 34002 | `MusicService::setNetworkProxy()`，宿主注入 |
+| `music` | 34002 | `MusicService::setNetworkProxy()`，宿主注入；本机 Node 音乐 API 的每个请求再通过 `query.proxy` 让 API 自己的 axios 出站也走该通道（它在 app.slice 内直连会被出站规则拦掉） |
 | `tv` | 34003 | `souphttpsrc` 的 `proxy=` 属性 |
 | `qml` | 34004 | `QQmlEngine::setNetworkAccessManagerFactory()` 提供的 NAM 默认带代理；**只跟 Weather 开关** |
 | `timesync` | 34005 | `TimeSyncClient` 的独立 QNAM；只跟校时开关，关天气不再连坐校时 |
@@ -188,35 +188,38 @@ browser/music/tv/qml/timesync/updates/advice/pet 八项；每项只有
 - 只能看到 `CONNECT` 的 host:port，**看不到 URL 路径**（HTTPS 加密，不做 MITM）；
 - 不防同一登录用户下的恶意进程（同 UID）——系统级 nftables（`packaging/net-egress.sh`）
   负责 cgroup 白名单；worker 另有 `PrivateNetwork=yes` 沙箱；
-- 系统级规则落地前，代理本身是可以被绕过（直连）的，只是应用内没有这样的代码路径。
+- 如果 `orpi-egress` 未启用或尚未加载（例如用户尚未登录、app.slice 还不存在），代理本身
+  可以被绕过（直连），只是应用内没有这样的代码路径；`verify_install.sh` 会检查表是否实际加载。
 
-## 生产形态：代理作为 systemd 单元
+## 生产形态：代理作为系统级常驻单元（唯一代理）
 
-`pi_terminal/packaging/orange-pi-net-proxy.service`（模板；CMake 装到
-`share/orange-pi-terminal/systemd/`，需要管理员复制到 `/etc/systemd/system/` 并 enable）：
+`pi_terminal/packaging/orange-pi-net-proxy.service` 直接写 `/opt/orange-pi-terminal` 路径；
+deb 把它装到 `/usr/lib/systemd/system/` 并启用，`deploy_pi.sh` 装同一份文件到
+`/etc/systemd/system/` 并启用。**系统级 net-proxy 是唯一代理**：
 
 ```ini
 DynamicUser=yes                                    # 独立 UID
-RuntimeDirectory=orpi-net-proxy
-RuntimeDirectoryMode=0755                          # 目录 0755、policy.json 属主为终端用户 0644
-                                                   # （其他本机用户只读；同 UID 恶意进程仍可改写，见威胁模型）
-ExecStart=/usr/bin/network_proxy --policy /run/orpi-net-proxy/policy.json
+# 不用 RuntimeDirectory=orpi-net-proxy：DynamicUser 会在 ExecStartPre 之后
+# 把目录属主改回动态用户，宿主就写不了 policy.json。
+ExecStartPre=+/opt/orange-pi-terminal/libexec/orange-pi-terminal/net-proxy-prepare.sh
+ExecStart=/opt/orange-pi-terminal/bin/network_proxy --policy /run/orpi-net-proxy/policy.json
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 ```
+
+`net-proxy-prepare.sh` 按 `/etc/orange-pi-terminal/terminal-user` 解析实际终端用户（不写死
+UID 1000），把 `/run/orpi-net-proxy` 建成属主该用户、权限 0755，策略文件 0644；目录不是
+world-writable。策略文件缺失/为空时写合法空策略（version 5）。
 
 **为什么策略放在 `/run/orpi-net-proxy/` 而不是 `$XDG_RUNTIME_DIR`**：后者是 0700，
 独立 UID 的代理读不到。公共运行目录 + 0644 的文件是唯一不需要跨用户授权的做法。
 
 **主进程不再自己拉代理**：启动时先探测 34001，已有代理解就跳过
-（`net-proxy: already running on port 34001, not spawning another`）。
-否则两者会在同一个 cgroup 里，系统级规则会把代理也拦掉。
+（`net-proxy: already running on port 34001, not spawning another`），策略写同一份
+`/run/orpi-net-proxy/policy.json`。否则两者会在同一个 cgroup 里，系统级规则会把代理也拦掉。
 
-**开发机验证的限制**：本机 `DynamicUser` 起不来——`ExecStart` 在 `$HOME` 下（0700，
-临时 UID 进不去），且二进制链接的是 `$HOME` 里那套 Qt SDK，退到发行版自带的 Qt 6.4 就报
-`version Qt_6.5 not found`（项目基线是 6.5.3，部署侧不应再装 6.4）。所以开发机用「独立 cgroup + 同 UID」的 transient unit
-验证了链路（unit 在 `/system.slice/orpi-proxy-test.service`、app 探测复用、策略落到
-`/run/orpi-net-proxy/policy.json`）；**独立 UID 这一段标 NOT TESTED**，生产镜像里
-ExecStart 在系统前缀、链接目标机 Qt，不存在上述两个问题。
+**开发机同样按系统级完整安装**：模块沙箱、nft 出站白名单、系统级 net-proxy 在开发机也启用，
+旧的“开发机不启用 egress”口径已废弃；卸载时用 `apt remove/purge`（deb）或 deploy 的清理步骤，
+必须把 nft 表、服务、组与 `/run` 目录清干净。开发机需要系统 Qt 6.5.3 或使用 deb 自带 Qt。
 
 ## 系统级兜底（nftables）
 
@@ -227,8 +230,8 @@ ExecStart 在系统前缀、链接目标机 Qt，不存在上述两个问题。
 按 UID 拦会把这些一起断掉。cgroup 只覆盖终端自己的进程树。
 
 ```
-sudo pi_terminal/packaging/net-egress.sh install <cgroup 相对路径>
-sudo pi_terminal/packaging/net-egress.sh status|remove
+sudo /opt/orange-pi-terminal/libexec/orange-pi-terminal/net-egress.sh install <cgroup 相对路径>
+sudo /opt/orange-pi-terminal/libexec/orange-pi-terminal/net-egress.sh status|remove
 ```
 
 规则要点：
@@ -297,23 +300,36 @@ sudo pi_terminal/packaging/net-egress.sh status|remove
 - 开关只管**外网**。模块的 BLE/LAN、Pogo 串口不受影响（`NetworkGate` 注释第 1 条）。
 - 三态（接口就绪 / 模块链路 / 互联网可达）互不推导，界面上分开显示。
 
-### 开机加载与 cgroup 绑定（2026-11-07 修正）
+### 开机加载与 cgroup 绑定
 
-`net-egress.sh` 只负责装规则，不会自己开机执行。仓库现附
-`pi_terminal/packaging/orpi-egress.service`（`build_scripts/deploy_pi.sh` 会安装并 enable），
-开机把脚本装到 `/usr/local/sbin/orpi-net-egress.sh` 后加载一次。
+`net-egress.sh` 只负责装规则，不会自己开机执行。仓库附
+`pi_terminal/packaging/orpi-egress.service`，脚本本身与包装脚本都在
+`/opt/orange-pi-terminal/libexec/orange-pi-terminal/`：
+
+- ExecStart 调 `orpi-egress-start.sh`：它从 `/etc/orange-pi-terminal/terminal-user` 取实际
+  终端用户，生成 `user.slice/user-<uid>.slice/user@<uid>.service/app.slice`，等待该 cgroup
+  出现后再调 `net-egress.sh install <cgroup>`；
+- 不写死 `user-1000`，也兼容 Pi（Debian 12）与开发机（Ubuntu 24.04）不同的用户名/UID；
+- `Restart=on-failure` 让开机时用户 manager 晚启动的情况自动重试；`ExecStop` 调
+  `net-egress.sh remove` 删表；
+- deb postinst 与 `deploy_pi.sh` 在两种架构上都启用它。
 
 **绑 app.slice，不要绑具体 unit。** `nft` 的 `socket cgroupv2 ... "<path>"` 在加载时把
 路径解析成 **cgroup 实例 ID**：`pi-module-terminal.service` 每次重启都会重建 cgroup，
 旧规则绑在已消失的实例上，`nft list` 里路径会退化成数字，组内流量不再被拦——**静默失效**。
-因此单元绑定 `user.slice/user-1000.slice/user@1000.service/app.slice`（level 4），
-并在 `ExecStartPre` 里等该 slice 出现。
+因此单元绑定实际用户的 `app.slice`（level 4）。
 
-**引导策略写在主单元的 `ExecStartPre` 里，不要用 drop-in 写 `printf %s`。** `%s` 是
+**引导策略改为 `net-proxy-prepare.sh`，不要用 drop-in 写 `printf %s`。** `%s` 是
 systemd specifier（用户 shell），展开后策略文件会变成 9 字节的 `/bin/bash`，代理解析失败后
 `allowed=[]`，通道全拒。旧的 `orange-pi-net-proxy.service.d/10-policy-bootstrap.conf`
-已删除，引导逻辑折进 `packaging/orange-pi-net-proxy.service` 的 `ExecStartPre`
-（带 `+` 前缀，以 root 绕过沙箱；`printf "\42..."` 用八进制转义写合法 JSON）。
+已删除，`ExecStartPre` 调 `/opt/.../libexec/orange-pi-terminal/net-proxy-prepare.sh`
+（带 `+` 前缀，以 root 绕过沙箱；脚本用 `printf '{"channels":{},"version":5}'` 写合法 JSON）。
+
+### 有线故障切换默认关闭
+
+`orpi-wifi-failover.service/timer` 只保留文件、**默认不 enable**。终端日常不适用 eth0，
+eth0 只给 SSH 调试；把流量切到 eth0 不能作为正常联网方案。模块的 AP/网络转发语义不变：
+模块网络不经过 Pi 转发上公网，也不通过打开 AP shared/NAT 解决 Pi 上网。
 
 ---
 
@@ -331,3 +347,8 @@ systemd specifier（用户 shell），展开后策略文件会变成 9 字节的
   `setAdviceAllowedFromUi()` 已从 `NetworkGate` 删除，正文改为「只有落盘这一条路」；
   代理引导从已删除的 `10-policy-bootstrap.conf` 改为主单元 `ExecStartPre`，
   顺带把其中的 `version` 从 4 改成 5。
+
+- **2026-12-15**：统一 `/opt` 布局。system 级 net-proxy 唯一且常驻；`ExecStartPre`
+  改调 `net-proxy-prepare.sh`，按 `terminal-user` 解析属主；`orpi-egress-start.sh` 按实际
+  终端用户 UID 生成 cgroup、两种架构默认启用；旧“开发机不启用 egress”口径废弃；
+  file-daemon 改为用户级单元；wifi-failover 默认禁用（eth0 只给 SSH）。

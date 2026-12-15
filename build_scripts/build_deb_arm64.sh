@@ -4,6 +4,10 @@
 # Qt 6.5.3 aarch64 是项目自编译的产物（toolchain/qt-6.5.3-aarch64/），
 # Debian 源里没有 → 必须随包带，不能让安装时去拉。
 #
+# 目标发行版是 Debian 12 arm64。库依赖应由 Debian 12 的 dpkg-shlibdeps 生成；
+# 若在其它发行版交叉构建，请使用 Debian 12 的 sysroot/chroot，避免把宿主
+# （例如 Ubuntu 24.04）的版本化包名写进 arm64 包的 Depends。
+#
 # 需要四件套（可用环境变量覆盖，默认取 toolchain/ 布局）：
 #   ORPI_SYSROOT    Debian 12 aarch64 sysroot
 #   ORPI_QT_PREFIX  Qt 6.5.3 aarch64 开发树（构建期 find_package 用）
@@ -50,6 +54,20 @@ if [ ! -d "$ORPI_QT_PREFIX/plugins" ] || [ ! -d "$ORPI_QT_PREFIX/qml" ]; then
         [ -d "$ORPI_QT_PREFIX/$d" ] || cp -a "$RUNTIME_ROOT/$d" "$ORPI_QT_PREFIX/"
     done
     rm -rf "$TMP_QT"
+fi
+
+# 在线音乐：API 的 Node 依赖必须随包/随部署安装。这里只检查依赖是否已安装，
+# 缺了就调用项目统一的 npm ci 脚本；不允许静默产出“音乐页 API 没加载”的包。
+MUSIC_API="$ROOT/pi_terminal/music_api"
+if [ ! -d "$MUSIC_API/node_modules/@neteaseapireborn/api" ]; then
+    if command -v npm >/dev/null 2>&1; then
+        echo "音乐 API 依赖缺失，执行 install-music-api.sh…"
+        bash "$ROOT/pi_terminal/scripts/install-music-api.sh"
+    else
+        echo "缺少音乐 API 依赖（$MUSIC_API/node_modules），且找不到 npm。" >&2
+        echo "请先安装 Node.js/npm 并执行：bash pi_terminal/scripts/install-music-api.sh" >&2
+        exit 1
+    fi
 fi
 
 cd "$ROOT"

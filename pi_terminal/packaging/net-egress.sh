@@ -8,9 +8,11 @@
 # 两者同 cgroup 的话规则会把代理也拦掉。所以代理跑在独立 systemd 单元里
 # （见 docs/networking.md「系统级兜底」）。
 #
-# 用法：
-#   sudo ./net-egress.sh install system.slice/pi-module-terminal.service
-#   sudo ./net-egress.sh install user.slice/user-1000.slice/user@1000.service/app.slice
+# 用法（生产由 orpi-egress-start.sh 按实际终端用户 UID 生成 cgroup 路径）：
+#   sudo /opt/orange-pi-terminal/libexec/orange-pi-terminal/net-egress.sh install <cgroup>
+#   sudo /opt/orange-pi-terminal/libexec/orange-pi-terminal/net-egress.sh status
+#   sudo /opt/orange-pi-terminal/libexec/orange-pi-terminal/net-egress.sh remove
+# 例：用户为 alice → user.slice/user-$(id -u alice).slice/user@$(id -u alice).service/app.slice
 #
 # 注意：nft 的 socket cgroupv2 绑定的是 **cgroup 实例**，不是路径字符串。
 # 绑到具体 unit（如 .../pi-module-terminal.service）时，unit 一重启 cgroup 重建，
@@ -52,8 +54,8 @@ install)
     # 参数会被插值进 nft 规则文本（heredoc），必须校验字符集，
     # 否则 `sudo ./net-egress.sh install 'x"; add rule ...'` 可注入任意 nft 规则（F-07）。
     # 字符集取 systemd unit 名 + cgroup 路径的合法子集：字母数字与 . _ / @ : -。
-    # 必须保留 @（user@1000.service）与 :（unit 名允许），否则本文件第 13 行的
-    # 文档示例 `user.slice/.../user@1000.service/app.slice` 会被自己拒掉。
+    # 必须保留 @（user@<uid>.service）与 :（unit 名允许），否则上方用法里的
+    # 文档示例 `user.slice/user-<uid>.slice/user@<uid>.service/app.slice` 会被自己拒掉。
     if [[ ${#cgroup} -gt 512 ]] || [[ ! "$cgroup" =~ ^[A-Za-z0-9._/@:-]+$ ]] || [[ "$cgroup" == *..* ]]; then
         echo "非法 cgroup 路径：$cgroup（只允许字母数字与 . _ / @ : -，不含 ..，长度 <= 512）" >&2
         exit 1

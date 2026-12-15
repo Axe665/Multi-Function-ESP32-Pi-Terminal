@@ -1,13 +1,18 @@
 #!/usr/bin/env bash
-# 打包一份可分发的本机成品：~/orpi-builds/<时间戳>-<短 commit>/
+# 本机开发用调试目录：~/orpi-builds/<时间戳>-<短 commit>/
 #
-# 每轮任务收尾都跑这个，用户拿到目录直接运行，不依赖构建目录。
+# 注意：这不是正式发布产物，也不是可安装包。正式产物是 deb
+# （debian/ + build_scripts/build_deb*.sh），安装前缀统一 /opt/orange-pi-terminal。
+# 本脚本只复制部分构建产物/QML 便于在本机调试，刻意不包含 Qt 运行时、
+# systemd 单元、helper、模块安装工具、Arkpets 转换脚本与 HyperVisor；
+# 不要把它当成可分发/可部署的完整安装。
+#
 # 目录结构必须与二进制的 RUNPATH 对齐（$ORIGIN/lib/orange-pi-terminal），
 # 否则换台机器/换个目录就报 "error while loading shared libraries"。
 #
 # 用法：
-#   ./build_scripts/package_build.sh              # x86_64 成品
-#   ./build_scripts/package_build.sh --pi         # 额外打 aarch64 包（需要交叉工具链）
+#   ./build_scripts/package_build.sh              # x86_64 调试目录
+#   ./build_scripts/package_build.sh --pi         # 额外放 aarch64 调试二进制
 #
 # 构建目录默认 pi_terminal/build-x86（现役），可用 ORPI_BUILD_DIR 覆盖。
 set -euo pipefail
@@ -55,6 +60,7 @@ cat > "$dest/BUILD.txt" <<EOF
 commit:   $(git rev-parse HEAD)
 date:     $(date -Iseconds)
 platform: linux-x86_64 (Qt 6.5.3 SDK)
+note:     开发调试目录，非正式产物；正式安装包用 debian/ 构建的 deb
 run:      cd "$dest" && ./orange_pi_terminal --window-size 1024x600
 EOF
 

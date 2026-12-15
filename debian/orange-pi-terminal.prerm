@@ -1,6 +1,33 @@
 #!/bin/sh
+# 卸载前：停服务、删 nft 表、清运行时目录；保留 /etc 与 /var/lib 数据（purge 才删）。
 set -e
-if [ "$1" = remove ] && command -v systemctl >/dev/null 2>&1; then
-    systemctl --global disable pi-module-terminal.service >/dev/null 2>&1 || true
-fi
+
+PREFIX=/opt/orange-pi-terminal
+
+case "$1" in
+    remove|deconfigure)
+        # 先删 nft 表，避免包文件被删后规则仍留在内核里。
+        if [ -x "$PREFIX/libexec/orange-pi-terminal/net-egress.sh" ]; then
+            "$PREFIX/libexec/orange-pi-terminal/net-egress.sh" remove >/dev/null 2>&1 || true
+        fi
+        if command -v nft >/dev/null 2>&1; then
+            nft delete table inet orpi_egress >/dev/null 2>&1 || true
+        fi
+        if command -v systemctl >/dev/null 2>&1; then
+            systemctl --global disable pi-module-terminal.service orange-pi-file-daemon.service >/dev/null 2>&1 || true
+            for _u in orange-pi-net-proxy.service orpi-egress.service mt-hypervisor.socket \
+                      mt-hypervisor.service orange-pi-file-daemon.service orpi-wifi-failover.timer; do
+                systemctl disable --now "$_u" >/dev/null 2>&1 || true
+            done
+            if [ -d /run/systemd/system ]; then
+                systemctl daemon-reload >/dev/null 2>&1 || true
+            fi
+        fi
+        rm -rf /run/orpi-net-proxy /run/mt-hypervisor
+        ;;
+    upgrade)
+        # 升级不打断现有会话；由 postinst 重载。
+        ;;
+esac
+
 exit 0

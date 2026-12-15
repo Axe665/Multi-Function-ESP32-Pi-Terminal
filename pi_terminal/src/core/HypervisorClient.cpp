@@ -42,10 +42,21 @@ QString defaultBinary()
 {
     const QString override = qEnvironmentVariable("ORANGE_PI_HYPERVISORD").trimmed();
     if (!override.isEmpty()) return override;
-    const QString sibling = QCoreApplication::applicationDirPath() + QStringLiteral("/hypervisord");
-    if (QFileInfo::exists(sibling)) return sibling;
-    const QString installed = QStringLiteral("/usr/libexec/orange-pi-terminal/hypervisord");
-    if (QFileInfo::exists(installed)) return installed;
+    // 安装布局统一 /opt/orange-pi-terminal：
+    //   bin/ → ../libexec/orange-pi-terminal/mt-hypervisor
+    // 同时保留构建树 sibling（开发直接跑 build 目录）与旧名 hypervisord 兼容。
+    const QString appDir = QCoreApplication::applicationDirPath();
+    const QStringList candidates{
+        appDir + QStringLiteral("/../libexec/orange-pi-terminal/mt-hypervisor"),
+        appDir + QStringLiteral("/../libexec/orange-pi-terminal/hypervisord"),
+        appDir + QStringLiteral("/mt-hypervisor"),
+        appDir + QStringLiteral("/hypervisord"),
+        QStringLiteral("/opt/orange-pi-terminal/libexec/orange-pi-terminal/mt-hypervisor"),
+        QStringLiteral("/opt/orange-pi-terminal/libexec/orange-pi-terminal/hypervisord"),
+    };
+    for (const QString &candidate : candidates) {
+        if (QFileInfo(candidate).isExecutable()) return candidate;
+    }
     return {};
 }
 }  // namespace
@@ -1532,7 +1543,7 @@ void HypervisorClient::persistRecordAdvice(const QJsonObject &result)
 
 QString HypervisorClient::modelStatus() const
 {
-    // 端侧文案模型（advice-270m）优先：deploy 在 /opt，deb 在 /usr/share，
+    // 端侧文案模型（advice-270m）优先，安装前缀统一 /opt/orange-pi-terminal；
     // ORPI_ADVICE_TEXT_DIR 可覆盖。有任一 gguf 就认为「端侧模型就绪」，
     // 不再依赖 shared_student（ONNX）是否存在。
     const QString envDir = qEnvironmentVariable("ORPI_ADVICE_TEXT_DIR").trimmed();
@@ -1540,15 +1551,15 @@ QString HypervisorClient::modelStatus() const
     if (!envDir.isEmpty()) {
         adviceDirs.append(envDir);
     } else {
-        adviceDirs << QStringLiteral("/opt/orange-pi-terminal/share/orange-pi-terminal/models/advice-270m")
-                   << QStringLiteral("/usr/share/orange-pi-terminal/models/advice-270m");
+        adviceDirs << QStringLiteral("/opt/orange-pi-terminal/share/orange-pi-terminal/models/advice-270m");
     }
     for (const QString &dir : adviceDirs) {
         if (!dir.isEmpty() && !QDir(dir).entryList({QStringLiteral("*.gguf")}, QDir::Files).isEmpty())
             return QStringLiteral("full");
     }
     // 没有文案模型时退回 shared_student 的旧口径（base/head）。
-    const QString studentDir = QStringLiteral("/usr/share/orange-pi-terminal/models/shared_student");
+    const QString studentDir =
+        QStringLiteral("/opt/orange-pi-terminal/share/orange-pi-terminal/models/shared_student");
     const bool student = QFileInfo::exists(studentDir + QStringLiteral("/shared_student_int8.orpi"));
     if (!student) return QStringLiteral("missing");
     return QStringLiteral("base");

@@ -1,24 +1,23 @@
 [Unit]
 Description=Orange Pi Terminal per-user file API daemon
-Documentation=file:///usr/share/doc/orange-pi-terminal/files-api.md
+Documentation=file:///opt/orange-pi-terminal/share/doc/orange-pi-terminal/files-api.md
 
 [Service]
 Type=simple
-# 交互式宿主会自己生成 0600 token、拉起 per-user 实例（见 FileApiBroker）。
-# 系统级实例用于无人值守终端与部署验收：没有现成 token 时自生成一个，
-# 保证单元能 active；它只监听本机 Unix socket，路径白名单仍由 daemon 代码校验。
-# ProtectSystem=strict 下 /run 本身只读，所以用 RuntimeDirectory 拿可写目录。
-RuntimeDirectory=orange-pi-file
-RuntimeDirectoryMode=0755
-ExecStartPre=/bin/sh -c 'test -s %t/orange-pi-file/token || (umask 022 && head -c 32 /dev/urandom | od -An -tx1 | tr -d " \n" > %t/orange-pi-file/token)'
-ExecStart=/usr/bin/orange-pi-file-daemon --socket=%t/orange-pi-file/socket --token-file=%t/orange-pi-file/token
+# 用户级单元：socket/token 都在终端自己的 $XDG_RUNTIME_DIR（%t）下，
+# 与宿主 FileApiBroker 实际查找的路径一致：
+#   %t/orange-pi-file.sock 与 %t/orange-pi-file.token
+# 不再装系统级实例：系统级 daemon 的 %t 是 /run，且 SO_PEERCRED 会拒绝
+# 不同 UID 的宿主（FileDaemonServer::onNewConnection），装了也用不上，
+# 开机还会因 /run/user/<uid> 不存在而报 226/NAMESPACE。
+# 交互式宿主会先自生成 0600 token 再拉起本单元；这里为自动启动兜底。
+ExecStartPre=/bin/sh -c 'test -s %t/orange-pi-file.token || (umask 077 && head -c 32 /dev/urandom | od -An -tx1 | tr -d " \n" > %t/orange-pi-file.token)'
+ExecStart=/opt/orange-pi-terminal/bin/orange-pi-file-daemon --socket=%t/orange-pi-file.sock --token-file=%t/orange-pi-file.token
 Restart=on-failure
 RestartSec=1
-# 家目录只读；仅本应用的 apps 数据目录可写，敏感目录由 daemon 代码拒绝。
+# 家目录只读之外的可写面：仅本应用导出目录可由 HyperVisor 文件 API 写入。
 ProtectSystem=strict
-ProtectHome=read-only
-# 系统级实例的 %h 是 /root；目录不存在时不要让单元起不来。
-ReadWritePaths=-%h/.local/share/orange-pi-terminal/apps
+ReadWritePaths=-/var/lib/orange-pi-terminal/exports
 PrivateTmp=yes
 NoNewPrivileges=yes
 RestrictAddressFamilies=AF_UNIX

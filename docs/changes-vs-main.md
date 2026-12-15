@@ -58,10 +58,11 @@
   `openjdk-17-jdk-headless`、`xvfb`。
 - `stage-deb.sh`：修掉引用不存在的 drop-in 导致 `set -e` 当场退出；Qt 解包同时接受
   单文件 `.tar.zst` 与分卷 `.part*`；新增 `*.mp4` 清除兜底（测试素材不进包）。
-- `postinst` 建 `/usr/lib/orange-pi-terminal/modules`、`/var/lib/orange-pi-terminal/{users,exports}`、
-  `/etc/orange-pi-terminal`，安装 `net-egress.sh` 到 `/usr/local/sbin/orpi-net-egress.sh`，
-  启用 `pi-module-terminal.service` 与 `orange-pi-file-daemon.service`；
-  `net-proxy` 与 `orpi-egress` **故意不 enable**。
+- `postinst` 建 `/opt/orange-pi-terminal/lib/orange-pi-terminal/modules`、
+  `/var/lib/orange-pi-terminal/{users,exports}`、`/etc/orange-pi-terminal`，解析终端用户并写
+  `terminal-user`，清理旧 `/usr` 残留；全局启用用户单元 `pi-module-terminal.service` 与
+  `orange-pi-file-daemon.service`，启用系统级 `net-proxy`、`orpi-egress`、`mt-hypervisor.socket`；
+  `orpi-wifi-failover.timer` 只装不启用。
 - `network_proxy` 补 `INSTALL_RPATH`（独立单元启动，缺 RUNPATH 会 `status=127` 反复重启）。
 
 ## 5. 文档、技能与第三方
