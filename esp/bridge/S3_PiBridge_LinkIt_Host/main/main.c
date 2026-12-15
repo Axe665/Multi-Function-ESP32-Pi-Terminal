@@ -100,16 +100,11 @@ typedef struct {
     linkit_state_t last_linkit_state;
     linkit_flow_state_t last_wired;
     bool logged_wired;
-    /* 绑定代次计数器：每次 detach 之后 +1。
-     * Pi 的 SlotRouter::release() 会把当前代次 retire 掉；如果重新 attach 还用
-     * 同一个 generation，就会被 isRetired() 判成 STALE_GENERATION，模块永远连不回来
-     * （只能重启桥板换 boot_id）。只有换代次才能重新绑定。 */
+    /* 绑定代次计数器：新链路真正建立（WIRED 上升沿）时 +1，
+     * detach 成功发出后再 +1，为下一次插入准备新代次。
+     * detach 自身必须携带当前绑定的代次（Pi SlotRouter::release 要求相等），
+     * 所以不能在发 detach 前先递增；也不能用 30 秒定时器搅动在线绑定的代次。 */
     uint32_t gen_seq;
-    /* 数据面断开（data_lost）不会引起 DET 变化，但 Pi 端 session 会 release
-     * 掉当前代次。这里每 30 秒强制换一次代次兜底，保证最坏半分钟内一定能
-     * 重新绑定，而不是永久卡在 STALE_GENERATION。 */
-    TickType_t last_gen_bump_tick;
-    bool det_prev_low;
 } bridge_slot_t;
 
 #define BRIDGE_SLOT_COUNT 2
@@ -271,12 +266,12 @@ static bool pbr_send_frame(uint8_t kind, const char *json)
         char generation[33];
         pbr_secure_boot_id_hex32(boot_id);
         pbr_secure_session_id_hex(session_id);
-        /* 每槽独立代次：用桥板 boot_id，但最后一位换成槽号。两槽同代次会让
+        /* 每槽独立代次：boot_id 前缀 + 槽号 + 代次计数器。两槽同代次会让
          * Pi 的 SlotRouter 判成「同一代次声称两台设备」→ Conflict 全拒。 */
-        /* generation = boot_id 前 8 位 + 槽号(6 hex) + 代次计数器(17 hex)，共 31 位 hex。
-         * 前 8 位必须等于 boot_id4（Pi 侧逐字节比对）；后段带槽号和代次，
-         * 保证 detach 之后重新 attach 一定换新代次 —— 否则 Pi 的 SlotRouter
-         * 会把已 retire 的旧代次判成 STALE_GENERATION，模块再也连不回来。 */
+        /* generation = boot_id 前 8 位 + 槽号(6 hex) + 代次计数器(18 hex)，共 32 位 hex。
+         * 前 8 位必须等于 boot_id4（Pi 侧逐字节比对）；后段带槽号和代次。
+         * 每次新链路/detach 成功后换代次；detach 自身必须用发出时的当前代次，
+         * 否则 Pi 的 SlotRouter::release() 会判 GENERATION_MISMATCH。 */
         const int tx_slot = g_active ? g_active->slot_id : 0;
         memcpy(generation, boot_id, 8);
         snprintf(generation + 8, sizeof(generation) - 8, "%06x%018lx",
@@ -422,11 +417,11 @@ static bool pbr_send_link_event(bool attached, uint8_t module_id)
         if (!ok) return false;
         ESP_LOGI(TAG, "link event attach module=0x%02X instance=%s len=%u authenticated=%d",
                  peer_id, instance, (unsigned)used, (int)pbr_secure_authenticated());
-        /* 代次只在「真正重新建立连接」时递增（WIRED 上升沿、DET 拔插、30 s 兜底），
-         * 见 pump_slot。这里不再每次 attach 都换代次：周期性 announce 每 3 秒一轮，
-         * 若每轮都换代次，Pi 端会以为是一个全新会话，lane gate 每 3 秒失效一次，
-         * 业务数据被反复判「target lane not re-authenticated」，
-         * 表现为 TRANSPORT_SECURITY_REQUIRED 刷屏。 */
+        /* 代次只在「真正重新建立连接」时递增（WIRED 上升沿，以及 detach 成功
+         * 发出后为下一次插入预备），见 pump_slot。这里不每次 attach 都换代次：
+         * 周期性 announce 每 3 秒一轮，若每轮都换代次，Pi 端会以为是一个全新会话，
+         * lane gate 每 3 秒失效一次，业务数据被反复判
+         * 「target lane not re-authenticated」，表现为 TRANSPORT_SECURITY_REQUIRED 刷屏。 */
         return pbr_send_frame(1, json);
     }
 
@@ -723,11 +718,9 @@ static void pump_slot(bridge_slot_t *slot)
     const linkit_state_t linkit_state = linkit_ctx_get_state(ctx);
     if (linkit_state != slot->last_linkit_state) {
         if (linkit_state == LINKIT_STATE_WIRED && slot->last_linkit_state != LINKIT_STATE_WIRED) {
-            /* 每次链路真正建立都换一个绑定代次。
-             * Pi 的 SlotRouter::release() 会把 detach 时的代次 retire 掉，
-             * 重连还用旧代次就会被判 STALE_GENERATION 永远连不回来。
-             * 用 WIRED 边沿递增而不是"detach 发送成功"，是因为 detach 帧可能
-             * 因为认证未就绪/串口忙而发不出去，那样计数器就不会前进 —— 实测踩到过。 */
+            /* 每次链路真正建立都换一个绑定代次，让新插入/重握手的 attach
+             * 不会复用上一轮的代次。detach 帧使用发出时的当前绑定代次，
+             * 发出成功后才再递增（见 pump_slot 的 detach 分支）。 */
             slot->gen_seq++;
             ESP_LOGI(TAG, "slot%d wired established, binding gen_seq=%lu",
                      slot->slot_id, (unsigned long)slot->gen_seq);
@@ -762,14 +755,6 @@ static void pump_slot(bridge_slot_t *slot)
     const bool linkit_wired = status_valid
         && status.wired_state == LINKIT_FLOW_S4_DUAL_MODE_RUNTIME;
     const bool det_low = gpio_get_level((gpio_num_t)ctx->config.det.gpio_num) == 0;
-    /* DET 拔出边沿立刻换代次：拔插是最常见的重连场景，不能等 30 秒兜底。
-     * 注意这里不依赖 detach 帧是否发送成功 —— 认证未就绪时 detach 会被丢弃。 */
-    if (slot->det_prev_low && !det_low) {
-        slot->gen_seq++;
-        ESP_LOGI(TAG, "slot%d det removed, binding gen_seq=%lu",
-                 slot->slot_id, (unsigned long)slot->gen_seq);
-    }
-    slot->det_prev_low = det_low;
     /* 接触判定以 DET 为唯一权威：DET 配了内部上拉，模块拔掉必然读高。
      * 原来写的是 det_low || linkit_wired，两个条件互相支撑 —— WIRED 状态不退，
      * contact_present 就恒为 true，下面 detach 分支的 !contact_present 永远不成立，
@@ -791,12 +776,6 @@ static void pump_slot(bridge_slot_t *slot)
     }
     const bool attached = contact_present && (slot->pbr_attached || linkit_wired);
     const TickType_t pbr_now = xTaskGetTickCount();
-    /* 兜底：数据面断开（data_lost）不会改变 DET，但 Pi 端会 release 掉当前代次，
-     * 之后同代次的 attach 全被判 STALE_GENERATION。每 30 秒换一次代次。 */
-    if ((pbr_now - slot->last_gen_bump_tick) >= pdMS_TO_TICKS(30000)) {
-        slot->last_gen_bump_tick = pbr_now;
-        slot->gen_seq++;
-    }
     if (contact_present) slot->removal_since = 0;
     else if (!slot->removal_since) slot->removal_since = pbr_now;
     if (!contact_present) {
@@ -828,6 +807,10 @@ static void pump_slot(bridge_slot_t *slot)
                (pbr_now - slot->removal_since) >= pdMS_TO_TICKS(100)) {
         if (pbr_send_link_event(false, slot->pbr_module_id)) {
             slot->pbr_attached = false; s_contact_attached = false;
+            // detach 已经用当前绑定代次发出；现在才为下一次插入准备新代次。
+            slot->gen_seq++;
+            ESP_LOGI(TAG, "slot%d detach sent, next binding gen_seq=%lu",
+                     slot->slot_id, (unsigned long)slot->gen_seq);
         }
     }
 

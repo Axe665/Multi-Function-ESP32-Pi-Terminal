@@ -148,3 +148,37 @@ Module session state: 80 pogo-device-test attached 检测到模块，Host 已完
 
 不应再出现 `STALE_GENERATION`、`INVALID_MESSAGE`、`CONFLICT`。
 拔掉模块后应当在 1 s 内看到 `Module session state: … data_lost` 或 detach 事件。
+
+## 2026-12-15 补修：detach 路由、代次与 error 恢复
+
+12-14 的修复之后，实机又出现“无线数据正常，但模块卡在连接失败，重插/换槽不恢复”。继续排查后确认是三条仍在生效的缺陷：
+
+1. **Pi 的 detach 永远跳过 `SlotRouter::release()`**：桥板 detach 载荷按
+   `pbr-secure-v1 §4.3` 只带 `slot_id` + `binding_generation`，不带 `device_id`；
+   Pi 的 `slotPositionOf()` 却要求 `device_id` 非空，`position.valid()` 恒为 false。
+   修法：detach 的位置有效性只看 `bridge_id` + `slot_id` + `binding_generation`；
+   只有 attach 建立新绑定时才要求 `device_id`（由 `SlotRouter::bind()` 校验）。
+   测试 `two_slot_sim.cpp` 的 detach 现在按真实载荷省略 `device_id`。
+
+2. **桥板 detach 使用了“下一代”的 generation**：DET 拔出边沿先 `gen_seq++`，随后
+   才发 detach，导致 detach 里的 `binding_generation` 必然不等于 Pi 当前绑定。
+   即使补上 `device_id` 也会被判 `GENERATION_MISMATCH`。修法：DET 拔出不再提前
+   递增；detach 成功发出后再递增，为下一次插入准备代次。**删除每 30 秒无条件
+   `gen_seq++`**（它是旧 `release()` retire 时代的兜底，现在只会造成在线绑定代次抖动，
+   并让 detach 在“上次 attach 后、本次 detach 前”的窗口内再次错代）。
+
+3. **Pi 的 `error` 会话无法在物理重插/换槽时恢复**：一次 `INVALID_MESSAGE` 把
+   `s->state` 钉在 `error`，但 `s->ready` 仍为 true，无线数据继续入库；
+   后续 detach 的 `contact_detached`、重连的 `data_lost`/`ready` 全被状态机拒绝。
+   修法：`error → ready` 增加为合法边，但只在“物理重插/真正换槽 + 插件已加载 +
+   无线会话仍 ready + 错误正是 `INVALID_MESSAGE`”时由 `ConnectionManager::attach()`
+   原地清除错误；其他 `error` 走一次完整 `retry()`。每 3 秒重播的周期 attach
+   不会清除错误。
+
+此外补充了同一模块换槽的兜底：新槽 attach 成功后，如果同一 bridge 的旧槽仍绑定
+同一 `device_id`（detach 晚到或丢失），Pi 主动释放旧槽并把它视为物理重插处理。
+
+验证注意：桥板正式构建关闭 UART0 控制台（`CONFIG_ESP_CONSOLE_NONE=y`），
+因此不能在 115200 上看到 `slotN state` 之类的 ESP_LOGI 文本；调试构建才有。
+正式构建下以 Pi 日志中的 `Slot detach accepted` / `Slot migrate` /
+`Module session state`、没有 `Slot attach rejected` 以及槽位快照为准。

@@ -26,8 +26,10 @@ constexpr int kInstallerTimeoutMs = 30000;
 // 取 90 s 是给热点关联留余量（模块刚开热点时 STA 关联可能数秒）。
 constexpr int kPackageToolTimeoutMs = 90000;
 // 位置事件的可路由形态（pbr-secure-v1 §4.3）。
-// 四项缺一不可：旧版桥板不发这些字段，缺失时保持既有行为、不路由，
-// 避免把兼容性做成回归。
+// detach 只需要 bridge_id + slot_id + binding_generation 就能判断迟到/串槽；
+// attach 另要求 device_id 才能建立绑定，旧桥板不带它时继续走不开槽位路由的旧路径。
+// 早期实现把 device_id 也算进 valid()，真实桥板的 detach 不带这个字段，
+// 导致 release() 一次都没被调用，换槽后旧槽绑定永久残留。
 struct SlotPosition
 {
     QString bridgeId;
@@ -36,7 +38,7 @@ struct SlotPosition
     int slotId = -1;
     bool valid() const
     {
-        return slotId >= 0 && !bridgeId.isEmpty() && !generation.isEmpty() && !deviceId.isEmpty();
+        return slotId >= 0 && !bridgeId.isEmpty() && !generation.isEmpty();
     }
 };
 
@@ -333,6 +335,7 @@ void ConnectionManager::attach(const QJsonObject &e) {
                                      << SlotRouter::verdictName(decision.verdict) << decision.detail;
                 return;
             }
+            qInfo().noquote() << "Slot detach accepted:" << instance << "slot" << position.slotId;
         }
         suppressedInstances_.remove(instance);
         auto s = sessions_.value(instance);
@@ -348,11 +351,25 @@ void ConnectionManager::attach(const QJsonObject &e) {
     const double numericId = e.value("module_id").toDouble(-1);
     if (type != "attach" || numericId < 1 || numericId > 255 || numericId != int(numericId) ||
         !QRegularExpression("^[A-Za-z0-9_-]{1,64}$").match(instance).hasMatch()) return;
+    int migratedFromSlot = -1;
     {
         // 双槽路由：同一槽换设备必换 binding_generation，旧代次的迟到 attach
         // 在这里被拒，不会建立/覆盖会话。重复上报同代次是幂等的。
         const SlotPosition position = slotPositionOf(e);
-        if (position.valid()) {
+        // attach 仍必须有 device_id 才能建立/迁移槽位绑定；旧桥板的 attach
+        // 不带 device_id，继续按旧路径只建会话、不启用槽位路由。
+        if (position.valid() && !position.deviceId.isEmpty()) {
+            // 同一块模块从别的槽移到当前槽时，桥板的 detach 可能晚到或丢失。
+            // 物理上一个模块只能占一个槽，所以新槽 attach 成功后主动回收旧槽；
+            // 不能只依赖 detach，否则槽位绑定会永久残留。
+            QVector<SlotRouter::Binding> staleOtherSlots;
+            for (int slot = 0; slot < 2; ++slot) {
+                if (slot == position.slotId) continue;
+                const SlotRouter::Binding binding = slotRouter_.binding(slot);
+                if (binding.valid() && binding.bridgeId == position.bridgeId
+                    && binding.deviceId == position.deviceId)
+                    staleOtherSlots.append(binding);
+            }
             const auto decision = slotRouter_.bind(position.bridgeId, position.slotId,
                                                    position.deviceId, position.generation,
                                                    instance, now());
@@ -360,6 +377,20 @@ void ConnectionManager::attach(const QJsonObject &e) {
                 qWarning().noquote() << "Slot attach rejected:" << instance
                                      << SlotRouter::verdictName(decision.verdict) << decision.detail;
                 return;
+            }
+            for (const auto &binding : staleOtherSlots) {
+                const auto released = slotRouter_.release(binding.bridgeId, binding.slotId,
+                                                           binding.generation, now());
+                if (released.verdict == SlotRouter::Verdict::Accepted) {
+                    migratedFromSlot = binding.slotId;
+                    qInfo().noquote() << "Slot migrate:" << instance << "slot"
+                                      << binding.slotId << "->" << position.slotId;
+                } else {
+                    qWarning().noquote() << "Slot migrate: stale slot release rejected:"
+                                         << instance << "slot" << binding.slotId
+                                         << SlotRouter::verdictName(released.verdict)
+                                         << released.detail;
+                }
             }
         }
     }
@@ -385,9 +416,29 @@ void ConnectionManager::attach(const QJsonObject &e) {
             if (s->binding.verdict == security::DeviceBinding::Verdict::AlreadyBoundBySelf)
                 deviceBinding_->bindLocal(s->deviceUid, s->id, activeUserId_, nullptr, instance);
         }
-        if (s->contact) return; // Periodic live-state announcements are idempotent.
+        // 只有物理重插或真正换槽才恢复；桥板每 3 s 重播的周期 attach 不能
+        // 把用户正在看的错误状态自动抹掉。
+        const bool physicalReattach = !s->contact || migratedFromSlot >= 0;
+        if (!physicalReattach) return;
         s->contact = true;
-        if (s->loaded && s->ready) state(s, "ready", "模块触点已恢复");
+        if (s->state == QLatin1String("error")) {
+            s->lostAt = 0;
+            s->retryAt = 0;
+            // 被协议帧错误（INVALID_MESSAGE）打断、但业务会话和插件都还活着：
+            // 保留无线会话与已加载页面，只清除 error 状态。其他错误说明会话
+            // 本身不可信，走一次完整的 retry（会重新下载/加载或重连传输）。
+            if (s->loaded && s->ready && s->message == QLatin1String("INVALID_MESSAGE")) {
+                qInfo().noquote() << "Module attach: recovering live session from INVALID_MESSAGE"
+                                  << instance;
+                state(s, "ready", "模块触点已恢复，连接错误已清除");
+            } else {
+                qInfo().noquote() << "Module attach: retrying session after error" << instance
+                                  << s->message;
+                retry(instance);
+            }
+        } else if (s->loaded && s->ready) {
+            state(s, "ready", "模块触点已恢复");
+        }
         // 只有触点真的拔插过才重新提示归属。桥板每 3 s 重播 attach，如果每次
         // 都发冲突信号，用户选完「仅本次使用」三秒后弹窗又回来。
         if (s->binding.verdict == security::DeviceBinding::Verdict::BoundByOther)

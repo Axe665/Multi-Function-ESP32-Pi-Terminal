@@ -216,8 +216,9 @@ private:
     ModuleCardModel cards_;
     PageProvider pages_;
     PogoControlTransport pogo_;
-    // 物理槽位路由（T-05）。仅在事件带齐 bridge_id/slot_id/binding_generation/
-    // device_id 时启用；旧格式事件完全走原路径，行为不变。
+    // 物理槽位路由（T-05）。attach 需要 device_id 才能建立绑定；detach 按
+    // pbr-secure-v1 §4.3 只需 bridge_id/slot_id/binding_generation 即可释放。
+    // 旧格式事件完全走原路径，行为不变。
     SlotRouter slotRouter_;
     BridgeConnectionMonitor bridgeMonitor_;
     HostEventDetector hostEvents_;

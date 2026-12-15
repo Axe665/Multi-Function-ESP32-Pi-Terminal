@@ -363,6 +363,21 @@ private slots:
         machine.request("ready", "cannot resurrect"); QTest::qWait(30); QCOMPARE(states.count(), 0);
     }
 
+    // INVALID_MESSAGE 之后业务会话可能仍然活着；物理重插/换槽必须能把
+    // 已加载的会话从 error 恢复回 ready，而不是永久钉死。
+    void errorCanRecoverOnPhysicalAttach() {
+        SessionStateMachine machine; QSignalSpy states(&machine, &SessionStateMachine::changed);
+        QVERIFY(machine.request("error", "INVALID_MESSAGE"));
+        QTRY_VERIFY(!states.isEmpty());
+        QCOMPARE(states.takeLast().first().toString(), QStringLiteral("error"));
+        QVERIFY(machine.request("ready", "模块触点已恢复，连接错误已清除"));
+        QTRY_VERIFY(!states.isEmpty());
+        const QList<QVariant> readyEvent = states.takeLast();
+        QCOMPARE(readyEvent.at(0).toString(), QStringLiteral("ready"));
+        QCOMPARE(readyEvent.at(1).toString(),
+                 QStringLiteral("模块触点已恢复，连接错误已清除"));
+    }
+
     // §E-2：install() 会用 installing_package，它必须在状态表与合法边里，
     // 否则事件被 QStateMachine 静默丢弃（安装几秒内 UI 状态不更新）。
     void installingPackageIsRegistered() {
