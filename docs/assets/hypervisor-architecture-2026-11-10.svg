@@ -1,0 +1,205 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1800" height="1320" viewBox="0 0 1800 1320" font-family="Noto Sans CJK SC, Microsoft JhengHei, sans-serif">
+<rect width="1800" height="1320" fill="#0d1520"/>
+<text x="40" y="55" font-size="30" fill="#e6edf3" font-weight="700">HyperVisor 当前实现架构（P0/P1/P2 收口后）</text>
+<text x="40" y="82" font-size="15" fill="#9db0c2">2026-11-10 · 系统级 mt-hypervisor.socket 已 active（root + mt-hypervisor 组）· 实线=已实现，虚线=未实现</text>
+<rect x="1290" y="30" width="24" height="16" rx="10" fill="none" stroke="#57c7a3" stroke-width="2"/>
+<text x="1322" y="42" font-size="14" fill="#9db0c2">已实现</text>
+<rect x="1400" y="30" width="24" height="16" rx="10" fill="none" stroke="#dfa458" stroke-width="2" stroke-dasharray="8 6"/>
+<text x="1432" y="42" font-size="14" fill="#9db0c2">未实现</text>
+<text x="1580" y="42" font-size="14" fill="#57c7a3">● active</text>
+<text x="1680" y="42" font-size="14" fill="#e06c75">○ 未安装</text>
+<rect x="40" y="112" width="1080" height="268" rx="10" fill="#132a44" stroke="#2c3f52" stroke-width="2"/>
+<text x="58" y="146" font-size="18" fill="#e6edf3" font-weight="700">orange_pi_terminal · 宿主进程（terminal_core）</text>
+<text x="58" y="168" font-size="13" fill="#9db0c2">QML 只看建议与状态；数据库、密钥、user_id 不进入 QML</text>
+<rect x="58" y="180" width="250" height="190" rx="10" fill="#1b2a37" stroke="#2c3f52" stroke-width="2"/>
+<text x="70" y="207" font-size="15" fill="#6aa9ff" font-weight="700">QML</text>
+<text x="70" y="229" font-size="12" fill="#e6edf3">Main.qml：演示横幅/隐私开关</text>
+<text x="70" y="249" font-size="12" fill="#e6edf3">导出建议、导出 L0、删除我的聚合</text>
+<text x="70" y="269" font-size="12" fill="#e6edf3">发现边：mDNS 列表 + 建议端点</text>
+<text x="70" y="289" font-size="12" fill="#e6edf3">模块页：appAdvice / appFiles</text>
+<text x="70" y="309" font-size="12" fill="#e6edf3">不持有 DB、SQL、密钥</text>
+<rect x="326" y="180" width="296" height="190" rx="10" fill="#1b2a37" stroke="#2c3f52" stroke-width="2"/>
+<text x="338" y="207" font-size="15" fill="#6aa9ff" font-weight="700">HypervisorClient</text>
+<text x="338" y="229" font-size="12" fill="#e6edf3">hello：HMAC 签名（device-key）</text>
+<text x="338" y="249" font-size="12" fill="#e6edf3">record / advise / features.req</text>
+<text x="338" y="269" font-size="12" fill="#e6edf3">privacy.set 下发三个开关</text>
+<text x="338" y="289" font-size="12" fill="#e6edf3">db.grant（只读授权 5 min）</text>
+<text x="338" y="309" font-size="12" fill="#e6edf3">privacy.delete / report.now</text>
+<text x="338" y="329" font-size="12" fill="#e6edf3">L1-out：5 min 节流 + 代次</text>
+<rect x="640" y="180" width="226" height="190" rx="10" fill="#1b2a37" stroke="#2c3f52" stroke-width="2"/>
+<text x="652" y="207" font-size="15" fill="#6aa9ff" font-weight="700">隐私 / 发现 / 出端</text>
+<text x="652" y="229" font-size="12" fill="#e6edf3">PrivacySettings：开/关/开</text>
+<text x="652" y="249" font-size="12" fill="#e6edf3">DemoMode：同意记录</text>
+<text x="652" y="269" font-size="12" fill="#e6edf3">EdgeDiscovery：CA 指纹</text>
+<text x="652" y="289" font-size="12" fill="#e6edf3">L1OutClient：request_id</text>
+<text x="652" y="309" font-size="12" fill="#e6edf3">NetworkGate：advice 通道</text>
+<rect x="884" y="180" width="218" height="190" rx="10" fill="#1b2a37" stroke="#2c3f52" stroke-width="2"/>
+<text x="896" y="207" font-size="15" fill="#6aa9ff" font-weight="700">用户数据（宿主独占）</text>
+<text x="896" y="229" font-size="12" fill="#e6edf3">UserDatabase：SQLCipher</text>
+<text x="896" y="249" font-size="12" fill="#e6edf3">/var/lib/orange-pi-terminal</text>
+<text x="896" y="269" font-size="12" fill="#e6edf3">  /users（只读挂给 HV）</text>
+<text x="896" y="289" font-size="12" fill="#e6edf3">  /exports（导出落点）</text>
+<text x="896" y="309" font-size="12" fill="#e6edf3">AuditLog：动作，不记值</text>
+<line x1="308" y1="275" x2="326" y2="275" stroke="#6aa9ff" stroke-width="2"/>
+<polygon points="326,275 319.1,279.0 319.1,271.0" fill="#6aa9ff"/>
+<line x1="622" y1="275" x2="640" y2="275" stroke="#6aa9ff" stroke-width="2"/>
+<polygon points="640,275 633.1,279.0 633.1,271.0" fill="#6aa9ff"/>
+<line x1="866" y1="275" x2="884" y2="275" stroke="#6aa9ff" stroke-width="2"/>
+<polygon points="884,275 877.1,279.0 877.1,271.0" fill="#6aa9ff"/>
+<rect x="40" y="404" width="1080" height="78" rx="10" fill="#16293a" stroke="#6aa9ff" stroke-width="2"/>
+<text x="58" y="432" font-size="15" fill="#6aa9ff" font-weight="700">IPC · Unix domain socket</text>
+<text x="300" y="431" font-size="13" fill="#e6edf3">u32le 长度 + UTF-8 JSON · 单帧 ≤64 KiB · 分片 32×36 KiB / 总 1 MiB · 超时 5 s</text>
+<text x="58" y="456" font-size="12.5" fill="#9db0c2">/run/mt-hypervisor/hypervisor.sock（0660 root:mt-hypervisor）· hello record advise/advice.req features.req db.grant report.now privacy.set privacy.delete health</text>
+<text x="58" y="474" font-size="11.5" fill="#9db0c2">错误码：INVALID_ARGUMENT · NO_SESSION · UNKNOWN_METHOD · NO_ADVICE · BUSY · INTERNAL</text>
+<line x1="560" y1="380" x2="560" y2="404" stroke="#6aa9ff" stroke-width="2"/>
+<polygon points="560,404 556.0,397.1 564.0,397.1" fill="#6aa9ff"/>
+<line x1="600" y1="404" x2="600" y2="380" stroke="#6aa9ff" stroke-width="2"/>
+<polygon points="600,380 604.0,386.9 596.0,386.9" fill="#6aa9ff"/>
+<text x="612" y="396" font-size="11.5" fill="#9db0c2">请求 / 响应</text>
+<rect x="40" y="500" width="1080" height="470" rx="10" fill="#122f2a" stroke="#57c7a3" stroke-width="2"/>
+<text x="58" y="534" font-size="18" fill="#e6edf3" font-weight="700">hypervisord · 独立进程（Qt Core + Network + SQLCipher 仅 analytics/只读库）</text>
+<rect x="58" y="548" width="240" height="120" rx="10" fill="#1b2a37" stroke="#2c3f52" stroke-width="2"/>
+<text x="70" y="575" font-size="15" fill="#57c7a3" font-weight="700">HypervisorServer</text>
+<text x="70" y="597" font-size="12" fill="#e6edf3">QLocalServer / systemd fd3</text>
+<text x="70" y="617" font-size="12" fill="#e6edf3">socket 0660 + 组权限</text>
+<text x="70" y="637" font-size="12" fill="#e6edf3">peer UID 校验（用户级）</text>
+<text x="70" y="657" font-size="12" fill="#e6edf3">帧循环：坏帧/超长拒绝</text>
+<rect x="316" y="548" width="240" height="120" rx="10" fill="#1b2a37" stroke="#2c3f52" stroke-width="2"/>
+<text x="328" y="575" font-size="15" fill="#57c7a3" font-weight="700">HypervisorEngine</text>
+<text x="328" y="597" font-size="12" fill="#e6edf3">方法分发 + 会话绑定</text>
+<text x="328" y="617" font-size="12" fill="#e6edf3">groupAnalytics 闸门</text>
+<text x="328" y="637" font-size="12" fill="#e6edf3">record / advise / report</text>
+<text x="328" y="657" font-size="12" fill="#e6edf3">health：状态与计数</text>
+<rect x="574" y="548" width="240" height="120" rx="10" fill="#1b2a37" stroke="#2c3f52" stroke-width="2"/>
+<text x="586" y="575" font-size="15" fill="#57c7a3" font-weight="700">DeviceIdentity</text>
+<text x="586" y="597" font-size="12" fill="#e6edf3">device_salt：首启生成 0600</text>
+<text x="586" y="617" font-size="12" fill="#e6edf3">device_key = HMAC(salt, …)</text>
+<text x="586" y="637" font-size="12" fill="#e6edf3">subject = HMAC(salt,uid)[0:8]</text>
+<text x="586" y="657" font-size="12" fill="#e6edf3">16 hex（64-bit）假名，不落明文</text>
+<rect x="832" y="548" width="270" height="120" rx="10" fill="#1b2a37" stroke="#2c3f52" stroke-width="2"/>
+<text x="844" y="575" font-size="15" fill="#57c7a3" font-weight="700">ReadOnlyDb（§4.2）</text>
+<text x="844" y="597" font-size="12" fill="#e6edf3">db.grant：短时 key + ttl</text>
+<text x="844" y="617" font-size="12" fill="#e6edf3">SQLITE_OPEN_READONLY</text>
+<text x="844" y="637" font-size="12" fill="#e6edf3">cipher_memory_security / query_only</text>
+<text x="844" y="657" font-size="12" fill="#e6edf3">7 天补读 + audit.jsonl</text>
+<rect x="58" y="684" width="240" height="148" rx="10" fill="#1b2a37" stroke="#2c3f52" stroke-width="2"/>
+<text x="70" y="711" font-size="15" fill="#57c7a3" font-weight="700">FeatureStore</text>
+<text x="70" y="733" font-size="12" fill="#e6edf3">payload 拍平 &lt;record&gt;.&lt;field&gt;</text>
+<text x="70" y="753" font-size="12" fill="#e6edf3">去重：metric+module+ts</text>
+<text x="70" y="773" font-size="12" fill="#e6edf3">7 天分钟桶 + 5m 原始</text>
+<text x="70" y="793" font-size="12" fill="#e6edf3">1 h 跨 flush 去重桶</text>
+<text x="70" y="813" font-size="12" fill="#e6edf3">5m/1h/24h + 7d 同时段基线 z</text>
+<text x="70" y="833" font-size="12" fill="#e6edf3">重启清空（内存态）</text>
+<rect x="316" y="684" width="240" height="148" rx="10" fill="#1b2a37" stroke="#2c3f52" stroke-width="2"/>
+<text x="328" y="711" font-size="15" fill="#57c7a3" font-weight="700">RuleEngine</text>
+<text x="328" y="733" font-size="12" fill="#e6edf3">6 条默认血压规则</text>
+<text x="328" y="753" font-size="12" fill="#e6edf3">冷却 user+module+rule</text>
+<text x="328" y="773" font-size="12" fill="#e6edf3">命中 → advice.v1</text>
+<text x="328" y="793" font-size="12" fill="#e6edf3">source=local / origin=rule</text>
+<text x="328" y="813" font-size="12" fill="#e6edf3">无命中 → NO_ADVICE</text>
+<rect x="574" y="684" width="240" height="148" rx="10" fill="#1b2a37" stroke="#2c3f52" stroke-width="2"/>
+<text x="586" y="711" font-size="15" fill="#57c7a3" font-weight="700">ServerSideAggregator</text>
+<text x="586" y="733" font-size="12" fill="#e6edf3">metric+module 分组</text>
+<text x="586" y="753" font-size="12" fill="#e6edf3">k≥5 且 n_samples≥5</text>
+<text x="586" y="773" font-size="12" fill="#e6edf3">1 h 桶：每 subject 一次</text>
+<text x="586" y="793" font-size="12" fill="#e6edf3">群体开关关闭：不产不存</text>
+<text x="586" y="813" font-size="12" fill="#e6edf3">出端 subjects 前 16 hex（64-bit）</text>
+<rect x="832" y="684" width="270" height="148" rx="10" fill="#1b2a37" stroke="#2c3f52" stroke-width="2"/>
+<text x="844" y="711" font-size="15" fill="#57c7a3" font-weight="700">AnalyticsStore（SQLCipher）</text>
+<text x="844" y="733" font-size="12" fill="#e6edf3">agg / advice / outbox 三表</text>
+<text x="844" y="753" font-size="12" fill="#e6edf3">保留期 90 / 30 / 7 天</text>
+<text x="844" y="773" font-size="12" fill="#e6edf3">prune 定时执行</text>
+<text x="844" y="793" font-size="12" fill="#e6edf3">删除权：按 subject 删除</text>
+<text x="844" y="813" font-size="12" fill="#e6edf3">剩余 &lt;k 的桶整桶丢弃</text>
+<rect x="58" y="848" width="520" height="104" rx="10" fill="#1b2a37" stroke="#2c3f52" stroke-width="2"/>
+<text x="70" y="875" font-size="15" fill="#57c7a3" font-weight="700">OutboxSender（§4.6）</text>
+<text x="70" y="897" font-size="12" fill="#e6edf3">MQTT 3.1.1 QoS1：TLS1.3 + mTLS（优先）</text>
+<text x="70" y="917" font-size="12" fill="#e6edf3">HTTPS 回退；退避 1 min × 2^tries（封顶 1 h）</text>
+<text x="70" y="937" font-size="12" fill="#e6edf3">断线清 buffer/inflight；PUBACK 超时交还 outbox</text>
+<rect x="596" y="848" width="506" height="104" rx="10" fill="#1b2a37" stroke="#2c3f52" stroke-width="2"/>
+<text x="608" y="875" font-size="15" fill="#57c7a3" font-weight="700">失败模式（§4.8）</text>
+<text x="608" y="897" font-size="12" fill="#e6edf3">analytics.db 损坏 → 备份重建</text>
+<text x="608" y="917" font-size="12" fill="#e6edf3">磁盘满 → 内存队列 1 h（超时丢弃计数）</text>
+<text x="608" y="937" font-size="12" fill="#e6edf3">health：outbox_mqtt + edge_advice 计数</text>
+<line x1="298" y1="608" x2="316" y2="608" stroke="#57c7a3" stroke-width="2"/>
+<polygon points="316,608 309.1,612.0 309.1,604.0" fill="#57c7a3"/>
+<line x1="556" y1="608" x2="574" y2="608" stroke="#57c7a3" stroke-width="2"/>
+<polygon points="574,608 567.1,612.0 567.1,604.0" fill="#57c7a3"/>
+<line x1="814" y1="608" x2="832" y2="608" stroke="#57c7a3" stroke-width="2"/>
+<polygon points="832,608 825.1,612.0 825.1,604.0" fill="#57c7a3"/>
+<line x1="298" y1="758" x2="316" y2="758" stroke="#57c7a3" stroke-width="2"/>
+<polygon points="316,758 309.1,762.0 309.1,754.0" fill="#57c7a3"/>
+<line x1="556" y1="758" x2="574" y2="758" stroke="#57c7a3" stroke-width="2"/>
+<polygon points="574,758 567.1,762.0 567.1,754.0" fill="#57c7a3"/>
+<line x1="814" y1="758" x2="832" y2="758" stroke="#57c7a3" stroke-width="2"/>
+<polygon points="832,758 825.1,762.0 825.1,754.0" fill="#57c7a3"/>
+<rect x="1150" y="112" width="610" height="858" rx="10" fill="#251f38" stroke="#a78bfa" stroke-width="2"/>
+<text x="1168" y="146" font-size="18" fill="#e6edf3" font-weight="700">部署与边界</text>
+<rect x="1168" y="164" width="574" height="208" rx="10" fill="#1b2a37" stroke="#2c3f52" stroke-width="2"/>
+<text x="1180" y="191" font-size="15" fill="#57c7a3" font-weight="700">systemd（系统级）</text>
+<text x="1180" y="213" font-size="12" fill="#e6edf3">mt-hypervisor.socket → /run/mt-hypervisor/hypervisor.sock</text>
+<text x="1180" y="233" font-size="12" fill="#e6edf3">  0660 root:mt-hypervisor；socket activation</text>
+<text x="1180" y="253" font-size="12" fill="#e6edf3">mt-hypervisor.service：静态 root + Group=mt-hypervisor</text>
+<text x="1180" y="273" font-size="12" fill="#e6edf3">  --require-hello-sig --no-peer-uid-check</text>
+<text x="1180" y="293" font-size="12" fill="#e6edf3">  IPAddressDeny=any / IPAddressAllow=localhost</text>
+<text x="1180" y="313" font-size="12" fill="#e6edf3">  BindReadOnlyPaths=/var/lib/orange-pi-terminal/users</text>
+<text x="1180" y="333" font-size="12" fill="#e6edf3">安装：install-hypervisord-system.sh（迁移旧 hypervisord.*）</text>
+<text x="1180" y="353" font-size="12" fill="#e6edf3">WiFi 劣化：orpi-wifi-failover.timer 每 5 s，3 次失败切有线</text>
+<rect x="1168" y="392" width="574" height="172" rx="10" fill="#1b2a37" stroke="#2c3f52" stroke-width="2"/>
+<text x="1180" y="419" font-size="15" fill="#dfa458" font-weight="700">数据落盘（系统级）</text>
+<text x="1180" y="441" font-size="12" fill="#e6edf3">/var/lib/orange-pi-terminal/device-salt      0600</text>
+<text x="1180" y="461" font-size="12" fill="#e6edf3">/var/lib/orange-pi-terminal/device-key       0640 组读</text>
+<text x="1180" y="481" font-size="12" fill="#e6edf3">/var/lib/orange-pi-terminal/analytics.db     SQLCipher</text>
+<text x="1180" y="501" font-size="12" fill="#e6edf3">/var/lib/orange-pi-terminal/outbox.jsonl     L2 出端队列</text>
+<text x="1180" y="521" font-size="12" fill="#e6edf3">/var/lib/orange-pi-terminal/audit.jsonl      只读查询审计</text>
+<text x="1180" y="541" font-size="12" fill="#e6edf3">用户库 /var/lib/orange-pi-terminal/users：HV 只读挂载</text>
+<rect x="1168" y="584" width="574" height="366" rx="10" fill="#1b2a37" stroke="#2c3f52" stroke-width="2"/>
+<text x="1180" y="611" font-size="15" fill="#dfa458" font-weight="700">出端边界（端只走本机代理）</text>
+<text x="1180" y="633" font-size="12" fill="#e6edf3">宿主 L1-out：features.req → L1OutClient</text>
+<text x="1180" y="653" font-size="12" fill="#e6edf3">  127.0.0.1:34007（NetworkGate: advice）→ 边/云</text>
+<text x="1180" y="673" font-size="12" fill="#e6edf3">  TLS1.3 + mTLS；失败/关闭回退本地规则</text>
+<text x="1180" y="693" font-size="12" fill="#e6edf3"></text>
+<text x="1180" y="713" font-size="12" fill="#e6edf3">daemon L2：OutboxSender → MQTT 8883 / HTTPS 边 ingest</text>
+<text x="1180" y="733" font-size="12" fill="#e6edf3">  仍经 34007 代理；IPAddressDeny 阻止直连</text>
+<text x="1180" y="753" font-size="12" fill="#e6edf3"></text>
+<text x="1180" y="773" font-size="12" fill="#e6edf3">隐私闸门：个性化关 → L1-out 不出端</text>
+<text x="1180" y="793" font-size="12" fill="#e6edf3">          群体关（默认）→ 不产 L2、不发 outbox</text>
+<text x="1180" y="813" font-size="12" fill="#e6edf3">          删除权只覆盖本地 agg/advice</text>
+<text x="1180" y="833" font-size="12" fill="#e6edf3"></text>
+<text x="1180" y="853" font-size="12" fill="#e6edf3">mDNS 只做发现：CA 指纹比对预置信任根</text>
+<text x="1180" y="873" font-size="12" fill="#e6edf3">  endpoint 由部署配置，不自动改写</text>
+<rect x="40" y="992" width="1720" height="300" rx="10" fill="#2b1f22" stroke="#dfa458" stroke-width="2" stroke-dasharray="8 6"/>
+<text x="58" y="1026" font-size="16" fill="#dfa458" font-weight="700">仍未实现 / 未在本机验证（虚线）</text>
+<rect x="58" y="1042" width="410" height="96" rx="10" fill="#33242a" stroke="#dfa458" stroke-width="2" stroke-dasharray="8 6"/>
+<text x="70" y="1069" font-size="13" fill="#e6edf3" font-weight="700">模型层（§4.3，明确暂缓）</text>
+<text x="70" y="1094" font-size="11" fill="#9db0c2">Onnx / ModelRegistry 未接入；契约已就绪</text>
+<text x="70" y="1118" font-size="11" fill="#dfa458">状态：未实现 / 待部署批次</text>
+<rect x="484" y="1042" width="410" height="96" rx="10" fill="#33242a" stroke="#dfa458" stroke-width="2" stroke-dasharray="8 6"/>
+<text x="496" y="1069" font-size="13" fill="#e6edf3" font-weight="700">离线手动推理</text>
+<text x="496" y="1094" font-size="11" fill="#9db0c2">inference-worker + cgroup；未实现</text>
+<text x="496" y="1118" font-size="11" fill="#dfa458">状态：未实现 / 待部署批次</text>
+<rect x="910" y="1042" width="410" height="96" rx="10" fill="#33242a" stroke="#dfa458" stroke-width="2" stroke-dasharray="8 6"/>
+<text x="922" y="1069" font-size="13" fill="#e6edf3" font-weight="700">三台真机 + 72 h（§11.1）</text>
+<text x="922" y="1094" font-size="11" fill="#9db0c2">Pi 3B / A64 / Rock64；本机无头已验证</text>
+<text x="922" y="1118" font-size="11" fill="#dfa458">状态：未实现 / 待部署批次</text>
+<rect x="1336" y="1042" width="410" height="96" rx="10" fill="#33242a" stroke="#dfa458" stroke-width="2" stroke-dasharray="8 6"/>
+<text x="1348" y="1069" font-size="13" fill="#e6edf3" font-weight="700">真实边侧联调</text>
+<text x="1348" y="1094" font-size="11" fill="#9db0c2">配对 + mTLS + ingest；当前仅契约级验证</text>
+<text x="1348" y="1118" font-size="11" fill="#dfa458">状态：未实现 / 待部署批次</text>
+<rect x="58" y="1162" width="410" height="96" rx="10" fill="#33242a" stroke="#dfa458" stroke-width="2" stroke-dasharray="8 6"/>
+<text x="70" y="1189" font-size="13" fill="#e6edf3" font-weight="700">headless 纯 core 拆分（P2-6）</text>
+<text x="70" y="1214" font-size="11" fill="#9db0c2">仍链 QtQuick；功能可用，依赖未切净</text>
+<text x="70" y="1238" font-size="11" fill="#dfa458">状态：未实现 / 待部署批次</text>
+<rect x="484" y="1162" width="410" height="96" rx="10" fill="#33242a" stroke="#dfa458" stroke-width="2" stroke-dasharray="8 6"/>
+<text x="496" y="1189" font-size="13" fill="#e6edf3" font-weight="700">arch 图代码化（P2-7）</text>
+<text x="496" y="1214" font-size="11" fill="#9db0c2">已按 P0–P2 重绘；功能冻结后再生成</text>
+<text x="496" y="1238" font-size="11" fill="#dfa458">状态：未实现 / 待部署批次</text>
+<rect x="910" y="1162" width="410" height="96" rx="10" fill="#33242a" stroke="#dfa458" stroke-width="2" stroke-dasharray="8 6"/>
+<text x="922" y="1189" font-size="13" fill="#e6edf3" font-weight="700">UI 审计 flaky（P2-10）</text>
+<text x="922" y="1214" font-size="11" fill="#9db0c2">软件渲染下偶发；单跑通过，口径见 87/89</text>
+<text x="922" y="1238" font-size="11" fill="#dfa458">状态：未实现 / 待部署批次</text>
+<rect x="1336" y="1162" width="410" height="96" rx="10" fill="#33242a" stroke="#dfa458" stroke-width="2" stroke-dasharray="8 6"/>
+<text x="1348" y="1189" font-size="13" fill="#e6edf3" font-weight="700">MQTT 边建议订阅</text>
+<text x="1348" y="1214" font-size="11" fill="#9db0c2">边侧订阅主题未在契约定义，暂只做 HTTPS 响应解析</text>
+<text x="1348" y="1238" font-size="11" fill="#dfa458">状态：未实现 / 待部署批次</text>
+</svg>

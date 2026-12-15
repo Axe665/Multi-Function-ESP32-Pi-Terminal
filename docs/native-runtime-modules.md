@@ -26,10 +26,10 @@
 
 ```sh
 source pi_terminal/scripts/env.sh
-cmake -S pi_terminal -B /tmp/opencode/terminal-release \
+cmake -S pi_terminal -B /tmp/terminal-release \
   -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DTERMINAL_REPAIR_AUDIT=OFF
-cmake --build /tmp/opencode/terminal-release --parallel 4
-/tmp/opencode/terminal-release/orange_pi_terminal --window-size 1024x600
+cmake --build /tmp/terminal-release --parallel 4
+/tmp/terminal-release/orange_pi_terminal --window-size 1024x600
 ```
 
 构建目录内的库位于 `lib/orange-pi-terminal/`。主程序使用相对 `$ORIGIN` 查找这些库，
@@ -38,7 +38,7 @@ cmake --build /tmp/opencode/terminal-release --parallel 4
 ## 安装
 
 ```sh
-cmake --install /tmp/opencode/terminal-release --prefix /path/to/prefix
+cmake --install /tmp/terminal-release --prefix /path/to/prefix
 /path/to/prefix/bin/orange_pi_terminal --window-size 1024x600
 ```
 

@@ -92,7 +92,10 @@ bash build_scripts/test_terminal.sh
 - 原生共享库与安装边界：[运行时设计](docs/native-runtime-modules.md)
 - 模块开发、签名与物理验收：[SDK](module-devkit/README.md) · [AI 开发指南](module-devkit/docs/AI-CODING-GUIDE.md)
 - 构建、部署与已知问题：[部署与验收](docs/DEPLOY.md) · [已知问题](docs/known-issues.md)
+- 项目总览、路线图、产品选题与采购：[项目资料](docs/project/README.md)
+- 性能、天气、时间、语音、桌宠、VLC、CAD 等专项说明：[AGENTS.md](AGENTS.md) 的入口表
 - 给接手 AI / 维护者的完整入口表与硬约束：[AGENTS.md](AGENTS.md)
+- 旧版主机↔模块连接说明与 8 张技术图（历史版）：[connection.md](docs/architecture/connection.md)
 
 ## 素材与第三方说明
 

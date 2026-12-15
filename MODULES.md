@@ -39,7 +39,7 @@
 | 目录 | 角色 |
 |---|---|
 | `esp/bridge/S3_PiBridge_LinkIt_Host/` | 控制桥固件：LinkIt 模块通道、RC522 NFC、PBR1 上行 |
-| `esp/shared/` | 模块与桥板共用的固件组件（data_service、device_https 等） |
+| `esp/shared/` | 模块与桥板共用的固件组件（data_service、sensor 驱动等；设备直连组件已移除） |
 | `modules/example/`、`modules/test_devices/` | 宿主自带的模块 SDK 测试桩，不对外发布 |
 | `module-devkit/template/` | 新模块的最小完整工程，`module_devkit.py init` 的生成源 |
 

@@ -40,9 +40,9 @@ completion. The current interface does not ask for a per-download filename.
 
 ```sh
 source pi_terminal/scripts/env.sh
-cmake -S pi_terminal -B /tmp/opencode/terminal-viper-dev \
+cmake -S pi_terminal -B /tmp/terminal-viper-dev \
   -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DTERMINAL_REPAIR_AUDIT=ON
-cmake --build /tmp/opencode/terminal-viper-dev --parallel 4
+cmake --build /tmp/terminal-viper-dev --parallel 4
 ```
 
 Host build and QML compilation are the current verification evidence. The

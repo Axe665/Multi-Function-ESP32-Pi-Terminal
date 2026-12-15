@@ -63,7 +63,7 @@ ARM64 产物按部署约定先在 PC 上使用 aarch64 工具链和 Pi Qt 6.5.3 
 ```sh
 python3 pi_terminal/tests/screenshot_regression.py \
   /path/to/synced/aarch64/orange_pi_terminal \
-  /tmp/opencode/ui-regression
+  /tmp/ui-regression
 ```
 
 脚本记录测试前的服务状态：若原先 active 才停止并在 `finally` 恢复；若原先 inactive 则保持 inactive。遇到 activating/failed 等不明确状态会拒绝测试。测试实例使用隔离 XDG，不提供 profile、USB 控制设备或 sudo 热点变量。Pi使用真实 Xorg `:0`、硬件 OpenGL；每个场景保存 PNG、日志、结构化 JSON。

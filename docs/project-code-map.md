@@ -1,7 +1,7 @@
 # 项目代码结构图（QML / 源码总览）
 
 > 自动生成。重新盘点并更新本文：`python3 tools/generate_project_code_map.py`。
-> 生成时间：2026-12-16 00:52（本地时区）。
+> 生成时间：2026-12-16 03:00（本地时区）。
 > 文件清单包含仓库内维护的代码/构建脚本，排除 `.git`、`node_modules`、`__pycache__`、构建输出及非代码素材/配置。
 > `third_party/`、`archive/`、ESP-IDF `managed_components/` 与 LVGL 运行时按子目录汇总；其余目录逐文件列出。
 > ESP32 固件就在本仓库的根目录 `esp/`（上游 `#73` 起不再有 `sdk/` 快照目录），下一节按固件工程列出。
@@ -51,7 +51,7 @@ flowchart LR
 
 ## 所有代码文件
 
-共 **2880 个**代码/构建脚本文件（不含依赖目录 `node_modules`）。下列清单按仓库目录列出，vendored 子树按目录汇总：
+共 **2882 个**代码/构建脚本文件（不含依赖目录 `node_modules`）。下列清单按仓库目录列出，vendored 子树按目录汇总：
 
 ### `build_scripts/`（14 个）
 
@@ -72,9 +72,11 @@ build_scripts/test_terminal.sh
 build_scripts/verify_install.sh
 ```
 
-### `docs/`（5 个）
+### `docs/`（7 个）
 
 ```text
+docs/architecture/端边云架构图-v2.3.html
+docs/build_technical_word.py
 docs/pbr-secure-v1/build_mbedtls_host.sh
 docs/pbr-secure-v1/gen_vectors.py
 docs/pbr-secure-v1/mbedtls_check.c

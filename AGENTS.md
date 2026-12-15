@@ -12,9 +12,11 @@
 | 模块包契约与旧路径边界 | [模块包与安装模型](docs/module-package-model.md) · [过时模块路径](docs/legacy-module-paths.md) |
 | 真实环境模块与测试边界 | [智能盆栽](modules/smart-planter/README.md) · [验证记录](modules/smart-planter/VALIDATION.md) |
 | 构建、部署与验收 | [部署与验收](docs/DEPLOY.md) · `build_scripts/` |
-| 网络、安全与已知问题 | [联网与权限](docs/networking.md) · [已知问题](docs/known-issues.md) · [PBR 协议](docs/pbr-secure-v1/pbr-secure-v1.md) |
-| 外壳文件、打印与装配 | [CAD 总览](hardware/enclosure/README.md) |
-| 界面、设置、媒体与浏览器 | [UI 回归](docs/pi-ui-regression.md) · [设置规范](docs/design/settings-design-system.md) · [音乐](docs/native-music.md) · [电视](docs/tv-hls-player-notes.md) · [浏览器](docs/viper-browser-port.md) |
+| 网络、安全与已知问题 | [联网与权限](docs/networking.md) · [已知问题](docs/known-issues.md) · [PBR 协议](docs/pbr-secure-v1/pbr-secure-v1.md) · [bridge_id](docs/pbr-secure-v1/BRIDGE-ID.md) · [安全状态界面](docs/pbr-secure-v1/SECURITY-STATUS-UI.md) |
+| 外壳文件、打印与装配 | [CAD 总览](hardware/enclosure/README.md) · [CAD 文件说明](docs/enclosure-cad-merge.md) |
+| 界面、设置、媒体与浏览器 | [UI 回归](docs/pi-ui-regression.md) · [设置规范](docs/design/settings-design-system.md) · [M3 参考](docs/design/material-design-3-reference.md) · [音乐](docs/native-music.md) · [音乐调度](docs/music-playback-design.md) · [电视](docs/tv-hls-player-notes.md) · [浏览器](docs/viper-browser-port.md) · [VLC](docs/vlc-joystick.md) |
+| 性能、模糊与专项说明 | [性能总纲](docs/performance.md) · [模糊设计](docs/blur-performance.md) · [天气](docs/weather.md) · [时间](docs/time-tools.md) · [语音](docs/voice-tts.md) · [桌宠](docs/arkpets-local.md) · [桌宠入口](README-Arkpets.md) |
+| 历史架构与技术文档（旧版） | [主机↔模块连接](docs/architecture/connection.md) · [架构草案](docs/architecture/架构草案.md) · [完整技术规格](docs/RaspberryPi_ESP32_Modular_Terminal_Technical_Spec.docx) · [技术咨询报告](docs/TECHNICAL-ADVISORY-REPORT.docx) · [旧 HyperVisor 图](docs/assets/hypervisor-architecture-2026-11-10.png) |
 | 打包、第三方合规与维护技能 | [DEB 打包](docs/deb-packaging.md) · [第三方说明](docs/THIRD-PARTY-CREDITS.md) · [skills](skills/README.md) |
 
 文档记录的是特定时间的事实。发生冲突时，优先核对当前源代码、目标构建配置、脚本和对应版本的验证记录；不要用旧记录推断当前设备状态。

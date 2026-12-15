@@ -42,7 +42,7 @@
 
 ```
 SettingsPage                      ← 分类导航（左栏）+ 顶栏分段 + 内容区
-  ├─ SettingsPane                 ← 左栏 13 个分类
+  ├─ SettingsPane                 ← 左栏 15 个分类
   ├─ 顶栏药丸（SettingsPage 自己画）
   └─ 页面（Loader 按 currentIndex 装载）
        ├─ SettingsSection         ← 卡外小标题 + 圆角卡片
