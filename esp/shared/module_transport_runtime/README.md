@@ -3,7 +3,7 @@
 共享传输组件，供 `modules/*/esp` 模块固件复用。它只承载模块与 Pi 之间的公共传输
 生命周期，不包含传感器、页面、业务 JSON 或产品专有命令。
 
-设计说明见 [通用模块传输运行时设计](../../../docs/design/generic-module-runtime.md)。
+设计说明见主仓库 `docs/design/generic-module-runtime.md`（独立 SDK 不包含该文件）。
 
 ## 职责
 

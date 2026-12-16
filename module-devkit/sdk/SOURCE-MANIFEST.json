@@ -263,7 +263,7 @@
     },
     "sdk/esp32/components/module_transport_runtime/README.md": {
       "source": "esp/shared/module_transport_runtime/README.md",
-      "sha256": "9e30123a8c0a32a4bcd2b4533e344d4b649603e719ebf3bb8c84e3d214e2e4b3"
+      "sha256": "7a2aa2aacd50c41d3d0ee6999b096dd9e32e3f033312f0d3611e070c88b6d5a3"
     },
     "sdk/esp32/components/module_transport_runtime/include/module_transport_identity.h": {
       "source": "esp/shared/module_transport_runtime/include/module_transport_identity.h",
