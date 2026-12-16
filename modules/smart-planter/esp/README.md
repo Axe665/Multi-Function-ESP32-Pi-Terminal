@@ -33,6 +33,13 @@
 `transport_mode`，由 `main/Kconfig.projbuild` 的 `APP_PI_TRANSPORT_MODE` 四选一；
 `module-devkit/firmware-build.sh` 的 MODE 会写入对应配置。
 
+公共传输生命周期（LinkIt 安装与 `0x03` 配置帧、`module-transport-v1` 上报、每设备 TLS
+身份、LAN/BLE/双模与 BLE-only 配对入口、WiFi/热点包 HTTP 与恢复重试）由共享组件
+`esp/shared/module_transport_runtime` 承载，见
+[通用模块传输运行时](../../../docs/design/generic-module-runtime.md)。本模块只保留传感器采样、
+供电保护、LCD/按键和业务命令回调（`request_disconnect`）；身份仍使用 NVS 命名空间
+`s3module_id` 的 `cert`/`key`，LAN-only 保持不上报 `boot_id`。
+
 | MODE / Kconfig | `transport_mode` | 启动的服务 | 插件包通道 | `CONFIG_BT_ENABLED` |
 | :--- | :--- | :--- | :--- | :--- |
 | `LAN` / `APP_PI_TRANSPORT_FIXED_HOTSPOT_LAN`（默认） | `fixed_hotspot_lan` | 仅 LAN 业务服务（TLS + mDNS） | `data` | n |
@@ -53,8 +60,8 @@
   `module_data_service_start_ble()` 启动 BLE GATT；宿主按模式优先 lane、链路故障时回退，
   每次切换重新认证；插件包走 `data`。配对/换密钥复用已认证的 LAN 业务会话（共享组件处理）。
 
-`module-transport-v1` 帧在**每次 LinkIt 配置帧发送前**由 `build_transport_config()` 按当前状态
-重建，不再启动时拼一次：基础字段 `schema`、`transport_mode`、`package_transport`、
+`module-transport-v1` 帧在**每次 LinkIt 配置帧发送前**由共享运行时的
+`module_transport_report_build()` 按当前状态重建，不再启动时拼一次：基础字段 `schema`、`transport_mode`、`package_transport`、
 `module_instance`、`pin_sha256`；BLE 模式（`fixed_ble` 与两个双模）追加
 `boot_id`（每次启动 16 字节随机数生成的 32 位小写 hex）、`ble_name`、`ble_address`
 （`ESP_MAC_BT`，小写冒号）、`ble_key_ready`；WiFi 拿到地址后追加 `lan_address` 与
@@ -115,8 +122,10 @@ BLE 名等）且与 Pi 一致；不要把新生成的默认配置当作已 provi
 
 ## 文件
 
-- `main/main.c`：传感器数据、电量及供电状态组包、四种传输模式的服务启动与
-  `module-transport-v1` 状态重建、包读取器、LinkIt 任务。
+- `main/main.c`：传感器数据、电量及供电状态组包、业务命令回调、本地按键断开；
+  传输模式、配置帧、身份、数据面与包读取器由共享 `module_transport_runtime` 承载。
+- `esp/shared/module_transport_runtime/`：通用传输运行时（本模块在 `esp/CMakeLists.txt`
+  的 `EXTRA_COMPONENT_DIRS` 显式加入）。
 - `main/Kconfig.projbuild`：`APP_PI_TRANSPORT_*` 四模式、包通道与私有配置项。
 - `components/lcd_st7789/`：当前标准板 LCD 驱动。
 - `components/ui_env/`：240×240纯黑简体中文LCD，Noto SC/Roboto灰阶字体，未知供电不再标成 USB；包含字体来源、许可和像素测试。

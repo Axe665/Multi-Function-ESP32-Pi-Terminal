@@ -37,8 +37,8 @@
 
 | 路径 | 作用 |
 |---|---|
-| `main/node_main.c` | 主逻辑：Wi-Fi、身份与 token、四模式服务启动、BLE 配对入口、热点包 HTTP、串口 console、每秒 publish |
-| `main/pogo_service.c/h` | 控制面：周期发送配置帧（后留 80 ms，避免桥板单接收槽覆盖）；配置帧内容由回调按当前状态生成 |
+| `main/node_main.c` | 业务主逻辑：Wi-Fi 配网策略/事件、token、串口 console、状态机采样、每秒状态发布；传输生命周期交给共享 `module_transport_runtime` |
+| `main/pogo_service.c/h` | 仅封装共享运行时提供的 LinkIt 链路快照（`ready`/`wired`/`rx_frames`）；不再自行安装或轮询 LinkIt |
 | `main/Kconfig.projbuild` | 四模式、BLE 名、LAN 端口、热点包 HTTP 端口与允许对端覆盖 |
 | `main/node_state.c/h` | 红外状态机：20 ms 去抖、变更计数、记录租约、64 条环形事件 |
 | `main/main.c` | 遗留探针（GPIO4 心跳），**不在 SRCS 里**，不参与构建 |
@@ -46,15 +46,18 @@
 | `embedded_package.json` / `.tar.zst` | 内嵌签名包：`xiaotian.ir_fence`，8 文件（`.so` + manifest + QML），宿主验签后安装 |
 | `verification/` | 当前构建验证记录；硬件实测以现场记录为准 |
 | `tests/state_test.c` | 状态机单测 |
+| `esp/shared/module_transport_runtime/` | 共享通用传输运行时：LinkIt/配置帧、TLS 身份、LAN/BLE/双模启动、BLE 配对入口、WiFi 恢复与热点包 HTTP |
 
 ## 数据面身份与上报字段
 
 - 首次启动在 NVS（namespace `xiaotian2`，键 `cert81`/`key81`）生成 P-256 自签证书，**CN=81**
   （宿主校验 `CN == module_id`），私钥不出设备。指纹 `SHA256(证书 DER)` 作为 `pin_sha256` 上报。
-- `module_data_tls_set_identity()` 必须在第一次 accept 之前调用。
+- 身份加载/生成、`module_data_tls_set_identity()` 注入与 `pin_sha256` 上报由共享
+  `module_transport_runtime` 在 `init` 阶段统一完成（必须在第一次 accept 之前）。
 - `token` 首次启动随机生成并保存在 NVS；`module_instance` 为 `xiaotian-<Wi-Fi STA MAC>`。
-- `boot_id` 每次启动随机生成 32 位小写十六进制，在 `xt_pogo_start()` 之前就绪。
-- 每次 LinkIt 配置帧重建 `module-transport-v1`，字段包括：
+- `boot_id` 每次启动随机生成 32 位小写十六进制，由运行时在 `init` 阶段生成，先于 LinkIt
+  安装与 `0x03` 配置帧。
+- 每次 LinkIt 配置帧由运行时按当前状态重建 `module-transport-v1`，字段包括：
   `schema`、`transport_mode`、`package_transport`、`module_instance`、`pin_sha256`、`boot_id`；
   BLE/双模额外上报 `ble_name`、`ble_address`（`ESP_MAC_BT`，小写冒号）与 `ble_key_ready`（NVS 中是否已有会话密钥）；
   STA 加入 Pi 热点并拿到地址后上报 `lan_address` 与 `lan_port`（`APP_PI_DATA_PORT`，默认 4580），未拿到地址时省略这两个字段。
@@ -68,7 +71,7 @@
 ```bash
 source ~/esp/esp-idf-5.5/export.sh
 export PI_MODULE_SDKCONFIG=/path/to/private-base.sdkconfig   # 文件须存在，见下
-export PI_MODULE_PACKAGE_DIR="$PWD/modules/xiaotian/esp"     # 只校验内嵌包存在，不复制
+export PI_MODULE_PACKAGE_DIR="$PWD/modules/xiaotian/esp"     # 私有签名包目录；未指定时回退工程根目录内嵌包
 bash build_scripts/build_module_variant.sh xiaotian LAN            <构建目录>
 bash build_scripts/build_module_variant.sh xiaotian BLE            <构建目录>
 bash build_scripts/build_module_variant.sh xiaotian DUAL_BLE_FIRST <构建目录>
@@ -77,12 +80,17 @@ bash build_scripts/build_module_variant.sh xiaotian DUAL_LAN_FIRST <构建目录
 
 - 脚本为每种模式生成独立 sdkconfig：写入四个 `CONFIG_APP_PI_TRANSPORT_*`、`CONFIG_APP_PI_PACKAGE_*`
   以及 `CONFIG_BT_ENABLED`/`CONFIG_BT_NIMBLE_ENABLED`；`LAN` 模式显式关闭 BT。
+- 公共传输逻辑（LinkIt 与配置帧、身份、四模式服务启动、BLE-only 配对入口、WiFi 恢复、
+  热点包 HTTP）在共享 `esp/shared/module_transport_runtime`；本工程通过 `EXTRA_COMPONENT_DIRS`
+  自动发现。设计见 [通用模块传输运行时](../../../docs/design/generic-module-runtime.md)。
 - 啸天的 token 与 Wi-Fi 凭据都在设备 NVS 中生成/配置，不来自 sdkconfig。因此 `PI_MODULE_SDKCONFIG`
   只需一个存在的 sdkconfig 文件作为起点（例如仅含 `CONFIG_IDF_TARGET="esp32s3"` 的临时文件），
   其余配置由 `sdkconfig.defaults` 填充；**不要把真实 token 或 Wi-Fi 密码写进仓库**。
 - 产物在构建目录下：`xiaotian_io4_probe.bin`、`bootloader/bootloader.bin`、`partition_table/partition-table.bin`。
 - 组件来源：`CMakeLists.txt` 的 `EXTRA_COMPONENT_DIRS` 指向仓库根 `esp/shared`；自带 `components/` 由 IDF 自动发现；
   `main/idf_component.yml` 声明 `espressif/mdns ^1.8`。
+- `PI_MODULE_PACKAGE_DIR` 传给 CMake 时内嵌该目录下的 `embedded_package.json` / `.tar.zst`；
+  未传入时回退工程根目录跟踪的内嵌包。
 - 若手工执行 `idf.py`：默认 Kconfig 与 `sdkconfig.defaults` 就是 LAN-only（不启用 BT），可在干净 sdkconfig 下直接构建；
   BLE/双模需要切换到对应 `CONFIG_APP_PI_TRANSPORT_*` 并打开 `CONFIG_BT_ENABLED`、`CONFIG_BT_NIMBLE_ENABLED`，
   同时保留 `CONFIG_BT_NIMBLE_NVS_PERSIST=y`。LAN-only 与 BT 启用并存、或 BLE/双模与 BT 关闭并存都会在编译期报错。

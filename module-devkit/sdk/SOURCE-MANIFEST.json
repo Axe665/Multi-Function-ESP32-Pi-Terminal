@@ -257,6 +257,54 @@
       "source": "esp/shared/module_control_service/module_control_service.c",
       "sha256": "23074b59897e3011ae5de903ad5848b62162b44bf45585f4a53cca687fa57065"
     },
+    "sdk/esp32/components/module_transport_runtime/CMakeLists.txt": {
+      "source": "esp/shared/module_transport_runtime/CMakeLists.txt",
+      "sha256": "0143ee272515e16b58fb390fec18a5436045a5563f3ee8deb5e1ebcc7485b214"
+    },
+    "sdk/esp32/components/module_transport_runtime/README.md": {
+      "source": "esp/shared/module_transport_runtime/README.md",
+      "sha256": "9e30123a8c0a32a4bcd2b4533e344d4b649603e719ebf3bb8c84e3d214e2e4b3"
+    },
+    "sdk/esp32/components/module_transport_runtime/include/module_transport_identity.h": {
+      "source": "esp/shared/module_transport_runtime/include/module_transport_identity.h",
+      "sha256": "f953d4ffc4746a6a61ce9d3c8cc8ffdd4cf0f1315cfcd4e428aaf6ee2d56f43b"
+    },
+    "sdk/esp32/components/module_transport_runtime/include/module_transport_report.h": {
+      "source": "esp/shared/module_transport_runtime/include/module_transport_report.h",
+      "sha256": "c0bc0f6f9d66772ea785cdb3219103ef06bb6be7741596542a001c6700cd4581"
+    },
+    "sdk/esp32/components/module_transport_runtime/include/module_transport_runtime.h": {
+      "source": "esp/shared/module_transport_runtime/include/module_transport_runtime.h",
+      "sha256": "988399617aa74672c38655778a1b3abf03bb3d3073ae7bfb8f9aca034e33709b"
+    },
+    "sdk/esp32/components/module_transport_runtime/module_transport_identity.c": {
+      "source": "esp/shared/module_transport_runtime/module_transport_identity.c",
+      "sha256": "bd54bd1f1d70dd0bcd4c8df80f53c2c4f24e31463918566eb99e1362820a034b"
+    },
+    "sdk/esp32/components/module_transport_runtime/module_transport_mode.c": {
+      "source": "esp/shared/module_transport_runtime/module_transport_mode.c",
+      "sha256": "25f763756e3526aaab8f3f4f5d6ae6379ec0e65c5ea36243502987be0ef8c2ca"
+    },
+    "sdk/esp32/components/module_transport_runtime/module_transport_package.c": {
+      "source": "esp/shared/module_transport_runtime/module_transport_package.c",
+      "sha256": "796d1788aedaf811c0301cb9dd1d0c2d39c1ca20549c2a6bb5a973cb9f4889f1"
+    },
+    "sdk/esp32/components/module_transport_runtime/module_transport_report.c": {
+      "source": "esp/shared/module_transport_runtime/module_transport_report.c",
+      "sha256": "18bdb31346223ea6f295b1586c49bcf0d09f476c90b85079508d1b5beae126b5"
+    },
+    "sdk/esp32/components/module_transport_runtime/module_transport_runtime.c": {
+      "source": "esp/shared/module_transport_runtime/module_transport_runtime.c",
+      "sha256": "251c24709adadc66a46c8435062b591823b09524cc3ba3e6d4eefa28c32e061a"
+    },
+    "sdk/esp32/components/module_transport_runtime/tests/run_host_tests.sh": {
+      "source": "esp/shared/module_transport_runtime/tests/run_host_tests.sh",
+      "sha256": "dd6d876770fd3a11a139f24e960f0c838723fe75c477d2a6cc2c4324e5a49f02"
+    },
+    "sdk/esp32/components/module_transport_runtime/tests/test_module_transport_report.c": {
+      "source": "esp/shared/module_transport_runtime/tests/test_module_transport_report.c",
+      "sha256": "e1c398263a78fd3d903e52ecf88908a61484807e247488fa560b567aad2c5a7b"
+    },
     "sdk/include/pi_module_api.h": {
       "source": "pi_terminal/src/modules/api/pi_module_api.h",
       "sha256": "c1743a6580ecdc23d6bdc5c7e7a6f270a560e08c6b50ffd6388445018bbc374b"
