@@ -31,6 +31,7 @@ class BleTransport : public TransportBase {
     Q_OBJECT
 public:
     explicit BleTransport(QObject *parent = nullptr);
+    ~BleTransport() override;
     void start(const QJsonObject &config);
     bool sendData(const QByteArray &payload) override { return send(payload); }
     void close() override;

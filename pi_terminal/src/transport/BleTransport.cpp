@@ -7,6 +7,8 @@
 #include <QtEndian>
 #include "protocol/data_checksum.h"
 
+BleTransport::~BleTransport() { close(); }
+
 BleTransport::BleTransport(QObject *parent) : TransportBase(parent), discovery_(this) {
     timer_.setSingleShot(true); timer_.setInterval(10000);
     connect(&timer_, &QTimer::timeout, this, [this] { assembling_.clear(); next_ = count_ = 0; });
@@ -318,7 +320,30 @@ void BleTransport::close() {
     pending_.clear(); assembling_.clear(); writeInFlight_ = false; writeFailures_ = 0; ready_ = false;
     pairing_ = false;
     if (service_) { disconnect(service_, nullptr, this, nullptr); delete service_; service_ = nullptr; }
-    if (controller_) { disconnect(controller_, nullptr, this, nullptr); delete controller_; controller_ = nullptr; }
+    if (controller_) {
+        // QLowEnergyController 的 BlueZ 后端在 ClosingState 直接 delete 会触发
+        // Qt 内部生命周期错误（实机表现：日志出现 "Low Energy Controller is not
+        // Unconnected when deleted"，随后进程 SIGBUS，系统服务反复重启）。
+        // 这里先摘下旧控制器，断开与 BleTransport 的信号，等它真正到
+        // UnconnectedState 再 deleteLater；新连接可立即创建新控制器。
+        QLowEnergyController *retired = controller_;
+        controller_ = nullptr;
+        disconnect(retired, nullptr, this, nullptr);
+        retired->setParent(nullptr);
+        auto release = [retired] {
+            if (retired->state() == QLowEnergyController::UnconnectedState)
+                retired->deleteLater();
+        };
+        if (retired->state() == QLowEnergyController::UnconnectedState) {
+            retired->deleteLater();
+        } else {
+            connect(retired, &QLowEnergyController::stateChanged, retired,
+                    [release](QLowEnergyController::ControllerState) { release(); });
+            connect(retired, &QLowEnergyController::disconnected, retired, release);
+            if (retired->state() != QLowEnergyController::ClosingState)
+                retired->disconnectFromDevice();
+        }
+    }
     authenticated_ = false;
     authAttempts_ = 0;
     challenge_.clear();
