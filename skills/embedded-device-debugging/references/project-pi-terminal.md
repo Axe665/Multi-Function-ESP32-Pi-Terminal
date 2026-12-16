@@ -8,8 +8,13 @@
 
 | 文档 | 何时读 |
 |---|---|
+| [docs/README.md](../../../docs/README.md) | 文档总索引；找当前口径、历史资料与设计文档入口 |
 | [docs/DEPLOY.md](../../../docs/DEPLOY.md) | 构建、部署、`verify_install.sh`、沙箱、网络策略、卸载与清残留 |
 | [docs/module-package-model.md](../../../docs/module-package-model.md) | 模块包、签名、`package_get`、`preinstalled` 与生产边界 |
+| [docs/design/generic-module-runtime.md](../../../docs/design/generic-module-runtime.md) | 通用传输运行时、0x03 配置帧、四模式启动与恢复 |
+| [docs/design/module-ble-transport.md](../../../docs/design/module-ble-transport.md) | 四种 `transport_mode`、回退规则、BLE 数据面与配对 |
+| [docs/design/nfc-uid-anonymization.md](../../../docs/design/nfc-uid-anonymization.md) | 桥板 RC522 UID 匿名化、密钥生命周期与事件校验 |
+| [module-devkit/README.md](../../../module-devkit/README.md) | 无 Pi 的 `init`/`quickstart`/`package-sign`/`verify`/`mock`/`firmware` 流程与边界 |
 | [docs/legacy-module-paths.md](../../../docs/legacy-module-paths.md) | 判断旧组件是否仍被引用、哪些路径不能用于新模块 |
 | [docs/networking.md](../../../docs/networking.md) | 默认拒绝的联网、root 策略、代理、nftables、浏览器拦截 |
 | [docs/known-issues.md](../../../docs/known-issues.md) | 已知失败、修复状态和易误判的环境问题 |
@@ -20,6 +25,17 @@
 构建入口以 `build_scripts/` 和当前文件为准，常见入口是 `./build_scripts/check_deps.sh`、
 `bash build_scripts/build_terminal.sh`、`bash build_scripts/test_terminal.sh`；部署/上机验证
 请走 `docs/DEPLOY.md` 和 `./build_scripts/verify_install.sh`。
+
+## 当前版本与验收边界
+
+- 仓库当前模块包为 smart-planter **3.0.1**、xiaotian **2.1.3**（建议入口修复后重签）；只完成离线交叉
+  构建、签名/验签、主机测试与四模式固件编译，**未完成真机验收**。3.0.0 / 2.1.2 的历史验证记录不适用于当前版本，
+  不作为 3.0.1 / 2.1.3 的验收结论。
+- 两模块的固件共用 `esp/shared/module_transport_runtime`，只保留各自业务回调、产品命令与配网策略；
+  四种模式由 Kconfig/构建参数选定，LAN-only 镜像关闭 BT。串口/TCP/GATT 打开不等于会话就绪；只有
+  `session_ready`、认证与数据面全部通过才算建立会话。
+- 建议入口修复、桥板 RC522 UID 匿名化与 BLE 控制器关闭崩溃修复已进入代码；但 BLE-only、热点包、
+  双模回退与 NFC 的实机路径仍需统一真机验收。没有实机记录时，报告只写已完成的离线层级。
 
 ## 不可违反的项目约束
 
@@ -49,6 +65,14 @@
   服务、polkit 和运行时目录，任何 `[FAIL]` 都不能说“编译好了”。空用户库启动应进入首次设置向导。
 - 真机 UI 验收使用真实 Xorg 和硬件 OpenGL；offscreen/host-test 只验证布局与逻辑。
   物理触摸、真实 USB 挂载、实际音频听感、模块握手等必须现场确认，不能用主机结果替代。
+- 没有目标机时先走 [module-devkit/README.md](../../../module-devkit/README.md) 的离线流程（`quickstart` /
+  `package-sign` / `verify` / `mock` / `firmware`），并明确只完成到哪一层。mock 的 LAN 路径覆盖真实 TLS
+  握手、指纹固定与 `session_open`/`package_get`/`data` 闭环；BLE/双模的本地 mock 只到构建、签名、包验证与
+  `module-transport-v1` 协议帧层（双模另跑 LAN lane），不等于 BLE 真机通过。
+- BLE 控制器关闭崩溃的修复（延迟释放关闭中的低功耗控制器）已进入代码；仍需与 BLE-only、热点包、
+  双模回退一起在目标真机回归，不能仅凭离线测试宣称已解决。
+- NFC 调试不得读取、打印或落盘原始 UID；桥板事件只应带 `uid_index`，宿主拒绝旧 `uid`/`uid_len` 事件。
+  `rfid_key` 只经已认证 PBR1 会话的 AEAD 命令下发、桥板只存 RAM，不得出现在日志、仓库或对话里。
 
 ## 设备与证据边界
 

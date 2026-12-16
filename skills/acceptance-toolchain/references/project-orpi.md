@@ -3,6 +3,28 @@
 本文件只保留本仓库的 SKILL 适配信息。通用执行协议、报告/退出码和 secrets 规则见
 `workflow.md` 与 `configuration.md`；本文件不记录真实主机、账号、UID、设备清单或实验状态。
 
+文档入口：[项目文档总索引](../../../docs/README.md) · [通用传输运行时](../../../docs/design/generic-module-runtime.md) ·
+[BLE / LAN 传输路线](../../../docs/design/module-ble-transport.md) ·
+[桥板 RC522 UID 匿名化](../../../docs/design/nfc-uid-anonymization.md) ·
+[模块包与安装模型](../../../docs/module-package-model.md) · [模块 SDK](../../../module-devkit/README.md)。
+
+## 当前版本与不自动覆盖的验收项（先读）
+
+- 仓库当前模块包为 smart-planter **3.0.1**、xiaotian **2.1.3**（建议入口修复后重签）；两个版本只完成
+  离线交叉构建、签名/验签、主机测试与四模式固件编译，**未完成真机验收**。3.0.0 / 2.1.2 的历史验证记录
+  不适用于当前版本，不能作为当前版本的验收结论；验收会话报告必须写明实际版本与被测镜像/包。
+- 本技能默认套件面向端–边–云链路（端服务、边 API/MQTT、云建议、夜间锁屏等），**不自动覆盖**
+  `module_transport_runtime` 的四种模式、BLE-only / 热点包 / 双模回退、`0x03` 配置帧恢复、
+  BLE 控制器关闭崩溃回归，也不覆盖桥板 RC522 UID 匿名化。它们是“未覆盖”，不是“通过”；要纳入验收，
+  先在本技能里增加对应 preflight/套件/人工检查点，并按
+  [模块 SDK 的物理 Pi 验收清单](../../../module-devkit/docs/PHYSICAL-PI-TEST.md) 执行。
+- 桥板与安全验收不得采集、保存或报告原始 UID；只接受 `uid_index` 的 64 位小写 hex。`rfid_key` 密钥
+  不进入日志、证据、配置模板或提交；无已认证 PBR1 会话时不得把 `rfid_key` 当已下发。
+- 没有 Pi 或设备授权时，先用 [模块 SDK](../../../module-devkit/README.md) 的无 Pi 流程（`quickstart` /
+  `package-sign` / `verify` / `mock` / `firmware`）和离线单测；mock 的 LAN 路径覆盖真实 TLS 闭环，
+  BLE/双模 mock 只到构建、签名、包验证与协议帧层。离线结果不能替代本技能在端/边/云真机上的 `apply`
+  与人工检查点。
+
 ## 工具链位置
 
 - 仓库内技能：`skills/acceptance-toolchain/`

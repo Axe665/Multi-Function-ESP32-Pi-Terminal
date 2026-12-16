@@ -5,6 +5,24 @@
 [docs/DEPLOY.md](../../../docs/DEPLOY.md)，已知问题见
 [docs/known-issues.md](../../../docs/known-issues.md)。
 
+文档入口：[项目文档总索引](../../../docs/README.md) · [模块包与安装模型](../../../docs/module-package-model.md) ·
+[通用传输运行时](../../../docs/design/generic-module-runtime.md) ·
+[BLE / LAN 传输路线](../../../docs/design/module-ble-transport.md) ·
+[桥板 RC522 UID 匿名化](../../../docs/design/nfc-uid-anonymization.md) · [模块 SDK](../../../module-devkit/README.md)。
+
+## 当前版本与离线交付边界
+
+- 仓库当前模块包为 smart-planter **3.0.1**、xiaotian **2.1.3**（建议入口修复后重签）；两个版本只完成
+  离线交叉构建、签名/验签、主机测试与四模式固件编译，**未完成真机验收**。3.0.0 / 2.1.2 的历史验证记录不适用于当前版本，
+  不能写成当前版本已通过。
+- 传输运行时/四模式（`fixed_hotspot_lan`、`fixed_ble`、`dual_ble_first`、`dual_lan_first`）由
+  `module_transport_runtime` 消费，打包不改变协议；BLE-only、热点包、双模回退和 NFC 实机路径仍待真机验收。
+- 开发机无 Pi 的模块流程（`init` / `quickstart` / `package-sign` / `verify` / `mock` / `firmware`）见
+  [模块 SDK](../../../module-devkit/README.md)。开发密钥、`dist/`、`.devkit/`、固件构建产物与私有 sdkconfig
+  都不得随 deb 或提交带入；开发包不能直接装到生产 Pi，除非生产 Pi 显式信任开发公钥。
+- 桥板 RC522 的原始 UID 不出桥板，宿主只接收 `uid_index`；打包、调试和日志中不得出现真实 UID、
+  `uid_index.key` 或 `rfid_key` 密钥内容。
+
 ## 包与构建入口
 
 - `debian/` 使用 debhelper 13，产三个包：

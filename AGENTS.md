@@ -6,10 +6,11 @@
 
 | 想了解什么 | 从哪里开始 |
 | :--- | :--- |
-| 全部代码结构与入口 | [源码地图](docs/project-code-map.md) |
+| 全部代码结构与入口 | [文档总索引](docs/README.md) · [源码地图](docs/project-code-map.md) |
 | 原生共享库与运行时边界 | [运行时设计](docs/native-runtime-modules.md) · [架构与实现状态](docs/architecture/README.md) |
-| 模块开发、签名与物理验收 | [SDK](module-devkit/README.md) · [AI 开发指南](module-devkit/docs/AI-CODING-GUIDE.md) |
-| 模块包契约与旧路径边界 | [模块包与安装模型](docs/module-package-model.md) · [过时模块路径](docs/legacy-module-paths.md) · [BLE/LAN 传输路线](docs/design/module-ble-transport.md) |
+| 模块开发、签名、无 Pi 流程与物理验收 | [SDK](module-devkit/README.md) · [AI 开发指南](module-devkit/docs/AI-CODING-GUIDE.md) · [物理 Pi 验收清单](module-devkit/docs/PHYSICAL-PI-TEST.md) |
+| 模块包契约与旧路径边界 | [模块包与安装模型](docs/module-package-model.md) · [过时模块路径](docs/legacy-module-paths.md) |
+| 通用传输运行时、BLE/LAN 与 NFC 隐私 | [通用传输运行时](docs/design/generic-module-runtime.md) · [BLE / LAN 传输路线](docs/design/module-ble-transport.md) · [桥板 RC522 UID 匿名化](docs/design/nfc-uid-anonymization.md) |
 | 真实环境模块与测试边界 | [智能盆栽](modules/smart-planter/README.md) · [验证记录](modules/smart-planter/VALIDATION.md) |
 | 构建、部署与验收 | [部署与验收](docs/DEPLOY.md) · `build_scripts/` |
 | 网络、安全与已知问题 | [联网与权限](docs/networking.md) · [已知问题](docs/known-issues.md) · [PBR 协议](docs/pbr-secure-v1/pbr-secure-v1.md) · [bridge_id](docs/pbr-secure-v1/BRIDGE-ID.md) · [安全状态界面](docs/pbr-secure-v1/SECURITY-STATUS-UI.md) |
@@ -39,6 +40,7 @@ bash build_scripts/test_terminal.sh
 
 ## 模块包与设备边界
 
+- 当前模块包 smart-planter **3.0.1**、xiaotian **2.1.3** 只完成离线构建、签名/验签、主机测试与四模式固件编译，**未完成真机验收**；3.0.0 / 2.1.2 的验证记录是历史，不代表当前版本已验收。建议入口修复已进入 3.0.1 / 2.1.3 包；桥板 RC522 UID 匿名化与 BLE 控制器关闭崩溃修复已进入对应代码，真机路径与 NFC 验收仍待统一进行。
 - 模块只走标准签名包链路：模块固件内嵌签名包，Pi 通过 `package_get` 下载并验签。参考 `modules/smart-planter` 与 `modules/xiaotian`；唯一口径是 [模块包与安装模型](docs/module-package-model.md)。
 - 不恢复或新增设备直连模块（`business_adapter`、`https_port`、`DeviceDirectPolicy`），旧直连字段已从宿主与桥板移除，不再透传；也不恢复宿主 `profile.preinstalled` 快捷路径。生产构建不得传入 `-DORANGE_PI_TEST_PREINSTALLED=ON`；测试预装只用于演示和离线测试。
 - 业务会话按 `module-transport-v1` 的 `transport_mode` 分四种：`fixed_hotspot_lan`、`fixed_ble`、`dual_ble_first`、`dual_lan_first`。只有双模按优先级对链路故障回退，每次切换重新认证；token、证书/身份、挑战响应、密钥缺失等安全失败不回退。串口/TCP/GATT 打开不等于会话就绪。不要兼容没有内嵌签名包的老模块固件。

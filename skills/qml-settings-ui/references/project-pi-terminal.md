@@ -6,6 +6,10 @@
 不复制完整规范，也不记录版本、日期、审计或测试数量。界面回归背景见
 [docs/pi-ui-regression.md](../../../docs/pi-ui-regression.md)。
 
+文档入口：[项目文档总索引](../../../docs/README.md) · [设置界面设计系统](../../../docs/design/settings-design-system.md) ·
+[蓝牙连接设置页](../../../docs/design/bluetooth-settings.md) · [通用传输运行时](../../../docs/design/generic-module-runtime.md) ·
+[桥板 RC522 UID 匿名化](../../../docs/design/nfc-uid-anonymization.md) · [模块 SDK](../../../module-devkit/README.md)。
+
 ## 关键组件
 
 - 页面与导航：`SettingsPage`、`SettingsPane`；页面只暴露内容，滚动和分段按钮由
@@ -46,6 +50,26 @@
   不塞进行尾槽。`CarButton` 只用于选项或表单提交。
 - 设置项是否是即时生效、是否写持久化、是否要重启，按现有键和宿主行为处理；
   移动/删除前搜索持久化键、翻译词条和宿主引用。
+
+## 模块页、建议入口与隐私
+
+- 模块页 QML 位于**已签名包**内，不在主程序资源里。打开建议入口只展示已有建议、加载历史；
+  只有用户显式点击“提建议/生成建议”才发起 `appAdvice` 请求；忙碌态在请求真正发出后才置位。
+  不要改回打开即请求。模板与 smart-planter / xiaotian 当前都遵循这一行为。
+- 当前模块包 smart-planter **3.0.1**、xiaotian **2.1.3** 就是为该建议入口修复而重签的版本，
+  仅完成离线构建、签名/验签、主机测试与四模式固件编译，**未完成真机验收**。改模块 QML 后要在
+  [模块 SDK](../../../module-devkit/README.md) 的签名包流程里重新 `package-sign` 并 `verify`，
+  升级包版本；只改源码不重签，宿主会因同 `package_id` + `package_version` 跳过安装。模块页的
+  数据、建议与宿主能力接口见 SDK README 的 v3 清单；固件传输规则见
+  [通用传输运行时](../../../docs/design/generic-module-runtime.md)。
+- 蓝牙设置页使用独立 BlueZ 后端，模块地址在页面和 C++ 动作层双重过滤；模块 BLE 配对/连接仍在
+  「设备与模块」页，不在旧“配对”区。页面只展示 BlueZ 声明的 profile，不管理音频 codec、RFCOMM/SPP
+  或 BLE GATT 数据。详见 [蓝牙连接设置页](../../../docs/design/bluetooth-settings.md)。
+- NFC 安全状态页只展示桥板上报的 `rfidStatus` 快照与 32 字节索引的 64 位小写 hex（`uidIndexHex`
+  伪名），不显示、不读取、不记录原始 UID；不要新增 `rawUidHex` / `uid_len` 引用。状态页的
+  读写入口与字段以 [桥板 RC522 UID 匿名化](../../../docs/design/nfc-uid-anonymization.md) 为准。
+- 没有 Pi 实机时，模块 QML 可以做离屏构建/QML 测试和宿主编译，但不能代替目标分辨率与真实触摸回归；
+  宿主未接线时界面可能日志全绿但不生效，交互、返回、重开与持久化仍需现场确认。
 
 ## 验证入口
 
