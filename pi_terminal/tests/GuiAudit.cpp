@@ -730,7 +730,16 @@ int runGuiAudit(QQuickWindow *window, const QString &outputDirectory) {
                   .arg(rotations).arg(blurred).arg(axes));
         capture("touch-swiped");
         carousel->setProperty("currentIndex",0);
-        QTest::qWait(280);   // 等复位动画结束；动画中点击会落在错误坐标
+        // 复位动画时长 240 ms（AppLauncher.qml 的 highlightMoveDuration）。
+        // 固定 280 ms 在 Debug/llvmpipe 或 -j4 负载下可能还没归位，随后点击
+        // 会落到动画中的错误坐标，连带「App did not open」等一串级联失败
+        // （2026-12-17 的 Debug 覆盖率全量跑即如此）。这里等到真正归位再取
+        // 坐标；断言仍要求 files 磁贴可见且能打开，不放宽任何判据。
+        waitUntil([&]{
+            return carousel->property("currentIndex").toInt()==0
+                && !carousel->property("moving").toBool()
+                && std::abs(carousel->property("contentX").toDouble())<0.5;
+        },3000);
         const bool sawTile=launcherEntryVisible(window,"files");
         check(sawTile,"Current 3D card tile not visible after swipe");
         // 合成触摸偶发整段丢失：tap 发出去了但根本没送到 item 上，表现为
