@@ -1622,7 +1622,11 @@ if(BUILD_TESTING)
             set_tests_properties(shared_runtime_install PROPERTIES
                 ENVIRONMENT "LD_LIBRARY_PATH=${_shared_runtime_ld_path}")
         endif()
-        set_tests_properties(shared_runtime_install PROPERTIES TIMEOUT 60)
+        # 安装树里的主程序要拉起 Qt Quick/offscreen 并加载 QML。与 headless_memory、
+        # VLC 等重负载用例在 -j4 下并发时，脚本内部 15 s 的启动超时会被 CPU 抢占
+        # 拖爆（2026-12-17 全量跑实测 17.3 s 超时失败；单独跑约 4 s 通过）。与
+        # UI 审计、signed_package_integration 一样独占执行，保留所有断言。
+        set_tests_properties(shared_runtime_install PROPERTIES TIMEOUT 60 RUN_SERIAL TRUE)
     endif()
     find_program(XVFB_RUN xvfb-run)
     if(NOT CMAKE_CROSSCOMPILING)
