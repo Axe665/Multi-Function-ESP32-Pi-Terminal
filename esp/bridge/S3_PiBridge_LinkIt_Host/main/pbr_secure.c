@@ -73,10 +73,16 @@ static uint64_t s_tx_seq;
 static uint64_t s_rx_seq;
 static int s_hs_error;
 static SemaphoreHandle_t s_lock;
+static pbr_secure_session_reset_fn s_session_reset;
 
 static mbedtls_entropy_context s_entropy;
 static mbedtls_ctr_drbg_context s_drbg;
 static bool s_rng_ready;
+
+static void pbr_notify_session_reset(void)
+{
+    if (s_session_reset) s_session_reset();
+}
 
 /* ---------------------------------------------------------------- 基础工具 */
 
@@ -423,6 +429,17 @@ static int pbr_handle_hello_req(const uint8_t *body, size_t body_len,
         return 0;
     }
 
+    /* 新的 hello_req 意味着一次新的 PBR 会话：旧会话的派生密钥和上层会话级
+     * RAM 秘密（RFID 索引密钥）必须先销毁。hello_req 是明文握手帧，这里只做
+     * 会话生命周期清理，不把它当作业务输入。 */
+    s_authenticated = false;
+    s_tx_seq = 0;
+    s_rx_seq = 0;
+    memset(s_keys, 0, sizeof(s_keys));
+    memset(s_nonce_prefix, 0, sizeof(s_nonce_prefix));
+    memset(s_transcript_hash, 0, sizeof(s_transcript_hash));
+    pbr_notify_session_reset();
+
     uint8_t msg2[55];
     if (!pbr_x25519_make_public(msg2 + 2)) {
         return 0; /* s_hs_error 由内部细分（21/22/23） */
@@ -533,6 +550,7 @@ void pbr_secure_init(const pbr_secure_identity_t *identity)
     s_authenticated = false;
     s_tx_seq = 0;
     s_rx_seq = 0;
+    pbr_notify_session_reset();
     if (identity && identity->priv && identity->pub) {
         s_id.have = true;
         s_id.key_id = identity->key_id;
@@ -555,6 +573,11 @@ void pbr_secure_init(const pbr_secure_identity_t *identity)
 bool pbr_secure_authenticated(void)
 {
     return s_authenticated;
+}
+
+void pbr_secure_set_session_reset_callback(pbr_secure_session_reset_fn callback)
+{
+    s_session_reset = callback;
 }
 
 const char *pbr_secure_bridge_id(void)
@@ -612,6 +635,7 @@ size_t pbr_secure_wrap_tx(uint8_t kind, const uint8_t *plain, size_t plain_len,
     if (s_tx_seq >= (0xffffffffffffffffULL - (1ULL << 20))) {
         s_authenticated = false;
         if (s_lock) xSemaphoreGive(s_lock);
+        pbr_notify_session_reset();
         return 0;
     }
     const size_t total = pbr_seal(plain, plain_len, s_keys + 64, s_nonce_prefix,

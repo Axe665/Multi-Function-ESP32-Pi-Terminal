@@ -79,24 +79,74 @@ void pbrControl() {
         }
     }
     // 4) 该字段只对模块位置事件校验：其它事件带了也不影响判定（不引入新的拒绝面）。
+    const QString uidIndex = QStringLiteral(
+        "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
     require(PbrControl::validate(with({{"event", "rfid_card"}, {"reader_id", "rc522-1"},
-        {"uid_len", 4}, {"uid", "a1b2c3d4"}, {"module_uid", "not-a-uid"}})).verdict == Verdict::Trusted,
+        {"uid_index", uidIndex}, {"module_uid", "not-a-uid"}})).verdict == Verdict::Trusted,
         "module_uid is ignored outside position events");
     // RC522 is bridge-level: rfid_service.c sends no module_id/module_instance,
     // so requiring them would reject the real bridge's own events.
     require(PbrControl::validate(with({{"event", "rfid_card"},
-        {"reader_id", "rc522-1"}, {"uid_len", 4}, {"uid", "a1b2c3d4"}})).verdict == Verdict::Trusted,
-        "bridge-level rfid without module fields accepted");
-    require(PbrControl::validate(with({{"event", "rfid_card"},
-        {"reader_id", "rc522-1"}, {"uid_len", 4}, {"uid", "A1B2C3D4"}})).verdict == Verdict::Trusted,
-        "uppercase uid accepted: rc522.c emits 0-9A-F, the real bridge would be rejected otherwise");
-    require(PbrControl::validate(with({{"event", "rfid_card"},
-        {"reader_id", "rc522-1"}, {"uid_len", 4}, {"uid", "a1b2c3d"}})).verdict == Verdict::Rejected,
-        "uid length mismatch rejected");
+        {"reader_id", "rc522-1"}, {"uid_index", uidIndex}})).verdict == Verdict::Trusted,
+        "bridge-level rfid with bridge-computed uid_index accepted");
     require(PbrControl::validate(with({{"event", "rfid_card"}, {"module_id", 80}, {"module_instance", "m-1"},
-        {"reader_id", "r1"}, {"uid_len", 4}, {"uid", "a1b2c3d4"}})).verdict == Verdict::Trusted, "rfid with extra module fields tolerated");
+        {"reader_id", "r1"}, {"uid_index", uidIndex}})).verdict == Verdict::Trusted,
+        "rfid with extra module fields tolerated");
+    // 旧固件的原始 UID 路径已删除：无 uid_index 或同时带 uid/uid_len 都拒绝。
     require(PbrControl::validate(with({{"event", "rfid_card"},
-        {"reader_id", "r1"}, {"uid_len", 4}, {"uid", "a1b2c3"}})).verdict == Verdict::Rejected, "uid length mismatch");
+        {"reader_id", "rc522-1"}, {"uid_len", 4}, {"uid", "a1b2c3d4"}})).verdict == Verdict::Rejected,
+        "legacy raw UID event rejected");
+    require(PbrControl::validate(with({{"event", "rfid_card"},
+        {"reader_id", "rc522-1"}, {"uid_index", uidIndex},
+        {"uid_len", 4}, {"uid", "a1b2c3d4"}})).verdict == Verdict::Rejected,
+        "raw UID fields rejected even alongside a valid uid_index");
+    require(PbrControl::validate(with({{"event", "rfid_card"},
+        {"reader_id", "rc522-1"}, {"uid_index", uidIndex},
+        {"uid", "a1b2c3d4"}})).verdict == Verdict::Rejected,
+        "raw uid field rejected even alongside a valid uid_index");
+    require(PbrControl::validate(with({{"event", "rfid_card"},
+        {"reader_id", "rc522-1"}, {"uid_index", uidIndex.left(62)}})).verdict == Verdict::Rejected,
+        "short uid_index rejected");
+    require(PbrControl::validate(with({{"event", "rfid_card"},
+        {"reader_id", "rc522-1"}, {"uid_index", uidIndex.toUpper()}})).verdict == Verdict::Rejected,
+        "uppercase uid_index rejected (wire format is lowercase hex)");
+    require(PbrControl::validate(with({{"event", "rfid_card"},
+        {"reader_id", "rc522-1"}, {"uid_index", QStringLiteral("zz") + uidIndex.mid(2)}})).verdict == Verdict::Rejected,
+        "non-hex uid_index rejected");
+    require(PbrControl::validate(with({{"event", "rfid_card"},
+        {"reader_id", "rc522-1"}})).verdict == Verdict::Rejected,
+        "rfid_card without uid_index rejected");
+    // RC522 状态遥测走同一校验器，只允许遥测字段。
+    auto statusEvent = [&](const QJsonObject &extra) {
+        QJsonObject event = with({{"event", "rfid_status"}, {"reader_id", "rc522-1"},
+            {"enabled", true}, {"online", false}, {"version", 146},
+            {"reports", 9}, {"read_errors", 3}, {"tx_failures", 1},
+            {"last_error", 0}, {"key_ready", false}});
+        for (auto it = extra.begin(); it != extra.end(); ++it) event[it.key()] = it.value();
+        return event;
+    };
+    require(PbrControl::validate(statusEvent({})).verdict == Verdict::Trusted,
+            "valid bridge-level rfid_status accepted");
+    require(PbrControl::validate(statusEvent({{"module_uid", "not-a-uid"}})).verdict == Verdict::Trusted,
+            "module_uid is ignored on rfid_status");
+    require(PbrControl::validate(statusEvent({{"uid", "a1b2c3d4"}})).verdict == Verdict::Rejected,
+            "rfid_status carrying raw uid rejected");
+    require(PbrControl::validate(statusEvent({{"uid_len", 4}})).verdict == Verdict::Rejected,
+            "rfid_status carrying uid_len rejected");
+    require(PbrControl::validate(statusEvent({{"uid_index", uidIndex}})).verdict == Verdict::Rejected,
+            "rfid_status carrying uid_index rejected");
+    require(PbrControl::validate(statusEvent({{"key_ready", QStringLiteral("false")}})).verdict == Verdict::Rejected,
+            "rfid_status with non-boolean key_ready rejected");
+    {
+        QJsonObject missing = statusEvent({});
+        missing.remove(QStringLiteral("key_ready"));
+        require(PbrControl::validate(missing).verdict == Verdict::Rejected,
+                "rfid_status without key_ready rejected");
+    }
+    require(PbrControl::validate(statusEvent({{"reports", -1}})).verdict == Verdict::Rejected,
+            "rfid_status with negative reports rejected");
+    require(PbrControl::validate(statusEvent({{"version", 256}})).verdict == Verdict::Rejected,
+            "rfid_status version out of byte range rejected");
     require(PbrControl::validate(with({{"event", "ack"}, {"ack_event_id", 5}, {"result", "duplicate"}})).verdict == Verdict::Trusted,
             "valid ack");
     require(PbrControl::validate(with({{"event", "ack"}, {"ack_event_id", 5}, {"result", "maybe"}})).verdict == Verdict::Rejected,

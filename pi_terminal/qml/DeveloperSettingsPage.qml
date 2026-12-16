@@ -183,7 +183,8 @@ ColumnLayout {
                 identityPath: securityStatus.identityPath,
                 uidKeyReady: securityStatus.uidKeyReady,
                 slotStats: securityStatus.slotStats(),
-                slotSnapshot: securityStatus.slotSnapshot()
+                slotSnapshot: securityStatus.slotSnapshot(),
+                rfidStatus: securityStatus.rfidStatus
             },
             securityService: {
                 ready: securityService.ready,

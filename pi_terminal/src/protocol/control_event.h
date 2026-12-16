@@ -33,7 +33,8 @@ bool payloadAcceptable(const QByteArray &payload);
 //   - battery     电量为数值时必须通过范围检查，valid=false 允许
 //   - bridge_status / pong 诊断回复，仅用于界面提示
 //
-// attach/detach/rfid_card 永远不在此列：未认证的串口输入不能伪造模块接入
-// 或刷卡事件。该函数必须是纯函数，便于单测。
+// attach/detach/rfid_card/rfid_status 永远不在此列：未认证的串口输入不能伪造
+// 模块接入、刷卡事件或读卡器状态（状态只走已认证会话的事件流）。该函数必须
+// 是纯函数，便于单测。
 bool plaintextTelemetryEvent(const QJsonObject &event);
 }

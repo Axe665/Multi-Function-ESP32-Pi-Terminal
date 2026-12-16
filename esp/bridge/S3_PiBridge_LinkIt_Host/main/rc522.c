@@ -250,16 +250,3 @@ esp_err_t rc522_poll(rc522_t *reader, rc522_uid_t *uid, bool *present)
     }
     return ESP_ERR_INVALID_RESPONSE;
 }
-
-bool rc522_uid_hex(const rc522_uid_t *uid, char *output, size_t capacity)
-{
-    static const char hex[] = "0123456789ABCDEF";
-    if (!uid || !output || (uid->length != 4 && uid->length != 7 && uid->length != 10) ||
-        capacity < (size_t)uid->length * 2 + 1) return false;
-    for (unsigned i = 0; i < uid->length; ++i) {
-        output[2 * i] = hex[uid->bytes[i] >> 4];
-        output[2 * i + 1] = hex[uid->bytes[i] & 15];
-    }
-    output[2 * uid->length] = '\0';
-    return true;
-}

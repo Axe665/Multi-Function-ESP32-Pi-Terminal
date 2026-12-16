@@ -27,6 +27,11 @@ void pbr_secure_init(const pbr_secure_identity_t *identity);
 
 bool pbr_secure_authenticated(void);
 
+// 会话重置回调：新的 hello_req 开始新握手、或已认证会话因计数器耗尽被丢弃时
+// 调用。上层用它清掉只属于当前 PBR 会话的 RAM 秘密（例如 RFID 索引密钥）。
+typedef void (*pbr_secure_session_reset_fn)(void);
+void pbr_secure_set_session_reset_callback(pbr_secure_session_reset_fn callback);
+
 // 处理 Pi→桥板 收到的一帧 payload（direction=0, kind=2）。
 // 返回：
 //   1 = 已被安全层消费。*plain 非空时要继续交给命令处理（AEAD 解密后的明文）；

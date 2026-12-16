@@ -14,12 +14,8 @@ namespace security {
 
 
 namespace {
-// 未注入派生函数时一律失败关闭，绝不退回明文 UID 比较。
-QByteArray noDerive(const QByteArray &) { return {}; }
-
-bool validUidLength(const QByteArray &rawUid) {
-    return rawUid.size() == 4 || rawUid.size() == 7 || rawUid.size() == 10;
-}
+// 宿主只接受 32 字节索引；其他长度失败关闭，绝不退回原始 UID。
+bool validIndex(const QByteArray &index) { return index.size() == 32; }
 }  // namespace
 
 CardIndex::CardIndex(QString mapPath)
@@ -80,16 +76,13 @@ bool CardIndex::save(const QVector<Entry> &entries) const {
     return true;
 }
 
-CardMatch CardIndex::findOwner(const QByteArray &rawUid, Derive derive) {
+CardMatch CardIndex::findOwner(const QByteArray &uidIndex) {
     CardMatch result;
-    if (!validUidLength(rawUid)) return result;
-
-    const QByteArray index = (derive ? derive : noDerive)(rawUid);
-    if (index.size() != 32) return result;   // 派生失败保持 IndexRejected
+    if (!validIndex(uidIndex)) return result;
 
     // 只读整机映射表：不需要任何用户 DB key，未登录时也能选出用户。
     for (const Entry &entry : load()) {
-        if (entry.revoked || entry.index != index) continue;
+        if (entry.revoked || entry.index != uidIndex) continue;
         result.verdict = CardMatch::Verdict::Matched;
         result.userId = entry.userId;
         return result;
@@ -98,15 +91,13 @@ CardMatch CardIndex::findOwner(const QByteArray &rawUid, Derive derive) {
     return result;
 }
 
-bool CardIndex::bind(const QString &userId, const QByteArray &rawUid, Derive derive) {
-    if (userId.isEmpty() || !validUidLength(rawUid)) return false;
-    const QByteArray index = (derive ? derive : noDerive)(rawUid);
-    if (index.size() != 32) return false;
+bool CardIndex::bind(const QString &userId, const QByteArray &uidIndex) {
+    if (userId.isEmpty() || !validIndex(uidIndex)) return false;
 
     QVector<Entry> entries = load();
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
     for (Entry &entry : entries) {
-        if (entry.index != index) continue;
+        if (entry.index != uidIndex) continue;
         // 已绑他人的卡拒绝：必须先由原用户或管理员挂失。
         if (!entry.revoked && entry.userId != userId) return false;
         // 同一张卡重绑：覆盖归属并清除挂失标记。
@@ -115,19 +106,17 @@ bool CardIndex::bind(const QString &userId, const QByteArray &rawUid, Derive der
         entry.revoked = false;
         return save(entries);
     }
-    entries.append(Entry{index, userId, now, false});
+    entries.append(Entry{uidIndex, userId, now, false});
     return save(entries);
 }
 
-bool CardIndex::revoke(const QString &userId, const QByteArray &rawUid, Derive derive) {
-    if (userId.isEmpty() || !validUidLength(rawUid)) return false;
-    const QByteArray index = (derive ? derive : noDerive)(rawUid);
-    if (index.size() != 32) return false;
+bool CardIndex::revoke(const QString &userId, const QByteArray &uidIndex) {
+    if (userId.isEmpty() || !validIndex(uidIndex)) return false;
 
     QVector<Entry> entries = load();
     bool found = false;
     for (Entry &entry : entries) {
-        if (entry.index != index || entry.userId != userId) continue;
+        if (entry.index != uidIndex || entry.userId != userId) continue;
         entry.revoked = true;
         found = true;
     }
@@ -140,7 +129,7 @@ QVector<CardIndex::BoundCard> CardIndex::boundCards(const QString &userId) const
     if (userId.isEmpty()) return out;
     for (const Entry &entry : load()) {
         if (entry.revoked || entry.userId != userId) continue;
-        out.append(BoundCard{entry.userId, entry.boundAtMs});
+        out.append(BoundCard{entry.index, entry.userId, entry.boundAtMs});
     }
     return out;
 }

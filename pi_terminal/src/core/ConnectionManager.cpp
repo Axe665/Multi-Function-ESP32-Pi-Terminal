@@ -2,6 +2,7 @@
 #include "i18n/Translations.h"
 
 #include "core/NetworkGate.h"
+#include "core/RfidKey.h"
 #include "security/UserDatabase.h"
 #include "LaneGate.h"
 #include "transport/BleSessionKeyStore.h"
@@ -95,24 +96,47 @@ ConnectionManager::ConnectionManager(QObject *parent) : QObject(parent), modules
     connect(&pogo_, &TransportBase::controlEvent, &hostEvents_, &HostEventDetector::consume);
     connect(&hostEvents_, &HostEventDetector::detected, this, [this](const QJsonObject &event) {
         // T-08：RC522 是桥板级事件，不进入 attach 路径。
-        if (event.value("event").toString() == QLatin1String("rfid_card")) {
+        const QString name = event.value("event").toString();
+        if (name == QLatin1String("rfid_status")) {
+            handleRfidStatusEvent(event);
+            return;
+        }
+        if (name == QLatin1String("rfid_card")) {
             if (!positionOpsAllowed()) {
                 // §10.3：桥板失联时位置未知，禁止新的刷卡。
                 qWarning().noquote() << "rfid_card dropped: bridge unavailable";
                 return;
             }
-            // raw UID 只经信号传递一次，接收方必须立即派生并丢弃。
-            emit cardPresented(event.value("uid").toString(),
-                               event.value("uid_len").toInt(-1));
+            // 桥板已用自己的 RAM 密钥把 UID 算成 32 字节索引；宿主只转发
+            // 64 位小写 hex 索引，原始 UID 从未离开桥板。
+            emit cardPresented(event.value(QStringLiteral("uid_index")).toString());
             return;
         }
         attach(event);
     });
     connect(&pogo_, &TransportBase::disconnected, this, [this](const auto &reason) {
         bridgeMonitor_.setConnected(false);
+        rfidKeyTimer_.stop();
+        // 状态是当前会话的遥测；桥板断开后不保留可能过期的 online/keyReady。
+        if (!rfidStatus_.isEmpty()) {
+            rfidStatus_.clear();
+            emit rfidStatusChanged();
+        }
         status_ = "控制桥断开：" + reason;
         emit cardsChanged();
     });
+    // PBR 认证完成后才下发桥板 UID 索引密钥；每 20 s 重发一次，既刷新桥板
+    // 的密钥空闲超时，也让运行中轮换的 uid_index.key 在下一个周期生效。
+    connect(&pogo_, &PogoControlTransport::sessionAuthenticated, this, [this] {
+        if (!rfidStatus_.isEmpty()) {
+            rfidStatus_.clear();
+            emit rfidStatusChanged();
+        }
+        deliverRfidKey();
+        rfidKeyTimer_.start();
+    });
+    rfidKeyTimer_.setInterval(20 * 1000);
+    connect(&rfidKeyTimer_, &QTimer::timeout, this, &ConnectionManager::deliverRfidKey);
     connect(&pogo_, &TransportBase::error, this, [this](const auto &s) { status_ = s; emit cardsChanged(); });
     connect(&modules_, &ModuleManager::error, this, [this](const auto &id, const auto &m) {
         auto s = sessions_.value(id); if (s) state(s, "error", m);
@@ -366,6 +390,41 @@ bool ConnectionManager::tryTransition(const QSharedPointer<Session> &s, const QS
                          << value << "from" << s->state << "-" << text;
     return false;
 }
+void ConnectionManager::handleRfidStatusEvent(const QJsonObject &event)
+{
+    QVariantMap status;
+    status.insert(QStringLiteral("readerId"), event.value(QStringLiteral("reader_id")).toString());
+    status.insert(QStringLiteral("enabled"), event.value(QStringLiteral("enabled")).toBool());
+    status.insert(QStringLiteral("online"), event.value(QStringLiteral("online")).toBool());
+    status.insert(QStringLiteral("version"), event.value(QStringLiteral("version")).toInt());
+    status.insert(QStringLiteral("reports"), event.value(QStringLiteral("reports")).toDouble());
+    status.insert(QStringLiteral("readErrors"), event.value(QStringLiteral("read_errors")).toDouble());
+    status.insert(QStringLiteral("txFailures"), event.value(QStringLiteral("tx_failures")).toDouble());
+    status.insert(QStringLiteral("lastError"), event.value(QStringLiteral("last_error")).toInt());
+    status.insert(QStringLiteral("keyReady"), event.value(QStringLiteral("key_ready")).toBool());
+    status.insert(QStringLiteral("bridgeId"), event.value(QStringLiteral("bridge_id")).toString());
+    status.insert(QStringLiteral("bootId"), event.value(QStringLiteral("boot_id")).toString());
+    status.insert(QStringLiteral("receivedAtMs"),
+                  double(QDateTime::currentMSecsSinceEpoch()));
+    rfidStatus_ = status;
+    emit rfidStatusChanged();
+}
+
+void ConnectionManager::deliverRfidKey()
+{
+    // 只允许在 PBR 认证会话内下发；握手期/未认证/明文开发桥一律不发。
+    if (pogo_.plaintextMode()) return;
+    if (!pogo_.authenticated() || pogo_.handshakeActive()) return;
+    QJsonObject command;
+    if (!RfidKey::buildDeliveryCommand(&command)) {
+        // 密钥缺失/损坏：桥板保持 key_ready=false，不产生刷卡事件；这里不打印、
+        // 不伪造占位密钥。
+        return;
+    }
+    // 发送失败时下次定时器重试；绝不在日志里输出命令内容。
+    (void)pogo_.sendCommand(command);
+}
+
 void ConnectionManager::attach(const QJsonObject &e) {
     if (!HostEventDetector::valid(e)) return;
     const auto instance = e.value("module_instance").toString();

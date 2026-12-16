@@ -2388,5 +2388,13 @@ QtObject {
         "音频接收端（A2DP）":"Audio Sink (A2DP)",
         "音频源（A2DP）":"Audio Source (A2DP)",
         "高质量音频（A2DP）":"Advanced Audio Distribution (A2DP)",
+        "RC522 读卡器":"RC522 reader",
+        "等待桥板上报 RC522 状态":"Waiting for the bridge to report RC522 status",
+        "读头 %1：%2，版本 %3，桥板密钥%4":"Reader %1: %2, version %3, bridge key %4",
+        "在线":"Online",
+        "未启用":"Disabled",
+        "已下发":"delivered",
+        "未下发（不产生刷卡事件）":"not delivered (no card events)",
+        "上报 %1 次，读错误 %2，发送失败 %3，最近错误 %4":"%1 reports, %2 read errors, %3 send failures, last error %4",
     })
 }

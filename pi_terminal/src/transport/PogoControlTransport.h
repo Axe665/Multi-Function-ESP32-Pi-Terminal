@@ -58,6 +58,10 @@ public:
     bool handshakeActive() const { return hsActive_; }
     // 管理员撤销某个桥板身份后，宿主调用这里立即断开匹配会话并清密钥。
     void abortBridge(const QString &bridgeId);
+signals:
+    // PBR1 认证握手真正完成（hello_ok 验过）。上层只应在此之后经加密通道
+    // 下发会话级秘密（例如桥板 UID 索引密钥）。
+    void sessionAuthenticated();
 private slots:
     void readAvailable();
     void handshakeTimeout();
@@ -67,6 +71,8 @@ private:
     void startHandshake();
     void restartHandshake();
     void sendHandshake(const QJsonObject &message);
+    // 会话结束前尽力通知桥板清掉 RAM 里的 UID 索引密钥（已认证才发）。
+    void sendRfidKeyClear();
     void handleHandshake(const QJsonObject &event);
     void failHandshake(const QString &reason);
 

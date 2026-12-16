@@ -37,6 +37,10 @@
 #define PBRIDGE_BAUD            115200
 #define PBRIDGE_ANNOUNCE_MS      3000U
 #define PBRIDGE_BATTERY_MS       5000U
+#define PBRIDGE_RFID_STATUS_MS   5000U
+/* 宿主会周期重发 rfid_key（20 s）。超过该窗口没有任何已认证的宿主帧时，
+ * 认为 PBR 会话已失联，清掉桥板 RAM 里的 UID 索引密钥。 */
+#define PBRIDGE_RFID_KEY_IDLE_US (60LL * 1000LL * 1000LL)
 
 /* PBR secure v1 测试身份：P-256 私钥/公钥由本机生成，Pi 侧用
  * securityService.pairBridge("br-test-01", <pub hex>) 注册后才能握手。 */
@@ -60,6 +64,12 @@ static const uint8_t k_pbr_bridge_pub[65] = {
 
 static const char *TAG = "POGO_HOST";
 static uint32_t s_pbr_sequence = 1;
+/* 所有 p0-control-v1 逻辑事件共用一个 event_id 分配器：link 事件与 RFID 事件
+ * 的 event_id 不能碰撞，否则 Pi 端去重表会把后一个当成重复事件丢掉。 */
+static uint32_t s_event_id_seq;
+/* 最近一次收到已认证（AEAD 解开）宿主帧的单调时间。用于在宿主失联时清理
+ * 只属于该 PBR 会话的 RAM 密钥。 */
+static int64_t s_last_secure_frame_us;
 static SemaphoreHandle_t s_pbr_tx_mutex;
 static uint8_t s_control_rx[14 + PBRIDGE_MAX_PAYLOAD];
 static size_t s_control_rx_length;
@@ -277,6 +287,13 @@ static uint16_t pbr_crc16(const uint8_t *data, size_t length)
     return crc;
 }
 
+static uint32_t pbr_next_event_id(void)
+{
+    uint32_t id = __atomic_add_fetch(&s_event_id_seq, 1, __ATOMIC_RELAXED);
+    if (id == 0) id = __atomic_add_fetch(&s_event_id_seq, 1, __ATOMIC_RELAXED);
+    return id;
+}
+
 static void pbr_put_le16(uint8_t *out, uint16_t value)
 {
     out[0] = (uint8_t)value;
@@ -352,21 +369,28 @@ static bool pbr_send_frame(uint8_t kind, const char *json)
         // 保持 boot_id4，后面补零。
         // 电量等事件自身已经带 uptime_ms：再注入一次会变成重复键，
         // Pi 端的 payloadAcceptable 会整帧拒收（实测 battery 就是这样丢的）。
+        // 所有逻辑事件都在这里分配唯一 event_id：link 事件、rfid_card、
+        // rfid_status 共用同一个计数，避免 Pi 端按 event_id 去重时误判重复。
+        const uint32_t event_id = pbr_next_event_id();
         int written;
         if (strstr(json, "\"uptime_ms\"") != NULL) {
             written = snprintf(with_id, sizeof(with_id),
-                               "{\"schema\":\"p0-control-v1\",\"bridge_id\":\"%s\","
+                               "{\"schema\":\"p0-control-v1\",\"event_id\":%lu,"
+                               "\"bridge_id\":\"%s\","
                                "\"key_id\":\"%02x\",\"boot_id\":\"%s\","
                                "\"session_id\":\"%s\",\"binding_generation\":\"%s\","
                                "\"slot_id\":%d,\"ttl_ms\":3000,%s",
+                               (unsigned long)event_id,
                                bridge_id, (unsigned)pbr_secure_key_id(), boot_id,
                                session_id, generation, tx_slot, json + 1);
         } else {
             written = snprintf(with_id, sizeof(with_id),
-                               "{\"schema\":\"p0-control-v1\",\"bridge_id\":\"%s\","
+                               "{\"schema\":\"p0-control-v1\",\"event_id\":%lu,"
+                               "\"bridge_id\":\"%s\","
                                "\"key_id\":\"%02x\",\"boot_id\":\"%s\","
                                "\"session_id\":\"%s\",\"binding_generation\":\"%s\","
                                "\"slot_id\":%d,\"ttl_ms\":3000,\"uptime_ms\":%lld,%s",
+                               (unsigned long)event_id,
                                bridge_id, (unsigned)pbr_secure_key_id(), boot_id,
                                session_id, generation, tx_slot,
                                (long long)(esp_timer_get_time() / 1000), json + 1);
@@ -409,14 +433,10 @@ static bool pbr_send_link_event(bool attached, uint8_t module_id)
     if (!pbr_secure_authenticated()) return false;
     // 1024：attach 载荷带 module_config（含 BLE/LAN 上报字段）与可选透传字段，留足余量。
     char json[1024];
-    // Pi 端要求 event_id（1..2^32-1）用于去重与 ACK；旧固件没带，事件会被
-    // validateControlEvent 直接拒掉。
-    static uint32_t s_link_event_seq;
+    // event_id 由 pbr_send_frame() 在认证信封里统一注入（link/RFID 事件共用
+    // 一个分配器）。这里不要再拼 event_id，避免重复键或与 RFID 事件撞号。
     if (attached) {
-        /* 配置帧未生效时不产生 attach 事件，也不消耗 event_id；否则空转的
-         * 未发送事件会在 Pi 日志里制造 event_id 空洞，像无线丢帧一样难查。 */
         if (!s_module_config_valid) return false;
-        if (++s_link_event_seq == 0) s_link_event_seq = 1;
         // 指纹随 module_config 透传给 Pi：LAN 走 TLS 后它靠这个值做证书固定。
         // 模块没给（旧固件）时留空，Pi 侧按「未登记」拒绝，不伪造。
         char pin_field[96];
@@ -462,12 +482,12 @@ static bool pbr_send_link_event(bool attached, uint8_t module_id)
         if (!device_id[0]) strlcpy(device_id, instance, sizeof(device_id));
         size_t used = 0;
         bool ok = pbr_json_append(json, sizeof(json), &used,
-                    "{\"event_id\":%lu,\"event\":\"attach\",\"module_id\":%u,"
+                    "{\"event\":\"attach\",\"module_id\":%u,"
                     "\"module_instance\":\"%s\",\"device_id\":\"%s\",\"slot\":%u,"
                     "\"module_config\":{"
                     "\"schema\":\"module-transport-v1\",\"transport_mode\":\"%s\","
                     "\"package_transport\":\"%s\"",
-                    (unsigned long)s_link_event_seq, peer_id, instance, device_id, slot_id,
+                    peer_id, instance, device_id, slot_id,
                     s_module_transport_mode, s_module_package_transport);
         if (ok && s_module_has_boot_id)
             ok = pbr_json_append(json, sizeof(json), &used,
@@ -509,7 +529,6 @@ static bool pbr_send_link_event(bool attached, uint8_t module_id)
     }
 
     {
-        if (++s_link_event_seq == 0) s_link_event_seq = 1;
         const unsigned peer_id = (unsigned)s_peer_module_id > 1
                                      ? (unsigned)s_peer_module_id
                                      : (unsigned)module_id;
@@ -517,9 +536,9 @@ static bool pbr_send_link_event(bool attached, uint8_t module_id)
         const char *instance = s_module_has_instance ? s_module_instance : PBRIDGE_INSTANCE;
         const unsigned slot_id = g_active ? (unsigned)g_active->slot_id : 0u;
         const int n = snprintf(json, sizeof(json),
-            "{\"event_id\":%lu,\"event\":\"detach\",\"module_id\":%u,"
+            "{\"event\":\"detach\",\"module_id\":%u,"
             "\"module_instance\":\"%s\",\"slot\":%u}",
-            (unsigned long)s_link_event_seq, peer_id, instance, slot_id);
+            peer_id, instance, slot_id);
         if (n <= 0 || (size_t)n >= sizeof(json)) return false;
         ESP_LOGI(TAG, "link event detach module=0x%02X instance=%s len=%d authenticated=%d",
                  peer_id, instance, n, (int)pbr_secure_authenticated());
@@ -569,6 +588,25 @@ static void pbr_handle_command(const uint8_t *payload, size_t length, uint32_t s
     const bool ping = (cJSON_IsString(command) && !strcmp(command->valuestring, "ping")) ||
                       (cJSON_IsNumber(command) && command->valuedouble == 1);
     const bool status = cJSON_IsString(command) && !strcmp(command->valuestring, "status");
+    const bool rfid_key = cJSON_IsString(command) && !strcmp(command->valuestring, "rfid_key");
+    const bool rfid_key_clear = cJSON_IsString(command) &&
+                                !strcmp(command->valuestring, "rfid_key_clear");
+    if (rfid_key || rfid_key_clear) {
+        /* UID 索引密钥只接受已认证的 PBR 会话帧：pbr_handle_command 可能在旧明文
+         * 诊断路径被调用，因此这里必须再显式检查 s_authenticated。密钥永不回显、
+         * 不写日志、不进 NVS。 */
+        if (rfid_key && !pbr_secure_authenticated()) {
+            (void)pbr_send_frame(3, "authentication required");
+        } else if (rfid_key) {
+            const cJSON *key = cJSON_GetObjectItemCaseSensitive(object, "key");
+            if (!cJSON_IsString(key) || !rfid_service_set_key_hex(key->valuestring))
+                (void)pbr_send_frame(3, "invalid rfid key");
+        } else {
+            rfid_service_clear_key();
+        }
+        cJSON_Delete(object);
+        return;
+    }
     if (ping || status) {
         char reply[768];
         char battery[96];
@@ -579,13 +617,15 @@ static void pbr_handle_command(const uint8_t *payload, size_t length, uint32_t s
                  "{\"event\":\"%s\",\"request_sequence\":%lu,\"attached\":%s,\"module_id\":%u,"
                  "\"battery\":%s,"
                  "\"rfid\":{\"enabled\":%s,\"online\":%s,\"version\":%u,\"reports\":%lu,"
-                 "\"read_errors\":%lu,\"tx_failures\":%lu,\"last_error\":%d}}",
+                 "\"read_errors\":%lu,\"tx_failures\":%lu,\"last_error\":%d,"
+                 "\"key_ready\":%s}}",
                  ping ? "pong" : "bridge_status", (unsigned long)sequence,
                  bridge_any_slot_attached() ? "true" : "false", PBRIDGE_MODULE_ID,
                  battery,
                  rfid.enabled ? "true" : "false", rfid.online ? "true" : "false",
                  rfid.version, (unsigned long)rfid.reports, (unsigned long)rfid.read_errors,
-                 (unsigned long)rfid.tx_failures, (int)rfid.last_error);
+                 (unsigned long)rfid.tx_failures, (int)rfid.last_error,
+                 rfid.key_ready ? "true" : "false");
         (void)pbr_send_frame(1, reply);
     } else {
         // Do not silently accept business commands or firmware/network writes.
@@ -643,6 +683,7 @@ static void pbr_poll_control(void)
                 2, s_control_rx + 12, length, &secure_plain, &secure_plain_len,
                 secure_reply, sizeof(secure_reply), &secure_reply_len);
             if (secure == 1) {
+                s_last_secure_frame_us = esp_timer_get_time();
                 if (secure_reply_len)
                     pbr_send_frame_raw(1, secure_reply, secure_reply_len);
                 if (secure_plain && secure_plain_len)
@@ -963,10 +1004,19 @@ static void pump_slot(bridge_slot_t *slot)
     slot->last_wired = st.wired_state;
 }
 
+/* RFID 事件只在已认证的 PBR 会话内发出：桥板没拿到密钥、或 PBR 会话还没
+ * 完成握手时，绝不把刷卡事件以明文塞进串口。 */
+static bool rfid_send_authenticated(uint8_t kind, const char *json)
+{
+    if (!pbr_secure_authenticated()) return false;
+    return pbr_send_frame(kind, json);
+}
+
 static void linkit_task(void *arg)
 {
     (void)arg;
     TickType_t last_battery_tick = 0;
+    TickType_t last_rfid_status_tick = 0;
     TickType_t last_det_tick = 0;
     int last_det[BRIDGE_SLOT_COUNT];
     for (int i = 0; i < BRIDGE_SLOT_COUNT; ++i) last_det[i] = -1;
@@ -975,6 +1025,17 @@ static void linkit_task(void *arg)
 
     while (true) {
         pbr_poll_control();
+
+        /* 宿主失联（进程崩溃/串口被拔）时，桥板收不到 rfid_key_clear；用已认证
+         * 宿主帧的空闲超时兜底清掉 RAM 中的 UID 索引密钥。正常会话里宿主每
+         * 20 s 重发一次 rfid_key，远短于这个窗口。 */
+        if (rfid_service_key_ready() && pbr_secure_authenticated() &&
+            s_last_secure_frame_us > 0 &&
+            esp_timer_get_time() - s_last_secure_frame_us > PBRIDGE_RFID_KEY_IDLE_US) {
+            rfid_service_clear_key();
+            ESP_LOGW(TAG, "rfid key cleared: no authenticated host frame for %lld s",
+                     (long long)(PBRIDGE_RFID_KEY_IDLE_US / 1000000LL));
+        }
 
         const TickType_t det_now = xTaskGetTickCount();
         if (det_now - last_det_tick >= pdMS_TO_TICKS(1000)) {
@@ -1006,6 +1067,17 @@ static void linkit_task(void *arg)
                 pbr_secure_authenticated()) {
                 g_active = &g_slots[0];
                 (void)pbr_send_frame(1, battery_event);
+            }
+        }
+
+        const TickType_t rfid_now = xTaskGetTickCount();
+        if ((rfid_now - last_rfid_status_tick) >= pdMS_TO_TICKS(PBRIDGE_RFID_STATUS_MS)) {
+            last_rfid_status_tick = rfid_now;
+            char rfid_event[256];
+            if (pbr_secure_authenticated() &&
+                rfid_service_status_event(rfid_event, sizeof(rfid_event))) {
+                g_active = &g_slots[0];
+                (void)pbr_send_frame(1, rfid_event);
             }
         }
 
@@ -1067,6 +1139,9 @@ void app_main(void)
         .pub = k_pbr_bridge_pub,
     };
     pbr_secure_init(&secure_identity);
+    /* PBR 会话结束（新握手/认证丢失）时清掉桥板 RAM 中的 UID 索引密钥；
+     * 只有 PBR 认证完成后宿主才会通过加密命令重新下发。 */
+    pbr_secure_set_session_reset_callback(rfid_service_clear_key);
     /* Reader absence is recoverable and must never stop the LinkIt service. */
-    ESP_ERROR_CHECK_WITHOUT_ABORT(rfid_service_start(pbr_send_frame));
+    ESP_ERROR_CHECK_WITHOUT_ABORT(rfid_service_start(rfid_send_authenticated));
 }

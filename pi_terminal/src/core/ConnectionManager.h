@@ -5,6 +5,7 @@
 
 #include <QObject>
 #include <QVariantList>
+#include <QVariantMap>
 #include <QJsonObject>
 #include <QHash>
 #include <QSet>
@@ -35,6 +36,9 @@ class ConnectionManager : public QObject {
     Q_PROPERTY(PageProvider *pageProvider READ pageProvider CONSTANT)
     Q_PROPERTY(bool bridgeConnected READ bridgeConnected NOTIFY bridgeConnectionChanged)
     Q_PROPERTY(bool bridgeMonitoring READ bridgeMonitoring NOTIFY bridgeConnectionChanged)
+    // RC522 桥板级状态遥测（来自已认证控制事件流 rfid_status）。只含
+    // enabled/online/version/计数/keyReady 等，不含任何原始 UID。
+    Q_PROPERTY(QVariantMap rfidStatus READ rfidStatus NOTIFY rfidStatusChanged)
 public:
     explicit ConnectionManager(QObject *parent = nullptr);
     ~ConnectionManager() override;
@@ -60,6 +64,7 @@ public:
     DataSchema dataSchema(const QString &instance) const { return modules_.dataSchema(instance); }
     bool bridgeConnected() const { return bridgeMonitor_.connected(); }
     bool bridgeMonitoring() const { return bridgeMonitor_.enabled(); }
+    QVariantMap rfidStatus() const { return rfidStatus_; }
     QVariantList cards() const;
     // 物理槽位快照（T-05 界面接点）。只读：槽位是"可空的位置属性"，
     // 业务身份仍由 cards() 表达。未绑定的槽也返回一条，bound=false。
@@ -178,9 +183,10 @@ signals:
     // BLE 会话密钥配对（契约 §3.1）。密钥本身永不经过信号/日志。
     void blePairingStarted(QString instance);
     void blePairingFinished(QString instance, bool ok, QString message);
-    // 桥板级 RFID 事件（T-08）。raw UID 只在信号参数里短暂存在，
-    // 接收方必须立即派生索引并丢弃原文。
-    void cardPresented(QString uidHex, int uidLen);
+    // 桥板级 RFID 事件（T-08）。参数是桥板用 uid_index.key 算好的 32 字节
+    // UID 索引（64 位小写 hex），不是原始 UID；原始 UID 不出桥板。
+    void cardPresented(QString uidIndexHex);
+    void rfidStatusChanged();
     // 桥板可用性变化（§10.3）：离线时禁止新的刷卡/绑卡。
     void bridgeAvailabilityChanged(bool available);
     void bridgeConnectionChanged();
@@ -198,6 +204,10 @@ public slots:
 private:
     void handleBridgeUnavailable();
     void handleBridgeRestored();
+    void handleRfidStatusEvent(const QJsonObject &event);
+    // 在 PBR 认证完成后把 uid_index.key 经加密控制通道下发给桥板；之后
+    // 每 20 s 重发一次（同时刷新桥板的密钥空闲超时与轮换后的新密钥）。
+    void deliverRfidKey();
     void handleBatteryEvent(const QJsonObject &event);
 public:
 private:
@@ -277,6 +287,8 @@ private:
     BridgeConnectionMonitor bridgeMonitor_;
     HostEventDetector hostEvents_;
     QTimer tick_;
+    QTimer rfidKeyTimer_;
+    QVariantMap rfidStatus_;
     QHash<QString, QSharedPointer<Session>> sessions_;
     QSet<QString> suppressedInstances_;
     QJsonObject profiles_, config_;
