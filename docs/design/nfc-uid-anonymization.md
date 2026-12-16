@@ -1,6 +1,6 @@
 # 桥板 RC522 UID 匿名化与宿主隐私加固
 
-> 状态：已实现（软件构建与主机/C 测试通过；未烧录真机）。
+> 状态：已实现（软件构建与主机/C 测试通过；未烧录真机）。文档入口：[项目文档总索引](../README.md)。
 > 范围：`esp/bridge/S3_PiBridge_LinkIt_Host/` 与 `pi_terminal/` 的 NFC 读卡路径；不改宿主 C ABI v3、模块业务协议与其它功能。
 > 规范入口：[pbr-secure-v1](../pbr-secure-v1/pbr-secure-v1.md) §6.4；桥板说明：[S3_PiBridge_LinkIt_Host/README.md](../../esp/bridge/S3_PiBridge_LinkIt_Host/README.md)。
 

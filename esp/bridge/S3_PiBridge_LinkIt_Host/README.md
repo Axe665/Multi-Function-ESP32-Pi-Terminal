@@ -1,12 +1,16 @@
 # 桥板固件(S3_PiBridge_LinkIt_Host)与 RC522 NFC 读卡
 
 > 角色：控制桥 ｜ 不是模块 ｜ 目录：`esp/bridge/S3_PiBridge_LinkIt_Host/`
+>
+> 文档入口：[项目文档总索引](../../../docs/README.md) · [NFC UID 匿名化设计](../../../docs/design/nfc-uid-anonymization.md)
 
 > **设备直连已移除**：旧设备直连字段 `business_adapter`、`https_port` 已从桥板固件删除，不再解析也不再转发；新模块只上报 `module-transport-v1` 的标准字段。模块包口径见 [module-package-model.md](../../../docs/module-package-model.md)，当前传输契约见 [module-ble-transport.md](../../../docs/design/module-ble-transport.md)。
 
 本工程是 ESP32-S3 桥板固件:通过板载 CH343 USB-UART 以 PBR1 二进制帧与电脑/树莓派通信,通过 UART1 承载 LinkIt 模块通道。RC522 读 UID 后会在桥板内计算 HMAC 索引再上报,原始 UID 不出桥板;索引密钥由宿主在 PBR1 认证后经加密控制通道下发,只存 RAM。
 
 ## 2026-12 UID 匿名化（软件验证，未烧录真机）
+
+设计说明见 [桥板 RC522 UID 匿名化与宿主隐私加固](../../../docs/design/nfc-uid-anonymization.md)；以下为固件侧现状。
 
 - 刷卡事件只带 `uid_index`（32 字节 HMAC-SHA256 的 64 位小写 hex），不再带 `uid` / `uid_len`；宿主严格拒绝旧 raw 字段。
 - `rfid_key` / `rfid_key_clear` 命令只在 `pbr_secure_authenticated()` 的 PBR 会话里下发/清除索引密钥；桥板不写 NVS/Flash，新握手、显式清除、认证丢失或 60 s 无已认证宿主帧时清零。

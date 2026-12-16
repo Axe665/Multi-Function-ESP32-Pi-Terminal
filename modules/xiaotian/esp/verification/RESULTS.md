@@ -1,13 +1,16 @@
-# 当前固件验证记录（2026-12-16）
+# 啸天固件 2.1.2 构建验证记录（2026-12-16，历史）
+
+> **历史版本记录**：本次构建使用 `xiaotian.ir_fence` **2.1.2**。当前仓库跟踪包版本为 **2.1.3**（建议入口修复后重签），
+> 2.1.3 的构建/验签/烧录结果需另行记录；本文件不构成 2.1.3 的验证结论，也不把编译通过当成硬件验收。
 
 范围：`modules/xiaotian/esp` 四模式改造（LinkIt 传输字段、BLE-only 配对入口与热点包 HTTP、
 旧独立主机链路清理）。本轮**只完成四种模式的编译验证**；真机烧录、pogo 握手、真实 LAN/BLE 会话、
-配对与热点包联调由 lead 统一安排现场实测，本文件不把编译通过当成硬件验收。
+配对与热点包联调由维护者统一安排现场实测，本文件不把编译通过当成硬件验收。
 
 ## 构建方式
 
 在仓库根目录、已 `source ~/esp/esp-idf-5.5/export.sh` 的环境下，用当前 `build_scripts/build_module_variant.sh`
-（由 lead 更新为四模式）构建；构建目录放在仓库外的本地私有目录，不提交。
+（已支持四模式）构建；构建目录放在仓库外的本地私有目录，不提交。
 
 ```bash
 export PI_MODULE_SDKCONFIG=<仅含 CONFIG_IDF_TARGET="esp32s3" 的临时 sdkconfig，未提交>
@@ -21,7 +24,7 @@ bash build_scripts/build_module_variant.sh xiaotian DUAL_LAN_FIRST <本地构建
 - 啸天的 token 与 Wi-Fi 凭据在设备 NVS 中生成/配置，不来自 sdkconfig；临时起点 sdkconfig 无需任何凭据，
   其余配置由 `sdkconfig.defaults` 填充。脚本按模式写入 `CONFIG_APP_PI_TRANSPORT_*`、`CONFIG_APP_PI_PACKAGE_*`
   与 `CONFIG_BT_ENABLED`/`CONFIG_BT_NIMBLE_ENABLED`。
-- 构建使用的内嵌签名包是仓库当前跟踪的 `embedded_package.json` / `embedded_package.tar.zst`
+- 构建使用的内嵌签名包是当时仓库跟踪的 `embedded_package.json` / `embedded_package.tar.zst`
   （`xiaotian.ir_fence` 2.1.2，32,036 B）。
 - 四次构建日志中 `warning:` / `error:` 检索无输出（第三方与 ESP-IDF 组件亦未出现）。
 

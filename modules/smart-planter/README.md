@@ -1,6 +1,7 @@
 # 智能盆栽 · 环境看板（SDK 完整示例）
 
 > 模块：智能盆栽 · 环境看板 ｜ id 80 ｜ 形态：完整双端（ESP + 主机 + QML）
+> 当前包版本：**3.0.1**（仅离线构建、签名/验签、主机测试与四模式固件编译）。3.0.1 制品与验证范围见 `artifacts/smart-planter-3.0.1/`；3.0.0 的实机验收记录见 [VALIDATION.md](VALIDATION.md)（历史）。文档入口见 [项目文档总索引](../../docs/README.md)。
 
 本示例由 `module_devkit.py init` 生成，再实现真实模块业务。仅依赖此 SDK、ESP-IDF 5.5.4、与 Pi 匹配的 ARM64/Qt 6.5.3 工具链，不需主程序源码。不修改 Pi 主程序、配置或发布公钥。
 
@@ -15,7 +16,7 @@
 - BME280 SDA38/SCL39；BH1750 SDA4/SCL5；MAX17043 软件 I²C SDA6/SCL7。
 - LCD ST7789 240×240，保留参考板 DC8/RES9、1MHz、双初始化及小缓冲。
 - LCD目标语言为简体中文，纯黑背景；Noto Sans CJK SC中文子集搭配Roboto数字字体。设计及测试见 [LCD说明](esp/components/ui_env/LCD-DESIGN.md)，来源和许可见 [字体说明](esp/components/ui_env/fonts/README.md)。RGB565字节序只在驱动转换一次。
-- LinkIt、认证数据面由 SDK 提供；本例保留参考模块的 LinkIt 任务和已验证 DET 重启释放逻辑。
+- LinkIt 安装与轮询、配置帧上报、认证数据面由 `esp/shared/module_transport_runtime` 等共享组件提供；本模块只保留业务采样、供电保护、LCD/按键与命令回调，DET 释放逻辑在运行时中。
 - **没有土壤湿度或浇水硬件**。页面明确区分空气湿度，不虚构土壤读数和执行器。
 
 ## 页面与历史

@@ -1,6 +1,6 @@
 # AI 模块开发引导组件
 
-> **当前模块实现口径**：`template/` 生成的模板固件已改用 `module_transport_runtime`（四种传输模式）与 `module_data_service`，不再使用过时的 `module_control_service`。设备直连和宿主预装包已从生产实现移除；开发机无 Pi 时用 `module_devkit.py quickstart` 走完离线流程（详见 [README](../README.md) 与根 `AGENTS.md`）。当前规则见 `docs/module-package-model.md`，传输路线（四种 `transport_mode` 与 BLE/LAN 契约）见 [module-ble-transport.md](../../docs/design/module-ble-transport.md)。
+> **当前模块实现口径**：`template/` 生成的模板固件已改用 `module_transport_runtime`（四种传输模式）与 `module_data_service`，不再使用过时的 `module_control_service`。设备直连和宿主预装包已从生产实现移除；开发机无 Pi 时用 `module_devkit.py quickstart` 走完离线流程（详见 [README](../README.md)、[文档总索引](../../docs/README.md) 与根 `AGENTS.md`）。当前规则见 `docs/module-package-model.md`，传输路线（四种 `transport_mode` 与 BLE/LAN 契约）见 [module-ble-transport.md](../../docs/design/module-ble-transport.md)，公共运行时实现见 [generic-module-runtime.md](../../docs/design/generic-module-runtime.md)。
 
 本文件是给 AI coding 工具的操作契约。把整个 `module-devkit/` 目录提供给 AI，先读根 `AGENTS.md`（以及 `init` 在模块工程里生成的模块级 `AGENTS.md`），再阅读本文件，然后修改模块工程。
 

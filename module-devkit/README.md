@@ -2,6 +2,10 @@
 
 > 路径说明：本仓库里的开发工具目录是 `module-devkit/`。独立 SDK 分发时整个目录独立可用，
 > 将下文 `module-devkit/` 前缀去掉、在 SDK 根目录执行即可。
+>
+> 文档导航：[项目文档总索引](../docs/README.md) · [AI 模块开发引导](docs/AI-CODING-GUIDE.md) ·
+> [通用 ESP 模块传输运行时](../docs/design/generic-module-runtime.md) · [模块 BLE / LAN 传输路线](../docs/design/module-ble-transport.md) ·
+> [模块包与安装模型](../docs/module-package-model.md) · [桥板 RC522 UID 匿名化](../docs/design/nfc-uid-anonymization.md)
 
 面向固定 ESP32-S3 / LinkIt / Pi 终端平台的独立 SDK。复制本目录即可开发，不需要主仓库源码。
 主机 `.so` 在 Pi 上运行，ESP 负责传感器、控制面、数据面及插件包提供。
@@ -128,7 +132,10 @@ python3 module-devkit/mock-device.py ./my-module/dist/package --module-id 200 --
 - [物理 Pi 验收清单](docs/PHYSICAL-PI-TEST.md)
 - [ESP 固件工具链](docs/ESP-TOOLCHAIN.md)
 - [SDK 与正式 ESP 源码的维护关系](docs/MAINTENANCE.md)
+- [通用 ESP 模块传输运行时](../docs/design/generic-module-runtime.md) — 四模式公共传输生命周期、接口与迁移说明
 - [BLE / LAN 传输路线与 BLE 数据面加密契约](../docs/design/module-ble-transport.md)
+- [模块包与安装模型](../docs/module-package-model.md) — 标准签名包与安装的唯一口径
+- [桥板 RC522 UID 匿名化](../docs/design/nfc-uid-anonymization.md) — 桥板读卡事件的隐私边界
 - [智能盆栽完整示例](../modules/smart-planter/README.md)（示例工程在主仓库 `modules/`）
 - [智能盆栽已测/未测范围](../modules/smart-planter/VALIDATION.md)
 - [简体中文 LCD 布局与颜色传输](../modules/smart-planter/esp/components/ui_env/LCD-DESIGN.md)

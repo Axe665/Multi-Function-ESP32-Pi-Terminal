@@ -2,15 +2,15 @@
 
 > 模块：智能盆栽 · 环境看板 ｜ id 80 ｜ 形态：完整双端（ESP + 主机 + QML）
 
-本工程已合并 `module-devkit/examples/smart-planter/firmware/`（该目录已随 2026-12 仓库整理移除）中完成并实测的模块业务代码，是仓库内正式维护入口。
+本工程是智能盆栽固件的正式维护入口；业务代码早期从 `module-devkit/examples/smart-planter/firmware/` 合并而来，该示例目录已随 2026-12 仓库整理移除。
 
-## 数据面身份（2026-12-05 变更，未实机验证）
+## 数据面身份（2026-12-05 起，现由共享运行时承载）
 
 以前这里用编译期 `MODULE_TLS_PIN_SHA256` + `module_tls_identity.h` 里的**预置证书**
 （CN=80，`pi_terminal/.desktop/tls/80/`），结果是所有 S3 模块共用同一把私钥——
 拆一台就等于拿到全体身份。
 
-现在改成和 `examples/smart-planter`、`projects/xiaotian-pogo` 一致的做法：
+现在改为每设备独立身份：
 
 - 首次启动在 NVS（namespace `s3module_id`，键 `cert` / `key`）生成 P-256 密钥对，
   自签 `CN=<十进制 module_id>` 证书，私钥不出设备；
@@ -23,11 +23,11 @@
 里生成证书需要更大的主任务栈，栈不够会以 `A stack overflow in task main` 重启，
 而错误现场离原因很远。
 
-**验证状态：只做过 `idf.py build`（能编过），没有烧到实机跑过。** 真机验收时重点看
+**当时验证状态（2026-12-05）：只做过 `idf.py build`，没有烧到实机跑过。** 真机验收时重点看
 两条日志：`generated per-device TLS identity CN=80` 和 `data-plane identity ready pin=…`，
-然后确认 Pi 侧能进 `ready`。在此之前不要说这个改动已验证。
+然后确认 Pi 侧能进 `ready`。当前四模式编译状态见下方「构建验证（2026-12-16）」；真机验收仍未完成。
 
-## 传输模式（2026-12 新增，未实机验证）
+## 传输模式（2026-12 新增；当前仅编译验证）
 
 固件按 [传输路线与 BLE 数据面加密](../../../docs/design/module-ble-transport.md) 支持四种
 `transport_mode`，由 `main/Kconfig.projbuild` 的 `APP_PI_TRANSPORT_MODE` 四选一；
@@ -133,8 +133,8 @@ BLE 名等）且与 Pi 一致；不要把新生成的默认配置当作已 provi
 - `../shared/pi_sensor_device/`：传感器和电量计。
 - `../shared/lvgl/`：LVGL运行库。
 
-主机插件/QML 保留在 `module-devkit/examples/smart-planter/`，不混入 ESP 执行代码。配包工具仍使用独立 SDK，签名包经 `PI_MODULE_PACKAGE_DIR` 输入本工程。
+主机插件与 QML 位于上一级模块目录的 `src/`、`qml/`（`modules/smart-planter/`），不混入 ESP 固件代码；配包工具仍使用独立 SDK，签名包经 `PI_MODULE_PACKAGE_DIR` 输入本工程。
 
-构建与安全边界见 `../README.md`；顶层说明中的分区尺寸待同步为本文的 `0x300000`。中文LCD布局、RGB565传输约定及回归入口见 [LCD设计说明](components/ui_env/LCD-DESIGN.md)，字体许可与再生成说明见 [字体说明](components/ui_env/fonts/README.md)。
+构建与安全边界见 [模块 README](../README.md)；顶层说明的分区尺寸已同步为 `0x300000`。中文 LCD 布局、RGB565 传输约定及回归入口见 [LCD 设计说明](components/ui_env/LCD-DESIGN.md)，字体许可与再生成说明见 [字体说明](components/ui_env/fonts/README.md)。
 
 中文LCD已在此前任务中更新模块应用；本次仅归并和整理，不覆盖已有sdkconfig、不烧录、不重启Pi。SDK示例的对应副本通过仓库同步工具导出，不作为另一个独立维护分支。
