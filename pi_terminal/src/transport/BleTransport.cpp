@@ -7,6 +7,52 @@
 #include <QtEndian>
 #include "protocol/data_checksum.h"
 
+namespace {
+
+QString normalizedBleUuid(const QBluetoothUuid &uuid)
+{
+    QString text = uuid.toString();
+    if (text.startsWith(QLatin1Char('{')) && text.endsWith(QLatin1Char('}')))
+        text = text.mid(1, text.size() - 2);
+    return text.toLower();
+}
+
+// Qt 6.5 的 BlueZ D-Bus 后端上，QLowEnergyService::characteristic() 对部分
+// 128 位厂商特征会返回无效对象，即使 characteristics() 已列出同样的 UUID。
+// 先走正常 API，失败时按规范化 UUID 在已发现列表里查找，避免把可用的 GATT
+// 服务误判成 characteristics invalid。
+QLowEnergyCharacteristic findBleCharacteristic(QLowEnergyService *service, const QString &uuidText)
+{
+    if (!service) return {};
+    const QBluetoothUuid wanted(uuidText);
+    if (wanted.isNull()) return {};
+    const QLowEnergyCharacteristic direct = service->characteristic(wanted);
+    if (direct.isValid()) return direct;
+    const QString wantedText = normalizedBleUuid(wanted);
+    for (const QLowEnergyCharacteristic &characteristic : service->characteristics()) {
+        if (normalizedBleUuid(characteristic.uuid()) == wantedText)
+            return characteristic;
+    }
+    return {};
+}
+
+QLowEnergyDescriptor findBleCccd(const QLowEnergyCharacteristic &characteristic)
+{
+    if (!characteristic.isValid()) return {};
+    const QLowEnergyDescriptor direct =
+        characteristic.descriptor(QBluetoothUuid::DescriptorType::ClientCharacteristicConfiguration);
+    if (direct.isValid()) return direct;
+    const QString wantedText = normalizedBleUuid(
+        QBluetoothUuid(QBluetoothUuid::DescriptorType::ClientCharacteristicConfiguration));
+    for (const QLowEnergyDescriptor &descriptor : characteristic.descriptors()) {
+        if (normalizedBleUuid(descriptor.uuid()) == wantedText)
+            return descriptor;
+    }
+    return {};
+}
+
+} // namespace
+
 BleTransport::~BleTransport() { close(); }
 
 BleTransport::BleTransport(QObject *parent) : TransportBase(parent), discovery_(this) {
@@ -121,6 +167,11 @@ void BleTransport::found(const QBluetoothDeviceInfo &info) {
     const QString address = config_.value("address").toString();
     if (!address.isEmpty() && info.address().toString().compare(address, Qt::CaseInsensitive)) return;
     discovery_.stop(); discoveryTimeout_.stop(); controller_ = QLowEnergyController::createCentral(info, this);
+    // ESP32 模块的 BLE 地址来自 ESP_MAC_BT，是公共地址。没有 CAP_NET_ADMIN 时
+    // Qt BlueZ 后端无法从发现结果判断随机/公共类型，默认按 RandomAddress 连接，
+    // 会得到 "BLE connection failed: Unknown Error"（同时日志提示 Missing
+    // CAP_NET_ADMIN）。显式声明公共地址后，普通桌面用户无需提权即可连接。
+    controller_->setRemoteAddressType(QLowEnergyController::PublicAddress);
     connect(controller_, &QLowEnergyController::connected, controller_, &QLowEnergyController::discoverServices);
     connect(controller_, &QLowEnergyController::errorOccurred, this, [this](auto) {
         // 连接/服务发现失败属于链路故障。
@@ -153,7 +204,7 @@ void BleTransport::found(const QBluetoothDeviceInfo &info) {
         });
         connect(service_, &QLowEnergyService::characteristicChanged, this, [this](const auto &c, const auto &value) { if (c == rx_) receive(value); });
         connect(service_, &QLowEnergyService::descriptorWritten, this, [this](const auto &descriptor, const QByteArray &v) {
-            const auto cccd = rx_.descriptor(QBluetoothUuid::DescriptorType::ClientCharacteristicConfiguration);
+            const auto cccd = findBleCccd(rx_);
             if (!ready_ && descriptor == cccd && (v == QByteArray::fromHex("0100") || v == QByteArray::fromHex("0200"))) {
                 ready_ = true;
                 // 链路就绪后先做应用层挑战-响应；通过前不 emit connected()
@@ -163,12 +214,22 @@ void BleTransport::found(const QBluetoothDeviceInfo &info) {
         });
         connect(service_, &QLowEnergyService::stateChanged, this, [this](auto state) {
             if (state != QLowEnergyService::RemoteServiceDiscovered) return;
-            tx_ = service_->characteristic(QBluetoothUuid(config_.value("write_uuid").toString()));
-            rx_ = service_->characteristic(QBluetoothUuid(config_.value("notify_uuid").toString()));
-            const auto cccd = rx_.descriptor(QBluetoothUuid::DescriptorType::ClientCharacteristicConfiguration);
+            tx_ = findBleCharacteristic(service_, config_.value("write_uuid").toString());
+            rx_ = findBleCharacteristic(service_, config_.value("notify_uuid").toString());
+            const auto cccd = findBleCccd(rx_);
             if (!tx_.isValid() || !rx_.isValid() || !cccd.isValid() ||
                 !(rx_.properties() & (QLowEnergyCharacteristic::Notify | QLowEnergyCharacteristic::Indicate)) ||
                 !(tx_.properties() & (QLowEnergyCharacteristic::Write | QLowEnergyCharacteristic::WriteNoResponse))) {
+                qWarning().noquote() << "BLE characteristics invalid: service="
+                                     << service_->serviceUuid().toString()
+                                     << "txValid=" << tx_.isValid()
+                                     << "rxValid=" << rx_.isValid()
+                                     << "cccdValid=" << cccd.isValid()
+                                     << "txProps=" << int(tx_.properties())
+                                     << "rxProps=" << int(rx_.properties());
+                for (const auto &characteristic : service_->characteristics())
+                    qWarning().noquote() << "  char" << characteristic.uuid().toString()
+                                         << "props=" << int(characteristic.properties());
                 failLink(QStringLiteral("BLE characteristics invalid"));
                 close();
                 return;
