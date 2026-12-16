@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-set(PROJECT_VER "2.1.2")
+set(PROJECT_VER "2.1.3")
 # 共享模块数据面组件（与花盆同一套）：TLS 数据面、package_get/package_chunk、
 # BLE 分包、mDNS。组件目录在仓库 esp/shared 下。
 list(APPEND EXTRA_COMPONENT_DIRS

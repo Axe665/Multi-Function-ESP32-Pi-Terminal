@@ -28,7 +28,7 @@
 #include "linkit_pins.h"
 #include "mbedtls/base64.h"
 
-#define VERSION "2.1.2"
+#define VERSION "2.1.3"
 
 /* 四种传输模式与 module-transport-v1 上报已统一到共享传输运行时
  * （esp/shared/module_transport_runtime）；本文件保留啸天业务状态机、

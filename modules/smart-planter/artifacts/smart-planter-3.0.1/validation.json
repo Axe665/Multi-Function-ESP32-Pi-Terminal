@@ -1,0 +1,95 @@
+{
+  "module_id": 80,
+  "version": "3.0.1",
+  "transport": "fixed_hotspot_lan",
+  "package_transport": "data",
+  "generated_at": "2026-12-17",
+  "reason": "建议入口修复更新了 qml/ModulePage.qml；QML 在已签名包内，宿主对相同 package_id+version 会跳过安装，因此升版到 3.0.1 并重新签名。",
+  "passed": [
+    "devkit_validate_manifest_and_referenced_files",
+    "host_aarch64_cross_compile_from_current_source",
+    "release_private_key_package_sign",
+    "offline_package_verify_with_release_public_key",
+    "smart_planter_native_ctest_2_of_2",
+    "host_module_advice_entry_qml_regression_1_of_1",
+    "firmware_compile_LAN_BLE_DUAL_BLE_FIRST_DUAL_LAN_FIRST",
+    "firmware_embedded_package_identity_version_and_qml_hash_check",
+    "module_devkit_tests_21_of_21",
+    "repo_tools_tests_7_of_7"
+  ],
+  "not_tested": [
+    "physical_pi_package_install_and_plugin_load",
+    "physical_module_flash",
+    "physical_lan_or_ble_session",
+    "physical_sensor_battery_and_lcd",
+    "seven_days_actual_elapsed_collection",
+    "physical_external_power_detection_not_wired",
+    "physical_low_battery_discharge",
+    "hardware_power_latch_not_installed",
+    "physical_touch_endurance",
+    "full_host_gui_build",
+    "code_coverage_not_measured"
+  ],
+  "files": {
+    "signed-package/package.json": "8c9cac626919351e595e4570548a39da869aa1b09414b2d1a9411c01aeee524e",
+    "signed-package/package.tar.zst": "bea4d5616e29de1d90142f033fa438a1c28e7a786f77736119099af330effc40"
+  },
+  "package": {
+    "package_id": "planter.environment-3.0.1-arm64",
+    "package_version": "3.0.1",
+    "arch": "aarch64",
+    "abi_version": 1,
+    "module_id": 80,
+    "size": 57399,
+    "sha256": "bea4d5616e29de1d90142f033fa438a1c28e7a786f77736119099af330effc40",
+    "files": {
+      "libmodule.so": "9b65a8a72566fc0a183a95b9c4b9b153c3784c9dbb1d3ce17b3dbc24721887c6",
+      "manifest.json": "dcec1245bd061d0848acbae77d755ae8ae9556ebd4dcf0d46f92c43067476c4b",
+      "qml/ModulePage.qml": "857f2c4b5aa63dbc3fe9d7bbe3bf524a17030d8d909f1f5215f8c43deb64951a",
+      "qml/PlantScene.qml": "36d660840fb7673e71600f17adfebe14c74e75e6c9dd375a2cead341a672a7b2",
+      "qml/components/MetricTile.qml": "8e7bbd1584f2306621b7ab4b75cad75df7239ee7c2ee0ab2a547a996852ad419",
+      "qml/components/StateBadge.qml": "9392466a1c94f8847ba85c886f23a0fd5e8e816c557248d4113f0bb8d391b0f0",
+      "qml/components/TrendChart.qml": "c9a66501a3d8f1e3c1495c8dca100717d0bb23c96fc8b8e4a5ef4349492a7062"
+    }
+  },
+  "host_build": {
+    "arch": "aarch64",
+    "qt": "6.5.3",
+    "compiler": "aarch64-linux-gnu-g++ 16.2.0",
+    "library_sha256": "9b65a8a72566fc0a183a95b9c4b9b153c3784c9dbb1d3ce17b3dbc24721887c6"
+  },
+  "firmware": {
+    "embedded_package_sha256": "bea4d5616e29de1d90142f033fa438a1c28e7a786f77736119099af330effc40",
+    "embedded_package_size": 57399,
+    "modes": ["LAN", "BLE", "DUAL_BLE_FIRST", "DUAL_LAN_FIRST"],
+    "app_partition_bytes": 3145728,
+    "images": {
+      "LAN": {
+        "file": "s3_pogo_device.bin",
+        "bytes": 1372368,
+        "sha256": "3ab50f993e31dab026a542421ac2b3efadd52132d73e830d231ba2d4e27279c9"
+      },
+      "BLE": {
+        "file": "s3_pogo_device.bin",
+        "bytes": 1574144,
+        "sha256": "542c39172e71ac1d3afd1a1b5c04eb6a343b1e6a1add008b6ad6a9c34a341524"
+      },
+      "DUAL_BLE_FIRST": {
+        "file": "s3_pogo_device.bin",
+        "bytes": 1574144,
+        "sha256": "36c1093195de03b1bf7014845c8b859ce980795db9d2962a0f79667cc5af17ae"
+      },
+      "DUAL_LAN_FIRST": {
+        "file": "s3_pogo_device.bin",
+        "bytes": 1574144,
+        "sha256": "1dff5ed68f45ea833344fc4773c6909ec25c38ac61e0de858f93ad0dd9832bb3"
+      }
+    },
+    "embedded_check": "四个镜像均命中 package_id=planter.environment-3.0.1-arm64、package_version=3.0.1、包归档 sha256 与本包 qml/ModulePage.qml 哈希；镜像未入库。"
+  },
+  "notes": [
+    "宿主建议入口 QML 回归在既有 x86 宿主测试构建上运行（1/1 通过），其加载的 QML 文件与本次签名包内 qml/ModulePage.qml 的 SHA-256 相同；未重新构建完整宿主 GUI。",
+    "固件构建使用私有 sdkconfig 与本次新嵌入包，输出仅保留在本机私有目录，未提交、未烧录。",
+    "本验证记录只陈述本次实际执行过的检查；3.0.0 的历史实机验收见 ../smart-planter-3.0.0/validation.json 与 ../../VALIDATION.md，不作为 3.0.1 的实机证据。"
+  ]
+}
