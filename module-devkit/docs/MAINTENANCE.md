@@ -43,8 +43,10 @@ python3 tools/sync_module_devkit.py --write
 - SDK副本与上次登记哈希不符时拒绝覆盖，需维护者先审查合并。
 - 多余文件只报告，不自动删除；不复制 sdkconfig、密钥或嵌入包。
 - 数据面能力：LAN 已是 TLS 1.2+ 服务端（`module_data_tls.c`）+ 自签证书指纹钉扎 + token，
-  导出副本已带上，可对接当前 Pi；BLE 只有 GATT 分片，宿主强制的 `0xB1` 挑战应答
-  固件侧尚未实现，BLE 业务会话当前不可用。两件事不要混谈。
+  导出副本已带上，可对接当前 Pi。BLE 按 [module-ble-transport.md](../../docs/design/module-ble-transport.md)
+  契约对齐：NimBLE SMP（LE Secure Connections + bonding）、加密链路 + GATT 写特征加密标志、
+  `0xB1‖challenge` 的 HMAC-SHA256 挑战应答，以及只经 LAN TLS `ble_pair` 下发的 32 字节会话
+  密钥。导出副本需与正式源码同步后再验收；不要把 LAN 的实机结果当成 BLE 结果。
 - 模块固件的顶层/main CMake 与模板各有必要差异：正式工程使用仓库组件及外部包目录；模板使用 SDK 自带组件及构建脚本准备的包文件。它们不做逐字同步。
 
 ## SDK目录说明

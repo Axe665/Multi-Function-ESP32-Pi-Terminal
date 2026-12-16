@@ -5,6 +5,7 @@
 
 #include <QByteArray>
 #include <QHash>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QObject>
 #include <QString>
@@ -178,6 +179,13 @@ public:
     void setDatabase(security::UserDatabase *database);
     void setPrivacySettings(PrivacySettings *privacy);
     void setNetworkGate(NetworkGate *gate) { gate_ = gate; }
+    // 访问门控授权表提供者（docs/design/module-ble-transport.md §4）：
+    // 返回当前所有有效所有者/启用管理员/已批准请求者的授权数组，元素形如
+    // {user_id, module_id, instance}。hello 成功后与权限变更时以 access.set
+    // 推送给 daemon；daemon 端未收到授权表时 fail-closed，不做自动建议/入库。
+    void setAccessGrantsProvider(std::function<QJsonArray()> provider);
+    // 权限变更后由宿主调用（DeviceBindingManager::pendingChanged 等）。
+    Q_INVOKABLE void refreshAccessGrants();
     // 方案 §4.5：L1-out 出端；未配置时 completed 会回退本地。
     void setL1OutConfig(const L1OutClient::Config &config);
     void start();
@@ -341,6 +349,9 @@ private:
     void ensureIdentity();
     // 方案 §4.2：hello 之后把当前用户的短时只读授权交给 daemon（mode=ro 补读）。
     void sendDbGrant();
+    // 访问门控授权表（access.set）：按设备实例授予自动建议/夜间建议/入库范围。
+    void sendAccessGrants();
+    std::function<QJsonArray()> accessGrantsProvider_;
     // 方案 §0.2/§8.3：把宿主三个隐私开关下发给 daemon。
     // 群体分析默认关；关闭时 daemon 不产生、也不发送 L2 聚合。
     void pushPrivacy();

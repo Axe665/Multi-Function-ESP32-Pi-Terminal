@@ -41,13 +41,25 @@ bool validDeviceUid(const QString &deviceUid)
     return pattern.match(deviceUid).hasMatch();
 }
 
+QString accessVerdictName(AccessVerdict verdict)
+{
+    switch (verdict) {
+    case AccessVerdict::Allowed: return QStringLiteral("Allowed");
+    case AccessVerdict::NotApproved: return QStringLiteral("NotApproved");
+    case AccessVerdict::Pending: return QStringLiteral("Pending");
+    case AccessVerdict::Revoked: return QStringLiteral("Revoked");
+    case AccessVerdict::Unbound: return QStringLiteral("Unbound");
+    case AccessVerdict::OwnerUnavailable: return QStringLiteral("OwnerUnavailable");
+    }
+    return QStringLiteral("Unknown");
+}
+
 }  // namespace DeviceBinding
 
 namespace {
 
 constexpr int kBusyTimeoutMs = 5000;
 constexpr auto kKindFirst = "first";
-constexpr auto kKindAdmin = "admin";
 
 // 全局设备注册表用的最小 SQLite 封装。
 //
@@ -438,9 +450,50 @@ QString firstOwnerOf(const QJsonObject &owners, const QString &deviceUid)
     return {};
 }
 
-QStringList ownerIdsOf(const QJsonObject &owners, const QString &deviceUid)
+// 当前启用状态的管理员（admin && !disabled）。这是“动态所有者”的唯一来源：
+// 新管理员无需回写注册表，被停用的管理员立即失去审批权。
+QStringList enabledAdminIdsOf(UserService *service)
 {
-    return owners.value(deviceUid).toObject().keys();
+    QStringList ids;
+    if (!service) return ids;
+    for (const auto &user : service->listUsers()) {
+        if (user.admin && !user.disabled && !user.userId.isEmpty()) ids.append(user.userId);
+    }
+    return ids;
+}
+
+// 历史版本把首绑当时的管理员写成 kind=admin 行。现在权限由 UserService 动态
+// 判定，这些行不再算权限依据；任何写路径顺手清掉，避免留下误导性数据。
+// 注意只清非 first 的行，首个绑定者（kind=first）保留。
+void dropLegacyAdminRows(QJsonObject &ownerList)
+{
+    for (auto it = ownerList.begin(); it != ownerList.end();) {
+        if (it.value().toString() != QLatin1String(kKindFirst))
+            it = ownerList.erase(it);
+        else
+            ++it;
+    }
+}
+
+// 设备实例作用域是否匹配：设备登记了 module_instance 时，调用方给的实例必须
+// 与之一致（空 = 旧调用方不限定）。授权按 deviceUid + module_instance，不按
+// module_id 回退。
+bool scopeMatchesInstance(const QJsonObject &entry, const QString &moduleInstance)
+{
+    if (moduleInstance.isEmpty()) return true;
+    const QString registered = entry.value(QStringLiteral("module_instance")).toString();
+    return registered.isEmpty() || registered == moduleInstance;
+}
+
+// 从请求数组里删掉 shouldDrop 为真的条目（按设备/按申请人清理）。
+void dropRequests(QJsonArray &requests, const std::function<bool(const QJsonObject &)> &shouldDrop)
+{
+    QJsonArray kept;
+    for (const QJsonValue &value : requests) {
+        const QJsonObject object = value.toObject();
+        if (!shouldDrop(object)) kept.append(value);
+    }
+    requests = kept;
 }
 
 QJsonObject requestFromJson(const QJsonValue &value, bool *ok)
@@ -539,46 +592,59 @@ QJsonObject DeviceBindingManager::findDevice(const Registry &registry,
     return registry.devices.value(deviceUid).toObject();
 }
 
-bool DeviceBindingManager::isOwnerOf(const Registry &registry, const QString &deviceUid,
-                                     const QString &userId)
+QStringList DeviceBindingManager::enabledAdminIds() const
 {
-    if (userId.isEmpty()) return false;
-    return registry.owners.value(deviceUid).toObject().contains(userId);
+    return enabledAdminIdsOf(userService_);
 }
 
-bool DeviceBindingManager::hasApprovedRequest(const Registry &registry,
-                                              const QString &deviceUid,
-                                              const QString &userId) const
+bool DeviceBindingManager::firstOwnerAvailable(const QString &firstUserId, bool *disabled) const
+{
+    if (disabled) *disabled = false;
+    if (firstUserId.isEmpty()) return false;
+    // 未注入 UserService（数据层单测、无账户环境）：按账户存在处理，不误判为
+    // “所有者不可用”。真实宿主一定会注入。
+    if (!userService_) return true;
+    UserRecord record;
+    if (!userService_->lookup(firstUserId, &record)) return false;
+    if (disabled) *disabled = record.disabled;
+    return true;
+}
+
+bool DeviceBindingManager::isOwnerOf(const Registry &registry, const QString &deviceUid,
+                                     const QString &userId) const
 {
     if (userId.isEmpty()) return false;
+    // 只有 kind=first 的 owner 行才算首个所有者；历史 kind=admin 行忽略。
+    const QString first = firstOwnerOf(registry.owners, deviceUid);
+    if (!first.isEmpty() && first == userId) return true;
+    // 动态管理员：当前启用（admin && !disabled）的所有管理员都是有效所有者。
+    return enabledAdminIdsOf(userService_).contains(userId);
+}
+
+bool DeviceBindingManager::hasRequest(const Registry &registry, const QString &deviceUid,
+                                      const QString &moduleInstance, const QString &userId,
+                                      const QString &status) const
+{
+    if (userId.isEmpty() || status.isEmpty()) return false;
+    // 授权按设备实例：请求绑定在设备上，但只对登记的设备实例生效。
+    if (!scopeMatchesInstance(findDevice(registry, deviceUid), moduleInstance)) return false;
     for (const QJsonValue &value : registry.requests) {
         bool ok = false;
         const QJsonObject object = requestFromJson(value, &ok);
         if (!ok) continue;
         const DeviceBinding::PendingRequest request = toPendingRequest(object);
         if (request.deviceUid == deviceUid && request.requesterUserId == userId
-            && request.status == QLatin1String("approved"))
+            && request.status == status)
             return true;
     }
     return false;
 }
 
-DeviceBinding::Evaluation DeviceBindingManager::ownerEvaluation(const QJsonObject &entry,
-                                                                const QString &ownerUserId)
+bool DeviceBindingManager::hasApprovedRequest(const Registry &registry,
+                                              const QString &deviceUid,
+                                              const QString &userId) const
 {
-    DeviceBinding::Evaluation result;
-    result.verdict = DeviceBinding::Verdict::BoundByOther;
-    result.ownerUserId = ownerUserId;
-    result.ownerIsAdmin = entry.value(QStringLiteral("is_admin")).toBool();
-    // §6：管理员名不显示，UI 走「已被管理员绑定」。
-    if (!result.ownerIsAdmin) {
-        result.ownerDisplayName = entry.value(QStringLiteral("display_name")).toString();
-        // 显示名缓存可能为空（旧注册表/查不到用户）：用不透明 userId 前 8 位
-        // 兜底，避免 UI 显示空名，也仍然不暴露用户名以外的信息。
-        if (result.ownerDisplayName.isEmpty())
-            result.ownerDisplayName = ownerUserId.left(8);
-    }
-    return result;
+    return hasRequest(registry, deviceUid, QString(), userId, QStringLiteral("approved"));
 }
 
 DeviceBinding::Evaluation DeviceBindingManager::evaluate(const QString &deviceUid, int moduleId,
@@ -603,7 +669,9 @@ DeviceBinding::Evaluation DeviceBindingManager::evaluate(const QString &deviceUi
         return result;
     }
     const QString first = firstOwnerOf(registry.owners, deviceUid);
-    const QStringList owners = ownerIdsOf(registry.owners, deviceUid);
+    const QStringList adminIds = enabledAdminIds();
+    const bool firstExists = firstOwnerAvailable(first);
+    const bool hasEnabledAdmin = !adminIds.isEmpty();
     // 未登录：设备有归属，但此刻没有身份可判。绝不能当成「他人已绑」——
     // 否则登录前就插着的设备会弹一个「发送绑定请求」的框，而那时既不能发
     // 也没人审批，用户点完就静默失败。等登录后由宿主重判。
@@ -612,28 +680,118 @@ DeviceBinding::Evaluation DeviceBindingManager::evaluate(const QString &deviceUi
         result.ownerUserId = first;
         return result;
     }
-    if (owners.contains(currentUserId)) {
-        // 首位绑定者本人，或首绑当时在册的管理员（共同首位用户）。
+    if (isOwnerOf(registry, deviceUid, currentUserId)) {
+        // 首个所有者本人，或当前启用管理员（动态有效所有者）。
         result.verdict = DeviceBinding::Verdict::AlreadyBoundBySelf;
         result.ownerUserId = first;
         return result;
     }
-    // 首位用户批准过、但申请者还没落库（审批时申请者不在登录态）。
+    // 所有者/管理员批准过、但申请者还没落库（审批时申请者不在登录态）。
     if (hasApprovedRequest(registry, deviceUid, currentUserId)) {
         result.verdict = DeviceBinding::Verdict::AlreadyBoundBySelf;
         result.ownerUserId = first;
         return result;
     }
-    // 首位绑定者已被删除（注册表残留）：设备不能永久归一个幽灵用户，
-    // 否则请求永远无人审批。允许重新首绑。
-    if (!first.isEmpty() && userService_) {
-        UserRecord record;
-        if (!userService_->lookup(first, &record)) {
+    // 首个所有者已被删除：设备不能永久归一个幽灵用户。若还有启用管理员，
+    // 设备继续由管理员管理（不消失）；否则允许重新首绑。
+    if (first.isEmpty() || !firstExists) {
+        if (!hasEnabledAdmin) {
             result.verdict = DeviceBinding::Verdict::FirstBind;
             return result;
         }
     }
-    return ownerEvaluation(entry, first);
+    // 归属展示：首个所有者可用时用其显示名（管理员不显示名）；首个所有者
+    // 不存在但仍有启用管理员时按「管理员绑定」展示。
+    result.verdict = DeviceBinding::Verdict::BoundByOther;
+    result.ownerUserId = first;
+    bool ownerIsAdmin = first.isEmpty();
+    QString ownerName = entry.value(QStringLiteral("display_name")).toString();
+    if (!first.isEmpty()) {
+        if (userService_) {
+            UserRecord record;
+            if (userService_->lookup(first, &record)) {
+                ownerIsAdmin = record.admin;
+                ownerName = record.displayName;
+            } else {
+                ownerIsAdmin = entry.value(QStringLiteral("is_admin")).toBool();
+            }
+        } else {
+            ownerIsAdmin = entry.value(QStringLiteral("is_admin")).toBool();
+        }
+    }
+    result.ownerIsAdmin = ownerIsAdmin;
+    // §6：管理员名不显示，UI 走「已被管理员绑定」。
+    if (!ownerIsAdmin) {
+        result.ownerDisplayName = ownerName.trimmed();
+        // 显示名缓存可能为空（旧注册表/查不到用户）：用不透明 userId 前 8 位
+        // 兜底，避免 UI 显示空名，也仍然不暴露用户名以外的信息。
+        if (result.ownerDisplayName.isEmpty())
+            result.ownerDisplayName = first.left(8);
+    }
+    return result;
+}
+
+DeviceBinding::AccessEvaluation DeviceBindingManager::evaluateAccess(
+    const QString &deviceUid, int moduleId, const QString &moduleInstance,
+    const QString &currentUserId, bool guest) const
+{
+    Q_UNUSED(moduleId)
+    DeviceBinding::AccessEvaluation result;
+    result.verdict = DeviceBinding::AccessVerdict::Unbound;
+    if (!DeviceBinding::validDeviceUid(deviceUid) || guest || currentUserId.isEmpty()) {
+        return result;
+    }
+    const Registry registry = loadRegistry();
+    const QJsonObject entry = findDevice(registry, deviceUid);
+    if (entry.isEmpty()) return result;
+    result.scopeMatched = scopeMatchesInstance(entry, moduleInstance);
+    const QString first = firstOwnerOf(registry.owners, deviceUid);
+    result.ownerUserId = first;
+    const QStringList adminIds = enabledAdminIds();
+    const bool hasEnabledAdmin = !adminIds.isEmpty();
+    const bool firstExists = firstOwnerAvailable(first);
+    result.ownerIsAdmin = first.isEmpty()
+        || (!userService_ && entry.value(QStringLiteral("is_admin")).toBool());
+    if (!first.isEmpty() && userService_) {
+        UserRecord record;
+        result.ownerIsAdmin = userService_->lookup(first, &record) && record.admin;
+    }
+    // 实例作用域不匹配：这次访问落在未授权的实例上，不按 module_id 或设备
+    // 其它实例的授权放行；该实例本身没有归属 -> UNBOUND。
+    if (!result.scopeMatched) {
+        result.verdict = DeviceBinding::AccessVerdict::Unbound;
+        return result;
+    }
+    // 有效所有者：首个所有者本人（即使账户被停用也保留归属，但其无法登录）
+    // 或当前启用管理员。
+    if ((!first.isEmpty() && first == currentUserId)
+        || adminIds.contains(currentUserId)) {
+        result.verdict = DeviceBinding::AccessVerdict::Allowed;
+        return result;
+    }
+    if (hasRequest(registry, deviceUid, moduleInstance, currentUserId,
+                   QStringLiteral("approved"))) {
+        result.verdict = DeviceBinding::AccessVerdict::Allowed;
+        return result;
+    }
+    if (hasRequest(registry, deviceUid, moduleInstance, currentUserId,
+                   QStringLiteral("pending"))) {
+        result.verdict = DeviceBinding::AccessVerdict::Pending;
+        return result;
+    }
+    if (hasRequest(registry, deviceUid, moduleInstance, currentUserId,
+                   QStringLiteral("revoked"))) {
+        result.verdict = DeviceBinding::AccessVerdict::Revoked;
+        return result;
+    }
+    // 没有可用所有者可审批：首个所有者已删除/停用且没有启用管理员。
+    if (!firstExists && !hasEnabledAdmin) {
+        result.verdict = first.isEmpty() ? DeviceBinding::AccessVerdict::Unbound
+                                         : DeviceBinding::AccessVerdict::OwnerUnavailable;
+        return result;
+    }
+    result.verdict = DeviceBinding::AccessVerdict::NotApproved;
+    return result;
 }
 
 bool DeviceBindingManager::bindFirst(const QString &deviceUid, int moduleId, const QString &userId,
@@ -662,17 +820,11 @@ bool DeviceBindingManager::bindFirst(const QString &deviceUid, int moduleId, con
     // 显示名/管理员优先取注册表用户（调用方参数只在查不到时兜底）。
     QString name = displayName;
     bool isAdmin = admin;
-    QStringList adminIds;
     if (userService_) {
         UserRecord record;
         if (userService_->lookup(userId, &record)) {
             name = record.displayName;
             isAdmin = record.admin;
-        }
-        // 「标记该用户以及管理员为首次绑定用户」：管理员是共同首位用户，
-        // 落在 device_owners 里，所以他能审批后续别人对该设备的申请。
-        for (const auto &user : userService_->listUsers()) {
-            if (user.admin && !user.userId.isEmpty()) adminIds.append(user.userId);
         }
     }
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
@@ -697,27 +849,37 @@ bool DeviceBindingManager::bindFirst(const QString &deviceUid, int moduleId, con
     const bool stored = mutateRegistry(
         registryPath_,
         [&](QJsonObject &devices, QJsonArray &, QJsonObject &owners, QString *why) {
-            if (devices.contains(deviceUid)
-                && !owners.value(deviceUid).toObject().contains(userId)) {
-                if (why) *why = QStringLiteral("BOUND_BY_OTHER");
-                return false;
-            }
             QJsonObject entry = devices.value(deviceUid).toObject();
+            // 只认 kind=first；历史 kind=admin 行不再算权限依据，写路径顺手清掉。
+            QJsonObject list = owners.value(deviceUid).toObject();
+            dropLegacyAdminRows(list);
+            if (!list.contains(userId)) {
+                if (devices.contains(deviceUid)) {
+                    // 设备仍有可用所有者（可用的首个所有者，或任一启用管理员）：
+                    // 不能抢绑。首个所有者已删除/账户记录不存在且无启用管理员时，
+                    // 才允许把失效归属顶替成新的首个所有者（避免永久归幽灵用户）。
+                    const QString existingFirst = firstOwnerOf(owners, deviceUid);
+                    const bool firstUsable = !existingFirst.isEmpty()
+                                             && firstOwnerAvailable(existingFirst);
+                    if (firstUsable || !enabledAdminIds().isEmpty()) {
+                        if (why) *why = QStringLiteral("BOUND_BY_OTHER");
+                        return false;
+                    }
+                }
+                list = QJsonObject{{userId, QString::fromLatin1(kKindFirst)}};
+            }
             if (entry.isEmpty())
                 entry.insert(QStringLiteral("first_bound_ms"), static_cast<double>(now));
             entry.insert(QStringLiteral("display_name"), name);
             entry.insert(QStringLiteral("is_admin"), isAdmin);
             entry.insert(QStringLiteral("module_id"), moduleId);
-            entry.insert(QStringLiteral("module_instance"), moduleInstance);
+            // 不把已登记的设备实例作用域被空值覆盖：旧调用方不传实例时沿用登记值。
+            const QString existingInstance =
+                entry.value(QStringLiteral("module_instance")).toString();
+            entry.insert(QStringLiteral("module_instance"),
+                         moduleInstance.isEmpty() ? existingInstance : moduleInstance);
             devices.insert(deviceUid, entry);
-
-            // owners = 首位绑定者 + 在册管理员。管理员换人时不回删旧管理员：
-            // 已经授予的审批权不该被后面的人事变动静默收回。
-            QJsonObject list = owners.value(deviceUid).toObject();
-            if (!list.contains(userId)) list.insert(userId, QString::fromLatin1(kKindFirst));
-            for (const QString &adminId : adminIds) {
-                if (!list.contains(adminId)) list.insert(adminId, QString::fromLatin1(kKindAdmin));
-            }
+            // owners 只保存首个所有者；管理员不写回，按 UserService 动态判定。
             owners.insert(deviceUid, list);
             return true;
         },
@@ -754,12 +916,33 @@ bool DeviceBindingManager::bindLocal(const QString &deviceUid, int moduleId, con
         if (error) *error = QStringLiteral("NOT_BOUND");
         return false;
     }
-    // 只有 owner（首位绑定者/共同管理员）或已被批准的申请者能落本库；
+    // 只有有效所有者（首个所有者/启用管理员）或已被批准的申请者能落本库；
     // 否则是越权写。
     if (!isOwnerOf(registry, deviceUid, userId)
         && !hasApprovedRequest(registry, deviceUid, userId)) {
         if (error) *error = QStringLiteral("NOT_AUTHORIZED");
         return false;
+    }
+    // 会话重建后 module_instance 可能变化：授权用户带新实例落库时把设备登记的
+    // 实例作用域跟着更新（按 deviceUid+module_instance 授权，不能一直钉在旧
+    // 实例名上把所有者自己锁死）。旧调用方不传实例时不动登记值。
+    const QString registeredInstance = entry.value(QStringLiteral("module_instance")).toString();
+    if (!moduleInstance.isEmpty() && moduleInstance != registeredInstance) {
+        QString scopeError;
+        const bool updated = mutateRegistry(
+            registryPath_,
+            [&](QJsonObject &devices, QJsonArray &, QJsonObject &, QString *) {
+                QJsonObject current = devices.value(deviceUid).toObject();
+                if (current.isEmpty()) return true;
+                current.insert(QStringLiteral("module_instance"), moduleInstance);
+                devices.insert(deviceUid, current);
+                return true;
+            },
+            &scopeError);
+        if (!updated) {
+            qWarning("device binding: failed to refresh module_instance for %s: %s",
+                     qPrintable(deviceUid), qPrintable(scopeError));
+        }
     }
     UserDatabase::BoundDevice existing;
     const bool had = database_->boundDevice(deviceUid, &existing);
@@ -805,12 +988,23 @@ bool DeviceBindingManager::requestAccess(const QString &deviceUid, int moduleId,
                 if (reason) *reason = QStringLiteral("NOT_BOUND");
                 return false;
             }
-            if (owners.value(deviceUid).toObject().contains(requesterUserId)) {
-                // 本人就是 owner（含共同管理员）：不需要申请。
+            const QString currentFirst = firstOwnerOf(owners, deviceUid);
+            if ((!currentFirst.isEmpty() && currentFirst == requesterUserId)
+                || enabledAdminIds().contains(requesterUserId)) {
+                // 本人就是有效所有者（首位绑定者/启用管理员）：不需要申请。
                 if (reason) *reason = QStringLiteral("ALREADY_BOUND");
                 return false;
             }
             const QString first = firstOwnerOf(owners, deviceUid);
+            const bool firstUsable = !first.isEmpty() && firstOwnerAvailable(first);
+            const bool hasEnabledAdmin = !enabledAdminIds().isEmpty();
+            if (!firstUsable && !hasEnabledAdmin) {
+                // 首个所有者已删除/不可用且没有启用管理员：没人能审批。
+                if (reason)
+                    *reason = first.isEmpty() ? QStringLiteral("NOT_BOUND")
+                                              : QStringLiteral("OWNER_UNAVAILABLE");
+                return false;
+            }
             for (const QJsonValue &value : requests) {
                 bool parsed = false;
                 const QJsonObject object = requestFromJson(value, &parsed);
@@ -866,7 +1060,7 @@ QList<DeviceBinding::PendingRequest> DeviceBindingManager::pendingFor(
         if (!ok) continue;
         const DeviceBinding::PendingRequest request = toPendingRequest(object);
         if (request.status != QLatin1String("pending")) continue;
-        // owner 判定走 device_owners，所以共同管理员也能看到并审批。
+        // 有效所有者（首个所有者/启用管理员）能看到并审批。
         if (!isOwnerOf(registry, request.deviceUid, ownerUserId)) continue;
         out.append(request);
     }
@@ -874,6 +1068,44 @@ QList<DeviceBinding::PendingRequest> DeviceBindingManager::pendingFor(
         return a.createdMs < b.createdMs;
     });
     return out;
+}
+
+QList<DeviceBinding::PendingRequest> DeviceBindingManager::requestsFor(
+    const QString &ownerUserId) const
+{
+    QList<DeviceBinding::PendingRequest> out;
+    if (ownerUserId.isEmpty()) return out;
+    const Registry registry = loadRegistry();
+    for (const QJsonValue &value : registry.requests) {
+        bool ok = false;
+        const QJsonObject object = requestFromJson(value, &ok);
+        if (!ok) continue;
+        const DeviceBinding::PendingRequest request = toPendingRequest(object);
+        if (request.status != QLatin1String("pending")
+            && request.status != QLatin1String("approved"))
+            continue;
+        if (!isOwnerOf(registry, request.deviceUid, ownerUserId)) continue;
+        out.append(request);
+    }
+    std::sort(out.begin(), out.end(), [](const auto &a, const auto &b) {
+        if (a.status != b.status) return a.status == QLatin1String("pending");
+        return a.createdMs < b.createdMs;
+    });
+    return out;
+}
+
+QString DeviceBindingManager::requestStatus(const QString &requestId) const
+{
+    if (requestId.isEmpty()) return {};
+    const Registry registry = loadRegistry();
+    for (const QJsonValue &value : registry.requests) {
+        bool ok = false;
+        const QJsonObject object = requestFromJson(value, &ok);
+        if (!ok) continue;
+        const DeviceBinding::PendingRequest request = toPendingRequest(object);
+        if (request.id == requestId) return request.status;
+    }
+    return {};
 }
 
 bool DeviceBindingManager::approve(const QString &requestId, const QString &callerUserId,
@@ -895,12 +1127,19 @@ bool DeviceBindingManager::approve(const QString &requestId, const QString &call
                 const DeviceBinding::PendingRequest request = toPendingRequest(object);
                 if (request.id != requestId) continue;
                 // 权限判定必须在判定层：任何登录用户只要拿到 requestId 就能
-                // 批准别人的申请，是这里最容易出的洞。
-                if (!owners.value(request.deviceUid).toObject().contains(callerUserId)) {
+                // 批准别人的申请，是这里最容易出的洞。有效所有者 = 首个所有者
+                // （kind=first）或当前启用管理员；历史 kind=admin 行不算。
+                const QString first = firstOwnerOf(owners, request.deviceUid);
+                const bool isOwner = (!first.isEmpty() && first == callerUserId)
+                                     || enabledAdminIds().contains(callerUserId);
+                if (!isOwner) {
                     if (reason) *reason = QStringLiteral("NOT_AUTHORIZED");
                     return false;
                 }
-                if (request.status != QLatin1String("pending")) {
+                // 允许对 pending 批准；已撤销（revoked）的请求也允许所有者重新
+                // 批准恢复访问（“重新批准后恢复访问”），但 rejected 必须重新申请。
+                if (request.status != QLatin1String("pending")
+                    && request.status != QLatin1String("revoked")) {
                     if (reason) *reason = QStringLiteral("NOT_PENDING");
                     return false;
                 }
@@ -942,7 +1181,10 @@ bool DeviceBindingManager::reject(const QString &requestId, const QString &calle
                 if (!parsed) continue;
                 const DeviceBinding::PendingRequest request = toPendingRequest(object);
                 if (request.id != requestId) continue;
-                if (!owners.value(request.deviceUid).toObject().contains(callerUserId)) {
+                const QString first = firstOwnerOf(owners, request.deviceUid);
+                const bool isOwner = (!first.isEmpty() && first == callerUserId)
+                                     || enabledAdminIds().contains(callerUserId);
+                if (!isOwner) {
                     if (reason) *reason = QStringLiteral("NOT_AUTHORIZED");
                     return false;
                 }
@@ -967,6 +1209,55 @@ bool DeviceBindingManager::reject(const QString &requestId, const QString &calle
     return decided;
 }
 
+bool DeviceBindingManager::revoke(const QString &requestId, const QString &callerUserId,
+                                  QString *error)
+{
+    if (error) error->clear();
+    if (requestId.isEmpty() || callerUserId.isEmpty()) {
+        if (error) *error = QStringLiteral("INVALID_ARGUMENT");
+        return false;
+    }
+    bool revoked = false;
+    const bool ok = mutateRegistry(
+        registryPath_,
+        [&](QJsonObject &, QJsonArray &requests, QJsonObject &owners, QString *reason) {
+            for (int index = 0; index < requests.size(); ++index) {
+                bool parsed = false;
+                const QJsonObject object = requestFromJson(requests.at(index), &parsed);
+                if (!parsed) continue;
+                const DeviceBinding::PendingRequest request = toPendingRequest(object);
+                if (request.id != requestId) continue;
+                const QString first = firstOwnerOf(owners, request.deviceUid);
+                const bool isOwner = (!first.isEmpty() && first == callerUserId)
+                                     || enabledAdminIds().contains(callerUserId);
+                if (!isOwner) {
+                    if (reason) *reason = QStringLiteral("NOT_AUTHORIZED");
+                    return false;
+                }
+                // 只能撤销还生效的授权（pending 或 approved）。rejected/revoked
+                // 重复点击视为业务错误，让 UI 明确提示而不是假装成功。
+                if (request.status != QLatin1String("approved")
+                    && request.status != QLatin1String("pending")) {
+                    if (reason) *reason = QStringLiteral("NOT_REVOCABLE");
+                    return false;
+                }
+                QJsonObject updated = object;
+                updated.insert(QStringLiteral("status"), QStringLiteral("revoked"));
+                updated.insert(QStringLiteral("decided_ms"),
+                               static_cast<double>(QDateTime::currentMSecsSinceEpoch()));
+                requests.replace(index, updated);
+                revoked = true;
+                return true;
+            }
+            if (reason) *reason = QStringLiteral("NOT_FOUND");
+            return false;
+        },
+        error);
+    if (!ok) return false;
+    if (revoked) emit pendingChanged();
+    return revoked;
+}
+
 bool DeviceBindingManager::unbind(const QString &deviceUid, const QString &userId, QString *error)
 {
     if (error) error->clear();
@@ -982,37 +1273,60 @@ bool DeviceBindingManager::unbind(const QString &deviceUid, const QString &userI
         if (error) *error = QStringLiteral("USER_MISMATCH");
         return false;
     }
-    // 先释放全局归属（含「是否已无首位绑定者」的判定），再删本用户库记录。
-    // 顺序反过来的话，全局写失败会留下一个「本地已删、全局仍归属」的残局。
+    // 先释放/撤销全局授权，再删本用户库记录。顺序反过来的话，全局写失败会留下
+    // 一个「本地已删、全局仍归属」的残局。
     const bool ok = mutateRegistry(
         registryPath_,
-        [&](QJsonObject &devices, QJsonArray &requests, QJsonObject &owners, QString *why) {
+        [&](QJsonObject &devices, QJsonArray &requests, QJsonObject &owners, QString *) {
+            const QString first = firstOwnerOf(owners, deviceUid);
             QJsonObject list = owners.value(deviceUid).toObject();
-            if (!list.contains(userId)) {
-                // 本来就不归我：允许继续删本用户库（幂等），但不动全局表。
-                if (why) why->clear();
-                return true;
-            }
-            list.remove(userId);
-            bool hasFirst = false;
-            for (auto owner = list.begin(); owner != list.end(); ++owner) {
-                if (owner.value().toString() == QLatin1String(kKindFirst)) {
-                    hasFirst = true;
-                    break;
+            const bool wasOwner = (!first.isEmpty() && first == userId)
+                                  || enabledAdminIds().contains(userId);
+            const bool hadOwnerRow = list.contains(userId);
+            if (list.contains(userId)) list.remove(userId);
+
+            // 1) 有效所有者主动解绑：释放自己的 owner 行。设备若仍有可用所有者
+            //    （另一个首个所有者 / 任一启用管理员）就保留；否则设备连同请求
+            //    一起删除，让别人可重新首绑。启用管理员不因解绑失去管理员身份。
+            if (wasOwner || hadOwnerRow) {
+                // 历史 kind=admin 行不再作权限依据，顺手从该设备清掉。
+                dropLegacyAdminRows(list);
+                bool hasFirstRow = false;
+                for (auto owner = list.begin(); owner != list.end(); ++owner) {
+                    if (owner.value().toString() == QLatin1String(kKindFirst)) {
+                        hasFirstRow = true;
+                        break;
+                    }
+                }
+                const bool hasEnabledAdmin = !enabledAdminIds().isEmpty();
+                if (!hasFirstRow && !hasEnabledAdmin) {
+                    owners.remove(deviceUid);
+                    devices.remove(deviceUid);
+                    dropRequests(requests, [&](const QJsonObject &object) {
+                        return object.value(QStringLiteral("device_uid")).toString() == deviceUid;
+                    });
+                } else if (list.isEmpty()) {
+                    owners.remove(deviceUid);
+                } else {
+                    owners.insert(deviceUid, list);
                 }
             }
-            if (list.isEmpty() || !hasFirst) {
-                owners.remove(deviceUid);
-                devices.remove(deviceUid);
-                QJsonArray kept;
-                for (const QJsonValue &value : requests) {
-                    const QJsonObject object = value.toObject();
-                    if (object.value(QStringLiteral("device_uid")).toString() != deviceUid)
-                        kept.append(value);
-                }
-                requests = kept;
-            } else {
-                owners.insert(deviceUid, list);
+
+            // 2) 已批准/待审批的申请者主动解绑：撤销自己的请求（清全局授权），
+            //    否则下次 attach 仍会被判为“已批准”。
+            for (int index = 0; index < requests.size(); ++index) {
+                const QJsonObject object = requests.at(index).toObject();
+                if (object.value(QStringLiteral("device_uid")).toString() != deviceUid
+                    || object.value(QStringLiteral("requester_user_id")).toString() != userId)
+                    continue;
+                const QString status = object.value(QStringLiteral("status")).toString();
+                if (status != QLatin1String("approved") && status != QLatin1String("pending"))
+                    continue;
+                QJsonObject updated = object;
+                updated.insert(QStringLiteral("status"), QStringLiteral("revoked"));
+                updated.insert(QStringLiteral("decided_ms"),
+                               static_cast<double>(QDateTime::currentMSecsSinceEpoch()));
+                requests.replace(index, updated);
             }
             return true;
         },
@@ -1027,46 +1341,80 @@ int DeviceBindingManager::releaseOwnedDevices(const QString &deletedUserId)
 {
     if (deletedUserId.isEmpty()) return 0;
     int released = 0;
+    bool changed = false;
     QString error;
+    const int requestsBefore = registry().value(QStringLiteral("requests")).toArray().size();
     mutateRegistry(
         registryPath_,
         [&](QJsonObject &devices, QJsonArray &requests, QJsonObject &owners, QString *) {
+            const bool hasEnabledAdmin = !enabledAdminIds().isEmpty();
+            // 1) 清掉被删用户在 device_owners 里的行（连同历史 kind=admin 行）。
+            //    待审批请求、已批准请求都保留：有启用管理员时它们继续由管理员
+            //    审批/生效；首个所有者被删但管理员仍在时设备不消失。
             for (auto it = owners.begin(); it != owners.end();) {
                 const QString uid = it.key();
                 QJsonObject list = it.value().toObject();
-                if (!list.contains(deletedUserId)) {
-                    ++it;
-                    continue;
-                }
-                list.remove(deletedUserId);
-                bool hasFirst = false;
+                const bool hadDeleted = list.contains(deletedUserId);
+                if (hadDeleted) { ++released; changed = true; }
+                QJsonObject cleaned;
                 for (auto owner = list.begin(); owner != list.end(); ++owner) {
-                    if (owner.value().toString() == QLatin1String(kKindFirst)) {
-                        hasFirst = true;
-                        break;
-                    }
+                    if (owner.value().toString() == QLatin1String(kKindFirst)
+                        && owner.key() != deletedUserId)
+                        cleaned.insert(owner.key(), owner.value());
                 }
-                if (list.isEmpty() || !hasFirst) {
-                    // 失去首位绑定者：整条设备记录和它名下的待办请求一起清掉，
-                    // 让设备重新可被首绑，而不是永久挂在一个已删除的用户上。
-                    it = owners.erase(it);
+                if (devices.contains(uid) && cleaned.isEmpty() && !hasEnabledAdmin) {
+                    // 最后一个有效所有者也没了：设备与它的请求一起释放，
+                    // 避免永久挂在已删除用户上。
                     devices.remove(uid);
-                    QJsonArray kept;
-                    for (const QJsonValue &value : requests) {
-                        const QJsonObject object = value.toObject();
-                        if (object.value(QStringLiteral("device_uid")).toString() != uid)
-                            kept.append(value);
-                    }
-                    requests = kept;
-                    ++released;
+                    dropRequests(requests, [&](const QJsonObject &object) {
+                        return object.value(QStringLiteral("device_uid")).toString() == uid;
+                    });
+                    it = owners.erase(it);
+                    changed = true;
+                } else if (cleaned.isEmpty()) {
+                    it = owners.erase(it);
                 } else {
-                    it.value() = list;
+                    it.value() = cleaned;
                     ++it;
                 }
             }
+            // 2) 仅靠管理员维持归属的设备没有 owner 行：最后一位启用管理员被删后
+            //    设备失去所有有效所有者，必须释放（否则无人能审批/管理）。
+            if (!hasEnabledAdmin) {
+                for (auto it = devices.begin(); it != devices.end();) {
+                    const QString uid = it.key();
+                    bool hasFirst = false;
+                    const QJsonObject list = owners.value(uid).toObject();
+                    for (auto owner = list.begin(); owner != list.end(); ++owner) {
+                        if (owner.value().toString() == QLatin1String(kKindFirst)) {
+                            hasFirst = true;
+                            break;
+                        }
+                    }
+                    if (hasFirst) {
+                        ++it;
+                        continue;
+                    }
+                    dropRequests(requests, [&](const QJsonObject &object) {
+                        return object.value(QStringLiteral("device_uid")).toString() == uid;
+                    });
+                    it = devices.erase(it);
+                    ++released;
+                    changed = true;
+                }
+            }
+            // 3) 被删用户作为申请者发出的请求不再保留（待审批/已批准都不应留给
+            //    管理员去审批一个已不存在的账户）。
+            dropRequests(requests, [&](const QJsonObject &object) {
+                return object.value(QStringLiteral("requester_user_id")).toString()
+                       == deletedUserId;
+            });
             return true;
         },
         &error);
+    // 授权表变化（所有者删除/请求清理）要通知宿主刷新 UI/推送 Hypervisor。
+    const int requestsAfter = registry().value(QStringLiteral("requests")).toArray().size();
+    if (changed || requestsAfter != requestsBefore) emit pendingChanged();
     return released;
 }
 
@@ -1074,7 +1422,52 @@ QStringList DeviceBindingManager::ownersOf(const QString &deviceUid) const
 {
     if (!DeviceBinding::validDeviceUid(deviceUid)) return {};
     const Registry registry = loadRegistry();
-    return ownerIdsOf(registry.owners, deviceUid);
+    if (!registry.devices.contains(deviceUid)) return {};
+    QStringList out;
+    const QString first = firstOwnerOf(registry.owners, deviceUid);
+    // 有效所有者 = 首个所有者（账户仍存在）+ 启用管理员。历史 kind=admin 行不算。
+    if (!first.isEmpty() && firstOwnerAvailable(first)) out.append(first);
+    for (const QString &adminId : enabledAdminIds()) {
+        if (!out.contains(adminId)) out.append(adminId);
+    }
+    return out;
+}
+
+QJsonArray DeviceBindingManager::hypervisorAccessGrants() const
+{
+    const Registry registry = loadRegistry();
+    QJsonArray out;
+    const QStringList adminIds = enabledAdminIds();
+    for (auto device = registry.devices.begin(); device != registry.devices.end(); ++device) {
+        const QString uid = device.key();
+        const QJsonObject entry = device.value().toObject();
+        const int moduleId = entry.value(QStringLiteral("module_id")).toInt();
+        if (moduleId <= 0 || moduleId > 255) continue;
+        const QString instance = entry.value(QStringLiteral("module_instance")).toString();
+        QStringList userIds;
+        const QString first = firstOwnerOf(registry.owners, uid);
+        if (!first.isEmpty() && firstOwnerAvailable(first)) userIds.append(first);
+        for (const QString &adminId : adminIds)
+            if (!userIds.contains(adminId)) userIds.append(adminId);
+        for (const QJsonValue &value : registry.requests) {
+            bool ok = false;
+            const QJsonObject object = requestFromJson(value, &ok);
+            if (!ok) continue;
+            const DeviceBinding::PendingRequest request = toPendingRequest(object);
+            if (request.deviceUid != uid || request.status != QLatin1String("approved"))
+                continue;
+            if (!userIds.contains(request.requesterUserId))
+                userIds.append(request.requesterUserId);
+        }
+        for (const QString &userId : userIds) {
+            out.append(QJsonObject{
+                {QStringLiteral("user_id"), userId},
+                {QStringLiteral("module_id"), moduleId},
+                {QStringLiteral("instance"), instance},
+            });
+        }
+    }
+    return out;
 }
 
 QJsonObject DeviceBindingManager::registry() const

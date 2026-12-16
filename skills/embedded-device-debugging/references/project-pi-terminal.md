@@ -33,8 +33,10 @@
 - `ORANGE_PI_TEST_PREINSTALLED` 只用于离线演示/测试，通过
   `./build_scripts/build_terminal.sh --test-preinstalled` 构建；生产构建不得开启，模块清单中
   也没有该字段。测试预装不是交付路径。
-- 传输模式固定为 BLE-only 或 LAN-only，失败时不跨模式回退。PBR1/LinkIt 只做控制面，
-  业务走认证 BLE/TCP；BLE 下临时租用热点只用于包下载，业务仍留在 BLE。
+- 传输模式按 `module-transport-v1` 的四种 `transport_mode`（`fixed_hotspot_lan`、`fixed_ble`、
+  `dual_ble_first`、`dual_lan_first`）选择 LAN 或 BLE 业务会话。只有双模按优先级对链路故障
+  回退，每次切换重新认证；token、证书/身份、挑战响应、密钥缺失等安全失败不回退。
+  PBR1/LinkIt 只做控制面；BLE 下临时租用热点只用于包下载或 `ble_pair` 配对，业务仍留在 BLE。
 - 旧组件只保留源码：`module_control_service` 仍被演示模块（如 `modules/bed-sensor`）引用，
   不要删除或恢复为生产路径；旧设备直连文档/组件不作为新模块依赖。判断以
   `docs/legacy-module-paths.md` 为准。

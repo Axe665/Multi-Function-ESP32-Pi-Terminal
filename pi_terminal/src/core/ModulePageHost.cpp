@@ -124,6 +124,17 @@ bool ModulePageHost::load(const QUrl &source, QObject *sessionModel, const QVari
     unload();
     if (source.isEmpty()) return false;
 
+    // 访问门控（契约 §4；task-5 ModuleUseGate 注入点）：未审批用户不能打开模块
+    // 页面——在创建数据接口/加载 QML 之前就失败关闭，并给出稳定错误码。
+    if (moduleUseCheck_) {
+        const QString denied = moduleUseCheck_(networkInstance_, packageId_);
+        if (!denied.isEmpty()) {
+            lastError_ = denied;
+            emit pageChanged();
+            return false;
+        }
+    }
+
     // 方案 §6.1：每次加载按 moduleId + instance 重建数据接口。
     // 先清空上一页的接口：工厂返回空（moduleId 反查失败、卡片列表还没刷新、
     // 重装后打开等）时必须 fail-closed，否则新模块页会拿到上一个模块的

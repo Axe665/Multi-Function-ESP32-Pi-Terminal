@@ -65,7 +65,7 @@ export PI_MODULE_PACKAGE_DIR=/path/to/embedded
 module-devkit/firmware-build.sh modules/smart-planter LAN /path/to/firmware-build
 ```
 
-私有配置必须包含既有 APP_PI_DATA 字段、与 Pi 一致的身份/token/热点配置和静态地址。参考板分区仍为原有0x177000应用分区，烧录前核对设备Flash与当前分区。不要把新生成的默认配置当作已 provision 的配置。
+私有配置必须包含既有 APP_PI_DATA 字段、与 Pi 一致的身份/token/热点配置和静态地址。参考板分区为 0x300000 应用分区（BLE 变体需要；旧的 0x177000 仅够 LAN），首次刷入当前分区表时须同时写 0x8000 分区表并先备份原 Flash、核对设备 Flash 与当前分区。不要把新生成的默认配置当作已 provision 的配置。
 
 ## 回归
 

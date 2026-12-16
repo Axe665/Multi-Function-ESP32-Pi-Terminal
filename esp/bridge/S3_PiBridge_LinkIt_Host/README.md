@@ -2,7 +2,7 @@
 
 > 角色：控制桥 ｜ 不是模块 ｜ 目录：`esp/bridge/S3_PiBridge_LinkIt_Host/`
 
-> **兼容说明**：`business_adapter` 和 `https_port` 是旧设备直连字段。桥板按旧协议继续透传，但当前宿主生产实现已移除设备直连支持，新模块不得上报这两个字段。模块包口径见 [module-package-model.md](../../../docs/module-package-model.md)。
+> **设备直连已移除**：旧设备直连字段 `business_adapter`、`https_port` 已从桥板固件删除，不再解析也不再转发；新模块只上报 `module-transport-v1` 的标准字段。模块包口径见 [module-package-model.md](../../../docs/module-package-model.md)，当前传输契约见 [module-ble-transport.md](../../../docs/design/module-ble-transport.md)。
 
 本工程是 ESP32-S3 桥板固件:通过板载 CH343 USB-UART 以 PBR1 二进制帧与电脑/树莓派通信,通过 UART1 承载 LinkIt 模块通道。本轮在原有固件上加入 RC522 ISO14443A 读 UID 功能并实机验证;只修改 ESP32 固件,树莓派端程序未修改。
 
@@ -11,10 +11,14 @@
 桥板不再写死某一个模块的产品 ID：
 
 - `module_id` 取模块在 LNK1 帧里自报的值，没自报才回退 `CONFIG_PBRIDGE_MODULE_ID`；
-- `business_adapter` / `https_port` / `module_instance` / `package_available` 从
-  `POGO_CMD_MODULE_CONFIG`(0x03) 原样透传，只校验类型、长度和字符集；
-- `package_transport` 新增 `http`，业务 lane × 包通道不再做组合限制；
+- `module_instance` / `package_available` 等字段从 `POGO_CMD_MODULE_CONFIG`(0x03) 透传，
+  只校验类型、长度和字符集；
+- `package_transport` 支持 `http`，业务 lane × 包通道不再做组合限制；
 - 删除啸天专用分支和 `xiaotian-` 前缀校验。
+
+> 历史说明：该版曾原样透传旧设备直连字段 `business_adapter` / `https_port`。设备直连路线
+> 已废弃，这两个字段现已从桥板移除、完全禁用，不再透传；新模块不得上报。当前字段见
+> 下文「模块身份与配置透传」。
 
 源码在 `main/main.c`；官方 2026-11-21 构建产物（bin/flash.sh/SHA256）归档在
 [`releases/2026-11-21/`](releases/2026-11-21/README.md)。官方包用于实机回滚，
@@ -98,19 +102,28 @@ CRC16/CCITT-FALSE:多项式 `0x1021`,初值 `0xFFFF`,输入输出均不反射,�
 | 字段 | 是否必需 | 桥板处理 |
 | --- | --- | --- |
 | `schema` | 必需 | 必须等于 `module-transport-v1`,否则整帧拒绝 |
-| `transport_mode` | 必需 | `fixed_ble` / `fixed_hotspot_lan` |
+| `transport_mode` | 必需 | `fixed_hotspot_lan` / `fixed_ble` / `dual_ble_first` / `dual_lan_first` |
 | `package_transport` | 必需 | `data` / `hotspot_lan` / `http` |
 | `pin_sha256` | 可选 | 64 hex 才采用,否则清空(不沿用上一块模块的值) |
 | `module_instance` | 可选 | 1–64 可见 ASCII,原样透传,**不校验前缀** |
-| `business_adapter` | 旧兼容 | 旧设备直连字段，仅原样透传；宿主生产已不支持，新模块不得上报 |
-| `https_port` | 旧兼容 | 旧设备直连字段，仅原样透传；宿主生产已不支持，新模块不得上报 |
+| `boot_id` | 可选 | 32 位小写 hex；BLE 模式由宿主要求必填 |
+| `ble_name` | 可选 | BLE GAP 名；可含空格，长度 < 64 |
+| `ble_address` | 可选 | `aa:bb:cc:dd:ee:ff`（小写冒号） |
+| `ble_key_ready` | 可选 | 布尔，表示模块 NVS 是否已有 BLE 会话密钥 |
+| `lan_address` | 可选 | 模块当前 LAN 地址字符串（IPv4）；未拿到时可省略 |
+| `lan_port` | 可选 | 1–65535 整数，与 `lan_address` 成对出现 |
 | `package_available` | 可选 | 布尔,原样透传 |
 | `module_uid` | 由 LinkIt 握手产生 | 有则带上,缺失不发全零或占位值 |
 
-`module_instance` / `business_adapter` 只做字符集校验(排除空白、控制字符、引号、反斜杠),因为这两个值
-会被拼进 JSON 转发给树莓派,校验目的只是**防注入**,不是限定产品。任何**出现但格式非法**的可选字段
-都会让整帧被拒(`s_module_config_valid=false`),不会把半截配置传给树莓派;换模块时透传缓冲区全部清空,
-不会沿用上一块的旧直连字段、端口或 instance。
+`module_instance` 只做字符集校验(排除空白、控制字符、引号、反斜杠)。它和其余新字段都会被拼进
+JSON 转发给树莓派,校验目的只是**防注入**，不限定产品；`boot_id` / `ble_address` / `lan_port`
+另做基本格式校验，取值语义（例如由宿主判定该模式是否必须上报 BLE 字段）仍以 Pi 侧
+`TransportPolicy::applyModuleConfig()` 为准。任何**出现但格式非法**的可选字段都会让整帧被拒
+(`s_module_config_valid=false`)，不会把半截配置传给树莓派；换模块时透传缓冲区全部清空，不会
+沿用上一块的 instance、BLE/LAN 字段或端口。
+
+配置帧（`POGO_CMD_MODULE_CONFIG`）单帧上限 768 字节。旧的直连字段 `business_adapter` /
+`https_port` 已删除，出现也不会被转发；桥板不会因收到它们而拒绝整帧，但宿主按标准字段处理。
 
 身份兜底规则:
 
@@ -120,11 +133,13 @@ CRC16/CCITT-FALSE:多项式 `0x1021`,初值 `0xFFFF`,输入输出均不反射,�
 
 **唯一需要与树莓派侧同步的是取值集合**,即上表的 `transport_mode` 与 `package_transport`。它们是协议级
 枚举,不是产品标识;改动时必须同步 `pi_terminal/src/core/TransportPolicy.h` 的
-`applyModuleConfig()`,两处判定集不一致会出现「桥板拒了 Pi 本可接受的配置」。桥板也不再额外限制
-业务 lane 与包通道的组合——Pi 侧明确允许 2×3 全部六种组合。
+`applyModuleConfig()`,两处判定集不一致会出现「桥板拒了 Pi 本可接受的配置」。当前
+`transport_mode` 是四种固定/双模取值（见上表）；桥板不额外限制业务 lane 与包通道的组合，
+组合合法性以 Pi 侧 `TransportPolicy` 为准（四种模式 × 三种包通道共 12 种组合）。
 
-树莓派侧目前只消费 `schema` / `transport_mode` / `package_transport` / `pin_sha256`;其余字段照透传,
-留给将来扩展,桥板不用再改。
+树莓派侧消费 `schema` / `transport_mode` / `package_transport` / `pin_sha256` 与
+`boot_id` / `ble_name` / `ble_address` / `ble_key_ready` / `lan_address` / `lan_port`；
+`package_available` 等其余字段照透传。
 
 ## `rfid_card` 事件
 

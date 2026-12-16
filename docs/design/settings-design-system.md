@@ -42,7 +42,7 @@
 
 ```
 SettingsPage                      ← 分类导航（左栏）+ 顶栏分段 + 内容区
-  ├─ SettingsPane                 ← 左栏 15 个分类
+  ├─ SettingsPane                 ← 左栏 16 个分类
   ├─ 顶栏药丸（SettingsPage 自己画）
   └─ 页面（Loader 按 currentIndex 装载）
        ├─ SettingsSection         ← 卡外小标题 + 圆角卡片
@@ -51,7 +51,7 @@ SettingsPage                      ← 分类导航（左栏）+ 顶栏分段 + �
        └─ SettingsHint            ← 卡片外的一句后果说明
 ```
 
-### 2.1 15 个分类
+### 2.1 16 个分类
 
 > **顺序即索引**：`SettingsPage.defaultCategories`、`Main.settingsCategoryKeys`、
 > 审计入口的 `--preview-panel settings-sub-<key>` 三处必须同序同长。
@@ -60,20 +60,25 @@ SettingsPage                      ← 分类导航（左栏）+ 顶栏分段 + �
 | # | 分类 | key | 图标 | 分段 |
 |---|---|---|---|---|
 | 0 | 网络 | network | `s_wifi` | WiFi / 联网权限 / 热点 / 边与云 |
-| 1 | 显示 | display | `s_display_settings` | 界面比例 / 大字号 / 语言 |
-| 2 | 个性化 | personal | `s_palette` | 导航 / 壁纸与不透明度 / 动画 / **颜色** |
-| 3 | 声音 | sound | `s_volume` | 音量 / 语音播报 / 音色 |
-| 4 | 时间 | time | `s_schedule` | 校时 / 报时 |
-| 5 | 天气 | weather | `s_cloud` | 数据源 / 接口 |
-| 6 | 浏览器 | browser | `s_language` | 偏好 / 过滤 / Cookie |
-| 7 | 用户 | user | `s_manage_accounts` | 我的账户 / 安全 / 其他用户 / 高级 |
-| 8 | 智能建议 | advice | `s_psychology` | 模型 / 播报 / 出网 / 云端 / 运行状态 |
-| 9 | 安全 | security | `s_shield` | 锁屏 / 联网权限 |
-| 10 | 数据 | data | `s_database` | 保留期限 / 用户数据 / 建议数据 |
-| 11 | 开发者 | developer | `s_code` | Performance / Diagnostics / State / Logs / Safety |
-| 12 | 电池 | battery | `s_battery_low` | 概览 / 提醒 |
-| 13 | 设备与模块 | devices | `s_extension` | 模块 / 配对 / 绑定 / 诊断 |
-| 14 | 关于本机 | about | `s_info` | 本机 / 设备信息 / 软件与更新 |
+| 1 | 蓝牙连接 | bluetooth | `s_bluetooth` | —（单页：适配器 / 扫描 / 已知设备 / 配对助手 / profile） |
+| 2 | 显示 | display | `s_display_settings` | 界面比例 / 大字号 / 语言 |
+| 3 | 个性化 | personal | `s_palette` | 导航 / 壁纸与不透明度 / 动画 / **颜色** |
+| 4 | 声音 | sound | `s_volume` | 音量 / 语音播报 / 音色 |
+| 5 | 时间 | time | `s_schedule` | 校时 / 报时 |
+| 6 | 天气 | weather | `s_cloud` | 数据源 / 接口 |
+| 7 | 浏览器 | browser | `s_language` | 偏好 / 过滤 / Cookie |
+| 8 | 用户 | user | `s_manage_accounts` | 我的账户 / 安全 / 其他用户 / 高级 |
+| 9 | 智能建议 | advice | `s_psychology` | 模型 / 播报 / 出网 / 云端 / 运行状态 |
+| 10 | 安全 | security | `s_shield` | 锁屏 / 联网权限 |
+| 11 | 数据 | data | `s_database` | 保留期限 / 用户数据 / 建议数据 |
+| 12 | 开发者 | developer | `s_code` | Performance / Diagnostics / State / Logs / Safety |
+| 13 | 电池 | battery | `s_battery_low` | 概览 / 提醒 |
+| 14 | 设备与模块 | devices | `s_extension` | 模块 / 配对 / 绑定 / 诊断 |
+| 15 | 关于本机 | about | `s_info` | 本机 / 设备信息 / 软件与更新 |
+
+「蓝牙连接」页的后端、配对助手权限与 profile 边界见
+[bluetooth-settings.md](bluetooth-settings.md)；它排在「网络」之后，左栏短名
+「蓝牙」。
 
 访客（guest）只看到「设备与模块」一个分类。该分类在左栏显示短名「设备」（`shortTitle`），
 其余分类用完整 title。
@@ -237,6 +242,7 @@ signal segmentActivated(int index)
 | `s_moon` | moon | 夜间建议（替代日出/铃铛） |
 | `s_eye` / `s_eye_off` | eye / eye-off | 忽略/恢复建议 |
 | `s_add` / `s_remove` | plus / minus | 行尾新增、音量加减 |
+| `s_bluetooth` / `s_bluetooth_off` | bluetooth / bluetooth-off | 分类图标、适配器与设备行、蓝牙不可用态 |
 
 ---
 
@@ -560,3 +566,4 @@ M3 的落地差异见 `material-design-3-reference.md`。
 | 1.3 | 2026-12-04 | 补两套分组组件的边界说明 |
 | 1.4 | 2026-12-09 | 新增折叠能力：`SettingsSection.trailingIconRotation`；§7 补第 12 条（折叠只收下游、并列开关不许埋、摘要进 value、手动态持久化并在拨开关时重置）与第 13 条（行级用 `SettingsRowAction.glyphRotation`、卡片级用 `trailingIcon`，标题行固定 48 高） |
 | 1.5 | 2026-12-09 | §2.2 改为三套导航模式（`split` / `list` / `card` 两列卡片），补卡片总览规格表（列数、卡高 104、图标 32、`descShort` 短摘要、奇数张保持半宽）；分类图标统一取 `Theme.categoryAccents`，并把漏登记的 personal / sound / data / devices 四色补齐 |
+| 1.6 | 2026-12-17 | 新增「蓝牙连接」分类（key `bluetooth`，位置在「网络」之后），分类数 15 → 16；补 `s_bluetooth` / `s_bluetooth_off` 图标；蓝牙页按 key 查找分类下标，不再写死数字；配对助手、D-Bus policy 与 profile 边界见 `bluetooth-settings.md` |

@@ -94,6 +94,16 @@ ColumnLayout {
     readonly property int sessionCount: hasConn ? (connectionManager.cards || []).length : 0
     readonly property var devices: hasBindingUi ? deviceBindingUi.boundDevices : []
     readonly property int deviceCount: devices ? devices.length : 0
+    // 已批准的其他用户（有效所有者可撤销）：C++ 把 approved 项也放进
+    // pendingBindingRequests（带 status 字段），审批弹窗只显示 pending，这里显示 approved。
+    readonly property var approvedGrants: {
+        var out = []
+        if (!root.hasBindingUi) return out
+        var rows = deviceBindingUi.pendingBindingRequests || []
+        for (var i = 0; i < rows.length; ++i)
+            if (rows[i].status === "approved") out.push(rows[i])
+        return out
+    }
 
     readonly property var trustRows: hasStatus ? securityStatus.trustRecords : []
     readonly property bool trustHealthy: hasStatus ? securityStatus.trustStoreHealthy : false
@@ -132,11 +142,6 @@ ColumnLayout {
     Connections {
         target: root.hasConn ? connectionManager : null
         function onCardsChanged() { root.refreshModules() }
-    }
-
-    Connections {
-        target: root.hasBindingUi ? deviceBindingUi : null
-        function onBoundDevicesChanged() { root.refreshDevices() }
     }
 
     // ---------------------------------------------------------------- 数据读取
@@ -247,11 +252,6 @@ ColumnLayout {
         }
     }
 
-    function refreshDevices() {
-        if (root.hasBindingUi)
-            deviceBindingUi.refresh()
-    }
-
     function sessionStateText(card) {
         if (!card) return ""
         var text = (root.hostWindow && typeof root.hostWindow.stateText === "function")
@@ -304,11 +304,13 @@ ColumnLayout {
             root.refreshAuth()
         } else if (key.indexOf("unbind:") === 0) {
             if (!root.hasBindingUi) return
-            if (!deviceBindingUi.unbindDevice(key.substring(7)))
-                root.actionMessage = I18n.t("解除绑定失败")
-            else
-                root.actionMessage = ""
-            root.refreshDevices()
+            // unbindDevice 是 void：旧代码写 if (!deviceBindingUi.unbindDevice(...))
+            // 永远成立，导致解绑成功也报「解除绑定失败」。结果以 C++ 写入的
+            // lastActionError / lastActionMessage 为准，列表由 C++ refresh 信号刷新。
+            deviceBindingUi.unbindDevice(key.substring(7))
+            root.actionMessage = deviceBindingUi.lastActionError.length > 0
+                    ? I18n.t("解除绑定失败：") + deviceBindingUi.lastActionError
+                    : deviceBindingUi.lastActionMessage
         }
     }
 
@@ -442,9 +444,22 @@ ColumnLayout {
                                 SettingsRowAction {
                                     iconName: "s_unlink"
                                     label: I18n.t("断开")
+                                    // 手动断开后卡片仍保留，改为显示“连接”；连接会走
+                                    // connectModule() 恢复自动重连并重新完成当前 lane 认证。
+                                    visible: sessionCard.cardData.state !== "manual_disconnected"
                                     onClicked: {
                                         if (root.hasConn)
                                             connectionManager.disconnectModule(
+                                                        sessionCard.cardData.instance)
+                                    }
+                                }
+                                SettingsRowAction {
+                                    iconName: "s_link"
+                                    label: I18n.t("连接")
+                                    visible: sessionCard.cardData.state === "manual_disconnected"
+                                    onClicked: {
+                                        if (root.hasConn)
+                                            connectionManager.connectModule(
                                                         sessionCard.cardData.instance)
                                     }
                                 }
@@ -828,10 +843,36 @@ ColumnLayout {
                 }
             }
 
+            SettingsSection {
+                Layout.fillWidth: true
+                visible: root.approvedGrants.length > 0
+                title: I18n.t("已批准的其他用户")
+
+                Repeater {
+                    model: root.approvedGrants
+                    delegate: SettingsRow {
+                        required property var modelData
+                        showDivider: true
+                        title: modelData.requesterDisplayName
+                        description: I18n.t("可使用 ") + modelData.deviceLabel
+                        SettingsRowAction {
+                            iconName: "s_close"
+                            label: I18n.t("撤销")
+                            onClicked: {
+                                deviceBindingUi.rejectBindingRequest(modelData.id)
+                                root.actionMessage = deviceBindingUi.lastActionError.length > 0
+                                        ? I18n.t("撤销失败：") + deviceBindingUi.lastActionError
+                                        : deviceBindingUi.lastActionMessage
+                            }
+                        }
+                    }
+                }
+            }
+
             SettingsHint {
                 visible: root.deviceCount > 0
                 iconName: "s_link"
-                text: I18n.t("绑定后插上即自动连接")
+                text: I18n.t("绑定并审批通过后插上即自动连接；未审批只能查看卡片与提交申请")
             }
 
             SettingsHint {

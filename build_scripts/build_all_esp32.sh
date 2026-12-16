@@ -5,10 +5,13 @@ for project in bridge/S3_PiBridge_LinkIt_Host; do
   bash "$ROOT/build_scripts/build_esp32.sh" "$project"
 done
 if [[ -n "${PI_MODULE_SDKCONFIG:-}" && -n "${PI_MODULE_PACKAGE_DIR:-}" ]]; then
-  for mode in BLE LAN; do
-    bash "$ROOT/build_scripts/build_module_variant.sh" smart-planter "$mode" \
-      "$HOME/esp32_workspace/builds/smart-planter-$mode"
+  # 两个模块 × 四种传输模式（LAN-only / BLE-only / 双模 BLE 优先 / 双模 LAN 优先）。
+  for module in smart-planter xiaotian; do
+    for mode in LAN BLE DUAL_BLE_FIRST DUAL_LAN_FIRST; do
+      bash "$ROOT/build_scripts/build_module_variant.sh" "$module" "$mode" \
+        "$HOME/esp32_workspace/builds/$module-$mode"
+    done
   done
 else
-  echo "Skipping smart-planter variants: set PI_MODULE_SDKCONFIG and PI_MODULE_PACKAGE_DIR for private provisioning."
+  echo "Skipping module variants: set PI_MODULE_SDKCONFIG and PI_MODULE_PACKAGE_DIR for private provisioning."
 fi

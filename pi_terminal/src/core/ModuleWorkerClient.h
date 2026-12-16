@@ -60,6 +60,11 @@ public:
     // actions 白名单校验过；本方法只保证传输与长度。
     bool invokeAction(const QString &action);
 
+    // 宿主告知 worker 当前业务 lane（1=BLE / 2=LAN）。worker 据此调用
+    // pi_module_on_transport_connected，并让后续 on_data/send_data 使用实际 lane
+    // （此前 worker 固定按 2 处理，BLE 会话上的模块动作会走错链路）。
+    bool notifyTransport(int transport);
+
     // worker 内 C 模块发起的 appRequest（network/file）。handler 返回
     // {response: "<json string>"}；由 ModuleManager 注入。
     using AppRequestHandler = std::function<QJsonObject(const QJsonObject &body)>;

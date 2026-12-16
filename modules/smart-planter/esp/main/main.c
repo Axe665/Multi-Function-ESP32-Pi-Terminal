@@ -15,6 +15,7 @@
 #include "module_data_service.h"
 #include "module_data_tls.h"
 #include "module_tls_identity.h"
+#include "esp_mac.h"
 #include "esp_random.h"
 #include "mbedtls/ctr_drbg.h"
 #include "mbedtls/ecp.h"
@@ -39,39 +40,114 @@
 
 static const char *TAG = "POGO_DEVICE";
 
-#if CONFIG_APP_PI_TRANSPORT_BLE
+/* 四种传输模式（docs/design/module-ble-transport.md §1/§6）。Kconfig 的
+ * choice 只选中一个 APP_PI_TRANSPORT_*；下面换算成编进镜像的能力：
+ * fixed_hotspot_lan 不编译也不启动任何 BLE 代码，fixed_ble 只启动 BLE，
+ * 双模同时启动 LAN 业务服务与 BLE GATT。 */
+#if CONFIG_APP_PI_TRANSPORT_DUAL_BLE_FIRST
+#define MODULE_TRANSPORT_MODE "dual_ble_first"
+#elif CONFIG_APP_PI_TRANSPORT_DUAL_LAN_FIRST
+#define MODULE_TRANSPORT_MODE "dual_lan_first"
+#elif CONFIG_APP_PI_TRANSPORT_FIXED_BLE
 #define MODULE_TRANSPORT_MODE "fixed_ble"
 #else
 #define MODULE_TRANSPORT_MODE "fixed_hotspot_lan"
 #endif
+
+#if CONFIG_APP_PI_TRANSPORT_FIXED_BLE || CONFIG_APP_PI_TRANSPORT_DUAL_BLE_FIRST || \
+    CONFIG_APP_PI_TRANSPORT_DUAL_LAN_FIRST
+#define APP_PI_TRANSPORT_HAS_BLE 1
+#else
+#define APP_PI_TRANSPORT_HAS_BLE 0
+#endif
+#if CONFIG_APP_PI_TRANSPORT_FIXED_HOTSPOT_LAN || CONFIG_APP_PI_TRANSPORT_DUAL_BLE_FIRST || \
+    CONFIG_APP_PI_TRANSPORT_DUAL_LAN_FIRST
+#define APP_PI_TRANSPORT_HAS_LAN 1
+#else
+#define APP_PI_TRANSPORT_HAS_LAN 0
+#endif
+
 #if CONFIG_APP_PI_PACKAGE_HOTSPOT_HTTP
 #define MODULE_PACKAGE_TRANSPORT "hotspot_lan"
 #else
 #define MODULE_PACKAGE_TRANSPORT "data"
 #endif
-/* module-transport-v1 帧在运行期拼：pin_sha256 来自本机 NVS 身份（每台不同），
- * 不再是编译期常量。留成静态常量会让所有设备共用同一把预置私钥——
- * 拆一台就等于拿到全体身份。填充发生在 init_transport_config()。 */
-static char s_module_transport_config[384];
-static size_t s_module_transport_config_len;
 
-static void init_transport_config(const char *pin_sha256)
+#if APP_PI_TRANSPORT_HAS_BLE && !CONFIG_BT_ENABLED
+#error "BLE transport modes require CONFIG_BT_ENABLED=y; use module-devkit/firmware-build.sh BLE/DUAL_*"
+#endif
+
+/* module-transport-v1 帧在每次 LinkIt 配置帧发送前按当前状态重建：
+ * pin_sha256 来自本机 NVS 身份（每台不同），boot_id 每次启动重新生成，
+ * ble_key_ready 与 lan_address 会随配对完成、WiFi 拿到地址而变化。 */
+static char s_module_transport_config[1024];
+static char s_pin_sha256[65];
+#if APP_PI_TRANSPORT_HAS_BLE
+static char s_boot_id[33];
+static uint8_t s_ble_mac[6];
+static bool s_ble_mac_ready;
+#endif
+
+/* 每次启动生成新的 32 位小写 hex boot_id（16 字节随机数），BLE 挑战-响应
+ * 依赖它；纯 LAN 固件不生成也不上报。同时读取 BLE 公共地址（ESP_MAC_BT）。 */
+static void init_transport_runtime(void)
 {
-    // module_instance 必须与 module_data_service 的 module_instance 逐字一致，
-    // 否则固件侧会把 session_open 丢掉，表现为「连接超时」且不报错。
-    const int count = snprintf(
-        s_module_transport_config, sizeof(s_module_transport_config),
-        "{\"schema\":\"module-transport-v1\",\"transport_mode\":\"%s\","
-        "\"package_transport\":\"%s\",\"module_instance\":\"%s\","
-        "\"pin_sha256\":\"%s\"}",
-        MODULE_TRANSPORT_MODE, MODULE_PACKAGE_TRANSPORT,
-        CONFIG_APP_PI_DATA_INSTANCE, pin_sha256);
-    s_module_transport_config_len =
-        (count > 0 && (size_t)count < sizeof(s_module_transport_config))
-            ? (size_t)count : 0U;
+#if APP_PI_TRANSPORT_HAS_BLE
+    uint8_t random[16];
+    esp_fill_random(random, sizeof(random));
+    for (size_t i = 0; i < sizeof(random); ++i)
+        snprintf(s_boot_id + 2 * i, 3, "%02x", random[i]);
+    s_boot_id[32] = '\0';
+    s_ble_mac_ready = esp_read_mac(s_ble_mac, ESP_MAC_BT) == ESP_OK;
+    if (!s_ble_mac_ready)
+        ESP_LOGW(TAG, "read BLE MAC failed; ble_address will be omitted");
+#endif
+}
+
+static size_t build_transport_config(void)
+{
+    cJSON *root = cJSON_CreateObject();
+    if (!root) return 0;
+    bool ok = cJSON_AddStringToObject(root, "schema", "module-transport-v1") &&
+              cJSON_AddStringToObject(root, "transport_mode", MODULE_TRANSPORT_MODE) &&
+              cJSON_AddStringToObject(root, "package_transport", MODULE_PACKAGE_TRANSPORT) &&
+              cJSON_AddStringToObject(root, "module_instance", CONFIG_APP_PI_DATA_INSTANCE) &&
+              cJSON_AddStringToObject(root, "pin_sha256", s_pin_sha256);
+#if APP_PI_TRANSPORT_HAS_BLE
+    if (ok) {
+        ok = cJSON_AddStringToObject(root, "boot_id", s_boot_id) &&
+             cJSON_AddStringToObject(root, "ble_name", CONFIG_APP_PI_DATA_BLE_NAME) &&
+             cJSON_AddBoolToObject(root, "ble_key_ready", module_data_service_ble_key_ready());
+        if (ok && s_ble_mac_ready) {
+            char ble_address[18];
+            snprintf(ble_address, sizeof(ble_address), "%02x:%02x:%02x:%02x:%02x:%02x",
+                     s_ble_mac[0], s_ble_mac[1], s_ble_mac[2],
+                     s_ble_mac[3], s_ble_mac[4], s_ble_mac[5]);
+            ok = cJSON_AddStringToObject(root, "ble_address", ble_address);
+        }
+    }
+#endif
+    char lan_address[16];
+    if (ok && module_data_wifi_get_ip(lan_address, sizeof(lan_address))) {
+        ok = cJSON_AddStringToObject(root, "lan_address", lan_address) &&
+             cJSON_AddNumberToObject(root, "lan_port", CONFIG_APP_PI_DATA_PORT);
+    }
+    char *printed = ok ? cJSON_PrintUnformatted(root) : NULL;
+    cJSON_Delete(root);
+    size_t length = 0;
+    if (printed) {
+        const size_t printed_length = strlen(printed);
+        if (printed_length > 0 && printed_length < sizeof(s_module_transport_config)) {
+            memcpy(s_module_transport_config, printed, printed_length + 1);
+            length = printed_length;
+        }
+        cJSON_free(printed);
+    }
+    return length;
 }
 static bool s_transport_config_logged;
 static bool s_transport_config_attempt_logged;
+static bool s_transport_config_overflow_logged;
 
 /* Generated signed host plugin package is embedded in the ESP application
  * image and served through the documented BLE package_get/package_chunk API. */
@@ -117,11 +193,22 @@ static const module_data_wifi_config_t s_wifi_config = {
     .gateway = CONFIG_APP_PI_DATA_GATEWAY,
 };
 static module_data_config_t s_pi_data_config;
-static bool s_module_data_service_started;
-#if CONFIG_APP_PI_TRANSPORT_BLE
-static bool s_ble_data_service_started;
+/* 当前固件实际启动的传输服务：
+ * - LAN 业务服务（TLS + mDNS）：fixed_hotspot_lan 与双模；
+ * - BLE GATT：fixed_ble（start_ble_only 一次启动核心）与双模（start + start_ble）。
+ * fixed_hotspot_lan 不编译也不启动任何 BLE 代码。 */
+#if APP_PI_TRANSPORT_HAS_LAN
+static bool s_lan_data_service_started;
 #endif
+static bool s_wifi_started;
 static bool s_package_http_started;
+#if APP_PI_TRANSPORT_HAS_BLE
+static bool s_ble_core_started;
+#if !APP_PI_TRANSPORT_HAS_LAN
+/* BLE-only：已请求打开一次性 LAN 配对入口（配对后不再重开）。 */
+static bool s_pairing_requested;
+#endif
+#endif
 
 static bool pi_command_callback(const char *event, const char *json, void *context)
 {
@@ -221,59 +308,129 @@ static void disconnect_button_task(void *arg)
     }
 }
 
+#if APP_PI_TRANSPORT_HAS_BLE && APP_PI_TRANSPORT_HAS_LAN
+/* 双模：LAN 业务服务就绪后补启动 BLE GATT。 */
+static void start_ble_gatt_service(void)
+{
+    if (s_ble_core_started) return;
+    const esp_err_t ble_err = module_data_service_start_ble(CONFIG_APP_PI_DATA_BLE_NAME);
+    if (ble_err == ESP_OK) {
+        s_ble_core_started = true;
+        ESP_LOGI(TAG, "BLE GATT service ready name=%s", CONFIG_APP_PI_DATA_BLE_NAME);
+    } else {
+        ESP_LOGW(TAG, "BLE data service unavailable: %s; LinkIt/sensors remain active, retry scheduled",
+                 esp_err_to_name(ble_err));
+    }
+}
+#endif
+
+#if APP_PI_TRANSPORT_HAS_BLE && !APP_PI_TRANSPORT_HAS_LAN
+/* BLE-only：启动 BLE GATT 核心，并在未配对时打开一次性 LAN 配对入口。
+ * 配对成功后 module_data_service_ble_key_ready() 变为 true，这里不会再打开
+ * 入口；重新配对需清空模块 NVS 密钥（恢复出厂）后重启。 */
+static void start_ble_only_service(void)
+{
+    if (!s_ble_core_started) {
+        const esp_err_t ble_err = module_data_service_start_ble_only(
+            &s_pi_data_config, pi_command_callback, NULL, CONFIG_APP_PI_DATA_BLE_NAME);
+        if (ble_err == ESP_OK) {
+            s_ble_core_started = true;
+            ESP_LOGI(TAG, "BLE-only service ready name=%s", CONFIG_APP_PI_DATA_BLE_NAME);
+        } else {
+            ESP_LOGW(TAG, "BLE-only data service unavailable: %s; LinkIt/sensors remain active, retry scheduled",
+                     esp_err_to_name(ble_err));
+            return;
+        }
+    }
+    if (s_pairing_requested) return;
+    if (module_data_service_ble_key_ready()) {
+        s_pairing_requested = true;
+        ESP_LOGI(TAG, "BLE session key already provisioned; LAN pairing entry stays closed");
+        return;
+    }
+    const esp_err_t pair_err = module_data_service_start_pairing();
+    if (pair_err == ESP_OK) {
+        s_pairing_requested = true;
+        ESP_LOGI(TAG, "BLE not paired: temporary LAN pairing entry open on port %u",
+                 (unsigned)CONFIG_APP_PI_DATA_PORT);
+    } else if (pair_err == ESP_ERR_INVALID_STATE && module_data_service_ble_key_ready()) {
+        /* 检查与启动之间密钥已写入：视为已配对，不再重开入口。 */
+        s_pairing_requested = true;
+    } else {
+        ESP_LOGW(TAG, "BLE pairing LAN entry unavailable: %s; retry scheduled",
+                 esp_err_to_name(pair_err));
+    }
+}
+#endif
+
+static bool transport_service_ready(void)
+{
+#if APP_PI_TRANSPORT_HAS_LAN && APP_PI_TRANSPORT_HAS_BLE
+    return s_lan_data_service_started && s_ble_core_started;
+#elif APP_PI_TRANSPORT_HAS_LAN
+    return s_lan_data_service_started;
+#else
+    return s_ble_core_started;
+#endif
+}
+
 static void wifi_recovery_task(void *arg)
 {
     (void)arg;
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(5000));
-        if (!s_module_data_service_started) {
+#if APP_PI_TRANSPORT_HAS_LAN
+        if (!s_lan_data_service_started) {
             ESP_LOGI(TAG, "retry module data service initialization");
             const esp_err_t service_err = module_data_service_start(&s_pi_data_config, pi_command_callback, NULL);
-            if (service_err == ESP_OK) {
-                s_module_data_service_started = true;
-#if CONFIG_APP_PI_TRANSPORT_BLE
-                const esp_err_t ble_err = module_data_service_start_ble(CONFIG_APP_PI_DATA_BLE_NAME);
-                s_ble_data_service_started = ble_err == ESP_OK;
-                if (ble_err != ESP_OK)
-                    ESP_LOGW(TAG, "BLE data service retry failed: %s; sensor and LinkIt remain active",
-                              esp_err_to_name(ble_err));
-#endif
-            } else {
+            if (service_err == ESP_OK) s_lan_data_service_started = true;
+            else
                 ESP_LOGW(TAG, "module data service retry failed: %s; sensor and LinkIt remain active",
                          esp_err_to_name(service_err));
-            }
         }
-#if CONFIG_APP_PI_TRANSPORT_BLE
-        if (s_module_data_service_started && !s_ble_data_service_started) {
-            const esp_err_t ble_err = module_data_service_start_ble(CONFIG_APP_PI_DATA_BLE_NAME);
-            if (ble_err == ESP_OK) s_ble_data_service_started = true;
-            else ESP_LOGW(TAG, "BLE data service retry failed: %s", esp_err_to_name(ble_err));
-        }
+#if APP_PI_TRANSPORT_HAS_BLE
+        if (s_lan_data_service_started) start_ble_gatt_service();
+#endif
+#elif APP_PI_TRANSPORT_HAS_BLE
+        start_ble_only_service();
 #endif
 
         // Do not attempt to create a socket or station until lwIP/netif is
         // initialized. If the MDS service itself did not start, keep sensors
         // and LinkIt alive and retry it first.
-        if (!s_module_data_service_started) continue;
+#if APP_PI_TRANSPORT_HAS_LAN
+        if (!s_lan_data_service_started) continue;
+#else
+        if (!s_ble_core_started) continue;
+#endif
 
-        if (s_module_data_service_started && !s_package_http_started) {
+        if (!s_wifi_started) {
             ESP_LOGI(TAG, "retry WiFi station connection to configured hotspot");
             const esp_err_t wifi_err = module_data_wifi_start(&s_wifi_config);
             if (wifi_err == ESP_OK) {
+                s_wifi_started = true;
 #if CONFIG_APP_PI_PACKAGE_HOTSPOT_HTTP
                 const esp_err_t http_err = module_data_service_start_package_http(
                     (uint16_t)(CONFIG_APP_PI_DATA_PORT + 1), CONFIG_APP_PI_DATA_GATEWAY);
-                if (http_err == ESP_OK) s_package_http_started = true;
-                else {
+                if (http_err == ESP_OK) {
+                    s_package_http_started = true;
+                    ESP_LOGI(TAG, "hotspot package HTTP endpoint ready on port %u",
+                             (unsigned)(CONFIG_APP_PI_DATA_PORT + 1));
+                } else {
                     ESP_LOGW(TAG, "HTTP package endpoint retry failed: %s; BLE/LinkIt remain active",
                              esp_err_to_name(http_err));
                     module_data_wifi_stop();
+                    s_wifi_started = false;
                 }
 #else
-                // LAN packages and business data share the authenticated TCP
-                // session. No BLE stack or extra HTTP server is needed.
+                // 没有单独的热点 HTTP 服务：LAN 业务数据与插件包共用已认证 TCP，
+                // BLE 业务数据则由 GATT 承载，插件包走 data 通道。
                 s_package_http_started = true;
+#if APP_PI_TRANSPORT_HAS_LAN
                 ESP_LOGI(TAG, "Pi LAN ready: authenticated TCP carries data and package");
+#else
+                ESP_LOGI(TAG, "WiFi ready: LAN pairing entry reachable; BLE carries business data");
+#endif
 #endif
             } else {
                 ESP_LOGW(TAG, "WiFi station retry failed: %s; BLE/LinkIt/sensors remain active",
@@ -281,11 +438,12 @@ static void wifi_recovery_task(void *arg)
             }
         }
 
-        if (s_module_data_service_started && s_package_http_started
-#if CONFIG_APP_PI_TRANSPORT_BLE
-            && s_ble_data_service_started
+#if APP_PI_TRANSPORT_HAS_BLE && !APP_PI_TRANSPORT_HAS_LAN
+        const bool pairing_ready = s_pairing_requested || module_data_service_ble_key_ready();
+#else
+        const bool pairing_ready = true;
 #endif
-            )
+        if (transport_service_ready() && s_package_http_started && pairing_ready)
             vTaskDelete(NULL);
     }
 }
@@ -329,7 +487,6 @@ static esp_err_t init_nvs(void)
  */
 static char s_cert_pem[2048];
 static char s_key_pem[1024];
-static char s_pin_sha256[65];
 
 static int s3_random(void *ctx, unsigned char *out, size_t len)
 {
@@ -465,31 +622,42 @@ static void linkit_task(void *arg)
             last_config_tick = 0;
         } else if (!last_config_tick || (config_now - last_config_tick) >= pdMS_TO_TICKS(POGO_MODULE_CONFIG_INTERVAL_MS)) {
             last_config_tick = config_now;
-            linkit_frame_t config_frame = {
-                .module_id = POGO_MODULE_ID,
-                .msg_type = LINKIT_MSG_STREAM,
-                .flags = LINKIT_FLAG_NONE,
-                .cmd_id = POGO_CMD_MODULE_CONFIG,
-                .seq = 0,
-                .payload = (const uint8_t *)s_module_transport_config,
-                .payload_len = (uint16_t)s_module_transport_config_len,
-            };
-            const esp_err_t config_send_err = linkit_write_frame(&config_frame, 0);
-            if (!s_transport_config_attempt_logged) {
-                ESP_LOGI(TAG, "module config attempt linkit_state=%d mode=%s package=%s result=%s",
-                         (int)linkit_get_state(), MODULE_TRANSPORT_MODE, MODULE_PACKAGE_TRANSPORT,
-                         esp_err_to_name(config_send_err));
-                s_transport_config_attempt_logged = true;
-            }
-            if (config_send_err == ESP_OK && !s_transport_config_logged) {
-                ESP_LOGI(TAG, "module transport config sent mode=%s package=%s result=ESP_OK",
-                         MODULE_TRANSPORT_MODE, MODULE_PACKAGE_TRANSPORT);
-                s_transport_config_logged = true;
-                config_send_failure_logged = false;
-            } else if (config_send_err != ESP_OK && config_send_err != ESP_ERR_LINKIT_NOT_LINKED &&
-                       !config_send_failure_logged) {
-                ESP_LOGW(TAG, "module transport config send failed result=%s", esp_err_to_name(config_send_err));
-                config_send_failure_logged = true;
+            /* 每次配置帧都按当前状态重建：配对完成会改变 ble_key_ready，
+             * WiFi 拿到地址后才会出现 lan_address/lan_port。 */
+            const size_t config_length = build_transport_config();
+            if (config_length == 0U || config_length > LINKIT_FRAME_MAX_PAYLOAD) {
+                if (!s_transport_config_overflow_logged) {
+                    ESP_LOGE(TAG, "module-transport-v1 frame build failed or exceeds %u bytes; Pi will not register this module",
+                             (unsigned)LINKIT_FRAME_MAX_PAYLOAD);
+                    s_transport_config_overflow_logged = true;
+                }
+            } else {
+                linkit_frame_t config_frame = {
+                    .module_id = POGO_MODULE_ID,
+                    .msg_type = LINKIT_MSG_STREAM,
+                    .flags = LINKIT_FLAG_NONE,
+                    .cmd_id = POGO_CMD_MODULE_CONFIG,
+                    .seq = 0,
+                    .payload = (const uint8_t *)s_module_transport_config,
+                    .payload_len = (uint16_t)config_length,
+                };
+                const esp_err_t config_send_err = linkit_write_frame(&config_frame, 0);
+                if (!s_transport_config_attempt_logged) {
+                    ESP_LOGI(TAG, "module config attempt linkit_state=%d mode=%s package=%s result=%s",
+                             (int)linkit_get_state(), MODULE_TRANSPORT_MODE, MODULE_PACKAGE_TRANSPORT,
+                             esp_err_to_name(config_send_err));
+                    s_transport_config_attempt_logged = true;
+                }
+                if (config_send_err == ESP_OK && !s_transport_config_logged) {
+                    ESP_LOGI(TAG, "module transport config sent mode=%s package=%s result=ESP_OK",
+                             MODULE_TRANSPORT_MODE, MODULE_PACKAGE_TRANSPORT);
+                    s_transport_config_logged = true;
+                    config_send_failure_logged = false;
+                } else if (config_send_err != ESP_OK && config_send_err != ESP_ERR_LINKIT_NOT_LINKED &&
+                           !config_send_failure_logged) {
+                    ESP_LOGW(TAG, "module transport config send failed result=%s", esp_err_to_name(config_send_err));
+                    config_send_failure_logged = true;
+                }
             }
             /* SDK device 侧自带 keepalive，这里不再额外发 0x7E。 */
             vTaskDelay(pdMS_TO_TICKS(80));
@@ -535,9 +703,14 @@ void app_main(void)
     // 数据面身份必须在第一次 module_data_service_start() 之前就绪：
     // module_data_tls 在首次 accept 时就锁定了配置，start 之后再注入无效。
     init_identity();
-    init_transport_config(s_pin_sha256);
-    if (s_module_transport_config_len == 0U)
-        ESP_LOGE(TAG, "module-transport-v1 frame too long; Pi will not register this module");
+    init_transport_runtime();
+#if APP_PI_TRANSPORT_HAS_BLE
+    ESP_LOGI(TAG, "transport mode=%s package=%s boot_id=%s ble_name=%s",
+             MODULE_TRANSPORT_MODE, MODULE_PACKAGE_TRANSPORT, s_boot_id,
+             CONFIG_APP_PI_DATA_BLE_NAME);
+#else
+    ESP_LOGI(TAG, "transport mode=%s package=%s", MODULE_TRANSPORT_MODE, MODULE_PACKAGE_TRANSPORT);
+#endif
     module_data_tls_set_identity(s_cert_pem, s_key_pem, s_pin_sha256);
     ESP_ERROR_CHECK(init_device_det());
     const esp_err_t sensor_err = pi_sensor_device_start();
@@ -565,21 +738,28 @@ void app_main(void)
         .module_instance = CONFIG_APP_PI_DATA_INSTANCE,
         .token = CONFIG_APP_PI_DATA_TOKEN,
         .port = CONFIG_APP_PI_DATA_PORT,
+#if APP_PI_TRANSPORT_HAS_BLE
+        .boot_id = s_boot_id,
+#endif
     };
     module_data_service_set_package_reader(embedded_package_read, NULL);
+#if APP_PI_TRANSPORT_HAS_LAN
+    /* LAN-only 与双模：先启动 LAN 业务服务（TLS + mDNS）；双模随后补 BLE GATT。 */
     const esp_err_t service_err = module_data_service_start(&s_pi_data_config, pi_command_callback, NULL);
     if (service_err == ESP_OK) {
-        s_module_data_service_started = true;
-#if CONFIG_APP_PI_TRANSPORT_BLE
-        const esp_err_t ble_err = module_data_service_start_ble(CONFIG_APP_PI_DATA_BLE_NAME);
-        s_ble_data_service_started = ble_err == ESP_OK;
-        if (ble_err != ESP_OK)
-            ESP_LOGW(TAG, "BLE data service unavailable: %s; LinkIt/sensors remain active", esp_err_to_name(ble_err));
+        s_lan_data_service_started = true;
+#if APP_PI_TRANSPORT_HAS_BLE
+        start_ble_gatt_service();
 #endif
     } else {
         ESP_LOGW(TAG, "module data service start failed: %s; LinkIt/sensors remain active, retry scheduled",
                  esp_err_to_name(service_err));
     }
+#elif APP_PI_TRANSPORT_HAS_BLE
+    /* BLE-only：只启动 BLE GATT（不监听 LAN 业务端口、不广播 mDNS），未配对时
+     * 打开临时 LAN 配对入口。 */
+    start_ble_only_service();
+#endif
 #endif
 
     linkit_device_config_t config = LINKIT_DEVICE_CONFIG_DEFAULT();
@@ -602,11 +782,7 @@ void app_main(void)
     }
     ok = xTaskCreate(disconnect_button_task, "disconnect_button", 8192, NULL, 4, NULL);
     if (ok != pdPASS) ESP_LOGE(TAG, "failed to create module disconnect button task");
-    if (!s_package_http_started || !s_module_data_service_started
-#if CONFIG_APP_PI_TRANSPORT_BLE
-        || !s_ble_data_service_started
-#endif
-        ) {
+    if (!transport_service_ready() || !s_wifi_started || !s_package_http_started) {
         ok = xTaskCreate(wifi_recovery_task, "data_service_recovery", 4096, NULL, 3, NULL);
         if (ok != pdPASS) ESP_LOGE(TAG, "failed to create data service recovery task; sensors/LinkIt remain active");
     }

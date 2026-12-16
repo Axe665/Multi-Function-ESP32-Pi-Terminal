@@ -9,10 +9,12 @@
 #include <QElapsedTimer>
 
 #include "core/DataSchema.h"
+#include "security/ModuleUseGate.h"
 
 namespace security {
 class UserDatabase;
 class SessionManager;
+class DeviceBindingManager;
 }
 
 // 模块 QML 的用户数据接口（报告 §6.1 / §12.2）。
@@ -45,6 +47,12 @@ public:
     // 由宿主在登录/切用户/会话重建时更新。nullptr = 未登录。
     void setDatabase(security::UserDatabase *database);
     void setSessionManager(security::SessionManager *session);
+    // 访问门控上下文（docs/design/module-ble-transport.md §4）：未注入设备绑定
+    // 管理器或 deviceUid 时一律拒绝（mtcli 等无批准上下文的调用方 fail-closed）。
+    void setDeviceBinding(security::DeviceBindingManager *binding);
+    void setDeviceUid(const QString &deviceUid);
+    security::ModuleUseGate::Decision accessDecision(
+        security::ModuleUseGate::Purpose purpose = security::ModuleUseGate::Purpose::Foreground) const;
     void setInstance(const QString &instance);
     // Manifest data_schema for this module; missing = legacy module.
     void setDataSchema(const DataSchema &schema);
@@ -150,7 +158,11 @@ private:
     // const：只读接口（query/series/value）也必须能把错误暴露给 QML；
     // 错误码是诊断元数据，不算逻辑状态，所以 lastError_ 声明为 mutable。
     void fail(const QString &code) const;
-    bool checkReady() const;
+    // 读/前台入口用默认 Foreground；后台采集写入用 Background（锁屏时已批准
+    // 用户继续采集，其余身份仍拒）。访问被拒时由 checkAccess 置稳定错误码。
+    bool checkReady(security::ModuleUseGate::Purpose purpose =
+                        security::ModuleUseGate::Purpose::Foreground) const;
+    bool checkAccess(security::ModuleUseGate::Purpose purpose) const;
     bool writesBlocked() const;
     bool allowWrite(int count = 1);
     // enforceLegacyFields 只给 appendSample/appendMeasurement/appendReading 这三个
@@ -163,6 +175,8 @@ private:
 
     security::UserDatabase *database_ = nullptr;
     security::SessionManager *session_ = nullptr;
+    security::ModuleUseGate gate_;
+    QString deviceUid_;
     int moduleId_ = 0;
     QString instance_;
     DataSchema schema_;

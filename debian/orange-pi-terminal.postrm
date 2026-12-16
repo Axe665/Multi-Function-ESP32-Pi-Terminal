@@ -49,6 +49,16 @@ done
 
 remove_group
 
+# 只删本包生成的 BlueZ 配对助手策略；管理员自写的同名文件保留。
+BLUEZ_POLICY=/etc/dbus-1/system.d/orpi-bluetooth.conf
+if [ -f "$BLUEZ_POLICY" ] && grep -q 'Orange Pi Terminal: bluetooth agent policy' "$BLUEZ_POLICY" 2>/dev/null; then
+    rm -f -- "$BLUEZ_POLICY"
+    if command -v dbus-send >/dev/null 2>&1; then
+        dbus-send --system --type=method_call --dest=org.freedesktop.DBus / \
+            org.freedesktop.DBus.ReloadConfig >/dev/null 2>&1 || true
+    fi
+fi
+
 if [ "$1" = "purge" ]; then
     rm -rf "$CONFIG_DIR" "$STATE_DIR" /var/lib/orpi-demo
 fi

@@ -199,7 +199,9 @@ bool ModuleManager::load(const QString &session, int id, const QString &director
             [this, session](int transport, const QByteArray &payload) {
         auto it = instances_.value(session);
         if (!it || it->stopping || !it->owner || !it->owner->sender) return;
-        const quint8 t = quint8(transport > 0 ? transport : 2);
+        // 0=未指定：交给 ConnectionManager::send() 按会话当前 active lane 推断，
+        // 不再硬编码 2(LAN)——否则 BLE 会话里插件未报 lane 的下行命令会发错链路。
+        const quint8 t = (transport == 1 || transport == 2) ? quint8(transport) : quint8(0);
         if (!it->owner->sender(session, t, payload))
             emit error(session, QStringLiteral("业务下行被拒绝：会话未就绪"));
     });
@@ -321,7 +323,12 @@ void ModuleManager::connected(const QString &session, quint8 t) {
     auto i = instances_.value(session);
     if (!i || i->stopping) return;
     if (i->worker) {
-        // worker 的 transport 在 load 时传入；连接状态变化由 sendData 通道体现。
+        // worker 模式：经 transportConnected op 让 worker 调
+        // pi_module_on_transport_connected 并更新 on_data/send_data 的实际 lane。
+        // 失败不致命（业务下行仍由宿主按 active lane 推断），但要留诊断。
+        if (!i->worker->notifyTransport(t))
+            qWarning().noquote() << "worker transport notify failed:" << session
+                                 << i->worker->errorCode();
         return;
     }
     auto *onConnected = reinterpret_cast<void (*)(pi_module_handle_t *, uint8_t)>(

@@ -21,29 +21,38 @@ public:
     void onTransition(QEvent *event) override { apply(*static_cast<StateEvent *>(event)); }
 };
 
-// 13 个状态与显式出边；每态另有一条自环（构造时统一追加）。
+// 14 个状态与显式出边；每态另有一条自环（构造时统一追加）。
 // 这是状态机的**单一真值源**：request() 的合法性判定与 QStateMachine 的
 // 转移表都由它生成，避免「调用方状态集」与「状态机状态集」再次分叉。
 QHash<QString, QStringList> stateEdges() {
     QHash<QString, QStringList> edges{
-        {"attached", {"connecting", "error", "disconnecting"}},
+        {"attached", {"connecting", "error", "disconnecting", "manual_disconnected"}},
         {"connecting", {"downloading_package", "awaiting_trust", "ready",
-                        "contact_detached", "data_lost", "error", "disconnecting"}},
+                        "contact_detached", "data_lost", "error", "disconnecting",
+                        "manual_disconnected"}},
         {"downloading_package", {"verifying_package", "installing_package", "awaiting_trust",
-                                 "loading_plugin", "data_lost", "error", "disconnecting"}},
+                                 "loading_plugin", "data_lost", "error", "disconnecting",
+                                 "manual_disconnected"}},
         {"verifying_package", {"downloading_package", "installing_package", "awaiting_trust",
-                               "loading_plugin", "data_lost", "error", "disconnecting"}},
+                               "loading_plugin", "data_lost", "error", "disconnecting",
+                               "manual_disconnected"}},
         // 安装到只读模块目录（ConnectionManager::install() 调 package_tool/helper）。
         // 安装失败走 error、掉线走 data_lost、用户断开走 disconnecting。
         {"installing_package", {"loading_plugin", "awaiting_trust", "data_lost",
-                                "error", "disconnecting"}},
-        {"awaiting_trust", {"loading_plugin", "data_lost", "error", "disconnecting"}},
-        {"loading_plugin", {"ready", "data_lost", "error", "disconnecting"}},
-        {"ready", {"contact_detached", "data_lost", "error", "disconnecting"}},
-        {"contact_detached", {"ready", "data_lost", "error", "disconnecting"}},
-        {"data_lost", {"ready", "contact_detached", "downloading_package", "verifying_package",
-                       "installing_package", "awaiting_trust", "loading_plugin", "error",
-                       "disconnecting"}},
+                                "error", "disconnecting", "manual_disconnected"}},
+        {"awaiting_trust", {"loading_plugin", "data_lost", "error", "disconnecting",
+                            "manual_disconnected"}},
+        {"loading_plugin", {"ready", "data_lost", "error", "disconnecting",
+                            "manual_disconnected"}},
+        {"ready", {"contact_detached", "data_lost", "error", "disconnecting",
+                   "manual_disconnected"}},
+        {"contact_detached", {"ready", "data_lost", "error", "disconnecting",
+                              "manual_disconnected"}},
+        // data_lost → connecting：链路切换/重试时（如切到 LAN 需申请热点）允许显式
+        // 回到“正在连接”，不必等 session_ready 才更新卡片。
+        {"data_lost", {"ready", "contact_detached", "connecting", "downloading_package",
+                       "verifying_package", "installing_package", "awaiting_trust",
+                       "loading_plugin", "error", "disconnecting", "manual_disconnected"}},
         // error 是「这一次尝试失败」，不是永久终态：重新 attach /
         // 重新给出已验签的包时，会话会直接从 error 走到 downloading_package
         // 或 awaiting_trust。少了这两条边，一次 ABI/manifest 失败就会把会话
@@ -51,7 +60,10 @@ QHash<QString, QStringList> stateEdges() {
         // 物理重插时，如果插件已加载、无线会话仍活着，只被一次协议帧错误
         // （INVALID_MESSAGE）打断，则允许 error→ready 原地恢复，不重建会话。
         {"error", {"ready", "connecting", "downloading_package", "awaiting_trust",
-                   "loading_plugin", "disconnecting"}},
+                   "loading_plugin", "disconnecting", "manual_disconnected"}},
+        // 手动断开（契约 §1.1）：卡片保留为「已断开」，直到用户点“连接”或物理
+        // 重新插拔 → connecting；配置变更/停止会话走 disconnecting 才能卸载。
+        {"manual_disconnected", {"connecting", "disconnecting"}},
         {"disconnecting", {"unloading"}}, {"unloading", {"closed"}}, {"closed", {}}
     };
     return edges;

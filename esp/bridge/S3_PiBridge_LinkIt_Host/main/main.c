@@ -77,9 +77,20 @@ typedef struct {
     uint8_t peer_module_id;
     char module_instance[65];
     bool module_has_instance;
-    char module_adapter[32];
-    bool module_has_adapter;
-    int  module_https_port;
+    /* 契约 §2 新传输字段：boot_id / ble_name / ble_address / ble_key_ready /
+     * lan_address / lan_port。桥板只做结构校验并按原样透传，不解释取值。 */
+    char module_boot_id[33];
+    bool module_has_boot_id;
+    char module_ble_name[64];
+    bool module_has_ble_name;
+    char module_ble_address[18];
+    bool module_has_ble_address;
+    bool module_ble_key_ready;
+    bool module_has_ble_key_ready;
+    char module_lan_address[16];
+    bool module_has_lan_address;
+    int  module_lan_port;
+    bool module_has_lan_port;
     bool module_has_package_available;
     bool module_package_available;
     char module_transport_mode[32];
@@ -117,9 +128,18 @@ static bridge_slot_t *g_active;
 #define s_peer_module_id        (g_active->peer_module_id)
 #define s_module_instance       (g_active->module_instance)
 #define s_module_has_instance   (g_active->module_has_instance)
-#define s_module_adapter        (g_active->module_adapter)
-#define s_module_has_adapter    (g_active->module_has_adapter)
-#define s_module_https_port     (g_active->module_https_port)
+#define s_module_boot_id        (g_active->module_boot_id)
+#define s_module_has_boot_id    (g_active->module_has_boot_id)
+#define s_module_ble_name       (g_active->module_ble_name)
+#define s_module_has_ble_name   (g_active->module_has_ble_name)
+#define s_module_ble_address    (g_active->module_ble_address)
+#define s_module_has_ble_address (g_active->module_has_ble_address)
+#define s_module_ble_key_ready  (g_active->module_ble_key_ready)
+#define s_module_has_ble_key_ready (g_active->module_has_ble_key_ready)
+#define s_module_lan_address    (g_active->module_lan_address)
+#define s_module_has_lan_address (g_active->module_has_lan_address)
+#define s_module_lan_port       (g_active->module_lan_port)
+#define s_module_has_lan_port   (g_active->module_has_lan_port)
 #define s_module_has_package_available (g_active->module_has_package_available)
 #define s_module_package_available     (g_active->module_package_available)
 #define s_module_transport_mode (g_active->module_transport_mode)
@@ -135,12 +155,13 @@ static bridge_slot_t *g_active;
 
 /* 桥板是通用链路层，不认识任何具体产品：模块在 module-transport-v1 里自报
  * 什么，桥板就原样透传什么。下面这些只是透传缓冲区，不参与取值判断，
- * 所以新增模块（adapter 名、端口、instance 前缀都不同）不需要改桥板固件。
+ * 所以新增模块（instance 前缀、BLE 名等不同）不需要改桥板固件。
  *
- * 与 Pi 侧 TransportPolicy::applyModuleConfig 对齐：真正被消费的是
- * transport_mode / package_transport / pin_sha256 三项；business_adapter /
- * https_port / package_available 只做旧协议透传，宿主生产已不支持设备直连，
- * 新模块不得上报。 */
+ * 与 Pi 侧 TransportPolicy::applyModuleConfig 对齐：被消费的是
+ * schema / transport_mode / package_transport / pin_sha256 以及契约 §2 的
+ * boot_id / ble_name / ble_address / ble_key_ready / lan_address / lan_port；
+ * package_available 原样透传。旧的业务直连字段 business_adapter / https_port
+ * 已从桥板移除，不再解析、不再转发；设备直连在宿主侧同样不受支持。 */
 
 /* 只做结构性校验（非空、长度、可打印、无 JSON 转义字符），**不校验前缀或取值**。
  * 前缀是产品约定，属于模块自己和 Pi 的事，不该由桥板规定——一旦桥板认前缀，
@@ -153,6 +174,50 @@ static bool valid_module_ident(const char *s, size_t max_len) {
         const unsigned char c = (unsigned char)s[i];
         if (c < 0x21 || c > 0x7e) return false;   /* 排除空白与控制字符 */
         if (c == '"' || c == '\\') return false;  /* 防止拼进 JSON 时被转义 */
+    }
+    return true;
+}
+
+/* 新传输字段只做结构性校验，取值语义由宿主 TransportPolicy 判定，避免桥板与
+ * 宿主的判定集再次漂移。 */
+static bool valid_hex32(const char *s) {
+    if (!s || strlen(s) != 32U) return false;
+    for (size_t i = 0; i < 32U; ++i) {
+        const char c = s[i];
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
+    }
+    return true;
+}
+
+/* ble_name 可含空格；仍必须排除引号、反斜杠与控制字符，防止拼进 JSON 时注入。 */
+static bool valid_json_text(const char *s, size_t max_len) {
+    if (!s) return false;
+    const size_t n = strlen(s);
+    if (n == 0 || n >= max_len) return false;
+    for (size_t i = 0; i < n; ++i) {
+        const unsigned char c = (unsigned char)s[i];
+        if (c < 0x20 || c > 0x7e) return false;
+        if (c == '"' || c == '\\') return false;
+    }
+    return true;
+}
+
+/* 传输模式取值集与 Pi 侧 TransportPolicy 对齐：固定单模两种 + 双模两种。 */
+static bool valid_transport_mode(const char *mode) {
+    return mode != NULL &&
+        (!strcmp(mode, "fixed_hotspot_lan") || !strcmp(mode, "fixed_ble") ||
+         !strcmp(mode, "dual_ble_first") || !strcmp(mode, "dual_lan_first"));
+}
+
+/* BLE MAC：aa:bb:cc:dd:ee:ff（小写冒号）。 */
+static bool valid_ble_address(const char *s) {
+    if (!s || strlen(s) != 17U) return false;
+    for (size_t i = 0; i < 17U; ++i) {
+        if (i % 3 == 2) {
+            if (s[i] != ':') return false;
+        } else if (!((s[i] >= '0' && s[i] <= '9') || (s[i] >= 'a' && s[i] <= 'f'))) {
+            return false;
+        }
     }
     return true;
 }
@@ -342,8 +407,8 @@ static bool pbr_send_link_event(bool attached, uint8_t module_id)
      * 每 3 秒一条未加密 attach 会挤占控制通道，实测把 PBR 握手拖到超时
      * （Pi 端日志：PBR handshake failed: timeout）。 */
     if (!pbr_secure_authenticated()) return false;
-    // 768：attach 载荷带 module_config 与可选透传字段，留足余量。
-    char json[768];
+    // 1024：attach 载荷带 module_config（含 BLE/LAN 上报字段）与可选透传字段，留足余量。
+    char json[1024];
     // Pi 端要求 event_id（1..2^32-1）用于去重与 ACK；旧固件没带，事件会被
     // validateControlEvent 直接拒掉。
     static uint32_t s_link_event_seq;
@@ -404,12 +469,25 @@ static bool pbr_send_link_event(bool attached, uint8_t module_id)
                     "\"package_transport\":\"%s\"",
                     (unsigned long)s_link_event_seq, peer_id, instance, device_id, slot_id,
                     s_module_transport_mode, s_module_package_transport);
-        if (ok && s_module_has_adapter)
+        if (ok && s_module_has_boot_id)
             ok = pbr_json_append(json, sizeof(json), &used,
-                                 ",\"business_adapter\":\"%s\"", s_module_adapter);
-        if (ok && s_module_https_port > 0)
+                                 ",\"boot_id\":\"%s\"", s_module_boot_id);
+        if (ok && s_module_has_ble_name)
             ok = pbr_json_append(json, sizeof(json), &used,
-                                 ",\"https_port\":%d", s_module_https_port);
+                                 ",\"ble_name\":\"%s\"", s_module_ble_name);
+        if (ok && s_module_has_ble_address)
+            ok = pbr_json_append(json, sizeof(json), &used,
+                                 ",\"ble_address\":\"%s\"", s_module_ble_address);
+        if (ok && s_module_has_ble_key_ready)
+            ok = pbr_json_append(json, sizeof(json), &used,
+                                 ",\"ble_key_ready\":%s",
+                                 s_module_ble_key_ready ? "true" : "false");
+        if (ok && s_module_has_lan_address)
+            ok = pbr_json_append(json, sizeof(json), &used,
+                                 ",\"lan_address\":\"%s\"", s_module_lan_address);
+        if (ok && s_module_has_lan_port)
+            ok = pbr_json_append(json, sizeof(json), &used,
+                                 ",\"lan_port\":%d", s_module_lan_port);
         if (ok && s_module_has_package_available)
             ok = pbr_json_append(json, sizeof(json), &used,
                                  ",\"package_available\":%s",
@@ -639,9 +717,9 @@ static void pump_slot(bridge_slot_t *slot)
                  rx.frame.cmd_id, rx.frame.payload_len);
         if (rx.frame.module_id > 1) s_peer_module_id = rx.frame.module_id;
         if (rx.frame.cmd_id == POGO_CMD_MODULE_CONFIG &&
-            rx.frame.payload_len > 0 && rx.frame.payload_len < 256 &&
+            rx.frame.payload_len > 0 && rx.frame.payload_len < 768 &&
             !memchr(rx.payload, '\0', rx.frame.payload_len)) {
-            char config_text[256];
+            char config_text[768];
             memcpy(config_text, rx.payload, rx.frame.payload_len);
             config_text[rx.frame.payload_len] = '\0';
             cJSON *config = cJSON_ParseWithLength(config_text, rx.frame.payload_len);
@@ -651,40 +729,64 @@ static void pump_slot(bridge_slot_t *slot)
             const cJSON *pin = cJSON_GetObjectItemCaseSensitive(config, "pin_sha256");
             const bool valid = cJSON_IsObject(config) && cJSON_IsString(schema) &&
                 strcmp(schema->valuestring, "module-transport-v1") == 0 &&
-                cJSON_IsString(mode) &&
-                (!strcmp(mode->valuestring, "fixed_ble") || !strcmp(mode->valuestring, "fixed_hotspot_lan")) &&
+                cJSON_IsString(mode) && valid_transport_mode(mode->valuestring) &&
                 cJSON_IsString(package) &&
                 (!strcmp(package->valuestring, "data") ||
                  !strcmp(package->valuestring, "hotspot_lan") ||
                  !strcmp(package->valuestring, "http"));
-            const cJSON *adapter = cJSON_GetObjectItemCaseSensitive(config, "business_adapter");
             const cJSON *cfg_instance = cJSON_GetObjectItemCaseSensitive(config, "module_instance");
-            const cJSON *https_port = cJSON_GetObjectItemCaseSensitive(config, "https_port");
             const cJSON *pkg_available = cJSON_GetObjectItemCaseSensitive(config, "package_available");
-            const bool adapter_ok = !adapter
-                || (cJSON_IsString(adapter)
-                    && valid_module_ident(adapter->valuestring, sizeof(s_module_adapter)));
+            const cJSON *boot_id = cJSON_GetObjectItemCaseSensitive(config, "boot_id");
+            const cJSON *ble_name = cJSON_GetObjectItemCaseSensitive(config, "ble_name");
+            const cJSON *ble_address = cJSON_GetObjectItemCaseSensitive(config, "ble_address");
+            const cJSON *ble_key_ready = cJSON_GetObjectItemCaseSensitive(config, "ble_key_ready");
+            const cJSON *lan_address = cJSON_GetObjectItemCaseSensitive(config, "lan_address");
+            const cJSON *lan_port = cJSON_GetObjectItemCaseSensitive(config, "lan_port");
             const bool instance_ok = !cfg_instance
                 || (cJSON_IsString(cfg_instance)
                     && valid_module_ident(cfg_instance->valuestring, sizeof(s_module_instance)));
-            bool port_ok = true;
-            int port_value = 0;
-            if (https_port) {
-                port_ok = cJSON_IsNumber(https_port)
-                    && https_port->valuedouble >= 1.0 && https_port->valuedouble <= 65535.0
-                    && https_port->valuedouble == (double)(int)https_port->valuedouble;
-                if (port_ok) port_value = (int)https_port->valuedouble;
+            const bool boot_id_ok = !boot_id
+                || (cJSON_IsString(boot_id) && valid_hex32(boot_id->valuestring));
+            const bool ble_name_ok = !ble_name
+                || (cJSON_IsString(ble_name)
+                    && valid_json_text(ble_name->valuestring, sizeof(s_module_ble_name)));
+            const bool ble_address_ok = !ble_address
+                || (cJSON_IsString(ble_address) && valid_ble_address(ble_address->valuestring));
+            const bool ble_key_ready_ok = !ble_key_ready || cJSON_IsBool(ble_key_ready);
+            const bool lan_address_ok = !lan_address
+                || (cJSON_IsString(lan_address)
+                    && valid_module_ident(lan_address->valuestring, sizeof(s_module_lan_address)));
+            bool lan_port_ok = true;
+            int lan_port_value = 0;
+            if (lan_port) {
+                lan_port_ok = cJSON_IsNumber(lan_port)
+                    && lan_port->valuedouble >= 1.0 && lan_port->valuedouble <= 65535.0
+                    && lan_port->valuedouble == (double)(int)lan_port->valuedouble;
+                if (lan_port_ok) lan_port_value = (int)lan_port->valuedouble;
             }
             const bool pkg_available_ok = !pkg_available || cJSON_IsBool(pkg_available);
-            if (valid && adapter_ok && instance_ok && port_ok && pkg_available_ok) {
-                s_module_has_adapter = adapter != NULL;
-                if (s_module_has_adapter)
-                    strlcpy(s_module_adapter, adapter->valuestring, sizeof(s_module_adapter));
+            if (valid && instance_ok && boot_id_ok && ble_name_ok && ble_address_ok &&
+                ble_key_ready_ok && lan_address_ok && lan_port_ok && pkg_available_ok) {
                 s_module_has_instance = cfg_instance != NULL;
                 if (s_module_has_instance)
                     strlcpy(s_module_instance, cfg_instance->valuestring,
                             sizeof(s_module_instance));
-                s_module_https_port = port_value;
+                s_module_has_boot_id = boot_id != NULL;
+                if (s_module_has_boot_id)
+                    strlcpy(s_module_boot_id, boot_id->valuestring, sizeof(s_module_boot_id));
+                s_module_has_ble_name = ble_name != NULL;
+                if (s_module_has_ble_name)
+                    strlcpy(s_module_ble_name, ble_name->valuestring, sizeof(s_module_ble_name));
+                s_module_has_ble_address = ble_address != NULL;
+                if (s_module_has_ble_address)
+                    strlcpy(s_module_ble_address, ble_address->valuestring, sizeof(s_module_ble_address));
+                s_module_has_ble_key_ready = ble_key_ready != NULL;
+                s_module_ble_key_ready = cJSON_IsTrue(ble_key_ready);
+                s_module_has_lan_address = lan_address != NULL;
+                if (s_module_has_lan_address)
+                    strlcpy(s_module_lan_address, lan_address->valuestring, sizeof(s_module_lan_address));
+                s_module_has_lan_port = lan_port != NULL;
+                s_module_lan_port = lan_port_value;
                 s_module_has_package_available = pkg_available != NULL;
                 s_module_package_available = cJSON_IsTrue(pkg_available);
                 strlcpy(s_module_transport_mode, mode->valuestring, sizeof(s_module_transport_mode));
@@ -695,20 +797,30 @@ static void pump_slot(bridge_slot_t *slot)
                     s_module_pin_sha256[0] = '\0';
                 }
                 s_module_config_valid = true;
-                ESP_LOGI(TAG, "slot%d module transport config accepted mode=%s package=%s pin=%s adapter=%s port=%d instance=%s",
+                ESP_LOGI(TAG, "slot%d module transport config accepted mode=%s package=%s pin=%s instance=%s ble=%s lan=%s:%d",
                          slot->slot_id, s_module_transport_mode, s_module_package_transport,
                          s_module_pin_sha256[0] ? s_module_pin_sha256 : "(none)",
-                         s_module_has_adapter ? s_module_adapter : "(none)",
-                         s_module_https_port,
-                         s_module_has_instance ? s_module_instance : "(none)");
+                         s_module_has_instance ? s_module_instance : "(none)",
+                         s_module_has_ble_address ? s_module_ble_address : "(none)",
+                         s_module_has_lan_address ? s_module_lan_address : "(none)",
+                         s_module_has_lan_port ? s_module_lan_port : 0);
             } else {
                 s_module_config_valid = false;
                 s_module_pin_sha256[0] = '\0';
-                s_module_has_adapter = false;
-                s_module_adapter[0] = '\0';
                 s_module_has_instance = false;
                 s_module_instance[0] = '\0';
-                s_module_https_port = 0;
+                s_module_has_boot_id = false;
+                s_module_boot_id[0] = '\0';
+                s_module_has_ble_name = false;
+                s_module_ble_name[0] = '\0';
+                s_module_has_ble_address = false;
+                s_module_ble_address[0] = '\0';
+                s_module_has_ble_key_ready = false;
+                s_module_ble_key_ready = false;
+                s_module_has_lan_address = false;
+                s_module_lan_address[0] = '\0';
+                s_module_has_lan_port = false;
+                s_module_lan_port = 0;
                 s_module_has_package_available = false;
                 s_module_package_available = false;
                 ESP_LOGW(TAG, "slot%d reject invalid module transport configuration frame", slot->slot_id);

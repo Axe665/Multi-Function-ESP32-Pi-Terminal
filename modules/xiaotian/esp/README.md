@@ -2,77 +2,122 @@
 
 > 来源：GitHub PR [#75](https://github.com/Axe665/Multi-Function-ESP32-Pi-Terminal/pull/75)
 > head `SomaRia-Meta:feat/xiaotian-next` @ `fa18569ff9563b0b4a7bf51ea694b163d8625d16`
-> （2026-12-05，已关闭未合并）。按用户要求原样采用远端版本，本机不再维护另一套实现。
+> （2026-12-05，已关闭未合并）。本目录已按当前模块契约改造，不再保留历史上游的独立面板/本地工具链路；
+> 契约见 [模块 BLE / LAN 传输路线与 BLE 数据面加密](../../../docs/design/module-ble-transport.md)。
 
-## 形态：过渡版（新旧双通道）
+## 形态
 
-| 通道 | 实现 | 状态 |
-|---|---|---|
-| 控制面 | LinkIt device 角色，`module-transport-v1` 带 `pin_sha256` + `module_instance`，**已去掉** `business_adapter`/`https_port` | 标准模块 |
-| 数据面 | `module_data_service` LAN TLS **4580**（`esp/shared` 组件） | 标准模块 |
-| 兼容面 | 自建 `esp_https_server`，HTTPS **8443** `/v1/rpc` | 保留为回退 |
-| 插件包 | 固件内嵌 `embedded_package.{json,tar.zst}`，宿主 `package_get/package_chunk` 拉取 | 真实 Ed25519 签名 |
+标准 pogo 模块：LinkIt 控制面握手 + 标准 `module-transport-v1` + 认证的 LAN/BLE 数据面 +
+固件内嵌签名插件包。旧的独立主机链路及其证书已从固件与文档中删除；宿主生产实现不支持设备直连，
+只通过标准会话与 `package_get/package_chunk` 安装内嵌包。
+
+| 面 | 实现 |
+|---|---|
+| 控制面 | LinkIt device 角色，`module_id=0x51`；每次配置帧（0x03）按当前状态重建 `module-transport-v1` |
+| 业务数据面 | `esp/shared/module_data_service`（LAN TLS + mDNS，或 BLE GATT，或双模同时启动） |
+| 插件包 | 内嵌 `embedded_package.{json,tar.zst}`；LAN/双模走 `data`，BLE-only 走 `hotspot_lan`（只读 HTTP 4581） |
+| 串口 | USB 串口 JSON 行命令用于诊断、配对/配网与记录；不是宿主业务通道 |
+
+### 四种传输模式（Kconfig `APP_PI_TRANSPORT_MODE`）
+
+| Kconfig | `transport_mode` | 启动的服务 | `package_transport` | `CONFIG_BT_ENABLED` |
+|---|---|---|---|---|
+| `APP_PI_TRANSPORT_FIXED_HOTSPOT_LAN`（默认） | `fixed_hotspot_lan` | LAN 业务服务（TLS + mDNS） | `data` | 必须为 `n` |
+| `APP_PI_TRANSPORT_FIXED_BLE` | `fixed_ble` | BLE GATT；未配对时临时开 LAN 配对入口 | `hotspot_lan` | 必须为 `y` |
+| `APP_PI_TRANSPORT_DUAL_BLE_FIRST` | `dual_ble_first` | LAN 业务服务 + BLE GATT | `data` | 必须为 `y` |
+| `APP_PI_TRANSPORT_DUAL_LAN_FIRST` | `dual_lan_first` | LAN 业务服务 + BLE GATT | `data` | 必须为 `y` |
+
+- LAN-only 构建不编译 NimBLE 源码，`main` 也不依赖 `bt`；`CONFIG_BT_ENABLED=y` 的 LAN 模式会在编译期报错。
+- BLE-only 未配对时在 `lan_port` 上打开临时 LAN 配对入口，写入 32 字节会话密钥后共享服务自动关闭监听；
+  BLE/双模的配对密钥只经 LAN TLS 下发，`ble_pair` 不在 BLE lane 上处理。
+- BLE-only 热点包 HTTP 在 Wi-Fi 取得地址后启动，只服务 `/package.json` 与 `/package.tar.zst`，
+  允许的客户端是当前 STA 网关（Pi 热点）或 `APP_PI_DATA_GATEWAY` 覆盖值。
 
 ## 文件
 
 | 路径 | 作用 |
 |---|---|
-| `main/node_main.c` | 主逻辑：Wi-Fi、HTTPS 8443、module_data_service 4580、串口 console、每秒 publish |
-| `main/pogo_service.c` | 控制面：构造并周期上报 `module-transport-v1`（配置帧后留 80 ms，避免桥板单接收槽覆盖） |
+| `main/node_main.c` | 主逻辑：Wi-Fi、身份与 token、四模式服务启动、BLE 配对入口、热点包 HTTP、串口 console、每秒 publish |
+| `main/pogo_service.c/h` | 控制面：周期发送配置帧（后留 80 ms，避免桥板单接收槽覆盖）；配置帧内容由回调按当前状态生成 |
+| `main/Kconfig.projbuild` | 四模式、BLE 名、LAN 端口、热点包 HTTP 端口与允许对端覆盖 |
 | `main/node_state.c/h` | 红外状态机：20 ms 去抖、变更计数、记录租约、64 条环形事件 |
 | `main/main.c` | 遗留探针（GPIO4 心跳），**不在 SRCS 里**，不参与构建 |
 | `components/` | 自带 `linkit_sdk`（含 0x51 ↔ XIAOTIAN 映射）、`board_pins`、`diagnostics` |
-| `embedded_package.json` / `.tar.zst` | 签名包：`xiaotian.ir_fence 2.1.1`，8 文件（`.so` + manifest + 5 QML），31,654 B |
-| `verification/` | 2026-11-18 的 `v21-usb.json` 与 `RESULTS.md`（历史验证记录） |
+| `embedded_package.json` / `.tar.zst` | 内嵌签名包：`xiaotian.ir_fence`，8 文件（`.so` + manifest + QML），宿主验签后安装 |
+| `verification/` | 当前构建验证记录；硬件实测以现场记录为准 |
 | `tests/state_test.c` | 状态机单测 |
 
-## 数据面身份
+## 数据面身份与上报字段
 
-- 首次启动在 NVS（namespace `xiaotian2`，键 `cert81`/`key81`）生成 P-256 自签证书，**CN=81**（宿主校验 `CN == module_id`），私钥不出设备。
-- 指纹 `SHA256(证书 DER)` 作为 `pin_sha256` 上报，Pi 侧首次信任登记。
+- 首次启动在 NVS（namespace `xiaotian2`，键 `cert81`/`key81`）生成 P-256 自签证书，**CN=81**
+  （宿主校验 `CN == module_id`），私钥不出设备。指纹 `SHA256(证书 DER)` 作为 `pin_sha256` 上报。
 - `module_data_tls_set_identity()` 必须在第一次 accept 之前调用。
+- `token` 首次启动随机生成并保存在 NVS；`module_instance` 为 `xiaotian-<Wi-Fi STA MAC>`。
+- `boot_id` 每次启动随机生成 32 位小写十六进制，在 `xt_pogo_start()` 之前就绪。
+- 每次 LinkIt 配置帧重建 `module-transport-v1`，字段包括：
+  `schema`、`transport_mode`、`package_transport`、`module_instance`、`pin_sha256`、`boot_id`；
+  BLE/双模额外上报 `ble_name`、`ble_address`（`ESP_MAC_BT`，小写冒号）与 `ble_key_ready`（NVS 中是否已有会话密钥）；
+  STA 加入 Pi 热点并拿到地址后上报 `lan_address` 与 `lan_port`（`APP_PI_DATA_PORT`，默认 4580），未拿到地址时省略这两个字段。
+  setup AP 模式下模块自建的 `192.168.4.1` 宿主并不可达，因此不上报 `lan_address`/`lan_port`。
+- 旧独立主机身份（NVS 旧 `cert`/`key`）在启动时擦除，仅保留标准 LAN 身份 `cert81`/`key81`。
 
 ## 构建
 
+本工程是模块仓库项目，不是 `module-devkit` 模板；推荐用仓库的四模式脚本，从仓库根执行：
+
 ```bash
-export IDF_PATH=~/esp/esp-idf-5.5      # 设备侧用 5.5.4，本机 5.5.0 已验证可编
-source "$IDF_PATH/export.sh"
-cd modules/xiaotian/esp
-idf.py -B build set-target esp32s3
-idf.py -B build build
+source ~/esp/esp-idf-5.5/export.sh
+export PI_MODULE_SDKCONFIG=/path/to/private-base.sdkconfig   # 文件须存在，见下
+export PI_MODULE_PACKAGE_DIR="$PWD/modules/xiaotian/esp"     # 只校验内嵌包存在，不复制
+bash build_scripts/build_module_variant.sh xiaotian LAN            <构建目录>
+bash build_scripts/build_module_variant.sh xiaotian BLE            <构建目录>
+bash build_scripts/build_module_variant.sh xiaotian DUAL_BLE_FIRST <构建目录>
+bash build_scripts/build_module_variant.sh xiaotian DUAL_LAN_FIRST <构建目录>
 ```
 
-组件来源：`EXTRA_COMPONENT_DIRS` 指向仓库根 `esp/shared`（`module_data_service` 等）；自带 `components/` 由 IDF 自动发现。`main/idf_component.yml` 声明 `espressif/mdns ^1.8`。
+- 脚本为每种模式生成独立 sdkconfig：写入四个 `CONFIG_APP_PI_TRANSPORT_*`、`CONFIG_APP_PI_PACKAGE_*`
+  以及 `CONFIG_BT_ENABLED`/`CONFIG_BT_NIMBLE_ENABLED`；`LAN` 模式显式关闭 BT。
+- 啸天的 token 与 Wi-Fi 凭据都在设备 NVS 中生成/配置，不来自 sdkconfig。因此 `PI_MODULE_SDKCONFIG`
+  只需一个存在的 sdkconfig 文件作为起点（例如仅含 `CONFIG_IDF_TARGET="esp32s3"` 的临时文件），
+  其余配置由 `sdkconfig.defaults` 填充；**不要把真实 token 或 Wi-Fi 密码写进仓库**。
+- 产物在构建目录下：`xiaotian_io4_probe.bin`、`bootloader/bootloader.bin`、`partition_table/partition-table.bin`。
+- 组件来源：`CMakeLists.txt` 的 `EXTRA_COMPONENT_DIRS` 指向仓库根 `esp/shared`；自带 `components/` 由 IDF 自动发现；
+  `main/idf_component.yml` 声明 `espressif/mdns ^1.8`。
+- 若手工执行 `idf.py`：默认 Kconfig 与 `sdkconfig.defaults` 就是 LAN-only（不启用 BT），可在干净 sdkconfig 下直接构建；
+  BLE/双模需要切换到对应 `CONFIG_APP_PI_TRANSPORT_*` 并打开 `CONFIG_BT_ENABLED`、`CONFIG_BT_NIMBLE_ENABLED`，
+  同时保留 `CONFIG_BT_NIMBLE_NVS_PERSIST=y`。LAN-only 与 BT 启用并存、或 BLE/双模与 BT 关闭并存都会在编译期报错。
 
 ## 烧录
 
-分区表与旧版一致（`nvs 0x9000`、`phy_init 0xf000`、`factory 0x10000`，app 区 3 MB）：
+分区表不变（`nvs 0x9000`、`phy_init 0xf000`、`factory 0x10000`，app 区 3 MB）：
 
 ```bash
 esptool.py --chip esp32s3 -p /dev/ttyACM0 -b 460800 \
-  write_flash 0x0 build/bootloader/bootloader.bin \
-              0x8000 build/partition_table/partition-table.bin \
-              0x10000 build/xiaotian_io4_probe.bin
+  write_flash 0x0 <构建目录>/bootloader/bootloader.bin \
+              0x8000 <构建目录>/partition_table/partition-table.bin \
+              0x10000 <构建目录>/xiaotian_io4_probe.bin
 ```
 
-**只写 0x10000** 即可升级，不动 nvs 就不会丢 token/证书。
+**只写 0x10000** 即可升级，不动 NVS 就不会丢 token、证书、Wi-Fi 配置与 BLE 会话密钥。
 
-## 与旧 v2.1.0（已删除的 `projects/xiaotian-pogo`）的差异
+## 串口命令（USB）
 
-| 项 | v2.1.0 | 本版本 |
-|---|---|---|
-| `module_config` | 带 `business_adapter=xiaotian_https_v2`、`https_port=8443` | 标准四字段 + `pin_sha256` |
-| TLS 身份 | 一份 `cert/key`，CN=`xiaotian-<mac>` | 独立的 `cert81/key81`，CN=81 |
-| 数据面 | 只有 HTTPS 8443 | HTTPS 8443 + LAN TLS 4580 |
-| 插件包 | 无（旧直连的预装包，已废弃） | 内嵌签名包 + `package_get` |
-| 主循环 | 每秒打印 status | 每秒打印 + 每秒 publish 精简 status（删 11 键，保留 `boot_id`/`revision`） |
+USB 串口保留用于诊断与本地配置，输出单行 JSON。业务动作与数据仍走标准 LAN/BLE 会话：
 
-## 真机验证（2026-12-15）
+| 命令 `op` | 说明 |
+|---|---|
+| `status` | 状态：`version`、`device_id`、`boot_id`、`enabled`、`stable`、`pogo`、`ip` 等 |
+| `enable` / `disable` | 需 `boot_id` + `if_revision` 乐观并发校验 |
+| `record_start` / `record_keepalive` / `record_stop` / `events` | 记录租约与事件拉取，需 `owner`、`session`、`boot_id` |
+| `provision`（仅 USB） | 返回 `device_id`、`token`、`pin_sha256`、`lan_port`，拿到地址时附 `lan_address`；setup AP 时附 `setup_ssid`/`setup_password` |
+| `set_wifi`（仅 USB） | 保存 WPA2 SSID/密码到 NVS 后重启；未配置时固件启动 setup AP |
 
-- ESP32-S3（MAC `d8:85:ac:dd:b3:b8`）只写 `0x10000` 烧录 app，NVS 保留；启动日志为 `NODE_READY version 2.1.2`。宿主确认 `固件 2.1.2`。
-- 2.1.1 签名包在 Pi 内用现有发布私钥签名，公钥验签通过；宿主通过 `package_get` 接收并安装到 `/usr/lib/orange-pi-terminal/modules/961c8ce9…`。
-- 页面自动采样已入库（`module data append ok record=sample.ir_fence`），2.1.1 QML 的 `adviceSource` 读取 `payload.source`，不再读不存在的 `currentAdvice.source`。
-- 2.1.2 修复数据通道动作响应回完整 status 超过 512 字节的问题；启用/刷新后不再出现 `INVALID_MESSAGE`。
-- 云端建议当前为 `L1OUT_FALLBACK`（`source=rule`），来源标签显示端侧规则/本地模型；云端主机 `192.168.31.184` 未响应时无法验证“云端模型”标签。
-- HTTPS 8443 分支在固件中保留作历史回退，但宿主生产已不支持设备直连；正常路径只走标准 LAN 4580。
-- `embedded_package.*` 用的是平台发布私钥签的名；若 Pi 的 `public_key` 已更换，需重签。
+启动/联网日志示例：`NODE_READY` 带 `version`、`transport_mode`、`package_transport`；`WIFI_READY` 带 `ip`。
+
+## 真机验证
+
+当前轮次的构建验证见 [verification/RESULTS.md](verification/RESULTS.md)。本次代码改造只完成四种模式的编译验证，
+pogo 实板握手、真实 Wi-Fi 网关下的 LAN/BLE 业务会话、配对入口与热点包 HTTP、桥板/宿主联调由 lead 统一做硬件实测；
+不要把“编译通过”或串口 `ready=true` 当成真实链路已验收。
+
+仍未改动/注意：`embedded_package.*` 使用平台发布私钥签名；若 Pi 侧 `public_key` 已更换，需要重签后再安装。

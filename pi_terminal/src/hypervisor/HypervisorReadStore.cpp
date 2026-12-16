@@ -77,7 +77,8 @@ void ReadOnlyDb::close()
 }
 
 ReadOnlyDb::QueryResult ReadOnlyDb::recordsSince(qint64 fromMs, qint64 toMs, int limit,
-                                                int moduleId) const
+                                                int moduleId,
+                                                const QString &moduleInstance) const
 {
     QueryResult out;
     if (!db_) {
@@ -89,6 +90,7 @@ ReadOnlyDb::QueryResult ReadOnlyDb::recordsSince(qint64 fromMs, qint64 toMs, int
         " FROM module_records"
         " WHERE valid = 1 AND recorded_at >= ? AND recorded_at <= ?"
         "   AND (? = 0 OR module_id = ?)"
+        "   AND (? = '' OR instance = ?)"
         " ORDER BY recorded_at DESC LIMIT ?";
     sqlite3_stmt *statement = nullptr;
     if (sqlite3_prepare_v2(db_, kSql, -1, &statement, nullptr) != SQLITE_OK) {
@@ -99,7 +101,10 @@ ReadOnlyDb::QueryResult ReadOnlyDb::recordsSince(qint64 fromMs, qint64 toMs, int
     sqlite3_bind_int64(statement, 2, toMs);
     sqlite3_bind_int(statement, 3, moduleId);
     sqlite3_bind_int(statement, 4, moduleId);
-    sqlite3_bind_int(statement, 5, qBound(1, limit, 5000));
+    const QByteArray instanceUtf8 = moduleInstance.toUtf8();
+    sqlite3_bind_text(statement, 5, instanceUtf8.constData(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(statement, 6, instanceUtf8.constData(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int(statement, 7, qBound(1, limit, 5000));
     while (sqlite3_step(statement) == SQLITE_ROW) {
         RecordInput input;
         input.moduleId = sqlite3_column_int(statement, 0);

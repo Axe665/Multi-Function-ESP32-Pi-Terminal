@@ -1,9 +1,26 @@
+set(module_data_sources
+    "module_data_service.c"
+    "module_data_tls.c"
+    "module_data_wifi.c"
+    "module_data_package.c"
+    "module_data_http_package.c"
+    "module_data_mdns.c"
+)
+# 注意：PRIV_REQUIRES 在 IDF 的“组件依赖预展开”阶段求值，此时 sdkconfig 的
+# CONFIG_* 还不可用，所以 bt 必须无条件列入依赖；是否编译 BLE 源码由下面的
+# CONFIG_BT_ENABLED 决定。CONFIG_BT_ENABLED=n 时 bt 组件本身不产生任何 BLE
+# 代码，LAN-only 镜像里不会出现 NimBLE/BLE 符号。
+set(module_data_private_requires
+    lwip mbedtls esp_wifi esp_netif esp_event esp_timer nvs_flash esp_http_server mdns bt
+)
+# LAN-only 固件（CONFIG_BT_ENABLED=n）不编译任何 NimBLE 源码：
+# BLE 代码全部从镜像中剔除，而不是运行时关闭。BLE-only 与双模固件保留。
+if(CONFIG_BT_ENABLED)
+    list(APPEND module_data_sources "module_data_ble.c" "module_data_ble_gatt.c" "module_data_ble_auth.c")
+endif()
 idf_component_register(
-    SRCS "module_data_service.c" "module_data_tls.c" "module_data_ble.c" "module_data_ble_gatt.c" "module_data_wifi.c" "module_data_package.c" "module_data_http_package.c" "module_data_mdns.c"
+    SRCS ${module_data_sources}
     INCLUDE_DIRS "include"
     REQUIRES json freertos
-    # mdns = ESP-IDF 官方 mDNS 组件（组件名 mdns，头文件 mdns.h）。ESP-IDF 5.x
-    # 主仓不自带，工程需通过 idf_component.yml 声明 espressif/mdns 或预置
-    # managed_components。缺它时编译会直接失败（不允许静默不广播）。
-    PRIV_REQUIRES lwip mbedtls esp_wifi esp_netif esp_event esp_timer nvs_flash bt esp_http_server mdns
+    PRIV_REQUIRES ${module_data_private_requires}
 )

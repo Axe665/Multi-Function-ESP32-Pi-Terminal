@@ -9,12 +9,16 @@
 #include "nimble/nimble_port_freertos.h"
 #include "services/gap/ble_svc_gap.h"
 #include "services/gatt/ble_svc_gatt.h"
+#include "store/config/ble_store_config.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
 
 #include <string.h>
 #include <stdlib.h>
+
+/* NimBLE 的存储配置初始化函数没有在公共头里声明；官方示例同样手工声明。 */
+void ble_store_config_init(void);
 
 static const char *TAG = "PI_MODULE_BLE";
 static module_data_ble_rx_cb_t s_receive;
@@ -83,7 +87,11 @@ static int access_cb(uint16_t connection, uint16_t attribute, struct ble_gatt_ac
 static const struct ble_gatt_svc_def s_services[] = {
     { .type = BLE_GATT_SVC_TYPE_PRIMARY, .uuid = &s_service_uuid.u,
       .characteristics = (struct ble_gatt_chr_def[]) {
-          { .uuid = &s_write_uuid.u, .access_cb = access_cb, .flags = BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_NO_RSP },
+          /* 写特征要求加密链路：会话 token 必须只在 BLE 链路层加密后
+           * 传输（F-REVIEW-2 §D2）。SMP 采用 Just Works（无 MITM 保护），
+           * 应用层挑战-响应另外证明模块持有 32 字节会话密钥。 */
+          { .uuid = &s_write_uuid.u, .access_cb = access_cb,
+            .flags = BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_NO_RSP | BLE_GATT_CHR_F_WRITE_ENC },
           { .uuid = &s_notify_uuid.u, .access_cb = access_cb,
             .val_handle = &s_notify_handle, .flags = BLE_GATT_CHR_F_NOTIFY },
           { 0 }
@@ -154,6 +162,16 @@ esp_err_t module_data_ble_gatt_start(const char *device_name, module_data_ble_rx
     }
     ble_svc_gap_init(); ble_svc_gatt_init();
     ble_svc_gap_device_name_set(device_name); ble_hs_cfg.sync_cb = on_sync;
+    /* 链路层配对：Just Works + LE Secure Connections + 绑定持久化。
+     * 主机侧 BlueZ 在业务连接前调用 Device1.Pair 完成配对；模块这里
+     * 声明 NoInputNoOutput，允许 Just Works。 */
+    ble_hs_cfg.sm_io_cap = BLE_HS_IO_NO_INPUT_OUTPUT;
+    ble_hs_cfg.sm_bonding = 1;
+    ble_hs_cfg.sm_mitm = 0;
+    ble_hs_cfg.sm_sc = 1;
+    ble_hs_cfg.sm_our_key_dist = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
+    ble_hs_cfg.sm_their_key_dist = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
+    ble_store_config_init();
     int rc = ble_gatts_count_cfg(s_services); if (rc) goto fail;
     rc = ble_gatts_add_svcs(s_services); if (rc) goto fail;
     s_started = true; nimble_port_freertos_init(nimble_host_task); ESP_LOGI(TAG, "BLE GATT service ready"); return ESP_OK;

@@ -5,14 +5,14 @@ import QtQuick.Layouts
 // 设备绑定的三处弹窗（_feat-device-binding/设计.md §4.3 / §4.4 / §6）。
 //
 // 触发源：
-//   - connectionManager.deviceBindingConflict → 「已被他人/管理员绑定」二选一；
-//   - connectionManager.deviceBindingGuestBlocked → 访客提示；
-//   - deviceBindingUi.pendingBindingRequests 非空（登录后）→ 首位用户逐条审批。
+//   - connectionManager.deviceBindingConflict → 「已被他人/管理员绑定」，只能发送绑定请求；
+//   - connectionManager.deviceBindingGuestBlocked → 访客提示（访客不能使用模块数据）；
+//   - deviceBindingUi.pendingBindingRequests 中的 pending 项（登录后）→ 有效所有者逐条审批。
 //
 // 三条硬约束：
 //   1) 同一时刻只显示一个绑定弹窗：统一进 queue，由 presentNext() 串行弹出；
-//   2) 不抢焦点、不打断正在进行的连接：Popup 不设 focus、不强制 activeFocus，
-//      连接流程在 C++ 侧继续（conflict 的「仅本次使用」就是什么都不做）；
+//   2) 不抢焦点、不打断正在进行的连接：Popup 不设 focus、不强制 activeFocus；
+//      审批是使用前提：未审批时模块页/数据接口/动作由后端拒绝，不提供「仅本次使用」；
 //   3) 不按时间戳判断「是否刚弹过」：历史上一闪而过的根因是把时间戳打在
 //      Popup.onOpened 上，这里只在信号/属性变化时入队，不在 onOpened 里做判定。
 Item {
@@ -67,7 +67,10 @@ Item {
             if (item.kind === "approval") {
                 // 快照：处理期间 manager 可能又发 pendingChanged，不能把用户正在
                 // 看的列表替换掉；已处理项从本地快照移除。
-                const snapshot = deviceBindingUi.pendingBindingRequests
+                // pendingBindingRequests 同时包含 approved（设置页里「撤销」用），
+                // 审批弹窗只处理 status==="pending"。
+                const snapshot = (deviceBindingUi.pendingBindingRequests || []).filter(
+                    function(request) { return request.status === "pending" })
                 if (snapshot.length === 0) continue
                 approvalRequests = snapshot
                 approvalPopup.open()
@@ -120,7 +123,9 @@ Item {
             approvalRequests = []
             return
         }
-        if (deviceBindingUi.pendingBindingRequests.length === 0) return
+        const pending = (deviceBindingUi.pendingBindingRequests || []).filter(
+            function(request) { return request.status === "pending" })
+        if (pending.length === 0) return
         if (approvalPopup.opened) return
         enqueue("approval", null)
     }
@@ -128,10 +133,10 @@ Item {
     function conflictMessage() {
         const args = conflictArgs || {}
         if (args.ownerIsAdmin)
-            return I18n.t("此模块已被管理员绑定。发送绑定请求后，需管理员下次登录时审批；审批前仍可仅本次使用。")
+            return I18n.t("此模块已被管理员绑定。发送绑定请求后，需管理员审批；审批通过前不能打开模块页面，也不能读写模块数据或执行动作。")
         const name = String(args.ownerDisplayName || "").trim()
         const who = name.length > 0 ? name : I18n.t("其他用户")
-        return I18n.t("此模块已被 ") + who + I18n.t(" 绑定。发送绑定请求后，需对方下次登录时审批；审批前仍可仅本次使用。")
+        return I18n.t("此模块已被 ") + who + I18n.t(" 绑定。发送绑定请求后，需对方审批；审批通过前不能打开模块页面，也不能读写模块数据或执行动作。")
     }
 
     function resolveRequest(requestId, approve) {
@@ -168,7 +173,7 @@ Item {
         function onChanged() { root.maybeShowApproval() }
     }
 
-    // ---- 1. 已被他人绑定（§4.3）：发送请求 / 仅本次使用 ----
+    // ---- 1. 已被他人绑定（§4.3）：只能发送绑定请求（审批是使用前提）----
     Popup {
         id: conflictPopup
         objectName: "deviceBindingConflictPopup"
@@ -212,10 +217,10 @@ Item {
                 spacing: Theme.gap / 2
                 Item { Layout.fillWidth: true }
                 CarButton {
-                    iconName: "hourglass_empty"
+                    iconName: "close"
                     compact: true
-                    objectName: "deviceBindingUseOnce"
-                    text: I18n.t("仅本次使用")
+                    objectName: "deviceBindingDismiss"
+                    text: I18n.t("关闭")
                     onClicked: conflictPopup.close()
                 }
                 CarButton {
@@ -266,7 +271,7 @@ Item {
                 wrapMode: Text.Wrap
                 subdued: true
                 fontPixelSize: Theme.fontLabel
-                text: I18n.t("登录后可自动连接。本次仍可使用该模块，但绑定记录不会保存。")
+                text: I18n.t("访客会话不能使用模块数据，也不会保存绑定记录。请登录后由设备所有者审批。")
             }
             RowLayout {
                 Layout.fillWidth: true
@@ -313,7 +318,7 @@ Item {
                 wrapMode: Text.Wrap
                 subdued: true
                 fontPixelSize: Theme.fontCaption
-                text: I18n.t("以下用户请求绑定你名下（首位绑定）的设备。允许后，对方下次插入该设备时可自动连接。")
+                text: I18n.t("以下用户请求使用你作为设备所有者/启用管理员可管理的设备。允许后，对方下次插入该设备时可自动连接；拒绝则保持未授权。")
             }
             Flickable {
                 Layout.fillWidth: true

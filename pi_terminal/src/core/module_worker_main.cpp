@@ -58,6 +58,10 @@ public:
         stop_ = reinterpret_cast<decltype(&pi_module_stop)>(library_.resolve("pi_module_stop"));
         // 可选入口：没有导出 action 的模块不报错，只是 action 无效。
         onAction_ = reinterpret_cast<decltype(onAction_)>(library_.resolve("pi_module_action"));
+        // 可选入口：pi_module_on_transport_connected。宿主经 transportConnected op
+        // 告知实际业务 lane；缺省按 2=LAN 处理（兼容旧模块）。
+        onTransportConnected_ = reinterpret_cast<decltype(onTransportConnected_)>(
+            library_.resolve("pi_module_on_transport_connected"));
         return true;
     }
 
@@ -90,6 +94,7 @@ public:
         services_.file_request = &Worker::fileRequestCallback;
         handle_ = create_(&services_);
         if (!handle_) { qWarning() << "worker attach: create returned null"; return false; }
+        transport_ = 2;   // 宿主随后经 transportConnected 告知实际 lane
         const QByteArray json = QJsonDocument(transport).toJson(QJsonDocument::Compact);
         if (!onAttach_) return true;
         const int rc = onAttach_(handle_, json.constData());
@@ -100,8 +105,18 @@ public:
     bool data(const QByteArray &payload) {
         // 512 字节上限由宿主侧 LaneGate 先判；这里再兜一层。
         if (!handle_ || !onData_) return false;
-        return onData_(handle_, 2, reinterpret_cast<const uint8_t *>(payload.constData()),
+        // 用实际业务 lane（此前固定 2，BLE 会话的 on_data 会误报 LAN）。
+        return onData_(handle_, transport_, reinterpret_cast<const uint8_t *>(payload.constData()),
                        static_cast<uint32_t>(payload.size())) >= 0;
+    }
+
+    // 宿主告知当前业务 lane（1=BLE/2=LAN）：转给模块的
+    // pi_module_on_transport_connected，并作为后续 on_data/send_data 的 lane。
+    bool setTransport(uint8_t transport) {
+        if (transport != 1 && transport != 2) return false;
+        transport_ = transport;
+        if (handle_ && onTransportConnected_) onTransportConnected_(handle_, transport);
+        return true;
     }
 
     bool isLoaded() const { return library_.isLoaded(); }
@@ -265,6 +280,8 @@ private:
     decltype(&pi_module_on_detach) onDetach_ = nullptr;
     decltype(&pi_module_stop) stop_ = nullptr;
     int (*onAction_)(pi_module_handle_t *, const char *) = nullptr;
+    void (*onTransportConnected_)(pi_module_handle_t *, uint8_t) = nullptr;
+    uint8_t transport_ = 2;   // 缺省 2=LAN，宿主经 transportConnected 更新
     quint64 nextAppRequest_ = 1;
     QByteArray networkResponse_;
 };
@@ -372,6 +389,11 @@ int main(int argc, char **argv) {
                 } else if (op == QLatin1String("invokeAction")) {
                     const QString action = body.value("action").toString();
                     if (!worker.invokeAction(action))
+                        code = QStringLiteral("INVALID_MESSAGE");
+                } else if (op == QLatin1String("transportConnected")) {
+                    // 只接受 1(BLE)/2(LAN)；其他值按非法消息拒绝，不猜测。
+                    const int transport = body.value("transport").toInt(0);
+                    if ((transport != 1 && transport != 2) || !worker.setTransport(quint8(transport)))
                         code = QStringLiteral("INVALID_MESSAGE");
                 } else if (op == QLatin1String("stop")) {
                     worker.shutdown();

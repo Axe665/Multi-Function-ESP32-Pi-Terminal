@@ -8,6 +8,8 @@
 // 这两个值强依赖页缓存与磁盘，换台机器就翻倍，做成门禁只会得到 flaky 结果。
 #include "core/DataSchema.h"
 #include "core/ModuleDataApi.h"
+#include "security/DeviceBinding.h"
+#include "security/SessionManager.h"
 #include "security/UserDatabase.h"
 
 #include <QCoreApplication>
@@ -72,6 +74,18 @@ int main(int argc, char **argv)
     // 走 ModuleDataApi::append（含 DataSchema::validateRecord）而不是直接写库：
     // §11.2 的预算口径是「DB API 单条写入含校验」。
     ModuleDataApi api(83, QStringLiteral("bench-1"));
+    // 门控上下文（§4）：基准同样经过 ModuleUseGate 的批准检查。
+    SessionManager session(nullptr, nullptr);
+    if (session.begin(QStringLiteral("benchuser"), QByteArray(32, 'b'), false).isEmpty()) return 3;
+    DeviceBindingManager binding(dir.filePath("device-registry.db"));
+    binding.setUserDatabase(&db);
+    const QString deviceUid = QStringLiteral("0123456789abcdef0123456789abcdef");
+    QString bindError;
+    if (!binding.bindFirst(deviceUid, 83, QStringLiteral("benchuser"), QStringLiteral("Bench"),
+                           false, &bindError, QStringLiteral("bench-1"))) return 3;
+    api.setSessionManager(&session);
+    api.setDeviceBinding(&binding);
+    api.setDeviceUid(deviceUid);
     api.setDatabase(&db);
     api.setDataSchema(DataSchema::parseManifest(manifest()));
     if (!api.schemaReady()) return 3;

@@ -441,6 +441,20 @@ bool ModuleWorkerClient::invokeAction(const QString &action)
                                          {{"action", action}}));
 }
 
+bool ModuleWorkerClient::notifyTransport(int transport)
+{
+    if (transport != 1 && transport != 2) {
+        setError(QStringLiteral("INVALID_MESSAGE"));
+        return false;
+    }
+    if (!isRunning()) {
+        setError(QStringLiteral("WORKER_UNAVAILABLE"));
+        return false;
+    }
+    return writeFrame(WorkerIpc::request(nextRequestId_++, QStringLiteral("transportConnected"),
+                                         {{"transport", transport}}));
+}
+
 void ModuleWorkerClient::setError(const QString &code, const QString &message)
 {
     errorCode_ = code;

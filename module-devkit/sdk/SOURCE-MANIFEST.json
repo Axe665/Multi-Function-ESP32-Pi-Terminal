@@ -163,7 +163,7 @@
     },
     "sdk/esp32/components/module_data_service/CMakeLists.txt": {
       "source": "esp/shared/module_data_service/CMakeLists.txt",
-      "sha256": "75dea75113a2f78b847a721c49d23a6b3b73c1a11f22a5efdb6e00a0aa398f2f"
+      "sha256": "7e47b5843efab9d42913483ec25386919664adee26030915c01e5cff77543356"
     },
     "sdk/esp32/components/module_data_service/Kconfig": {
       "source": "esp/shared/module_data_service/Kconfig",
@@ -172,6 +172,10 @@
     "sdk/esp32/components/module_data_service/include/module_data_ble.h": {
       "source": "esp/shared/module_data_service/include/module_data_ble.h",
       "sha256": "0dc7d703da4faec7c6359f180e7e4b3684e6dfddd305d85374eb1113e4815c15"
+    },
+    "sdk/esp32/components/module_data_service/include/module_data_ble_auth.h": {
+      "source": "esp/shared/module_data_service/include/module_data_ble_auth.h",
+      "sha256": "f2cc924aa8969529cb9e9a997141b63de64517208bf6f8060a878690d539fe3b"
     },
     "sdk/esp32/components/module_data_service/include/module_data_ble_gatt.h": {
       "source": "esp/shared/module_data_service/include/module_data_ble_gatt.h",
@@ -183,7 +187,7 @@
     },
     "sdk/esp32/components/module_data_service/include/module_data_service.h": {
       "source": "esp/shared/module_data_service/include/module_data_service.h",
-      "sha256": "ddc4f462e6379c13f946b354328209bae1bb437f92731a9bead3af5e762bf156"
+      "sha256": "df6a396219f78f51a4270a11735a883d90c7317dcf5d88dae22bee3afa585325"
     },
     "sdk/esp32/components/module_data_service/include/module_data_tls.h": {
       "source": "esp/shared/module_data_service/include/module_data_tls.h",
@@ -197,9 +201,13 @@
       "source": "esp/shared/module_data_service/module_data_ble.c",
       "sha256": "4fb26598065b0beedf143c460bf8e94ce18b030e8d07039f4f2ee787bd86a125"
     },
+    "sdk/esp32/components/module_data_service/module_data_ble_auth.c": {
+      "source": "esp/shared/module_data_service/module_data_ble_auth.c",
+      "sha256": "ef54b765998ec43861c1548ed0e695c5281efe67ab04ae699fd602b2c5af1070"
+    },
     "sdk/esp32/components/module_data_service/module_data_ble_gatt.c": {
       "source": "esp/shared/module_data_service/module_data_ble_gatt.c",
-      "sha256": "c97966f18706ef4f76c476004dd731bc4b63a1476c960303175936350d826348"
+      "sha256": "8e6d65c53830f8afd22516c2f1c471218099091e6c0ef94b0c178bb1388e11dc"
     },
     "sdk/esp32/components/module_data_service/module_data_http_package.c": {
       "source": "esp/shared/module_data_service/module_data_http_package.c",
@@ -215,15 +223,23 @@
     },
     "sdk/esp32/components/module_data_service/module_data_service.c": {
       "source": "esp/shared/module_data_service/module_data_service.c",
-      "sha256": "21ba807bb16316aac5c2c0228bccc6c24445503330f10d7762942ce327de8154"
+      "sha256": "2f9b8a18b7530ae121a6db16be0d051776d38e392b73bfc0f640c6b270242b88"
     },
     "sdk/esp32/components/module_data_service/module_data_tls.c": {
       "source": "esp/shared/module_data_service/module_data_tls.c",
-      "sha256": "99e5c3ba7da251af2bafb927b78b6eb6433c5b1dd4182364473153ec91e481da"
+      "sha256": "fd8d8169503b08ceadf44c8880d52f247944f73481e91e8943098857febc97e5"
     },
     "sdk/esp32/components/module_data_service/module_data_wifi.c": {
       "source": "esp/shared/module_data_service/module_data_wifi.c",
-      "sha256": "1ce1d7907556a537d1bc0f0a26ba88ad7b147a93fe6ab407e3a4151ddec5a2a1"
+      "sha256": "09e489fc2c412ba03ecc91fc1b944468f530d56401ab17aa70755b1de76c4cf4"
+    },
+    "sdk/esp32/components/module_data_service/tests/run_host_tests.sh": {
+      "source": "esp/shared/module_data_service/tests/run_host_tests.sh",
+      "sha256": "df2767a45a594dbf42b9ee83c5e663865594083f70349de5cea71a27b8076fd5"
+    },
+    "sdk/esp32/components/module_data_service/tests/test_module_data_ble.c": {
+      "source": "esp/shared/module_data_service/tests/test_module_data_ble.c",
+      "sha256": "a4a1c641e4a2254e8567646a3c98b138bfd4174a4f1dd4ac66748ab13ace67c3"
     },
     "sdk/esp32/components/module_control_service/CMakeLists.txt": {
       "source": "esp/shared/module_control_service/CMakeLists.txt",

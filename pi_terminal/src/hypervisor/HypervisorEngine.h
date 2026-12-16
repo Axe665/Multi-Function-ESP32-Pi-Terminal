@@ -13,6 +13,8 @@
 #include "hypervisor/SharedStudentAdvisor.h"
 
 #include <QHash>
+#include <QSet>
+#include <functional>
 #include <memory>
 #include <QJsonObject>
 #include <QObject>
@@ -62,6 +64,18 @@ public:
     // 方案 §4.2：生产要求"按包内 schema 再验一次"；找不到包必须拒绝（fail-closed），
     // 而不是静默跳过。测试/无头联调可以关掉。
     void setRequireModuleSchema(bool required) { requireModuleSchema_ = required; }
+    // 设备访问门控（docs/design/module-ble-transport.md §4）：宿主/测试注入的
+    // 策略回调。参数依次为 subject 假名 userKey、明文 userId（无会话/夜间不知道
+    // 时可能为空，只用于按用户查询审批）、module_id、module_instance；
+    // 返回空串表示允许，否则返回稳定错误码（如 MODULE_ACCESS_REVOKED）。
+    // 未注入策略时保持旧行为（兼容既有单测与无宿主联调）；宿主应注入后试用。
+    // 记录摄取、建议生成、夜间自动建议和 db.grant 回填都按该策略过滤，且
+    // 不只按 module_id：同一模块的不同 module_instance 分别判定。
+    using AccessPolicy = std::function<QString(const QString &userKey, const QString &userId,
+                                               int moduleId, const QString &moduleInstance)>;
+    void setAccessPolicy(AccessPolicy policy) { accessPolicy_ = std::move(policy); }
+    void clearAccessPolicy() { accessPolicy_ = nullptr; }
+    bool hasAccessPolicy() const { return static_cast<bool>(accessPolicy_) || accessPolicyFromHost_; }
     bool requireHelloSignature() const { return requireHelloSignature_; }
     // 方案 §0.2/§8.3：群体分析（L2）默认关；只有宿主显式开启才产生/发送聚合。
     // 这里不做持久化：daemon 重启回到默认关，由宿主 hello 后重新下发。
@@ -194,6 +208,16 @@ private:
     // 方案 §4.2：宿主下发短时只读密钥，daemon 以 mode=ro 打开并补读 7 天。
     QJsonObject dbGrant(const QJsonObject &params, Session *session, qint64 nowMs);
     void expireGrant(qint64 nowMs, const Session *session);
+    // 访问策略辅助：返回空串=允许；requiredInstance 非空时只保留该实例的特征。
+    QString accessError(const QString &userKey, const QString &userId, int moduleId,
+                        const QString &moduleInstance) const;
+    // 主机通过 IPC access.set 推送的授权表（按 userId + module_id + instance）；
+    // 与 C++ 测试钩子 accessPolicy_ 二选一，callback 优先。
+    QJsonObject accessSet(const QJsonObject &params, Session *session);
+    FeatureSnapshot filterSnapshotForAccess(const QString &userKey, const QString &userId,
+                                            const FeatureSnapshot &snapshot,
+                                            const QString &requiredInstance,
+                                            QString *firstError) const;
     bool openAnalytics(const QString &stateDir);
     void appendAudit(const Session &session, const QString &event, int moduleId, int rows,
                      const QString &result, qint64 nowMs);
@@ -333,6 +357,14 @@ private:
     QHash<QString, QByteArray> subjectFingerprints_;
     // 方案 §8.1：出端载荷里出现身份/原始值字段即视为事故，摄入口直接拒收。
     static bool hasRawIdentityField(const QJsonObject &payload, QString *field);
+    // 访问策略回调与 subject→userId 的内存映射（不落盘；会话/设置夜间用户时写入，
+    // 仅用于夜间自动建议调用策略，重启后未登录时可能为空）。
+    AccessPolicy accessPolicy_;
+    QHash<QString, QString> userIdBySubject_;
+    // access.set 授权表：userId -> {"<module_id>|<instance>"}；instance 为空表示
+    // 该 module 的任意实例（仅用于兼容未登记 module_instance 的旧绑定）。
+    QHash<QString, QSet<QString>> accessGrants_;
+    bool accessPolicyFromHost_ = false;
     // 登记一次 subject→userId 映射，检测 64-bit 前缀碰撞。
     void registerSubject(const QString &subject, const QString &userId);
 };

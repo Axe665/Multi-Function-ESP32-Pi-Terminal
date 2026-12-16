@@ -10,12 +10,15 @@ Item {
     id:page
     // 列表模式下详情层停在屏外，必须裁剪，否则右边缘会漏一条内容。
     clip: true
-    // 十三个一级分类，名称控制在四字以内，左栏才能收窄；五个字以上要给 shortTitle。
+    // 十六个一级分类，名称控制在四字以内，左栏才能收窄；五个字以上要给 shortTitle。
     // desc 是列表模式下每行右侧的摘要（和标题同字号，不是小字）。
     // descShort 是卡片模式（两列）专用的短摘要，4–6 字：卡片文本区只有约 380px，
     // desc 那样带顿号的长句会被截。两种摘要分开维护，别拿一个去兼另一个。
     readonly property var defaultCategories: [
         {key:"network",   icon:"s_wifi",             title:I18n.t("网络"),     desc:I18n.t("WiFi、热点与连通性"), descShort:I18n.t("WiFi 与热点")},
+        // 蓝牙连接的短名放在左栏（两字），完整标题只用于列表/卡片总览。
+        {key:"bluetooth", icon:"s_bluetooth",        title:I18n.t("蓝牙连接"), desc:I18n.t("适配器、扫描与配对"), descShort:I18n.t("扫描与配对"),
+                                                      shortTitle:I18n.t("蓝牙")},
         {key:"display",   icon:"s_display_settings", title:I18n.t("显示"),     desc:I18n.t("比例、字号与语言"),   descShort:I18n.t("比例与字号")},
         {key:"personal",  icon:"s_palette",          title:I18n.t("个性化"),   desc:I18n.t("布局、壁纸与动画"),   descShort:I18n.t("壁纸与动画")},
         {key:"sound",     icon:"s_volume",           title:I18n.t("声音"),     desc:I18n.t("音量、播报与音色"),   descShort:I18n.t("音量与播报")},

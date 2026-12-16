@@ -12,6 +12,7 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QSet>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -636,8 +637,12 @@ private slots:
 
         QCOMPARE(firstOwnerOf(manager, kUidA), aliceId);
         QVERIFY(isOwnerEntry(manager, kUidA, aliceId));
-        QVERIFY2(isOwnerEntry(manager, kUidA, adminId),
-                 "管理员必须是共同首位用户，否则其他用户的申请无人可批");
+        // 新模型：管理员不写入 device_owners（不再回写 kind=admin 行）；权限按
+        // UserService 的启用管理员动态判定。旧 kind=admin 行不再作为权限依据。
+        QVERIFY2(!isOwnerEntry(manager, kUidA, adminId),
+                 "管理员不应被批量回写成 owner 行；动态判定即可");
+        QVERIFY2(manager.ownersOf(kUidA).contains(adminId),
+                 "有效所有者展示必须包含当前启用管理员");
         // 管理员自己插入该设备：算「已绑给自己」，不弹冲突。
         QCOMPARE(manager.evaluate(kUidA, 80, adminId, false).verdict,
                  DeviceBinding::Verdict::AlreadyBoundBySelf);
@@ -678,6 +683,355 @@ private slots:
             QVERIFY(DeviceBinding::validDeviceUid(QString::fromLatin1(uid)));
         }
     }
+    // 动态管理员（§4）：新管理员无需回写注册表即是有效所有者/审批者；
+    // 停用管理员立即失去审批权；旧 kind=admin 行不再算权限依据。
+    void adminsAreDynamicOwnersAndDisabledAdminsLoseAccess()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        UserService users(QDir(root.path()).filePath(QStringLiteral("users.json")));
+        const QString adminId =
+            users.createInitialAdmin(QStringLiteral("Admin"), QStringLiteral("111111"));
+        QVERIFY(!adminId.isEmpty());
+        const QString aliceId =
+            users.createUser(adminId, QStringLiteral("Alice"), QStringLiteral("222222"));
+        const QString bobId =
+            users.createUser(adminId, QStringLiteral("Bob"), QStringLiteral("333333"));
+        const QString daveId =
+            users.createUser(adminId, QStringLiteral("Dave"), QStringLiteral("444444"));
+        QVERIFY(!aliceId.isEmpty() && !bobId.isEmpty() && !daveId.isEmpty());
+
+        UserDatabase aliceDb(root.path());
+        QVERIFY(aliceDb.openForSession(aliceId, keyOf('a')));
+        DeviceBindingManager manager(
+            QDir(root.path()).filePath(QStringLiteral("device-registry.db")));
+        manager.setUserService(&users);
+        manager.setUserDatabase(&aliceDb);
+        QVERIFY(manager.bindFirst(kUidA, 80, aliceId, QStringLiteral("Alice"), false));
+
+        // 首个绑定者之后才创建的管理员（newAdmin）无需回写就是审批者。
+        const QString newAdmin =
+            users.createUser(adminId, QStringLiteral("NewAdmin"), QStringLiteral("555555"), true);
+        QVERIFY(!newAdmin.isEmpty());
+        QVERIFY(!isOwnerEntry(manager, kUidA, newAdmin));
+        QCOMPARE(manager.evaluate(kUidA, 80, newAdmin, false).verdict,
+                 DeviceBinding::Verdict::AlreadyBoundBySelf);
+        QVERIFY(manager.ownersOf(kUidA).contains(newAdmin));
+
+        QString error;
+        QVERIFY2(manager.requestAccess(kUidA, 80, bobId, QStringLiteral("Bob"), &error),
+                 qPrintable(error));
+        const auto adminPending = manager.pendingFor(newAdmin);
+        QCOMPARE(adminPending.size(), 1);
+        QVERIFY2(manager.approve(adminPending.first().id, newAdmin, &error), qPrintable(error));
+        QCOMPARE(manager.evaluate(kUidA, 80, bobId, false).verdict,
+                 DeviceBinding::Verdict::AlreadyBoundBySelf);
+
+        // 停用管理员：不再收到待审批请求，也不能审批；新管理员自动接替。
+        QVERIFY(users.disableUser(adminId, newAdmin));
+        QVERIFY2(manager.requestAccess(kUidA, 80, daveId, QStringLiteral("Dave"), &error),
+                 qPrintable(error));
+        QVERIFY(manager.pendingFor(newAdmin).isEmpty());
+        const auto davePending = manager.pendingFor(adminId);
+        QCOMPARE(davePending.size(), 1);
+        QVERIFY(!manager.approve(davePending.first().id, newAdmin, &error));
+        QCOMPARE(error, QStringLiteral("NOT_AUTHORIZED"));
+        QCOMPARE(manager.evaluate(kUidA, 80, newAdmin, false).verdict,
+                 DeviceBinding::Verdict::BoundByOther);
+        QVERIFY2(manager.approve(davePending.first().id, adminId, &error), qPrintable(error));
+        // 任一启用管理员批准后，被停用的旧管理员 approve 仍不能越权。
+        QVERIFY(!manager.revoke(davePending.first().id, newAdmin, &error));
+        QCOMPARE(error, QStringLiteral("NOT_AUTHORIZED"));
+    }
+
+    // 所有者删除策略（§4）：首所有者删除但仍有启用管理员时设备不消失；待审批
+    // 请求保留给管理员；已批准请求继续有效；不转移数据；最后一位有效所有者
+    // 删除后才释放设备。
+    void ownerDeletionKeepsDeviceWhileEnabledAdminRemains()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        UserService users(QDir(root.path()).filePath(QStringLiteral("users.json")));
+        const QString adminId =
+            users.createInitialAdmin(QStringLiteral("Admin"), QStringLiteral("111111"));
+        const QString aliceId =
+            users.createUser(adminId, QStringLiteral("Alice"), QStringLiteral("222222"));
+        const QString bobId =
+            users.createUser(adminId, QStringLiteral("Bob"), QStringLiteral("333333"));
+        const QString daveId =
+            users.createUser(adminId, QStringLiteral("Dave"), QStringLiteral("444444"));
+        QVERIFY(!adminId.isEmpty() && !aliceId.isEmpty() && !bobId.isEmpty() && !daveId.isEmpty());
+
+        UserDatabase aliceDb(root.path());
+        QVERIFY(aliceDb.openForSession(aliceId, keyOf('a')));
+        DeviceBindingManager manager(
+            QDir(root.path()).filePath(QStringLiteral("device-registry.db")));
+        manager.setUserService(&users);
+        manager.setUserDatabase(&aliceDb);
+        QVERIFY(manager.bindFirst(kUidA, 80, aliceId, QStringLiteral("Alice"), false));
+
+        QString error;
+        QVERIFY2(manager.requestAccess(kUidA, 80, bobId, QStringLiteral("Bob"), &error),
+                 qPrintable(error));
+        const auto bobPending = manager.pendingFor(aliceId);
+        QCOMPARE(bobPending.size(), 1);
+        QVERIFY2(manager.approve(bobPending.first().id, aliceId, &error), qPrintable(error));
+        QVERIFY2(manager.requestAccess(kUidA, 80, daveId, QStringLiteral("Dave"), &error),
+                 qPrintable(error));
+
+        // 删除首所有者（账户记录已从 UserService 移除，之后宿主调 release）。
+        QVERIFY(users.removeRecord(aliceId));
+        QCOMPARE(manager.releaseOwnedDevices(aliceId), 1);
+        QVERIFY2(manager.registry().value(QStringLiteral("devices")).toObject().contains(kUidA),
+                 "有启用管理员时设备不能随首所有者消失");
+        QVERIFY(!isOwnerEntry(manager, kUidA, aliceId));
+        QVERIFY(manager.ownersOf(kUidA).contains(adminId));
+        // 已批准请求继续有效。
+        QCOMPARE(manager.evaluate(kUidA, 80, bobId, false).verdict,
+                 DeviceBinding::Verdict::AlreadyBoundBySelf);
+        // 待审批请求保留给管理员。
+        const auto keptPending = manager.pendingFor(adminId);
+        QCOMPARE(keptPending.size(), 1);
+        QCOMPARE(keptPending.first().requesterUserId, daveId);
+        // 管理员是有效所有者，可直接审批。
+        QVERIFY2(manager.approve(keptPending.first().id, adminId, &error), qPrintable(error));
+        QCOMPARE(manager.evaluate(kUidA, 80, daveId, false).verdict,
+                 DeviceBinding::Verdict::AlreadyBoundBySelf);
+        // 设备不归任何个人账户“接管”：数据仍在各用户自己的库里，未发生转移。
+        QVERIFY(manager.evaluate(kUidA, 80, adminId, false).verdict
+                == DeviceBinding::Verdict::AlreadyBoundBySelf);
+
+        // 最后一位启用管理员也被删除：设备与请求释放，可重新首绑。
+        QVERIFY(users.removeRecord(adminId));
+        QVERIFY(manager.releaseOwnedDevices(adminId) >= 1);
+        QVERIFY(!manager.registry().value(QStringLiteral("devices")).toObject().contains(kUidA));
+        QCOMPARE(manager.evaluate(kUidA, 80, bobId, false).verdict,
+                 DeviceBinding::Verdict::FirstBind);
+    }
+
+    // 撤权与解绑（§4）：撤回已批准请求后立即变为 Revoked，重新批准恢复；
+    // 已批准申请者自己解绑会撤销其请求并清本机绑定。
+    void revokeAndRequesterUnbindClearApproval()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const QString path = QDir(root.path()).filePath(QStringLiteral("device-registry.db"));
+        UserDatabase ownerDb(root.path());
+        QVERIFY(ownerDb.openForSession(QStringLiteral("usera"), keyOf('a')));
+        DeviceBindingManager manager(path);
+        manager.setUserDatabase(&ownerDb);
+        QVERIFY(manager.bindFirst(kUidA, 80, QStringLiteral("usera"),
+                                  QStringLiteral("Alice"), false, nullptr,
+                                  QStringLiteral("inst-1")));
+
+        QString error;
+        QVERIFY2(manager.requestAccess(kUidA, 80, QStringLiteral("userb"),
+                                       QStringLiteral("Bob"), &error), qPrintable(error));
+        const auto pending = manager.pendingFor(QStringLiteral("usera"));
+        QCOMPARE(pending.size(), 1);
+        const QString requestId = pending.first().id;
+        QVERIFY2(manager.approve(requestId, QStringLiteral("usera"), &error), qPrintable(error));
+        QCOMPARE(manager.evaluateAccess(kUidA, 80, QStringLiteral("inst-1"),
+                                        QStringLiteral("userb"), false).verdict,
+                 DeviceBinding::AccessVerdict::Allowed);
+        QVERIFY2(manager.revoke(requestId, QStringLiteral("usera"), &error), qPrintable(error));
+        QCOMPARE(manager.requestStatus(requestId), QStringLiteral("revoked"));
+        QCOMPARE(manager.evaluateAccess(kUidA, 80, QStringLiteral("inst-1"),
+                                        QStringLiteral("userb"), false).verdict,
+                 DeviceBinding::AccessVerdict::Revoked);
+        QVERIFY(!manager.revoke(requestId, QStringLiteral("usera"), &error));
+        QCOMPARE(error, QStringLiteral("NOT_REVOCABLE"));
+        // 所有者也可以直接对已撤销请求重新批准恢复访问。
+        QVERIFY2(manager.approve(requestId, QStringLiteral("usera"), &error), qPrintable(error));
+        QCOMPARE(manager.evaluateAccess(kUidA, 80, QStringLiteral("inst-1"),
+                                        QStringLiteral("userb"), false).verdict,
+                 DeviceBinding::AccessVerdict::Allowed);
+        QVERIFY2(manager.revoke(requestId, QStringLiteral("usera"), &error), qPrintable(error));
+
+        // 重新申请 + 批准恢复访问。
+        QVERIFY2(manager.requestAccess(kUidA, 80, QStringLiteral("userb"),
+                                       QStringLiteral("Bob"), &error), qPrintable(error));
+        const auto again = manager.pendingFor(QStringLiteral("usera"));
+        QCOMPARE(again.size(), 1);
+        QVERIFY2(manager.approve(again.first().id, QStringLiteral("usera"), &error),
+                 qPrintable(error));
+        QCOMPARE(manager.evaluateAccess(kUidA, 80, QStringLiteral("inst-1"),
+                                        QStringLiteral("userb"), false).verdict,
+                 DeviceBinding::AccessVerdict::Allowed);
+
+        // 已批准申请者在本机落库，然后主动解绑：本机记录删除 + 请求置 revoked。
+        UserDatabase requesterDb(root.path());
+        QVERIFY(requesterDb.openForSession(QStringLiteral("userb"), keyOf('b')));
+        manager.setUserDatabase(&requesterDb);
+        QVERIFY2(manager.bindLocal(kUidA, 80, QStringLiteral("userb"), &error,
+                                   QStringLiteral("inst-1")), qPrintable(error));
+        QCOMPARE(requesterDb.boundDevices().size(), 1);
+        QVERIFY2(manager.unbind(kUidA, QStringLiteral("userb"), &error), qPrintable(error));
+        QVERIFY(requesterDb.boundDevices().isEmpty());
+        QCOMPARE(manager.requestStatus(again.first().id), QStringLiteral("revoked"));
+        QCOMPARE(manager.evaluateAccess(kUidA, 80, QStringLiteral("inst-1"),
+                                        QStringLiteral("userb"), false).verdict,
+                 DeviceBinding::AccessVerdict::Revoked);
+        // 首个所有者仍在，设备本身不受影响。
+        QCOMPARE(manager.evaluate(kUidA, 80, QStringLiteral("usera"), false).verdict,
+                 DeviceBinding::Verdict::AlreadyBoundBySelf);
+    }
+
+    // 授权按设备实例（deviceUid + module_instance），不是 module_id：同一设备
+    // 登记在 inst-1 时，inst-2 的所有者与已批准用户都不能使用；bindLocal 用新
+    // 实例名重建会话时更新登记作用域。
+    void authorizationIsScopedToDeviceInstance()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const QString path = QDir(root.path()).filePath(QStringLiteral("device-registry.db"));
+        UserDatabase ownerDb(root.path());
+        QVERIFY(ownerDb.openForSession(QStringLiteral("usera"), keyOf('a')));
+        DeviceBindingManager manager(path);
+        manager.setUserDatabase(&ownerDb);
+        QVERIFY(manager.bindFirst(kUidA, 80, QStringLiteral("usera"),
+                                  QStringLiteral("Alice"), false, nullptr,
+                                  QStringLiteral("inst-1")));
+        QCOMPARE(manager.evaluateAccess(kUidA, 80, QStringLiteral("inst-1"),
+                                        QStringLiteral("usera"), false).verdict,
+                 DeviceBinding::AccessVerdict::Allowed);
+        QCOMPARE(manager.evaluateAccess(kUidA, 80, QStringLiteral("inst-2"),
+                                        QStringLiteral("usera"), false).verdict,
+                 DeviceBinding::AccessVerdict::Unbound);
+
+        QString error;
+        QVERIFY2(manager.requestAccess(kUidA, 80, QStringLiteral("userb"),
+                                       QStringLiteral("Bob"), &error), qPrintable(error));
+        const auto pending = manager.pendingFor(QStringLiteral("usera"));
+        QCOMPARE(pending.size(), 1);
+        QVERIFY2(manager.approve(pending.first().id, QStringLiteral("usera"), &error),
+                 qPrintable(error));
+        QCOMPARE(manager.evaluateAccess(kUidA, 80, QStringLiteral("inst-1"),
+                                        QStringLiteral("userb"), false).verdict,
+                 DeviceBinding::AccessVerdict::Allowed);
+        QCOMPARE(manager.evaluateAccess(kUidA, 80, QStringLiteral("inst-2"),
+                                        QStringLiteral("userb"), false).verdict,
+                 DeviceBinding::AccessVerdict::Unbound);
+
+        // 所有者带新实例名落库（模块重插后会话名变化）：登记作用域更新。
+        QVERIFY2(manager.bindLocal(kUidA, 80, QStringLiteral("usera"), &error,
+                                   QStringLiteral("inst-2")), qPrintable(error));
+        QCOMPARE(manager.evaluateAccess(kUidA, 80, QStringLiteral("inst-2"),
+                                        QStringLiteral("usera"), false).verdict,
+                 DeviceBinding::AccessVerdict::Allowed);
+        QCOMPARE(manager.evaluateAccess(kUidA, 80, QStringLiteral("inst-1"),
+                                        QStringLiteral("usera"), false).verdict,
+                 DeviceBinding::AccessVerdict::Unbound);
+    }
+
+    // 门控细态：无主/未审批/待审批/已撤销/所有者不可用/禁用管理员不算。
+    void accessVerdictsCoverGateMatrix()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        UserService users(QDir(root.path()).filePath(QStringLiteral("users.json")));
+        const QString adminId =
+            users.createInitialAdmin(QStringLiteral("Admin"), QStringLiteral("111111"));
+        const QString aliceId =
+            users.createUser(adminId, QStringLiteral("Alice"), QStringLiteral("222222"));
+        const QString bobId =
+            users.createUser(adminId, QStringLiteral("Bob"), QStringLiteral("333333"));
+        const QString admin2 =
+            users.createUser(adminId, QStringLiteral("Admin2"), QStringLiteral("444444"), true);
+        QVERIFY(!adminId.isEmpty() && !aliceId.isEmpty() && !bobId.isEmpty() && !admin2.isEmpty());
+
+        UserDatabase aliceDb(root.path());
+        QVERIFY(aliceDb.openForSession(aliceId, keyOf('a')));
+        DeviceBindingManager manager(
+            QDir(root.path()).filePath(QStringLiteral("device-registry.db")));
+        manager.setUserService(&users);
+        manager.setUserDatabase(&aliceDb);
+        // 无主：未绑定设备。
+        QCOMPARE(manager.evaluateAccess(kUidA, 80, QStringLiteral("inst-1"), bobId, false).verdict,
+                 DeviceBinding::AccessVerdict::Unbound);
+        QVERIFY2(manager.bindFirst(kUidA, 80, aliceId, QStringLiteral("Alice"), false, nullptr,
+                                   QStringLiteral("inst-1")), "bindFirst failed");
+        QCOMPARE(manager.evaluateAccess(kUidA, 80, QStringLiteral("inst-1"), aliceId, false).verdict,
+                 DeviceBinding::AccessVerdict::Allowed);
+        QCOMPARE(manager.evaluateAccess(kUidA, 80, QStringLiteral("inst-1"), adminId, false).verdict,
+                 DeviceBinding::AccessVerdict::Allowed);
+        QCOMPARE(manager.evaluateAccess(kUidA, 80, QStringLiteral("inst-1"), bobId, false).verdict,
+                 DeviceBinding::AccessVerdict::NotApproved);
+        QString error;
+        QVERIFY2(manager.requestAccess(kUidA, 80, bobId, QStringLiteral("Bob"), &error),
+                 qPrintable(error));
+        QCOMPARE(manager.evaluateAccess(kUidA, 80, QStringLiteral("inst-1"), bobId, false).verdict,
+                 DeviceBinding::AccessVerdict::Pending);
+        auto pending = manager.pendingFor(admin2);
+        QCOMPARE(pending.size(), 1);
+        QVERIFY2(manager.approve(pending.first().id, admin2, &error), qPrintable(error));
+        QCOMPARE(manager.evaluateAccess(kUidA, 80, QStringLiteral("inst-1"), bobId, false).verdict,
+                 DeviceBinding::AccessVerdict::Allowed);
+        QVERIFY2(manager.revoke(pending.first().id, admin2, &error), qPrintable(error));
+        QCOMPARE(manager.evaluateAccess(kUidA, 80, QStringLiteral("inst-1"), bobId, false).verdict,
+                 DeviceBinding::AccessVerdict::Revoked);
+
+        // 所有者不可用：首个所有者账户被删除、且没有启用管理员时给出专用错误码，
+        // 而不是误报“未审批”（没人可审批）。
+        QVERIFY(users.removeRecord(aliceId));
+        QVERIFY(users.removeRecord(adminId));
+        QVERIFY(users.removeRecord(admin2));
+        // 尚未走 releaseOwnedDevices（注册表残留首所有者行）：所有者不可用。
+        // 用一个没有请求记录的用户判定，避免命中上面 bob 的已撤销状态。
+        QCOMPARE(manager.evaluateAccess(kUidA, 80, QStringLiteral("inst-1"),
+                                        QStringLiteral("stranger"), false).verdict,
+                 DeviceBinding::AccessVerdict::OwnerUnavailable);
+    }
+
+    // 给 HypervisorClient 的授权表：包含首个所有者、启用管理员与已批准申请者，
+    // 不含待审批/被停用管理员；按 module_id + instance 粒度导出。
+    void hypervisorGrantsIncludeOwnersAdminsAndApproved()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        UserService users(QDir(root.path()).filePath(QStringLiteral("users.json")));
+        const QString adminId =
+            users.createInitialAdmin(QStringLiteral("Admin"), QStringLiteral("111111"));
+        const QString aliceId =
+            users.createUser(adminId, QStringLiteral("Alice"), QStringLiteral("222222"));
+        const QString bobId =
+            users.createUser(adminId, QStringLiteral("Bob"), QStringLiteral("333333"));
+        const QString daveId =
+            users.createUser(adminId, QStringLiteral("Dave"), QStringLiteral("444444"));
+        QVERIFY(!adminId.isEmpty() && !aliceId.isEmpty() && !bobId.isEmpty() && !daveId.isEmpty());
+        UserDatabase aliceDb(root.path());
+        QVERIFY(aliceDb.openForSession(aliceId, keyOf('a')));
+        DeviceBindingManager manager(
+            QDir(root.path()).filePath(QStringLiteral("device-registry.db")));
+        manager.setUserService(&users);
+        manager.setUserDatabase(&aliceDb);
+        QVERIFY(manager.bindFirst(kUidA, 80, aliceId, QStringLiteral("Alice"), false, nullptr,
+                                   QStringLiteral("inst-1")));
+        QString error;
+        QVERIFY2(manager.requestAccess(kUidA, 80, bobId, QStringLiteral("Bob"), &error),
+                 qPrintable(error));
+        QVERIFY2(manager.requestAccess(kUidA, 80, daveId, QStringLiteral("Dave"), &error),
+                 qPrintable(error));
+        const auto pending = manager.pendingFor(aliceId);
+        QCOMPARE(pending.size(), 2);
+        for (const auto &request : pending) {
+            if (request.requesterUserId != bobId) continue;
+            QVERIFY2(manager.approve(request.id, aliceId, &error), qPrintable(error));
+        }
+        QSet<QString> keys;
+        for (const QJsonValue &value : manager.hypervisorAccessGrants()) {
+            const QJsonObject grant = value.toObject();
+            keys.insert(grant.value(QStringLiteral("user_id")).toString() + QLatin1Char('|')
+                        + QString::number(grant.value(QStringLiteral("module_id")).toInt())
+                        + QLatin1Char('|')
+                        + grant.value(QStringLiteral("instance")).toString());
+        }
+        QVERIFY(keys.contains(aliceId + QStringLiteral("|80|inst-1")));
+        QVERIFY(keys.contains(adminId + QStringLiteral("|80|inst-1")));
+        QVERIFY(keys.contains(bobId + QStringLiteral("|80|inst-1")));
+        QVERIFY(!keys.contains(daveId + QStringLiteral("|80|inst-1")));
+    }
+
 };
 
 QTEST_GUILESS_MAIN(DeviceBindingTest)

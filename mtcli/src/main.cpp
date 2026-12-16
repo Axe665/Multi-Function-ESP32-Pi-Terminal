@@ -63,6 +63,22 @@ QString tr_(const char *zh, const char *en)
     return gLang == QLatin1String("en") ? QString::fromUtf8(en) : QString::fromUtf8(zh);
 }
 
+// 访问门控错误码（§4）：mtcli 没有设备的已批准上下文时，模块数据接口默认
+// 拒绝并返回这些稳定错误码。CLI 必须把它当成“鉴权失败”明确报出来，而不是
+// 静默打印 0 行。
+bool isAccessErrorCode(const QString &code)
+{
+    return code.startsWith(QLatin1String("MODULE_ACCESS_"))
+           || code.startsWith(QLatin1String("SESSION_"));
+}
+
+QString accessDeniedText(const QString &code)
+{
+    return tr_("需要已批准的设备上下文；请先在终端里由设备所有者/启用管理员批准该模块：",
+               "requires an approved device context; ask the device owner or an enabled admin to approve this module: ")
+           + code;
+}
+
 bool isTty(FILE *f) { return ::isatty(fileno(f)) != 0; }
 
 QString ansi(const QString &text, const char *code)
@@ -827,6 +843,11 @@ int cmdModule(const QStringList &args)
                 fields.append(it.key());
         do {
             const QVariantList rows = api.query(record, QVariantMap{{QStringLiteral("limit"), limit}});
+            if (rows.isEmpty() && isAccessErrorCode(api.lastError())) {
+                err << tr_("读取模块数据被拒绝：", "module data read denied: ")
+                    << accessDeniedText(api.lastError()) << '\n';
+                return 5;
+            }
             if (gJson) {
                 QJsonArray array;
                 for (const QVariant &v : rows)
@@ -916,7 +937,9 @@ int cmdModule(const QStringList &args)
             out << tr_("已注入 ", "injected ") << result.value(QStringLiteral("inserted")).toInt()
                 << tr_(" 条", " rows") << '\n';
         } else {
-            err << tr_("注入失败：", "inject failed: ") << result.value(QStringLiteral("error")).toString() << '\n';
+            const QString errorCode = result.value(QStringLiteral("error")).toString();
+            err << tr_("注入失败：", "inject failed: ")
+                << (isAccessErrorCode(errorCode) ? accessDeniedText(errorCode) : errorCode) << '\n';
         }
         out.flush();
         return result.value(QStringLiteral("ok")).toBool() ? 0 : 6;
@@ -965,6 +988,15 @@ int cmdModule(const QStringList &args)
         }
         const QVariantList rows = api.query(schema.recordNames().value(0),
                                             QVariantMap{{QStringLiteral("limit"), 10000}});
+        if (rows.isEmpty() && isAccessErrorCode(api.lastError())) {
+            err << tr_("导出模块数据被拒绝：", "module data export denied: ")
+                << accessDeniedText(api.lastError()) << '\n';
+            if (stream != &out) {
+                file.close();
+                delete stream;
+            }
+            return 5;
+        }
         for (const QVariant &v : rows) {
             const QVariantMap row = v.toMap();
             if (format == QLatin1String("csv")) {
@@ -1507,7 +1539,9 @@ int cmdData(const QStringList &args)
             stream = new QTextStream(&file);
         }
         int exported = 0;
+        QString deniedCode;
         for (int id : {80, 83, 81, 131, 130}) {
+            if (!deniedCode.isEmpty()) break;
             QString manifestError;
             const QJsonObject manifest = findManifest(id, &manifestError);
             if (manifest.isEmpty())
@@ -1520,6 +1554,10 @@ int cmdData(const QStringList &args)
             api.setDatabase(session.session.database());
             for (const QString &record : schema.recordNames()) {
                 const QVariantList rows = api.query(record, QVariantMap{{QStringLiteral("limit"), 10000}});
+                if (rows.isEmpty() && isAccessErrorCode(api.lastError())) {
+                    deniedCode = api.lastError();
+                    break;
+                }
                 for (const QVariant &v : rows) {
                     const QVariantMap row = v.toMap();
                     *stream << QString::fromUtf8(
@@ -1532,6 +1570,11 @@ int cmdData(const QStringList &args)
         if (stream != &out) {
             file.close();
             delete stream;
+        }
+        if (!deniedCode.isEmpty()) {
+            err << tr_("导出模块数据被拒绝：", "module data export denied: ")
+                << accessDeniedText(deniedCode) << '\n';
+            return 5;
         }
         out.flush();
         if (!gJson)

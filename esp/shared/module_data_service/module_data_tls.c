@@ -2,7 +2,9 @@
 
 #include "module_tls_identity.h"
 
+#include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_system.h"
 #include "lwip/sockets.h"
 
 #include "mbedtls/ctr_drbg.h"
@@ -122,7 +124,9 @@ module_data_tls_t *module_data_tls_accept(int fd)
 
     int ret = mbedtls_ssl_setup(&tls->ssl, &s_conf);
     if (ret != 0) {
-        ESP_LOGW(TAG, "ssl_setup failed -0x%04x", -ret);
+        ESP_LOGW(TAG, "ssl_setup failed -0x%04x free=%u largest=%u", -ret,
+                 (unsigned)esp_get_free_heap_size(),
+                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
         mbedtls_ssl_free(&tls->ssl);
         free(tls);
         return NULL;

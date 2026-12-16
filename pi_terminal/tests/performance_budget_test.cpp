@@ -33,6 +33,8 @@
 #include "hypervisor/HypervisorAnalyticsStore.h"
 #include "hypervisor/RuleEngine.h"
 #include "hypervisor/ServerSideAggregator.h"
+#include "security/DeviceBinding.h"
+#include "security/SessionManager.h"
 #include "security/UserDatabase.h"
 
 using namespace hypervisor;
@@ -147,6 +149,19 @@ private slots:
         QVERIFY(db.openForSession(QStringLiteral("perfuser"), QByteArray(32, 'p')));
 
         ModuleDataApi api(83, QStringLiteral("perf-1"));
+        // 门控上下文（§4）：性能测量走真实的 ModuleUseGate 检查路径。
+        security::SessionManager session(nullptr, nullptr);
+        QVERIFY(!session.begin(QStringLiteral("perfuser"), QByteArray(32, 'p'), false).isEmpty());
+        security::DeviceBindingManager binding(dir.filePath("device-registry.db"));
+        binding.setUserDatabase(&db);
+        const QString deviceUid = QStringLiteral("0123456789abcdef0123456789abcdef");
+        QString bindError;
+        QVERIFY2(binding.bindFirst(deviceUid, 83, QStringLiteral("perfuser"),
+                                   QStringLiteral("Perf"), false, &bindError,
+                                   QStringLiteral("perf-1")), qPrintable(bindError));
+        api.setSessionManager(&session);
+        api.setDeviceBinding(&binding);
+        api.setDeviceUid(deviceUid);
         api.setDatabase(&db);
         api.setDataSchema(DataSchema::parseManifest(manifest()));
 

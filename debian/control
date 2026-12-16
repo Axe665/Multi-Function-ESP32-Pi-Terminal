@@ -39,7 +39,7 @@ Depends: ${shlibs:Depends}, ${misc:Depends},
  gstreamer1.0-plugins-bad, gstreamer1.0-plugins-ugly, gstreamer1.0-libav,
  ffmpeg, espeak-ng, speech-dispatcher, avahi-utils, udisks2, network-manager, fonts-noto-cjk,
  openjdk-17-jdk-headless, xvfb
-Recommends: sqlcipher
+Recommends: sqlcipher, bluez
 Description: Modular terminal for Raspberry Pi with ESP32 module support
  Qt 6 based kiosk terminal for the Raspberry Pi. Provides the UI,
  the PBR1 serial control plane, BLE/LAN business transport, per-user

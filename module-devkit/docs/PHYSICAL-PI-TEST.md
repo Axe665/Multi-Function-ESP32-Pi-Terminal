@@ -13,7 +13,7 @@ SDK 自动发布和编译不等于物理验收。部署人员必须逐项填写�
 - [ ] `module_devkit.py doctor` 通过
 - [ ] host 插件为 `aarch64` ELF：`file lib*.so`
 - [ ] `manifest.json`、嵌入 manifest 和签名 descriptor 一致
-- [ ] BLE 或 LAN 只选择一种，不能混用 build 目录
+- [ ] 传输变体按 `transport_mode`（LAN / BLE / 双模）分开构建，不混用 build 目录
 - [ ] 固件包来自本次签名包，未把私钥放入固件工程
 - [ ] 确认 Pi 当前已配置平台发布公钥；若沿用平台公钥，不修改 Pi。只有平台更换发布公钥时，才按发布流程更新信任配置
 
@@ -26,7 +26,8 @@ SDK 自动发布和编译不等于物理验收。部署人员必须逐项填写�
 - [ ] 主机插件加载成功，`pi_module_on_attach` 返回成功
 - [ ] 业务通道完成 token 校验和 `session_ready`
 - [ ] LAN 模式确认模块连接固定 Pi 热点，业务走 **TLS 1.2+（不是明文 TCP）**，证书指纹与 `pin_sha256` 一致
-- [ ] BLE 模式确认业务没有偷偷回退 LAN —— **预期 BLOCKED**：固件 BLE 侧只有 GATT 分片，没有宿主强制的 `0xB1‖challenge` HMAC 挑战应答，会话到不了 `session_ready`。这一项不要记成“待复验”，否则每轮都要重查一遍
+- [ ] BLE 模式确认业务走加密 BLE 链路并完成 `0xB1‖challenge` 的 HMAC 挑战应答，32 字节会话密钥经 LAN `ble_pair` 配对写入模块 NVS，会话到达 `session_ready`；没有密钥时不得明文降级
+- [ ] 双模模式确认按优先级选 lane、链路故障才回退（每次切换重新认证），token/身份/挑战响应/密钥缺失等安全失败直接报错不回退
 - [ ] 执行至少一个 action，并收到真实模块数据
 - [ ] 验证模块主动断开、主机确认、重新连接
 - [ ] 停止/卸载时无残留线程、回调或旧插件映射
@@ -35,7 +36,7 @@ SDK 自动发布和编译不等于物理验收。部署人员必须逐项填写�
 
 ```text
 模块 ID：
-传输模式：BLE / LAN
+传输模式：fixed_hotspot_lan / fixed_ble / dual_ble_first / dual_lan_first
 固件 SHA256：
 主机包 SHA256：
 Pi/Qt/终端版本：

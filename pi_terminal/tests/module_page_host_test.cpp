@@ -60,6 +60,32 @@ Item {
         QCOMPARE(host.page()->property("admin").toBool(), false);
     }
 
+    // 访问门控接入点（契约 §4；task-5 ModuleUseGate 注入）：未批准时 load 直接失败，
+    // 不创建页面、lastError 返回稳定错误码；门控放行后照常加载。
+    void moduleUseGateBlocksLoad() {
+        const QString path = dir_.filePath("Gated.qml");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("import QtQuick\nItem {}\n");
+        file.close();
+
+        ModulePageHost host;
+        QObject *model = new QObject(&host);
+        host.setModuleUseCheck([](const QString &instance, const QString &packageId) {
+            return (instance == QLatin1String("blocked") && packageId == QLatin1String("pkg"))
+                ? QStringLiteral("MODULE_ACCESS_NOT_APPROVED") : QString();
+        });
+        host.setNetworkInstance(QStringLiteral("blocked"));
+        host.setPackageId(QStringLiteral("pkg"));
+        QVERIFY(!host.load(QUrl::fromLocalFile(path), model, {}));
+        QCOMPARE(host.lastError(), QStringLiteral("MODULE_ACCESS_NOT_APPROVED"));
+        QVERIFY(!host.hasPage());
+
+        host.setNetworkInstance(QStringLiteral("allowed"));
+        QVERIFY(host.load(QUrl::fromLocalFile(path), model, {}));
+        QVERIFY(host.hasPage());
+    }
+
     void unloadDropsPage() {
         const QString path = dir_.filePath("Bare.qml");
         QFile file(path);

@@ -1,7 +1,8 @@
 // 红外护栏（module_id 81）主机插件。
 //
-// 数据面：标准 LAN 业务通道。模块固件通过 pi_module_on_data 推送 status，
-// 命令经 send_data 下发；插件不直接联网，也不读取配对文件。
+// 数据面：标准签名包 + 标准 LAN/BLE 业务会话（由宿主按 module-transport-v1
+// 建立）。模块固件通过 pi_module_on_data 推送 status，命令经 send_data 下发；
+// 插件不直接联网，不读取配对文件，也不处理设备直连字段。
 //
 // 上行：emit_event(ctx, "status", {…}) 让宿主把本轮状态交给页面（sessionModel），
 // 同时按 data_schema 走观测入库；下行：pi_module_action("enable"/"disable"/"sync")。
@@ -78,21 +79,16 @@ void pi_module_destroy(pi_module_handle_t *module) { delete module; }
 int pi_module_on_attach(pi_module_handle_t *module, const char *transport_json)
 {
     if (!module || !transport_json) return -1;
-    if (!jsonString(transport_json, "device_host").empty()) {
-        if (module->services && module->services->log)
-            module->services->log(2, "xiaotian: 设备直连已移除，只支持标准 LAN 会话");
-        return -1;
-    }
     module->pin = jsonString(transport_json, "pin_sha256");
     module->instance = jsonString(transport_json, "module_instance");
     if (module->pin.empty()) {
         if (module->services && module->services->log)
-            module->services->log(2, "xiaotian: 缺少标准 LAN 会话所需的 pin_sha256");
+            module->services->log(2, "xiaotian: 缺少标准会话所需的 pin_sha256");
         return -1;
     }
     module->attached = true;
     if (module->services && module->services->log) {
-        const std::string note = std::string("xiaotian: attach standard-lan pin=")
+        const std::string note = std::string("xiaotian: attach standard-session pin=")
             + module->pin.substr(0, 8)
             + " instance=" + module->instance;
         module->services->log(3, note.c_str());

@@ -8,17 +8,21 @@
 
 ## 能力边界（先读）
 
-这份公开 SDK 覆盖“打包、签名、验签、清单校验、明文 mock 联调”。能不能对接当前
-Pi 终端，取决于你走哪条链路 —— 三条路径的成熟度**不一样**：
+这份公开 SDK 覆盖“打包、签名、验签、清单校验、明文 mock 联调”。当前分支的传输路线以
+[docs/design/module-ble-transport.md](../docs/design/module-ble-transport.md) 为准：模块在
+`module-transport-v1` 上报四种 `transport_mode`（`fixed_hotspot_lan`、`fixed_ble`、
+`dual_ble_first`、`dual_lan_first`），宿主按模式选择 LAN 或 BLE 业务会话；双模按优先级
+切换，只对链路故障回退（每次切换重新认证，token/身份/挑战响应/密钥缺失等安全失败不回退）。
+三条路径的成熟度**不一样**：
 
 - **LAN（可通）**：`module_data_service` 已是 **TLS 1.2+ 服务端**（`module_data_tls.c`），
   自签证书 + 指纹钉扎（`pin_sha256`）+ token；证书 CN 必须等于十进制 `module_id`。
   `modules/smart-planter` 按这条跑到了 `session_ready`。
-- **BLE（走不通）**：宿主强制 **32 字节 session key + `0xB1‖challenge` HMAC 挑战应答**
-  （`pi_terminal/src/transport/BleTransport.cpp`），而固件侧只有 GATT 分片与重组
-  （`module_data_ble.c` / `module_data_ble_gatt.c`），**没有应用层认证**。
-  BLE 会话当前到不了 `session_ready`；验收时按 `BLOCKED` 记，不要留成“待复验”，
-  否则每轮验收都要重新发现一次。
+- **BLE（按契约实现）**：BLE 业务使用 **NimBLE SMP（LE Secure Connections + bonding）**，
+  GATT 写特征要求加密链路；应用层用 `0xB1‖challenge` 的 HMAC-SHA256 挑战应答证明模块持有
+  32 字节会话密钥。密钥只通过 LAN TLS 的 `ble_pair` 配对下发并存入模块 NVS，宿主按设备
+  保存在本机。验收时按实际模式确认 BLE 会话到 `session_ready`，不能用 LAN 结果替代。
+  旧版把 BLE 记为不可用的说明已过时；实际状态以当前契约与各模块的验证记录为准。
 - **`template/` 生成的工程（旧模板，不是新模块的通信参考）**：控制面仍用已过时的
   `module_control_service`，上报的 `module_config` 缺少 `pin_sha256` 与 `module_instance`。
   新模块不要照抄模板的固件控制面；参考 `modules/smart-planter` 与 `modules/xiaotian`。
@@ -36,7 +40,7 @@ Pi 终端，取决于你走哪条链路 —— 三条路径的成熟度**不一�
 | 路径 | 内容 |
 | --- | --- |
 | `module_devkit.py` | 初始化、环境检查、校验、资源整理、签名发布、准备固件嵌入包 |
-| `firmware-build.sh` | 构建指定模块工程的固定 BLE/LAN 变体，不烧录 |
+| `firmware-build.sh` | 按 `MODE`（`LAN` / `BLE` / `DUAL_BLE_FIRST` / `DUAL_LAN_FIRST`）构建传输变体，不烧录 |
 | `ai_guide.py` | 为模块生成 AI 开发上下文 |
 | `mock-device.py` | 本机回环 TCP/HTTP 模拟设备入口 |
 | `sdk/include/` | 稳定主机 C ABI 和 C++ 辅助头文件 |
@@ -51,7 +55,7 @@ Pi 终端，取决于你走哪条链路 —— 三条路径的成熟度**不一�
 - [AI coding 引导](docs/AI-CODING-GUIDE.md)
 - [物理 Pi 验收清单](docs/PHYSICAL-PI-TEST.md)
 - [SDK 与正式 ESP 源码的维护关系](docs/MAINTENANCE.md)
-- [设备直连模块（历史文档，组件已删除）](docs/DEVICE-DIRECT.md)
+- [BLE / LAN 传输路线与 BLE 数据面加密契约](../docs/design/module-ble-transport.md)
 - [智能盆栽完整示例](../modules/smart-planter/README.md)（示例工程在主仓库 `modules/`）
 - [智能盆栽已测/未测范围](../modules/smart-planter/VALIDATION.md)
 - [简体中文LCD布局与颜色传输](../modules/smart-planter/esp/components/ui_env/LCD-DESIGN.md)
@@ -147,11 +151,15 @@ BLE 可以不带这一项。
 `token` 不在这帧里：它只在宿主 profile 与固件 Kconfig 两处手工对齐，不一致时
 固件同样静默丢弃 `session_open`。
 
-`business_adapter` 与 `https_port` 是已移除的设备直连字段，新模块不得上报。桥板对
-`module_instance`、`package_available` 等仍做结构性校验（类型、长度、字符集），不校验取值；
-实例前缀可以自定，但 `module_instance` 必须与数据面逐字一致。只有 `transport_mode` 与
-`package_transport` 是协议级枚举，必须与树莓派侧 `TransportPolicy::applyModuleConfig()` 一致
-（`fixed_ble`/`fixed_hotspot_lan` × `data`/`hotspot_lan`/`http`）。
+`business_adapter` 与 `https_port` 是已从生产实现与桥板移除的设备直连字段，新模块不得上报
+（桥板已不再解析或转发它们）。桥板对 `module_instance`、`boot_id`、`ble_name`、`ble_address`、
+`ble_key_ready`、`lan_address`、`lan_port`、`package_available` 等字段做结构性校验（类型、长度、
+字符集/基本格式），不限定产品取值；实例前缀可以自定，但 `module_instance` 必须与数据面逐字
+一致。只有 `transport_mode` 与 `package_transport` 是协议级枚举，必须与树莓派侧
+`TransportPolicy::applyModuleConfig()` 一致
+（`fixed_hotspot_lan`/`fixed_ble`/`dual_ble_first`/`dual_lan_first`
+× `data`/`hotspot_lan`/`http`）。BLE/双模模式还须按契约上报 `boot_id`、`ble_name`、
+`ble_address`、`ble_key_ready`，拿到 LAN 地址后上报 `lan_address`/`lan_port`。
 
 模块没自报的字段桥板会兜底：`module_id` 回退编译期配置、`module_instance` 回退
 `CONFIG_PBRIDGE_INSTANCE`；任何**出现但格式非法**的可选字段会让整帧被拒，不会把半截配置传下去。
@@ -255,9 +263,9 @@ export PI_MODULE_PACKAGE_DIR=/path/to/embedded
 
 ## 平台规则与边界
 
-- 控制面走 LinkIt/PBR1；业务走固定 Pi 热点 LAN（TLS 1.2+ + 证书指纹 + token），
-  不跨模式回退。BLE 的分片通道已实现，但应用层（`0xB1` 挑战应答）固件侧尚未实现，
-  当前不可用于业务。
+- 控制面走 LinkIt/PBR1；业务按 `transport_mode` 走 LAN（TLS 1.2+ + 证书指纹 + token）或
+  BLE（NimBLE SMP 加密链路 + `0xB1` 挑战应答 + LAN 配对下发密钥）。双模只对链路故障按优先级
+  回退，每次切换重新认证；安全/身份类失败不回退。验收按模块声明的实际模式逐项确认。
 - `attach` 不是业务就绪；TLS 握手、证书指纹比对、token、序号及 `session_ready`
   全部通过才算建立会话。
 - 沿用 Pi 当前发布公钥时无须修改 Pi 配置；包须由匹配私钥签名。SDK不自带私钥，不能凭公钥生成匹配私钥。

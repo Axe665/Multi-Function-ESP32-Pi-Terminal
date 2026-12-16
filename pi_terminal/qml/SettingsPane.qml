@@ -91,7 +91,7 @@ Item {
             boundsBehavior: Flickable.StopAtBounds
             // 不放滚动条：Qt 的 ScrollBar 即使把 contentItem 压到 4px，控件本身
             // 仍按主题的 implicitWidth 占位，在一栏本来就很窄的分类列表上很吃空间。
-            // 13 项超出可视区的部分靠拖动/滚轮访问；左栏底部加了渐隐提示「下面还有」。
+            // 16 项超出可视区的部分靠拖动/滚轮访问；左栏底部加了渐隐提示「下面还有」。
             ScrollBar.vertical: null
 
             delegate: Item {
@@ -151,7 +151,7 @@ Item {
             }
         }
 
-            // 底部渐隐：13 个分类在 1024×600 下放不下，2px 指示条太弱。
+            // 底部渐隐：16 个分类在 1024×600 下放不下，2px 指示条太弱。
             // 只在还能往下滚时出现，滚到底自动消失。
             Rectangle {
                 anchors.left: parent.left

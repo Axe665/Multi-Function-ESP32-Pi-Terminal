@@ -6,15 +6,11 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_log.h"
-#include "esp_mac.h"
-#include <stdio.h>
 #include <string.h>
-
-extern char data_pin[65];
 
 static portMUX_TYPE mux=portMUX_INITIALIZER_UNLOCKED;
 static xt_pogo_status_t snapshot;
-static char transport_config[256];
+static xt_pogo_transport_builder_t transport_builder;
 
 xt_pogo_status_t xt_pogo_snapshot(void) {
     portENTER_CRITICAL(&mux); xt_pogo_status_t out=snapshot; portEXIT_CRITICAL(&mux);
@@ -48,7 +44,12 @@ static void pump(void *arg) {
         }
         TickType_t now=xTaskGetTickCount();
         if(wired&&(!last||now-last>=pdMS_TO_TICKS(1000))) {
-            send(0x03,transport_config);
+            /* 每帧按当前状态重建：LAN 地址、BLE 会话密钥是否就绪都要反映
+             * 最新的运行状态，不能延用启动时的快照。 */
+            char config[512];
+            const size_t config_length = transport_builder ? transport_builder(config,sizeof(config)) : 0;
+            if(config_length>0&&config_length<sizeof(config)) send(0x03,config);
+            else ESP_LOGW("XT_POGO","transport config unavailable; cmd=0x03 skipped");
             /* 配置帧发完必须留间隔，不能紧接着发心跳：桥板侧 v2.1 解析器只有一个
              * 接收槽（g_v21_rx_frame），一次读到「配置帧+心跳」两帧时后一帧会把前一帧
              * 覆盖掉，配置帧永远到不了上层，表现为 attached=0 / config_valid=0。
@@ -59,20 +60,13 @@ static void pump(void *arg) {
         vTaskDelay(pdMS_TO_TICKS(5));
     }
 }
-esp_err_t xt_pogo_start(void) {
-    uint8_t mac[6];
-    esp_err_t result=esp_read_mac(mac,ESP_MAC_WIFI_STA); if(result!=ESP_OK)return result;
-    // 标准模块只上报标准传输字段；旧的直连字段已从宿主生产实现移除。
-    // pin_sha256 是标准 LAN 会话的信任锚。
-    int length=snprintf(transport_config,sizeof(transport_config),
-        "{\"schema\":\"module-transport-v1\",\"transport_mode\":\"fixed_hotspot_lan\","
-        "\"package_transport\":\"data\",\"pin_sha256\":\"%s\","
-        "\"module_instance\":\"xiaotian-%02x%02x%02x%02x%02x%02x\"}",data_pin,mac[0],mac[1],mac[2],mac[3],mac[4],mac[5]);
-    if(length<=0||length>=(int)sizeof(transport_config))return ESP_ERR_INVALID_SIZE;
+esp_err_t xt_pogo_start(xt_pogo_transport_builder_t builder) {
+    if(!builder) return ESP_ERR_INVALID_ARG;
+    transport_builder=builder;
     // Release through an input, never drive DET high against an attached peer.
     gpio_config_t det={.pin_bit_mask=1ULL<<POGO_PIN_DET,.mode=GPIO_MODE_INPUT,
         .pull_up_en=GPIO_PULLUP_DISABLE,.pull_down_en=GPIO_PULLDOWN_DISABLE,.intr_type=GPIO_INTR_DISABLE};
-    result=gpio_config(&det); if(result!=ESP_OK) return result;
+    esp_err_t result=gpio_config(&det); if(result!=ESP_OK) return result;
     vTaskDelay(pdMS_TO_TICKS(1200)); // Existing bridge's removal debounce is about 1s.
     result=gpio_set_level(POGO_PIN_DET,0); if(result!=ESP_OK) return result;
     result=gpio_set_direction(POGO_PIN_DET,GPIO_MODE_OUTPUT); if(result!=ESP_OK) return result;

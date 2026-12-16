@@ -67,7 +67,7 @@
 | 计算器 / 便签 / 画图 | 计算器历史、便签富文本、画图工具 | 源码与界面回归 |
 | 天气 | 多数据源降级链；校时/刷新设置 | [天气说明](../weather.md) |
 | 时间 | 时钟、世界时钟、计时器、秒表、闹钟、整点报时 | [时间说明](../time-tools.md) |
-| 设置 | 15 个分类，含网络、显示、个性化、声音、时间、天气、浏览器、用户、智能建议、安全、数据、开发者、电池、设备与模块、关于本机 | [设置设计规范](../design/settings-design-system.md) |
+| 设置 | 16 个分类，含网络、蓝牙连接、显示、个性化、声音、时间、天气、浏览器、用户、智能建议、安全、数据、开发者、电池、设备与模块、关于本机 | [设置设计规范](../design/settings-design-system.md) |
 | 用户与权限 | 多用户、PIN、恢复码、锁屏、访客、安全状态与数据管理 | 源码与 `login_lock_user_pages` 等测试 |
 | 桌宠 | 彩蛋功能；角色、大小、画质与动作 | [桌宠入口](../../README-Arkpets.md) · [实现说明](../arkpets-local.md) |
 | 性能与渲染 | 双槽背景模糊缓存、普通/节能渲染模式 | [性能总纲](../performance.md) · [模糊设计](../blur-performance.md) |
@@ -78,10 +78,10 @@
 
 | 目录 | 名称 | ID | 形态 | 传输 |
 |---|---|---:|---|---|
-| `smart-planter` | 智能盆栽 · 环境看板 | 80 | 完整双端（ESP + 主机 + QML） | 固定 Pi 热点 LAN |
-| `xiaotian` | 啸天红外护栏 | 81 | 完整双端 | 固定 Pi 热点 LAN |
-| `blood-pressure` | 血压读数 | 83 | 仅主机（无 ESP 固件） | 固定 Pi 热点 LAN |
-| `bed-sensor` | 床边守护 | 84 | 完整双端 | BLE |
+| `smart-planter` | 智能盆栽 · 环境看板 | 80 | 完整双端（ESP + 主机 + QML） | 可构建 LAN/BLE/双模变体（示例默认 LAN） |
+| `xiaotian` | 啸天红外护栏 | 81 | 完整双端 | 可构建 LAN/BLE/双模变体（示例默认 LAN） |
+| `blood-pressure` | 血压读数 | 83 | 仅主机（无 ESP 固件） | LAN |
+| `bed-sensor` | 床边守护 | 84 | 完整双端 | 旧 BLE 演示（未按当前契约改造） |
 
 唯一权威的模块命名与身份表是 [MODULES.md](../../MODULES.md)。`planter-fake` 只是桌面演示，不接传感器。
 
@@ -108,7 +108,7 @@ flowchart LR
 ```
 
 - **控制面**：Pi 经控制桥用 PBR1 / LinkIt 识别模块、交换连接与控制事件；不承载业务数据或插件包载荷。
-- **数据面**：模块按配置固定为 BLE-only 或 LAN-only，不静默回退。LAN 走固定热点 / TLS 1.2+ / TCP 4580。宿主侧 `BleTransport` 已有 `0xB1` 挑战-应答并接入连接管理；模块固件侧尚未补齐该应用层实现，真机 BLE 也未验收，所以 BLE 业务面不能算完成。
+- **数据面**：模块在 `module-transport-v1` 上报 `transport_mode`（`fixed_hotspot_lan`、`fixed_ble`、`dual_ble_first`、`dual_lan_first`）。LAN 走固定热点 / TLS 1.2+ / TCP 4580；BLE 按契约使用 NimBLE SMP 加密链路、`0xB1` 挑战-应答与经 LAN `ble_pair` 下发的 32 字节会话密钥。只有双模按优先级对链路故障回退，每次切换重新认证，安全/身份类失败不回退。路线契约见 [module-ble-transport.md](../design/module-ble-transport.md)。
 - **模块包**：固件内嵌签名包，Pi 通过 `package_get` 下载、验签后安装；包传输路径不改变模块业务通道。
 - **宿主内部**：主程序为每个会话启动 `orange-pi-worker@<session>.service`，worker 在沙箱里用 `QLibrary` 加载模块 `.so`；`libterminal_*` 是随主程序启动的内置共享库，二者生命周期不同。
 - **就绪条件**：身份、认证、协议/序号和 `session_ready` 都通过；插上触点、串口打开或端口监听都不算业务就绪。

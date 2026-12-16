@@ -365,8 +365,11 @@ void HypervisorClient::ensureProcess()
     // 优先跟随系统级部署的 state dir（若存在且可读），否则退回用户级默认。
     QString stateDir = hypervisor::DeviceIdentity::defaultStateDir();
     const QString systemStateDir = QStringLiteral("/var/lib/orange-pi-terminal");
-    if (QFileInfo::exists(systemStateDir + QStringLiteral("/device-salt")))
-        stateDir = systemStateDir;
+    // 只有当前用户真的能读系统级 device-salt（systemd 服务以 root/mt-hypervisor 组
+    // 运行时是 0600 root:mt-hypervisor）才跟系统 state dir 对齐；仅 exists() 为真
+    // 但在用户会话不可读时，spawn 出来的用户 daemon 会因读不到 salt 而无法签名 hello。
+    const QFileInfo systemSalt(systemStateDir + QStringLiteral("/device-salt"));
+    if (systemSalt.exists() && systemSalt.isReadable()) stateDir = systemStateDir;
     process_->setArguments({QStringLiteral("--socket"), socketPath_,
                             QStringLiteral("--outbox"), outbox,
                             QStringLiteral("--state-dir"), stateDir});
@@ -541,6 +544,7 @@ void HypervisorClient::sendHello()
             refreshHealth();
             startHelloRefresh();
             flushPendingRecords();
+            sendAccessGrants();
             sendDbGrant();
             // 登录/重连成功后立刻回显当前用户的历史建议；否则助手里历史为空，
             // 必须等用户点一次「生成建议」或手动刷新才发现数据还在。
@@ -674,6 +678,31 @@ void HypervisorClient::scheduleDailyRenewalCheck()
         });
     }
     renewalTimer_->start(24LL * 60 * 60 * 1000);
+}
+
+void HypervisorClient::setAccessGrantsProvider(std::function<QJsonArray()> provider)
+{
+    accessGrantsProvider_ = std::move(provider);
+    if (helloDone_ && connected_) sendAccessGrants();
+}
+
+void HypervisorClient::refreshAccessGrants()
+{
+    if (helloDone_ && connected_) sendAccessGrants();
+}
+
+void HypervisorClient::sendAccessGrants()
+{
+    if (!helloDone_ || !connected_ || !accessGrantsProvider_) return;
+    const QJsonArray grants = accessGrantsProvider_();
+    QJsonObject params;
+    params.insert(QStringLiteral("grants"), grants);
+    sendRequest(QStringLiteral("access.set"), params, [](const QJsonObject &response) {
+        if (response.value(QStringLiteral("ok")).toBool()) return;
+        const QString code = response.value(QStringLiteral("error")).toObject()
+                                 .value(QStringLiteral("code")).toString();
+        qWarning("hypervisor client: access.set failed: %s", qPrintable(code));
+    });
 }
 
 void HypervisorClient::sendDbGrant()

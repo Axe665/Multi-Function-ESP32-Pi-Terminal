@@ -189,10 +189,6 @@ Item {
     property string adminTargetId: ""
     property string adminTargetDisplayName: ""
 
-    // 删除账户的一次待确认：PIN 已经验过，等确认弹窗点头才真正动手。
-    property bool pendingDeleteIsSelf: false
-    property string pendingDeleteName: ""
-
     // 「添加用户」表单默认收起，点按钮再展开（测试会直接改这个属性）。
     property bool addUserOpen: false
     // 清空数据前的 PIN 重验是异步的：PBKDF2 交给 KdfClient 子进程，界面不再冻结。
@@ -658,46 +654,26 @@ Item {
         adminDeleteDialog.open()
     }
 
-    // 第一段：只验 PIN。验过才开二次确认，PIN 错就地报错，不让人先点两层再失败。
+    // 删除入口本身已经带 PIN 输入、目标显示名（管理员删他人）与 5 秒冷静期，
+    // 不再叠加第二层「确认删除账户？」弹窗（重复提示，且旧文案误导为会删除
+    // 设备归属）。这里直接执行并就地显示失败原因。
     function confirmOwnDelete() {
-        if (!sessionManager.verifyPin(selfDeletePin.text)) {
-            selfDeleteError.text = page.deleteErrorText("AUTH_FAILED")
+        selfDeleteError.text = ""
+        const wasLastAdmin = page.lastAdmin
+        const code = sessionManager.deleteOwnAccount(selfDeletePin.text)
+        if (code === "") {
+            // 账户已删；注册表为空时宿主拉起首次开机向导，但会先过等待层。
+            page.keyboardDismissed()
+            selfDeletePin.text = ""
+            selfDeleteDialog.close()
+            page.accountDeleted(wasLastAdmin)
             return
         }
-        selfDeleteError.text = ""
-        page.pendingDeleteIsSelf = true
-        page.pendingDeleteName = sessionManager.activeDisplayName
-        deleteConfirm.open()
+        selfDeleteError.text = page.deleteErrorText(code)
     }
 
     function confirmAdminDelete() {
-        if (!sessionManager.verifyPin(adminPin.text)) {
-            adminDeleteError.text = page.deleteErrorText("AUTH_FAILED")
-            return
-        }
         adminDeleteError.text = ""
-        page.pendingDeleteIsSelf = false
-        page.pendingDeleteName = page.adminTargetDisplayName
-        deleteConfirm.open()
-    }
-
-    // 第二段：确认弹窗点头之后才真正删。
-    function executeDelete() {
-        deleteConfirm.close()
-        if (page.pendingDeleteIsSelf) {
-            const wasLastAdmin = page.lastAdmin
-            const code = sessionManager.deleteOwnAccount(selfDeletePin.text)
-            if (code === "") {
-                // 账户已删；注册表为空时宿主拉起首次开机向导，但会先过等待层。
-                page.keyboardDismissed()
-                selfDeletePin.text = ""
-                selfDeleteDialog.close()
-                page.accountDeleted(wasLastAdmin)
-                return
-            }
-            selfDeleteError.text = page.deleteErrorText(code)
-            return
-        }
         const removedName = page.adminTargetDisplayName
         const code = sessionManager.deleteUser(adminPin.text, page.adminTargetId,
                                                adminConfirmName.text)
@@ -1973,76 +1949,6 @@ Item {
         onTriggered: page.finalizeOperation()
     }
 
-    // 删除账户的二次确认：PIN 已经验过，这里是最后一道门。
-    Popup {
-        id: deleteConfirm
-        objectName: "deleteAccountConfirm"
-        parent: Overlay.overlay
-        // 键盘可见时上移，避免弹窗里的输入框被挡。
-        x: parent ? (parent.width - width) / 2 : 0
-                y: page.dialogY(deleteConfirm)
-        modal: true
-        dim: true
-        closePolicy: Popup.NoAutoClose
-        Overlay.modal: Rectangle {
-            color: Qt.rgba(Theme.background.r, Theme.background.g, Theme.background.b, 0.55)
-        }
-        padding: Theme.gap
-        width: Math.min(460 * Theme.scaleFactor, (parent ? parent.width : 800) - Theme.gap * 4)
-        background: Rectangle {
-            radius: Theme.shapeLarge
-            color: Theme.surface
-            border.color: Theme.outline
-            border.width: 1
-        }
-        contentItem: Loader {
-            active: deleteConfirm.opened
-            sourceComponent: Component {
-                ColumnLayout {
-                    spacing: Theme.gap / 2
-                    CarText {
-                        Layout.fillWidth: true
-                        text: I18n.t("确认删除账户？")
-                        fontPixelSize: Theme.fontGroup; font.weight: Font.DemiBold
-                        color: Theme.foreground
-                    }
-                    CarText {
-                        Layout.fillWidth: true
-                        text: page.pendingDeleteName
-                        fontPixelSize: Theme.fontState
-                        color: Theme.foreground
-                        wrapMode: Text.WordWrap
-                    }
-                    CarText {
-                        Layout.fillWidth: true
-                        text: I18n.t("账户及其绑定数据会被永久删除，无法恢复。")
-                        color: Theme.warning
-                        fontPixelSize: Theme.fontGroup
-                        wrapMode: Text.WordWrap
-                    }
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: Theme.gap / 2
-                        Item { Layout.fillWidth: true }
-                        IconButton {
-                            objectName: "deleteConfirmCancel"
-                            onClicked: deleteConfirm.close()
-                            label: I18n.t("取消")
-                            iconName: "s_close"
-                        }
-                        IconButton {
-                            objectName: "deleteConfirmAccept"
-                            onClicked: page.executeDelete()
-                            label: I18n.t("永久删除")
-                            iconName: "s_trash"
-                        }
-                        Item { Layout.fillWidth: true }
-                    }
-                }
-            }
-        }
-    }
-
     Popup {
         id: purgeConfirm
         objectName: "purgeConfirmDialog"
@@ -2316,6 +2222,13 @@ Item {
             }
             CarText {
                 Layout.fillWidth: true
+                text: I18n.t("设备与请求影响：待审批请求保留给管理员，已批准的授权继续有效；若你删除后设备还有启用的管理员，设备仍由管理员管理，否则设备可被其他用户重新绑定。不会转移你的个人数据。")
+                color: Theme.warning
+                fontPixelSize: Theme.fontDesc
+                wrapMode: Text.WordWrap
+            }
+            CarText {
+                Layout.fillWidth: true
                 text: I18n.t("已导出的备份和 USB 备份不会被删除。")
                 color: Theme.warning
                 fontPixelSize: Theme.fontDesc
@@ -2393,7 +2306,6 @@ Item {
             selfDeleteError.text = ""
         }
         // 上一级弹窗被关掉时，二次确认不能留在屏幕上。
-        onClosed: deleteConfirm.close()
     }
 
     // ---- 管理员账户管理：二级页，只列启用账户，不含自己 ----
@@ -2565,6 +2477,13 @@ Item {
             }
             CarText {
                 Layout.fillWidth: true
+                text: I18n.t("设备与绑定请求不随账户消失：待审批请求保留给管理员，已批准的授权继续有效；若删除的是首个所有者但终端仍有启用管理员，设备仍由管理员管理，否则设备可被重新绑定。不会转移该账户的个人数据。")
+                color: Theme.warning
+                fontPixelSize: Theme.fontDesc
+                wrapMode: Text.WordWrap
+            }
+            CarText {
+                Layout.fillWidth: true
                 text: I18n.t("已导出的备份和 USB 备份不会被删除。")
                 color: Theme.warning
                 fontPixelSize: Theme.fontDesc
@@ -2636,7 +2555,6 @@ Item {
             adminConfirmName.text = ""
             adminDeleteError.text = ""
         }
-        onClosed: deleteConfirm.close()
     }
 
 

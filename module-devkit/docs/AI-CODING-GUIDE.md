@@ -1,6 +1,6 @@
 # AI 模块开发引导组件
 
-> **当前模块实现口径**：参考 `modules/smart-planter` 和 `modules/xiaotian`。设备直连和宿主预装包已从生产实现移除；`template/` 只是旧骨架，固件控制面仍使用过时的 `module_control_service`，不要照抄。当前规则见 `docs/module-package-model.md`。
+> **当前模块实现口径**：参考 `modules/smart-planter` 和 `modules/xiaotian`。设备直连和宿主预装包已从生产实现移除；`template/` 只是旧骨架，固件控制面仍使用过时的 `module_control_service`，不要照抄。当前规则见 `docs/module-package-model.md`，传输路线（四种 `transport_mode` 与 BLE/LAN 契约）见 [module-ble-transport.md](../../docs/design/module-ble-transport.md)。
 
 本文件是给 AI coding 工具的操作契约。把整个 `module-devkit/` 目录提供给 AI，并让它先阅读本文件，再修改模块工程。
 
@@ -16,7 +16,7 @@
 2. 生成主机插件、QML 页面和 manifest；
 3. 生成 ESP32-S3 固件业务逻辑；
 4. 使用 LinkIt SDK 与 `module_data_service`；不要使用已过时的 `module_control_service`；
-5. 构建主机 ARM64 插件和 BLE/LAN 固件；
+5. 构建主机 ARM64 插件与对应传输模式的固件（LAN / BLE / 双模）；
 6. 使用平台现有签名私钥生成可信包；
 7. 运行模拟测试；
 8. 生成物理 Pi 验收清单并指导逐项测试。
@@ -28,8 +28,10 @@
 - 不把 `send_control` 当业务数据通道。**方向别写反**：上行（模块 → 宿主）用
   `emit_event` / `publish_event`，固件侧是 `module_data_service_publish`；
   下行（宿主 → 模块）才是 `send_data`，模块在 `pi_module_on_data` 里收。
-- LAN 模式只连接固定 Pi 热点；不自动回退 BLE。
-- BLE/LAN 使用独立 build 目录。
+- 传输模式按 `module-transport-v1` 的 `transport_mode` 分四种：`fixed_hotspot_lan`、`fixed_ble`、
+  `dual_ble_first`、`dual_lan_first`。只有双模按优先级对链路故障回退；每次切换重新认证，
+  token、证书/身份、挑战响应、密钥缺失等安全失败不回退。
+- 不同传输模式使用独立 build 目录。
 - 不把编译成功说成物理验收成功。
 - 不烧录、不重启 Pi 服务，除非开发者明确确认目标设备和操作。
 - `pi_module_stop()` 必须停止线程、定时器、回调和异步发送。
@@ -277,7 +279,7 @@ AI 必须打开 `PHYSICAL-PI-TEST.md`，逐项询问开发者并记录：
 
 - 控制桥 attach；
 - `module-transport-v1`；
-- 固定 Pi 热点或 BLE；
+- 模块声明的传输模式（LAN、BLE 或双模）与实际业务通道一致；
 - token/session_ready；
 - 真实命令和数据；
 - 断开/重连；

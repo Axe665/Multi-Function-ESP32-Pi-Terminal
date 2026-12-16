@@ -50,7 +50,7 @@ add_library(OrangePi::ModuleSDK ALIAS pi_module_sdk)
 set_target_properties(pi_module_sdk PROPERTIES EXPORT_NAME ModuleSDK)
 target_include_directories(pi_module_sdk INTERFACE $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/modules/api> $<INSTALL_INTERFACE:include/orange-pi-terminal>)
 target_compile_features(pi_module_sdk INTERFACE cxx_std_17)
-find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Network Concurrent StateMachine Bluetooth SerialPort)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Network Concurrent StateMachine Bluetooth SerialPort DBus)
 if(TERMINAL_BUILD_GUI)
     find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Qml Quick QuickControls2 OpenGL WebEngineQuick WebEngineWidgets WebEngineCore QuickWidgets WebChannel Svg PrintSupport Multimedia TextToSpeech)
     find_package(Qt6 6.5 REQUIRED COMPONENTS ShaderTools)
@@ -213,13 +213,27 @@ if(TERMINAL_SECURITY_HAVE_MBEDTLS)
     target_link_libraries(terminal_security PUBLIC ${MBEDTLS_CRYPTO_LIBRARY} ${MBEDTLS_X509_LIBRARY})
 endif()
 
+# BlueZ D-Bus 后端（蓝牙设置页 + 传输层 ensurePaired 共用）。
+# 独立共享库：传输层（terminal_transports / terminal_core_base）与 QML 注册
+# （terminal_ui）必须拿到同一个 BluetoothManager::instance()，静态库会被各自
+# 链接成多份单例。只依赖 QtDBus，不引入 QML/Quick。
+add_library(terminal_bluetooth SHARED
+    src/bluetooth/BluetoothManager.cpp src/bluetooth/BluetoothManager.h
+    src/bluetooth/BlueZAgent.cpp src/bluetooth/BlueZAgent.h
+    src/bluetooth/BlueZModel.cpp src/bluetooth/BlueZModel.h
+    src/bluetooth/BlueZSignalReceiver.cpp src/bluetooth/BlueZSignalReceiver.h
+    src/bluetooth/BlueZWire.cpp src/bluetooth/BlueZWire.h)
+target_include_directories(terminal_bluetooth PUBLIC src)
+target_link_libraries(terminal_bluetooth PUBLIC Qt6::Core Qt6::DBus)
+target_compile_options(terminal_bluetooth PRIVATE -Wall -Wextra -Wpedantic)
+
 add_library(terminal_transports STATIC
     src/transport/TransportBase.h
     src/transport/PogoControlTransport.cpp src/transport/PogoControlTransport.h
     src/transport/BleTransport.cpp src/transport/BleTransport.h
     src/transport/HotspotLanTransport.cpp src/transport/HotspotLanTransport.h)
 target_include_directories(terminal_transports PUBLIC src)
-target_link_libraries(terminal_transports PUBLIC terminal_protocol terminal_i18n Qt6::Core Qt6::Network Qt6::Bluetooth Qt6::SerialPort)
+target_link_libraries(terminal_transports PUBLIC terminal_protocol terminal_i18n terminal_bluetooth Qt6::Core Qt6::Network Qt6::Bluetooth Qt6::SerialPort)
 target_compile_options(terminal_transports PRIVATE -Wall -Wextra -Wpedantic)
 
 # 联网门控：只依赖 Qt Core，单独成一个库，这样 terminal_music / terminal_system /
@@ -370,7 +384,7 @@ target_include_directories(terminal_core_base PUBLIC src src/modules/api)
 # build-info.h 由 build_info 目标生成（build 日期），只给需要它的源码用。
 target_include_directories(terminal_core_base PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 add_dependencies(terminal_core_base build_info)
-target_link_libraries(terminal_core_base PUBLIC terminal_gate terminal_transports terminal_security terminal_routing terminal_hypervisor terminal_schema Qt6::Core Qt6::Network Qt6::StateMachine)
+target_link_libraries(terminal_core_base PUBLIC terminal_gate terminal_transports terminal_security terminal_routing terminal_hypervisor terminal_schema terminal_bluetooth Qt6::Core Qt6::Network Qt6::StateMachine)
 target_compile_definitions(terminal_core_base PRIVATE PI_PACKAGE_TOOL="${CMAKE_INSTALL_PREFIX}/libexec/orange-pi-terminal/package_tool.py")
 target_compile_definitions(terminal_core_base PRIVATE PI_MODULE_INSTALL_HELPER="${CMAKE_INSTALL_PREFIX}/libexec/orange-pi-terminal/module_install_helper.py")
 # helper / package_tool 的绝对路径在**配置期**就烘焙进二进制，polkit 策略同理。
@@ -536,7 +550,7 @@ qt_add_library(terminal_ui SHARED
     src/ui/GstVideoItem.cpp src/ui/GstVideoItem.h)
 target_compile_definitions(terminal_ui PRIVATE ARKPETS_CONVERTER_SOURCE="${CMAKE_CURRENT_SOURCE_DIR}/tools/arkpets")
 target_include_directories(terminal_ui PUBLIC src)
-target_link_libraries(terminal_ui PUBLIC Qt6::Quick Qt6::Qml PRIVATE terminal_vlc Qt6::QuickControls2 Qt6::OpenGL Qt6::Network terminal_i18n)
+target_link_libraries(terminal_ui PUBLIC Qt6::Quick Qt6::Qml PRIVATE terminal_vlc terminal_bluetooth Qt6::QuickControls2 Qt6::OpenGL Qt6::Network terminal_i18n)
 # UI 层与两个主可执行此前没有开警告：13 个库/工具 target 都有 -Wall -Wextra -Wpedantic，
 # 唯独最活跃的 src/ui 与 src/app 裸奔，回归不会被发现。实测加上后当前为 0 警告。
 target_compile_options(terminal_ui PRIVATE -Wall -Wextra -Wpedantic)
@@ -709,7 +723,7 @@ target_compile_definitions(orange_pi_terminal PRIVATE ORANGE_PI_VERSION="${PROJE
 target_compile_options(orange_pi_terminal PRIVATE -Wall -Wextra -Wpedantic)
 
 set(TERMINAL_LIBRARY_DIR "${CMAKE_INSTALL_LIBDIR}/orange-pi-terminal")
-foreach(module IN ITEMS terminal_music terminal_system terminal_ui terminal_i18n)
+foreach(module IN ITEMS terminal_music terminal_system terminal_ui terminal_i18n terminal_bluetooth)
     set_target_properties(${module} PROPERTIES
         VERSION ${PROJECT_VERSION} SOVERSION 1
         LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/lib/orange-pi-terminal"
@@ -742,6 +756,8 @@ list(APPEND UI_QML_FILES qml/CreditsBreakout.qml)
 list(APPEND UI_QML_FILES qml/NetworkPermissionsPage.qml)
 # 设置 → 网络连接管理 → WiFi 配网（§5.7）。
 list(APPEND UI_QML_FILES qml/HotspotSettings.qml qml/NumberPad.qml qml/KeyboardAvoid.qml qml/DemoModulePage.qml)
+# 设置 →「蓝牙连接」：BlueZ 适配器开关、扫描、已知设备、配对助手与 profile 连接。
+list(APPEND UI_QML_FILES qml/BluetoothSettingsPage.qml)
 list(APPEND UI_QML_FILES qml/WifiSettings.qml)
 # 设置页重做（2026-12-02）：分栏外壳 + 行/分组/提示/分段四个基础组件。
 list(APPEND UI_QML_FILES qml/EdgeCloudSettings.qml)
@@ -1407,6 +1423,23 @@ if(BUILD_TESTING)
     add_test(NAME tls_revocation COMMAND tls_revocation_test)
     set_tests_properties(tls_revocation PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+    # BlueZ 后端纯逻辑（地址归一化/过滤、ObjectManager 镜像、profile 名称映射、
+    # 错误文案、ensurePaired 降级）与设置分类 key 顺序契约。
+    add_executable(bluetooth_manager_test tests/bluetooth_manager_test.cpp)
+    target_link_libraries(bluetooth_manager_test PRIVATE terminal_bluetooth Qt6::Test)
+    target_compile_definitions(bluetooth_manager_test PRIVATE
+        ORANGE_PI_QML_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml")
+    add_test(NAME bluetooth_manager COMMAND bluetooth_manager_test)
+    set_tests_properties(bluetooth_manager PROPERTIES LABELS unit TIMEOUT 60)
+
+    # 蓝牙设置页 QML：不可用态、设备列表、模块地址过滤、配对码/确认对话框、
+    # 忘记二次确认。用 fake bluetoothManager 注入，不依赖系统 BlueZ。
+    add_executable(bluetooth_settings_qml_test tests/bluetooth_settings_qml_test.cpp)
+    target_link_libraries(bluetooth_settings_qml_test PRIVATE terminal_ui Qt6::Test Qt6::QuickControls2)
+    add_test(NAME bluetooth_settings_page COMMAND bluetooth_settings_qml_test)
+    set_tests_properties(bluetooth_settings_page PROPERTIES LABELS "interface"
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software" TIMEOUT 60)
+
     add_executable(module_page_host_test tests/module_page_host_test.cpp)
     target_link_libraries(module_page_host_test PRIVATE terminal_core Qt6::Test Qt6::Qml Qt6::Quick)
     add_test(NAME module_page_engine_isolation COMMAND module_page_host_test)
@@ -1675,7 +1708,7 @@ install(TARGETS net_policy_helper RUNTIME DESTINATION ${CMAKE_INSTALL_LIBEXECDIR
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/com.orangepi.terminal.network-policy.policy"
         DESTINATION share/polkit-1/actions COMPONENT TerminalRuntime)
 if(TERMINAL_BUILD_GUI)
-install(TARGETS terminal_music terminal_system terminal_ui terminal_i18n LIBRARY DESTINATION ${TERMINAL_LIBRARY_DIR} COMPONENT TerminalRuntime)
+install(TARGETS terminal_music terminal_system terminal_ui terminal_i18n terminal_bluetooth LIBRARY DESTINATION ${TERMINAL_LIBRARY_DIR} COMPONENT TerminalRuntime)
 install(FILES music_api/server.cjs music_api/package.json music_api/package-lock.json DESTINATION libexec/orange-pi-terminal/music-api)
 install(DIRECTORY music_api/node_modules/ DESTINATION libexec/orange-pi-terminal/music-api/node_modules OPTIONAL)
 endif()  # TERMINAL_BUILD_GUI（GUI 库/音乐 API 安装）

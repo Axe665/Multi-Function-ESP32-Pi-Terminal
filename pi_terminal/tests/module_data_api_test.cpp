@@ -1,10 +1,15 @@
 // 报告 §6.1 / §12.2：模块 QML 能访问**当前用户**的数据，但拿不到 DB/SQL。
 #include "core/DataSchema.h"
 #include "core/ModuleDataApi.h"
+#include "security/DeviceBinding.h"
+#include "security/SessionManager.h"
 #include "security/UserDatabase.h"
 
 #include <QDateTime>
+#include <QDir>
 #include <QElapsedTimer>
+
+#include <memory>
 
 #include <algorithm>
 #include <limits>
@@ -58,13 +63,49 @@ DataSchema schemaWithMeasuredAt()
 }
 }  // namespace
 
+namespace {
+// 访问门控测试夹具：真实 UserDatabase + SessionManager + DeviceBindingManager，
+// 把设备首绑给 "usera"（module_instance 留空 = 旧调用方不限实例；需要按实例
+// 限定的用例传 instance）。binding 只读全局注册表，不依赖被测 api 的库。
+struct DataApiAccess {
+    QTemporaryDir dir;
+    security::UserDatabase db;
+    security::SessionManager session{nullptr, nullptr};
+    security::DeviceBindingManager binding;
+    QString deviceUid = QStringLiteral("0123456789abcdef0123456789abcdef");
+
+    explicit DataApiAccess(const QString &instance = QString())
+        : db(dir.path() + QStringLiteral("/access-db")),
+          binding(QDir(dir.path()).filePath(QStringLiteral("device-registry.db")))
+    {
+        db.openForSession(QStringLiteral("usera"), QByteArray(32, 'a'));
+        session.begin(QStringLiteral("usera"), QByteArray(32, 'a'), false);
+        binding.setUserDatabase(&db);
+        binding.bindFirst(deviceUid, 80, QStringLiteral("usera"), QStringLiteral("TestOwner"),
+                          false, nullptr, instance);
+    }
+};
+}  // namespace
+
 class ModuleDataApiTest : public QObject {
     Q_OBJECT
 
 private:
     static QByteArray keyOf(char c) { return QByteArray(32, c); }
+    std::unique_ptr<DataApiAccess> access_;
+    void grantApi(ModuleDataApi *api, const QString &deviceUid = {})
+    {
+        api->setSessionManager(&access_->session);
+        api->setDeviceBinding(&access_->binding);
+        api->setDeviceUid(deviceUid.isEmpty() ? access_->deviceUid : deviceUid);
+    }
 
 private slots:
+    void initTestCase()
+    {
+        access_ = std::make_unique<DataApiAccess>();
+    }
+    void cleanupTestCase() { access_.reset(); }
     void init() { ModuleDataApi::resetRateLimitsForTest(); }
     // 未登录（无库）时全部失败关闭，不落到任何临时存储。
     void unauthenticatedFailsClosed()
@@ -87,6 +128,7 @@ private slots:
 
         ModuleDataApi api(80, QStringLiteral("inst-1"));
         api.setDatabase(&db);
+        grantApi(&api);
         QVERIFY(api.ready());
 
         // 只给温度：湿度/气压等必须缺失，不能变 0。
@@ -119,6 +161,7 @@ private slots:
         ModuleDataApi other(81, QStringLiteral("inst-1"));
         for (auto *api : {&a, &b, &other}) {
             api->setDatabase(&db);
+            grantApi(api);
             applyKv(api, {QStringLiteral("theme")});
         }
 
@@ -140,6 +183,7 @@ private slots:
         QVERIFY(userA.openForSession(QStringLiteral("usera"), keyOf('a')));
         ModuleDataApi api(80, QStringLiteral("inst-1"));
         api.setDatabase(&userA);
+        grantApi(&api);
         applyKv(&api, {QStringLiteral("secret")});
         QVERIFY(api.setValue(QStringLiteral("secret"), QStringLiteral("a-only")));
         userA.close();
@@ -148,6 +192,7 @@ private slots:
         UserDatabase userB(dir.path());
         QVERIFY(userB.openForSession(QStringLiteral("userb"), keyOf('b')));
         api.setDatabase(&userB);
+        grantApi(&api);
         QVERIFY2(api.value(QStringLiteral("secret")).isNull(),
                  "data must not leak across users");
     }
@@ -161,6 +206,7 @@ private slots:
         QVERIFY(db.openForSession(QStringLiteral("usera"), keyOf('a')));
         ModuleDataApi api(80, QStringLiteral("inst-1"));
         api.setDatabase(&db);
+        grantApi(&api);
         applyKv(&api, {QStringLiteral("good_key_1")});
 
         QVERIFY(!api.setValue(QString(), 1));
@@ -179,12 +225,14 @@ private slots:
         UserDatabase db(dir.path());
         QVERIFY(db.openForSession(QStringLiteral("usera"), keyOf('a')));
 
-        const qint64 now = QDateTime::currentMSecsSinceEpoch();
-        QVERIFY(db.addHistorySample(now - 60000, 20.0));
-        QVERIFY(db.addHistorySample(now - 59000, 24.0));
+        // 用对齐到 60 秒边界的固定时刻，避免正好跨分钟边界时被分成两个桶。
+        const qint64 now = QDateTime::currentMSecsSinceEpoch() / 60000 * 60000 - 120000;
+        QVERIFY(db.addHistorySample(now, 20.0));
+        QVERIFY(db.addHistorySample(now + 1000, 24.0));
 
         ModuleDataApi api(80, QStringLiteral("inst-1"));
         api.setDatabase(&db);
+        grantApi(&api);
         const QVariantList series = api.historySeries(7LL * 24 * 3600 * 1000, 60000);
         QCOMPARE(series.size(), 1);
         const QVariantMap bucket = series.first().toMap();
@@ -203,6 +251,7 @@ private slots:
         QVERIFY(db.openForSession(QStringLiteral("usera"), keyOf('a')));
         ModuleDataApi api(80, QStringLiteral("inst-1"));
         api.setDatabase(&db);
+        grantApi(&api);
 
         QVERIFY(api.appendReading(QVariantMap{
             {QStringLiteral("value"), 120.0},
@@ -231,6 +280,7 @@ private slots:
         QVERIFY(db.openForSession(QStringLiteral("usera"), keyOf('a')));
         ModuleDataApi api(80, QStringLiteral("inst-1"));
         api.setDatabase(&db);
+        grantApi(&api);
         applyKv(&api, {QStringLiteral("k")});
 
         QSignalSpy spy(&api, &ModuleDataApi::dataChanged);
@@ -249,6 +299,7 @@ private slots:
         QVERIFY(db.openForSession(QStringLiteral("usera"), keyOf('a')));
         ModuleDataApi api(80, QStringLiteral("inst-1"));
         api.setDatabase(&db);
+        grantApi(&api);
 
         QVERIFY(!api.setValue(QStringLiteral("undeclared"), 1));
         QCOMPARE(api.lastError(), QStringLiteral("KV_UNDECLARED"));
@@ -273,6 +324,7 @@ private slots:
         ModuleDataApi other(81, QStringLiteral("inst-1"));
         for (auto *api : {&first, &second, &other}) {
             api->setDatabase(&db);
+            grantApi(api);
             applyKv(api, {QStringLiteral("k")});
         }
         // 放宽窗口，避免两次批量写入跨越 1 s 窗口导致计数重置。
@@ -303,6 +355,7 @@ private slots:
         QVERIFY(db.openForSession(QStringLiteral("usera"), keyOf('a')));
         ModuleDataApi api(80, QStringLiteral("inst-1"));
         api.setDatabase(&db);
+        grantApi(&api);
         applyKv(&api, {QStringLiteral("k")});
         ModuleDataApi::resetRateLimitsForTest();
 
@@ -335,6 +388,7 @@ private slots:
         QVERIFY(db.openForSession(QStringLiteral("usera"), keyOf('a')));
         ModuleDataApi api(80, QStringLiteral("inst-1"));
         api.setDatabase(&db);
+        grantApi(&api);
 
         QVERIFY(api.appendReading(QVariantMap{
             {QStringLiteral("value"), 118.0},
@@ -374,6 +428,7 @@ private slots:
         QVERIFY(db.openForSession(QStringLiteral("usera"), keyOf('a')));
         ModuleDataApi api(80, QStringLiteral("inst-1"));
         api.setDatabase(&db);
+        grantApi(&api);
 
         // 三个指标齐全。
         QVERIFY(api.appendMeasurement(QVariantMap{
@@ -411,6 +466,7 @@ private slots:
         QVERIFY(db.openForSession(QStringLiteral("usera"), keyOf('a')));
         ModuleDataApi api(80, QStringLiteral("inst-1"));
         api.setDatabase(&db);
+        grantApi(&api);
         applyKv(&api, {QStringLiteral("k")});
 
         const qint64 now = QDateTime::currentMSecsSinceEpoch();
@@ -452,6 +508,7 @@ private slots:
         QVERIFY(db.openForSession(QStringLiteral("usera"), keyOf('a')));
         ModuleDataApi api(80, QStringLiteral("inst-1"));
         api.setDatabase(&db);
+        grantApi(&api);
         applyKv(&api, {QStringLiteral("k")});
 
         const qint64 now = QDateTime::currentMSecsSinceEpoch();
@@ -507,6 +564,7 @@ private slots:
         QVERIFY(db.openForSession(QStringLiteral("usera"), keyOf('a')));
         ModuleDataApi api(80, QStringLiteral("inst-1"));
         api.setDatabase(&db);
+        grantApi(&api);
         applyKv(&api, {QStringLiteral("k")});
 
         // v3 写接口：模块把来源伪造成 user.entry，库里必须是 module.append。
@@ -537,6 +595,7 @@ private slots:
         QVERIFY(db.openForSession(QStringLiteral("usera"), keyOf('a')));
         ModuleDataApi api(80, QStringLiteral("inst-1"));
         api.setDatabase(&db);
+        grantApi(&api);
 
         api.setDataSchema(schemaWithMeasuredAt());
         const qint64 now = QDateTime::currentMSecsSinceEpoch();
@@ -567,6 +626,7 @@ private slots:
     {
         // 未登录：早退也必须置 lastError_（原来直接 return，lastError 停在上一条）。
         ModuleDataApi offline(80, QStringLiteral("inst-1"));
+        grantApi(&offline);
         QCOMPARE(offline.append(QStringLiteral("measurement.kv"), {}).value(QStringLiteral("error")).toString(),
                  QStringLiteral("NOT_READY"));
         QCOMPARE(offline.lastError(), QStringLiteral("NOT_READY"));
@@ -577,6 +637,7 @@ private slots:
         QVERIFY(db.openForSession(QStringLiteral("usera"), keyOf('a')));
         ModuleDataApi api(80, QStringLiteral("inst-1"));
         api.setDatabase(&db);
+        grantApi(&api);
         applyKv(&api, {QStringLiteral("k")});
 
         // 未声明字段：沿用 DataSchema 的无空格格式，便于 split(':')。
@@ -610,10 +671,159 @@ private slots:
         QVERIFY(db.openForSession(QStringLiteral("usera"), keyOf('a')));
         ModuleDataApi api(80, QStringLiteral("inst-1"));
         api.setDatabase(&db);
+        grantApi(&api);
 
         QVERIFY(!api.appendMeasurement(QVariantMap{{QStringLiteral("source"),
                                                     QStringLiteral("user.entry")}}));
         QVERIFY(api.recentMeasurements(10).isEmpty());
+    }
+
+    // 门控（§4）：没有批准上下文默认拒绝（mtcli 等没有 deviceUid/绑定管理器的
+    // 调用方即使库已打开也不能读写）。旧实现只看库是否打开，会绕过审批。
+    void gateDefaultsToDenyWithoutApprovalContext()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        UserDatabase db(dir.path());
+        QVERIFY(db.openForSession(QStringLiteral("usera"), keyOf('a')));
+        ModuleDataApi api(80, QStringLiteral("inst-1"));
+        api.setDatabase(&db);
+        applyKv(&api, {QStringLiteral("k")});
+        QVERIFY(!api.ready());
+        QVERIFY(!api.setValue(QStringLiteral("k"), 1));
+        QCOMPARE(api.lastError(), QStringLiteral("MODULE_ACCESS_UNBOUND"));
+        QVERIFY(api.query(QStringLiteral("measurement.kv")).isEmpty());
+        QCOMPARE(api.lastError(), QStringLiteral("MODULE_ACCESS_UNBOUND"));
+        QVERIFY(api.append(QStringLiteral("measurement.kv"), {{QStringLiteral("value"), 1}})
+                    .value(QStringLiteral("error")).toString()
+                == QStringLiteral("MODULE_ACCESS_UNBOUND"));
+    }
+
+    // 审批是使用前提：未审批拒绝；批准后可读写；撤销后立即拒绝；重新批准恢复。
+    void gateEnforcesApprovalRevokeAndReapprove()
+    {
+        DataApiAccess access;
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        UserDatabase db(dir.path());
+        QVERIFY(db.openForSession(QStringLiteral("userb"), keyOf('b')));
+        ModuleDataApi api(80, QStringLiteral("inst-1"));
+        api.setDatabase(&db);
+        applyKv(&api, {QStringLiteral("k")});
+        // 当前登录用户是 userb（不是所有者，也没有批准记录）。
+        SessionManager stranger(nullptr, nullptr);
+        QVERIFY(!stranger.begin(QStringLiteral("userb"), keyOf('b'), false).isEmpty());
+        api.setSessionManager(&stranger);
+        api.setDeviceBinding(&access.binding);
+        api.setDeviceUid(access.deviceUid);
+        QVERIFY(!api.ready());
+        QVERIFY(!api.setValue(QStringLiteral("k"), 1));
+        QCOMPARE(api.lastError(), QStringLiteral("MODULE_ACCESS_NOT_APPROVED"));
+        QVERIFY(api.query(QStringLiteral("measurement.kv")).isEmpty());
+        QCOMPARE(api.lastError(), QStringLiteral("MODULE_ACCESS_NOT_APPROVED"));
+
+        QString error;
+        QVERIFY2(access.binding.requestAccess(access.deviceUid, 80, QStringLiteral("userb"),
+                                              QStringLiteral("Bob"), &error), qPrintable(error));
+        // 待审批同样不能读写，且错误码可区分。
+        QVERIFY(!api.setValue(QStringLiteral("k"), 1));
+        QCOMPARE(api.lastError(), QStringLiteral("MODULE_ACCESS_PENDING"));
+        const auto pending = access.binding.pendingFor(QStringLiteral("usera"));
+        QCOMPARE(pending.size(), 1);
+        QVERIFY2(access.binding.approve(pending.first().id, QStringLiteral("usera"), &error),
+                 qPrintable(error));
+        QVERIFY(api.ready());
+        QVERIFY(api.setValue(QStringLiteral("k"), 2));
+        QCOMPARE(api.value(QStringLiteral("k")).toInt(), 2);
+
+        // 撤权立即停止新的读/写/建议（不需要重启或重新登录）。
+        QVERIFY2(access.binding.revoke(pending.first().id, QStringLiteral("usera"), &error),
+                 qPrintable(error));
+        QVERIFY(!api.ready());
+        QVERIFY(!api.setValue(QStringLiteral("k"), 3));
+        QCOMPARE(api.lastError(), QStringLiteral("MODULE_ACCESS_REVOKED"));
+        QVERIFY(api.query(QStringLiteral("measurement.kv")).isEmpty());
+        QCOMPARE(api.lastError(), QStringLiteral("MODULE_ACCESS_REVOKED"));
+        // 历史数据保留在个人库（撤权不等于删数据）。
+        QVERIFY(db.moduleValue(80, QStringLiteral("inst-1"), QStringLiteral("k")).size() > 0);
+
+        // 重新申请并被批准后恢复访问。
+        QVERIFY2(access.binding.requestAccess(access.deviceUid, 80, QStringLiteral("userb"),
+                                              QStringLiteral("Bob"), &error), qPrintable(error));
+        const auto again = access.binding.pendingFor(QStringLiteral("usera"));
+        QCOMPARE(again.size(), 1);
+        QVERIFY2(access.binding.approve(again.first().id, QStringLiteral("usera"), &error),
+                 qPrintable(error));
+        QVERIFY(api.ready());
+        QVERIFY(api.setValue(QStringLiteral("k"), 4));
+    }
+
+    // 授权按 deviceUid + module_instance：设备登记在 inst-1 时，inst-2 的
+    // ModuleDataApi 即使 module_id 相同也不能读写；所有者也不例外。
+    void gateIsScopedToModuleInstance()
+    {
+        DataApiAccess access(QStringLiteral("inst-1"));
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        UserDatabase db(dir.path());
+        QVERIFY(db.openForSession(QStringLiteral("usera"), keyOf('a')));
+        ModuleDataApi allowed(80, QStringLiteral("inst-1"));
+        ModuleDataApi otherInstance(80, QStringLiteral("inst-2"));
+        for (auto *api : {&allowed, &otherInstance}) {
+            api->setDatabase(&db);
+            api->setSessionManager(&access.session);
+            api->setDeviceBinding(&access.binding);
+            api->setDeviceUid(access.deviceUid);
+            applyKv(api, {QStringLiteral("k")});
+        }
+        QVERIFY(allowed.ready());
+        QVERIFY(allowed.setValue(QStringLiteral("k"), 7));
+        QVERIFY(!otherInstance.ready());
+        QVERIFY(!otherInstance.setValue(QStringLiteral("k"), 8));
+        QCOMPARE(otherInstance.lastError(), QStringLiteral("MODULE_ACCESS_UNBOUND"));
+        QVERIFY(otherInstance.query(QStringLiteral("measurement.kv")).isEmpty());
+        QCOMPARE(otherInstance.lastError(), QStringLiteral("MODULE_ACCESS_UNBOUND"));
+    }
+
+    // 锁屏（§4）：已批准用户的模块后台采集继续（写库），但前台读/建议仍拒绝；
+    // 未批准/访客/未登录/mustChangePin 不采集。
+    void lockedApprovedCollectsButForegroundIsDenied()
+    {
+        DataApiAccess access;
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        UserDatabase db(dir.path());
+        QVERIFY(db.openForSession(QStringLiteral("usera"), keyOf('a')));
+        ModuleDataApi api(80, QStringLiteral("inst-1"));
+        api.setDatabase(&db);
+        // 用本用例自己的会话，避免把共享夹具的会话锁住影响后续用例。
+        SessionManager owner(nullptr, nullptr);
+        QVERIFY(!owner.begin(QStringLiteral("usera"), keyOf('a'), false).isEmpty());
+        api.setSessionManager(&owner);
+        api.setDeviceBinding(&access.binding);
+        api.setDeviceUid(access.deviceUid);
+        applyKv(&api, {QStringLiteral("k")});
+        QVERIFY(api.ready());
+        owner.lock();
+        QVERIFY(owner.locked());
+        // 前台 ready 关闭；读被门控拒绝并给出稳定错误码。
+        QVERIFY(!api.ready());
+        QVERIFY(api.recentSamples(10).isEmpty());
+        QCOMPARE(api.lastError(), QStringLiteral("SESSION_LOCKED"));
+        QVERIFY(api.query(QStringLiteral("measurement.kv")).isEmpty());
+        QCOMPARE(api.lastError(), QStringLiteral("SESSION_LOCKED"));
+        // 后台采集（写）在锁屏时继续，供自动建议/播报链路使用。
+        QVERIFY2(api.appendSample(QVariantMap{{QStringLiteral("temperature_c"), 21.0}}),
+                 qPrintable(api.lastError()));
+        // 但未审批/访客等身份即使在后台也不采集（此处用未登录验证）。
+        SessionManager loggedOut(nullptr, nullptr);
+        ModuleDataApi denied(80, QStringLiteral("inst-1"));
+        denied.setDatabase(&db);
+        denied.setSessionManager(&loggedOut);
+        denied.setDeviceBinding(&access.binding);
+        denied.setDeviceUid(access.deviceUid);
+        QVERIFY(!denied.appendSample(QVariantMap{{QStringLiteral("temperature_c"), 22.0}}));
+        QCOMPARE(denied.lastError(), QStringLiteral("SESSION_REQUIRED"));
     }
 
 };

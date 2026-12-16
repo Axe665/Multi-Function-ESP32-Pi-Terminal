@@ -34,10 +34,12 @@
 #include "core/DataSchema.h"
 #include "core/ModuleAdviceApi.h"
 #include "core/PrivacySettings.h"
+#include "bluetooth/BluetoothManager.h"
 #include "security/AuditLog.h"
 #include "net/NetChannels.h"
 #include "net/NetPolicy.h"
 #include "net/NetworkPolicyController.h"
+#include "security/ModuleUseGate.h"
 #include "security/SqlCipherStore.h"
 #include "security/TrustStore.h"
 #include "security/UserDatabase.h"
@@ -376,7 +378,9 @@ void DeviceBindingUi::setUser(const QString &userId, bool guest) {
 void DeviceBindingUi::refresh() {
     QVariantList next;
     if (manager_ && !guest_ && !userId_.isEmpty()) {
-        const QList<security::DeviceBinding::PendingRequest> requests = manager_->pendingFor(userId_);
+        // 有效所有者能看到 pending（待审批）与 approved（已批准，可撤销）。
+        // UI 用 status 区分：审批弹窗只展示 pending；设置页展示 approved 供撤销。
+        const QList<security::DeviceBinding::PendingRequest> requests = manager_->requestsFor(userId_);
         for (const auto &request : requests) {
             const QString requester = request.requesterDisplayName.trimmed().isEmpty()
                 ? i18n::t(QStringLiteral("其他用户")) : request.requesterDisplayName.trimmed();
@@ -386,7 +390,9 @@ void DeviceBindingUi::refresh() {
                 {QStringLiteral("moduleId"), request.moduleId},
                 {QStringLiteral("deviceLabel"), deviceLabel(request.deviceUid, request.moduleId)},
                 {QStringLiteral("requesterDisplayName"), requester},
-                {QStringLiteral("createdMs"), request.createdMs}});
+                {QStringLiteral("createdMs"), request.createdMs},
+                {QStringLiteral("status"), request.status},
+                {QStringLiteral("approved"), request.status == QLatin1String("approved")}});
         }
     }
     pending_ = next;
@@ -429,6 +435,8 @@ void DeviceBindingUi::setMessage(const QString &message)
 void DeviceBindingUi::unbindDevice(const QString &deviceUid)
 {
     if (!manager_ || guest_ || userId_.isEmpty() || deviceUid.isEmpty()) {
+        lastActionError_ = QStringLiteral("NOT_READY");
+        emit lastActionErrorChanged();
         setMessage(i18n::t(QStringLiteral("请先登录后再管理设备")));
         return;
     }
@@ -441,7 +449,7 @@ void DeviceBindingUi::unbindDevice(const QString &deviceUid)
     }
     lastActionError_.clear();
     emit lastActionErrorChanged();
-    setMessage(i18n::t(QStringLiteral("已解除绑定，该设备可以被重新绑定")));
+    setMessage(i18n::t(QStringLiteral("已解除绑定；已批准用户需重新申请后才能使用")));
     refresh();
 }
 
@@ -481,29 +489,49 @@ void DeviceBindingUi::renameDevice(const QString &deviceUid, const QString &labe
 }
 
 void DeviceBindingUi::approveBindingRequest(const QString &requestId) {
-    if (!manager_ || guest_ || requestId.isEmpty()) return;
+    if (!manager_ || guest_ || requestId.isEmpty()) {
+        setMessage(i18n::t(QStringLiteral("请先登录后再审批设备请求")));
+        return;
+    }
     QString error;
     // owner 校验在判定层：这里必须把当前登录身份传下去，不能只靠 UI 不显示按钮。
     if (!manager_->approve(requestId, userId_, &error)) {
         lastActionError_ = error.isEmpty() ? QStringLiteral("APPROVE_FAILED") : error;
         emit lastActionErrorChanged();
+        setMessage(i18n::t(QStringLiteral("审批失败：%1")).arg(lastActionError_));
         return;
     }
     lastActionError_.clear();
     emit lastActionErrorChanged();
+    setMessage(i18n::t(QStringLiteral("已允许该用户使用设备")));
     refresh();
 }
 
 void DeviceBindingUi::rejectBindingRequest(const QString &requestId) {
-    if (!manager_ || guest_ || requestId.isEmpty()) return;
+    if (!manager_ || guest_ || requestId.isEmpty()) {
+        setMessage(i18n::t(QStringLiteral("请先登录后再处理设备请求")));
+        return;
+    }
     QString error;
-    if (!manager_->reject(requestId, userId_, &error)) {
+    // 同一个 QML 入口承载两个语义：pending 请求是「拒绝」，approved 授权是
+    // 「撤销」（撤权后立即阻止新读写/建议，历史保留在个人库）。先查询状态再分派。
+    const QString status = manager_->requestStatus(requestId);
+    const bool ok = status == QLatin1String("approved")
+        ? manager_->revoke(requestId, userId_, &error)
+        : manager_->reject(requestId, userId_, &error);
+    if (!ok) {
         lastActionError_ = error.isEmpty() ? QStringLiteral("REJECT_FAILED") : error;
         emit lastActionErrorChanged();
+        setMessage(status == QLatin1String("approved")
+                       ? i18n::t(QStringLiteral("撤销失败：%1")).arg(lastActionError_)
+                       : i18n::t(QStringLiteral("拒绝失败：%1")).arg(lastActionError_));
         return;
     }
     lastActionError_.clear();
     emit lastActionErrorChanged();
+    setMessage(status == QLatin1String("approved")
+                   ? i18n::t(QStringLiteral("已撤销该用户的设备授权"))
+                   : i18n::t(QStringLiteral("已拒绝该用户的设备请求")));
     refresh();
 }
 
@@ -693,6 +721,33 @@ bool TerminalApplication::initializeSecurityStack(const QCommandLineParser &) {
     // 判定被静默跳过。
     deviceBinding_.setUserService(&userService_);
     connection_.setDeviceBinding(&deviceBinding_);
+    // 访问门控（§4）：把 ModuleUseGate 接到传输层的唯一注入点。传输层把它用于
+    // 数据帧、插件加载、动作、自动 BLE 配对/重连；这里用 Background 目的：
+    // 已批准用户在锁屏时后台采集继续，但未批准/访客/未登录/mustChangePin 仍被拒
+    // （前台页面/数据接口的 SESSION_LOCKED 由 ModuleDataApi/ModulePageHost 判定）。
+    connection_.moduleUseCheck = [this](const QString &deviceUid,
+                                         const QString &instance) -> QString {
+        security::ModuleUseGate gate(&session_, &deviceBinding_);
+        const security::ModuleUseGate::Decision decision = gate.check(
+            deviceUid, 0, instance, security::ModuleUseGate::Purpose::Background);
+        if (decision.allowed()) return {};
+        // 首次绑定候选：设备还没有归属时，已登录非访客用户需要在信任确认前
+        // 完成首次 BLE 配对/LAN 配对与插件包流程；信任确认后 completeFirstBind
+        // 才成为所有者。其余未审批/待审批/已撤销/访客/未登录一律继续拒绝。
+        if (decision.state == security::ModuleUseGate::State::Unbound
+            && !session_.activeUserId().isEmpty() && !session_.isGuest()
+            && deviceBinding_.evaluate(deviceUid, 0, session_.activeUserId(), false).verdict
+                   == security::DeviceBinding::Verdict::FirstBind) {
+            return {};
+        }
+        return decision.errorCode;
+    };
+    // 手动“重新配对”仅允许设备所有者或启用管理员（已批准的其他用户不行）。
+    connection_.bleRepairPermissionCheck = [this](const QString &deviceUid,
+                                                   const QString &) -> bool {
+        if (!session_.loggedIn() || session_.isGuest()) return false;
+        return deviceBinding_.ownersOf(deviceUid).contains(session_.activeUserId());
+    };
     deviceBindingUi_.setManager(&deviceBinding_);
     engine_.rootContext()->setContextProperty("deviceBindingUi", &deviceBindingUi_);
     // §4.5：发现结果只更新 UI 状态，并在同型号会话 data_lost 时触发一次公开的
@@ -711,6 +766,13 @@ bool TerminalApplication::initializeSecurityStack(const QCommandLineParser &) {
         connection_.start(device);
 
     engine_.rootContext()->setContextProperty("connectionManager", &connection_);
+    // 蓝牙后端单例：设置页可用 context property，也可用 Terminal.Native.BluetoothLink。
+    // 模块 BLE 地址集合同时送给 QML 列表过滤与 C++ 动作层过滤。
+    engine_.rootContext()->setContextProperty("bluetoothManager", &BluetoothManager::instance());
+    QObject::connect(&connection_, &ConnectionManager::cardsChanged, &connection_, [this] {
+        BluetoothManager::instance().setModuleAddresses(connection_.moduleBleAddresses());
+    });
+    BluetoothManager::instance().setModuleAddresses(connection_.moduleBleAddresses());
     // 助手「已连接模块」行的小胶囊：按 manifest 的 summary 声明渲染最新落库记录。
     // 卡片变化会触发一次重算（插入/拔出/重连都要立刻反映到界面上）。
     moduleSummary_.setConnectionManager(&connection_);
@@ -976,6 +1038,15 @@ void TerminalApplication::initializeEdgeAndHypervisor(const QCommandLineParser &
     // HyperVisor：宿主自动拉起/连接；QML 只看建议与状态，不接触数据库。
     hypervisorClient_.setSessionManager(&session_);
     hypervisorClient_.setDatabase(session_.database());
+    hypervisorClient_.setAccessGrantsProvider([this] {
+        return deviceBinding_.hypervisorAccessGrants();
+    });
+    QObject::connect(&deviceBinding_, &security::DeviceBindingManager::pendingChanged,
+                     &hypervisorClient_, &HypervisorClient::refreshAccessGrants);
+    // 管理员增删/禁用与账号切换都会改变有效授权表；hello 会重新下发一次，
+    // 这里再在会话状态变化后补一次（hello 前的调用会被 refreshAccessGrants 忽略）。
+    QObject::connect(&session_, &security::SessionManager::changed,
+                     &hypervisorClient_, &HypervisorClient::refreshAccessGrants);
     hypervisorClient_.setPrivacySettings(&privacySettings_);
     // 方案 §8.3/§8.5：演示环境显式开群体分析并写审计。
     // 必须在 setPrivacySettings 之后：auditRequested 的接收方在 setPrivacySettings 里建立。
@@ -1156,6 +1227,21 @@ void TerminalApplication::initializeModuleHostAndAccountWiring() {
         qInfo().noquote() << "module page action:" << instance << action;
         connection_.action(instance, action);
     });
+    // 模块页面打开前的门控（§4）：未审批/无主/已撤销/访客/未登录/锁屏时
+    // 不创建模块页 QML、不注入数据接口；页面只显示状态与申请入口。
+    modulePageHost_.setModuleUseCheck([this](const QString &instance, const QString &) -> QString {
+        QString deviceUid;
+        for (const QVariant &value : connection_.cards()) {
+            const QVariantMap card = value.toMap();
+            if (card.value(QStringLiteral("instance")).toString() == instance) {
+                deviceUid = card.value(QStringLiteral("deviceUid")).toString();
+                break;
+            }
+        }
+        security::ModuleUseGate gate(&session_, &deviceBinding_);
+        return gate.check(deviceUid, 0, instance,
+                          security::ModuleUseGate::Purpose::Foreground).errorCode;
+    });
 
     modulePageHost_.setDataApiFactory([this](const QString &instance) -> QObject * {
         if (!connection_.moduleDataApiFactory) return nullptr;
@@ -1177,6 +1263,16 @@ void TerminalApplication::initializeModuleHostAndAccountWiring() {
     });
     connection_.moduleDataApiFactory = [this](int moduleId, const QString &instance) -> QObject * {
         delete moduleDataApi_;
+        // 设备绑定上下文：按实例反查卡片里的 deviceUid（门控按 deviceUid +
+        // module_instance 授权；不在 factory 签名里就自己从卡片取）。
+        QString deviceUid;
+        for (const QVariant &value : connection_.cards()) {
+            const QVariantMap card = value.toMap();
+            if (card.value(QStringLiteral("instance")).toString() == instance) {
+                deviceUid = card.value(QStringLiteral("deviceUid")).toString();
+                break;
+            }
+        }
         // TerminalApplication 不是 QObject，父对象挂在 modulePageHost_ 上。
         moduleDataApi_ = new ModuleDataApi(moduleId, instance, &modulePageHost_);
         DataSchema schema = connection_.dataSchema(instance);
@@ -1188,6 +1284,8 @@ void TerminalApplication::initializeModuleHostAndAccountWiring() {
         // 方案 §4.4：attachments 由 manifest 声明，宿主据此放开附件目录。
         modulePageHost_.setAttachments(schema.attachments());
         moduleDataApi_->setSessionManager(&session_);
+        moduleDataApi_->setDeviceBinding(&deviceBinding_);
+        moduleDataApi_->setDeviceUid(deviceUid);
         moduleDataApi_->setDatabase(session_.database());
         moduleDataApi_->setRetentionDays(systemTools_.retentionDays());
         moduleDataApi_->pruneRecords(systemTools_.retentionDays());
@@ -1205,6 +1303,11 @@ void TerminalApplication::initializeModuleHostAndAccountWiring() {
                              moduleAdviceApi_, syncAdviceReady);
             syncAdviceReady();
         }
+        // 建议接口按当前页面实例/设备绑定门控（每个模块页加载时更新）。
+        moduleAdviceApi_->setSessionManager(&session_);
+        moduleAdviceApi_->setDeviceBinding(&deviceBinding_);
+        moduleAdviceApi_->setDeviceUid(deviceUid);
+        moduleAdviceApi_->setModuleInstance(instance);
         return moduleDataApi_;
     };
 
@@ -1262,8 +1365,14 @@ void TerminalApplication::initializeModuleHostAndAccountWiring() {
     QObject::connect(&session_, &security::SessionManager::userDeleted,
                      &securityService_, [this](const QString &userId) {
         securityService_.forgetUser(userId);
+        // 删号不只是删 DB/注册表：AppConfig/AppLocalData 下该用户的设置、便签、
+        // 浏览器与模块文件也要清掉（SessionManager 已做；这里补 SystemTools 的
+        // 视角，覆盖运行中仍被 QSettings 持有的页面设置）。
+        systemTools_.removeUserDataRoot(userId);
         // 删号必须同时释放设备归属。注册表若不清理，设备会永久挂在一个不存在
         // 的用户上：其他人的绑定请求永远无人审批，也接不掉 —— 只能靠手工删库。
+        // 新策略：首所有者删除但有启用管理员时设备保留（管理员动态成为审批者），
+        // 待审批请求保留给管理员、已批准请求继续有效；不转移个人数据。
         const int released = deviceBinding_.releaseOwnedDevices(userId);
         if (released > 0) {
             qInfo().noquote() << "device binding: released" << released

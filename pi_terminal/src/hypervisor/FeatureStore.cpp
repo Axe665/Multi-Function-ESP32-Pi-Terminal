@@ -106,9 +106,12 @@ WindowFeature statsFromPoints(const QVector<Point> &points)
 
 }  // namespace
 
-QString FeatureStore::keyOf(const QString &userKey, int moduleId, const QString &metric)
+QString FeatureStore::keyOf(const QString &userKey, int moduleId, const QString &moduleInstance,
+                            const QString &metric)
 {
-    return userKey + QLatin1Char('|') + QString::number(moduleId) + QLatin1Char('|') + metric;
+    // 实例进入 key：同一 module_id 的不同 module_instance 各自独立成序列。
+    return userKey + QLatin1Char('|') + QString::number(moduleId) + QLatin1Char('|')
+           + moduleInstance + QLatin1Char('|') + metric;
 }
 
 FeatureStore::IngestResult FeatureStore::ingest(const QString &userKey, const RecordInput &record,
@@ -143,7 +146,7 @@ FeatureStore::IngestResult FeatureStore::ingest(const QString &userKey, const Re
             result.error = QStringLiteral("metric name too long");
             return result;
         }
-        const QString key = keyOf(userKey, record.moduleId, metric);
+        const QString key = keyOf(userKey, record.moduleId, record.moduleInstance, metric);
         Series &series = series_[key];
         series.metric = metric;
         series.moduleId = record.moduleId;
@@ -186,6 +189,7 @@ FeatureStore::IngestResult FeatureStore::ingest(const QString &userKey, const Re
     const qint64 seenCutoff = nowMs - kBucketWindowMs;
     for (auto &series : series_) {
         if (series.moduleId != record.moduleId) continue;
+        if (series.moduleInstance != record.moduleInstance) continue;
         series.raw.erase(std::remove_if(series.raw.begin(), series.raw.end(),
                                        [rawCutoff](const Sample &s) { return s.tsMs < rawCutoff; }),
                          series.raw.end());

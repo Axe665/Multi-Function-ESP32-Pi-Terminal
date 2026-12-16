@@ -11,6 +11,26 @@ Flickable {
     property var host: null
     // Main 需要拿回真正的模块页面容器（modulePageHost.setContainer）。
     readonly property Item moduleHostItem: moduleLoader
+    // 访问门控错误（ModulePageHost 在未审批/无主/已撤销时拒绝加载插件页）：
+    // 错误码来自后端 ModuleUseGate，页面只把它翻译成人话，不自行判断权限。
+    readonly property bool isAccessError: {
+        const code = modulePageHost.lastError || ""
+        return code.indexOf("SESSION_") === 0 || code.indexOf("MODULE_ACCESS_") === 0
+    }
+    function accessErrorText(code) {
+        switch (code) {
+        case "SESSION_REQUIRED": return I18n.t("请先登录后再打开模块")
+        case "SESSION_LOCKED": return I18n.t("已锁屏，解锁后才能打开模块")
+        case "SESSION_PIN_CHANGE_REQUIRED": return I18n.t("请先修改 PIN")
+        case "MODULE_ACCESS_GUEST": return I18n.t("访客模式不能使用模块数据")
+        case "MODULE_ACCESS_NOT_APPROVED": return I18n.t("该模块尚未获得使用批准，请向设备所有者申请")
+        case "MODULE_ACCESS_PENDING": return I18n.t("等待设备所有者审批，审批通过后才能打开模块页面")
+        case "MODULE_ACCESS_UNBOUND": return I18n.t("该模块实例尚未绑定到任何账户，请先完成绑定")
+        case "MODULE_ACCESS_OWNER_UNAVAILABLE": return I18n.t("设备所有者不可用，请联系管理员")
+        case "MODULE_ACCESS_REVOKED": return I18n.t("该模块的使用授权已被撤销，需要重新申请")
+        default: return I18n.t("暂时无法打开模块")
+        }
+    }
     clip:true;contentWidth:width;contentHeight:functionColumn.implicitHeight
     boundsBehavior:Flickable.StopAtBounds;flickableDirection:Flickable.VerticalFlick
     ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
@@ -18,7 +38,7 @@ Flickable {
         id:functionColumn;width:root.width;spacing:Theme.gap
         Flow {
             id:moduleActions;Layout.fillWidth:true;spacing:Theme.gap
-            visible:host ? host.activeActions.some(function(action){return ["open","start","stop","request_disconnect","drop_link","stale_data"].indexOf(action)<0}) : false
+            visible:modulePageHost.hasPage && (host ? host.activeActions.some(function(action){return ["open","start","stop","request_disconnect","drop_link","stale_data"].indexOf(action)<0}) : false)
             Repeater {model:host ? host.activeActions.filter(function(action){return ["start","stop","request_disconnect","drop_link","stale_data"].indexOf(action)<0}) : [];IconButton {
                 required property string modelData
                 // 模块声明的动作走 GUI 白名单入口（§8.4）：
@@ -68,14 +88,15 @@ Flickable {
                 visible: !modulePageHost.hasPage && modulePageHost.lastError.length > 0
                 CarText {
                     width: parent.width
-                    text: I18n.t("模块页面加载失败")
+                    text: root.isAccessError ? I18n.t("暂时无法打开模块") : I18n.t("模块页面加载失败")
                     color: Theme.warning
                     fontPixelSize: Theme.fontLabel
                     horizontalAlignment: Text.AlignHCenter
                 }
                 CarText {
                     width: parent.width
-                    text: modulePageHost.lastError
+                    text: root.isAccessError ? root.accessErrorText(modulePageHost.lastError)
+                                             : modulePageHost.lastError
                     color: Theme.outline
                     fontPixelSize: Theme.fontCaption
                     wrapMode: Text.WrapAnywhere

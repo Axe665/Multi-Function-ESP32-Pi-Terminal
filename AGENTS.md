@@ -9,7 +9,7 @@
 | 全部代码结构与入口 | [源码地图](docs/project-code-map.md) |
 | 原生共享库与运行时边界 | [运行时设计](docs/native-runtime-modules.md) · [架构与实现状态](docs/architecture/README.md) |
 | 模块开发、签名与物理验收 | [SDK](module-devkit/README.md) · [AI 开发指南](module-devkit/docs/AI-CODING-GUIDE.md) |
-| 模块包契约与旧路径边界 | [模块包与安装模型](docs/module-package-model.md) · [过时模块路径](docs/legacy-module-paths.md) |
+| 模块包契约与旧路径边界 | [模块包与安装模型](docs/module-package-model.md) · [过时模块路径](docs/legacy-module-paths.md) · [BLE/LAN 传输路线](docs/design/module-ble-transport.md) |
 | 真实环境模块与测试边界 | [智能盆栽](modules/smart-planter/README.md) · [验证记录](modules/smart-planter/VALIDATION.md) |
 | 构建、部署与验收 | [部署与验收](docs/DEPLOY.md) · `build_scripts/` |
 | 网络、安全与已知问题 | [联网与权限](docs/networking.md) · [已知问题](docs/known-issues.md) · [PBR 协议](docs/pbr-secure-v1/pbr-secure-v1.md) · [bridge_id](docs/pbr-secure-v1/BRIDGE-ID.md) · [安全状态界面](docs/pbr-secure-v1/SECURITY-STATUS-UI.md) |
@@ -40,8 +40,8 @@ bash build_scripts/test_terminal.sh
 ## 模块包与设备边界
 
 - 模块只走标准签名包链路：模块固件内嵌签名包，Pi 通过 `package_get` 下载并验签。参考 `modules/smart-planter` 与 `modules/xiaotian`；唯一口径是 [模块包与安装模型](docs/module-package-model.md)。
-- 不恢复或新增设备直连模块（`business_adapter`、`https_port`、`DeviceDirectPolicy`），也不恢复宿主 `profile.preinstalled` 快捷路径。生产构建不得传入 `-DORANGE_PI_TEST_PREINSTALLED=ON`；测试预装只用于演示和离线测试。
-- 业务会话固定 BLE-only 或 LAN-only，失败时不静默切换模式；串口/TCP 打开不等于会话就绪。不要兼容没有内嵌签名包的老模块固件。
+- 不恢复或新增设备直连模块（`business_adapter`、`https_port`、`DeviceDirectPolicy`），旧直连字段已从宿主与桥板移除，不再透传；也不恢复宿主 `profile.preinstalled` 快捷路径。生产构建不得传入 `-DORANGE_PI_TEST_PREINSTALLED=ON`；测试预装只用于演示和离线测试。
+- 业务会话按 `module-transport-v1` 的 `transport_mode` 分四种：`fixed_hotspot_lan`、`fixed_ble`、`dual_ble_first`、`dual_lan_first`。只有双模按优先级对链路故障回退，每次切换重新认证；token、证书/身份、挑战响应、密钥缺失等安全失败不回退。串口/TCP/GATT 打开不等于会话就绪。不要兼容没有内嵌签名包的老模块固件。
 - 内置共享库与外接插件是不同生命周期：内置库随主程序启动并同版发布；外接模块用 C ABI + `QLibrary` 加载。上下文见 [运行时设计](docs/native-runtime-modules.md)。
 - 旧组件只保留源码，不改功能、不作为新模块依赖；`module_control_service` 仍被演示模块引用，不要删除。清单见 [过时模块路径](docs/legacy-module-paths.md)。
 

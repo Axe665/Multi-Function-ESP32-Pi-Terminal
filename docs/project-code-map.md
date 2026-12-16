@@ -38,7 +38,7 @@ flowchart LR
     Pages --> AppCpp[src/app：Application / Runtime / Options / Diagnostics]
     Pages --> UiCpp[src/ui：TerminalUi / SystemTools / Storage / Volume]
     Pages --> MusicCpp[MusicPlayer → MusicService → Qt Network / MediaPlayer]
-    Pages --> Settings[SettingsPage：13 分类 / SettingsSection / SettingsRow / SettingsPopupSelect]
+    Pages --> Settings[SettingsPage：16 分类 / SettingsSection / SettingsRow / SettingsPopupSelect]
     AppCpp --> CoreCpp[src/core：连接 / 状态机 / 模块 / 包接收 / EdgePairing]
     CoreCpp --> HvClient[HypervisorClient → UNIX socket]
     HvClient --> Hv[src/hypervisor：mt-hypervisor daemon / 规则 / 聚合 / outbox]

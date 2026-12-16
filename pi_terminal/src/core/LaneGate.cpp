@@ -41,6 +41,12 @@ LaneGate::Verdict LaneGate::requestSwitch(Lane lane) {
         return Verdict::RejectedNotAuthed;
     }
     if (current_ == lane) return Verdict::Accepted;      // 同 lane 不算切换
+    if (current_ == Lane::None) {
+        // 首次选中一条 lane 不算切换：切换预算只用于真正的 lane 变更，
+        // 与 ConnectionManager 的回退计数口径保持一致。
+        current_ = lane;
+        return Verdict::Accepted;
+    }
     if (switchCount_ >= kMaxSwitches) {
         lastReason_ = QStringLiteral("attach switch limit reached");
         return Verdict::RejectedTooMany;

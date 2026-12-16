@@ -44,8 +44,8 @@
 ### 系统如何连接
 
 - **控制面**负责连接与模块控制，不承载业务数据或插件包载荷。
-- **数据面**按模块配置固定为 BLE-only 或 LAN-only，失败时不会静默切换到另一种业务模式。
-- **模块包**走标准签名包链路：模块固件内嵌签名包，Pi 通过 `package_get` 下载、验签后再加载插件与 QML 页面。唯一口径见 [模块包与安装模型](docs/module-package-model.md)。
+- **数据面**按 `module-transport-v1` 的 `transport_mode` 走 LAN 或 BLE（`fixed_hotspot_lan`、`fixed_ble`、`dual_ble_first`、`dual_lan_first`）。只有双模按优先级对链路故障回退，每次切换重新认证；安全/身份类失败不回退。路线契约见 [BLE/LAN 传输设计](docs/design/module-ble-transport.md)。
+- **模块包**走标准签名包链路：模块固件内嵌签名包，Pi 通过 `package_get` 下载、验签后再加载插件与 QML 页面。唯一口径见 [模块包与安装模型](docs/module-package-model.md)；不提供设备直连或宿主预装包交付路径，也不读旧 `business_adapter` / `https_port` 字段。
 - **内置共享库与外接插件不是一回事**：`terminal_system`、`terminal_music`、`terminal_ui` 随主程序启动并同版发布；外接模块通过稳定 C ABI 与 `QLibrary` 加载，在 Pi 上执行。
 
 细节看 [运行时设计](docs/native-runtime-modules.md)、[架构与实现状态](docs/architecture/README.md) 和 [部署与验收](docs/DEPLOY.md)。

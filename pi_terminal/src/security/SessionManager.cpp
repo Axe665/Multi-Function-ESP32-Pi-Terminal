@@ -33,6 +33,48 @@
 
 namespace security {
 
+namespace {
+
+// userId 会拼进路径：与 SystemTools::validUserIdSegment 保持同一字符集约束。
+bool validUserDataSegment(const QString &userId)
+{
+    if (userId.isEmpty() || userId.size() > 64) return false;
+    for (const QChar c : userId) {
+        if (!(c.isLetterOrNumber() && c.unicode() < 128) && c != QLatin1Char('-')
+            && c != QLatin1Char('_'))
+            return false;
+    }
+    return true;
+}
+
+// 账户删除时清理该用户在 AppConfig / AppLocalData 下的全部文件（便签、页面设置、
+// 隐私开关、音乐登录态、浏览器历史、模块 appData/appStorage 等）。不能只删
+// SQLCipher 库；所有路径先做 userId 字符集校验，避免拼出越界路径。
+bool removeUserDataLocations(const QString &userId)
+{
+    if (!validUserDataSegment(userId)) return false;
+    const QString config = QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation);
+    const QString local = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+    const QString data = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    QStringList roots;
+    for (const QString &root : {config, local, data}) {
+        if (!root.isEmpty()) roots.append(root + QStringLiteral("/users/") + userId);
+    }
+    // 浏览器按用户隔离的历史/书签/会话目录。
+    for (const QString &root : {local, data, config}) {
+        if (!root.isEmpty())
+            roots.append(root + QStringLiteral("/viper-browser/users/") + userId);
+    }
+    roots.removeDuplicates();
+    bool ok = true;
+    for (const QString &path : roots) {
+        if (!QFileInfo::exists(path)) continue;
+        ok = QDir(path).removeRecursively() && ok;
+    }
+    return ok;
+}
+
+}  // namespace
 
 SessionManager::SessionManager(UserService *users, AuthService *auth, QObject *parent)
     : QObject(parent), usersService_(users), authService_(auth) {
@@ -128,7 +170,7 @@ bool SessionManager::eventFilter(QObject *watched, QEvent *event) {
     return QObject::eventFilter(watched, event);
 }
 
-QString SessionManager::begin(const QString &userId, const QByteArray &dbKey, bool admin) {
+QString SessionManager::begin(const QString &userId, const QByteArray &dbKey, bool admin, bool guest) {
     if (userId.isEmpty() || dbKey.isEmpty()) return {};
     // 切用户前必须收尾：有未完成任务时拒绝新会话。
     if (hasUnfinishedTasks()) return {};
@@ -137,8 +179,12 @@ QString SessionManager::begin(const QString &userId, const QByteArray &dbKey, bo
     // 还要用 guestUserId_ 清理临时目录），于是「访客态下登录真实用户」会出现
     // activeUserId_ 已是真实用户、isGuest() 仍返回 true 的状态，
     // 后续 endGuestSession() 还会指向旧 guestUserId_。
-    guestSession_ = false;
-    guestUserId_.clear();
+    //
+    // 反过来：建立访客会话时必须在 emit changed() 之前就置位 guestSession_，
+    // 否则第一条 changed 的监听方会看到 activeUserId_=guestId、isGuest()=false，
+    // 把访客当正式用户去读绑定归属与通知（报告的「guest 标志延迟」）。
+    guestSession_ = guest;
+    guestUserId_ = guest ? userId : QString();
     activeUserId_ = userId;
     dbKey_ = dbKey;
     admin_ = admin;
@@ -482,6 +528,10 @@ bool SessionManager::deleteAccountData(const QString &userId) {
     UserDatabase cleanup;
     if (!cleanup.deleteUserData(userId))
         qWarning() << "account data directory could not be removed";
+    // 不只删 DB：AppConfig/AppLocalData 下属于该用户的设置、便签、浏览器、
+    // 模块 appData 等文件也必须一起清掉（§4 所有者删除策略）。
+    if (!removeUserDataLocations(userId))
+        qWarning() << "account config/data directories could not be removed";
 
     const QString dirPath = avatarDirectory();
     if (!dirPath.isEmpty()) {
@@ -1049,7 +1099,7 @@ QString SessionManager::startGuestSession() {
         return QStringLiteral("STORAGE_UNAVAILABLE");
     }
 
-    const QString token = begin(guestId, dbKey, false);
+    const QString token = begin(guestId, dbKey, false, true);
     dbKey.fill('\0');
     if (token.isEmpty()) {
         // begin() 唯一的拒绝原因是"有未完成任务"（上面已查过，多线程下仍可能变）。
@@ -1059,8 +1109,7 @@ QString SessionManager::startGuestSession() {
         setMessage(QStringLiteral("STORAGE_UNAVAILABLE"));
         return QStringLiteral("STORAGE_UNAVAILABLE");
     }
-    guestSession_ = true;
-    guestUserId_ = guestId;
+    // guest 标志已在 begin() 发 changed 前置位（见 begin 的说明）。
     database_ = prepared;
     emit databaseChanged(database_);
     // 切到访客 = 上一次认证尝试作废：收掉「正在解锁」状态，
