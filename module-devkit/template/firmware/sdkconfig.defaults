@@ -1,14 +1,24 @@
-# Safe non-secret defaults for the standalone ESP32-S3 module template.
-# Provisioned token, Pi hotspot credentials and board-specific options belong
-# in a private sdkconfig supplied to firmware-build.sh.
+# 通用模块固件模板的安全默认值（不含任何真实凭据）。
+# 真实 token / WiFi 密码 / 网关只放在私有 sdkconfig，或由 quickstart 在
+# 本机 .devkit/ 下生成本地开发用 sdkconfig（均不入库）。
 CONFIG_IDF_TARGET="esp32s3"
 CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
 CONFIG_PARTITION_TABLE_CUSTOM=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 CONFIG_PARTITION_TABLE_FILENAME="partitions.csv"
+# 通用传输运行时占用 NVS、TLS、BLE 与任务栈；给主任务留足栈空间。
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=16384
 
-# BLE 业务数据面：模块固件默认走 NimBLE（BLE 挑战应答 / 包传输）。
-# 没有这几项时 `idf.py build` 会在 bt 组件报 host/ble_gap.h 缺失。
-CONFIG_BT_ENABLED=y
-CONFIG_BT_NIMBLE_ENABLED=y
-CONFIG_BT_NIMBLE_HOST_TASK_STACK_SIZE=4096
+# 默认是 LAN-only（fixed_hotspot_lan）：不启用 BT，和 Kconfig 默认模式一致。
+# firmware-build.sh 的 LAN/BLE/DUAL_* 模式会显式写入 CONFIG_BT_ENABLED /
+# CONFIG_BT_NIMBLE_ENABLED，并在需要 BLE 时切换 transport mode 与包通道。
+# CONFIG_BT_ENABLED is not set
+# CONFIG_BT_NIMBLE_ENABLED is not set
+# CONFIG_BT_BLUEDROID_ENABLED is not set
+# BLE 变体需要 SMP 绑定信息持久化（firmware-build.sh 会为 BLE/双模打开）。
+# CONFIG_BT_NIMBLE_NVS_PERSIST is not set
+
+# TLS 单帧只需承载 ≤512 B 业务载荷（base64 后约 1 KB），双模固件同时驻留
+# WiFi + NimBLE + TLS，收紧 TLS 缓冲留出内部 SRAM 余量。
+CONFIG_MBEDTLS_SSL_IN_CONTENT_LEN=4096
+CONFIG_MBEDTLS_SSL_OUT_CONTENT_LEN=2048

@@ -1,14 +1,13 @@
-# ESP 固件工具链（ESP-IDF 5.5.4 / ESP32-S3）
+# ESP 固件工具链（ESP-IDF 5.5 / ESP32-S3）
 
-设备侧固件（桥板 + 模块）在 **独立仓库** 里构建，本仓不跟踪 `esp/` 目录。
-完整工程内容随主仓放在 [`esp/`](../../esp/)，固定版本
-`16aebdd`。
+设备侧固件（桥板 + 模块）的正式工程在 `esp/`（随主仓）与 `modules/<名>/esp/`；独立 SDK 的
+`module-devkit/template/firmware/` 通过 `MODULE_SDK_DIR` 使用 SDK 自带组件，可脱离主仓构建。
 
 ## 1. 版本要求（写死，不要用 latest）
 
 | 组件 | 版本 | 说明 |
 |---|---|---|
-| ESP-IDF | **5.5.4** | 与 `esp/` 的 `sdkconfig.defaults` 对齐 |
+| ESP-IDF | **5.5.x**（基线 5.5.4，本机常见安装 `~/esp/esp-idf-5.5`） | 与 `esp/` 的 `sdkconfig.defaults` 对齐 |
 | mbedTLS | **3.6.5** | 随 IDF 5.5.4 提供；PBR 协议向量按此版本生成 |
 | 目标芯片 | ESP32-S3（Xtensa LX7） | 桥板 LinkIt Host 与模块都用 S3 |
 | 工具链 | `xtensa-esp32s3-elf-gcc`（IDF 5.5.4 自带，GCC 14.2） | `install.sh esp32s3` 自动装 |
@@ -44,30 +43,45 @@ export PI_MODULE_SDKCONFIG=$PWD/sdkconfig.private     # 私有配置，不入库
 ./build_scripts/build_esp32.sh S3_PiBridge_LinkIt_Host
 ```
 
-示例/旧模板固件（`modules/<名>/esp/`、`module-devkit/template/firmware/`）需要显式指向组件 SDK：
+示例/模板固件（`modules/<名>/esp/`、`module-devkit/template/firmware/`）需要显式指向组件 SDK：
 
 ```sh
-. ~/esp/esp-idf/export.sh
+. ~/esp/esp-idf-5.5/export.sh
 export MODULE_SDK_DIR=$PWD/module-devkit/sdk
+# 示例模块（工程自带 main/idf_component.yml 声明 espressif/mdns）：
 cd modules/smart-planter/esp
 idf.py -B build set-target esp32s3 build
 ```
 
-`sdkconfig.defaults` 已带 NimBLE（`CONFIG_BT_ENABLED` / `CONFIG_BT_NIMBLE_ENABLED`），
-否则 bt 组件会报 `host/ble_gap.h` 缺失。实测（2026-11-07，ESP-IDF 5.5.4）：
-`module_firmware.bin` 1.2 MB / `.elf` 12 MB，构建通过。
+`module-devkit/template/firmware/` 使用 `module_transport_runtime`（四种传输模式）与
+`module_data_service`；模板 `sdkconfig.defaults` 默认 LAN-only（`CONFIG_BT_ENABLED=n`），
+BLE/双模由 `module-devkit/firmware-build.sh` 按模式写入 `CONFIG_APP_PI_TRANSPORT_*`、
+`CONFIG_APP_PI_PACKAGE_*` 与 `CONFIG_BT_ENABLED`/`CONFIG_BT_NIMBLE_ENABLED`。SDK 模板不需要
+模块自己的 `ui_env`/`lvgl`/`pi_sensor_device` 依赖，只需 `idf_component.yml` 里的 `espressif/mdns`。
+从空工程到四种模式固件构建可交给 `quickstart` / `firmware` 子命令，自动探测 `export.sh`：
+
+```sh
+python3 module-devkit/module_devkit.py firmware ./my-module --mode LAN
+python3 module-devkit/module_devkit.py firmware ./my-module --mode BLE
+python3 module-devkit/module_devkit.py firmware ./my-module --mode DUAL_BLE_FIRST
+python3 module-devkit/module_devkit.py firmware ./my-module --mode DUAL_LAN_FIRST
+```
 
 `build_esp32.sh` 只做两件事：检查 `idf.py` 已在 PATH、把 `ESP_BUILD_DIR` 指到
 `~/esp32_workspace/builds/<project>`。它**不会**替你 source IDF。
 
-模块工程还有一层封装：
+正式模块工程还有一层封装（仓库根执行）：
 
 ```sh
-./module-devkit/firmware-build.sh <module-project> BLE|LAN <build-dir>
+PI_MODULE_SDKCONFIG=/secure/sdkconfig \
+PI_MODULE_PACKAGE_DIR=/path/to/embedded-package \
+./module-devkit/firmware-build.sh modules/smart-planter BLE /path/to/build
 ```
 
 该脚本要求 `PI_MODULE_SDKCONFIG` 和 `PI_MODULE_PACKAGE_DIR`（先跑
-`module_devkit.py prepare-firmware`），因为它要把签名包嵌进固件。
+`module_devkit.py prepare-firmware` 或 `package-sign`），因为它要把签名包嵌进固件。
+`quickstart` / `firmware` 子命令会为开发机自动生成本地 `.devkit/dev-sdkconfig`（无真实凭据），
+`release --firmware-mode LAN|BLE|DUAL_BLE_FIRST|DUAL_LAN_FIRST --sdkconfig <私有配置>` 则用于生产配置。
 
 ## 4. 烧录与调试
 
@@ -92,7 +106,7 @@ idf.py -C modules/smart-planter/esp -p /dev/ttyACM0 flash monitor
 ## 6. 与主仓的关系
 
 - 主仓的 `module-devkit/sdk/esp32/` 是**设备侧组件 SDK**（LinkIt、board_pins、
-  data/control service、diagnostics），随主仓构建；
+  data/control service、通用传输运行时 `module_transport_runtime`、diagnostics），随主仓构建与同步；
 - `esp/` 是**完整固件工程**，用于桥板和模块的最终产物；
 - 两者版本要一起升：组件接口变了，固件工程的 `CMakeLists.txt` 里
   `EXTRA_COMPONENT_DIRS` 指向 `module-devkit/sdk/esp32/components`。
