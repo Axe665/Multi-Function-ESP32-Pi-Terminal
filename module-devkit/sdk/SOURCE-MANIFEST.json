@@ -311,7 +311,7 @@
     },
     "tools/package_tool.py": {
       "source": "pi_terminal/tools/package_tool.py",
-      "sha256": "f2e2fc942264819c65cb4d0a358dc00d8f2de753c80cd7a3ab59d686a0cd7b17"
+      "sha256": "be88e3d9f854d08fc9ee07d46af16253df549130178753a691a33d1d05dbd57e"
     },
     "tools/mock_module.py": {
       "source": "pi_terminal/tools/mock_module.py",

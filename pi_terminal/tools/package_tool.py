@@ -339,6 +339,18 @@ def local_fetch(folder):
         if len(data) > limit: raise ValueError('local file exceeds limit')
         return data
     return fetch
+def verify_package(folder, key, module, arch):
+    """完全离线验签：描述符签名、包摘要/大小、zstd 解包、逐文件摘要、
+    manifest/data_schema 与 ELF 架构全部检查通过才返回描述符。
+    不写安装目录，解包只在临时目录进行。"""
+    folder = Path(folder)
+    fetch = local_fetch(folder)
+    descriptor_data = fetch('package.json', 262144)
+    desc = verify_descriptor(descriptor_data, key, module, arch)
+    with tempfile.TemporaryDirectory(prefix='orpi-verify-') as cache:
+        target = install('', key, cache, module, arch, fetch)
+        validate_tree(target, desc)
+    return desc
 def build(folder, output, key, arch):
     folder, output = Path(folder), Path(output); output.mkdir(parents=True, exist_ok=True)
     manifest = json.loads((folder / 'manifest.json').read_bytes())
@@ -362,6 +374,7 @@ def main():
     check = sub.add_parser('install'); check.add_argument('url'); check.add_argument('key'); check.add_argument('cache'); check.add_argument('module', type=int); check.add_argument('arch')
     local = sub.add_parser('install-local'); local.add_argument('folder'); local.add_argument('key'); local.add_argument('cache'); local.add_argument('module', type=int); local.add_argument('arch')
     metadata = sub.add_parser('verify-metadata'); metadata.add_argument('folder'); metadata.add_argument('key'); metadata.add_argument('module', type=int); metadata.add_argument('arch')
+    verify = sub.add_parser('verify'); verify.add_argument('folder'); verify.add_argument('key'); verify.add_argument('module', type=int); verify.add_argument('arch')
     args = parser.parse_args()
     if args.command != 'keys' and getattr(args, 'arch', None) == 'arm64': args.arch = 'aarch64'
     if args.command == 'keys':
@@ -373,6 +386,7 @@ def main():
             f.write(key.public_key().public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo))
     elif args.command == 'build': build(args.folder, args.output, args.key, args.arch)
     elif args.command == 'verify-metadata': print(json.dumps(verify_descriptor(local_fetch(args.folder)('package.json', 262144), args.key, args.module, args.arch)))
+    elif args.command == 'verify': print(json.dumps(verify_package(args.folder, args.key, args.module, args.arch)))
     elif args.command == 'install-local': print(install('', args.key, args.cache, args.module, args.arch, local_fetch(args.folder)))
     else: print(install(args.url, args.key, args.cache, args.module, args.arch))
 if __name__ == '__main__':

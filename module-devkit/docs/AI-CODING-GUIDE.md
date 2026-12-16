@@ -1,8 +1,8 @@
 # AI 模块开发引导组件
 
-> **当前模块实现口径**：参考 `modules/smart-planter` 和 `modules/xiaotian`。设备直连和宿主预装包已从生产实现移除；`template/` 只是旧骨架，固件控制面仍使用过时的 `module_control_service`，不要照抄。当前规则见 `docs/module-package-model.md`，传输路线（四种 `transport_mode` 与 BLE/LAN 契约）见 [module-ble-transport.md](../../docs/design/module-ble-transport.md)。
+> **当前模块实现口径**：`template/` 生成的模板固件已改用 `module_transport_runtime`（四种传输模式）与 `module_data_service`，不再使用过时的 `module_control_service`。设备直连和宿主预装包已从生产实现移除；开发机无 Pi 时用 `module_devkit.py quickstart` 走完离线流程（详见 [README](../README.md) 与根 `AGENTS.md`）。当前规则见 `docs/module-package-model.md`，传输路线（四种 `transport_mode` 与 BLE/LAN 契约）见 [module-ble-transport.md](../../docs/design/module-ble-transport.md)。
 
-本文件是给 AI coding 工具的操作契约。把整个 `module-devkit/` 目录提供给 AI，并让它先阅读本文件，再修改模块工程。
+本文件是给 AI coding 工具的操作契约。把整个 `module-devkit/` 目录提供给 AI，先读根 `AGENTS.md`（以及 `init` 在模块工程里生成的模块级 `AGENTS.md`），再阅读本文件，然后修改模块工程。
 
 本文命令从主仓库根目录举例；独立SDK使用者去掉命令中的 `module-devkit/` 前缀即可。`sdk/`、`template/` 等路径相对SDK根目录；示例模块在主仓库 `modules/`。
 
@@ -10,21 +10,22 @@
 
 已有环境模块硬件时，优先阅读 `modules/smart-planter/README.md` 和 `VALIDATION.md`，复用真实日/周历史、电量、图示和原生测试。用 `module_devkit.py stage PROJECT BUILD PACKAGE --arch aarch64` 收集完整资源；不得只打包入口QML而漏掉同目录组件。
 
-引导开发者从零完成一个双端模块：
+引导开发者从零完成一个双端模块（无 Pi 时先用 `quickstart` 跑通离线流程）：
 
 1. 明确模块功能、硬件、模块 ID、传输模式和数据格式；
-2. 生成主机插件、QML 页面和 manifest；
-3. 生成 ESP32-S3 固件业务逻辑；
-4. 使用 LinkIt SDK 与 `module_data_service`；不要使用已过时的 `module_control_service`；
-5. 构建主机 ARM64 插件与对应传输模式的固件（LAN / BLE / 双模）；
-6. 使用平台现有签名私钥生成可信包；
-7. 运行模拟测试；
-8. 生成物理 Pi 验收清单并指导逐项测试。
+2. 生成主机插件、QML 页面和 manifest（`init` 或直接 `quickstart`）；
+3. 生成 ESP32-S3 固件业务逻辑（模板已接入 `module_transport_runtime` 的四模式框架）；
+4. 使用 `module_data_service` 与 `module_transport_runtime`；不要使用已过时的 `module_control_service`；
+5. 构建主机插件（`build`，生产用 `--arch aarch64`）与对应传输模式的固件（`LAN` / `BLE` / `DUAL_BLE_FIRST` / `DUAL_LAN_FIRST`）；
+6. 用 `package-sign`（开发密钥或生产私钥）生成可信包，并用 `verify` 本地离线验签；运行 `mock` 做本地联调；
+7. 开发机没有 Pi 时可完整走 `quickstart`：init → validate/schema → test → build → package-sign → verify → mock → firmware（开发密钥/开发 token/开发 sdkconfig 自动生成在本机 `.devkit/`，不入库）；
+8. 生成物理 Pi 验收清单并指导逐项测试（本地 mock 不能代替真机验收）。
 
 ## 不可违反的规则
 
 - 不读取、打印、提交或复制私钥、token、Wi-Fi 密码和私有 sdkconfig。
-- 不生成新的公钥替换目标 Pi 的信任链。
+- 不生成新的公钥替换目标 Pi 的信任链。本地开发密钥只在 `.devkit/`，签出的开发包不能直接装生产 Pi，除非生产 Pi 显式配置该开发公钥；生产交付必须用生产私钥重签。
+- 本地 mock 的边界：LAN 只覆盖 TLS 1.2+ 指纹固定 + `session_open`/`package_get`/`data` 回环闭环；BLE/双模的本地 mock 只覆盖构建、签名、包验证与协议帧层（双模额外覆盖 LAN lane），真实 BlueZ/GATT/SMP 配对与 `0xB1` 挑战应答必须真机验收，不能把 mock 结果写成 BLE 通过。
 - 不把 `send_control` 当业务数据通道。**方向别写反**：上行（模块 → 宿主）用
   `emit_event` / `publish_event`，固件侧是 `module_data_service_publish`；
   下行（宿主 → 模块）才是 `send_data`，模块在 `pi_module_on_data` 里收。
@@ -208,7 +209,7 @@ Connections {
 
 - 模块名称和 `module_id`（1–255）；
 - ESP32-S3 板型和 GPIO/I2C/SPI 引脚；
-- 传输模式：`BLE` 或固定 Pi `LAN`；
+- 传输模式：`LAN` / `BLE` / `DUAL_BLE_FIRST` / `DUAL_LAN_FIRST`（对应 manifest 与固件的四种 `transport_mode`）；
 - 传感器/执行器功能；
 - 命令和数据 JSON/二进制格式；
 - 页面需要显示和控制的内容；
@@ -219,6 +220,9 @@ Connections {
 ### 阶段 1：初始化
 
 ```sh
+python3 module-devkit/module_devkit.py quickstart ./my-module \
+  --module-id <ID> --name "<模块名>" --transport LAN --non-interactive
+# 或只初始化后按步骤做：
 python3 module-devkit/module_devkit.py init ./my-module \
   --module-id <ID> --name "<模块名>"
 ```
@@ -228,8 +232,9 @@ python3 module-devkit/module_devkit.py init ./my-module \
 - `manifest.json`（v3：`platform_api=2`、`min_host_api=3`、`data_schema`）
 - `module.cpp`
 - `qml/ModulePage.qml`
-- `firmware/main/main.c`
-- `firmware/main/Kconfig.projbuild`
+- `firmware/main/main.c`（`module_transport_runtime` 四模式框架与演示发布）
+- `firmware/main/Kconfig.projbuild`（`APP_PI_TRANSPORT_*` / `APP_PI_PACKAGE_*`）
+- `AGENTS.md` 与 `README.md`（模块级开发约束）
 
 ### 阶段 2：实现业务
 
@@ -243,15 +248,22 @@ AI 只修改模块工程，不修改 SDK 内置协议组件。实现顺序：
 6. `pi_module_action()` 发送命令；
 7. QML 页面状态、错误和加载显示。
 
-### 阶段 3：脱机检查
+### 阶段 3：脱机检查与本地签名/验签
 
 ```sh
 python3 module-devkit/module_devkit.py doctor
 python3 module-devkit/module_devkit.py validate ./my-module
 python3 module-devkit/module_devkit.py schema check ./my-module
+python3 module-devkit/module_devkit.py test ./my-module
+python3 module-devkit/module_devkit.py build ./my-module --arch native
+python3 module-devkit/module_devkit.py package-sign ./my-module --arch native
+python3 module-devkit/module_devkit.py verify ./my-module/dist/package \
+  --key ./my-module/.devkit/keys/public.pem --module-id <ID>
 ```
 
-若拥有匹配平台私钥，可发布：
+`package-sign` 默认在 `<project>/.devkit/keys/` 自动生成本地开发密钥；开发密钥只在本机，不入库，开发包不能直接装生产 Pi。也可用 `--key` 指定生产私钥；`--arch aarch64` 走 ARM64 交叉编译，本机没有 aarch64 Qt SDK 时默认 `--arch native` 只做离线验证。
+
+若拥有匹配平台私钥且要发布生产包，可用 `release`（默认 native；生产必须 `--arch aarch64`）：
 
 ```sh
 python3 module-devkit/module_devkit.py release ./my-module ./release \
@@ -262,16 +274,26 @@ python3 module-devkit/module_devkit.py release ./my-module ./release \
   --sdkconfig /secure/sdkconfig
 ```
 
-AI 必须检查输出中的 `.so` 为 `aarch64`，并验证 `package.json` 使用目标 Pi 公钥通过验签。不能把测试密钥包称为生产可信包。
+`--firmware-mode` 支持 `LAN` / `BLE` / `DUAL_BLE_FIRST` / `DUAL_LAN_FIRST`（与 `firmware-build.sh` 的四模式映射一致）。AI 必须检查输出中的 `.so` 为 `aarch64`，并验证 `package.json` 使用目标 Pi 公钥通过验签。不能把开发密钥包称为生产可信包。
 
-### 阶段 4：模拟测试
+### 阶段 4：本地 mock 联调
 
 ```sh
-python3 module-devkit/mock-device.py ./release/signed-package \
-  --module-id <ID>
+# LAN：真实 TLS 1.2+ 指纹固定 + session_open/package_get/data 回环闭环
+python3 module-devkit/module_devkit.py mock ./my-module/dist/package \
+  --key ./my-module/.devkit/keys/public.pem \
+  --module-id <ID> --arch native --transport LAN
+
+# BLE / 双模：签名/包验证 + module-transport-v1 协议帧层主机自检；
+# 双模额外跑 LAN lane 闭环，但 BLE lane 不做本地模拟。
+python3 module-devkit/module_devkit.py mock ./my-module/dist/package \
+  --key ./my-module/.devkit/keys/public.pem \
+  --module-id <ID> --arch native --transport BLE
 ```
 
-AI 应测试 action、数据解析、异常数据、断开和重连逻辑。模拟测试不代表真实 BLE、Wi-Fi、LinkIt 或传感器通过。
+也可用 `mock-device.py <package-dir> --tls` 手工起带 TLS 的回环设备；`mock-device.py <package-dir> --tls --self-check --public-key <pem> --module-id <ID> --arch native` 可跑完闭环后退出。
+
+AI 应测试 action、数据解析、异常数据、断开和重连逻辑。模拟测试不代表真实 BLE/BlueZ/GATT、Wi-Fi、LinkIt 或传感器通过；BLE/双模真实链路必须上真机。
 
 ### 阶段 5：实机验收
 

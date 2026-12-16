@@ -54,6 +54,6 @@ python3 pi_terminal/tools/desktop_demo.py --build pi_terminal/build-test-preinst
 
 ## 相关文档
 
-- 工具链与 SDK 入口：[module-devkit README](../module-devkit/README.md)。其中 `template/` 是旧骨架，固件控制面仍使用过时的 `module_control_service`，不要作为新模块的通信实现参考。
+- 工具链与 SDK 入口：[module-devkit README](../module-devkit/README.md)（含 `quickstart` 无 Pi 全流程、`package-sign`/`verify`/`mock` 与四模式固件；模板固件使用 `module_transport_runtime` 与 `module_data_service`，不使用过时的 `module_control_service`）。
 - 旧组件清单：[legacy-module-paths.md](legacy-module-paths.md)。早期迁移记录已移出当前文档树，需要追溯时从 git 历史查。
 - 真机验收清单：[PHYSICAL-PI-TEST.md](../module-devkit/docs/PHYSICAL-PI-TEST.md)。
