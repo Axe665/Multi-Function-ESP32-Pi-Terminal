@@ -1189,16 +1189,16 @@ void TerminalApplication::initializeOnboardingAndDataWiring(const QCommandLinePa
         return session_.recordObservation(QStringLiteral("module"), value);
     };
     // T-08：刷卡事件接到安全服务，只解析出"该跳到哪个用户的 PIN 页"。
-    // raw UID 不进 QML、不落盘；派生在 C++ 内部完成。
+    // 输入是桥板算好的 UID 索引（不是原始 UID）；原始 UID 不进宿主、不进 QML。
     QObject::connect(&connection_, &ConnectionManager::cardPresented,
-                     &securityService_, [this](const QString &uidHex, int) {
+                     &securityService_, [this](const QString &uidIndexHex) {
         // 绑卡窗口内刷卡 = 绑定到当前用户（D8b），不参与"选用户"。
         if (securityService_.cardBindingWindowOpen()) {
-            securityService_.bindCard(uidHex);
+            securityService_.bindCard(uidIndexHex);
             securityService_.closeCardBindingWindow();
             return;
         }
-        const QVariantMap result = securityService_.resolveCard(uidHex);
+        const QVariantMap result = securityService_.resolveCard(uidIndexHex);
         if (result.value(QStringLiteral("matched")).toBool()) {
             const QString matchedUser = result.value(QStringLiteral("userId")).toString();
             emit securityService_.cardUserSelected(matchedUser);

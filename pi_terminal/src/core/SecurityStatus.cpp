@@ -43,6 +43,11 @@ SecurityStatus::SecurityStatus(ConnectionManager *connection,
         refresh();
     });
 
+    if (connection_) {
+        connect(connection_, &ConnectionManager::rfidStatusChanged,
+                this, &SecurityStatus::rfidStatusChanged);
+    }
+
     watchFile(trustStorePath());
 #if defined(TERMINAL_HAVE_MBEDTLS)
     if (identity_) watchFile(identityPath());
@@ -242,6 +247,11 @@ QString SecurityStatus::identityPath() const
 bool SecurityStatus::uidKeyReady() const
 {
     return uidKeyReady_;
+}
+
+QVariantMap SecurityStatus::rfidStatus() const
+{
+    return connection_ ? connection_->rfidStatus() : QVariantMap{};
 }
 
 QVariantMap SecurityStatus::slotStats() const

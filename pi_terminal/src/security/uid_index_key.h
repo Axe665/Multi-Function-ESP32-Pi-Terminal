@@ -5,8 +5,9 @@
 // UID 索引密钥的**唯一**入口。契约由 `F-REVIEW-2.md` §5.3.2 DR-14 冻结，
 // 签名**不带 namespace**（原样：`bool uidIndexKey(QByteArray *out32);`）。
 //
-// 归属：**Z 实现**（T-04 / T-10 可信存储域）。D 的 `deriveUidIndex()` 只调用，
-// 不接触、不缓存、不落盘密钥字节。
+// 归属：**Z 实现**（T-04 / T-10 可信存储域）。匿名化修订后宿主不再用它派生
+// 刷卡索引：`ConnectionManager` 在 PBR1 认证完成后把本密钥经加密控制通道下发给
+// 桥板（`core/RfidKey.cpp`），由桥板计算 `uid_index`。宿主只读密钥用于下发。
 //
 //   - 成功：写出 32 字节到 `out32` 并返回 true。
 //   - 密钥不可用（未生成 / 损坏 / 权限不足）：返回 false，并且**不得**

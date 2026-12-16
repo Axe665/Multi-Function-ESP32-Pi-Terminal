@@ -17,4 +17,8 @@
 //     本函数同样返回空 —— **密钥缺失时整条 RFID 路径失败关闭**，
 //     不匹配任何用户，绝不退回明文 UID 比较。
 //   - raw UID 只在本次调用内存在，不落盘、不进日志、不缓存索引以外的形式。
+//
+// 匿名化修订后，正常刷卡路径改由桥板用同一把 uid_index.key 计算索引再上报，
+// 宿主不再接收原始 UID。本函数保留为算法/域标签的冻结定义与测试向量，桥板
+// 实现 `esp/bridge/.../main/rfid_uid_index.c` 必须与它逐字节一致。
 QByteArray deriveUidIndex(const QByteArray &rawUid);

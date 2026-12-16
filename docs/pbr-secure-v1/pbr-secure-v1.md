@@ -396,25 +396,39 @@ AAD = env_ver(1) || key_id(1) || kind(1) || dir(1)
 
 | 字段 | 约束 | 适用 |
 |---|---|---|
-| `event` | `attach/status/detach/rfid_card/ack` | 全部；`pong`/`bridge_status` **不走本规范**（见 6.5） |
+| `event` | `attach/status/detach/rfid_card/rfid_status/ack` | 全部；`pong`/`bridge_status` **不走本规范**（见 6.5） |
 | `bridge_id` | 1～64 字符 `[A-Za-z0-9_-]`，须与已认证身份一致 | 全部 |
 | `key_id` | **2 位小写 hex**，须等于发送方公钥 `SHA-256[0]` | 全部 |
 | `boot_id` | 32 位小写 hex，每次桥板启动更新 | 全部 |
 | `session_id` | 32 位小写 hex = `hex(transcript_hash[0..16))` | 全部 |
-| `event_id` | 1～4294967295，重传保持不变 | attach/status/detach/rfid_card；`ack` 不填 |
+| `event_id` | 1～4294967295，重传保持不变 | attach/status/detach/rfid_card/rfid_status；`ack` 不填 |
 | `uptime_ms` | 非负整数 | 全部 |
 | `ttl_ms` | **必须等于 3000** | 同上，`ack` 除外 |
 | `slot_id` | 0 或 1 | 仅 `attach`/`status`/`detach` |
 | `binding_generation` | 32 位小写 hex | 仅 `attach`/`status`/`detach` |
 | `module_id` | 1～255 | 仅 `attach`/`status`/`detach`（**不是密码学身份**） |
 | `module_instance` | 1～64 字符 `[A-Za-z0-9_-]` | 同上 |
-| `reader_id` | 1～64 字符标签 | 仅 `rfid_card` |
-| `uid_len` | 4 / 7 / 10 | 仅 `rfid_card` |
-| `uid` | 与 `uid_len` 对应的 hex，**大小写均可**（桥板实际发大写） | 仅 `rfid_card`，只在加密载荷内 |
+| `reader_id` | 1～64 字符 `[A-Za-z0-9_-]` 标签 | 仅 `rfid_card`/`rfid_status` |
+| `uid_index` | 64 位**小写** hex（32 字节 HMAC-SHA256） | 仅 `rfid_card`，只在加密载荷内 |
+| `enabled` / `online` / `key_ready` | 布尔 | 仅 `rfid_status` |
+| `version` | 0～255 整数 | 仅 `rfid_status` |
+| `reports` / `read_errors` / `tx_failures` / `last_error` | 0～4294967295 整数 | 仅 `rfid_status` |
 
-**RC522 是桥板级事件，不要求也不伪造 `slot_id` / `module_id` / `module_instance` / `device_id`。** 桥板现有 `rfid_service.c` 发的就是这种形状（`event/schema/reader_id/boot_id/uid/uid_len/uptime_ms`），Pi 侧校验不得要求模块字段，否则真桥板发的 RFID 事件会被自己拒绝。
+**RC522 是桥板级事件，不要求也不伪造 `module_id` / `module_instance` / `device_id`。** 桥板发的是 `rfid_card`（`event/reader_id/uid_index/uptime_ms`）与 `rfid_status`（读卡器遥测）；Pi 侧校验不得要求模块字段，否则真桥板发的 RFID 事件会被自己拒绝。
 
-`uid_len` 不匹配、`uid` 非法 hex、`uid` 长度不等于 `uid_len*2` → `INVALID_MESSAGE`。**UID 的 hex 大小写不作为拒绝条件**：`rc522.c` 用 `"0123456789ABCDEF"` 输出大写，规范若只收小写等于拒绝整台真桥板。大小写只在校验时折叠，`deriveUidIndex` 收原始字节，不收这段文本。`ttl_ms != 3000` → `EVENT_EXPIRED`。
+**原始 UID 不出桥板（匿名化修订）。** 桥板在 RAM 中用宿主于 PBR1 认证后经加密控制命令下发的 `uid_index.key` 计算
+
+```text
+uid_index = HMAC-SHA256(key, "p0-rfid-index-v1" || u8(uid_len) || rawUid)
+```
+
+输出 32 字节，以 64 位小写 hex 上报；算法与域标签与宿主 `pi_terminal/src/protocol/uid_index.cpp` 逐字节一致，因此数据库里已绑定的同一索引继续命中。宿主**只**接收 `uid_index`：`rfid_card` 带 `uid` 或 `uid_len` 字段（无论是否同时带合法 `uid_index`）→ `INVALID_MESSAGE`；缺 `uid_index`、非 64 位小写 hex → `INVALID_MESSAGE`。宿主源码/测试不再保留生产原始 UID 路径。
+
+**密钥生命周期**：`uid_index.key` 只在 PBR1 认证握手完成（`pbr_secure_authenticated()`）后经 `kind=2` 加密控制命令 `{"command":"rfid_key","key":"<64 hex>"}` 下发；桥板只存 RAM，不写 NVS/Flash。新的 `hello_req`、认证丢失、显式 `{"command":"rfid_key_clear"}`，或 60 s 内没有任何已认证宿主帧时桥板清零；宿主在认证后每 20 s 重发一次 `rfid_key` 以刷新密钥空闲计时并让轮换后的新密钥生效。`key_ready=false` 时桥板不产生 `rfid_card` 事件。失败关闭：宿主密钥缺失/损坏时不发送命令，桥板侧也不伪造索引。
+
+**RC522 状态遥测**走同一条已认证控制事件流：桥板每 5 s 发 `rfid_status`，宿主在现有事件流中过滤、按本节字段校验后暴露给界面/诊断（`ConnectionManager::rfidStatus` / `SecurityStatus::rfidStatus`）。**状态事件不得包含 `uid` / `uid_len` / `uid_index`**，出现即 `INVALID_MESSAGE`。`rfid_status` 不要求也不伪造模块位置字段。
+
+`ttl_ms != 3000` → `EVENT_EXPIRED`。`rfid_card`/`rfid_status` 的 `event_id` 由桥板统一分配（与 attach/detach 共用同一计数），Pi 按 §6.2 第 7 步去重。
 
 `detach` 与 `attach`/`status` 一样必须带 `slot_id` 与 `binding_generation`：迟到事件靠这对字段判断属于哪一代绑定，缺了就无法拒绝串槽。**不要**把 `detach` 当成"没有位置信息的释放通知"。
 

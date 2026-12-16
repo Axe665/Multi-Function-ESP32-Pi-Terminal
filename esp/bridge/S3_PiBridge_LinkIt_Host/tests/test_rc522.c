@@ -137,10 +137,7 @@ static void test_uids(rc522_t *reader)
         assert(rc522_poll(reader, &uid, &present) == ESP_OK);
         assert(present && uid.length == len && memcmp(uid.bytes, bytes, len) == 0);
         assert(next_step == steps);
-        char hex[21];
-        assert(rc522_uid_hex(&uid, hex, sizeof(hex)));
-        assert(strlen(hex) == len * 2 && !strncmp(hex, "00A1B2C3", 8));
-        assert(!rc522_uid_hex(&uid, hex, len * 2));
+        /* 原始 UID 只在桥板内存里用于算索引，驱动层不再提供 hex 导出。 */
     }
     puts("PASS: SPI3/pins/mode/1MHz, 4/7/10-byte UID cascade, leading zero, BCC/CRC-A, HLTA");
 }
@@ -200,7 +197,6 @@ static void test_tracker(void)
     assert(rfid_tracker_should_report(&t, &b));
     rc522_uid_t invalid = {.length = 11};
     assert(!rfid_tracker_should_report(&t, &invalid));
-    char hex[30]; assert(!rc522_uid_hex(&invalid, hex, sizeof(hex)));
     puts("PASS: held-card dedupe, 400ms continuous removal, error debounce, card swap, retry after send failure");
 }
 

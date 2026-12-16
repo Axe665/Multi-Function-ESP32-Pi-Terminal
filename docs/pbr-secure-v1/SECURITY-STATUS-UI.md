@@ -29,6 +29,7 @@ D 若直接写这些页面，两个人会改同一批文件。所以 D 只提供
 | `identityState` | `QString` | `ready` / `missing` / `corrupt` / `unavailable` |
 | `identityPath` | `QString` | 私钥文件路径 |
 | `uidKeyReady` | `bool` | UID 索引密钥是否就绪 |
+| `rfidStatus` | `QVariantMap` | 桥板 `rfid_status` 遥测的最近快照：`readerId/enabled/online/version/reports/readErrors/txFailures/lastError/keyReady/bridgeId/bootId/receivedAtMs`；不含原始 UID 或索引，桥板断开时为空 map |
 
 ### 方法
 
@@ -107,7 +108,8 @@ Repeater {
 | `SlotRouter` | 桥板离线（位置 unknown） | 是 | ⚠️ 部分：仅已绑定时给 `bridgeOnline`，未绑定槽无桥板信息 |
 | `SlotRouter` | 迟到/串槽事件被拒的次数 | 是（运维排查） | ✅ `slotStats()`（accepted / rejected / lastRejection） |
 | `uid_index` | 密钥就绪 | 是 | ✅ `uidKeyReady` |
-| `uid_index` | raw UID / 用户映射 | **否** | ✅ 未暴露 |
+| `uid_index` | raw UID / 用户映射 | **否** | ✅ 未暴露；UI 仅在挂失时持有伪名 `uidIndexHex` |
+| `rfid_status` | 读卡器 enabled/online/版本/计数/密钥是否下发 | 是（运维排查刷卡无反应） | ✅ `rfidStatus`；只含遥测，不含 UID |
 
 ### 审计结论
 

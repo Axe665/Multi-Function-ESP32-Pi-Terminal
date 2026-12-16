@@ -48,15 +48,16 @@ public:
         const auto kind = event.value("event").toString();
 
         // 报告 §5.1 / T-08：RC522 是**桥板级**事件，不带 module_id /
-        // module_instance，只带 UID。不能按模块事件的字段要求去校验它，
-        // 也不能给它伪造 slot/device 上下文。
+        // module_instance。新协议只带桥板算好的 uid_index（32 字节 HMAC，
+        // 64 位小写 hex）；旧固件的 uid/uid_len 已删除，出现即拒绝。
         if (kind == QLatin1String("rfid_card")) {
-            const QString uid = event.value("uid").toString();
-            const int uidLen = event.value("uid_len").toInt(-1);
-            if (uidLen != 4 && uidLen != 7 && uidLen != 10) return false;
-            return QRegularExpression("^[0-9a-fA-F]+$").match(uid).hasMatch()
-                && uid.size() == uidLen * 2;
+            if (event.contains(QStringLiteral("uid")) || event.contains(QStringLiteral("uid_len")))
+                return false;
+            return QRegularExpression("^[0-9a-f]{64}$")
+                .match(event.value(QStringLiteral("uid_index")).toString()).hasMatch();
         }
+        // RC522 状态遥测也是桥板级事件，PbrControl::validate 已逐字段校验。
+        if (kind == QLatin1String("rfid_status")) return true;
 
         const double id = event.value("module_id").toDouble(-1);
         return (kind == "attach" || kind == "detach") && id >= 1 && id <= 255 && id == int(id)
@@ -67,8 +68,10 @@ public slots:
     void reset() { last_.clear(); }
     void consume(const QJsonObject &event) {
         if (!valid(event)) return;
-        // RFID 是桥板级事件：直接上抛，不参与按 instance 的序号窗口。
-        if (event.value("event").toString() == QLatin1String("rfid_card")) {
+        // RFID（刷卡/状态遥测）是桥板级事件：直接上抛，不参与按 instance 的序号窗口。
+        const QString eventName = event.value("event").toString();
+        if (eventName == QLatin1String("rfid_card")
+            || eventName == QLatin1String("rfid_status")) {
             emit detected(event);
             return;
         }

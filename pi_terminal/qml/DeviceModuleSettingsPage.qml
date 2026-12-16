@@ -210,7 +210,8 @@ ColumnLayout {
         for (var c = 0; c < bound.length; ++c) {
             cards.push({
                 label: String(bound[c].label || ""),
-                rawUidHex: String(bound[c].rawUidHex || "")
+                // 只拿伪名索引（不是原始 UID）；挂失按索引定位，不涉及卡号明文。
+                uidIndexHex: String(bound[c].uidIndexHex || "")
             })
         }
         root.cardRows = cards
@@ -669,7 +670,7 @@ ColumnLayout {
                     delegate: SettingsRow {
                         id: cardRow
                         required property var modelData
-                        readonly property string actionKey: "card:" + modelData.rawUidHex
+                        readonly property string actionKey: "card:" + modelData.uidIndexHex
                         showDivider: index > 0
                         title: modelData.label
 

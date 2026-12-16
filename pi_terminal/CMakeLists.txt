@@ -347,6 +347,7 @@ add_library(terminal_core_base STATIC
     src/core/TestRunner.cpp src/core/TestRunner.h
     src/core/ModuleManager.cpp src/core/ModuleManager.h
     src/core/ConnectionManager.cpp src/core/ConnectionManager.h
+    src/core/RfidKey.cpp src/core/RfidKey.h
     src/core/HostEventDetector.h
     src/core/BridgeConnectionMonitor.h
     src/core/ModuleCardModel.cpp src/core/ModuleCardModel.h
@@ -948,6 +949,16 @@ if(BUILD_TESTING)
     add_executable(protocol_test tests/protocol_test.cpp)
     target_link_libraries(protocol_test PRIVATE terminal_protocol)
     add_test(NAME pibridge_protocol COMMAND protocol_test)
+    # 桥板级 RFID 事件过滤：只接受桥板算好的 uid_index，拒绝旧 raw UID。
+    # HostEventDetector 是带 Q_OBJECT 的头文件；显式列为源文件让 AUTOMOC 生成 moc。
+    add_executable(rfid_event_test tests/rfid_event_test.cpp src/core/HostEventDetector.h)
+    target_link_libraries(rfid_event_test PRIVATE terminal_protocol terminal_i18n Qt6::Test)
+    add_test(NAME rfid_event_filter COMMAND rfid_event_test)
+    # 桥板 UID 索引密钥下发命令：来源与字段形状（不记录密钥）。
+    add_executable(rfid_key_test tests/rfid_key_test.cpp src/core/RfidKey.cpp)
+    target_include_directories(rfid_key_test PRIVATE src)
+    target_link_libraries(rfid_key_test PRIVATE terminal_security Qt6::Test)
+    add_test(NAME rfid_key_command COMMAND rfid_key_test)
 
     # 设备绑定 §4.5：ModuleDiscovery 的纯逻辑部分（wantedUids 过滤 / start-stop
     # 状态机 / 空集合立即 finished）。真实 BLE 广播与 mDNS 报文匹配不在单测里。
@@ -1092,6 +1103,8 @@ if(BUILD_TESTING)
     target_link_libraries(module_records_bench PRIVATE terminal_core terminal_security Qt6::Core)
     add_executable(card_flow_test tests/card_flow_test.cpp)
     target_link_libraries(card_flow_test PRIVATE terminal_core terminal_security Qt6::Test)
+    target_compile_definitions(card_flow_test PRIVATE
+        TERMINAL_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml")
     add_test(NAME card_selects_user_only COMMAND card_flow_test)
     add_executable(recovery_code_test tests/recovery_code_test.cpp)
     target_link_libraries(recovery_code_test PRIVATE terminal_security Qt6::Test)

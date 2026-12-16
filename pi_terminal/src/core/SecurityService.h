@@ -70,21 +70,22 @@ public:
     Q_INVOKABLE bool revokeBridge(const QString &fingerprintHex);
 
     // ---- 刷卡选用户（T-08 / 报告 §5.1）----
-    // 输入是桥板级 rfid_card 事件的 uid（hex）。raw UID 只在本调用内存活：
-    // 立即做 HMAC 派生，不落盘、不记录、不回传。
+    // 输入是桥板算好的 UID 索引（32 字节 HMAC，64 位小写 hex），不是原始 UID。
+    // 宿主不再接收/派生原始 UID；索引只在本调用内存活，不落盘、不记录、不回传。
     // 返回：matched=true + userId（只可跳 PIN 页，**不直接登录**）；
-    //       matched=false 表示无归属或派生失败。
+    //       matched=false 表示无归属或索引非法。
     // 桥板失联时位置未知，一律拒绝新的刷卡（§10.3）。
-    Q_INVOKABLE QVariantMap resolveCard(const QString &uidHex);
+    Q_INVOKABLE QVariantMap resolveCard(const QString &uidIndexHex);
     // 桥板在线状态（由 ConnectionManager 同步）。离线时 resolveCard 恒失败。
     void setBridgeAvailable(bool available);
     bool bridgeAvailable() const { return bridgeAvailable_; }
 
     // ---- 卡绑定（T-08 Z 侧）----
+    // 每条含 uidIndexHex（伪名索引，不是原始 UID）与绑定时间，供界面按序号挂失。
     Q_INVOKABLE QVariantList boundCards() const;
-    // 绑卡：需要已登录 + 30 秒窗口由调用方持有时序；这里只做归属校验。
-    Q_INVOKABLE bool bindCard(const QString &rawUidHex);
-    Q_INVOKABLE bool revokeCard(const QString &rawUidHex);
+    // 绑卡：需要已登录 + 30 秒窗口由调用方持有时序；输入是 UID 索引而非原始 UID。
+    Q_INVOKABLE bool bindCard(const QString &uidIndexHex);
+    Q_INVOKABLE bool revokeCard(const QString &uidIndexHex);
     Q_INVOKABLE int revokeAllCards();
 
     // 账户删除后的可信侧清理：物理移除该用户的卡索引条目与权限矩阵。
