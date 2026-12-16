@@ -201,10 +201,12 @@ Rectangle {
         return "依据最近 5 分钟数据"
     }
 
+    // 从入口打开建议视图：只展示已有建议/加载历史，不替用户发起 advice.req。
+    // 真正的生成请求只由用户显式点击「提建议」按钮触发；历史加载仍然可以做。
     function openAdvice() {
         showAdvice = true
         adviceShown = true
-        if (adviceAvailable && !adviceBusy) requestAdviceNow()
+        if (adviceAvailable) appAdvice.loadHistory()
     }
     function closeAdvice() {
         showAdvice = false
@@ -327,6 +329,7 @@ Rectangle {
                 }
 
                 MouseArea {
+                    objectName: "adviceEntry"
                     anchors.fill: parent
                     cursorShape: Qt.PointingHandCursor
                     onClicked: page.openAdvice()
@@ -618,6 +621,7 @@ Rectangle {
                         font.pixelSize: u * 16
                     }
                     MouseArea {
+                        objectName: "adviceGenerateButton"
                         anchors.fill: parent
                         enabled: page.adviceAvailable && !page.adviceBusy
                         cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor

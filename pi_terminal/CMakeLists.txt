@@ -1445,6 +1445,20 @@ if(BUILD_TESTING)
     add_test(NAME module_page_engine_isolation COMMAND module_page_host_test)
     set_tests_properties(module_page_engine_isolation PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+    # 建议入口回归（真实模块 QML + fake appAdvice）：点入口只展示已有建议/拉历史，
+    # 不发起 advice 请求；只有显式点「提建议/生成建议」才请求，忙碌态正确复位。
+    add_executable(module_advice_entry_test tests/module_advice_entry_test.cpp)
+    target_link_libraries(module_advice_entry_test PRIVATE
+        terminal_core Qt6::Test Qt6::Qml Qt6::Quick Qt6::QuickControls2)
+    target_compile_definitions(module_advice_entry_test PRIVATE
+        MODULE_SMART_PLANTER_QML_PATH="${CMAKE_CURRENT_SOURCE_DIR}/../modules/smart-planter/qml/ModulePage.qml"
+        MODULE_XIAOTIAN_QML_PATH="${CMAKE_CURRENT_SOURCE_DIR}/../modules/xiaotian/qml/ModulePage.qml"
+        MODULE_TEMPLATE_QML_PATH="${CMAKE_CURRENT_SOURCE_DIR}/../module-devkit/template/qml/ModulePage.qml")
+    add_test(NAME module_advice_entry COMMAND module_advice_entry_test)
+    # 点击/动画断言对 CPU 抢占敏感，独占执行减少并行负载下的时序抖动。
+    set_tests_properties(module_advice_entry PROPERTIES LABELS "interface"
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software" TIMEOUT 90
+        RUN_SERIAL TRUE)
     add_executable(worker_isolation_test tests/worker_isolation_test.cpp)
     target_include_directories(worker_isolation_test PRIVATE src)
     target_compile_definitions(worker_isolation_test PRIVATE
