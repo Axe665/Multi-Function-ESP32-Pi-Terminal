@@ -345,10 +345,12 @@ Rectangle {
         adviceStatus = ""
         appAdvice.request({"record": "sample.ir_fence", "windowMs": 3600000})
     }
+    // 从入口打开建议视图：只展示已有建议/加载历史，不替用户发起 advice.req。
+    // 首次进入没有建议时由建议页显示空态提示，等用户显式点「生成建议」再请求。
     function openAdvice() {
         showAdvice = true
         adviceShown = true
-        if (adviceItems.length === 0 && !adviceBusy) requestAdvice()
+        if (page.adviceAvailable) appAdvice.loadHistory()
     }
     function closeAdvice() { showAdvice = false }
 
@@ -496,6 +498,7 @@ Rectangle {
             }
 
             MouseArea {
+                objectName: "adviceEntry"
                 anchors.fill: parent
                 cursorShape: Qt.PointingHandCursor
                 onClicked: page.openAdvice()
@@ -940,6 +943,7 @@ Rectangle {
 
                     ActionButton {
                         id: generateButton
+                        objectName: "adviceGenerateButton"
                         width: Math.max(page.u * 122, 96)
                         theme: page.theme
                         text: page.adviceBusy ? "生成中…" : "生成建议"
