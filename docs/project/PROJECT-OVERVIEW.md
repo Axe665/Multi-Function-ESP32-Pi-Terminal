@@ -85,6 +85,8 @@
 
 唯一权威的模块命名与身份表是 [MODULES.md](../../MODULES.md)。`planter-fake` 只是桌面演示，不接传感器。
 
+当前仓库跟踪的签名包版本：`smart-planter` **3.0.1**、`xiaotian` **2.1.3**。验证记录中的 3.0.0、2.1.2 属于历史版本，不自动适用于当前包。
+
 ### 端侧系统能力
 
 - 多用户与按用户加密存储；登录、锁屏、换人、访客、PIN/恢复码、设备绑定。
@@ -135,9 +137,10 @@ bash build_scripts/test_terminal.sh
 
 ## 七、资料入口
 
-- 项目级资料：[项目资料索引](README.md)、[项目总览](PROJECT-OVERVIEW.md)、[项目路线图](ROADMAP.md)。
+- 文档总索引：[docs/README.md](../README.md)；项目级资料：[项目资料索引](README.md)、[项目总览](PROJECT-OVERVIEW.md)、[项目路线图](ROADMAP.md)。
 - 工程入口与硬约束：[README.md](../../README.md)、[AGENTS.md](../../AGENTS.md)。
 - 架构与实现：[架构与实现状态](../architecture/README.md)、[运行时模块](../native-runtime-modules.md)、[旧版连接说明](../architecture/connection.md)。
+- 传输与 NFC：[模块 BLE / LAN 传输路线](../design/module-ble-transport.md)、[通用 ESP 传输运行时](../design/generic-module-runtime.md)、[桥板 UID 匿名化](../design/nfc-uid-anonymization.md)、[桥板固件说明](../../esp/bridge/S3_PiBridge_LinkIt_Host/README.md)。
 - 模块开发：[module-devkit README](../../module-devkit/README.md)、[模块包与安装模型](../module-package-model.md)。
 - 运行与排障：[DEPLOY.md](../DEPLOY.md)、[known-issues.md](../known-issues.md)、[networking.md](../networking.md)。
 - 设计、协议与专项：[设置设计规范](../design/settings-design-system.md)、[PBR 协议](../pbr-secure-v1/pbr-secure-v1.md)、[性能总纲](../performance.md)、[智能盆栽示例](../../modules/smart-planter/README.md)。
@@ -154,6 +157,6 @@ bash build_scripts/test_terminal.sh
 - 桥板电量只有电压趋势/CRATE 推断，无 PG/VBUS；低电自动关机未接线。
 - `runtime_models_state_files` 失败；`trend-mlp.onnx` 未交付；文案模型体积和 Pi 3B 延迟未关闭。
 - P2 迁移数据归属、旧表只读；CI 尚未区分 UI 审计与常规用例。
-- 宿主侧 BLE 挑战-应答已实现，但模块固件侧尚未补齐、真机 BLE 也未验收；VLC 的 Pi 性能、B 站类兼容和网页内视频直放仍需明确收口。
+- BLE 挑战-应答在宿主与模块固件中均有实现，但真实 BlueZ/GATT、NimBLE 配对与双模回退尚未完成真机验收；VLC 的 Pi 性能、B 站类兼容和网页内视频直放仍需明确收口。
 
 完整状态见 [项目路线图](ROADMAP.md) 与 [已知问题](../known-issues.md)。不要把“已有代码”“测试通过”“真机验证”混写成同一种结果。

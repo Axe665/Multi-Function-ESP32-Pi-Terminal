@@ -2,8 +2,11 @@
 
 > 来源：GitHub PR [#75](https://github.com/Axe665/Multi-Function-ESP32-Pi-Terminal/pull/75)
 > head `SomaRia-Meta:feat/xiaotian-next` @ `fa18569ff9563b0b4a7bf51ea694b163d8625d16`
-> （2026-12-05，已关闭未合并）。本目录已按当前模块契约改造，不再保留历史上游的独立面板/本地工具链路；
+> （2026-12-05，已关闭未合并）。本目录已按当前模块契约改造，不再保留历史上游的独立面板/本地工具链路，
+> 上游随附的 USB 工具与桥板身份路由候选也不在本仓库交付范围；设备直连方案已废弃并从宿主生产实现移除。
 > 契约见 [模块 BLE / LAN 传输路线与 BLE 数据面加密](../../../docs/design/module-ble-transport.md)。
+>
+> 当前内嵌包版本：**2.1.3**（`xiaotian.ir_fence`）。2.1.2 的构建记录见 [verification/RESULTS.md](verification/RESULTS.md)（历史）；文档入口见 [项目文档总索引](../../../docs/README.md)。
 
 ## 形态
 
@@ -44,7 +47,8 @@
 | `main/main.c` | 遗留探针（GPIO4 心跳），**不在 SRCS 里**，不参与构建 |
 | `components/` | 自带 `linkit_sdk`（含 0x51 ↔ XIAOTIAN 映射）、`board_pins`、`diagnostics` |
 | `embedded_package.json` / `.tar.zst` | 内嵌签名包：`xiaotian.ir_fence`，8 文件（`.so` + manifest + QML），宿主验签后安装 |
-| `verification/` | 当前构建验证记录；硬件实测以现场记录为准 |
+| `verification/` | 构建验证记录（2.1.2 记录为历史）；硬件实测以现场记录为准 |
+| [UPSTREAM-HANDOVER.md](UPSTREAM-HANDOVER.md) | 从上游交接中保留的硬件接线、pogo 身份、运行语义与现场验收要点 |
 | `tests/state_test.c` | 状态机单测 |
 | `esp/shared/module_transport_runtime/` | 共享通用传输运行时：LinkIt/配置帧、TLS 身份、LAN/BLE/双模启动、BLE 配对入口、WiFi 恢复与热点包 HTTP |
 
@@ -125,7 +129,7 @@ USB 串口保留用于诊断与本地配置，输出单行 JSON。业务动作�
 ## 真机验证
 
 当前轮次的构建验证见 [verification/RESULTS.md](verification/RESULTS.md)。本次代码改造只完成四种模式的编译验证，
-pogo 实板握手、真实 Wi-Fi 网关下的 LAN/BLE 业务会话、配对入口与热点包 HTTP、桥板/宿主联调由 lead 统一做硬件实测；
+pogo 实板握手、真实 Wi-Fi 网关下的 LAN/BLE 业务会话、配对入口与热点包 HTTP、桥板/宿主联调由维护者在现场统一做硬件实测；
 不要把“编译通过”或串口 `ready=true` 当成真实链路已验收。
 
 仍未改动/注意：`embedded_package.*` 使用平台发布私钥签名；若 Pi 侧 `public_key` 已更换，需要重签后再安装。

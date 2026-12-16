@@ -68,6 +68,6 @@ cmake ... -DMBEDTLS_ROOT=/path/to/mbedtls-prefix   # 需含 include/ 与 lib/
 - 原生测试直接链接实际运行的共享库，不再重复编译另一份服务源码。
 - `shared_runtime_install` 验证安装后搬移目录、共享库解析、QML/字体资源和部署副本。
 - `tests/screenshot_regression.py` 继续用于文件管理、编辑器、输入法、媒体和快捷面板。
-- 当前验收见 `docs/archive/deployment-20261018.md` 与 `docs/blur-performance.md`：Pi Qt 6.5.3 / VC4 硬件 OpenGL 已有分场景验证。
+- 当前验收见 [模糊预缓存与实机验证](blur-performance.md)；2026-10-18 的部署快照已移出当前文档树，需要追溯时从 git 历史取。Pi Qt 6.5.3 / VC4 硬件 OpenGL 已有分场景验证。
   真实 USB 挂载、实体触摸与在线 seek 仍需单独验收；最大化整体 FPS 未证明稳定提升。
 - `ui_responsive_touch` 和 `ui_highdpi_touch` 曾在字号/透明度基线上失败；2026-12-05 起两条都是 Passed（64 layout cases、0 errors、0 skip），可以当绿基线（见 `docs/known-issues.md` #9）。

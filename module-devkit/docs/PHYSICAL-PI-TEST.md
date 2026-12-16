@@ -1,8 +1,8 @@
-# 物理 Pi 终端验收记录
+# 物理 Pi 终端验收记录（含 2026-10-19 早期 SDK 基线）
 
 SDK 自动发布和编译不等于物理验收。部署人员必须逐项填写并保留日志；本文件不包含凭据。
 
-本文件的勾选记录为早期 SDK 基线，不代表所有后续构建。当前智能盆栽3.0.0的实际固件、页面与历史测试范围见 [示例验收记录](../../modules/smart-planter/VALIDATION.md)。仓库正式 ESP 源码已归并到 `modules/smart-planter/esp/`，SDK保留独立导出副本，见 [维护说明](MAINTENANCE.md)。
+本文件下方的勾选记录为 2026-10-19 的早期 SDK 基线，不代表所有后续构建。当前仓库跟踪的智能盆栽包版本为 **3.0.1**；3.0.0 的实际固件、页面与历史测试范围见 [示例验收记录](../../modules/smart-planter/VALIDATION.md)（历史记录），3.0.1 的构建/验签记录见 `modules/smart-planter/artifacts/smart-planter-3.0.1/`。仓库正式 ESP 源码已归并到 `modules/smart-planter/esp/`，SDK 保留独立导出副本，见 [维护说明](MAINTENANCE.md)。
 
 ## 脱机能力声明
 
@@ -59,7 +59,7 @@ Pi/Qt/终端版本：
 失败日志路径：
 ```
 
-## 本次 SDK 实测记录（2026-10-19）
+## 本次 SDK 实测记录（2026-10-19，历史基线）
 
 - [x] Pi SSH 可达，确认架构为 `aarch64`
 - [x] 使用 Pi 当前终端配置对应的签名私钥生成包

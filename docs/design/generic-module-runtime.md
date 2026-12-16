@@ -1,5 +1,7 @@
 # 通用 ESP 模块传输运行时
 
+> 文档入口：[项目文档总索引](../README.md) · [BLE / LAN 传输路线](module-ble-transport.md) · [模块包与安装模型](../module-package-model.md) · [桥板 UID 匿名化](nfc-uid-anonymization.md) · [模块开发 SDK](../../module-devkit/README.md)
+
 本文说明 `esp/shared/module_transport_runtime` 的职责边界、公开接口与模块接入方式。
 它服务的基线是四种传输模式（[模块 BLE / LAN 传输路线](module-ble-transport.md)）以及
 `module-transport-v1` 配置帧；宿主 C ABI 仍为 `pi_module_api.h` v3，宿主业务协议、

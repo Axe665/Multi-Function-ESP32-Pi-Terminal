@@ -1,6 +1,8 @@
 # 模块 BLE / LAN 传输路线与 BLE 数据面加密
 
-本文是 `feat/module-ble-lanes` 分支的实现契约。适用对象：`esp/shared/module_data_service`、
+> 文档入口：[项目文档总索引](../README.md) · [通用传输运行时](generic-module-runtime.md) · [蓝牙设置页](bluetooth-settings.md) · [模块包与安装模型](../module-package-model.md)
+
+本文是模块 BLE / LAN 多传输路线的实现契约。适用对象：`esp/shared/module_data_service`、
 `modules/smart-planter/esp`、`modules/xiaotian/esp`、`pi_terminal`、`mtcli` 与模块插件包。
 
 ## 1. 传输模式

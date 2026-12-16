@@ -4,7 +4,7 @@
 |---|---|
 | 版本 | `pbr-secure-v1`，`proto_ver = 1`，`env_ver = 1`，本文件修订 3 |
 | 状态 | **F 起草并裁决；D 技术签认后即由 D 拥有维护权，F 只审核变更。** |
-| 上游 | 早期开发日志（已移除）§4；`docs/pbr-secure-v1/00-decisions-for-f.md` §6；`F-REVIEW-2.md` |
+| 上游 | 早期开发日志（已移除）§4；`docs/pbr-secure-v1/00-decisions-for-f.md` §6（已移出当前文档树，需要追溯时从 git 历史取）；`F-REVIEW-2.md` |
 | 向量 | `vectors.json`，由 `gen_vectors.py` 生成，可重跑 |
 | 实现基线 | ESP-IDF 5.5.4（mbedtls 3.6.5）；Pi Qt 6.5.3 + **OpenSSL 3**（HKDF/ChaCha20-Poly1305）+ **mbedTLS 2.28**（仅 ECDSA P-256 签名/验签，`HostIdentity`） |
 | 修订 2 变更 | 握手加**桥板签名**（修订 1 是单向认证，见 §3.3）；`session_id` 与 `nonce_prefix` 拆分；`auth_seq` 单调规则按实际字段重写；`key_id` 统一 2 位 hex；诊断响应移出本规范 |

@@ -1,5 +1,7 @@
 # 蓝牙连接设置页与 BlueZ 后端
 
+> 文档入口：[项目文档总索引](../README.md) · [BLE / LAN 传输路线](module-ble-transport.md) · [设置界面设计系统](settings-design-system.md)
+
 本文补充 [module-ble-transport.md](module-ble-transport.md) §5 与
 [settings-design-system.md](settings-design-system.md) 的分类/图标约定，记录
 “蓝牙连接”页的边界、数据来源与配对助手权限方案。

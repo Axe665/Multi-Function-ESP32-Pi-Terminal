@@ -1,6 +1,7 @@
 # 床边守护 · bed.guardian
 
 > 模块：床边守护 ｜ id 84 ｜ 形态：完整双端（ESP + 主机 + QML）
+> 状态：旧 BLE 演示，仍通过旧的 `module_control_service` 启动，未迁移到 `module_transport_runtime`；真实硬件与当前 Pi 的会话尚未验收。文档入口见 [项目文档总索引](../../docs/README.md)。
 
 四只 50 kg 全桥称重传感器 + 四片 HX711 + ESP32-S3。输出床上重量、重心位置和离床/翻身/坐起事件，供 Pi 终端显示和联动夜灯。
 
@@ -86,7 +87,7 @@
 - **edge**：重心进入任一边 20 cm 区域并保持 1 s。
 - **no_return**：离床超过设定分钟数；默认 0（关闭），夜间告警建议由 Pi 页面结合 `night` 判断。
 
-参数都在 `firmware/main/Kconfig.projbuild`。不要用一个人的标定参数套所有人。
+参数都在 `esp/main/Kconfig.projbuild`。不要用一个人的标定参数套所有人。
 
 ## 精度预期
 
@@ -145,10 +146,12 @@ idf.py -C modules/bed-sensor/esp -B /tmp/bed-fw build
 ## 接入 Pi
 
 - 模块 ID 是 **84**。Pi 的 profile 必须已 provision 这个 ID；现有实测智能盆栽是 80，不能直接共用。
-- 默认 BLE。要出 LAN 包，把 `manifest.json` 的 `permissions` 改成 `transport.hotspot_lan`，再用 `firmware-build.sh ... LAN`。
-- 改 ID 要同时改 `manifest.json`、`firmware/main/main.c` 的 `MODULE_ID`、`firmware/main/Kconfig.projbuild` 的实例名/BLE 名，并同步 Pi 配置。
+- 默认 BLE（`CONFIG_MODULE_TRANSPORT_BLE`）。要出 LAN 包，把 `manifest.json` 的 `permissions` 改成 `transport.hotspot_lan`，再用 `firmware-build.sh ... LAN`。
+- 改 ID 要同时改 `manifest.json`、`esp/main/main.c` 的 `MODULE_ID`、`esp/main/Kconfig.projbuild` 的实例名/BLE 名，并同步 Pi 配置。
 
 ## 已验证 / 未验证
+
+以下为旧演示模块阶段的记录；迁移到当前通用传输运行时与四种传输模式之前的结果：
 
 已验证：
 
@@ -161,7 +164,7 @@ idf.py -C modules/bed-sensor/esp -B /tmp/bed-fw build
 
 - 真实床架、四只传感器、HX711 的现场读数与标定；
 - aarch64 插件（本机没有 aarch64 交叉编译器）；
-- 与当前 Pi 的 `session_ready`：本仓库公开 SDK 的数据面是明文 TCP/无 HMAC，而 Pi 业务面要求 TLS 指纹 pin 或 BLE 挑战应答；按 `module-devkit/README.md` 的说明，本固件会停在 `session_ready` 之前，需平台补安全数据面；
+- 与当前 Pi 的 `session_ready`：该模块仍使用旧的 `module_control_service` 和 BLE 数据面启动方式，未迁移到 `module_transport_runtime`；是否满足当前 `module-transport-v1`、BLE 挑战应答与配对要求，以及 Pi 能否建立会话，尚未验证。当前契约见 [模块 BLE / LAN 传输路线](../../docs/design/module-ble-transport.md)；
 - 老人个体动作阈值。
 
 ## 安全

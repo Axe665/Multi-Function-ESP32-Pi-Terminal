@@ -1,5 +1,7 @@
 # F 第二轮审查：PR #28 复核 + D 后续开发任务书
 
+> **历史审查记录（2026-10）**：本文记录协议修订 2 的审查过程、证据与后续任务书。文中关于“LAN 是裸明文 TCP”“ESP 固件尚未补齐 BLE”等描述针对当时状态，不代表当前实现；当前协议口径见 [pbr-secure-v1.md](pbr-secure-v1.md)，传输与安全见 [module-ble-transport.md](../design/module-ble-transport.md)，NFC 见 [nfc-uid-anonymization.md](../design/nfc-uid-anonymization.md)。
+
 | 项 | 内容 |
 |---|---|
 | 审查人 | Mr.F（用户授权，2026-10-28） |

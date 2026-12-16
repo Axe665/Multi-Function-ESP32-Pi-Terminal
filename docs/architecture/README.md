@@ -1,21 +1,18 @@
 # 端-边-云架构资料
 
-> 2026-12-04 审计后修订：见文末变更记录
+> 2026-12-04 审计后修订：见文末变更记录。文档导航见 [文档总索引](../README.md)。
+
+本页是端-边-云的需求基线与端侧实现状态。2026-12 后续的通用 ESP 传输运行时、BLE/LAN 四种传输模式与 NFC UID 匿名化分别见
+[通用模块传输运行时](../design/generic-module-runtime.md)、[模块 BLE / LAN 传输路线](../design/module-ble-transport.md) 和
+[桥板 RC522 UID 匿名化](../design/nfc-uid-anonymization.md)；本页状态表未逐条复测这些改动。
+
+## 基线文件
 
 | 文件 | 内容 |
 |---|---|
 | [`端边云架构图-v2.3.png`](端边云架构图-v2.3.png) | 架构图（2560×1440） |
 | [`端边云架构图-v2.3.html`](端边云架构图-v2.3.html) | 同一张图的可交互版本，浏览器打开 |
 | [`端边云技术方案-v2.3.docx`](端边云技术方案-v2.3.docx) | 完整技术方案（内部基线，**需求侧**权威） |
-| [`架构草案.md`](架构草案.md) | 早期草案笔记：端侧改造、HyperVisor、边/云职责（**历史版**） |
-| [`connection.md`](connection.md) | 清理前的“系统如何连接 / 技术图解”与 8 张旧图（**历史版**） |
-
-### 历史技术资料
-
-- [主机与模块连接（历史版）](connection.md) — 保留旧版控制面/数据面说明与 8 张技术图解，未按当前实现更新。
-- [旧 HyperVisor 架构图](../assets/hypervisor-architecture-2026-11-10.png)（[SVG](../assets/hypervisor-architecture-2026-11-10.svg)）— 旧版架构示意，供追溯。
-- [完整技术规格（Word）](../RaspberryPi_ESP32_Modular_Terminal_Technical_Spec.docx) — 旧版完整技术说明；与当前代码冲突时以代码为准。
-- [技术咨询报告（Word）](../TECHNICAL-ADVISORY-REPORT.docx) — 历史技术建议报告。
 
 **v2.3 是唯一的方案基线**（2026-11-11）。v2.2 及更早版本已删除。v2.3 相对 v2.2
 只改模型选型与内存/延迟预算，不动三台终端、边、云的主架构：
@@ -29,6 +26,14 @@
 | 端侧延迟预算 | ONNX p95 <200 ms | trend-mlp p95 <50 ms；端侧文案生成 p95 ≤15 s |
 | 云端模型 | Qwen2.5-7B q4 | Qwen3.5-9B q4，关 thinking，4K 上下文 |
 | 云端卡型 | P104-100 8GB | 待定（只定模型，不锁型号） |
+
+## 历史资料
+
+- [主机与模块连接（历史版）](connection.md) — 清理前的“系统如何连接 / 技术图解”与 8 张旧图，未按当前实现更新。
+- [端-边-云架构草案（历史版）](架构草案.md) — 早期草案笔记：端侧改造、HyperVisor、边/云职责。
+- [旧 HyperVisor 架构图](../assets/hypervisor-architecture-2026-11-10.png)（[SVG](../assets/hypervisor-architecture-2026-11-10.svg)）— 旧版架构示意，供追溯。
+- [完整技术规格（Word）](../RaspberryPi_ESP32_Modular_Terminal_Technical_Spec.docx) — 旧版完整技术说明；与当前代码冲突时以代码为准。
+- [技术咨询报告（Word）](../TECHNICAL-ADVISORY-REPORT.docx) — 历史技术建议报告。
 
 > 读法：**需求**以 v2.3 docx 为准；**实现**以本文状态表 + `pi_terminal/` 代码为准。
 > 状态表每条都带 `file:line`，核对于 2026-12-04。代码仍在变动，改动后请同 PR 更新本表。

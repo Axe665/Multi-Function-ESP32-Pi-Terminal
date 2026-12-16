@@ -9,7 +9,7 @@
 
 ## 0. 为什么是「接点」而不是「页面」
 
-`04-dev-tasks-api-ui.md` 的 T-09 主责是 Mr.Z，文件范围含 `qml/Main.qml`、
+`04-dev-tasks-api-ui.md`（旧任务书，已移出当前文档树，需要追溯时从 git 历史取）的 T-09 主责是 Mr.Z，文件范围含 `qml/Main.qml`、
 `ModuleCardModel.*`、`PageProvider.*` 与新增的登录/锁屏/绑卡组件。
 D 若直接写这些页面，两个人会改同一批文件。所以 D 只提供**数据接点**，
 页面由 Z 按 T-09 接；`qml/SecurityStatusPage.qml` 是**参考实现 + 预览用**，
