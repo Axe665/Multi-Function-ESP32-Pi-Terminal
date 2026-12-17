@@ -44,7 +44,7 @@ QStringList loadDictionary()
 {
     QString path = qEnvironmentVariable("ORPI_REDACT_DICT").trimmed();
     if (path.isEmpty())
-        path = QStringLiteral("/usr/share/orange-pi-terminal/redact-dict.txt");
+        path = QStringLiteral("/opt/orange-pi-terminal/share/orange-pi-terminal/redact-dict.txt");
     DictionaryCache &cache = dictionaryCache();
     const QFileInfo info(path);
     if (!info.isFile()) {

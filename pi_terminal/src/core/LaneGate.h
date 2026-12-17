@@ -8,7 +8,9 @@
 // 规则：
 //   - LAN 断开后允许 BLE 接手，反之亦然
 //   - 每次切换必须重新认证，不得搬用旧会话密钥
-//   - 单次 attach 内最多切换 3 次，超出 attach 失败
+//   - 单次 attach/手动重试周期内最多切换 3 次；首次选中某条 lane 不算切换，
+//     只有从一条 lane 换到另一条才消耗一次预算（与 ConnectionManager 的回退
+//     计数口径一致，docs/design/module-ble-transport.md §1.1）
 //   - 切换时丢弃未完成分片，不重传
 //   - 切换事件记入日志（不含密钥）
 //
@@ -41,7 +43,12 @@ public:
     void dropLane(Lane lane);
 
     // 请求切到 lane。必须：attached + 目标 lane 已重新认证 + 未超 3 次。
+    // 首次选中 lane（current_==None）不消耗切换预算；同 lane 重复请求也不算切换。
     Verdict requestSwitch(Lane lane);
+
+    // 用户手动“重试/连接”开启新的切换周期：只重置计数，保留当前 lane 的认证
+    // （正在使用中的链路认证并未失效，不需要重新握手）。
+    void resetSwitchBudget() { switchCount_ = 0; }
 
     // 撤权/切用户：所有 lane 认证作废，业务数据进不来。
     void invalidateAll(const QString &reason);

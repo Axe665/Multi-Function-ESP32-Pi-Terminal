@@ -6,7 +6,14 @@
 #include <QVariantList>
 #include <QVariantMap>
 
+#include "security/ModuleUseGate.h"
+
 class HypervisorClient;
+
+namespace security {
+class SessionManager;
+class DeviceBindingManager;
+}
 
 // 模块页的 user-side 建议入口（方案 §4.5）。
 //
@@ -37,6 +44,13 @@ public:
     Q_INVOKABLE void setModuleId(int moduleId);
     // 登录/锁屏切换时由宿主更新；ready=false 时 request 一律失败。
     void setSessionReady(bool ready);
+    // 访问门控上下文（§4）：未注入时默认拒绝；按 deviceUid + module_instance 授权。
+    void setSessionManager(security::SessionManager *session);
+    void setDeviceBinding(security::DeviceBindingManager *binding);
+    void setDeviceUid(const QString &deviceUid);
+    void setModuleInstance(const QString &instance);
+    security::ModuleUseGate::Decision accessDecision(
+        security::ModuleUseGate::Purpose purpose = security::ModuleUseGate::Purpose::Foreground) const;
 
     // options: { record: QString, windowMs: int }；windowMs 只接受 5m/1h/24h，
     // 其他值退回 5m（方案 §4.5 的 7 天示例是基线口径，不是窗口本身）。
@@ -60,9 +74,16 @@ private:
     void onAdviceCompleted(int moduleId, const QVariantList &items, const QString &source,
                            const QString &errorCode);
     void finishPending(const QString &requestId, const QString &errorCode);
+    void refreshHistoryFromClient();
     void setState(const QString &status, const QString &error = {});
+    bool accessAllowed() const;
+    // 授权被撤销/锁屏等门控变化时重新计算 ready 并结束在途请求。
+    void refreshAccessState();
 
     HypervisorClient *client_ = nullptr;
+    security::ModuleUseGate gate_;
+    QString deviceUid_;
+    QString moduleInstance_;
     int moduleId_ = 0;
     bool sessionReady_ = false;
     bool pending_ = false;

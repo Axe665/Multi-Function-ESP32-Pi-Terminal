@@ -1,12 +1,21 @@
 # 红外护栏模块（module_id 81）主机插件。
 #
 # 与 module-devkit 的模块工程同构：manifest.json + 插件 .so + qml/ 页面。
-# 差别只在数据面——这个模块的固件自带 HTTPS 服务，插件经宿主 network_request
-# 代发（宿主按「模块自有设备」白名单放行），而不是走 PBR 的 BLE/LAN 数据帧。
+# 数据面走标准 LAN 业务通道：宿主推送 status，插件通过 send_data 下发命令。
+# 设备直连和宿主预装包路径已移除。
 #
-# 构建产物直接 install 到 <libdir>/orange-pi-terminal/modules/xiaotian-81/，
-# 由 ConnectionManager 在设备直连会话里当作预装包加载（不走联网下载与验签，
-# 因为它随宿主一起发布，属于同一个信任边界）。
+# 构建产物用于签名打包和本地测试，不再安装到宿主模块目录作为预装包。
+# 生产交付由 modules/xiaotian/esp 内嵌签名包，经 package_get 下载并验签。
+
+cmake_minimum_required(VERSION 3.16)
+
+# 单独构建（module-devkit build/package-sign）时作为顶层工程；
+# 被 pi_terminal 通过 add_subdirectory 引入时沿用父工程配置，不重复 project()。
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    project(xiaotian_module LANGUAGES CXX)
+    set(CMAKE_CXX_STANDARD 17)
+    set(CMAKE_CXX_STANDARD_REQUIRED ON)
+endif()
 
 # manifest.json 原样嵌入 .so：ModuleManager 会比对 pi_module_manifest_json()
 # 与安装目录里的 manifest.json 解析出的对象是否一致。
@@ -16,9 +25,11 @@ file(READ "${CMAKE_CURRENT_SOURCE_DIR}/manifest.json" XIAOTIAN_MANIFEST_RAW)
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/manifest_embedded.h"
 "// 由 CMake 生成，勿手改\n#pragma once\nstatic const char XIAOTIAN_MANIFEST_JSON[] = R\"JSON(${XIAOTIAN_MANIFEST_RAW})JSON\";\n")
 
+get_filename_component(_XIAOTIAN_REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
+
 add_library(xiaotian_module SHARED src/module.cpp)
 target_include_directories(xiaotian_module PRIVATE
-    "${CMAKE_SOURCE_DIR}/src" "${CMAKE_CURRENT_BINARY_DIR}")
+    "${_XIAOTIAN_REPO_ROOT}/pi_terminal/src" "${CMAKE_CURRENT_BINARY_DIR}")
 # 插件不链接 Qt：它跑在 worker 进程里，只需要 pi_module_api.h 这套纯 C ABI。
 set_target_properties(xiaotian_module PROPERTIES
     OUTPUT_NAME "xiaotian_module"
@@ -27,13 +38,12 @@ set_target_properties(xiaotian_module PROPERTIES
 
 add_custom_command(TARGET xiaotian_module POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "$<TARGET_FILE:xiaotian_module>"
+            "${CMAKE_CURRENT_BINARY_DIR}/libxiaotian_module.so"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${CMAKE_CURRENT_SOURCE_DIR}/manifest.json"
             "${CMAKE_CURRENT_BINARY_DIR}/package/manifest.json"
     COMMAND ${CMAKE_COMMAND} -E copy_directory
             "${CMAKE_CURRENT_SOURCE_DIR}/qml"
             "${CMAKE_CURRENT_BINARY_DIR}/package/qml"
     COMMENT "准备红外护栏插件包")
-
-install(DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/package/"
-        DESTINATION "${CMAKE_INSTALL_LIBDIR}/orange-pi-terminal/modules/xiaotian-81"
-        COMPONENT TerminalRuntime)

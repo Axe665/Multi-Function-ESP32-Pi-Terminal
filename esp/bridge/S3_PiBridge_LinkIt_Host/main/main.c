@@ -37,6 +37,10 @@
 #define PBRIDGE_BAUD            115200
 #define PBRIDGE_ANNOUNCE_MS      3000U
 #define PBRIDGE_BATTERY_MS       5000U
+#define PBRIDGE_RFID_STATUS_MS   5000U
+/* 宿主会周期重发 rfid_key（20 s）。超过该窗口没有任何已认证的宿主帧时，
+ * 认为 PBR 会话已失联，清掉桥板 RAM 里的 UID 索引密钥。 */
+#define PBRIDGE_RFID_KEY_IDLE_US (60LL * 1000LL * 1000LL)
 
 /* PBR secure v1 测试身份：P-256 私钥/公钥由本机生成，Pi 侧用
  * securityService.pairBridge("br-test-01", <pub hex>) 注册后才能握手。 */
@@ -60,6 +64,12 @@ static const uint8_t k_pbr_bridge_pub[65] = {
 
 static const char *TAG = "POGO_HOST";
 static uint32_t s_pbr_sequence = 1;
+/* 所有 p0-control-v1 逻辑事件共用一个 event_id 分配器：link 事件与 RFID 事件
+ * 的 event_id 不能碰撞，否则 Pi 端去重表会把后一个当成重复事件丢掉。 */
+static uint32_t s_event_id_seq;
+/* 最近一次收到已认证（AEAD 解开）宿主帧的单调时间。用于在宿主失联时清理
+ * 只属于该 PBR 会话的 RAM 密钥。 */
+static int64_t s_last_secure_frame_us;
 static SemaphoreHandle_t s_pbr_tx_mutex;
 static uint8_t s_control_rx[14 + PBRIDGE_MAX_PAYLOAD];
 static size_t s_control_rx_length;
@@ -77,9 +87,20 @@ typedef struct {
     uint8_t peer_module_id;
     char module_instance[65];
     bool module_has_instance;
-    char module_adapter[32];
-    bool module_has_adapter;
-    int  module_https_port;
+    /* 契约 §2 新传输字段：boot_id / ble_name / ble_address / ble_key_ready /
+     * lan_address / lan_port。桥板只做结构校验并按原样透传，不解释取值。 */
+    char module_boot_id[33];
+    bool module_has_boot_id;
+    char module_ble_name[64];
+    bool module_has_ble_name;
+    char module_ble_address[18];
+    bool module_has_ble_address;
+    bool module_ble_key_ready;
+    bool module_has_ble_key_ready;
+    char module_lan_address[16];
+    bool module_has_lan_address;
+    int  module_lan_port;
+    bool module_has_lan_port;
     bool module_has_package_available;
     bool module_package_available;
     char module_transport_mode[32];
@@ -100,16 +121,11 @@ typedef struct {
     linkit_state_t last_linkit_state;
     linkit_flow_state_t last_wired;
     bool logged_wired;
-    /* 绑定代次计数器：每次 detach 之后 +1。
-     * Pi 的 SlotRouter::release() 会把当前代次 retire 掉；如果重新 attach 还用
-     * 同一个 generation，就会被 isRetired() 判成 STALE_GENERATION，模块永远连不回来
-     * （只能重启桥板换 boot_id）。只有换代次才能重新绑定。 */
+    /* 绑定代次计数器：新链路真正建立（WIRED 上升沿）时 +1，
+     * detach 成功发出后再 +1，为下一次插入准备新代次。
+     * detach 自身必须携带当前绑定的代次（Pi SlotRouter::release 要求相等），
+     * 所以不能在发 detach 前先递增；也不能用 30 秒定时器搅动在线绑定的代次。 */
     uint32_t gen_seq;
-    /* 数据面断开（data_lost）不会引起 DET 变化，但 Pi 端 session 会 release
-     * 掉当前代次。这里每 30 秒强制换一次代次兜底，保证最坏半分钟内一定能
-     * 重新绑定，而不是永久卡在 STALE_GENERATION。 */
-    TickType_t last_gen_bump_tick;
-    bool det_prev_low;
 } bridge_slot_t;
 
 #define BRIDGE_SLOT_COUNT 2
@@ -122,9 +138,18 @@ static bridge_slot_t *g_active;
 #define s_peer_module_id        (g_active->peer_module_id)
 #define s_module_instance       (g_active->module_instance)
 #define s_module_has_instance   (g_active->module_has_instance)
-#define s_module_adapter        (g_active->module_adapter)
-#define s_module_has_adapter    (g_active->module_has_adapter)
-#define s_module_https_port     (g_active->module_https_port)
+#define s_module_boot_id        (g_active->module_boot_id)
+#define s_module_has_boot_id    (g_active->module_has_boot_id)
+#define s_module_ble_name       (g_active->module_ble_name)
+#define s_module_has_ble_name   (g_active->module_has_ble_name)
+#define s_module_ble_address    (g_active->module_ble_address)
+#define s_module_has_ble_address (g_active->module_has_ble_address)
+#define s_module_ble_key_ready  (g_active->module_ble_key_ready)
+#define s_module_has_ble_key_ready (g_active->module_has_ble_key_ready)
+#define s_module_lan_address    (g_active->module_lan_address)
+#define s_module_has_lan_address (g_active->module_has_lan_address)
+#define s_module_lan_port       (g_active->module_lan_port)
+#define s_module_has_lan_port   (g_active->module_has_lan_port)
 #define s_module_has_package_available (g_active->module_has_package_available)
 #define s_module_package_available     (g_active->module_package_available)
 #define s_module_transport_mode (g_active->module_transport_mode)
@@ -140,12 +165,13 @@ static bridge_slot_t *g_active;
 
 /* 桥板是通用链路层，不认识任何具体产品：模块在 module-transport-v1 里自报
  * 什么，桥板就原样透传什么。下面这些只是透传缓冲区，不参与取值判断，
- * 所以新增模块（adapter 名、端口、instance 前缀都不同）不需要改桥板固件。
+ * 所以新增模块（instance 前缀、BLE 名等不同）不需要改桥板固件。
  *
- * 与 Pi 侧 TransportPolicy::applyModuleConfig 对齐：真正被消费的是
- * transport_mode / package_transport / pin_sha256 三项；business_adapter /
- * https_port / package_available 目前 Pi 侧不读，但照透传——将来 Pi 要支持
- * 时桥板仍然不用改。 */
+ * 与 Pi 侧 TransportPolicy::applyModuleConfig 对齐：被消费的是
+ * schema / transport_mode / package_transport / pin_sha256 以及契约 §2 的
+ * boot_id / ble_name / ble_address / ble_key_ready / lan_address / lan_port；
+ * package_available 原样透传。旧的业务直连字段 business_adapter / https_port
+ * 已从桥板移除，不再解析、不再转发；设备直连在宿主侧同样不受支持。 */
 
 /* 只做结构性校验（非空、长度、可打印、无 JSON 转义字符），**不校验前缀或取值**。
  * 前缀是产品约定，属于模块自己和 Pi 的事，不该由桥板规定——一旦桥板认前缀，
@@ -158,6 +184,50 @@ static bool valid_module_ident(const char *s, size_t max_len) {
         const unsigned char c = (unsigned char)s[i];
         if (c < 0x21 || c > 0x7e) return false;   /* 排除空白与控制字符 */
         if (c == '"' || c == '\\') return false;  /* 防止拼进 JSON 时被转义 */
+    }
+    return true;
+}
+
+/* 新传输字段只做结构性校验，取值语义由宿主 TransportPolicy 判定，避免桥板与
+ * 宿主的判定集再次漂移。 */
+static bool valid_hex32(const char *s) {
+    if (!s || strlen(s) != 32U) return false;
+    for (size_t i = 0; i < 32U; ++i) {
+        const char c = s[i];
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
+    }
+    return true;
+}
+
+/* ble_name 可含空格；仍必须排除引号、反斜杠与控制字符，防止拼进 JSON 时注入。 */
+static bool valid_json_text(const char *s, size_t max_len) {
+    if (!s) return false;
+    const size_t n = strlen(s);
+    if (n == 0 || n >= max_len) return false;
+    for (size_t i = 0; i < n; ++i) {
+        const unsigned char c = (unsigned char)s[i];
+        if (c < 0x20 || c > 0x7e) return false;
+        if (c == '"' || c == '\\') return false;
+    }
+    return true;
+}
+
+/* 传输模式取值集与 Pi 侧 TransportPolicy 对齐：固定单模两种 + 双模两种。 */
+static bool valid_transport_mode(const char *mode) {
+    return mode != NULL &&
+        (!strcmp(mode, "fixed_hotspot_lan") || !strcmp(mode, "fixed_ble") ||
+         !strcmp(mode, "dual_ble_first") || !strcmp(mode, "dual_lan_first"));
+}
+
+/* BLE MAC：aa:bb:cc:dd:ee:ff（小写冒号）。 */
+static bool valid_ble_address(const char *s) {
+    if (!s || strlen(s) != 17U) return false;
+    for (size_t i = 0; i < 17U; ++i) {
+        if (i % 3 == 2) {
+            if (s[i] != ':') return false;
+        } else if (!((s[i] >= '0' && s[i] <= '9') || (s[i] >= 'a' && s[i] <= 'f'))) {
+            return false;
+        }
     }
     return true;
 }
@@ -217,6 +287,13 @@ static uint16_t pbr_crc16(const uint8_t *data, size_t length)
     return crc;
 }
 
+static uint32_t pbr_next_event_id(void)
+{
+    uint32_t id = __atomic_add_fetch(&s_event_id_seq, 1, __ATOMIC_RELAXED);
+    if (id == 0) id = __atomic_add_fetch(&s_event_id_seq, 1, __ATOMIC_RELAXED);
+    return id;
+}
+
 static void pbr_put_le16(uint8_t *out, uint16_t value)
 {
     out[0] = (uint8_t)value;
@@ -271,12 +348,12 @@ static bool pbr_send_frame(uint8_t kind, const char *json)
         char generation[33];
         pbr_secure_boot_id_hex32(boot_id);
         pbr_secure_session_id_hex(session_id);
-        /* 每槽独立代次：用桥板 boot_id，但最后一位换成槽号。两槽同代次会让
+        /* 每槽独立代次：boot_id 前缀 + 槽号 + 代次计数器。两槽同代次会让
          * Pi 的 SlotRouter 判成「同一代次声称两台设备」→ Conflict 全拒。 */
-        /* generation = boot_id 前 8 位 + 槽号(6 hex) + 代次计数器(17 hex)，共 31 位 hex。
-         * 前 8 位必须等于 boot_id4（Pi 侧逐字节比对）；后段带槽号和代次，
-         * 保证 detach 之后重新 attach 一定换新代次 —— 否则 Pi 的 SlotRouter
-         * 会把已 retire 的旧代次判成 STALE_GENERATION，模块再也连不回来。 */
+        /* generation = boot_id 前 8 位 + 槽号(6 hex) + 代次计数器(18 hex)，共 32 位 hex。
+         * 前 8 位必须等于 boot_id4（Pi 侧逐字节比对）；后段带槽号和代次。
+         * 每次新链路/detach 成功后换代次；detach 自身必须用发出时的当前代次，
+         * 否则 Pi 的 SlotRouter::release() 会判 GENERATION_MISMATCH。 */
         const int tx_slot = g_active ? g_active->slot_id : 0;
         memcpy(generation, boot_id, 8);
         snprintf(generation + 8, sizeof(generation) - 8, "%06x%018lx",
@@ -292,21 +369,28 @@ static bool pbr_send_frame(uint8_t kind, const char *json)
         // 保持 boot_id4，后面补零。
         // 电量等事件自身已经带 uptime_ms：再注入一次会变成重复键，
         // Pi 端的 payloadAcceptable 会整帧拒收（实测 battery 就是这样丢的）。
+        // 所有逻辑事件都在这里分配唯一 event_id：link 事件、rfid_card、
+        // rfid_status 共用同一个计数，避免 Pi 端按 event_id 去重时误判重复。
+        const uint32_t event_id = pbr_next_event_id();
         int written;
         if (strstr(json, "\"uptime_ms\"") != NULL) {
             written = snprintf(with_id, sizeof(with_id),
-                               "{\"schema\":\"p0-control-v1\",\"bridge_id\":\"%s\","
+                               "{\"schema\":\"p0-control-v1\",\"event_id\":%lu,"
+                               "\"bridge_id\":\"%s\","
                                "\"key_id\":\"%02x\",\"boot_id\":\"%s\","
                                "\"session_id\":\"%s\",\"binding_generation\":\"%s\","
                                "\"slot_id\":%d,\"ttl_ms\":3000,%s",
+                               (unsigned long)event_id,
                                bridge_id, (unsigned)pbr_secure_key_id(), boot_id,
                                session_id, generation, tx_slot, json + 1);
         } else {
             written = snprintf(with_id, sizeof(with_id),
-                               "{\"schema\":\"p0-control-v1\",\"bridge_id\":\"%s\","
+                               "{\"schema\":\"p0-control-v1\",\"event_id\":%lu,"
+                               "\"bridge_id\":\"%s\","
                                "\"key_id\":\"%02x\",\"boot_id\":\"%s\","
                                "\"session_id\":\"%s\",\"binding_generation\":\"%s\","
                                "\"slot_id\":%d,\"ttl_ms\":3000,\"uptime_ms\":%lld,%s",
+                               (unsigned long)event_id,
                                bridge_id, (unsigned)pbr_secure_key_id(), boot_id,
                                session_id, generation, tx_slot,
                                (long long)(esp_timer_get_time() / 1000), json + 1);
@@ -347,12 +431,10 @@ static bool pbr_send_link_event(bool attached, uint8_t module_id)
      * 每 3 秒一条未加密 attach 会挤占控制通道，实测把 PBR 握手拖到超时
      * （Pi 端日志：PBR handshake failed: timeout）。 */
     if (!pbr_secure_authenticated()) return false;
-    // 768：attach 载荷带 module_config 与可选透传字段，留足余量。
-    char json[768];
-    // Pi 端要求 event_id（1..2^32-1）用于去重与 ACK；旧固件没带，事件会被
-    // validateControlEvent 直接拒掉。
-    static uint32_t s_link_event_seq;
-    if (++s_link_event_seq == 0) s_link_event_seq = 1;
+    // 1024：attach 载荷带 module_config（含 BLE/LAN 上报字段）与可选透传字段，留足余量。
+    char json[1024];
+    // event_id 由 pbr_send_frame() 在认证信封里统一注入（link/RFID 事件共用
+    // 一个分配器）。这里不要再拼 event_id，避免重复键或与 RFID 事件撞号。
     if (attached) {
         if (!s_module_config_valid) return false;
         // 指纹随 module_config 透传给 Pi：LAN 走 TLS 后它靠这个值做证书固定。
@@ -400,33 +482,49 @@ static bool pbr_send_link_event(bool attached, uint8_t module_id)
         if (!device_id[0]) strlcpy(device_id, instance, sizeof(device_id));
         size_t used = 0;
         bool ok = pbr_json_append(json, sizeof(json), &used,
-                    "{\"event_id\":%lu,\"event\":\"attach\",\"module_id\":%u,"
+                    "{\"event\":\"attach\",\"module_id\":%u,"
                     "\"module_instance\":\"%s\",\"device_id\":\"%s\",\"slot\":%u,"
                     "\"module_config\":{"
                     "\"schema\":\"module-transport-v1\",\"transport_mode\":\"%s\","
                     "\"package_transport\":\"%s\"",
-                    (unsigned long)s_link_event_seq, peer_id, instance, device_id, slot_id,
+                    peer_id, instance, device_id, slot_id,
                     s_module_transport_mode, s_module_package_transport);
-        if (ok && s_module_has_adapter)
+        if (ok && s_module_has_boot_id)
             ok = pbr_json_append(json, sizeof(json), &used,
-                                 ",\"business_adapter\":\"%s\"", s_module_adapter);
-        if (ok && s_module_https_port > 0)
+                                 ",\"boot_id\":\"%s\"", s_module_boot_id);
+        if (ok && s_module_has_ble_name)
             ok = pbr_json_append(json, sizeof(json), &used,
-                                 ",\"https_port\":%d", s_module_https_port);
+                                 ",\"ble_name\":\"%s\"", s_module_ble_name);
+        if (ok && s_module_has_ble_address)
+            ok = pbr_json_append(json, sizeof(json), &used,
+                                 ",\"ble_address\":\"%s\"", s_module_ble_address);
+        if (ok && s_module_has_ble_key_ready)
+            ok = pbr_json_append(json, sizeof(json), &used,
+                                 ",\"ble_key_ready\":%s",
+                                 s_module_ble_key_ready ? "true" : "false");
+        if (ok && s_module_has_lan_address)
+            ok = pbr_json_append(json, sizeof(json), &used,
+                                 ",\"lan_address\":\"%s\"", s_module_lan_address);
+        if (ok && s_module_has_lan_port)
+            ok = pbr_json_append(json, sizeof(json), &used,
+                                 ",\"lan_port\":%d", s_module_lan_port);
         if (ok && s_module_has_package_available)
             ok = pbr_json_append(json, sizeof(json), &used,
                                  ",\"package_available\":%s",
                                  s_module_package_available ? "true" : "false");
+        /* pin_sha256 属于 module_config；module_uid 是事件顶层字段（Pi 只在顶层
+         * 读取并校验 32 hex）。旧写法把 uid_field 也拼进 module_config，导致 Pi
+         * 一直报 module_uid missing，设备绑定退化成按实例名派生。 */
         if (ok)
-            ok = pbr_json_append(json, sizeof(json), &used, "%s%s}}", pin_field, uid_field);
+            ok = pbr_json_append(json, sizeof(json), &used, "%s}%s}", pin_field, uid_field);
         if (!ok) return false;
         ESP_LOGI(TAG, "link event attach module=0x%02X instance=%s len=%u authenticated=%d",
                  peer_id, instance, (unsigned)used, (int)pbr_secure_authenticated());
-        /* 代次只在「真正重新建立连接」时递增（WIRED 上升沿、DET 拔插、30 s 兜底），
-         * 见 pump_slot。这里不再每次 attach 都换代次：周期性 announce 每 3 秒一轮，
-         * 若每轮都换代次，Pi 端会以为是一个全新会话，lane gate 每 3 秒失效一次，
-         * 业务数据被反复判「target lane not re-authenticated」，
-         * 表现为 TRANSPORT_SECURITY_REQUIRED 刷屏。 */
+        /* 代次只在「真正重新建立连接」时递增（WIRED 上升沿，以及 detach 成功
+         * 发出后为下一次插入预备），见 pump_slot。这里不每次 attach 都换代次：
+         * 周期性 announce 每 3 秒一轮，若每轮都换代次，Pi 端会以为是一个全新会话，
+         * lane gate 每 3 秒失效一次，业务数据被反复判
+         * 「target lane not re-authenticated」，表现为 TRANSPORT_SECURITY_REQUIRED 刷屏。 */
         return pbr_send_frame(1, json);
     }
 
@@ -438,9 +536,9 @@ static bool pbr_send_link_event(bool attached, uint8_t module_id)
         const char *instance = s_module_has_instance ? s_module_instance : PBRIDGE_INSTANCE;
         const unsigned slot_id = g_active ? (unsigned)g_active->slot_id : 0u;
         const int n = snprintf(json, sizeof(json),
-            "{\"event_id\":%lu,\"event\":\"detach\",\"module_id\":%u,"
+            "{\"event\":\"detach\",\"module_id\":%u,"
             "\"module_instance\":\"%s\",\"slot\":%u}",
-            (unsigned long)s_link_event_seq, peer_id, instance, slot_id);
+            peer_id, instance, slot_id);
         if (n <= 0 || (size_t)n >= sizeof(json)) return false;
         ESP_LOGI(TAG, "link event detach module=0x%02X instance=%s len=%d authenticated=%d",
                  peer_id, instance, n, (int)pbr_secure_authenticated());
@@ -490,6 +588,25 @@ static void pbr_handle_command(const uint8_t *payload, size_t length, uint32_t s
     const bool ping = (cJSON_IsString(command) && !strcmp(command->valuestring, "ping")) ||
                       (cJSON_IsNumber(command) && command->valuedouble == 1);
     const bool status = cJSON_IsString(command) && !strcmp(command->valuestring, "status");
+    const bool rfid_key = cJSON_IsString(command) && !strcmp(command->valuestring, "rfid_key");
+    const bool rfid_key_clear = cJSON_IsString(command) &&
+                                !strcmp(command->valuestring, "rfid_key_clear");
+    if (rfid_key || rfid_key_clear) {
+        /* UID 索引密钥只接受已认证的 PBR 会话帧：pbr_handle_command 可能在旧明文
+         * 诊断路径被调用，因此这里必须再显式检查 s_authenticated。密钥永不回显、
+         * 不写日志、不进 NVS。 */
+        if (rfid_key && !pbr_secure_authenticated()) {
+            (void)pbr_send_frame(3, "authentication required");
+        } else if (rfid_key) {
+            const cJSON *key = cJSON_GetObjectItemCaseSensitive(object, "key");
+            if (!cJSON_IsString(key) || !rfid_service_set_key_hex(key->valuestring))
+                (void)pbr_send_frame(3, "invalid rfid key");
+        } else {
+            rfid_service_clear_key();
+        }
+        cJSON_Delete(object);
+        return;
+    }
     if (ping || status) {
         char reply[768];
         char battery[96];
@@ -500,13 +617,15 @@ static void pbr_handle_command(const uint8_t *payload, size_t length, uint32_t s
                  "{\"event\":\"%s\",\"request_sequence\":%lu,\"attached\":%s,\"module_id\":%u,"
                  "\"battery\":%s,"
                  "\"rfid\":{\"enabled\":%s,\"online\":%s,\"version\":%u,\"reports\":%lu,"
-                 "\"read_errors\":%lu,\"tx_failures\":%lu,\"last_error\":%d}}",
+                 "\"read_errors\":%lu,\"tx_failures\":%lu,\"last_error\":%d,"
+                 "\"key_ready\":%s}}",
                  ping ? "pong" : "bridge_status", (unsigned long)sequence,
                  bridge_any_slot_attached() ? "true" : "false", PBRIDGE_MODULE_ID,
                  battery,
                  rfid.enabled ? "true" : "false", rfid.online ? "true" : "false",
                  rfid.version, (unsigned long)rfid.reports, (unsigned long)rfid.read_errors,
-                 (unsigned long)rfid.tx_failures, (int)rfid.last_error);
+                 (unsigned long)rfid.tx_failures, (int)rfid.last_error,
+                 rfid.key_ready ? "true" : "false");
         (void)pbr_send_frame(1, reply);
     } else {
         // Do not silently accept business commands or firmware/network writes.
@@ -564,6 +683,7 @@ static void pbr_poll_control(void)
                 2, s_control_rx + 12, length, &secure_plain, &secure_plain_len,
                 secure_reply, sizeof(secure_reply), &secure_reply_len);
             if (secure == 1) {
+                s_last_secure_frame_us = esp_timer_get_time();
                 if (secure_reply_len)
                     pbr_send_frame_raw(1, secure_reply, secure_reply_len);
                 if (secure_plain && secure_plain_len)
@@ -638,9 +758,9 @@ static void pump_slot(bridge_slot_t *slot)
                  rx.frame.cmd_id, rx.frame.payload_len);
         if (rx.frame.module_id > 1) s_peer_module_id = rx.frame.module_id;
         if (rx.frame.cmd_id == POGO_CMD_MODULE_CONFIG &&
-            rx.frame.payload_len > 0 && rx.frame.payload_len < 256 &&
+            rx.frame.payload_len > 0 && rx.frame.payload_len < 768 &&
             !memchr(rx.payload, '\0', rx.frame.payload_len)) {
-            char config_text[256];
+            char config_text[768];
             memcpy(config_text, rx.payload, rx.frame.payload_len);
             config_text[rx.frame.payload_len] = '\0';
             cJSON *config = cJSON_ParseWithLength(config_text, rx.frame.payload_len);
@@ -650,40 +770,64 @@ static void pump_slot(bridge_slot_t *slot)
             const cJSON *pin = cJSON_GetObjectItemCaseSensitive(config, "pin_sha256");
             const bool valid = cJSON_IsObject(config) && cJSON_IsString(schema) &&
                 strcmp(schema->valuestring, "module-transport-v1") == 0 &&
-                cJSON_IsString(mode) &&
-                (!strcmp(mode->valuestring, "fixed_ble") || !strcmp(mode->valuestring, "fixed_hotspot_lan")) &&
+                cJSON_IsString(mode) && valid_transport_mode(mode->valuestring) &&
                 cJSON_IsString(package) &&
                 (!strcmp(package->valuestring, "data") ||
                  !strcmp(package->valuestring, "hotspot_lan") ||
                  !strcmp(package->valuestring, "http"));
-            const cJSON *adapter = cJSON_GetObjectItemCaseSensitive(config, "business_adapter");
             const cJSON *cfg_instance = cJSON_GetObjectItemCaseSensitive(config, "module_instance");
-            const cJSON *https_port = cJSON_GetObjectItemCaseSensitive(config, "https_port");
             const cJSON *pkg_available = cJSON_GetObjectItemCaseSensitive(config, "package_available");
-            const bool adapter_ok = !adapter
-                || (cJSON_IsString(adapter)
-                    && valid_module_ident(adapter->valuestring, sizeof(s_module_adapter)));
+            const cJSON *boot_id = cJSON_GetObjectItemCaseSensitive(config, "boot_id");
+            const cJSON *ble_name = cJSON_GetObjectItemCaseSensitive(config, "ble_name");
+            const cJSON *ble_address = cJSON_GetObjectItemCaseSensitive(config, "ble_address");
+            const cJSON *ble_key_ready = cJSON_GetObjectItemCaseSensitive(config, "ble_key_ready");
+            const cJSON *lan_address = cJSON_GetObjectItemCaseSensitive(config, "lan_address");
+            const cJSON *lan_port = cJSON_GetObjectItemCaseSensitive(config, "lan_port");
             const bool instance_ok = !cfg_instance
                 || (cJSON_IsString(cfg_instance)
                     && valid_module_ident(cfg_instance->valuestring, sizeof(s_module_instance)));
-            bool port_ok = true;
-            int port_value = 0;
-            if (https_port) {
-                port_ok = cJSON_IsNumber(https_port)
-                    && https_port->valuedouble >= 1.0 && https_port->valuedouble <= 65535.0
-                    && https_port->valuedouble == (double)(int)https_port->valuedouble;
-                if (port_ok) port_value = (int)https_port->valuedouble;
+            const bool boot_id_ok = !boot_id
+                || (cJSON_IsString(boot_id) && valid_hex32(boot_id->valuestring));
+            const bool ble_name_ok = !ble_name
+                || (cJSON_IsString(ble_name)
+                    && valid_json_text(ble_name->valuestring, sizeof(s_module_ble_name)));
+            const bool ble_address_ok = !ble_address
+                || (cJSON_IsString(ble_address) && valid_ble_address(ble_address->valuestring));
+            const bool ble_key_ready_ok = !ble_key_ready || cJSON_IsBool(ble_key_ready);
+            const bool lan_address_ok = !lan_address
+                || (cJSON_IsString(lan_address)
+                    && valid_module_ident(lan_address->valuestring, sizeof(s_module_lan_address)));
+            bool lan_port_ok = true;
+            int lan_port_value = 0;
+            if (lan_port) {
+                lan_port_ok = cJSON_IsNumber(lan_port)
+                    && lan_port->valuedouble >= 1.0 && lan_port->valuedouble <= 65535.0
+                    && lan_port->valuedouble == (double)(int)lan_port->valuedouble;
+                if (lan_port_ok) lan_port_value = (int)lan_port->valuedouble;
             }
             const bool pkg_available_ok = !pkg_available || cJSON_IsBool(pkg_available);
-            if (valid && adapter_ok && instance_ok && port_ok && pkg_available_ok) {
-                s_module_has_adapter = adapter != NULL;
-                if (s_module_has_adapter)
-                    strlcpy(s_module_adapter, adapter->valuestring, sizeof(s_module_adapter));
+            if (valid && instance_ok && boot_id_ok && ble_name_ok && ble_address_ok &&
+                ble_key_ready_ok && lan_address_ok && lan_port_ok && pkg_available_ok) {
                 s_module_has_instance = cfg_instance != NULL;
                 if (s_module_has_instance)
                     strlcpy(s_module_instance, cfg_instance->valuestring,
                             sizeof(s_module_instance));
-                s_module_https_port = port_value;
+                s_module_has_boot_id = boot_id != NULL;
+                if (s_module_has_boot_id)
+                    strlcpy(s_module_boot_id, boot_id->valuestring, sizeof(s_module_boot_id));
+                s_module_has_ble_name = ble_name != NULL;
+                if (s_module_has_ble_name)
+                    strlcpy(s_module_ble_name, ble_name->valuestring, sizeof(s_module_ble_name));
+                s_module_has_ble_address = ble_address != NULL;
+                if (s_module_has_ble_address)
+                    strlcpy(s_module_ble_address, ble_address->valuestring, sizeof(s_module_ble_address));
+                s_module_has_ble_key_ready = ble_key_ready != NULL;
+                s_module_ble_key_ready = cJSON_IsTrue(ble_key_ready);
+                s_module_has_lan_address = lan_address != NULL;
+                if (s_module_has_lan_address)
+                    strlcpy(s_module_lan_address, lan_address->valuestring, sizeof(s_module_lan_address));
+                s_module_has_lan_port = lan_port != NULL;
+                s_module_lan_port = lan_port_value;
                 s_module_has_package_available = pkg_available != NULL;
                 s_module_package_available = cJSON_IsTrue(pkg_available);
                 strlcpy(s_module_transport_mode, mode->valuestring, sizeof(s_module_transport_mode));
@@ -694,20 +838,30 @@ static void pump_slot(bridge_slot_t *slot)
                     s_module_pin_sha256[0] = '\0';
                 }
                 s_module_config_valid = true;
-                ESP_LOGI(TAG, "slot%d module transport config accepted mode=%s package=%s pin=%s adapter=%s port=%d instance=%s",
+                ESP_LOGI(TAG, "slot%d module transport config accepted mode=%s package=%s pin=%s instance=%s ble=%s lan=%s:%d",
                          slot->slot_id, s_module_transport_mode, s_module_package_transport,
                          s_module_pin_sha256[0] ? s_module_pin_sha256 : "(none)",
-                         s_module_has_adapter ? s_module_adapter : "(none)",
-                         s_module_https_port,
-                         s_module_has_instance ? s_module_instance : "(none)");
+                         s_module_has_instance ? s_module_instance : "(none)",
+                         s_module_has_ble_address ? s_module_ble_address : "(none)",
+                         s_module_has_lan_address ? s_module_lan_address : "(none)",
+                         s_module_has_lan_port ? s_module_lan_port : 0);
             } else {
                 s_module_config_valid = false;
                 s_module_pin_sha256[0] = '\0';
-                s_module_has_adapter = false;
-                s_module_adapter[0] = '\0';
                 s_module_has_instance = false;
                 s_module_instance[0] = '\0';
-                s_module_https_port = 0;
+                s_module_has_boot_id = false;
+                s_module_boot_id[0] = '\0';
+                s_module_has_ble_name = false;
+                s_module_ble_name[0] = '\0';
+                s_module_has_ble_address = false;
+                s_module_ble_address[0] = '\0';
+                s_module_has_ble_key_ready = false;
+                s_module_ble_key_ready = false;
+                s_module_has_lan_address = false;
+                s_module_lan_address[0] = '\0';
+                s_module_has_lan_port = false;
+                s_module_lan_port = 0;
                 s_module_has_package_available = false;
                 s_module_package_available = false;
                 ESP_LOGW(TAG, "slot%d reject invalid module transport configuration frame", slot->slot_id);
@@ -723,11 +877,9 @@ static void pump_slot(bridge_slot_t *slot)
     const linkit_state_t linkit_state = linkit_ctx_get_state(ctx);
     if (linkit_state != slot->last_linkit_state) {
         if (linkit_state == LINKIT_STATE_WIRED && slot->last_linkit_state != LINKIT_STATE_WIRED) {
-            /* 每次链路真正建立都换一个绑定代次。
-             * Pi 的 SlotRouter::release() 会把 detach 时的代次 retire 掉，
-             * 重连还用旧代次就会被判 STALE_GENERATION 永远连不回来。
-             * 用 WIRED 边沿递增而不是"detach 发送成功"，是因为 detach 帧可能
-             * 因为认证未就绪/串口忙而发不出去，那样计数器就不会前进 —— 实测踩到过。 */
+            /* 每次链路真正建立都换一个绑定代次，让新插入/重握手的 attach
+             * 不会复用上一轮的代次。detach 帧使用发出时的当前绑定代次，
+             * 发出成功后才再递增（见 pump_slot 的 detach 分支）。 */
             slot->gen_seq++;
             ESP_LOGI(TAG, "slot%d wired established, binding gen_seq=%lu",
                      slot->slot_id, (unsigned long)slot->gen_seq);
@@ -762,14 +914,6 @@ static void pump_slot(bridge_slot_t *slot)
     const bool linkit_wired = status_valid
         && status.wired_state == LINKIT_FLOW_S4_DUAL_MODE_RUNTIME;
     const bool det_low = gpio_get_level((gpio_num_t)ctx->config.det.gpio_num) == 0;
-    /* DET 拔出边沿立刻换代次：拔插是最常见的重连场景，不能等 30 秒兜底。
-     * 注意这里不依赖 detach 帧是否发送成功 —— 认证未就绪时 detach 会被丢弃。 */
-    if (slot->det_prev_low && !det_low) {
-        slot->gen_seq++;
-        ESP_LOGI(TAG, "slot%d det removed, binding gen_seq=%lu",
-                 slot->slot_id, (unsigned long)slot->gen_seq);
-    }
-    slot->det_prev_low = det_low;
     /* 接触判定以 DET 为唯一权威：DET 配了内部上拉，模块拔掉必然读高。
      * 原来写的是 det_low || linkit_wired，两个条件互相支撑 —— WIRED 状态不退，
      * contact_present 就恒为 true，下面 detach 分支的 !contact_present 永远不成立，
@@ -791,12 +935,6 @@ static void pump_slot(bridge_slot_t *slot)
     }
     const bool attached = contact_present && (slot->pbr_attached || linkit_wired);
     const TickType_t pbr_now = xTaskGetTickCount();
-    /* 兜底：数据面断开（data_lost）不会改变 DET，但 Pi 端会 release 掉当前代次，
-     * 之后同代次的 attach 全被判 STALE_GENERATION。每 30 秒换一次代次。 */
-    if ((pbr_now - slot->last_gen_bump_tick) >= pdMS_TO_TICKS(30000)) {
-        slot->last_gen_bump_tick = pbr_now;
-        slot->gen_seq++;
-    }
     if (contact_present) slot->removal_since = 0;
     else if (!slot->removal_since) slot->removal_since = pbr_now;
     if (!contact_present) {
@@ -828,6 +966,10 @@ static void pump_slot(bridge_slot_t *slot)
                (pbr_now - slot->removal_since) >= pdMS_TO_TICKS(100)) {
         if (pbr_send_link_event(false, slot->pbr_module_id)) {
             slot->pbr_attached = false; s_contact_attached = false;
+            // detach 已经用当前绑定代次发出；现在才为下一次插入准备新代次。
+            slot->gen_seq++;
+            ESP_LOGI(TAG, "slot%d detach sent, next binding gen_seq=%lu",
+                     slot->slot_id, (unsigned long)slot->gen_seq);
         }
     }
 
@@ -862,10 +1004,19 @@ static void pump_slot(bridge_slot_t *slot)
     slot->last_wired = st.wired_state;
 }
 
+/* RFID 事件只在已认证的 PBR 会话内发出：桥板没拿到密钥、或 PBR 会话还没
+ * 完成握手时，绝不把刷卡事件以明文塞进串口。 */
+static bool rfid_send_authenticated(uint8_t kind, const char *json)
+{
+    if (!pbr_secure_authenticated()) return false;
+    return pbr_send_frame(kind, json);
+}
+
 static void linkit_task(void *arg)
 {
     (void)arg;
     TickType_t last_battery_tick = 0;
+    TickType_t last_rfid_status_tick = 0;
     TickType_t last_det_tick = 0;
     int last_det[BRIDGE_SLOT_COUNT];
     for (int i = 0; i < BRIDGE_SLOT_COUNT; ++i) last_det[i] = -1;
@@ -874,6 +1025,17 @@ static void linkit_task(void *arg)
 
     while (true) {
         pbr_poll_control();
+
+        /* 宿主失联（进程崩溃/串口被拔）时，桥板收不到 rfid_key_clear；用已认证
+         * 宿主帧的空闲超时兜底清掉 RAM 中的 UID 索引密钥。正常会话里宿主每
+         * 20 s 重发一次 rfid_key，远短于这个窗口。 */
+        if (rfid_service_key_ready() && pbr_secure_authenticated() &&
+            s_last_secure_frame_us > 0 &&
+            esp_timer_get_time() - s_last_secure_frame_us > PBRIDGE_RFID_KEY_IDLE_US) {
+            rfid_service_clear_key();
+            ESP_LOGW(TAG, "rfid key cleared: no authenticated host frame for %lld s",
+                     (long long)(PBRIDGE_RFID_KEY_IDLE_US / 1000000LL));
+        }
 
         const TickType_t det_now = xTaskGetTickCount();
         if (det_now - last_det_tick >= pdMS_TO_TICKS(1000)) {
@@ -905,6 +1067,17 @@ static void linkit_task(void *arg)
                 pbr_secure_authenticated()) {
                 g_active = &g_slots[0];
                 (void)pbr_send_frame(1, battery_event);
+            }
+        }
+
+        const TickType_t rfid_now = xTaskGetTickCount();
+        if ((rfid_now - last_rfid_status_tick) >= pdMS_TO_TICKS(PBRIDGE_RFID_STATUS_MS)) {
+            last_rfid_status_tick = rfid_now;
+            char rfid_event[256];
+            if (pbr_secure_authenticated() &&
+                rfid_service_status_event(rfid_event, sizeof(rfid_event))) {
+                g_active = &g_slots[0];
+                (void)pbr_send_frame(1, rfid_event);
             }
         }
 
@@ -966,6 +1139,9 @@ void app_main(void)
         .pub = k_pbr_bridge_pub,
     };
     pbr_secure_init(&secure_identity);
+    /* PBR 会话结束（新握手/认证丢失）时清掉桥板 RAM 中的 UID 索引密钥；
+     * 只有 PBR 认证完成后宿主才会通过加密命令重新下发。 */
+    pbr_secure_set_session_reset_callback(rfid_service_clear_key);
     /* Reader absence is recoverable and must never stop the LinkIt service. */
-    ESP_ERROR_CHECK_WITHOUT_ABORT(rfid_service_start(pbr_send_frame));
+    ESP_ERROR_CHECK_WITHOUT_ABORT(rfid_service_start(rfid_send_authenticated));
 }

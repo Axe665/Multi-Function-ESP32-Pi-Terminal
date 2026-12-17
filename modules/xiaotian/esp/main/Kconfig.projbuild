@@ -1,0 +1,78 @@
+menu "Pi module data service (Xiaotian IR fence)"
+
+    choice APP_PI_TRANSPORT_MODE
+        prompt "Transport mode announced to the host during LinkIt handshake"
+        default APP_PI_TRANSPORT_FIXED_HOTSPOT_LAN
+
+        config APP_PI_TRANSPORT_FIXED_HOTSPOT_LAN
+            bool "LAN-only business data (fixed_hotspot_lan)"
+            help
+                Only the standard LAN service (TLS + mDNS) is started. LAN-only
+                builds must be generated with CONFIG_BT_ENABLED=n so that no
+                NimBLE code is linked into the image.
+
+        config APP_PI_TRANSPORT_FIXED_BLE
+            bool "BLE-only business data (fixed_ble), hotspot package HTTP"
+            help
+                BLE GATT carries the business session. Wi-Fi is only used for
+                the temporary LAN pairing entry (before the BLE session key is
+                provisioned) and for the hotspot package HTTP endpoint (4581).
+
+        config APP_PI_TRANSPORT_DUAL_BLE_FIRST
+            bool "Dual lane, host prefers BLE (dual_ble_first)"
+
+        config APP_PI_TRANSPORT_DUAL_LAN_FIRST
+            bool "Dual lane, host prefers LAN (dual_lan_first)"
+    endchoice
+
+    choice APP_PI_PACKAGE_TRANSPORT
+        prompt "Signed plugin package path announced to the host"
+        default APP_PI_PACKAGE_HOTSPOT_HTTP if APP_PI_TRANSPORT_FIXED_BLE
+        default APP_PI_PACKAGE_DATA
+
+        config APP_PI_PACKAGE_DATA
+            bool "Use the active business data lane (data)"
+
+        config APP_PI_PACKAGE_HOTSPOT_HTTP
+            bool "BLE business session plus hotspot package HTTP (hotspot_lan)"
+            depends on APP_PI_TRANSPORT_FIXED_BLE
+    endchoice
+
+    config APP_PI_DATA_PORT
+        int "LAN business port and BLE-only LAN pairing entry port"
+        default 4580
+        range 1024 65535
+        help
+            Announced as lan_port and used by module_data_service. In BLE-only
+            builds the temporary LAN pairing entry listens on the same port
+            until the 32-byte BLE session key has been written.
+
+    config APP_PI_DATA_BLE_NAME
+        string "BLE GAP device name"
+        default "XIAOTIAN_IR_81"
+        help
+            Announced as ble_name in module-transport-v1 and used as the GAP
+            device name of the BLE GATT service. Long names may be truncated by
+            the advertising payload.
+
+    config APP_PI_PACKAGE_HTTP_PORT
+        int "Hotspot signed package HTTP port"
+        default 4581
+        range 1024 65535
+        depends on APP_PI_PACKAGE_HOTSPOT_HTTP
+        help
+            Read-only HTTP endpoint serving package.json and package.tar.zst
+            while the business session stays on BLE. Only used by BLE-only
+            builds that select the hotspot_lan package path.
+
+    config APP_PI_DATA_GATEWAY
+        string "Optional package HTTP allowed peer IPv4 override"
+        default ""
+        help
+            IPv4 address of the Pi hotspot that is allowed to fetch the signed
+            package over hotspot HTTP. Leave empty to use the gateway obtained
+            by the module's Wi-Fi station (the Pi hotspot). Do not use a static
+            module IP here; this build keeps DHCP and does not configure a
+            static address.
+
+endmenu

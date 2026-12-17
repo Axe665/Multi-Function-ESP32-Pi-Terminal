@@ -246,7 +246,64 @@ Item {
                 }
             }
 
-            // ── 4. UID 索引密钥 ─────────────────────────────────────
+            // ── 4. RC522 读卡器状态 ────────────────────────────────
+            Rectangle {
+                Layout.fillWidth: true
+                implicitHeight: rfidColumn.implicitHeight + 28
+                radius: 12
+                color: page.cardColor
+
+                ColumnLayout {
+                    id: rfidColumn
+                    anchors.fill: parent
+                    anchors.margins: 14
+                    spacing: 6
+
+                    readonly property var status: securityStatus.rfidStatus
+                    readonly property bool known: status !== undefined && status !== null
+                                                  && status.enabled !== undefined
+
+                    Text {
+                        text: I18n.t("RC522 读卡器")
+                        color: page.textColor
+                        font.pixelSize: 17
+                        font.bold: true
+                    }
+
+                    Text {
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        text: rfidColumn.known
+                              ? I18n.t("读头 %1：%2，版本 %3，桥板密钥%4")
+                                    .arg(rfidColumn.status.readerId || "—")
+                                    .arg(!rfidColumn.status.enabled ? I18n.t("未启用")
+                                         : (rfidColumn.status.online ? I18n.t("在线") : I18n.t("离线")))
+                                    .arg(rfidColumn.status.version || 0)
+                                    .arg(rfidColumn.status.keyReady ? I18n.t("已下发")
+                                                         : I18n.t("未下发（不产生刷卡事件）"))
+                              : I18n.t("等待桥板上报 RC522 状态")
+                        color: !rfidColumn.known ? page.mutedColor
+                               : (rfidColumn.status.enabled && rfidColumn.status.online && rfidColumn.status.keyReady
+                                  ? page.okColor : page.warnColor)
+                        font.pixelSize: 14
+                    }
+
+                    Text {
+                        Layout.fillWidth: true
+                        visible: rfidColumn.known
+                        wrapMode: Text.WordWrap
+                        text: rfidColumn.known
+                              ? I18n.t("上报 %1 次，读错误 %2，发送失败 %3，最近错误 %4")
+                                    .arg(rfidColumn.status.reports || 0).arg(rfidColumn.status.readErrors || 0)
+                                    .arg(rfidColumn.status.txFailures || 0).arg(rfidColumn.status.lastError || 0)
+                              : ""
+                        color: page.mutedColor
+                        font.pixelSize: 12
+                    }
+                }
+            }
+
+            // ── 5. UID 索引密钥 ─────────────────────────────────────
             Rectangle {
                 Layout.fillWidth: true
                 implicitHeight: uidColumn.implicitHeight + 28

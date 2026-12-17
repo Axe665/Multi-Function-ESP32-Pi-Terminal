@@ -10,7 +10,7 @@ Type=simple
 # 不传 --require-hello-sig：该选项从未在 main.cpp 注册（eb352b8 已改为反向开关
 # --allow-unsigned-hello），QCommandLineParser 遇未知选项会 exit(1)，daemon 起不来。
 # 代码默认就强制 hello 签名（setRequireHelloSignature 默认 true），无需再传。
-ExecStart=/usr/libexec/orange-pi-terminal/mt-hypervisor --systemd-socket --rules /usr/share/orange-pi-terminal/hypervisor-rules.default.json --outbox /var/lib/orange-pi-terminal/outbox.jsonl --state-dir /var/lib/orange-pi-terminal --modules-dir /usr/lib/orange-pi-terminal/modules --require-module-schema
+ExecStart=/opt/orange-pi-terminal/libexec/orange-pi-terminal/mt-hypervisor --systemd-socket --rules /opt/orange-pi-terminal/share/orange-pi-terminal/hypervisor-rules.default.json --outbox /var/lib/orange-pi-terminal/outbox.jsonl --state-dir /var/lib/orange-pi-terminal --modules-dir /opt/orange-pi-terminal/lib/orange-pi-terminal/modules --require-module-schema
 Restart=on-failure
 RestartSec=5
 # 方案 §4.6：边端地址由部署写入 /etc/orange-pi-terminal/hypervisor.env，

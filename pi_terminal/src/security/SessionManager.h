@@ -66,7 +66,9 @@ public:
     ~SessionManager() override;
 
     // 认证成功后建立唯一会话。已有会话会先被撤销。
-    QString begin(const QString &userId, const QByteArray &dbKey, bool admin);
+    // guest=true 时在发出第一条 changed 之前就把访客标志置位：否则 begin() 的
+    // changed 会让监听方把访客 id 当正式用户读绑定/读通知（guest 标志延迟）。
+    QString begin(const QString &userId, const QByteArray &dbKey, bool admin, bool guest = false);
 
     void lock();
     void logout();

@@ -1015,7 +1015,7 @@ ApplicationWindow {
         if(spec.volumePanel){showDevicePanel(false);findControl(devicePanel.contentItem,"quickVolumeTile").clicked()}
         if(spec.soundSettings)settingsQuery=systemTools.uiLanguage==="en"?"sound":"声音"
         // 声音页两段（音量 / 语音与音色）：截图与审计直接落到第 2 段。
-        if(spec.voiceSettings)win.openSettingsCategory(3,1)
+        if(spec.voiceSettings)win.openSettingsCategory(win.settingsCategoryIndex("sound"),1)
         if(spec.cacheMaximized)appMaximized=true
         if(spec.cacheLayout)cacheLayoutAuditTimer.start()
         if(spec.usbScenario){
@@ -1042,7 +1042,7 @@ ApplicationWindow {
         // 语音音色已并入设置「声音」页（单页铺开，无分段）：截图/审计不再走 route 13。
         if(spec.voiceSettings){
             // 声音分类现在只放音量，「语音与音色」是二级子项：截图/审计要点进去。
-            win.openSettingsCategory(3)
+            win.openSettingsCategory(win.settingsCategoryIndex("sound"))
             let voiceTries=0
             const openVoiceDetail=function(){
                 const entry=findControl(win.contentItem,"voiceDetailOpen")
@@ -1392,17 +1392,18 @@ ApplicationWindow {
     property string adviceUsbExportResult:""
     property bool adviceUsbExportOk:false
     // 设置页（分栏）当前选中的分类下标。旧的滑入栈（分类页索引、子卡下标、
-    // 待落地的子页请求）随 2026-12 的 13 分类重构整块删除，分类只有这一个入口。
+    // 待落地的子页请求）随 2026-12 的分类重构整块删除，分类只有这一个入口。
     property int settingsCategory:0
-    // 13 分类的 key 顺序必须与 SettingsPage.defaultCategories 一致：审计入口按 key
+    // 16 分类的 key 顺序必须与 SettingsPage.defaultCategories 一致：审计入口按 key
     // 找下标，不写死数字；改分类顺序时这两处要一起改。
     // 必须与 SettingsPage.defaultCategories 一一对应、同序：
     // 审计/预览入口按 key 反查下标（settingsCategoryIndex），少一项后面全错位。
     // 之前漏过 "data"，又漏过 "battery"，导致 --preview-panel settings-sub-xxx
-    // 解析到隔壁分类。
-    readonly property var settingsCategoryKeys:["network","display","personal","sound","time",
-                                                 "weather","browser","user","advice","security",
-                                                 "data","developer","battery","devices","about"]
+    // 解析到隔壁分类。2026-12 新增 "bluetooth"（紧跟 "network"）；所有跳转改用
+    // settingsCategoryIndex("key")，不再写死分类下标。
+    readonly property var settingsCategoryKeys:["network","bluetooth","display","personal","sound",
+                                                 "time","weather","browser","user","advice",
+                                                 "security","data","developer","battery","devices","about"]
     // 设置页实例：显示分类的「样式」设置需要读写它的布局模式。
     // id 不是属性，外部组件拿不到，这里显式暴露一份；
     // 赋值放在 SettingsPage 的 onCompleted 里——构造函数阶段它还不存在。
@@ -2506,10 +2507,8 @@ ApplicationWindow {
         closeAuxiliaryPanels(true)
         if(!entry.instance) clearForegroundModulePage()
         if(entry.instance) {
-            // 所有模块页走同一扇门：卡片给页面 URL（插件包里的，或设备页目录里
-            // 的本地文件），PageProvider 给会话模型（插件模型，或宿主拉起的设备
-            // 通道）。宿主不再为某个模块在界面层留分支——新模块只要按
-            // business_adapter 自描述，并且 pages/<目录>/ 有页面，就能打开。
+            // 所有模块页走同一扇门：卡片给插件包里的页面 URL，PageProvider
+            // 给插件模型。宿主不在界面层为某个模块留分支。
             let session=null
             for(let card of connectionManager.cards)if(card.instance===entry.instance)session=card
             if(!session || !session.ready){
@@ -3394,8 +3393,7 @@ ApplicationWindow {
         for(let i=recentApps.count-1;i>=0;--i)if(recentApps.get(i).instance && !entries.some(function(e){return e.entryId===recentApps.get(i).entryId}))recentApps.remove(i)
         homeRevision++
         // 卡片的网络/文件授权必须**在卡片出现时**就同步，不能等用户点开页面：
-        // 设备直连模块的插件在本机线程里按秒轮询设备，等打开页面才授权的话，
-        // 从模块接入到用户点开这段时间内所有请求都会被 broker 拒掉。
+        // 模块接入后可能立刻发起请求，等打开页面才授权会被 broker 拒掉。
         applyModulePermissions()
     }
     function showNextTrust() {
@@ -4004,13 +4002,13 @@ ApplicationWindow {
     // 截图/审计入口：打开页面内的二级面板（不改业务状态，只用于看布局）。
     // 目前支持 developer / credits / test-mode / settings-sub-<分类>[-<分段>]。
     function auditPanel(name) {
-        // 旧的独立开发者面板已删除：开发者选项就是设置的「开发者」分类（下标 10）。
-        if(name==="developer") { win.openSettingsCategory(10); return true }
+        // 旧的独立开发者面板已删除：开发者选项就是设置的「开发者」分类。
+        if(name==="developer") { win.openSettingsCategory(win.settingsCategoryIndex("developer")); return true }
         // 致谢页是「关于本机」连点版本号的彩蛋。关于本机已嵌进设置右栏，
         // 这里只负责把设置页切到该分类，彩蛋本身仍需真手点。
         if(name==="credits") {
             win.section=4
-            win.settingsCategory=12
+            win.settingsCategory=win.settingsCategoryIndex("about")
             return true
         }
         if(name==="test-mode") { win.testModeOpen=true; return true }
@@ -4029,8 +4027,14 @@ ApplicationWindow {
         }
         // 旧名字保留：settings-display-sub / settings-security-sub 落到新分类，
         // 不再拉起已删除的子卡滑入页。
-        if(name==="settings-display-sub") { win.openSettingsCategory(1); return true }
-        if(name==="settings-security-sub") { win.openSettingsCategory(9); return true }
+        if(name==="settings-display-sub") {
+            win.openSettingsCategory(win.settingsCategoryIndex("display"))
+            return true
+        }
+        if(name==="settings-security-sub") {
+            win.openSettingsCategory(win.settingsCategoryIndex("security"))
+            return true
+        }
         // 通用：settings-sub-<分类 key>[-<分段下标>]，分类 key 见 settingsCategoryKeys。
         if(name.indexOf("settings-sub-")===0) {
             const parts=String(name).substring(13).split("-")
@@ -4647,13 +4651,12 @@ ApplicationWindow {
             adviceWidgetPanel.opened = false
             win.openModule(instance)
         }
-        // 面板顶栏入口进「智能建议」设置页：切到设置应用再把分类落到索引 8。
-        // 智能建议已并入设置分栏，不再有独立的滑入页。
+        // 面板顶栏入口进「智能建议」设置页：切到设置应用再按 key 落到该分类。
+        // 智能建议已并入设置分栏，不再有独立的滑入页，也不写死分类下标。
         onSettingsRequested:{
             adviceWidgetPanel.opened=false
             go(4)
-            // 智能建议在左栏第 9 项（索引 8）；6 是浏览器，旧分类时代的残留。
-            Qt.callLater(function(){ win.settingsCategory = 8 })
+            Qt.callLater(function(){ win.settingsCategory = win.settingsCategoryIndex("advice") })
         }
     }
 
@@ -6066,7 +6069,7 @@ ApplicationWindow {
             }
 
             // ---- 新设置页：左栏分类 + 右栏分段内容（2026-12-02 重做）----
-            // 13 个分类全部走分栏页（旧滑入栈已删除）；这里只声明各分类的分段容器。
+            // 16 个分类全部走分栏页（旧滑入栈已删除）；这里只声明各分类的分段容器。
             Component {
                 id:networkSettingsPage
                 SettingsSegmented { segments:[
@@ -6075,6 +6078,17 @@ ApplicationWindow {
                     {key:"hotspot",title:I18n.t("热点"),icon:"s_wifi_tethering",component:networkHotspotPage},
                     {key:"edge",title:I18n.t("边与云/连通性"),icon:"s_link",component:edgeCloudSettingsPage}
                 ] }
+            }
+            Component {
+                id:bluetoothSettingsPage
+                BluetoothSettingsPage {
+                    // 配对码/确认对话框由本页渲染；输入框点一下要弹屏上键盘。
+                    onKeyboardRequested: if (!screenKeyboard.visible) screenKeyboard.show()
+                    onKeyboardDismissed: screenKeyboard.hide()
+                    onNotifyRequested: function(title,message,important) {
+                        notify(title,message,important,I18n.t("蓝牙"),"bluetooth")
+                    }
+                }
             }
             Component {
                 id:timeSettingsPage
@@ -6167,7 +6181,8 @@ ApplicationWindow {
             Component {
                 id:soundSettingsPage
                 VoiceSettingsPage {
-                    active: win.settingsCategory === 3 && win.phase !== "home"
+                    active: win.settingsCategory === win.settingsCategoryIndex("sound")
+                            && win.phase !== "home"
                     hostWindow: win
                 }
             }
@@ -6175,7 +6190,8 @@ ApplicationWindow {
                 id:personalizationSettingsPage
                 PersonalizationSettingsPage {
                     hostWindow: win
-                    active: win.settingsCategory === 2 && win.phase !== "home"
+                    active: win.settingsCategory === win.settingsCategoryIndex("personal")
+                            && win.phase !== "home"
                     onKeyboardRequested: if(!screenKeyboard.visible)screenKeyboard.show()
                     onKeyboardDismissed: screenKeyboard.hide()
                     // 「打开动画」从智能建议搬到这里：改完立刻同步到主界面那个属性，
@@ -6213,7 +6229,8 @@ ApplicationWindow {
                     hostWindow: win
                     // 访客的设置只剩这一页（settingsCategory 可能停在任意值），
                     // 前台判断要把访客也算进去，否则绑卡倒计时与刷新不跑。
-                    active: (win.settingsCategory === 11 || sessionManager.guestSession)
+                    active: (win.settingsCategory === win.settingsCategoryIndex("devices")
+                             || sessionManager.guestSession)
                             && win.phase !== "home"
                     onKeyboardRequested: if (!screenKeyboard.visible) screenKeyboard.show()
                     onKeyboardDismissed: screenKeyboard.hide()
@@ -6239,7 +6256,8 @@ ApplicationWindow {
                 }
                 pageComponents: sessionManager.guestSession
                                 ? [deviceModuleSettingsPage]
-                                : [networkSettingsPage, displaySettingsPage, personalizationSettingsPage,
+                                : [networkSettingsPage, bluetoothSettingsPage,
+                                   displaySettingsPage, personalizationSettingsPage,
                                    soundSettingsPage,
                                    timeSettingsPage, weatherSettingsPage,
                                    browserSettingsPage, userSettingsPage, adviceSettingsPage,
@@ -7748,7 +7766,7 @@ ApplicationWindow {
         // 高度必须与内容隐式高解耦：Dialog 自己会按 contentItem 反推 implicitHeight，
         // 而 contentItem 里又有按宽度换行的设备名，两者互推就成了
         // "Binding loop detected for property height"（1024×600 下稳定复现，
-        // 13 分类遍历时每切一次设置页就多一条）。内容只有标题+两行设备名+按钮，
+        // 分类遍历时每切一次设置页就多一条）。内容只有标题+两行设备名+按钮，
         // 固定上限足够；真超长时 CarText 已 elide 到两行。
         height:Math.min(win.height-32,320*Theme.scaleFactor)
         padding:Theme.gap*1.5

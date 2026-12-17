@@ -63,9 +63,9 @@ source pi_terminal/scripts/env.sh
 cmake -S pi_terminal -B build-host -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DTERMINAL_REPAIR_AUDIT=OFF
 cmake --build build-host --target orange_pi_terminal --parallel 4
 env -u ORANGE_PI_CONTROL_DEVICE \
-  XDG_CONFIG_HOME=/tmp/opencode/arkpets-main-local/config \
-  XDG_DATA_HOME=/tmp/opencode/arkpets-main-local/data \
-  XDG_CACHE_HOME=/tmp/opencode/arkpets-main-local/cache \
+  XDG_CONFIG_HOME=/tmp/arkpets-main-local/config \
+  XDG_DATA_HOME=/tmp/arkpets-main-local/data \
+  XDG_CACHE_HOME=/tmp/arkpets-main-local/cache \
   build-host/orange_pi_terminal --window-size 1024x600
 ```
 

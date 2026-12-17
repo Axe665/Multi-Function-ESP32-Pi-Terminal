@@ -1,5 +1,8 @@
 #!/bin/sh
 set -e
-systemctl enable mt-hypervisor.socket >/dev/null 2>&1 || true
-systemctl enable orpi-demo.service >/dev/null 2>&1 || true
-#DEBHELPER#
+# headless 包只装 mtcli 与无 GUI 运行时；mt-hypervisor 及其单元归 GUI 包。
+# 这里只刷新 systemd 视图，不启用任何服务。
+if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+    systemctl daemon-reload >/dev/null 2>&1 || true
+fi
+exit 0

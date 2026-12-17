@@ -124,6 +124,12 @@ fi
 
 echo "== 5. 可选 =="
 if command -v node >/dev/null 2>&1; then say_ok "Node.js $(node --version)（在线音乐 API）"; else say_miss "Node.js（仅在线音乐需要，可跳过）"; fi
+if command -v npm >/dev/null 2>&1; then say_ok "npm $(npm --version)（打包/部署时安装音乐 API 依赖）"; else printf '  [提示] npm 未安装：打包或部署时若 node_modules 缺失，脚本无法自动补齐音乐 API 依赖\n'; fi
+if [ -d "$ROOT/pi_terminal/music_api/node_modules/@neteaseapireborn/api" ]; then
+    say_ok "音乐 API 依赖（@neteaseapireborn/api）"
+else
+    printf '  [提示] 音乐 API 依赖未安装：build_deb*.sh / deploy_pi.sh 会自动执行 npm ci（需要 npm）\n'
+fi
 if command -v udisksctl >/dev/null 2>&1; then say_ok "udisks2（U 盘自动挂载）"; else say_miss "udisks2（U 盘相关功能需要）"; fi
 
 echo

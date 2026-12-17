@@ -96,7 +96,7 @@ cmake --build --preset aarch64-pgo-use
 patchelf --set-rpath '$ORIGIN/../lib/orange-pi-terminal:/opt/qt653-arm64/lib' orange_pi_terminal
 patchelf --set-rpath '$ORIGIN:/opt/qt653-arm64/lib' lib/orange-pi-terminal/libterminal_*.so.1.0
 patchelf --set-rpath '$ORIGIN/../../lib/orange-pi-terminal:/opt/qt653-arm64/lib' \
-    /usr/libexec/orange-pi-terminal/module_worker
+    /opt/orange-pi-terminal/libexec/orange-pi-terminal/module_worker
 ```
 
 漏掉任一共享库都会出现 `symbol lookup error ... Qt_6_PRIVATE_API`（两套 Qt 混载）。
@@ -128,7 +128,7 @@ PBKDF2-HMAC-SHA256 600k 在 A53 上约 6–9 s。原实现同步跑在主线程�
 - 实测：同步 8.6 s（阻塞）→ 异步 **6.75 s**（界面可响应）。
 - 若只编了主程序而缺 `terminal_kdf_worker`，会回退同步路径（日志
   `kdf-worker: unavailable, login will block on the main thread`），登录时界面冻结
-  数秒到十几秒。部署三件套见 [build-from-scratch.md](build-from-scratch.md)。
+  数秒到十几秒。部署三件套见 [DEPLOY.md](DEPLOY.md)。
 
 注意：自动登录钩子若在初始化阶段发起，回调会被 WebEngine 初始化拖到 17 s 量级；
 测试/无人值守场景要延迟到事件循环稳定后再发（`ORANGE_PI_LOGIN_ASYNC=1` 已内置 3 s 延迟）。

@@ -96,6 +96,7 @@ void ModuleDataApi::setSessionManager(security::SessionManager *session) {
     if (session_ == session) return;
     if (session_) disconnect(session_, nullptr, this, nullptr);
     session_ = session;
+    gate_.setSessionManager(session);
     if (session_) {
         connect(session_, &security::SessionManager::lockStateChanged,
                 this, &ModuleDataApi::readyChanged, Qt::UniqueConnection);
@@ -103,6 +104,42 @@ void ModuleDataApi::setSessionManager(security::SessionManager *session) {
                 this, &ModuleDataApi::readyChanged, Qt::UniqueConnection);
     }
     emit readyChanged();
+}
+
+void ModuleDataApi::setDeviceBinding(security::DeviceBindingManager *binding) {
+    if (security::DeviceBindingManager *previous = gate_.deviceBinding()) {
+        if (previous != binding) disconnect(previous, nullptr, this, nullptr);
+    }
+    gate_.setDeviceBinding(binding);
+    if (binding) {
+        // 审批通过/撤销/管理员变化都会发 pendingChanged：ready 是门控结果，
+        // 必须立刻通知 QML 重新求值，不能只在登录或切库时刷新（与 ModuleAdviceApi 一致）。
+        connect(binding, &security::DeviceBindingManager::pendingChanged, this,
+                &ModuleDataApi::readyChanged, Qt::UniqueConnection);
+    }
+    emit readyChanged();
+}
+
+void ModuleDataApi::setDeviceUid(const QString &deviceUid) {
+    if (deviceUid_ == deviceUid) return;
+    deviceUid_ = deviceUid;
+    emit readyChanged();
+}
+
+security::ModuleUseGate::Decision ModuleDataApi::accessDecision(
+    security::ModuleUseGate::Purpose purpose) const
+{
+    // 旧调用方没有 deviceUid/绑定管理器：默认拒绝（不能因为没有上下文就放行）。
+    return gate_.check(deviceUid_, moduleId_, instance_, purpose);
+}
+
+bool ModuleDataApi::checkAccess(security::ModuleUseGate::Purpose purpose) const {
+    const security::ModuleUseGate::Decision decision = accessDecision(purpose);
+    if (decision.allowed()) return true;
+    const QString code = decision.errorCode.isEmpty()
+        ? QStringLiteral("MODULE_ACCESS_UNBOUND") : decision.errorCode;
+    fail(code);
+    return false;
 }
 
 void ModuleDataApi::setInstance(const QString &instance) {
@@ -187,7 +224,8 @@ bool ModuleDataApi::appendRaw(const QString &record, const QString &kind, int sc
                               const QString &source, qint64 recordedAt, bool valid,
                               qint64 *idOut, bool enforceLegacyFields)
 {
-    if (!checkReady() || instance_.isEmpty()) {
+    if (!checkReady(security::ModuleUseGate::Purpose::Background)) return false;
+    if (instance_.isEmpty()) {
         fail(QStringLiteral("NOT_READY"));
         return false;
     }
@@ -269,8 +307,7 @@ bool ModuleDataApi::appendRaw(const QString &record, const QString &kind, int sc
 QVariantMap ModuleDataApi::append(const QString &record, const QVariantMap &fields)
 {
     // 第 9 条：早退也必须置 lastError_ 并通知，否则 QML 只看到上一条错误。
-    if (!checkReady()) {
-        fail(QStringLiteral("NOT_READY"));
+    if (!checkReady(security::ModuleUseGate::Purpose::Background)) {
         return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), lastError_}};
     }
     if (!schema_.isValid()) {
@@ -385,8 +422,7 @@ QVariantMap ModuleDataApi::injectTestSamples(const QString &record, int count)
 
 QVariantMap ModuleDataApi::appendBatch(const QString &record, const QVariantList &rows)
 {
-    if (!checkReady()) {
-        fail(QStringLiteral("NOT_READY"));
+    if (!checkReady(security::ModuleUseGate::Purpose::Background)) {
         return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), lastError_}};
     }
     if (!schema_.isValid()) {
@@ -492,10 +528,7 @@ QVariantMap ModuleDataApi::appendBatch(const QString &record, const QVariantList
 QVariantList ModuleDataApi::query(const QString &record, const QVariantMap &options) const
 {
     QVariantList out;
-    if (!checkReady()) {
-        fail(QStringLiteral("NOT_READY"));
-        return out;
-    }
+    if (!checkReady()) return out;
     // A-11：schema 未就绪与「记录类型未声明」是两种错误，QML 需要区分
     // 「模块包缺/坏了 schema」与「写错 record 名」。
     if (!schema_.isValid()) {
@@ -547,10 +580,7 @@ QVariantList ModuleDataApi::series(const QString &record, const QString &field,
                                    const QVariantMap &options) const
 {
     QVariantList out;
-    if (!checkReady()) {
-        fail(QStringLiteral("NOT_READY"));
-        return out;
-    }
+    if (!checkReady()) return out;
     if (!schema_.isValid()) {
         fail(QStringLiteral("SCHEMA_UNAVAILABLE"));
         return out;
@@ -623,7 +653,6 @@ QVariantList ModuleDataApi::series(const QString &record, const QString &field,
 QVariantMap ModuleDataApi::requestAdvice()
 {
     if (!checkReady()) {
-        fail(QStringLiteral("NOT_READY"));
         return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), lastError_}};
     }
     emit adviceRequested();
@@ -632,7 +661,7 @@ QVariantMap ModuleDataApi::requestAdvice()
 
 int ModuleDataApi::pruneRecords(int userRetentionDays)
 {
-    if (!checkReady() || !database_ || writesBlocked()) return 0;
+    if (!checkReady() || writesBlocked()) return 0;
     // 第 6 条：本方法已从 QML 表面移除（不再是 Q_INVOKABLE），只由宿主的
     // TerminalApplication 在登录/切换用户时调用。
     // 第 8 条：保留期口径**保持不变** —— 用户选择优先于模块声明。
@@ -655,14 +684,20 @@ QString ModuleDataApi::scope() const {
 }
 
 bool ModuleDataApi::ready() const {
-    // 锁屏/恢复码待改 PIN 期间，模块写入同样失败关闭。
-    if (session_ && (session_->locked() || session_->mustChangePin())) return false;
-    return database_ && database_->isOpen();
+    // 前台就绪：门控（含锁屏/待改 PIN/未审批/访客）通过且库已打开。
+    if (!database_ || !database_->isOpen()) return false;
+    return accessDecision(security::ModuleUseGate::Purpose::Foreground).allowed();
 }
 
-bool ModuleDataApi::checkReady() const {
-    // 未登录/库未打开：失败关闭，绝不落到临时文件或内存假存储。
-    return ready();
+bool ModuleDataApi::checkReady(security::ModuleUseGate::Purpose purpose) const {
+    // 未登录/未审批/库未打开：失败关闭，绝不落到临时文件或内存假存储。
+    // 先判访问（错误码稳定），再判库；失败时 lastError 已置为错误码。
+    if (!checkAccess(purpose)) return false;
+    if (!database_ || !database_->isOpen()) {
+        fail(QStringLiteral("NOT_READY"));
+        return false;
+    }
+    return true;
 }
 
 bool ModuleDataApi::keyIsValid(const QString &key) {
@@ -681,7 +716,8 @@ bool ModuleDataApi::keyIsValid(const QString &key) {
 
 bool ModuleDataApi::appendSample(const QVariantMap &sample)
 {
-    if (!checkReady() || instance_.isEmpty()) {
+    if (!checkReady(security::ModuleUseGate::Purpose::Background)) return false;
+    if (instance_.isEmpty()) {
         fail(QStringLiteral("NOT_READY"));
         return false;
     }
@@ -769,10 +805,7 @@ QVariantList ModuleDataApi::historySeries(qint64 spanMs, qint64 stepMs) const {
 
 bool ModuleDataApi::appendMeasurement(const QVariantMap &measurement)
 {
-    if (!checkReady()) {
-        fail(QStringLiteral("NOT_READY"));
-        return false;
-    }
+    if (!checkReady(security::ModuleUseGate::Purpose::Background)) return false;
 
     QVariantMap payload;
     const auto take = [&measurement, &payload](const char *key) {
@@ -848,10 +881,7 @@ QVariantList ModuleDataApi::recentMeasurements(int limit) const
 
 bool ModuleDataApi::appendReading(const QVariantMap &reading)
 {
-    if (!checkReady()) {
-        fail(QStringLiteral("NOT_READY"));
-        return false;
-    }
+    if (!checkReady(security::ModuleUseGate::Purpose::Background)) return false;
     const QVariant rawValue = reading.value(QStringLiteral("value"));
     if (!rawValue.isValid() || rawValue.isNull()) return false;
     bool ok = false;
@@ -924,10 +954,7 @@ QVariantList ModuleDataApi::recentReadings(int limit) const
 bool ModuleDataApi::setValue(const QString &key, const QVariant &value) {
     // 第 9 条：每个失败分支都要有明确错误码，模块才能区分
     // 「键未声明」「值太大」「库未就绪」，而不是只拿到 false。
-    if (!checkReady()) {
-        fail(QStringLiteral("NOT_READY"));
-        return false;
-    }
+    if (!checkReady(security::ModuleUseGate::Purpose::Background)) return false;
     if (writesBlocked()) {
         fail(QStringLiteral("BUSY_BACKUP"));
         return false;
@@ -974,10 +1001,7 @@ QVariant ModuleDataApi::value(const QString &key, const QVariant &fallback) cons
 }
 
 bool ModuleDataApi::removeValue(const QString &key) {
-    if (!checkReady()) {
-        fail(QStringLiteral("NOT_READY"));
-        return false;
-    }
+    if (!checkReady(security::ModuleUseGate::Purpose::Background)) return false;
     if (writesBlocked()) {
         fail(QStringLiteral("BUSY_BACKUP"));
         return false;

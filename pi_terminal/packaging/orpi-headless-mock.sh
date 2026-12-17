@@ -9,7 +9,7 @@ set -eu
 
 RUN_DIR="${ORPI_HEADLESS_RUN_DIR:-/run/orpi-headless}"
 PYTHON="${ORPI_HEADLESS_PYTHON:-python3}"
-TOOLS="${ORPI_HEADLESS_TOOLS:-/usr/lib/orange-pi-terminal/tools}"
+TOOLS="${ORPI_HEADLESS_TOOLS:-/opt/orange-pi-terminal/lib/orange-pi-terminal/tools}"
 DATA_ROOT="${ORPI_HEADLESS_DATA_ROOT:-/var/lib/orange-pi-terminal/headless}"
 PTY_FILE="$RUN_DIR/bridge.pty"
 
@@ -37,7 +37,7 @@ if [ ! -s "$PTY_FILE" ]; then
 fi
 
 set +e
-/usr/bin/orange_pi_terminal_headless \
+/opt/orange-pi-terminal/bin/orange_pi_terminal_headless \
     --data-root "$DATA_ROOT" \
     --bridge-device "$(cat "$PTY_FILE")" \
     "$@"

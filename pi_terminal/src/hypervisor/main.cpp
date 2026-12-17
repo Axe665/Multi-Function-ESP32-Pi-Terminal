@@ -108,8 +108,8 @@ int main(int argc, char **argv)
         QStringLiteral("no-mdns"),
         QStringLiteral("不广播 _orpi-device._tcp（方案 §5.9；调试/多实例时用）"));
     QCommandLineOption modulesOption(QStringLiteral("modules-dir"),
-        QStringLiteral("模块包目录（默认 /usr/lib/orange-pi-terminal/modules；用于 schema 复核）"),
-        QStringLiteral("dir"), QStringLiteral("/usr/lib/orange-pi-terminal/modules"));
+        QStringLiteral("模块包目录（默认 /opt/orange-pi-terminal/lib/orange-pi-terminal/modules；用于 schema 复核）"),
+        QStringLiteral("dir"), QStringLiteral("/opt/orange-pi-terminal/lib/orange-pi-terminal/modules"));
     parser.addOption(systemdOption);
     parser.addOption(noPeerOption);
     parser.addOption(socketOption);
@@ -180,9 +180,15 @@ int main(int argc, char **argv)
         engine.setAuditLogPath(parser.isSet(auditOption) ? parser.value(auditOption)
                                                          : stateDir + QStringLiteral("/audit.jsonl"));
     }
-    if (parser.isSet(stateOption)) {
+    {
+        // 即使用户 unit 没显式传 --state-dir，也要用默认状态目录完成身份/模型/
+        // 夜间用户的加载；否则 shared_student 永远 ready=false、night_users.json
+        // 在重启后丢失（GUI 传的 user_ids 也无法持久生效）。
+        const QString stateDir = parser.isSet(stateOption)
+            ? parser.value(stateOption)
+            : hypervisor::DeviceIdentity::defaultStateDir();
         QString identityError;
-        if (!engine.configureIdentity(parser.value(stateOption), &identityError))
+        if (!engine.configureIdentity(stateDir, &identityError))
             qWarning("mt-hypervisor: state dir unusable: %s", qPrintable(identityError));
     }
     if (parser.isSet(allowUnsignedOption)) engine.setRequireHelloSignature(false);
@@ -192,16 +198,16 @@ int main(int argc, char **argv)
     // 缺任意一个即 available()=false，建议文案自动回规则模板。
     engine.setAdviceTextBackend(
         qEnvironmentVariable("ORPI_ADVICE_TEXT_BIN",
-                             QStringLiteral("/usr/libexec/orange-pi-terminal/advice-270m")),
+                             QStringLiteral("/opt/orange-pi-terminal/libexec/orange-pi-terminal/advice-270m")),
         qEnvironmentVariable("ORPI_ADVICE_TEXT_DIR",
-                             QStringLiteral("/usr/share/orange-pi-terminal/models/advice-270m")));
+                             QStringLiteral("/opt/orange-pi-terminal/share/orange-pi-terminal/models/advice-270m")));
     // 方案 §4.3 增强路径：trend-mlp 子进程。缺产物或 onnxruntime 时后端返回
     // ok=false，引擎自动回退 shared student / 规则，不影响主链路。
     engine.setTrendModelBackend(
         qEnvironmentVariable("ORPI_TREND_MODEL_BIN",
-                             QStringLiteral("/usr/libexec/orange-pi-terminal/trend-mlp")),
+                             QStringLiteral("/opt/orange-pi-terminal/libexec/orange-pi-terminal/trend-mlp")),
         qEnvironmentVariable("ORPI_TREND_MODEL_PATH",
-                             QStringLiteral("/usr/share/orange-pi-terminal/models/trend-mlp.onnx")));
+                             QStringLiteral("/opt/orange-pi-terminal/share/orange-pi-terminal/models/trend-mlp.onnx")));
     // 方案 §4.6：生产单元用 EnvironmentFile 下发地址；CLI 参数优先，便于联调。
     const QString envMqttHost = qEnvironmentVariable("ORPI_HV_MQTT_HOST").trimmed();
     if (parser.isSet(mqttHostOption) || !envMqttHost.isEmpty()) {

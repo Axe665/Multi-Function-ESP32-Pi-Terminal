@@ -50,7 +50,7 @@
 
 音频新增场景：`volume-{zh,en}` 检查展开和电源右侧几何、滑块可用状态/48px 热区；`sound-settings-{zh,en}` 检查声音搜索下的设置开关文案；`speech-duck-{True,False}` / `speech-duck-video` 检查播报期间两个真实 AudioOutput 的增益和结束恢复，期间主动暂停媒体、修改音量及视频静音，断言恢复不覆盖这些操作。host 假语音持续 4 秒，建议 `--settle-ms 6500 --quit-after-ms 15000`；Pi 的实际播报可能更长，应延长到 35000 或以上，缺少恢复日志仍失败。`quick-glass-*` 的表面集合现包含 `quickVolumeBlur`。
 
-当前音量发布的本机、Pi 硬件场景和正式启用结果保存在两端 `~/esp32_workspace/checkpoints/deploy-20261018/audio-validation.json` 与 `deployment.json`，入口见 `deployment-20261018.md`。明确区分 host 假后端、Pi 真实音量读写/播报/输出增益及人耳听感，不宣称排除两项旧全局审计后就是完整 CTest 全绿。实际缩放下音量交互至少 48px，慢场景媒体样本持续时间覆盖请求运行时间加余量。
+当前音量发布的本机、Pi 硬件场景和正式启用结果保存在本机部署检查点（不入库）；2026-10-18 的部署快照已移出当前文档树，需要追溯时从 git 历史取。明确区分 host 假后端、Pi 真实音量读写/播报/输出增益及人耳听感，不宣称排除两项旧全局审计后就是完整 CTest 全绿。实际缩放下音量交互至少 48px，慢场景媒体样本持续时间覆盖请求运行时间加余量。
 
 诊断日志 `REPAIR_PHASE` 区分 setup、审计和图像采集；子进程超时也保存已有 stdout/stderr 后继续判失败。Pi 曾观测同步 Qt/QML 初始化超过 50 秒，而 `--quit-after` 到事件循环前才设定，因此脚本给冷启动独立的 120 秒预算，再加场景运行时间；总 SSH 时间还应包含 Python 图像解码。集成测试必须等 `startupComplete` 后才触摸图标，不禁用启动层或放松触控/会话断言。
 
@@ -63,7 +63,7 @@ ARM64 产物按部署约定先在 PC 上使用 aarch64 工具链和 Pi Qt 6.5.3 
 ```sh
 python3 pi_terminal/tests/screenshot_regression.py \
   /path/to/synced/aarch64/orange_pi_terminal \
-  /tmp/opencode/ui-regression
+  /tmp/ui-regression
 ```
 
 脚本记录测试前的服务状态：若原先 active 才停止并在 `finally` 恢复；若原先 inactive 则保持 inactive。遇到 activating/failed 等不明确状态会拒绝测试。测试实例使用隔离 XDG，不提供 profile、USB 控制设备或 sudo 热点变量。Pi使用真实 Xorg `:0`、硬件 OpenGL；每个场景保存 PNG、日志、结构化 JSON。

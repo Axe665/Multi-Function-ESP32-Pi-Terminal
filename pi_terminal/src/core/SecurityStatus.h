@@ -4,6 +4,7 @@
 #include <QObject>
 #include <QString>
 #include <QVariantList>
+#include <QVariantMap>
 
 #include <memory>
 
@@ -45,6 +46,9 @@ class SecurityStatus : public QObject
     Q_PROPERTY(QString identityState READ identityState NOTIFY identityChanged)
     Q_PROPERTY(QString identityPath READ identityPath CONSTANT)
     Q_PROPERTY(bool uidKeyReady READ uidKeyReady NOTIFY uidKeyChanged)
+    // 桥板 RC522 状态遥测（只读）。只含读卡器遥测字段，不含原始 UID /
+    // UID 索引；桥板离线或尚未上报时为空 map。
+    Q_PROPERTY(QVariantMap rfidStatus READ rfidStatus NOTIFY rfidStatusChanged)
 
 public:
     // trustPath / identityPath 为空时用各自的默认位置（AppConfigLocation）。
@@ -63,6 +67,7 @@ public:
     QString identityState() const;
     QString identityPath() const;
     bool uidKeyReady() const;
+    QVariantMap rfidStatus() const;
 
     // ── PBR 握手用的宿主身份接点（mbedtls 缺失时全部失败关闭）──
     // 首次使用时生成 Pi 身份（0600）；之后只读。
@@ -87,6 +92,7 @@ signals:
     void trustChanged();
     void identityChanged();
     void uidKeyChanged();
+    void rfidStatusChanged();
 
 private:
     void watchFile(const QString &path);

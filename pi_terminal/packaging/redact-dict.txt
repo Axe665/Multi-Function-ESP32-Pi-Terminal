@@ -1,6 +1,6 @@
 # 文本脱敏词典（方案 §8.2）
 # 一行一个词；出现即替换为 [已脱敏]。以 # 开头的行忽略。
-# 部署位置：/usr/share/orange-pi-terminal/redact-dict.txt
+# 部署位置：/opt/orange-pi-terminal/share/orange-pi-terminal/redact-dict.txt
 # 运维可整体替换；服务端按 path+mtime 缓存，改完无需重启。
 北京市
 上海市

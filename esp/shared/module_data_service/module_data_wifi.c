@@ -110,6 +110,16 @@ esp_err_t module_data_wifi_start(const module_data_wifi_config_t *config)
     module_data_wifi_stop(); return ESP_ERR_TIMEOUT;
 }
 
+bool module_data_wifi_get_ip(char *buffer, size_t capacity)
+{
+    if (!buffer || capacity < 8) return false;
+    buffer[0] = '\0';
+    if (!s_netif) return false;
+    esp_netif_ip_info_t info = {0};
+    if (esp_netif_get_ip_info(s_netif, &info) != ESP_OK || info.ip.addr == 0) return false;
+    return esp_ip4addr_ntoa(&info.ip, buffer, (int)capacity) != NULL;
+}
+
 void module_data_wifi_stop(void)
 {
     if (!s_wifi_events) return;

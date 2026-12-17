@@ -2,7 +2,10 @@
 // 走真实 SessionManager + UserService + AuthService，不 mock 认证。
 #include "security/AuditLog.h"
 #include "security/AuthService.h"
+#include "security/DeviceBinding.h"
 #include "security/KdfClient.h"
+#include "security/ModuleUseGate.h"
+#include "security/RecoveryCode.h"
 #include "security/SessionManager.h"
 #include "security/UserService.h"
 #include "security/UserDatabase.h"
@@ -47,6 +50,9 @@ private slots:
     void init() {
         QFile::remove(registry_());
         QFile::remove(locks_());
+        // 设备绑定注册表也是跨测试共享的临时文件：每个用例必须从空表开始，
+        // 否则上一个用例的 uid/owner 会让下一个用例的 bindFirst 得到 BOUND_BY_OTHER。
+        QFile::remove(dir_.filePath(QStringLiteral("device-registry.db")));
     }
 
     void noUsersMeansCannotLogin() {
@@ -653,6 +659,317 @@ private slots:
                  QStringLiteral("NOT_AUTHORIZED"));
         QVERIFY(!session.removeOwnAvatar());
     }
+    // 访客标志延迟（报告问题）：begin() 的第一条 changed 就必须已经是访客态，
+    // 否则监听方会把访客 id 当正式用户去读绑定归属。
+    void guestFlagIsSetBeforeFirstChanged()
+    {
+        UserService users(registry_());
+        AuthService auth(users, locks_());
+        SessionManager session(&users, &auth);
+        users.createInitialAdmin(QStringLiteral("Z"), QStringLiteral("246810"));
+        session.refreshUsers();
+        bool sawChanged = false;
+        bool guestOnFirstChanged = false;
+        QObject::connect(&session, &SessionManager::changed, &session,
+                         [&] {
+                             if (sawChanged) return;
+                             sawChanged = true;
+                             guestOnFirstChanged = session.isGuest();
+                         });
+        QCOMPARE(session.startGuestSession(), QString());
+        QVERIFY(sawChanged);
+        QVERIFY2(guestOnFirstChanged,
+                 "first changed() from startGuestSession must already report isGuest()==true");
+        QVERIFY(session.isGuest());
+        session.endGuestSession();
+        QVERIFY(!session.isGuest());
+    }
+
+
+    // 动态管理员即时影响 ModuleUseGate：启用管理员天然有效所有者；被停用后
+    // 立刻失去，重新启用后立刻恢复；全程不写回 device registry（无 owner 行）。
+    void dynamicAdminGateFollowsEnableDisable()
+    {
+        UserService users(registry_());
+        AuthService auth(users, locks_());
+        const QString admin =
+            users.createInitialAdmin(QStringLiteral("Admin"), QStringLiteral("111111"));
+        const QString alice =
+            users.createUser(admin, QStringLiteral("Alice"), QStringLiteral("222222"));
+        const QString admin2 =
+            users.createUser(admin, QStringLiteral("Admin2"), QStringLiteral("333333"), true);
+        QVERIFY(!admin.isEmpty() && !alice.isEmpty() && !admin2.isEmpty());
+        const QString uid = QStringLiteral("0123456789abcdef0123456789abcdef");
+        const QString instance = QStringLiteral("inst-1");
+        const QByteArray key(32, 'a');
+
+        UserDatabase aliceDb(dir_.filePath("dynamic-admin-db"));
+        QVERIFY(aliceDb.openForSession(alice, key));
+        DeviceBindingManager binding(dir_.filePath("device-registry.db"));
+        binding.setUserService(&users);
+        binding.setUserDatabase(&aliceDb);
+        QVERIFY2(binding.bindFirst(uid, 80, alice, QStringLiteral("Alice"), false, nullptr,
+                                   instance), "bindFirst failed");
+
+        // 管理员会话无需数据库即可做门控判定（session.begin 绕过 PIN 只用于测试）。
+        SessionManager admin2Session(&users, &auth);
+        QVERIFY(!admin2Session.begin(admin2, QByteArray(32, 'x'), true).isEmpty());
+        ModuleUseGate gate(&admin2Session, &binding);
+        QCOMPARE(gate.check(uid, 80, instance).state, ModuleUseGate::State::Allowed);
+        QVERIFY(binding.ownersOf(uid).contains(admin2));
+        QVERIFY(!binding.registry().value(QStringLiteral("owners")).toObject()
+                     .value(uid).toObject().contains(admin2));
+
+        QVERIFY(users.disableUser(admin, admin2));
+        QCOMPARE(gate.check(uid, 80, instance).state, ModuleUseGate::State::NotApproved);
+        QVERIFY(!binding.ownersOf(uid).contains(admin2));
+
+        UserRecord record;
+        QVERIFY(users.lookup(admin2, &record));
+        record.disabled = false;
+        QVERIFY(users.replaceRecord(record));
+        QCOMPARE(gate.check(uid, 80, instance).state, ModuleUseGate::State::Allowed);
+        QVERIFY(binding.ownersOf(uid).contains(admin2));
+        QVERIFY(!binding.registry().value(QStringLiteral("owners")).toObject()
+                     .value(uid).toObject().contains(admin2));
+    }
+
+    // 所有者删除策略的端到端链路：管理员通过 SessionManager 删除首所有者 →
+    // host 的 userDeleted 接线释放归属（与 TerminalApplication 同形）→ 设备保留、
+    // 已批准用户继续可用、待审批请求交给管理员审批；最后一位管理员删除后
+    // 设备与请求一起释放，所有授权失效。
+    void ownerDeletionThroughSessionKeepsAndThenReleasesDevice()
+    {
+        UserService users(registry_());
+        AuthService auth(users, locks_());
+        const QString admin =
+            users.createInitialAdmin(QStringLiteral("Admin"), QStringLiteral("246810"));
+        const QString alice =
+            users.createUser(admin, QStringLiteral("Alice"), QStringLiteral("111222"));
+        const QString bob =
+            users.createUser(admin, QStringLiteral("Bob"), QStringLiteral("333444"));
+        const QString carol =
+            users.createUser(admin, QStringLiteral("Carol"), QStringLiteral("555666"));
+        QVERIFY(!admin.isEmpty() && !alice.isEmpty() && !bob.isEmpty() && !carol.isEmpty());
+
+        const QString uid = QStringLiteral("0123456789abcdef0123456789abcdef");
+        const QString instance = QStringLiteral("inst-1");
+        const QByteArray key(32, 'a');
+        UserDatabase aliceDb;
+        QVERIFY(aliceDb.openForSession(alice, key));
+        DeviceBindingManager binding(dir_.filePath("device-registry.db"));
+        binding.setUserService(&users);
+        binding.setUserDatabase(&aliceDb);
+        QVERIFY2(binding.bindFirst(uid, 80, alice, QStringLiteral("Alice"), false, nullptr,
+                                   instance), "bindFirst failed");
+        QString error;
+        QVERIFY2(binding.requestAccess(uid, 80, bob, QStringLiteral("Bob"), &error),
+                 qPrintable(error));
+        QVERIFY2(binding.requestAccess(uid, 80, carol, QStringLiteral("Carol"), &error),
+                 qPrintable(error));
+        const auto pending = binding.pendingFor(alice);
+        QCOMPARE(pending.size(), 2);
+        for (const auto &request : pending) {
+            if (request.requesterUserId == bob)
+                QVERIFY2(binding.approve(request.id, alice, &error), qPrintable(error));
+        }
+        const QString aliceDir = usersRoot_() + QLatin1Char('/') + alice;
+        QVERIFY(QDir(aliceDir).exists());
+        aliceDb.close();
+
+        SessionManager session(&users, &auth);
+        // 与 TerminalApplication::userDeleted 接线同形：删号后释放设备归属。
+        QObject::connect(&session, &SessionManager::userDeleted, &session,
+                         [&binding](const QString &userId) { binding.releaseOwnedDevices(userId); });
+        QCOMPARE(session.login(admin, QStringLiteral("246810")), QString());
+
+        QCOMPARE(session.deleteUser(QStringLiteral("246810"), alice, QStringLiteral("Alice")),
+                 QString());
+        QVERIFY2(!QDir(aliceDir).exists(), "删除首所有者必须清掉其用户数据目录");
+        UserRecord gone;
+        QVERIFY(!users.lookup(alice, &gone));
+        QVERIFY2(binding.registry().value(QStringLiteral("devices")).toObject().contains(uid),
+                 "有启用管理员时设备不能随首所有者删除消失");
+        QVERIFY(!binding.ownersOf(uid).contains(alice));
+        QVERIFY(binding.ownersOf(uid).contains(admin));
+
+        SessionManager bobSession(&users, &auth);
+        QVERIFY(!bobSession.begin(bob, key, false).isEmpty());
+        ModuleUseGate bobGate(&bobSession, &binding);
+        QCOMPARE(bobGate.check(uid, 80, instance).state, ModuleUseGate::State::Allowed);
+        SessionManager carolSession(&users, &auth);
+        QVERIFY(!carolSession.begin(carol, key, false).isEmpty());
+        ModuleUseGate carolGate(&carolSession, &binding);
+        QCOMPARE(carolGate.check(uid, 80, instance).state, ModuleUseGate::State::Pending);
+        ModuleUseGate adminGate(&session, &binding);
+        QCOMPARE(adminGate.check(uid, 80, instance).state, ModuleUseGate::State::Allowed);
+
+        // 待审批请求保留给管理员，管理员批准后申请者进入可用态。
+        const auto kept = binding.pendingFor(admin);
+        QCOMPARE(kept.size(), 1);
+        QCOMPARE(kept.first().requesterUserId, carol);
+        QVERIFY2(binding.approve(kept.first().id, admin, &error), qPrintable(error));
+        QCOMPARE(carolGate.check(uid, 80, instance).state, ModuleUseGate::State::Allowed);
+
+        // 最后一位管理员自删：设备与请求一起释放，已批准用户也失去授权。
+        QCOMPARE(session.deleteOwnAccount(QStringLiteral("246810")), QString());
+        QVERIFY(!users.lookup(admin, &gone));
+        QVERIFY2(binding.registry().value(QStringLiteral("devices")).toObject().isEmpty(),
+                 "最后一位有效所有者删除后设备应被释放");
+        QVERIFY(binding.registry().value(QStringLiteral("requests")).toArray().isEmpty());
+        QCOMPARE(bobGate.check(uid, 80, instance).state, ModuleUseGate::State::Unbound);
+        QCOMPARE(carolGate.check(uid, 80, instance).state, ModuleUseGate::State::Unbound);
+    }
+
+    // 统一门控状态矩阵（§4）：未登录/访客/锁定/必须改密/未审批/待审批/无主/
+    // 已撤销；后台采集在锁屏时仅对已批准用户继续。
+    void moduleUseGateStateMatrix()
+    {
+        UserService users(registry_());
+        AuthService auth(users, locks_());
+        const QString admin =
+            users.createInitialAdmin(QStringLiteral("Admin"), QStringLiteral("111111"));
+        const QString alice =
+            users.createUser(admin, QStringLiteral("Alice"), QStringLiteral("222222"));
+        const QString bob =
+            users.createUser(admin, QStringLiteral("Bob"), QStringLiteral("333333"));
+        const QString recovery = RecoveryCode::generate();
+        const QString charlie =
+            users.createUser(admin, QStringLiteral("Charlie"), QStringLiteral("444444"), false,
+                             recovery);
+        QVERIFY(!admin.isEmpty() && !alice.isEmpty() && !bob.isEmpty() && !charlie.isEmpty());
+        const QString uid = QStringLiteral("0123456789abcdef0123456789abcdef");
+        const QString instance = QStringLiteral("inst-1");
+        const QByteArray key(32, 'a');
+
+        UserDatabase aliceDb(dir_.filePath("binding-db"));
+        QVERIFY(aliceDb.openForSession(alice, key));
+        DeviceBindingManager binding(dir_.filePath("device-registry.db"));
+        binding.setUserService(&users);
+        binding.setUserDatabase(&aliceDb);
+        QVERIFY2(binding.bindFirst(uid, 80, alice, QStringLiteral("Alice"), false, nullptr,
+                                   instance), "bindFirst failed");
+
+        // 没有注入上下文默认拒绝。
+        ModuleUseGate empty;
+        QCOMPARE(empty.check(uid, 80, instance).state, ModuleUseGate::State::Unbound);
+
+        SessionManager session(&users, &auth);
+        ModuleUseGate gate(&session, &binding);
+        // 未登录。
+        QCOMPARE(gate.check(uid, 80, instance).state, ModuleUseGate::State::NotLoggedIn);
+        QCOMPARE(gate.check(uid, 80, instance).errorCode, QStringLiteral("SESSION_REQUIRED"));
+        // 所有者可用。
+        QVERIFY(!session.begin(alice, key, false).isEmpty());
+        QCOMPARE(gate.check(uid, 80, instance).state, ModuleUseGate::State::Allowed);
+        // 锁屏：前台拒绝；后台采集继续（已批准用户）。
+        session.lock();
+        QCOMPARE(gate.check(uid, 80, instance).state, ModuleUseGate::State::Locked);
+        QCOMPARE(gate.check(uid, 80, instance).errorCode, QStringLiteral("SESSION_LOCKED"));
+        QCOMPARE(gate.checkCollection(uid, 80, instance).state, ModuleUseGate::State::Allowed);
+        session.logout();
+
+        // 访客：前后台都拒绝。
+        QVERIFY(!session.begin(QStringLiteral("guest-x"), key, false, true).isEmpty());
+        QVERIFY(session.isGuest());
+        QCOMPARE(gate.check(uid, 80, instance).state, ModuleUseGate::State::Guest);
+        QCOMPARE(gate.checkCollection(uid, 80, instance).state, ModuleUseGate::State::Guest);
+        QCOMPARE(gate.check(uid, 80, instance).errorCode, QStringLiteral("MODULE_ACCESS_GUEST"));
+        session.logout();
+
+        // 未审批 -> 待审批 -> 已批准 -> 已撤销。
+        QVERIFY(!session.begin(bob, key, false).isEmpty());
+        QCOMPARE(gate.check(uid, 80, instance).state, ModuleUseGate::State::NotApproved);
+        QCOMPARE(gate.checkCollection(uid, 80, instance).errorCode,
+                 QStringLiteral("MODULE_ACCESS_NOT_APPROVED"));
+        QString error;
+        QVERIFY2(binding.requestAccess(uid, 80, bob, QStringLiteral("Bob"), &error),
+                 qPrintable(error));
+        QCOMPARE(gate.check(uid, 80, instance).state, ModuleUseGate::State::Pending);
+        QCOMPARE(gate.checkCollection(uid, 80, instance).state, ModuleUseGate::State::Pending);
+        const auto pending = binding.pendingFor(admin);
+        QCOMPARE(pending.size(), 1);
+        QVERIFY2(binding.approve(pending.first().id, admin, &error), qPrintable(error));
+        QCOMPARE(gate.check(uid, 80, instance).state, ModuleUseGate::State::Allowed);
+        QVERIFY2(binding.revoke(pending.first().id, admin, &error), qPrintable(error));
+        QCOMPARE(gate.check(uid, 80, instance).state, ModuleUseGate::State::Revoked);
+        QCOMPARE(gate.checkCollection(uid, 80, instance).errorCode,
+                 QStringLiteral("MODULE_ACCESS_REVOKED"));
+        // 另一个 module_instance 未被授权：无主。
+        QCOMPARE(gate.check(uid, 80, QStringLiteral("inst-2")).state,
+                 ModuleUseGate::State::Unbound);
+        session.logout();
+
+        // 必须改 PIN：前台/后台都拒绝（恢复码登录后的强制改密）。
+        SessionManager recoverySession(&users, &auth);
+        QCOMPARE(recoverySession.loginWithRecoveryCode(charlie, recovery), QString());
+        QVERIFY(recoverySession.mustChangePin());
+        ModuleUseGate recoveryGate(&recoverySession, &binding);
+        QCOMPARE(recoveryGate.check(uid, 80, instance).state,
+                 ModuleUseGate::State::MustChangePin);
+        QCOMPARE(recoveryGate.checkCollection(uid, 80, instance).state,
+                 ModuleUseGate::State::MustChangePin);
+        QCOMPARE(recoveryGate.check(uid, 80, instance).errorCode,
+                 QStringLiteral("SESSION_PIN_CHANGE_REQUIRED"));
+    }
+
+    // 账户删除必须清掉该用户 AppConfig / AppLocalData 下的全部文件（不只是
+    // SQLCipher 库），且不影响其他账户。
+    void accountDeletionRemovesUserAppFiles()
+    {
+        struct TestModeGuard {
+            ~TestModeGuard() { QStandardPaths::setTestModeEnabled(false); }
+        } guard;
+        QStandardPaths::setTestModeEnabled(true);
+
+        UserService users(registry_());
+        AuthService auth(users, locks_());
+        SessionManager session(&users, &auth);
+        const QString admin =
+            users.createInitialAdmin(QStringLiteral("Z"), QStringLiteral("246810"));
+        const QString member =
+            users.createUser(admin, QStringLiteral("M"), QStringLiteral("111222"));
+        QVERIFY(!admin.isEmpty() && !member.isEmpty());
+        session.refreshUsers();
+        QCOMPARE(session.login(admin, QStringLiteral("246810")), QString());
+        QVERIFY(session.openDatabase());
+
+        const QString config = QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation);
+        const QString local =
+            QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+        const QString data = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+        const QStringList memberFiles{
+            config + "/users/" + member + "/settings.ini",
+            local + "/users/" + member + "/files/note.txt",
+            local + "/viper-browser/users/" + member + "/history.db",
+            data + "/viper-browser/users/" + member + "/bookmarks.db",
+        };
+        for (const QString &path : memberFiles) {
+            QVERIFY(QDir().mkpath(QFileInfo(path).absolutePath()));
+            QFile file(path);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write("data");
+        }
+        const QString adminFile = config + "/users/" + admin + "/settings.ini";
+        QVERIFY(QDir().mkpath(QFileInfo(adminFile).absolutePath()));
+        {
+            QFile file(adminFile);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write("keep");
+        }
+        for (const QString &path : memberFiles) QVERIFY(QFileInfo::exists(path));
+
+        QCOMPARE(session.deleteUser(QStringLiteral("246810"), member, QStringLiteral("M")),
+                 QString());
+        for (const QString &path : memberFiles)
+            QVERIFY2(!QFileInfo::exists(path), qPrintable(path));
+        QVERIFY2(!QDir(config + "/users/" + member).exists(), "AppConfig user dir must be removed");
+        QVERIFY2(!QDir(local + "/users/" + member).exists(), "AppLocalData user dir must be removed");
+        QVERIFY2(!QDir(local + "/viper-browser/users/" + member).exists(),
+                 "browser AppLocalData must be removed");
+        QVERIFY2(QFileInfo::exists(adminFile), "other users' files must stay untouched");
+    }
+
 };
 
 QTEST_GUILESS_MAIN(SessionGateTest)

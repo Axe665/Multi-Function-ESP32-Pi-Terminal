@@ -28,5 +28,5 @@ assets/voices/<voice>/voice.zhvox
 
 ## 复现
 
-生成脚本与步骤见 `docs/voice-tts.md` 与 `pi_terminal/tts/tools/`；词典来源见
+生成脚本与步骤见 `pi_terminal/tts/tools/`；词典来源见
 `resources/tts/README.md`。

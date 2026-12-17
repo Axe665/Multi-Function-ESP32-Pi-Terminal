@@ -19,24 +19,37 @@ ModuleAdviceApi::ModuleAdviceApi(HypervisorClient *client, QObject *parent)
     if (client_) {
         connect(client_, &HypervisorClient::adviceCompleted, this,
                 &ModuleAdviceApi::onAdviceCompleted);
-        connect(client_, &HypervisorClient::adviceHistoryChanged, this, [this] {
-            QVariantList filtered;
-            for (const QVariant &row : client_->adviceHistory()) {
-                const QVariantMap item = row.toMap();
-                if (moduleId_ > 0 && item.value(QStringLiteral("module_id")).toInt() != moduleId_)
-                    continue;
-                filtered.append(item);
-            }
-            history_ = filtered;
-            emit historyChanged();
-        });
+        connect(client_, &HypervisorClient::adviceHistoryChanged, this,
+                [this] { refreshHistoryFromClient(); });
         connect(client_, &HypervisorClient::stateChanged, this, [this] {
-            const bool ready = sessionReady_ && moduleId_ > 0 && client_ && client_->connected();
+            const bool ready = sessionReady_ && moduleId_ > 0 && client_
+                               && client_->connected() && accessAllowed();
             if (ready_ != ready) {
                 ready_ = ready;
                 if (!ready_ && status_ == QLatin1String("ready")) status_ = QStringLiteral("unavailable");
                 emit stateChanged();
+                // 页面可能先于 Hypervisor 连接打开；连接就绪后才补拉历史。
+                // 以前的页面只有手动点「生成建议」或恰好发生其它刷新时才看得到历史。
+                if (ready_) loadHistory();
             }
+        });
+        // 云端结果可能晚于本地结果到达：HypervisorClient 在“本地已发过 adviceCompleted”
+        // 时不会再发第二个完成事件，模块页若只靠 adviceCompleted 永远只显示本地文案。
+        // 这里监听 adviceChanged，当来源翻成 api 且模块匹配时，把云端条目更新到页面。
+        connect(client_, &HypervisorClient::adviceChanged, this, [this] {
+            if (!sessionReady_ || moduleId_ <= 0 || !client_) return;
+            if (client_->adviceSource() != QLatin1String("api")) return;
+            if (client_->lastModuleId() != moduleId_) return;
+            const QVariantList items = client_->advice();
+            if (items.isEmpty()) return;
+            pending_ = false;
+            requestTimeout_.stop();
+            pendingRequestId_.clear();
+            pendingRecord_.clear();
+            setState(QStringLiteral("ready"));
+            qInfo().noquote() << "advice page: cloud update module=" << moduleId_
+                              << "items=" << items.size();
+            emit adviceReady(QString(), advicePayload(items, QStringLiteral("api")));
         });
     }
 }
@@ -45,18 +58,101 @@ void ModuleAdviceApi::setModuleId(int moduleId)
 {
     if (moduleId_ == moduleId) return;
     moduleId_ = moduleId;
-    ready_ = sessionReady_ && moduleId_ > 0 && client_ && client_->connected();
+    ready_ = sessionReady_ && moduleId_ > 0 && client_ && client_->connected()
+             && accessAllowed();
+    refreshHistoryFromClient();
     emit stateChanged();
+    // 打开模块页时立刻取一次本模块历史，不再依赖用户先点「生成建议」。
+    if (ready_) loadHistory();
 }
 
 void ModuleAdviceApi::setSessionReady(bool ready)
 {
     if (sessionReady_ == ready) return;
     sessionReady_ = ready;
-    const bool nowReady = sessionReady_ && moduleId_ > 0 && client_ && client_->connected();
+    refreshAccessState();
+}
+
+void ModuleAdviceApi::setSessionManager(security::SessionManager *session)
+{
+    if (gate_.sessionManager() == session) return;
+    if (security::SessionManager *previous = gate_.sessionManager())
+        disconnect(previous, nullptr, this, nullptr);
+    gate_.setSessionManager(session);
+    if (session) {
+        connect(session, &security::SessionManager::changed, this,
+                &ModuleAdviceApi::refreshAccessState, Qt::UniqueConnection);
+        connect(session, &security::SessionManager::lockStateChanged, this,
+                &ModuleAdviceApi::refreshAccessState, Qt::UniqueConnection);
+    }
+    refreshAccessState();
+}
+
+void ModuleAdviceApi::setDeviceBinding(security::DeviceBindingManager *binding)
+{
+    if (gate_.deviceBinding() == binding) return;
+    if (security::DeviceBindingManager *previous = gate_.deviceBinding())
+        disconnect(previous, nullptr, this, nullptr);
+    gate_.setDeviceBinding(binding);
+    if (binding) {
+        connect(binding, &security::DeviceBindingManager::pendingChanged, this,
+                &ModuleAdviceApi::refreshAccessState, Qt::UniqueConnection);
+    }
+    refreshAccessState();
+}
+
+void ModuleAdviceApi::setDeviceUid(const QString &deviceUid)
+{
+    if (deviceUid_ == deviceUid) return;
+    deviceUid_ = deviceUid;
+    refreshAccessState();
+}
+
+void ModuleAdviceApi::setModuleInstance(const QString &instance)
+{
+    if (moduleInstance_ == instance) return;
+    moduleInstance_ = instance;
+    refreshAccessState();
+}
+
+security::ModuleUseGate::Decision ModuleAdviceApi::accessDecision(
+    security::ModuleUseGate::Purpose purpose) const
+{
+    return gate_.check(deviceUid_, moduleId_, moduleInstance_, purpose);
+}
+
+bool ModuleAdviceApi::accessAllowed() const
+{
+    return accessDecision(security::ModuleUseGate::Purpose::Foreground).allowed();
+}
+
+void ModuleAdviceApi::refreshAccessState()
+{
+    if (!accessAllowed()) {
+        // 撤权/锁屏/切用户后立即结束在途建议请求并清掉内存里的历史，页面不再
+        // 继续显示旧授权下拉到的内容（库里历史数据本身保留）。
+        if (pending_) {
+            const QString requestId = pendingRequestId_;
+            pending_ = false;
+            requestTimeout_.stop();
+            pendingRequestId_.clear();
+            pendingRecord_.clear();
+            const auto decision = accessDecision(security::ModuleUseGate::Purpose::Foreground);
+            setState(QStringLiteral("unavailable"), decision.errorCode);
+            emit adviceFailed(requestId, decision.errorCode);
+        }
+        if (!history_.isEmpty()) {
+            history_.clear();
+            emit historyChanged();
+        }
+    }
+    const bool nowReady = sessionReady_ && moduleId_ > 0 && client_ && client_->connected()
+                          && accessAllowed();
     if (ready_ != nowReady) {
         ready_ = nowReady;
+        if (!ready_ && status_ == QLatin1String("ready")) status_ = QStringLiteral("unavailable");
         emit stateChanged();
+        if (ready_) loadHistory();
     }
 }
 
@@ -74,6 +170,15 @@ void ModuleAdviceApi::request(const QVariantMap &options)
     if (!client_->connected()) {
         setState(QStringLiteral("unavailable"), QStringLiteral("UNAVAILABLE"));
         emit adviceFailed(requestId, QStringLiteral("UNAVAILABLE"));
+        return;
+    }
+    // 访问门控（§4）：未登录/访客/锁屏/待改 PIN/未审批/待审批/已撤销/无主
+    // 一律不发建议，错误码稳定返回给页面。
+    const security::ModuleUseGate::Decision decision =
+        accessDecision(security::ModuleUseGate::Purpose::Foreground);
+    if (!decision.allowed()) {
+        setState(QStringLiteral("unavailable"), decision.errorCode);
+        emit adviceFailed(requestId, decision.errorCode);
         return;
     }
 
@@ -108,9 +213,26 @@ void ModuleAdviceApi::request(const QVariantMap &options)
     }
 }
 
+void ModuleAdviceApi::refreshHistoryFromClient()
+{
+    QVariantList filtered;
+    if (client_ && accessAllowed()) {
+        for (const QVariant &row : client_->adviceHistory()) {
+            const QVariantMap item = row.toMap();
+            if (moduleId_ > 0 && item.value(QStringLiteral("module_id")).toInt() != moduleId_)
+                continue;
+            filtered.append(item);
+        }
+    }
+    history_ = filtered;
+    emit historyChanged();
+}
+
 void ModuleAdviceApi::loadHistory()
 {
     if (!client_ || moduleId_ <= 0 || !sessionReady_) return;
+    // 门控不通过不向 daemon 拉历史（即使页面曾处于已授权状态）。
+    if (!accessAllowed()) return;
     client_->requestAdviceHistory();
 }
 

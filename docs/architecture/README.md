@@ -1,13 +1,18 @@
 # 端-边-云架构资料
 
-> 2026-12-04 审计后修订：见文末变更记录
+> 2026-12-04 审计后修订：见文末变更记录。文档导航见 [文档总索引](../README.md)。
+
+本页是端-边-云的需求基线与端侧实现状态。2026-12 后续的通用 ESP 传输运行时、BLE/LAN 四种传输模式与 NFC UID 匿名化分别见
+[通用模块传输运行时](../design/generic-module-runtime.md)、[模块 BLE / LAN 传输路线](../design/module-ble-transport.md) 和
+[桥板 RC522 UID 匿名化](../design/nfc-uid-anonymization.md)；本页状态表未逐条复测这些改动。
+
+## 基线文件
 
 | 文件 | 内容 |
 |---|---|
 | [`端边云架构图-v2.3.png`](端边云架构图-v2.3.png) | 架构图（2560×1440） |
 | [`端边云架构图-v2.3.html`](端边云架构图-v2.3.html) | 同一张图的可交互版本，浏览器打开 |
 | [`端边云技术方案-v2.3.docx`](端边云技术方案-v2.3.docx) | 完整技术方案（内部基线，**需求侧**权威） |
-| [`架构草案.md`](架构草案.md) | 草案笔记：端侧改造（数据格式、HyperVisor）、三终端联调、边/云职责 |
 
 **v2.3 是唯一的方案基线**（2026-11-11）。v2.2 及更早版本已删除。v2.3 相对 v2.2
 只改模型选型与内存/延迟预算，不动三台终端、边、云的主架构：
@@ -21,6 +26,14 @@
 | 端侧延迟预算 | ONNX p95 <200 ms | trend-mlp p95 <50 ms；端侧文案生成 p95 ≤15 s |
 | 云端模型 | Qwen2.5-7B q4 | Qwen3.5-9B q4，关 thinking，4K 上下文 |
 | 云端卡型 | P104-100 8GB | 待定（只定模型，不锁型号） |
+
+## 历史资料
+
+- [主机与模块连接（历史版）](connection.md) — 清理前的“系统如何连接 / 技术图解”与 8 张旧图，未按当前实现更新。
+- [端-边-云架构草案（历史版）](架构草案.md) — 早期草案笔记：端侧改造、HyperVisor、边/云职责。
+- [旧 HyperVisor 架构图](../assets/hypervisor-architecture-2026-11-10.png)（[SVG](../assets/hypervisor-architecture-2026-11-10.svg)）— 旧版架构示意，供追溯。
+- [完整技术规格（Word）](../RaspberryPi_ESP32_Modular_Terminal_Technical_Spec.docx) — 旧版完整技术说明；与当前代码冲突时以代码为准。
+- [技术咨询报告（Word）](../TECHNICAL-ADVISORY-REPORT.docx) — 历史技术建议报告。
 
 > 读法：**需求**以 v2.3 docx 为准；**实现**以本文状态表 + `pi_terminal/` 代码为准。
 > 状态表每条都带 `file:line`，核对于 2026-12-04。代码仍在变动，改动后请同 PR 更新本表。
@@ -108,7 +121,7 @@
 |---|---|---|---|
 | HyperVisor 网络隔离 | 独立 netns（`PrivateNetwork=yes`） | `IPAddressDeny=any` + `IPAddressAllow` 白名单（localhost / 私网 / 链路本地） | `PrivateNetwork=yes` 会连 `127.0.0.1` 一起隔离，HV 就连不上宿主代理了；`packaging/mt-hypervisor.service:29-41`。模块 worker 仍用 `PrivateNetwork=yes`（`packaging/orange-pi-worker@.service:17`） |
 | 「短时只读密钥」 | 宿主下发短时只读密钥 | 传的是用户库**主密钥**，靠 60–600 s TTL + `mode=ro` + `immutable=1` 约束 | `HypervisorClient.cpp:653`（`session_->databaseKey()`）、`:661`（`ttl_ms = 300000`）；daemon 只校验 32 字节并只读打开 `HypervisorEngine.cpp:1607,1623`。密钥本身仍是主密钥，泄了就能解密整库 |
-| TLS 版本 | 未逐处写明 | 统一 `QSsl::TlsV1_2OrLater` | Pi 上 TLS 1.3 与旧 broker 有过 `decrypt error`（`MqttClient.cpp:224-225`、`HypervisorOutboxSender.cpp:386-387`、`L1OutClient.cpp:184-185`、`HotspotLanTransport.cpp:15`、`HttpDeviceClient.cpp:51`） |
+| TLS 版本 | 未逐处写明 | 统一 `QSsl::TlsV1_2OrLater` | Pi 上 TLS 1.3 与旧 broker 有过 `decrypt error`（`MqttClient.cpp:224-225`、`HypervisorOutboxSender.cpp:386-387`、`L1OutClient.cpp:184-185`、`HotspotLanTransport.cpp:15`） |
 | advice 通道默认状态 | §4.7「默认关闭」 | **默认放行**，其余六通道默认拒绝 | 产品决策：边存在即自动上报云推理；`NetworkGate.h:181`（`adviceAllowed_ = true`）、`NetworkPolicy.cpp:85-88`（`initialPolicy()`）。用户仍可在联网权限页单独关闭（走 root 策略文件，见 [`../networking.md`](../networking.md)） |
 | 证书存放位置 | `/etc` 下的设备证书 | 存 `AppConfigLocation`（用户配置目录），随用户/备份走 | `HostIdentity.h:26`、`TrustStore.cpp:24`、`uid_index_key.cpp:18`；不再要求 root 写 `/etc` |
 | `cloud.json` | §5.9 静态地址兜底（完整云配置） | **只实现 `endpoint` / `cloud_endpoint` 两个键**，其余忽略 | `TerminalApplication.cpp:1032-1040`；端不直连云，证书/CA 仍来自部署环境变量 |

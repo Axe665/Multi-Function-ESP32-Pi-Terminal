@@ -31,7 +31,9 @@ public:
     int seriesCount() const { return series_.size(); }
     void clear() { series_.clear(); }
     // 方案 §8.3 删除权：按 subject 清掉该用户的 5m 桶，避免删除后仍被聚合成出端批次。
-    // series_ 的 key 是 userKey|moduleId|metric，必须按前缀删。
+    // series_ 的 key 是 userKey|moduleId|moduleInstance|metric，必须按前缀删。
+    // 实例进 key：访问门控按 deviceUid + module_instance 授权，同一 module_id 的
+    // 不同实例（例：一台已批准、一台已撤销）不能把特征/自动建议混在一个序列里。
     void erase(const QString &userKey)
     {
         const QString prefix = userKey + QLatin1Char('|');
@@ -74,7 +76,8 @@ private:
     };
     static BaselineStats baselineStats(const QMap<qint64, Bucket> &buckets, qint64 nowMs);
 
-    static QString keyOf(const QString &userKey, int moduleId, const QString &metric);
+    static QString keyOf(const QString &userKey, int moduleId, const QString &moduleInstance,
+                         const QString &metric);
     static WindowFeature computeRaw(const QVector<Sample> &samples, qint64 nowMs);
     static WindowFeature computeBuckets(const QMap<qint64, Bucket> &buckets, qint64 fromMs, qint64 nowMs);
     static bool sameModule(const Series &series, int moduleId) { return moduleId <= 0 || series.moduleId == moduleId; }

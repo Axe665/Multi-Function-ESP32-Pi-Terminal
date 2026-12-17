@@ -21,6 +21,15 @@ typedef struct {
      * 否则模块广播的 uid 与桥板 attach 携带的 uid 会对不上。 */
     const char *module_type;
     const char *display_name;
+    /* BLE 应用层认证用的启动标识：每次启动重新生成的 32 位小写十六进制
+     * （16 字节随机数）。启用 BLE 的固件（fixed_ble、dual_ble_first、
+     * dual_lan_first）必须提供；纯 LAN 固件传 NULL。
+     *
+     * 挑战-响应公式（与主机 BleTransport 逐字节一致）：
+     *   response = 0xB1 ‖ HMAC-SHA256(session_key,
+     *              challenge ‖ module_id_decimal_ascii ‖ boot_id_ascii)
+     * 见 docs/pbr-secure-v1/F-REVIEW-2.md §D2。 */
+    const char *boot_id;
 } module_data_config_t;
 
 typedef bool (*module_data_command_cb_t)(const char *event, const char *json, void *context);
@@ -46,6 +55,23 @@ esp_err_t module_data_service_start(const module_data_config_t *config,
 void module_data_service_refresh_mdns(void);
 
 esp_err_t module_data_service_start_ble(const char *device_name);
+/* BLE-only 固件入口：只启动 BLE GATT 服务，不启动 LAN 业务监听与 mDNS。
+ * config 必须带 boot_id（32 位十六进制）；服务启动后仍可用
+ * module_data_service_start_pairing() 临时打开 LAN 配对入口。 */
+esp_err_t module_data_service_start_ble_only(const module_data_config_t *config,
+                                             module_data_command_cb_t callback,
+                                             void *context,
+                                             const char *device_name);
+/* BLE-only 固件未配对时临时打开 LAN 配对入口：在 config.port 上监听 TLS，
+ * 只接受带 token 的 ble_pair 请求（写入 32 字节会话密钥）；写入成功后自动
+ * 关闭监听并退出任务，不提供业务会话、不广播 mDNS。已配对时调用返回
+ * ESP_ERR_INVALID_STATE。 */
+esp_err_t module_data_service_start_pairing(void);
+
+/* BLE 应用层会话密钥（32 字节），保存在 NVS（命名空间 orpi_ble）。
+ * 只允许经 LAN（TLS）配对写入，任何日志都不打印密钥内容。 */
+bool module_data_service_ble_key_ready(void);
+esp_err_t module_data_service_ble_set_key(const uint8_t key[32]);
 // Optional read-only HTTP endpoint for signed package files. Intended for
 // hotspot package delivery while the authenticated business session remains
 // on BLE; exposes only package.json and package.tar.zst from the reader.
@@ -78,6 +104,9 @@ typedef struct {
 // The caller remains responsible for avoiding conflicts with LinkIt ownership.
 esp_err_t module_data_wifi_start(const module_data_wifi_config_t *config);
 void module_data_wifi_stop(void);
+/* 当前 STA 取得的 IPv4 地址（点分十进制字符串）。未启动或未拿到地址时返回
+ * false，buffer 内容清空。供 module-transport-v1 的 lan_address 字段使用。 */
+bool module_data_wifi_get_ip(char *buffer, size_t capacity);
 
 /* Typical board integration after Wi-Fi STA/GATT setup:
  *

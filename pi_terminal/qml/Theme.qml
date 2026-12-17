@@ -82,6 +82,7 @@ QtObject {
     // 在 surfaceContainer(#162b40) 上对比度均 ≥ 5.0，不跟 accent 抢视线。
     readonly property var categoryAccents: ({
         network:   "#61ade5",
+        bluetooth: "#7d9fe8",
         display:   "#e6a663",
         // 补齐原来漏掉的四个分类：它们从没被登记过，左栏一直回落到
         // onSurfaceVariant 的灰蓝，和旁边彩色图标并排时像没加载完。

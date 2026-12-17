@@ -73,4 +73,4 @@ gst-inspect-1.0 playbin
 1. 先查上游许可证，把 `LICENSE`/`NOTICE` 一并放进该子目录；
 2. 不提交构建产物（`*.o`、`*.a`、可执行文件），只提交源码或运行期必需的文件；
 3. 单个文件不超过 100 MB（GitHub 硬限制），大文件用 `tools/` 下的脚本按需下载；
-4. 在 `docs/README.md` 或本文件登记来源、版本与用途。
+4. 在 `docs/THIRD-PARTY-CREDITS.md` 或本文件登记来源、版本与用途。

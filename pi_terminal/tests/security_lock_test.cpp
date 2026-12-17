@@ -2,6 +2,7 @@
 #include "core/ModuleDataApi.h"
 #include "core/SecurityService.h"
 #include "security/AuthService.h"
+#include "security/DeviceBinding.h"
 #include "security/RecoveryCode.h"
 #include "security/SessionManager.h"
 #include "security/UserService.h"
@@ -39,13 +40,29 @@ private slots:
         service.setUserDatabase(session.database());
 
         QVERIFY(service.addManualReading(120, QStringLiteral("mmHg"), QStringLiteral("test")));
+        // 访问门控（§4）：ModuleDataApi 需要设备批准上下文；本用例把设备首绑给
+        // 当前管理员，验证锁屏时“已批准用户后台采集继续、前台读/服务拒绝”。
+        const QString deviceUid = QStringLiteral("0123456789abcdef0123456789abcdef");
+        DeviceBindingManager binding(dir_.filePath("device-registry.db"));
+        binding.setUserService(&users);
+        binding.setUserDatabase(session.database());
+        QString bindError;
+        QVERIFY2(binding.bindFirst(deviceUid, 80, id, QStringLiteral("Owner"), false, &bindError,
+                                   QStringLiteral("m-1")), qPrintable(bindError));
         ModuleDataApi moduleData(80, QStringLiteral("m-1"));
         moduleData.setSessionManager(&session);
+        moduleData.setDeviceBinding(&binding);
+        moduleData.setDeviceUid(deviceUid);
         moduleData.setDatabase(session.database());
         QVERIFY(moduleData.ready());
         session.lock();
         QVERIFY(!moduleData.ready());
-        QVERIFY(!moduleData.appendSample({{QStringLiteral("sample_seq"), 1}}));
+        // 已批准用户的模块后台采集在锁屏时继续（供自动建议/播报链路）。
+        QVERIFY2(moduleData.appendSample({{QStringLiteral("temperature_c"), 22.0}}),
+                 qPrintable(moduleData.lastError()));
+        // 前台读仍被门控拒绝，错误码稳定。
+        QVERIFY(moduleData.recentSamples(10).isEmpty());
+        QCOMPARE(moduleData.lastError(), QStringLiteral("SESSION_LOCKED"));
         QVERIFY(!service.addManualReading(121, QStringLiteral("mmHg"), QStringLiteral("test")));
         QCOMPARE(service.lastMessage(), QString::fromLatin1(AuthResult::SessionLocked));
 
@@ -71,6 +88,14 @@ private slots:
         QCOMPARE(session.loginWithRecoveryCode(id, code), QString());
         QVERIFY(session.mustChangePin());
         service.setUserDatabase(session.database());
+        // mustChangePin：即使是已批准用户也不采集（新会话的数据库要重新注入）。
+        ModuleDataApi recoveryData(80, QStringLiteral("m-1"));
+        recoveryData.setSessionManager(&session);
+        recoveryData.setDeviceBinding(&binding);
+        recoveryData.setDeviceUid(deviceUid);
+        recoveryData.setDatabase(session.database());
+        QVERIFY(!recoveryData.appendSample({{QStringLiteral("temperature_c"), 23.0}}));
+        QCOMPARE(recoveryData.lastError(), QStringLiteral("SESSION_PIN_CHANGE_REQUIRED"));
         QVERIFY(!service.addManualReading(123, QStringLiteral("mmHg"), QStringLiteral("test")));
         QCOMPARE(service.lastMessage(),
                  QString::fromLatin1(AuthResult::PinChangeRequired));

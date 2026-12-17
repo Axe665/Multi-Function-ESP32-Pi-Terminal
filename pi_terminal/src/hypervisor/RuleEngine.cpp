@@ -342,10 +342,10 @@ QJsonObject RuleEngine::defaultRulesJson()
     const auto add = [&rules, &text](const QString &id, const QString &metric, const QString &op,
                                      double threshold, double high, const QString &risk,
                                      double confidence, const QString &zh, const QString &en,
-                                     int minSamples = 3) {
+                                     int minSamples = 3, qint64 windowMs = 300000) {
         QJsonObject rule{{QStringLiteral("id"), id},
                          {QStringLiteral("metric"), metric},
-                         {QStringLiteral("window_ms"), 300000},
+                         {QStringLiteral("window_ms"), windowMs},
                          {QStringLiteral("op"), op},
                          {QStringLiteral("threshold"), threshold},
                          {QStringLiteral("min_samples"), minSamples},
@@ -437,6 +437,14 @@ QJsonObject RuleEngine::defaultRulesJson()
         QStringLiteral("护栏近 5 分钟记录到 {value} 次遮挡，建议确认是人员通行还是环境干扰。"),
         QStringLiteral("The fence recorded {value} triggers in the last 5 minutes; check traffic versus interference."),
         /*minSamples=*/1);
+    // 护栏模块页「生成建议」用的是 1h 窗口（ModulePage.qml request windowMs=3600000）；
+    // RuleEngine 会按请求窗口收窄规则，5m 规则永远匹配不到 1h 请求 → 手动恒 NO_ADVICE。
+    // 这里补一条同口径 1h 规则，保持模块页 UI 与请求窗口不变。
+    add(QStringLiteral("ir-fence-changes-1h"), QStringLiteral("sample.ir_fence.changes"),
+        QStringLiteral("gte"), 3.0, 0.0, QStringLiteral("watch"), 0.55,
+        QStringLiteral("护栏近 1 小时记录到 {value} 次遮挡，建议确认是人员通行还是环境干扰。"),
+        QStringLiteral("The fence recorded {value} triggers in the last hour; check traffic versus interference."),
+        /*minSamples=*/1, /*windowMs=*/3600000);
 
     return {{QStringLiteral("schema"), kRuleSchema},
             {QStringLiteral("description"), QStringLiteral("HyperVisor demo rules; not medical advice")},

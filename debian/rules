@@ -54,6 +54,8 @@ override_dh_auto_clean:
 
 # Qt 与 libterminal_* 是包内私有库，系统 shlibs 里没有它们；用 -l 指路，
 # 私有库缺依赖信息时忽略（它们随包自带），系统库（glibc/glib/xkbcommon…）仍会算进 Depends。
+# 库依赖按构建发行版的 dpkg shlibs 生成：Debian 12 arm64 在 Debian 12 环境构建，
+# Ubuntu 24.04 x86_64 在 Ubuntu 24.04 构建；不要把一侧的包名硬套到另一侧。
 override_dh_shlibdeps:
 	dh_shlibdeps --dpkg-shlibdeps-params="--ignore-missing-info $(SYSROOT_LIBS) \
 	    -l$(CURDIR)/debian/orange-pi-terminal/opt/orange-pi-terminal/lib \

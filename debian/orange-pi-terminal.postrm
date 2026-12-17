@@ -1,0 +1,72 @@
+#!/bin/sh
+# 卸载后清理：remove 保留用户数据，purge 才删系统配置/状态；两者都清 nft 表、
+# 运行时目录、HyperVisor 组与旧部署残留。
+set -e
+
+CONFIG_DIR=/etc/orange-pi-terminal
+STATE_DIR=/var/lib/orange-pi-terminal
+
+remove_legacy_file() {
+    _path=$1
+    [ -e "$_path" ] || [ -L "$_path" ] || return 0
+    if command -v dpkg-query >/dev/null 2>&1 && dpkg-query -S "$_path" >/dev/null 2>&1; then
+        return 0
+    fi
+    rm -f -- "$_path"
+}
+
+remove_group() {
+    _user=""
+    [ -r "$CONFIG_DIR/terminal-user" ] && _user="$(head -n 1 "$CONFIG_DIR/terminal-user" 2>/dev/null | tr -d '[:space:]')"
+    if [ -n "$_user" ] && getent group mt-hypervisor >/dev/null 2>&1; then
+        gpasswd -d "$_user" mt-hypervisor >/dev/null 2>&1 || true
+    fi
+    if getent group mt-hypervisor >/dev/null 2>&1; then
+        groupdel mt-hypervisor >/dev/null 2>&1 || true
+    fi
+    if getent group orpi-hypervisor >/dev/null 2>&1; then
+        groupdel orpi-hypervisor >/dev/null 2>&1 || true
+    fi
+}
+
+if command -v nft >/dev/null 2>&1; then
+    nft delete table inet orpi_egress >/dev/null 2>&1 || true
+fi
+rm -rf /run/orpi-net-proxy /run/mt-hypervisor /run/orange-pi-worker-* 2>/dev/null || true
+
+# 旧 deploy_pi.sh 放在 /etc 的单元、sysusers 与 /usr/local 脚本。
+for _u in orange-pi-worker@.service orange-pi-net-proxy.service orange-pi-file-daemon.service \
+          orpi-egress.service orpi-wifi-failover.service orpi-wifi-failover.timer \
+          mt-hypervisor.service mt-hypervisor.socket orpi-headless.service; do
+    remove_legacy_file "/etc/systemd/system/$_u"
+done
+remove_legacy_file /etc/sysusers.d/mt-hypervisor.conf
+remove_legacy_file /etc/sysusers.d/hypervisord.conf
+for _f in /usr/local/sbin/orpi-net-egress.sh /usr/local/sbin/orpi-gen-egress-ports.py \
+           /usr/local/sbin/orpi-wifi-failover.sh /usr/local/sbin/orpi-headless-mock.sh; do
+    remove_legacy_file "$_f"
+done
+
+remove_group
+
+# 只删本包生成的 BlueZ 配对助手策略；管理员自写的同名文件保留。
+BLUEZ_POLICY=/etc/dbus-1/system.d/orpi-bluetooth.conf
+if [ -f "$BLUEZ_POLICY" ] && grep -q 'Orange Pi Terminal: bluetooth agent policy' "$BLUEZ_POLICY" 2>/dev/null; then
+    rm -f -- "$BLUEZ_POLICY"
+    if command -v dbus-send >/dev/null 2>&1; then
+        dbus-send --system --type=method_call --dest=org.freedesktop.DBus / \
+            org.freedesktop.DBus.ReloadConfig >/dev/null 2>&1 || true
+    fi
+fi
+
+if [ "$1" = "purge" ]; then
+    rm -rf "$CONFIG_DIR" "$STATE_DIR" /var/lib/orpi-demo
+fi
+
+if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+    systemctl daemon-reload >/dev/null 2>&1 || true
+    systemctl reset-failed orange-pi-net-proxy.service orpi-egress.service \
+        mt-hypervisor.service mt-hypervisor.socket >/dev/null 2>&1 || true
+fi
+
+exit 0

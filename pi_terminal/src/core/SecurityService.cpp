@@ -9,10 +9,10 @@
 #include "security/SessionManager.h"
 #include "security/TrustStore.h"
 #include "security/UserDatabase.h"
-#include "protocol/uid_index.h"
 
 #include <cmath>
 
+#include <QByteArray>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
@@ -23,6 +23,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QCryptographicHash>
+#include <QRegularExpression>
 
 #include <openssl/evp.h>
 
@@ -38,6 +39,18 @@ constexpr int kExportNonceBytes = 12;
 constexpr int kExportTagBytes = 16;
 // 导出密码允许比 PIN 宽松：不是 6 位数字限制，但必须有长度。
 constexpr int kMinExportPassword = 8;
+
+// 宿主收到的 UID 索引必须是 32 字节、64 位小写 hex。原始 UID（4/7/10 字节）
+// 或其他长度一律失败关闭：宿主已不再有"从原始 UID 派生索引"的生产路径。
+bool parseUidIndexHex(const QString &hex, QByteArray *out) {
+    if (!out) return false;
+    static const QRegularExpression pattern(QStringLiteral("^[0-9a-f]{64}$"));
+    if (!pattern.match(hex).hasMatch()) return false;
+    const QByteArray bytes = QByteArray::fromHex(hex.toLatin1());
+    if (bytes.size() != 32) return false;
+    *out = bytes;
+    return true;
+}
 
 QByteArray deriveExportKey(const QString &password, const QByteArray &salt) {
     const QByteArray pin = password.toUtf8();
@@ -267,7 +280,7 @@ void SecurityService::setBridgeAvailable(bool available) {
     emit changed();
 }
 
-QVariantMap SecurityService::resolveCard(const QString &uidHex) {
+QVariantMap SecurityService::resolveCard(const QString &uidIndexHex) {
     QVariantMap result;
     result.insert(QStringLiteral("matched"), false);
 
@@ -278,17 +291,16 @@ QVariantMap SecurityService::resolveCard(const QString &uidHex) {
         return result;
     }
 
-    const QByteArray raw = QByteArray::fromHex(uidHex.toLatin1());
-    // 只接受 4/7/10 字节；其他长度一律失败关闭。
-    if (raw.size() != 4 && raw.size() != 7 && raw.size() != 10) {
+    QByteArray index;
+    if (!parseUidIndexHex(uidIndexHex, &index)) {
         setMessage(QStringLiteral("INVALID_MESSAGE"));
         result.insert(QStringLiteral("error"), QStringLiteral("INVALID_MESSAGE"));
         return result;
     }
 
     if (!cards_) cards_ = new security::CardIndex();
-    // raw UID 只在这里短暂存在：派生成为 HMAC 索引后立即丢弃。
-    const auto match = cards_->findOwner(raw, &deriveUidIndex);
+    // 索引已经是桥板用同一把 uid_index.key 算好的值；宿主只做表查询。
+    const auto match = cards_->findOwner(index);
     switch (match.verdict) {
     case security::CardMatch::Verdict::Matched:
         result.insert(QStringLiteral("matched"), true);
@@ -327,9 +339,8 @@ QVariantList SecurityService::boundCards() const {
         item.insert(QStringLiteral("label"),
                     QStringLiteral("card-%1").arg(index++));
         item.insert(QStringLiteral("boundAtMs"), entry.boundAtMs);
-        // 界面不显示 raw UID，因此挂失按钮只做"按序号撤销全部"的语义，
-        // 单卡挂失需要用户重新刷卡（P1 再做索引列表）。
-        item.insert(QStringLiteral("rawUidHex"), QString());
+        // 界面只拿到 HMAC 索引（不是原始 UID），用于按序号定位并挂失单卡。
+        item.insert(QStringLiteral("uidIndexHex"), QString::fromLatin1(entry.index.toHex()));
         list.append(item);
     }
     return list;
@@ -359,16 +370,16 @@ int SecurityService::cardBindingRemainingMs() const {
     return remain > 0 ? int(remain) : 0;
 }
 
-bool SecurityService::bindCard(const QString &rawUidHex) {
+bool SecurityService::bindCard(const QString &uidIndexHex) {
     if (!requireUser(QString::fromLatin1(security::AuditAction::GrantDevice))) return false;
     // 绑卡必须已登录且库已打开（requireUser 已保证）。
-    const QByteArray raw = QByteArray::fromHex(rawUidHex.toLatin1());
-    if (raw.size() != 4 && raw.size() != 7 && raw.size() != 10) {
+    QByteArray index;
+    if (!parseUidIndexHex(uidIndexHex, &index)) {
         setMessage(QStringLiteral("INVALID_MESSAGE"));
         return false;
     }
     if (!cards_) cards_ = new security::CardIndex();
-    const bool ok = cards_->bind(activeUserId(), raw, &deriveUidIndex);
+    const bool ok = cards_->bind(activeUserId(), index);
     audit(QString::fromLatin1(security::AuditAction::GrantDevice),
           QStringLiteral("card"), ok ? QString::fromLatin1(security::AuditResult::Ok)
                                      : QString::fromLatin1(security::AuditResult::Failed));
@@ -378,11 +389,15 @@ bool SecurityService::bindCard(const QString &rawUidHex) {
     return ok;
 }
 
-bool SecurityService::revokeCard(const QString &rawUidHex) {
+bool SecurityService::revokeCard(const QString &uidIndexHex) {
     if (!requireUser(QString::fromLatin1(security::AuditAction::RevokeDevice))) return false;
-    const QByteArray raw = QByteArray::fromHex(rawUidHex.toLatin1());
+    QByteArray index;
+    if (!parseUidIndexHex(uidIndexHex, &index)) {
+        setMessage(QStringLiteral("INVALID_MESSAGE"));
+        return false;
+    }
     if (!cards_) cards_ = new security::CardIndex();
-    const bool ok = cards_->revoke(activeUserId(), raw, &deriveUidIndex);
+    const bool ok = cards_->revoke(activeUserId(), index);
     audit(QString::fromLatin1(security::AuditAction::RevokeDevice),
           QStringLiteral("card"), ok ? QString::fromLatin1(security::AuditResult::Ok)
                                      : QString::fromLatin1(security::AuditResult::Failed));

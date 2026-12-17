@@ -147,7 +147,7 @@ WebEngineWidgets, Widgets。
 
 | 名称 | 许可证 | 用途 | 证据 |
 |---|---|---|---|
-| Anatomy | MIT © 2026 Ryan | 连接工作台 SVG 几何生成（commit `1482e846`） | `docs/showcase/README.md` |
+| Anatomy | MIT © 2026 Ryan | 连接工作台与通用传输运行时机制图的 SVG 几何生成（commit `1482e846`） | `docs/showcase/README.md` |
 | YesPlayMusic 0.4.11 | MIT | **仅算法/交互参考，不构建不部署** | `third_party/YesPlayMusic/LICENSE` |
 | Spine Runtime 3.8.99.1 | 商业授权（Esoteric Software） | 离线导出桌宠图集，**运行时不加载** | `resources/arkpets/SPINE-RUNTIMES-LICENSE.txt` |
 | libGDX 1.12.1 | Apache-2.0 | 同上，离线导出工具 | `resources/arkpets/SOURCES.json` |

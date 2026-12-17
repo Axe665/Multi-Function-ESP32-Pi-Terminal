@@ -1,4 +1,7 @@
 # Name,   Type, SubType, Offset,  Size, Flags
+# 应用分区由旧的 0x177000 扩到 0x300000：BLE/双模固件带 NimBLE 后约 1.53 MB，
+# fixed_ble + hotspot_lan（含临时 HTTP 包服务）约 1.57 MB，旧分区放不下。
+# 首次烧录扩大的分区表时必须同时写入 0x8000 的 partition-table.bin。
 nvs,      data, nvs,     0x9000,  0x6000,
 phy_init, data, phy,     0xf000,  0x1000,
-factory,  app,  factory, 0x10000, 0x177000,
+factory,  app,  factory, 0x10000, 0x300000,

@@ -23,11 +23,23 @@ QString defaultPath() {
 QString defaultHelper() {
     const QString override = qEnvironmentVariable("ORANGE_PI_NET_POLICY_HELPER");
     if (!override.isEmpty()) return override;
+    // 安装树统一 /opt/orange-pi-terminal：bin/ 相对 ../libexec/orange-pi-terminal。
+    // 相对路径优先，避免构建前缀与安装前缀不一致时 pkexec/polkit 找不到 helper。
+    const QString relative = QCoreApplication::applicationDirPath()
+        + QStringLiteral("/../libexec/orange-pi-terminal/net-policy-helper");
+    const QFileInfo relativeInfo(relative);
+    if (relativeInfo.isExecutable()) {
+        // pkexec 的 polkit 规则按 exec.path 精确匹配；必须交出规范化后的
+        // 绝对路径，否则 /opt/.../bin/../libexec/... 不匹配规则，会退回
+        // auth_admin 弹 root 密码框，联网权限保存表现为“点了没生效”。
+        const QString canonical = relativeInfo.canonicalFilePath();
+        return canonical.isEmpty() ? relativeInfo.absoluteFilePath() : canonical;
+    }
 #ifdef PI_NET_POLICY_HELPER
-    return QStringLiteral(PI_NET_POLICY_HELPER);
-#else
-    return QStringLiteral("/usr/libexec/orange-pi-terminal/net-policy-helper");
+    if (QFileInfo(QStringLiteral(PI_NET_POLICY_HELPER)).isExecutable())
+        return QStringLiteral(PI_NET_POLICY_HELPER);
 #endif
+    return QStringLiteral("/opt/orange-pi-terminal/libexec/orange-pi-terminal/net-policy-helper");
 }
 
 QVariantMap appToMap(const NetworkPolicy::AppPolicy &app) {

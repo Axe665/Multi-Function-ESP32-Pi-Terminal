@@ -42,10 +42,21 @@ QString defaultBinary()
 {
     const QString override = qEnvironmentVariable("ORANGE_PI_HYPERVISORD").trimmed();
     if (!override.isEmpty()) return override;
-    const QString sibling = QCoreApplication::applicationDirPath() + QStringLiteral("/hypervisord");
-    if (QFileInfo::exists(sibling)) return sibling;
-    const QString installed = QStringLiteral("/usr/libexec/orange-pi-terminal/hypervisord");
-    if (QFileInfo::exists(installed)) return installed;
+    // 安装布局统一 /opt/orange-pi-terminal：
+    //   bin/ → ../libexec/orange-pi-terminal/mt-hypervisor
+    // 同时保留构建树 sibling（开发直接跑 build 目录）与旧名 hypervisord 兼容。
+    const QString appDir = QCoreApplication::applicationDirPath();
+    const QStringList candidates{
+        appDir + QStringLiteral("/../libexec/orange-pi-terminal/mt-hypervisor"),
+        appDir + QStringLiteral("/../libexec/orange-pi-terminal/hypervisord"),
+        appDir + QStringLiteral("/mt-hypervisor"),
+        appDir + QStringLiteral("/hypervisord"),
+        QStringLiteral("/opt/orange-pi-terminal/libexec/orange-pi-terminal/mt-hypervisor"),
+        QStringLiteral("/opt/orange-pi-terminal/libexec/orange-pi-terminal/hypervisord"),
+    };
+    for (const QString &candidate : candidates) {
+        if (QFileInfo(candidate).isExecutable()) return candidate;
+    }
     return {};
 }
 }  // namespace
@@ -235,6 +246,10 @@ void HypervisorClient::setDatabase(security::UserDatabase *database)
 {
     database_ = database;
     if (helloDone_ && connected_) sendDbGrant();
+    // 用户库可能晚于 socket/hello 就绪（登录后才打开）；历史只从本机用户库读，
+    // 库一就绪就回显，不依赖用户先点「生成建议」。
+    if (helloDone_ && connected_ && database_ && database_->isOpen() && !userId_.isEmpty())
+        requestAdviceHistory();
 }
 
 void HypervisorClient::syncSession()
@@ -350,8 +365,11 @@ void HypervisorClient::ensureProcess()
     // 优先跟随系统级部署的 state dir（若存在且可读），否则退回用户级默认。
     QString stateDir = hypervisor::DeviceIdentity::defaultStateDir();
     const QString systemStateDir = QStringLiteral("/var/lib/orange-pi-terminal");
-    if (QFileInfo::exists(systemStateDir + QStringLiteral("/device-salt")))
-        stateDir = systemStateDir;
+    // 只有当前用户真的能读系统级 device-salt（systemd 服务以 root/mt-hypervisor 组
+    // 运行时是 0600 root:mt-hypervisor）才跟系统 state dir 对齐；仅 exists() 为真
+    // 但在用户会话不可读时，spawn 出来的用户 daemon 会因读不到 salt 而无法签名 hello。
+    const QFileInfo systemSalt(systemStateDir + QStringLiteral("/device-salt"));
+    if (systemSalt.exists() && systemSalt.isReadable()) stateDir = systemStateDir;
     process_->setArguments({QStringLiteral("--socket"), socketPath_,
                             QStringLiteral("--outbox"), outbox,
                             QStringLiteral("--state-dir"), stateDir});
@@ -526,7 +544,11 @@ void HypervisorClient::sendHello()
             refreshHealth();
             startHelloRefresh();
             flushPendingRecords();
+            sendAccessGrants();
             sendDbGrant();
+            // 登录/重连成功后立刻回显当前用户的历史建议；否则助手里历史为空，
+            // 必须等用户点一次「生成建议」或手动刷新才发现数据还在。
+            if (database_ && database_->isOpen()) requestAdviceHistory();
             // 开关状态只在宿主持久化；每次 hello 后补发一次给 daemon。
             pushPrivacy();
             // 模型档位同样在 host 侧持久化：daemon 重启后 UI 显示 fast 而 daemon 是 full，
@@ -656,6 +678,31 @@ void HypervisorClient::scheduleDailyRenewalCheck()
         });
     }
     renewalTimer_->start(24LL * 60 * 60 * 1000);
+}
+
+void HypervisorClient::setAccessGrantsProvider(std::function<QJsonArray()> provider)
+{
+    accessGrantsProvider_ = std::move(provider);
+    if (helloDone_ && connected_) sendAccessGrants();
+}
+
+void HypervisorClient::refreshAccessGrants()
+{
+    if (helloDone_ && connected_) sendAccessGrants();
+}
+
+void HypervisorClient::sendAccessGrants()
+{
+    if (!helloDone_ || !connected_ || !accessGrantsProvider_) return;
+    const QJsonArray grants = accessGrantsProvider_();
+    QJsonObject params;
+    params.insert(QStringLiteral("grants"), grants);
+    sendRequest(QStringLiteral("access.set"), params, [](const QJsonObject &response) {
+        if (response.value(QStringLiteral("ok")).toBool()) return;
+        const QString code = response.value(QStringLiteral("error")).toObject()
+                                 .value(QStringLiteral("code")).toString();
+        qWarning("hypervisor client: access.set failed: %s", qPrintable(code));
+    });
 }
 
 void HypervisorClient::sendDbGrant()
@@ -1092,6 +1139,7 @@ QVariantMap HypervisorClient::requestAdviceHistory()
     }
     adviceHistoryLoading_ = false;
     adviceHistory_ = items;
+    qInfo().noquote() << "advice history: loaded" << items.size() << "row(s)";
     emit adviceHistoryChanged();
     return {{QStringLiteral("ok"), true}};
 }
@@ -1328,6 +1376,9 @@ void HypervisorClient::pushNightAdvice()
                 {{QStringLiteral("enabled"), effective},
                  {QStringLiteral("start_min"), config.value(QStringLiteral("start_min")).toInt()},
                  {QStringLiteral("end_min"), config.value(QStringLiteral("end_min")).toInt()},
+                 // 旧实现只发 user_ids，daemon 的 users 默认 1 → 勾选多人也只跑第一个。
+                 {QStringLiteral("users"),
+                  qMax(1, static_cast<int>(nightUserIds_.size()))},
                  {QStringLiteral("user_ids"), QJsonArray::fromStringList(nightUserIds_)}},
                 [this](const QJsonObject &response) {
         // 记录 daemon 实际生效值：云端在用时它会比用户偏好更保守（enabled=false）。
@@ -1454,9 +1505,13 @@ void HypervisorClient::persistAdviceRows(const QVariantList &rows, const QString
         advice.metric = metric;
         if (database_->appendAdvice(advice)) ++written;
     }
-    if (written > 0)
+    if (written > 0) {
         qInfo("advice: persisted %d row(s) to user database (source=%s)", written,
               qPrintable(source));
+        // 新建议落库后同步刷新历史，避免模块页/助手的历史页仍显示旧列表，
+        // 直到用户再打开一次或点「生成建议」才看到刚生成的条目。
+        if (database_ && database_->isOpen()) requestAdviceHistory();
+    }
 }
 
 void HypervisorClient::persistNightStaging()
@@ -1517,7 +1572,7 @@ void HypervisorClient::persistRecordAdvice(const QJsonObject &result)
 
 QString HypervisorClient::modelStatus() const
 {
-    // 端侧文案模型（advice-270m）优先：deploy 在 /opt，deb 在 /usr/share，
+    // 端侧文案模型（advice-270m）优先，安装前缀统一 /opt/orange-pi-terminal；
     // ORPI_ADVICE_TEXT_DIR 可覆盖。有任一 gguf 就认为「端侧模型就绪」，
     // 不再依赖 shared_student（ONNX）是否存在。
     const QString envDir = qEnvironmentVariable("ORPI_ADVICE_TEXT_DIR").trimmed();
@@ -1525,15 +1580,15 @@ QString HypervisorClient::modelStatus() const
     if (!envDir.isEmpty()) {
         adviceDirs.append(envDir);
     } else {
-        adviceDirs << QStringLiteral("/opt/orange-pi-terminal/share/orange-pi-terminal/models/advice-270m")
-                   << QStringLiteral("/usr/share/orange-pi-terminal/models/advice-270m");
+        adviceDirs << QStringLiteral("/opt/orange-pi-terminal/share/orange-pi-terminal/models/advice-270m");
     }
     for (const QString &dir : adviceDirs) {
         if (!dir.isEmpty() && !QDir(dir).entryList({QStringLiteral("*.gguf")}, QDir::Files).isEmpty())
             return QStringLiteral("full");
     }
     // 没有文案模型时退回 shared_student 的旧口径（base/head）。
-    const QString studentDir = QStringLiteral("/usr/share/orange-pi-terminal/models/shared_student");
+    const QString studentDir =
+        QStringLiteral("/opt/orange-pi-terminal/share/orange-pi-terminal/models/shared_student");
     const bool student = QFileInfo::exists(studentDir + QStringLiteral("/shared_student_int8.orpi"));
     if (!student) return QStringLiteral("missing");
     return QStringLiteral("base");
@@ -1927,6 +1982,16 @@ void HypervisorClient::requestAdvice(int generation)
     QJsonObject params{{QStringLiteral("module_id"), moduleId},
                        {QStringLiteral("window_ms"), lastWindowMs_ > 0 ? lastWindowMs_ : 300000},
                        {QStringLiteral("request_id"), requestId}};
+    // 模块页（refresh/record 路径）此前不带 timeout/rewrite，设置页的 120 秒和
+    // “文案模型关闭”只对助手页生效；这里与 requestLocalAdvice 对齐。
+    {
+        QSettings adviceSettings;
+        const int budget = qBound(5000,
+            adviceSettings.value(QStringLiteral("advice/timeoutMs"), 30000).toInt(), 300000);
+        params.insert(QStringLiteral("timeout_ms"), budget);
+        params.insert(QStringLiteral("rewrite"),
+                      adviceSettings.value(QStringLiteral("advice/textEnabled"), true).toBool());
+    }
     if (!lastRecord_.isEmpty()) params.insert(QStringLiteral("record"), lastRecord_);
     sendRequest(QStringLiteral("advice.req"), params,
                 [this, generation, requestId, moduleId](const QJsonObject &response) {

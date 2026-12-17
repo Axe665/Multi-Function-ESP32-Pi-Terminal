@@ -67,6 +67,11 @@ public:
     // 也不该拿到——它只需要知道动作名字，由宿主转给插件。
     using ActionSink = std::function<void(const QString &instance, const QString &action)>;
     void setActionSink(ActionSink sink) { actionSink_ = std::move(sink); }
+    // 访问门控（契约 §4；task-5 ModuleUseGate 注入点）：load() 前调用，返回非空
+    // 稳定错误码则拒绝加载模块页（不创建引擎、不加载 QML、不注入数据接口）。
+    // 为空时不拦截，保持引入门控前的行为。lead/TerminalApplication 负责注入。
+    using ModuleUseCheck = std::function<QString(const QString &instance, const QString &packageId)>;
+    void setModuleUseCheck(ModuleUseCheck check) { moduleUseCheck_ = std::move(check); }
 
     // 网络 broker 的权限来源与当前模块实例；必须在 load() 前设置。
     void setNetworkGate(NetworkGate *gate);
@@ -118,6 +123,7 @@ private:
     QObject *page_ = nullptr;
     int pageHeight_ = 0;
     ActionSink actionSink_;
+    ModuleUseCheck moduleUseCheck_;
     ModulePageActions *pageActions_ = nullptr;
     QStringList actions_;
     QQuickItem *container_ = nullptr;

@@ -1,5 +1,7 @@
 #include "module_data_service.h"
 
+#include "sdkconfig.h"
+
 #include "cJSON.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -9,7 +11,12 @@
 #include "lwip/sockets.h"
 #include "mbedtls/base64.h"
 #include "esp_log.h"
+#include "nvs.h"
+#include "nvs_flash.h"
+#if CONFIG_BT_ENABLED
+#include "module_data_ble_auth.h"
 #include "module_data_ble_gatt.h"
+#endif
 #include "module_data_mdns.h"
 #include "module_data_tls.h"
 
@@ -21,6 +28,9 @@
 #define MAX_JSON 1048572U
 #define MAX_FRAME (MAX_JSON + 8U)
 #define RX_TIMEOUT_SEC 10
+#define BLE_KEY_BYTES 32U
+#define BLE_NVS_NAMESPACE "orpi_ble"
+#define BLE_NVS_KEY "session_key"
 
 void module_data_service_stop_package_http(void);
 
@@ -49,7 +59,20 @@ static bool s_disconnect_pending;
 static volatile bool s_stop_requested;
 static module_data_wire_send_cb_t s_ble_sender;
 static void *s_ble_context;
+/* 当前业务会话所在的 lane：true=BLE，false=LAN。仅由 session_open 置位，
+ * 不再表示"BLE GATT 已启动"（双模固件两者同时存在）。 */
 static bool s_ble_active;
+// 每次启动的 BLE 认证 boot_id（32 hex），来自 module_data_config_t.boot_id。
+static char s_boot_id[33];
+static bool s_ble_configured;
+// BLE 会话密钥缓存；NVS 是唯一持久化来源。
+static uint8_t s_ble_key[BLE_KEY_BYTES];
+static bool s_ble_key_loaded;
+// service_task 正在以"仅配对"模式运行。
+static bool s_pairing_only;
+static bool s_pairing_done;
+static bool s_lan_started;
+static bool s_mdns_allowed;
 static char s_package_transfer[80];
 static char s_package_file[24];
 
@@ -74,11 +97,101 @@ size_t module_data_service_read_package(const char *file, uint32_t offset,
     return reader ? reader(file, offset, buffer, capacity, total, context) : 0;
 }
 
+#if CONFIG_BT_ENABLED
 static void ble_receive(const uint8_t *payload, size_t length, void *context)
 {
     (void)context;
     ESP_LOGI(TAG, "BLE reassembled payload bytes=%u", (unsigned)length);
     module_data_service_receive_ble(payload, length);
+}
+
+// BLE 链路断开时，若当前业务会话就在 BLE lane 上，则立即作废该会话。
+// 否则周期业务数据（例如啸天每秒 status）会在下次重连、宿主尚未完成
+// 挑战-响应时抢先发出，被宿主的 fail-closed 判为 security failure
+// "business data before authentication"，表现就是卡在“正在连接”。
+static void ble_link_down(void *context)
+{
+    (void)context;
+    if (!s_lock) return;
+    bool had_ble_session = false;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    if (s_ble_active) {
+        had_ble_session = true;
+        s_ready = false;
+        s_ble_active = false;
+        s_rx = 0;
+        s_tx = 1;
+        s_disconnect_pending = false;
+    }
+    xSemaphoreGive(s_lock);
+    if (had_ble_session) ESP_LOGI(TAG, "BLE link down: BLE data session reset");
+}
+#endif
+
+static bool ble_key_load(void)
+{
+    if (s_ble_key_loaded) return true;
+    nvs_handle_t handle;
+    if (nvs_open(BLE_NVS_NAMESPACE, NVS_READONLY, &handle) != ESP_OK) return false;
+    size_t length = sizeof(s_ble_key);
+    const esp_err_t err = nvs_get_blob(handle, BLE_NVS_KEY, s_ble_key, &length);
+    nvs_close(handle);
+    if (err != ESP_OK || length != sizeof(s_ble_key)) {
+        memset(s_ble_key, 0, sizeof(s_ble_key));
+        return false;
+    }
+    s_ble_key_loaded = true;
+    return true;
+}
+
+bool module_data_service_ble_key_ready(void)
+{
+    return ble_key_load();
+}
+
+esp_err_t module_data_service_ble_set_key(const uint8_t key[32])
+{
+    if (!key) return ESP_ERR_INVALID_ARG;
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(BLE_NVS_NAMESPACE, NVS_READWRITE, &handle);
+    if (err != ESP_OK) return err;
+    err = nvs_set_blob(handle, BLE_NVS_KEY, key, BLE_KEY_BYTES);
+    if (err == ESP_OK) err = nvs_commit(handle);
+    nvs_close(handle);
+    if (err == ESP_OK) {
+        memcpy(s_ble_key, key, BLE_KEY_BYTES);
+        s_ble_key_loaded = true;
+    }
+    return err;
+}
+
+/* BLE 应用层认证（F-REVIEW-2 §D2）：主机发 0xB1 ‖ 32 字节 challenge，
+ * 模块回 0xB1 ‖ HMAC-SHA256(session_key, challenge ‖ module_id 十进制 ASCII
+ * ‖ boot_id ASCII)。该挑战只证明"模块持有密钥"；机密性由 BLE 链路层加密
+ * 提供（GATT 写要求加密链路），因此这里不额外做应用层加密。 */
+static void handle_ble_challenge(const uint8_t *challenge)
+{
+#if CONFIG_BT_ENABLED
+    if (!s_boot_id[0]) {
+        ESP_LOGW(TAG, "BLE challenge rejected: boot_id missing");
+        return;
+    }
+    if (!ble_key_load()) {
+        ESP_LOGW(TAG, "BLE challenge rejected: session key not provisioned");
+        return;
+    }
+    uint8_t reply[MODULE_DATA_BLE_AUTH_FRAME_BYTES];
+    const bool computed = module_data_ble_auth_response(s_ble_key, challenge,
+                                                        s_cfg.module_id, s_boot_id, reply);
+    if (!computed) {
+        ESP_LOGE(TAG, "BLE challenge response computation failed");
+        return;
+    }
+    const bool sent = s_ble_sender && s_ble_sender(reply, sizeof(reply), s_ble_context);
+    ESP_LOGI(TAG, "BLE challenge response sent=%d", sent);
+#else
+    (void)challenge;
+#endif
 }
 
 static uint32_t crc32(const uint8_t *data, size_t length)
@@ -174,6 +287,13 @@ static void handle_json(char *text, bool ble)
         const cJSON *token = cJSON_GetObjectItemCaseSensitive(object, "token");
         // Reject unauthenticated opens without modifying an existing session.
         if (!cJSON_IsString(token) || strcmp(token->valuestring, s_token) != 0) { cJSON_Delete(object); return; }
+        // BLE 业务会话必须已经完成会话密钥配对：没有密钥时模块无法通过
+        // 应用层挑战-响应，直接拒绝打开 BLE 会话（失败关闭，不降级）。
+        if (ble && !module_data_service_ble_key_ready()) {
+            ESP_LOGW(TAG, "BLE session_open rejected: session key not provisioned");
+            cJSON_Delete(object);
+            return;
+        }
         const cJSON *choice = cJSON_GetObjectItemCaseSensitive(object, "transport_choice");
         if (choice && (!cJSON_IsString(choice) || strcmp(choice->valuestring, ble ? "ble" : "hotspot_lan") != 0)) {
             cJSON_Delete(object); return;
@@ -262,6 +382,36 @@ static void handle_json(char *text, bool ble)
             cJSON *reply = cJSON_CreateObject();
             xSemaphoreTake(s_lock, portMAX_DELAY); send_json_locked("session_close", reply); s_ready = false; xSemaphoreGive(s_lock);
             cJSON_Delete(reply);
+        } else if (strcmp(event->valuestring, "ble_pair") == 0) {
+            /* 双模/LAN 固件在已认证的 LAN 会话内下发 BLE 会话密钥（或重新
+             * 配对替换旧密钥）。BLE lane 上不处理配对命令。密钥不进日志。 */
+            bool paired = false;
+            if (!ble) {
+                const cJSON *key = cJSON_GetObjectItemCaseSensitive(object, "key");
+                if (cJSON_IsString(key)) {
+                    uint8_t decoded[BLE_KEY_BYTES];
+                    size_t decoded_length = 0;
+                    const size_t encoded_length = strlen(key->valuestring);
+                    if (encoded_length > 0 && encoded_length <= 64 &&
+                        mbedtls_base64_decode(decoded, sizeof(decoded), &decoded_length,
+                                              (const unsigned char *)key->valuestring,
+                                              encoded_length) == 0 &&
+                        decoded_length == BLE_KEY_BYTES &&
+                        module_data_service_ble_set_key(decoded) == ESP_OK) {
+                        paired = true;
+                    }
+                    memset(decoded, 0, sizeof(decoded));
+                }
+            }
+            cJSON *reply = cJSON_CreateObject();
+            cJSON_AddBoolToObject(reply, "ok", paired);
+            cJSON_AddBoolToObject(reply, "key_ready", paired);
+            if (!paired) cJSON_AddStringToObject(reply, "error", "invalid_key");
+            xSemaphoreTake(s_lock, portMAX_DELAY);
+            const bool sent = send_json_locked("ble_pair_ack", reply);
+            xSemaphoreGive(s_lock);
+            ESP_LOGI(TAG, "ble_pair over LAN paired=%d sent=%d", paired, sent);
+            cJSON_Delete(reply);
         } else if (s_command) s_command(event->valuestring, text, s_context);
     }
     cJSON_Delete(object);
@@ -276,14 +426,103 @@ void module_data_service_receive(const uint8_t *payload, size_t length)
 
 void module_data_service_receive_ble(const uint8_t *payload, size_t length)
 {
-    if (!payload || !length || length > MAX_JSON || !s_lock || s_stop_requested || memchr(payload, '\0', length)) return;
+    if (!payload || !length || length > MAX_JSON || !s_lock || s_stop_requested) return;
+    if (payload[0] == 0xB1) {
+        if (length == 33) handle_ble_challenge(payload + 1);
+        else ESP_LOGW(TAG, "BLE auth frame rejected length=%u", (unsigned)length);
+        return;
+    }
+    if (memchr(payload, '\0', length)) return;
     char *text = calloc(1, length + 1); if (!text) return;
     memcpy(text, payload, length); handle_json(text, true); free(text);
+}
+
+/* 仅在 BLE-only 固件未配对时使用的 LAN 配对入口：只接受 ble_pair，且必须
+ * 携带与模块配置一致的 token。响应与 LAN 业务帧同样采用
+ * 4 字节大端长度 + JSON + 4 字节小端 CRC32。成功后由 service_task 关闭
+ * 监听；密钥内容不写日志。 */
+static void handle_pairing_json(const char *payload, size_t length)
+{
+    cJSON *object = cJSON_ParseWithLength(payload, length);
+    cJSON *reply = cJSON_CreateObject();
+    bool paired = false;
+    bool valid_request = false;
+    if (object && reply) {
+        const cJSON *event = cJSON_GetObjectItemCaseSensitive(object, "event");
+        const cJSON *version = cJSON_GetObjectItemCaseSensitive(object, "version");
+        const cJSON *module = cJSON_GetObjectItemCaseSensitive(object, "module_id");
+        const cJSON *instance = cJSON_GetObjectItemCaseSensitive(object, "module_instance");
+        const cJSON *token = cJSON_GetObjectItemCaseSensitive(object, "token");
+        const cJSON *key = cJSON_GetObjectItemCaseSensitive(object, "key");
+        if (cJSON_IsString(event) && strcmp(event->valuestring, "ble_pair") == 0 &&
+            cJSON_IsNumber(version) && version->valuedouble == 1 &&
+            cJSON_IsNumber(module) && module->valuedouble == s_cfg.module_id &&
+            cJSON_IsString(instance) && strcmp(instance->valuestring, s_instance) == 0 &&
+            cJSON_IsString(token) && strlen(token->valuestring) == strlen(s_token) &&
+            cJSON_IsString(key)) {
+            valid_request = true;
+            unsigned diff = 0;
+            const size_t token_length = strlen(s_token);
+            for (size_t i = 0; i < token_length; ++i)
+                diff |= (unsigned char)token->valuestring[i] ^ (unsigned char)s_token[i];
+            if (diff == 0) {
+                uint8_t decoded[BLE_KEY_BYTES];
+                size_t decoded_length = 0;
+                const size_t encoded_length = strlen(key->valuestring);
+                if (encoded_length > 0 && encoded_length <= 64 &&
+                    mbedtls_base64_decode(decoded, sizeof(decoded), &decoded_length,
+                                          (const unsigned char *)key->valuestring,
+                                          encoded_length) == 0 &&
+                    decoded_length == BLE_KEY_BYTES &&
+                    module_data_service_ble_set_key(decoded) == ESP_OK) {
+                    paired = true;
+                }
+                memset(decoded, 0, sizeof(decoded));
+            }
+        }
+    }
+    if (reply) {
+        cJSON_AddStringToObject(reply, "event", "ble_pair_ack");
+        cJSON_AddNumberToObject(reply, "version", 1);
+        cJSON_AddNumberToObject(reply, "module_id", s_cfg.module_id);
+        cJSON_AddStringToObject(reply, "module_instance", s_instance);
+        if (object) {
+            const cJSON *seq = cJSON_GetObjectItemCaseSensitive(object, "seq");
+            if (cJSON_IsNumber(seq) && seq->valuedouble >= 1 &&
+                seq->valuedouble <= 4294967295.0 &&
+                seq->valuedouble == (double)(uint32_t)seq->valuedouble)
+                cJSON_AddNumberToObject(reply, "seq", (double)(uint32_t)seq->valuedouble);
+        }
+        cJSON_AddBoolToObject(reply, "ok", paired);
+        cJSON_AddBoolToObject(reply, "key_ready", paired);
+        if (!paired) cJSON_AddStringToObject(reply, "error", "pairing_rejected");
+        char *text = cJSON_PrintUnformatted(reply);
+        if (text && s_tls) {
+            const size_t text_length = strlen(text);
+            if (text_length <= MAX_JSON) {
+                const uint32_t wire_length = (uint32_t)text_length + 4U;
+                const uint8_t header[4] = {(uint8_t)(wire_length >> 24), (uint8_t)(wire_length >> 16),
+                                           (uint8_t)(wire_length >> 8), (uint8_t)wire_length};
+                const uint32_t sum = crc32((const uint8_t *)text, text_length);
+                const uint8_t crc[4] = {(uint8_t)sum, (uint8_t)(sum >> 8),
+                                        (uint8_t)(sum >> 16), (uint8_t)(sum >> 24)};
+                (void)(module_data_tls_write(s_tls, header, sizeof(header)) == (int)sizeof(header) &&
+                       module_data_tls_write(s_tls, (const uint8_t *)text, text_length) == (int)text_length &&
+                       module_data_tls_write(s_tls, crc, sizeof(crc)) == (int)sizeof(crc));
+            }
+        }
+        cJSON_free(text);
+    }
+    if (paired) s_pairing_done = true;
+    ESP_LOGI(TAG, "BLE pairing entry request valid=%d paired=%d", valid_request, paired);
+    cJSON_Delete(reply);
+    cJSON_Delete(object);
 }
 
 static void service_task(void *arg)
 {
     (void)arg;
+    const bool pairing_only = s_pairing_only;
     const int server = socket(AF_INET, SOCK_STREAM, IPPROTO_IP);
     s_server = server;
     struct sockaddr_in address = {.sin_family = AF_INET, .sin_port = htons(s_cfg.port), .sin_addr.s_addr = htonl(INADDR_ANY)};
@@ -292,6 +531,9 @@ static void service_task(void *arg)
         ESP_LOGE(TAG, "TCP service setup failed");
         if (server >= 0) close(server);
         s_server = -1; s_task = NULL;
+        // 端口冲突/资源不足也必须复位状态：否则 BLE-only 的配对入口会被误判为
+        // "已启动"，后续 start_pairing() 永远返回 ESP_ERR_INVALID_STATE。
+        if (pairing_only) { s_pairing_only = false; s_lan_started = false; }
         if (s_done) xEventGroupSetBits(s_done, BIT0);
         vTaskDelete(NULL); return;
     }
@@ -314,8 +556,13 @@ static void service_task(void *arg)
             char *payload = calloc(1, length - 3); uint8_t crc[4];
             if (!payload || !read_full(client, (uint8_t *)payload, length - 4) || !read_full(client, crc, sizeof(crc))) { free(payload); break; }
             const uint32_t expected = (uint32_t)crc[0] | ((uint32_t)crc[1] << 8) | ((uint32_t)crc[2] << 16) | ((uint32_t)crc[3] << 24);
-            if (crc32((uint8_t *)payload, length - 4) == expected) module_data_service_receive((uint8_t *)payload, length - 4);
+            if (crc32((uint8_t *)payload, length - 4) == expected) {
+                if (pairing_only) handle_pairing_json(payload, length - 4);
+                else module_data_service_receive((uint8_t *)payload, length - 4);
+            }
+            const bool pairing_finished = pairing_only && s_pairing_done;
             free(payload);
+            if (pairing_finished) break;
         }
         shutdown(client, SHUT_RDWR); close(client);
         xSemaphoreTake(s_lock, portMAX_DELAY);
@@ -323,15 +570,25 @@ static void service_task(void *arg)
         s_client = -1;
         if (!s_ble_active) { s_ready = false; s_disconnect_pending = false; }
         xSemaphoreGive(s_lock);
+        if (pairing_only && s_pairing_done) break;
     }
-    close(server); s_server = -1; s_task = NULL; if (s_done) xEventGroupSetBits(s_done, BIT0); vTaskDelete(NULL);
+    close(server); s_server = -1;
+    if (pairing_only) { s_pairing_only = false; s_lan_started = false; }
+    s_task = NULL; if (s_done) xEventGroupSetBits(s_done, BIT0); vTaskDelete(NULL);
 }
 
-esp_err_t module_data_service_start(const module_data_config_t *config, module_data_command_cb_t callback, void *context)
+static void release_core(void)
+{
+    if (s_lock) { vSemaphoreDelete(s_lock); s_lock = NULL; }
+    if (s_done) { vEventGroupDelete(s_done); s_done = NULL; }
+}
+
+static esp_err_t configure_service(const module_data_config_t *config,
+                                   module_data_command_cb_t callback, void *context)
 {
     if (!config || !config->module_id || !config->module_instance || !config->module_instance[0] ||
         !config->token || !config->token[0] || !config->port || s_task || s_lock) {
-        ESP_LOGE(TAG, "start rejected config=%d module_id=%u instance=%d token=%d port=%u task=%d lock=%d",
+        ESP_LOGE(TAG, "configure rejected config=%d module_id=%u instance=%d token=%d port=%u task=%d lock=%d",
                  config != NULL, config ? (unsigned)config->module_id : 0U,
                  config && config->module_instance && config->module_instance[0],
                  config && config->token && config->token[0],
@@ -339,7 +596,15 @@ esp_err_t module_data_service_start(const module_data_config_t *config, module_d
         return ESP_ERR_INVALID_ARG;
     }
     if (strlen(config->module_instance) > 64 || strlen(config->token) > 256) return ESP_ERR_INVALID_SIZE;
-    s_cfg = *config; strlcpy(s_instance, config->module_instance, sizeof(s_instance)); strlcpy(s_token, config->token, sizeof(s_token));
+    s_cfg = *config;
+    strlcpy(s_instance, config->module_instance, sizeof(s_instance));
+    strlcpy(s_token, config->token, sizeof(s_token));
+    s_boot_id[0] = '\0';
+    if (config->boot_id != NULL) {
+        if (strlen(config->boot_id) != 32) return ESP_ERR_INVALID_ARG;
+        strlcpy(s_boot_id, config->boot_id, sizeof(s_boot_id));
+    }
+    s_cfg.boot_id = s_boot_id;
     s_mdns_type[0] = '\0'; s_mdns_name[0] = '\0';
     if (config->module_type) strlcpy(s_mdns_type, config->module_type, sizeof(s_mdns_type));
     if (config->display_name) strlcpy(s_mdns_name, config->display_name, sizeof(s_mdns_name));
@@ -347,10 +612,21 @@ esp_err_t module_data_service_start(const module_data_config_t *config, module_d
     s_cfg.display_name = s_mdns_name[0] ? s_mdns_name : NULL;
     s_command = callback; s_context = context; s_stop_requested = false;
     s_ready = false; s_disconnect_pending = false; s_rx = 0; s_tx = 1; s_ble_active = false;
+    s_pairing_only = false; s_pairing_done = false; s_lan_started = false;
+    s_mdns_allowed = false; s_ble_configured = false;
     s_lock = xSemaphoreCreateMutex(); s_done = xEventGroupCreate();
-    if (!s_lock || !s_done || xTaskCreate(service_task, "pi_module_tcp", 8192, NULL, 5, &s_task) != pdPASS) {
-        if (s_lock) { vSemaphoreDelete(s_lock); s_lock = NULL; }
-        if (s_done) { vEventGroupDelete(s_done); s_done = NULL; }
+    if (!s_lock || !s_done) { release_core(); return ESP_ERR_NO_MEM; }
+    return ESP_OK;
+}
+
+esp_err_t module_data_service_start(const module_data_config_t *config, module_data_command_cb_t callback, void *context)
+{
+    const esp_err_t config_err = configure_service(config, callback, context);
+    if (config_err != ESP_OK) return config_err;
+    s_lan_started = true; s_mdns_allowed = true;
+    if (xTaskCreate(service_task, "pi_module_tcp", 8192, NULL, 5, &s_task) != pdPASS) {
+        s_lan_started = false; s_mdns_allowed = false;
+        release_core();
         return ESP_ERR_NO_MEM;
     }
     /* 设计 §3.2：LAN 数据面就绪后广播 _orpi-module._tcp。
@@ -367,7 +643,7 @@ esp_err_t module_data_service_start(const module_data_config_t *config, module_d
 
 void module_data_service_refresh_mdns(void)
 {
-    if (!s_lock || s_task == NULL) return;
+    if (!s_mdns_allowed || !s_lock || s_task == NULL) return;
     const char *mdns_name = (s_cfg.display_name != NULL && s_cfg.display_name[0] != '\0')
                                 ? s_cfg.display_name
                                 : s_instance;
@@ -384,24 +660,87 @@ void module_data_service_stop(void)
     module_data_mdns_stop();
     s_stop_requested = true;
     module_data_service_stop_package_http();
-    module_data_ble_gatt_stop(); s_ble_sender = NULL; s_ble_context = NULL; s_ble_active = false;
+#if CONFIG_BT_ENABLED
+    module_data_ble_gatt_stop();
+#endif
+    s_ble_sender = NULL; s_ble_context = NULL; s_ble_active = false; s_ble_configured = false;
     xSemaphoreTake(s_lock, portMAX_DELAY);
     if (s_tls) { module_data_tls_close(s_tls); s_tls = NULL; }
     if (s_client >= 0) shutdown(s_client, SHUT_RDWR);
     if (s_server >= 0) shutdown(s_server, SHUT_RDWR);
     xSemaphoreGive(s_lock);
-    const EventBits_t stopped = s_done ? xEventGroupWaitBits(s_done, BIT0, pdTRUE, pdTRUE, pdMS_TO_TICKS(12000)) : 0;
-    if (!(stopped & BIT0)) return;
+    if (s_lan_started) {
+        const EventBits_t stopped = s_done ? xEventGroupWaitBits(s_done, BIT0, pdTRUE, pdTRUE, pdMS_TO_TICKS(12000)) : 0;
+        if (!(stopped & BIT0)) return;
+    }
     if (s_lock) { vSemaphoreDelete(s_lock); s_lock = NULL; }
     if (s_done) { vEventGroupDelete(s_done); s_done = NULL; }
+    s_lan_started = false; s_mdns_allowed = false; s_pairing_only = false; s_pairing_done = false;
 }
 
 esp_err_t module_data_service_start_ble(const char *device_name)
 {
+#if CONFIG_BT_ENABLED
     if (!s_lock) return ESP_ERR_INVALID_STATE;
-    esp_err_t err = module_data_ble_gatt_start(device_name, ble_receive, NULL);
-    if (err == ESP_OK) module_data_service_set_ble_sender(module_data_ble_gatt_send_callback, NULL);
+    if (!device_name || !device_name[0]) return ESP_ERR_INVALID_ARG;
+    // BLE 应用层认证签名依赖 boot_id；没有它就等于模块无法通过挑战-响应，
+    // 启动直接失败而不是空应答。
+    if (!s_boot_id[0]) {
+        ESP_LOGE(TAG, "BLE start rejected: boot_id missing from module_data_config_t");
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (s_ble_configured) return ESP_ERR_INVALID_STATE;
+    module_data_ble_gatt_set_disconnect_callback(ble_link_down, NULL);
+    const esp_err_t err = module_data_ble_gatt_start(device_name, ble_receive, NULL);
+    if (err == ESP_OK) {
+        s_ble_configured = true;
+        module_data_service_set_ble_sender(module_data_ble_gatt_send_callback, NULL);
+    }
     return err;
+#else
+    (void)device_name;
+    return ESP_ERR_NOT_SUPPORTED;
+#endif
+}
+
+esp_err_t module_data_service_start_ble_only(const module_data_config_t *config,
+                                             module_data_command_cb_t callback,
+                                             void *context,
+                                             const char *device_name)
+{
+#if CONFIG_BT_ENABLED
+    const esp_err_t config_err = configure_service(config, callback, context);
+    if (config_err != ESP_OK) return config_err;
+    if (!s_boot_id[0]) {
+        ESP_LOGE(TAG, "BLE-only start rejected: boot_id missing");
+        release_core();
+        return ESP_ERR_INVALID_ARG;
+    }
+    const esp_err_t ble_err = module_data_service_start_ble(device_name);
+    if (ble_err != ESP_OK) release_core();
+    return ble_err;
+#else
+    (void)config; (void)callback; (void)context; (void)device_name;
+    return ESP_ERR_NOT_SUPPORTED;
+#endif
+}
+
+esp_err_t module_data_service_start_pairing(void)
+{
+#if CONFIG_BT_ENABLED
+    if (!s_lock) return ESP_ERR_INVALID_STATE;
+    if (s_pairing_only || s_lan_started) return ESP_ERR_INVALID_STATE;
+    if (module_data_service_ble_key_ready()) return ESP_ERR_INVALID_STATE;
+    s_pairing_only = true; s_pairing_done = false; s_stop_requested = false;
+    s_lan_started = true;
+    if (xTaskCreate(service_task, "pi_module_pair", 8192, NULL, 5, &s_task) != pdPASS) {
+        s_lan_started = false; s_pairing_only = false;
+        return ESP_ERR_NO_MEM;
+    }
+    return ESP_OK;
+#else
+    return ESP_ERR_NOT_SUPPORTED;
+#endif
 }
 
 void module_data_service_set_package_reader(module_data_package_read_cb_t reader, void *context)
@@ -412,8 +751,8 @@ void module_data_service_set_package_reader(module_data_package_read_cb_t reader
 
 void module_data_service_set_ble_sender(module_data_wire_send_cb_t sender, void *context)
 {
-    if (!s_lock) { s_ble_sender = sender; s_ble_context = context; s_ble_active = sender != NULL; return; }
-    xSemaphoreTake(s_lock, portMAX_DELAY); s_ble_sender = sender; s_ble_context = context; s_ble_active = sender != NULL; xSemaphoreGive(s_lock);
+    if (!s_lock) { s_ble_sender = sender; s_ble_context = context; return; }
+    xSemaphoreTake(s_lock, portMAX_DELAY); s_ble_sender = sender; s_ble_context = context; xSemaphoreGive(s_lock);
 }
 
 esp_err_t module_data_service_publish(const uint8_t *payload, size_t length)

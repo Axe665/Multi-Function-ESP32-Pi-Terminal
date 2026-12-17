@@ -1,0 +1,5 @@
+# 运行证据与秘密不随仓库提交
+scripts/runs/
+scripts/acceptance.env
+__pycache__/
+*.pyc

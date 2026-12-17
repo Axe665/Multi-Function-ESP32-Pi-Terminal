@@ -12,13 +12,20 @@ CONFIG_PARTITION_TABLE_CUSTOM=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 CONFIG_MBEDTLS_PEM_WRITE_C=y
 CONFIG_MBEDTLS_KEY_EXCHANGE_ECDHE_ECDSA=y
-CONFIG_ESP_HTTPS_SERVER_ENABLE=y
-CONFIG_HTTPD_MAX_REQ_HDR_LEN=1024
+# TLS 单帧只需承载 ≤512 B 业务载荷（base64 后约 1 KB）。BLE-only 与双模固件
+# 同时驻留 WiFi + NimBLE + TLS，默认 16 KB 输入缓冲会因内部 SRAM 碎片分配失败
+# （mbedtls_ssl_setup -0x7f00），导致 BLE-only 的 LAN 配对入口每次握手都被断开。
+CONFIG_MBEDTLS_SSL_IN_CONTENT_LEN=4096
+CONFIG_MBEDTLS_SSL_OUT_CONTENT_LEN=2048
 CONFIG_LWIP_MAX_SOCKETS=10
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=16384
 
-# BLE 组件：数据面里有 module_data_ble_gatt.c，不启用 NimBLE 会报
-# host/ble_gap.h 缺失（module-devkit/docs/ESP-TOOLCHAIN.md 的硬要求）。
-CONFIG_BT_ENABLED=y
-CONFIG_BT_NIMBLE_ENABLED=y
+# 默认 Kconfig 是 LAN-only（fixed_hotspot_lan），因此这里不启用 BT：
+# 直接 `idf.py build` 得到的 LAN-only 镜像不含 NimBLE 符号。BLE/双模变体由
+# build_scripts/build_module_variant.sh（或 module-devkit/firmware-build.sh）
+# 在生成的 sdkconfig 中打开 CONFIG_BT_ENABLED / CONFIG_BT_NIMBLE_ENABLED，
+# 并切换到对应 transport_mode。下面三项只在 NimBLE 启用时生效；BLE/双模构建
+# 必须保留 CONFIG_BT_NIMBLE_NVS_PERSIST=y（绑定跨重启持久化，契约 §3）。
+CONFIG_BT_NIMBLE_ROLE_PERIPHERAL=y
+CONFIG_BT_NIMBLE_NVS_PERSIST=y
 CONFIG_BT_NIMBLE_HOST_TASK_STACK_SIZE=4096

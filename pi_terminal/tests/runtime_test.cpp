@@ -6,7 +6,12 @@
 #include "core/HostEventDetector.h"
 #include "core/BridgeConnectionMonitor.h"
 #include "core/TransportPolicy.h"
+#include "core/ConnectionManager.h"
+#include "security/DeviceBinding.h"
+#include "security/UserDatabase.h"
 #include "ui/SystemTools.h"
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QTemporaryDir>
 #include <QFile>
 #include <QFileInfo>
@@ -145,7 +150,7 @@ private slots:
         QVERIFY(ble.valid());
         QCOMPARE(ble.initialTransport(), quint8(1));
         QVERIFY(ble.allowsBle()); QVERIFY(!ble.allowsLan()); QVERIFY(!ble.sessionNeedsHotspot());
-        QVERIFY(ble.packageUsesDataLane());
+        QVERIFY(!ble.isDual()); QVERIFY(ble.packageUsesDataLane());
 
         const auto bleHttp = TransportPolicy::fromProfile({{"transport_mode", "fixed_ble"},
                                                            {"package_transport", "http"}});
@@ -159,12 +164,22 @@ private slots:
         const auto lan = TransportPolicy::fromProfile({{"transport_mode", "fixed_hotspot_lan"}});
         QVERIFY(lan.valid()); QVERIFY(!lan.allowsBle()); QVERIFY(lan.allowsLan());
         QVERIFY(lan.sessionNeedsHotspot()); QCOMPARE(lan.initialTransport(), quint8(2));
-        QVERIFY(lan.packageUsesDataLane()); // .so chunks and business data both stay on LAN.
+        QVERIFY(!lan.isDual()); QVERIFY(lan.packageUsesDataLane()); // .so chunks and business data both stay on LAN.
 
-        const auto bleLanPackage = TransportPolicy::fromProfile({{"transport_mode", "fixed_ble"},
-                                                                 {"package_transport", "hotspot_lan"}});
-        QVERIFY(bleLanPackage.valid()); QVERIFY(bleLanPackage.allowsBle());
-        QVERIFY(!bleLanPackage.allowsLan()); QVERIFY(bleLanPackage.packageNeedsHotspot());
+        // 双模两种优先级（契约 §1）：只有双模允许链路故障回退；热点策略不同。
+        const auto bleFirst = TransportPolicy::fromProfile({{"transport_mode", "dual_ble_first"}});
+        QVERIFY(bleFirst.valid()); QVERIFY(bleFirst.allowsBle()); QVERIFY(bleFirst.allowsLan());
+        QVERIFY(bleFirst.isDual()); QCOMPARE(bleFirst.initialTransport(), quint8(1));
+        QVERIFY(!bleFirst.sessionNeedsHotspot()); QVERIFY(bleFirst.laneNeedsHotspot(2));
+        const auto lanFirst = TransportPolicy::fromProfile({{"transport_mode", "dual_lan_first"}});
+        QVERIFY(lanFirst.valid()); QVERIFY(lanFirst.allowsBle()); QVERIFY(lanFirst.allowsLan());
+        QVERIFY(lanFirst.isDual()); QCOMPARE(lanFirst.initialTransport(), quint8(2));
+        QVERIFY(lanFirst.sessionNeedsHotspot()); QVERIFY(lanFirst.laneNeedsHotspot(2));
+        // 首次配对后切回优先链路要计入 3 次上限。
+        QVERIFY(bleFirst.fallbackDecision(1, TransportPolicy::FailureClass::Security, 0).switchLane == false);
+        QVERIFY(bleFirst.fallbackDecision(1, TransportPolicy::FailureClass::Link, 0).switchLane);
+        QVERIFY(bleFirst.fallbackDecision(1, TransportPolicy::FailureClass::Link, 3).exhausted);
+        QVERIFY(!lan.fallbackDecision(2, TransportPolicy::FailureClass::Link, 0).switchLane);
 
         QVERIFY(!TransportPolicy::fromProfile({{"transport_mode", "fixed_ble_and_hotspot_lan"}}).valid());
         QVERIFY(!TransportPolicy::fromProfile({{"transport_mode", "fixed_ble"},
@@ -185,6 +200,140 @@ private slots:
             {{"schema", "unknown"}, {"transport_mode", "fixed_ble"}, {"package_transport", "data"}}));
         QVERIFY(!TransportPolicy::applyModuleConfig(&host,
             {{"schema", "module-transport-v1"}, {"transport_mode", "fixed_ble_and_hotspot_lan"}, {"package_transport", "data"}}));
+    }
+
+    // §2：module-transport-v1 新字段存在性/类型/格式校验；BLE 相关模式必填，LAN-only 可省略。
+    void moduleTransportReportedFieldsValidated() {
+        auto base = [](const QString &mode) {
+            return QJsonObject{{"schema", "module-transport-v1"},
+                               {"transport_mode", mode}, {"package_transport", "data"}};
+        };
+        auto bleFields = [](const QString &mode) {
+            return QJsonObject{{"schema", "module-transport-v1"},
+                               {"transport_mode", mode}, {"package_transport", "data"},
+                               {"boot_id", "0123456789abcdef0123456789abcdef"},
+                               {"ble_name", "MODULE_EXAMPLE"},
+                               {"ble_address", "aa:bb:cc:dd:ee:ff"},
+                               {"ble_key_ready", true}};
+        };
+        // LAN-only 可省略 BLE 字段；BLE 相关模式缺任一必填字段 → 整份配置无效。
+        QJsonObject host;
+        QVERIFY(TransportPolicy::applyModuleConfig(&host, base("fixed_hotspot_lan")));
+        for (const auto *mode : {"fixed_ble", "dual_ble_first", "dual_lan_first"}) {
+            QJsonObject missing;
+            QVERIFY2(!TransportPolicy::applyModuleConfig(&missing, base(mode)), mode);
+            QVERIFY2(TransportPolicy::applyModuleConfig(&missing, bleFields(mode)),
+                     qPrintable(QString::fromLatin1(mode)));
+            for (const auto *field : {"boot_id", "ble_name", "ble_address", "ble_key_ready"}) {
+                QJsonObject partial = bleFields(mode);
+                partial.remove(QLatin1String(field));
+                QJsonObject out;
+                QVERIFY2(!TransportPolicy::applyModuleConfig(&out, partial),
+                         qPrintable(QStringLiteral("%1 missing %2").arg(mode, field)));
+            }
+        }
+        // 字段存在但类型/格式错误 → 无效（即使模式是 LAN-only）。
+        const QList<QPair<QString, QJsonValue>> badFields{
+            {"boot_id", "0123456789ABCDEF0123456789ABCDEF"},
+            {"boot_id", "short"},
+            {"boot_id", 123},
+            {"ble_name", ""},
+            {"ble_name", 5},
+            {"ble_address", "AA:BB:CC:DD:EE:FF"},
+            {"ble_address", "aa-bb-cc-dd-ee-ff"},
+            {"ble_key_ready", "true"},
+            {"lan_address", "192.168.4"},
+            {"lan_address", 192},
+            {"lan_port", "4580"},
+            {"lan_port", 0},
+            {"lan_port", 70000},
+            {"lan_port", 4580.5},
+        };
+        for (const auto &bad : badFields) {
+            QJsonObject config = bleFields("fixed_ble");
+            config.insert(bad.first, bad.second);
+            QJsonObject out;
+            QVERIFY2(!TransportPolicy::applyModuleConfig(&out, config),
+                     qPrintable(QStringLiteral("bad field accepted: %1").arg(bad.first)));
+            QJsonObject lanConfig = base("fixed_hotspot_lan");
+            lanConfig.insert(bad.first, bad.second);
+            QVERIFY2(!TransportPolicy::applyModuleConfig(&out, lanConfig),
+                     qPrintable(QStringLiteral("lan-only %1").arg(bad.first)));
+        }
+        // lan_address / lan_port 必须成对出现。
+        {
+            QJsonObject one = base("fixed_hotspot_lan");
+            one.insert("lan_address", "192.168.4.10");
+            QJsonObject out;
+            QVERIFY(!TransportPolicy::applyModuleConfig(&out, one));
+            one = base("fixed_hotspot_lan");
+            one.insert("lan_port", 4580);
+            QVERIFY(!TransportPolicy::applyModuleConfig(&out, one));
+        }
+        // 合法 LAN 字段与模块上报值写入会话 profile。
+        {
+            QJsonObject config = bleFields("dual_lan_first");
+            config.insert("lan_address", "192.168.4.10");
+            config.insert("lan_port", 4580);
+            config.insert("pin_sha256", QString(64, QLatin1Char('a')));
+            QJsonObject out{{"token", "host-token"}, {"trusted", true},
+                            {"ble", QJsonObject{{"device_name", "STATIC"}, {"address", "11:22:33:44:55:66"},
+                                                {"service_uuid", "keep"}}}};
+            QVERIFY(TransportPolicy::applyModuleConfig(&out, config));
+            QCOMPARE(out.value("token").toString(), QStringLiteral("host-token"));
+            QVERIFY(out.value("trusted").toBool());
+            QCOMPARE(out.value("boot_id").toString(), QStringLiteral("0123456789abcdef0123456789abcdef"));
+            QCOMPARE(out.value("ble_name").toString(), QStringLiteral("MODULE_EXAMPLE"));
+            QCOMPARE(out.value("ble_address").toString(), QStringLiteral("aa:bb:cc:dd:ee:ff"));
+            QCOMPARE(out.value("lan_address").toString(), QStringLiteral("192.168.4.10"));
+            QCOMPARE(out.value("lan_port").toInt(), 4580);
+            // 模块上报值优先于 profile 里静态的 ble.device_name / ble.address，但 UUID 等保留。
+            QCOMPARE(out.value("ble").toObject().value("device_name").toString(), QStringLiteral("MODULE_EXAMPLE"));
+            QCOMPARE(out.value("ble").toObject().value("address").toString(), QStringLiteral("aa:bb:cc:dd:ee:ff"));
+            QCOMPARE(out.value("ble").toObject().value("service_uuid").toString(), QStringLiteral("keep"));
+        }
+    }
+
+    // §2 补充：hotspot_lan 包通道下用模块上报 LAN 地址推导 package_url = http://<lan>:<port+1>，
+    // 优先于 profile 手写的旧 package_url；未上报 LAN 时保留旧值。
+    void moduleTransportHotspotPackageUrlAndLanTarget() {
+        QJsonObject oldHost{{"package_url", "http://10.0.0.1:9999"}, {"token", "t"}};
+        QJsonObject config{{"schema", "module-transport-v1"},
+                           {"transport_mode", "fixed_hotspot_lan"},
+                           {"package_transport", "hotspot_lan"},
+                           {"lan_address", "192.168.4.10"}, {"lan_port", 4580}};
+        QVERIFY(TransportPolicy::applyModuleConfig(&oldHost, config));
+        QCOMPARE(oldHost.value("package_url").toString(), QStringLiteral("http://192.168.4.10:4581"));
+        QCOMPARE(oldHost.value("token").toString(), QStringLiteral("t"));
+
+        QJsonObject noLanHost{{"package_url", "http://10.0.0.1:9999"}};
+        QJsonObject noLanConfig{{"schema", "module-transport-v1"},
+                                {"transport_mode", "fixed_hotspot_lan"},
+                                {"package_transport", "hotspot_lan"}};
+        QVERIFY(TransportPolicy::applyModuleConfig(&noLanHost, noLanConfig));
+        QCOMPARE(noLanHost.value("package_url").toString(), QStringLiteral("http://10.0.0.1:9999"));
+
+        // 数据端口 65535 无法推导 +1 的包端口：整份配置无效。
+        QJsonObject overflowHost;
+        QJsonObject overflow = config;
+        overflow.insert("lan_port", 65535);
+        QVERIFY(!TransportPolicy::applyModuleConfig(&overflowHost, overflow));
+
+        // LAN 目标解析：模块上报优先，缺失回退 profile，两者都无 → 明确“缺少 LAN 目标地址”。
+        QString address; quint16 port = 0; QString error;
+        QJsonObject profile{{"address", "192.168.50.2"}, {"port", 4580},
+                            {"lan_address", "192.168.4.10"}, {"lan_port", 4581}};
+        QVERIFY(TransportPolicy::resolveLanTarget(profile, &address, &port, &error));
+        QCOMPARE(address, QStringLiteral("192.168.4.10"));
+        QCOMPARE(port, quint16(4581));
+        QJsonObject profileOnly{{"address", "192.168.50.2"}, {"port", 4580}};
+        QVERIFY(TransportPolicy::resolveLanTarget(profileOnly, &address, &port, &error));
+        QCOMPARE(address, QStringLiteral("192.168.50.2"));
+        QCOMPARE(port, quint16(4580));
+        QCOMPARE(error, QString());
+        error.clear();
+        QVERIFY(!TransportPolicy::resolveLanTarget(QJsonObject{}, &address, &port, &error));
+        QCOMPARE(error, QStringLiteral("缺少 LAN 目标地址"));
     }
 
     void powerActionsAreAllowlisted() {
@@ -363,17 +512,42 @@ private slots:
         machine.request("ready", "cannot resurrect"); QTest::qWait(30); QCOMPARE(states.count(), 0);
     }
 
-    // 设备直连模块（自带业务服务端）没有包要下载、没有插件要加载：
-    // 它的会话必须能从 attached 直接进 ready，否则这类模块永远接不进来。
-    // 这条边**只**对直连会话开放，插件模块仍被 rejectsIllegalTransitions 覆盖。
-    void deviceDirectReachesReadyFromAttached() {
-        SessionStateMachine machine(nullptr, /*deviceDirect=*/true);
-        QSignalSpy states(&machine, &SessionStateMachine::changed);
-        QVERIFY(machine.request("ready", "device-direct module"));
-        QTRY_COMPARE(states.count(), 1);
-        QCOMPARE(states.takeLast().first().toString(), QStringLiteral("ready"));
-        // 直连会话也不该凭空跳到下载/安装态。
-        QVERIFY(!machine.request("downloading_package", "no package lane"));
+    // §1.1 手动断开：新增 manual_disconnected 态，可回到 connecting 重新连接，
+    // 也可走 disconnecting → unloading 卸载；不能从断开态直接绕过连接回 ready。
+    void manualDisconnectedStateIsRegistered() {
+        SessionStateMachine machine; QSignalSpy states(&machine, &SessionStateMachine::changed);
+        for (const auto *name : {"connecting", "ready", "manual_disconnected"}) {
+            QVERIFY2(machine.request(name, name), name);
+            QTRY_VERIFY(!states.isEmpty());
+            QCOMPARE(states.takeLast().first().toString(), QString(name));
+        }
+        QVERIFY(machine.request("connecting", "用户重新连接模块"));
+        QTRY_VERIFY(!states.isEmpty());
+        QCOMPARE(states.takeLast().first().toString(), QStringLiteral("connecting"));
+        QVERIFY(machine.request("manual_disconnected", "用户已手动断开模块"));
+        QTRY_VERIFY(!states.isEmpty());
+        QCOMPARE(states.takeLast().first().toString(), QStringLiteral("manual_disconnected"));
+        QVERIFY(machine.request("disconnecting", "停止会话"));
+        QTRY_VERIFY(!states.isEmpty());
+        states.takeLast();
+        QVERIFY(!machine.request("ready", "断开后不能直接回 ready"));
+        QTest::qWait(20);
+        QCOMPARE(states.count(), 0);
+    }
+
+    // INVALID_MESSAGE 之后业务会话可能仍然活着；物理重插/换槽必须能把
+    // 已加载的会话从 error 恢复回 ready，而不是永久钉死。
+    void errorCanRecoverOnPhysicalAttach() {
+        SessionStateMachine machine; QSignalSpy states(&machine, &SessionStateMachine::changed);
+        QVERIFY(machine.request("error", "INVALID_MESSAGE"));
+        QTRY_VERIFY(!states.isEmpty());
+        QCOMPARE(states.takeLast().first().toString(), QStringLiteral("error"));
+        QVERIFY(machine.request("ready", "模块触点已恢复，连接错误已清除"));
+        QTRY_VERIFY(!states.isEmpty());
+        const QList<QVariant> readyEvent = states.takeLast();
+        QCOMPARE(readyEvent.at(0).toString(), QStringLiteral("ready"));
+        QCOMPARE(readyEvent.at(1).toString(),
+                 QStringLiteral("模块触点已恢复，连接错误已清除"));
     }
 
     // §E-2：install() 会用 installing_package，它必须在状态表与合法边里，
@@ -518,42 +692,107 @@ private slots:
         QVERIFY(tools.files("").size() >= 0);
     }
 
-    // 技术说明 §6 表 1：四种组合都合法（业务 lane 与包通道独立）。
-    // applyModuleConfig 与 fromProfile 必须给出同一判定，否则会分叉。
+    // 4 种业务 lane × 3 种包通道 = 12 种组合全部合法（业务 lane 与包通道独立），
+    // 且 applyModuleConfig 与 fromProfile 必须给出同一判定，否则会分叉。
     void transportPolicyTableIsConsistent()
     {
-        struct Case { const char *mode; const char *package; bool valid; };
-        const Case cases[] = {
-            {"fixed_ble", "data", true},
-            {"fixed_ble", "hotspot_lan", true},
-            {"fixed_hotspot_lan", "data", true},
-            // 四项组合全部合法：业务 lane 与包通道是两个独立决策。
-            {"fixed_hotspot_lan", "hotspot_lan", true},
-        };
-        for (const auto &c : cases) {
-            const QJsonObject moduleConfig{
-                {"schema", "module-transport-v1"},
-                {"transport_mode", QLatin1String(c.mode)},
-                {"package_transport", QLatin1String(c.package)}};
+        const char *modes[] = {"fixed_ble", "fixed_hotspot_lan", "dual_ble_first", "dual_lan_first"};
+        const char *packages[] = {"data", "http", "hotspot_lan"};
+        for (const char *mode : modes) {
+            for (const char *package : packages) {
+                QJsonObject moduleConfig{
+                    {"schema", "module-transport-v1"},
+                    {"transport_mode", QLatin1String(mode)},
+                    {"package_transport", QLatin1String(package)}};
+                if (QLatin1String(mode) != QLatin1String("fixed_hotspot_lan")) {
+                    // BLE 相关模式按 §2 必须带齐四项上报字段。
+                    moduleConfig.insert("boot_id", QStringLiteral("0123456789abcdef0123456789abcdef"));
+                    moduleConfig.insert("ble_name", QStringLiteral("MODULE_EXAMPLE"));
+                    moduleConfig.insert("ble_address", QStringLiteral("aa:bb:cc:dd:ee:ff"));
+                    moduleConfig.insert("ble_key_ready", true);
+                }
 
-            // 路径一：模块配置合并进 profile。
-            QJsonObject merged;
-            const bool viaModule = TransportPolicy::applyModuleConfig(&merged, moduleConfig);
+                // 路径一：模块配置合并进 profile。
+                QJsonObject merged;
+                const bool viaModule = TransportPolicy::applyModuleConfig(&merged, moduleConfig);
 
-            // 路径二：直接从 profile 解析。
-            const bool viaProfile = TransportPolicy::fromProfile(moduleConfig).valid();
+                // 路径二：直接从 profile 解析。
+                const bool viaProfile = TransportPolicy::fromProfile(moduleConfig).valid();
 
-            QVERIFY2(viaModule == c.valid,
-                     qPrintable(QStringLiteral("applyModuleConfig(%1,%2) = %3")
-                                    .arg(QLatin1String(c.mode), QLatin1String(c.package))
-                                    .arg(viaModule)));
-            QVERIFY2(viaProfile == c.valid,
-                     qPrintable(QStringLiteral("fromProfile(%1,%2) = %3")
-                                    .arg(QLatin1String(c.mode), QLatin1String(c.package))
-                                    .arg(viaProfile)));
-            // 两条路径结论必须一致。
-            QCOMPARE(viaModule, viaProfile);
+                QVERIFY2(viaModule,
+                         qPrintable(QStringLiteral("applyModuleConfig(%1,%2) rejected")
+                                        .arg(QLatin1String(mode), QLatin1String(package))));
+                QVERIFY2(viaProfile,
+                         qPrintable(QStringLiteral("fromProfile(%1,%2) rejected")
+                                        .arg(QLatin1String(mode), QLatin1String(package))));
+                // 两条路径结论必须一致。
+                QCOMPARE(viaModule, viaProfile);
+            }
         }
+        // 未知模式/包通道仍必须拒绝，不能被 12 种合法组合掩盖。
+        QJsonObject out;
+        QVERIFY(!TransportPolicy::applyModuleConfig(
+            &out, {{"schema", "module-transport-v1"}, {"transport_mode", "fixed_ble_and_hotspot_lan"},
+                   {"package_transport", "data"}}));
+        QVERIFY(!TransportPolicy::applyModuleConfig(
+            &out, {{"schema", "module-transport-v1"}, {"transport_mode", "fixed_hotspot_lan"},
+                   {"package_transport", "auto"}}));
+    }
+
+    // §1.1：手动断开停止业务会话、抑制自动重连，卡片保留为 manual_disconnected；
+    // 点“连接”才恢复。用不可达的 LAN 目标（127.0.0.1:1）制造链路失败，不依赖硬件。
+    void connectionManagerManualDisconnectSuppressesReconnect() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString configPath = dir.filePath("product.json");
+        {
+            QFile f(configPath);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            const QJsonObject config{
+                {"modules", QJsonObject{{"80", QJsonObject{
+                    {"address", "127.0.0.1"}, {"port", 1}, {"token", "test-token"},
+                    {"allow_disconnect", true}}}}}};
+            f.write(QJsonDocument(config).toJson(QJsonDocument::Compact));
+        }
+        ConnectionManager connection;
+        QVERIFY(connection.configure(configPath));
+        QCOMPARE(connection.stateLabel("manual_disconnected"), QStringLiteral("已断开"));
+        QSignalSpy hotspot(&connection, &ConnectionManager::hotspotLeaseRequested);
+        QJsonObject attach{
+            {"schema", "p0-control-v1"}, {"event", "attach"}, {"event_id", 1},
+            {"bridge_id", "sim-bridge-01"}, {"key_id", "01"},
+            {"boot_id", "11111111111111111111111111111111"},
+            {"session_id", "22222222222222222222222222222222"},
+            {"uptime_ms", 1000}, {"ttl_ms", 3000},
+            {"module_id", 80}, {"module_instance", "manual-test"},
+            {"slot_id", 0}, {"device_id", "dev-manual"},
+            {"binding_generation", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+            {"module_config", QJsonObject{{"schema", "module-transport-v1"},
+                                          {"transport_mode", "fixed_hotspot_lan"},
+                                          {"package_transport", "data"},
+                                          {"pin_sha256", QString(64, QLatin1Char('a'))}}}};
+        connection.attach(attach);
+        QTRY_VERIFY(hotspot.count() >= 1);
+        connection.hotspotLeaseReady("manual-test", true);
+        // 127.0.0.1:1 拒绝连接 → 单模链路故障走 data_lost。
+        QTRY_COMPARE(connection.cards().first().toMap().value("state").toString(),
+                     QStringLiteral("data_lost"));
+        connection.disconnectModule("manual-test");
+        QTRY_COMPARE(connection.cards().first().toMap().value("state").toString(),
+                     QStringLiteral("manual_disconnected"));
+        QVERIFY(connection.cards().first().toMap().value("manualDisconnected").toBool());
+        // 跨过 tick 的自动重试周期仍保持已断开（手动断开抑制自动重连）。
+        QTest::qWait(1500);
+        QCOMPARE(connection.cards().first().toMap().value("state").toString(),
+                 QStringLiteral("manual_disconnected"));
+        // 用户点“连接”：重新进入连接流程并再次申请热点。
+        const int hotspotBefore = hotspot.count();
+        connection.connectModule("manual-test");
+        // 状态机 changed 是事件队列入队后异步投递：等状态真正回到 connecting。
+        QTRY_COMPARE(connection.cards().first().toMap().value("state").toString(),
+                     QStringLiteral("connecting"));
+        QTRY_VERIFY(hotspot.count() > hotspotBefore);
+        QVERIFY(!connection.cards().first().toMap().value("manualDisconnected").toBool());
     }
 
     void voiceCatalogFollowsTestMode() {
@@ -710,6 +949,57 @@ private slots:
         }
         tools.setAudioOutputDevice(QString());
         QCOMPARE(tools.audioOutputDevice(), QString());
+    }
+
+    // 访客/未登录不能发送绑定请求（§4/§6）：ConnectionManager::requestModuleBinding
+    // 必须自己兜底，不能只靠 QML 隐藏按钮；拒绝要公告，且不得在全局表留下请求。
+    void guestOrLoggedOutCannotRequestModuleBinding() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString uid = QStringLiteral("0123456789abcdef0123456789abcdef");
+        security::UserDatabase ownerDb(dir.path());
+        QVERIFY(ownerDb.openForSession(QStringLiteral("owner"), QByteArray(32, 'o')));
+        security::DeviceBindingManager binding(dir.filePath(QStringLiteral("device-registry.db")));
+        binding.setUserDatabase(&ownerDb);
+        QString error;
+        QVERIFY2(binding.bindFirst(uid, 80, QStringLiteral("owner"), QStringLiteral("Owner"),
+                                   false, &error), qPrintable(error));
+
+        ConnectionManager connection;
+        connection.setDeviceBinding(&binding);
+        QSignalSpy announcements(&connection, &ConnectionManager::announcement);
+
+        // 访客：即使 activeUserId 非空也不能申请，设备属于别人时也不泄露请求。
+        connection.setGuestSession(true);
+        connection.setActiveUserId(QStringLiteral("guest-xyz"));
+        connection.requestModuleBinding(uid, 80);
+        QVERIFY2(binding.pendingFor(QStringLiteral("owner")).isEmpty(),
+                 "guest must not create a pending bind request");
+        QCOMPARE(announcements.count(), 1);
+
+        // 未登录：同样拒绝。
+        connection.setGuestSession(false);
+        connection.setActiveUserId(QString());
+        announcements.clear();
+        connection.requestModuleBinding(uid, 80);
+        QVERIFY(binding.pendingFor(QStringLiteral("owner")).isEmpty());
+        QCOMPARE(announcements.count(), 1);
+
+        // 已登录非访客：请求真正落到全局表，所有者可见。
+        announcements.clear();
+        connection.setActiveUserId(QStringLiteral("userb"));
+        connection.requestModuleBinding(uid, 80);
+        QCOMPARE(binding.pendingFor(QStringLiteral("owner")).size(), 1);
+        QCOMPARE(binding.pendingFor(QStringLiteral("owner")).first().requesterUserId,
+                 QStringLiteral("userb"));
+        QCOMPARE(announcements.count(), 1);
+
+        // 设备所有者自己再点「发送绑定请求」：判定层返回 ALREADY_BOUND，不新增请求。
+        announcements.clear();
+        connection.setActiveUserId(QStringLiteral("owner"));
+        connection.requestModuleBinding(uid, 80);
+        QCOMPARE(binding.pendingFor(QStringLiteral("owner")).size(), 1);
+        QCOMPARE(announcements.count(), 1);
     }
 };
 

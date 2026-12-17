@@ -71,7 +71,9 @@ QJsonObject detachEvent(int slot, const QString &deviceId, const QString &genera
     event.insert(QStringLiteral("module_instance"), instance);
     event.insert(QStringLiteral("slot_id"), slot);
     event.insert(QStringLiteral("bridge_id"), QStringLiteral("sim-bridge-01"));
-    event.insert(QStringLiteral("device_id"), deviceId);
+    // 真实桥板 detach 不带 device_id；空串时按真实载荷省略，用于覆盖这条路径。
+    if (!deviceId.isEmpty())
+        event.insert(QStringLiteral("device_id"), deviceId);
     event.insert(QStringLiteral("binding_generation"), generation);
     event.insert(QStringLiteral("key_id"), QStringLiteral("01"));
     event.insert(QStringLiteral("boot_id"), QStringLiteral("11111111111111111111111111111111"));
@@ -163,21 +165,31 @@ int main(int argc, char **argv)
     check(connection.slotStatus().at(0).toMap().value("instance").toString()
               == QStringLiteral("sim-module-c"),
           "旧代次 A 的 attach 被拒，slot 0 仍是 C");
-    // 旧代次 A 的 detach：同样不能解掉当前绑定。
-    connection.attach(detachEvent(0, deviceA, generationA, 81, QStringLiteral("sim-module-a")));
+    // 旧代次 A 的 detach：同样不能解掉当前绑定。真实桥板载荷不带 device_id，
+    // 这里也按空 device_id 构造，避免测试只覆盖 Pi 自造的“完整”载荷。
+    connection.attach(detachEvent(0, QString(), generationA, 81, QStringLiteral("sim-module-a")));
     check(connection.slotStatus().at(0).toMap().value("bound").toBool(),
           "旧代次 A 的 detach 被拒，slot 0 仍绑定");
     qInfo().noquote() << "  " << dumpSlots(connection.slotStatus());
 
-    qInfo().noquote() << "== 5. 拔掉当前 slot 0，slot 1 不受影响 ==";
-    connection.attach(detachEvent(0, QStringLiteral("dev-c-slot0"), generationC, 84,
-                                  QStringLiteral("sim-module-c")));
+    qInfo().noquote() << "== 5. 拔掉当前 slot 0（真实载荷：无 device_id），slot 1 不受影响 ==";
+    connection.attach(detachEvent(0, QString(), generationC, 84, QStringLiteral("sim-module-c")));
     const QVariantList afterDetach = connection.slotStatus();
     check(!afterDetach.at(0).toMap().value("bound").toBool(), "slot 0 已释放");
     check(afterDetach.at(1).toMap().value("bound").toBool(), "slot 1 仍然绑定");
     check(afterDetach.at(1).toMap().value("instance").toString() == QStringLiteral("sim-module-b"),
           "slot 1 仍指向模块 B");
     qInfo().noquote() << "  " << dumpSlots(afterDetach);
+
+    qInfo().noquote() << "== 6. 同一模块从 slot 1 移到 slot 0（旧槽未 detach）==";
+    const QString generationMoved = QStringLiteral("eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee");
+    connection.attach(attachEvent(0, deviceB, generationMoved, 82, QStringLiteral("sim-module-b")));
+    const QVariantList afterMove = connection.slotStatus();
+    check(afterMove.at(0).toMap().value("bound").toBool(), "slot 0 接管模块 B");
+    check(afterMove.at(0).toMap().value("instance").toString() == QStringLiteral("sim-module-b"),
+          "slot 0 指向模块 B");
+    check(!afterMove.at(1).toMap().value("bound").toBool(), "slot 1 旧绑定自动释放");
+    qInfo().noquote() << "  " << dumpSlots(afterMove);
 
     qInfo().noquote() << "== 结果 ==";
     if (g_failures == 0) {

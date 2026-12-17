@@ -20,7 +20,8 @@ import sys
 WINDOW_ORDER = ("5m", "1h", "24h")
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_MODEL = os.environ.get(
-    "ORPI_TREND_MODEL_PATH", "/usr/share/orange-pi-terminal/models/trend-mlp.onnx")
+    "ORPI_TREND_MODEL_PATH",
+    "/opt/orange-pi-terminal/share/orange-pi-terminal/models/trend-mlp.onnx")
 
 
 def load_session(model_path: str):

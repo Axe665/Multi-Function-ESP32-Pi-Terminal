@@ -3,6 +3,10 @@
 #include "core/ModuleDataApi.h"
 #include "core/NetworkGate.h"
 #include "core/PageProvider.h"
+#include "security/DeviceBinding.h"
+#include "security/ModuleUseGate.h"
+#include "security/SessionManager.h"
+#include "security/UserDatabase.h"
 
 #include <QFile>
 #include <QQuickItem>
@@ -58,6 +62,159 @@ Item {
         QCOMPARE(host.page()->property("uid").toString(), QStringLiteral("user-42"));
         QCOMPARE(host.page()->property("locked").toBool(), true);
         QCOMPARE(host.page()->property("admin").toBool(), false);
+    }
+
+    // 模块页的 moduleAction 必须跟随当前加载的实例：同一宿主先后打开两个
+    // 模块页时，第二个页面的动作不能继续发给第一个实例（2026-12-17 真机：
+    // 花盆页之后打开护栏页，点护栏页「启用监测」却把 enable 发给了花盆）。
+    void pageActionsFollowCurrentInstance() {
+        const QString path = dir_.filePath("ActionsPage.qml");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("import QtQuick\nItem { function fire() { moduleAction.trigger(\"enable\") } }\n");
+        file.close();
+
+        QStringList calls;
+        ModulePageHost host;
+        host.setActionSink([&calls](const QString &instance, const QString &action) {
+            calls << (instance + QLatin1Char(':') + action);
+        });
+        QObject *model = new QObject(&host);
+        const QUrl url = QUrl::fromLocalFile(path);
+        host.setActions({QStringLiteral("enable")});
+        host.setNetworkInstance(QStringLiteral("inst-a"));
+        QVERIFY(host.load(url, model, {}));
+        QVERIFY(QMetaObject::invokeMethod(host.page(), "fire"));
+
+        host.setActions({QStringLiteral("enable")});
+        host.setNetworkInstance(QStringLiteral("inst-b"));
+        QVERIFY(host.load(url, model, {}));
+        QVERIFY(QMetaObject::invokeMethod(host.page(), "fire"));
+
+        QCOMPARE(calls, QStringList({QStringLiteral("inst-a:enable"),
+                                     QStringLiteral("inst-b:enable")}));
+    }
+
+    // 访问门控接入点（契约 §4；task-5 ModuleUseGate 注入）：未批准时 load 直接失败，
+    // 不创建页面、lastError 返回稳定错误码；门控放行后照常加载。
+    void moduleUseGateBlocksLoad() {
+        const QString path = dir_.filePath("Gated.qml");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("import QtQuick\nItem {}\n");
+        file.close();
+
+        ModulePageHost host;
+        QObject *model = new QObject(&host);
+        host.setModuleUseCheck([](const QString &instance, const QString &packageId) {
+            return (instance == QLatin1String("blocked") && packageId == QLatin1String("pkg"))
+                ? QStringLiteral("MODULE_ACCESS_NOT_APPROVED") : QString();
+        });
+        host.setNetworkInstance(QStringLiteral("blocked"));
+        host.setPackageId(QStringLiteral("pkg"));
+        QVERIFY(!host.load(QUrl::fromLocalFile(path), model, {}));
+        QCOMPARE(host.lastError(), QStringLiteral("MODULE_ACCESS_NOT_APPROVED"));
+        QVERIFY(!host.hasPage());
+
+        host.setNetworkInstance(QStringLiteral("allowed"));
+        QVERIFY(host.load(QUrl::fromLocalFile(path), model, {}));
+        QVERIFY(host.hasPage());
+    }
+
+
+    // 真实 ModuleUseGate + SessionManager + DeviceBinding 接入页面宿主：
+    // 门控按 deviceUid + module_instance 判定，未登录/游客/锁屏/未审批/待审批/
+    // 已撤销/实例不匹配都在创建页面与数据接口之前失败关闭；批准后才加载。
+    void moduleUseGateStatesDrivePageLoad() {
+        const QString path = dir_.filePath("GateDriven.qml");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("import QtQuick\nItem {}\n");
+        file.close();
+
+        const QString uid = QStringLiteral("0123456789abcdef0123456789abcdef");
+        const QString instance = QStringLiteral("inst-1");
+        security::UserDatabase ownerDb(dir_.path());
+        QVERIFY(ownerDb.openForSession(QStringLiteral("usera"), QByteArray(32, 'a')));
+        security::SessionManager owner(nullptr, nullptr);
+        QVERIFY(!owner.begin(QStringLiteral("usera"), QByteArray(32, 'a'), false).isEmpty());
+        security::DeviceBindingManager binding(
+            QDir(dir_.path()).filePath(QStringLiteral("device-registry.db")));
+        binding.setUserDatabase(&ownerDb);
+        QVERIFY(binding.bindFirst(uid, 80, QStringLiteral("usera"), QStringLiteral("Owner"),
+                                  false, nullptr, instance));
+        security::ModuleUseGate gate(&owner, &binding);
+
+        ModulePageHost host;
+        host.setModuleUseCheck([&gate, &uid](const QString &instance, const QString &) {
+            return gate.check(uid, 80, instance,
+                              security::ModuleUseGate::Purpose::Foreground).errorCode;
+        });
+        host.setNetworkInstance(instance);
+        host.setPackageId(QStringLiteral("pkg"));
+        QObject *model = new QObject(&host);
+        const QUrl url = QUrl::fromLocalFile(path);
+
+        // 所有者：门控放行，页面与数据接口正常加载。
+        QVERIFY2(host.load(url, model, {}), qPrintable(host.lastError()));
+        QVERIFY(host.hasPage());
+        host.unload();
+
+        // 锁屏：前台页面被拒，错误码稳定。
+        owner.lock();
+        QVERIFY(!host.load(url, model, {}));
+        QCOMPARE(host.lastError(), QStringLiteral("SESSION_LOCKED"));
+        QVERIFY(!host.hasPage());
+        // SessionManager::unlock 只允许在真实验过 PIN 后内部调用；测试用新会话
+        // 模拟“已解锁的同一用户”即可（门控只看会话状态）。
+        security::SessionManager unlocked(nullptr, nullptr);
+        QVERIFY(!unlocked.begin(QStringLiteral("usera"), QByteArray(32, 'a'), false).isEmpty());
+        gate.setSessionManager(&unlocked);
+        QVERIFY(host.load(url, model, {}));
+        host.unload();
+
+        // 未批准 -> 待审批 -> 已批准 -> 已撤销。
+        security::SessionManager stranger(nullptr, nullptr);
+        QVERIFY(!stranger.begin(QStringLiteral("userb"), QByteArray(32, 'b'), false).isEmpty());
+        gate.setSessionManager(&stranger);
+        QVERIFY(!host.load(url, model, {}));
+        QCOMPARE(host.lastError(), QStringLiteral("MODULE_ACCESS_NOT_APPROVED"));
+        QVERIFY(!host.hasPage());
+        QString error;
+        QVERIFY2(binding.requestAccess(uid, 80, QStringLiteral("userb"), QStringLiteral("Bob"),
+                                       &error), qPrintable(error));
+        QVERIFY(!host.load(url, model, {}));
+        QCOMPARE(host.lastError(), QStringLiteral("MODULE_ACCESS_PENDING"));
+        const auto pending = binding.pendingFor(QStringLiteral("usera"));
+        QCOMPARE(pending.size(), 1);
+        QVERIFY2(binding.approve(pending.first().id, QStringLiteral("usera"), &error),
+                 qPrintable(error));
+        QVERIFY2(host.load(url, model, {}), qPrintable(host.lastError()));
+        QVERIFY(host.hasPage());
+        host.unload();
+        QVERIFY2(binding.revoke(pending.first().id, QStringLiteral("usera"), &error),
+                 qPrintable(error));
+        QVERIFY(!host.load(url, model, {}));
+        QCOMPARE(host.lastError(), QStringLiteral("MODULE_ACCESS_REVOKED"));
+
+        // 访客：前台永远拒绝。
+        security::SessionManager guest(nullptr, nullptr);
+        QVERIFY(!guest.begin(QStringLiteral("guest-x"), QByteArray(32, 'g'), false, true).isEmpty());
+        gate.setSessionManager(&guest);
+        QVERIFY(!host.load(url, model, {}));
+        QCOMPARE(host.lastError(), QStringLiteral("MODULE_ACCESS_GUEST"));
+
+        // 实例不匹配：即使所有者也不能借用另一实例的授权。
+        gate.setSessionManager(&unlocked);
+        host.setNetworkInstance(QStringLiteral("inst-2"));
+        QVERIFY(!host.load(url, model, {}));
+        QCOMPARE(host.lastError(), QStringLiteral("MODULE_ACCESS_UNBOUND"));
+
+        // 未登录：没有会话身份。
+        security::SessionManager loggedOut(nullptr, nullptr);
+        gate.setSessionManager(&loggedOut);
+        QVERIFY(!host.load(url, model, {}));
+        QCOMPARE(host.lastError(), QStringLiteral("SESSION_REQUIRED"));
     }
 
     void unloadDropsPage() {

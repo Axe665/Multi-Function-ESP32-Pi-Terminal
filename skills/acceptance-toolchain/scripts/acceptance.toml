@@ -1,0 +1,138 @@
+# 端–边–云验收工具链 —— 可提交配置模板
+# 使用前按现场替换占位符；这个文件只保存环境变量名，不保存任何口令/TOTP/令牌值。
+
+[acceptance]
+name = "端–边–云系统验收"
+run_root = "runs"
+ssh_timeout_sec = 10
+http_timeout_sec = 20
+cloud_report_timeout_sec = 180
+# 缺省目标套件；命令行 --suite 可覆盖。preflight 由工具自动加入。
+default_suites = ["end", "local_advice", "cloud_advice", "edge", "cloud", "night", "demo"]
+# 可选：也可在这里放 env_file = "acceptance.env"；更推荐命令行 --env-file。
+# env_file = "acceptance.env"
+
+[known_gaps]
+# 项目已声明的已知条件，不算通过；删除某项会让对应检查变成硬失败。
+allow = [
+  "xiaotian_page_auto_sample",
+  "xiaotian_cloud_source_label",
+  "local_text_full_on_wait",
+  "edge_short_metric_names",
+  "edge_kmin_history",
+  "demo_no_cloud_or_model",
+  "cloud_stale_test_rock64",
+  "cloud_gpu_vendor_probe",
+  "pi_no_rtc_ntp",
+  "cloud_ai_report_demo_battery_anomaly",
+]
+
+[pi]
+ssh = "user@pi.example"
+ssh_port = 22
+ssh_extra_args = []
+socket = "/run/user/REPLACE_WITH_UID/mt-hypervisor/hypervisor.sock"
+state_dir = "/home/pi/.local/state/orange-pi-terminal"
+helper_path = "/tmp/orpi_acceptance_helper.py"
+expected_services = ["mt-hypervisor", "pi-module-terminal"]
+expected_modules = [80, 81]
+# 本地规则/本地文案测试使用的账户；填写现场管理员 UID。
+test_uid = "REPLACE_WITH_ADMIN_UID"
+daemon_log_command = "journalctl --user -u mt-hypervisor -n 1500 --no-pager"
+gui_log_command = "journalctl --user -u pi-module-terminal -n 1500 --no-pager"
+# 备份：配置路径供恢复/取证。QSettings 仅供备份 + 人工恢复，避免运行中的 GUI 写回覆盖。
+backup_files = [
+  "/home/pi/.local/state/orange-pi-terminal/night_users.json",
+  "/home/pi/.config/ModularTerminal/OrangePiTerminal.conf",
+]
+# 自动恢复列表：只放工具会改动、或改动后可靠回写的 daemon 文件。
+restore_files = [
+  "/home/pi/.local/state/orange-pi-terminal/night_users.json",
+]
+
+[thresholds]
+k_min = 5
+night_users = 5
+planter_window_ms = 300000
+guardrail_window_ms = 3600000
+
+[payloads.planter]
+module_id = 80
+record = "sample.environment"
+instance = "planter-acceptance"
+frames = 3
+spacing_ms = 1000
+
+[payloads.planter.values]
+temperature_c = 23.47
+humidity_rh = 53.83
+pressure_hpa = 1019.38
+light_lux = 2.5
+
+[payloads.guardrail]
+module_id = 81
+record = "sample.ir_fence"
+instance = "guardrail-acceptance"
+frames = 1
+spacing_ms = 0
+
+[payloads.guardrail.values]
+enabled = true
+mode = "monitor"
+changes = 6
+device_state = "blocked"
+wired = true
+battery_percent = 0
+
+[local_advice]
+advice_timeout_ms = 30000
+text_timeout_ms = 120000
+text_slow_ms = 135000
+
+[cloud_advice]
+# 若已有手工云建议在同签名 5 分钟节流内，自动轮次可能只产生 auto run + 节流跳过；
+# 此时手工云建议已覆盖实际云端调用，自动检查会如实记录该情况。
+auto_wait_sec = 120
+poll_interval_sec = 5
+
+[edge]
+base_url = "http://edge.example:8001"
+admin_token_env = "ORPI_EDGE_ADMIN_TOKEN"
+expected_devices = ["edge-device-1", "edge-device-2", "edge-device-3"]
+primary_device = "edge-device-1"
+demo_devices = ["demo-device-1", "demo-device-2"]
+trend_metric = "sample.environment.humidity_rh"
+short_metric = "humidity_rh"
+trend_hours = 24
+poll_interval_sec = 3
+fresh_k5_wait_sec = 60
+
+[cloud]
+base_url = "https://cloud.example:8443"
+ca_file = "/path/to/cloud-ca.crt"
+verify_tls = true
+admin_token_env = "ORPI_CLOUD_ADMIN_TOKEN"
+admin_password_env = "ORPI_CLOUD_ADMIN_PASSWORD"
+admin_totp_env = "ORPI_CLOUD_ADMIN_TOTP"
+model = "qwen3.5:9b"
+expected_min_devices = 3
+expected_min_edges = 1
+stale_devices = []
+report_poll_interval_sec = 5
+report_poll_wait_sec = 180
+
+[night]
+# 管理员 + 4 个测试账户；人员 ID 必须与 thresholds.night_users 一致且不重复。
+participants = [
+  "REPLACE_WITH_ADMIN_UID",
+  "user-1",
+  "user-2",
+  "user-3",
+  "user-4",
+]
+start_min = 1380
+end_min = 420
+simulate_clock = true
+simulate_at = "02:00"
+wait_sec = 120
+poll_interval_sec = 5

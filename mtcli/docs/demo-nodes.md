@@ -1,7 +1,7 @@
 # 演示机部署记录（rock64 / pine64）
 
 > 本文件记录局域网内两台 aarch64 演示机的部署方式、边服务信息与验证结果。
-> **安全提示**：包含演示机 root 口令与边地址，仅限内网演示环境使用，不要带入公开仓库或生产环境。
+> **安全提示**：本文只保留内网地址、设备名与运维步骤，不记录登录口令或管理员 PIN；现场凭据从受控记录获取，交付前必须轮换。历史提交中的旧值不等于已清理，仓库清洗也不替代凭据轮换。
 
 ## 1. 两台演示机
 
@@ -9,7 +9,7 @@
 |---|---|---|
 | 主机名 | `rock64` | `pine64` |
 | 地址 | `192.168.31.106/24`（WiFi） | `192.168.31.52/24`（WiFi） |
-| 登录 | `root` / `rock64` | `root` / `1145141919810` |
+| 登录 | `root`（口令见现场记录） | `root`（口令见现场记录） |
 | 硬件 | Rock64（4 核 aarch64，1.9 GB RAM，15 GB SD） | Pine64（4 核 aarch64，1.9 GB RAM，15 GB SD） |
 | 系统 | Armbian 26.11.7 noble（Ubuntu 24.04，glibc 2.39） | Armbian 26.11.0-trunk resolute（glibc 2.43） |
 | 设备 ID / 证书 CN | `rock64-01` | `pine64-01` |
@@ -119,7 +119,7 @@ ssh root@192.168.31.106 'chroot /opt/debian12 /bin/bash -c \
 
 ## 7. 真 Pi（mt-3b-01）接入与发现修复
 
-> 演示用固定口令/ PIN，交付前必须改。
+> 现场口令/PIN 在交付前必须改；本文不记录具体值。
 
 | 项 | 值 |
 |---|---|
@@ -127,8 +127,8 @@ ssh root@192.168.31.106 'chroot /opt/debian12 /bin/bash -c \
 | 地址 | `192.168.77.1/24`（eth0 直连边 `192.168.77.2`） |
 | 型号 | Raspberry Pi 3 Model B Rev 1.2 |
 | 系统 | Debian 12 bookworm（aarch64，glibc 2.36） |
-| 登录 | `raspberrypi` / `1145141919810` |
-| 管理员 PIN | `111111`（演示用 6 位） |
+| 登录 | `raspberrypi`（口令见现场记录） |
+| 管理员 PIN | 现场管理员 PIN（演示用 6 位，不写入仓库） |
 | 设备 ID / 证书 CN | `mt-3b-01` |
 | 端布局 | deb `/opt/orange-pi-terminal`，GUI 进程 `pi-module-terminal.service`（`systemd --user`） |
 | MQTT daemon | `mt-hypervisor.service`（`systemd --user`），socket `/run/user/1000/mt-hypervisor/hypervisor.sock`，启动参数带 `--mqtt-host 192.168.77.2 --mqtt-port 18883 --mqtt-cert ~/pi_debug/.../edge-device.crt --mqtt-key ...` |

@@ -23,6 +23,10 @@
 extern "C" {
 #endif
 
+/* v2.1 运行态接收队列长度。一次 poll 至少可能同时收到配置帧和心跳帧，
+ * 4 帧足够覆盖短突发，同时内存开销可控（2 槽 × 4 帧）。 */
+#define LINKIT_V21_RX_QUEUE_LEN 4U
+
 /* legacy 固定长度帧解析器（高速 UART 用）。必须 per-slot：
  * 两槽共用一份时，字节流交错会让帧边界错位，reset() 还会清掉另一槽的半包。 */
 typedef struct {
@@ -46,11 +50,17 @@ struct linkit_ctx {
     bool has_new_data;
     linkit_mode_cfg_t mode_cfg;
 
-    /* v2.1 帧解析（一槽一套，互不干扰） */
+    /* v2.1 帧解析（一槽一套，互不干扰）。
+     * 解析器回调里一次 poll 可能连续解出配置帧和心跳帧，单接收槽会让后到帧
+     * 覆盖前到帧（花盆旧固件 0x03 配置帧 + 0x7E 心跳紧邻发送时模块 config
+     * 永远无法生效）。这里用小的有界环形队列，按到达顺序交给应用层。 */
     linkit_parser_t v21_parser;
     bool v21_parser_ready;
-    linkit_rx_frame_t v21_rx_frame;
-    bool v21_has_rx_frame;
+    linkit_rx_frame_t v21_rx_queue[LINKIT_V21_RX_QUEUE_LEN];
+    uint8_t v21_rx_head;
+    uint8_t v21_rx_tail;
+    uint8_t v21_rx_count;
+    uint32_t v21_rx_dropped;
     uint32_t v21_rx_frame_count;
     uint16_t v21_tx_seq;
     uint8_t local_module_id;

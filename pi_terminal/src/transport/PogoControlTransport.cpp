@@ -83,6 +83,9 @@ bool PogoControlTransport::open(const QString &device, qint32 baud) {
 }
 
 void PogoControlTransport::close() {
+    // 正常关闭前先让桥板清掉 RAM 里的 UID 索引密钥；进程异常退出时由桥板的
+    // 已认证帧空闲超时兜底。清除命令本身也走当前会话的 AEAD。
+    sendRfidKeyClear();
     enabled_ = false; reconnect_.stop(); frameTimeout_.stop(); buffer_.clear();
     hsTimer_.stop(); hsActive_ = false; hsStage_ = 0; hsRetries_ = 0;
     hsBridgeId_.clear(); bridgeBootIdHex_.clear();
@@ -489,6 +492,20 @@ void PogoControlTransport::readAvailable() {
     if (buffer_.isEmpty()) frameTimeout_.stop(); else frameTimeout_.start();
 }
 
+void PogoControlTransport::sendRfidKeyClear()
+{
+    // 明文开发桥没有可用的加密会话，也不持有密钥；不发清除。
+    if (plaintextBridgeFromEnv()) return;
+    if (!authenticated_ || hsActive_) return;
+    if (piToBridgeKey_.size() != 32 || !serial_.isOpen()) return;
+    // auth_seq 临近回绕时禁止再发任何帧（否则会触发 sendCommandInternal 内的
+    // restartHandshake 递归）；桥板会在新 hello_req / 空闲超时后自行清零。
+    if (piAuthSeq_ >= (0xffffffffffffffffULL - (1ULL << 20))) return;
+    QJsonObject command;
+    command.insert(QStringLiteral("command"), QStringLiteral("rfid_key_clear"));
+    if (sendCommand(command)) serial_.flush();
+}
+
 void PogoControlTransport::restartHandshake() {
     // 明文模式不需要重握手：直接恢复明文态，避免又走一轮必死的握手。
     if (plaintextBridgeFromEnv()) {
@@ -501,6 +518,7 @@ void PogoControlTransport::restartHandshake() {
     if (hsActive_) return;
     // 主动重握手：销毁旧会话密钥，handshake 消息仍走明文；握手期间
     // sendCommand() 会明确返回 SESSION_REHANDSHAKING，不回退到明文命令。
+    sendRfidKeyClear();
     authenticated_ = false;
     bridgeToPiKey_.fill('\0'); bridgeToPiKey_.clear();
     piToBridgeKey_.fill('\0'); piToBridgeKey_.clear();
@@ -527,6 +545,7 @@ void PogoControlTransport::abortBridge(const QString &bridgeId) {
         return;
     }
     if (!authenticated_) return;
+    sendRfidKeyClear();
     authenticated_ = false;
     bridgeToPiKey_.fill('\0'); bridgeToPiKey_.clear();
     piToBridgeKey_.fill('\0'); piToBridgeKey_.clear();
@@ -741,6 +760,8 @@ void PogoControlTransport::handleHandshake(const QJsonObject &event) {
         hsPriv_.fill('\0'); hsPriv_.clear();
         hsHandshakeKey_.fill('\0'); hsHandshakeKey_.clear();
         qInfo().noquote() << "PBR handshake ok, session" << QString::fromLatin1(hsSessionId_.toHex());
+        // 认证完成后才允许上层下发会话级秘密。
+        emit sessionAuthenticated();
     }
 }
 

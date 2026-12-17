@@ -8,7 +8,9 @@ Type=oneshot
 Environment=ORPI_WIFI_IF=wlan0
 Environment=ORPI_ETH_IF=eth0
 Environment=ORPI_FAILOVER_FAILS=3
-ExecStart=/usr/local/sbin/orpi-wifi-failover.sh
+# 终端日常不使用 eth0，eth0 只给 SSH 调试；本单元/timer 默认不 enable，
+# 也不作为正常联网方案。仅按需由管理员显式启用。
+ExecStart=/opt/orange-pi-terminal/libexec/orange-pi-terminal/orpi-wifi-failover.sh
 # 只读系统 + 允许 nmcli 写 NetworkManager；无家目录、无新特权。
 ProtectSystem=strict
 ProtectHome=yes

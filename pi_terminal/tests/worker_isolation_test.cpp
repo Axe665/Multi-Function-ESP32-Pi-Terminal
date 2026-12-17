@@ -65,6 +65,9 @@ private slots:
         QVERIFY(WorkerIpc::opAllowed(QStringLiteral("readOwnRecords")));
         QVERIFY(WorkerIpc::opAllowed(QStringLiteral("reportState")));
         QVERIFY(WorkerIpc::opAllowed(QStringLiteral("stop")));
+        // transportConnected：宿主告知当前业务 lane（1=BLE/2=LAN）；只传 1/2，
+        // 让 worker 调 pi_module_on_transport_connected 并修正 on_data/send_data lane。
+        QVERIFY(WorkerIpc::opAllowed(QStringLiteral("transportConnected")));
         // 白名单之外一律拒绝，不允许通过请求体扩展能力。
         QVERIFY(!WorkerIpc::opAllowed(QStringLiteral("readAnyRecords")));
         QVERIFY(!WorkerIpc::opAllowed(QStringLiteral("execSql")));

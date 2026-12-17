@@ -32,13 +32,14 @@
 #include <QtConcurrent>
 
 #include "core/DataSchema.h"
-#include "core/DeviceDirectPolicy.h"
 #include "core/ModuleAdviceApi.h"
 #include "core/PrivacySettings.h"
+#include "bluetooth/BluetoothManager.h"
 #include "security/AuditLog.h"
 #include "net/NetChannels.h"
 #include "net/NetPolicy.h"
 #include "net/NetworkPolicyController.h"
+#include "security/ModuleUseGate.h"
 #include "security/SqlCipherStore.h"
 #include "security/TrustStore.h"
 #include "security/UserDatabase.h"
@@ -220,126 +221,14 @@ public:
 
 // 策略文件：谁允许出网。只写"通道 → 布尔"，代理负责执行。
 // 先写文件再拉进程——代理读不到文件时会全拒（fail-closed）。
-// 设备页目录（share/orange-pi-terminal/pages/<目录>/）的发现。
-//
-// 约定（见 docs/DEVICE_PAGES.md）：一个目录就是一个可插拔的「设备页」，
-// 里面有 page（QML）、channel.json（adapter 名称 + 通道参数 + 命令映射），
-// 以及可选的设备侧 worker。宿主启动时扫一遍，之后模块只要在 attach 时
-// 自报 business_adapter 就能被装配上——加模块不需要改宿主。
-QString TerminalApplication::devicePageRoot() const
-{
-    // 安装布局：<prefix>/bin/orange_pi_terminal → <prefix>/share/orange-pi-terminal/pages。
-    // 构建树里没有 share/ 是正常的（页面已改由插件包提供，见 CMakeLists 里
-    // 「不再有独立的 pages/ 目录」），所以这里按候选顺序找第一个存在的目录，
-    // 而不是把安装路径当成硬预期。
-    const QString exeDir = QCoreApplication::applicationDirPath();
-    const QString installed = QDir::cleanPath(
-        exeDir + QStringLiteral("/../share/orange-pi-terminal/pages"));
-
-    const QStringList candidates{
-        // 安装布局：<prefix>/bin → <prefix>/share；构建树里 build-* 位于源码根
-        // 下时，这一项同时就是 <源码根>/share/orange-pi-terminal/pages。
-        installed,
-        // 源码根再退一级：构建目录不在源码树里时，<源码根>/../share 是唯一能找到
-        // 源码树 pages/ 的位置。
-        QDir::cleanPath(exeDir + QStringLiteral("/../../share/orange-pi-terminal/pages")),
-    };
-    for (const QString &candidate : candidates) {
-        if (QDir(candidate).exists()) return candidate;
-    }
-    // 都没找到：返回安装布局路径，由调用方打 qInfo（构建树里属正常）。
-    return installed;
-}
-
-void TerminalApplication::scanDevicePages()
-{
-    devicePages_.clear();
-    const QDir root(devicePageRoot());
-    if (!root.exists()) {
-        // 构建树里没有安装布局的 share/ 属正常情况，不是错误；部署后若仍缺，
-        // 才说明打包漏了设备页，日志里的路径用于定位。
-        qInfo().noquote() << i18n::t(QStringLiteral("device pages: 目录不存在（构建树里属正常，设备页现在由插件包提供），设备直连模块将没有界面:"))
-                          << root.path();
-        return;
-    }
-    const auto entries = root.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
-    for (const QString &name : entries) {
-        const QString dir = root.filePath(name);
-        QFile spec(dir + QStringLiteral("/channel.json"));
-        if (!spec.open(QIODevice::ReadOnly)) continue;
-        const QJsonObject json = QJsonDocument::fromJson(spec.readAll()).object();
-        spec.close();
-        if (json.value(QStringLiteral("schema")).toString() != QLatin1String("device-page-v1"))
-            continue;
-        DevicePage page;
-        page.adapter = json.value(QStringLiteral("adapter")).toString();
-        if (page.adapter.isEmpty()) continue;
-        page.directory = dir;
-        page.title = json.value(QStringLiteral("title")).toString(name);
-        page.icon = json.value(QStringLiteral("icon")).toString(QStringLiteral("extension"));
-        page.page = json.value(QStringLiteral("page")).toString(QStringLiteral("ModulePage.qml"));
-        const QJsonObject channel = json.value(QStringLiteral("channel")).toObject();
-        page.program = channel.value(QStringLiteral("program")).toString(QStringLiteral("python3"));
-        page.script = channel.value(QStringLiteral("script")).toString();
-        page.deviceFileName = channel.value(QStringLiteral("device_file")).toString();
-        page.recordDir = channel.value(QStringLiteral("record_dir")).toString();
-        page.schema = json.value(QStringLiteral("data_schema")).toObject();
-        if (!QFile::exists(dir + QLatin1Char('/') + page.page)) {
-            qWarning().noquote() << i18n::t(QStringLiteral("device page: 目录里没有页面文件，跳过:")) << dir << page.page;
-            continue;
-        }
-        devicePages_.append(page);
-        qInfo().noquote() << "device page:" << page.adapter << "->" << dir;
-    }
-}
-
-// 按 instance 拿（或建）一个设备通道。通道是宿主持有的 QObject，生命周期
-// 覆盖整个进程：设备掉线后通道自己按秒重试，不必跟着会话销毁重建。
-//
-// A 阶段改造：原来这里 QProcess 拉起 Python worker，现在直接用进程内的
-// HttpDeviceClient（QSslSocket + 证书指纹钉扎）。配对文件只提供四要素：
-// host / port / pin_sha256 / token。
-QObject *TerminalApplication::deviceChannelFor(const QString &instance, const DevicePage &page)
-{
-    if (auto *existing = deviceChannels_.value(instance)) return existing;
-    auto *channel = new IRController(false, &modulePageHost_);
-    deviceChannels_.insert(instance, channel);
-
-    if (page.deviceFileName.isEmpty()) {
-        qWarning().noquote() << i18n::t(QStringLiteral("device channel: channel.json 没声明 device_file:")) << page.adapter;
-        return channel;
-    }
-    // 配对文件在用户配置目录里（provision 后由宿主写入），不在安装目录。
-    const QString device = QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation)
-        + QLatin1Char('/') + page.deviceFileName;
-    QFile pairing(device);
-    if (!pairing.open(QIODevice::ReadOnly)) {
-        qInfo().noquote() << i18n::t(QStringLiteral("device channel: 还没有配对文件，模块保持离线:")) << device;
-        return channel;
-    }
-    const QJsonObject json = QJsonDocument::fromJson(pairing.readAll()).object();
-    pairing.close();
-    const QString host = json.value(QStringLiteral("host")).toString();
-    const quint16 port = quint16(json.value(QStringLiteral("port")).toInt(8443));
-    const QString pin = json.value(QStringLiteral("pin_sha256")).toString();
-    const QString token = json.value(QStringLiteral("token")).toString();
-    if (host.isEmpty() || pin.isEmpty() || token.isEmpty()) {
-        qWarning().noquote() << i18n::t(QStringLiteral("device channel: 配对文件不完整（host/pin_sha256/token）:")) << device;
-        return channel;
-    }
-    channel->start(host, port, pin, token);
-    qInfo().noquote() << "device channel started (in-process TLS):" << instance << host
-                      << port << "pin=" << pin.left(8) + QStringLiteral("...");
-    return channel;
-}
-
 void TerminalApplication::writeNetPolicy()
 {
     if (proxyPolicyPath_.isEmpty()) {
         // 代理跑在独立 systemd 单元里（独立 UID），读不到本用户 0700 的
         // XDG_RUNTIME_DIR。所以策略放公共运行目录：目录由单元的 ExecStartPre
-        // 以 root 建、属主是终端用户（UID 1000）0755，文件 0644 —— 宿主可写、
-        // 代理可读。注意不能用单元的 RuntimeDirectory=：DynamicUser 下 systemd
+        // 以 root 建、属主是实际终端用户（/etc/orange-pi-terminal/terminal-user）
+        // 0755，文件 0644 —— 宿主可写、代理可读。不写死 UID 1000。
+        // 注意不能用单元的 RuntimeDirectory=：DynamicUser 下 systemd
         // 会在 ExecStartPre 之后把属主改回动态用户，宿主就写不进去了。
         // 目录不在时（开发环境没装单元）退回本用户运行目录。
         const QString shared = QStringLiteral("/run/orpi-net-proxy");
@@ -489,7 +378,9 @@ void DeviceBindingUi::setUser(const QString &userId, bool guest) {
 void DeviceBindingUi::refresh() {
     QVariantList next;
     if (manager_ && !guest_ && !userId_.isEmpty()) {
-        const QList<security::DeviceBinding::PendingRequest> requests = manager_->pendingFor(userId_);
+        // 有效所有者能看到 pending（待审批）与 approved（已批准，可撤销）。
+        // UI 用 status 区分：审批弹窗只展示 pending；设置页展示 approved 供撤销。
+        const QList<security::DeviceBinding::PendingRequest> requests = manager_->requestsFor(userId_);
         for (const auto &request : requests) {
             const QString requester = request.requesterDisplayName.trimmed().isEmpty()
                 ? i18n::t(QStringLiteral("其他用户")) : request.requesterDisplayName.trimmed();
@@ -499,7 +390,9 @@ void DeviceBindingUi::refresh() {
                 {QStringLiteral("moduleId"), request.moduleId},
                 {QStringLiteral("deviceLabel"), deviceLabel(request.deviceUid, request.moduleId)},
                 {QStringLiteral("requesterDisplayName"), requester},
-                {QStringLiteral("createdMs"), request.createdMs}});
+                {QStringLiteral("createdMs"), request.createdMs},
+                {QStringLiteral("status"), request.status},
+                {QStringLiteral("approved"), request.status == QLatin1String("approved")}});
         }
     }
     pending_ = next;
@@ -542,6 +435,8 @@ void DeviceBindingUi::setMessage(const QString &message)
 void DeviceBindingUi::unbindDevice(const QString &deviceUid)
 {
     if (!manager_ || guest_ || userId_.isEmpty() || deviceUid.isEmpty()) {
+        lastActionError_ = QStringLiteral("NOT_READY");
+        emit lastActionErrorChanged();
         setMessage(i18n::t(QStringLiteral("请先登录后再管理设备")));
         return;
     }
@@ -554,7 +449,7 @@ void DeviceBindingUi::unbindDevice(const QString &deviceUid)
     }
     lastActionError_.clear();
     emit lastActionErrorChanged();
-    setMessage(i18n::t(QStringLiteral("已解除绑定，该设备可以被重新绑定")));
+    setMessage(i18n::t(QStringLiteral("已解除绑定；已批准用户需重新申请后才能使用")));
     refresh();
 }
 
@@ -594,29 +489,49 @@ void DeviceBindingUi::renameDevice(const QString &deviceUid, const QString &labe
 }
 
 void DeviceBindingUi::approveBindingRequest(const QString &requestId) {
-    if (!manager_ || guest_ || requestId.isEmpty()) return;
+    if (!manager_ || guest_ || requestId.isEmpty()) {
+        setMessage(i18n::t(QStringLiteral("请先登录后再审批设备请求")));
+        return;
+    }
     QString error;
     // owner 校验在判定层：这里必须把当前登录身份传下去，不能只靠 UI 不显示按钮。
     if (!manager_->approve(requestId, userId_, &error)) {
         lastActionError_ = error.isEmpty() ? QStringLiteral("APPROVE_FAILED") : error;
         emit lastActionErrorChanged();
+        setMessage(i18n::t(QStringLiteral("审批失败：%1")).arg(lastActionError_));
         return;
     }
     lastActionError_.clear();
     emit lastActionErrorChanged();
+    setMessage(i18n::t(QStringLiteral("已允许该用户使用设备")));
     refresh();
 }
 
 void DeviceBindingUi::rejectBindingRequest(const QString &requestId) {
-    if (!manager_ || guest_ || requestId.isEmpty()) return;
+    if (!manager_ || guest_ || requestId.isEmpty()) {
+        setMessage(i18n::t(QStringLiteral("请先登录后再处理设备请求")));
+        return;
+    }
     QString error;
-    if (!manager_->reject(requestId, userId_, &error)) {
+    // 同一个 QML 入口承载两个语义：pending 请求是「拒绝」，approved 授权是
+    // 「撤销」（撤权后立即阻止新读写/建议，历史保留在个人库）。先查询状态再分派。
+    const QString status = manager_->requestStatus(requestId);
+    const bool ok = status == QLatin1String("approved")
+        ? manager_->revoke(requestId, userId_, &error)
+        : manager_->reject(requestId, userId_, &error);
+    if (!ok) {
         lastActionError_ = error.isEmpty() ? QStringLiteral("REJECT_FAILED") : error;
         emit lastActionErrorChanged();
+        setMessage(status == QLatin1String("approved")
+                       ? i18n::t(QStringLiteral("撤销失败：%1")).arg(lastActionError_)
+                       : i18n::t(QStringLiteral("拒绝失败：%1")).arg(lastActionError_));
         return;
     }
     lastActionError_.clear();
     emit lastActionErrorChanged();
+    setMessage(status == QLatin1String("approved")
+                   ? i18n::t(QStringLiteral("已撤销该用户的设备授权"))
+                   : i18n::t(QStringLiteral("已拒绝该用户的设备请求")));
     refresh();
 }
 
@@ -806,6 +721,33 @@ bool TerminalApplication::initializeSecurityStack(const QCommandLineParser &) {
     // 判定被静默跳过。
     deviceBinding_.setUserService(&userService_);
     connection_.setDeviceBinding(&deviceBinding_);
+    // 访问门控（§4）：把 ModuleUseGate 接到传输层的唯一注入点。传输层把它用于
+    // 数据帧、插件加载、动作、自动 BLE 配对/重连；这里用 Background 目的：
+    // 已批准用户在锁屏时后台采集继续，但未批准/访客/未登录/mustChangePin 仍被拒
+    // （前台页面/数据接口的 SESSION_LOCKED 由 ModuleDataApi/ModulePageHost 判定）。
+    connection_.moduleUseCheck = [this](const QString &deviceUid,
+                                         const QString &instance) -> QString {
+        security::ModuleUseGate gate(&session_, &deviceBinding_);
+        const security::ModuleUseGate::Decision decision = gate.check(
+            deviceUid, 0, instance, security::ModuleUseGate::Purpose::Background);
+        if (decision.allowed()) return {};
+        // 首次绑定候选：设备还没有归属时，已登录非访客用户需要在信任确认前
+        // 完成首次 BLE 配对/LAN 配对与插件包流程；信任确认后 completeFirstBind
+        // 才成为所有者。其余未审批/待审批/已撤销/访客/未登录一律继续拒绝。
+        if (decision.state == security::ModuleUseGate::State::Unbound
+            && !session_.activeUserId().isEmpty() && !session_.isGuest()
+            && deviceBinding_.evaluate(deviceUid, 0, session_.activeUserId(), false).verdict
+                   == security::DeviceBinding::Verdict::FirstBind) {
+            return {};
+        }
+        return decision.errorCode;
+    };
+    // 手动“重新配对”仅允许设备所有者或启用管理员（已批准的其他用户不行）。
+    connection_.bleRepairPermissionCheck = [this](const QString &deviceUid,
+                                                   const QString &) -> bool {
+        if (!session_.loggedIn() || session_.isGuest()) return false;
+        return deviceBinding_.ownersOf(deviceUid).contains(session_.activeUserId());
+    };
     deviceBindingUi_.setManager(&deviceBinding_);
     engine_.rootContext()->setContextProperty("deviceBindingUi", &deviceBindingUi_);
     // §4.5：发现结果只更新 UI 状态，并在同型号会话 data_lost 时触发一次公开的
@@ -824,6 +766,13 @@ bool TerminalApplication::initializeSecurityStack(const QCommandLineParser &) {
         connection_.start(device);
 
     engine_.rootContext()->setContextProperty("connectionManager", &connection_);
+    // 蓝牙后端单例：设置页可用 context property，也可用 Terminal.Native.BluetoothLink。
+    // 模块 BLE 地址集合同时送给 QML 列表过滤与 C++ 动作层过滤。
+    engine_.rootContext()->setContextProperty("bluetoothManager", &BluetoothManager::instance());
+    QObject::connect(&connection_, &ConnectionManager::cardsChanged, &connection_, [this] {
+        BluetoothManager::instance().setModuleAddresses(connection_.moduleBleAddresses());
+    });
+    BluetoothManager::instance().setModuleAddresses(connection_.moduleBleAddresses());
     // 助手「已连接模块」行的小胶囊：按 manifest 的 summary 声明渲染最新落库记录。
     // 卡片变化会触发一次重算（插入/拔出/重连都要立刻反映到界面上）。
     moduleSummary_.setConnectionManager(&connection_);
@@ -932,36 +881,9 @@ void TerminalApplication::initializeSessionServices() {
     });
 }
 
-// 子阶段 3.2：设备直连页面发现、数据通道装配、网络门控注入到各服务、
-// 批量 context property 注册、电量回调、授权变更审计接线。
+// 子阶段 3.2：网络门控注入到各服务、批量 context property 注册、
+// 电量回调、授权变更审计接线。
 void TerminalApplication::initializePagesAndContext() {
-    // 设备直连模块（自带 HTTPS 业务服务端）的页面发现与通道装配。
-    //
-    // 标准模块插件跑在 PrivateNetwork=yes 的 worker 沙箱里没有网络，所以这类
-    // 模块的数据由宿主进程拉起来自的 worker 去取，再经 QProcess 回灌给 QML。
-    // 这里**不认具体模块**：页面目录 pages/<dir>/ 里的 channel.json 声明
-    // 自己对应哪个 adapter、用哪个 worker、有哪些命令；宿主只负责配对与转接。
-    scanDevicePages();
-    connection_.directModuleProvider = [this](const QString &instance, int moduleId,
-                                              const QJsonObject &moduleConfig) {
-        ConnectionManager::DirectModuleParts parts;
-        const QString adapter = DeviceDirectPolicy::adapter(moduleConfig);
-        for (const auto &page : devicePages_) {
-            if (page.adapter != adapter) continue;
-            parts.title = page.title;
-            parts.icon = page.icon;
-            parts.pageUrl = QUrl::fromLocalFile(page.directory + QLatin1Char('/') + page.page)
-                                .toString();
-            parts.model = deviceChannelFor(instance, page);
-            if (!page.schema.isEmpty()) directSchemas_.insert(instance, page.schema);
-            return parts;
-        }
-        // 没有页面目录也能接进来：数据通道可用，只是没有界面。
-        qInfo().noquote() << i18n::t(QStringLiteral("device-direct: 没有匹配的页面目录，adapter=")) << adapter
-                          << "instance=" << instance << "moduleId=" << moduleId;
-        return parts;
-    };
-
     // 音乐服务与浏览器控制器自己不知道设置从哪来，宿主把门控指针交给它们。
     // 浏览器这一路由 Viper 的 RequestInterceptor 兜底：关闭后**所有**请求都被取消，
     // 包括开关关闭前就已经打开、还在跑 XHR 的页面。
@@ -996,11 +918,6 @@ void TerminalApplication::initializePagesAndContext() {
             }
         }
         powerStatus_.update(next);
-        // 设备通道的页面要显示整机电量（模块自己不报电量）。所有通道共用同一份
-        // 桥板读数，避免每个模块各拉一条电池查询。
-        const bool hasBattery = next.hasPercent && next.percent >= 0;
-        for (IRController *channel : deviceChannels_)
-            channel->setHostBattery(hasBattery ? next.percent : -1);
     });
     engine_.rootContext()->setContextProperty("systemTools", &systemTools_);
     engine_.rootContext()->setContextProperty("performanceMonitor", &performanceMonitor_);
@@ -1008,10 +925,6 @@ void TerminalApplication::initializePagesAndContext() {
     engine_.rootContext()->setContextProperty("developerProbe", &developerProbe_);
     engine_.rootContext()->setContextProperty("testRunner", &testRunner_);
     engine_.rootContext()->setContextProperty("machineInfo", &machineInfo_);
-    // 设备直连模块的页面与会话模型不经过 contextProperty 暴露：它们按 instance
-    // 登记进 PageProvider，QML 用与标准模块页完全相同的一条路径打开
-    // （card.page + pageProvider.model(instance)），宿主因此不必为某个模块
-    // 在界面层留分支。
     engine_.rootContext()->setContextProperty("musicService", &musicService_);
     engine_.rootContext()->setContextProperty("viperBrowser", &browserController_);
     engine_.rootContext()->setContextProperty("desktopShell", &desktopShell_);
@@ -1125,6 +1038,15 @@ void TerminalApplication::initializeEdgeAndHypervisor(const QCommandLineParser &
     // HyperVisor：宿主自动拉起/连接；QML 只看建议与状态，不接触数据库。
     hypervisorClient_.setSessionManager(&session_);
     hypervisorClient_.setDatabase(session_.database());
+    hypervisorClient_.setAccessGrantsProvider([this] {
+        return deviceBinding_.hypervisorAccessGrants();
+    });
+    QObject::connect(&deviceBinding_, &security::DeviceBindingManager::pendingChanged,
+                     &hypervisorClient_, &HypervisorClient::refreshAccessGrants);
+    // 管理员增删/禁用与账号切换都会改变有效授权表；hello 会重新下发一次，
+    // 这里再在会话状态变化后补一次（hello 前的调用会被 refreshAccessGrants 忽略）。
+    QObject::connect(&session_, &security::SessionManager::changed,
+                     &hypervisorClient_, &HypervisorClient::refreshAccessGrants);
     hypervisorClient_.setPrivacySettings(&privacySettings_);
     // 方案 §8.3/§8.5：演示环境显式开群体分析并写审计。
     // 必须在 setPrivacySettings 之后：auditRequested 的接收方在 setPrivacySettings 里建立。
@@ -1267,16 +1189,16 @@ void TerminalApplication::initializeOnboardingAndDataWiring(const QCommandLinePa
         return session_.recordObservation(QStringLiteral("module"), value);
     };
     // T-08：刷卡事件接到安全服务，只解析出"该跳到哪个用户的 PIN 页"。
-    // raw UID 不进 QML、不落盘；派生在 C++ 内部完成。
+    // 输入是桥板算好的 UID 索引（不是原始 UID）；原始 UID 不进宿主、不进 QML。
     QObject::connect(&connection_, &ConnectionManager::cardPresented,
-                     &securityService_, [this](const QString &uidHex, int) {
+                     &securityService_, [this](const QString &uidIndexHex) {
         // 绑卡窗口内刷卡 = 绑定到当前用户（D8b），不参与"选用户"。
         if (securityService_.cardBindingWindowOpen()) {
-            securityService_.bindCard(uidHex);
+            securityService_.bindCard(uidIndexHex);
             securityService_.closeCardBindingWindow();
             return;
         }
-        const QVariantMap result = securityService_.resolveCard(uidHex);
+        const QVariantMap result = securityService_.resolveCard(uidIndexHex);
         if (result.value(QStringLiteral("matched")).toBool()) {
             const QString matchedUser = result.value(QStringLiteral("userId")).toString();
             emit securityService_.cardUserSelected(matchedUser);
@@ -1305,12 +1227,25 @@ void TerminalApplication::initializeModuleHostAndAccountWiring() {
         qInfo().noquote() << "module page action:" << instance << action;
         connection_.action(instance, action);
     });
+    // 模块页面打开前的门控（§4）：未审批/无主/已撤销/访客/未登录/锁屏时
+    // 不创建模块页 QML、不注入数据接口；页面只显示状态与申请入口。
+    modulePageHost_.setModuleUseCheck([this](const QString &instance, const QString &) -> QString {
+        QString deviceUid;
+        for (const QVariant &value : connection_.cards()) {
+            const QVariantMap card = value.toMap();
+            if (card.value(QStringLiteral("instance")).toString() == instance) {
+                deviceUid = card.value(QStringLiteral("deviceUid")).toString();
+                break;
+            }
+        }
+        security::ModuleUseGate gate(&session_, &deviceBinding_);
+        return gate.check(deviceUid, 0, instance,
+                          security::ModuleUseGate::Purpose::Foreground).errorCode;
+    });
 
     modulePageHost_.setDataApiFactory([this](const QString &instance) -> QObject * {
         if (!connection_.moduleDataApiFactory) return nullptr;
-        // moduleId 从 module card 反查：QML 的 entry 不保证带 moduleId（v16 修复曾因此失效）。
-        // 设备直连模块同样在 cards() 里（attach 时就建了会话），所以这条反查
-        // 对两类模块都成立，宿主不必按模块名前缀另开一条路。
+        // moduleId 从 module card 反查：QML 的 entry 不保证带 moduleId。
         int moduleId = 0;
         for (const QVariant &value : connection_.cards()) {
             const QVariantMap card = value.toMap();
@@ -1328,17 +1263,19 @@ void TerminalApplication::initializeModuleHostAndAccountWiring() {
     });
     connection_.moduleDataApiFactory = [this](int moduleId, const QString &instance) -> QObject * {
         delete moduleDataApi_;
+        // 设备绑定上下文：按实例反查卡片里的 deviceUid（门控按 deviceUid +
+        // module_instance 授权；不在 factory 签名里就自己从卡片取）。
+        QString deviceUid;
+        for (const QVariant &value : connection_.cards()) {
+            const QVariantMap card = value.toMap();
+            if (card.value(QStringLiteral("instance")).toString() == instance) {
+                deviceUid = card.value(QStringLiteral("deviceUid")).toString();
+                break;
+            }
+        }
         // TerminalApplication 不是 QObject，父对象挂在 modulePageHost_ 上。
         moduleDataApi_ = new ModuleDataApi(moduleId, instance, &modulePageHost_);
         DataSchema schema = connection_.dataSchema(instance);
-        // 设备直连模块没有插件包，ConnectionManager 里也没有它的 profile，
-        // dataSchema() 返回 Missing。用页面目录声明的 data_schema 兜底，
-        // 否则 appData 会以 schemaReady=false 拒绝一切写入，appAdvice 也绑不到
-        // 模块上（建议链路整条断掉）。
-        if (!schema.isValid()) {
-            const QJsonObject declared = directSchemas_.value(instance);
-            if (!declared.isEmpty()) schema = DataSchema::parseManifest(declared);
-        }
         moduleDataApi_->setDataSchema(schema);
         // 方案 §4.2：写库成功后实时转发 record，L2 聚合才有持续输入。
         moduleDataApi_->setRecordSink([this](const QVariantMap &row) {
@@ -1347,6 +1284,8 @@ void TerminalApplication::initializeModuleHostAndAccountWiring() {
         // 方案 §4.4：attachments 由 manifest 声明，宿主据此放开附件目录。
         modulePageHost_.setAttachments(schema.attachments());
         moduleDataApi_->setSessionManager(&session_);
+        moduleDataApi_->setDeviceBinding(&deviceBinding_);
+        moduleDataApi_->setDeviceUid(deviceUid);
         moduleDataApi_->setDatabase(session_.database());
         moduleDataApi_->setRetentionDays(systemTools_.retentionDays());
         moduleDataApi_->pruneRecords(systemTools_.retentionDays());
@@ -1364,6 +1303,11 @@ void TerminalApplication::initializeModuleHostAndAccountWiring() {
                              moduleAdviceApi_, syncAdviceReady);
             syncAdviceReady();
         }
+        // 建议接口按当前页面实例/设备绑定门控（每个模块页加载时更新）。
+        moduleAdviceApi_->setSessionManager(&session_);
+        moduleAdviceApi_->setDeviceBinding(&deviceBinding_);
+        moduleAdviceApi_->setDeviceUid(deviceUid);
+        moduleAdviceApi_->setModuleInstance(instance);
         return moduleDataApi_;
     };
 
@@ -1421,8 +1365,14 @@ void TerminalApplication::initializeModuleHostAndAccountWiring() {
     QObject::connect(&session_, &security::SessionManager::userDeleted,
                      &securityService_, [this](const QString &userId) {
         securityService_.forgetUser(userId);
+        // 删号不只是删 DB/注册表：AppConfig/AppLocalData 下该用户的设置、便签、
+        // 浏览器与模块文件也要清掉（SessionManager 已做；这里补 SystemTools 的
+        // 视角，覆盖运行中仍被 QSettings 持有的页面设置）。
+        systemTools_.removeUserDataRoot(userId);
         // 删号必须同时释放设备归属。注册表若不清理，设备会永久挂在一个不存在
         // 的用户上：其他人的绑定请求永远无人审批，也接不掉 —— 只能靠手工删库。
+        // 新策略：首所有者删除但有启用管理员时设备保留（管理员动态成为审批者），
+        // 待审批请求保留给管理员、已批准请求继续有效；不转移个人数据。
         const int released = deviceBinding_.releaseOwnedDevices(userId);
         if (released > 0) {
             qInfo().noquote() << "device binding: released" << released

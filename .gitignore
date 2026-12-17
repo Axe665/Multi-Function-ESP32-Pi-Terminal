@@ -72,6 +72,7 @@ modules/*/module_manifest.h
 /debian/qt-runtime/
 /debian/orange-pi-terminal/
 /debian/orange-pi-terminal-dev/
+/debian/orange-pi-terminal-headless/
 /debian/.debhelper/
 /debian/debhelper-build-stamp
 /debian/files

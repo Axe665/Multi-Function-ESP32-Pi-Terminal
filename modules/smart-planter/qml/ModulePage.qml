@@ -64,6 +64,13 @@ Rectangle {
     property bool adviceBusy: false
     property string injectStatus: ""
 
+    // 从入口打开建议视图：只展示已有建议/历史，不替用户发起 advice.req。
+    // 真正的生成请求只由用户显式点击「提建议」按钮触发；历史加载仍然可以做。
+    function openAdvice() {
+        showAdvice = true
+        if (typeof appAdvice !== "undefined" && appAdvice && appAdvice.ready)
+            appAdvice.loadHistory()
+    }
     function requestAdviceNow() {
         if (typeof appAdvice === "undefined" || !appAdvice) return
         adviceBusy = true
@@ -341,13 +348,10 @@ Rectangle {
                 }
             }
             MouseArea {
+                objectName: "adviceEntry"
                 anchors.fill: parent
                 cursorShape: Qt.PointingHandCursor
-                onClicked: {
-                    page.showAdvice = true
-                    if (typeof appAdvice !== "undefined" && appAdvice && appAdvice.ready)
-                        page.requestAdviceNow()
-                }
+                onClicked: page.openAdvice()
             }
         }
 
@@ -478,6 +482,7 @@ Rectangle {
             }
             Button {
                 id: adviceButton
+                objectName: "adviceGenerateButton"
                 width: 118; height: 48
                 enabled: typeof appAdvice !== "undefined" && appAdvice && appAdvice.ready && !page.adviceBusy
                 onClicked: page.requestAdviceNow()

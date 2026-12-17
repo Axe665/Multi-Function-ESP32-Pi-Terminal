@@ -2,6 +2,8 @@
 #include "core/ModuleDataApi.h"
 #include "security/AuditLog.h"
 #include "security/Backup.h"
+#include "security/DeviceBinding.h"
+#include "security/SessionManager.h"
 #include "security/SqlCipherStore.h"
 #include "security/UserDatabase.h"
 
@@ -14,6 +16,8 @@
 #include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QtTest>
+
+#include <memory>
 
 using namespace security;
 
@@ -92,15 +96,49 @@ const char *legacySampleSql()
 
 }  // namespace
 
+namespace {
+// 访问门控夹具（§4）：ModuleDataApi 全部读写都要过 ModuleUseGate；本测试只
+// 验证记录/限流/迁移逻辑，因此给 "usera" 一个已批准的设备上下文（实例留空
+// 表示旧调用方不限定实例）。
+struct RecordsAccess {
+    QTemporaryDir dir;
+    UserDatabase db;
+    SessionManager session{nullptr, nullptr};
+    DeviceBindingManager binding;
+    QString deviceUid = QStringLiteral("0123456789abcdef0123456789abcdef");
+    RecordsAccess()
+        : db(dir.path() + QStringLiteral("/access-db")),
+          binding(QDir(dir.path()).filePath(QStringLiteral("device-registry.db")))
+    {
+        db.openForSession(QStringLiteral("usera"), keyOf('a'));
+        session.begin(QStringLiteral("usera"), keyOf('a'), false);
+        binding.setUserDatabase(&db);
+        binding.bindFirst(deviceUid, 83, QStringLiteral("usera"), QStringLiteral("Owner"), false);
+    }
+};
+}  // namespace
+
 class ModuleRecordsTest final : public QObject
 {
     Q_OBJECT
 
 private:
     QTemporaryDir dir_;
+    std::unique_ptr<RecordsAccess> access_;
+    void grantApi(ModuleDataApi *api)
+    {
+        api->setSessionManager(&access_->session);
+        api->setDeviceBinding(&access_->binding);
+        api->setDeviceUid(access_->deviceUid);
+    }
 
 private slots:
-    void initTestCase() { QVERIFY(dir_.isValid()); }
+    void initTestCase()
+    {
+        QVERIFY(dir_.isValid());
+        access_ = std::make_unique<RecordsAccess>();
+    }
+    void cleanupTestCase() { access_.reset(); }
 
     void queryModuleRecordsAcceptsAllRecords()
     {
@@ -130,6 +168,7 @@ private slots:
 
         ModuleDataApi api(83, QStringLiteral("bp-1"));
         api.setDatabase(&db);
+        grantApi(&api);
         api.setDataSchema(DataSchema::parseManifest(manifest()));
 
         const qint64 now = QDateTime::currentMSecsSinceEpoch();
@@ -171,6 +210,7 @@ private slots:
         QVERIFY(db.openForSession(QStringLiteral("usera"), keyOf('g')));
         ModuleDataApi api(83, QStringLiteral("bp-1"));
         api.setDatabase(&db);
+        grantApi(&api);
         api.setDataSchema(DataSchema::parseManifest(manifest()));
 
         const QVariantList good{
@@ -202,6 +242,7 @@ private slots:
         QVERIFY(db.openForSession(QStringLiteral("usera"), keyOf('b')));
         ModuleDataApi api(83, QStringLiteral("bp-1"));
         api.setDatabase(&db);
+        grantApi(&api);
         api.setDataSchema(DataSchema::parseManifest(manifest()));
 
         const QVariantMap unknown = api.append(QStringLiteral("measurement.blood_pressure"),
@@ -225,6 +266,7 @@ private slots:
         QVERIFY(db.openForSession(QStringLiteral("usera"), keyOf('c')));
         ModuleDataApi api(80, QStringLiteral("inst-1"));
         api.setDatabase(&db);
+        grantApi(&api);
 
         QVERIFY(api.appendSample({{QStringLiteral("temperature_c"), 22.5},
                                   {QStringLiteral("source"), QStringLiteral("device.auto")}}));
@@ -323,6 +365,7 @@ private slots:
             QVERIFY(db.openForSession(QStringLiteral("userb"), keyOf('f')));
             ModuleDataApi api(83, QStringLiteral("bp-1"));
             api.setDatabase(&db);
+            grantApi(&api);
             api.setDataSchema(DataSchema::parseManifest(manifest()));
             QVERIFY(api.append(QStringLiteral("measurement.blood_pressure"),
                                {{QStringLiteral("systolic"), 130},
@@ -356,6 +399,7 @@ private slots:
 
         ModuleDataApi api(83, QStringLiteral("bp-1"));
         api.setDatabase(&db);
+        grantApi(&api);
         api.setDataSchema(DataSchema::parseManifest(manifest()));
         QVERIFY(api.append(QStringLiteral("measurement.blood_pressure"),
                            {{QStringLiteral("systolic"), 120},
@@ -383,6 +427,7 @@ private slots:
         QVERIFY(db.openForSession(QStringLiteral("usera"), keyOf('z')));
         ModuleDataApi api(83, QStringLiteral("bp-1"));
         api.setDatabase(&db);
+        grantApi(&api);
         api.setDataSchema(DataSchema::parseManifest(manifest()));
 
         db.setExternalWritesBlocked(true);
@@ -408,6 +453,7 @@ private slots:
         QVERIFY(db.openForSession(QStringLiteral("usera"), keyOf('e')));
         ModuleDataApi api(83, QStringLiteral("bp-1"));
         api.setDatabase(&db);
+        grantApi(&api);
         api.setDataSchema(DataSchema::parseManifest(manifest()));
 
         const qint64 now = QDateTime::currentMSecsSinceEpoch();
@@ -629,6 +675,7 @@ private slots:
         QVERIFY(db.openForSession(QStringLiteral("usera"), keyOf('h')));
         ModuleDataApi api(83, QStringLiteral("bp-1"));
         api.setDatabase(&db);
+        grantApi(&api);
         api.setDataSchema(DataSchema::parseManifest(manifest()));
         const qint64 now = QDateTime::currentMSecsSinceEpoch();
         const auto fields = [now](int i) {
@@ -661,6 +708,7 @@ private slots:
         // 同 module_id 的另一个实例共用配额（这是"按模块计"而不是"按实例计"）。
         ModuleDataApi sameModule(83, QStringLiteral("bp-2"));
         sameModule.setDatabase(&db);
+        grantApi(&sameModule);
         sameModule.setDataSchema(DataSchema::parseManifest(manifest()));
         const QVariantMap shared = sameModule.append(QStringLiteral("measurement.blood_pressure"),
                                                      fields(101));
@@ -670,6 +718,7 @@ private slots:
         // 另一个模块不受牵连：限流 scope 必须是 module_id。
         ModuleDataApi otherModule(84, QStringLiteral("bp-1"));
         otherModule.setDatabase(&db);
+        grantApi(&otherModule);
         otherModule.setDataSchema(DataSchema::parseManifest(manifest()));
         const QVariantMap allowed = otherModule.append(QStringLiteral("measurement.blood_pressure"),
                                                        fields(102));
@@ -688,6 +737,7 @@ private slots:
         QVERIFY(db.openForSession(QStringLiteral("usera"), keyOf('k')));
         ModuleDataApi api(83, QStringLiteral("bp-1"));
         api.setDatabase(&db);
+        grantApi(&api);
         const DataSchema schema = DataSchema::parseManifest(manifestWithKvKeys());
         QVERIFY2(schema.isValid(), qPrintable(schema.errorString()));
         api.setDataSchema(schema);

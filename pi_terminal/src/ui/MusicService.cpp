@@ -15,6 +15,7 @@
 #include <QTcpSocket>
 #include <QTimer>
 #include "core/NetworkGate.h"
+#include "net/NetChannels.h"
 #include "i18n/Translations.h"
 
 #include <QNetworkRequest>
@@ -95,10 +96,13 @@ void MusicService::ensureService(std::function<void(QString)> callback, int atte
         if (*done) return;
         *done = true; socket->deleteLater(); callback({});
     });
+    // 首次启动要 Node 加载两百多个模块；Pi 3B（尤其欠压降频时）实测可超过 10 s，
+    // 旧上限 50×200 ms 太紧，会在 API 即将监听前误报“启动超时”。这里给 30 s；
+    // 进程已退出时下面仍会提前返回，不会让真正的缺包/崩溃等满 30 s。
     QTimer::singleShot(200, socket, [this, socket, done, callback, attempts] {
         if (*done) return;
         *done = true; socket->abort(); socket->deleteLater();
-        if (attempts >= 50) { callback(i18n::t(QStringLiteral("本机音乐 API 启动超时，请检查安装"))); return; }
+        if (attempts >= 150) { callback(i18n::t(QStringLiteral("本机音乐 API 启动超时，请检查安装"))); return; }
         if (service_.state() == QProcess::NotRunning) {
             if (attempts > 0) { callback(i18n::t(QStringLiteral("本机音乐 API 已退出，请运行音乐依赖安装脚本"))); return; }
             const auto node = QStandardPaths::findExecutable("node");
@@ -155,6 +159,13 @@ void MusicService::request(const QString &path, const QMap<QString, QString> &pa
     for (auto it = params.cbegin(); it != params.cend(); ++it) query.addQueryItem(it.key(), it.value());
     // Login credentials are sent in a POST body, not URL/logs.
     if (!cookie_.isEmpty()) query.addQueryItem("cookie", cookie_);
+    // 本机 API 进程也在终端的 app.slice 里：直连公网会被 nftables 出站规则拦掉。
+    // 它自己的 util/request.js 没有读 HTTP(S)_PROXY，而是通过 query.proxy 给 axios
+    // 建 tunnel agent（见 node_modules/@neteaseapireborn/api/util/request.js）；
+    // 因此本地 API 的每个请求都把音乐通道代理传进去。远端 API 不传本机代理。
+    if (localService())
+        query.addQueryItem(QStringLiteral("proxy"),
+                           QStringLiteral("http://127.0.0.1:%1").arg(NetChannels::MusicPort));
     request.setUrl(url);
     request.setHeader(QNetworkRequest::ContentTypeHeader, "application/x-www-form-urlencoded");
     request.setTransferTimeout(12000);

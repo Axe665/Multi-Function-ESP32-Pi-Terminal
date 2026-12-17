@@ -42,20 +42,44 @@ menu "Pi module data service"
     config APP_PI_DATA_BLE_NAME
         string "BLE GAP device name"
         default "POGO_DEVICE_TEST"
+        help
+            fixed_ble 与双模固件启动 NimBLE 时使用的 GAP 名，同时也是
+            module-transport-v1 帧里上报的 ble_name。
 
     choice APP_PI_TRANSPORT_MODE
         prompt "Transport mode announced to the host during LinkIt handshake"
-        default APP_PI_TRANSPORT_LAN
+        default APP_PI_TRANSPORT_FIXED_HOTSPOT_LAN
 
-        config APP_PI_TRANSPORT_BLE
-            bool "BLE-only business data"
+        config APP_PI_TRANSPORT_FIXED_HOTSPOT_LAN
+            bool "fixed_hotspot_lan: LAN-only business data"
+            help
+                LAN-only：只启动 LAN 业务服务（TLS + mDNS），不编译 NimBLE。
+                firmware-build.sh 的 LAN 模式会写 CONFIG_BT_ENABLED=n 并
+                移除所有 BLE 源码，镜像里不应出现任何 BLE/NimBLE 符号。
 
-        config APP_PI_TRANSPORT_LAN
-            bool "LAN-only business data"
+        config APP_PI_TRANSPORT_FIXED_BLE
+            bool "fixed_ble: BLE-only business data"
+            help
+                BLE-only：只启动 BLE GATT 业务服务（start_ble_only）。WiFi 仅用于
+                未配对时的临时 LAN 配对入口，以及可选的 hotspot HTTP 插件包通道。
+                宿主插件包通道按契约默认 hotspot_lan。
+
+        config APP_PI_TRANSPORT_DUAL_BLE_FIRST
+            bool "dual_ble_first: LAN + BLE, host prefers BLE"
+            help
+                双模：同时启动 LAN 业务服务与 BLE GATT。宿主优先 BLE，链路故障
+                时回退 LAN；每次切换都必须重新认证。插件包走 data。
+
+        config APP_PI_TRANSPORT_DUAL_LAN_FIRST
+            bool "dual_lan_first: LAN + BLE, host prefers LAN"
+            help
+                双模：同时启动 LAN 业务服务与 BLE GATT。宿主优先 LAN，链路故障
+                时回退 BLE；每次切换都必须重新认证。插件包走 data。
     endchoice
 
     choice APP_PI_PACKAGE_TRANSPORT
         prompt "Signed plugin package path announced to the host"
+        default APP_PI_PACKAGE_HOTSPOT_HTTP if APP_PI_TRANSPORT_FIXED_BLE
         default APP_PI_PACKAGE_DATA
 
         config APP_PI_PACKAGE_DATA
@@ -63,7 +87,11 @@ menu "Pi module data service"
 
         config APP_PI_PACKAGE_HOTSPOT_HTTP
             bool "BLE business data, hotspot HTTP package"
-            depends on APP_PI_TRANSPORT_BLE
+            depends on APP_PI_TRANSPORT_FIXED_BLE
+            help
+                仅 fixed_ble 可选：业务会话仍走 BLE，插件包经临时热点 HTTP
+                （端口为 APP_PI_DATA_PORT + 1）由宿主下载。双模与 LAN-only
+                的插件包固定走 data。
     endchoice
 
 endmenu

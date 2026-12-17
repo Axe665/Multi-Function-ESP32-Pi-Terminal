@@ -21,4 +21,3 @@ esp_err_t rc522_open(rc522_t *reader, int ss, int sck, int mosi, int miso, int r
 esp_err_t rc522_reset(rc522_t *reader);
 /* present is true for an RF response even if UID selection fails/collides. */
 esp_err_t rc522_poll(rc522_t *reader, rc522_uid_t *uid, bool *present);
-bool rc522_uid_hex(const rc522_uid_t *uid, char *output, size_t capacity);

@@ -526,7 +526,7 @@ bool HypervisorEngine::configureIdentity(const QString &stateDir, QString *error
     loadNightUsers();
     // 方案 §4.3：模型层可选；缺模型只告警，不影响规则路径。
     const QString modelsDir = qEnvironmentVariable("ORPI_HV_MODELS_DIR").trimmed().isEmpty()
-        ? QStringLiteral("/usr/share/orange-pi-terminal/models/shared_student")
+        ? QStringLiteral("/opt/orange-pi-terminal/share/orange-pi-terminal/models/shared_student")
         : qEnvironmentVariable("ORPI_HV_MODELS_DIR").trimmed();
     QString modelError;
     if (model_.load(modelsDir + QStringLiteral("/shared_student_int8.orpi"),
@@ -765,6 +765,8 @@ void HypervisorEngine::registerSubject(const QString &subject, const QString &us
 {
     if (subject.isEmpty() || userId.isEmpty()) return;
     // 只留 userId 的二次摘要（SHA-256 前 8 字节），不存明文，碰撞检测同样有效。
+    // 仅内存保存 subject→userId，供夜间自动建议向访问策略查询审批；不落盘。
+    userIdBySubject_.insert(subject, userId);
     const QByteArray fingerprint =
         QCryptographicHash::hash(userId.toUtf8(), QCryptographicHash::Sha256).left(8);
     const auto it = subjectFingerprints_.constFind(subject);
@@ -777,6 +779,96 @@ void HypervisorEngine::registerSubject(const QString &subject, const QString &us
         quality_.subjectCollisions += 1;
         qWarning().noquote() << "hv subject collision: prefix maps to a second user";
     }
+}
+
+QString HypervisorEngine::accessError(const QString &userKey, const QString &userId,
+                                      int moduleId, const QString &moduleInstance) const
+{
+    if (accessPolicy_) return accessPolicy_(userKey, userId, moduleId, moduleInstance).trimmed();
+    if (!accessPolicyFromHost_) return {};
+    // 主机通过 access.set 推送的授权表：按 userId + module_id + module_instance。
+    // 夜间自动建议只带 userKey，用会话期间登记的内存映射找回 userId；找不到就
+    // fail-closed（重启后该用户尚未登录过，无法确认审批状态）。
+    QString principal = userId;
+    if (principal.isEmpty()) principal = userIdBySubject_.value(userKey);
+    if (principal.isEmpty()) return QStringLiteral("MODULE_ACCESS_UNBOUND");
+    const auto grants = accessGrants_.constFind(principal);
+    if (grants == accessGrants_.constEnd())
+        return QStringLiteral("MODULE_ACCESS_NOT_APPROVED");
+    const QString module = QString::number(moduleId);
+    if (grants->contains(module + QLatin1Char('|') + moduleInstance)
+        || grants->contains(module + QLatin1Char('|')))
+        return {};
+    return QStringLiteral("MODULE_ACCESS_NOT_APPROVED");
+}
+
+QJsonObject HypervisorEngine::accessSet(const QJsonObject &params, Session *session)
+{
+    if (!session || !session->bound)
+        return ipc::failure(QString(), QStringLiteral("NO_SESSION"), QStringLiteral("hello required"));
+    const QJsonValue grantsValue = params.value(QStringLiteral("grants"));
+    if (!grantsValue.isArray())
+        return ipc::failure(QString(), QStringLiteral("INVALID_ARGUMENT"),
+                            QStringLiteral("grants must be an array"));
+    const QJsonArray grantsArray = grantsValue.toArray();
+    if (grantsArray.size() > 4096)
+        return ipc::failure(QString(), QStringLiteral("INVALID_ARGUMENT"),
+                            QStringLiteral("too many grants"));
+    QHash<QString, QSet<QString>> next;
+    int users = 0;
+    int entries = 0;
+    for (const QJsonValue &value : grantsArray) {
+        if (!value.isObject())
+            return ipc::failure(QString(), QStringLiteral("INVALID_ARGUMENT"),
+                                QStringLiteral("grant must be an object"));
+        const QJsonObject grant = value.toObject();
+        const QString userId = grant.value(QStringLiteral("user_id")).toString().trimmed();
+        const int moduleId = grant.value(QStringLiteral("module_id")).toInt();
+        const QString instance = grant.value(QStringLiteral("instance")).toString().trimmed();
+        if (userId.isEmpty() || userId.size() > 128 || moduleId <= 0 || moduleId > 255
+            || (!instance.isEmpty() && !kInstanceRe.match(instance).hasMatch()))
+            return ipc::failure(QString(), QStringLiteral("INVALID_ARGUMENT"),
+                                QStringLiteral("invalid grant"));
+        auto &bucket = next[userId];
+        if (bucket.isEmpty()) ++users;
+        bucket.insert(QString::number(moduleId) + QLatin1Char('|') + instance);
+        ++entries;
+    }
+    accessGrants_ = next;
+    accessPolicyFromHost_ = true;
+    return ipc::success(QString(), QJsonObject{
+        {QStringLiteral("users"), users},
+        {QStringLiteral("grants"), entries},
+    });
+}
+
+FeatureSnapshot HypervisorEngine::filterSnapshotForAccess(const QString &userKey,
+                                                          const QString &userId,
+                                                          const FeatureSnapshot &snapshot,
+                                                          const QString &requiredInstance,
+                                                          QString *firstError) const
+{
+    if (!accessPolicy_ && !accessPolicyFromHost_ && requiredInstance.isEmpty()) return snapshot;
+    FeatureSnapshot out;
+    out.userKey = snapshot.userKey;
+    out.generatedAtMs = snapshot.generatedAtMs;
+    for (const MetricFeature &metric : snapshot.metrics) {
+        // 按设备实例限定：advise/record 的自动建议只使用该实例的特征，避免
+        // 同一 module_id 的其它实例（可能已撤销授权）数据混入。
+        if (!requiredInstance.isEmpty() && !metric.moduleInstance.isEmpty()
+            && metric.moduleInstance != requiredInstance)
+            continue;
+        if (accessPolicy_ || accessPolicyFromHost_) {
+            const QString error = accessError(userKey, userId, metric.moduleId,
+                                              metric.moduleInstance);
+            if (!error.isEmpty()) {
+                if (firstError && firstError->isEmpty()) *firstError = error;
+                continue;
+            }
+        }
+        out.metrics.append(metric);
+    }
+    return out;
 }
 
 void HypervisorEngine::resetQualityCounters()
@@ -941,6 +1033,12 @@ QJsonObject HypervisorEngine::record(const QJsonObject &params, Session *session
         return reject(QStringLiteral("INVALID_ARGUMENT"), QStringLiteral("invalid module_id"));
     if (!kInstanceRe.match(input.moduleInstance).hasMatch())
         return reject(QStringLiteral("INVALID_ARGUMENT"), QStringLiteral("invalid instance"));
+    // 访问门控（§4）：未获批准/已撤销/无主的设备实例不得写入特征库或产出自动建议。
+    // 策略按 userKey + userId + module_id + module_instance 判定，不只 module_id。
+    const QString recordAccess = accessError(session->userKey, session->userId,
+                                              input.moduleId, input.moduleInstance);
+    if (!recordAccess.isEmpty())
+        return reject(recordAccess, QStringLiteral("module access denied"));
     // 方案 §4.1：kind 与 schema_version 必须随记录上报，daemon 侧再验一次。
     input.kind = params.value(QStringLiteral("kind")).toString(QStringLiteral("sample"))
                      .trimmed().toLower();
@@ -1026,7 +1124,10 @@ QJsonObject HypervisorEngine::record(const QJsonObject &params, Session *session
                        {QStringLiteral("metrics"), QJsonArray::fromStringList(ingested.metrics)},
                        {QStringLiteral("inserted"), ingested.inserted},
                        {QStringLiteral("duplicates"), ingested.duplicates}};
-    const FeatureSnapshot snapshot = store_.snapshotForModule(session->userKey, input.moduleId, nowMs);
+    FeatureSnapshot snapshot = store_.snapshotForModule(session->userKey, input.moduleId, nowMs);
+    QString recordPolicyError;
+    snapshot = filterSnapshotForAccess(session->userKey, session->userId, snapshot,
+                                       input.moduleInstance, &recordPolicyError);
     // 方案 §4.3 + 端侧性能约束：record 路径只跑规则；
     // 本地模型只在用户点「提建议」时经 advise 触发，避免 Pi 3B 被推理拖垮。
     const QVector<AdviceItem> items = rules_.evaluate(snapshot, input.moduleId, nowMs, session->locale, true);
@@ -1123,7 +1224,9 @@ void HypervisorEngine::setNightUserKeys(const QStringList &userIds)
     }
     for (const QString &userId : userIds) {
         const QString key = identity_.subjectFor(userId);
-        if (key.isEmpty() || nightUserKeys_.contains(key)) continue;
+        if (key.isEmpty()) continue;
+        userIdBySubject_.insert(key, userId);
+        if (nightUserKeys_.contains(key)) continue;
         nightUserKeys_.append(key);
         if (nightUserKeys_.size() >= 32) break;   // 防御上限
     }
@@ -1216,64 +1319,94 @@ void HypervisorEngine::tickNightAdvice(qint64 nowMs)
 
     bool produced = false;
     for (const QString &userKey : targets) {
-        const FeatureSnapshot snapshot = store_.snapshotForModule(userKey, 0, nowMs);
-        const QVector<AdviceItem> items =
-            rules_.evaluate(snapshot, 0, nowMs, QStringLiteral("zh"), false, {});
-        if (items.isEmpty()) continue;
-        const QString text = items.first().text;
-        const QString risk = items.first().risk;
-        const int moduleId =
-            snapshot.metrics.isEmpty() ? 0 : snapshot.metrics.first().moduleId;
-        // 同一条文案对同一用户 6 小时内不重复（夜里反复打扰）。
-        const qint64 lastResult = lastNightResultMsByUser_.value(userKey, 0);
-        if (text == lastNightTextByUser_.value(userKey) && lastResult > 0
-            && nowMs - lastResult < 6LL * 60 * 60 * 1000) {
-            continue;
+        FeatureSnapshot snapshot = store_.snapshotForModule(userKey, 0, nowMs);
+        if (accessPolicy_ || accessPolicyFromHost_) {
+            // 夜间没有登录会话：用内存里的 subject→userId（重启后可能为空）让
+            // 策略按当前审批状态判定；被撤销/未批准的实例不产出自动建议。
+            const QString userId = userIdBySubject_.value(userKey);
+            snapshot = filterSnapshotForAccess(userKey, userId, snapshot, QString(), nullptr);
+            if (snapshot.metrics.isEmpty()) continue;
         }
-        lastNightTextByUser_.insert(userKey, text);
-        lastNightResultMsByUser_.insert(userKey, nowMs);
+        QVector<AdviceItem> items =
+            rules_.evaluate(snapshot, 0, nowMs, QStringLiteral("zh"), false, {});
+        // 夜间也跑本地小模型判定（shared_student / trend-mlp），
+        // 不再只有规则；模型可用时 result.risk/confidence 来自模型。
+        const QVector<AdviceItem> modelItems = modelAdvice(snapshot, 0, nowMs, items, nullptr);
+        items += modelItems;
+        if (items.isEmpty()) continue;
 
-        // v2.3：建议历史迁用户库后，设备库 advice 表停写。夜间推理在未登录时
-        // 无法访问用户库，先写暂存；宿主登录后取走（advice.staging）写进用户库。
-        AdviceItem stored;
-        stored.text = text;
-        stored.risk = risk;
-        stored.confidence = 0.6;
-        stored.ruleId = QStringLiteral("night.auto");
-        if (analytics_.isOpen())
-            analytics_.insertStagingAdvice(userKey, moduleId, stored,
-                                           QStringLiteral("rule"), nowMs);
+        // 一个用户可能同时命中多个模块（盆栽 80 / 护栏 81）。旧实现只发
+        // items.first()，双模块夜里永远只看到一条；这里每个模块各取第一条。
+        QMap<int, AdviceItem> perModule;
+        for (const AdviceItem &item : items) {
+            int itemModuleId = 0;
+            for (const MetricFeature &metric : snapshot.metrics) {
+                if (metric.metric == item.metric) { itemModuleId = metric.moduleId; break; }
+            }
+            if (itemModuleId <= 0) continue;
+            if (!perModule.contains(itemModuleId))
+                perModule.insert(itemModuleId, item);
+        }
+        if (perModule.isEmpty()) continue;
 
-        QJsonArray adviceItems;
-        adviceItems.append(QJsonObject{
-            {QStringLiteral("text"), text},
-            {QStringLiteral("risk"), risk},
-            {QStringLiteral("confidence"), 0.6},
-            {QStringLiteral("metric"), QString()},
-            {QStringLiteral("rule_id"), QStringLiteral("night.auto")},
-            {QStringLiteral("generated_at"), static_cast<double>(nowMs)},
-        });
-        const QJsonObject advice{
-            {QStringLiteral("schema"), QStringLiteral("orpi.advice.v1")},
-            {QStringLiteral("module_id"), moduleId},
-            {QStringLiteral("request_id"), ipc::newId()},
-            {QStringLiteral("items"), adviceItems},
-            {QStringLiteral("source"), QStringLiteral("local")},
-            {QStringLiteral("origin"), QStringLiteral("night")},
-            {QStringLiteral("night"), true},
-            {QStringLiteral("generated_at"), static_cast<double>(nowMs)},
-        };
-        qInfo("night advice: broadcast module=%d risk=%s user=%s", moduleId,
-              qPrintable(risk), qPrintable(userKey.left(8)));
-        emit adviceBroadcast(userKey, ipc::success(
-            ipc::newId(),
-            withAck(QJsonObject{
-                {QStringLiteral("status"), QStringLiteral("ok")},
+        for (auto it = perModule.constBegin(); it != perModule.constEnd(); ++it) {
+            const int moduleId = it.key();
+            const AdviceItem &item = it.value();
+            const QString dedupeKey = userKey + QLatin1Char('|') + QString::number(moduleId);
+            const qint64 lastResult = lastNightResultMsByUser_.value(dedupeKey, 0);
+            if (item.text == lastNightTextByUser_.value(dedupeKey) && lastResult > 0
+                && nowMs - lastResult < 6LL * 60 * 60 * 1000) {
+                continue;
+            }
+            lastNightTextByUser_.insert(dedupeKey, item.text);
+            lastNightResultMsByUser_.insert(dedupeKey, nowMs);
+
+            const double confidence = item.confidence > 0.0 ? item.confidence : 0.6;
+            const QString ruleId = item.ruleId.isEmpty()
+                ? QStringLiteral("night.auto") : item.ruleId;
+            // 夜间推理在未登录时无法访问用户库，先写暂存；宿主登录后取走写用户库。
+            AdviceItem stored;
+            stored.text = item.text;
+            stored.risk = item.risk;
+            stored.confidence = confidence;
+            stored.ruleId = ruleId;
+            stored.metric = item.metric;
+            if (analytics_.isOpen())
+                analytics_.insertStagingAdvice(userKey, moduleId, stored,
+                                               QStringLiteral("rule"), nowMs);
+
+            QJsonArray adviceItems;
+            adviceItems.append(QJsonObject{
+                {QStringLiteral("text"), item.text},
+                {QStringLiteral("risk"), item.risk},
+                {QStringLiteral("confidence"), confidence},
+                {QStringLiteral("metric"), item.metric},
+                {QStringLiteral("rule_id"), ruleId},
+                {QStringLiteral("generated_at"), static_cast<double>(nowMs)},
+            });
+            const QJsonObject advice{
+                {QStringLiteral("schema"), QStringLiteral("orpi.advice.v1")},
+                {QStringLiteral("module_id"), moduleId},
+                {QStringLiteral("request_id"), ipc::newId()},
+                {QStringLiteral("items"), adviceItems},
+                {QStringLiteral("source"), QStringLiteral("local")},
+                {QStringLiteral("origin"), QStringLiteral("night")},
                 {QStringLiteral("night"), true},
-                {QStringLiteral("advice"), advice},
-                {QStringLiteral("edge_reachable"), outboxSender_.mqttSubscribed()},
-            })));
-        produced = true;
+                {QStringLiteral("generated_at"), static_cast<double>(nowMs)},
+            };
+            qInfo("night advice: broadcast module=%d risk=%s user=%s rule=%s",
+                  moduleId, qPrintable(item.risk), qPrintable(userKey.left(8)),
+                  qPrintable(ruleId));
+            emit adviceBroadcast(userKey, ipc::success(
+                ipc::newId(),
+                withAck(QJsonObject{
+                    {QStringLiteral("status"), QStringLiteral("ok")},
+                    {QStringLiteral("night"), true},
+                    {QStringLiteral("advice"), advice},
+                    {QStringLiteral("edge_reachable"), outboxSender_.mqttSubscribed()},
+                })));
+            produced = true;
+        }
     }
     // 必须放在「确认有结果」之后：否则启动早期无数据的那次 tick 会把窗口占满。
     if (produced) lastNightRunMs_ = nowMs;
@@ -1365,6 +1498,13 @@ QJsonObject HypervisorEngine::advise(const QJsonObject &params, Session *session
     const QString record = params.value(QStringLiteral("record")).toString().trimmed();
     if (!record.isEmpty() && (!kRecordRe.match(record).hasMatch() || record.size() > 128))
         return ipc::failure(QString(), QStringLiteral("INVALID_ARGUMENT"), QStringLiteral("invalid record"));
+    // 按设备实例请求建议（可选）：实例授权不同，不能只按 module_id 判定。
+    QString scopeInstance = params.value(QStringLiteral("instance")).toString().trimmed();
+    if (scopeInstance.isEmpty())
+        scopeInstance = params.value(QStringLiteral("module_instance")).toString().trimmed();
+    if (!scopeInstance.isEmpty() && !kInstanceRe.match(scopeInstance).hasMatch())
+        return ipc::failure(QString(), QStringLiteral("INVALID_ARGUMENT"),
+                            QStringLiteral("invalid instance"));
     const qint64 windowMs = static_cast<qint64>(params.value(QStringLiteral("window_ms")).toDouble(0));
     // 方案 §4.5 的请求示例用 7 天窗口（604800000）。规则只定义 5m/1h/24h，
     // 非三档窗口按「参考窗口」处理：接受、但不据此收窄规则。
@@ -1380,7 +1520,12 @@ QJsonObject HypervisorEngine::advise(const QJsonObject &params, Session *session
     AdviceFilter filter;
     filter.windowMs = windowMs;
     filter.recordPrefix = record;
-    const FeatureSnapshot snapshot = store_.snapshotForModule(session->userKey, moduleId, nowMs);
+    FeatureSnapshot snapshot = store_.snapshotForModule(session->userKey, moduleId, nowMs);
+    QString advicePolicyError;
+    snapshot = filterSnapshotForAccess(session->userKey, session->userId, snapshot,
+                                       scopeInstance, &advicePolicyError);
+    if (snapshot.metrics.isEmpty() && !advicePolicyError.isEmpty())
+        return ipc::failure(QString(), advicePolicyError, QStringLiteral("module access denied"));
     QVector<AdviceItem> items =
         rules_.evaluate(snapshot, moduleId, nowMs, session->locale, false, filter);
     const int ruleCount = items.size();
@@ -1884,9 +2029,17 @@ QJsonObject HypervisorEngine::dbGrant(const QJsonObject &params, Session *sessio
     // 方案 §4.2 的“补读/对账”：只读直连拉近 7 天，全部走回填通道进特征库。
     // 方案 §4.2：授权可限定到单个模块（module_id），未指定才回填该用户全部模块。
     const int grantModuleId = params.value(QStringLiteral("module_id")).toInt();
+    // 按设备实例授权（§4）：db.grant 除 module_id 外还可限定 instance；
+    // 回填的每条记录也过访问策略，避免把未批准/已撤销实例的数据灌进特征库。
+    QString grantInstance = params.value(QStringLiteral("instance")).toString().trimmed();
+    if (grantInstance.isEmpty())
+        grantInstance = params.value(QStringLiteral("module_instance")).toString().trimmed();
+    if (!grantInstance.isEmpty() && !kInstanceRe.match(grantInstance).hasMatch())
+        return ipc::failure(QString(), QStringLiteral("INVALID_ARGUMENT"),
+                            QStringLiteral("invalid instance"));
     const ReadOnlyDb::QueryResult rows = grant.db->recordsSince(
         nowMs - 7LL * 24 * 60 * 60 * 1000, nowMs + 5LL * 60 * 1000, 2000,
-        (grantModuleId > 0 && grantModuleId <= 255) ? grantModuleId : 0);
+        (grantModuleId > 0 && grantModuleId <= 255) ? grantModuleId : 0, grantInstance);
     if (!rows.ok) {
         appendAudit(*session, QStringLiteral("db.read"), 0, 0, rows.error, nowMs);
         grant.db->close();
@@ -1904,6 +2057,15 @@ QJsonObject HypervisorEngine::dbGrant(const QJsonObject &params, Session *sessio
             ++quality_.rawFieldBlocked;
             ++skipped;
             lastRejection = QStringLiteral("SCHEMA_RAW_IDENTITY_FIELD");
+            continue;
+        }
+        const QString recordAccess = accessError(session->userKey, session->userId,
+                                                  record.moduleId, record.moduleInstance);
+        if (!recordAccess.isEmpty()) {
+            ++skipped;
+            lastRejection = recordAccess;
+            // 审计只记错误码（不含用户数据）；被撤销/未批准的实例不得回填。
+            qInfo().noquote() << "hv backfill rejected by access policy:" << recordAccess;
             continue;
         }
         const QString rejection = schemaRejection(record);
@@ -2234,17 +2396,21 @@ QJsonObject HypervisorEngine::handle(const QJsonObject &request, Session *sessio
             const bool enabled = params.value(QStringLiteral("enabled")).toBool();
             const int startMin = params.value(QStringLiteral("start_min")).toInt(23 * 60);
             const int endMin = params.value(QStringLiteral("end_min")).toInt(7 * 60);
-            const int users = params.value(QStringLiteral("users")).toInt(1);
-            setNightAdvice(enabled, startMin, endMin);
-            setNightUsers(users);
+            int users = params.value(QStringLiteral("users")).toInt(1);
             // v2.3：管理员指定的用户列表（明文 userId，只在本次调用内换算成假名）。
             // 字段存在但为空数组 = 显式“不指定”，要清回最近登录回退。
-            if (params.contains(QStringLiteral("user_ids"))) {
-                QStringList ids;
+            const bool hasIds = params.contains(QStringLiteral("user_ids"));
+            QStringList ids;
+            if (hasIds) {
                 for (const QJsonValue &v : params.value(QStringLiteral("user_ids")).toArray())
                     ids.append(v.toString());
-                setNightUserKeys(ids);
+                // 兼容只传 user_ids 的旧客户端：勾选了几个人就处理几个人，
+                // 不再因为 users 缺省=1 而只跑第一个。
+                users = qMax(users, static_cast<int>(ids.size()));
             }
+            setNightAdvice(enabled, startMin, endMin);
+            setNightUsers(users);
+            if (hasIds) setNightUserKeys(ids);
             response = ipc::success(QString(), QJsonObject{
                 {QStringLiteral("enabled"), nightAdviceEnabled()},
                 {QStringLiteral("start_min"), startMin},
@@ -2272,6 +2438,10 @@ QJsonObject HypervisorEngine::handle(const QJsonObject &request, Session *sessio
         // 不等下一次 60 s 心跳；不重启 hypervisor（那会打断模块会话）。
         outboxSender_.reconnectMqtt();
         response = ipc::success(responseId, QJsonObject{{QStringLiteral("ok"), true}});
+    } else if (method == QLatin1String("access.set")) {
+        // 主机推送当前审批状态（§4）：由 HypervisorClient 在 hello 后以及设备
+        // 授权变化时发送；覆盖 record/advise/夜间自动建议/db.grant 的访问策略。
+        response = accessSet(params, session);
     } else if (method == QLatin1String("privacy.delete")) {
         response = deleteAnalytics(session, nowMs);
     } else if (method == QLatin1String("privacy.set")) {

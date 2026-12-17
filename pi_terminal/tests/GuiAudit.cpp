@@ -567,7 +567,7 @@ int runGuiAudit(QQuickWindow *window, const QString &outputDirectory) {
         }
         // 设置页分类遍历（只在目标屏 1024×600 做）。之前两个尺寸只是把设置页打开过：
         // 800×480 只验了竖向滚动（见下方 short-screen-scrolled），360×640 只验了大字号，
-        // 13 个分类页从未在这个尺寸下真正打开过一次 —— 分类页里的 binding loop /
+        // 所有分类页从未在这个尺寸下真正打开过一次 —— 分类页里的 binding loop /
         // 布局告警因此一直是审计盲区。这里按分类下标依次打开，告警收集逻辑
         // （文件顶部 QQmlEngine::warnings 的 connect）照常生效：遍历期间出现的告警
         // 会自动进 errors 并落进 layout-report.json 的 errors 数组。
@@ -579,6 +579,14 @@ int runGuiAudit(QQuickWindow *window, const QString &outputDirectory) {
             const int categoryCount = categoryKeys.size();
             check(categoryCount>0,
                   QStringLiteral("settingsCategoryKeys 为空，无法遍历设置分类"));
+            // 蓝牙连接紧跟网络；分类表顺序与 SettingsPage.defaultCategories 同步
+            // 的静态契约在 bluetooth_manager_test 里逐项比较，这里保证真实窗口
+            // 遍历的是同一份 key 表。
+            const int networkIndex = categoryKeys.indexOf(QStringLiteral("network"));
+            const int bluetoothIndex = categoryKeys.indexOf(QStringLiteral("bluetooth"));
+            check(networkIndex >= 0 && bluetoothIndex == networkIndex + 1,
+                  name + QStringLiteral(": 蓝牙分类没有紧跟在网络之后（network=%1 bluetooth=%2）")
+                             .arg(networkIndex).arg(bluetoothIndex));
             const auto categoryLabel=[&](int index) {
                 return index < categoryKeys.size() ? categoryKeys.at(index).toString()
                                                    : QString::number(index);
@@ -722,7 +730,16 @@ int runGuiAudit(QQuickWindow *window, const QString &outputDirectory) {
                   .arg(rotations).arg(blurred).arg(axes));
         capture("touch-swiped");
         carousel->setProperty("currentIndex",0);
-        QTest::qWait(280);   // 等复位动画结束；动画中点击会落在错误坐标
+        // 复位动画时长 240 ms（AppLauncher.qml 的 highlightMoveDuration）。
+        // 固定 280 ms 在 Debug/llvmpipe 或 -j4 负载下可能还没归位，随后点击
+        // 会落到动画中的错误坐标，连带「App did not open」等一串级联失败
+        // （2026-12-17 的 Debug 覆盖率全量跑即如此）。这里等到真正归位再取
+        // 坐标；断言仍要求 files 磁贴可见且能打开，不放宽任何判据。
+        waitUntil([&]{
+            return carousel->property("currentIndex").toInt()==0
+                && !carousel->property("moving").toBool()
+                && std::abs(carousel->property("contentX").toDouble())<0.5;
+        },3000);
         const bool sawTile=launcherEntryVisible(window,"files");
         check(sawTile,"Current 3D card tile not visible after swipe");
         // 合成触摸偶发整段丢失：tap 发出去了但根本没送到 item 上，表现为

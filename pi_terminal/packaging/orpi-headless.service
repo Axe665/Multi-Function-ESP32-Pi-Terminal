@@ -8,7 +8,7 @@ Wants=network.target
 
 [Service]
 Type=simple
-ExecStart=/usr/local/sbin/orpi-headless-mock.sh
+ExecStart=/opt/orange-pi-terminal/libexec/orange-pi-terminal/orpi-headless-mock.sh
 # 无头机是无人值守的数据面：崩了自动重启，但不要无限快速重启拖垮 SD 卡。
 Restart=on-failure
 RestartSec=10

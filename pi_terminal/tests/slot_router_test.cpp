@@ -51,14 +51,20 @@ static void basicBindRoute()
     require(again.verdict == SlotRouter::Verdict::Accepted, "duplicate bind is idempotent");
     require(router.binding(0).boundAt == 1000, "idempotent bind does not rewrite timestamp");
 
-    // 释放后回到 Unbound。
+    // 释放后回到 Unbound。release 不再 retire：同一代次在 detach 后重新插入
+    // 是合法场景，不能再把当前代次判成 STALE_GENERATION。
     require(router.release(kBridgeA, 0, kGen1, 3000).verdict == SlotRouter::Verdict::Accepted,
             "release accepted");
     require(!router.isBound(0), "slot unbound after release");
-    require(router.route(kBridgeA, 0, kDev1, kGen1).verdict == SlotRouter::Verdict::StaleGeneration,
-            "route after release reports stale for the retired generation");
-    require(router.release(kBridgeA, 0, kGen1, 4000).verdict == SlotRouter::Verdict::StaleGeneration,
-            "second release reports stale");
+    require(router.route(kBridgeA, 0, kDev1, kGen1).verdict == SlotRouter::Verdict::Unbound,
+            "route after release reports unbound");
+    require(router.release(kBridgeA, 0, kGen1, 4000).verdict == SlotRouter::Verdict::Unbound,
+            "second release reports unbound");
+    const auto reattach = router.bind(kBridgeA, 0, kDev1, kGen1,
+                                      QStringLiteral("sess-1"), 5000);
+    require(reattach.verdict == SlotRouter::Verdict::Accepted,
+            "same generation may reattach after release");
+    require(router.isBound(0), "slot rebound after reattach");
 }
 
 // ---------------------------------------------------------------------------
@@ -237,18 +243,17 @@ static void retiredHistoryBound()
         QStringLiteral("cccccccccccccccccccccccccccccccc"),
         QStringLiteral("dddddddddddddddddddddddddddddddd"),
     };
+    // release 本身不再 retire；退役历史由“同槽换代次 bind”产生。
     for (int i = 0; i < generations.size(); ++i) {
         require(router.bind(kBridgeA, 0, kDev1, generations.at(i), QStringLiteral("s"), i).verdict
                     == SlotRouter::Verdict::Accepted, "sequential rebind accepted");
-        if (i + 1 < generations.size()) {
-            require(router.release(kBridgeA, 0, generations.at(i), i).verdict
-                        == SlotRouter::Verdict::Accepted, "release previous generation");
-        }
     }
 
     // 最近两个退役代次仍被识别为 Stale。
     require(router.route(kBridgeA, 0, kDev1, generations.at(2)).verdict
                 == SlotRouter::Verdict::StaleGeneration, "recent retired generation is stale");
+    require(router.route(kBridgeA, 0, kDev1, generations.at(1)).verdict
+                == SlotRouter::Verdict::StaleGeneration, "second recent retired generation is stale");
     // 最旧的已被历史淘汰：判成 GenerationMismatch，**仍然是拒绝**。
     const auto old = router.route(kBridgeA, 0, kDev1, generations.at(0));
     require(old.verdict != SlotRouter::Verdict::Accepted, "over-aged generation is still rejected");

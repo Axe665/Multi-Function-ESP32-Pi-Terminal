@@ -1,25 +1,43 @@
 # 桥板固件(S3_PiBridge_LinkIt_Host)与 RC522 NFC 读卡
 
 > 角色：控制桥 ｜ 不是模块 ｜ 目录：`esp/bridge/S3_PiBridge_LinkIt_Host/`
+>
+> 文档入口：[项目文档总索引](../../../docs/README.md) · [NFC UID 匿名化设计](../../../docs/design/nfc-uid-anonymization.md)
 
-本工程是 ESP32-S3 桥板固件:通过板载 CH343 USB-UART 以 PBR1 二进制帧与电脑/树莓派通信,通过 UART1 承载 LinkIt 模块通道。本轮在原有固件上加入 RC522 ISO14443A 读 UID 功能并实机验证;只修改 ESP32 固件,树莓派端程序未修改。
+> **设备直连已移除**：旧设备直连字段 `business_adapter`、`https_port` 已从桥板固件删除，不再解析也不再转发；新模块只上报 `module-transport-v1` 的标准字段。模块包口径见 [module-package-model.md](../../../docs/module-package-model.md)，当前传输契约见 [module-ble-transport.md](../../../docs/design/module-ble-transport.md)。
+
+本工程是 ESP32-S3 桥板固件:通过板载 CH343 USB-UART 以 PBR1 二进制帧与电脑/树莓派通信,通过 UART1 承载 LinkIt 模块通道。RC522 读 UID 后会在桥板内计算 HMAC 索引再上报,原始 UID 不出桥板;索引密钥由宿主在 PBR1 认证后经加密控制通道下发,只存 RAM。
+
+## 2026-12 UID 匿名化（软件验证，未烧录真机）
+
+设计说明见 [桥板 RC522 UID 匿名化与宿主隐私加固](../../../docs/design/nfc-uid-anonymization.md)；以下为固件侧现状。
+
+- 刷卡事件只带 `uid_index`（32 字节 HMAC-SHA256 的 64 位小写 hex），不再带 `uid` / `uid_len`；宿主严格拒绝旧 raw 字段。
+- `rfid_key` / `rfid_key_clear` 命令只在 `pbr_secure_authenticated()` 的 PBR 会话里下发/清除索引密钥；桥板不写 NVS/Flash，新握手、显式清除、认证丢失或 60 s 无已认证宿主帧时清零。
+- 新增每 5 s 的 `rfid_status` 遥测（`enabled/online/version/reports/read_errors/tx_failures/last_error/key_ready`），走同一条已认证控制事件流；宿主过滤校验后暴露给界面/诊断。
+- 本轮只跑固件编译与主机 C 测试；未烧录真机、未执行实机刷卡/拔插回归。下方 2026-10-25 的实机记录属于**改动前基线固件**。
 
 ## 2026-11-21 通用透传
 
 桥板不再写死某一个模块的产品 ID：
 
 - `module_id` 取模块在 LNK1 帧里自报的值，没自报才回退 `CONFIG_PBRIDGE_MODULE_ID`；
-- `business_adapter` / `https_port` / `module_instance` / `package_available` 从
-  `POGO_CMD_MODULE_CONFIG`(0x03) 原样透传，只校验类型、长度和字符集；
-- `package_transport` 新增 `http`，业务 lane × 包通道不再做组合限制；
+- `module_instance` / `package_available` 等字段从 `POGO_CMD_MODULE_CONFIG`(0x03) 透传，
+  只校验类型、长度和字符集；
+- `package_transport` 支持 `http`，业务 lane × 包通道不再做组合限制；
 - 删除啸天专用分支和 `xiaotian-` 前缀校验。
+
+> 历史说明：该版曾原样透传旧设备直连字段 `business_adapter` / `https_port`。设备直连路线
+> 已废弃，这两个字段现已从桥板移除、完全禁用，不再透传；新模块不得上报。当前字段见
+> 下文「模块身份与配置透传」。
 
 源码在 `main/main.c`；官方 2026-11-21 构建产物（bin/flash.sh/SHA256）归档在
 [`releases/2026-11-21/`](releases/2026-11-21/README.md)。官方包用于实机回滚，
 后续维护以源码重新编译为准。已用 ESP-IDF 5.5.4 编译通过，未烧录验证。
 
-## 当前验证状态(2026-10-25)
+## 历史验证状态(2026-10-25，匿名化改动前的基线固件)
 
+以下为 2026-10-25 **改动前基线固件**的实机记录，不适用于匿名化后的新固件（新固件尚未烧录真机）：
 已在本机 ESP-IDF 5.5.4 完整构建并烧录桥板:bootloader、分区表、应用三段写入均通过 esptool hash 校验。复位后 PBR1 `status` 往返正常;RC522 在线(版本寄存器 0x92),已在串口监听中捕获真实 4 字节卡 UID 的 `rfid_card` 事件,PBR1 CRC 正确,固件累计成功上报计数由 8 增至 9。历史累计 `read_errors` 存在,捕获时 `last_error=0`、`tx_failures=0`。本地验证记录保存在工程下 `verification/`(运行输出,已被 git 忽略,不入库)。
 
 尚未完成:树莓派端接收、Pi 页面展示、两张卡/持卡/移卡完整回归、模块板重新接回后的 LinkIt 插拔回归、MAX17043 电量读取。软件单元测试通过不代表上述实机项已通过。
@@ -82,7 +100,7 @@ CRC16/CCITT-FALSE:多项式 `0x1021`,初值 `0xFFFF`,输入输出均不反射,�
 - **半包/粘包**:按帧头长度字段组装完整帧再校验,流式解析不能假设一次读到整帧;
 - **CRC 错帧**:丢弃坏帧及其残留,从下一个魔数位置恢复,不要让一个坏帧阻塞后续帧;
 - **序号重置**:桥板重启后 sequence 从 1 重新开始,不要因序号回绕/变小而丢帧;同向序号应单调递增,重复序号帧可丢弃;
-- 主机→桥板命令帧使用相同封装(direction=0),桥板对 `ping`/`status` 命令回复 JSON 事件。
+- 主机→桥板命令帧使用相同封装(direction=0),桥板对 `ping`/`status` 命令回复 JSON 事件；已认证会话内另有 `rfid_key` / `rfid_key_clear` 用于下发/清除 RAM 中的 UID 索引密钥（见下文）。
 
 `tools/pbr1_tool.py` 是该协议的 Python 参考实现(编解码、串口 listen/send/verify、selftest),其中的 `iter_frames()` 展示了带噪声恢复的流式解析做法,树莓派端可直接参考或移植。
 
@@ -96,19 +114,28 @@ CRC16/CCITT-FALSE:多项式 `0x1021`,初值 `0xFFFF`,输入输出均不反射,�
 | 字段 | 是否必需 | 桥板处理 |
 | --- | --- | --- |
 | `schema` | 必需 | 必须等于 `module-transport-v1`,否则整帧拒绝 |
-| `transport_mode` | 必需 | `fixed_ble` / `fixed_hotspot_lan` |
+| `transport_mode` | 必需 | `fixed_hotspot_lan` / `fixed_ble` / `dual_ble_first` / `dual_lan_first` |
 | `package_transport` | 必需 | `data` / `hotspot_lan` / `http` |
 | `pin_sha256` | 可选 | 64 hex 才采用,否则清空(不沿用上一块模块的值) |
 | `module_instance` | 可选 | 1–64 可见 ASCII,原样透传,**不校验前缀** |
-| `business_adapter` | 可选 | 1–31 可见 ASCII,原样透传,**不认具体名字** |
-| `https_port` | 可选 | 1–65535 整数,原样透传 |
+| `boot_id` | 可选 | 32 位小写 hex；BLE 模式由宿主要求必填 |
+| `ble_name` | 可选 | BLE GAP 名；可含空格，长度 < 64 |
+| `ble_address` | 可选 | `aa:bb:cc:dd:ee:ff`（小写冒号） |
+| `ble_key_ready` | 可选 | 布尔，表示模块 NVS 是否已有 BLE 会话密钥 |
+| `lan_address` | 可选 | 模块当前 LAN 地址字符串（IPv4）；未拿到时可省略 |
+| `lan_port` | 可选 | 1–65535 整数，与 `lan_address` 成对出现 |
 | `package_available` | 可选 | 布尔,原样透传 |
 | `module_uid` | 由 LinkIt 握手产生 | 有则带上,缺失不发全零或占位值 |
 
-`module_instance` / `business_adapter` 只做字符集校验(排除空白、控制字符、引号、反斜杠),因为这两个值
-会被拼进 JSON 转发给树莓派,校验目的只是**防注入**,不是限定产品。任何**出现但格式非法**的可选字段
-都会让整帧被拒(`s_module_config_valid=false`),不会把半截配置传给树莓派;换模块时透传缓冲区全部清空,
-不会沿用上一块的 adapter / 端口 / instance。
+`module_instance` 只做字符集校验(排除空白、控制字符、引号、反斜杠)。它和其余新字段都会被拼进
+JSON 转发给树莓派,校验目的只是**防注入**，不限定产品；`boot_id` / `ble_address` / `lan_port`
+另做基本格式校验，取值语义（例如由宿主判定该模式是否必须上报 BLE 字段）仍以 Pi 侧
+`TransportPolicy::applyModuleConfig()` 为准。任何**出现但格式非法**的可选字段都会让整帧被拒
+(`s_module_config_valid=false`)，不会把半截配置传给树莓派；换模块时透传缓冲区全部清空，不会
+沿用上一块的 instance、BLE/LAN 字段或端口。
+
+配置帧（`POGO_CMD_MODULE_CONFIG`）单帧上限 768 字节。旧的直连字段 `business_adapter` /
+`https_port` 已删除，出现也不会被转发；桥板不会因收到它们而拒绝整帧，但宿主按标准字段处理。
 
 身份兜底规则:
 
@@ -118,41 +145,78 @@ CRC16/CCITT-FALSE:多项式 `0x1021`,初值 `0xFFFF`,输入输出均不反射,�
 
 **唯一需要与树莓派侧同步的是取值集合**,即上表的 `transport_mode` 与 `package_transport`。它们是协议级
 枚举,不是产品标识;改动时必须同步 `pi_terminal/src/core/TransportPolicy.h` 的
-`applyModuleConfig()`,两处判定集不一致会出现「桥板拒了 Pi 本可接受的配置」。桥板也不再额外限制
-业务 lane 与包通道的组合——Pi 侧明确允许 2×3 全部六种组合。
+`applyModuleConfig()`,两处判定集不一致会出现「桥板拒了 Pi 本可接受的配置」。当前
+`transport_mode` 是四种固定/双模取值（见上表）；桥板不额外限制业务 lane 与包通道的组合，
+组合合法性以 Pi 侧 `TransportPolicy` 为准（四种模式 × 三种包通道共 12 种组合）。
 
-树莓派侧目前只消费 `schema` / `transport_mode` / `package_transport` / `pin_sha256`;其余字段照透传,
-留给将来扩展,桥板不用再改。
+树莓派侧消费 `schema` / `transport_mode` / `package_transport` / `pin_sha256` 与
+`boot_id` / `ble_name` / `ble_address` / `ble_key_ready` / `lan_address` / `lan_port`；
+`package_available` 等其余字段照透传。
 
-## `rfid_card` 事件
+## `rfid_card` 与 `rfid_status` 事件
 
-下面是**协议示例(合成占位数据),不是实机读卡结果**:
+**原始 UID 不出桥板**：RC522 读到的 4/7/10 字节 UID 只在桥板 RAM 里参与 HMAC，
+不转 hex、不进日志、不进事件。桥板用宿主下发的 `uid_index.key` 计算索引，算法与
+`pi_terminal/src/protocol/uid_index.cpp` 逐字节一致：
+
+```text
+uid_index = HMAC-SHA256(key, "p0-rfid-index-v1" || u8(uid_len) || rawUid)
+```
+
+### 密钥下发与会话生命周期
+
+宿主在 PBR1 认证握手真正完成后，经已加密控制通道发送：
 
 ```json
-{"event":"rfid_card","schema":"terminal-rfid-v1","reader_id":"front-reader","boot_id":"0123456789abcdef","uid":"04A1B2C3D4E5F6","uid_len":7,"uptime_ms":12345}
+{"command":"rfid_key","key":"<64 位 hex（32 字节密钥）>"}
+```
+
+桥板只在 `pbr_secure_authenticated()` 为真时接受 `rfid_key`，把密钥放在 RAM（不写
+NVS/Flash），成功下发前不产生刷卡事件。宿主每 20 s 重发一次 `rfid_key`；桥板在所有
+已认证宿主帧空闲超过 60 s 时清零密钥。以下情况也立即清零：新的 `hello_req` 开始新
+PBR 会话、认证丢失、收到 `{"command":"rfid_key_clear"}`（宿主正常关闭/重握手前发送）。
+`rfid_key` 的响应/错误不回显密钥；桥板日志不记录密钥内容。
+
+### 刷卡事件
+
+下面是**协议示例（合成占位数据），不是实机读卡结果**。公共字段
+（`schema/bridge_id/key_id/event_id/boot_id/session_id/binding_generation/slot_id/ttl_ms`）
+由 `pbr_send_frame()` 在已认证会话内统一注入；这里只列事件专有字段。
+
+```json
+{"event":"rfid_card","reader_id":"front-reader","uid_index":"<64 位小写 hex>","uptime_ms":12345}
 ```
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
 | `event` | string | 固定 `rfid_card` |
-| `schema` | string | 固定 `terminal-rfid-v1` |
-| `reader_id` | string | 读头标识,来自 `CONFIG_BRIDGE_RFID_READER_ID`,默认 `front-reader` |
-| `boot_id` | string | 每次启动随机生成的十六进制串,区分启动周期 |
-| `uid` | string | **大写十六进制字符串,保留前导零**;必须按字符串处理,不能转整数 |
-| `uid_len` | int | UID 字节数,取值 4 / 7 / 10 |
+| `reader_id` | string | 读头标识，来自 `CONFIG_BRIDGE_RFID_READER_ID`，默认 `front-reader` |
+| `uid_index` | string | 32 字节 UID 索引的 **64 位小写 hex**；不是原始 UID，不能反推 UID |
 | `uptime_ms` | int | 本次启动后的毫秒数 |
 
-`rfid_card` 是独立的读卡事件,**不依赖 LinkIt 模块 attach 状态,不冒充任何 module_id,不走外部模块的 BLE/LAN 业务通道**。树莓派端需保留现有 attach/detach 处理逻辑不变,单独按 `event == "rfid_card"` 路由;不要把所有 event 都当作模块插拔。结合 `boot_id` 与 `reader_id` 区分启动周期与读头。UID 只是识别信息,**不是安全认证凭据**,不能直接当作 Linux 登录或门禁认证使用。
+旧的 `uid` / `uid_len` 字段已删除；宿主对带这两个字段的事件整条拒绝（即使同时带
+合法 `uid_index`）。`rfid_card` 是独立的桥板级事件，**不依赖 LinkIt 模块 attach 状态，
+不冒充任何 module_id，不走外部模块的 BLE/LAN 业务通道**。UID 索引只是伪名识别信息，
+**不是安全认证凭据**，不能直接当作 Linux 登录或门禁认证使用。
 
-原有 `ping`/`status` 的 JSON 回复新增 `rfid` 对象:
+### 读卡器状态遥测
+
+桥板每 5 s 在已认证会话内发一条 `rfid_status`（公共字段同上）：
 
 ```json
-{"event":"bridge_status","request_sequence":100,"attached":false,"module_id":101,
- "rfid":{"enabled":true,"online":true,"version":146,"reports":9,
-         "read_errors":8,"tx_failures":0,"last_error":0}}
+{"event":"rfid_status","reader_id":"front-reader","enabled":true,"online":true,
+ "version":146,"reports":9,"read_errors":8,"tx_failures":0,"last_error":0,
+ "key_ready":true}
 ```
 
-`enabled` 是否编译进读卡服务;`online` 读卡器当前是否应答(未接读卡器时 `online=false` 属预期,不影响 `ping`/`status` 回复);`version` RC522 版本寄存器(0x92=146);`reports` 本次启动累计成功发送的读卡事件数;`read_errors` 启动以来累计读错误(含历史值,不表示当前故障);`tx_failures` 发送失败计数;`last_error` 最近一次错误码,0 表示无。
+`enabled` 是否编译进读卡服务；`online` 读卡器当前是否应答（未接读卡器时 `online=false` 属预期）；
+`version` RC522 版本寄存器（0x92=146）；`reports` 本次启动累计成功发送的读卡事件数；
+`read_errors` 启动以来累计读错误（含历史值，不表示当前故障）；`tx_failures` 发送失败计数；
+`last_error` 最近一次错误码，0 表示无；`key_ready` 桥板 RAM 中是否持有宿主下发的索引密钥
+（`false` 时不会产生刷卡事件）。状态事件不含任何 `uid` / `uid_len` / `uid_index`。
+
+`ping`/`status` 以 `request_sequence` 关联的旧诊断回复里同样带 `rfid` 对象，并在本轮
+增加了 `key_ready` 字段；宿主的界面/诊断消费的是上面 `rfid_status` 控制事件。
 
 ## 读卡行为
 
@@ -169,12 +233,21 @@ CRC16/CCITT-FALSE:多项式 `0x1021`,初值 `0xFFFF`,输入输出均不反射,�
 & 'S:\esp\.espressif\python_env\idf5.5_py3.10_env\Scripts\python.exe' .\tests\run_host_tests.py
 ```
 
+Linux 主机测试（不烧录，使用真实 MbedTLS 源码编译 HMAC KAT）：
+
+```sh
+python3 tests/run_host_tests.py --cc gcc \
+  --mbedtls-dir "$HOME/esp/esp-idf-5.5/components/mbedtls/mbedtls"
+```
+
+不提供 `--mbedtls-dir` / `MBEDTLS_DIR` 时，UID 索引 KAT 会明确显示 SKIP；其余 C 测试照常执行。
+
 - `sdkconfig` 被 git 忽略,新克隆中不存在;`build.ps1` 首次构建会直接从 `sdkconfig.defaults` 生成配置,构建成功后再把最终配置写回工程目录的 `sdkconfig` 供后续复用。
 - 构建在英文临时暂存目录进行,规避本机 CMake/Kconfig 的中文路径兼容问题;暂存目录不删除,便于排查。
 - 构建后脚本强制校验最终配置:NFC 选项存在、`CONFIG_BOOT_ROM_LOG_ALWAYS_ON=y`(拒绝任何关闭 ROM 日志的方案)、主/次控制台均为 `NONE`(拒绝任何会占用 UART0 的控制台方案),校验不过则不导出产物。
 - 产物导出到 `artifacts/`(git 忽略):三份二进制、ELF、`sdkconfig.verified`、改写为平铺相对路径的 `flasher_args.json` 和 `sha256.json`。
 - 修改 NFC 开关、引脚、`reader_id`、轮询/移卡时间:改工程 `sdkconfig` 中 `CONFIG_BRIDGE_RFID_*` 项;初始默认值见 `main/Kconfig.projbuild`。
-- host tests 编译真实驱动 C 代码(模拟 SPI 响应验证 UID 级联、CRC-A/BCC、碰撞、超时、掉线恢复、去重),用两个 Windows 线程测试并发 PBR1 发送(200 帧 CRC/序号),并用 `pbr1_tool.py` 回验,再以正反例编译检查引脚守卫。需要本机 MinGW GCC(默认 `S:\Qt\Tools\mingw1310_64\bin\gcc.exe`,可用 `--cc` 指定)。软件测试不打开串口,也不能代替接线后的实机测试。
+- host tests 编译真实驱动 C 代码(模拟 SPI 响应验证 UID 级联、CRC-A/BCC、碰撞、超时、掉线恢复、去重),用两个 POSIX/Windows 线程测试并发 PBR1 发送(200 帧 CRC/序号),并用 `pbr1_tool.py` 回验,再以正反例编译检查引脚守卫。新增：`test_uid_index.c`（桥板 HMAC 与宿主同一组 KAT）、`test_rfid_event.c`（刷卡事件只带 `uid_index`、状态事件含 `key_ready` 且无 UID 字段）。需要本机 GCC（Windows 默认 `S:\Qt\Tools\mingw1310_64\bin\gcc.exe`，Linux 默认 `gcc`，可用 `--cc` 指定）。软件测试不打开串口,也不能代替接线后的实机测试。
 
 ## 烧录参数
 
@@ -183,8 +256,8 @@ CRC16/CCITT-FALSE:多项式 `0x1021`,初值 `0xFFFF`,输入输出均不反射,�
 ## 实机检查流程
 
 1. 断电核对 RC522 的 3.3V、GND 和五根 SPI/RST 信号(IRQ 留空),以及桥板串口身份。
-2. 烧录后用 `pbr1_tool.py` 发 `status`,确认 `rfid.online=true`、`version=146`;读卡器未接时应离线但 `ping`/`status` 仍可回复。
-3. 先开监听再刷卡;同一张卡保持不动只应上报一次,移开约 1 秒再放回应再次上报;保留原始串口字节解码核对 CRC 与连续序号。
+2. 烧录新固件并用宿主完成 PBR1 认证握手；监听应看到每 5 s 的 `rfid_status`，`key_ready=true` 后再刷卡。旧固件/未下发密钥时 `key_ready=false` 属预期（不产生刷卡事件）。
+3. 先开监听再刷卡；`rfid_card` 只应带 64 位小写 `uid_index`，不得出现 `uid`/`uid_len`；同一张卡保持不动只应上报一次，移开约 1 秒再放回应再次上报；保留原始串口字节解码核对 CRC 与连续序号。
 4. 断电拔掉 RC522 后重启,应继续回复状态;恢复接线后应重新上线。
 
 ```powershell

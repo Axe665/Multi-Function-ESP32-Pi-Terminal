@@ -25,7 +25,7 @@ private:
         // 优先用构建树里的 worker（ctest 的工作目录就是 build 根）。
         const QString local = QCoreApplication::applicationDirPath() + QStringLiteral("/module_worker");
         if (QFile::exists(local)) return local;
-        return QStringLiteral("/usr/libexec/orange-pi-terminal/module_worker");
+        return QStringLiteral("/opt/orange-pi-terminal/libexec/orange-pi-terminal/module_worker");
     }
 
 private slots:
@@ -140,6 +140,47 @@ private slots:
         QVERIFY(!client.invokeAction(QString()));
         QCOMPARE(client.errorCode(), QStringLiteral("INVALID_MESSAGE"));
         QVERIFY(!client.invokeAction(QString(65, 'a')));
+
+        client.stop();
+    }
+
+    // 宿主告知当前 lane（transportConnected）后，worker 调
+    // pi_module_on_transport_connected，模块动作里的 send_data 应带实际 transport。
+    // 此前 worker 固定按 2=LAN 传 on_data，BLE 会话上的模块动作会发错链路。
+    void transportConnectedReachesModule()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        qputenv("ORANGE_PI_WORKER_SOCKET", dir.filePath(QStringLiteral("ipc.sock")).toUtf8());
+        qputenv("ORANGE_PI_MODULE_WORKER", workerBinary().toUtf8());
+
+        const QString moduleDir = QDir(QCoreApplication::applicationDirPath())
+            .filePath(QStringLiteral("modules/example"));
+        const QString libraryPath = moduleDir + QStringLiteral("/libexample_module.so");
+        QVERIFY(QFile::exists(libraryPath));
+
+        security::ModuleWorkerClient client;
+        QSignalSpy started(&client, &security::ModuleWorkerClient::started);
+        QVERIFY2(client.start(QStringLiteral("transport-test"), libraryPath,
+                              QJsonObject{{"transport_mode", "dual_ble_first"}}),
+                 qPrintable(client.errorCode() + QLatin1Char(' ') + client.lastError()));
+        QVERIFY2(started.wait(5000), "start did not finish");
+        QVERIFY2(started.last().at(0).toBool(), qPrintable(started.last().at(1).toString()));
+
+        QSignalSpy downlink(&client, &security::ModuleWorkerClient::downlinkRequested);
+        QVERIFY(client.notifyTransport(1));
+        QVERIFY2(client.invokeAction(QStringLiteral("start")), qPrintable(client.errorCode()));
+        QTRY_VERIFY(downlink.count() >= 1);
+        QCOMPARE(downlink.at(0).at(0).toInt(), 1);
+
+        QVERIFY(client.notifyTransport(2));
+        QVERIFY2(client.invokeAction(QStringLiteral("start")), qPrintable(client.errorCode()));
+        QTRY_VERIFY(downlink.count() >= 2);
+        QCOMPARE(downlink.at(1).at(0).toInt(), 2);
+
+        // 非法 lane（不是 1/2）必须被拒绝，不猜测。
+        QVERIFY(!client.notifyTransport(3));
+        QCOMPARE(client.errorCode(), QStringLiteral("INVALID_MESSAGE"));
 
         client.stop();
     }

@@ -29,6 +29,16 @@ bool hex128(const QJsonValue &v) {
     static const QRegularExpression re(QStringLiteral("^[0-9a-f]{32}$"));
     return v.isString() && re.match(v.toString()).hasMatch();
 }
+// 32 字节 UID 索引（HMAC-SHA256 输出）的线上形式：64 位小写 hex。
+bool hex256(const QJsonValue &v) {
+    static const QRegularExpression re(QStringLiteral("^[0-9a-f]{64}$"));
+    return v.isString() && re.match(v.toString()).hasMatch();
+}
+// 旧固件的原始 UID 字段。新协议里宿主只接收 uid_index；这些字段一旦出现
+// （即使同时带着合法 uid_index）也整条拒绝，避免回退到原始 UID 路径。
+bool hasRawUidFields(const QJsonObject &event) {
+    return event.contains(QStringLiteral("uid")) || event.contains(QStringLiteral("uid_len"));
+}
 PbrControl::Result fail(const QString &code) { return {PbrControl::Verdict::Rejected, code}; }
 }
 
@@ -38,7 +48,7 @@ Result validate(const QJsonObject &event) {
     // pong/bridge_status are responses to kind=2 diagnostics keyed by
     // request_sequence; they carry no event_id/ttl/schema and belong to the
     // envelope layer (spec §6.5), never to this validator.
-    static const QSet<QString> kinds{"attach", "status", "detach", "rfid_card", "ack"};
+    static const QSet<QString> kinds{"attach", "status", "detach", "rfid_card", "rfid_status", "ack"};
     if (!kinds.contains(name)) return fail("INVALID_MESSAGE");
 
     // No schema = pre-P0 frame. It used to be accepted as "Legacy" for attach/
@@ -68,17 +78,25 @@ Result validate(const QJsonObject &event) {
         // RC522 is a bridge-level event: f-day1 §4.2 forbids inventing
         // slot_id/device_id/module_id here, and rfid_service.c sends none.
         if (!label(event.value("reader_id"))) return fail("INVALID_MESSAGE");
-        double length = 0;
-        if (!integer(event.value("uid_len"), 4, 10, &length) || (length != 4 && length != 7 && length != 10))
+        // 旧固件的原始 UID 路径已删除。uid/uid_len 即使与合法索引同时出现也拒绝，
+        // 防止降级回原始 UID；合法事件只带桥板算好的 32 字节 uid_index。
+        if (hasRawUidFields(event)) return fail("INVALID_MESSAGE");
+        if (!hex256(event.value("uid_index"))) return fail("INVALID_MESSAGE");
+    }
+    if (name == "rfid_status") {
+        // RC522 状态遥测走同一条已认证控制事件流；只允许遥测字段，
+        // 不含任何原始 UID / 索引。
+        if (!label(event.value("reader_id"))) return fail("INVALID_MESSAGE");
+        if (hasRawUidFields(event) || event.contains(QStringLiteral("uid_index")))
             return fail("INVALID_MESSAGE");
-        // The bridge emits UPPERCASE hex (rc522.c uses "0123456789ABCDEF"), so
-        // accepting only lowercase would reject every real swipe. Case is folded
-        // once here and never leaks into the UID index: deriveUidIndex takes
-        // raw bytes, not this text.
-        static const QRegularExpression hex(QStringLiteral("^[0-9A-Fa-f]+$"));
-        const auto uid = event.value("uid").toString();
-        if (!event.value("uid").isString() || uid.size() != int(length) * 2 || !hex.match(uid).hasMatch())
+        if (!event.value("enabled").isBool() || !event.value("online").isBool()
+            || !event.value("key_ready").isBool())
             return fail("INVALID_MESSAGE");
+        if (!integer(event.value("version"), 0, 255)) return fail("INVALID_MESSAGE");
+        if (!integer(event.value("reports"), 0, 4294967295.0)) return fail("INVALID_MESSAGE");
+        if (!integer(event.value("read_errors"), 0, 4294967295.0)) return fail("INVALID_MESSAGE");
+        if (!integer(event.value("tx_failures"), 0, 4294967295.0)) return fail("INVALID_MESSAGE");
+        if (!integer(event.value("last_error"), 0, 4294967295.0)) return fail("INVALID_MESSAGE");
     }
     if (name == "ack") {
         if (!integer(event.value("ack_event_id"), 1, 4294967295.0)) return fail("INVALID_MESSAGE");

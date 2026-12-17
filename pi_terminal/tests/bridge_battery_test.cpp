@@ -86,7 +86,8 @@ private slots:
         QVERIFY(PbrControl::plaintextTelemetryEvent(
             QJsonObject{{QStringLiteral("event"), QStringLiteral("bridge_status")}}));
         for (const QString kind : {QStringLiteral("attach"), QStringLiteral("detach"),
-                                   QStringLiteral("rfid_card"), QStringLiteral("ack")}) {
+                                   QStringLiteral("rfid_card"), QStringLiteral("rfid_status"),
+                                   QStringLiteral("ack")}) {
             QVERIFY2(!PbrControl::plaintextTelemetryEvent(
                          QJsonObject{{QStringLiteral("event"), kind}}),
                      qPrintable(kind + QStringLiteral(" 不应进入明文遥测通道")));

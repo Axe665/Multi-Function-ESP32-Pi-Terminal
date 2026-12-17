@@ -12,7 +12,7 @@
 bash pi_terminal/scripts/install-music-api.sh
 ```
 
-安装 Node.js 18+ / npm 后执行一次上述脚本，依赖集中在 `pi_terminal/music_api`，版本由 package-lock.json 固定。CMake install 将该库和依赖打包进 `libexec/orange-pi-terminal/music-api`。发布包需先执行依赖安装脚本；Node.js 是目标机器的系统运行依赖（不能将开发机 x86 Node 二进制复制给 ARM）。进入在线功能首次请求时自动启动，监听本机 127.0.0.1:3000，终端退出时停止自己启动的服务；不会停止外部已有服务。日志和匿名 token 位于应用数据目录 music-api，离线播放不启动服务。
+安装 Node.js 18+ / npm 后执行一次上述脚本，依赖集中在 `pi_terminal/music_api`，版本由 package-lock.json 固定。CMake install 将该库和依赖打包进 `libexec/orange-pi-terminal/music-api`。`build_deb.sh`、`build_deb_arm64.sh` 与 `deploy_pi.sh` 都会检查这个目录，缺失时自动调用上述脚本（构建机需要有 Node/npm），不再静默打出没有在线音乐的包；Node.js 是目标机器的系统运行依赖（不能将开发机 x86 Node 二进制复制给 ARM）。进入在线功能首次请求时自动启动，监听本机 127.0.0.1:3000，终端退出时停止自己启动的服务；不会停止外部已有服务。首次启动 Node 要加载两百多个模块，Pi 3B 上可能需要十秒以上（欠压降频时实测约 11 s），应用等待上限为 30 s；超过上限才报“启动超时”。日志和匿名 token 位于应用数据目录 music-api，离线播放不启动服务。
 
 这里的“自动启动”是按需拉起，不是独立的开机自启 systemd 服务：`MusicService` 构造只读取已保存会话，首次在线请求才探测本机端口，未就绪时启动自己的 Node 子进程。配置远端 API 时不拉起本机服务；已存在的本机服务仅复用、不接管。不能为此重复添加开机服务，或把“终端已启动”当作音乐 API 已就绪。
 
@@ -46,7 +46,7 @@ YesPlayMusic 源码核对结论：`cacheTrackSource()` 将整首音源下载为 
 ## 系统音量与播报优先
 
 - 快捷面板“系统”卡片右侧新增“音量”，点击展开系统主音量滑块（0–100%）和静音按钮；沿用现有卡片及 Google 官方 `volume_up` / `volume_off` SVG，不引入网页或新模糊算法。布局遵循 [Material slider](https://m3.material.io/components/sliders/overview) 的连续调节、数值标签和触控语义，并参考 [Google Material Web slider 文档](https://github.com/material-components/material-web/blob/main/docs/components/slider.md)，保留至少 48px 的交互高度。
-- `SystemVolume` 属于 `terminal_system`，通过用户会话的 `pactl` 控制 `@DEFAULT_SINK@`，兼容 PulseAudio 和 PipeWire-Pulse；不使用 sudo，不持久化一份虚假的系统音量。命令异步、2.5 秒超时，拖动写入按 80ms 合并；打开面板/卡片和面板可见时每 5 秒读取真实状态。缺少 pactl、音频服务或默认输出时明确显示不可用，禁用调节，后续打开可重试。目标机实际验证和启用指纹读 `deployment-20261018.md` 及当前结构化报告，自动验证不等于人耳听感验收。
+- `SystemVolume` 属于 `terminal_system`，通过用户会话的 `pactl` 控制 `@DEFAULT_SINK@`，兼容 PulseAudio 和 PipeWire-Pulse；不使用 sudo，不持久化一份虚假的系统音量。命令异步、2.5 秒超时，拖动写入按 80ms 合并；打开面板/卡片和面板可见时每 5 秒读取真实状态。缺少 pactl、音频服务或默认输出时明确显示不可用，禁用调节，后续打开可重试。目标机实际验证和启用指纹以当前结构化报告为准；2026-10-18 的部署快照已移出当前文档树，需要追溯时从 git 历史取。自动验证不等于人耳听感验收。
 - 设置 → 声音与语音 → “播报时降低媒体音量”，默认开启并写入 QSettings 的 `duckMediaForSpeech`。开启时，现有 Qt TTS / espeak-ng 播报期间，本终端音乐与视频输出为当前用户媒体音量 × 0.2，以 120ms 短渐变切换；播报结束、失败、超时或被关闭时恢复。关闭则不压低媒体。不会降低播报自己的输出或改变系统主音量。
 - 播报不调用媒体 pause/play，也不保存并回写旧音量，因此用户期间暂停、静音、切曲或改音量后不会被自动恢复逻辑覆盖。连续 espeak 播报保持压低直到待播内容结束。本功能仅协调本终端两个播放器与现有语音播报，不截获其他应用/桌面的提示音，也不新增暂停策略或提示音播放器。
 - 本机回归以 `runtime_test.cpp` 的系统音量边界/超时和播报生命周期，以及 `screenshot_regression.py` 的 `volume-{zh,en}`、`sound-settings-{zh,en}`、`speech-duck-{True,False}`、`speech-duck-video` 为入口。host 使用假 pactl/espeak，不改开发机主音量；同时读取真实 QML AudioOutput 增益，并验证播报结束后的新音量、暂停和静音不被覆盖。这些不等于实机音频听感通过。

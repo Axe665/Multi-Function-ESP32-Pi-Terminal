@@ -30,7 +30,7 @@ def main() -> int:
     parser.add_argument('--battery-period', type=float, default=5.0)
     args = parser.parse_args()
 
-    # 部署后 mock_bridge_multi.py 与本脚本同目录（/usr/lib/orange-pi-terminal/tools）。
+    # 部署后 mock_bridge_multi.py 与本脚本同目录（/opt/orange-pi-terminal/lib/orange-pi-terminal/tools）。
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     from mock_bridge_multi import MultiSlotBridge
 

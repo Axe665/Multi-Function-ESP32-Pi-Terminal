@@ -1,0 +1,69 @@
+{
+  "module_id": 80,
+  "version": "3.0.0",
+  "transport": "fixed_hotspot_lan",
+  "package_transport": "data",
+  "passed": [
+    "host_native_history_and_power_policy_tests",
+    "arm64_cross_compile",
+    "pi_native_test_runner",
+    "pi_qt642_fixture_preview",
+    "signed_package_install_local",
+    "esp32s3_compile",
+    "module_flash_verified",
+    "physical_lan_session_ready",
+    "pi_plugin_loaded",
+    "live_sensor_and_battery_display",
+    "day_week_switch",
+    "real_history_persistence"
+  ],
+  "not_tested": [
+    "seven_days_actual_elapsed_collection",
+    "physical_external_power_detection_not_wired",
+    "physical_low_battery_discharge",
+    "hardware_power_latch_not_installed",
+    "physical_touch_endurance"
+  ],
+  "files": {
+    "signed-package/package.json": "bd16a10b242511b1619645ad772d878b03355c216bdbf48f6f0c401ea2e19dd4",
+    "signed-package/package.tar.zst": "639c0ad5fab8bd6e36f8f27e16e46495cd39db00451fe363f8635d909bf88e2b"
+  },
+  "v3_manifest_rebuild": {
+    "date": "2026-12-15",
+    "source": "modules/smart-planter/ 当前 v3 源码",
+    "reason": "旧 signed-package 的 manifest 缺 platform_api/network_api/file_api/data_schema，Pi v3 宿主拒绝加载（platform/network/file API declaration missing or unsupported）。",
+    "manifest": {
+      "platform_api": 2,
+      "network_api": "none",
+      "file_api": "none",
+      "min_host_api": 3,
+      "data_schema": true
+    },
+    "signed_on": "Pi（沿用现有签名私钥，未复制/未进仓库）",
+    "verified": [
+      "aarch64 交叉构建",
+      "签名包内 manifest 字段检查",
+      "花盆固件内嵌新包后 Pi 完成下载/验签并进入 awaiting_trust",
+      "桥板 attach/module_uid 与 event_id 连续性检查"
+    ],
+    "pending": [
+      "用户在 Pi 上确认模块权限",
+      "插件加载完成与 ready",
+      "拔插/换槽物理复测",
+      "多花盆实例/静态地址方案"
+    ]
+  },
+  "lcd_update": {
+    "background": "#000000",
+    "font": "Noto Sans CJK SC 12/14 + Roboto numeric 24/36, 4bpp grayscale",
+    "wire_format": "RGB565 big-endian",
+    "canonical_project": "modules/smart-planter/esp",
+    "native_pixel_tests": "passed",
+    "firmware_compile": "passed",
+    "flash": "verified by esptool",
+    "physical_color_confirmation": "pending user visual check",
+    "pi_session_recovered": true,
+    "language": "zh-CN",
+    "chinese_glyph_coverage": "passed"
+  }
+}

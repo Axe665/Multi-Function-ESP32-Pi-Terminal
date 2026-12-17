@@ -18,10 +18,10 @@
 
 | 目录名 | 中文名 | `manifest.id` | `module_id` | 形态 | 传输 | 目录 |
 |---|---|---|---|---|---|---|
-| `smart-planter` | 智能盆栽 · 环境看板 | `planter.environment` | 80 | 完整双端（ESP + 主机 + QML） | 固定 Pi 热点 LAN | `modules/smart-planter/`（固件 `esp/`） |
+| `smart-planter` | 智能盆栽 · 环境看板 | `planter.environment` | 80 | 完整双端（ESP + 主机 + QML） | 四种可配置（固定 LAN / BLE / 双模） | `modules/smart-planter/`（固件 `esp/`） |
 | `bed-sensor` | 床边守护 | `bed.guardian` | 84 | 完整双端（ESP + 主机 + QML） | BLE | `modules/bed-sensor/`（固件 `esp/`） |
 | `blood-pressure` | 血压读数 | `health.pressure` | 83 | 仅主机（无 ESP 固件） | 固定 Pi 热点 LAN | `modules/blood-pressure/` |
-| `xiaotian` | 啸天红外护栏 | `xiaotian.ir_fence` | 81 | 完整双端（ESP + 主机 + QML） | 固定 Pi 热点 LAN | `modules/xiaotian/`（固件 `esp/`） |
+| `xiaotian` | 啸天红外护栏 | `xiaotian.ir_fence` | 81 | 完整双端（ESP + 主机 + QML） | 四种可配置（固定 LAN / BLE / 双模） | `modules/xiaotian/`（固件 `esp/`） |
 
 ## 演示工程
 
@@ -39,7 +39,7 @@
 | 目录 | 角色 |
 |---|---|
 | `esp/bridge/S3_PiBridge_LinkIt_Host/` | 控制桥固件：LinkIt 模块通道、RC522 NFC、PBR1 上行 |
-| `esp/shared/` | 模块与桥板共用的固件组件（data_service、device_https 等） |
+| `esp/shared/` | 模块与桥板共用的固件组件（data_service、sensor 驱动等；设备直连组件已移除） |
 | `modules/example/`、`modules/test_devices/` | 宿主自带的模块 SDK 测试桩，不对外发布 |
 | `module-devkit/template/` | 新模块的最小完整工程，`module_devkit.py init` 的生成源 |
 

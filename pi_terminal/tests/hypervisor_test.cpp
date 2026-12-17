@@ -59,14 +59,15 @@ QString fakeSubject(int index)
 }
 
 // §4.2 DB 只读直连：建一个最小的 SQLCipher 用户库（schema 与 UserDatabase 一致）。
-bool createUserDatabase(const QString &path, const QByteArray &key, int rows, qint64 nowMs)
+bool createUserDatabase(const QString &path, const QByteArray &key, int rows, qint64 nowMs,
+                        const QString &instance = QStringLiteral("bp-1"))
 {
     QDir().mkpath(QFileInfo(path).absolutePath());
     sqlite3 *db = nullptr;
     if (sqlite3_open(QFile::encodeName(path).constData(), &db) != SQLITE_OK) return false;
     sqlite3_key(db, key.constData(), key.size());
     static const char kSchema[] =
-        "CREATE TABLE module_records("
+        "CREATE TABLE IF NOT EXISTS module_records("
         " id INTEGER PRIMARY KEY AUTOINCREMENT, module_id INTEGER NOT NULL,"
         " instance TEXT NOT NULL, record TEXT NOT NULL, kind TEXT NOT NULL,"
         " schema_version INTEGER NOT NULL, retention_days INTEGER NOT NULL DEFAULT 365,"
@@ -77,15 +78,17 @@ bool createUserDatabase(const QString &path, const QByteArray &key, int rows, qi
     static const char kInsert[] =
         "INSERT INTO module_records(module_id, instance, record, kind, schema_version,"
         " retention_days, recorded_at, received_at, source, payload, valid)"
-        " VALUES(83,'bp-1','measurement.blood_pressure','sample',1,365,?,?,'device',?,1)";
+        " VALUES(83,?,'measurement.blood_pressure','sample',1,365,?,?,'device',?,1)";
     const QByteArray body = R"({"systolic":150,"diastolic":95,"pulse":105})";
+    const QByteArray instanceUtf8 = instance.toUtf8();
     for (int i = 0; ok && i < rows; ++i) {
         sqlite3_stmt *stmt = nullptr;
         if (sqlite3_prepare_v2(db, kInsert, -1, &stmt, nullptr) != SQLITE_OK) { ok = false; break; }
         const qint64 ts = nowMs - i * 60000;
-        sqlite3_bind_int64(stmt, 1, ts);
+        sqlite3_bind_text(stmt, 1, instanceUtf8.constData(), -1, SQLITE_TRANSIENT);
         sqlite3_bind_int64(stmt, 2, ts);
-        sqlite3_bind_text(stmt, 3, body.constData(), body.size(), SQLITE_TRANSIENT);
+        sqlite3_bind_int64(stmt, 3, ts);
+        sqlite3_bind_text(stmt, 4, body.constData(), body.size(), SQLITE_TRANSIENT);
         ok = sqlite3_step(stmt) == SQLITE_DONE;
         sqlite3_finalize(stmt);
     }
@@ -1717,7 +1720,9 @@ private slots:
         QString error;
         QVERIFY2(rules.loadFile(QString::fromUtf8(HYPERVISOR_RULES_FILE), &error),
                  qPrintable(error));
-        QCOMPARE(rules.ruleCount(), 8);
+        // 默认规则文件当前 13 条（血压 6 + 趋势 2 + 环境 3 + 红外 1 + 护栏 1）；
+        // 旧断言停在 8 条，已与实际规则文件同步。
+        QCOMPARE(rules.ruleCount(), 13);
         QVERIFY(!rules.disclaimer().isEmpty());
     }
 
@@ -1950,11 +1955,10 @@ private slots:
     {
         RuleEngine rules;
         QVERIFY(rules.loadJson(RuleEngine::defaultRulesJson()));
-        // 12 条：血压 6（systolic/diastolic/pulse 各 watch+alert）+ 趋势 2
-        // + 环境 3（温度高/湿度低/光照低）+ 红外 1（changes）。
-        // 环境与红外这 4 条是 8e9ba9a 为了让盆栽与护栏也能出建议加的，
-        // 断言当时没跟着改，一直停在趋势那轮的 8 条。
-        QCOMPARE(rules.ruleCount(), 12);
+        // 13 条：血压 6（systolic/diastolic/pulse 各 watch+alert）+ 趋势 2
+        // + 环境 3（温度高/湿度低/光照低）+ 红外 1（changes）+ 护栏 1 小时 1。
+        // 旧断言停在 12 条（环境/红外/护栏新增时未同步），与实际默认规则对齐。
+        QCOMPARE(rules.ruleCount(), 13);
         FeatureSnapshot empty;
         empty.userKey = QStringLiteral("k");
         empty.generatedAtMs = kNow;
@@ -2070,6 +2074,222 @@ private slots:
         restored.restore(snapshot);
         QCOMPARE(restored.adviceAllowed(), gate.adviceAllowed());
     }
+    // 访问门控（§4）在 Hypervisor 侧的后端强制：record/自动建议按
+    // userKey+userId+module_id+module_instance 判定，撤销后立即停止自动建议。
+    void accessPolicyScopesRecordAndAutomaticAdvice()
+    {
+        HypervisorEngine engine;
+        engine.setRequireHelloSignature(false);
+        QVERIFY(engine.loadDefaultRules());
+        bool allowFirst = true;
+        bool allowSecond = true;
+        engine.setAccessPolicy([&](const QString &, const QString &userId, int moduleId,
+                                   const QString &instance) -> QString {
+            if (userId != QLatin1String("policy-user"))
+                return QStringLiteral("SESSION_REQUIRED");
+            if (moduleId != 83) return QStringLiteral("MODULE_ACCESS_NOT_APPROVED");
+            if (instance == QLatin1String("bp-1"))
+                return allowFirst ? QString() : QStringLiteral("MODULE_ACCESS_REVOKED");
+            if (instance == QLatin1String("bp-2"))
+                return allowSecond ? QString() : QStringLiteral("MODULE_ACCESS_REVOKED");
+            return QStringLiteral("MODULE_ACCESS_UNBOUND");
+        });
+        HypervisorEngine::Session session;
+        QVERIFY(engine.handle(request(QStringLiteral("hello"),
+            {{QStringLiteral("user_id"), QStringLiteral("policy-user")}}), &session, kNow)
+                    .value(QStringLiteral("ok")).toBool());
+
+        // 两个实例都先被批准：各自产生建议（同一 module_id 不同实例互不混）。
+        auto paramsFor = [](const QString &instance, qint64 ts) {
+            QJsonObject params = recordParams(83, ts);
+            params.insert(QStringLiteral("module_instance"), instance);
+            return params;
+        };
+        for (int i = 2; i >= 0; --i) {
+            const QJsonObject recorded = engine.handle(
+                request(QStringLiteral("record"), paramsFor(QStringLiteral("bp-1"), kNow - i * 60000)),
+                &session, kNow);
+            QVERIFY2(recorded.value(QStringLiteral("ok")).toBool(),
+                     qPrintable(QJsonDocument(recorded).toJson(QJsonDocument::Compact)));
+        }
+        for (int i = 2; i >= 0; --i) {
+            const QJsonObject recorded = engine.handle(
+                request(QStringLiteral("record"), paramsFor(QStringLiteral("bp-2"), kNow - i * 60000)),
+                &session, kNow);
+            QVERIFY2(recorded.value(QStringLiteral("ok")).toBool(),
+                     qPrintable(QJsonDocument(recorded).toJson(QJsonDocument::Compact)));
+        }
+
+        // 撤销 bp-2：新的 record 被后端拒绝（不能靠 QML 隐藏）。
+        allowSecond = false;
+        const QJsonObject blocked = engine.handle(
+            request(QStringLiteral("record"), paramsFor(QStringLiteral("bp-2"), kNow)),
+            &session, kNow);
+        QVERIFY(!blocked.value(QStringLiteral("ok")).toBool());
+        QCOMPARE(blocked.value(QStringLiteral("error")).toObject()
+                     .value(QStringLiteral("code")).toString(),
+                 QStringLiteral("MODULE_ACCESS_REVOKED"));
+        // 自动建议只使用仍被批准的 bp-1 特征：bp-2 历史不能带进建议。
+        const QJsonObject advice = engine.handle(request(QStringLiteral("advise"),
+            {{QStringLiteral("module_id"), 83}}), &session, kNow);
+        QVERIFY2(advice.value(QStringLiteral("ok")).toBool(),
+                 qPrintable(QJsonDocument(advice).toJson(QJsonDocument::Compact)));
+
+        // 撤销 bp-1：已存入的特征仍在库里，但自动建议立刻停止并返回稳定错误码。
+        allowFirst = false;
+        const QJsonObject denied = engine.handle(request(QStringLiteral("advise"),
+            {{QStringLiteral("module_id"), 83}}), &session, kNow);
+        QVERIFY(!denied.value(QStringLiteral("ok")).toBool());
+        QCOMPARE(denied.value(QStringLiteral("error")).toObject()
+                     .value(QStringLiteral("code")).toString(),
+                 QStringLiteral("MODULE_ACCESS_REVOKED"));
+        // 重新批准后恢复建议。
+        allowFirst = true;
+        QVERIFY(engine.handle(request(QStringLiteral("advise"),
+            {{QStringLiteral("module_id"), 83}}), &session, kNow)
+                    .value(QStringLiteral("ok")).toBool());
+    }
+
+    // db.grant 按设备实例限制：SQL 的 instance 过滤 + 回填记录的访问策略双重
+    // 生效，未批准/已撤销实例的记录不能被灌进特征库。
+    void dbGrantRespectsInstanceScopeAndAccessPolicy()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString userId = QStringLiteral("grant-user");
+        const QString path = dir.filePath(userId) + QStringLiteral("/data.db");
+        const QByteArray key(32, 'G');
+        QVERIFY(createUserDatabase(path, key, 3, kNow, QStringLiteral("bp-1")));
+        QVERIFY(createUserDatabase(path, key, 2, kNow, QStringLiteral("bp-2")));
+        const QString keyB64 = QString::fromLatin1(key.toBase64());
+        const QByteArray previousRoot = qgetenv("ORANGE_PI_HV_DB_ROOT");
+        qputenv("ORANGE_PI_HV_DB_ROOT", dir.path().toUtf8());
+
+        HypervisorEngine engine;
+        engine.setRequireHelloSignature(false);
+        QVERIFY(engine.loadDefaultRules());
+        HypervisorEngine::Session session;
+        const QJsonObject hello = engine.handle(request(QStringLiteral("hello"),
+            {{QStringLiteral("uid"), userId},
+             {QStringLiteral("protocol_versions"), QJsonArray{1}}}), &session, kNow);
+        QVERIFY2(hello.value(QStringLiteral("ok")).toBool(),
+                 qPrintable(QJsonDocument(hello).toJson(QJsonDocument::Compact)));
+
+        auto grant = [&](const QJsonObject &extra) {
+            QJsonObject params{{QStringLiteral("db_path"), path},
+                               {QStringLiteral("key_b64"), keyB64},
+                               {QStringLiteral("ttl_ms"), 300000}};
+            for (auto it = extra.begin(); it != extra.end(); ++it)
+                params.insert(it.key(), it.value());
+            return engine.handle(request(QStringLiteral("db.grant"), params), &session, kNow);
+        };
+
+        // 只按 module_id + instance 授权：grant 指定 bp-2 时只回填 bp-2 的 2 行。
+        const QJsonObject onlySecond = grant({{QStringLiteral("module_id"), 83},
+                                              {QStringLiteral("instance"), QStringLiteral("bp-2")}});
+        QVERIFY2(onlySecond.value(QStringLiteral("ok")).toBool(),
+                 qPrintable(QJsonDocument(onlySecond).toJson(QJsonDocument::Compact)));
+        QCOMPARE(onlySecond.value(QStringLiteral("result")).toObject()
+                     .value(QStringLiteral("backfilled")).toInt(), 2);
+
+        // 策略只批准 bp-1：不带 instance 的 grant 仍要逐条过滤，bp-2 记录被跳过。
+        engine.setAccessPolicy([](const QString &, const QString &userId, int moduleId,
+                                  const QString &instance) -> QString {
+            Q_UNUSED(userId);
+            if (moduleId != 83) return QStringLiteral("MODULE_ACCESS_NOT_APPROVED");
+            return instance == QLatin1String("bp-1") ? QString()
+                                                     : QStringLiteral("MODULE_ACCESS_NOT_APPROVED");
+        });
+        const QJsonObject filtered = grant({{QStringLiteral("module_id"), 83}});
+        QVERIFY2(filtered.value(QStringLiteral("ok")).toBool(),
+                 qPrintable(QJsonDocument(filtered).toJson(QJsonDocument::Compact)));
+        // 5 行里只有 bp-1 的 3 行通过访问策略。
+        QCOMPARE(filtered.value(QStringLiteral("result")).toObject()
+                     .value(QStringLiteral("backfilled")).toInt(), 3);
+
+        if (previousRoot.isEmpty()) qunsetenv("ORANGE_PI_HV_DB_ROOT");
+        else qputenv("ORANGE_PI_HV_DB_ROOT", previousRoot);
+    }
+
+    // 主机推送授权表（access.set）：HypervisorClient 在 hello 后/授权变化时把
+    // 已批准范围发给 daemon，daemon 据此强制 record/自动建议/db.grant；空表=全拒。
+    void accessSetFromHostEnforcesGrantsAndInstanceScope()
+    {
+        HypervisorEngine engine;
+        engine.setRequireHelloSignature(false);
+        QVERIFY(engine.loadDefaultRules());
+        HypervisorEngine::Session session;
+        QVERIFY(engine.handle(request(QStringLiteral("hello"),
+            {{QStringLiteral("uid"), QStringLiteral("grant-user")},
+             {QStringLiteral("protocol_versions"), QJsonArray{1}}}), &session, kNow)
+                    .value(QStringLiteral("ok")).toBool());
+
+        // 未推送授权表前保持兼容（不额外拒绝）。
+        QVERIFY(engine.handle(request(QStringLiteral("record"),
+                                      recordParams(83, kNow, payload(150, 95, 105))),
+                              &session, kNow).value(QStringLiteral("ok")).toBool());
+
+        QJsonArray grants{
+            QJsonObject{{QStringLiteral("user_id"), QStringLiteral("grant-user")},
+                        {QStringLiteral("module_id"), 83},
+                        {QStringLiteral("instance"), QStringLiteral("bp-1")}},
+        };
+        const QJsonObject set = engine.handle(request(QStringLiteral("access.set"),
+            {{QStringLiteral("grants"), grants}}), &session, kNow);
+        QVERIFY2(set.value(QStringLiteral("ok")).toBool(),
+                 qPrintable(QJsonDocument(set).toJson(QJsonDocument::Compact)));
+        QCOMPARE(set.value(QStringLiteral("result")).toObject()
+                     .value(QStringLiteral("grants")).toInt(), 1);
+
+        // 已批准实例 bp-1 可写；未批准实例 bp-2（同一 module_id）拒绝。
+        auto paramsFor = [](const QString &instance, qint64 ts) {
+            QJsonObject params = recordParams(83, ts);
+            params.insert(QStringLiteral("module_instance"), instance);
+            return params;
+        };
+        for (int i = 0; i < 3; ++i) {
+            QVERIFY(engine.handle(request(QStringLiteral("record"),
+                                          paramsFor(QStringLiteral("bp-1"), kNow - i * 60000)),
+                                  &session, kNow).value(QStringLiteral("ok")).toBool());
+        }
+        const QJsonObject blocked = engine.handle(
+            request(QStringLiteral("record"), paramsFor(QStringLiteral("bp-2"), kNow)),
+            &session, kNow);
+        QVERIFY(!blocked.value(QStringLiteral("ok")).toBool());
+        QCOMPARE(blocked.value(QStringLiteral("error")).toObject()
+                     .value(QStringLiteral("code")).toString(),
+                 QStringLiteral("MODULE_ACCESS_NOT_APPROVED"));
+
+        // 仅保留 bp-2 授权时，bp-1 的历史特征不能继续产出自动建议。
+        const QJsonArray secondOnly{
+            QJsonObject{{QStringLiteral("user_id"), QStringLiteral("grant-user")},
+                        {QStringLiteral("module_id"), 83},
+                        {QStringLiteral("instance"), QStringLiteral("bp-2")}},
+        };
+        QVERIFY(engine.handle(request(QStringLiteral("access.set"),
+            {{QStringLiteral("grants"), secondOnly}}), &session, kNow)
+                    .value(QStringLiteral("ok")).toBool());
+        const QJsonObject adviceDenied = engine.handle(
+            request(QStringLiteral("advise"), {{QStringLiteral("module_id"), 83}}),
+            &session, kNow);
+        QVERIFY(!adviceDenied.value(QStringLiteral("ok")).toBool());
+        QCOMPARE(adviceDenied.value(QStringLiteral("error")).toObject()
+                     .value(QStringLiteral("code")).toString(),
+                 QStringLiteral("MODULE_ACCESS_NOT_APPROVED"));
+
+        // 推送空表（例如该用户所有授权被撤销）：已批准实例也立即拒绝。
+        const QJsonObject cleared = engine.handle(request(QStringLiteral("access.set"),
+            {{QStringLiteral("grants"), QJsonArray{}}}), &session, kNow);
+        QVERIFY(cleared.value(QStringLiteral("ok")).toBool());
+        const QJsonObject revoked = engine.handle(
+            request(QStringLiteral("record"), paramsFor(QStringLiteral("bp-1"), kNow)),
+            &session, kNow);
+        QVERIFY(!revoked.value(QStringLiteral("ok")).toBool());
+        QCOMPARE(revoked.value(QStringLiteral("error")).toObject()
+                     .value(QStringLiteral("code")).toString(),
+                 QStringLiteral("MODULE_ACCESS_NOT_APPROVED"));
+    }
+
 };
 
 QTEST_MAIN(HypervisorTest)

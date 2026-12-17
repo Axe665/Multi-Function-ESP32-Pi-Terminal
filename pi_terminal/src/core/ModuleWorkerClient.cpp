@@ -126,10 +126,13 @@ void ModuleWorkerClient::startDegradedWorker()
     degraded_ = true;
     QString workerBinary = qEnvironmentVariable("ORANGE_PI_MODULE_WORKER");
     if (workerBinary.isEmpty()) {
-        const QString installed = QStringLiteral("/usr/libexec/orange-pi-terminal/module_worker");
-        const QString sibling = QCoreApplication::applicationDirPath()
-            + QStringLiteral("/module_worker");
-        workerBinary = QFileInfo::exists(installed) ? installed : sibling;
+        const QString appDir = QCoreApplication::applicationDirPath();
+        const QString relative = appDir + QStringLiteral("/../libexec/orange-pi-terminal/module_worker");
+        const QString installed = QStringLiteral("/opt/orange-pi-terminal/libexec/orange-pi-terminal/module_worker");
+        const QString sibling = appDir + QStringLiteral("/module_worker");
+        if (QFileInfo::exists(relative)) workerBinary = relative;
+        else if (QFileInfo::exists(installed)) workerBinary = installed;
+        else workerBinary = sibling;
     }
     // 降级模式下 worker 也走 socket；用降级 socket 名避免和 systemd 单元抢路径。
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
@@ -436,6 +439,20 @@ bool ModuleWorkerClient::invokeAction(const QString &action)
     }
     return writeFrame(WorkerIpc::request(nextRequestId_++, QStringLiteral("invokeAction"),
                                          {{"action", action}}));
+}
+
+bool ModuleWorkerClient::notifyTransport(int transport)
+{
+    if (transport != 1 && transport != 2) {
+        setError(QStringLiteral("INVALID_MESSAGE"));
+        return false;
+    }
+    if (!isRunning()) {
+        setError(QStringLiteral("WORKER_UNAVAILABLE"));
+        return false;
+    }
+    return writeFrame(WorkerIpc::request(nextRequestId_++, QStringLiteral("transportConnected"),
+                                         {{"transport", transport}}));
 }
 
 void ModuleWorkerClient::setError(const QString &code, const QString &message)

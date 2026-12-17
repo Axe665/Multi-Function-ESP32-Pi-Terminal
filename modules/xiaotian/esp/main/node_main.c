@@ -4,10 +4,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#include "sdkconfig.h"
 #include "driver/gpio.h"
 #include "driver/uart.h"
 #include "esp_event.h"
-#include "esp_https_server.h"
 #include "esp_mac.h"
 #include "esp_netif.h"
 #include "esp_random.h"
@@ -20,26 +20,31 @@
 #include "freertos/task.h"
 #include "freertos/semphr.h"
 #include "nvs_flash.h"
-#include "mbedtls/pk.h"
-#include "mbedtls/x509_crt.h"
-#include "mbedtls/sha256.h"
 #include "cJSON.h"
 #include "node_state.h"
 #include "pogo_service.h"
 #include "module_data_service.h"
-#include "module_data_tls.h"
+#if CONFIG_BT_ENABLED
+#include "module_data_ble_gatt.h"
+#endif
+#include "module_transport_runtime.h"
+#include "linkit_pins.h"
 #include "mbedtls/base64.h"
 
-#define VERSION "2.1.0"
-#define RPC_PORT 8443
+#define VERSION "2.1.3"
+
+/* 四种传输模式与 module-transport-v1 上报已统一到共享传输运行时
+ * （esp/shared/module_transport_runtime）；本文件保留啸天业务状态机、
+ * USB 串口命令、采样与红外记录逻辑。 */
+
 static xt_state_t state;
 static SemaphoreHandle_t lock;
 static nvs_handle_t store;
-static char device_id[32], boot_id[33], token[65], pin[65];
-static char cert_pem[2048], key_pem[1024], ip[20]="0.0.0.0", setup_pass[24];
-// 标准 LAN 数据面（CN=81）的身份与指纹；HTTPS 直连继续用上面的 cert/key。
-char data_pin[65];
-static char cert81_pem[2048], key81_pem[1024];
+static char device_id[32], boot_id[33], token[65];
+static char data_pin[65];
+static char ip[20]="0.0.0.0", setup_pass[24];
+/* 当前 STA 网关（Pi 热点），供 BLE-only 热点包 HTTP 校验允许对端。 */
+static char gateway[20]="0.0.0.0";
 
 // 插件包内嵌（EMBED_FILES 生成的 _binary_* 符号）。宿主的 install 流程会走
 // package_get/package_chunk 把这两个文件拉过去，再按 ed25519 签名校验安装。
@@ -48,39 +53,15 @@ extern const uint8_t _binary_embedded_package_json_end[];
 extern const uint8_t _binary_embedded_package_tar_zst_start[];
 extern const uint8_t _binary_embedded_package_tar_zst_end[];
 
-static size_t embedded_package_read(const char *file, uint32_t offset,
-                                    uint8_t *buffer, size_t capacity,
-                                    uint32_t *total, void *context) {
-    (void)context;
-    if (!file || !buffer || !total || !capacity) return 0;
-    const uint8_t *begin = NULL, *end = NULL;
-    if (strcmp(file, "package.json") == 0) {
-        begin = _binary_embedded_package_json_start;
-        end = _binary_embedded_package_json_end;
-    } else if (strcmp(file, "package.tar.zst") == 0) {
-        begin = _binary_embedded_package_tar_zst_start;
-        end = _binary_embedded_package_tar_zst_end;
-    } else {
-        return 0;
-    }
-    const size_t length = (size_t)(end - begin);
-    if (!length || length > UINT32_MAX) return 0;
-    *total = (uint32_t)length;
-    if (offset >= length) return 0;
-    size_t count = length - offset;
-    if (count > capacity) count = capacity;
-    memcpy(buffer, begin + offset, count);
-    return count;
-}
-static bool wifi_up, setup_ap;
-/* 事件循环里只置位，由主循环负责打印：事件处理器跑在 esp_event 任务里，
- * 直接在它里面 printf 会去抢 stdio 锁（内部 portENTER_CRITICAL），与事件
- * 循环自身的临界区重入，IDF 5.5 上表现为
- *   assert failed: spinlock_acquire spinlock.h:142 (lock->count == 0)
- * 然后重启 —— 结果是 WiFi 一拿到 IP 就复位，wifi_up 永远读不到 true。 */
-static volatile bool wifi_ready_pending;
+static const module_transport_package_assets_t s_package_assets = {
+    .json_start = _binary_embedded_package_json_start,
+    .json_end = _binary_embedded_package_json_end,
+    .archive_start = _binary_embedded_package_tar_zst_start,
+    .archive_end = _binary_embedded_package_tar_zst_end,
+};
 
-static int rng(void *ctx, unsigned char *out, size_t n) { (void)ctx; esp_fill_random(out,n); return 0; }
+static bool wifi_up, setup_ap;
+
 static void hex(const uint8_t *in, size_t n, char *out) {
     for(size_t i=0;i<n;++i) sprintf(out+2*i,"%02x",in[i]);
     out[2*n]=0;
@@ -88,76 +69,66 @@ static void hex(const uint8_t *in, size_t n, char *out) {
 static bool load(const char *name,char *out,size_t size) {
     return nvs_get_str(store,name,out,&size)==ESP_OK && size>1;
 }
-static void init_identity(void) {
+static void init_token(void) {
     if(!load("token",token,sizeof(token))) {
         uint8_t bytes[32]; esp_fill_random(bytes,32); hex(bytes,32,token);
         ESP_ERROR_CHECK(nvs_set_str(store,"token",token));
+        ESP_ERROR_CHECK(nvs_commit(store));
     }
-    if(!load("cert",cert_pem,sizeof(cert_pem)) || !load("key",key_pem,sizeof(key_pem))) {
-        mbedtls_pk_context key; mbedtls_pk_init(&key);
-        mbedtls_x509write_cert cert; mbedtls_x509write_crt_init(&cert);
-        unsigned char serial[16];
-        ESP_ERROR_CHECK(mbedtls_pk_setup(&key,mbedtls_pk_info_from_type(MBEDTLS_PK_ECKEY)));
-        ESP_ERROR_CHECK(mbedtls_ecp_gen_key(MBEDTLS_ECP_DP_SECP256R1,mbedtls_pk_ec(key),rng,NULL));
-        ESP_ERROR_CHECK(mbedtls_pk_write_key_pem(&key,(unsigned char *)key_pem,sizeof(key_pem)));
-        mbedtls_x509write_crt_set_version(&cert,MBEDTLS_X509_CRT_VERSION_3);
-        mbedtls_x509write_crt_set_md_alg(&cert,MBEDTLS_MD_SHA256);
-        mbedtls_x509write_crt_set_subject_key(&cert,&key); mbedtls_x509write_crt_set_issuer_key(&cert,&key);
-        esp_fill_random(serial,sizeof(serial)); serial[0]=(serial[0]&0x7f)|1;
-        ESP_ERROR_CHECK(mbedtls_x509write_crt_set_serial_raw(&cert,serial,sizeof(serial)));
-        char name[64]; snprintf(name,sizeof(name),"CN=%s",device_id);
-        ESP_ERROR_CHECK(mbedtls_x509write_crt_set_subject_name(&cert,name));
-        ESP_ERROR_CHECK(mbedtls_x509write_crt_set_issuer_name(&cert,name));
-        ESP_ERROR_CHECK(mbedtls_x509write_crt_set_validity(&cert,"20260101000000","20560101000000"));
-        ESP_ERROR_CHECK(mbedtls_x509write_crt_set_basic_constraints(&cert,0,-1));
-        ESP_ERROR_CHECK(mbedtls_x509write_crt_set_key_usage(&cert,MBEDTLS_X509_KU_DIGITAL_SIGNATURE));
-        ESP_ERROR_CHECK(mbedtls_x509write_crt_pem(&cert,(unsigned char *)cert_pem,sizeof(cert_pem),rng,NULL));
-        ESP_ERROR_CHECK(nvs_set_str(store,"cert",cert_pem)); ESP_ERROR_CHECK(nvs_set_str(store,"key",key_pem));
-        mbedtls_x509write_crt_free(&cert); mbedtls_pk_free(&key);
-    }
-    ESP_ERROR_CHECK(nvs_commit(store));
-    mbedtls_x509_crt cert; mbedtls_x509_crt_init(&cert);
-    ESP_ERROR_CHECK(mbedtls_x509_crt_parse(&cert,(unsigned char *)cert_pem,strlen(cert_pem)+1));
-    uint8_t digest[32]; ESP_ERROR_CHECK(mbedtls_sha256(cert.raw.p,cert.raw.len,digest,0));
-    hex(digest,32,pin); mbedtls_x509_crt_free(&cert);
 }
-// 标准 LAN 会话要求证书 CN == module_id（Pi 的 HotspotLanTransport 在指纹之后
-// 还会校验 CN），所以单独生成一套 CN=81 的身份；HTTPS 直连仍用旧证书，
-// 过渡期两条路都在。
-static void init_identity81(void) {
-    if(!load("cert81",cert81_pem,sizeof(cert81_pem)) || !load("key81",key81_pem,sizeof(key81_pem))) {
-        mbedtls_pk_context key; mbedtls_pk_init(&key);
-        mbedtls_x509write_cert cert; mbedtls_x509write_crt_init(&cert);
-        unsigned char serial[16];
-        ESP_ERROR_CHECK(mbedtls_pk_setup(&key,mbedtls_pk_info_from_type(MBEDTLS_PK_ECKEY)));
-        ESP_ERROR_CHECK(mbedtls_ecp_gen_key(MBEDTLS_ECP_DP_SECP256R1,mbedtls_pk_ec(key),rng,NULL));
-        ESP_ERROR_CHECK(mbedtls_pk_write_key_pem(&key,(unsigned char *)key81_pem,sizeof(key81_pem)));
-        mbedtls_x509write_crt_set_version(&cert,MBEDTLS_X509_CRT_VERSION_3);
-        mbedtls_x509write_crt_set_md_alg(&cert,MBEDTLS_MD_SHA256);
-        mbedtls_x509write_crt_set_subject_key(&cert,&key); mbedtls_x509write_crt_set_issuer_key(&cert,&key);
-        esp_fill_random(serial,sizeof(serial)); serial[0]=(serial[0]&0x7f)|1;
-        ESP_ERROR_CHECK(mbedtls_x509write_crt_set_serial_raw(&cert,serial,sizeof(serial)));
-        char name[32]; snprintf(name,sizeof(name),"CN=%u",(unsigned)XT_POGO_MODULE_ID);
-        ESP_ERROR_CHECK(mbedtls_x509write_crt_set_subject_name(&cert,name));
-        ESP_ERROR_CHECK(mbedtls_x509write_crt_set_issuer_name(&cert,name));
-        ESP_ERROR_CHECK(mbedtls_x509write_crt_set_validity(&cert,"20260101000000","20560101000000"));
-        ESP_ERROR_CHECK(mbedtls_x509write_crt_set_basic_constraints(&cert,0,-1));
-        ESP_ERROR_CHECK(mbedtls_x509write_crt_set_key_usage(&cert,MBEDTLS_X509_KU_DIGITAL_SIGNATURE));
-        ESP_ERROR_CHECK(mbedtls_x509write_crt_pem(&cert,(unsigned char *)cert81_pem,sizeof(cert81_pem),rng,NULL));
-        ESP_ERROR_CHECK(nvs_set_str(store,"cert81",cert81_pem)); ESP_ERROR_CHECK(nvs_set_str(store,"key81",key81_pem));
-        mbedtls_x509write_crt_free(&cert); mbedtls_pk_free(&key);
+/* 旧的独立主机链路已经删除：启动时擦掉 NVS 里遗留的 cert/key，
+ * 只保留标准 LAN 数据面的 cert81/key81 身份。旧私钥不再留在 Flash。 */
+static void erase_legacy_identity(void) {
+    bool erased=false;
+    if(nvs_erase_key(store,"cert")==ESP_OK) erased=true;
+    if(nvs_erase_key(store,"key")==ESP_OK) erased=true;
+    if(erased) {
+        const esp_err_t commit=nvs_commit(store);
+        ESP_LOGW("XT_LEGACY","erased legacy cert/key from NVS commit=%s",esp_err_to_name(commit));
     }
-    ESP_ERROR_CHECK(nvs_commit(store));
-    mbedtls_x509_crt cert; mbedtls_x509_crt_init(&cert);
-    ESP_ERROR_CHECK(mbedtls_x509_crt_parse(&cert,(unsigned char *)cert81_pem,strlen(cert81_pem)+1));
-    uint8_t digest[32]; ESP_ERROR_CHECK(mbedtls_sha256(cert.raw.p,cert.raw.len,digest,0));
-    hex(digest,32,data_pin); mbedtls_x509_crt_free(&cert);
-    ESP_LOGI("XT_DATA","CN=%u pin=%s",(unsigned)XT_POGO_MODULE_ID,data_pin);
 }
 static cJSON *rpc(const cJSON *j, bool local);
+// 数据通道单条业务 payload 上限 512 字节（§0.8.4）。USB 串口的完整 status
+// 不受影响；数据通道只保留页面与入库实际消费的字段。动作响应（enable/disable/
+// status/sync/record_*）以前直接回完整 status，600+ 字节会被宿主按
+// INVALID_MESSAGE 丢弃，表现为页面点启用后弹「INVALID_MESSAGE」。
+static void compact_status_for_data(cJSON *j) {
+    // boot_id / revision 必须保留：插件的 enable/disable 用它做乐观并发校验。
+    static const char *const kDropKeys[]={"app","ok","device_id","ip",
+        "wifi_up","wifi_mode","record_epoch","lease_remaining_ms","seq"};
+    for(size_t i=0;i<sizeof(kDropKeys)/sizeof(kDropKeys[0]);++i)
+        cJSON_DeleteItemFromObject(j,kDropKeys[i]);
+}
+static void compact_data_result(cJSON *j) {
+    if (!cJSON_IsObject(j)) return;
+    const cJSON *ok = cJSON_GetObjectItemCaseSensitive(j, "ok");
+    if (cJSON_IsBool(ok) && !cJSON_IsTrue(ok)) return;  // 错误对象本来就小，保留 ok=false。
+    compact_status_for_data(j);
+    char *text = cJSON_PrintUnformatted(j);
+    bool dropped = false;
+    while (text && strlen(text) > 460) {
+        cJSON *events = cJSON_GetObjectItemCaseSensitive(j, "events");
+        if (!cJSON_IsArray(events) || cJSON_GetArraySize(events) == 0) break;
+        cJSON_DeleteItemFromArray(events, 0);
+        dropped = true;
+        free(text);
+        text = cJSON_PrintUnformatted(j);
+    }
+    if (dropped) {
+        cJSON_AddBoolToObject(j, "truncated", true);
+        free(text);
+        text = cJSON_PrintUnformatted(j);
+    }
+    if (text && strlen(text) > 512) {
+        cJSON_DeleteItemFromObject(j, "events");
+        free(text);
+        text = cJSON_PrintUnformatted(j);
+    }
+    free(text);
+}
 // 共享数据面（module_data_service）把整条 data 事件交给这里，
 // payload 是 base64 的 {"op":"status"|"enable"|"disable"}。解出来后交给
-// rpc()，结果再作为一条 data 事件发回宿主——与自研 data_lan 的行为一致。
+// rpc()，结果再作为一条 data 事件发回宿主。
 static bool on_data_command(const char *event, const char *json, void *context) {
     (void)context;
     if (!event || strcmp(event, "data") != 0 || !json) return false;
@@ -175,6 +146,7 @@ static bool on_data_command(const char *event, const char *json, void *context) 
         if (cJSON_IsObject(command)) result = rpc(command, false);
         cJSON_Delete(command);
         if (!result) result = cJSON_CreateObject();
+        compact_data_result(result);
         char *text = cJSON_PrintUnformatted(result);
         cJSON_Delete(result);
         if (text) {
@@ -210,6 +182,9 @@ static cJSON *status(void) { // caller holds lock
     cJSON_AddStringToObject(j,"device_id",device_id); cJSON_AddStringToObject(j,"boot_id",boot_id);
     cJSON_AddNumberToObject(j,"uptime_ms",esp_timer_get_time()/1000);
     cJSON_AddNumberToObject(j,"revision",state.revision); cJSON_AddBoolToObject(j,"enabled",state.enabled);
+#if CONFIG_BT_ENABLED
+    cJSON_AddNumberToObject(j,"ble_restarts",module_data_ble_gatt_restart_count());
+#endif
     cJSON_AddStringToObject(j,"mode",state.enabled?"monitoring":"standby");
     cJSON_AddNumberToObject(j,"gpio",4); cJSON_AddNumberToObject(j,"stable",state.stable);
     cJSON_AddStringToObject(j,"state",!state.enabled?"unknown":state.stable<0?"initializing":state.stable?"clear":"blocked");
@@ -224,8 +199,7 @@ static cJSON *status(void) { // caller holds lock
     cJSON_AddBoolToObject(contact,"wired",p.wired);
     cJSON_AddStringToObject(contact,"state",p.wired?"wired":p.ready?"waiting":"unavailable");
     cJSON_AddNumberToObject(contact,"rx_frames",p.rx_frames);
-    cJSON_AddStringToObject(j,"business_transport","xiaotian_https_v2");
-    cJSON_AddStringToObject(j,"ip",ip); cJSON_AddNumberToObject(j,"port",RPC_PORT); return j;
+    cJSON_AddStringToObject(j,"ip",ip); return j;
 }
 static bool revision_matches(const cJSON *j) {
     uint32_t rev; const char *boot=str(j,"boot_id");
@@ -246,7 +220,13 @@ static cJSON *rpc(const cJSON *j,bool local) {
         if(!local) return error("usb_only");
         cJSON *r=cJSON_CreateObject(); cJSON_AddBoolToObject(r,"ok",true);
         cJSON_AddStringToObject(r,"device_id",device_id); cJSON_AddStringToObject(r,"token",token);
-        cJSON_AddStringToObject(r,"pin_sha256",pin); cJSON_AddStringToObject(r,"host",ip); cJSON_AddNumberToObject(r,"port",RPC_PORT);
+        cJSON_AddStringToObject(r,"pin_sha256",data_pin);
+        cJSON_AddNumberToObject(r,"lan_port",CONFIG_APP_PI_DATA_PORT);
+        xSemaphoreTake(lock,portMAX_DELAY);
+        /* setup AP 的 192.168.4.1 只有连上模块自身的 AP 才可达，不是宿主热点下的 LAN 地址。 */
+        const bool lan_up=wifi_up&&!setup_ap; char lan_address[20]; snprintf(lan_address,sizeof(lan_address),"%s",ip);
+        xSemaphoreGive(lock);
+        if(lan_up&&strcmp(lan_address,"0.0.0.0")!=0) cJSON_AddStringToObject(r,"lan_address",lan_address);
         if(setup_ap) { cJSON_AddStringToObject(r,"setup_ssid",device_id); cJSON_AddStringToObject(r,"setup_password",setup_pass); }
         return r;
     }
@@ -288,35 +268,19 @@ static cJSON *rpc(const cJSON *j,bool local) {
 static void print_json(cJSON *j) {
     char *text=cJSON_PrintUnformatted(j); if(text) { puts(text); fflush(stdout); free(text); } cJSON_Delete(j);
 }
-static bool bearer_ok(httpd_req_t *req) {
-    char got[80]={0},expected[80]; snprintf(expected,sizeof(expected),"Bearer %s",token);
-    size_t n=strlen(expected);
-    if(httpd_req_get_hdr_value_len(req,"Authorization")!=n||httpd_req_get_hdr_value_str(req,"Authorization",got,sizeof(got))!=ESP_OK) return false;
-    unsigned diff=0; for(size_t i=0;i<n;++i) diff|=(unsigned char)got[i]^(unsigned char)expected[i]; return diff==0;
-}
-static esp_err_t https_rpc(httpd_req_t *req) {
-    if(!bearer_ok(req)) { httpd_resp_set_status(req,"401 Unauthorized"); return httpd_resp_sendstr(req,"{\"ok\":false,\"error\":\"unauthorized\"}"); }
-    if(req->content_len<=0||req->content_len>768) return httpd_resp_send_err(req,HTTPD_400_BAD_REQUEST,"body must be 1..768 bytes");
-    char body[769]; int used=0;
-    while(used<req->content_len) { int n=httpd_req_recv(req,body+used,req->content_len-used); if(n<=0) return ESP_FAIL; used+=n; }
-    body[used]=0; cJSON *j=cJSON_ParseWithLengthOpts(body,(size_t)used+1,NULL,true);
-    if(!cJSON_IsObject(j)) { cJSON_Delete(j); return httpd_resp_send_err(req,HTTPD_400_BAD_REQUEST,"invalid JSON"); }
-    cJSON *r=rpc(j,false); cJSON_Delete(j); char *text=cJSON_PrintUnformatted(r); cJSON_Delete(r);
-    if(!text) return ESP_FAIL;
-    httpd_resp_set_type(req,"application/json"); httpd_resp_set_hdr(req,"Cache-Control","no-store");
-    esp_err_t result=httpd_resp_sendstr(req,text); free(text); return result;
-}
 static void wifi_event(void *arg,esp_event_base_t base,int32_t id,void *data) {
     (void)arg;
     if(base==WIFI_EVENT&&id==WIFI_EVENT_STA_START) esp_wifi_connect();
     if(base==WIFI_EVENT&&id==WIFI_EVENT_STA_DISCONNECTED) {
         xSemaphoreTake(lock,portMAX_DELAY); wifi_up=false; snprintf(ip,sizeof(ip),"0.0.0.0");
+        snprintf(gateway,sizeof(gateway),"0.0.0.0");
         xt_record_stop(&state); xSemaphoreGive(lock);
     }
     if(base==IP_EVENT&&id==IP_EVENT_STA_GOT_IP) {
         ip_event_got_ip_t *e=data; xSemaphoreTake(lock,portMAX_DELAY);
-        snprintf(ip,sizeof(ip),IPSTR,IP2STR(&e->ip_info.ip)); wifi_up=true; xSemaphoreGive(lock);
-        wifi_ready_pending=true;
+        snprintf(ip,sizeof(ip),IPSTR,IP2STR(&e->ip_info.ip)); wifi_up=true;
+        snprintf(gateway,sizeof(gateway),IPSTR,IP2STR(&e->ip_info.gw));
+        xSemaphoreGive(lock);
     }
 }
 static void init_wifi(void) {
@@ -371,6 +335,47 @@ static void sampling_task(void *arg) {
         xSemaphoreGive(lock); vTaskDelay(pdMS_TO_TICKS(1));
     }
 }
+/* WiFi 适配：啸天的 AP/STA 配网、NVS 凭据与 Wi-Fi 事件仍由本应用维护；
+ * 运行时统一负责 LAN 就绪判定、重连节奏、mDNS 重播与热点包 HTTP 的启动/撤销。 */
+static bool wifi_adapter_lan_ready(void *context, char *buffer, size_t capacity) {
+    (void)context;
+    if (!buffer || capacity < 8) return false;
+    buffer[0] = '\0';
+    xSemaphoreTake(lock, portMAX_DELAY);
+    /* 只上报 STA 从 Pi 热点取得的地址；setup AP 的 192.168.4.1 宿主不可达。 */
+    const bool ready = wifi_up && !setup_ap && strcmp(ip, "0.0.0.0") != 0;
+    if (ready) snprintf(buffer, capacity, "%s", ip);
+    xSemaphoreGive(lock);
+    return ready;
+}
+static void wifi_adapter_retry(void *context) {
+    (void)context;
+    if (!setup_ap && !wifi_up) esp_wifi_connect();
+}
+static bool wifi_adapter_package_peer(void *context, char *buffer, size_t capacity) {
+    (void)context;
+    if (!buffer || capacity < 8) return false;
+    xSemaphoreTake(lock, portMAX_DELAY);
+    snprintf(buffer, capacity, "%s",
+             CONFIG_APP_PI_DATA_GATEWAY[0] ? CONFIG_APP_PI_DATA_GATEWAY : gateway);
+    xSemaphoreGive(lock);
+    return true;
+}
+static const module_transport_wifi_ops_t s_wifi_ops = {
+    .lan_ready = wifi_adapter_lan_ready,
+    .retry = wifi_adapter_retry,
+    .package_peer = wifi_adapter_package_peer,
+};
+static void on_lan_ready(const char *address, void *context) {
+    (void)context;
+    /* 运行时的恢复任务上下文打印，不占用 esp_event 回调临界区。 */
+    printf("{\"event\":\"WIFI_READY\",\"ip\":\"%s\"}\n", address ? address : "");
+}
+static const module_transport_linkit_config_t s_linkit_config = {
+    .det_gpio = POGO_PIN_DET,
+    .config_cmd_id = 0x03,
+    .config_interval_ms = 1000,
+};
 void app_main(void) {
     setvbuf(stdout,NULL,_IONBF,0); ESP_ERROR_CHECK(nvs_flash_init());
     ESP_ERROR_CHECK(nvs_open("xiaotian2",NVS_READWRITE,&store));
@@ -379,58 +384,71 @@ void app_main(void) {
     snprintf(device_id,sizeof(device_id),"xiaotian-%02x%02x%02x%02x%02x%02x",mac[0],mac[1],mac[2],mac[3],mac[4],mac[5]);
     gpio_config_t input={.pin_bit_mask=1ULL<<4,.mode=GPIO_MODE_INPUT,.pull_up_en=GPIO_PULLUP_ENABLE,
         .pull_down_en=GPIO_PULLDOWN_DISABLE,.intr_type=GPIO_INTR_DISABLE}; ESP_ERROR_CHECK(gpio_config(&input));
-    init_wifi(); // Start radio entropy before generating identity material.
-    // 必须在 xt_pogo_start() 之前生成 CN=81 身份：pogo_service 在 start 时
-    // 构造 module-transport-v1，pin_sha256 为空会被桥板清空、Pi 拒绝建会话。
-    init_identity81();
-    ESP_ERROR_CHECK(xt_pogo_start()); // UART-only SDK; Wi-Fi stays owned by this application.
-    uint8_t boot[16]; esp_fill_random(boot,16); hex(boot,16,boot_id); init_identity();
-    httpd_ssl_config_t conf=HTTPD_SSL_CONFIG_DEFAULT(); conf.port_secure=RPC_PORT;
-    conf.servercert=(const uint8_t *)cert_pem; conf.servercert_len=strlen(cert_pem)+1;
-    conf.prvtkey_pem=(const uint8_t *)key_pem; conf.prvtkey_len=strlen(key_pem)+1;
-    conf.httpd.stack_size=12288; conf.httpd.max_open_sockets=3;
-    conf.httpd.recv_wait_timeout=2; conf.httpd.send_wait_timeout=2; conf.tls_handshake_timeout_ms=3000;
-    httpd_handle_t server=NULL; ESP_ERROR_CHECK(httpd_ssl_start(&server,&conf));
-    const httpd_uri_t uri={.uri="/v1/rpc",.method=HTTP_POST,.handler=https_rpc}; ESP_ERROR_CHECK(httpd_register_uri_handler(server,&uri));
-    // 数据面走共享组件（与花盆同一套）：TLS 服务端、session 协商、
-    // package_get/package_chunk、BLE 分包都在里面。身份仍是本机 NVS 生成的
-    // CN=81 证书——必须在第一次 accept 之前注入。
-    module_data_tls_set_identity(cert81_pem, key81_pem, data_pin);
-    const module_data_config_t lan_cfg={.module_id=XT_POGO_MODULE_ID,.module_instance=device_id,
-        .token=token,.port=4580,.module_type=NULL,.display_name=NULL};
-    module_data_service_set_package_reader(embedded_package_read,NULL);
-    const esp_err_t data_err=module_data_service_start(&lan_cfg,on_data_command,NULL);
-    if(data_err!=ESP_OK) ESP_LOGW("XT_DATA","module data service start failed: %s",esp_err_to_name(data_err));
+    erase_legacy_identity();
+    /* 保持既有初始化顺序：先打开射频（提供随机源），再生成 token/身份。 */
+    init_wifi();
+    init_token();
+
+    const module_transport_runtime_config_t runtime_config = {
+        .mode = module_transport_mode_from_kconfig(),
+        .package_transport = module_transport_package_from_kconfig(),
+        .data_service_enabled = true,
+        /* 历史兼容：啸天 LAN-only 也上报 boot_id（宿主允许，规格中 BLE 必填）。 */
+        .report_boot_id_in_lan = true,
+        .module_id = XT_POGO_MODULE_ID,
+        .module_instance = device_id,
+        .token = token,
+        .data_port = (uint16_t)CONFIG_APP_PI_DATA_PORT,
+#if defined(CONFIG_APP_PI_PACKAGE_HTTP_PORT)
+        .package_http_port = (uint16_t)CONFIG_APP_PI_PACKAGE_HTTP_PORT,
+#else
+        .package_http_port = 0,
+#endif
+        .ble_name = CONFIG_APP_PI_DATA_BLE_NAME,
+        .identity_nvs_namespace = "xiaotian2",
+        .identity_cert_key = "cert81",
+        .identity_key_key = "key81",
+        .package_reader = module_transport_package_read,
+        .package_reader_context = (void *)&s_package_assets,
+        .command_callback = on_data_command,
+        .command_context = NULL,
+        .linkit = &s_linkit_config,
+        .wifi = &s_wifi_ops,
+        .on_lan_ready = on_lan_ready,
+        .callback_context = NULL,
+        .recovery_interval_ms = 1000,
+    };
+    /* 运行时在 init 阶段生成/加载 CN=81 身份与 boot_id（此时 init_wifi 已打开
+     * 射频）；必须在 LinkIt 和数据面启动之前。 */
+    ESP_ERROR_CHECK(module_transport_runtime_init(&runtime_config));
+    snprintf(boot_id,sizeof(boot_id),"%s",module_transport_runtime_boot_id());
+    snprintf(data_pin,sizeof(data_pin),"%s",module_transport_runtime_pin_sha256());
+    /* DET/LinkIt、LAN/BLE/双模数据面、BLE-only 配对入口、mDNS、热点包 HTTP
+     * 与重连恢复都由共享运行时统一启动。 */
+    ESP_ERROR_CHECK(module_transport_runtime_start());
+
     ESP_ERROR_CHECK(uart_driver_install(UART_NUM_0,2048,0,0,NULL,0));
     assert(xTaskCreate(serial_task,"usb_console",8192,NULL,3,NULL)==pdPASS);
     assert(xTaskCreate(sampling_task,"ir_sample",3072,NULL,4,NULL)==pdPASS);
-    puts("{\"event\":\"NODE_READY\",\"version\":\"" VERSION "\",\"enabled\":false,\"port\":8443}");
-    int tick=0;
+    printf("{\"event\":\"NODE_READY\",\"version\":\"" VERSION "\",\"enabled\":false,"
+           "\"transport_mode\":\"%s\",\"package_transport\":\"%s\"}\n",
+           module_transport_mode_name(module_transport_mode_from_kconfig()),
+           module_transport_package_name(module_transport_package_from_kconfig()));
+    bool auto_watch_wired = false;
     for(;;) {
         vTaskDelay(pdMS_TO_TICKS(1000));
-        if(wifi_ready_pending) {
-            wifi_ready_pending=false;
-            char ready_ip[20];
-            xSemaphoreTake(lock,portMAX_DELAY);
-            snprintf(ready_ip,sizeof(ready_ip),"%s",ip);
-            xSemaphoreGive(lock);
-            printf("{\"event\":\"WIFI_READY\",\"ip\":\"%s\",\"port\":8443}\n",ready_ip);
-        }
+        const xt_pogo_status_t pogo_now = xt_pogo_snapshot();
         xSemaphoreTake(lock,portMAX_DELAY);
+        // 插入底座（pogo 触点由拔开变为吸附）时自动开始监测；上电时已经
+        // 插在底座上也算一次插入。用户手动停用后保持停用，直到下一次
+        // 拔出再插入，不每秒把状态改回来。
+        if (pogo_now.wired && !auto_watch_wired) xt_enable(&state, esp_timer_get_time());
+        auto_watch_wired = pogo_now.wired;
         cJSON *j=status(); cJSON_AddStringToObject(j,"event","STATUS"); xSemaphoreGive(lock); print_json(j);
         {
             xSemaphoreTake(lock,portMAX_DELAY);
             cJSON *s=status();
-            // 标准数据面单条业务 payload 上限 512 字节（§0.8.4）。完整 status
-            // 有 600+ 字节，会被宿主按 INVALID_MESSAGE 丢弃；这里只保留页面
-            // 与入库实际消费的字段，USB/HTTPS 的完整 status 不受影响。
-            // boot_id / revision 必须保留：插件的 enable/disable 用它做乐观并发
-            // 校验，删掉后固件会以 stale_revision_or_boot 拒绝所有动作。
-            static const char *const kDropKeys[]={"app","ok","device_id","ip","port",
-                "wifi_up","wifi_mode","record_epoch","lease_remaining_ms","seq",
-                "business_transport"};
-            for(size_t i=0;i<sizeof(kDropKeys)/sizeof(kDropKeys[0]);++i)
-                cJSON_DeleteItemFromObject(s,kDropKeys[i]);
+            compact_status_for_data(s);
             char *text=cJSON_PrintUnformatted(s); cJSON_Delete(s);
             xSemaphoreGive(lock);
             if(text) {
@@ -439,6 +457,5 @@ void app_main(void) {
                 free(text);
             }
         }
-        if(++tick%3==0&&!setup_ap&&!wifi_up) esp_wifi_connect();
     }
 }

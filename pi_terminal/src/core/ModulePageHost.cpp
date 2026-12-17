@@ -29,6 +29,12 @@ public:
     }
     Q_INVOKABLE QStringList available() const { return actions_; }
     void setAvailable(const QStringList &actions) { actions_ = actions; }
+    // 页面宿主在整个生命周期里只创建一次 moduleAction 对象（见 load()），但
+    // networkInstance 会随每次打开的模块变化。必须同步更新实例，否则第二个
+    // 模块页的动作仍会发给第一个打开过的模块（实测：从花盆页切到护栏页后，
+    // 护栏页点「启用监测」把 enable 发给了花盆）。
+    void setInstance(const QString &instance) { instance_ = instance; }
+    void setSink(ModulePageHost::ActionSink sink) { sink_ = std::move(sink); }
 private:
     QString instance_;
     ModulePageHost::ActionSink sink_;
@@ -124,6 +130,17 @@ bool ModulePageHost::load(const QUrl &source, QObject *sessionModel, const QVari
     unload();
     if (source.isEmpty()) return false;
 
+    // 访问门控（契约 §4；task-5 ModuleUseGate 注入点）：未审批用户不能打开模块
+    // 页面——在创建数据接口/加载 QML 之前就失败关闭，并给出稳定错误码。
+    if (moduleUseCheck_) {
+        const QString denied = moduleUseCheck_(networkInstance_, packageId_);
+        if (!denied.isEmpty()) {
+            lastError_ = denied;
+            emit pageChanged();
+            return false;
+        }
+    }
+
     // 方案 §6.1：每次加载按 moduleId + instance 重建数据接口。
     // 先清空上一页的接口：工厂返回空（moduleId 反查失败、卡片列表还没刷新、
     // 重装后打开等）时必须 fail-closed，否则新模块页会拿到上一个模块的
@@ -194,6 +211,8 @@ bool ModulePageHost::load(const QUrl &source, QObject *sessionModel, const QVari
     // moduleAction.trigger("enable")；没声明 actions 时对象仍存在，但
     // available() 为空，宿主侧也不会收到任何东西。
     if (!pageActions_) pageActions_ = new ModulePageActions(networkInstance_, actionSink_, this);
+    pageActions_->setInstance(networkInstance_);
+    pageActions_->setSink(actionSink_);
     pageActions_->setAvailable(actions_);
     context->setContextProperty(QStringLiteral("moduleAction"), pageActions_);
 

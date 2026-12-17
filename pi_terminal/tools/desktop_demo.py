@@ -107,7 +107,7 @@ def main():
             transport_mode='fixed_hotspot_lan', address='127.0.0.1',
             port=bp_device.server_address[1], token=token,
             package_url=f'http://127.0.0.1:{bp_web.server_port}', pin_sha256=bp_pin,
-            preinstalled=True)
+            preinstalled=True)  # 仅带 ORANGE_PI_TEST_PREINSTALLED 的测试构建生效；生产构建忽略该字段
 
     if '--paint-test' in extra:
         config['modules']={'80':config['modules']['80']}

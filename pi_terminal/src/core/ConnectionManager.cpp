@@ -2,9 +2,11 @@
 #include "i18n/Translations.h"
 
 #include "core/NetworkGate.h"
+#include "core/RfidKey.h"
 #include "security/UserDatabase.h"
 #include "LaneGate.h"
-#include "DeviceDirectPolicy.h"
+#include "transport/BleSessionKeyStore.h"
+#include <QCoreApplication>
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <QFile>
@@ -15,10 +17,24 @@
 #include <QCryptographicHash>
 #include <QSettings>
 #include <QDir>
+#include <QScopeGuard>
+#include <QBluetoothUuid>
 
 static qint64 now() { return QDateTime::currentMSecsSinceEpoch(); }
 
 namespace {
+// 安装树统一为 /opt/orange-pi-terminal：bin/ 与 libexec/orange-pi-terminal/
+// 的相对位置固定。编译期烘焙的绝对路径在构建前缀不一致时会失效，这里优先
+// 用相对可执行文件的 libexec，再回退到编译期路径。
+QString resolveLibexecTool(const QString &configured, const char *name)
+{
+    if (QFileInfo(configured).isExecutable()) return configured;
+    const QString relative = QCoreApplication::applicationDirPath()
+        + QStringLiteral("/../libexec/orange-pi-terminal/") + QLatin1String(name);
+    if (QFileInfo(relative).isExecutable()) return relative;
+    return configured;
+}
+
 // §E-12：超时集中在这里，改平台/链路不必全局搜数字。
 // 安装 helper（pkexec 复制 + 校验）是本地文件操作，30 s 远大于实测（<2 s），
 // 超时只用于兜底"pkexec 卡在授权对话框"，避免会话永久停在 installing_package。
@@ -27,8 +43,10 @@ constexpr int kInstallerTimeoutMs = 30000;
 // 取 90 s 是给热点关联留余量（模块刚开热点时 STA 关联可能数秒）。
 constexpr int kPackageToolTimeoutMs = 90000;
 // 位置事件的可路由形态（pbr-secure-v1 §4.3）。
-// 四项缺一不可：旧版桥板不发这些字段，缺失时保持既有行为、不路由，
-// 避免把兼容性做成回归。
+// detach 只需要 bridge_id + slot_id + binding_generation 就能判断迟到/串槽；
+// attach 另要求 device_id 才能建立绑定，旧桥板不带它时继续走不开槽位路由的旧路径。
+// 早期实现把 device_id 也算进 valid()，真实桥板的 detach 不带这个字段，
+// 导致 release() 一次都没被调用，换槽后旧槽绑定永久残留。
 struct SlotPosition
 {
     QString bridgeId;
@@ -37,7 +55,7 @@ struct SlotPosition
     int slotId = -1;
     bool valid() const
     {
-        return slotId >= 0 && !bridgeId.isEmpty() && !generation.isEmpty() && !deviceId.isEmpty();
+        return slotId >= 0 && !bridgeId.isEmpty() && !generation.isEmpty();
     }
 };
 
@@ -78,24 +96,47 @@ ConnectionManager::ConnectionManager(QObject *parent) : QObject(parent), modules
     connect(&pogo_, &TransportBase::controlEvent, &hostEvents_, &HostEventDetector::consume);
     connect(&hostEvents_, &HostEventDetector::detected, this, [this](const QJsonObject &event) {
         // T-08：RC522 是桥板级事件，不进入 attach 路径。
-        if (event.value("event").toString() == QLatin1String("rfid_card")) {
+        const QString name = event.value("event").toString();
+        if (name == QLatin1String("rfid_status")) {
+            handleRfidStatusEvent(event);
+            return;
+        }
+        if (name == QLatin1String("rfid_card")) {
             if (!positionOpsAllowed()) {
                 // §10.3：桥板失联时位置未知，禁止新的刷卡。
                 qWarning().noquote() << "rfid_card dropped: bridge unavailable";
                 return;
             }
-            // raw UID 只经信号传递一次，接收方必须立即派生并丢弃。
-            emit cardPresented(event.value("uid").toString(),
-                               event.value("uid_len").toInt(-1));
+            // 桥板已用自己的 RAM 密钥把 UID 算成 32 字节索引；宿主只转发
+            // 64 位小写 hex 索引，原始 UID 从未离开桥板。
+            emit cardPresented(event.value(QStringLiteral("uid_index")).toString());
             return;
         }
         attach(event);
     });
     connect(&pogo_, &TransportBase::disconnected, this, [this](const auto &reason) {
         bridgeMonitor_.setConnected(false);
+        rfidKeyTimer_.stop();
+        // 状态是当前会话的遥测；桥板断开后不保留可能过期的 online/keyReady。
+        if (!rfidStatus_.isEmpty()) {
+            rfidStatus_.clear();
+            emit rfidStatusChanged();
+        }
         status_ = "控制桥断开：" + reason;
         emit cardsChanged();
     });
+    // PBR 认证完成后才下发桥板 UID 索引密钥；每 20 s 重发一次，既刷新桥板
+    // 的密钥空闲超时，也让运行中轮换的 uid_index.key 在下一个周期生效。
+    connect(&pogo_, &PogoControlTransport::sessionAuthenticated, this, [this] {
+        if (!rfidStatus_.isEmpty()) {
+            rfidStatus_.clear();
+            emit rfidStatusChanged();
+        }
+        deliverRfidKey();
+        rfidKeyTimer_.start();
+    });
+    rfidKeyTimer_.setInterval(20 * 1000);
+    connect(&rfidKeyTimer_, &QTimer::timeout, this, &ConnectionManager::deliverRfidKey);
     connect(&pogo_, &TransportBase::error, this, [this](const auto &s) { status_ = s; emit cardsChanged(); });
     connect(&modules_, &ModuleManager::error, this, [this](const auto &id, const auto &m) {
         auto s = sessions_.value(id); if (s) state(s, "error", m);
@@ -138,36 +179,37 @@ ConnectionManager::ConnectionManager(QObject *parent) : QObject(parent), modules
         if (sent && seq) *seq = quint16(bridgeSequence);
         return sent;
     };
-    // 设备直连模块的数据轮询：插件的 network_request 是同步 IPC，只能由宿主在
-    // 自己的线程里驱动，所以节奏放在这里（插件不自己起线程/定时器）。
-    QTimer *directPoll = new QTimer(this);
-    directPoll->setInterval(1000);
-    connect(directPoll, &QTimer::timeout, this, [this] {
-        for (auto s : sessions_) {
-            if (!s->direct || !s->loaded || s->stopping) continue;
-            if (!s->packagePath.isEmpty()) modules_.action(s->instance, QStringLiteral("sync"));
-        }
-    });
-    directPoll->start();
-
     tick_.setInterval(1000);
     connect(&tick_, &QTimer::timeout, this, [this] {
         for (auto s : sessions_) {
             if (s->stopping) continue;
-            // 设备直连会话的数据面在模块自己的 HTTPS 服务上，PBR 只承载控制面。
-            // 这里没有 lastSeen 可看，判超时会把稳定可用的模块打成「正在重连」，
-            // 还会连带关掉已打开的页面。在线状态由设备通道自己维护。
-            if (s->direct) continue;
+            // 手动断开后停止业务会话并抑制自动重连/重试，直到 connectModule() 或物理重插。
+            if (s->manualDisconnected) continue;
+            // BLE 会话密钥配对超时兜底（模块不回应 ble_pair_ack）。
+            pairingTick(s);
+            if (s->stopping || s->manualDisconnected) continue;
             if (s->ready) {
                 if (s->closePending && now() >= s->closeDeadline) {
-                    if (s->awaitingPeerClose) { stop(s, "等待模块关闭确认超时，已安全关闭本地会话"); continue; }
+                    if (s->awaitingPeerClose) {
+                        if (s->manualDisconnectOnPeerClose)
+                            manualDisconnect(s, QStringLiteral("模块请求断开"));
+                        else
+                            stop(s, "等待模块关闭确认超时，已安全关闭本地会话");
+                        continue;
+                    }
                     if (s->closeRetries >= 3) { stop(s, "断开确认超时，已安全关闭本地会话"); continue; }
                     ++s->closeRetries;
                     sendCloseRequest(s);
                     continue;
                 }
-                if (now() - s->lastSeen > 6000) lost(s->instance, "数据超时，正在重连");
-                else if (!s->closePending) send(s, "ping");
+                if (now() - s->lastSeen > 6000) {
+                    // 数据超时 = 当前 lane 的非预期丢失：单模走 data_lost 重试，
+                    // 双模按链路故障回退（都经 transportLost 统一判定）。
+                    if (s->activeTransport)
+                        transportLost(s, s->activeTransport, "数据超时，正在重连");
+                    else
+                        lost(s->instance, "数据超时，正在重连");
+                } else if (!s->closePending) send(s, "ping");
             } else if (s->lostAt && now() - s->lostAt > 30000) stop(s, "重连超时");
             else if (s->retryAt && now() >= s->retryAt) { s->retryAt = now() + 3000; connectData(s); }
         }
@@ -186,8 +228,13 @@ ConnectionManager::~ConnectionManager() {
         releaseHotspot(s);
         if (s->receiver) s->receiver->cancel();
         if (s->installer) { s->installer->disconnect(this); s->installer->kill(); s->installer->waitForFinished(2000); }
+        closePairingLan(s);
         if (s->lan) s->lan->close();
         if (s->ble) s->ble->close();
+        s->pendingBleKey.fill('\0');
+        s->pendingBleKey.clear();
+        s->bleKey.fill('\0');
+        s->bleKey.clear();
         modules_.unload(s->instance);
     }
 }
@@ -238,11 +285,9 @@ QVariantMap ConnectionManager::slotStats() const {
 QVariantList ConnectionManager::cards() const {
     QVariantList list;
     for (auto s : sessions_) {
-        const bool direct = s->direct;
-        // 标题回退链（2026-12）：直连设备不一定会进 ModuleManager（无包直连 /
-        // 架构不符 / 加载被拒都会跳过），只看 modules_.manifest 就会退化成
-        // 「模块 81」。这里依次用：会话标题 → 已验签 manifest → 按 module_id
-        // 扫盘找到的 manifest → 已加载 manifest → 最后才是「模块 N」。
+        // 标题回退链：会话标题 → 已验签 manifest → 按 module_id 扫盘找到的
+        // manifest → 已加载 manifest → 最后才是「模块 N」。加载尚未完成时也
+        // 要让卡片保持可识别，避免标题退化成「模块 N」。
         QString cardTitle = s->title;
         if (cardTitle.isEmpty())
             cardTitle = s->verifiedManifest.value(QStringLiteral("name")).toString();
@@ -262,9 +307,10 @@ QVariantList ConnectionManager::cards() const {
         list.append(QVariantMap{{"instance", s->instance}, {"moduleId", s->id}, {"state", s->state},
             {"deviceUid", s->deviceUid},
             {"message", s->message}, {"progress", s->progress}, {"contact", s->contact},
+            {"manualDisconnected", s->manualDisconnected},
             {"ready", s->ready && s->loaded && !s->stopping},
-            {"page", direct ? s->pageUrl : modules_.page(s->instance)},
-            {"direct", direct},
+            {"blePaired", s->bleKey.size() == 32 && s->bleKeyReady},
+            {"page", modules_.page(s->instance)},
             {"title", cardTitle},
             {"icon", cardIcon},
             {"packageId", modules_.manifest(s->instance).value("id").toString()},
@@ -278,6 +324,25 @@ QVariantList ConnectionManager::cards() const {
 QString ConnectionManager::modulePackageId(const QString &instance) const
 {
     return modules_.manifest(instance).value(QStringLiteral("id")).toString();
+}
+
+QStringList ConnectionManager::moduleBleAddresses() const
+{
+    QStringList addresses;
+    auto appendProfile = [&addresses](const QJsonObject &profile) {
+        const QString reported = profile.value(QStringLiteral("ble_address")).toString();
+        if (!reported.isEmpty()) addresses.append(reported);
+        const QString configured = profile.value(QStringLiteral("ble")).toObject()
+                                       .value(QStringLiteral("address")).toString();
+        if (!configured.isEmpty()) addresses.append(configured);
+    };
+    const QJsonObject modules = config_.value(QStringLiteral("modules")).toObject();
+    for (auto it = modules.begin(); it != modules.end(); ++it)
+        appendProfile(it.value().toObject());
+    for (const auto &session : sessions_)
+        if (session) appendProfile(session->profile);
+    addresses.removeDuplicates();
+    return addresses;
 }
 
 QString ConnectionManager::stateLabel(const QString &state) const
@@ -294,6 +359,7 @@ QString ConnectionManager::stateLabel(const QString &state) const
         {QStringLiteral("loading_plugin"), QStringLiteral("加载界面")},
         {QStringLiteral("ready"), QStringLiteral("已连接")},
         {QStringLiteral("contact_detached"), QStringLiteral("无线已连接，触点已断开")},
+        {QStringLiteral("manual_disconnected"), QStringLiteral("已断开")},
         {QStringLiteral("data_lost"), QStringLiteral("正在重连")},
         {QStringLiteral("error"), QStringLiteral("连接失败")},
         {QStringLiteral("disconnecting"), QStringLiteral("正在断开")},
@@ -324,6 +390,41 @@ bool ConnectionManager::tryTransition(const QSharedPointer<Session> &s, const QS
                          << value << "from" << s->state << "-" << text;
     return false;
 }
+void ConnectionManager::handleRfidStatusEvent(const QJsonObject &event)
+{
+    QVariantMap status;
+    status.insert(QStringLiteral("readerId"), event.value(QStringLiteral("reader_id")).toString());
+    status.insert(QStringLiteral("enabled"), event.value(QStringLiteral("enabled")).toBool());
+    status.insert(QStringLiteral("online"), event.value(QStringLiteral("online")).toBool());
+    status.insert(QStringLiteral("version"), event.value(QStringLiteral("version")).toInt());
+    status.insert(QStringLiteral("reports"), event.value(QStringLiteral("reports")).toDouble());
+    status.insert(QStringLiteral("readErrors"), event.value(QStringLiteral("read_errors")).toDouble());
+    status.insert(QStringLiteral("txFailures"), event.value(QStringLiteral("tx_failures")).toDouble());
+    status.insert(QStringLiteral("lastError"), event.value(QStringLiteral("last_error")).toInt());
+    status.insert(QStringLiteral("keyReady"), event.value(QStringLiteral("key_ready")).toBool());
+    status.insert(QStringLiteral("bridgeId"), event.value(QStringLiteral("bridge_id")).toString());
+    status.insert(QStringLiteral("bootId"), event.value(QStringLiteral("boot_id")).toString());
+    status.insert(QStringLiteral("receivedAtMs"),
+                  double(QDateTime::currentMSecsSinceEpoch()));
+    rfidStatus_ = status;
+    emit rfidStatusChanged();
+}
+
+void ConnectionManager::deliverRfidKey()
+{
+    // 只允许在 PBR 认证会话内下发；握手期/未认证/明文开发桥一律不发。
+    if (pogo_.plaintextMode()) return;
+    if (!pogo_.authenticated() || pogo_.handshakeActive()) return;
+    QJsonObject command;
+    if (!RfidKey::buildDeliveryCommand(&command)) {
+        // 密钥缺失/损坏：桥板保持 key_ready=false，不产生刷卡事件；这里不打印、
+        // 不伪造占位密钥。
+        return;
+    }
+    // 发送失败时下次定时器重试；绝不在日志里输出命令内容。
+    (void)pogo_.sendCommand(command);
+}
+
 void ConnectionManager::attach(const QJsonObject &e) {
     if (!HostEventDetector::valid(e)) return;
     const auto instance = e.value("module_instance").toString();
@@ -353,6 +454,7 @@ void ConnectionManager::attach(const QJsonObject &e) {
                                      << SlotRouter::verdictName(decision.verdict) << decision.detail;
                 return;
             }
+            qInfo().noquote() << "Slot detach accepted:" << instance << "slot" << position.slotId;
         }
         suppressedInstances_.remove(instance);
         auto s = sessions_.value(instance);
@@ -368,11 +470,25 @@ void ConnectionManager::attach(const QJsonObject &e) {
     const double numericId = e.value("module_id").toDouble(-1);
     if (type != "attach" || numericId < 1 || numericId > 255 || numericId != int(numericId) ||
         !QRegularExpression("^[A-Za-z0-9_-]{1,64}$").match(instance).hasMatch()) return;
+    int migratedFromSlot = -1;
     {
         // 双槽路由：同一槽换设备必换 binding_generation，旧代次的迟到 attach
         // 在这里被拒，不会建立/覆盖会话。重复上报同代次是幂等的。
         const SlotPosition position = slotPositionOf(e);
-        if (position.valid()) {
+        // attach 仍必须有 device_id 才能建立/迁移槽位绑定；旧桥板的 attach
+        // 不带 device_id，继续按旧路径只建会话、不启用槽位路由。
+        if (position.valid() && !position.deviceId.isEmpty()) {
+            // 同一块模块从别的槽移到当前槽时，桥板的 detach 可能晚到或丢失。
+            // 物理上一个模块只能占一个槽，所以新槽 attach 成功后主动回收旧槽；
+            // 不能只依赖 detach，否则槽位绑定会永久残留。
+            QVector<SlotRouter::Binding> staleOtherSlots;
+            for (int slot = 0; slot < 2; ++slot) {
+                if (slot == position.slotId) continue;
+                const SlotRouter::Binding binding = slotRouter_.binding(slot);
+                if (binding.valid() && binding.bridgeId == position.bridgeId
+                    && binding.deviceId == position.deviceId)
+                    staleOtherSlots.append(binding);
+            }
             const auto decision = slotRouter_.bind(position.bridgeId, position.slotId,
                                                    position.deviceId, position.generation,
                                                    instance, now());
@@ -381,34 +497,70 @@ void ConnectionManager::attach(const QJsonObject &e) {
                                      << SlotRouter::verdictName(decision.verdict) << decision.detail;
                 return;
             }
+            for (const auto &binding : staleOtherSlots) {
+                const auto released = slotRouter_.release(binding.bridgeId, binding.slotId,
+                                                           binding.generation, now());
+                if (released.verdict == SlotRouter::Verdict::Accepted) {
+                    migratedFromSlot = binding.slotId;
+                    qInfo().noquote() << "Slot migrate:" << instance << "slot"
+                                      << binding.slotId << "->" << position.slotId;
+                } else {
+                    qWarning().noquote() << "Slot migrate: stale slot release rejected:"
+                                         << instance << "slot" << binding.slotId
+                                         << SlotRouter::verdictName(released.verdict)
+                                         << released.detail;
+                }
+            }
         }
     }
     if (sessions_.contains(instance)) {
         auto s = sessions_[instance];
         if (s->id != int(numericId) || s->stopping) return;
-        // 设备直连模块靠每帧 attach 报活，重复上报必须幂等：下面那段是按
-        // transport_mode 判断「模块传输配置变了要重建」，而直连会话的
-        // transport_mode 是宿主填的 device_https，与模块自报的 fixed_hotspot_lan
-        // 天然不同，会每帧都判成「配置已更新」→ 拆会话 → 页面被关。
-        if (s->direct) {
-            s->contact = true;
-            s->lastSeen = now();
-            // 触点曾拔开的话，重新吸附时把卡片从「触点已断开」拉回可用：
-            // 无线数据会话本来就没断，直连模块的页面不受触点影响。
-            if (s->state == QLatin1String("contact_detached"))
-                state(s, "ready", "模块已就绪（设备直连）");
-            emit cardsChanged();
-            return;
-        }
         QJsonObject updatedProfile = s->profile;
-        if (TransportPolicy::applyModuleConfig(&updatedProfile, e.value("module_config").toObject()) &&
-            (updatedProfile.value("transport_mode") != s->profile.value("transport_mode") ||
-             updatedProfile.value("package_transport") != s->profile.value("package_transport"))) {
-            qInfo().noquote() << "Module transport config changed; replacing session:" << instance
-                              << s->profile.value("transport_mode").toString() << "->"
-                              << updatedProfile.value("transport_mode").toString();
-            s->contact = true;
-            stop(s, "模块传输配置已更新，正在按新配置重建会话");
+        // 模块启动早期 WiFi 可能还没拿到地址：后续周期 attach 补齐 lan_address/lan_port
+        // 或 ble_key_ready 变化后，之前因"配对入口还不可达/未就绪"停在 error 的会话
+        // 需要重试，否则只能等物理拔插。只对尚未加载插件的 error 会话生效，且不触碰
+        // 已建立 TLS/BLE 认证的 ready 会话（那些由各自链路错误路径处理）。
+        const QString endpointBefore = s->profile.value(QStringLiteral("lan_address")).toString()
+            + QLatin1Char(':') + QString::number(s->profile.value(QStringLiteral("lan_port")).toInt());
+        const bool keyReadyBefore = s->profile.value(QStringLiteral("ble_key_ready")).toBool(false);
+        bool profileChanged = false;
+        if (TransportPolicy::applyModuleConfig(&updatedProfile, e.value("module_config").toObject())) {
+            const bool modeChanged =
+                updatedProfile.value("transport_mode") != s->profile.value("transport_mode")
+                || updatedProfile.value("package_transport") != s->profile.value("package_transport");
+            // 每次 LinkIt 配置按当前状态重建：boot_id / BLE 身份变了意味着模块重启或
+            // 换了 BLE 身份，旧会话的挑战参数/HMAC 不再适用，必须重建并重新认证。
+            const bool identityChanged =
+                updatedProfile.value("boot_id").toString() != s->profile.value("boot_id").toString()
+                || updatedProfile.value("ble_name").toString() != s->profile.value("ble_name").toString()
+                || updatedProfile.value("ble_address").toString() != s->profile.value("ble_address").toString();
+            if (modeChanged || identityChanged) {
+                qInfo().noquote() << "Module transport config changed; replacing session:" << instance
+                                  << s->profile.value("transport_mode").toString() << "->"
+                                  << updatedProfile.value("transport_mode").toString()
+                                  << (modeChanged ? "mode" : "identity");
+                s->contact = true;
+                stop(s, "模块传输配置已更新，正在按新配置重建会话");
+                return;
+            }
+            // 其余字段（lan_address/lan_port/ble_key_ready 等）只更新会话 profile：
+            // 下一次 LAN 连接/回退会按新地址走，密钥状态变化也立即生效。
+            // 刚配对成功后的下次 LinkIt 之前模块可能仍按旧状态上报 false；已确认
+            // 可用的密钥状态不被过期上报回退（boot_id 变了会走上面的重建分支）。
+            const bool reportedKeyReady = updatedProfile.value("ble_key_ready").toBool(false);
+            if (!s->bleKeyReady || reportedKeyReady) s->bleKeyReady = reportedKeyReady;
+            if (s->bleKeyReady) updatedProfile[QStringLiteral("ble_key_ready")] = true;
+            const QString endpointAfter = updatedProfile.value(QStringLiteral("lan_address")).toString()
+                + QLatin1Char(':') + QString::number(updatedProfile.value(QStringLiteral("lan_port")).toInt());
+            profileChanged = endpointAfter != endpointBefore
+                || updatedProfile.value(QStringLiteral("ble_key_ready")).toBool(false) != keyReadyBefore;
+            s->profile = updatedProfile;
+        }
+        if (profileChanged && s->state == QLatin1String("error") && !s->ready && !s->loaded
+            && !s->manualDisconnected && !s->stopping) {
+            qInfo().noquote() << "Module config updated after error; retrying session:" << instance;
+            retry(instance);
             return;
         }
         // 重复 attach 是幂等的：已绑定设备顺手刷新 last_seen，并记住最新的
@@ -419,9 +571,39 @@ void ConnectionManager::attach(const QJsonObject &e) {
             if (s->binding.verdict == security::DeviceBinding::Verdict::AlreadyBoundBySelf)
                 deviceBinding_->bindLocal(s->deviceUid, s->id, activeUserId_, nullptr, instance);
         }
-        if (s->contact) return; // Periodic live-state announcements are idempotent.
+        // 只有物理重插或真正换槽才恢复；桥板每 3 s 重播的周期 attach 不能
+        // 把用户正在看的错误状态自动抹掉，也不能解除手动断开的抑制。
+        const bool physicalReattach = !s->contact || migratedFromSlot >= 0;
+        if (!physicalReattach) return;
         s->contact = true;
-        if (s->loaded && s->ready) state(s, "ready", "模块触点已恢复");
+        // 物理重新插拔 = 新的 attach 周期：重置切换预算/配对一次机会/手动断开抑制。
+        if (s->manualDisconnected) {
+            resumeSession(s, "模块已重新插入，恢复连接");
+            return;
+        }
+        resetLaneCycle(s);
+        // 之前因未审批被抑制的“信任授权”弹窗/插件包安装：重新插入后若已审批/
+        // 已登录则补弹信任或恢复下载安装。
+        resumeSuppressedTrustPrompt(s);
+        resumeSuppressedInstall(s);
+        if (s->state == QLatin1String("error")) {
+            s->lostAt = 0;
+            s->retryAt = 0;
+            // 被协议帧错误（INVALID_MESSAGE）打断、但业务会话和插件都还活着：
+            // 保留无线会话与已加载页面，只清除 error 状态。其他错误说明会话
+            // 本身不可信，走一次完整的 retry（会重新下载/加载或重连传输）。
+            if (s->loaded && s->ready && s->message == QLatin1String("INVALID_MESSAGE")) {
+                qInfo().noquote() << "Module attach: recovering live session from INVALID_MESSAGE"
+                                  << instance;
+                state(s, "ready", "模块触点已恢复，连接错误已清除");
+            } else {
+                qInfo().noquote() << "Module attach: retrying session after error" << instance
+                                  << s->message;
+                retry(instance);
+            }
+        } else if (s->loaded && s->ready) {
+            state(s, "ready", "模块触点已恢复");
+        }
         // 只有触点真的拔插过才重新提示归属。桥板每 3 s 重播 attach，如果每次
         // 都发冲突信号，用户选完「仅本次使用」三秒后弹窗又回来。
         if (s->binding.verdict == security::DeviceBinding::Verdict::BoundByOther)
@@ -467,10 +649,7 @@ void ConnectionManager::attach(const QJsonObject &e) {
         auto session = sessions_.value(instance);
         if (session && !session->stopping) emit deviceAttached(instance, session->id);
     });
-    // 直连判定要在建状态机之前拿到：attached→ready 这条边只对直连会话开放，
-    // 插件模块仍需经过下载/校验/加载（见 SessionStateMachine 的说明）。
-    s->direct = DeviceDirectPolicy::declared(moduleConfig);
-    s->machine = new SessionStateMachine(this, s->direct);
+    s->machine = new SessionStateMachine(this);
     connect(s->machine, &SessionStateMachine::changed, this, [this, instance](const QString &value, const QString &text) {
         auto session = sessions_.value(instance); if (!session) return;
         session->state = value; session->message = text; status_ = text;
@@ -479,90 +658,19 @@ void ConnectionManager::attach(const QJsonObject &e) {
             modules_.unload(instance); pages_.remove(instance); session->loaded = false;
             state(session, "closed", "模块已断开");
         } else if (value == "closed" && session->releasing) finishRelease(session);
+        // 双模 BLE-first 首次为配对走 LAN：配对成功且包下载/插件加载完成、会话
+        // 真正 ready 后再切回 BLE，避免打断正在数据链路上传输的包。
+        if (value == QLatin1String("ready") && session->lanForPairing && !session->pairingPending
+            && !session->manualDisconnected && session->ready && session->activeTransport == 2
+            && bleKeyUsable(session)) {
+            QTimer::singleShot(0, this, [this, instance] {
+                auto s = sessions_.value(instance);
+                if (s && s->lanForPairing && s->ready && s->activeTransport == 2)
+                    switchBackToBleAfterPairing(s);
+            });
+        }
     });
     state(s, "attached", "检测到模块，Host 已完成唤醒确认");
-    // 设备直连（DeviceDirectPolicy）：模块自带业务服务端，数据面不属于 PBR。
-    // 这类模块没有 profile、没有插件包、没有 manifest，因此不走下面的
-    // 「认证信息 → 传输策略 → 建连接」流程，直接进入 ready。
-    // 判定只看 module_config 的取值（business_adapter + https_port），不认
-    // module_id —— 新模块只要这样自描述就能接进来，宿主代码不用改。
-    if (s->direct) {
-        s->profile["transport_mode"] = QStringLiteral("device_https");
-        s->profile["business_adapter"] = DeviceDirectPolicy::adapter(moduleConfig);
-        // 优先走**标准插件路径**：模块根目录里若有这个 module_id 的预装包，
-        // 就按 ModuleManager 加载（manifest 校验、worker 隔离、页面注入都与
-        // 插件模块一致），数据由插件经 network_request 拉、emit_event 上行。
-        // 没有预装包时退回宿主内置页面（directModuleProvider），保证旧形态可用。
-        const QString packageDir = findPreinstalledPackage(s->id);
-        if (!packageDir.isEmpty()) {
-            // 设备四要素放进 profile：插件在 on_attach 的 transport_json 里读它们。
-            // 来源是配对文件，宿主持有，插件不落盘。
-            QFile pairing(QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation)
-                          + QStringLiteral("/xiaotian-device.json"));
-            if (pairing.open(QIODevice::ReadOnly)) {
-                const QJsonObject device = QJsonDocument::fromJson(pairing.readAll()).object();
-                pairing.close();
-                s->profile["device_host"] = device.value(QStringLiteral("host")).toString();
-                s->profile["device_port"] = device.value(QStringLiteral("port")).toInt(8443);
-                s->profile["pin_sha256"] = device.value(QStringLiteral("pin_sha256")).toString();
-                s->profile["token"] = device.value(QStringLiteral("token")).toString();
-            }
-            // 设备直连模块的「在线」不靠 transport：模块就在网段里，数据由插件
-            // 经 network_request 拉。ready 必须在加载前就置上，否则 loadVerified
-            // 会把「没有数据连接」当成 data_lost（那会让卡片一直显示正在重连）。
-            s->ready = true;
-            s->packagePath = packageDir;
-            s->verifiedManifest =
-                QJsonDocument::fromJson([&packageDir] {
-                    QFile f(packageDir + QStringLiteral("/manifest.json"));
-                    return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
-                }()).object();
-            // 名称与图标在 manifest 里，别等 ModuleManager 加载完再取：
-            // 加载是异步的，失败（架构不符/被拒）时 instances_ 里没有条目，
-            // 卡片标题就会退化成「模块 81」。这里先落到会话上。
-            if (s->title.isEmpty())
-                s->title = s->verifiedManifest.value(QStringLiteral("name")).toString();
-            if (s->icon.isEmpty())
-                s->icon = s->verifiedManifest.value(QStringLiteral("icon")).toString();
-            QFile key(config_.value("public_key").toString());
-            key.open(QIODevice::ReadOnly);
-            s->trustKey = QString::fromLatin1(QCryptographicHash::hash(
-                key.readAll() + QJsonDocument(s->verifiedManifest).toJson(QJsonDocument::Compact),
-                QCryptographicHash::Sha256).toHex());
-            qInfo().noquote() << "device-direct transport keys:" << s->profile.keys()
-                              << "host=" << s->profile.value("device_host").toString()
-                              << "port=" << s->profile.value("device_port").toInt();
-            loadVerified(s);
-            qInfo().noquote() << "device-direct module loaded via preinstalled package:"
-                              << instance << packageDir;
-            emit cardsChanged();
-            return;
-        }
-        s->loaded = true;
-        s->ready = true;
-        if (directModuleProvider) {
-            const auto parts = directModuleProvider(instance, s->id, moduleConfig);
-            s->title = parts.title;
-            s->icon = parts.icon;
-            s->pageUrl = parts.pageUrl;
-            if (!parts.pageUrl.isEmpty()) pages_.registerPage(instance, parts.pageUrl);
-            pages_.registerExternalModel(instance, parts.model);
-        }
-        if (s->pageUrl.isEmpty()) {
-            // 既没有预装插件包、宿主也没有内置页（pages/ 机制已废弃）：
-            // 这种会话没有任何界面可展示，报「已连接」是不诚实的 ——
-            // 用户会看到「已连接 + 模块 81 且点不开」。
-            qWarning().noquote() << "device-direct module has no package and no page:" << instance;
-            state(s, "error", i18n::t(QStringLiteral("未找到插件包（module_id=%1）")).arg(s->id));
-            emit cardsChanged();
-            return;
-        }
-        state(s, "ready", "模块已就绪（设备直连）");
-        qInfo().noquote() << "Device-direct module ready:" << instance << "id=" << s->id
-                          << "adapter=" << s->profile.value("business_adapter").toString();
-        emit cardsChanged();
-        return;
-    }
     if (!moduleConfigValid) {
         state(s, "error", moduleConfig.isEmpty() ? "缺少模块提供的传输配置文件" : "模块传输配置文件无效或版本不支持");
         return;
@@ -570,38 +678,78 @@ void ConnectionManager::attach(const QJsonObject &e) {
     if (s->profile.isEmpty() || s->profile.value("token").toString().isEmpty()) { state(s, "error", "缺少预置模块配置/认证信息"); return; }
     const auto policy = TransportPolicy::fromProfile(s->profile);
     if (!policy.valid()) { state(s, "error", "未知传输方式或包传输配置"); return; }
-    if (!policy.packageUsesDataLane() && s->profile.value("package_url").toString().isEmpty()) {
-        state(s, "error", "HTTP插件包模式缺少package_url"); return;
+    // 注意：HTTP 包模式的 package_url 要等模块 Wi-Fi 拿到地址后才上报，这里
+    // 不能先于 transport 对象创建就提前返回。否则首次 attach 报“缺少
+    // package_url”后，后续配置补齐触发 retry() 时 s->ble/s->lan 仍为空，
+    // connectData() 会误报“未知传输方式或包传输配置”。因此把该检查放到
+    // 下面 transport 创建完成之后。
+    // BLE 会话密钥：按 deviceUid（缺失用 instance）从本机密钥存储读取。密钥只在
+    // 内存与 QSettings（0600），不进日志。ble_key_ready 来自模块上报。
+    {
+        bool keyFound = false;
+        s->bleKey = BleSessionKeyStore::load(s->deviceUid, s->instance, &keyFound);
+        s->bleKeyReady = s->profile.value("ble_key_ready").toBool(false);
+        if (policy.allowsBle())
+            qInfo().noquote() << "BLE session key:" << (keyFound ? "present" : "missing")
+                              << "module_key_ready=" << s->bleKeyReady << instance;
     }
     if (policy.allowsLan()) {
         s->lan = new HotspotLanTransport(this);
         connect(s->lan, &TransportBase::connected, this, [this, instance] {
-            auto s = sessions_.value(instance); if (!s || s->stopping) return; s->lanConnected = true;
+            auto s = sessions_.value(instance);
+            if (!s || s->stopping || s->manualDisconnected) return;
+            s->lanConnected = true;
             // TLS 指纹已比对通过（HotspotLanTransport 只在 pinnedVerified 后 emit connected）。
             if (s->laneGate) s->laneGate->markAuthenticated(LaneGate::Lane::Lan);
             send(s, "session_open", {{"token", s->profile.value("token")}, {"transport_choice", "hotspot_lan"}}, 2);
         });
         connect(s->lan, &TransportBase::payloadReceived, this, [this, instance](quint8 t, const auto &p) { receive(instance, t, p); });
+        // 链路错误/断开 → 链路故障（双模可回退）；证书指纹/CN 不匹配在
+        // identityRejected 里按安全失败处理，不回退。
         connect(s->lan, &TransportBase::disconnected, this, [this, instance](const auto &m) {
             auto s = sessions_.value(instance); if (s) transportLost(s, 2, m);
         });
         connect(s->lan, &TransportBase::error, this, [this, instance](const auto &m) {
             auto s = sessions_.value(instance); if (s) transportLost(s, 2, m);
         });
+        connect(s->lan, &HotspotLanTransport::identityRejected, this,
+                [this, instance](const QString &reason) {
+            auto s = sessions_.value(instance);
+            if (!s || s->stopping) return;
+            securityFailed(s, 2, QStringLiteral("IDENTITY_REJECTED"), reason);
+        });
     }
     if (policy.allowsBle()) {
         s->ble = new BleTransport(this);
         connect(s->ble, &TransportBase::connected, this, [this, instance] {
-            auto s = sessions_.value(instance); if (!s || s->stopping) return; s->bleConnected = true;
+            auto s = sessions_.value(instance);
+            if (!s || s->stopping || s->manualDisconnected) return;
+            s->bleConnected = true;
             // 挑战-响应已通过（BleTransport 只在 authenticated 后 emit connected）。
             if (s->laneGate) s->laneGate->markAuthenticated(LaneGate::Lane::Ble);
             send(s, "session_open", {{"token", s->profile.value("token")}, {"transport_choice", "ble"}}, 1);
         });
         connect(s->ble, &TransportBase::payloadReceived, this, [this, instance](quint8 t, const auto &p) { receive(instance, t, p); });
-        connect(s->ble, &TransportBase::error, this, [this, instance](const auto &m) { auto s = sessions_.value(instance); if (s) transportLost(s, 1, m); });
-        connect(s->ble, &TransportBase::disconnected, this, [this, instance](const auto &m) { auto s = sessions_.value(instance); if (s) transportLost(s, 1, m); });
+        // 只认分类后的信号：链路错误可回退；安全错误（密钥缺失/HMAC 不匹配/认证
+        // 超时）直接报错，不回退。通用 error/disconnected 不再驱动状态机。
+        connect(s->ble, &BleTransport::linkFailure, this, [this, instance](const auto &m) {
+            auto s = sessions_.value(instance); if (s) transportLost(s, 1, m);
+        });
+        connect(s->ble, &BleTransport::securityFailure, this,
+                [this, instance](const QString &reason, const QString &code) {
+            auto s = sessions_.value(instance);
+            if (!s || s->stopping) return;
+            securityFailed(s, 1, code, reason);
+        });
     }
     s->lostAt = 0; s->retryAt = 0;
+
+    // HTTP 包模式的 URL 依赖模块拿到 Wi-Fi 地址后上报的 lan_address/lan_port。
+    // 停在 error 后由后续 attach 的配置补齐触发 retry；此时 transport 已建好。
+    if (!policy.packageUsesDataLane() && s->profile.value("package_url").toString().isEmpty()) {
+        state(s, "error", "HTTP插件包模式缺少package_url");
+        return;
+    }
 
     // §0.8.5：本次 attach 的 lane 门控。绑定当前用户；未登录时为匿名会话，
     // 业务数据在 requestSwitch 时会被 RejectedNoSession/RejectedUnbound 拦下。
@@ -626,18 +774,28 @@ void ConnectionManager::attach(const QJsonObject &e) {
     state(s, "connecting", "正在连接模块"); connectData(s);
 }
 void ConnectionManager::connectData(const QSharedPointer<Session> &s) {
-    // Product profiles are mutually exclusive: BLE-only or LAN-only. PBR1
-    // control remains independent and never carries business/package data.
+    // 业务 lane 由 module-transport-v1 的模式决定；双模按优先级尝试，且每次
+    // 换 lane 都走本函数重新完成该 lane 的认证。PBR1 控制通道独立，不承载业务。
     const auto policy = TransportPolicy::fromProfile(s->profile);
     if (!policy.valid()) { state(s, "error", "未知传输方式或包传输配置"); return; }
-    if (!s->candidateTransport) s->candidateTransport = policy.initialTransport();
+    if (s->manualDisconnected || s->stopping) return;
+    if (!s->candidateTransport) s->candidateTransport = initialCandidate(s);
     qInfo().noquote() << "Session handshake candidate:" << s->instance
-                      << (s->candidateTransport == 2 ? "hotspot_lan" : "ble");
-    if (s->candidateTransport == 2 && s->lan && policy.sessionNeedsHotspot() && !s->hotspotLease) {
-        requestHotspot(s, false);
-        return;
-    }
+                      << (s->candidateTransport == 2 ? "hotspot_lan" : "ble")
+                      << "lane_switches=" << s->laneSwitches;
     if (s->candidateTransport == 2 && s->lan) {
+        // 热点策略（§1.1）：LAN-only 与 dual_lan_first 常开；dual_ble_first 只在
+        // 尝试 LAN（首次配对或回退）时在这里申请。
+        if (policy.laneNeedsHotspot(2) && !s->hotspotLease) { requestHotspot(s, false); return; }
+        // LAN 目标：模块上报 lan_address/lan_port 优先，缺失回退 profile address/port；
+        // 两者都没有是“缺少 LAN 目标地址”（配置缺失，不是链路故障，不回退）。
+        QString target;
+        quint16 port = 0;
+        QString targetError;
+        if (!TransportPolicy::resolveLanTarget(s->profile, &target, &port, &targetError)) {
+            state(s, "error", targetError.isEmpty() ? QStringLiteral("缺少 LAN 目标地址") : targetError);
+            return;
+        }
         // §0.8.1：LAN 必须指纹固定。profile 里没有 pin_sha256 就不连——
         // 空指纹等于不校验，宁可连不上也不降级明文。
         const QByteArray pinned =
@@ -646,36 +804,612 @@ void ConnectionManager::connectData(const QSharedPointer<Session> &s) {
             state(s, "error", "LAN 缺少已登记的证书指纹（pin_sha256）");
             return;
         }
-        const QString sessionName = s->instance;
-        qInfo().noquote() << "Session LAN target:" << s->profile.value("address").toString()
-                          << s->profile.value("port").toInt() << "pin_bytes" << pinned.size();
-        connect(s->lan, &HotspotLanTransport::identityRejected, this,
-                [this, sessionName](const QString &reason) {
-            auto session = sessions_.value(sessionName);
-            if (!session || session->stopping) return;
-            qWarning().noquote() << "LAN identity rejected:" << sessionName << reason;
-            state(session, "error", "IDENTITY_REJECTED");
-        }, Qt::UniqueConnection);
-        s->lan->connectToModule(QHostAddress(s->profile.value("address").toString()),
-                                quint16(s->profile.value("port").toInt()), pinned,
-                                QString::number(s->id));
-    } else if (s->candidateTransport == 1 && s->ble) {
+        qInfo().noquote() << "Session LAN target:" << target << port << "pin_bytes" << pinned.size()
+                          << (s->profile.contains(QStringLiteral("lan_address"))
+                                  ? "(module-reported)" : "(profile)");
+        if (!s->lan->connectToModule(QHostAddress(target), port, pinned, QString::number(s->id))) {
+            // 未发起连接按链路故障处理（会走双模回退/单模重试）。
+            transportLost(s, 2, QStringLiteral("LAN 连接未发起"));
+        }
+        return;
+    }
+    if (s->candidateTransport == 1 && s->ble) {
+        // 每次尝试/切换 BLE 都要重新完成挑战-响应认证，旧认证一律作废。
+        if (s->laneGate) s->laneGate->dropLane(LaneGate::Lane::Ble);
+        if (!bleKeyUsable(s)) {
+            if (policy.mode == TransportPolicy::Mode::BleOnly) {
+                // BLE-only 未配对：走模块的临时 LAN 配对入口（不经业务会话）。
+                if (!s->blePairAttempted && autoBlePairingAllowed(s)) {
+                    s->blePairAttempted = true;
+                    startLanEntryPairing(s, false);
+                    return;
+                }
+                securityFailed(s, 1, QStringLiteral("TRANSPORT_SECURITY_REQUIRED"),
+                               QStringLiteral("BLE 会话密钥缺失，且当前不可自动配对"));
+                return;
+            }
+            // 双模回退到 BLE 但宿主没有可用密钥：这是安全前置条件缺失，不回退。
+            securityFailed(s, 1, QStringLiteral("TRANSPORT_SECURITY_REQUIRED"),
+                           QStringLiteral("BLE 会话密钥缺失（32 字节）"));
+            return;
+        }
         QJsonObject bleConfig = s->profile.value("ble").toObject();
-        // §0.8.2 应用层认证参数：密钥来自配对下发（T-03），只在内存里传。
+        // 配置合并（§2/§3）：模块上报的 ble_name/ble_address 优先于 profile 里静态的
+        // ble.device_name / ble.address；boot_id 来自本次配置；会话密钥只在内存传入。
+        const QString reportedName = s->profile.value("ble_name").toString();
+        const QString reportedAddress = s->profile.value("ble_address").toString();
+        if (!reportedName.isEmpty()) bleConfig.insert("device_name", reportedName);
+        if (!reportedAddress.isEmpty()) bleConfig.insert("address", reportedAddress);
         bleConfig.insert("module_id", s->id);
         bleConfig.insert("boot_id", s->profile.value("boot_id").toString());
-        bleConfig.insert("session_key", s->profile.value("session_key").toString());
-        const QString sessionName = s->instance;
-        connect(s->ble, &BleTransport::authenticationFailed, this,
-                [this, sessionName](const QString &reason) {
-            auto session = sessions_.value(sessionName);
-            if (!session || session->stopping) return;
-            qWarning().noquote() << "BLE authentication failed:" << sessionName << reason;
-            state(session, "error", "TRANSPORT_SECURITY_REQUIRED");
-        }, Qt::UniqueConnection);
+        bleConfig.insert("session_key", QString::fromLatin1(s->bleKey.toBase64()));
+        // 宿主配置缺失（UUID/名称/地址）是配置错误，不是链路故障：在 start() 前
+        // 明确报 error，避免 BleTransport 只 emit 诊断 error 而会话停在 connecting。
+        for (const char *uuidKey : {"service_uuid", "write_uuid", "notify_uuid"}) {
+            if (QBluetoothUuid(bleConfig.value(QLatin1String(uuidKey)).toString()).isNull()) {
+                state(s, "error",
+                      QStringLiteral("BLE 配置缺少 UUID（%1）").arg(QLatin1String(uuidKey)));
+                return;
+            }
+        }
+        if (bleConfig.value("device_name").toString().isEmpty()
+            || bleConfig.value("address").toString().isEmpty()) {
+            state(s, "error", "BLE 配置缺少设备名或地址");
+            return;
+        }
+        qInfo().noquote() << "Session BLE target:" << bleConfig.value("device_name").toString()
+                          << bleConfig.value("address").toString()
+                          << "boot_id_present=" << !s->profile.value("boot_id").toString().isEmpty();
         s->ble->start(bleConfig);
+        return;
+    }
+    state(s, "error", "未知传输方式或包传输配置");
+}
+// ───────────────────────── 双模 lane / BLE 配对 / 手动断开 辅助 ─────────────────────────
+
+QString ConnectionManager::moduleUseVerdict(const QSharedPointer<Session> &s) const
+{
+    if (!s || !moduleUseCheck) return {};
+    return moduleUseCheck(s->deviceUid, s->instance);
+}
+
+bool ConnectionManager::trustPromptAllowed(const QSharedPointer<Session> &s) const
+{
+    if (!s) return false;
+    // 首次绑定候选：门控此时会以 MODULE_ACCESS_UNBOUND 拒绝（还不是 owner），
+    // 但必须先弹信任确认让用户确认归属；确认后 loadVerified 先 completeFirstBind
+    // 再走门控。未登录/访客不弹。
+    const bool firstBindCandidate =
+        s->binding.verdict == security::DeviceBinding::Verdict::FirstBind
+        && !activeUserId_.isEmpty() && !guestSession_;
+    if (firstBindCandidate) return true;
+    // 未审批/待审批/他人绑定等：不弹信任授权（契约 §4：未审批不弹信任授权、不装插件）。
+    return moduleUseVerdict(s).isEmpty();
+}
+
+void ConnectionManager::resumeSuppressedTrustPrompt(const QSharedPointer<Session> &s)
+{
+    if (!s || s->stopping || s->loaded || s->packagePath.isEmpty()
+        || !s->trustPromptSuppressed)
+        return;
+    if (!trustPromptAllowed(s)) return;   // 仍未审批/未登录：继续保持抑制
+    s->trustPromptSuppressed = false;
+    QSettings settings;
+    if (settings.value("trusted/" + s->trustKey, false).toBool()) {
+        loadVerified(s);
+        return;
+    }
+    QStringList permissions;
+    for (const auto &v : s->verifiedManifest.value("permissions").toArray())
+        permissions.append(v.toString());
+    if (s->verifiedManifest.value(QStringLiteral("network_api")).toString()
+        == QLatin1String("broker")) permissions.append(QStringLiteral("network.broker"));
+    if (s->verifiedManifest.value(QStringLiteral("file_api")).toString()
+        == QLatin1String("home-read")) permissions.append(QStringLiteral("files.home_read"));
+    emit trustRequired(s->instance, s->verifiedManifest.value("name").toString(), permissions);
+    state(s, "awaiting_trust", "等待确认模块权限");
+}
+
+void ConnectionManager::resumeSuppressedInstall(const QSharedPointer<Session> &s)
+{
+    if (!s || s->stopping || !s->installSuppressed || s->loaded
+        || !s->packagePath.isEmpty())
+        return;
+    if (!trustPromptAllowed(s)) return;   // 仍未审批/未登录：继续保持抑制
+    s->installSuppressed = false;
+    // 会话已在数据链路上 ready（session_ready 后停在 install 门口）：直接重新安装；
+    // 否则交给下一次 session_ready 的 install()。
+    if (s->ready) install(s);
+}
+
+bool ConnectionManager::bleKeyUsable(const QSharedPointer<Session> &s) const
+{
+    return s && s->bleKey.size() == 32 && s->bleKeyReady;
+}
+
+quint8 ConnectionManager::initialCandidate(const QSharedPointer<Session> &s) const
+{
+    const auto policy = TransportPolicy::fromProfile(s->profile);
+    if (!policy.valid() || !s) return 0;
+    // 双模 BLE-first 首次没有可用密钥：初始走 LAN 完成配对，成功后切回 BLE
+    // （契约 §3.1）。这次 LAN 只用于配对，标记 lanForPairing。
+    if (policy.mode == TransportPolicy::Mode::DualBleFirst && !bleKeyUsable(s)) {
+        s->lanForPairing = true;
+        return 2;
+    }
+    s->lanForPairing = false;
+    return policy.initialTransport();
+}
+
+bool ConnectionManager::autoBlePairingAllowed(const QSharedPointer<Session> &s) const
+{
+    if (!s || activeUserId_.isEmpty() || guestSession_) return false;
+    // 访问门控（task-5 ModuleUseGate）：注入后以它为准（已登录/非访客由上面先判）。
+    if (moduleUseCheck) return moduleUseCheck(s->deviceUid, s->instance).isEmpty();
+    if (!deviceBinding_) return true;
+    switch (s->binding.verdict) {
+    case security::DeviceBinding::Verdict::FirstBind:
+    case security::DeviceBinding::Verdict::AlreadyBoundBySelf:
+    case security::DeviceBinding::Verdict::NoUid:
+        return true;
+    default:
+        return false;
     }
 }
+
+bool ConnectionManager::manualBleRepairAllowed(const QSharedPointer<Session> &s) const
+{
+    if (!s || activeUserId_.isEmpty() || guestSession_) return false;
+    if (bleRepairPermissionCheck) return bleRepairPermissionCheck(s->deviceUid, s->instance);
+    // 未注入权限钩子时：设备所有者（首位绑定者/启用管理员）或首个绑定者本人放行；
+    // 无绑定管理器的测试环境放行已登录用户。真实权限由 lead/task-5 注入。
+    if (!deviceBinding_) return true;
+    if (s->binding.verdict == security::DeviceBinding::Verdict::FirstBind) return true;
+    if (s->deviceUid.isEmpty()) return false;
+    return deviceBinding_->ownersOf(s->deviceUid).contains(activeUserId_);
+}
+
+void ConnectionManager::resetLaneCycle(const QSharedPointer<Session> &s)
+{
+    if (!s) return;
+    const bool wasPairing = s->pairingPending;
+    s->laneSwitches = 0;
+    s->securityFailed = false;
+    s->blePairAttempted = false;
+    s->pairingPending = false;
+    s->pairingManual = false;
+    s->pairingDeadline = 0;
+    s->manualRepairPending = false;
+    s->manualDisconnectOnPeerClose = false;
+    s->pendingBleKey.fill('\0');
+    s->pendingBleKey.clear();
+    closePairingLan(s);
+    s->candidateTransport = 0;
+    s->lanForPairing = false;
+    if (s->laneGate) s->laneGate->resetSwitchBudget();
+    // 未完成的配对在周期重置时显式取消，避免 UI 一直停在“配对中”。
+    if (wasPairing) emit blePairingFinished(s->instance, false, QStringLiteral("配对已取消"));
+}
+
+void ConnectionManager::securityFailed(const QSharedPointer<Session> &s, quint8 transport,
+                                       const QString &code, const QString &reason)
+{
+    if (!s || s->stopping || s->manualDisconnected) return;
+    if (s->securityFailed) return;   // 已进入错误终态；旧链路的迟到回调不得覆盖
+    s->securityFailed = true;
+    const bool wasPairing = s->pairingPending;
+    qWarning().noquote() << "Module transport security failure:" << s->instance
+                         << "lane" << (transport == 1 ? "ble"
+                                        : transport == 2 ? "hotspot_lan" : "none")
+                         << "code" << code << "reason" << reason;
+    // 安全/身份/token/HMAC/密钥缺失不回退：停止所有传输，直接 error。
+    s->ready = false;
+    s->activeTransport = 0;
+    s->lanConnected = false;
+    s->bleConnected = false;
+    s->lostAt = 0;
+    s->retryAt = 0;
+    s->closePending = false;
+    s->awaitingPeerClose = false;
+    s->manualDisconnectOnPeerClose = false;
+    s->pairingPending = false;
+    s->pairingManual = false;
+    s->pairingDeadline = 0;
+    s->manualRepairPending = false;
+    s->pendingBleKey.fill('\0');
+    s->pendingBleKey.clear();
+    s->hotspotPending = false;
+    closePairingLan(s);
+    if (s->laneGate) s->laneGate->invalidateAll(reason.isEmpty() ? code : reason);
+    cancelDataPackageTransfer(s);
+    if (s->lan) s->lan->close();
+    if (s->ble) s->ble->close();
+    if (wasPairing) emit blePairingFinished(s->instance, false, QStringLiteral("配对已取消"));
+    state(s, "error", code.isEmpty() ? reason : code);
+}
+
+bool ConnectionManager::performLaneSwitch(const QSharedPointer<Session> &s, quint8 next, quint8 from,
+                                          const QString &reason)
+{
+    if (!s || s->stopping || s->manualDisconnected) return false;
+    if (next != 1 && next != 2) return false;
+    if (next == from) return false;
+    const auto policy = TransportPolicy::fromProfile(s->profile);
+    // 切到 BLE 必须有可用会话密钥；缺失是安全失败，不回退。
+    if (next == 1 && !bleKeyUsable(s)) {
+        securityFailed(s, from, QStringLiteral("TRANSPORT_SECURITY_REQUIRED"),
+                       QStringLiteral("无法切换到 BLE：会话密钥缺失"));
+        return false;
+    }
+    if (s->laneSwitches >= TransportPolicy::kMaxLaneSwitches) {
+        state(s, "error", QStringLiteral("链路切换次数已达上限"));
+        return false;
+    }
+    qInfo().noquote() << "Session lane switch:" << s->instance
+                      << (from == 1 ? "ble" : "hotspot_lan") << "->"
+                      << (next == 1 ? "ble" : "hotspot_lan")
+                      << "count" << (s->laneSwitches + 1) << "reason" << reason;
+    // 切换时先关闭旧 transport、丢弃旧 lane 认证；新 lane 重新 session_open/认证。
+    // 关闭旧传输可能同步 emit disconnected：先撤掉 ready/active 并开重入保护，
+    // 让旧链路的断开回调不再触发一次回退。
+    s->transportLossHandling = true;
+    const auto releaseGuard = qScopeGuard([s] { s->transportLossHandling = false; });
+    s->ready = false;
+    s->activeTransport = 0;
+    if (from == 1) {
+        if (s->ble) s->ble->close();
+        s->bleConnected = false;
+    } else {
+        if (s->lan) s->lan->close();
+        s->lanConnected = false;
+    }
+    if (s->laneGate)
+        s->laneGate->dropLane(from == 1 ? LaneGate::Lane::Ble : LaneGate::Lane::Lan);
+    // dual_ble_first 切回 BLE 后不再需要热点：释放租约（LAN-only / dual_lan_first
+    // 的 LAN 是常开/优先 lane，保留租约）。
+    if (from == 2 && next == 1 && !policy.sessionNeedsHotspot()) {
+        s->hotspotPending = false;
+        s->packageNeedsHotspot = false;
+        releaseHotspot(s);
+    }
+    s->candidateTransport = next;
+    s->lostAt = 0;
+    s->retryAt = 0;
+    ++s->laneSwitches;
+    // 状态机没有 ready→connecting 边：会话状态保持「正在重连/正在连接」，
+    // 新 lane 的 session_ready 到达后再回 ready。热点由 connectData 按策略申请。
+    connectData(s);
+    return true;
+}
+
+void ConnectionManager::closePairingLan(const QSharedPointer<Session> &s)
+{
+    if (!s || !s->pairingLan) return;
+    HotspotLanTransport *transport = s->pairingLan;
+    s->pairingLan = nullptr;
+    transport->disconnect(this);
+    transport->close();
+    transport->deleteLater();
+}
+
+void ConnectionManager::switchBackToBleAfterPairing(const QSharedPointer<Session> &s)
+{
+    if (!s || s->stopping || s->manualDisconnected || s->pairingPending) return;
+    if (!s->ready || s->activeTransport != 2 || !bleKeyUsable(s)) return;
+    const auto policy = TransportPolicy::fromProfile(s->profile);
+    const auto decision = policy.explicitSwitch(2, s->laneSwitches);
+    s->lanForPairing = false;
+    if (!decision.switchLane) {
+        if (decision.exhausted)
+            qWarning().noquote() << "BLE pairing: switch budget exhausted, staying on LAN" << s->instance;
+        return;
+    }
+    // 从 ready 切回 BLE：先进入 data_lost（状态机合法边），新 BLE session_ready 回 ready。
+    state(s, "data_lost", QStringLiteral("BLE 配对成功，正在切回 BLE"));
+    performLaneSwitch(s, decision.nextTransport, 2, QStringLiteral("BLE 配对成功，切回优先链路"));
+}
+
+void ConnectionManager::finishBlePairing(const QSharedPointer<Session> &s, bool ok,
+                                          const QString &message)
+{
+    if (!s) return;
+    const bool manual = s->pairingManual;
+    const bool wasPending = s->pairingPending;
+    s->pairingPending = false;
+    s->pairingManual = false;
+    s->pairingDeadline = 0;
+    s->manualRepairPending = false;
+    s->pendingBleKey.fill('\0');
+    s->pendingBleKey.clear();
+    closePairingLan(s);
+    if (!ok) {
+        qWarning().noquote() << "BLE pairing failed:" << s->instance << message;
+        emit blePairingFinished(s->instance, false, message);
+        emit announcement(i18n::t(QStringLiteral("BLE 配对失败：%1")).arg(message));
+        // BLE-only 没有业务会话可退：配对失败时停在 error（用户可重试），
+        // 不能卡在 connecting 永远等一个不会来的密钥。
+        if (!s->ready && s->state == QLatin1String("connecting")
+            && TransportPolicy::fromProfile(s->profile).mode == TransportPolicy::Mode::BleOnly)
+            state(s, "error", QStringLiteral("BLE 配对失败：%1").arg(message));
+        // 双模首次为配对而走 LAN：留在 LAN 会话（业务仍可用），不再自动切回 BLE。
+        s->lanForPairing = false;
+        return;
+    }
+    if (!wasPending) return;
+    qInfo().noquote() << "BLE pairing succeeded:" << s->instance
+                      << (manual ? "(manual)" : "(auto)");
+    emit blePairingFinished(s->instance, true, QStringLiteral("BLE 配对成功"));
+    emit announcement(i18n::t(QStringLiteral("模块 BLE 配对成功")));
+    const auto policy = TransportPolicy::fromProfile(s->profile);
+    // BLE-only 首次自动配对成功：立即用新密钥发起 BLE 连接（此前候选就是 BLE，
+    // 只是在等密钥；不重新连接会话会永远停在 connecting）。
+    if (!manual && policy.mode == TransportPolicy::Mode::BleOnly && !s->ready
+        && s->state == QLatin1String("connecting")) {
+        connectData(s);
+        return;
+    }
+    // 双模 BLE-first 首次为配对走 LAN：配对成功后在会话可用时切回 BLE
+    // （包下载/插件加载期间不切，避免打断正在传输的数据）。
+    if (!manual && policy.mode == TransportPolicy::Mode::DualBleFirst && s->lanForPairing) {
+        if (s->ready && s->activeTransport == 2
+            && (s->state == QLatin1String("ready") || s->state == QLatin1String("contact_detached"))) {
+            switchBackToBleAfterPairing(s);
+        }
+        // 否则保留 lanForPairing，等 state 变 ready 时在状态回调里切回。
+    }
+}
+
+void ConnectionManager::handleBlePairAck(const QSharedPointer<Session> &s, const QJsonObject &e)
+{
+    if (!s || !s->pairingPending || s->stopping) return;
+    if (!e.value("ok").isBool() || !e.value("key_ready").isBool()) return;
+    const bool ok = e.value("ok").toBool();
+    const bool keyReady = e.value("key_ready").toBool();
+    if (!ok || !keyReady) {
+        const QString error = e.value("error").toString();
+        finishBlePairing(s, false, error.isEmpty() ? QStringLiteral("模块拒绝了 ble_pair") : error);
+        return;
+    }
+    // 配对成功才写本机密钥存储（0600）；写失败不切 BLE，按配对失败处理。
+    if (s->pendingBleKey.size() != 32) {
+        finishBlePairing(s, false, QStringLiteral("待写入的会话密钥无效"));
+        return;
+    }
+    QString storeError;
+    if (!BleSessionKeyStore::save(s->deviceUid, s->instance, s->pendingBleKey, &storeError)) {
+        qWarning().noquote() << "BLE pairing: key store write failed:" << s->instance
+                             << storeError;
+        finishBlePairing(s, false, storeError.isEmpty()
+                                           ? QStringLiteral("本机会话密钥保存失败") : storeError);
+        return;
+    }
+    s->bleKey = s->pendingBleKey;
+    s->bleKeyReady = true;
+    if (s->profile.contains(QStringLiteral("ble_key_ready")))
+        s->profile["ble_key_ready"] = true;
+    finishBlePairing(s, true, QStringLiteral("BLE 配对成功"));
+}
+
+void ConnectionManager::sendSessionBlePairing(const QSharedPointer<Session> &s, bool manual)
+{
+    if (!s || s->stopping || s->manualDisconnected || s->pairingPending) return;
+    if (!s->ready || s->activeTransport != 2 || !s->lanConnected) return;
+    s->pendingBleKey = BleSessionKeyStore::generateKey();
+    s->pairingPending = true;
+    s->pairingManual = manual;
+    s->pairingDeadline = now() + 10000;
+    emit blePairingStarted(s->instance);
+    qInfo().noquote() << "BLE pairing request via LAN session:" << s->instance
+                      << (manual ? "(manual)" : "(auto)");
+    // 密钥只放在帧里经已认证的 LAN TLS 通道下发（后续帧不记录明文）。
+    if (!send(s, "ble_pair", {{"key", QString::fromLatin1(s->pendingBleKey.toBase64())}}, 2)) {
+        finishBlePairing(s, false, QStringLiteral("发送 ble_pair 失败"));
+    }
+}
+
+void ConnectionManager::startLanEntryPairing(const QSharedPointer<Session> &s, bool manual)
+{
+    if (!s || s->stopping || s->pairingPending) return;
+    const auto policy = TransportPolicy::fromProfile(s->profile);
+    if (!policy.allowsBle()) return;
+    QString target;
+    quint16 port = 0;
+    QString targetError;
+    if (!TransportPolicy::resolveLanTarget(s->profile, &target, &port, &targetError)) {
+        qWarning().noquote() << "BLE LAN pairing entry unavailable:" << s->instance << targetError;
+        const QString message = targetError.isEmpty()
+            ? QStringLiteral("缺少 LAN 配对入口地址（lan_address/lan_port）") : targetError;
+        emit blePairingFinished(s->instance, false, message);
+        // 没有 BLE 密钥又没有配对入口：安全前置条件缺失，直接报错（不回退）。
+        // 已有可用 BLE 会话的手动“重新配对”失败只报失败，不能打死正在工作的会话。
+        if (!s->ready)
+            securityFailed(s, 1, QStringLiteral("TRANSPORT_SECURITY_REQUIRED"), message);
+        return;
+    }
+    const QByteArray pinned =
+        QByteArray::fromHex(s->profile.value("pin_sha256").toString().toLatin1());
+    if (pinned.size() != 32) {
+        securityFailed(s, 1, QStringLiteral("IDENTITY_REJECTED"),
+                       QStringLiteral("LAN 配对入口缺少证书指纹（pin_sha256）"));
+        return;
+    }
+    s->pendingBleKey = BleSessionKeyStore::generateKey();
+    s->pairingPending = true;
+    s->pairingManual = manual;
+    s->pairingDeadline = now() + 10000;
+    emit blePairingStarted(s->instance);
+    closePairingLan(s);
+    auto *transport = s->pairingLan = new HotspotLanTransport(this);
+    const QString instance = s->instance;
+    connect(transport, &TransportBase::connected, this, [this, instance] {
+        auto session = sessions_.value(instance);
+        if (!session || !session->pairingPending || !session->pairingLan) return;
+        // BLE-only 临时配对入口：不是业务会话，帧带同一 token、seq=1（契约 §3.1）。
+        const QJsonObject frame{
+            {"event", QStringLiteral("ble_pair")},
+            {"version", 1},
+            {"module_id", session->id},
+            {"module_instance", session->instance},
+            {"token", session->profile.value("token").toString()},
+            {"seq", 1},
+            {"key", QString::fromLatin1(session->pendingBleKey.toBase64())},
+        };
+        qInfo().noquote() << "BLE pairing request via LAN entry:" << instance;
+        if (!session->pairingLan->sendData(QJsonDocument(frame).toJson(QJsonDocument::Compact))) {
+            finishBlePairing(session, false, QStringLiteral("发送 ble_pair 失败"));
+        }
+    });
+    connect(transport, &TransportBase::payloadReceived, this,
+            [this, instance](quint8, const QByteArray &payload) {
+        auto session = sessions_.value(instance);
+        if (!session || !session->pairingPending || session->stopping) return;
+        const QJsonObject e = QJsonDocument::fromJson(payload).object();
+        if (e.value("module_id").toDouble(-1) != session->id
+            || e.value("module_instance").toString() != session->instance
+            || e.value("version").toInt() != 1) {
+            qWarning().noquote() << "BLE pairing entry: identity mismatch ignored" << instance;
+            return;
+        }
+        if (e.value("event").toString() != QLatin1String("ble_pair_ack")) return;
+        handleBlePairAck(session, e);
+    });
+    connect(transport, &HotspotLanTransport::identityRejected, this,
+            [this, instance](const QString &reason) {
+        auto session = sessions_.value(instance);
+        if (session && session->pairingPending)
+            finishBlePairing(session, false, QStringLiteral("IDENTITY_REJECTED：%1").arg(reason));
+    });
+    connect(transport, &TransportBase::error, this, [this, instance](const QString &reason) {
+        auto session = sessions_.value(instance);
+        if (session && session->pairingPending) finishBlePairing(session, false, reason);
+    });
+    connect(transport, &TransportBase::disconnected, this, [this, instance](const QString &reason) {
+        auto session = sessions_.value(instance);
+        if (session && session->pairingPending) finishBlePairing(session, false, reason);
+    });
+    qInfo().noquote() << "BLE pairing entry target:" << target << port;
+    if (!transport->connectToModule(QHostAddress(target), port, pinned,
+                                    QString::number(s->id))) {
+        finishBlePairing(s, false, QStringLiteral("LAN 配对入口连接未发起"));
+        if (!s->stopping && !s->ready && s->state == QLatin1String("connecting"))
+            securityFailed(s, 1, QStringLiteral("TRANSPORT_SECURITY_REQUIRED"),
+                           QStringLiteral("BLE 会话密钥缺失，且 LAN 配对入口无法建立"));
+    }
+}
+
+void ConnectionManager::onLanSessionReady(const QSharedPointer<Session> &s)
+{
+    if (!s) return;
+    const auto policy = TransportPolicy::fromProfile(s->profile);
+    if (!policy.valid() || !policy.allowsBle()) return;
+    if (policy.mode == TransportPolicy::Mode::LanOnly) return;   // 无 BLE lane
+    if (s->pairingPending) return;
+    if (s->manualRepairPending) {
+        // 手动“重新配对”经已认证 LAN 业务会话执行。
+        s->manualRepairPending = false;
+        sendSessionBlePairing(s, true);
+        return;
+    }
+    if (bleKeyUsable(s)) {
+        if (policy.mode == TransportPolicy::Mode::DualBleFirst && s->lanForPairing)
+            switchBackToBleAfterPairing(s);
+        return;
+    }
+    if (!s->blePairAttempted && autoBlePairingAllowed(s)) {
+        s->blePairAttempted = true;
+        // BLE-first 首次没有密钥（含登录后才补配对）：配对成功后切回 BLE。
+        s->lanForPairing = policy.mode == TransportPolicy::Mode::DualBleFirst;
+        sendSessionBlePairing(s, false);
+        return;
+    }
+    // 不可自动配对（未登录/访客/门控拒绝）：dual_ble_first 留在 LAN（BLE lane 不可用）。
+    if (policy.mode == TransportPolicy::Mode::DualBleFirst && s->lanForPairing) {
+        s->lanForPairing = false;
+        qWarning().noquote() << "BLE auto pairing skipped (not logged in or access denied):"
+                             << s->instance;
+    }
+}
+
+void ConnectionManager::pairingTick(const QSharedPointer<Session> &s)
+{
+    if (!s || !s->pairingPending || !s->pairingDeadline || now() < s->pairingDeadline) return;
+    qWarning().noquote() << "BLE pairing timeout:" << s->instance;
+    finishBlePairing(s, false, QStringLiteral("配对超时"));
+}
+
+void ConnectionManager::manualDisconnect(const QSharedPointer<Session> &s, const QString &reason)
+{
+    if (!s || s->stopping || s->manualDisconnected) return;
+    const bool wasPairing = s->pairingPending;
+    s->manualDisconnected = true;
+    s->closePending = false;
+    s->awaitingPeerClose = false;
+    s->manualDisconnectOnPeerClose = false;
+    s->closeRetries = 0;
+    s->lostAt = 0;
+    s->retryAt = 0;
+    s->ready = false;
+    s->activeTransport = 0;
+    s->candidateTransport = 0;
+    s->lanConnected = false;
+    s->bleConnected = false;
+    s->securityFailed = false;
+    s->pairingPending = false;
+    s->pairingManual = false;
+    s->pairingDeadline = 0;
+    s->manualRepairPending = false;
+    s->pendingBleKey.fill('\0');
+    s->pendingBleKey.clear();
+    closePairingLan(s);
+    // 停止业务会话：取消未完成的包传输/安装、关闭传输、释放热点租约。
+    if (s->receiver) {
+        s->receiver->cancel();
+        s->receiver->deleteLater();
+        s->receiver = nullptr;
+        s->incoming.clear();
+    }
+    if (s->installer) {
+        s->installer->disconnect(this);
+        s->installer->kill();
+        s->installer->waitForFinished(500);
+        s->installer->deleteLater();
+        s->installer = nullptr;
+    }
+    if (s->lan) s->lan->close();
+    if (s->ble) s->ble->close();
+    s->hotspotPending = false;
+    s->packageNeedsHotspot = false;
+    releaseHotspot(s);
+    if (s->laneGate) s->laneGate->invalidateAll(reason.isEmpty() ? QStringLiteral("manual disconnect") : reason);
+    if (wasPairing) emit blePairingFinished(s->instance, false, QStringLiteral("配对已取消"));
+    // 卡片保留并显示“已断开”，用户可点“连接”恢复；不 emit pageMustClose（不删卡片）。
+    state(s, "manual_disconnected", reason.isEmpty() ? QStringLiteral("用户已断开模块") : reason);
+    qInfo().noquote() << "Module manually disconnected:" << s->instance;
+}
+
+void ConnectionManager::resumeSession(const QSharedPointer<Session> &s, const QString &reason)
+{
+    if (!s || s->stopping) return;
+    const auto policy = TransportPolicy::fromProfile(s->profile);
+    if (!policy.valid()) { state(s, "error", "未知传输方式或包传输配置"); return; }
+    // 访问门控：重新使用模块前再判一次，点击“连接”不能绕过审批。
+    const QString denied = moduleUseVerdict(s);
+    if (!denied.isEmpty()) {
+        s->manualDisconnected = true;
+        state(s, "manual_disconnected", denied);
+        emit cardsChanged();
+        return;
+    }
+    s->manualDisconnected = false;
+    resetLaneCycle(s);
+    s->lostAt = 0;
+    s->retryAt = 0;
+    if (s->state == QLatin1String("manual_disconnected") || s->state == QLatin1String("error"))
+        state(s, "connecting", reason.isEmpty() ? QStringLiteral("正在连接模块") : reason);
+    // 每次连接都重新完成新 lane 的认证（LAN TLS pin / BLE 挑战-响应）。
+    connectData(s);
+}
+
 void ConnectionManager::handleBridgeUnavailable() {
     // 报告 §10.3：桥板 USB 失联只使位置变为 unknown 并禁止**新的**
     // 刷卡/绑卡/物理接入确认；已登记用户仍可用本机 PIN 解锁查看、停止或撤权。
@@ -766,8 +1500,26 @@ void ConnectionManager::setActiveUserId(const QString &userId) {
             s->laneGate->beginAttach(activeUserId_, s->instance);
             if (s->lanConnected) s->laneGate->markAuthenticated(LaneGate::Lane::Lan);
             if (s->bleConnected) s->laneGate->markAuthenticated(LaneGate::Lane::Ble);
+            // 未登录时 attach 的会话可能跳过了自动 BLE 配对（条件要求已登录非访客）；
+            // 登录后若正停在已认证 LAN 会话上，补一次自动配对。
+            if (s->ready && s->activeTransport == 2 && !s->manualDisconnected
+                && !s->pairingPending && !s->blePairAttempted)
+                onLanSessionReady(s);
+            // 登录后才满足“已登录非访客 + 门控允许”：补弹此前被抑制的信任授权/
+            // 恢复此前被抑制的插件包安装。
+            if (s->trustPromptSuppressed || s->installSuppressed) {
+                const QString instance = s->instance;
+                QTimer::singleShot(0, this, [this, instance] {
+                    auto session = sessions_.value(instance);
+                    resumeSuppressedTrustPrompt(session);
+                    resumeSuppressedInstall(session);
+                });
+            }
         }
     }
+    // 登录后用户库可能已经就绪（databaseChanged 不一定会再次到来）：补一次首绑
+    // 落库与“首绑延迟加载插件”的恢复。
+    if (!userId.isEmpty() && !guestSession_) retryDeviceBindingWrites();
 }
 
 void ConnectionManager::setDeviceBinding(security::DeviceBindingManager *binding) {
@@ -892,7 +1644,16 @@ void ConnectionManager::retryDeviceBindingWrites() {
         if (!s || s->deviceUid.isEmpty()) continue;
         switch (s->binding.verdict) {
         case security::DeviceBinding::Verdict::FirstBind:
-            if (s->loaded) completeFirstBind(s);
+            if (!s->bindingHandled) {
+                completeFirstBind(s);
+                // 首绑此前没落库导致 loadVerified() 延迟加载插件：用户库就绪、
+                // 补写成功后继续走原来的加载路径（已加载/加载中的不重复触发）。
+                if (s->bindingHandled && !s->loaded && !s->stopping
+                    && !s->packagePath.isEmpty())
+                    loadVerified(s);
+            } else if (s->loaded) {
+                completeFirstBind(s);   // 已处理：幂等空操作，保留原有补写路径
+            }
             break;
         case security::DeviceBinding::Verdict::AlreadyBoundBySelf:
             // 首绑者本人换设备/重装，或申请者已被批准但当时没落库。
@@ -927,9 +1688,9 @@ void ConnectionManager::hotspotLeaseReady(const QString &instance, bool ready) {
             state(s, "error", "无法启用Pi模块热点，未下载插件包；请检查Wi-Fi热点/profile");
             return;
         }
-        state(s, "error", s->candidateTransport == 2
-              ? "LAN only 模式需要Pi热点；终端不会在热点失败时改走BLE"
-              : "热点HTTP包下载失败；BLE传感器数据会话保持蓝牙，不切换数据链路");
+        // 热点申请失败 = 当前 LAN 尝试的链路故障：双模按契约回退，单模走 data_lost
+        // 重试（候选 lane 仍是 LAN，下一次 tick 会重新申请热点）。
+        transportLost(s, 2, QStringLiteral("无法启用 Pi 模块热点"));
         return;
     }
     s->hotspotLease = true;
@@ -946,32 +1707,86 @@ bool ConnectionManager::send(const QSharedPointer<Session> &s, const QString &ty
     e["seq"] = double(++s->tx); e["version"] = 1;
     const auto p = QJsonDocument(e).toJson(QJsonDocument::Compact);
     if (!t) t = s->activeTransport ? s->activeTransport : (s->lanConnected ? 2 : s->bleConnected ? 1 : s->lan ? 2 : 1);
+    // 同一时刻只允许一条业务会话：插件自报的 lane 与当前 active lane 不一致时，
+    // 按会话实际 lane 发送（配合 pi_module_on_transport_connected 传给插件的实际 lane，
+    // 避免默认 2=LAN 的插件在 BLE 会话上把动作发到不存在的 LAN 链路）。
+    if (s->activeTransport && t != s->activeTransport) {
+        qWarning().noquote() << "module downlink lane mismatch; using active lane:"
+                             << s->instance << "requested" << int(t)
+                             << "active" << int(s->activeTransport);
+        t = s->activeTransport;
+    }
     if (t == 2) return s->lan && s->lan->sendData(p);
     return t == 1 && s->ble && s->ble->sendData(p);
 }
 void ConnectionManager::receive(const QString &instance, quint8 t, const QByteArray &p) {
-    auto s = sessions_.value(instance); if (!s || s->stopping) return;
-    const auto e = QJsonDocument::fromJson(p).object();
-    if (e.value("module_id").toDouble(-1) != s->id || e.value("module_instance").toString() != instance || e.value("version").toInt() != 1) return;
+    auto s = sessions_.value(instance); if (!s || s->stopping || s->manualDisconnected) return;
+    QJsonParseError parseError;
+    const auto document = QJsonDocument::fromJson(p, &parseError);
+    if (parseError.error != QJsonParseError::NoError || !document.isObject()) {
+        // 帧结构损坏：无法归属身份，按协议错误安全失败（不回退，不猜测解析）。
+        securityFailed(s, t, QStringLiteral("PROTOCOL_ERROR"), QStringLiteral("模块协议帧无效"));
+        return;
+    }
+    const auto e = document.object();
+    // 协议身份（module_id / module_instance / version）不匹配：安全失败，不回退。
+    if (e.value("module_id").toDouble(-1) != s->id || e.value("module_instance").toString() != instance || e.value("version").toInt() != 1) {
+        securityFailed(s, t, QStringLiteral("IDENTITY_REJECTED"), QStringLiteral("模块协议身份不匹配"));
+        return;
+    }
     const auto seq = e.value("seq").toDouble(-1);
-    if (seq < 1 || seq > 4294967295.0 || seq != quint32(seq)) return;
+    if (seq < 1 || seq > 4294967295.0 || seq != quint32(seq)) {
+        securityFailed(s, t, QStringLiteral("IDENTITY_REJECTED"), QStringLiteral("模块事件序号非法"));
+        return;
+    }
     const auto type = e.value("event").toString();
     if (type == "session_ready") {
         if (s->stopping || (t == 1 && !s->bleConnected) || (t == 2 && !s->lanConnected)) return;
-        if (e.value("token").toString() != s->profile.value("token").toString()) { lost(instance, "模块身份验证失败"); return; }
+        // token 不匹配属于安全失败：不得换 lane 重试，直接 error（§1.1）。
+        if (e.value("token").toString() != s->profile.value("token").toString()) {
+            securityFailed(s, t, QStringLiteral("TOKEN_MISMATCH"), QStringLiteral("模块 token 验证失败"));
+            return;
+        }
         const auto selected = e.value("selected_transport").toString();
         if (!selected.isEmpty() && selected != (t == 1 ? "ble" : "hotspot_lan")) {
-            lost(instance, "模块连接方式确认不匹配"); return;
+            securityFailed(s, t, QStringLiteral("IDENTITY_REJECTED"), QStringLiteral("模块连接方式确认不匹配"));
+            return;
         }
         if (s->candidateTransport && s->candidateTransport != t) return;
         if (s->ready && s->activeTransport != t) return;
         if (s->ready) return; // A replay must not reset the receive sequence or reload a plugin.
         s->rx = quint32(seq); s->ready = true; s->lastSeen = now(); s->lostAt = s->retryAt = 0;
         s->activeTransport = t;
+        s->candidateTransport = t;
         qInfo().noquote() << "Session handshake selected:" << instance << (t == 1 ? "ble" : "hotspot_lan");
+        // LAN 会话就绪：按策略执行自动配对/手动重新配对，或在 BLE-first 首次时切回 BLE。
+        if (t == 2) onLanSessionReady(s);
         if (!s->loaded && s->packagePath.isEmpty()) install(s);
         else if (s->loaded) { modules_.connected(instance, t); state(s, s->contact ? "ready" : "contact_detached", "模块连接已恢复"); emit dataRestored(instance); }
-        else state(s, "awaiting_trust", "等待确认模块权限");
+        else {
+            // 包已验签但尚未信任（例如手动断开后点“连接”）：重新弹信任确认，
+            // 否则卡片会停在 awaiting_trust 而用户没有可操作入口。
+            const bool announceTrust = s->state != QLatin1String("awaiting_trust");
+            state(s, "awaiting_trust", "等待确认模块权限");
+            if (announceTrust && !s->verifiedManifest.isEmpty()) {
+                if (trustPromptAllowed(s)) {
+                    s->trustPromptSuppressed = false;
+                    QStringList permissions;
+                    for (const auto &v : s->verifiedManifest.value("permissions").toArray())
+                        permissions.append(v.toString());
+                    if (s->verifiedManifest.value(QStringLiteral("network_api")).toString()
+                        == QLatin1String("broker")) permissions.append(QStringLiteral("network.broker"));
+                    if (s->verifiedManifest.value(QStringLiteral("file_api")).toString()
+                        == QLatin1String("home-read")) permissions.append(QStringLiteral("files.home_read"));
+                    emit trustRequired(s->instance, s->verifiedManifest.value("name").toString(),
+                                       permissions);
+                } else {
+                    s->trustPromptSuppressed = true;
+                    qWarning().noquote() << "trust prompt suppressed by module use gate:"
+                                         << s->instance << moduleUseVerdict(s);
+                }
+            }
+        }
         return;
     }
     if (!s->ready || (s->activeTransport && t != s->activeTransport)) return;
@@ -991,14 +1806,25 @@ void ConnectionManager::receive(const QString &instance, quint8 t, const QByteAr
         if (!e.value("stop_required").isBool() || !e.value("auto_reconnect").isBool()) return;
     } else if (type == "disconnect_ack") {
         if (!e.value("accepted").isBool()) return;
+    } else if (type == "ble_pair_ack") {
+        if (!e.value("ok").isBool() || !e.value("key_ready").isBool()) return;
     } else if (type != "pong" && type != "session_close") return;
     s->rx = incoming; s->lastSeen = now();
-    if (type == "disconnect_ack") {
+    if (type == "ble_pair_ack") {
+        // ble_pair 只在已认证 LAN 业务会话里处理；BLE lane 上不处理（§3.1）。
+        if (t != 2) return;
+        handleBlePairAck(s, e);
+    } else if (type == "disconnect_ack") {
         if (!s->closePending || s->awaitingPeerClose) return;
         if (e.value("accepted").toBool()) stop(s, "模块已确认断开");
         else { s->closePending = false; s->closeRetries = 0; state(s, s->contact ? "ready" : "contact_detached", "模块拒绝断开"); }
     } else if (type == "session_close") {
-        if (s->closePending && s->awaitingPeerClose) stop(s, "模块已完成断开");
+        if (s->closePending && s->awaitingPeerClose) {
+            if (s->manualDisconnectOnPeerClose)
+                manualDisconnect(s, QStringLiteral("模块请求断开"));
+            else
+                stop(s, "模块已完成断开");
+        }
     } else if (type == "module_disconnect_request") {
         const QStringList reasons{"user_button", "low_battery", "fault", "enter_sleep", "reboot", "maintenance"};
         if (!reasons.contains(e.value("reason").toString())) {
@@ -1010,20 +1836,28 @@ void ConnectionManager::receive(const QString &instance, quint8 t, const QByteAr
         // attachment. Wireless-only sessions (contact=false) may request close.
         const bool accepted = policyAllows && !s->contact;
         if (s->loaded) modules_.disconnectRequest(instance, e);
-        // Periodic attach announcements must not undo an explicit disconnect
-        // while contact is still present. If DET was already removed, however,
-        // the next attach is a new insertion: there will be no further detach
-        // to clear a newly inserted suppression entry.
-        if (accepted && !e.value("auto_reconnect").toBool() && s->contact)
-            suppressedInstances_.insert(instance);
         const QString rejectReason = !policyAllows ? "host_policy" : s->contact ? "physical_contact_active" : "accepted";
         send(s, "disconnect_ack", {{"accepted", accepted}, {"reason", rejectReason}});
-        if (accepted) { s->closePending = true; s->awaitingPeerClose = true; s->closeDeadline = now() + 3000; }
+        if (accepted) {
+            // 模块主动请求断开且 auto_reconnect=false：先保证 disconnect_ack 发出去，
+            // 等模块 session_close（或 3s 超时）再转入统一的手动断开抑制，卡片保留为
+            // 「已断开」；auto_reconnect=true 维持原有关闭并移除会话。
+            s->manualDisconnectOnPeerClose = !e.value("auto_reconnect").toBool();
+            s->closePending = true; s->awaitingPeerClose = true; s->closeDeadline = now() + 3000;
+        }
     } else if (type == "data" && s->loaded) {
         // §0.8.4：单条业务 payload ≤512 字节，超出直接拒绝（INVALID_MESSAGE）。
         // 不截断、不重试、不降级 —— 交给上层按 INVALID_MESSAGE 处理。
         if (!LaneGate::payloadAcceptable(decodedPayload.size())) {
             state(s, "error", "INVALID_MESSAGE");
+            return;
+        }
+        // 访问门控（契约 §4；task-5 ModuleUseGate 注入点）：未批准/访客/未登录等
+        // 场景下业务数据不得进入模块，这里直接丢弃该帧（会话本身不因此中断）。
+        const QString useDenied = moduleUseVerdict(s);
+        if (!useDenied.isEmpty()) {
+            qWarning().noquote() << "business data rejected by module use gate:" << instance
+                                 << useDenied;
             return;
         }
         // §0.8.5：业务数据必须挂在已认证的 lane 与已绑定用户的会话上。
@@ -1058,12 +1892,21 @@ void ConnectionManager::receive(const QString &instance, quint8 t, const QByteAr
 }
 void ConnectionManager::install(const QSharedPointer<Session> &s) {
     if (s->installer) return;
-    // 预装包（product.json 的 profile.preinstalled=true）：随宿主发布的包已经在
-    // <moduleRoot>/<id>/，不需要向固件要 package_get。标准插件路径在
-    // downloading_package 阶段会卡住（旧固件没有内嵌包），所以在这里短路。
+    // 访问门控（契约 §4）：未审批用户只能看卡片/状态与申请/等待入口，不能下载/
+    // 安装插件包；FirstBind 候选与已批准用户仍放行，package_chunk 因 receiver 为空
+    // 自然被忽略。恢复由审批后的重新插拔/登录/连接触发（resumeSuppressedInstall）。
+    if (!trustPromptAllowed(s)) {
+        qWarning().noquote() << "module install suppressed by use gate:" << s->instance
+                             << moduleUseVerdict(s);
+        s->installSuppressed = true;
+        return;
+    }
+    s->installSuppressed = false;
+#ifdef ORANGE_PI_TEST_PREINSTALLED
+    // 仅测试/离线演示构建：从宿主模块目录加载现成包，跳过 package_get 和签名校验。
+    // 目录名不一定等于 module_id（xiaotian 是 xiaotian-81），按 manifest 里的
+    // module_id 扫描。
     if (s->profile.value(QStringLiteral("preinstalled")).toBool()) {
-        // 目录名不一定等于 module_id（xiaotian 是 xiaotian-81），按 manifest
-        // 里的 module_id 扫描，和直连分支用同一套查找。
         const QString dir = findPreinstalledPackage(s->id);
         if (!dir.isEmpty()) {
             s->progress = 100;
@@ -1073,6 +1916,11 @@ void ConnectionManager::install(const QSharedPointer<Session> &s) {
         state(s, "error", QStringLiteral("预装插件包缺失（module_id=%1）").arg(s->id));
         return;
     }
+#else
+    if (s->profile.value(QStringLiteral("preinstalled")).toBool()) {
+        qWarning().noquote() << "profile.preinstalled 只在测试构建生效；当前构建走标准签名包流程";
+    }
+#endif
     const auto policy = TransportPolicy::fromProfile(s->profile);
     if (!policy.valid()) { state(s, "error", "未知传输方式或包传输配置"); return; }
     if (!policy.packageUsesDataLane() && s->profile.value("package_url").toString().isEmpty()) {
@@ -1095,7 +1943,10 @@ void ConnectionManager::install(const QSharedPointer<Session> &s) {
             auto s = sessions_.value(id); if (s) { s->receiver = nullptr; state(s, "error", message); } receiver->deleteLater();
         });
         connect(receiver, &PackageReceiver::finished, this, [this, id](const QString &folder) { auto s = sessions_.value(id); if (s && !s->stopping) { s->incoming = folder; install(s); } });
-        receiver->start(config_.value("python").toString("python3"), config_.value("package_tool").toString(PI_PACKAGE_TOOL), config_.value("public_key").toString(), s->id);
+        receiver->start(config_.value("python").toString("python3"),
+                        resolveLibexecTool(config_.value("package_tool").toString(PI_PACKAGE_TOOL),
+                                           "package_tool.py"),
+                        config_.value("public_key").toString(), s->id);
         return;
     }
     s->progress = 10; state(s, "downloading_package", "正在下载并验证模块功能");
@@ -1112,7 +1963,9 @@ void ConnectionManager::install(const QSharedPointer<Session> &s) {
         }
         if (s && !s->stopping) {
             state(s, "error", "插件包验证进程失败: " + process->errorString());
-            if (TransportPolicy::fromProfile(s->profile).packageNeedsHotspot()) releaseHotspot(s);
+            const auto policy = TransportPolicy::fromProfile(s->profile);
+            // 只释放“为包临时申请”的热点；LAN-only / dual_lan_first 的会话热点保留。
+            if (policy.packageNeedsHotspot() && !policy.sessionNeedsHotspot()) releaseHotspot(s);
         }
     });
     connect(process, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this, [this, id, process, useHelper](int code, auto exit) {
@@ -1124,7 +1977,7 @@ void ConnectionManager::install(const QSharedPointer<Session> &s) {
         if (code || exit != QProcess::NormalExit) {
             state(s, "error", "插件包验证失败: " + QString::fromUtf8(process->readAllStandardError()).right(1024));
             const auto policy = TransportPolicy::fromProfile(s->profile);
-            if (policy.mode == TransportPolicy::Mode::BleOnly && policy.packageNeedsHotspot()) releaseHotspot(s);
+            if (policy.packageNeedsHotspot() && !policy.sessionNeedsHotspot()) releaseHotspot(s);
             return;
         }
         const QString verifiedPath = QString::fromUtf8(process->readAllStandardOutput()).trimmed();
@@ -1132,21 +1985,27 @@ void ConnectionManager::install(const QSharedPointer<Session> &s) {
             finishInstall(s, verifiedPath);
             return;
         }
-        const QString helper = config_.value("module_install_helper").toString(PI_MODULE_INSTALL_HELPER);
+        const QString helper = resolveLibexecTool(
+            config_.value("module_install_helper").toString(PI_MODULE_INSTALL_HELPER),
+            "module_install_helper.py");
         if (!QFileInfo(helper).isExecutable()) {
             state(s, "error", "模块安装 helper 缺失或不可执行: " + helper);
-            if (TransportPolicy::fromProfile(s->profile).packageNeedsHotspot()) releaseHotspot(s);
+            if (TransportPolicy::fromProfile(s->profile).packageNeedsHotspot()
+                && !TransportPolicy::fromProfile(s->profile).sessionNeedsHotspot())
+                releaseHotspot(s);
             return;
         }
-        // 测试/预装：模块包已由部署脚本放到只读模块目录，跳过安装 helper。
+#ifdef ORANGE_PI_TEST_PREINSTALLED
+        // 仅测试构建：模块包已由测试部署放到只读模块目录，跳过安装 helper。
         if (s->profile.value("preinstalled").toBool()) {
-            finishInstall(s, QStringLiteral("/usr/lib/orange-pi-terminal/modules/%1").arg(s->id));
+            finishInstall(s, moduleRoot() + QStringLiteral("/%1").arg(s->id));
             return;
         }
+#endif
         // 磁盘上已是同一 package_id + version 的包：不再走 helper（避免每次
         // 重启都弹 root 认证，也防止 demo/旧包覆盖回去）。
         {
-            const QString installedDir = QStringLiteral("/usr/lib/orange-pi-terminal/modules/%1").arg(s->id);
+            const QString installedDir = moduleRoot() + QStringLiteral("/%1").arg(s->id);
             QFile installedFile(installedDir + QStringLiteral("/manifest.json"));
             QFile servedFile(verifiedPath + QStringLiteral("/manifest.json"));
             if (installedFile.open(QIODevice::ReadOnly) && servedFile.open(QIODevice::ReadOnly)) {
@@ -1197,7 +2056,9 @@ void ConnectionManager::install(const QSharedPointer<Session> &s) {
             "--module", QString::number(s->id),
             "--arch", QSysInfo::currentCpuArchitecture()});
     });
-    process->start(config_.value("python").toString("python3"), {config_.value("package_tool").toString(PI_PACKAGE_TOOL),
+    process->start(config_.value("python").toString("python3"),
+        {resolveLibexecTool(config_.value("package_tool").toString(PI_PACKAGE_TOOL),
+                            "package_tool.py"),
         s->incoming.isEmpty() ? "install" : "install-local", s->incoming.isEmpty() ? s->profile.value("package_url").toString() : s->incoming, config_.value("public_key").toString(),
         targetRoot,
         QString::number(s->id), QSysInfo::currentCpuArchitecture()});
@@ -1211,14 +2072,17 @@ void ConnectionManager::finishInstall(const QSharedPointer<Session> &s, const QS
     QFile manifest(s->packagePath + "/manifest.json");
     if (!manifest.open(QIODevice::ReadOnly)) {
         state(s, "error", "无法读取已验证清单");
-        if (TransportPolicy::fromProfile(s->profile).packageNeedsHotspot()) releaseHotspot(s);
+        const auto failedPolicy = TransportPolicy::fromProfile(s->profile);
+        if (failedPolicy.packageNeedsHotspot() && !failedPolicy.sessionNeedsHotspot())
+            releaseHotspot(s);
         return;
     }
     s->verifiedManifest = QJsonDocument::fromJson(manifest.readAll()).object();
     QFile key(config_.value("public_key").toString()); key.open(QIODevice::ReadOnly);
     s->trustKey = QString::fromLatin1(QCryptographicHash::hash(key.readAll() + QJsonDocument(s->verifiedManifest).toJson(QJsonDocument::Compact), QCryptographicHash::Sha256).toHex());
     const auto policy = TransportPolicy::fromProfile(s->profile);
-    if (policy.mode == TransportPolicy::Mode::BleOnly && policy.packageNeedsHotspot()) releaseHotspot(s);
+    // 包已就绪：只为包临时申请的热点可以释放；dual_lan_first/LAN-only 会话还要用热点。
+    if (policy.packageNeedsHotspot() && !policy.sessionNeedsHotspot()) releaseHotspot(s);
     QSettings settings;
     // 调试/演示：ORANGE_PI_AUTO_TRUST=1 跳过首次信任弹窗（原见早期开发
     // 日志 09，该日志已移除）。生产不设置即可，默认行为不变。
@@ -1238,7 +2102,15 @@ void ConnectionManager::finishInstall(const QSharedPointer<Session> &s, const QS
         // manifest 的 permissions 只是请求；把请求记录给安全服务，
         // 由授权页展示"请求了什么 / 实际授予了什么"，不自动授予。
         if (requestedCapabilitiesSink) requestedCapabilitiesSink(s->id, permissions);
-        emit trustRequired(s->instance, s->verifiedManifest.value("name").toString(), permissions);
+        // 未审批用户不弹信任授权（契约 §4）：只看卡片/申请入口；首次绑定候选例外。
+        if (trustPromptAllowed(s)) {
+            s->trustPromptSuppressed = false;
+            emit trustRequired(s->instance, s->verifiedManifest.value("name").toString(), permissions);
+        } else {
+            s->trustPromptSuppressed = true;
+            qWarning().noquote() << "trust prompt suppressed by module use gate:"
+                                 << s->instance << moduleUseVerdict(s);
+        }
     }
 }
 
@@ -1251,6 +2123,25 @@ void ConnectionManager::trust(const QString &id, bool always) {
 void ConnectionManager::loadVerified(const QSharedPointer<Session> &s) {
     // §4.2：信任确认后（trust()/已信任/autoTrust 都会走到这里）落首次绑定。
     completeFirstBind(s);
+    // 首次绑定必须先落库再加载插件：门控对 FirstBind 候选放行是为了让首次配对/
+    // 信任流程能走到这里；若 completeFirstBind() 失败（用户库未就绪/持久化竞态），
+    // binding.verdict 仍是 FirstBind、bindingHandled=false，此时不能继续加载插件。
+    // 等 databaseChanged → retryDeviceBindingWrites() 补写成功后再重入本函数。
+    if (s->binding.verdict == security::DeviceBinding::Verdict::FirstBind
+        && !s->bindingHandled) {
+        qWarning().noquote() << "first bind not persisted; delaying plugin load:" << s->instance;
+        state(s, "awaiting_trust", "首次绑定尚未写入本机，等待用户库就绪后继续");
+        return;
+    }
+    // 访问门控（契约 §4；task-5 ModuleUseGate 注入点）：审批是使用前提，
+    // 未批准用户不加载插件（只保留卡片/状态与申请入口），而不是只藏 QML。
+    const QString denied = moduleUseVerdict(s);
+    if (!denied.isEmpty()) {
+        qWarning().noquote() << "module plugin load denied by use gate:" << s->instance << denied;
+        state(s, "error", denied);
+        return;
+    }
+    s->trustPromptSuppressed = false;
     s->progress = 90; state(s, "loading_plugin", "正在准备功能界面");
     pages_.registerPage(s->instance, {});
     auto transport = s->profile; transport["module_instance"] = s->instance;
@@ -1264,11 +2155,7 @@ void ConnectionManager::loadVerified(const QSharedPointer<Session> &s) {
     if (pending) return;
     pages_.registerPage(s->instance, modules_.page(s->instance));
     s->loaded = true; s->progress = 100;
-    // 设备直连模块没有 PBR 业务数据通道：ready 由「插件是否加载成功」决定，
-    // 不能用 s->ready（那个标志本该由 transport 置位）。
-    if (s->direct) {
-        state(s, "ready", "模块已就绪（设备直连）");
-    } else if (s->ready) {
+    if (s->ready) {
         modules_.connected(s->instance, s->activeTransport ? s->activeTransport : (s->lanConnected ? 2 : 1));
         state(s, "ready", "模块已连接");
     } else {
@@ -1301,10 +2188,7 @@ void ConnectionManager::finishModuleLoad(const QString &instance, bool ok,
         qInfo().noquote() << "module refreshed:" << instance << version;
         emit moduleRefreshed(instance, version);
     }
-    if (s->direct) {
-        // 设备直连：没有 transport 可连，插件加载完就算就绪。
-        state(s, s->contact ? "ready" : "contact_detached", "模块已就绪（设备直连）");
-    } else if (s->ready) {
+    if (s->ready) {
         modules_.connected(instance, s->activeTransport ? s->activeTransport
                                                         : (s->lanConnected ? 2 : 1));
         state(s, s->contact ? "ready" : "contact_detached", "模块已连接");
@@ -1315,6 +2199,8 @@ void ConnectionManager::finishModuleLoad(const QString &instance, bool ok,
 bool ConnectionManager::refreshModule(const QString &instance) {
     auto s = sessions_.value(instance);
     if (!s || s->stopping || !s->loaded || s->packagePath.isEmpty()) return false;
+    // 撤权后不得通过热更新重新加载插件（task-5 ModuleUseGate 注入点）。
+    if (!moduleUseVerdict(s).isEmpty()) return false;
 
     const QString previousVersion = modules_.packageVersion(instance);
     // 先卸页面与插件：顺序不能反，否则新页面会指向已释放的 model。
@@ -1349,18 +2235,136 @@ void ConnectionManager::retry(const QString &id) {
     auto s = sessions_.value(id); if (!s || s->stopping || s->installer || s->state != "error") return;
     s->packagePath.clear(); s->trustKey.clear(); s->incoming.clear();
     if (s->receiver) { s->receiver->cancel(); s->receiver->deleteLater(); s->receiver = nullptr; }
-    if (s->ready) install(s);
-    else {
-        const auto policy = TransportPolicy::fromProfile(s->profile);
-        s->candidateTransport = policy.valid() ? policy.initialTransport() : 0;
-        s->lostAt = 0; s->retryAt = 0;
-        state(s, "connecting", "正在重试连接"); connectData(s);
+    s->manualDisconnected = false;
+    // 用户手动“重试”开启新的切换周期：重置 3 次上限与自动配对一次机会。
+    resetLaneCycle(s);
+    s->lostAt = 0; s->retryAt = 0;
+    if (s->ready) { install(s); return; }
+    s->candidateTransport = initialCandidate(s);
+    state(s, "connecting", "正在重试连接"); connectData(s);
+}
+void ConnectionManager::connectModule(const QString &id) {
+    auto s = sessions_.value(id);
+    if (!s || s->stopping) return;
+    if (s->installSuppressed) {
+        // 审批完成后的“连接”：恢复此前被抑制的插件包下载/安装（仍在连接态）。
+        resumeSuppressedInstall(s);
+        return;
     }
+    if (s->state == QLatin1String("awaiting_trust") && s->trustPromptSuppressed) {
+        // 审批完成后的“连接”：补弹此前被抑制的信任授权（或直接加载已信任包）。
+        resumeSuppressedTrustPrompt(s);
+        return;
+    }
+    if (s->state == QLatin1String("error")) {
+        // error 的恢复沿用既有 retry 语义（清理未验签包并重新下载/连接）。
+        retry(id);
+        return;
+    }
+    if (!s->manualDisconnected && s->state != QLatin1String("manual_disconnected")
+        && s->state != QLatin1String("data_lost"))
+        return;
+    if (s->state == QLatin1String("data_lost") && !s->manualDisconnected) {
+        // data_lost 下用户点“连接”：等价于一次手动重试（重置切换预算并立即重连）。
+        const QString denied = moduleUseVerdict(s);
+        if (!denied.isEmpty()) {
+            qWarning().noquote() << "module connect denied by use gate:" << id << denied;
+            emit announcement(i18n::t(denied));
+            return;
+        }
+        resetLaneCycle(s);
+        s->lostAt = 0; s->retryAt = 0;
+        connectData(s);
+        return;
+    }
+    resumeSession(s, "用户重新连接模块");
+}
+bool ConnectionManager::repairBlePairing(const QString &instance) {
+    auto s = sessions_.value(instance);
+    if (!s || s->stopping) return false;
+    const auto policy = TransportPolicy::fromProfile(s->profile);
+    if (!policy.valid() || !policy.allowsBle()) {
+        emit blePairingFinished(instance, false, QStringLiteral("当前模块不支持 BLE 配对"));
+        emit announcement(i18n::t(QStringLiteral("当前模块不支持 BLE 配对")));
+        return false;
+    }
+    if (!manualBleRepairAllowed(s)) {
+        qWarning().noquote() << "BLE repair denied: not owner/admin" << instance;
+        emit blePairingFinished(instance, false, QStringLiteral("只有设备所有者或管理员可以重新配对"));
+        emit announcement(i18n::t(QStringLiteral("只有设备所有者或管理员可以重新配对")));
+        return false;
+    }
+    if (s->manualDisconnected) {
+        emit blePairingFinished(instance, false, QStringLiteral("请先连接模块再重新配对"));
+        return false;
+    }
+    if (s->pairingPending) return true;   // 已在配对中，等待 ble_pair_ack
+    if (policy.mode == TransportPolicy::Mode::BleOnly) {
+        // BLE-only：经模块 LAN 临时配对入口（要求模块未配对/入口已打开）。
+        startLanEntryPairing(s, true);
+        return true;
+    }
+    // 双模：经已认证 LAN 业务会话执行。
+    if (s->ready && s->activeTransport == 2) {
+        sendSessionBlePairing(s, true);
+        return true;
+    }
+    if (s->ready && s->activeTransport == 1) {
+        // 当前在 BLE：切到 LAN 业务会话后再发送 ble_pair（计入一次切换）。
+        const auto decision = policy.explicitSwitch(1, s->laneSwitches);
+        if (!decision.switchLane) {
+            const QString message = decision.exhausted
+                ? QStringLiteral("链路切换次数已达上限，请稍后重试")
+                : QStringLiteral("无法切换到 LAN 执行配对");
+            emit blePairingFinished(instance, false, message);
+            emit announcement(i18n::t(message));
+            return false;
+        }
+        s->manualRepairPending = true;
+        state(s, "data_lost", QStringLiteral("正在切到 LAN 执行 BLE 重新配对"));
+        performLaneSwitch(s, decision.nextTransport, 1, QStringLiteral("重新配对 BLE"));
+        return true;
+    }
+    // 尚未 ready：把下一次 LAN 会话就绪当作配对时机（包传输中不打断）。
+    if (s->receiver || s->installer) {
+        emit blePairingFinished(instance, false, QStringLiteral("请等待当前下载/安装完成后再重新配对"));
+        return false;
+    }
+    const QStringList activeStates{
+        QStringLiteral("connecting"), QStringLiteral("data_lost"),
+        QStringLiteral("awaiting_trust"), QStringLiteral("loading_plugin")};
+    if (!activeStates.contains(s->state)) {
+        emit blePairingFinished(instance, false, QStringLiteral("请在模块连接后重新配对"));
+        return false;
+    }
+    if (s->candidateTransport != 2) {
+        // 候选在 BLE：切到 LAN 才可能发送 ble_pair（只经 LAN），计入一次切换。
+        const quint8 from = s->candidateTransport ? s->candidateTransport
+                                                  : policy.initialTransport();
+        const auto decision = policy.explicitSwitch(from, s->laneSwitches);
+        if (!decision.switchLane) {
+            emit blePairingFinished(instance, false,
+                                    QStringLiteral("链路切换次数已达上限，请稍后重试"));
+            return false;
+        }
+        if (s->laneGate)
+            s->laneGate->dropLane(from == 1 ? LaneGate::Lane::Ble : LaneGate::Lane::Lan);
+        ++s->laneSwitches;
+        if (from == 1 && s->ble) { s->ble->close(); s->bleConnected = false; }
+        s->candidateTransport = decision.nextTransport;
+        s->manualRepairPending = true;
+        connectData(s);
+        return true;
+    }
+    s->manualRepairPending = true;
+    return true;
 }
 bool ConnectionManager::reconnectBoundDevice(const QString &deviceUid) {
     if (deviceUid.isEmpty()) return false;
     for (auto s : sessions_) {
         if (s->stopping || s->installer || s->deviceUid != deviceUid) continue;
+        // 手动断开后抑制自动重连，直到用户点“连接”或物理重新插拔。
+        if (s->manualDisconnected) return false;
         if (s->state == QStringLiteral("error")) {
             retry(s->instance);
             return true;
@@ -1383,10 +2387,11 @@ bool ConnectionManager::reconnectBoundDevice(const QString &deviceUid) {
 }
 
 void ConnectionManager::lost(const QString &id, const QString &reason) {
-    auto s = sessions_.value(id); if (!s || s->stopping) return;
+    auto s = sessions_.value(id);
+    if (!s || s->stopping || s->manualDisconnected || s->securityFailed) return;
     cancelDataPackageTransfer(s);
     if (s->ready) emit dataLost(id);
-    s->ready = false; s->activeTransport = 0; s->lanConnected = false;
+    s->ready = false; s->activeTransport = 0; s->lanConnected = false; s->bleConnected = false;
     if (!s->lostAt) s->lostAt = now();
     s->retryAt = now() + 3000;
     state(s, "data_lost", reason);
@@ -1401,22 +2406,62 @@ void ConnectionManager::cancelDataPackageTransfer(const QSharedPointer<Session> 
     s->progress = 0;
 }
 void ConnectionManager::transportLost(const QSharedPointer<Session> &s, quint8 transport, const QString &reason) {
-    if (s->stopping) return;
+    if (!s || s->stopping || s->manualDisconnected) return;
+    // 已进入安全失败终态的会话：旧 transport 的断开/错误回调不得把 error 覆盖成 data_lost。
+    if (s->securityFailed) return;
+    // 关闭旧 transport / 切换 lane 时可能同步触发 disconnected：重入直接忽略。
+    if (s->transportLossHandling) return;
+    s->transportLossHandling = true;
+    const auto releaseGuard = qScopeGuard([s] { s->transportLossHandling = false; });
+    const auto policy = TransportPolicy::fromProfile(s->profile);
+    const bool isActive = s->ready && s->activeTransport == transport;
+    const bool isCandidate = !s->ready && s->candidateTransport == transport;
+    if (!isActive && !isCandidate) return;
     if (transport == 1) s->bleConnected = false; else s->lanConnected = false;
-    if (!s->ready && s->candidateTransport && s->candidateTransport != transport) return;
-    if (s->activeTransport != transport && s->ready) return;
-    if (s->activeTransport == transport) {
-        const bool wasReady = s->ready;
+    if (s->laneGate)
+        s->laneGate->dropLane(transport == 1 ? LaneGate::Lane::Ble : LaneGate::Lane::Lan);
+    if (isActive) {
         s->ready = false; s->activeTransport = 0;
-        if (wasReady) emit dataLost(s->instance);
+        emit dataLost(s->instance);
         cancelDataPackageTransfer(s);
     }
+    // 配对进行中链路断了：本次配对失败，不无限等 ack。
+    if (s->pairingPending)
+        finishBlePairing(s, false, QStringLiteral("配对期间链路中断"));
+    qWarning().noquote() << "Module transport link failure:" << s->instance
+                         << (transport == 1 ? "ble" : "hotspot_lan") << reason;
+    // 只有链路故障 + 双模才允许换 lane；安全失败在 securityFailed() 里直接 error。
+    const auto decision = policy.fallbackDecision(
+        transport, TransportPolicy::FailureClass::Link, s->laneSwitches);
+    if (decision.switchLane) {
+        // 目标 BLE 需要可用会话密钥；没有密钥是安全前置条件缺失，不回退。
+        if (decision.nextTransport == 1 && !bleKeyUsable(s)) {
+            securityFailed(s, 1, QStringLiteral("TRANSPORT_SECURITY_REQUIRED"),
+                           QStringLiteral("链路故障，但 BLE 会话密钥不可用，无法回退"));
+            return;
+        }
+        // 状态机没有 ready→connecting 边：从 ready/contact_detached 掉下来的会话
+        // 先进入 data_lost（“正在重连”），新 lane 的 session_ready 再回 ready。
+        if (s->state != QLatin1String("connecting") && s->state != QLatin1String("data_lost")
+            && s->state != QLatin1String("error"))
+            state(s, "data_lost", reason);
+        performLaneSwitch(s, decision.nextTransport, transport,
+                          QStringLiteral("链路故障，切换到备用链路"));
+        return;
+    }
+    if (decision.exhausted) {
+        qWarning().noquote() << "Module transport fallback budget exhausted:" << s->instance;
+        state(s, "error", QStringLiteral("链路切换次数已达上限"));
+        return;
+    }
+    // 单模（或没有可换的 lane）：保持原有 data_lost 重试逻辑，不换 lane。
     lost(s->instance, reason);
 }
 void ConnectionManager::disconnectModule(const QString &id) {
-    auto s = sessions_.value(id); if (!s || s->stopping || s->closePending) return;
-    if (!s->ready) { stop(s, "数据链路不可用，关闭本地会话"); return; }
-    s->closePending = true; s->closeRetries = 0; sendCloseRequest(s);
+    auto s = sessions_.value(id);
+    if (!s || s->stopping) return;
+    // 手动断开（所有模式统一）：停止业务会话、抑制自动重连，卡片保留为已断开。
+    manualDisconnect(s, QStringLiteral("用户已手动断开模块"));
 }
 void ConnectionManager::sendCloseRequest(const QSharedPointer<Session> &s) {
     s->closeDeadline = now() + 1000;
@@ -1433,6 +2478,14 @@ void ConnectionManager::stop(const QSharedPointer<Session> &s, const QString &re
     }
     s->closePending = false;
     s->awaitingPeerClose = false;
+    s->manualDisconnectOnPeerClose = false;
+    s->pairingPending = false;
+    s->pairingManual = false;
+    s->pairingDeadline = 0;
+    s->manualRepairPending = false;
+    s->pendingBleKey.fill('\0');
+    s->pendingBleKey.clear();
+    closePairingLan(s);
     if (s->receiver) s->receiver->cancel();
     if (s->installer) s->installer->kill();
     if (s->lan) s->lan->close();
@@ -1446,14 +2499,27 @@ void ConnectionManager::releasePage(const QString &id) {
 void ConnectionManager::finishRelease(const QSharedPointer<Session> &s) {
     s->machine->deleteLater();
     if (s->receiver) s->receiver->deleteLater();
+    closePairingLan(s);
     if (s->lan) s->lan->deleteLater();
     if (s->ble) s->ble->deleteLater();
+    s->pendingBleKey.fill('\0');
+    s->pendingBleKey.clear();
+    s->bleKey.fill('\0');
+    s->bleKey.clear();
     releaseHotspot(s);
     sessions_.remove(s->instance); status_ = "模块已断开"; emit cardsChanged();
     emit sessionDisconnected(s->instance);
 }
 void ConnectionManager::action(const QString &id, const QString &name) {
-    auto s = sessions_.value(id); if (s && s->ready && !s->stopping) modules_.action(id, name);
+    auto s = sessions_.value(id);
+    if (!s || !s->ready || s->stopping) return;
+    // 访问门控（契约 §4；task-5 ModuleUseGate 注入点）：未批准用户不得执行模块动作。
+    const QString denied = moduleUseVerdict(s);
+    if (!denied.isEmpty()) {
+        qWarning().noquote() << "module action rejected by use gate:" << id << name << denied;
+        return;
+    }
+    modules_.action(id, name);
 }
 
 QVariantMap ConnectionManager::workerInfo() const
@@ -1469,18 +2535,19 @@ QString ConnectionManager::moduleRoot() const
     QString root = config_.value("cache").toString();
     if (root.isEmpty())
         root = qEnvironmentVariable("ORANGE_PI_MODULE_ROOT",
-                                    QStringLiteral("/usr/lib/orange-pi-terminal/modules"));
+                                    QStringLiteral("/opt/orange-pi-terminal/lib/orange-pi-terminal/modules"));
     // ProtectHome=yes 下 worker 看不到用户 home；配置误指向 home 时
     // 静默回落到系统目录，避免“签名通过但永远 LIBRARY_UNAVAILABLE”。
     const QString home = QFileInfo(QDir::homePath()).canonicalFilePath();
     if (!home.isEmpty() && root.startsWith(home + QLatin1Char('/'))
         && qEnvironmentVariableIntValue("ORANGE_PI_MODULE_INSTALL_LOCAL") != 1) {
         qWarning().noquote() << "module cache points into HOME; using system module root";
-        root = QStringLiteral("/usr/lib/orange-pi-terminal/modules");
+        root = QStringLiteral("/opt/orange-pi-terminal/lib/orange-pi-terminal/modules");
     }
     return root;
 }
 
+#ifdef ORANGE_PI_TEST_PREINSTALLED
 QString ConnectionManager::findPreinstalledPackage(int moduleId) const
 {
     if (moduleId <= 0) return {};
@@ -1503,6 +2570,7 @@ QString ConnectionManager::findPreinstalledPackage(int moduleId) const
     }
     return {};
 }
+#endif
 
 QPair<QString, QString> ConnectionManager::manifestLabelForModuleId(int moduleId) const
 {

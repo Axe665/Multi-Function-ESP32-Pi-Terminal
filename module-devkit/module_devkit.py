@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
-"""Create and validate host modules without loading native code.
+"""module-devkit：无需 Pi 实机即可开发、测试、签名、本地验签与 mock 联调模块。
+
+无 Pi 全流程：quickstart（init → validate/schema → test → build → package-sign →
+verify → mock → firmware）。开发密钥/凭据只生成在本机 `.devkit/`，不入库；开发包不能
+直接安装到生产 Pi（除非显式配置开发公钥）。本地 mock 的 LAN 路径覆盖 TLS +
+session_open/package_get/data 闭环；BLE/双模只到构建、签名与协议帧层，真实
+BlueZ/GATT 链路必须真机验收。
 
 This is intentionally a thin developer-facing wrapper around the repository's
 existing C ABI and package_tool.py. It never flashes hardware or installs a
@@ -20,16 +26,28 @@ import argparse
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import sys
+import tempfile
 import platform
 from pathlib import Path
 
 KIT = Path(__file__).resolve().parent
 ROOT = KIT.parent
 TEMPLATE = KIT / "template"
+TOOLS = KIT / "tools"
 DEFAULT_AARCH64_TOOLCHAIN = KIT / "toolchain" / "module-aarch64.cmake"
+TRANSPORT_MODES = ("LAN", "BLE", "DUAL_BLE_FIRST", "DUAL_LAN_FIRST")
+QUICKSTART_STEPS = ("init", "validate", "test", "build", "package-sign",
+                    "verify", "mock", "firmware")
+
+
+def run_command(command, **kwargs):
+    """打印实际执行的命令再运行，便于 quickstart 日志留存与排错。"""
+    print("$ " + " ".join(str(part) for part in command), flush=True)
+    return subprocess.run(command, check=True, **kwargs)
 
 
 def sdk_artifacts_root():
@@ -1224,7 +1242,7 @@ def init_project(destination, module_id, name):
     if destination.exists() and any(destination.iterdir()):
         raise SystemExit(f"destination is not empty: {destination}")
     destination.mkdir(parents=True, exist_ok=True)
-    skip_parts = {"build", "build-test", "__pycache__", ".git"}
+    skip_parts = {"build", "build-test", "dist", "keys", ".devkit", "__pycache__", ".git"}
     for source in TEMPLATE.rglob("*"):
         if not source.is_file() or source.suffix == ".pyc" or skip_parts & set(source.parts):
             continue
@@ -1239,6 +1257,8 @@ def init_project(destination, module_id, name):
         ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     (firmware / "embedded_package.tar.zst").write_bytes(b"")
     print(f"created {destination}")
+    print("下一步：运行 module_devkit.py quickstart（或依次 build → package-sign → verify → mock → firmware）；"
+          "BLE/双模真实链路仍需真机验收")
 
 def stage_project(project, build, destination, arch):
     """Prepare an unsigned package; signing may stay on a separate machine."""
@@ -1322,18 +1342,31 @@ def doctor():
 
     qt = default_qt_prefix()
     if qt:
-        print(f"OK      Qt6 host ({qt})")
+        print(f"OK      Qt6 host {qt_version(qt) or '(unknown)'} ({qt})")
     else:
-        print("MISSING Qt6 host（宿主插件与离线测试需要 Qt 6.5.3 开发包）")
+        print("MISSING Qt6 host（宿主插件、离线测试与本地 mock 需要 Qt 6.5.3 开发包；"
+              "用 --qt-prefix 或 ORPI_HOST_QT 指定）")
         failed = True
 
     try:
         subprocess.run(["idf.py", "--version"], stdout=subprocess.DEVNULL,
                        stderr=subprocess.DEVNULL, check=True)
     except (OSError, subprocess.CalledProcessError):
-        print("INFO    idf.py (required only for firmware builds)")
+        export = find_idf_export()
+        if export:
+            print(f"INFO    idf.py 未在当前 PATH（quickstart/firmware 会自动 source {export}）")
+        else:
+            print("INFO    idf.py (仅固件构建需要；先 source ~/esp/esp-idf-5.5/export.sh，"
+                  "或用 --idf-export 指定 export.sh)")
     else:
         print("OK      idf.py")
+
+    cjson = any(Path(path).is_file() for path in
+                ("/usr/include/cjson/cJSON.h", "/usr/include/cJSON.h"))
+    if cjson or os.environ.get("CJSON_CFLAGS"):
+        print("OK      cJSON headers（协议帧层主机自检）")
+    else:
+        print("INFO    cJSON headers 缺失（BLE/双模协议帧自检需要；sudo apt install libcjson-dev）")
 
     # ---- 交叉编译 aarch64 模块所需的条件 ----
     print("-- aarch64 交叉编译（Qt 6.5.3）--")
@@ -1367,13 +1400,7 @@ def doctor():
                 qt = str(candidate)
                 break
     if qt and Path(qt).exists():
-        version = ""
-        qconfig = Path(qt) / "mkspecs" / "qconfig.pri"
-        if qconfig.is_file():
-            for line in qconfig.read_text(encoding="utf-8", errors="replace").splitlines():
-                if line.strip().startswith("QT_VERSION"):
-                    version = line.split("=", 1)[-1].strip()
-                    break
+        version = qt_version(qt)
         if version and version.split(".")[:2] < ["6", "5"]:
             print(f"FAIL    aarch64 Qt 是 {version}，低于项目基线 6.5.x")
             cross_ok = False
@@ -1399,58 +1426,636 @@ def doctor():
     return failed
 
 
-def release_project(project, output, key, arch, toolchain=None, firmware_mode=None, sdkconfig=None):
-    project, output = Path(project).resolve(), Path(output).resolve()
-    manifest = load_manifest(project, require_binary=False)
-    if arch == "native":
-        arch = "aarch64" if platform.machine() in ("aarch64", "arm64") else "x86_64"
+def resolve_arch(arch):
+    if arch in (None, "native"):
+        return "aarch64" if platform.machine() in ("aarch64", "arm64") else "x86_64"
+    if arch == "arm64":
+        return "aarch64"
     if arch not in ("aarch64", "x86_64"):
         raise SystemExit("--arch must be native, aarch64, or x86_64")
-    if arch not in manifest["host_arch"] and not (arch == "aarch64" and "arm64" in manifest["host_arch"]):
-        raise SystemExit(f"manifest host_arch does not allow {arch}")
-    if arch == "aarch64" and not toolchain:
-        # 默认用 devkit 自带的交叉工具链：它会自动探测 dist/sdk 三件套并校验 Qt >= 6.5。
-        # 不默认化的话，作者很容易在板端用系统 Qt 编出「能跑但 ABI 不对」的模块。
-        toolchain = DEFAULT_AARCH64_TOOLCHAIN
-        if not Path(toolchain).is_file():
+    return arch
+
+
+def resolve_qt_prefix(qt_prefix):
+    if qt_prefix:
+        prefix = Path(qt_prefix).expanduser().resolve()
+        if not (prefix / "lib/cmake/Qt6/Qt6Config.cmake").is_file():
+            raise SystemExit(f"不是可用的 Qt6 前缀（缺 lib/cmake/Qt6/Qt6Config.cmake）: {prefix}")
+        return prefix
+    return default_qt_prefix()
+
+
+def qt_version(prefix):
+    qconfig = Path(prefix) / "mkspecs" / "qconfig.pri"
+    if qconfig.is_file():
+        for line in qconfig.read_text(encoding="utf-8", errors="replace").splitlines():
+            if line.strip().startswith("QT_VERSION"):
+                return line.split("=", 1)[-1].strip()
+    return ""
+
+
+def default_qt_prefix():
+    """本机 Qt 安装：优先环境变量与 /opt/Qt 6.5.3，再退到 ~/Qt 与 CMAKE_PREFIX_PATH。"""
+    candidates = []
+    for key in ("ORPI_HOST_QT", "OPI_QT_PREFIX"):
+        value = os.environ.get(key)
+        if value:
+            candidates.append(Path(value).expanduser())
+    candidates += [
+        Path("/opt/Qt/6.5.3/gcc_64"),
+        Path("/usr"),
+        Path.home() / ".local/share/orange-pi-terminal-sdk/qt/6.5.3/gcc_64",
+        Path.home() / "Qt/6.5.3/gcc_64",
+    ]
+    for base in (Path("/opt/Qt"), Path.home() / "Qt"):
+        if base.is_dir():
+            candidates += sorted(base.glob("*/gcc_64"),
+                                 key=lambda p: tuple(int(x) for x in re.findall(r"\d+", p.parent.name)) or (0,),
+                                 reverse=True)
+    for entry in os.environ.get("CMAKE_PREFIX_PATH", "").split(os.pathsep):
+        if entry:
+            candidates.append(Path(entry).expanduser())
+    seen = set()
+    for candidate in candidates:
+        key = str(candidate)
+        if key in seen:
+            continue
+        seen.add(key)
+        if not (candidate / "lib/cmake/Qt6/Qt6Config.cmake").is_file():
+            continue
+        version = qt_version(candidate)
+        if version:
+            parts = tuple(int(x) for x in re.findall(r"\d+", version)[:2])
+            if parts and parts < (6, 5):
+                continue
+        return candidate
+    return None
+
+
+def bootstrap_tools():
+    if str(TOOLS) not in sys.path:
+        sys.path.insert(0, str(TOOLS))
+
+
+def derive_public_key(private_key_path, output_path):
+    try:
+        from cryptography.hazmat.primitives import serialization
+    except ImportError:
+        raise SystemExit("需要 python 包 cryptography 才能从私钥推导公钥")
+    key = serialization.load_pem_private_key(Path(private_key_path).read_bytes(), password=None)
+    output_path = Path(output_path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_bytes(key.public_key().public_bytes(
+        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo))
+    output_path.chmod(0o644)
+    return output_path
+
+
+def ensure_dev_key(dev_key_dir):
+    """本地开发密钥：只在开发机生成，不进入仓库或生产信任链。"""
+    directory = Path(dev_key_dir).expanduser().resolve()
+    private = directory / "private.pem"
+    public = directory / "public.pem"
+    if not private.is_file():
+        run_command(["python3", str(TOOLS / "package_tool.py"), "keys", str(directory)])
+        print(f"已生成本地开发密钥（仅本机使用，勿入库）: {directory}")
+    else:
+        try:
+            private.chmod(0o600)
+        except OSError:
+            pass
+        if not public.is_file():
+            derive_public_key(private, public)
+    if not public.is_file():
+        raise SystemExit(f"missing public key for local dev key: {public}")
+    return private, public
+
+
+def ensure_dev_token(project, explicit=None):
+    if explicit:
+        return explicit
+    directory = Path(project) / ".devkit"
+    directory.mkdir(parents=True, exist_ok=True)
+    try:
+        directory.chmod(0o700)
+    except OSError:
+        pass
+    path = directory / "dev-token"
+    if path.is_file():
+        existing = path.read_text(encoding="utf-8").strip()
+        if existing:
+            return existing
+    value = "dev-" + secrets.token_hex(16)
+    path.write_text(value + "\n", encoding="utf-8")
+    path.chmod(0o600)
+    print(f"已生成本地开发 token（仅本机离线联调，不入库）: {path}")
+    return value
+
+
+def _kconfig_quote(value):
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def write_dev_sdkconfig(project, module_id, token):
+    """生成开发机本地 sdkconfig：不含真实 WiFi 密码，token 是本地随机开发值。"""
+    directory = Path(project) / ".devkit"
+    directory.mkdir(parents=True, exist_ok=True)
+    try:
+        directory.chmod(0o700)
+    except OSError:
+        pass
+    path = directory / "dev-sdkconfig"
+    text = (
+        "# 由 module_devkit.py quickstart/firmware 生成的本地开发用 sdkconfig（勿入库）。\n"
+        "# 仅用于离线开发与构建验证，不含真实 WiFi 密码/生产 token。\n"
+        'CONFIG_APP_PI_DATA_SSID="PI_MODULE_NET"\n'
+        'CONFIG_APP_PI_DATA_PASSWORD=""\n'
+        f"CONFIG_APP_PI_DATA_INSTANCE={_kconfig_quote(f'module-{module_id}-dev')}\n"
+        f"CONFIG_APP_PI_DATA_TOKEN={_kconfig_quote(token)}\n"
+        "CONFIG_APP_PI_DATA_PORT=4580\n"
+        f"CONFIG_APP_PI_DATA_BLE_NAME={_kconfig_quote(f'PiModule-{module_id}')}\n"
+        "# BLE-only + package_transport=hotspot_lan 的真实热点包交付需在私有配置中设置\n"
+        "# CONFIG_APP_PI_DATA_GATEWAY（Pi 热点网关 IPv4）；开发构建不依赖该通道。\n"
+    )
+    path.write_text(text, encoding="utf-8")
+    path.chmod(0o600)
+    print(f"已生成本地开发用 sdkconfig（仅本机离线联调，不入库）: {path}")
+    return path
+
+
+def find_idf_export():
+    candidates = []
+    env_idf = os.environ.get("IDF_PATH")
+    if env_idf:
+        candidates.append(Path(env_idf) / "export.sh")
+    candidates += [
+        Path.home() / "esp/esp-idf-5.5/export.sh",
+        Path.home() / "esp/esp-idf/export.sh",
+        Path("/opt/esp-idf/export.sh"),
+    ]
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def _invoke_firmware_build(project, mode, firmware_package, sdkconfig, build_dir, idf_export=None):
+    env = dict(os.environ, PI_MODULE_SDKCONFIG=str(Path(sdkconfig).resolve()),
+               PI_MODULE_PACKAGE_DIR=str(Path(firmware_package).resolve()))
+    command = [str(KIT / "firmware-build.sh"), str(Path(project).resolve()), mode,
+               str(Path(build_dir).resolve())]
+    export = None
+    if idf_export:
+        export = Path(idf_export).expanduser().resolve()
+        if not export.is_file():
+            raise SystemExit(f"ESP-IDF export.sh 不存在: {export}")
+    elif not shutil.which("idf.py"):
+        export = find_idf_export()
+        if not export:
             raise SystemExit(
-                f"ARM64 release requires a cross toolchain, and {toolchain} is missing.\n"
-                "把 SDK 三件套（Qt 6.5.3 aarch64 / 宿主 Qt / sysroot）放到 <devkit>/dist/sdk，\n"
-                "或设置 ORPI_QT_PREFIX 与 ORPI_SYSROOT，再或者显式传 --toolchain <file>。\n"
-                "Refusing to package a native host library as a Pi artifact.")
+                "找不到 ESP-IDF：请先 source ~/esp/esp-idf-5.5/export.sh，"
+                "或传 --idf-export <export.sh>；不构建固件可加 --skip-firmware")
+    if export:
+        shell_command = [
+            "bash", "-c",
+            'source "$1" >/dev/null 2>&1 || { echo "source $1 failed" >&2; exit 1; }; shift; exec "$@"',
+            "bash", str(export),
+        ] + command
+        print(f"$ source {export} && " + " ".join(command), flush=True)
+        subprocess.run(shell_command, check=True, env=env)
+    else:
+        run_command(command, env=env)
+    bin_path = Path(build_dir) / "module_firmware.bin"
+    if bin_path.is_file():
+        print(f"firmware image: {bin_path}")
+    return Path(build_dir)
+
+
+def build_host_project(project, build_dir=None, arch="native", qt_prefix=None, toolchain=None):
+    project = Path(project).expanduser().resolve()
+    manifest = load_manifest(project, require_binary=False)
+    arch = resolve_arch(arch)
+    if arch not in manifest["host_arch"]:
+        raise SystemExit(f"manifest host_arch does not allow {arch}")
+    build_dir = Path(build_dir).expanduser().resolve() if build_dir else project / "build" / "host"
+    command = ["cmake", "-S", str(project), "-B", str(build_dir),
+               "-DMODULE_SDK_DIR=" + str(KIT / "sdk")]
+    if arch == "aarch64":
+        if toolchain:
+            toolchain_path = Path(toolchain).expanduser().resolve()
+        else:
+            toolchain_path = DEFAULT_AARCH64_TOOLCHAIN
+        if not toolchain_path.is_file():
+            raise SystemExit(
+                f"ARM64 构建需要交叉工具链，但 {toolchain_path} 不存在。\n"
+                "把 SDK 三件套放到 <devkit>/dist/sdk，或设置 ORPI_QT_PREFIX / ORPI_SYSROOT，"
+                "或显式传 --toolchain <file>。")
+        command.append("-DCMAKE_TOOLCHAIN_FILE=" + str(toolchain_path))
+    else:
+        prefix = resolve_qt_prefix(qt_prefix)
+        if not prefix:
+            raise SystemExit(
+                "未找到本机 Qt 6.5.3 开发包。用 --qt-prefix <path>、ORPI_HOST_QT 或 "
+                "CMAKE_PREFIX_PATH 指定（例如 /opt/Qt/6.5.3/gcc_64）。")
+        command.append("-DCMAKE_PREFIX_PATH=" + str(prefix))
+    run_command(command)
+    run_command(["cmake", "--build", str(build_dir), "--parallel"])
+    library = build_dir / manifest["library"]
+    if not library.is_file():
+        raise SystemExit(f"构建完成但找不到宿主库: {library}")
+    if arch == "aarch64":
+        _check_no_host_rpath(library, arch)
+    elf = library.read_bytes()[:20]
+    machine = {"aarch64": 183, "x86_64": 62}[arch]
+    if elf[:6] != b"\x7fELF\x02\x01" or int.from_bytes(elf[18:20], "little") != machine:
+        raise SystemExit(f"{library} 的 ELF 架构与 --arch {arch} 不一致")
+    print(f"built {library} ({arch})")
+    return arch, build_dir, library
+
+
+def package_sign_project(project, output=None, build_dir=None, key=None, arch="native", dev_key_dir=None):
+    project = Path(project).expanduser().resolve()
+    manifest = load_manifest(project, require_binary=False)
+    arch = resolve_arch(arch)
+    if arch not in manifest["host_arch"]:
+        raise SystemExit(f"manifest host_arch does not allow {arch}")
+    build_dir = Path(build_dir).expanduser().resolve() if build_dir else project / "build" / "host"
+    library = build_dir / manifest["library"]
+    if not library.is_file():
+        raise SystemExit(f"缺少已构建的宿主库 {library}；先运行 build（--arch {arch}）")
+    output = Path(output).expanduser().resolve() if output else project / "dist" / "package"
+    public = None
+    if key:
+        key_path = Path(key).expanduser().resolve()
+        if not key_path.is_file():
+            raise SystemExit(f"signing key not found: {key_path}")
+        print(f"使用指定私钥签名: {key_path}")
+    else:
+        key_dir = Path(dev_key_dir).expanduser() if dev_key_dir else project / ".devkit" / "keys"
+        key_path, public = ensure_dev_key(key_dir)
+        print("使用本地开发密钥签名：开发包不能直接安装到生产 Pi（除非生产 Pi 显式信任该开发公钥）；"
+              "生产交付请用生产私钥重新签名")
+    staging_root = Path(tempfile.mkdtemp(prefix="devkit-stage-"))
+    try:
+        staging = staging_root / "package"
+        stage_project(project, build_dir, staging, arch)
+        run_command(["python3", str(TOOLS / "package_tool.py"), "build",
+                     str(staging), str(output), str(key_path), arch])
+    finally:
+        shutil.rmtree(staging_root, ignore_errors=True)
+    print(f"signed package ready: {output}")
+    if public:
+        print(f"public key: {public}")
+    return output, public
+
+
+def verify_package_cli(package, key, module_id, arch="native"):
+    package = Path(package).expanduser().resolve()
+    key = Path(key).expanduser().resolve()
+    arch = resolve_arch(arch)
+    if not key.is_file():
+        raise SystemExit(f"public key not found: {key}")
+    if not 1 <= module_id <= 255:
+        raise SystemExit("--module-id must be 1..255")
+    run_command(["python3", str(TOOLS / "package_tool.py"), "verify",
+                 str(package), str(key), str(module_id), arch])
+    print(f"verified: {package} (module_id={module_id}, arch={arch})")
+    return package
+
+
+def prepare_firmware_package(package, target):
+    source = Path(package).expanduser().resolve()
+    destination = Path(target).expanduser().resolve()
+    if source == destination:
+        raise SystemExit("签名包目录与固件嵌入包目录不能相同")
+    destination.mkdir(parents=True, exist_ok=True)
+    for source_name, target_name in (("package.json", "embedded_package.json"),
+                                     ("package.tar.zst", "embedded_package.tar.zst")):
+        source_file = source / source_name
+        if not source_file.is_file():
+            raise SystemExit(f"missing signed package file: {source_file}")
+        shutil.copyfile(source_file, destination / target_name)
+    print(f"prepared firmware package in {destination}")
+    return destination
+
+
+def run_transport_frame_check():
+    """运行 SDK 内 module_transport_runtime 的纯逻辑主机自检（协议帧层）。"""
+    script = KIT / "sdk/esp32/components/module_transport_runtime/tests/run_host_tests.sh"
+    if not script.is_file():
+        raise SystemExit(f"缺少协议帧层自检脚本: {script}")
+    if not shutil.which("gcc") or not shutil.which("bash"):
+        raise SystemExit("协议帧层自检需要 gcc 与 bash（sudo apt install build-essential libcjson-dev）")
+    cjson = any(Path(path).is_file() for path in ("/usr/include/cjson/cJSON.h", "/usr/include/cJSON.h"))
+    if not cjson and not os.environ.get("CJSON_CFLAGS"):
+        raise SystemExit("协议帧层自检需要 cJSON 开发头（sudo apt install libcjson-dev）")
+    proc = subprocess.run(["bash", str(script)], capture_output=True, text=True)
+    if proc.returncode != 0:
+        sys.stderr.write(proc.stdout)
+        sys.stderr.write(proc.stderr)
+        raise SystemExit("module-transport-v1 协议帧层主机自检失败")
+    summary = next((line.strip() for line in proc.stdout.splitlines()
+                    if line.startswith("PASS:")), "PASS")
+    return f"module-transport-v1 协议帧层主机自检 {summary}（四模式/包通道/内嵌包读取器）"
+
+
+def mock_project(package, key, module_id, arch="native", transport="LAN", token=None):
+    """本地 mock 联调：LAN/TLS 闭环 + BLE/双模协议帧层边界说明。"""
+    bootstrap_tools()
+    import mock_client
+    from package_tool import verify_package
+    package = Path(package).expanduser().resolve()
+    key = Path(key).expanduser().resolve()
+    arch = resolve_arch(arch)
+    if not key.is_file():
+        raise SystemExit(f"public key not found: {key}")
+    if transport not in TRANSPORT_MODES:
+        raise SystemExit(f"unknown transport: {transport}")
+    token = token or "devkit-mock-token"
+    print(f"[mock] 本地回环，不连接真机；transport={transport}，mock TLS 证书按 CN={module_id} 临时生成")
+    desc = verify_package(package, str(key), module_id, arch)
+    print(f"[verify] 本地验签通过: package_id={desc.get('package_id')} arch={desc.get('arch')} "
+          f"sha256={desc.get('sha256')}")
+    if transport in ("LAN", "DUAL_BLE_FIRST", "DUAL_LAN_FIRST"):
+        result = mock_client.run_lan_loopback(package, module_id=module_id, token=token,
+                                              arch=arch, public_key=None)
+        print(f"[mock-lan] TLS 指纹固定与 CN=module_id 通过: pin={result['pin']}")
+        for check in result["checks"]:
+            print(f"  ok {check}")
+        if transport != "LAN":
+            print(f"[mock-lan] 以上只验证 {transport} 的 LAN lane；BLE lane 未用本地 mock 验证")
+    else:
+        print("[mock-lan] BLE-only 不执行 LAN/TLS 业务闭环（WiFi 只用于临时配对/热点包）")
+    if transport in ("BLE", "DUAL_BLE_FIRST", "DUAL_LAN_FIRST"):
+        summary = run_transport_frame_check()
+        print(f"[mock-frame] {summary}")
+        print("[boundary] 本地 mock 只覆盖协议帧/包通道/签名与包读取；真实 BLE GATT、SMP 加密、"
+              "BlueZ 配对与 0xB1 挑战应答必须由真机验收")
+    else:
+        print("[boundary] 本地 mock 覆盖 LAN/TLS + session_open/package_get/data 闭环；"
+              "不连接真实 Pi、ESP32 或生产网络")
+    return desc
+
+
+def firmware_project(project, mode="LAN", package=None, sdkconfig=None, token=None,
+                     idf_export=None, build_dir=None):
+    project = Path(project).expanduser().resolve()
+    if mode not in TRANSPORT_MODES:
+        raise SystemExit(f"unknown firmware mode: {mode}")
+    manifest = load_manifest(project, require_binary=False)
+    package_dir = Path(package).expanduser().resolve() if package else project / "dist" / "package"
+    if not (package_dir / "package.json").is_file() or not (package_dir / "package.tar.zst").is_file():
+        raise SystemExit(f"缺少签名包 {package_dir}（先运行 package-sign）")
+    try:
+        descriptor = json.loads((package_dir / "package.json").read_text(encoding="utf-8")).get("descriptor", {})
+        if descriptor.get("arch") != "aarch64":
+            print(f"警告：嵌入包架构为 {descriptor.get('arch')}（仅离线开发/编译验证）；"
+                  "真实 Pi 固件必须嵌入 --arch aarch64 的签名包")
+    except (OSError, ValueError):
+        pass
+    if sdkconfig:
+        sdkconfig_path = Path(sdkconfig).expanduser().resolve()
+        if not sdkconfig_path.is_file():
+            raise SystemExit(f"sdkconfig not found: {sdkconfig_path}")
+        print(f"使用指定 sdkconfig: {sdkconfig_path}")
+    else:
+        resolved_token = ensure_dev_token(project, token)
+        sdkconfig_path = write_dev_sdkconfig(project, manifest["module_id"], resolved_token)
+    firmware_package = prepare_firmware_package(package_dir, project / "dist" / "firmware-package")
+    build_dir = (Path(build_dir).expanduser().resolve() if build_dir
+                 else project / "build" / f"firmware-{mode.lower()}")
+    return _invoke_firmware_build(project, mode, firmware_package, sdkconfig_path,
+                                 build_dir, idf_export)
+
+
+def release_project(project, output, key, arch, toolchain=None, firmware_mode=None,
+                    sdkconfig=None, qt_prefix=None):
+    project, output = Path(project).resolve(), Path(output).resolve()
+    manifest = load_manifest(project, require_binary=False)
+    arch = resolve_arch(arch)
+    if arch not in manifest["host_arch"]:
+        raise SystemExit(f"manifest host_arch does not allow {arch}")
+    if firmware_mode and not sdkconfig:
+        raise SystemExit("--sdkconfig is required with --firmware-mode")
+    key_path = Path(key).expanduser().resolve()
+    if not key_path.is_file():
+        raise SystemExit(f"signing key not found: {key_path}")
     build = output / "host-build"
-    command = ["cmake", "-S", str(project), "-B", str(build), "-DMODULE_SDK_DIR=" + str(KIT / "sdk")]
-    if toolchain: command.append("-DCMAKE_TOOLCHAIN_FILE=" + str(Path(toolchain).resolve()))
-    subprocess.run(command, check=True)
-    subprocess.run(["cmake", "--build", str(build), "--parallel"], check=True)
-    _check_no_host_rpath(build / manifest["library"], arch)
+    build_host_project(project, build, arch, qt_prefix, toolchain)
     package_folder = output / "package"
     stage_project(project, build, package_folder, arch)
     signed = output / "signed-package"
-    subprocess.run(["python3", str(KIT / "tools" / "package_tool.py"), "build",
-                    str(package_folder), str(signed), str(Path(key).resolve()), arch], check=True)
-    firmware_package = output / "firmware-package"
-    subprocess.run(["python3", str(KIT / "module_devkit.py"), "prepare-firmware",
-                    str(signed), str(firmware_package)], check=True)
+    run_command(["python3", str(TOOLS / "package_tool.py"), "build",
+                 str(package_folder), str(signed), str(key_path), arch])
+    firmware_package = prepare_firmware_package(signed, output / "firmware-package")
     if firmware_mode:
-        if not sdkconfig: raise SystemExit("--sdkconfig is required with --firmware-mode")
-        env = dict(__import__("os").environ, PI_MODULE_SDKCONFIG=str(Path(sdkconfig).resolve()),
-                   PI_MODULE_PACKAGE_DIR=str(firmware_package))
-        subprocess.run([str(KIT / "firmware-build.sh"), str(project), firmware_mode,
-                        str(output / ("firmware-" + firmware_mode.lower())),], env=env, check=True)
+        if firmware_mode not in TRANSPORT_MODES:
+            raise SystemExit(f"unknown firmware mode: {firmware_mode}")
+        _invoke_firmware_build(project, firmware_mode, firmware_package,
+                               Path(sdkconfig).expanduser().resolve(),
+                               output / ("firmware-" + firmware_mode.lower()))
     print(f"release ready: {output}")
 
-def default_qt_prefix():
-    """本机 Qt 安装：优先目标基线 6.5.3，再退到 ~/Qt 下最高版本。"""
-    candidates = [Path.home() / ".local/share/orange-pi-terminal-sdk/qt/6.5.3/gcc_64",
-                  Path.home() / "Qt/6.5.3/gcc_64"]
-    candidates += sorted((Path.home() / "Qt").glob("*/gcc_64"),
-                         key=lambda p: tuple(int(x) for x in re.findall(r"\d+", p.parent.name)) or (0,),
-                         reverse=True)
-    for candidate in candidates:
-        if (candidate / "lib/cmake/Qt6/Qt6Config.cmake").is_file():
-            return candidate
-    return None
+
+def _quickstart_ask(prompt, default=None, choices=None):
+    if not sys.stdin.isatty():
+        raise SystemExit(f"非交互环境缺少参数：{prompt}；请提供对应 CLI 参数或加 --non-interactive")
+    suffix = ""
+    if default is not None:
+        suffix += f" [{default}]"
+    if choices:
+        suffix += "（可选：" + "/".join(choices) + "）"
+    while True:
+        answer = input(f"{prompt}{suffix}: ").strip()
+        if not answer and default is not None:
+            answer = str(default)
+        if not answer:
+            continue
+        if choices and answer not in choices:
+            print("输入无效，可选值：" + "/".join(choices))
+            continue
+        return answer
+
+
+def _quickstart_stop(step, project, transport):
+    index = QUICKSTART_STEPS.index(step)
+    print(f"\n已停在 quickstart 步骤 `{step}`（工程 {project}，模式 {transport}）。")
+    if index + 1 < len(QUICKSTART_STEPS):
+        print(f"下一步：继续运行 quickstart（去掉 --stop-after，或把 --stop-after 设为更后的步骤），"
+              f"或单独执行 `{QUICKSTART_STEPS[index + 1]}` 步骤。")
+
+
+def quickstart_project(project=None, module_id=None, name=None, transport=None,
+                       arch="native", qt_prefix=None, sdkconfig=None, key=None,
+                       public_key=None, token=None, dev_key_dir=None, idf_export=None,
+                       skip_firmware=False, non_interactive=False, stop_after=None):
+    print("== module-devkit quickstart：无 Pi 全流程 ==", flush=True)
+    if stop_after is not None and stop_after not in QUICKSTART_STEPS:
+        raise SystemExit("--stop-after must be one of: " + ", ".join(QUICKSTART_STEPS))
+    if not project:
+        if non_interactive:
+            raise SystemExit("非交互模式必须提供工程目录位置参数")
+        project = _quickstart_ask("工程目录", default=str(Path.cwd() / "my-module"))
+    project = Path(project).expanduser().resolve()
+    existing = project.exists() and any(project.iterdir())
+    if existing and not (project / "manifest.json").is_file():
+        raise SystemExit(f"目标目录非空且不是模块工程（缺 manifest.json）: {project}")
+    if existing:
+        manifest = load_manifest(project, require_binary=False)
+        if module_id is not None and module_id != manifest["module_id"]:
+            raise SystemExit(f"已有工程 module_id={manifest['module_id']} 与 --module-id {module_id} 不一致")
+        module_id = manifest["module_id"]
+        name = manifest.get("name", name)
+    else:
+        if module_id is None:
+            if non_interactive:
+                raise SystemExit("新建工程需要 --module-id（1..255）")
+            while True:
+                raw = _quickstart_ask("module_id (1..255)")
+                if raw.isdigit() and 1 <= int(raw) <= 255:
+                    module_id = int(raw)
+                    break
+                print("module_id 必须是 1..255 的整数")
+        if not 1 <= module_id <= 255:
+            raise SystemExit("--module-id must be 1..255")
+        if not name:
+            if non_interactive:
+                raise SystemExit("新建工程需要 --name")
+            name = _quickstart_ask("模块名称")
+        if not name:
+            raise SystemExit("模块名称不能为空")
+    if transport is None:
+        if non_interactive:
+            transport = "LAN"
+        else:
+            transport = _quickstart_ask("传输模式", default="LAN", choices=TRANSPORT_MODES)
+    if transport not in TRANSPORT_MODES:
+        raise SystemExit("--transport must be one of: " + ", ".join(TRANSPORT_MODES))
+    arch = resolve_arch(arch)
+    stop_after = stop_after or QUICKSTART_STEPS[-1]
+
+    def should(step):
+        return QUICKSTART_STEPS.index(step) <= QUICKSTART_STEPS.index(stop_after)
+
+    def banner(step, description):
+        print(f"\n[{QUICKSTART_STEPS.index(step) + 1}/{len(QUICKSTART_STEPS)}] "
+              f"{step} — {description}", flush=True)
+
+    print(f"工程: {project}\n模块: {name} (id {module_id})\n传输模式: {transport}\n宿主架构: {arch}")
+
+    if should("init"):
+        banner("init", "初始化模块工程")
+        if existing:
+            print(f"工程已存在，跳过 init: {project}")
+        else:
+            init_project(project, module_id, name)
+        if stop_after == "init":
+            _quickstart_stop("init", project, transport)
+            return
+
+    if should("validate"):
+        banner("validate", "校验 manifest / data_schema / QML 入口（schema check）")
+        manifest = load_manifest(project, require_binary=False)
+        print(f"validate ok: id={manifest['id']} module_id={manifest['module_id']} "
+              f"host_arch={manifest['host_arch']}")
+        schema_check(project)
+        print("说明：模板 QML 使用动态记录名 sampleRecord，schema check 会给出一条静态分析 WARN；"
+              "宿主运行时 DataSchema 仍是最终防线")
+        if stop_after == "validate":
+            _quickstart_stop("validate", project, transport)
+            return
+
+    if should("test"):
+        banner("test", "离屏运行 ABI/manifest/data_schema/业务逻辑测试")
+        test_project(project, qt_prefix)
+        print("offline tests passed")
+        if stop_after == "test":
+            _quickstart_stop("test", project, transport)
+            return
+
+    build_dir = project / "build" / "host"
+    package_dir = project / "dist" / "package"
+    public_path = Path(public_key).expanduser().resolve() if public_key else None
+    key_path = Path(key).expanduser().resolve() if key else None
+
+    if should("build"):
+        banner("build", "构建宿主插件 .so")
+        _, build_dir, library = build_host_project(project, build_dir, arch, qt_prefix)
+        print(f"host library: {library}")
+        if stop_after == "build":
+            _quickstart_stop("build", project, transport)
+            return
+
+    if should("package-sign"):
+        banner("package-sign", "用本地开发密钥签名模块包")
+        package_dir, dev_public = package_sign_project(
+            project, package_dir, build_dir, key_path, arch, dev_key_dir)
+        if public_path is None:
+            if key_path is not None:
+                public_path = derive_public_key(key_path, project / ".devkit" / "keys" / "public-from-private.pem")
+            else:
+                public_path = dev_public
+        if stop_after == "package-sign":
+            _quickstart_stop("package-sign", project, transport)
+            return
+
+    if public_path is None or not public_path.is_file():
+        raise SystemExit("缺少验签公钥；请确认 package-sign 已完成或传 --public-key")
+
+    if should("verify"):
+        banner("verify", "本地离线验签（签名/摘要/解包/manifest/ELF 架构）")
+        verify_package_cli(package_dir, public_path, module_id, arch)
+        if stop_after == "verify":
+            _quickstart_stop("verify", project, transport)
+            return
+
+    if should("mock"):
+        banner("mock", f"本地 mock 联调（{transport}）")
+        if token is None:
+            if sdkconfig:
+                token = "dev-mock-" + secrets.token_hex(8)
+            else:
+                token = ensure_dev_token(project)
+        mock_project(package_dir, public_path, module_id, arch, transport, token)
+        if stop_after == "mock":
+            _quickstart_stop("mock", project, transport)
+            return
+
+    if should("firmware"):
+        banner("firmware", f"ESP32-S3 固件构建（{transport}）")
+        if skip_firmware:
+            print("已按 --skip-firmware 跳过固件构建；需要时去掉该参数重跑，或单独执行 firmware 子命令")
+        else:
+            if sdkconfig:
+                sdkconfig_path = Path(sdkconfig).expanduser().resolve()
+                if not sdkconfig_path.is_file():
+                    raise SystemExit(f"sdkconfig not found: {sdkconfig_path}")
+            else:
+                if token is None:
+                    token = ensure_dev_token(project)
+                sdkconfig_path = write_dev_sdkconfig(project, module_id, token)
+            firmware_project(project, transport, package_dir, sdkconfig_path, token,
+                             idf_export, project / "build" / f"firmware-{transport.lower()}")
+            if arch != "aarch64":
+                print(f"警告：本次固件嵌入的是 {arch} 开发包，只验证编译链；"
+                      "生产 Pi 固件必须用 --arch aarch64 重新构建主机包并构建固件")
+
+    print("\n== quickstart 完成 ==")
+    print(f"工程目录: {project}")
+    print(f"签名包: {package_dir}")
+    print(f"验签公钥: {public_path}")
+    print(f"传输模式: {transport} | 宿主架构: {arch}")
+    print("下一步（真机/生产交付）:")
+    print("  1. 按 module-devkit/docs/PHYSICAL-PI-TEST.md 在真实 Pi 上验收；本地 mock 不是真机结果。")
+    print("  2. 本地开发密钥签出的包不能直接装生产 Pi（除非显式配置该开发公钥）；"
+          "生产交付用生产私钥重新签名并 verify。")
+    if arch != "aarch64":
+        print("  3. 生产 Pi 主机插件/固件需用 --arch aarch64（配合 aarch64 Qt 6.5.3 SDK）重新构建。")
+    if transport != "LAN":
+        print("  4. BLE/双模的真实 BlueZ/GATT/SMP 配对与挑战应答需真机验收；"
+              "本地 mock 只覆盖构建/签名/协议帧层（双模额外覆盖 LAN lane 闭环）。")
+    print("如需只重跑某一步：单独调用 build / package-sign / verify / mock / firmware 子命令。")
+    return package_dir
 
 
 def test_project(project, qt_prefix=None):
@@ -1460,7 +2065,9 @@ def test_project(project, qt_prefix=None):
     if manifest.is_file() and "@MODULE_ID@" in manifest.read_text(encoding="utf-8"):
         raise SystemExit("template 还不能直接测试：先用 module_devkit.py init 生成模块工程")
     build = project / "build-test"
-    prefix = Path(qt_prefix).expanduser().resolve() if qt_prefix else default_qt_prefix()
+    prefix = resolve_qt_prefix(qt_prefix) if qt_prefix else default_qt_prefix()
+    if not prefix:
+        print("[info] 未探测到本机 Qt 6.5.3；交给 CMake 查找（可用 --qt-prefix 指定）")
     command = ["cmake", "-S", str(project), "-B", str(build),
                "-DMODULE_SDK_DIR=" + str(KIT / "sdk"), "-DMODULE_TESTING=ON"]
     if prefix:
@@ -1482,16 +2089,80 @@ def main():
     pack.add_argument("folder"); pack.add_argument("output"); pack.add_argument("key"); pack.add_argument("--arch", default="aarch64")
     embed = sub.add_parser("prepare-firmware", help="copy a signed host package for ESP embedding")
     embed.add_argument("package"); embed.add_argument("firmware_dir")
-    sub.add_parser("doctor", help="check host-side SDK tools")
+    sub.add_parser("doctor", help="check host-side SDK tools / Qt / IDF / cross toolchain")
     stage = sub.add_parser("stage", help="collect library + all QML resources for separate signing")
     stage.add_argument("project"); stage.add_argument("build"); stage.add_argument("output")
     stage.add_argument("--arch", choices=("aarch64", "x86_64", "arm64"), required=True)
+
+    qs = sub.add_parser(
+        "quickstart",
+        help="无 Pi 全流程：init→validate/schema→test→build→package-sign→verify→mock→firmware")
+    qs.add_argument("project", nargs="?")
+    qs.add_argument("--module-id", type=int)
+    qs.add_argument("--name")
+    qs.add_argument("--transport", choices=TRANSPORT_MODES,
+                    help="传输模式，默认 LAN（交互模式会询问）")
+    qs.add_argument("--arch", default="native", choices=("native", "x86_64", "aarch64", "arm64"))
+    qs.add_argument("--qt-prefix")
+    qs.add_argument("--sdkconfig", help="私有 sdkconfig；不给则自动生成本地开发用 sdkconfig")
+    qs.add_argument("--key", help="自定义签名私钥；默认自动生成本地开发密钥")
+    qs.add_argument("--public-key", help="自定义验签公钥；默认使用开发公钥或从 --key 推导")
+    qs.add_argument("--token", help="本地开发/mock token；默认自动生成（不入库）")
+    qs.add_argument("--dev-key-dir", help="开发密钥目录，默认 <project>/.devkit/keys")
+    qs.add_argument("--idf-export", help="ESP-IDF export.sh 路径；默认自动探测")
+    qs.add_argument("--skip-firmware", action="store_true", help="跳过固件构建")
+    qs.add_argument("--non-interactive", action="store_true", help="不提问，缺参数直接报错")
+    qs.add_argument("--stop-after", choices=QUICKSTART_STEPS, help="执行到指定步骤后停止")
+
+    build_p = sub.add_parser("build", help="构建宿主插件 .so（native 或 aarch64 交叉）")
+    build_p.add_argument("project")
+    build_p.add_argument("--arch", default="native", choices=("native", "x86_64", "aarch64", "arm64"))
+    build_p.add_argument("--build-dir", help="默认 <project>/build/host")
+    build_p.add_argument("--qt-prefix", help="本机 Qt 6.5.3 前缀（native 构建）")
+    build_p.add_argument("--toolchain", help="aarch64 工具链文件（默认 devkit 自带）")
+
+    sign_p = sub.add_parser(
+        "package-sign",
+        help="基于构建产物与本地开发密钥签名模块包（默认自动生成开发密钥）")
+    sign_p.add_argument("project")
+    sign_p.add_argument("--output", help="签名包输出目录，默认 <project>/dist/package")
+    sign_p.add_argument("--build-dir", help="宿主构建目录，默认 <project>/build/host")
+    sign_p.add_argument("--key", help="签名私钥；默认使用 <project>/.devkit/keys 本地开发密钥")
+    sign_p.add_argument("--dev-key-dir", help="本地开发密钥目录")
+    sign_p.add_argument("--arch", default="native", choices=("native", "x86_64", "aarch64", "arm64"))
+
+    verify_p = sub.add_parser("verify", help="本地离线验签：签名/摘要/解包/manifest/ELF 架构")
+    verify_p.add_argument("package")
+    verify_p.add_argument("--key", required=True, help="验签公钥（PEM）")
+    verify_p.add_argument("--module-id", type=int, required=True)
+    verify_p.add_argument("--arch", default="native", choices=("native", "x86_64", "aarch64", "arm64"))
+
+    mock_p = sub.add_parser(
+        "mock",
+        help="本地 mock 联调：LAN 走 TLS+session_open/package_get/data；BLE/双模覆盖协议帧层")
+    mock_p.add_argument("package")
+    mock_p.add_argument("--key", required=True, help="本地验签公钥（PEM）")
+    mock_p.add_argument("--module-id", type=int, required=True)
+    mock_p.add_argument("--arch", default="native", choices=("native", "x86_64", "aarch64", "arm64"))
+    mock_p.add_argument("--transport", default="LAN", choices=TRANSPORT_MODES)
+    mock_p.add_argument("--token", help="mock session token（仅本机回环）")
+
+    fw_p = sub.add_parser("firmware", help="构建指定传输模式的 ESP32-S3 固件（不烧录）")
+    fw_p.add_argument("project")
+    fw_p.add_argument("--mode", default="LAN", choices=TRANSPORT_MODES)
+    fw_p.add_argument("--package", help="签名包目录，默认 <project>/dist/package")
+    fw_p.add_argument("--sdkconfig", help="私有 sdkconfig；不给则生成本地开发用 sdkconfig")
+    fw_p.add_argument("--token", help="开发用 token（仅生成开发 sdkconfig 时使用）")
+    fw_p.add_argument("--idf-export", help="ESP-IDF export.sh 路径；默认自动探测")
+    fw_p.add_argument("--build-dir", help="默认 <project>/build/firmware-<mode>")
+
     test = sub.add_parser("test", help="build and run a module's offline tests")
     test.add_argument("project"); test.add_argument("--qt-prefix")
     release = sub.add_parser("release", help="build host package and optionally ESP32 firmware")
     release.add_argument("project"); release.add_argument("output"); release.add_argument("key")
     release.add_argument("--arch", default="native"); release.add_argument("--toolchain")
-    release.add_argument("--firmware-mode", choices=("BLE", "LAN")); release.add_argument("--sdkconfig")
+    release.add_argument("--firmware-mode", choices=TRANSPORT_MODES)
+    release.add_argument("--sdkconfig"); release.add_argument("--qt-prefix")
     schema = sub.add_parser("schema", help="data_schema draft/check/migrate")
     schema_sub = schema.add_subparsers(dest="schema_command", required=True)
     schema_init_p = schema_sub.add_parser(
@@ -1526,19 +2197,38 @@ def main():
         return
     if args.command == "doctor":
         raise SystemExit(1 if doctor() else 0)
+    if args.command == "quickstart":
+        quickstart_project(args.project, args.module_id, args.name, args.transport,
+                           args.arch, args.qt_prefix, args.sdkconfig, args.key,
+                           args.public_key, args.token, args.dev_key_dir,
+                           args.idf_export, args.skip_firmware, args.non_interactive,
+                           args.stop_after)
+        return
+    if args.command == "build":
+        build_host_project(args.project, args.build_dir, args.arch, args.qt_prefix, args.toolchain)
+        return
+    if args.command == "package-sign":
+        package_sign_project(args.project, args.output, args.build_dir, args.key,
+                             args.arch, args.dev_key_dir)
+        return
+    if args.command == "verify":
+        verify_package_cli(args.package, args.key, args.module_id, args.arch)
+        return
+    if args.command == "mock":
+        mock_project(args.package, args.key, args.module_id, args.arch,
+                     args.transport, args.token)
+        return
+    if args.command == "firmware":
+        firmware_project(args.project, args.mode, args.package, args.sdkconfig,
+                         args.token, args.idf_export, args.build_dir)
+        return
     if args.command == "release":
         release_project(args.project, args.output, args.key, args.arch, args.toolchain,
-                        args.firmware_mode, args.sdkconfig)
+                        args.firmware_mode, args.sdkconfig, args.qt_prefix)
         return
     if args.command == "init": init_project(args.destination, args.module_id, args.name); return
     if args.command == "prepare-firmware":
-        source, target = Path(args.package), Path(args.firmware_dir)
-        target.mkdir(parents=True, exist_ok=True)
-        for source_name, target_name in (("package.json", "embedded_package.json"), ("package.tar.zst", "embedded_package.tar.zst")):
-            source_file = source / source_name
-            if not source_file.is_file(): raise SystemExit(f"missing signed package file: {source_file}")
-            shutil.copyfile(source_file, target / target_name)
-        print(f"prepared firmware package in {target}")
+        prepare_firmware_package(args.package, args.firmware_dir)
         return
     manifest = load_manifest(args.folder, require_binary=getattr(args, "require_binary", False) or args.command == "package")
     if args.command == "validate": print(json.dumps(manifest, ensure_ascii=False, indent=2)); return

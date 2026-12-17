@@ -5,6 +5,7 @@
 
 #include <QObject>
 #include <QVariantList>
+#include <QVariantMap>
 #include <QJsonObject>
 #include <QHash>
 #include <QSet>
@@ -35,6 +36,9 @@ class ConnectionManager : public QObject {
     Q_PROPERTY(PageProvider *pageProvider READ pageProvider CONSTANT)
     Q_PROPERTY(bool bridgeConnected READ bridgeConnected NOTIFY bridgeConnectionChanged)
     Q_PROPERTY(bool bridgeMonitoring READ bridgeMonitoring NOTIFY bridgeConnectionChanged)
+    // RC522 桥板级状态遥测（来自已认证控制事件流 rfid_status）。只含
+    // enabled/online/version/计数/keyReady 等，不含任何原始 UID。
+    Q_PROPERTY(QVariantMap rfidStatus READ rfidStatus NOTIFY rfidStatusChanged)
 public:
     explicit ConnectionManager(QObject *parent = nullptr);
     ~ConnectionManager() override;
@@ -47,6 +51,9 @@ public:
     { pogo_.setHandshakeContext(context); }
     void setNetworkGate(NetworkGate *gate) { modules_.setNetworkGate(gate); }
     Q_INVOKABLE QString modulePackageId(const QString &instance) const;
+    // 当前宿主 profile 与模块上报里的 BLE 地址（已去重）。蓝牙设置页据此把
+    // 模块设备排除在普通蓝牙管理之外（设置页 QML 与 C++ 动作层双重过滤）。
+    QStringList moduleBleAddresses() const;
     // 会话状态 → 面向用户的中文文案（QML 直接 connectionManager.stateLabel(state)）。
     // 状态机（SessionStateMachine）是唯一真值源，文案集中在这里：
     // 之前 Main.qml 与 ModuleAuthPanel.qml 各维护一份，ModuleAuthPanel 缺 data_lost，
@@ -57,6 +64,7 @@ public:
     DataSchema dataSchema(const QString &instance) const { return modules_.dataSchema(instance); }
     bool bridgeConnected() const { return bridgeMonitor_.connected(); }
     bool bridgeMonitoring() const { return bridgeMonitor_.enabled(); }
+    QVariantMap rfidStatus() const { return rfidStatus_; }
     QVariantList cards() const;
     // 物理槽位快照（T-05 界面接点）。只读：槽位是"可空的位置属性"，
     // 业务身份仍由 cards() 表达。未绑定的槽也返回一条，bound=false。
@@ -72,10 +80,18 @@ public:
     ModuleCardModel *cardModel() { return &cards_; }
     PageProvider *pageProvider() { return &pages_; }
     Q_INVOKABLE void attach(const QJsonObject &event);
+    // 手动断开（所有模式统一，契约 §1.1）：停止业务传输、抑制该实例自动重连，
+    // 卡片保留为 manual_disconnected/「已断开」；直到 connectModule() 或物理重新插拔。
     Q_INVOKABLE void disconnectModule(const QString &instance);
+    // 手动连接：从 manual_disconnected（或 data_lost/error 的显式重试）恢复自动连接。
+    Q_INVOKABLE void connectModule(const QString &instance);
     Q_INVOKABLE void releasePage(const QString &instance);
     Q_INVOKABLE void action(const QString &instance, const QString &name);
     Q_INVOKABLE void retry(const QString &instance);
+    // 手动“重新配对”BLE 会话密钥（契约 §3.1）。只允许设备所有者/管理员；
+    // 双模经已认证 LAN 业务会话执行，BLE-only 经模块 LAN 临时配对入口执行。
+    // 返回 true 表示已发起；结果经 blePairingStarted/blePairingFinished 通知 UI。
+    Q_INVOKABLE bool repairBlePairing(const QString &instance);
     // 设备绑定：按指纹重连。扫描发现已绑定设备时用它取代 retry——retry 只接受
     // state=="error"，而「周边扫描到设备」时会话通常停在 data_lost。
     // 返回 true 表示确实发起了一次重连（找不到会话/已在连接中则 false）。
@@ -121,30 +137,24 @@ public:
     // SecurityService::noteRequestedCapabilities。
     std::function<void(int moduleId, const QStringList &capabilities)> requestedCapabilitiesSink;
 
-    // 设备直连模块（DeviceDirectPolicy::declared）的装配入口。
-    //
-    // 这类模块的业务面是它自己监听的 HTTPS 服务，不走 PBR 业务数据通道，
-    // 也没有插件包与 manifest。宿主在这里一次性问清楚三件事：卡片标题、
-    // 页面位置、会话模型（页面里读 sessionModel 得到实时状态）。返回空页面
-    // 表示「宿主还没准备好这个模块的页面」，会话仍然 ready（数据通道可以
-    // 先跑起来），只是打不开界面。
-    struct DirectModuleParts {
-        QString title;    // 卡片标题，空则用「模块 N」
-        QString icon;     // 卡片图标名
-        QString pageUrl;  // 本地文件 URL（与标准模块页同一加载方式）
-        QObject *model = nullptr;  // 宿主持有的会话模型，生命期覆盖本次会话
-    };
-    std::function<DirectModuleParts(const QString &instance, int moduleId,
-                                    const QJsonObject &moduleConfig)> directModuleProvider;
-    // 预装插件包：设备直连模块（无包下载流程）从模块根目录里按 module_id 找
-    // 一个现成的包直接加载，走标准 ModuleManager（manifest 校验 + worker 隔离
-    // + 页面注入），而不是由宿主手写页面装配。
-    // 返回空表示没有预装包，调用方退回到 directModuleProvider 的兜底路径。
+    // ── 访问门控接入点（契约 §4；由 lead 在 TerminalApplication 注入 ModuleUseGate）──
+    // 返回空串=允许使用；返回非空=稳定错误码（如 MODULE_ACCESS_NOT_APPROVED）。
+    // 为空时不拦截，保持引入本功能前的行为。
+    // 已接入的强制点：receive() 的 data 帧、action()、loadVerified() 前的插件加载、
+    // 自动 BLE 配对；手动“重新配对”另要求设备所有者/管理员。
+    std::function<QString(const QString &deviceUid, const QString &instance)> moduleUseCheck;
+    // 手动“重新配对”权限（仅所有者/管理员）。为空时退化为 DeviceBinding::ownersOf
+    // + FirstBind 判定；lead 可注入与 ModuleUseGate 同源的 owner/admin 判定。
+    std::function<bool(const QString &deviceUid, const QString &instance)> bleRepairPermissionCheck;
+
     mutable QHash<int, QPair<QString, QString>> manifestLabelCache_;
+#ifdef ORANGE_PI_TEST_PREINSTALLED
+    // 仅测试/离线演示构建可用：从宿主模块目录直接取包，跳过下载和签名校验。
+    // 生产构建不声明此入口，避免常规模块误走旁路。
     QString findPreinstalledPackage(int moduleId) const;
+#endif
     // 按 module_id 在模块根目录里找 manifest 的 name/icon，与「是否已加载」无关。
-    // 用在 cards() 的标题兜底：直连设备不一定会走到 ModuleManager::load()
-    // （无包直连、架构不符、加载被拒都会跳过），那时标题就会退化成「模块 81」。
+    // 用在 cards() 的标题兜底：加载未完成或卡片缺少 manifest 时保持标题可读。
     QPair<QString, QString> manifestLabelForModuleId(int moduleId) const;
 
     // 模块页热更新：包版本变化后重新加载模块与页面，不重启终端。
@@ -170,9 +180,13 @@ signals:
     void hotspotLeaseRequested(QString instance);
     void hotspotLeaseReleased(QString instance);
     void moduleRefreshed(QString instance, QString version);
-    // 桥板级 RFID 事件（T-08）。raw UID 只在信号参数里短暂存在，
-    // 接收方必须立即派生索引并丢弃原文。
-    void cardPresented(QString uidHex, int uidLen);
+    // BLE 会话密钥配对（契约 §3.1）。密钥本身永不经过信号/日志。
+    void blePairingStarted(QString instance);
+    void blePairingFinished(QString instance, bool ok, QString message);
+    // 桥板级 RFID 事件（T-08）。参数是桥板用 uid_index.key 算好的 32 字节
+    // UID 索引（64 位小写 hex），不是原始 UID；原始 UID 不出桥板。
+    void cardPresented(QString uidIndexHex);
+    void rfidStatusChanged();
     // 桥板可用性变化（§10.3）：离线时禁止新的刷卡/绑卡。
     void bridgeAvailabilityChanged(bool available);
     void bridgeConnectionChanged();
@@ -190,6 +204,10 @@ public slots:
 private:
     void handleBridgeUnavailable();
     void handleBridgeRestored();
+    void handleRfidStatusEvent(const QJsonObject &event);
+    // 在 PBR 认证完成后把 uid_index.key 经加密控制通道下发给桥板；之后
+    // 每 20 s 重发一次（同时刷新桥板的密钥空闲超时与轮换后的新密钥）。
+    void deliverRfidKey();
     void handleBatteryEvent(const QJsonObject &event);
 public:
 private:
@@ -211,10 +229,7 @@ private:
         qint64 lastSeen = 0, lostAt = 0, retryAt = 0;
         int progress = 0;
         bool contact = true, ready = false, loaded = false, stopping = false, bleConnected = false, lanConnected = false;
-        // 设备直连模块：没有 manifest，卡片标题/图标由宿主装配时给出，
-        // pageUrl 由 pages_ 登记（走与标准模块页相同的本地文件加载路径）。
-        bool direct = false;
-        QString title, icon, pageUrl;
+        QString title, icon;
         // 模块页数据接口：每实例一个，生命周期随会话。
         QObject *moduleDataApi = nullptr;
         bool hotspotPending = false, hotspotLease = false, packageNeedsHotspot = false;
@@ -228,19 +243,52 @@ private:
         bool releasing = false;
         bool closePending = false;
         bool awaitingPeerClose = false;
+        // 模块主动请求断开且 auto_reconnect=false：先回 disconnect_ack，等模块
+        // session_close（或超时）后再转入手动断开抑制，不丢 ack。
+        bool manualDisconnectOnPeerClose = false;
         int closeRetries = 0;
         qint64 closeDeadline = 0;
+        // 手动断开抑制：直到 connectModule() 或物理重新插拔（contact=false→attach）。
+        bool manualDisconnected = false;
+        // 本周期出现过安全/身份失败：错误终态，后续旧 transport 的断开回调不得覆盖。
+        bool securityFailed = false;
+        // 单次 attach/手动重试周期内的 lane 切换次数（含配对成功后的切回）。
+        int laneSwitches = 0;
+        // transportLost 重入保护：关闭旧传输时同步触发的 disconnected 不得再次触发回退。
+        bool transportLossHandling = false;
+        // BLE 会话密钥（内存副本，绝不进日志/卡片/信号）。bleKeyReady 表示模块 NVS
+        // 已有密钥（来自 module_config.ble_key_ready，配对成功后置 true）。
+        QByteArray bleKey;
+        bool bleKeyReady = false;
+        bool blePairAttempted = false;   // 自动配对每个周期最多一次
+        bool pairingPending = false;     // 已发 ble_pair / 正在等 ble_pair_ack
+        bool pairingManual = false;      // 本次配对是否手动触发
+        qint64 pairingDeadline = 0;
+        QByteArray pendingBleKey;        // 等待 ack 的密钥，失败/成功即清零
+        // BLE-only 的临时 LAN 配对入口（HotspotLanTransport）。
+        HotspotLanTransport *pairingLan = nullptr;
+        // 双模 BLE-first 首次无密钥：当前 LAN 只为配对，成功后切回 BLE。
+        bool lanForPairing = false;
+        // 手动“重新配对”已排队：LAN 会话就绪后发送 ble_pair。
+        bool manualRepairPending = false;
+        // 未审批导致“信任授权”弹窗被抑制：审批/登录/重插后补弹，未处理前不为 false。
+        bool trustPromptSuppressed = false;
+        // 未审批导致插件包安装/下载被抑制：审批/登录/重插后恢复安装。
+        bool installSuppressed = false;
     };
     ModuleManager modules_;
     ModuleCardModel cards_;
     PageProvider pages_;
     PogoControlTransport pogo_;
-    // 物理槽位路由（T-05）。仅在事件带齐 bridge_id/slot_id/binding_generation/
-    // device_id 时启用；旧格式事件完全走原路径，行为不变。
+    // 物理槽位路由（T-05）。attach 需要 device_id 才能建立绑定；detach 按
+    // pbr-secure-v1 §4.3 只需 bridge_id/slot_id/binding_generation 即可释放。
+    // 旧格式事件完全走原路径，行为不变。
     SlotRouter slotRouter_;
     BridgeConnectionMonitor bridgeMonitor_;
     HostEventDetector hostEvents_;
     QTimer tick_;
+    QTimer rfidKeyTimer_;
+    QVariantMap rfidStatus_;
     QHash<QString, QSharedPointer<Session>> sessions_;
     QSet<QString> suppressedInstances_;
     QJsonObject profiles_, config_;
@@ -276,4 +324,40 @@ private:
     void finishRelease(const QSharedPointer<Session> &);
     void sendCloseRequest(const QSharedPointer<Session> &);
     void transportLost(const QSharedPointer<Session> &, quint8 transport, const QString &reason);
+    // ── 双模 lane 回退 / 安全失败分类 ──
+    // 安全失败：记错误终态、关闭传输、不回退。
+    void securityFailed(const QSharedPointer<Session> &, quint8 transport, const QString &code,
+                        const QString &reason);
+    // 账号/门控判定辅助。
+    QString moduleUseVerdict(const QSharedPointer<Session> &) const;
+    // 是否允许弹“信任授权”弹窗：未审批用户不弹；首次绑定候选例外（门控此时
+    // 返回 UNBOUND，需要先完成信任把首个用户落成 owner）。
+    bool trustPromptAllowed(const QSharedPointer<Session> &) const;
+    // 之前因未审批被抑制的信任弹窗，在登录/审批后重新插入或“连接”时补弹
+    // （若已被信任则直接走 loadVerified）。
+    void resumeSuppressedTrustPrompt(const QSharedPointer<Session> &);
+    // 之前因未审批被抑制的插件包安装：审批/登录/重插后重新进入 install()。
+    void resumeSuppressedInstall(const QSharedPointer<Session> &);
+    bool autoBlePairingAllowed(const QSharedPointer<Session> &) const;
+    bool manualBleRepairAllowed(const QSharedPointer<Session> &) const;
+    // 初始候选 lane：dual_ble_first 首次无可用密钥时先走 LAN 配对。
+    quint8 initialCandidate(const QSharedPointer<Session> &) const;
+    bool bleKeyUsable(const QSharedPointer<Session> &) const;
+    // 重置一次 attach/手动重试周期的切换与配对状态（不碰已建立的用户认证）。
+    void resetLaneCycle(const QSharedPointer<Session> &);
+    // 执行 lane 切换：关闭旧传输、丢弃旧认证、计入 1 次预算、重新连接/认证。
+    bool performLaneSwitch(const QSharedPointer<Session> &, quint8 next, quint8 from,
+                           const QString &reason);
+    // BLE 会话密钥配对（契约 §3.1）。
+    void sendSessionBlePairing(const QSharedPointer<Session> &, bool manual);
+    void startLanEntryPairing(const QSharedPointer<Session> &, bool manual);
+    void closePairingLan(const QSharedPointer<Session> &);
+    void handleBlePairAck(const QSharedPointer<Session> &, const QJsonObject &event);
+    void finishBlePairing(const QSharedPointer<Session> &, bool ok, const QString &message);
+    void switchBackToBleAfterPairing(const QSharedPointer<Session> &);
+    void onLanSessionReady(const QSharedPointer<Session> &);
+    void pairingTick(const QSharedPointer<Session> &);
+    // 手动断开/恢复（契约 §1.1）。
+    void manualDisconnect(const QSharedPointer<Session> &, const QString &reason);
+    void resumeSession(const QSharedPointer<Session> &, const QString &reason);
 };

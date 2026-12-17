@@ -16,6 +16,5 @@
 脚本里的相对路径按“工作目录 = 数据目录”写的（例如 `units/`、`zh_chars.tsv` 在同级），
 放到仓库里只作为**复现参考**；具体输入与授权说明见：
 
-- `docs/voice-tts.md`（整体方案与边界）
 - `resources/voices/NOTICE.md`（音色来源与分发限制）
 - `resources/tts/README.md`（词典格式与来源）

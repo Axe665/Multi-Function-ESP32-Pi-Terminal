@@ -199,7 +199,9 @@ bool ModuleManager::load(const QString &session, int id, const QString &director
             [this, session](int transport, const QByteArray &payload) {
         auto it = instances_.value(session);
         if (!it || it->stopping || !it->owner || !it->owner->sender) return;
-        const quint8 t = quint8(transport > 0 ? transport : 2);
+        // 0=未指定：交给 ConnectionManager::send() 按会话当前 active lane 推断，
+        // 不再硬编码 2(LAN)——否则 BLE 会话里插件未报 lane 的下行命令会发错链路。
+        const quint8 t = (transport == 1 || transport == 2) ? quint8(transport) : quint8(0);
         if (!it->owner->sender(session, t, payload))
             emit error(session, QStringLiteral("业务下行被拒绝：会话未就绪"));
     });
@@ -225,19 +227,6 @@ bool ModuleManager::load(const QString &session, int id, const QString &director
             }, this);
     }
     const QString packageId = m.value(QStringLiteral("id")).toString();
-    // 设备直连模块：把它的数据面地址登记进网络白名单。地址来自宿主持有的
-    // 配对文件（transport 的 device_host/device_port），插件自己无法写入，
-    // 因此既不是「放开私网」也不是「模块自报地址」。
-    {
-        const QString deviceHost = transport.value(QStringLiteral("device_host")).toString();
-        const int devicePort = transport.value(QStringLiteral("device_port")).toInt(0);
-        // 白名单按 **session（instance）** 登记：broker 的 appId 就是它
-        // （见下面的 requestSync(session, …)），用 packageId 登记会永远命中不了。
-        if (appNetworkBroker_ && !deviceHost.isEmpty() && devicePort > 0
-            && devicePort <= 65535)
-            appNetworkBroker_->allowDeviceHost(session, deviceHost, quint16(devicePort),
-                                               transport.value(QStringLiteral("pin_sha256")).toString());
-    }
     i->worker->setAppRequestHandler([this, session, packageId](const QJsonObject &body) {
         QJsonObject result;
         auto fail = [&result](const QString &message) {
@@ -334,7 +323,12 @@ void ModuleManager::connected(const QString &session, quint8 t) {
     auto i = instances_.value(session);
     if (!i || i->stopping) return;
     if (i->worker) {
-        // worker 的 transport 在 load 时传入；连接状态变化由 sendData 通道体现。
+        // worker 模式：经 transportConnected op 让 worker 调
+        // pi_module_on_transport_connected 并更新 on_data/send_data 的实际 lane。
+        // 失败不致命（业务下行仍由宿主按 active lane 推断），但要留诊断。
+        if (!i->worker->notifyTransport(t))
+            qWarning().noquote() << "worker transport notify failed:" << session
+                                 << i->worker->errorCode();
         return;
     }
     auto *onConnected = reinterpret_cast<void (*)(pi_module_handle_t *, uint8_t)>(
