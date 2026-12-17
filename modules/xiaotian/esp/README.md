@@ -126,7 +126,7 @@ USB 串口保留用于诊断与本地配置，输出单行 JSON。业务动作�
 
 | 命令 `op` | 说明 |
 |---|---|
-| `status` | 状态：`version`、`device_id`、`boot_id`、`enabled`、`stable`、`pogo`、`ip` 等 |
+| `status` | 状态：`version`、`device_id`、`boot_id`、`enabled`、`ble_restarts`（仅 BLE 构建）、`stable`、`pogo`、`ip` 等 |
 | `enable` / `disable` | 需 `boot_id` + `if_revision` 乐观并发校验 |
 | `record_start` / `record_keepalive` / `record_stop` / `events` | 记录租约与事件拉取，需 `owner`、`session`、`boot_id` |
 | `provision`（仅 USB） | 返回 `device_id`、`token`、`pin_sha256`、`lan_port`，拿到地址时附 `lan_address`；setup AP 时附 `setup_ssid`/`setup_password` |

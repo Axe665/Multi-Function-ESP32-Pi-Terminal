@@ -24,6 +24,9 @@
 #include "node_state.h"
 #include "pogo_service.h"
 #include "module_data_service.h"
+#if CONFIG_BT_ENABLED
+#include "module_data_ble_gatt.h"
+#endif
 #include "module_transport_runtime.h"
 #include "linkit_pins.h"
 #include "mbedtls/base64.h"
@@ -179,6 +182,9 @@ static cJSON *status(void) { // caller holds lock
     cJSON_AddStringToObject(j,"device_id",device_id); cJSON_AddStringToObject(j,"boot_id",boot_id);
     cJSON_AddNumberToObject(j,"uptime_ms",esp_timer_get_time()/1000);
     cJSON_AddNumberToObject(j,"revision",state.revision); cJSON_AddBoolToObject(j,"enabled",state.enabled);
+#if CONFIG_BT_ENABLED
+    cJSON_AddNumberToObject(j,"ble_restarts",module_data_ble_gatt_restart_count());
+#endif
     cJSON_AddStringToObject(j,"mode",state.enabled?"monitoring":"standby");
     cJSON_AddNumberToObject(j,"gpio",4); cJSON_AddNumberToObject(j,"stable",state.stable);
     cJSON_AddStringToObject(j,"state",!state.enabled?"unknown":state.stable<0?"initializing":state.stable?"clear":"blocked");

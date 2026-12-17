@@ -48,6 +48,7 @@ static TaskHandle_t s_recovery_task;
 static volatile bool s_recovery_requested;
 static TickType_t s_recovery_at;
 static uint32_t s_recovery_delay_ms;
+static volatile uint32_t s_restart_count;
 
 static void ble_rx_task(void *arg)
 {
@@ -81,6 +82,7 @@ static void ble_recovery_task(void *arg)
         if (!s_recovery_requested) continue;
         if (s_started && s_connection != BLE_HS_CONN_HANDLE_NONE) { s_recovery_requested = false; continue; }
         if ((int32_t)(xTaskGetTickCount() - s_recovery_at) < 0) continue;
+        ++s_restart_count;
         ESP_LOGW(TAG, "BLE GATT service restart (link down, delay=%u ms)",
                  (unsigned)s_recovery_delay_ms);
         // 每次失败/未连上把下一次的等待翻倍；先保存再 stop/start，因为 start 会
@@ -335,4 +337,9 @@ void module_data_ble_gatt_set_disconnect_callback(module_data_ble_disconnect_cb_
 {
     s_disconnect = callback;
     s_disconnect_context = context;
+}
+
+uint32_t module_data_ble_gatt_restart_count(void)
+{
+    return s_restart_count;
 }

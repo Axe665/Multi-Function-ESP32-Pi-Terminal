@@ -19,3 +19,5 @@ bool module_data_ble_gatt_send_callback(const uint8_t *payload, size_t length, v
 // 清掉仍在 BLE lane 上的业务会话，避免重连后周期业务包抢在挑战-响应之前发出。
 void module_data_ble_gatt_set_disconnect_callback(module_data_ble_disconnect_cb_t callback,
                                                   void *context);
+// 自愈重启次数（诊断用）：断链/长时间无连接触发的 NimBLE GATT 服务重启计数。
+uint32_t module_data_ble_gatt_restart_count(void);

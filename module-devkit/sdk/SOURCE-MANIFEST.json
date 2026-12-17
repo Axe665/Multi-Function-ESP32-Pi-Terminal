@@ -179,7 +179,7 @@
     },
     "sdk/esp32/components/module_data_service/include/module_data_ble_gatt.h": {
       "source": "esp/shared/module_data_service/include/module_data_ble_gatt.h",
-      "sha256": "d99834eb6628f7bc36cb77a6e25e4d39e4a6c3bfb436f8fd540e2790a5176e7a"
+      "sha256": "de749e665e0505bfcb8fc451f156a7f08ff273b7a35c0705e3f66efc361f1e7a"
     },
     "sdk/esp32/components/module_data_service/include/module_data_mdns.h": {
       "source": "esp/shared/module_data_service/include/module_data_mdns.h",
@@ -207,7 +207,7 @@
     },
     "sdk/esp32/components/module_data_service/module_data_ble_gatt.c": {
       "source": "esp/shared/module_data_service/module_data_ble_gatt.c",
-      "sha256": "47097ffdee41fab20f7e0e8356cc3159383f5375e8d0b6b4cfa546d6fac74626"
+      "sha256": "6437b266a17fb1eb38b5b1cdbecf6a2d7e2b474c838399f5fe9768ed395e385f"
     },
     "sdk/esp32/components/module_data_service/module_data_http_package.c": {
       "source": "esp/shared/module_data_service/module_data_http_package.c",
