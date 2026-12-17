@@ -204,6 +204,10 @@
 - **处理**：换 5 V 2.5 A 以上的电源和足够粗的供电线，避免 USB 集线器/主机口供电；确认
   `vcgencmd get_throttled` 回到 `0x0` 后再评估性能。不要通过改代码把 Qt Quick 切回 software 来「修」卡顿。
 - **验证**：`vcgencmd get_throttled`、`vcgencmd measure_clock arm`、`grep RENDER_PROBE`。
+- **2026-12-17 复测**：手动重启后 `vcgencmd get_throttled` 仍为 `0x50005`、`dmesg` 有
+  `Undervoltage detected!`、`vcgencmd measure_clock arm` 只有 600 MHz；期间还出现
+  `Bluetooth: hci0: Opcode 0x2005/0x200b failed: -110`、`Frame reassembly failed`，
+  宿主多次重启/卡死。先换足额电源与线再继续真机 BLE/建议崩溃复测。
 
 
 ## 18. 手动生成模块建议收尾时宿主 SIGSEGV（2026-12-17 真机观察，未修）
