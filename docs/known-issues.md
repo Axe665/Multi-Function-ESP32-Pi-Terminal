@@ -315,7 +315,7 @@
 - **状态**：**已修，真机 UI 复测待补**。
 
 
-## 24. BLE 掉线后长时间停在“正在连接/正在重连”：模块 BLE 服务自愈（2026-12-17，已实现，真机待验）
+## 24. BLE 掉线后长时间停在“正在连接/正在重连”：模块 BLE 服务自愈（2026-12-17，已实现；自愈计数真机已验证，完整重连待补）
 
 - **现象**：啸天 2.1.3 BLE-only 在掉线后，宿主进入“正在连接/正在重连”循环，日志可能是
   `BLE link failure: BLE connection failed: Unknown Error`、`BLE service operation failed`、
