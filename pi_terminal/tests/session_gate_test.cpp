@@ -50,6 +50,9 @@ private slots:
     void init() {
         QFile::remove(registry_());
         QFile::remove(locks_());
+        // 设备绑定注册表也是跨测试共享的临时文件：每个用例必须从空表开始，
+        // 否则上一个用例的 uid/owner 会让下一个用例的 bindFirst 得到 BOUND_BY_OTHER。
+        QFile::remove(dir_.filePath(QStringLiteral("device-registry.db")));
     }
 
     void noUsersMeansCannotLogin() {
@@ -680,6 +683,142 @@ private slots:
         QVERIFY(session.isGuest());
         session.endGuestSession();
         QVERIFY(!session.isGuest());
+    }
+
+
+    // 动态管理员即时影响 ModuleUseGate：启用管理员天然有效所有者；被停用后
+    // 立刻失去，重新启用后立刻恢复；全程不写回 device registry（无 owner 行）。
+    void dynamicAdminGateFollowsEnableDisable()
+    {
+        UserService users(registry_());
+        AuthService auth(users, locks_());
+        const QString admin =
+            users.createInitialAdmin(QStringLiteral("Admin"), QStringLiteral("111111"));
+        const QString alice =
+            users.createUser(admin, QStringLiteral("Alice"), QStringLiteral("222222"));
+        const QString admin2 =
+            users.createUser(admin, QStringLiteral("Admin2"), QStringLiteral("333333"), true);
+        QVERIFY(!admin.isEmpty() && !alice.isEmpty() && !admin2.isEmpty());
+        const QString uid = QStringLiteral("0123456789abcdef0123456789abcdef");
+        const QString instance = QStringLiteral("inst-1");
+        const QByteArray key(32, 'a');
+
+        UserDatabase aliceDb(dir_.filePath("dynamic-admin-db"));
+        QVERIFY(aliceDb.openForSession(alice, key));
+        DeviceBindingManager binding(dir_.filePath("device-registry.db"));
+        binding.setUserService(&users);
+        binding.setUserDatabase(&aliceDb);
+        QVERIFY2(binding.bindFirst(uid, 80, alice, QStringLiteral("Alice"), false, nullptr,
+                                   instance), "bindFirst failed");
+
+        // 管理员会话无需数据库即可做门控判定（session.begin 绕过 PIN 只用于测试）。
+        SessionManager admin2Session(&users, &auth);
+        QVERIFY(!admin2Session.begin(admin2, QByteArray(32, 'x'), true).isEmpty());
+        ModuleUseGate gate(&admin2Session, &binding);
+        QCOMPARE(gate.check(uid, 80, instance).state, ModuleUseGate::State::Allowed);
+        QVERIFY(binding.ownersOf(uid).contains(admin2));
+        QVERIFY(!binding.registry().value(QStringLiteral("owners")).toObject()
+                     .value(uid).toObject().contains(admin2));
+
+        QVERIFY(users.disableUser(admin, admin2));
+        QCOMPARE(gate.check(uid, 80, instance).state, ModuleUseGate::State::NotApproved);
+        QVERIFY(!binding.ownersOf(uid).contains(admin2));
+
+        UserRecord record;
+        QVERIFY(users.lookup(admin2, &record));
+        record.disabled = false;
+        QVERIFY(users.replaceRecord(record));
+        QCOMPARE(gate.check(uid, 80, instance).state, ModuleUseGate::State::Allowed);
+        QVERIFY(binding.ownersOf(uid).contains(admin2));
+        QVERIFY(!binding.registry().value(QStringLiteral("owners")).toObject()
+                     .value(uid).toObject().contains(admin2));
+    }
+
+    // 所有者删除策略的端到端链路：管理员通过 SessionManager 删除首所有者 →
+    // host 的 userDeleted 接线释放归属（与 TerminalApplication 同形）→ 设备保留、
+    // 已批准用户继续可用、待审批请求交给管理员审批；最后一位管理员删除后
+    // 设备与请求一起释放，所有授权失效。
+    void ownerDeletionThroughSessionKeepsAndThenReleasesDevice()
+    {
+        UserService users(registry_());
+        AuthService auth(users, locks_());
+        const QString admin =
+            users.createInitialAdmin(QStringLiteral("Admin"), QStringLiteral("246810"));
+        const QString alice =
+            users.createUser(admin, QStringLiteral("Alice"), QStringLiteral("111222"));
+        const QString bob =
+            users.createUser(admin, QStringLiteral("Bob"), QStringLiteral("333444"));
+        const QString carol =
+            users.createUser(admin, QStringLiteral("Carol"), QStringLiteral("555666"));
+        QVERIFY(!admin.isEmpty() && !alice.isEmpty() && !bob.isEmpty() && !carol.isEmpty());
+
+        const QString uid = QStringLiteral("0123456789abcdef0123456789abcdef");
+        const QString instance = QStringLiteral("inst-1");
+        const QByteArray key(32, 'a');
+        UserDatabase aliceDb;
+        QVERIFY(aliceDb.openForSession(alice, key));
+        DeviceBindingManager binding(dir_.filePath("device-registry.db"));
+        binding.setUserService(&users);
+        binding.setUserDatabase(&aliceDb);
+        QVERIFY2(binding.bindFirst(uid, 80, alice, QStringLiteral("Alice"), false, nullptr,
+                                   instance), "bindFirst failed");
+        QString error;
+        QVERIFY2(binding.requestAccess(uid, 80, bob, QStringLiteral("Bob"), &error),
+                 qPrintable(error));
+        QVERIFY2(binding.requestAccess(uid, 80, carol, QStringLiteral("Carol"), &error),
+                 qPrintable(error));
+        const auto pending = binding.pendingFor(alice);
+        QCOMPARE(pending.size(), 2);
+        for (const auto &request : pending) {
+            if (request.requesterUserId == bob)
+                QVERIFY2(binding.approve(request.id, alice, &error), qPrintable(error));
+        }
+        const QString aliceDir = usersRoot_() + QLatin1Char('/') + alice;
+        QVERIFY(QDir(aliceDir).exists());
+        aliceDb.close();
+
+        SessionManager session(&users, &auth);
+        // 与 TerminalApplication::userDeleted 接线同形：删号后释放设备归属。
+        QObject::connect(&session, &SessionManager::userDeleted, &session,
+                         [&binding](const QString &userId) { binding.releaseOwnedDevices(userId); });
+        QCOMPARE(session.login(admin, QStringLiteral("246810")), QString());
+
+        QCOMPARE(session.deleteUser(QStringLiteral("246810"), alice, QStringLiteral("Alice")),
+                 QString());
+        QVERIFY2(!QDir(aliceDir).exists(), "删除首所有者必须清掉其用户数据目录");
+        UserRecord gone;
+        QVERIFY(!users.lookup(alice, &gone));
+        QVERIFY2(binding.registry().value(QStringLiteral("devices")).toObject().contains(uid),
+                 "有启用管理员时设备不能随首所有者删除消失");
+        QVERIFY(!binding.ownersOf(uid).contains(alice));
+        QVERIFY(binding.ownersOf(uid).contains(admin));
+
+        SessionManager bobSession(&users, &auth);
+        QVERIFY(!bobSession.begin(bob, key, false).isEmpty());
+        ModuleUseGate bobGate(&bobSession, &binding);
+        QCOMPARE(bobGate.check(uid, 80, instance).state, ModuleUseGate::State::Allowed);
+        SessionManager carolSession(&users, &auth);
+        QVERIFY(!carolSession.begin(carol, key, false).isEmpty());
+        ModuleUseGate carolGate(&carolSession, &binding);
+        QCOMPARE(carolGate.check(uid, 80, instance).state, ModuleUseGate::State::Pending);
+        ModuleUseGate adminGate(&session, &binding);
+        QCOMPARE(adminGate.check(uid, 80, instance).state, ModuleUseGate::State::Allowed);
+
+        // 待审批请求保留给管理员，管理员批准后申请者进入可用态。
+        const auto kept = binding.pendingFor(admin);
+        QCOMPARE(kept.size(), 1);
+        QCOMPARE(kept.first().requesterUserId, carol);
+        QVERIFY2(binding.approve(kept.first().id, admin, &error), qPrintable(error));
+        QCOMPARE(carolGate.check(uid, 80, instance).state, ModuleUseGate::State::Allowed);
+
+        // 最后一位管理员自删：设备与请求一起释放，已批准用户也失去授权。
+        QCOMPARE(session.deleteOwnAccount(QStringLiteral("246810")), QString());
+        QVERIFY(!users.lookup(admin, &gone));
+        QVERIFY2(binding.registry().value(QStringLiteral("devices")).toObject().isEmpty(),
+                 "最后一位有效所有者删除后设备应被释放");
+        QVERIFY(binding.registry().value(QStringLiteral("requests")).toArray().isEmpty());
+        QCOMPARE(bobGate.check(uid, 80, instance).state, ModuleUseGate::State::Unbound);
+        QCOMPARE(carolGate.check(uid, 80, instance).state, ModuleUseGate::State::Unbound);
     }
 
     // 统一门控状态矩阵（§4）：未登录/访客/锁定/必须改密/未审批/待审批/无主/

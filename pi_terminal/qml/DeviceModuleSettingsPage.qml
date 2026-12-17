@@ -814,12 +814,14 @@ ColumnLayout {
                                            modelData.deviceUid, checked)
                         }
                         SettingsRowAction {
+                            objectName: "deviceBindingUnbind_" + modelData.deviceUid
                             iconName: "s_unlink"
                             label: I18n.t("解除绑定")
                             visible: root.pendingAction !== deviceRow.actionKey
                             onClicked: root.pendingAction = deviceRow.actionKey
                         }
                         SettingsRowAction {
+                            objectName: "deviceBindingConfirmUnbind_" + modelData.deviceUid
                             iconName: "s_check_circle"
                             label: I18n.t("确认解除")
                             visible: root.pendingAction === deviceRow.actionKey
@@ -857,6 +859,7 @@ ColumnLayout {
                         title: modelData.requesterDisplayName
                         description: I18n.t("可使用 ") + modelData.deviceLabel
                         SettingsRowAction {
+                            objectName: "deviceBindingRevoke_" + modelData.id
                             iconName: "s_close"
                             label: I18n.t("撤销")
                             onClicked: {
@@ -978,7 +981,8 @@ ColumnLayout {
         // 求值一次。内容区取最近的可滚动视口（左栏与标题栏之外）居中。
         readonly property var hostWindow: root.Window.window
         readonly property var vk: hostWindow ? hostWindow.virtualKeyboard : null
-        readonly property bool keyboardVisible: vk !== null && vk.visible === true
+        readonly property bool keyboardVisible: vk !== null && vk !== undefined
+                                                   && vk.visible === true
         onKeyboardVisibleChanged: if (opened) place()
         function place() {
             const ov = Overlay.overlay

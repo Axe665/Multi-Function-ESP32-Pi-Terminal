@@ -104,6 +104,49 @@ private slots:
         api.setModuleInstance(QStringLiteral("inst-2"));
         QCOMPARE(api.accessDecision().state, security::ModuleUseGate::State::Unbound);
     }
+
+    // 锁屏：已批准用户的前台建议请求被拒（SESSION_LOCKED），后台自动建议门控仍放行；
+    // 访客前后台都拒绝；门控由 ModuleUseGate 统一判定。
+    void lockAndGuestGateStatesForAdvice()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString uid = QStringLiteral("0123456789abcdef0123456789abcdef");
+        security::UserDatabase db(dir.path() + QStringLiteral("/db"));
+        QVERIFY(db.openForSession(QStringLiteral("usera"), QByteArray(32, 'a')));
+        security::DeviceBindingManager binding(
+            QDir(dir.path()).filePath(QStringLiteral("device-registry.db")));
+        binding.setUserDatabase(&db);
+        QVERIFY(binding.bindFirst(uid, 83, QStringLiteral("usera"),
+                                  QStringLiteral("Owner"), false, nullptr,
+                                  QStringLiteral("inst-1")));
+        security::SessionManager owner(nullptr, nullptr);
+        QVERIFY(!owner.begin(QStringLiteral("usera"), QByteArray(32, 'a'), false).isEmpty());
+
+        HypervisorClient client;
+        ModuleAdviceApi api(&client);
+        api.setModuleId(83);
+        api.setModuleInstance(QStringLiteral("inst-1"));
+        api.setDeviceUid(uid);
+        api.setSessionManager(&owner);
+        api.setDeviceBinding(&binding);
+        QVERIFY(api.accessDecision().allowed());
+
+        owner.lock();
+        QCOMPARE(api.accessDecision().state, security::ModuleUseGate::State::Locked);
+        QCOMPARE(api.accessDecision().errorCode, QStringLiteral("SESSION_LOCKED"));
+        QCOMPARE(api.accessDecision(security::ModuleUseGate::Purpose::Background).state,
+                 security::ModuleUseGate::State::Allowed);
+
+        security::SessionManager guest(nullptr, nullptr);
+        QVERIFY(!guest.begin(QStringLiteral("guest-x"), QByteArray(32, 'g'), false, true).isEmpty());
+        api.setSessionManager(&guest);
+        QCOMPARE(api.accessDecision().state, security::ModuleUseGate::State::Guest);
+        QCOMPARE(api.accessDecision(security::ModuleUseGate::Purpose::Background).state,
+                 security::ModuleUseGate::State::Guest);
+        QCOMPARE(api.accessDecision().errorCode, QStringLiteral("MODULE_ACCESS_GUEST"));
+    }
+
 };
 
 QTEST_GUILESS_MAIN(ModuleAdviceApiTest)

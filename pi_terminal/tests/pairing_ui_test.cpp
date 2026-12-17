@@ -225,6 +225,46 @@ signals:
     void changed();
 };
 
+// 设备绑定 QML 门面桩：设置页只用只读列表与解绑/撤销动作。
+class StubDeviceBindingUi : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(QVariantList boundDevices READ boundDevices NOTIFY changed)
+    Q_PROPERTY(QVariantList pendingBindingRequests READ pendingBindingRequests NOTIFY changed)
+    Q_PROPERTY(QString lastActionError READ lastActionError NOTIFY changed)
+    Q_PROPERTY(QString lastActionMessage READ lastActionMessage NOTIFY changed)
+public:
+    QVariantList devices;
+    QVariantList requests;
+    QString lastError;
+    QString lastMessage;
+    QStringList unbindCalls;
+    QStringList revokeCalls;
+
+    QVariantList boundDevices() const { return devices; }
+    QVariantList pendingBindingRequests() const { return requests; }
+    QString lastActionError() const { return lastError; }
+    QString lastActionMessage() const { return lastMessage; }
+    Q_INVOKABLE void refresh() {}
+    Q_INVOKABLE void setDeviceAutoConnect(const QString &, bool) {}
+    Q_INVOKABLE void unbindDevice(const QString &deviceUid)
+    {
+        unbindCalls.append(deviceUid);
+        lastError.clear();
+        lastMessage = QStringLiteral("已解除绑定；已批准用户需重新申请后才能使用");
+        emit changed();
+    }
+    Q_INVOKABLE void rejectBindingRequest(const QString &requestId)
+    {
+        revokeCalls.append(requestId);
+        lastError.clear();
+        lastMessage = QStringLiteral("已撤销该用户的设备授权");
+        emit changed();
+    }
+
+signals:
+    void changed();
+};
+
 QString I18nLike(const QString &text) { return text; }
 
 QQuickItem *findItemByObjectName(QQuickItem *root, const QString &name)
@@ -721,6 +761,90 @@ private slots:
         QVERIFY2(joined.contains(I18nLike(QStringLiteral("全部完成"))), qPrintable(joined));
         window.grabWindow().save(QStringLiteral("/tmp/ui-task-finish.png"));
     }
+
+
+    // 设置页「绑定」段：我的设备/已批准其他用户渲染，解除绑定要二次确认后调
+    // deviceBindingUi.unbindDevice；已批准授权可撤销（调 rejectBindingRequest）。
+    // 门控本身由 C++ 判定（device_binding_test / device_binding_qml_test 覆盖）。
+    void deviceModulePageShowsBindingGrantsAndRoutesActions()
+    {
+        StubConnectionManager connection;
+        StubCapabilityService caps;
+        StubSessionManager session;
+        StubDeviceBindingUi bindingUi;
+        const QString uid = QStringLiteral("0123456789abcdef0123456789abcdef");
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        bindingUi.devices.append(QVariantMap{
+            {QStringLiteral("deviceUid"), uid}, {QStringLiteral("moduleId"), 80},
+            {QStringLiteral("moduleInstance"), QStringLiteral("inst-1")},
+            {QStringLiteral("label"), QString()}, {QStringLiteral("displayName"),
+                                                   QStringLiteral("智能盆栽")},
+            {QStringLiteral("boundAtMs"), now - 1000}, {QStringLiteral("lastSeenMs"), now},
+            {QStringLiteral("autoConnect"), true}, {QStringLiteral("recent"), true}});
+        bindingUi.requests.append(QVariantMap{
+            {QStringLiteral("id"), QStringLiteral("req-1")}, {QStringLiteral("deviceUid"), uid},
+            {QStringLiteral("moduleId"), 80}, {QStringLiteral("deviceLabel"),
+                                               QStringLiteral("智能盆栽")},
+            {QStringLiteral("requesterDisplayName"), QStringLiteral("Bob")},
+            {QStringLiteral("createdMs"), now - 500},
+            {QStringLiteral("status"), QStringLiteral("approved")},
+            {QStringLiteral("approved"), true}});
+
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty(QStringLiteral("connectionManager"), &connection);
+        engine.rootContext()->setContextProperty(QStringLiteral("securityService"), &caps);
+        engine.rootContext()->setContextProperty(QStringLiteral("sessionManager"), &session);
+        engine.rootContext()->setContextProperty(QStringLiteral("deviceBindingUi"), &bindingUi);
+        QQmlComponent component(&engine,
+                                QUrl(QStringLiteral("qrc:/qt/qml/OrangePiTerminal/DeviceModuleSettingsPage.qml")));
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        QScopedPointer<QObject> object(component.createWithInitialProperties(
+            {{QStringLiteral("width"), 1024}}));
+        QVERIFY2(object, qPrintable(component.errorString()));
+        auto *page = qobject_cast<QQuickItem *>(object.data());
+        QVERIFY(page);
+
+        QQuickWindow window;
+        window.resize(1024, 900);
+        page->setParentItem(window.contentItem());
+        page->setWidth(1024);
+        window.show();
+        page->setProperty("currentIndex", 2);
+        QTest::qWait(300);
+
+        QStringList texts;
+        collectTexts(page, &texts);
+        const QString joined = texts.join(QStringLiteral(" | "));
+        QVERIFY2(joined.contains(QStringLiteral("智能盆栽")), qPrintable(joined));
+        QVERIFY2(joined.contains(QStringLiteral("Bob")), qPrintable(joined));
+        QVERIFY2(joined.contains(I18nLike(QStringLiteral("已批准的其他用户"))), qPrintable(joined));
+        // 「解除绑定/撤销」是图标动作，label 不上屏；用 objectName 定位真实动作项。
+        auto *unbind = findItemByObjectName(page, QStringLiteral("deviceBindingUnbind_") + uid);
+        QVERIFY2(unbind, "device unbind action missing");
+        QVERIFY2(findItemByObjectName(page, QStringLiteral("deviceBindingRevoke_req-1")),
+                 "approved grant revoke action missing");
+
+        // 解除绑定：第一次点击只进入二次确认，不调 C++；确认后才解绑并显示结果。
+        QVERIFY(QMetaObject::invokeMethod(unbind, "clicked"));
+        QTest::qWait(150);
+        QVERIFY(bindingUi.unbindCalls.isEmpty());
+        auto *confirm =
+            findItemByObjectName(page, QStringLiteral("deviceBindingConfirmUnbind_") + uid);
+        QVERIFY2(confirm, "unbind confirmation action missing");
+        QVERIFY(QMetaObject::invokeMethod(confirm, "clicked"));
+        QTRY_COMPARE(bindingUi.unbindCalls.size(), 1);
+        QCOMPARE(bindingUi.unbindCalls.first(), uid);
+        QTRY_COMPARE(page->property("actionMessage").toString(), bindingUi.lastMessage);
+
+        // 已批准授权：点「撤销」直接调用 C++（DeviceBindingUi 按状态分派到 revoke）。
+        auto *revoke = findItemByObjectName(page, QStringLiteral("deviceBindingRevoke_req-1"));
+        QVERIFY2(revoke, "approved grant revoke action missing");
+        QVERIFY(QMetaObject::invokeMethod(revoke, "clicked"));
+        QTRY_COMPARE(bindingUi.revokeCalls.size(), 1);
+        QCOMPARE(bindingUi.revokeCalls.first(), QStringLiteral("req-1"));
+        QTRY_COMPARE(page->property("actionMessage").toString(), bindingUi.lastMessage);
+    }
+
 };
 
 QTEST_MAIN(PairingUiTest)

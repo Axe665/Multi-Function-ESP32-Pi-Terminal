@@ -107,7 +107,16 @@ void ModuleDataApi::setSessionManager(security::SessionManager *session) {
 }
 
 void ModuleDataApi::setDeviceBinding(security::DeviceBindingManager *binding) {
+    if (security::DeviceBindingManager *previous = gate_.deviceBinding()) {
+        if (previous != binding) disconnect(previous, nullptr, this, nullptr);
+    }
     gate_.setDeviceBinding(binding);
+    if (binding) {
+        // 审批通过/撤销/管理员变化都会发 pendingChanged：ready 是门控结果，
+        // 必须立刻通知 QML 重新求值，不能只在登录或切库时刷新（与 ModuleAdviceApi 一致）。
+        connect(binding, &security::DeviceBindingManager::pendingChanged, this,
+                &ModuleDataApi::readyChanged, Qt::UniqueConnection);
+    }
     emit readyChanged();
 }
 
