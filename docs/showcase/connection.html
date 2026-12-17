@@ -8,7 +8,7 @@
 </style>
 </head>
 <body>
-<header><strong>PI TERMINAL / CONNECTION ATELIER</strong><nav><a href="index.html">真实外壳 3D ↗</a>　<a href="../../README.md">README ↗</a></nav></header>
+<header><strong>PI TERMINAL / CONNECTION ATELIER</strong><nav><a href="transport-runtime.html">传输运行时 / 数据面 ↗</a>　<a href="index.html">真实外壳 3D ↗</a>　<a href="../../README.md">README ↗</a></nav></header>
 <main>
 <span class="eyebrow">NOT JUST AN ENCLOSURE</span>
 <h1>插接之后，发生了什么？</h1>
@@ -71,7 +71,7 @@ function advance(){
 }
 const still=matchMedia('(prefers-reduced-motion: reduce)');
 let frame=0,last=0,travel=0,targetTravel=0,visible=true;
-function animate(now){frame=0;const dt=last?Math.min((now-last)/1000,1/30):1/60;last=now;travel=still.matches?targetTravel:travel+(targetTravel-travel)*(1-Math.exp(-dt/.18));if(Math.abs(travel-targetTravel)<.001)travel=targetTravel;if(svg){const dx=86.63604664059596*travel,dy=17.073377140995603*travel;svg.getElementById('module-carriage').setAttribute('transform',`translate(${dx} ${dy})`);const wire=svg.getElementById('wireless-path'),a=+wire.dataset.ax,b=+wire.dataset.ay,c=+wire.dataset.bx+dx,d=+wire.dataset.by+dy;wire.setAttribute('d',`M${a},${b} C${a+20},${b-190} ${c-20},${d-190} ${c},${d}`);svg.getElementById('wireless-end').setAttribute('cx',c);svg.getElementById('wireless-end').setAttribute('cy',d);}if(travel!==targetTravel&&visible&&!document.hidden)frame=requestAnimationFrame(animate);}
+function animate(now){frame=0;const dt=last?Math.min((now-last)/1000,1/30):1/60;last=now;travel=still.matches?targetTravel:travel+(targetTravel-travel)*(1-Math.exp(-dt/.18));if(Math.abs(travel-targetTravel)<.001)travel=targetTravel;if(svg){const dx=71.97930736186356*travel,dy=37.26837736942921*travel,arcLift=168;svg.getElementById('module-carriage').setAttribute('transform',`translate(${dx} ${dy})`);const wire=svg.getElementById('wireless-path'),a=+wire.dataset.ax,b=+wire.dataset.ay,c=+wire.dataset.bx+dx,d=+wire.dataset.by+dy,pull=(c-a)*.22;wire.setAttribute('d',`M${a},${b} C${a+pull},${b-arcLift} ${c-pull},${d-arcLift} ${c},${d}`);svg.getElementById('wireless-end').setAttribute('cx',c);svg.getElementById('wireless-end').setAttribute('cy',d);}if(travel!==targetTravel&&visible&&!document.hidden)frame=requestAnimationFrame(animate);}
 function wake(){if(!frame&&visible&&!document.hidden){last=0;frame=requestAnimationFrame(animate);}}
 function update(){
  const s=model.state;$('state').textContent=s;$('reason').textContent=descriptions[s];
@@ -84,7 +84,7 @@ function update(){
  $('mode').disabled=s!=='attached';$('package').disabled=s!=='attached'||model.mode!=='fixed_ble';$('package').value=model.package;
  $('timeline').replaceChildren(...Object.keys(edges).map(name=>{const e=document.createElement('span');e.textContent=name;if(s===name)e.className='current';return e;}));
  targetTravel=model.contact?0:1;
- if(svg){svg.getElementById('screen-state').textContent=s;svg.getElementById('screen-state').setAttribute('font-size',s.length>15?'3.0':'4.2');svg.getElementById('screen-detail').textContent=model.mode==='fixed_ble'?'BLE-only / DEMO':'LAN-only / DEMO';svg.getElementById('wireless').setAttribute('opacity',model.authenticated?'1':'.12');svg.getElementById('screen-led').setAttribute('fill',model.loaded&&model.authenticated?'#8ae3b1':s==='error'?'#f3a47e':'#d4bf8a');svg.getElementById('contact-signal').setAttribute('opacity',model.contact?'1':'.1');wake();}
+ if(svg){svg.getElementById('screen-state').textContent=s;svg.getElementById('screen-state').setAttribute('font-size',s.length>15?'4.8':'7.2');svg.getElementById('screen-detail').textContent=model.mode==='fixed_ble'?'BLE-only / DEMO':'LAN-only / DEMO';svg.getElementById('wireless').setAttribute('opacity',model.authenticated?'1':'.12');svg.getElementById('screen-led').setAttribute('fill',model.loaded&&model.authenticated?'#8ae3b1':s==='error'?'#f3a47e':'#d4bf8a');svg.getElementById('contact-signal').setAttribute('opacity',model.contact?'1':'.1');wake();}
 }
 function autoplay(){stop();if(still.matches){record('减少动态效果已启用：请使用单步操作。');return;}const tick=()=>{timer=0;if(paused||document.hidden)return;if(['awaiting_trust','ready','error','closed'].includes(model.state)){stop();return;}advance();if(!['awaiting_trust','ready'].includes(model.state))timer=setTimeout(tick,1200);else stop();};$('play').textContent='接入演示中…';timer=setTimeout(tick,800);}
 $('illustration').addEventListener('load',()=>{svg=$('illustration').contentDocument;update();});

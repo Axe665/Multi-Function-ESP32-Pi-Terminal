@@ -134,8 +134,9 @@
 | --- | --- |
 | [外壳 CAD 文件说明](enclosure-cad-merge.md) | 主机/圆台/花盆/支架各目录的模型格式、打印布局、脚本与测试报告。 |
 | [CAD 总览](../hardware/enclosure/README.md) | 外壳、支架、花盆底座与装配资料的统一入口。 |
-| [展示资源说明](showcase/README.md) | README 展示图的来源、生成方式与授权。 |
+| [展示资源说明](showcase/README.md) | README 展示图的来源、生成方式、Anatomy 署名与授权。 |
 | [连接工作台](showcase/connection.html) | 源码语义演示（不连接真实设备）。 |
+| [通用传输运行时与数据面机制图](showcase/transport-runtime.html) | 四模式、通用运行时与数据面的机制演示（不连接真实设备）。 |
 | [外壳 STL 浏览器](showcase/index.html) | 仓库真实 STL 模型的本地浏览页。 |
 
 ## 项目资料与历史
