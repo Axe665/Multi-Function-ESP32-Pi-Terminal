@@ -254,7 +254,7 @@
   宿主停在“正在连接/连接失败”；`esptool.py run` 复位模块（不擦 NVS）通常可恢复。
   同期伴有欠压与 HCI `Frame reassembly failed`，是否纯由供电引起尚未确认；应用层对
   “认证前收到业务数据”的 fail-closed 行为（`BleTransport::receive`）也可能需要与固件发送时序一起复核。
-- **状态**：**未修**。
+- **状态**：**部分修复**——固件 BLE 断链作废数据会话的修复见第 22 条；BlueZ/HCI 链路层偶发失败仍未修。
 
 ## 21. 创建用户后的恢复码弹窗塌成细条（2026-12-17，已修，真机已验证）
 
@@ -271,3 +271,24 @@
   在 1024×600 上创建新用户，恢复码弹窗完整显示 6 组恢复码、导出按钮与“我已抄写”；
   二次确认倒计时结束后点“确认已保存”，弹窗关闭、页面恢复可操作。**通过**。
 - **状态**：**已修，真机已验证**。
+
+
+## 22. BLE 重连卡在“正在连接”：认证前抢发周期业务数据（2026-12-17，已修）
+
+- **现象**：啸天 2.1.3 BLE-only 在宿主重连后偶发卡在“正在连接/正在重连”，宿主日志：
+  `BLE security failure: business data before authentication code= TRANSPORT_SECURITY_REQUIRED`；
+  复位模块（`esptool.py run`，不擦 NVS）后恢复。
+- **根因**：啸天主循环每秒用 `module_data_service_publish` 发一条业务状态；BLE GATT 断开时
+  只复位了分片重组器并重新广播，数据服务的 `s_ready`/`s_ble_active` 没有清零，所以下一次
+  BLE 重连后，这条周期业务状态会在宿主挑战-响应完成前发出去；宿主 `BleTransport::receive`
+  按 fail-closed 判定为安全失败并作废 lane，表现为一直“正在连接”。
+- **修法**：`module_data_ble_gatt` 增加断链回调（通过 BLE 接收任务延迟执行，避免阻塞 NimBLE
+  host context）；`module_data_service` 在断链且当前会话在 BLE lane 上时清 `s_ready`、
+  `s_ble_active`、收发序号与断连挂起状态，周期数据在宿主重新认证并 `session_open` 前发送失败、
+  被忽略。同步到 devkit SDK，并在 `docs/design/module-ble-transport.md` §3 补充协议约束。
+- **验证**：重编并烧录啸天 BLE-only 固件；停掉花盆、重启树莓派后啸天就绪，随后连续两次重启
+  宿主（不碰模块串口、不复位模块），日志均出现 `Session handshake selected: xiaotian ... ble`
+  与 `ready`，未再出现 `business data before authentication`。宿主全量 ctest 125/125、
+  覆盖率口径 120/120 不变。需要 BLE 链路先能建立才有效；`BLE service not found`、
+  `Cannot read descriptor ... Not connected` 等 BlueZ/HCI 层失败仍会在供电不稳时出现。
+- **状态**：**已修**（真机有限验证；供电/HCI 层问题见第 17、20 条）。

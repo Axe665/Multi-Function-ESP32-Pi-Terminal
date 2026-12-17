@@ -22,14 +22,17 @@ void ble_store_config_init(void);
 
 static const char *TAG = "PI_MODULE_BLE";
 static module_data_ble_rx_cb_t s_receive;
+static module_data_ble_disconnect_cb_t s_disconnect;
 static void *s_context;
+static void *s_disconnect_context;
+static volatile bool s_disconnect_pending;
 static uint16_t s_connection = BLE_HS_CONN_HANDLE_NONE;
 static uint16_t s_notify_handle;
 static uint16_t s_message_id = 1;
 static uint8_t s_own_addr_type;
 static module_data_ble_reassembler_t s_rx;
 static SemaphoreHandle_t s_tx_lock;
-typedef struct { uint8_t *payload; size_t length; } ble_rx_message_t;
+typedef struct { uint8_t *payload; size_t length; bool disconnected; } ble_rx_message_t;
 static QueueHandle_t s_rx_queue;
 static TaskHandle_t s_rx_task;
 static SemaphoreHandle_t s_notify_done;
@@ -40,7 +43,18 @@ static void ble_rx_task(void *arg)
 {
     (void)arg;
     ble_rx_message_t message;
-    while (xQueueReceive(s_rx_queue, &message, portMAX_DELAY) == pdTRUE) {
+    for (;;) {
+        // 100ms 超时让"队列满时只置 pending 标志"的断链事件也能被及时处理。
+        const BaseType_t got = xQueueReceive(s_rx_queue, &message, pdMS_TO_TICKS(100));
+        if (s_disconnect_pending) {
+            s_disconnect_pending = false;
+            if (s_disconnect) s_disconnect(s_disconnect_context);
+        }
+        if (got != pdTRUE) continue;
+        if (message.disconnected) {
+            free(message.payload);
+            continue;
+        }
         if (s_receive) s_receive(message.payload, message.length, s_context);
         free(message.payload);
     }
@@ -112,6 +126,14 @@ static int gap_event(struct ble_gap_event *event, void *arg)
     } else if (event->type == BLE_GAP_EVENT_DISCONNECT) {
         ESP_LOGW(TAG, "BLE disconnect reason=%d", event->disconnect.reason);
         s_connection = BLE_HS_CONN_HANDLE_NONE; module_data_ble_reassembler_reset(&s_rx);
+        // 不能在这里直接取数据服务的锁：NimBLE host 任务若被应用锁阻塞，
+        // 数据服务的 notify 完成等待就可能反过来等这个任务。置标志并唤醒
+        // 接收任务，由它回调数据服务清理 BLE lane 的会话。
+        s_disconnect_pending = true;
+        if (s_rx_queue) {
+            const ble_rx_message_t wake = {.disconnected = true};
+            (void)xQueueSend(s_rx_queue, &wake, 0);
+        }
         if (s_started) advertise();
     } else if (event->type == BLE_GAP_EVENT_NOTIFY_TX &&
                event->notify_tx.conn_handle == s_connection && event->notify_tx.attr_handle == s_notify_handle) {
@@ -247,4 +269,11 @@ bool module_data_ble_gatt_send(const uint8_t *payload, size_t length)
 bool module_data_ble_gatt_send_callback(const uint8_t *payload, size_t length, void *context)
 {
     (void)context; return module_data_ble_gatt_send(payload, length);
+}
+
+void module_data_ble_gatt_set_disconnect_callback(module_data_ble_disconnect_cb_t callback,
+                                                  void *context)
+{
+    s_disconnect = callback;
+    s_disconnect_context = context;
 }

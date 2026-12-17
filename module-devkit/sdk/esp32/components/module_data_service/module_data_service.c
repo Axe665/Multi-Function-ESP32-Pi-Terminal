@@ -104,6 +104,28 @@ static void ble_receive(const uint8_t *payload, size_t length, void *context)
     ESP_LOGI(TAG, "BLE reassembled payload bytes=%u", (unsigned)length);
     module_data_service_receive_ble(payload, length);
 }
+
+// BLE 链路断开时，若当前业务会话就在 BLE lane 上，则立即作废该会话。
+// 否则周期业务数据（例如啸天每秒 status）会在下次重连、宿主尚未完成
+// 挑战-响应时抢先发出，被宿主的 fail-closed 判为 security failure
+// "business data before authentication"，表现就是卡在“正在连接”。
+static void ble_link_down(void *context)
+{
+    (void)context;
+    if (!s_lock) return;
+    bool had_ble_session = false;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    if (s_ble_active) {
+        had_ble_session = true;
+        s_ready = false;
+        s_ble_active = false;
+        s_rx = 0;
+        s_tx = 1;
+        s_disconnect_pending = false;
+    }
+    xSemaphoreGive(s_lock);
+    if (had_ble_session) ESP_LOGI(TAG, "BLE link down: BLE data session reset");
+}
 #endif
 
 static bool ble_key_load(void)
@@ -668,6 +690,7 @@ esp_err_t module_data_service_start_ble(const char *device_name)
         return ESP_ERR_INVALID_STATE;
     }
     if (s_ble_configured) return ESP_ERR_INVALID_STATE;
+    module_data_ble_gatt_set_disconnect_callback(ble_link_down, NULL);
     const esp_err_t err = module_data_ble_gatt_start(device_name, ble_receive, NULL);
     if (err == ESP_OK) {
         s_ble_configured = true;
