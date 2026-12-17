@@ -36,6 +36,14 @@
 - BLE-only 热点包 HTTP 在 Wi-Fi 取得地址后启动，只服务 `/package.json` 与 `/package.tar.zst`，
   允许的客户端是当前 STA 网关（Pi 热点）或 `APP_PI_DATA_GATEWAY` 覆盖值。
 
+## 监测启停
+
+- pogo 触点从拔开变为吸附（插回底座）时固件自动调用 `xt_enable` 开始监测；上电时已经
+  插在底座上也视为一次插入。用户/宿主手动 `disable` 后保持停用，直到下一次拔出再插入，
+  不会每秒自动改回。
+- `enable` / `disable` 仍走标准业务会话，需 `boot_id` + `if_revision` 乐观并发校验；
+  状态里的 `enabled`、`mode=monitoring`、`revision` 随 `status` 上报。
+
 ## 文件
 
 | 路径 | 作用 |

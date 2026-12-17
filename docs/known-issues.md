@@ -292,3 +292,21 @@
   覆盖率口径 120/120 不变。需要 BLE 链路先能建立才有效；`BLE service not found`、
   `Cannot read descriptor ... Not connected` 等 BlueZ/HCI 层失败仍会在供电不稳时出现。
 - **状态**：**已修**（真机有限验证；供电/HCI 层问题见第 17、20 条）。
+
+
+## 23. 模块页动作发给了上一个打开过的模块（2026-12-17，已修）
+
+- **现象**：先打开过花盆页，再打开护栏页；在护栏页点页面内「启用监测」，宿主日志是
+  `module page action: pogo-device-test enable`，护栏状态不变（一直“监测停用”）。
+  花盆 / 护栏两页的 `enable` / `disable` / `sync` 都走同一个 `moduleAction` 入口，因此
+  “点什么检测都不开始”；顶部动作栏的点击仍按 `host.activeSession` 发送。
+- **根因**：`ModulePageHost` 的 `moduleAction` 对象（`ModulePageActions`）只在第一次
+  `load()` 时创建并固定 `networkInstance_`；之后切换模块页时 `setNetworkInstance()` /
+  `load()` 没有更新它的实例，动作继续发给第一个打开过的模块。
+- **修法**：`ModulePageActions` 增加 `setInstance()` / `setSink()`；每次 `load()` 注入前
+  按当前 `networkInstance_` 与 `actionSink_` 更新。新增回归
+  `module_page_host_test::pageActionsFollowCurrentInstance`（先 inst-a 后 inst-b，
+  验证动作分别到达各自实例）。
+- **验证**：`module_page_host_test` 20/20（含新用例）；全量 x86 结果见对应提交说明。
+  真机侧点击验证受欠压导致的 BLE 断链影响，待链路稳定后补测顶部与页内按钮。
+- **状态**：**已修，真机 UI 复测待补**。

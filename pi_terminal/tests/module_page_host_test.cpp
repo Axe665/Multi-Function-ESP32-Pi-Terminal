@@ -64,6 +64,37 @@ Item {
         QCOMPARE(host.page()->property("admin").toBool(), false);
     }
 
+    // 模块页的 moduleAction 必须跟随当前加载的实例：同一宿主先后打开两个
+    // 模块页时，第二个页面的动作不能继续发给第一个实例（2026-12-17 真机：
+    // 花盆页之后打开护栏页，点护栏页「启用监测」却把 enable 发给了花盆）。
+    void pageActionsFollowCurrentInstance() {
+        const QString path = dir_.filePath("ActionsPage.qml");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("import QtQuick\nItem { function fire() { moduleAction.trigger(\"enable\") } }\n");
+        file.close();
+
+        QStringList calls;
+        ModulePageHost host;
+        host.setActionSink([&calls](const QString &instance, const QString &action) {
+            calls << (instance + QLatin1Char(':') + action);
+        });
+        QObject *model = new QObject(&host);
+        const QUrl url = QUrl::fromLocalFile(path);
+        host.setActions({QStringLiteral("enable")});
+        host.setNetworkInstance(QStringLiteral("inst-a"));
+        QVERIFY(host.load(url, model, {}));
+        QVERIFY(QMetaObject::invokeMethod(host.page(), "fire"));
+
+        host.setActions({QStringLiteral("enable")});
+        host.setNetworkInstance(QStringLiteral("inst-b"));
+        QVERIFY(host.load(url, model, {}));
+        QVERIFY(QMetaObject::invokeMethod(host.page(), "fire"));
+
+        QCOMPARE(calls, QStringList({QStringLiteral("inst-a:enable"),
+                                     QStringLiteral("inst-b:enable")}));
+    }
+
     // 访问门控接入点（契约 §4；task-5 ModuleUseGate 注入）：未批准时 load 直接失败，
     // 不创建页面、lastError 返回稳定错误码；门控放行后照常加载。
     void moduleUseGateBlocksLoad() {

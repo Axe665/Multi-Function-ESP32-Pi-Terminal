@@ -428,9 +428,16 @@ void app_main(void) {
            "\"transport_mode\":\"%s\",\"package_transport\":\"%s\"}\n",
            module_transport_mode_name(module_transport_mode_from_kconfig()),
            module_transport_package_name(module_transport_package_from_kconfig()));
+    bool auto_watch_wired = false;
     for(;;) {
         vTaskDelay(pdMS_TO_TICKS(1000));
+        const xt_pogo_status_t pogo_now = xt_pogo_snapshot();
         xSemaphoreTake(lock,portMAX_DELAY);
+        // 插入底座（pogo 触点由拔开变为吸附）时自动开始监测；上电时已经
+        // 插在底座上也算一次插入。用户手动停用后保持停用，直到下一次
+        // 拔出再插入，不每秒把状态改回来。
+        if (pogo_now.wired && !auto_watch_wired) xt_enable(&state, esp_timer_get_time());
+        auto_watch_wired = pogo_now.wired;
         cJSON *j=status(); cJSON_AddStringToObject(j,"event","STATUS"); xSemaphoreGive(lock); print_json(j);
         {
             xSemaphoreTake(lock,portMAX_DELAY);
