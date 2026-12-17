@@ -1,4 +1,4 @@
-# 已知问题与修复记录（2026-11-07，2026-12-04 / 2026-12-15 增补）
+# 已知问题与修复记录（2026-11-07，2026-12-04 / 2026-12-15 / 2026-12-17 增补）
 
 > 2026-12-04 审计后修订：编号 12 改为 8（1–8 连续），并补齐本次审计确认的未修项（9–15）。
 
@@ -204,3 +204,50 @@
 - **处理**：换 5 V 2.5 A 以上的电源和足够粗的供电线，避免 USB 集线器/主机口供电；确认
   `vcgencmd get_throttled` 回到 `0x0` 后再评估性能。不要通过改代码把 Qt Quick 切回 software 来「修」卡顿。
 - **验证**：`vcgencmd get_throttled`、`vcgencmd measure_clock arm`、`grep RENDER_PROBE`。
+
+
+## 18. 手动生成模块建议收尾时宿主 SIGSEGV（2026-12-17 真机观察，未修）
+
+- **现象**：树莓派 1024×600，啸天 2.1.3 BLE-only 会话 ready；打开模块建议页并点「生成建议」后，日志依次出现
+  `advice page: request module= 81 record= sample.ir_fence window= 3600000`、`advice items= 1`、
+  `advice: persisted 1 row(s) to user database (source=rule)`、`advice history: loaded 117 row(s)`；
+  随后 systemd 记录 `Main process exited, code=killed, status=11/SEGV`，NRestarts 变为 1，界面回到登录页。
+  当时没有 core 文件，也未抓到调用栈。
+- **已排除**：同一界面上注入测试样本成功（`module data inject: record=sample.ir_fence inserted=12`）；
+  **打开**建议入口本身不发起请求（日志只有 `advice history: loaded ...`），与已修的建议入口自动请求无关。
+- **待办**：在目标机上取 core 或用 gdb 复现，确认调用栈后再修；在此之前不要把 3.0.1/2.1.3 视为通过真机验收。
+- **状态**：**未修**。
+
+## 19. 建议页“生成中”在规则建议落库后仍停留（2026-12-17 观测，待复现）
+
+- **现象**：花盆 3.0.1 LAN-only，点「提建议」后约 35–95 秒截图仍显示按钮「生成中...」与正文
+  「正在根据最近 5 分钟环境数据生成建议...」，但日志已出现 `advice items= 1`、
+  `advice: persisted 1 row(s) ... (source=rule)` 与 `advice history: loaded ...`，历史列表也新增了条目。
+- **说明**：页面副标题写“端侧规则 + 本地模型”，规则结果已返回时本地模型可能仍在运行；
+  现有日志无法区分“模型未完成”与“UI 状态未复位”。需在生成链路补齐完成/失败状态日志后复现确认。
+- **状态**：**待查**。
+
+## 20. 宿主蓝牙配对缓存清除后与旧绑定模块重配对失败（2026-12-17 调试观察，未修）
+
+- **现象**：为排查 BLE 服务发现失败，在宿主上清除了啸天的 BlueZ 配对缓存（设备记录），
+  而模块 NVS 的 `nimble_bond` 仍保留旧绑定；之后宿主自动重配对反复失败
+  （`配对认证失败`、`操作正在进行中`、`蓝牙服务没有响应`）。
+- **影响**：重装系统或清除 BlueZ 设备缓存、但模块未复位绑定时，BLE-only 可能无法恢复连接。
+  需要给模块提供清除 bond 的入口，或设计宿主/模块的重新配对流程。
+  本次未能确认失败的唯一根因（同期还有 HCI `Frame reassembly failed` 与适配器对象重建）。
+- **状态**：**未修**。
+
+## 21. 创建用户后的恢复码弹窗塌成细条（2026-12-17，已修，真机待回归）
+
+- **现象**：Pi 1024×600 上管理员在「设置 → 用户 → 其他用户」创建用户后，恢复码 Popup 只剩屏幕顶部
+  约 20px 高的圆角横条，modal 仍然拦截整页点击；用户看不到恢复码，也无法继续操作。
+  等待与 Esc 均无效。
+- **根因**：Popup 的 `height` 绑定 `recoveryContent.height`，而 `contentItem` 是 `Loader`，
+  激活/加载前 `implicitHeight` 为 0；同时 Loader 内 `Flickable` 没有宽高绑定，内容宽度为 0。
+  `UserSecurityPage.qml` 与 `DataUserSection.qml` 两处同样写法。
+- **修法**：弹窗高度改为由屏幕可用高度决定（`min(560*scale, 屏幕高 - gap*8)`），
+  内容 Loader 填满 available 高度，Flickable 绑定 Loader 宽高后在内部滚动；
+  `pairing_ui_test` 增加 `height > 200` 断言。
+- **验证**：x86 回归通过（见提交 `2ff16ae` 及后续合并测试）；**目标机尚未回归**——
+  修复时树莓派有线失联，部署后需再走一次“创建用户 → 抄写恢复码 → 关闭”。
+- **状态**：**代码已修，真机待验**。
