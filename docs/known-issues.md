@@ -192,8 +192,9 @@
 ## 17. Pi 3B 卡顿先看欠压降频（2026-12-15）
 
 - **现象**：界面整体卡顿，性能 HUD 显示 GPU 250 MHz、CPU 600 MHz。
-- **环境**：Raspberry Pi 3 Model B Rev 1.2；`/boot/firmware/config.txt` 已开 `dtoverlay=vc4-kms-v3d`，
-  `arm_freq=1200` / `core_freq=400` / `gpu_freq=300`。
+- **环境**：Raspberry Pi 3 Model B Rev 1.2；`/boot/firmware/config.txt` 已开 `dtoverlay=vc4-kms-v3d`。
+  2026-12-17 复核：当前该文件不含此前记录的 `arm_freq=1200` / `core_freq=400` / `gpu_freq=300`，
+  只有 `arm_boost=1` 等项；此前“已开”的表述不准确。CPU 掉到 600 MHz 是欠压触发，不是这几项配置造成的。
 - **现场检查**：`vcgencmd get_throttled` 返回 `0x50005`（当前欠压 + 当前降频；同时有历史欠压/降频位），
   `vcgencmd measure_clock arm` 只有 `600 MHz`，`dmesg` 有 `Undervoltage detected!`；温度约 51 °C，
   不是过热降频。
@@ -211,6 +212,8 @@
 - **2026-12-17 换充电器后复测**：更换充电器后仍出现 `throttled=0x50005`、
   `dmesg` 多次 `Undervoltage detected!`、CPU 在 600 MHz 与 1.2 GHz 间摆动；带载供电仍不足，
   需继续换 5V 2.5A 以上电源与短线直插（不要经 Hub/延长线）。
+- **2026-12-17 BLE 关联**：欠压期间 `hci0` 出现命令超时与 `Frame reassembly failed`；
+  隔离实验、宿主/模块软件放大因素见第 25 条。
 
 
 ## 18. 手动生成模块建议收尾时宿主 SIGSEGV（2026-12-17 真机观察，未修）
@@ -254,7 +257,7 @@
   宿主停在“正在连接/连接失败”；`esptool.py run` 复位模块（不擦 NVS）通常可恢复。
   同期伴有欠压与 HCI `Frame reassembly failed`，是否纯由供电引起尚未确认；应用层对
   “认证前收到业务数据”的 fail-closed 行为（`BleTransport::receive`）也可能需要与固件发送时序一起复核。
-- **状态**：**部分修复**——固件 BLE 断链作废数据会话的修复见第 22 条；BlueZ/HCI 链路层偶发失败仍未修。
+- **状态**：**部分修复**——固件 BLE 断链作废数据会话的修复见第 22 条；BlueZ/HCI 链路层偶发失败仍未修（根因调查见第 25 条）。
 
 ## 21. 创建用户后的恢复码弹窗塌成细条（2026-12-17，已修，真机已验证）
 
@@ -329,6 +332,64 @@
   `BLE GATT service restart`，宿主无需重启即可重新配对连接。
 - **真机自愈计数验证**：在无宿主 BLE 连接时读取模块串口状态，约 30 秒后 `ble_restarts`
   从 0 变为 1，同时 `enabled:true`、`mode:monitoring`、`revision:1` 保持不变，说明空载看门狗
-  已执行且不影响自动监测。**宿主重连自愈回归待补**（当前树莓派 `hci0` 地址 00:00 且 DOWN，
-  需适配器恢复后再验证“断链→模块重启 GATT→宿主自动重连”的完整链路）。
-- **状态**：**已实现，真机待验**（供电/适配器问题另见第 17 条）。
+  已执行且不影响自动监测。
+- **2026-12-17 隔离实验**：停宿主后 100 s / 140 s 的串口监控中，`ble_restarts` 分别 1→3、3→9
+  （日志 `BLE GATT service restart`），boot_id 不变、无 MCU 复位；说明 GATT 自愈重启和计数在
+  真机有效。适配器经 `modprobe hci_uart` 恢复后，宿主启动能自动选回 BLE 并进入会话门控
+  （BlueZ `Connected: yes`）；因未登录在 `SESSION_REQUIRED` 处停住，未到达 `ready`。
+  另一次停宿主后观察到模块 boot_id 变化（新 boot 45 s、计数 0→1），此后两次复现未再出现，
+  MCU 复位原因未确认，见第 25 条。
+- **状态**：**已实现；自愈重启与计数真机已验证，宿主自动重连到 BLE 连接/会话门控已验证；
+  登录后 `ready` 与完整 UI 复测待补**（供电/适配器问题见第 17、25 条）。
+
+## 25. Pi 侧 BLE 超时/停机：触发条件与宿主关系（2026-12-17 调查；供电为主因，宿主为放大器）
+
+- **现场**：Pi 3 Model B（BCM43430A1，UART 蓝牙）；宿主用户服务；啸天 BLE-only。典型现象是
+  宿主停在“正在连接/正在重连”、`hci0` 偶发 `DOWN`/地址 `00:00`，通常要重载 `hci_uart` 才恢复。
+- **已证实的触发条件**：
+  1. **启动期（宿主启动前约 14 s）已经失败**：`Undervoltage detected!`，随后
+     `hci0: command 0x0c14 tx timeout`、`BCM: Reading local name failed (-110)`；之后宿主长时间报
+     “未检测到蓝牙适配器”。`bluetoothd` 未崩溃，无 OOM/过热/SD I/O；蓝牙走 PL011、控制台走
+     mini UART，排除控制台抢占。
+  2. **运行期故障在 HCI/UART 层**：`Frame reassembly failed (-84/-90)`、
+     `Received unexpected HCI Event 0x00`、`command 0x200c tx timeout`、
+     `Unable to disable scanning: -110`、`Opcode 0x0c03 failed: -110`。这是内核 HCI UART
+     收帧/命令层错误，早于 ATT/L2CAP；重启 `bluetooth` 与 `hciconfig hci0 up` 常无效，
+     `modprobe -r hci_uart && modprobe hci_uart` 可恢复（重新加载 Broadcom patch，`UP RUNNING`）。
+  3. **供电共现**：`vcgencmd get_throttled=0x50005`、CPU 600 MHz 与上述错误反复同现；温度
+     51–52 °C，不是热节流。启动期首次 HCI 超时前先出现欠压。
+- **控制实验（同一 Pi、同一模块/桥板/连接）**：
+  - 停宿主 5 min：欠压仍新增 2 次，HCI 类错误 **0 新增**，`hci0` 保持 `UP RUNNING`。
+  - 恢复宿主（停在登录页，桥板周期 attach 触发自动连接）：3 min 内欠压 +9、HCI 类错误 +9；
+    期间出现 `Frame reassembly failed`、`Received unexpected HCI Event 0x00`，
+    以及 `0x200c tx timeout` / `Unable to disable scanning: -110`。
+  - 无宿主：BlueZ LE 扫描 20 s、`bluetoothctl` 直连模块并保持 3 min、4 核满载 45 s（保持连接）
+    均无新增 HCI 错误；直连得到 `Paired: yes`、`ServicesResolved: yes`；期间 `throttled=0x50000`、
+    CPU 1.2 GHz。
+  - 再次启动宿主：12 s 内 `throttled` 从 `0x50000` 变回 `0x50005`，CPU 降到 600 MHz；
+    运行 3 min 后 HCI 类错误 +77，`Frame reassembly failed` 成簇出现。
+- **与宿主的关系**：**宿主不是初始根因**——首个 HCI 超时早于宿主启动约 14 s，停宿主后无新增
+  HCI 错误；第一段运行中重载 `hci_uart` 后宿主无需重启即恢复并到达 `ready`。**但宿主 UI/渲染负载
+  是强触发因素**（停宿主 `0x50000`/1.2 GHz，启动宿主约 12 s 内回到 `0x50005`/600 MHz），
+  失败后的重连实现又会放大故障：固定 3 s 重试、无 in-flight 保护、每次重试重新扫描并新建
+  `QLowEnergyController`；30 s “重连超时”删会话，而桥板周期 attach 又立刻重建会话
+  （`pi_terminal/src/core/ConnectionManager.cpp`、`pi_terminal/src/transport/BleTransport.cpp`）。
+  扫描关闭命令超时后扫描状态卡住；此后再 `hciconfig up` 会触发 `0x0c03` 复位超时。
+- **模块自愈的角色**：停宿主后 100 s / 140 s 监控中 `ble_restarts` 分别 1→3、3→9，boot_id 不变、
+  无 MCU 复位，GATT 自愈有效。但恢复任务在断链 2 s 后重启整个 GATT（2→4→…→60 s），与宿主
+  3 s 重试相位反复重合；且“无锁检查 `s_connection` → stop”存在竞态，可能终止刚建立的连接
+  （`esp/shared/module_data_service/module_data_ble_gatt.c`）。这会在 `hci0` 正常时也造成
+  `Unknown Error`、`NotConnected`，不能全部归因于 Pi 控制器。
+- **未验证 / 未修**：
+  - 一次实验观察到模块 boot_id 变化（新 boot 45 s、计数 0→1），两次复现未再出现；需在串口
+    抓 `rst:`/panic 并测供电，才能判断是电源瞬断还是固件复位。
+  - 日志中“未检测到蓝牙适配器”前出现 Qt `Missing CAP_NET_ADMIN ... found address` 警告，
+    主机 BlueZ 模型是否漏同步未验证（需同时抓 `bluetoothctl show`、`busctl tree org.bluez`）。
+  - Wi-Fi/BT 共存、UART 信号完整性/波特率未验证。
+  - 宿主重试退避/in-flight/旧 controller 等 Unconnected、模块恢复任务竞态与“检查后 stop”
+    修复均**未实施**（本次只做调查与文档）。
+- **建议**：先换 5 V 2.5 A 以上电源并短线直插，确认 `vcgencmd get_throttled=0x0` 后再复测 BLE；
+  故障时同抓 `btmon`、`vcgencmd get_throttled`、`bluetoothctl show`、`busctl tree org.bluez`。
+  软件侧优先做宿主指数退避与 in-flight 保护、模块自愈与宿主重试错开并去掉无锁 stop 竞态；
+  不要用软件重试掩盖欠压。
+- **状态**：**调查完成；根因待换电源后闭环；软件放大器与竞态未修**。
