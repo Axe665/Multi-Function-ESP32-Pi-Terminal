@@ -1126,15 +1126,21 @@ Item {
         // implicitHeight 反复算（Binding loop detected）。
         // 软键盘从 y≈256 弹出，内容一高底部按钮就被顶出屏幕（「我已抄写」点不到）。
         // 限高 + 可滚动：多出来的部分自己滚，输入框和按钮始终够得着。
-        height: recoveryContent.height + topPadding + bottomPadding
+        // 高度不能反过来依赖 contentItem.height：Loader 首次激活时内容还没加载，
+        // 该绑定先得到 0，Popup 被压成一条细横条，modal 遮罩却仍拦住整页
+        // （2026-12-17 在 Pi 1024×600 实机上创建用户后复现）。
+        // 改为由屏幕可用高度决定弹窗高度，内容区填满并在 Flickable 内滚动。
+        height: Math.min(560 * Theme.scaleFactor, (parent ? parent.height : 600) - Theme.gap * 8)
         contentItem: Loader {
             id: recoveryContent
             width: recoveryDialog.availableWidth
-            height: Math.min(implicitHeight, Math.max(200, (parent ? parent.height : 600) - Theme.gap * 8))
+            height: recoveryDialog.height - recoveryDialog.topPadding - recoveryDialog.bottomPadding
             active: recoveryDialog.opened
             sourceComponent: Component {
         Flickable {
             id: recoveryScroll
+            width: recoveryContent.width
+            height: recoveryContent.height
             implicitHeight: recoveryInner.implicitHeight
             contentWidth: width
             contentHeight: recoveryInner.implicitHeight

@@ -343,6 +343,13 @@ private slots:
         QCOMPARE(page->property("recoveryCode").toString(), QStringLiteral("recovery-code-1"));
         auto *dialog = page->findChild<QObject *>(QStringLiteral("recoveryCodeDialog"));
         QVERIFY2(dialog && dialog->property("visible").toBool(), "recovery dialog should be visible");
+        // 2026-12-17 实机回归：弹窗高度曾绑定 contentItem.height，而 Loader 首次激活时
+        // 内容尚未加载，该绑定先得到 0 —— 弹窗被压成一条约 20px 的细横条，modal
+        // 遮罩却仍拦住整页，创建用户后无法继续操作、也看不到恢复码。
+        // 断言弹窗有可正文内容的最小高度（1024×700 测试窗口下为 420）。
+        QVERIFY2(dialog->property("height").toReal() > 200,
+                 qPrintable(QStringLiteral("recovery dialog collapsed: height=%1")
+                                .arg(dialog->property("height").toReal())));
         window.grabWindow().save(QStringLiteral("/tmp/ui-user-security.png"));
     }
 
