@@ -207,7 +207,7 @@
     },
     "sdk/esp32/components/module_data_service/module_data_ble_gatt.c": {
       "source": "esp/shared/module_data_service/module_data_ble_gatt.c",
-      "sha256": "de42a6bfaf6a3c24b8cf3dd77c84cb793341c203021769fba3b41b9bf5990035"
+      "sha256": "47097ffdee41fab20f7e0e8356cc3159383f5375e8d0b6b4cfa546d6fac74626"
     },
     "sdk/esp32/components/module_data_service/module_data_http_package.c": {
       "source": "esp/shared/module_data_service/module_data_http_package.c",

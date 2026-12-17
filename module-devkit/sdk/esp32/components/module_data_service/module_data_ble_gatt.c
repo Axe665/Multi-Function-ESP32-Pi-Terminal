@@ -38,6 +38,16 @@ static TaskHandle_t s_rx_task;
 static SemaphoreHandle_t s_notify_done;
 static volatile int s_notify_status;
 static bool s_started;
+// 断链自愈：GATT 断链后若宿主迟迟连不上，按退避间隔主动重启 NimBLE 服务，
+// 而不是只重新 advertise。只针对“曾经连上后又断开”的场景，避免设备空载时
+// 每秒无意义重启。
+static char s_device_name[64];
+static module_data_ble_rx_cb_t s_saved_receive;
+static void *s_saved_context;
+static TaskHandle_t s_recovery_task;
+static volatile bool s_recovery_requested;
+static TickType_t s_recovery_at;
+static uint32_t s_recovery_delay_ms;
 
 static void ble_rx_task(void *arg)
 {
@@ -57,6 +67,33 @@ static void ble_rx_task(void *arg)
         }
         if (s_receive) s_receive(message.payload, message.length, s_context);
         free(message.payload);
+    }
+}
+
+// 必须在独立任务里停止/重启 GATT：既不能占着 NimBLE host context，也不能
+// 在 s_rx_task 里删除自己。断链后先等 2s（给宿主正常重连的机会），失败则
+// 每轮退避重启一次服务，直到重新收到连接事件。
+static void ble_recovery_task(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        vTaskDelay(pdMS_TO_TICKS(500));
+        if (!s_recovery_requested) continue;
+        if (s_started && s_connection != BLE_HS_CONN_HANDLE_NONE) { s_recovery_requested = false; continue; }
+        if ((int32_t)(xTaskGetTickCount() - s_recovery_at) < 0) continue;
+        ESP_LOGW(TAG, "BLE GATT service restart (link down, delay=%u ms)",
+                 (unsigned)s_recovery_delay_ms);
+        // 每次失败/未连上把下一次的等待翻倍；先保存再 stop/start，因为 start 会
+        // 在“未请求一般重启”时重新装一个 30s 的空载检查定时器。
+        const uint32_t next_delay = s_recovery_delay_ms >= 30000U ? 60000U : s_recovery_delay_ms * 2U;
+        module_data_ble_gatt_stop();
+        const esp_err_t err = module_data_ble_gatt_start(s_device_name, s_saved_receive, s_saved_context);
+        s_recovery_delay_ms = next_delay;
+        s_recovery_at = xTaskGetTickCount() + pdMS_TO_TICKS(s_recovery_delay_ms);
+        // 重启后继续请求，直到 GAP_EVENT_CONNECT 成功清除；start 失败时
+        // s_started 仍为 false，下一轮会再次尝试。
+        s_recovery_requested = true;
+        if (err != ESP_OK) ESP_LOGE(TAG, "BLE GATT service restart failed: %d", (int)err);
     }
 }
 
@@ -122,10 +159,14 @@ static int gap_event(struct ble_gap_event *event, void *arg)
     (void)arg;
     if (event->type == BLE_GAP_EVENT_CONNECT) {
         s_connection = event->connect.status == 0 ? event->connect.conn_handle : BLE_HS_CONN_HANDLE_NONE;
+        if (event->connect.status == 0) { s_recovery_requested = false; s_recovery_delay_ms = 2000U; }
         module_data_ble_reassembler_reset(&s_rx);
     } else if (event->type == BLE_GAP_EVENT_DISCONNECT) {
         ESP_LOGW(TAG, "BLE disconnect reason=%d", event->disconnect.reason);
         s_connection = BLE_HS_CONN_HANDLE_NONE; module_data_ble_reassembler_reset(&s_rx);
+        s_recovery_delay_ms = 2000U;
+        s_recovery_at = xTaskGetTickCount() + pdMS_TO_TICKS(s_recovery_delay_ms);
+        s_recovery_requested = true;
         // 不能在这里直接取数据服务的锁：NimBLE host 任务若被应用锁阻塞，
         // 数据服务的 notify 完成等待就可能反过来等这个任务。置标志并唤醒
         // 接收任务，由它回调数据服务清理 BLE lane 的会话。
@@ -166,6 +207,9 @@ static void on_sync(void)
 esp_err_t module_data_ble_gatt_start(const char *device_name, module_data_ble_rx_cb_t receive, void *context)
 {
     if (!device_name || !device_name[0] || !receive || s_started) return ESP_ERR_INVALID_ARG;
+    if (strlen(device_name) >= sizeof(s_device_name)) return ESP_ERR_INVALID_ARG;
+    strcpy(s_device_name, device_name);
+    s_saved_receive = receive; s_saved_context = context;
     s_tx_lock = xSemaphoreCreateMutex(); if (!s_tx_lock) return ESP_ERR_NO_MEM;
     s_receive = receive; s_context = context; module_data_ble_reassembler_reset(&s_rx);
     s_rx_queue = xQueueCreate(4, sizeof(ble_rx_message_t));
@@ -200,7 +244,21 @@ esp_err_t module_data_ble_gatt_start(const char *device_name, module_data_ble_rx
     ble_store_config_init();
     int rc = ble_gatts_count_cfg(s_services); if (rc) goto fail;
     rc = ble_gatts_add_svcs(s_services); if (rc) goto fail;
-    s_started = true; nimble_port_freertos_init(nimble_host_task); ESP_LOGI(TAG, "BLE GATT service ready"); return ESP_OK;
+    if (!s_recovery_task &&
+        xTaskCreate(ble_recovery_task, "ble_recovery", 8192, NULL, 4, &s_recovery_task) != pdPASS) {
+        ESP_LOGE(TAG, "BLE recovery task create failed");
+        goto fail;
+    }
+    s_started = true; nimble_port_freertos_init(nimble_host_task); ESP_LOGI(TAG, "BLE GATT service ready");
+    // 即使从未连接过（主机侧 BlueZ 一直卡在连接/服务发现失败），也每隔一段
+    // 时间主动重启一次 GATT 服务，避免一次初始化异常导致永久“正在连接”。
+    // 连上后 GAP_EVENT_CONNECT 会清掉请求，不再重启。
+    if (!s_recovery_requested) {
+        s_recovery_delay_ms = 30000U;
+        s_recovery_at = xTaskGetTickCount() + pdMS_TO_TICKS(s_recovery_delay_ms);
+        s_recovery_requested = true;
+    }
+    return ESP_OK;
 fail:
     s_receive = NULL; s_context = NULL;
     if (s_rx_task) { vTaskDelete(s_rx_task); s_rx_task = NULL; }
@@ -212,6 +270,7 @@ fail:
 
 void module_data_ble_gatt_stop(void)
 {
+    s_recovery_requested = false;
     if (!s_started) return;
     if (s_connection != BLE_HS_CONN_HANDLE_NONE) ble_gap_terminate(s_connection, BLE_ERR_REM_USER_CONN_TERM);
     s_connection = BLE_HS_CONN_HANDLE_NONE; s_receive = NULL; s_context = NULL; s_started = false;

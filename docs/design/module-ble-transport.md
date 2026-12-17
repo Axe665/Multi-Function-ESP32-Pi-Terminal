@@ -84,6 +84,7 @@ BLE 相关模式缺少 `boot_id/ble_name/ble_address/ble_key_ready`→配置无�
 - 密钥不存在时模块不回应挑战、拒绝 BLE `session_open`；宿主没有 32 字节密钥时在 BLE
   连接前直接失败（`TRANSPORT_SECURITY_REQUIRED`），不能明文降级。
 - BLE 链路断开时，模块立即作废当前位于 BLE lane 上的数据会话（清 `session_ready`、收发序号与待处理断连状态）。重连后必须重新完成挑战-响应并由宿主发送 `session_open`；在认证完成前周期业务数据不得发出，否则宿主按 fail-closed 记 `TRANSPORT_SECURITY_REQUIRED`（`business data before authentication`）。
+- BLE 断链后模块继续重新广播；若约 2 秒内宿主未重连，模块主动重启 NimBLE GATT 服务并按 2s→4s→8s…最多 60s 退避重试，直到重新收到连接事件。重启只影响 BLE 服务，LAN/双模的 LAN 会话与监测状态不受影响；宿主侧仍按既有节奏重试连接。
 - 单条业务 payload 上限 512 字节不变；BLE 传输层负责 20 字节分片/重组，对上层透明。
 - 业务消息 `data` 的 `payload` 是插件数据的 base64；外层 JSON 开销使 BLE 上插件载荷
   约 260–300 字节。超过上限返回 `INVALID_MESSAGE`，不截断。
