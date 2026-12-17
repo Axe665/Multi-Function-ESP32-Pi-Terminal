@@ -7,6 +7,8 @@
 #include "core/BridgeConnectionMonitor.h"
 #include "core/TransportPolicy.h"
 #include "core/ConnectionManager.h"
+#include "security/DeviceBinding.h"
+#include "security/UserDatabase.h"
 #include "ui/SystemTools.h"
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -947,6 +949,57 @@ private slots:
         }
         tools.setAudioOutputDevice(QString());
         QCOMPARE(tools.audioOutputDevice(), QString());
+    }
+
+    // 访客/未登录不能发送绑定请求（§4/§6）：ConnectionManager::requestModuleBinding
+    // 必须自己兜底，不能只靠 QML 隐藏按钮；拒绝要公告，且不得在全局表留下请求。
+    void guestOrLoggedOutCannotRequestModuleBinding() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString uid = QStringLiteral("0123456789abcdef0123456789abcdef");
+        security::UserDatabase ownerDb(dir.path());
+        QVERIFY(ownerDb.openForSession(QStringLiteral("owner"), QByteArray(32, 'o')));
+        security::DeviceBindingManager binding(dir.filePath(QStringLiteral("device-registry.db")));
+        binding.setUserDatabase(&ownerDb);
+        QString error;
+        QVERIFY2(binding.bindFirst(uid, 80, QStringLiteral("owner"), QStringLiteral("Owner"),
+                                   false, &error), qPrintable(error));
+
+        ConnectionManager connection;
+        connection.setDeviceBinding(&binding);
+        QSignalSpy announcements(&connection, &ConnectionManager::announcement);
+
+        // 访客：即使 activeUserId 非空也不能申请，设备属于别人时也不泄露请求。
+        connection.setGuestSession(true);
+        connection.setActiveUserId(QStringLiteral("guest-xyz"));
+        connection.requestModuleBinding(uid, 80);
+        QVERIFY2(binding.pendingFor(QStringLiteral("owner")).isEmpty(),
+                 "guest must not create a pending bind request");
+        QCOMPARE(announcements.count(), 1);
+
+        // 未登录：同样拒绝。
+        connection.setGuestSession(false);
+        connection.setActiveUserId(QString());
+        announcements.clear();
+        connection.requestModuleBinding(uid, 80);
+        QVERIFY(binding.pendingFor(QStringLiteral("owner")).isEmpty());
+        QCOMPARE(announcements.count(), 1);
+
+        // 已登录非访客：请求真正落到全局表，所有者可见。
+        announcements.clear();
+        connection.setActiveUserId(QStringLiteral("userb"));
+        connection.requestModuleBinding(uid, 80);
+        QCOMPARE(binding.pendingFor(QStringLiteral("owner")).size(), 1);
+        QCOMPARE(binding.pendingFor(QStringLiteral("owner")).first().requesterUserId,
+                 QStringLiteral("userb"));
+        QCOMPARE(announcements.count(), 1);
+
+        // 设备所有者自己再点「发送绑定请求」：判定层返回 ALREADY_BOUND，不新增请求。
+        announcements.clear();
+        connection.setActiveUserId(QStringLiteral("owner"));
+        connection.requestModuleBinding(uid, 80);
+        QCOMPARE(binding.pendingFor(QStringLiteral("owner")).size(), 1);
+        QCOMPARE(announcements.count(), 1);
     }
 };
 

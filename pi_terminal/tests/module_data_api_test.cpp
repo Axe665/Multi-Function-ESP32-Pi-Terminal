@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <limits>
 #include <QSet>
+#include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -824,6 +825,146 @@ private slots:
         denied.setDeviceUid(access.deviceUid);
         QVERIFY(!denied.appendSample(QVariantMap{{QStringLiteral("temperature_c"), 22.0}}));
         QCOMPARE(denied.lastError(), QStringLiteral("SESSION_REQUIRED"));
+    }
+
+
+    // 审批状态变化必须立刻刷新 ready（QML 的 appData.ready 绑的是这个信号）。
+    // 旧实现只连接 session 的 changed/lockStateChanged，申请/批准/撤销后 ready
+    // 属性不会重新求值，页面停在旧状态。
+    void approvalChangesRefreshReadyState()
+    {
+        DataApiAccess access(QStringLiteral("inst-1"));
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        UserDatabase db(dir.path());
+        QVERIFY(db.openForSession(QStringLiteral("userb"), keyOf('b')));
+        SessionManager stranger(nullptr, nullptr);
+        QVERIFY(!stranger.begin(QStringLiteral("userb"), keyOf('b'), false).isEmpty());
+
+        ModuleDataApi api(80, QStringLiteral("inst-1"));
+        api.setDatabase(&db);
+        applyKv(&api, {QStringLiteral("k")});
+        api.setSessionManager(&stranger);
+        api.setDeviceBinding(&access.binding);
+        api.setDeviceUid(access.deviceUid);
+        QVERIFY(!api.ready());
+
+        QSignalSpy ready(&api, &ModuleDataApi::readyChanged);
+        QString error;
+        QVERIFY2(access.binding.requestAccess(access.deviceUid, 80, QStringLiteral("userb"),
+                                              QStringLiteral("Bob"), &error), qPrintable(error));
+        QCOMPARE(ready.count(), 1);   // 未审批 -> 待审批
+        QVERIFY(!api.ready());
+        const auto pending = access.binding.pendingFor(QStringLiteral("usera"));
+        QCOMPARE(pending.size(), 1);
+        QVERIFY2(access.binding.approve(pending.first().id, QStringLiteral("usera"), &error),
+                 qPrintable(error));
+        QCOMPARE(ready.count(), 2);   // 待审批 -> 已批准
+        QVERIFY(api.ready());
+        QVERIFY(api.setValue(QStringLiteral("k"), 1));
+        QVERIFY2(access.binding.revoke(pending.first().id, QStringLiteral("usera"), &error),
+                 qPrintable(error));
+        QCOMPARE(ready.count(), 3);   // 已批准 -> 已撤销
+        QVERIFY(!api.ready());
+        QVERIFY(!api.setValue(QStringLiteral("k"), 2));
+        QCOMPARE(api.lastError(), QStringLiteral("MODULE_ACCESS_REVOKED"));
+    }
+
+    // 后台采集（写入口 Purpose::Background）对未批准/待审批/已撤销/访客/未登录
+    // 一律拒绝；只有锁屏的已批准用户继续。错误码必须稳定可区分。
+    void backgroundCollectionRejectsUnapprovedIdentities()
+    {
+        DataApiAccess access(QStringLiteral("inst-1"));
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        UserDatabase db(dir.path());
+        QVERIFY(db.openForSession(QStringLiteral("usera"), keyOf('a')));
+        ModuleDataApi api(80, QStringLiteral("inst-1"));
+        api.setDatabase(&db);
+        applyKv(&api, {QStringLiteral("k")});
+        api.setDeviceBinding(&access.binding);
+        api.setDeviceUid(access.deviceUid);
+
+        SessionManager guest(nullptr, nullptr);
+        QVERIFY(!guest.begin(QStringLiteral("guest-x"), keyOf('g'), false, true).isEmpty());
+        api.setSessionManager(&guest);
+        QVERIFY(!api.appendSample(QVariantMap{{QStringLiteral("temperature_c"), 1.0}}));
+        QCOMPARE(api.lastError(), QStringLiteral("MODULE_ACCESS_GUEST"));
+
+        SessionManager userb(nullptr, nullptr);
+        QVERIFY(!userb.begin(QStringLiteral("userb"), keyOf('b'), false).isEmpty());
+        api.setSessionManager(&userb);
+        QVERIFY(!api.appendSample(QVariantMap{{QStringLiteral("temperature_c"), 2.0}}));
+        QCOMPARE(api.lastError(), QStringLiteral("MODULE_ACCESS_NOT_APPROVED"));
+
+        QString error;
+        QVERIFY2(access.binding.requestAccess(access.deviceUid, 80, QStringLiteral("userb"),
+                                              QStringLiteral("Bob"), &error), qPrintable(error));
+        QVERIFY(!api.appendSample(QVariantMap{{QStringLiteral("temperature_c"), 3.0}}));
+        QCOMPARE(api.lastError(), QStringLiteral("MODULE_ACCESS_PENDING"));
+
+        const auto pending = access.binding.pendingFor(QStringLiteral("usera"));
+        QCOMPARE(pending.size(), 1);
+        QVERIFY2(access.binding.approve(pending.first().id, QStringLiteral("usera"), &error),
+                 qPrintable(error));
+        QVERIFY2(access.binding.revoke(pending.first().id, QStringLiteral("usera"), &error),
+                 qPrintable(error));
+        QVERIFY(!api.appendSample(QVariantMap{{QStringLiteral("temperature_c"), 4.0}}));
+        QCOMPARE(api.lastError(), QStringLiteral("MODULE_ACCESS_REVOKED"));
+
+        SessionManager loggedOut(nullptr, nullptr);
+        api.setSessionManager(&loggedOut);
+        QVERIFY(!api.appendSample(QVariantMap{{QStringLiteral("temperature_c"), 5.0}}));
+        QCOMPARE(api.lastError(), QStringLiteral("SESSION_REQUIRED"));
+    }
+
+    // 同 module_id、不同 module_instance（不同 deviceUid）的授权互相独立：
+    // 批准了 A(inst-1) 的用户不能读写 B(inst-2)，也不能借用同一 module_id 的授权。
+    void crossDeviceSameModuleAuthorizationIsIndependent()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString uidA = QStringLiteral("0123456789abcdef0123456789abcdef");
+        const QString uidB = QStringLiteral("fedcba9876543210fedcba9876543210");
+        UserDatabase ownerDb(dir.path());
+        QVERIFY(ownerDb.openForSession(QStringLiteral("usera"), keyOf('a')));
+        DeviceBindingManager binding(
+            QDir(dir.path()).filePath(QStringLiteral("device-registry.db")));
+        binding.setUserDatabase(&ownerDb);
+        QVERIFY(binding.bindFirst(uidA, 80, QStringLiteral("usera"), QStringLiteral("Owner"), false,
+                                  nullptr, QStringLiteral("inst-1")));
+        QVERIFY(binding.bindFirst(uidB, 80, QStringLiteral("usera"), QStringLiteral("Owner"), false,
+                                  nullptr, QStringLiteral("inst-2")));
+        QString error;
+        QVERIFY2(binding.requestAccess(uidA, 80, QStringLiteral("userb"), QStringLiteral("Bob"),
+                                       &error), qPrintable(error));
+        const auto pending = binding.pendingFor(QStringLiteral("usera"));
+        QCOMPARE(pending.size(), 1);
+        QVERIFY2(binding.approve(pending.first().id, QStringLiteral("usera"), &error),
+                 qPrintable(error));
+
+        UserDatabase requesterDb(dir.path());
+        QVERIFY(requesterDb.openForSession(QStringLiteral("userb"), keyOf('b')));
+        SessionManager session(nullptr, nullptr);
+        QVERIFY(!session.begin(QStringLiteral("userb"), keyOf('b'), false).isEmpty());
+
+        ModuleDataApi allowed(80, QStringLiteral("inst-1"));
+        ModuleDataApi otherDevice(80, QStringLiteral("inst-2"));
+        for (auto *api : {&allowed, &otherDevice}) {
+            api->setDatabase(&requesterDb);
+            api->setSessionManager(&session);
+            api->setDeviceBinding(&binding);
+            applyKv(api, {QStringLiteral("k")});
+        }
+        allowed.setDeviceUid(uidA);
+        otherDevice.setDeviceUid(uidB);
+        QVERIFY(allowed.ready());
+        QVERIFY(allowed.setValue(QStringLiteral("k"), 7));
+        QVERIFY(!otherDevice.ready());
+        QVERIFY(!otherDevice.setValue(QStringLiteral("k"), 8));
+        QCOMPARE(otherDevice.lastError(), QStringLiteral("MODULE_ACCESS_NOT_APPROVED"));
+        QVERIFY(otherDevice.query(QStringLiteral("measurement.kv")).isEmpty());
+        QCOMPARE(otherDevice.lastError(), QStringLiteral("MODULE_ACCESS_NOT_APPROVED"));
     }
 
 };

@@ -890,6 +890,10 @@ bool DeviceBindingManager::bindFirst(const QString &deviceUid, int moduleId, con
             *error = registryError.isEmpty() ? QStringLiteral("STORAGE_UNAVAILABLE") : registryError;
         return false;
     }
+    // 首绑改变了设备归属：宿主需要刷新「我的设备」、审批列表与 Hypervisor 的
+    // access.set 授权表。pendingChanged 是绑定管理器对外的统一“绑定状态变了”信号，
+    // 不只代表出现了新待审批请求。漏发会让首绑后的设备在界面上与授权表里缺失。
+    emit pendingChanged();
     return true;
 }
 
@@ -927,6 +931,7 @@ bool DeviceBindingManager::bindLocal(const QString &deviceUid, int moduleId, con
     // 实例作用域跟着更新（按 deviceUid+module_instance 授权，不能一直钉在旧
     // 实例名上把所有者自己锁死）。旧调用方不传实例时不动登记值。
     const QString registeredInstance = entry.value(QStringLiteral("module_instance")).toString();
+    bool scopeUpdated = false;
     if (!moduleInstance.isEmpty() && moduleInstance != registeredInstance) {
         QString scopeError;
         const bool updated = mutateRegistry(
@@ -942,6 +947,8 @@ bool DeviceBindingManager::bindLocal(const QString &deviceUid, int moduleId, con
         if (!updated) {
             qWarning("device binding: failed to refresh module_instance for %s: %s",
                      qPrintable(deviceUid), qPrintable(scopeError));
+        } else {
+            scopeUpdated = true;
         }
     }
     UserDatabase::BoundDevice existing;
@@ -960,6 +967,10 @@ bool DeviceBindingManager::bindLocal(const QString &deviceUid, int moduleId, con
         if (error) *error = QStringLiteral("STORAGE_UNAVAILABLE");
         return false;
     }
+    // 本机库第一次出现这台设备（审批通过后的懒落库），或登记的实例作用域变了：
+    // 通知宿主刷新「我的设备」与 Hypervisor 授权表。每次 attach 都重复落库的
+    // 情况不广播，避免持续触发 access.set。
+    if (!had || scopeUpdated) emit pendingChanged();
     return true;
 }
 
@@ -1341,10 +1352,8 @@ int DeviceBindingManager::releaseOwnedDevices(const QString &deletedUserId)
 {
     if (deletedUserId.isEmpty()) return 0;
     int released = 0;
-    bool changed = false;
     QString error;
-    const int requestsBefore = registry().value(QStringLiteral("requests")).toArray().size();
-    mutateRegistry(
+    const bool stored = mutateRegistry(
         registryPath_,
         [&](QJsonObject &devices, QJsonArray &requests, QJsonObject &owners, QString *) {
             const bool hasEnabledAdmin = !enabledAdminIds().isEmpty();
@@ -1355,7 +1364,7 @@ int DeviceBindingManager::releaseOwnedDevices(const QString &deletedUserId)
                 const QString uid = it.key();
                 QJsonObject list = it.value().toObject();
                 const bool hadDeleted = list.contains(deletedUserId);
-                if (hadDeleted) { ++released; changed = true; }
+                if (hadDeleted) ++released;
                 QJsonObject cleaned;
                 for (auto owner = list.begin(); owner != list.end(); ++owner) {
                     if (owner.value().toString() == QLatin1String(kKindFirst)
@@ -1370,7 +1379,6 @@ int DeviceBindingManager::releaseOwnedDevices(const QString &deletedUserId)
                         return object.value(QStringLiteral("device_uid")).toString() == uid;
                     });
                     it = owners.erase(it);
-                    changed = true;
                 } else if (cleaned.isEmpty()) {
                     it = owners.erase(it);
                 } else {
@@ -1400,7 +1408,6 @@ int DeviceBindingManager::releaseOwnedDevices(const QString &deletedUserId)
                     });
                     it = devices.erase(it);
                     ++released;
-                    changed = true;
                 }
             }
             // 3) 被删用户作为申请者发出的请求不再保留（待审批/已批准都不应留给
@@ -1412,9 +1419,10 @@ int DeviceBindingManager::releaseOwnedDevices(const QString &deletedUserId)
             return true;
         },
         &error);
-    // 授权表变化（所有者删除/请求清理）要通知宿主刷新 UI/推送 Hypervisor。
-    const int requestsAfter = registry().value(QStringLiteral("requests")).toArray().size();
-    if (changed || requestsAfter != requestsBefore) emit pendingChanged();
+    // 授权表变化不一定伴随 device_owners/request 行变化：删除一位未写回注册表的
+    // 启用管理员，同样会让有效所有者与 Hypervisor 授权表变化。删号是低频操作，
+    // 写成功就广播一次，保证宿主刷新 UI 并重新下发 access.set。
+    if (stored) emit pendingChanged();
     return released;
 }
 

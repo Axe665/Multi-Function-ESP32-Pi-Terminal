@@ -1022,6 +1022,18 @@ if(BUILD_TESTING)
     target_include_directories(device_binding_test PRIVATE ${SQLCIPHER_INCLUDE_DIR})
     target_compile_definitions(device_binding_test PRIVATE SQLITE_HAS_CODEC)
     add_test(NAME device_binding COMMAND device_binding_test)
+    # mtcli 模块数据入口的访问门控 fail-closed（§4）：真实启动 mtcli，确认
+    # 没有已批准 deviceUid + module_instance 上下文时读写都被拒绝并返回鉴权失败。
+    if(TARGET mtcli)
+        add_executable(mtcli_binding_gate_test tests/mtcli_binding_gate_test.cpp)
+        target_link_libraries(mtcli_binding_gate_test PRIVATE terminal_security Qt6::Test)
+        target_compile_definitions(mtcli_binding_gate_test PRIVATE
+            MTCLI_BIN="$<TARGET_FILE:mtcli>"
+            MTCLI_MODULES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../modules")
+        add_dependencies(mtcli_binding_gate_test mtcli)
+        add_test(NAME mtcli_binding_fail_closed COMMAND mtcli_binding_gate_test)
+        set_tests_properties(mtcli_binding_fail_closed PROPERTIES TIMEOUT 60)
+    endif()
     add_executable(login_qml_test tests/login_qml_test.cpp)
     target_link_libraries(login_qml_test PRIVATE Qt6::Test Qt6::Quick Qt6::Qml Qt6::QuickControls2)
     target_compile_definitions(login_qml_test PRIVATE
@@ -1451,6 +1463,13 @@ if(BUILD_TESTING)
     target_link_libraries(bluetooth_settings_qml_test PRIVATE terminal_ui Qt6::Test Qt6::QuickControls2)
     add_test(NAME bluetooth_settings_page COMMAND bluetooth_settings_qml_test)
     set_tests_properties(bluetooth_settings_page PROPERTIES LABELS "interface"
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software" TIMEOUT 60)
+    # 设备绑定弹窗 QML 接线：待审批列表/允许/拒绝/失败保留、锁屏与访客兜底、
+    # 冲突与访客提示弹窗的动作接线。fake session/connection/bindingUi，不依赖硬件。
+    add_executable(device_binding_qml_test tests/device_binding_qml_test.cpp)
+    target_link_libraries(device_binding_qml_test PRIVATE terminal_ui Qt6::Test Qt6::QuickControls2)
+    add_test(NAME device_binding_ui_gate COMMAND device_binding_qml_test)
+    set_tests_properties(device_binding_ui_gate PROPERTIES LABELS "interface"
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software" TIMEOUT 60)
 
     add_executable(module_page_host_test tests/module_page_host_test.cpp)
